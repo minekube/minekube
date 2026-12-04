@@ -34,7 +34,7 @@ test("counts launches per player", () => {
 
 ## Recordings and replays
 
-Every revision writes its message log to `plugins/MinekubeGames/recordings/<game>/<start>-<revision>.ndjson` on the server: a Wire `Hello`, then one frame per entry, encoded through the component's Schemas.
+Every revision writes its message log to `plugins/MinekubeGames/recordings/<game>/<start>-<revision>.ndjson` on the server: a Wire `Hello`, then one frame per entry, encoded through the component's Schemas. The server keeps the newest 50 per game.
 
 ```ts
 import { decodeRecording } from "@minekube/games/testing";

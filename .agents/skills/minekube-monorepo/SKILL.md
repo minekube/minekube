@@ -75,5 +75,4 @@ Before starting a server, check whether 25569 is listening. Restart only for a n
 - The SDK is not published. A project gets it packed from the checkout at `mk init` and keeps that version; there is no update command yet. The repo is private, so per-commit package URLs (pkg.pr.new) are not available. Switching to npm changes only the template's dependency specifiers.
 - `mk` runs from a checkout, and `mk server` / `mk dev` use its `.dev/server`.
 - Registry types (`Sound`, `Particle`, `Biome`) have no generated Schema.
-- Recordings accumulate on the server, one file per revision.
 - The first handler calls after a reload exceed 10 ms while the JIT warms up.
