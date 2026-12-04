@@ -27,6 +27,7 @@ const templateFiles = [
 /** The SDK packages a new project gets, packed from this checkout as `bun publish` would ship them. */
 const sdkPackages = [
   { directory: "../../packages/games", tarball: "minekube-games.tgz" },
+  { directory: "../../packages/runtime", tarball: "minekube-runtime.tgz" },
   { directory: "../../packages/paper", tarball: "minekube-paper.tgz" },
 ];
 

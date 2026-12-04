@@ -1,0 +1,30 @@
+/** A registration the runtime releases when its owner closes it or the bundle stops. */
+export interface Subscription {
+  close(): void;
+}
+
+/**
+ * `com.minekube.runtime.Host`: what every Minekube runtime (Paper server, Minecraft client) gives
+ * a bundle next to its platform's own API. GraalJS exposes Kotlin properties as Java getters, so
+ * they are methods here too. Each platform's host adds its own members.
+ */
+export interface Host {
+  getId(): string;
+  getRevision(): string;
+  getPreviousState(): string | null;
+  /** Runs `task` after `delayTicks` platform ticks, then every `periodTicks` when it is positive. */
+  schedule(delayTicks: number, periodTicks: number, task: () => void): Subscription;
+  log(message: string): void;
+  /** Shows a failure to developers. */
+  report(message: string): void;
+}
+
+declare global {
+  var __minekubeHost: Host | undefined;
+}
+
+export const currentHost = <H extends Host = Host>(): H => {
+  const host = globalThis.__minekubeHost;
+  if (host === undefined) throw new Error("No Minekube runtime: run this bundle on a server or client with a Minekube runtime.");
+  return host as H;
+};

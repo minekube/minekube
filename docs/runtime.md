@@ -40,10 +40,12 @@ flowchart LR
 
 | Teil | Ort | Aufgabe |
 |---|---|---|
-| Runtime | `apps/paper-runtime` | Paper-Plugin. Beobachtet `plugins/MinekubeGames/games/*.js`, ein JS-Context pro Game, Tausch bei Änderung, Deinstallation beim Löschen. Rund 250 Zeilen Kotlin. |
-| Typgenerator | `apps/paper-runtime/src/typegen` | Liest alle öffentlichen Klassen aus `paper-api`, Adventure, Brigadier und JOML per Reflection, Nullability per ASM aus dem Bytecode. Schreibt `packages/paper/paper.d.ts`. |
+| Runtime-Kern | `apps/runtime-core` | Gemeinsam für Server und Client. Beobachtet ein Verzeichnis mit `*.js`, ein JS-Context pro Bundle, Tausch bei neuer Revision (Inhalts-Hash), Deinstallation beim Löschen. |
+| Runtime | `apps/paper-runtime` | Paper-Plugin auf dem Kern, für `plugins/MinekubeGames/games/*.js`. |
+| Client-Runtime | `apps/fabric-runtime` | Fabric-Mod auf dem Kern, für `minekube/bundles/*.js` im Client. Typen in `packages/minecraft`. |
+| Typgenerator | `apps/runtime-core/src/typegen` | Liest alle öffentlichen Klassen aus `paper-api`, Adventure, Brigadier und JOML per Reflection, Nullability per ASM aus dem Bytecode. Schreibt `packages/paper/paper.d.ts`. |
 | Typen | `packages/paper` | `Java.type("org.bukkit.Particle$DustOptions")` ist typisiert, `JavaEvents` listet jedes registrierbare Event. |
-| SDK | `packages/games` | `Game.make`, `Game.on`, der `Paper`-Service und das Prelude mit Timern auf dem Server-Scheduler. |
+| SDK | `packages/runtime`, `packages/games`, `packages/client` | Gemeinsam: Host, Lebenszyklus, Prelude mit Timern auf dem Scheduler der Plattform. Games: `Game.make`, `Game.on`, der `Paper`-Service. Client: der `Client`-Service. |
 | CLI | `tools/minekube-cli` | `mk server` richtet den einen Dev-Server ein und startet ihn, `mk dev <game>` baut und installiert bei jeder Änderung. |
 | Beispiele | `examples/` | Games als Vorlage für Agents und als Beweis, dass kein Kotlin nötig ist. |
 
@@ -94,7 +96,7 @@ Ein Game, das getestet und abgespielt werden soll, besteht aus zwei Hälften. Ef
 | Regeln | `Story`, `Story.explore` | `update` und ausgelöste Commands, alle Reihenfolgen bis zu einer Tiefe | nur Bun |
 | Aufnahmen | `Story.fromLog` über `recordings/*.ndjson` | Eine echte Runde läuft durch die heutigen Regeln, Abweichungen zeigen die erste andere Message | nur Bun |
 | Runtime | [`runtime.e2e.ts`](../apps/paper-runtime/test/runtime.e2e.ts) mit einem Probe-Game | Installieren ohne Neustart, Revision ersetzt Listener, kaputtes Bundle wird abgewiesen, Async-Events auf dem Server-Thread, Deinstallation, `float`-Konvertierung | laufender Dev-Server (RCON, Status-Ping), kein Client |
-| Im Spiel | Craftless | Was ein Spieler sieht | Client, siehe [Craftless im Monorepo](craftless.md) |
+| Im Spiel | [`launcher.e2e.ts`](../examples/launcher/launcher.e2e.ts) mit einem Client-Bundle | Was ein Spieler sieht: ein echter Client läuft zum Schild, klickt, fliegt; die Aufnahme des Servers zeigt denselben Klick | Dev-Server mit dem Game, Java 25; siehe [Craftless im Monorepo](craftless.md) |
 
 `bun run test` läuft in CI. `bun run test:e2e` braucht `mk server`.
 

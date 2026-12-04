@@ -7,6 +7,10 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents
 import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.client.Minecraft
 import org.lwjgl.sdl.SDLVideo
+import org.slf4j.LoggerFactory
+import java.util.logging.Handler
+import java.util.logging.Level
+import java.util.logging.LogRecord
 import java.util.logging.Logger
 
 /**
@@ -15,7 +19,11 @@ import java.util.logging.Logger
  * Bundles run on the client thread, once per client tick, and call the client's own API.
  */
 class MinekubeClient : ClientModInitializer, Platform<ClientHost> {
-    internal val logger: Logger = Logger.getLogger("Minekube")
+    internal val logger: Logger = Logger.getLogger("Minekube").apply {
+        // Into the client's own log (`logs/latest.log`), next to Minecraft's messages, instead of stderr.
+        useParentHandlers = false
+        addHandler(Slf4jHandler)
+    }
     private val hosts = mutableListOf<ClientHost>()
     private lateinit var bundles: Bundles<ClientHost>
     private var ticks = 0L
@@ -42,4 +50,22 @@ class MinekubeClient : ClientModInitializer, Platform<ClientHost> {
     override fun notify(message: String, failure: Boolean) {
         if (failure) logger.warning(message) else logger.info(message)
     }
+}
+
+/** Forwards the runtime core's java.util.logging records to SLF4J, which Minecraft logs through. */
+private object Slf4jHandler : Handler() {
+    private val target = LoggerFactory.getLogger("Minekube")
+
+    override fun publish(record: LogRecord) {
+        val message = record.message
+        when {
+            record.level.intValue() >= Level.SEVERE.intValue() -> target.error(message, record.thrown)
+            record.level.intValue() >= Level.WARNING.intValue() -> target.warn(message, record.thrown)
+            else -> target.info(message, record.thrown)
+        }
+    }
+
+    override fun flush() {}
+
+    override fun close() {}
 }

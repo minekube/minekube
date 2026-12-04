@@ -34,13 +34,13 @@ Das ist derselbe Fehler wie beim ersten Games-Adapter: Eine eigene Vertragsschic
 
 ## Erster Schnitt
 
-1. Dev-Server auf Paper 26.3 heben und die Typen neu erzeugen.
-2. `mk client`: einen 26.3-Client mit Fabric und unserem Runtime-Mod bereitstellen und starten, mit Offline-Name.
-3. Fabric-Runtime-Mod (`apps/fabric-runtime`) mit dem gemeinsamen Kern der Paper-Runtime: Bundles, Hot Reload, Thread-Regel, Typgenerator für die Client-JAR.
-4. Den Launcher end-to-end aus Spielersicht prüfen: joinen, Schild anklicken, Höhe messen. Als Test neben `runtime.e2e.ts`.
-5. Danach die `HttpApi` für Agents und Craftless als Dienst.
+1. Erledigt: Dev-Server auf Paper 26.3, Typen neu erzeugt.
+2. Erledigt: `mk client` stellt einen 26.3-Client mit Fabric und dem Runtime-Mod bereit und startet ihn mit Offline-Name, ohne sichtbares Fenster.
+3. Erledigt: `apps/fabric-runtime` auf dem gemeinsamen Kern (`apps/runtime-core`), Typen in `packages/minecraft` aus demselben Generator, Client-Bundles mit `@minekube/client`.
+4. Erledigt: `examples/launcher/launcher.e2e.ts`. Der Bot (`examples/launcher/client/bot.ts`) sucht das Schild, läuft hin, klickt und meldet die Höhe; der Test prüft dazu die Aufnahme des Servers.
+5. Als Nächstes: Client-Bundles aufnehmen wie Games, dann der Daemon mit `HttpApi` (Clients anlegen, Bundles installieren, Ereignisse per SSE) und die Devtools im Browser für Clients.
 
 ## Offen
 
-- **Ohne Fenster auf macOS.** Unter Linux trägt `xvfb`. Lokal auf dem Mac braucht der Client ein Fenster oder Offscreen-Rendering.
+- **Ohne Fenster.** Gelöst: Die Runtime versteckt das SDL-Fenster (`MINEKUBE_HIDE_WINDOW`), der Client spielt und rendert weiter. Unter Linux ohne Display trägt weiterhin `xvfb`.
 - **CI.** Ein Linux-Runner mit `xvfb` kann Server und Client starten. Dafür muss die Minecraft-EULA dort akzeptiert werden. Das entscheidet Minekube.

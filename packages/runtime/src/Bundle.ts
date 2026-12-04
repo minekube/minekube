@@ -1,0 +1,42 @@
+import { Cause, Context, Effect, Exit, Fiber, Scope } from "effect";
+import { currentHost, type Host } from "./host.ts";
+
+/** A bundle's entry, as the runtime calls it. */
+export interface Bundle {
+  start(): void;
+  stop(): string | undefined;
+}
+
+/**
+ * Runs an Effect program as a bundle: once per revision, until it ends or the revision stops.
+ * Everything it acquires in its Scope (listeners, fibers, Layers) is released when the revision
+ * stops. `services` turns the platform's host into the services the program needs.
+ */
+export const make = <H extends Host, R, E>(
+  services: (host: H) => Context.Context<R>,
+  program: Effect.Effect<unknown, E, R | Scope.Scope>,
+): Bundle => {
+  let running: { readonly scope: Scope.Closeable; readonly fiber: Fiber.Fiber<unknown, unknown> } | undefined;
+  return {
+    start() {
+      const host = currentHost<H>();
+      const scope = Effect.runSync(Scope.make());
+      const fiber = Effect.runFork(program.pipe(
+        Scope.provide(scope),
+        Effect.provideContext(services(host)),
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause) ? Effect.void : Effect.sync(() => host.report(Cause.pretty(cause)))
+        ),
+      ));
+      running = { scope, fiber };
+    },
+    stop() {
+      if (running === undefined) return undefined;
+      const { scope, fiber } = running;
+      running = undefined;
+      const exit = Effect.runSyncExit(Effect.andThen(Fiber.interrupt(fiber), Scope.close(scope, Exit.void)));
+      if (Exit.isFailure(exit)) currentHost().report(`stop: ${Cause.pretty(exit.cause)}`);
+      return undefined;
+    },
+  };
+};

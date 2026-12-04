@@ -24,10 +24,13 @@
     "tools/**/*.ts",
     "packages/*/src/**/*.ts",
     "examples/*/src/**/*.ts",
+    "examples/*/*.ts",
     "apps/*/test/**/*.ts",
     "examples/*/src/**/*.test.ts"
   ],
   "exclude": [
-    "tools/minekube-cli/template"
+    "tools/minekube-cli/template",
+    "packages/client",
+    "examples/*/client"
   ]
 }

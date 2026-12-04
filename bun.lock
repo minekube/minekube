@@ -31,9 +31,15 @@
     "examples/launcher": {
       "name": "@minekube/example-launcher",
       "dependencies": {
+        "@minekube/client": "workspace:*",
         "@minekube/games": "workspace:*",
+        "@minekube/minecraft": "workspace:*",
         "@minekube/paper": "workspace:*",
         "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@effect/platform-bun": "catalog:",
+        "@minekube/cli": "workspace:*",
       },
     },
     "infra": {
@@ -46,10 +52,25 @@
         "effect": "catalog:",
       },
     },
+    "packages/client": {
+      "name": "@minekube/client",
+      "version": "0.1.0",
+      "dependencies": {
+        "@minekube/runtime": "workspace:*",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@minekube/minecraft": "workspace:*",
+      },
+      "peerDependencies": {
+        "@minekube/minecraft": "*",
+      },
+    },
     "packages/games": {
       "name": "@minekube/games",
       "version": "0.1.0",
       "dependencies": {
+        "@minekube/runtime": "workspace:*",
         "effect": "catalog:",
       },
       "devDependencies": {
@@ -59,9 +80,23 @@
         "@minekube/paper": "*",
       },
     },
+    "packages/minecraft": {
+      "name": "@minekube/minecraft",
+      "version": "26.3.0",
+      "dependencies": {
+        "effect": "catalog:",
+      },
+    },
     "packages/paper": {
       "name": "@minekube/paper",
       "version": "26.3.0",
+      "dependencies": {
+        "effect": "catalog:",
+      },
+    },
+    "packages/runtime": {
+      "name": "@minekube/runtime",
+      "version": "0.1.0",
       "dependencies": {
         "effect": "catalog:",
       },
@@ -210,13 +245,19 @@
 
     "@minekube/cli": ["@minekube/cli@workspace:tools/minekube-cli"],
 
+    "@minekube/client": ["@minekube/client@workspace:packages/client"],
+
     "@minekube/example-launcher": ["@minekube/example-launcher@workspace:examples/launcher"],
 
     "@minekube/games": ["@minekube/games@workspace:packages/games"],
 
+    "@minekube/minecraft": ["@minekube/minecraft@workspace:packages/minecraft"],
+
     "@minekube/paper": ["@minekube/paper@workspace:packages/paper"],
 
     "@minekube/paper-runtime": ["@minekube/paper-runtime@workspace:apps/paper-runtime"],
+
+    "@minekube/runtime": ["@minekube/runtime@workspace:packages/runtime"],
 
     "@oxc-project/types": ["@oxc-project/types@0.156.0", "", {}, "sha512-1Duyg48TdJNdyhEB8Xn1L36bT9Pv6GUtlKjHxOys8xkaF/rQq3XJE+bAurSK/AgIz5mGFsb77cn9Pb20+WCScw=="],
 

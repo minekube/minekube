@@ -1,0 +1,21 @@
+{
+  "name": "@minekube/client",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Bundles for the Minekube client runtime: Effect programs that play Minecraft through the client's own API.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./prelude": "./src/prelude.ts"
+  },
+  "dependencies": {
+    "@minekube/runtime": "workspace:*",
+    "effect": "catalog:"
+  },
+  "peerDependencies": {
+    "@minekube/minecraft": "*"
+  },
+  "devDependencies": {
+    "@minekube/minecraft": "workspace:*"
+  }
+}

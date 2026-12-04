@@ -1,7 +1,7 @@
 /**
- * Web timer globals for a game bundle running inside the server's JS context, evaluated before
- * any other module. Timers run on the server thread through the runtime's scheduler (50 ms per
- * tick); `setImmediate` and `queueMicrotask` run before control returns to the server.
+ * Web globals for a bundle in a Minekube runtime's JS context, evaluated before any other module.
+ * Timers run on the platform's main thread through the host's scheduler (50 ms per tick);
+ * `setImmediate` and `queueMicrotask` run before control returns to the platform.
  */
 import { currentHost, type Subscription } from "./host.ts";
 

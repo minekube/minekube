@@ -8,18 +8,20 @@ export const defaultServer = Effect.gen(function* () {
   return path.resolve(import.meta.dirname, "../../.dev/server");
 });
 
-/** Bundles a game for the server's JS context: prelude first, then the game's default export. */
-export const buildGame = Effect.fn("buildGame")(function* (directory: string) {
+/**
+ * Bundles `entry` of `project` for a Minekube runtime's JS context: `prelude` first, then the
+ * entry's default export as the bundle. The same for a game on the server and a bundle in a client.
+ */
+export const buildBundle = Effect.fn("buildBundle")(function* (project: string, entry: string, prelude: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const project = path.resolve(directory);
-  const entry = path.join(project, "src/game.ts");
-  const wrapper = path.join(project, ".minekube/entry.ts");
+  // In the project, so the prelude resolves from its dependencies, and outside `src`, which `mk dev` watches.
+  const wrapper = path.join(project, ".minekube", `${path.basename(entry, ".ts")}.entry.ts`);
   yield* fs.makeDirectory(path.dirname(wrapper), { recursive: true });
   yield* fs.writeFileString(wrapper, [
-    `import "@minekube/games/prelude";`,
-    `import game from ${JSON.stringify(entry)};`,
-    `globalThis.minekubeBundle = game;`,
+    `import ${JSON.stringify(prelude)};`,
+    `import bundle from ${JSON.stringify(entry)};`,
+    `globalThis.minekubeBundle = bundle;`,
     "",
   ].join("\n"));
   const result = yield* Effect.tryPromise({
@@ -31,6 +33,13 @@ export const buildGame = Effect.fn("buildGame")(function* (directory: string) {
     return yield* new BuildFailed({ message: result.logs.map(String).join("\n") || "Bun produced no bundle" });
   }
   return yield* Effect.promise(() => output.text());
+});
+
+/** Bundles a game project's `src/game.ts` for the server. */
+export const buildGame = Effect.fn("buildGame")(function* (directory: string) {
+  const path = yield* Path.Path;
+  const project = path.resolve(directory);
+  return yield* buildBundle(project, path.join(project, "src/game.ts"), "@minekube/games/prelude");
 });
 
 /** Writes the bundle next to its final name, then renames it, so the runtime never reads half a file. */
@@ -70,9 +79,10 @@ export const devCommand = Command.make("dev", {
     }).pipe(Effect.catchTag("BuildFailed", ({ message }) => Console.error(`${id}: build failed\n${message}`)));
 
     yield* deploy;
-    // The SDK as this project resolves it: the workspace in the Minekube repo, the installed package elsewhere.
-    const sdk = path.join(yield* fs.realPath(path.dirname(Bun.resolveSync("@minekube/games/package.json", project))), "src");
-    const sources = [path.join(project, "src"), sdk];
+    // The SDK as this project resolves it: the workspaces in the Minekube repo, the installed packages elsewhere.
+    const games = yield* fs.realPath(path.dirname(Bun.resolveSync("@minekube/games/package.json", project)));
+    const runtime = yield* fs.realPath(path.dirname(Bun.resolveSync("@minekube/runtime/package.json", games)));
+    const sources = [path.join(project, "src"), path.join(games, "src"), path.join(runtime, "src")];
     yield* Console.log(`Watching ${sources.join(" and ")}. Save a file to reload the game.`);
     yield* Stream.mergeAll(sources.map((source) => fs.watch(source, { recursive: true })), { concurrency: "unbounded" }).pipe(
       Stream.debounce(Duration.millis(100)),

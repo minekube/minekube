@@ -29,7 +29,7 @@ jobs:
           java-version: "25"
       - run: ./gradlew jar generateTypes
         working-directory: apps/paper-runtime
-      - run: ./gradlew build
+      - run: ./gradlew build generateTypes
         working-directory: apps/fabric-runtime
-      - run: git diff --exit-code packages/paper
+      - run: git diff --exit-code packages/paper packages/minecraft
       - run: bun run build

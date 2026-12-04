@@ -1,6 +1,6 @@
 ---
 name: minekube-monorepo
-description: Work on the Minekube Games platform in the Minekube monorepo itself, the Paper runtime plugin, the type and Schema generator, the @minekube/games SDK, the mk CLI and its project template, the example games, and the public minekube-games skill. Use for any change in this repository, including example games, and when verifying or debugging the platform on the local dev server.
+description: Work on the Minekube Games platform in the Minekube monorepo itself, the Paper runtime plugin, the Fabric client runtime, the type and Schema generator, the @minekube/games and @minekube/client SDKs, the mk CLI and its project template, the example games, and the public minekube-games skill. Use for any change in this repository, including example games, and when verifying or debugging the platform on the local dev server.
 ---
 
 # Working in the Minekube monorepo
@@ -18,12 +18,17 @@ Why the platform works this way: [docs/runtime.md](../../../docs/runtime.md). Pr
 
 | Path | Is | Owns |
 |---|---|---|
-| `apps/paper-runtime` | Paper plugin (Kotlin) and the generator (`src/typegen`) | GraalJS hosting, bundle load and swap, listener and task ownership, threading, host access; `generateTypes` |
-| `packages/paper` | generated, never edited | `paper.d.ts` (types), `schemas.ts` (data only: Effect Schemas and the `Conversions` table) |
-| `packages/games` | the SDK games import | `Game`, `Minecraft`, `Paper`, `Recording`, `ServerHost`, `fromJava`/`toJava` (generic, driven by `Conversions`), the `prelude` (Web globals), `testing` |
-| `tools/minekube-cli` | `mk` | `server`, `dev`, `init`, `check`; devtools relay, RCON, status ping; `template/` for new projects, including the public skill |
+| `apps/runtime-core` | Kotlin shared by both runtimes (a source directory of each) and the generator (`src/typegen`) | bundle load and swap by content revision, `Host` (ownership, timing, reports); the generator from jars to `.d.ts`, Schemas and `index.d.ts` |
+| `apps/paper-runtime` | Paper plugin | `GameHost`: Paper listeners, scheduler, the server thread; `generateTypes` into `packages/paper` |
+| `apps/fabric-runtime` | Fabric client mod | `ClientHost`: the client, tick-based scheduler; `generateTypes` into `packages/minecraft` |
+| `packages/paper`, `packages/minecraft` | generated, never edited | types (`paper.d.ts`, `minecraft.d.ts`), the `Java` global (`index.d.ts`), `schemas.ts` (data only) |
+| `packages/runtime` | what every runtime gives a bundle | `Host`, `Bundle.make` (the lifecycle), the `prelude` (Web globals) |
+| `packages/games` | the SDK games import | `Game`, `Minecraft`, `Paper`, `Recording`, `ServerHost`, `fromJava`/`toJava` (generic, driven by `Conversions`), `testing` |
+| `packages/client` | the SDK client bundles import | `Client` (the Minecraft client as a service), `make` |
+| `tools/minekube-cli` | `mk` | `server`, `dev`, `client`, `init`, `check`; devtools relay, RCON, status ping; `template/` for new projects, including the public skill |
 | `examples/*` | reference games | each one is a complete, tested game with recordings |
 | `apps/paper-runtime/test` | runtime contract tests | the probe game and `runtime.e2e.ts` |
+| `examples/*/client`, `examples/*/*.e2e.ts` | player-view tests | a client bundle that plays the game, and the test that runs it in a real client |
 | `docs/` | decisions and proposals | `runtime.md`, `craftless.md` |
 | `vendor/` | pinned upstream checkouts (Gate, Geyserite, Connect) | read only; not part of our checks |
 
@@ -36,9 +41,11 @@ Why the platform works this way: [docs/runtime.md](../../../docs/runtime.md). Pr
 | `mise exec -- mk server` | The one dev server in `.dev/server`: builds and installs the runtime, runs Paper on 25569, RCON on 25575 (password in `server.properties`), devtools on 4774. |
 | `mk dev examples/<game>` | Installs and watches a game and the SDK sources. |
 | `./gradlew jar generateTypes` in `apps/paper-runtime` | Builds the plugin and regenerates `packages/paper`. Use the `mise` Java (GraalVM). |
-| `bun run check` | Typecheck. |
+| `./gradlew build generateTypes` in `apps/fabric-runtime` | Builds the client mod and regenerates `packages/minecraft`. |
+| `mk client [--name Bot] [--show-window]` | A Minecraft client with Fabric and the client runtime, joining the dev server as an offline player. Window hidden by default. Bundles go in `.dev/clients/<name>/minekube/bundles`. |
+| `bun run check` | Typecheck: the server program, then client bundles (`tsconfig.client.json`; the two `Java` globals can't share a program). |
 | `bun run test` | Stories and recording replays of `examples` and `packages`. Runs in CI, with a project fresh from `mk init`. |
-| `bun run test:e2e` | Runtime contract tests against the running dev server, over RCON and the status ping. Local only, CI has no server. |
+| `bun run test:e2e` | Against the running dev server: the runtime contract tests (RCON, status ping), then the player-view tests, which start a real client (needs `mk dev examples/launcher`). Local only, CI has no server. |
 | `bun run build` | The web app. |
 
 Before starting a server, check whether 25569 is listening. Restart only for a new plugin jar or a `server.properties` change, and say so first.
@@ -47,11 +54,13 @@ Before starting a server, check whether 25569 is listening. Restart only for a n
 
 **Runtime (`apps/paper-runtime`).** Mechanism only (see its `AGENTS.md`). One jar for Paper 1.21 and newer: it compiles against the oldest supported API to Java 21 bytecode, so API that only newer servers have fails the build. A change is a guarantee for every game: add a case to `test/runtime.e2e.ts` that shows it, with the probe game as the only game. After a new jar, restart the dev server and run `bun run test:e2e`.
 
-**Generator (`src/typegen`).** Change the generator, never `packages/paper`. It generates from the build pinned in `gradle.properties` (the dev server's too); `@minekube/paper` is the only version-specific package, and `@minekube/games` takes it as a peer dependency. Changing the pin: edit `gradle.properties`, regenerate, typecheck, restart the dev server (`mk server` downloads the pinned build), `bun run test:e2e`. Regenerate and commit both files; CI fails on drift. Value types get Schemas by kind: `UUID`, enums (constant names), registry types (their key, found through the `RegistryKey` fields; converted with the server's registry). The generator emits data only: Schemas and a `Conversions` table. The conversion code is generic TypeScript in `packages/games/src/Values.ts`; never write TypeScript logic into the generator's output. A missing Schema belongs here, generated for every type of its kind; `runtime.e2e.ts` checks the conversions on the server. Never add a handwritten Schema for a Paper type to the SDK or a game.
+**Generator (`apps/runtime-core/src/typegen`).** Change the generator, never `packages/paper` or `packages/minecraft`. Its output must be byte-identical across runs (CI diffs it): sort anything reflection returns. It generates from the build pinned in `gradle.properties` (the dev server's too); `@minekube/paper` is the only version-specific package, and `@minekube/games` takes it as a peer dependency. Changing the pin: edit `gradle.properties`, regenerate, typecheck, restart the dev server (`mk server` downloads the pinned build), `bun run test:e2e`. Regenerate and commit both files; CI fails on drift. Value types get Schemas by kind: `UUID`, enums (constant names), registry types (their key, found through the `RegistryKey` fields; converted with the server's registry). The generator emits data only: Schemas and a `Conversions` table. The conversion code is generic TypeScript in `packages/games/src/Values.ts`; never write TypeScript logic into the generator's output. A missing Schema belongs here, generated for every type of its kind; `runtime.e2e.ts` checks the conversions on the server. Never add a handwritten Schema for a Paper type to the SDK or a game.
 
-**SDK (`packages/games`).** Keep it small and close to Effect UI. A missing Web global goes into the `prelude`, backed by the JDK, for every game. Anything a game sees changes the public skill.
+**Client runtime (`apps/fabric-runtime`).** Mechanism only, like the Paper runtime (see its `AGENTS.md`). A bot action is a bundle calling the client API, never Kotlin. Prove client-side behavior with a player-view test.
 
-**CLI and template (`tools/minekube-cli`).** `mk init` copies `template/` (the file list in `cli.ts`) and the public skill, packs `packages/games` and `packages/paper` into the project's `vendor/`, and runs `bun install`. The template is a standalone project, outside the root typecheck and tests. Verify it as a user gets it: `mk init` into the scratchpad, then `bun run check`, `bun test`, and `mk dev .` there (CI runs the first three). Uninstall the test game afterwards by deleting it from `.dev/server/plugins/MinekubeGames/games/`.
+**SDKs (`packages/runtime`, `packages/games`, `packages/client`).** Keep them small and close to Effect UI. A missing Web global goes into `packages/runtime`'s `prelude`, backed by the JDK, for every bundle. Anything a game sees changes the public skill.
+
+**CLI and template (`tools/minekube-cli`).** `mk init` copies `template/` (the file list in `cli.ts`) and the public skill, packs `packages/games`, `packages/runtime` and `packages/paper` into the project's `vendor/` (`overrides` points the games package's runtime dependency there), and runs `bun install`. After a dependency change, copy the `bun.lock` a fresh `mk init` writes back into `template/`. The template is a standalone project, outside the root typecheck and tests. Verify it as a user gets it: `mk init` into the scratchpad, then `bun run check`, `bun test`, and `mk dev .` there (CI runs the first three). Uninstall the test game afterwards by deleting it from `.dev/server/plugins/MinekubeGames/games/`.
 
 **Example games (`examples/*`).** Write them exactly as a game developer would, following the public skill; they are its proof. Keep at least one recording with `Update` entries per game. If an example needs something the public skill doesn't describe, fix the platform or the skill, not the example.
 
@@ -67,11 +76,13 @@ Before starting a server, check whether 25569 is listening. Restart only for a n
 
 1. `bun run check`, `bun run test`.
 2. Runtime or SDK changed: `bun run test:e2e` on the dev server.
-3. Behavior a player sees: `mk dev examples/<game>`, play it, read the session in the devtools or over MCP (`.mcp.json`). For now a scripted client lives outside the repo; Craftless is the plan ([docs/craftless.md](../../../docs/craftless.md)).
-4. Generator changed: `git diff --stat packages/paper` shows only what you meant.
+3. Behavior a player sees: `mk dev examples/<game>`, then a player-view test (`examples/launcher/launcher.e2e.ts` is the pattern: a client bundle plays, the test reads the server's recording and the client's log), or `mk client` with a bundle by hand. Read the session in the devtools or over MCP (`.mcp.json`). The remote-driven daemon is next ([docs/craftless.md](../../../docs/craftless.md)).
+4. Generator changed: `git diff --stat packages/paper packages/minecraft` shows only what you meant.
 
 ## Known gaps
 
 - The SDK is not published. A project gets it packed from the checkout at `mk init` and keeps that version; there is no update command yet. The repo is private, so per-commit package URLs (pkg.pr.new) are not available. Switching to npm changes only the template's dependency specifiers.
 - `mk` runs from a checkout, and `mk server` / `mk dev` use its `.dev/server`.
-- The first handler calls after a reload exceed 10 ms while the JIT warms up.
+- The first handler calls after a reload exceed 10 ms while the JIT warms up. Warm-up is marked per call label, so a cold path inside an already warm label (a client bundle's first big scan in a "scheduled task") is reported without the warm-up note.
+- `packages/minecraft/minecraft.d.ts` is 12 MB; a Minecraft version bump rewrites it.
+- Client bundles are not recorded yet; the player-view test reads the client's log.

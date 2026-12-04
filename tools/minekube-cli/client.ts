@@ -203,27 +203,61 @@ export const prepareClient = Effect.fn("prepareClient")(function* (root: string,
   };
 });
 
+export interface LaunchOptions {
+  /** Offline player name; also the client's directory in `.dev/clients`. */
+  readonly name: string;
+  /** Server to join on start, `host:port`. */
+  readonly server: string;
+  readonly showWindow?: boolean;
+  readonly java?: string;
+  /**
+   * Bundles to run, by id. When given, they replace the client's installed bundles before it starts;
+   * when omitted, the client keeps what is in its bundle directory.
+   */
+  readonly bundles?: Readonly<Record<string, string>>;
+}
+
+/**
+ * Builds the client runtime, provisions the pinned Minecraft and Fabric versions, and starts a client
+ * that joins `server`. The client runs until the Scope closes, which stops it.
+ */
+export const launchClient = Effect.fn("launchClient")(function* (options: LaunchOptions) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const root = path.resolve(import.meta.dirname, "../..");
+  const versions = yield* gradleProperties("fabric-runtime", ["minecraftVersion", "fabricLoaderVersion"]);
+  const mod = yield* buildClientRuntime(root);
+  const client = yield* prepareClient(root, {
+    name: options.name, server: options.server, minecraft: versions.minecraftVersion, fabricLoader: versions.fabricLoaderVersion, mods: [mod],
+  });
+  const bundles = path.join(client.gameDir, "minekube/bundles");
+  if (options.bundles !== undefined) {
+    yield* fs.remove(bundles, { recursive: true, force: true });
+    yield* fs.makeDirectory(bundles, { recursive: true });
+    for (const [id, bundle] of Object.entries(options.bundles)) yield* fs.writeFileString(path.join(bundles, `${id}.js`), bundle);
+  }
+  // The log a caller reads is this run's: the client would archive the previous one only a few seconds into its start.
+  const log = path.join(client.gameDir, "logs/latest.log");
+  yield* fs.remove(log, { force: true });
+  yield* Console.log(`Starting ${options.name} (Minecraft ${versions.minecraftVersion}), joining ${options.server}. Bundles: ${bundles}`);
+  const handle = yield* spawner.spawn(ChildProcess.make(options.java ?? "java", ["-Xmx2G", ...client.args], {
+    cwd: client.gameDir, stdin: "ignore", stdout: "inherit", stderr: "inherit",
+    env: options.showWindow ? {} : { MINEKUBE_HIDE_WINDOW: "1" }, extendEnv: true,
+  }));
+  return { gameDir: client.gameDir, log, handle };
+});
+
 export const clientCommand = Command.make("client", {
   name: Flag.String("name").pipe(Flag.withDefault("Bot"), Flag.withDescription("Offline player name; also the client's directory in .dev/clients.")),
   server: Flag.String("server").pipe(Flag.withDefault("localhost:25569"), Flag.withDescription("Server to join on start.")),
   showWindow: Flag.Boolean("show-window").pipe(Flag.withDefault(false), Flag.withDescription("Show the client's window. Hidden by default; the client plays the same.")),
   java: Flag.String("java").pipe(Flag.withDefault("java"), Flag.withDescription("Java executable (Java 25 for Minecraft 26).")),
-}, ({ name, server, showWindow, java }) =>
-  Effect.gen(function* () {
-    const path = yield* Path.Path;
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const root = path.resolve(import.meta.dirname, "../..");
-    const versions = yield* gradleProperties("fabric-runtime", ["minecraftVersion", "fabricLoaderVersion"]);
-    const mod = yield* buildClientRuntime(root);
-    const client = yield* prepareClient(root, {
-      name, server, minecraft: versions.minecraftVersion, fabricLoader: versions.fabricLoaderVersion, mods: [mod],
-    });
-    yield* Console.log(`Starting ${name} (Minecraft ${versions.minecraftVersion}), joining ${server}. Bundles: ${path.join(client.gameDir, "minekube/bundles")}`);
-    yield* spawner.exitCode(ChildProcess.make(java, ["-Xmx2G", ...client.args], {
-      cwd: client.gameDir, stdin: "ignore", stdout: "inherit", stderr: "inherit",
-      env: showWindow ? {} : { MINEKUBE_HIDE_WINDOW: "1" }, extendEnv: true,
-    }));
-  }),
+}, (options) =>
+  launchClient(options).pipe(
+    Effect.flatMap(({ handle }) => handle.exitCode),
+    Effect.scoped,
+  ),
 ).pipe(Command.withDescription("Run a Minecraft client with Fabric and the Minekube client runtime that joins the dev server as an offline player."));
 
 /** Builds the client runtime mod (`apps/fabric-runtime`) and returns its jar. */

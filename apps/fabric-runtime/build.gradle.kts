@@ -51,3 +51,23 @@ java {
 kotlin {
     compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_25)
 }
+
+// Types for bundles, from the client jar and the libraries its API exposes, like packages/paper from Paper's.
+val typegen: SourceSet = sourceSets.create("typegen")
+typegen.kotlin.srcDir("../runtime-core/src/typegen/kotlin")
+typegen.compileClasspath += sourceSets.main.get().compileClasspath
+typegen.runtimeClasspath += sourceSets.main.get().compileClasspath
+dependencies { "typegenImplementation"("org.ow2.asm:asm:9.9") }
+
+val typesOutput = rootProject.file("../../packages/minecraft/minecraft.d.ts")
+tasks.register<JavaExec>("generateTypes") {
+    val classpath = typegen.runtimeClasspath
+    this.classpath = classpath
+    mainClass.set("com.minekube.typegen.TypeGenKt")
+    val scanned = Regex("^(minecraft-merged-.*|brigadier-.*|joml-.*)\\.jar$")
+    argumentProviders.add(CommandLineArgumentProvider {
+        listOf(typesOutput.absolutePath) + classpath.files.filter { scanned.matches(it.name) }.map { it.absolutePath }
+    })
+    inputs.files(classpath)
+    outputs.file(typesOutput)
+}

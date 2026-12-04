@@ -23,10 +23,10 @@
   },
   "scripts": {
     "dev": "bun run --cwd apps/web dev",
-    "check": "tsc --noEmit",
+    "check": "tsc --noEmit && tsc --noEmit -p tsconfig.client.json",
     "build": "bun run --cwd apps/web build",
     "test": "bun test ./examples ./packages",
-    "test:e2e": "bun run --cwd apps/paper-runtime test:e2e"
+    "test:e2e": "bun test ./apps/paper-runtime/test/runtime.e2e.ts ./examples/launcher/launcher.e2e.ts"
   },
   "devDependencies": {
     "@types/bun": "1.4.5",

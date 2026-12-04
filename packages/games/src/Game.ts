@@ -1,7 +1,8 @@
 /// <reference types="@minekube/paper" />
-import { Cause, Context, Effect, Exit, Fiber, Layer, Scope } from "effect";
+import { Bundle } from "@minekube/runtime";
+import { Context, Effect, Layer, type Scope } from "effect";
 import { type Component, Renderer, Subscription, type View } from "effect/ui";
-import { currentHost, type EventPriority } from "./host.ts";
+import type { EventPriority, GameHost } from "./host.ts";
 import { Paper } from "./Paper.ts";
 import * as Recording from "./Recording.ts";
 import * as ServerHost from "./ServerHost.ts";
@@ -93,39 +94,10 @@ export const mount = <Name extends string, Props, Model, Msg, Events, R, V exten
     Effect.provide(Layer.mergeAll(Renderer.layer(ServerHost.host), Recording.layer)),
   ) as never;
 
-/** A game bundle's entry, as the runtime calls it. */
-export interface Game {
-  start(): void;
-  stop(): string | undefined;
-}
-
 /**
  * Defines a game from an Effect program. The program runs once per revision, until it ends or
  * the revision stops. Everything it acquires in its Scope (listeners, fibers, Layers) is
  * released when the revision stops.
  */
-export const make = <E>(program: Effect.Effect<unknown, E, Paper | Scope.Scope>): Game => {
-  let running: { readonly scope: Scope.Closeable; readonly fiber: Fiber.Fiber<unknown, unknown> } | undefined;
-  return {
-    start() {
-      const host = currentHost();
-      const scope = Effect.runSync(Scope.make());
-      const fiber = Effect.runFork(program.pipe(
-        Scope.provide(scope),
-        Effect.provideService(Paper, Paper.of({ host, server: host.getServer(), plugin: host.getPlugin() })),
-        Effect.catchCause((cause) =>
-          Cause.hasInterruptsOnly(cause) ? Effect.void : Effect.sync(() => host.report(Cause.pretty(cause)))
-        ),
-      ));
-      running = { scope, fiber };
-    },
-    stop() {
-      if (running === undefined) return undefined;
-      const { scope, fiber } = running;
-      running = undefined;
-      const exit = Effect.runSyncExit(Effect.andThen(Fiber.interrupt(fiber), Scope.close(scope, Exit.void)));
-      if (Exit.isFailure(exit)) currentHost().report(`stop: ${Cause.pretty(exit.cause)}`);
-      return undefined;
-    },
-  };
-};
+export const make = <E>(program: Effect.Effect<unknown, E, Paper | Scope.Scope>): Bundle.Bundle =>
+  Bundle.make((host: GameHost) => Context.make(Paper, Paper.of({ host, server: host.getServer(), plugin: host.getPlugin() })), program);

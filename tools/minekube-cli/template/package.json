@@ -19,5 +19,8 @@
     "oxlint": "1.94.0",
     "tsrs": "7.1.0-beta.tsrs3",
     "typescript": "7.0.2"
+  },
+  "overrides": {
+    "@minekube/runtime": "file:./vendor/minekube-runtime.tgz"
   }
 }

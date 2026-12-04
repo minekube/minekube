@@ -7,8 +7,14 @@
     "test": "bun test"
   },
   "dependencies": {
+    "@minekube/client": "workspace:*",
     "@minekube/games": "workspace:*",
-    "effect": "catalog:",
-    "@minekube/paper": "workspace:*"
+    "@minekube/minecraft": "workspace:*",
+    "@minekube/paper": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/platform-bun": "catalog:",
+    "@minekube/cli": "workspace:*"
   }
 }
