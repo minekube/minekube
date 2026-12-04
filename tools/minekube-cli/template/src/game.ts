@@ -1,5 +1,4 @@
-import { Game, Minecraft, Paper } from "@minekube/games";
-import { fromJava, toJava } from "@minekube/paper/schemas";
+import { fromJava, Game, Minecraft, Paper, toJava } from "@minekube/games";
 import { Effect } from "effect";
 import { View } from "effect/ui";
 import { Round, RoundMessage, ShowScore } from "./Round.ts";

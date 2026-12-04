@@ -53,8 +53,7 @@ export const Launcher = Component.define({
 ## The server half
 
 ```ts
-import { Game, Minecraft, Paper } from "@minekube/games";
-import { fromJava, toJava } from "@minekube/paper/schemas";
+import { fromJava, Game, Minecraft, Paper, toJava } from "@minekube/games";
 import { Effect, Layer } from "effect";
 import { View } from "effect/ui";
 import { Launch, Launcher, LauncherMessage /* … */ } from "./Launcher.ts";

@@ -19,8 +19,8 @@ Why the platform works this way: [docs/runtime.md](../../../docs/runtime.md). Pr
 | Path | Is | Owns |
 |---|---|---|
 | `apps/paper-runtime` | Paper plugin (Kotlin) and the generator (`src/typegen`) | GraalJS hosting, bundle load and swap, listener and task ownership, threading, host access; `generateTypes` |
-| `packages/paper` | generated, never edited | `paper.d.ts` (types), `schemas.ts` (Effect Schemas, `fromJava`, `toJava`) |
-| `packages/games` | the SDK games import | `Game`, `Minecraft`, `Paper`, `Recording`, `ServerHost`, the `prelude` (Web globals), `testing` |
+| `packages/paper` | generated, never edited | `paper.d.ts` (types), `schemas.ts` (data only: Effect Schemas and the `Conversions` table) |
+| `packages/games` | the SDK games import | `Game`, `Minecraft`, `Paper`, `Recording`, `ServerHost`, `fromJava`/`toJava` (generic, driven by `Conversions`), the `prelude` (Web globals), `testing` |
 | `tools/minekube-cli` | `mk` | `server`, `dev`, `init`, `check`; devtools relay, RCON, status ping; `template/` for new projects, including the public skill |
 | `examples/*` | reference games | each one is a complete, tested game with recordings |
 | `apps/paper-runtime/test` | runtime contract tests | the probe game and `runtime.e2e.ts` |
@@ -47,7 +47,7 @@ Before starting a server, check whether 25569 is listening. Restart only for a n
 
 **Runtime (`apps/paper-runtime`).** Mechanism only (see its `AGENTS.md`). A change is a guarantee for every game: add a case to `test/runtime.e2e.ts` that shows it, with the probe game as the only game. After a new jar, restart the dev server and run `bun run test:e2e`.
 
-**Generator (`src/typegen`).** Change the generator, never `packages/paper`. Regenerate and commit both files; CI fails on drift. Value types get Schemas by kind: `UUID`, enums (constant names), registry types (their key, found through the `RegistryKey` fields; converted with the server's registry). A missing one belongs here, generated for every type of its kind; `runtime.e2e.ts` checks the conversions on the server. Never add a handwritten Schema for a Paper type to the SDK or a game.
+**Generator (`src/typegen`).** Change the generator, never `packages/paper`. Regenerate and commit both files; CI fails on drift. Value types get Schemas by kind: `UUID`, enums (constant names), registry types (their key, found through the `RegistryKey` fields; converted with the server's registry). The generator emits data only: Schemas and a `Conversions` table. The conversion code is generic TypeScript in `packages/games/src/Values.ts`; never write TypeScript logic into the generator's output. A missing Schema belongs here, generated for every type of its kind; `runtime.e2e.ts` checks the conversions on the server. Never add a handwritten Schema for a Paper type to the SDK or a game.
 
 **SDK (`packages/games`).** Keep it small and close to Effect UI. A missing Web global goes into the `prelude`, backed by the JDK, for every game. Anything a game sees changes the public skill.
 

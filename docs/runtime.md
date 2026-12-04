@@ -80,7 +80,7 @@ Ein Game, das getestet und abgespielt werden soll, besteht aus zwei Hälften. Ef
 | Server | [`game.ts`](../examples/launcher/src/game.ts) | `Minecraft.component(logic).make({ subscriptions })`: Paper-Events werden mit `Game.event` zu Messages, Commands rufen Paper direkt auf (`toLayer`). | Server |
 
 - **Events im selben Tick.** `Game.event` ist eine `Subscription.direct`. Paper liefert das Event, `update` läuft synchron, und die Commands laufen bis zu ihrem ersten Warten, bevor Paper weitermacht. `cancel: true` bricht das Event ab, sobald daraus eine Message wird.
-- **Daten aus der API.** Messages und Command-Argumente sind Daten. Ihre Schemas für Java-Werte erzeugt der Typgenerator aus den JARs ([`@minekube/paper/schemas`](../packages/paper/schemas.ts)): `java.util.UUID` als geprüfter, gebrandeter String, jedes Enum als Literal-Union und jeder Registry-Typ (`Sound`, `Biome`, …) als sein Schlüssel. `fromJava` und `toJava` übersetzen an der Grenze. Kein handgeschriebenes Schema für Paper-Typen.
+- **Daten aus der API.** Messages und Command-Argumente sind Daten. Ihre Schemas für Java-Werte erzeugt der Typgenerator aus den JARs ([`@minekube/paper/schemas`](../packages/paper/schemas.ts)): `java.util.UUID` als geprüfter, gebrandeter String, jedes Enum als Literal-Union und jeder Registry-Typ (`Sound`, `Biome`, …) als sein Schlüssel. `fromJava` und `toJava` aus `@minekube/games` übersetzen an der Grenze, generisch anhand einer ebenfalls generierten Tabelle. Kein handgeschriebenes Schema für Paper-Typen, und keine Logik im generierten Code.
 - **`Minecraft` ist ein Effect-UI-Vokabular** (`Component.withElements`). Der Host-Marker ist `Paper`. Menüs, Sidebar und Bossbar kommen als Tags dazu.
 
 ## Testen, Aufnehmen, Nachvollziehen

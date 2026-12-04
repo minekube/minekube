@@ -1,5 +1,4 @@
-import { Game, Paper } from "@minekube/games";
-import { fromJava, toJava } from "@minekube/paper/schemas";
+import { fromJava, Game, Paper, toJava } from "@minekube/games";
 import { Effect } from "effect";
 
 // A game that reports what the runtime does for it: which revision answers, on which thread,

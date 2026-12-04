@@ -30,7 +30,7 @@ Messages, Models, and Command args are data. For Java values, use the generated 
 | every enum of the scanned jars (`org.bukkit.Material`, `org.bukkit.Particle`, `org.bukkit.GameMode`, …) | `Schemas["org.bukkit.Material"]` | union of the constant names |
 | every registry type that is not an enum (`org.bukkit.Sound`, `org.bukkit.block.Biome`, `org.bukkit.enchantments.Enchantment`, …) | `Schemas["org.bukkit.Sound"]` | its key, such as `minecraft:entity.player.levelup`, branded by class |
 
-`fromJava(className, value)` turns a Java value into its data form for a message; `toJava(className, data)` turns it back inside a Command. Registry types look their keys up in the server's registry, so convert them in `game.ts`, not in the rules. `Schemas[...].make(...)` builds checked values in tests.
+`fromJava(className, value)` from `@minekube/games` turns a Java value into its data form for a message; `toJava(className, data)` turns it back inside a Command. Registry types look their keys up in the server's registry, so convert them in `game.ts`, not in the rules. `Schemas[...].make(...)` builds checked values in tests.
 
 If a Java type you want in a message has no Schema, report it to Minekube.
 
