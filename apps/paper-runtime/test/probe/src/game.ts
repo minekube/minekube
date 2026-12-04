@@ -81,6 +81,13 @@ export default Game.make(Effect.gen(function* () {
       const command = event.getCommand();
       if (!command.startsWith("probe")) return;
       event.setCancelled(true);
+      // A timer that holds the server thread for 15 ms, to show how the runtime reports a slow call.
+      if (command === "probe-slow") {
+        setTimeout(() => {
+          const end = Date.now() + 15;
+          while (Date.now() < end) {}
+        }, 0);
+      }
       event.getSender().sendMessage(command === "probe-mounted" ? `mounted=${mounted}` : report());
     }));
   yield* Effect.forkScoped(Game.mount(ProbeCounter, {}).pipe(Effect.provide(counterCommands)));

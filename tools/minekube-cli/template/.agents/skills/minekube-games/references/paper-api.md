@@ -60,7 +60,7 @@ If a Java type you want in a message has no Schema, report it to Minekube.
 
 - Game code runs only on the server thread. Events Paper fires on another thread (the status ping, async chat, pre-login) wait for the server thread and are skipped, with a warning, if it does not answer within a second.
 - `setTimeout` and `setInterval` run on server ticks (50 ms resolution). `setImmediate` and `queueMicrotask` run before control returns to Paper. Effect's `Schedule` and `Effect.sleep` use these.
-- Every handler, Command start, and task the runtime calls is timed; above 10 ms the server logs `<game> <label> took N ms`. Keep work per tick small, and move heavy work out of the tick.
+- Every handler, Command start, and task the runtime calls is timed; above 10 ms the server logs `<game> <label> took N ms`, with the label's usual time and whether it was a cold first call. Keep work per tick small, and move heavy work out of the tick.
 
 ## Other globals
 

@@ -12,6 +12,11 @@ export interface Host {
   getId(): string;
   getRevision(): string;
   getPreviousState(): string | null;
+  /**
+   * The world's game time in ticks: the clock a server and its clients share, since the server counts
+   * it and sends it to every client. Null while there is no world (a client in its menus).
+   */
+  getGameTime(): number | null;
   /** Runs `task` after `delayTicks` platform ticks, then every `periodTicks` when it is positive. */
   schedule(delayTicks: number, periodTicks: number, task: () => void): Subscription;
   log(message: string): void;

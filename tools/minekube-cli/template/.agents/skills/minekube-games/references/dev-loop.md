@@ -23,7 +23,7 @@
 | `<path> failed in <phase>: <cause>` (red, in chat) | A component failed in `update`, a Command, a Subscription, or `init`. It is in the recording as `Failed` too. | Look it up in the devtools with `get_chain`. |
 | `<id>: the game failed and started over from init (restart <n>)` | The line above it says what failed. The game runs again with a fresh Model. | Fix the bug; the recording shows the entries before the failure. |
 | `<id>: the game failed more than 3 times in a minute and stays off until its next revision` | The game fails right away, often in `init`. | Fix it and save; the next revision starts it. |
-| `[<id>] <label> took N ms on the main thread` | A handler or task held the server tick over 10 ms. `(first call, warming up)` marks a revision's first call of that kind, which runs cold. | Repeat and measure; split or move the work if it stays. |
+| `[<id>] <label> took N ms on the main thread (...)` | A handler or task held the server tick over 10 ms. The parentheses say what explains it: `first call in this revision, cold`; `usually M ms`, the label's median, so a call far above it is a one-off (a code path running for the first time, a hiccup); the garbage collection pauses inside it; and `revision N s old` while a new revision's code still runs cold. | A first call or a one-off early in a revision: repeat it. A call near its usual time is slow work: split it or move it out of the tick. |
 | `[<id>] <label> skipped: the main thread did not answer within a second` | An event from another thread could not reach the game. | The server is overloaded or blocked. |
 
 ## When the types are wrong

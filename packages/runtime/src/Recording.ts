@@ -21,7 +21,8 @@ export const kept = 50;
 
 /**
  * Records a bundle's message log to `<directory>/<bundle>/<start>-<revision>.ndjson`, one Wire
- * frame per line. The same file is the replay input for `Story.fromLog` and the live feed
+ * frame per line. Every entry also carries `tick`, the world's game time when it happened, the clock
+ * the server and its clients share (see `Host.getGameTime`); Wire decoders ignore it. The same file is the replay input for `Story.fromLog` and the live feed
  * `mk server` streams to the Effect UI devtools.
  *
  * Entries are encoded when they are logged and written once per tick, off the event path, and
@@ -80,7 +81,8 @@ export const layer = ({ host, directory: recordings, wireHost }: Options): Layer
       return {
         enabled: true,
         record: (entry) => {
-          pending.push(JSON.stringify(encoder.encode(entry)));
+          const tick = host.getGameTime();
+          pending.push(JSON.stringify(tick === null ? encoder.encode(entry) : { ...encoder.encode(entry), tick }));
           // A failed instance shows its fallback silently; tell the developer in chat and the log.
           if (entry._tag === "Failed") host.report(`${entry.path} failed in ${entry.in}: ${Cause.pretty(entry.cause)}`);
         },

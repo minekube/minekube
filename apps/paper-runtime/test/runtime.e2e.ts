@@ -87,6 +87,16 @@ describe("Paper runtime", () => {
       expect(yield* status).toBe(expected(next));
     })));
 
+  test("a slow call is reported with the usual time of its kind, not as warming up", () =>
+    run(Effect.gen(function* () {
+      const before = (yield* log).length;
+      yield* send("probe-slow");
+      const after = yield* logged(before, `[${id}] scheduled task took`);
+      const line = after.slice(before).split("\n").find((line) => line.includes(`[${id}] scheduled task took`)) ?? "";
+      expect(line).toMatch(/took \d+\.\d ms on the main thread \(usually (under 0\.1|\d+\.\d) ms/);
+      expect(line).not.toContain("first call");
+    })));
+
   test("a defect in a Command is reported and restarts the game instead of ending it", () =>
     run(Effect.gen(function* () {
       yield* send("probe-ask");

@@ -19,6 +19,7 @@ import java.util.concurrent.TimeoutException
 class GameHost internal constructor(private val runtime: MinekubeGames, id: String) : Host(id, runtime.logger, runtime::notify) {
     val plugin: Plugin get() = runtime
     val server: Server get() = runtime.server
+    override val gameTime: Long? get() = runtime.server.worlds.firstOrNull()?.gameTime
 
     /** Calls [handler] for each [eventClass] event on the server thread until the subscription closes. */
     fun listen(eventClass: String, priority: String, ignoreCancelled: Boolean, handler: Value): Subscription {

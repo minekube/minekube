@@ -11,6 +11,7 @@ import org.graalvm.polyglot.Value
  */
 class ClientHost internal constructor(private val runtime: MinekubeClient, id: String) : Host(id, runtime.logger, runtime::notify) {
     val client: Minecraft get() = Minecraft.getInstance()
+    override val gameTime: Long? get() = client.level?.gameTime
 
     private class Task(var remaining: Long, val period: Long, val run: Value)
     private val tasks = mutableListOf<Task>()
