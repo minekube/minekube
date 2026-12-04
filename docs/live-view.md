@@ -31,7 +31,7 @@ Jede Minecraft-Version soll ohne Handarbeit laufen:
 
 - **Was in den Assets steht, liest der Browser zur Laufzeit aus dem JAR**: welche Blöcke es gibt, ihre Modelle und Rotationen, welche Texturen in den Atlas gehören (`atlases/blocks.json`), Animationen, Colormaps. Auch die Render-Schicht (fest, ausgeschnitten, durchscheinend) steht seit 26.x nicht mehr in einer Liste im Code: Der Client bestimmt sie aus den Pixeln im UV-Bereich und `force_translucent`.
 - **Was nur im Spielcode steckt, berechnet der echte Client und schickt es im Weltstrom mit**: Tönung (Biome, Rotstein), Zustände als Namen statt als IDs. Keine Tabellen wie in [minecraft-web-client](https://github.com/zardoy/minecraft-web-client), dessen Tönungen aus 1.16 stammen.
-- **Die Backregeln folgen benannten Client-Klassen** (`FaceBakery`, `BlockModelRotation`, `BlockMath`, `CuboidRotation`, `VariantSelector`, `KeyValueCondition`). Ein Orakel prüft sie: Ein Client-Bundle schreibt die gebackenen Quads des echten Clients für jeden Blockzustand, `packages/view/test/models.e2e.ts` vergleicht sie mit unseren. Nach einem Update nennt der Test jeden Zustand, der anders backt. Stand 26.3: alle 35.723 Zustände gleich.
+- **Die Backregeln folgen benannten Client-Klassen** (`FaceBakery`, `BlockModelRotation`, `BlockMath`, `CuboidRotation`, `VariantSelector`, `KeyValueCondition`). Ein Orakel prüft sie: Ein Client-Bundle schreibt die gebackenen Quads des echten Clients für jeden Blockzustand, `packages/view/test/models.e2e.ts` vergleicht sie mit unseren. Nach einem Update nennt der Test jeden Zustand, der anders backt. Es prüft auch jede Blocktextur: dekodierte Pixel, Transparenz, Animationsframes und alle Mip-Stufen. Stand 26.3: alle 35.723 Zustände und alle 1.300 Texturen gleich.
 
 ## Datenweg
 
@@ -91,7 +91,7 @@ Ein eigenes, versioniertes Format mit Effect Schema, binär übertragen (`HttpAp
 
 ## Schritte
 
-1. Assets im Browser: Version wählen, JAR-Verzeichnis per Range lesen, Blockstates, Modelle und Texturen laden, Atlas bauen. Eine Testseite zeigt jeden Block einzeln, gegen Screenshots aus dem echten Client geprüft. Erledigt: Laden (`Mojang`, `Zip`, `Assets`) und Backen (`BlockState`, `Model`), gegen das Orakel geprüft. Offen: Atlas, Testseite.
+1. Assets im Browser: Version wählen, JAR-Verzeichnis per Range lesen, Blockstates, Modelle und Texturen laden, Atlas bauen. Eine Testseite zeigt jeden Block einzeln, gegen Screenshots aus dem echten Client geprüft. Erledigt: Laden (`Mojang`, `Zip`, `Assets`), Backen (`BlockState`, `Model`), Texturen samt Mip-Stufen und Render-Schicht (`Png`, `Sprite`, `Atlas`), alles gegen das Orakel geprüft; `/blocks` in `apps/web` zeichnet jeden Block mit vgpu. Offen: Vergleich mit einem Screenshot aus dem Client (Blöcke frei in der Luft, gleiche Kamera), Lichtkarte und Nebel wie `terrain.vsh`.
 2. Weltstrom-Schema und Kamera-Bundle im Client; der Daemon reicht den Strom durch.
 3. Section-Renderer mit Licht und Tönung; die Launcher-Welt im Browser neben einem Screenshot aus dem Client.
 4. Entities und Spieler, Folgen und Fliegen.
