@@ -1,18 +1,55 @@
-import { fromJava, Game, Jvm, Paper, toJava } from "@minekube/games";
-import { Cause, Effect, Exit } from "effect";
+import { fromJava, Game, Jvm, Minecraft, Paper, toJava } from "@minekube/games";
+import { Cause, Effect, Exit, Layer, Schema } from "effect";
+import { Command, Component, UiSchema, View } from "effect/ui";
 
 // A game that reports what the runtime does for it: which revision answers, on which thread,
 // whether a JS number reached a `float` parameter, and how Java exceptions and resources reach Effect.
 // Used by runtime.e2e.ts, never by players.
 const Bukkit = Java.type("org.bukkit.Bukkit");
 const Color = Java.type("org.bukkit.Color");
-const Component = Java.type("net.kyori.adventure.text.Component");
+const Text = Java.type("net.kyori.adventure.text.Component");
 const DustOptions = Java.type("org.bukkit.Particle$DustOptions");
 const FileAlreadyExistsException = Java.type("java.nio.file.FileAlreadyExistsException");
 const Files = Java.type("java.nio.file.Files");
+const Paths = Java.type("java.nio.file.Paths");
 const Sound = Java.type("org.bukkit.Sound");
 
 const dust = new DustOptions(Color.RED, 1.4).getSize().toFixed(1);
+
+// A mounted component, to show what a defect in a Command does to a running game.
+const CounterMessage = UiSchema.TaggedEnum({ Asked: {}, Crashed: {} });
+class Seen extends Command.Service<Seen>()("probe/Seen", { args: { count: Schema.Int } }) {}
+class Crash extends Command.Service<Crash>()("probe/Crash", {}) {}
+const Counter = Component.define({
+  name: "ProbeCounter",
+  model: Schema.Struct({ count: Schema.Int }),
+  message: CounterMessage,
+}).logic({
+  init: ($) => $.set({ count: 0 }),
+  update: {
+    Asked: ($) => $.evolve({ count: $.model.count + 1 }).run(Seen.make({ count: $.model.count + 1 })),
+    Crashed: ($) => $.run(Crash.make()),
+  },
+});
+let mounted = 0;
+const counterCommands = Layer.mergeAll(
+  Seen.toLayer(Effect.succeed(({ count }) => Effect.sync(() => {
+    mounted = count;
+  }))),
+  // A bug in a Command: Java throws an unchecked exception.
+  Crash.toLayer(Effect.succeed(() => Effect.sync(() => {
+    Paths.get("\u0000");
+  }))),
+);
+const ProbeCounter = Minecraft.component(Counter).make({
+  subscriptions: () => [
+    Game.event("org.bukkit.event.server.RemoteServerCommandEvent", (event) => {
+      const command = event.getCommand();
+      return command === "probe-ask" ? CounterMessage.Asked() : command === "probe-crash" ? CounterMessage.Crashed() : undefined;
+    }),
+  ],
+  view: () => View.text(""),
+});
 
 export default Game.make(Effect.gen(function* () {
   const { host, plugin } = yield* Paper;
@@ -41,12 +78,14 @@ export default Game.make(Effect.gen(function* () {
 
   yield* Game.on("org.bukkit.event.server.RemoteServerCommandEvent", (event) =>
     Effect.sync(() => {
-      if (event.getCommand() !== "probe") return;
+      const command = event.getCommand();
+      if (!command.startsWith("probe")) return;
       event.setCancelled(true);
-      event.getSender().sendMessage(report());
+      event.getSender().sendMessage(command === "probe-mounted" ? `mounted=${mounted}` : report());
     }));
+  yield* Effect.forkScoped(Game.mount(ProbeCounter, {}).pipe(Effect.provide(counterCommands)));
 
   // Paper pings on a network thread; the runtime must still run this on the server thread.
   yield* Game.on("com.destroystokyo.paper.event.server.PaperServerListPingEvent", (event) =>
-    Effect.sync(() => event.motd(Component.text(report()))));
+    Effect.sync(() => event.motd(Text.text(report()))));
 }));

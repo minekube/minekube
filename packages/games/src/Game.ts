@@ -1,11 +1,12 @@
 /// <reference types="@minekube/paper" />
 import { Bundle } from "@minekube/runtime";
 import { Context, Effect, Layer, type Scope } from "effect";
-import { type Component, Renderer, Subscription, type View } from "effect/ui";
+import { type Component, Renderer, Subscription } from "effect/ui";
 import type { EventPriority, GameHost } from "./host.ts";
 import { Paper } from "./Paper.ts";
 import * as Recording from "./Recording.ts";
 import * as ServerHost from "./ServerHost.ts";
+import * as Supervisor from "./Supervisor.ts";
 
 /** Any event class the server can register a listener for, by its binary Java name. */
 export type EventName = keyof JavaEvents;
@@ -85,13 +86,14 @@ export const event = <K extends EventName, Msg>(
 /**
  * Mounts an Effect UI component as the game, with its message log recorded (see `Recording`).
  * Runs until the revision stops; then the component unmounts and the recording is completed.
+ * A game that fails starts over from `init` and the failure is reported (see `Supervisor`).
  */
-export const mount = <Name extends string, Props, Model, Msg, Events, R, V extends View.Elements>(
-  root: Component.Members<Name, Props, Model, Msg, Events, R, V, any>,
-  props: Component.PropsInput<Props, never, never>,
+export const mount = <Props, Events, R>(
+  game: Component.Mountable<Props, Events, R>,
+  props: Props,
 ): Effect.Effect<never, never, Exclude<R, Renderer.Renderer> | Paper> =>
-  Effect.scoped(Effect.andThen(Renderer.mount(root, props, ServerHost.container()), Effect.never)).pipe(
-    Effect.provide(Layer.mergeAll(Renderer.layer(ServerHost.host), Recording.layer)),
+  Effect.scoped(Effect.andThen(Renderer.mount(Supervisor.around(game, props), {}, ServerHost.container()), Effect.never)).pipe(
+    Effect.provide(Layer.mergeAll(Renderer.layer(ServerHost.host), Recording.layer, Supervisor.reportRestart)),
   ) as never;
 
 /**

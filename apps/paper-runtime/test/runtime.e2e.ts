@@ -32,12 +32,13 @@ const log = Effect.flatMap(setup, ({ server }) => Effect.flatMap(FileSystem.File
 /** The server's MOTD, which the probe sets from an event Paper fires off the server thread. */
 const status = motd("127.0.0.1", 25569);
 
-/** Asks the probe over RCON until `accept` holds, for up to five seconds. */
-const ask = (accept: (reply: string) => boolean) =>
-  Effect.flatMap(setup, ({ target }) => rcon(target, "probe")).pipe(
+/** Sends `command` to the probe over RCON until its reply satisfies `accept`, for up to five seconds. */
+const send = (command: string, accept: (reply: string) => boolean = () => true) =>
+  Effect.flatMap(setup, ({ target }) => rcon(target, command)).pipe(
     Effect.filterOrFail(accept, (reply) => new Unexpected({ message: `unexpected reply: ${JSON.stringify(reply)}` })),
     Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 50 }),
   );
+const ask = (accept: (reply: string) => boolean) => send("probe", accept);
 
 /** Waits until the log, past `offset`, contains `text`, for up to five seconds. */
 const logged = (offset: number, text: string) =>
@@ -84,6 +85,30 @@ describe("Paper runtime", () => {
     run(Effect.gen(function* () {
       const { next } = yield* setup;
       expect(yield* status).toBe(expected(next));
+    })));
+
+  test("a defect in a Command is reported and restarts the game instead of ending it", () =>
+    run(Effect.gen(function* () {
+      yield* send("probe-ask");
+      yield* send("probe-ask");
+      expect(yield* send("probe-mounted", (reply) => reply === "mounted=2")).toBe("mounted=2");
+      const before = (yield* log).length;
+      yield* send("probe-crash");
+      yield* logged(before, "InvalidPathException");
+      yield* send("probe-ask");
+      // The game runs again, from its init: one ask since the restart.
+      expect(yield* send("probe-mounted", (reply) => reply === "mounted=1")).toBe("mounted=1");
+    })));
+
+  test("a game that keeps failing stays off instead of restarting in a loop", () =>
+    run(Effect.gen(function* () {
+      const before = (yield* log).length;
+      for (let crash = 0; crash < 3; crash++) yield* send("probe-crash"); // four failures within a minute
+      yield* logged(before, "stays off until its next revision");
+      yield* send("probe-ask");
+      yield* send("probe-ask");
+      // No game answers the asks: the last count stands.
+      expect(yield* send("probe-mounted")).toBe("mounted=1");
     })));
 
   test("deleting the bundle uninstalls the game and its listeners", () =>

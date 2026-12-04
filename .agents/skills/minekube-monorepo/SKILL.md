@@ -23,7 +23,7 @@ Why the platform works this way: [docs/runtime.md](../../../docs/runtime.md). Pr
 | `apps/fabric-runtime` | Fabric client mod | `ClientHost`: the client, tick-based scheduler; `generateTypes` into `packages/minecraft` |
 | `packages/paper`, `packages/minecraft` | generated, never edited | types (`paper.d.ts`, `minecraft.d.ts`), the `Java` global (`index.d.ts`), `schemas.ts` (data only) |
 | `packages/runtime` | what every runtime gives a bundle | `Host`, `Bundle.make` (the lifecycle), the `prelude` (Web globals) |
-| `packages/games` | the SDK games import | `Game`, `Minecraft`, `Paper`, `Recording`, `ServerHost`, `fromJava`/`toJava` (generic, driven by `Conversions`), `testing` |
+| `packages/games` | the SDK games import | `Game`, `Minecraft`, `Paper`, `Recording`, `ServerHost`, `Supervisor` (restarts a failed game), `fromJava`/`toJava` (generic, driven by `Conversions`), `testing` |
 | `packages/client` | the SDK client bundles import | `Client` (the Minecraft client as a service), `make` |
 | `tools/minekube-cli` | `mk` | `server`, `dev`, `client`, `init`, `check`; devtools relay, RCON, status ping; `template/` for new projects, including the public skill |
 | `examples/*` | reference games | each one is a complete, tested game with recordings |

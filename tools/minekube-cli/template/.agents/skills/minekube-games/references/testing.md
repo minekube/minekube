@@ -45,6 +45,7 @@ expect(replay.divergence).toBeUndefined();
 expect(replay.replayed).toBeGreaterThan(0);
 ```
 
+- A recording holds one instance per start of the game: `/Minekube/<Name>[0]`, and `[1]` after a restart. `Story.fromLog` replays the first; pass `{ path }` for another.
 - Keep a recording that shows the behavior in `recordings/`, and replay every file there in a test. Pick one with `Update` entries: a revision nobody played only has `Mounted`.
 - A divergence names the first message whose `update` produced another Model or other Commands. If the rule change was intended, record a new session and replace the file. Never edit a recording by hand.
 - A divergence on an unchanged rule means `update` read something outside its arguments (the clock, a random number, a global). Move it into a Command or the message.

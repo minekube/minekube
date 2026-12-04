@@ -110,3 +110,9 @@ export default Game.make(Game.mount(LauncherGame, {}).pipe(Effect.provide(Comman
 - `Game.make(program)` runs the program once per revision, until the revision stops. `Game.mount` keeps a component mounted until then.
 - On a reload, the old revision's component unmounts, its Subscriptions, Commands, and Layers close, its recording ends, and only then does the new revision start, with a fresh Model from `init`. World changes (blocks, entities) persist, so make `init` idempotent (place the sign only if it isn't there).
 - A Command that runs over time (a particle trail with `Effect.repeat`) is interrupted when the revision stops.
+
+## Failures
+
+- A bug in the game (a defect in `update`, a Command, or a Subscription, such as a Java exception) fails the component. `Game.mount` then starts the game over from `init`, as on a reload, and reports it. A game that fails more than 3 times in a minute stays off until its next revision. Its instance path in recordings and the devtools is `/Minekube/<Name>[<restart>]`.
+- Every child component is a failure boundary of its own: when it fails, it shows its `fallback` and the parent hears of it through `onFailure`, while the rest of the game keeps running. Give per-player or per-arena state its own child, so one player's bug does not restart everyone's round. Restart a failed child by changing its key.
+- Expected failures are not bugs: a checked Java exception through `Jvm.attempt` is a typed failure. Handle it inside the Command with `Effect.catch`. When the rules must react, declare a Schema `error` on the Command, map the Java exception to it, and turn it into a message with `match`.
