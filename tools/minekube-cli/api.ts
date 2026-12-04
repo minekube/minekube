@@ -1,0 +1,90 @@
+import { Schema } from "effect";
+import { HttpApi, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiSchema } from "effect/http-api";
+import { MessageLog } from "effect/ui";
+
+/**
+ * The Minekube daemon's API (`mk daemon`): Minecraft clients with the Minekube client runtime, the
+ * bundles they run, and what happens in them, as Server-Sent Events. `mk client` and the player-view
+ * tests use it through `HttpApiClient`; anything else through the OpenAPI document at `/openapi.json`.
+ */
+
+/** A player name, which is also the client's directory: 3 to 16 letters, digits or underscores. */
+export const ClientName = Schema.String.check(Schema.isPattern(/^\w{3,16}$/));
+/** A bundle id, which is also its file name: lowercase letters, digits and dashes. */
+export const BundleId = Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]*$/));
+
+export const ClientState = Schema.Literals(["starting", "running", "exited", "failed"]);
+
+export const Client = Schema.Struct({
+  name: ClientName,
+  /** The server it joins on start, `host:port`. */
+  server: Schema.String,
+  state: ClientState,
+  /** The process exit code once `exited`. */
+  exitCode: Schema.NullOr(Schema.Int),
+  /** Why it `failed` to start. */
+  message: Schema.NullOr(Schema.String),
+  /** Its game directory on the daemon's machine: logs, recordings, bundles. */
+  directory: Schema.String,
+});
+export type Client = typeof Client.Type;
+
+export const CreateClient = Schema.Struct({
+  name: ClientName,
+  server: Schema.String,
+  showWindow: Schema.optional(Schema.Boolean),
+  /** Bundles to run, by id, replacing the ones the client had. Omitted, it keeps them. */
+  bundles: Schema.optional(Schema.Record(BundleId, Schema.String)),
+});
+export type CreateClient = typeof CreateClient.Type;
+
+/** What happens in a client: its state, its log, and its bundles' recordings, frame by frame. */
+export const ClientEvent = Schema.Union([
+  Schema.TaggedStruct("State", { state: ClientState, exitCode: Schema.NullOr(Schema.Int), message: Schema.NullOr(Schema.String) }),
+  Schema.TaggedStruct("Log", { line: Schema.String }),
+  Schema.TaggedStruct("Recorded", { bundle: Schema.String, frame: MessageLog.Wire }),
+]);
+export type ClientEvent = typeof ClientEvent.Type;
+
+export class ClientNotFound extends HttpApiError.Problem<ClientNotFound>()("ClientNotFound", {
+  type: "https://minekube.com/problems/client-not-found",
+  status: 404,
+  title: "The daemon runs no client with this name.",
+}, { name: Schema.String }) {}
+
+export class ClientExists extends HttpApiError.Problem<ClientExists>()("ClientExists", {
+  type: "https://minekube.com/problems/client-exists",
+  status: 409,
+  title: "A client with this name is already starting or running.",
+}, { name: Schema.String }) {}
+
+const name = { name: ClientName };
+
+export class Clients extends HttpApiGroup.make("clients")
+  .add(HttpApiEndpoint.get("list", "/clients", { success: Schema.Array(Client) }))
+  .add(HttpApiEndpoint.post("create", "/clients", {
+    payload: CreateClient,
+    success: Client.pipe(HttpApiSchema.status(201)),
+    error: ClientExists,
+  }))
+  .add(HttpApiEndpoint.get("get", "/clients/:name", { params: name, success: Client, error: ClientNotFound }))
+  .add(HttpApiEndpoint.delete("remove", "/clients/:name", { params: name, error: ClientNotFound }))
+  .add(HttpApiEndpoint.get("events", "/clients/:name/events", {
+    params: name,
+    success: HttpApiSchema.StreamSse({ data: ClientEvent, keepAlive: "15 seconds" }),
+    error: ClientNotFound,
+  })) {}
+
+export class Bundles extends HttpApiGroup.make("bundles")
+  .add(HttpApiEndpoint.get("list", "/clients/:name/bundles", { params: name, success: Schema.Array(BundleId), error: ClientNotFound }))
+  .add(HttpApiEndpoint.put("install", "/clients/:name/bundles/:bundle", {
+    params: { ...name, bundle: BundleId },
+    payload: Schema.String.pipe(HttpApiSchema.asText({ contentType: "text/javascript" })),
+    error: ClientNotFound,
+  }))
+  .add(HttpApiEndpoint.delete("uninstall", "/clients/:name/bundles/:bundle", { params: { ...name, bundle: BundleId }, error: ClientNotFound })) {}
+
+export class Api extends HttpApi.make("minekube").add(Clients, Bundles) {}
+
+/** Where `mk daemon` listens by default. Loopback only. */
+export const defaultDaemon = "http://127.0.0.1:4775";

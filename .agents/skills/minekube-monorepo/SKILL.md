@@ -25,7 +25,7 @@ Why the platform works this way: [docs/runtime.md](../../../docs/runtime.md). Pr
 | `packages/runtime` | what every runtime gives a bundle | `Host`, `Bundle.make` (the lifecycle), `Jvm`, `Mount.mount` (a component under the `Supervisor`, which restarts it on failure, recorded by `Recording`, on the `Tree` host), `testing` (`decodeRecording`), the `prelude` (Web globals) |
 | `packages/games` | the SDK games import | `Game` (`Game.mount` is `Mount.mount` with the server's vocabulary and recordings), `Minecraft`, `Paper`, `fromJava`/`toJava` (generic, driven by `Conversions`), `testing` |
 | `packages/client` | the SDK client bundles import | `Client` (the Minecraft client as a service), `make`, `component` and `mount` (recorded to `<game dir>/minekube/recordings`) |
-| `tools/minekube-cli` | `mk` | `server`, `dev`, `client`, `init`, `check`; devtools relay, RCON, status ping; `template/` for new projects, including the public skill |
+| `tools/minekube-cli` | `mk` | `server`, `dev`, `daemon` (its API in `api.ts`), `client`, `init`, `check`; devtools relay, RCON, status ping; `template/` for new projects, including the public skill |
 | `examples/*` | reference games | each one is a complete, tested game with recordings |
 | `apps/paper-runtime/test` | runtime contract tests | the probe game and `runtime.e2e.ts` |
 | `examples/*/client`, `examples/*/*.e2e.ts` | player-view tests | a client bundle that plays the game, and the test that runs it in a real client |
@@ -42,9 +42,10 @@ Why the platform works this way: [docs/runtime.md](../../../docs/runtime.md). Pr
 | `mk dev examples/<game>` | Installs and watches a game and the SDK sources. |
 | `./gradlew jar generateTypes` in `apps/paper-runtime` | Builds the plugin and regenerates `packages/paper`. Use the `mise` Java (GraalVM). |
 | `./gradlew build generateTypes` in `apps/fabric-runtime` | Builds the client mod and regenerates `packages/minecraft`. |
-| `mk client [--name Bot] [--show-window]` | A Minecraft client with Fabric and the client runtime, joining the dev server as an offline player. Window hidden by default. Bundles go in `.dev/clients/<name>/minekube/bundles`. |
+| `mk daemon` | The Minekube daemon on 127.0.0.1:4775: an `HttpApi` (`tools/minekube-cli/api.ts`) that starts clients, installs their bundles and streams their state, log and recordings as SSE. OpenAPI at `/openapi.json`, reference at `/docs`. |
+| `mk client [--name Bot] [--show-window]` | A client in the daemon: Fabric and the client runtime, joining the dev server as an offline player, window hidden by default. Prints its events; stopping the command stops the client. Bundles go in `.dev/clients/<name>/minekube/bundles`. |
 | `bun run check` | Typecheck: the server program, then client bundles (`tsconfig.client.json`; the two `Java` globals can't share a program). |
-| `bun run test` | Stories and recording replays of `examples` and `packages`. Runs in CI, with a project fresh from `mk init`. |
+| `bun run test` | Stories and recording replays of `examples` and `packages`, and the daemon's API against a fake client. Runs in CI, with a project fresh from `mk init`. |
 | `bun run test:e2e` | Against the running dev server: the runtime contract tests (RCON, status ping), then the player-view tests, which start a real client (needs `mk dev examples/launcher`). Local only, CI has no server. |
 | `bun run build` | The web app. |
 
@@ -76,7 +77,7 @@ Before starting a server, check whether 25569 is listening. Restart only for a n
 
 1. `bun run check`, `bun run test`.
 2. Runtime or SDK changed: `bun run test:e2e` on the dev server.
-3. Behavior a player sees: `mk dev examples/<game>`, then a player-view test (`examples/launcher/launcher.e2e.ts` is the pattern: a client bundle plays, the test reads the server's recording and the client's log), or `mk client` with a bundle by hand. Read the session in the devtools or over MCP (`.mcp.json`). The remote-driven daemon is next ([docs/craftless.md](../../../docs/craftless.md)).
+3. Behavior a player sees: `mk dev examples/<game>`, then a player-view test (`examples/launcher/launcher.e2e.ts` is the pattern: a client bundle plays, the test drives the client through the daemon API and reads both recordings), or `mk daemon` and `mk client` with a bundle by hand. Read both sessions in the devtools or over MCP (`.mcp.json`).
 4. Generator changed: `git diff --stat packages/paper packages/minecraft` shows only what you meant.
 
 ## Known gaps

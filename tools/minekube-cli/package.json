@@ -14,7 +14,9 @@
     "@effect/platform-node": "catalog:"
   },
   "exports": {
+    "./api": "./api.ts",
     "./client": "./client.ts",
+    "./daemon": "./daemon.ts",
     "./dev": "./dev.ts",
     "./rcon": "./rcon.ts",
     "./server": "./server.ts",

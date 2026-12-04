@@ -6,6 +6,7 @@ import { Digest } from "effect/crypto";
 import { FetchHttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { clientCommand } from "./client.ts";
+import { daemonCommand } from "./daemon.ts";
 import { devCommand } from "./dev.ts";
 import { serverCommand } from "./server.ts";
 
@@ -131,7 +132,7 @@ const check = Command.make("check", {
 
 const command = Command.make("minekube").pipe(
   Command.withDescription("Minekube project tools."),
-  Command.withSubcommands([init, check, devCommand, serverCommand, clientCommand]),
+  Command.withSubcommands([init, check, devCommand, serverCommand, daemonCommand, clientCommand]),
 );
 
 Command.run(command, { version: "0.1.0" }).pipe(

@@ -39,7 +39,8 @@ Das ist derselbe Fehler wie beim ersten Games-Adapter: Eine eigene Vertragsschic
 3. Erledigt: `apps/fabric-runtime` auf dem gemeinsamen Kern (`apps/runtime-core`), Typen in `packages/minecraft` aus demselben Generator, Client-Bundles mit `@minekube/client`.
 4. Erledigt: `examples/launcher/launcher.e2e.ts`. Die Regeln des Bots sind eine Effect-UI-Komponente (`examples/launcher/client/LauncherBot.ts`, mit Story getestet), seine Commands rufen die Client-API (`bot.ts`): Schild suchen, hinlaufen, klicken, Höhe messen.
 5. Erledigt: Client-Bundles werden aufgenommen wie Games (`Client.mount`, nach `<Spielverzeichnis>/minekube/recordings`, Wire-Host `native`), mit demselben Supervisor. Der Test liest beide Seiten aus ihren Aufnahmen, und `mk server` schickt die Aufnahmen der Clients unter `.dev/clients` mit in die Devtools.
-6. Als Nächstes: der Daemon mit `HttpApi` (Clients anlegen, Bundles installieren, Ereignisse per SSE), dann gemeinsame Tick-Uhr und Welt-Spur für Replays.
+6. Erledigt: `mk daemon` mit Effect `HttpApi` (`tools/minekube-cli/api.ts`): Clients starten, auflisten und beenden, Bundles installieren, und pro Client ein SSE-Strom mit Zustand, Log-Zeilen und jedem aufgezeichneten Frame. OpenAPI unter `/openapi.json`. `mk client` und der Spieler-Test nutzen ihn über `HttpApiClient`; `daemon.test.ts` prüft die API mit einem Fake-Client.
+7. Als Nächstes: gemeinsame Tick-Uhr und Welt-Spur für Replays.
 
 ## Offen
 

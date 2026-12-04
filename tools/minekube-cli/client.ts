@@ -1,8 +1,10 @@
-import { Console, Data, Effect, FileSystem, Path, Schema } from "effect";
+import { Console, Data, Effect, FileSystem, Path, Schema, Stream } from "effect";
 import { Command, Flag } from "effect/cli";
 import { Digest } from "effect/crypto";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { HttpApiClient } from "effect/http-api";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { Api, type ClientEvent, defaultDaemon } from "./api.ts";
 import { gradleProperties } from "./properties.ts";
 
 /**
@@ -203,6 +205,16 @@ export const prepareClient = Effect.fn("prepareClient")(function* (root: string,
   };
 });
 
+/** The repository checkout this CLI runs from. */
+const checkout = Effect.map(Path.Path, (path) => path.resolve(import.meta.dirname, "../.."));
+
+/** A client's game directory: `.dev/clients/<name>`, with its logs, recordings and bundles. */
+export const clientDirectory = (name: string) =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    return path.join(yield* checkout, ".dev/clients", name);
+  });
+
 export interface LaunchOptions {
   /** Offline player name; also the client's directory in `.dev/clients`. */
   readonly name: string;
@@ -225,7 +237,7 @@ export const launchClient = Effect.fn("launchClient")(function* (options: Launch
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const root = path.resolve(import.meta.dirname, "../..");
+  const root = yield* checkout;
   const versions = yield* gradleProperties("fabric-runtime", ["minecraftVersion", "fabricLoaderVersion"]);
   const mod = yield* buildClientRuntime(root);
   const client = yield* prepareClient(root, {
@@ -248,17 +260,31 @@ export const launchClient = Effect.fn("launchClient")(function* (options: Launch
   return { gameDir: client.gameDir, log, handle };
 });
 
+/** A one-line rendering of a client event for the terminal. */
+const describeEvent = (event: ClientEvent) =>
+  event._tag === "Log"
+    ? event.line
+    : event._tag === "State"
+    ? `[daemon] ${event.state}${event.exitCode === null ? "" : ` (exit code ${event.exitCode})`}${event.message === null ? "" : `: ${event.message}`}`
+    : `[${event.bundle}] ${event.frame._tag === "Update" ? `${event.frame.path} ${JSON.stringify(event.frame.message)}` : event.frame._tag}`;
+
 export const clientCommand = Command.make("client", {
   name: Flag.String("name").pipe(Flag.withDefault("Bot"), Flag.withDescription("Offline player name; also the client's directory in .dev/clients.")),
   server: Flag.String("server").pipe(Flag.withDefault("localhost:25569"), Flag.withDescription("Server to join on start.")),
   showWindow: Flag.Boolean("show-window").pipe(Flag.withDefault(false), Flag.withDescription("Show the client's window. Hidden by default; the client plays the same.")),
-  java: Flag.String("java").pipe(Flag.withDefault("java"), Flag.withDescription("Java executable (Java 25 for Minecraft 26).")),
-}, (options) =>
-  launchClient(options).pipe(
-    Effect.flatMap(({ handle }) => handle.exitCode),
-    Effect.scoped,
-  ),
-).pipe(Command.withDescription("Run a Minecraft client with Fabric and the Minekube client runtime that joins the dev server as an offline player."));
+  daemon: Flag.String("daemon").pipe(Flag.withDefault(defaultDaemon), Flag.withDescription("The Minekube daemon (`mk daemon`) that runs the client.")),
+}, ({ name, server, showWindow, daemon }) =>
+  Effect.gen(function* () {
+    const api = yield* HttpApiClient.make(Api, { baseUrl: daemon });
+    yield* api.clients.create({ payload: { name, server, showWindow } }).pipe(
+      Effect.catchTag("HttpClientError", () => Effect.fail(new ClientSetupFailed({ message: `No daemon at ${daemon}. Start it with \`mk daemon\`.` }))),
+    );
+    // The client runs as long as this command: stopping it stops the client.
+    yield* Effect.addFinalizer(() => api.clients.remove({ params: { name } }).pipe(Effect.ignore));
+    const events = yield* api.clients.events({ params: { name } });
+    yield* Stream.runForEach(events, (event) => Console.log(describeEvent(event)));
+  }).pipe(Effect.scoped)
+).pipe(Command.withDescription("Run a Minecraft client with Fabric and the Minekube client runtime in the daemon (`mk daemon`); it joins the dev server as an offline player and its log and recordings stream here."));
 
 /** Builds the client runtime mod (`apps/fabric-runtime`) and returns its jar. */
 const buildClientRuntime = Effect.fn("buildClientRuntime")(function* (root: string) {

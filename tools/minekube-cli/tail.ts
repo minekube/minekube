@@ -1,0 +1,68 @@
+import { Effect, FileSystem, Path, Schedule, Stream } from "effect";
+
+const every = Schedule.spaced("250 millis");
+
+/**
+ * The complete lines of `file`, from its start and then as they are appended, polled every 250 ms.
+ * A missing file has no lines yet; a file that shrinks was replaced and is read again from its start.
+ */
+export const lines = (file: string): Stream.Stream<string, never, FileSystem.FileSystem> =>
+  Stream.unwrap(Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    let offset = 0;
+    let partial = "";
+    let decoder = new TextDecoder();
+    const poll = Effect.gen(function* () {
+      const size = Number((yield* fs.stat(file)).size);
+      if (size < offset) {
+        offset = 0;
+        partial = "";
+        decoder = new TextDecoder();
+      }
+      if (size === offset) return [];
+      const bytes = yield* fs.readFile(file);
+      const text = partial + decoder.decode(bytes.subarray(offset, size), { stream: true });
+      offset = size;
+      const complete = text.split("\n");
+      partial = complete.pop() ?? "";
+      return complete.filter((line) => line !== "");
+    }).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    return Stream.fromEffectSchedule(poll, every).pipe(Stream.flattenIterable);
+  }));
+
+export interface Recorded {
+  /** The bundle (a game on a server, a client bundle in a client) the recording belongs to. */
+  readonly bundle: string;
+  readonly file: string;
+  /** One Wire frame, as JSON. */
+  readonly line: string;
+}
+
+/**
+ * The lines of every recording under `root` (`<root>/<bundle>/<start>-<revision>.ndjson`) last
+ * written at or after `since`, including recordings that start later. Each file's lines keep their order.
+ */
+export const recordings = (root: string, since: number): Stream.Stream<Recorded, never, FileSystem.FileSystem | Path.Path> =>
+  Stream.unwrap(Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const seen = new Set<string>();
+    const discover = Effect.gen(function* () {
+      const found: Array<{ readonly bundle: string; readonly file: string }> = [];
+      for (const bundle of yield* fs.readDirectory(root).pipe(Effect.orElseSucceed(() => []))) {
+        for (const name of yield* fs.readDirectory(path.join(root, bundle)).pipe(Effect.orElseSucceed(() => []))) {
+          const file = path.join(root, bundle, name);
+          if (!name.endsWith(".ndjson") || seen.has(file)) continue;
+          const info = yield* fs.stat(file).pipe(Effect.option);
+          if (info._tag === "None" || info.value.mtime._tag === "None" || info.value.mtime.value.getTime() < since) continue;
+          seen.add(file);
+          found.push({ bundle, file });
+        }
+      }
+      return found;
+    });
+    return Stream.fromEffectSchedule(discover, every).pipe(
+      Stream.flattenIterable,
+      Stream.flatMap(({ bundle, file }) => Stream.map(lines(file), (line) => ({ bundle, file, line })), { concurrency: "unbounded" }),
+    );
+  }));

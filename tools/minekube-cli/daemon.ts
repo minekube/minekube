@@ -1,0 +1,201 @@
+import { BunHttpServer } from "@effect/platform-bun";
+import { Cause, Console, Context, Effect, FiberMap, FileSystem, Layer, Option, Path, Schema, Scope, Semaphore, Stream, SubscriptionRef } from "effect";
+import { Command, Flag } from "effect/cli";
+import { HttpRouter } from "effect/http";
+import { HttpApiBuilder, HttpApiScalar } from "effect/http-api";
+import { MessageLog } from "effect/ui";
+import { Api, type Client, ClientEvent, ClientExists, ClientNotFound, type CreateClient, defaultDaemon } from "./api.ts";
+import { clientDirectory, launchClient, type LaunchOptions } from "./client.ts";
+import { lines, recordings } from "./tail.ts";
+
+type State = Pick<Client, "state" | "exitCode" | "message">;
+
+interface Running {
+  readonly name: string;
+  readonly server: string;
+  readonly directory: string;
+  /** When it was created: recordings older than this belong to an earlier run. */
+  readonly since: number;
+  readonly state: SubscriptionRef.SubscriptionRef<State>;
+}
+
+const ended = (state: State) => state.state === "exited" || state.state === "failed";
+const decodeFrame = Schema.decodeUnknownOption(Schema.fromJsonString(MessageLog.Wire));
+
+/** The clients the daemon runs, each in its own fiber: interrupting it stops the client's process. */
+export class Clients extends Context.Service<Clients, {
+  readonly list: Effect.Effect<ReadonlyArray<Client>>;
+  readonly create: (options: CreateClient) => Effect.Effect<Client, ClientExists>;
+  readonly get: (name: string) => Effect.Effect<Running, ClientNotFound>;
+  readonly remove: (name: string) => Effect.Effect<void, ClientNotFound>;
+  readonly describe: (running: Running) => Effect.Effect<Client>;
+  readonly events: (running: Running) => Stream.Stream<ClientEvent>;
+}>()("@minekube/cli/daemon/Clients") {}
+
+/** How the daemon starts a client: a process that runs until the Scope closes. */
+export class Launcher extends Context.Service<Launcher, {
+  /** The client's game directory, with its logs, recordings and bundles. */
+  readonly directory: (name: string) => Effect.Effect<string>;
+  readonly launch: (options: LaunchOptions) => Effect.Effect<{ readonly exitCode: Effect.Effect<number, unknown> }, unknown, Scope.Scope>;
+}>()("@minekube/cli/daemon/Launcher") {}
+
+export interface DaemonOptions {
+  /** Java executable for the clients (Java 25 for Minecraft 26). */
+  readonly java?: string;
+}
+
+/** Minecraft with Fabric and the Minekube client runtime, provisioned in this checkout (`launchClient`). */
+export const minecraft = (options: DaemonOptions = {}) =>
+  Layer.effect(Launcher, Effect.gen(function* () {
+    const context = yield* Effect.context<Exclude<Effect.Services<ReturnType<typeof launchClient>>, Scope.Scope>>();
+    return Launcher.of({
+      directory: (name) => clientDirectory(name).pipe(Effect.provide(context)),
+      launch: (launch) =>
+        Effect.flatMap(Effect.scope, (scope) =>
+          launchClient({ ...launch, ...(options.java === undefined ? {} : { java: options.java }) }).pipe(
+            Effect.map(({ handle }) => ({ exitCode: handle.exitCode })),
+            // The caller's Scope owns the process, whatever Scope the layer was built in.
+            Effect.provideService(Scope.Scope, scope),
+            Effect.provide(context),
+          )),
+    });
+  }));
+
+const clientsLayer = Layer.effect(Clients, Effect.gen(function* () {
+  const launcher = yield* Launcher;
+  const context = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
+  const path = yield* Path.Path;
+  const running = new Map<string, Running>();
+  const fibers = yield* FiberMap.make<string>();
+  // One client is prepared at a time: they share the runtime build and the download cache.
+  const preparing = yield* Semaphore.make(1);
+
+  const describe = (client: Running) =>
+    Effect.map(SubscriptionRef.get(client.state), (state): Client => ({ name: client.name, server: client.server, directory: client.directory, ...state }));
+  const get = (name: string) => Effect.fromNullishOr(running.get(name)).pipe(Effect.mapError(() => new ClientNotFound({ name })));
+
+  const create = Effect.fn("Clients.create")(function* (request: CreateClient) {
+    const previous = running.get(request.name);
+    if (previous !== undefined && !ended(yield* SubscriptionRef.get(previous.state))) return yield* new ClientExists({ name: request.name });
+    const state = yield* SubscriptionRef.make<State>({ state: "starting", exitCode: null, message: null });
+    const client: Running = {
+      name: request.name,
+      server: request.server,
+      directory: yield* launcher.directory(request.name),
+      since: Date.now(),
+      state,
+    };
+    running.set(client.name, client);
+    const run = preparing.withPermits(1)(launcher.launch({
+      name: request.name,
+      server: request.server,
+      showWindow: request.showWindow ?? false,
+      ...(request.bundles === undefined ? {} : { bundles: request.bundles }),
+    })).pipe(
+      Effect.tap(() => SubscriptionRef.set(state, { state: "running", exitCode: null, message: null })),
+      Effect.flatMap((process) => process.exitCode),
+      Effect.flatMap((exitCode) => SubscriptionRef.set(state, { state: "exited", exitCode, message: null })),
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause) ? Effect.void : SubscriptionRef.set(state, { state: "failed", exitCode: null, message: Cause.pretty(cause) })
+      ),
+      Effect.scoped,
+    );
+    yield* FiberMap.run(fibers, client.name, run);
+    return yield* describe(client);
+  });
+
+  const remove = Effect.fn("Clients.remove")(function* (name: string) {
+    yield* get(name);
+    yield* FiberMap.remove(fibers, name);
+    running.delete(name);
+  });
+
+  /** The client's state, then its log once it runs and its bundles' recordings, until it ends. */
+  const events = (client: Running): Stream.Stream<ClientEvent> => {
+    const states = SubscriptionRef.changes(client.state).pipe(Stream.map((state): ClientEvent => ({ _tag: "State", ...state })));
+    const log = Stream.unwrap(SubscriptionRef.changes(client.state).pipe(
+      Stream.filter((state) => state.state !== "starting"),
+      Stream.runHead,
+      Effect.map((state) =>
+        Option.isSome(state) && state.value.state !== "failed"
+          ? Stream.map(lines(path.join(client.directory, "logs/latest.log")), (line): ClientEvent => ({ _tag: "Log", line }))
+          : Stream.empty
+      ),
+    ));
+    const recorded = recordings(path.join(client.directory, "minekube/recordings"), client.since).pipe(
+      Stream.flatMap(({ bundle, line }) =>
+        Stream.fromIterable(Option.toArray(Option.map(decodeFrame(line), (frame): ClientEvent => ({ _tag: "Recorded", bundle, frame }))))
+      ),
+    );
+    return Stream.mergeAll([states, log, recorded], { concurrency: "unbounded" }).pipe(
+      Stream.takeUntil((event) => event._tag === "State" && ended(event)),
+      Stream.provideContext(context),
+    );
+  };
+
+  return Clients.of({
+    list: Effect.suspend(() => Effect.forEach([...running.values()], describe)),
+    create,
+    get,
+    remove,
+    describe,
+    events,
+  });
+}));
+
+const bundleFile = (client: { readonly directory: string }, bundle: string) => `${client.directory}/minekube/bundles/${bundle}.js`;
+
+const clientsGroup = HttpApiBuilder.group(Api, "clients", (handlers) =>
+  Effect.gen(function* () {
+    const clients = yield* Clients;
+    return handlers
+      .handle("list", () => clients.list)
+      .handle("create", ({ payload }) => clients.create(payload))
+      .handle("get", ({ params }) => Effect.flatMap(clients.get(params.name), clients.describe))
+      .handle("remove", ({ params }) => clients.remove(params.name))
+      .handle("events", ({ params }) => Effect.map(clients.get(params.name), clients.events));
+  }));
+
+const bundlesGroup = HttpApiBuilder.group(Api, "bundles", (handlers) =>
+  Effect.gen(function* () {
+    const clients = yield* Clients;
+    const fs = yield* FileSystem.FileSystem;
+    return handlers
+      .handle("list", ({ params }) =>
+        Effect.gen(function* () {
+          const client = yield* clients.get(params.name);
+          const names = yield* fs.readDirectory(`${client.directory}/minekube/bundles`).pipe(Effect.orElseSucceed(() => []));
+          return names.filter((name) => name.endsWith(".js")).map((name) => name.slice(0, -3)).sort();
+        }))
+      .handle("install", ({ params, payload }) =>
+        Effect.gen(function* () {
+          const client = yield* clients.get(params.name);
+          yield* fs.makeDirectory(`${client.directory}/minekube/bundles`, { recursive: true }).pipe(Effect.orDie);
+          yield* fs.writeFileString(bundleFile(client, params.bundle), payload).pipe(Effect.orDie);
+        }))
+      .handle("uninstall", ({ params }) =>
+        Effect.gen(function* () {
+          const client = yield* clients.get(params.name);
+          yield* fs.remove(bundleFile(client, params.bundle), { force: true }).pipe(Effect.orDie);
+        }));
+  }));
+
+/** The daemon's routes for any `Launcher`: the API, its OpenAPI document at `/openapi.json`, and a reference page at `/docs`. */
+export const routes = Layer.mergeAll(HttpApiBuilder.layer(Api, { openapiPath: "/openapi.json" }), HttpApiScalar.layer(Api, { path: "/docs" })).pipe(
+  Layer.provide([clientsGroup, bundlesGroup]),
+  Layer.provide(clientsLayer),
+);
+
+/** The daemon's routes, starting Minecraft clients. */
+export const layer = (options: DaemonOptions = {}) => routes.pipe(Layer.provide(minecraft(options)));
+
+export const daemonCommand = Command.make("daemon", {
+  port: Flag.Int("port").pipe(Flag.withDefault(Number(new URL(defaultDaemon).port)), Flag.withDescription("Port on 127.0.0.1.")),
+  java: Flag.String("java").pipe(Flag.withDefault("java"), Flag.withDescription("Java executable for the clients (Java 25 for Minecraft 26).")),
+}, ({ port, java }) =>
+  Effect.gen(function* () {
+    yield* Console.log(`Minekube daemon on http://127.0.0.1:${port}: API reference at /docs, OpenAPI at /openapi.json`);
+    return yield* Layer.launch(HttpRouter.serve(layer({ java }), { disableListenLog: true }).pipe(
+      Layer.provide(BunHttpServer.layer({ port, hostname: "127.0.0.1" })),
+    ));
+  })).pipe(Command.withDescription("Run the Minekube daemon: an HTTP API that starts Minecraft clients, installs their bundles and streams what happens in them."));

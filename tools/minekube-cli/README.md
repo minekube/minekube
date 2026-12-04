@@ -14,10 +14,15 @@ bun tools/minekube-cli/cli.ts dev examples/launcher                # build, inst
 ## Play from a client
 
 ```sh
-bun tools/minekube-cli/cli.ts client --name Bot   # a Minecraft client that joins the dev server
+bun tools/minekube-cli/cli.ts daemon              # the Minekube daemon on 127.0.0.1:4775
+bun tools/minekube-cli/cli.ts client --name Bot   # a Minecraft client in the daemon that joins the dev server
 ```
 
-`client` downloads the Minecraft and Fabric versions pinned in `apps/fabric-runtime/gradle.properties` from Mojang's and Fabric's metadata (checksums verified, cached in `.dev/minecraft`), builds the client runtime, and starts an offline-mode client in `.dev/clients/<name>` with its window hidden (`--show-window` shows it). Bundles in its `minekube/bundles` run on the client thread and reload on change, like games on the server. Tests start clients through `launchClient` from `@minekube/cli/client`.
+`daemon` runs clients behind an HTTP API (Effect `HttpApi`, defined in `api.ts`): `/clients` to start, list and stop them, `/clients/<name>/bundles` to install and remove bundles, and `/clients/<name>/events`, Server-Sent Events with the client's state, its log lines and every frame its bundles record. The OpenAPI document is at `/openapi.json`, a reference page at `/docs`. It listens on loopback only.
+
+To start a client, the daemon downloads the Minecraft and Fabric versions pinned in `apps/fabric-runtime/gradle.properties` from Mojang's and Fabric's metadata (checksums verified, cached in `.dev/minecraft`), builds the client runtime, and starts an offline-mode client in `.dev/clients/<name>` with its window hidden. Bundles in its `minekube/bundles` run on the client thread and reload on change, like games on the server.
+
+`client` starts one through the daemon and prints its events until you stop it, which stops the client (`--show-window` shows its window, `--daemon` names another daemon). Tests use the same API through `HttpApiClient`: `examples/launcher/launcher.e2e.ts` runs the daemon in its own process (`layer` from `@minekube/cli/daemon`), `daemon.test.ts` with a fake `Launcher` instead of Minecraft.
 
 ## Projects and checks
 

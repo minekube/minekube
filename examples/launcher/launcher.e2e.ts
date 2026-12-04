@@ -1,14 +1,17 @@
-// The launcher from a player's view: a real Minecraft client (`mk client`) joins the running dev
-// server (`mk server`, with `mk dev examples/launcher`), walks to the sign and right-clicks it.
-// Both sides are read from their recordings. Run with `bun run test:e2e` from the repo root.
+// The launcher from a player's view: a real Minecraft client joins the running dev server
+// (`mk server`, with `mk dev examples/launcher`), walks to the sign and right-clicks it. The client
+// runs in a Minekube daemon started for the test, used through its API like `mk client` does; both
+// sides are read from their recordings. Run with `bun run test:e2e` from the repo root.
 // Local only: it needs the server and Java 25.
-import { BunServices } from "@effect/platform-bun";
-import { launchClient } from "@minekube/cli/client";
+import { BunHttpServer, BunServices } from "@effect/platform-bun";
+import { Api } from "@minekube/cli/api";
+import * as Daemon from "@minekube/cli/daemon";
 import { buildBundle, defaultServer } from "@minekube/cli/dev";
 import { expect, test } from "bun:test";
-import { Data, Effect, FileSystem, Path, Schedule, Schema } from "effect";
+import { Effect, FileSystem, Layer, Path, Schema, Stream } from "effect";
 import { Digest } from "effect/crypto";
-import { FetchHttpClient } from "effect/http";
+import { FetchHttpClient, HttpRouter } from "effect/http";
+import { HttpApiClient } from "effect/http-api";
 
 const Entry = Schema.Struct({
   _tag: Schema.String,
@@ -22,9 +25,10 @@ const Entry = Schema.Struct({
 });
 const decodeEntry = Schema.decodeUnknownOption(Schema.fromJsonString(Entry));
 
-class Waiting extends Data.TaggedError("Waiting")<{ readonly message: string }> {}
+const Launched = Schema.Struct({ _tag: Schema.Literal("Launched"), rise: Schema.Number });
+const decodeLaunched = Schema.decodeUnknownOption(Launched);
 
-/** The Updates recorded in `directory` since `since`: a game's recordings on the server or a bundle's in a client. */
+/** The Updates the server recorded in `directory` since `since`. */
 const recordedSince = Effect.fn("recordedSince")(function* (directory: string, since: number) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -38,24 +42,34 @@ const recordedSince = Effect.fn("recordedSince")(function* (directory: string, s
   return entries;
 });
 
+/** A daemon on a free port for this test, and the HttpClient that reaches it. */
+const daemon = HttpRouter.serve(Daemon.layer().pipe(Layer.provide([FetchHttpClient.layer, Digest.layerWebCrypto])), { disableLogger: true, disableListenLog: true }).pipe(
+  Layer.provideMerge(BunHttpServer.layerTest),
+);
+
 const launched = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const started = Date.now();
   const project = import.meta.dir;
   const bot = yield* buildBundle(project, path.join(project, "client/bot.ts"), "@minekube/client/prelude");
-  const client = yield* launchClient({ name: "Bot", server: "localhost:25569", bundles: { "launcher-bot": bot } });
+  const api = yield* HttpApiClient.make(Api);
+  yield* api.clients.create({ payload: { name: "Bot", server: "localhost:25569", bundles: { "launcher-bot": bot } } });
 
   // The bot's own recording in the client says how high it flew.
-  const rise = yield* recordedSince(path.join(client.gameDir, "minekube/recordings/launcher-bot"), started).pipe(
-    Effect.flatMap((entries) => {
-      const launched = entries.find((entry) => entry.message?._tag === "Launched");
-      return launched?.message?.rise === undefined
-        ? Effect.fail(new Waiting({ message: "the bot has not launched yet" }))
-        : Effect.succeed(launched.message.rise);
-    }),
-    Effect.retry({ schedule: Schedule.spaced("1 second"), times: 180 }),
+  const events = yield* api.clients.events({ params: { name: "Bot" } });
+  const rise = yield* events.pipe(
+    Stream.mapEffect((event) =>
+      event._tag === "State" && (event.state === "exited" || event.state === "failed")
+        ? Effect.die(new Error(`the client ${event.state} before the bot launched: ${event.message ?? event.exitCode}`))
+        : Effect.succeed(event._tag === "Recorded" && event.frame._tag === "Update" ? decodeLaunched(event.frame.message) : undefined)
+    ),
+    Stream.filter((launch) => launch !== undefined && launch._tag === "Some"),
+    Stream.runHead,
+    Effect.flatMap((launch) => Effect.fromOption(launch)),
+    Effect.map((launch) => launch.value.rise),
+    Effect.timeout("3 minutes"),
   );
+  yield* api.clients.remove({ params: { name: "Bot" } });
 
   // The server's recording of the game saw the same click from the same player and launched it.
   const server = path.join(yield* defaultServer, "plugins/MinekubeGames/recordings/launcher");
@@ -68,4 +82,4 @@ const launched = Effect.gen(function* () {
 });
 
 test("a player who right-clicks the sign is launched", () =>
-  Effect.runPromise(launched.pipe(Effect.scoped, Effect.provide([Digest.layerWebCrypto, FetchHttpClient.layer, BunServices.layer]))), 300_000);
+  Effect.runPromise(launched.pipe(Effect.provide(daemon), Effect.provide(BunServices.layer))), 300_000);
