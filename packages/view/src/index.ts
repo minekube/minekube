@@ -1,7 +1,11 @@
 export * as Assets from "./Assets.ts";
+export * as Atlas from "./Atlas.ts";
 export * as BlockState from "./BlockState.ts";
+export * as Gallery from "./Gallery.ts";
+export * as Mesh from "./Mesh.ts";
 export * as Model from "./Model.ts";
 export * as Mojang from "./Mojang.ts";
 export * as Png from "./Png.ts";
+export * as Renderer from "./Renderer.ts";
 export * as Sprite from "./Sprite.ts";
 export * as Zip from "./Zip.ts";

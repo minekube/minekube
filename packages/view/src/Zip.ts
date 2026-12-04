@@ -24,6 +24,13 @@ export interface Archive {
   readonly entries: ReadonlyMap<string, Entry>;
 }
 
+/**
+ * Keeps a request "simple" for CORS: a GET with at most a single `Range`. Effect's client adds the
+ * `b3` and `traceparent` tracing headers by default, which make a browser ask the server first
+ * (a preflight), and Mojang's servers refuse that.
+ */
+export const simple = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.provideService(effect, HttpClient.TracerPropagationEnabled, false);
+
 /** Entries closer than this are fetched in one range: fewer requests for a few wasted bytes. */
 const mergeGap = 64 * 1024;
 /** Room for a local header's extra field, which can differ from the central directory's. */
@@ -31,7 +38,7 @@ const extraRoom = 512;
 
 const bytes = Effect.fn("Zip.bytes")(function* (url: string, start: number, end: number) {
   const http = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
-  const response = yield* http.execute(HttpClientRequest.get(url).pipe(HttpClientRequest.setHeader("Range", `bytes=${start}-${end - 1}`)));
+  const response = yield* http.execute(HttpClientRequest.get(url).pipe(HttpClientRequest.setHeader("Range", `bytes=${start}-${end - 1}`))).pipe(simple);
   const body = new Uint8Array(yield* response.arrayBuffer);
   // A server that ignores Range sends the whole file with 200.
   return response.status === 206 ? body : body.subarray(start, end);

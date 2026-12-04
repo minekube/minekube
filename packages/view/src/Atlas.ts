@@ -1,0 +1,83 @@
+import * as Sprite from "./Sprite.ts";
+
+/**
+ * The block atlas: every sprite's first frame in one texture with its mip levels, as the client
+ * prepares them. Where a sprite sits is ours to choose (the client's `Stitcher` packs differently);
+ * what it contains is the client's, pixel for pixel. Regions are aligned to 16 texels, so mip level 4
+ * still starts on whole texels.
+ */
+
+export interface Region {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface Atlas {
+  readonly width: number;
+  readonly height: number;
+  /** RGBA8 per mip level, level 0 first. */
+  readonly levels: ReadonlyArray<Uint8Array>;
+  readonly regions: ReadonlyMap<string, Region>;
+  readonly sprites: ReadonlyMap<string, Sprite.Contents>;
+}
+
+/** The sprite faces show when their texture is missing: the client's magenta and black checkers. */
+export const missing: Sprite.Contents = Sprite.contents("missingno", {
+  width: 16,
+  height: 16,
+  pixels: Uint32Array.from({ length: 256 }, (_, i) => ((i % 16 < 8) !== (Math.floor(i / 16) < 8) ? 0xff000000 : 0xfff800f8)),
+}, undefined);
+
+const align = 16;
+const up = (value: number) => Math.ceil(value / align) * align;
+
+/** Packs `sprites` (and `missing`) into shelves and renders `mipLevels` levels below the full size. */
+export const stitch = (sprites: Iterable<Sprite.Contents>, mipLevels = 4): Atlas => {
+  const all = [...sprites, missing].sort((a, b) => b.height - a.height || b.width - a.width || (a.id < b.id ? -1 : 1));
+  const area = all.reduce((sum, sprite) => sum + up(sprite.width) * up(sprite.height), 0);
+  let width = align;
+  while (width * width < area) width *= 2;
+  width = Math.max(width, ...all.map((sprite) => up(sprite.width)));
+
+  const regions = new Map<string, Region>();
+  let x = 0, y = 0, shelf = 0;
+  for (const sprite of all) {
+    if (x + up(sprite.width) > width) (x = 0), (y += shelf), (shelf = 0);
+    regions.set(sprite.id, { x, y, width: sprite.width, height: sprite.height });
+    x += up(sprite.width);
+    shelf = Math.max(shelf, up(sprite.height));
+  }
+  const height = up(y + shelf);
+
+  const levels = Array.from({ length: mipLevels + 1 }, (_, level) => new Uint8Array(Math.max(1, width >> level) * Math.max(1, height >> level) * 4));
+  for (const sprite of all) {
+    const region = regions.get(sprite.id)!;
+    const [frameX, frameY] = Sprite.frameOrigin(sprite, sprite.animation?.frames[0]?.index ?? 0);
+    Sprite.mipmaps(sprite, mipLevels).forEach((image, level) => {
+      const target = levels[level]!;
+      const stride = Math.max(1, width >> level);
+      const w = sprite.width >> level, h = sprite.height >> level;
+      const fx = frameX >> level, fy = frameY >> level;
+      const rx = region.x >> level, ry = region.y >> level;
+      for (let row = 0; row < h; row++) {
+        for (let column = 0; column < w; column++) {
+          const pixel = image.pixels[(fy + row) * image.width + fx + column]!;
+          const at = ((ry + row) * stride + rx + column) * 4;
+          target[at] = (pixel >>> 16) & 0xff;
+          target[at + 1] = (pixel >>> 8) & 0xff;
+          target[at + 2] = pixel & 0xff;
+          target[at + 3] = pixel >>> 24;
+        }
+      }
+    });
+  }
+  return { width, height, levels, regions, sprites: new Map(all.map((sprite) => [sprite.id, sprite])) };
+};
+
+/** Where `u`, `v` (0 to 1 within the sprite) land in the atlas (`TextureAtlasSprite.getU`, `getV`). */
+export const uv = (atlas: Atlas, sprite: string, u: number, v: number): readonly [number, number] => {
+  const region = atlas.regions.get(sprite) ?? atlas.regions.get("missingno")!;
+  return [(region.x + region.width * u) / atlas.width, (region.y + region.height * v) / atlas.height];
+};

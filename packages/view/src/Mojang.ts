@@ -1,5 +1,6 @@
 import { Data, Effect, Schema } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
+import { simple } from "./Zip.ts";
 
 /**
  * Mojang's own metadata for a Minecraft version. Mojang serves it, and the client JAR it points to,
@@ -31,10 +32,10 @@ export interface ClientJar {
 /** The client JAR of `version`, or of the latest release when omitted. */
 export const clientJar = Effect.fn("Mojang.clientJar")(function* (version?: string) {
   const http = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
-  const manifest = yield* http.get(manifestUrl).pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(Manifest)));
+  const manifest = yield* http.get(manifestUrl).pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(Manifest)), simple);
   const id = version ?? manifest.latest.release;
   const entry = manifest.versions.find((candidate) => candidate.id === id);
   if (entry === undefined) return yield* new UnknownVersion({ version: id });
-  const meta = yield* http.get(entry.url).pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(Version)));
+  const meta = yield* http.get(entry.url).pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(Version)), simple);
   return { version: meta.id, ...meta.downloads.client } satisfies ClientJar;
 });

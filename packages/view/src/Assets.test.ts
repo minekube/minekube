@@ -20,6 +20,13 @@ describe.skipIf(!hasJar)("assets from the 26.3 client JAR", () => {
     expect(requests).toBeLessThan(30);
   });
 
+  test("sends only headers a browser allows without asking Mojang first (no CORS preflight)", async () => {
+    const { headers } = await load();
+    // What Bun adds on its own (a browser sets these itself), and the single Range.
+    const allowed = new Set(["accept", "accept-encoding", "connection", "host", "user-agent", "range"]);
+    expect([...headers].filter((name) => !allowed.has(name))).toEqual([]);
+  });
+
   test("every model of every blockstate bakes, and every face finds its sprite", async () => {
     const { assets } = await load();
     const missing = new Set<string>();

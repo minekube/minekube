@@ -1,0 +1,48 @@
+import { Effect } from "effect";
+import type * as Assets from "./Assets.ts";
+import * as BlockState from "./BlockState.ts";
+import type * as Mesh from "./Mesh.ts";
+import * as Model from "./Model.ts";
+import * as Png from "./Png.ts";
+import * as Sprite from "./Sprite.ts";
+
+/**
+ * Every block of a version side by side, for checking the look against the client: each block in
+ * the first state its blockstate file names, in rows sorted by name. Tinted faces take the plains
+ * grass color from the colormap; in a world, tints come from the client with the world stream.
+ */
+
+/** The sprites of `assets`, decoded and prepared. */
+export const sprites = Effect.fn("Gallery.sprites")(function* (assets: Assets.Assets) {
+  return yield* Effect.forEach([...assets.sprites], ([id, sprite]) =>
+    Effect.map(Png.decode(sprite.png), (image) => Sprite.contents(id, image, sprite.mcmeta)), { concurrency: 16 });
+});
+
+/** The first state a blockstate file names: its first variant key, or no properties for multipart. */
+const firstState = (definition: BlockState.BlockStateJson): BlockState.Properties => {
+  const key = Object.keys(definition.variants ?? {})[0] ?? "";
+  return Object.fromEntries(key.split(",").filter((pair) => pair.includes("=")).map((pair) => pair.split("=", 2) as [string, string]));
+};
+
+export interface Layout {
+  readonly blocks: ReadonlyArray<Mesh.Placed & { readonly name: string }>;
+  readonly columns: number;
+}
+
+/** Places each block two apart, `columns` per row, on the x/z plane at y 0. */
+export const layout = Effect.fn("Gallery.layout")(function* (assets: Assets.Assets, columns = 40) {
+  const grass = yield* Png.decode(assets.colormaps.get("grass")!);
+  // GrassColor.get(0.5, 1.0): x = (1 - temperature) * 255, y = (1 - downfall * temperature) * 255.
+  const plains = grass.pixels[127 * grass.width + 127]! & 0xffffff;
+  const names = [...assets.blockstates.keys()].sort();
+  const blocks = names.flatMap((name, index) => {
+    const definition = assets.blockstates.get(name)!;
+    const quads = BlockState.parts(definition, firstState(definition)).flatMap((part) => {
+      const variant = BlockState.pick(part, 0);
+      return Model.bake(Model.resolve(assets.models, variant.model), variant).quads;
+    });
+    return quads.length === 0 ? [] : [{ name, x: (index % columns) * 2, y: 0, z: Math.floor(index / columns) * 2, quads, tint: () => plains }];
+  });
+  return { blocks, columns } satisfies Layout;
+});
+
