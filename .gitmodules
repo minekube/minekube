@@ -1,0 +1,9 @@
+[submodule "vendor/gate"]
+	path = vendor/gate
+	url = https://github.com/minekube/gate.git
+[submodule "vendor/geyserite"]
+	path = vendor/geyserite
+	url = ../geyserite.git
+[submodule "vendor/connect-java"]
+	path = vendor/connect-java
+	url = https://github.com/minekube/connect-java.git

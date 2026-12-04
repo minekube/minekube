@@ -1,6 +1,6 @@
 # Bedrock
 
-**Ownership:** The hosted adapter belongs to the private stack. Keep [Geyserite](https://github.com/minekube/geyserite) independent as the Rust Bedrock-to-Java translator. [GeyserLite](https://github.com/minekube/geyserlite) is the current native baseline and remains independently usable.
+**Ownership:** The hosted adapter belongs to the private stack. [Geyserite](https://github.com/minekube/geyserite) stays independent as the Rust Bedrock-to-Java translator, with its source pinned at [`vendor/geyserite`](../../vendor/geyserite). [GeyserLite](https://github.com/minekube/geyserlite) is the current native baseline and remains independently usable.
 
 **Target:** Keep RakNet and NetherNet gameplay on the Fly data plane. Keep the active WebRTC session and UDP endpoint together. Cloudflare may handle NetherNet HTTP signaling when stock clients can reach it on the supported public port and the answer still routes to the owning game instance. Preserve Bedrock identity and the existing downstream Java contract.
 

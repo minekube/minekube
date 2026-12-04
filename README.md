@@ -22,6 +22,21 @@ These are component boundaries, not a requirement to run seven independent deplo
 - **Independent projects:** keep [Gate](https://github.com/minekube/gate), [GeyserLite](https://github.com/minekube/geyserlite), [Connect Java](https://github.com/minekube/connect-java), and [Craftless](https://github.com/minekube/craftless) in their own public repos for users, releases, issues, and contributions. [Geyserite](https://github.com/minekube/geyserite) stays in its own private repo for now and is a candidate for a standalone release after reviewing licensing and what would be exposed in its history. A future general-purpose Rust Gate can follow the same model; the hosted Minekube adapter stays private.
 - **Integration:** pin a released library or artifact when the stack only consumes one. Use a [Git submodule](https://git-scm.com/book/en/v2/Git-Tools-Submodules) under `vendor/` when integration work actually needs that project's source in the checkout. The upstream repo owns its code and releases; the parent pins a commit and tests it with the stack. Private submodules need their own checkout access in CI. An app README stays under `apps/` either way.
 
+| Source checkout | Use |
+|---|---|
+| [`vendor/gate`](vendor/gate) | Java edge baseline and protocol reference |
+| [`vendor/geyserite`](vendor/geyserite) | Rust Bedrock translation and NetherNet work; requires access to the private repo |
+| [`vendor/connect-java`](vendor/connect-java) | Connector compatibility and cross-repo integration work |
+
+The Bun workspace works without these checkouts. Initialize only the source you need:
+
+```sh
+git submodule update --init --depth 1 vendor/gate vendor/connect-java
+git submodule update --init --depth 1 vendor/geyserite
+```
+
+For a Geyserite build that needs its upstream sources, run `git -C vendor/geyserite submodule update --init --recursive`. Make project changes on a branch in the corresponding repo, merge them there, then update the pinned commit in Minekube.
+
 ## Local development
 
 ```sh

@@ -1,6 +1,6 @@
 # Minecraft Edge
 
-**Ownership:** The hosted Minekube edge is private. [Moxy](https://github.com/minekube/moxy) and [Gate](https://github.com/minekube/gate) are the production baseline. A general-purpose Rust Gate and reusable protocol crates would be a separate project, with their own releases and no dependency on Minekube accounts or infrastructure.
+**Ownership:** The hosted Minekube edge is private. [Moxy](https://github.com/minekube/moxy) and [Gate](https://github.com/minekube/gate) are the production baseline. Gate source is pinned at [`vendor/gate`](../../vendor/gate). A general-purpose Rust Gate and reusable protocol crates would be a separate project, with their own releases and no dependency on Minekube accounts or infrastructure.
 
 **Target:** Keep stock Java TCP and Connect gameplay tunnels on Fly initially. Compare the same implementation on Bunny using billed memory, CPU, both sides of gameplay egress, regional routing, and raw-ingress protection before choosing a provider. Preserve custom hostname routing, client IP attribution, and delivery of the connector callback to the instance that admitted the player.
 
