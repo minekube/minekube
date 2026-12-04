@@ -1,6 +1,8 @@
 # Minekube Games
 
-Read [the runtime decision](docs/runtime.md) before touching game code or the Paper runtime, and [the Games vision](docs/minekube-games.md) for product direction.
+Use [the `minekube-games` skill](.agents/skills/minekube-games/SKILL.md) for building, testing, and debugging games: it is the one place for how games work, and `mk init` ships it into new game projects. Read [the runtime decision](docs/runtime.md) for why, and [the Games vision](docs/minekube-games.md) for product direction.
+
+The skill lives in `.agents/skills/` (`.claude/skills/` links to it). When a principle or API changes, update the skill and its references in the same change.
 
 ## Rules that do not change
 
