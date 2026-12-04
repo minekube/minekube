@@ -40,6 +40,8 @@ class MinekubeClient : ClientModInitializer, Platform<ClientHost> {
         // Automated runs need no window on screen; the client keeps ticking and rendering without it.
         if (ticks == 0L && System.getenv("MINEKUBE_HIDE_WINDOW") == "1") SDLVideo.SDL_HideWindow(client.window.handle())
         if (ticks++ % 5 == 0L) bundles.sync()
+        val sections = ChangedSections.drain()
+        if (sections.isNotEmpty()) hosts.toList().forEach { it.sectionsChanged(sections) }
         hosts.toList().forEach(ClientHost::tick)
     }
 

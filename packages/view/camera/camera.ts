@@ -1,0 +1,276 @@
+import { Client, Jvm, make } from "@minekube/client";
+import { Effect, Schedule, Schema } from "effect";
+import type * as Environment from "../src/Environment.ts";
+import * as World from "../src/World.ts";
+
+// The camera: writes what this client sees as the world stream (`src/World.ts`) to
+// `<game directory>/minekube/world/stream.ndjson`, for the daemon to pass to browsers. Sections go
+// out nearest first, as many as a few milliseconds of each tick allow, and again whenever the
+// client draws them again; the view every tick it moves; light and fog when they change.
+// Everything it reports, the client works out with its own code.
+const Files = Java.type("java.nio.file.Files");
+const StandardOpenOption = Java.type("java.nio.file.StandardOpenOption");
+const BlockPos = Java.type("net.minecraft.core.BlockPos");
+const Direction = Java.type("net.minecraft.core.Direction");
+const Block = Java.type("net.minecraft.world.level.block.Block");
+const LightLayer = Java.type("net.minecraft.world.level.LightLayer");
+const SectionPos = Java.type("net.minecraft.core.SectionPos");
+const ChunkStatus = Java.type("net.minecraft.world.level.chunk.status.ChunkStatus");
+const SharedConstants = Java.type("net.minecraft.SharedConstants");
+
+/** Milliseconds of each tick the camera may spend on sections, so the client keeps its frame rate. */
+const budget = 4;
+
+const key = (x: number, y: number, z: number) => `${x},${y},${z}`;
+const directions = Direction.values();
+
+const matrix = (value: $org.joml.Matrix4f) => {
+  const out: Array<number> = [];
+  for (let column = 0; column < 4; column++) for (let row = 0; row < 4; row++) out.push(value.get(column, row));
+  return out;
+};
+const vector3 = (vector: $org.joml.Vector3fc) => [vector.x(), vector.y(), vector.z()] as const;
+const base64 = (bytes: Uint8Array) => {
+  let binary = "";
+  for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  return btoa(binary);
+};
+
+export default make(Effect.gen(function* () {
+  const { minecraft, host } = yield* Client;
+  const directory = minecraft.gameDirectory.toPath().resolve("minekube/world");
+  yield* Jvm.attempt(Files, (files) => files.createDirectories(directory));
+  const writer = yield* Jvm.acquire(Files, (files) =>
+    files.newBufferedWriter(directory.resolve("stream.ndjson"), StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE));
+  const encode = Schema.encodeSync(World.FrameJson);
+  // Lines of the current tick, written together at its end.
+  const lines: Array<string> = [];
+  const write = (frame: World.Frame) => lines.push(`${encode(frame)}\n`);
+
+  // Block states by number, in order of first appearance.
+  const numbers = new Map<unknown, number>();
+  const tinted = new Map<unknown, number>();
+  const pending: Array<World.StateFacts> = [];
+  const colors = minecraft.getBlockColors();
+  const number = (state: $net.minecraft.world.level.block.state.BlockState, level: $net.minecraft.client.multiplayer.ClientLevel, pos: $net.minecraft.core.BlockPos) => {
+    let known = numbers.get(state);
+    if (known === undefined) {
+      known = numbers.size;
+      numbers.set(state, known);
+      tinted.set(state, colors.getTintSources(state).size());
+      pending.push({
+        state: String(state),
+        lightEmission: state.getLightEmission(),
+        emissiveRendering: state.emissiveRendering(),
+        solidRender: state.isSolidRender(),
+        lightPermeable: state.isLightPermeable(),
+        shadeBrightness: state.getShadeBrightness(level, pos),
+        fullBlock: state.isCollisionShapeFullBlock(level, pos),
+      });
+    }
+    return known;
+  };
+
+  /**
+   * One light layer of a section, 4 bits per block, from the client's own light storage; block by
+   * block through the level only where it keeps no layer for the section.
+   */
+  const lightLayer = (level: $net.minecraft.client.multiplayer.ClientLevel, layer: $net.minecraft.world.level.LightLayer, sx: number, sy: number, sz: number, out: Uint8Array, shift: number) => {
+    const data = level.getLightEngine().getLayerListener(layer).getDataLayerData(SectionPos.of(sx, sy, sz));
+    if (data !== null && data.isDefinitelyHomogenous()) {
+      const value = data.get(0, 0, 0) << shift;
+      for (let at = 0; at < 4096; at++) out[at]! |= value;
+    } else if (data !== null) {
+      const bytes = data.getData();
+      for (let at = 0; at < 4096; at++) out[at]! |= ((((bytes[at >> 1]! & 0xff) >> ((at & 1) * 4)) & 15) << shift);
+    } else {
+      const pos = new BlockPos.MutableBlockPos();
+      for (let at = 0; at < 4096; at++) out[at]! |= level.getBrightness(layer, pos.set(sx * 16 + (at & 15), sy * 16 + (at >> 8), sz * 16 + ((at >> 4) & 15))) << shift;
+    }
+  };
+
+  const section = (level: $net.minecraft.client.multiplayer.ClientLevel, sx: number, sy: number, sz: number): typeof World.Section.Type | undefined => {
+    const chunk = level.getChunkSource().getChunk(sx, sz, ChunkStatus.FULL, false);
+    if (chunk === null) return undefined;
+    const index = level.getSectionIndexFromSectionY(sy);
+    const sections = chunk.getSections();
+    if (index < 0 || index >= sections.length) return undefined;
+    const states = sections[index]!;
+    const blocks = new Uint16Array(4096);
+    const faces = new Uint8Array(4096);
+    const light = new Uint8Array(4096);
+    const tints: Array<Array<number>> = [];
+    const offsets: Array<Array<number>> = [];
+    const pos = new BlockPos.MutableBlockPos();
+    const neighbor = new BlockPos.MutableBlockPos();
+    const air = states.hasOnlyAir();
+    lightLayer(level, LightLayer.SKY, sx, sy, sz, light, 4);
+    lightLayer(level, LightLayer.BLOCK, sx, sy, sz, light, 0);
+    for (let y = 0; y < 16; y++) {
+      for (let z = 0; z < 16; z++) {
+        for (let x = 0; x < 16; x++) {
+          const at = (y * 16 + z) * 16 + x;
+          if (air) continue;
+          pos.set(sx * 16 + x, sy * 16 + y, sz * 16 + z);
+          const state = states.getBlockState(x, y, z);
+          blocks[at] = number(state, level, pos);
+          if (state.isAir()) continue;
+          let mask = 0;
+          for (let d = 0; d < 6; d++) {
+            const direction = directions[d]!;
+            const nx = x + direction.getStepX(), ny = y + direction.getStepY(), nz = z + direction.getStepZ();
+            const other = nx >= 0 && nx < 16 && ny >= 0 && ny < 16 && nz >= 0 && nz < 16
+              ? states.getBlockState(nx, ny, nz)
+              : level.getBlockState(neighbor.setWithOffset(pos, direction));
+            if (Block.shouldRenderFace(state, other, direction)) mask |= 1 << d;
+          }
+          faces[at] = mask;
+          const tintCount = tinted.get(state)!;
+          if (tintCount > 0) {
+            const sources = colors.getTintSources(state);
+            tints.push([at, ...Array.from({ length: tintCount }, (_, tint) => sources.get(tint).colorInWorld(state, level, pos))]);
+          }
+          if (state.hasOffsetFunction()) {
+            const offset = state.getOffset(pos);
+            offsets.push([at, offset.x, offset.y, offset.z]);
+          }
+        }
+      }
+    }
+    return World.Section.make({ x: sx, y: sy, z: sz, blocks: World.compact(new Uint8Array(blocks.buffer), 2), faces: World.compact(faces), light: World.compact(light), tints, offsets });
+  };
+
+  // Waiting for a world, then following it.
+  const sent = new Set<string>();
+  /** Sections in the render distance nearest first, from the camera's section `around`. */
+  let wanted: Array<readonly [number, number, number]> = [];
+  let around = "";
+  let age = 0;
+  const dirty = new Set<string>();
+  let lastView = "", lastLook = "", dimension = "";
+
+  // Whatever the client draws again (blocks, light, chunks arriving), the browser gets again.
+  yield* Effect.acquireRelease(
+    Effect.sync(() => host.onSectionsChanged((sections) => {
+      for (let at = 0; at < sections.length; at += 3) {
+        const k = key(sections[at]!, sections[at + 1]!, sections[at + 2]!);
+        if (sent.has(k)) dirty.add(k);
+      }
+    })),
+    (subscription) => Effect.sync(() => subscription.close()),
+  );
+
+  const tick = () => {
+    const level = minecraft.level;
+    if (level === null) return;
+    const name = String(level.dimension().identifier());
+    if (name !== dimension) {
+      dimension = name;
+      sent.clear();
+      dirty.clear();
+      write(World.Hello.make({ version: String(SharedConstants.getCurrentVersion().name()), dimension: name, minY: level.getMinY(), height: level.getHeight() }));
+    }
+    const state = minecraft.gameRenderer.gameRenderState();
+    const camera = state.levelRenderState.cameraRenderState;
+
+    const view = World.View.make({
+      position: [camera.pos.x, camera.pos.y, camera.pos.z],
+      yaw: camera.yRot,
+      pitch: camera.xRot,
+      projection: matrix(camera.projectionMatrix),
+      viewRotation: matrix(camera.viewRotationMatrix),
+    });
+    const viewLine = JSON.stringify(view);
+    // Before its first frame the client has no projection yet.
+    if (viewLine !== lastView && view.projection.every(Number.isFinite)) {
+      lastView = viewLine;
+      write(view);
+    }
+
+    const lightmap = state.lightmapRenderState;
+    const fog = camera.fogData;
+    const lighting = level.cardinalLighting();
+    const environment: Environment.Environment = {
+      lightmap: {
+        skyFactor: lightmap.skyFactor,
+        blockFactor: lightmap.blockFactor,
+        nightVisionFactor: lightmap.nightVisionEffectIntensity,
+        darknessScale: lightmap.darknessEffectScale,
+        bossOverlayDarkening: lightmap.bossOverlayWorldDarkening,
+        brightness: lightmap.brightness,
+        blockLightTint: vector3(lightmap.blockLightTint),
+        skyLightColor: vector3(lightmap.skyLightColor),
+        ambientColor: vector3(lightmap.ambientColor),
+        nightVisionColor: vector3(lightmap.nightVisionColor),
+      },
+      fog: {
+        color: [fog.color.x, fog.color.y, fog.color.z, fog.color.w],
+        environmentalStart: fog.environmentalStart,
+        environmentalEnd: fog.environmentalEnd,
+        renderDistanceStart: fog.renderDistanceStart,
+        renderDistanceEnd: fog.renderDistanceEnd,
+        skyEnd: fog.skyEnd,
+        cloudEnd: fog.cloudEnd,
+      },
+      shades: { down: lighting.down(), up: lighting.up(), north: lighting.north(), south: lighting.south(), west: lighting.west(), east: lighting.east() },
+    };
+    // The block light flicker changes every tick; a step of 1/255 in the lightmap is the least that shows.
+    const lookLine = JSON.stringify(environment, (_, value) => (typeof value === "number" ? Math.round(value * 255) : value));
+    if (lookLine !== lastLook) {
+      lastLook = lookLine;
+      write(World.Look.make({ environment }));
+    }
+
+    // Changed sections first, then new ones nearest to the camera, within the render distance.
+    const center = camera.blockPos;
+    const cx = center.getX() >> 4, cy = center.getY() >> 4, cz = center.getZ() >> 4;
+    const radius = minecraft.options.getEffectiveRenderDistance();
+    // Again when the camera enters another section, and every two seconds for chunks that arrived.
+    if (key(cx, cy, cz) !== around || age++ >= 40) {
+      around = key(cx, cy, cz);
+      age = 0;
+      const found: Array<readonly [number, number, number, number]> = [];
+      for (let dx = -radius; dx <= radius; dx++) {
+        for (let dz = -radius; dz <= radius; dz++) {
+          if (level.getChunkSource().getChunk(cx + dx, cz + dz, ChunkStatus.FULL, false) === null) continue;
+          for (let sy = level.getMinSectionY(); sy <= level.getMaxSectionY(); sy++) {
+            if (sent.has(key(cx + dx, sy, cz + dz))) continue;
+            found.push([cx + dx, sy, cz + dz, dx * dx + dz * dz + (sy - cy) * (sy - cy)]);
+          }
+        }
+      }
+      found.sort((a, b) => a[3] - b[3]);
+      wanted = found.map(([x, y, z]) => [x, y, z] as const);
+      // Sections the client let go of, or that left the render distance.
+      for (const k of sent) {
+        const [x, y, z] = k.split(",").map(Number) as [number, number, number];
+        if (Math.abs(x - cx) <= radius && Math.abs(z - cz) <= radius && level.getChunkSource().getChunk(x, z, ChunkStatus.FULL, false) !== null) continue;
+        sent.delete(k);
+        dirty.delete(k);
+        write(World.Unload.make({ x, y, z }));
+      }
+    }
+    const queue: Array<readonly [number, number, number]> = [];
+    for (const k of dirty) queue.push(k.split(",").map(Number) as unknown as readonly [number, number, number]);
+    queue.push(...wanted);
+    const started = Date.now();
+    for (const [x, y, z] of queue) {
+      if (Date.now() - started >= budget) break;
+      const k = key(x, y, z);
+      dirty.delete(k);
+      const encoded = section(level, x, y, z);
+      if (encoded === undefined) continue;
+      if (pending.length > 0) write(World.States.make({ states: pending.splice(0) }));
+      write(encoded);
+      sent.add(k);
+    }
+    wanted = wanted.filter(([x, y, z]) => !sent.has(key(x, y, z)));
+    write(World.Tick.make({ gameTime: level.getGameTime(), dayTime: level.getOverworldClockTime() }));
+  };
+  // Every tick: what changed, then the lines to the file.
+  return yield* Effect.gen(function* () {
+    yield* Effect.sync(tick);
+    for (const line of lines.splice(0)) yield* Jvm.attempt(writer, (out) => out.write(line));
+    yield* Jvm.attempt(writer, (out) => out.flush());
+  }).pipe(Effect.repeat(Schedule.spaced("50 millis")));
+}));

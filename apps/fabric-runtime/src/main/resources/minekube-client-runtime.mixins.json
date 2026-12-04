@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "com.minekube.client.runtime.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": ["SectionDirtyMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

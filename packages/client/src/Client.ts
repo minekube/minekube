@@ -1,11 +1,17 @@
 /// <reference types="@minekube/minecraft" />
-import { Bundle, type Host, Mount } from "@minekube/runtime";
+import { Bundle, type Host, Mount, type Subscription } from "@minekube/runtime";
 import { Context, Effect, type Scope } from "effect";
 import { Component, type Renderer, type View } from "effect/ui";
 
 /** `com.minekube.client.runtime.ClientHost`: what the client runtime adds next to the client's own API. */
 export interface ClientHost extends Host {
   getClient(): net.minecraft.client.Minecraft;
+  /**
+   * Calls `listener` at the end of every client tick with the sections the client marked to be
+   * drawn again since the last one (block, light and chunk changes), as `x, y, z` triples, when
+   * there were any. The world already reflects the changes.
+   */
+  onSectionsChanged(listener: (sections: JavaArray<number>) => void): Subscription;
 }
 
 /** The Minecraft client a bundle runs in, with its full API typed from the client jar. */

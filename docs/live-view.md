@@ -44,7 +44,7 @@ Game-Server (Paper) ──Spielerpakete──▶ Kamera-Client (Fabric, Bundle i
                               Browser-Zuschauer (viele)   Aufnahme (Welt-Spur neben dem Game-Log)
 ```
 
-**Erzeuger, erster Schritt: ein Kamera-Client.** Der Daemon startet pro beobachtetem Game einen headless Client im Spectator-Modus. Das echte Spiel dekodiert jedes Paket jeder Version, hält Licht und Biome und kennt die Tönung. Ein Kamera-Bundle liest daraus den Weltstrom: beim Start die geladenen Sections, danach Änderungen und Entity-Positionen pro Tick. Die Fabric-Runtime braucht dafür eine generische Mechanik, die Bundles über empfangene Pakete und geänderte Sections informiert; dieselbe Stelle schreibt bei Bedarf `.mcpr`. Kosten: ein Client-Prozess pro beobachtetem Game, nicht pro Zuschauer.
+**Erzeuger, erster Schritt: ein Kamera-Client.** Der Daemon startet pro beobachtetem Game einen headless Client im Spectator-Modus. Das echte Spiel dekodiert jedes Paket jeder Version, hält Licht und Biome und kennt die Tönung. Ein Kamera-Bundle liest daraus den Weltstrom: beim Start die geladenen Sections, danach Änderungen und Entity-Positionen pro Tick. Die Fabric-Runtime meldet Bundles dafür generisch jede Section, die der Client neu zeichnen will (`ClientHost.onSectionsChanged`, ein Mixin auf `LevelExtractor.setSectionDirty`): Dort enden Blockänderungen, Licht, das der Client selbst nachrechnet, und ankommende Chunks. Kosten: ein Client-Prozess pro beobachtetem Game, nicht pro Zuschauer.
 
 **Erzeuger, später: auf dem Server.** Für viele Server ohne zusätzlichen Prozess liest die Paper-Runtime den Schnappschuss über die stabile `ChunkSnapshot`-API und die Deltas aus den Paketen, die der Server ohnehin an Spieler schickt (Netty-Pipeline, wie ProtocolLib). Das braucht Server-Interna pro Version und kommt erst, wenn der Browser-Teil steht. Der Browser merkt den Unterschied nicht: Das Format ist dasselbe.
 
@@ -67,15 +67,16 @@ Wir nehmen den dritten Weg. Er ist derselbe Datenweg wie das Zuschauen: Zuschaue
 
 ## Weltstrom
 
-Ein eigenes, versioniertes Format mit Effect Schema, binär übertragen (`HttpApiSchema.StreamUint8Array` aus dem Daemon), nicht das Minecraft-Protokoll. Der Browser bleibt so frei von Protokoll-Codecs pro Version; Blockstates reisen als Namen (`minecraft:oak_stairs[facing=north,half=bottom]`) und werden mit den Modellen aus demselben JAR aufgelöst.
+Ein eigenes Format mit Effect Schema (`packages/view/src/World.ts`), eine JSON-Zeile pro Frame, nicht das Minecraft-Protokoll. Das Kamera-Bundle (`packages/view/camera/camera.ts`) schreibt es nach `<Spielverzeichnis>/minekube/world/stream.ndjson`, der Daemon reicht es unter `GET /clients/:name/world` durch (`HttpApiSchema.StreamUint8Array`, nur der laufende Lauf). Der Browser bleibt frei von Protokoll-Codecs pro Version; Blockstates reisen als Namen (`Block{minecraft:oak_stairs}[facing=north,...]`) und werden mit den Modellen aus demselben JAR aufgelöst. Was nur Spielcode weiß, rechnet der Client aus und schickt es mit, sodass der Browser keine Blocktabellen kennt.
 
-- `Hello`: Minecraft-Version, Dimension, Höhe, Tick.
-- `Section`: Position, Palette aus Blockstate-Namen, gepackte Indizes, Himmels- und Blocklicht, Biom-Farben für Gras, Laub und Wasser.
-- `Blocks`: geänderte Blöcke einer Section in einem Tick.
-- `Light`: geändertes Licht einer Section.
-- `Entity`: erscheint (Typ, Name, Skin), bewegt sich (Position, Blick, pro Tick), Ausrüstung, verschwindet.
+- `Hello`: Minecraft-Version, Dimension, Höhe; bei jedem Dimensionswechsel.
+- `States`: neue Blockstates, fortlaufend nummeriert, mit den Fakten, die Licht und AO brauchen (Lichtemission, `solidRender`, `shadeBrightness`, volle Kollisionsform, ...).
+- `Section`: Blockstate-Nummern, pro Block die sichtbaren Flächen (`Block.shouldRenderFace` mit allen Ausnahmen wie Glas an Glas), Himmels- und Blocklicht aus dem Lichtspeicher des Clients, Tönungen (Biome, Rotstein) und Modell-Versätze. Einheitliche Arrays reisen als ein Eintrag. Im Mittel 1,3 KB pro Section, 0,35 ms Client-Zeit; die Kamera nimmt sich höchstens 4 ms pro Tick.
+- `Unload`: Section verlassen.
+- `View`: Position, Blick und die Matrizen des Clients.
+- `Look`: Lichtkarte, Nebel und Flächenhelligkeit, wenn sie sich ändern.
 - `Tick`: Spielzeit und Tageszeit; trennt die Ticks.
-- In Aufnahmen alle paar Minuten ein voller Schnappschuss, damit Spulen nicht von vorn beginnt.
+- Später: Entities (erscheint, bewegt sich, Ausrüstung, verschwindet); in Aufnahmen alle paar Minuten ein voller Schnappschuss, damit Spulen nicht von vorn beginnt.
 
 ## Renderer
 
@@ -92,7 +93,7 @@ Ein eigenes, versioniertes Format mit Effect Schema, binär übertragen (`HttpAp
 ## Schritte
 
 1. Assets im Browser: Version wählen, JAR-Verzeichnis per Range lesen, Blockstates, Modelle und Texturen laden, Atlas bauen. Eine Testseite zeigt jeden Block einzeln, gegen Screenshots aus dem echten Client geprüft. Erledigt: Laden (`Mojang`, `Zip`, `Assets`), Backen (`BlockState`, `Model`, Zufallsvarianten mit dem Positions-Seed des Clients), Texturen samt Mip-Stufen und Render-Schicht (`Png`, `Sprite`, `Atlas`), alles gegen das Orakel geprüft; `/blocks` in `apps/web` zeichnet jeden Block mit vgpu. Der Renderer portiert die Shader des Clients (Lichtkarte, Nebel, `sampleNearest`, umgekehrte Tiefe). `scene.e2e.ts` vergleicht ein Bild aus dem Browser mit dem Screenshot des Clients: Stand 26.3 weichen 0,4 % der Pixel im Inneren um mehr als 8 von 255 ab, im Mittel 0,1.
-2. Weltstrom-Schema und Kamera-Bundle im Client; der Daemon reicht den Strom durch.
+2. Weltstrom-Schema und Kamera-Bundle im Client; der Daemon reicht den Strom durch. Erledigt: `world.e2e.ts` liest den Strom eines echten Clients über den Daemon und prüft Flächen, Licht, Tönung und eine Änderung danach.
 3. Section-Renderer mit Licht und Tönung; die Launcher-Welt im Browser neben einem Screenshot aus dem Client.
 4. Entities und Spieler, Folgen und Fliegen.
 5. Spielen: Eingaben an den Client, Hotbar, Chat, Inventar; der Client rendert nicht mehr selbst.

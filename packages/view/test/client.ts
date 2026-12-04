@@ -34,5 +34,5 @@ export const client = Effect.fn("client")(function* (name: string, entry: string
       if (state === "exited" || state === "failed") return yield* Effect.die(new Error(`the client ${state}: ${message}`));
       if (!(yield* fs.exists(path.join(oracle, file)))) return yield* Effect.fail("not written yet");
     }).pipe(Effect.retry(Schedule.spaced("1 second")), Effect.timeout(timeout));
-  return { directory: created.directory, oracle, ready };
+  return { api, directory: created.directory, oracle, ready };
 });

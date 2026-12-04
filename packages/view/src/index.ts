@@ -9,4 +9,5 @@ export * as Mojang from "./Mojang.ts";
 export * as Png from "./Png.ts";
 export * as Renderer from "./Renderer.ts";
 export * as Sprite from "./Sprite.ts";
+export * as World from "./World.ts";
 export * as Zip from "./Zip.ts";

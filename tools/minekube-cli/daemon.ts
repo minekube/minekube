@@ -30,6 +30,7 @@ export class Clients extends Context.Service<Clients, {
   readonly remove: (name: string) => Effect.Effect<void, ClientNotFound>;
   readonly describe: (running: Running) => Effect.Effect<Client>;
   readonly events: (running: Running) => Stream.Stream<ClientEvent>;
+  readonly world: (running: Running) => Stream.Stream<Uint8Array>;
 }>()("@minekube/cli/daemon/Clients") {}
 
 /** How the daemon starts a client: a process that runs until the Scope closes. */
@@ -133,6 +134,14 @@ const clientsLayer = Layer.effect(Clients, Effect.gen(function* () {
     );
   };
 
+  const encoder = new TextEncoder();
+  /** The lines of the client's world stream since it started, as bytes. */
+  const world = (client: Running): Stream.Stream<Uint8Array> =>
+    lines(path.join(client.directory, "minekube/world/stream.ndjson"), client.since).pipe(
+      Stream.map((line) => encoder.encode(`${line}\n`)),
+      Stream.provideContext(context),
+    );
+
   return Clients.of({
     list: Effect.suspend(() => Effect.forEach([...running.values()], describe)),
     create,
@@ -140,6 +149,7 @@ const clientsLayer = Layer.effect(Clients, Effect.gen(function* () {
     remove,
     describe,
     events,
+    world,
   });
 }));
 
@@ -153,7 +163,8 @@ const clientsGroup = HttpApiBuilder.group(Api, "clients", (handlers) =>
       .handle("create", ({ payload }) => clients.create(payload))
       .handle("get", ({ params }) => Effect.flatMap(clients.get(params.name), clients.describe))
       .handle("remove", ({ params }) => clients.remove(params.name))
-      .handle("events", ({ params }) => Effect.map(clients.get(params.name), clients.events));
+      .handle("events", ({ params }) => Effect.map(clients.get(params.name), clients.events))
+      .handle("world", ({ params }) => Effect.map(clients.get(params.name), clients.world));
   }));
 
 const bundlesGroup = HttpApiBuilder.group(Api, "bundles", (handlers) =>

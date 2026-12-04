@@ -6,8 +6,13 @@
   "description": "Hosts JS bundles in the Minecraft client, hot-reloaded from minekube/bundles. Mechanism only: bundles call the client's own API.",
   "environment": "client",
   "entrypoints": {
-    "client": ["com.minekube.client.runtime.MinekubeClient"]
+    "client": [
+      "com.minekube.client.runtime.MinekubeClient"
+    ]
   },
+  "mixins": [
+    "minekube-client-runtime.mixins.json"
+  ],
   "depends": {
     "fabricloader": ">=0.20.1",
     "minecraft": "~${minecraftVersion}",

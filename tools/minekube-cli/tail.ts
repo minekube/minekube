@@ -1,19 +1,22 @@
-import { Effect, FileSystem, Path, Schedule, Stream } from "effect";
+import { Effect, FileSystem, Option, Path, Schedule, Stream } from "effect";
 
 const every = Schedule.spaced("250 millis");
 
 /**
  * The complete lines of `file`, from its start and then as they are appended, polled every 250 ms.
- * A missing file has no lines yet; a file that shrinks was replaced and is read again from its start.
+ * A missing file, or one last written before `since` (a previous run's), has no lines yet; a file
+ * that shrinks was replaced and is read again from its start.
  */
-export const lines = (file: string): Stream.Stream<string, never, FileSystem.FileSystem> =>
+export const lines = (file: string, since = 0): Stream.Stream<string, never, FileSystem.FileSystem> =>
   Stream.unwrap(Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     let offset = 0;
     let partial = "";
     let decoder = new TextDecoder();
     const poll = Effect.gen(function* () {
-      const size = Number((yield* fs.stat(file)).size);
+      const info = yield* fs.stat(file);
+      if (Option.getOrElse(Option.map(info.mtime, (time) => time.getTime()), () => 0) < since) return [];
+      const size = Number(info.size);
       if (size < offset) {
         offset = 0;
         partial = "";

@@ -73,6 +73,13 @@ export class Clients extends HttpApiGroup.make("clients")
     params: name,
     success: HttpApiSchema.StreamSse({ data: ClientEvent, keepAlive: "15 seconds" }),
     error: ClientNotFound,
+  }))
+  // The world stream a camera bundle in the client writes (`packages/view`), one JSON frame per line,
+  // from its start and then as it grows.
+  .add(HttpApiEndpoint.get("world", "/clients/:name/world", {
+    params: name,
+    success: HttpApiSchema.StreamUint8Array({ contentType: "application/x-ndjson" }),
+    error: ClientNotFound,
   })) {}
 
 export class Bundles extends HttpApiGroup.make("bundles")

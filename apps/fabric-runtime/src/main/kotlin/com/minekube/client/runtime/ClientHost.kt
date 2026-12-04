@@ -6,8 +6,9 @@ import net.minecraft.client.Minecraft
 import org.graalvm.polyglot.Value
 
 /**
- * What the client runtime adds next to the client's own API: the client, and tasks on client ticks
- * that end with the bundle. Everything else a bundle does, it does through `Minecraft.getInstance()`.
+ * What the client runtime adds next to the client's own API: the client, tasks on client ticks and
+ * the sections it draws again, both ending with the bundle. Everything else a bundle does, it does
+ * through `Minecraft.getInstance()`.
  */
 class ClientHost internal constructor(private val runtime: MinekubeClient, id: String) : Host(id, runtime.logger, runtime::notify) {
     val client: Minecraft get() = Minecraft.getInstance()
@@ -21,6 +22,21 @@ class ClientHost internal constructor(private val runtime: MinekubeClient, id: S
         val scheduled = Task(delayTicks, periodTicks, task)
         tasks += scheduled
         return own { tasks.remove(scheduled) }
+    }
+
+    private val sectionListeners = mutableListOf<Value>()
+
+    /**
+     * Calls [listener] at the end of every client tick with the sections the client marked to be
+     * drawn again since the last one, as `x, y, z` triples in an `int[]`, when there were any.
+     */
+    fun onSectionsChanged(listener: Value): Subscription {
+        sectionListeners += listener
+        return own { sectionListeners.remove(listener) }
+    }
+
+    internal fun sectionsChanged(sections: IntArray) {
+        for (listener in sectionListeners.toList()) invoke("section listener") { listener.executeVoid(sections) }
     }
 
     internal fun tick() {
