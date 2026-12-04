@@ -5,7 +5,8 @@
   "description": "Minecraft worlds in the browser: the real block models and textures, fetched from Mojang by the browser itself, and the renderer for the world stream.",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./Snapshot": "./src/Snapshot.ts"
   },
   "dependencies": {
     "@vgpu/wgsl": "0.6.0",

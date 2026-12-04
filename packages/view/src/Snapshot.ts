@@ -1,0 +1,86 @@
+/**
+ * What a viewer who joins a world stream late needs, kept from the frames so far: the last
+ * `Hello`, every `States` since, the current version of every section, the light, fog and shades
+ * merged from every `Look`, the last `View` and `Tick`. `lines()` replays it as frames of the
+ * stream, so a viewer who reads them and then the live frames sees what one who read from the start
+ * does. Works on the lines as they travel, reading only what it must of each.
+ */
+export interface Snapshot {
+  /** Takes the next line of the stream. */
+  readonly add: (line: string) => void;
+  /** The stream so far, condensed. */
+  readonly lines: () => ReadonlyArray<string>;
+}
+
+type Group = Record<string, unknown>;
+
+export const make = (): Snapshot => {
+  let hello: string | undefined;
+  let states: Array<string> = [];
+  const sections = new Map<string, string>();
+  let look: Record<string, Group> = {};
+  let view: string | undefined;
+  let tick: string | undefined;
+
+  const add = (line: string) => {
+    const frame = JSON.parse(line) as { readonly _tag: string; readonly x?: number; readonly y?: number; readonly z?: number; readonly change?: Record<string, Group> };
+    switch (frame._tag) {
+      case "Hello":
+        hello = line;
+        states = [];
+        sections.clear();
+        look = {};
+        view = undefined;
+        tick = undefined;
+        return;
+      case "States":
+        states.push(line);
+        return;
+      case "Section":
+        sections.set(`${frame.x},${frame.y},${frame.z}`, line);
+        return;
+      case "Unload":
+        sections.delete(`${frame.x},${frame.y},${frame.z}`);
+        return;
+      case "Look":
+        for (const [group, fields] of Object.entries(frame.change ?? {})) look[group] = { ...look[group], ...fields };
+        return;
+      case "View":
+        view = line;
+        return;
+      case "Tick":
+        tick = line;
+        return;
+    }
+  };
+
+  const lines = () =>
+    hello === undefined ? [] : [
+      hello,
+      ...states,
+      ...sections.values(),
+      ...(Object.keys(look).length === 0 ? [] : [JSON.stringify({ _tag: "Look", change: look })]),
+      ...(view === undefined ? [] : [view]),
+      ...(tick === undefined ? [] : [tick]),
+    ];
+
+  return { add, lines };
+};
+
+/** Most bytes in one WebSocket message: Cloudflare takes up to 1 MiB. */
+export const messageBytes = 512 * 1024;
+
+/** `lines` as newline-terminated messages of at most `messageBytes`, each holding whole lines. */
+export const messages = (lines: Iterable<string>): Array<string> => {
+  const out: Array<string> = [];
+  let message = "";
+  for (const line of lines) {
+    if (message.length > 0 && message.length + line.length + 1 > messageBytes) {
+      out.push(message);
+      message = "";
+    }
+    message += `${line}\n`;
+  }
+  if (message.length > 0) out.push(message);
+  return out;
+};

@@ -6,7 +6,13 @@
     "@alchemy.run/cloudflare": "catalog:",
     "@effect/platform-bun": "catalog:",
     "@effect/platform-node": "catalog:",
+    "@minekube/view": "workspace:*",
     "alchemy": "catalog:",
     "effect": "catalog:"
+  },
+  "scripts": {
+    "plan": "alchemy plan --stage prod",
+    "deploy": "bun run --cwd ../apps/web build && alchemy deploy --stage prod",
+    "destroy": "alchemy destroy --stage prod"
   }
 }

@@ -1,12 +1,14 @@
 import { Assets, Atlas, Gallery, Renderer, Terrain, World } from "@minekube/view";
 import { Cause, Effect, Queue, Schedule, Schema, Stream } from "effect";
+import { Socket } from "effect/socket";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import { Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
-// What a client sees, drawn in the browser from its world stream: open /watch?client=<name> while
-// `mk daemon` runs that client with the camera bundle (`packages/view/camera`). The eye follows the
-// client; /watch?client=<name>&fly flies freely instead.
+// What a client sees, drawn in the browser from its world stream. /watch?client=<name> reads it from
+// the local daemon (`mk daemon` runs that client with the camera bundle, `packages/view/camera`);
+// /watch?stream=<id> from the relay this app is deployed with (`mk share`, `infra`). The eye follows
+// the client; add &fly to fly freely instead.
 
 const Status = UiSchema.TaggedEnum({
   Loading: { step: Schema.String },
@@ -25,17 +27,43 @@ const fit = (view: Renderer.View, canvas: HTMLCanvasElement): Renderer.View => {
   return { ...view, projection };
 };
 
-const ShowWorld = Mount.makeStream("ShowWorld", { args: { client: Schema.String, fly: Schema.Boolean } }, (canvas: HTMLCanvasElement, { client, fly }) =>
+/** Where the stream comes from: a client in the local daemon, or a stream on the relay. */
+const Source = Schema.Union([
+  Schema.TaggedStruct("Daemon", { client: Schema.String }),
+  Schema.TaggedStruct("Relay", { stream: Schema.String }),
+]);
+type Source = typeof Source.Type;
+
+/** The lines of the world stream from `source`. */
+const lines = (source: Source): Stream.Stream<string, unknown, HttpClient.HttpClient> =>
+  source._tag === "Daemon"
+    ? Stream.unwrap(Effect.gen(function* () {
+      const http = yield* HttpClient.HttpClient;
+      return (yield* http.get(`/daemon/clients/${encodeURIComponent(source.client)}/world`)).stream;
+    })).pipe(
+      Stream.decodeText,
+      Stream.splitLines,
+    )
+    : Stream.unwrap(Effect.gen(function* () {
+      const url = new URL(`/streams/${encodeURIComponent(source.stream)}`, location.href);
+      url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+      const reader = yield* (yield* Socket.makeWebSocket(url.href)).reader;
+      return Stream.fromEffectRepeat(reader.pull).pipe(
+        Stream.flatMap((messages) => Stream.fromIterable(messages)),
+        Stream.map((message) => (typeof message === "string" ? message : new TextDecoder().decode(message))),
+        Stream.splitLines,
+      );
+    })).pipe(Stream.provide(Socket.layerWebSocketConstructorGlobal));
+
+const ShowWorld = Mount.makeStream("ShowWorld", { args: { source: Source, fly: Schema.Boolean } }, (canvas: HTMLCanvasElement, { source, fly }) =>
   Stream.callback<Status>((queue) => {
     const say = (status: Status) => Effect.sync(() => Queue.offerUnsafe(queue, status));
     return Effect.gen(function* () {
+      const client = source._tag === "Daemon" ? source.client : source.stream;
       yield* say(Status.Loading({ step: `Waiting for the world of ${client}` }));
-      const http = yield* HttpClient.HttpClient;
       const frames = yield* Queue.unbounded<World.Frame, unknown>();
       const decode = Schema.decodeUnknownEffect(World.FrameJson);
-      yield* Stream.unwrap(Effect.map(http.get(`/daemon/clients/${encodeURIComponent(client)}/world`), (response) => response.stream)).pipe(
-        Stream.decodeText,
-        Stream.splitLines,
+      yield* lines(source).pipe(
         Stream.mapEffect((line) => decode(line)),
         Stream.runForEach((frame) => Queue.offer(frames, frame)),
         Effect.catchCause((cause) => Queue.failCause(frames, cause)),
@@ -107,7 +135,10 @@ export const Watch = Html.component({
   view: (h, status) => {
     const search = new URLSearchParams(location.search);
     return h.main.class("blocks").children(
-      h.canvas.class("view").onMount(ShowWorld({ client: search.get("client") ?? "Camera", fly: search.has("fly") })),
+      h.canvas.class("view").onMount(ShowWorld({
+        source: search.has("stream") ? { _tag: "Relay", stream: search.get("stream") ?? "" } : { _tag: "Daemon", client: search.get("client") ?? "Camera" },
+        fly: search.has("fly"),
+      })),
       h.div.class("status").children(
         status._tag === "Loading" ? `${status.step}…`
           : status._tag === "Watching" ? `${status.client} on Minecraft ${status.version}: ${status.sections} sections, ${status.meshes} drawn${status.waiting > 0 ? `, ${status.waiting} to mesh` : ""}.${status.quiet >= 3 ? ` Nothing from the client for ${status.quiet} s: it is not in a world.` : ""}`

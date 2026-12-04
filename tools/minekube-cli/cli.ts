@@ -9,6 +9,7 @@ import { clientCommand } from "./client.ts";
 import { daemonCommand } from "./daemon.ts";
 import { devCommand } from "./dev.ts";
 import { serverCommand } from "./server.ts";
+import { shareCommand } from "./share.ts";
 
 const templateFiles = [
   "package.json",
@@ -132,7 +133,7 @@ const check = Command.make("check", {
 
 const command = Command.make("minekube").pipe(
   Command.withDescription("Minekube project tools."),
-  Command.withSubcommands([init, check, devCommand, serverCommand, daemonCommand, clientCommand]),
+  Command.withSubcommands([init, check, devCommand, serverCommand, daemonCommand, clientCommand, shareCommand]),
 );
 
 Command.run(command, { version: "0.1.0" }).pipe(

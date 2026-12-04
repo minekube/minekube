@@ -106,6 +106,21 @@ In Ruhe, ohne Blocklicht in Sicht, schickt der Strom so nur den `Tick` pro Sekun
 6. Welt-Spur in Aufnahmen, Replay im Browser mit Zeitleiste neben dem Game-Log.
 7. Erzeuger auf dem Server, wenn viele Games gleichzeitig zu sehen sein sollen.
 
+## Deployment
+
+Alles auf Cloudflare, deklariert mit Alchemy in `infra` (`alchemy.run.ts`, Stage `prod`): ein Worker `Web` unter `https://games.minekube.com`. Er liefert die gebaute App (`apps/web/dist`) als statische Assets aus und beantwortet `/streams/<id>`. `workers.dev` ist im Konto standardmäßig gesperrt; die Domain liegt neben dem Wildcard-Eintrag `*.minekube.com`.
+
+- **Relay**: ein Durable Object `Stream` pro Strom. Der Publisher meldet sich per WebSocket an `/streams/<id>/publish` mit `Authorization: Bearer <MINEKUBE_PUBLISH_KEY>` an, Zuschauer an `/streams/<id>`. Jeder Zuschauer bekommt zuerst den verdichteten Stand (`Snapshot` in `packages/view`: letztes `Hello`, alle `States`, jede Section in ihrer neuesten Fassung, zusammengeführtes `Look`, letzter `View` und `Tick`), dann jede Nachricht live. Der Stand liegt nur im Speicher. Wacht das Objekt ohne ihn auf (Deploy, Verdrängung), bittet es den Publisher mit `resend` um den ganzen Stand.
+- **Publisher**: `mk share <Client> --relay https://games.minekube.com` (oder `MINEKUBE_RELAY`) liest den Strom des Clients vom lokalen Daemon, hält selbst einen `Snapshot` und schickt bei jeder Verbindung zuerst ihn, dann die Zeilen gebündelt alle 50 ms. Nachrichten bleiben unter 512 KiB (Cloudflare nimmt bis 1 MiB).
+- **Zuschauen**: `https://games.minekube.com/watch?stream=<id>`. Lokal liest `/watch?client=<Name>` weiter direkt vom Daemon.
+- **Deploy**: `bun run deploy` in `infra` baut die App und deployt; `bun run plan` zeigt vorher, was sich ändert. Der Schlüssel `MINEKUBE_PUBLISH_KEY` steht lokal in `infra/.env` (ignoriert) und wird beim Deploy als Secret gebunden. `alchemy dev` in `infra` startet dasselbe lokal unter `http://localhost:1337`.
+
+**Kosten: Durable Objects oder Cloudflare Realtime (WebRTC)?** Stand Dezember 2026:
+
+- Durable Objects rechnen nach eingehenden WebSocket-Nachrichten (20 zählen als eine Anfrage, 0,15 $ pro Million) und nach Laufzeit (12,50 $ pro Million GB-s, 128 MB pro Objekt). Ausgehende Daten an Zuschauer kosten nichts. Der Publisher schickt mindestens einmal pro Sekunde, also schläft das Objekt nie: Ein durchgehend geteilter Strom kostet etwa 4 $ im Monat, egal wie viele zuschauen.
+- Realtime (SFU mit DataChannels) rechnet nach Daten zu den Zuschauern: 0,05 $ pro GB, das erste TB im Monat frei. Ein Zuschauer, der einem laufenden Spieler folgt, zieht grob 10 bis 20 KB/s, also 25 bis 50 GB im Monat. Ab dem freien TB kostet jeder Dauerzuschauer etwa 1 bis 2,50 $ im Monat. Dazu kämen WebRTC im Publisher (Bun hat kein WebRTC), Signalisierung über einen Worker und die Grenzen von DataChannel-Nachrichten.
+- Für viele Zuschauer pro Strom sind Durable Objects günstiger und einfacher. Realtime lohnt sich erst, wenn die Latenz zwischen Kontinenten zählt (beim Spielen, nicht beim Zuschauen) oder wenn Video dazukommt.
+
 ## Offen
 
 Im Bild fehlt noch (Stand Schritt 3):
@@ -122,8 +137,9 @@ Technik:
 
 - Meshing in einem Worker-Pool statt im Haupt-Thread (heute 1,6 ms pro Section mit einem Budget von 6 ms pro Bild).
 - Der Kamera-Bot verliert `/spectate`, wenn der beobachtete Spieler neu verbindet oder die Dimension wechselt. Das Bundle sollte dem Ziel selbst wieder folgen.
-- Mehrere Zuschauer: Heute liest jeder Browser den Strom einzeln über den Daemon. Für viele Zuschauer verteilt ein Durable Object pro Game den Strom (siehe Deployment).
-- Ein Browser, der später einsteigt, bekommt den ganzen Strom seit dem Start des Clients. Besser: ein Schnappschuss des aktuellen Stands, danach die Änderungen.
+- Lokal über den Daemon bekommt ein Browser, der später einsteigt, weiter den ganzen Strom seit dem Start des Clients; über das Relay bekommt er den verdichteten Stand. Der Daemon könnte denselben `Snapshot` nutzen.
+- Relay: Wer zuschauen darf, ist offen; heute jeder mit dem Link. Ströme haben den Namen des Clients als Kennung.
+- Startseite `https://games.minekube.com` zeigt nur "Minekube": Liste der geteilten Ströme oder ein Link zur Galerie.
 
 Entscheidungen:
 

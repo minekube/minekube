@@ -11,7 +11,8 @@
     "@effect/platform-bun": "catalog:",
     "effect": "catalog:",
     "@effect/ui-devtools": "catalog:",
-    "@effect/platform-node": "catalog:"
+    "@effect/platform-node": "catalog:",
+    "@minekube/view": "workspace:*"
   },
   "exports": {
     "./api": "./api.ts",
@@ -20,6 +21,7 @@
     "./dev": "./dev.ts",
     "./rcon": "./rcon.ts",
     "./server": "./server.ts",
-    "./status": "./status.ts"
+    "./status": "./status.ts",
+    "./share": "./share.ts"
   }
 }

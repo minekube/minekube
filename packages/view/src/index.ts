@@ -10,6 +10,7 @@ export * as Mojang from "./Mojang.ts";
 export * as Png from "./Png.ts";
 export * as Playback from "./Playback.ts";
 export * as Renderer from "./Renderer.ts";
+export * as Snapshot from "./Snapshot.ts";
 export * as Sprite from "./Sprite.ts";
 export * as Terrain from "./Terrain.ts";
 export * as World from "./World.ts";
