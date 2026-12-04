@@ -3,9 +3,10 @@ import { BunRuntime, BunServices } from "@effect/platform-bun";
 import { Console, Data, Effect, FileSystem, Path, Runtime, Schema } from "effect";
 import { Argument, CliError, Command } from "effect/cli";
 import { Digest } from "effect/crypto";
+import { FetchHttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { makeContractCommand } from "./contract";
-import { revisionCommand } from "./local-revision";
+import { devCommand } from "./dev.ts";
+import { serverCommand } from "./server.ts";
 
 const templateFiles = [
   "package.json",
@@ -87,11 +88,11 @@ const check = Command.make("check", {
 
 const command = Command.make("minekube").pipe(
   Command.withDescription("Minekube project tools."),
-  Command.withSubcommands([init, check, makeContractCommand(), revisionCommand]),
+  Command.withSubcommands([init, check, devCommand, serverCommand]),
 );
 
 Command.run(command, { version: "0.1.0" }).pipe(
-  Effect.provide(Digest.layerWebCrypto),
+  Effect.provide([Digest.layerWebCrypto, FetchHttpClient.layer]),
   Effect.provide(BunServices.layer),
   BunRuntime.runMain,
 );

@@ -1,0 +1,13 @@
+name: MinekubeGames
+version: '0.1.0'
+main: com.minekube.games.runtime.MinekubeGames
+api-version: '1.21.11'
+permissions:
+  minekube.games.dev:
+    description: See game reloads and runtime errors in chat
+    default: op
+libraries:
+  - 'org.jetbrains.kotlin:kotlin-stdlib:${kotlinVersion}'
+  - 'org.graalvm.polyglot:polyglot:${graalVersion}'
+  - 'org.graalvm.js:js-language:${graalVersion}'
+  - 'org.graalvm.truffle:truffle-runtime:${graalVersion}'

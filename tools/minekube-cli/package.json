@@ -7,12 +7,8 @@
     "minekube": "./cli.ts",
     "mk": "./cli.ts"
   },
-  "exports": {
-    "./contract": "./contract.ts"
-  },
   "dependencies": {
     "@effect/platform-bun": "catalog:",
-    "effect": "catalog:",
-    "yaml": "2.9.1"
+    "effect": "catalog:"
   }
 }

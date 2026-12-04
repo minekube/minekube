@@ -1,0 +1,12 @@
+{
+  "name": "@minekube/example-launcher",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun ../../tools/minekube-cli/cli.ts dev ."
+  },
+  "dependencies": {
+    "@minekube/games": "workspace:*",
+    "effect": "catalog:"
+  }
+}

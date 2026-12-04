@@ -1,4 +1,4 @@
 # Games infrastructure
 
-- Define environments and bindings with Alchemy. Keep game rules and target contracts in their owning modules.
-- Keep the local demo usable without cloud credentials, and keep production deployment separate from local verification.
+- Define environments and bindings with Alchemy. Game rules stay in the games; nothing here may be needed for local development.
+- Keep production deployment separate from local verification.

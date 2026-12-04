@@ -1,28 +1,38 @@
 # Minekube Games
 
-The workspace for building and running Minecraft games with TypeScript and Effect. Start with the [Games vision](docs/minekube-games.md) or play the [Paper demo](apps/games-demo).
+Build Minecraft games in TypeScript and Effect against the server's real API, and change them while you play. Start with the [runtime decision](docs/runtime.md) and the [Games vision](docs/minekube-games.md).
 
 ## In this repo
 
 | Component | Purpose |
 |---|---|
-| [`apps/games-demo`](apps/games-demo) | Paper driver, Effect game logic, recordings, and offline replay. |
-| [`apps/opencode-chat`](apps/opencode-chat) | Private OpenCode chat mode for a local Paper server. |
-| [`tools/minekube-cli`](tools/minekube-cli) | `minekube` (`mk`) project scaffold, target contract generation, strict checks, and local revision management. |
-| [`apps/web`](apps/web#match-replay) | Local Effect UI viewer for match recordings. |
-| [`infra/games.demo.run.ts`](infra/games.demo.run.ts) | Alchemy stack for the demo Worker. |
+| [`apps/paper-runtime`](apps/paper-runtime) | Paper plugin that hosts game bundles in GraalJS and swaps them live. Also generates the Paper types. |
+| [`packages/paper`](packages/paper) | `@minekube/paper`: TypeScript declarations for the Paper API, generated from its jars. |
+| [`packages/games`](packages/games) | `@minekube/games`: `Game.make`, `Game.on`, and the `Paper` service for Effect games. |
+| [`examples`](examples) | Example games. Each folder is one installable game. |
+| [`tools/minekube-cli`](tools/minekube-cli) | `minekube` (`mk`): dev server, live install, project scaffold, strict checks. |
+| [`apps/web`](apps/web) | Local Effect UI web app. |
 
-[Minekube Website](https://github.com/minekube/website) remains the public entry point and Connect dashboard. Connect, its Java connector, Gate, Bedrock translation, Hub, and Status stay in their own repositories. Games can integrate with those services through their APIs and released artifacts.
+[Minekube Website](https://github.com/minekube/website) remains the public entry point and Connect dashboard. Connect, its Java connector, Gate, Bedrock translation, Hub, and Status stay in their own repositories.
 
-## Local development
+## Play with a game locally
+
+Needs Bun 1.4.4 and [mise](https://mise.jdx.dev) for the pinned GraalVM JDK.
 
 ```sh
 bun install --frozen-lockfile
-bun run dev
-bun run check
-bun run build
+mise exec -- bun tools/minekube-cli/cli.ts server --accept-eula   # Paper on localhost:25569, keep it running
+bun tools/minekube-cli/cli.ts dev examples/launcher                # builds and reinstalls on every save
 ```
 
-`bun run dev` starts the replay viewer at `http://localhost:5173` without cloud credentials. Follow the [Paper demo setup](apps/games-demo/README.md) to play a Survival match and capture a recording.
+Join `localhost:25569` with a 1.21.11 client and right-click the sign next to spawn. Edit [`examples/launcher/src/game.ts`](examples/launcher/src/game.ts) and save: the server swaps the game without a restart.
+
+## Checks
+
+```sh
+bun run check
+bun run build
+(cd apps/paper-runtime && mise exec -- ./gradlew jar generateTypes)
+```
 
 The [Java protocol codegen prototype](tools/java-protocol-codegen) is a standalone research tool. It generates Rust packet IDs and selected codecs from an official Minecraft server JAR.

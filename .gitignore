@@ -7,3 +7,8 @@ dist/
 /vendor/connect-java/
 /vendor/gate/
 /vendor/geyserite/
+.dev/
+.minekube/
+build/
+.gradle/
+.kotlin/

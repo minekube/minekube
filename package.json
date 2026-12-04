@@ -4,7 +4,7 @@
   "type": "module",
   "packageManager": "bun@1.4.4",
   "workspaces": {
-    "packages": ["apps/*", "infra", "tools/*"],
+    "packages": ["apps/*", "infra", "tools/*", "packages/*", "examples/*"],
     "catalog": {
       "@alchemy.run/cloudflare": "2.0.0-beta.87",
       "@effect/platform-bun": "4.1.7",
