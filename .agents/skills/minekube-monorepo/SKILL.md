@@ -25,11 +25,12 @@ Why the platform works this way: [docs/runtime.md](../../../docs/runtime.md). Pr
 | `packages/runtime` | what every runtime gives a bundle | `Host`, `Bundle.make` (the lifecycle), `Jvm`, `Mount.mount` (a component under the `Supervisor`, which restarts it on failure, recorded by `Recording`, on the `Tree` host), `testing` (`decodeRecording`), the `prelude` (Web globals) |
 | `packages/games` | the SDK games import | `Game` (`Game.mount` is `Mount.mount` with the server's vocabulary and recordings), `Minecraft`, `Paper`, `fromJava`/`toJava` (generic, driven by `Conversions`), `testing` |
 | `packages/client` | the SDK client bundles import | `Client` (the Minecraft client as a service), `make`, `component` and `mount` (recorded to `<game dir>/minekube/recordings`) |
+| `packages/view` | Minecraft in the browser | `Mojang` (version metadata), `Zip` (files out of a remote JAR by Range), `Assets` (blockstates, models, block atlas sprites, colormaps, read from the client JAR), `BlockState` (variants, multipart), `Model` (baking, as the client does); `test/models.e2e.ts` with the oracle bundle `test/oracle/blocks.ts` |
 | `tools/minekube-cli` | `mk` | `server`, `dev`, `daemon` (its API in `api.ts`), `client`, `init`, `check`; devtools relay, RCON, status ping; `template/` for new projects, including the public skill |
 | `examples/*` | reference games | each one is a complete, tested game with recordings |
 | `apps/paper-runtime/test` | runtime contract tests | the probe game and `runtime.e2e.ts` |
 | `examples/*/client`, `examples/*/*.e2e.ts` | player-view tests | a client bundle that plays the game, and the test that runs it in a real client |
-| `docs/` | decisions and proposals | `runtime.md`, `craftless.md` |
+| `docs/` | decisions and proposals | `runtime.md`, `craftless.md`, `live-view.md` |
 | `vendor/` | pinned upstream checkouts (Gate, Geyserite, Connect) | read only; not part of our checks |
 
 ## Commands from the checkout
@@ -60,6 +61,8 @@ Before starting a server, check whether 25569 is listening. Restart only for a n
 **Client runtime (`apps/fabric-runtime`).** Mechanism only, like the Paper runtime (see its `AGENTS.md`). A bot action is a bundle calling the client API, never Kotlin. Prove client-side behavior with a player-view test.
 
 **SDKs (`packages/runtime`, `packages/games`, `packages/client`).** Keep them small and close to Effect UI. A missing Web global goes into `packages/runtime`'s `prelude`, backed by the JDK, for every bundle. Anything a game sees changes the public skill.
+
+**Browser view (`packages/view`).** Built so a Minecraft update costs nothing to maintain. The browser reads everything the assets hold from Mojang's client JAR at runtime: never add block lists, render types, tint tables or anything else per version. What only the game code knows (tints, biomes, block state ids) comes from a real client in the world stream. Baking follows the client classes each module names; after a version change run `models.e2e.ts`: the oracle bundle writes the client's own baked quads for every block state, and the test names each state that bakes differently. Positions and facing follow JOML's float steps, because faces turned by 22.5 or 45 degrees otherwise tip to another direction and brightness.
 
 **CLI and template (`tools/minekube-cli`).** `mk init` copies `template/` (the file list in `cli.ts`) and the public skill, packs `packages/games`, `packages/runtime` and `packages/paper` into the project's `vendor/` (`overrides` points the games package's runtime dependency there), and runs `bun install`. After a dependency change, copy the `bun.lock` a fresh `mk init` writes back into `template/`. The template is a standalone project, outside the root typecheck and tests. Verify it as a user gets it: `mk init` into the scratchpad, then `bun run check`, `bun test`, and `mk dev .` there (CI runs the first three). Uninstall the test game afterwards by deleting it from `.dev/server/plugins/MinekubeGames/games/`.
 

@@ -2,7 +2,8 @@
   "extends": "./tsconfig.json",
   "include": [
     "packages/client/src/**/*.ts",
-    "examples/*/client/**/*.ts"
+    "examples/*/client/**/*.ts",
+    "packages/view/test/oracle/**/*.ts"
   ],
   "exclude": []
 }

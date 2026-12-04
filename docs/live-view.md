@@ -25,6 +25,14 @@ Gelesen im Quelltext, Stand Dezember 2026:
 4. **Kein handgeschriebener Feature-Code auf der JVM.** Wer den Weltstrom erzeugt, ist ein Bundle in Effect TS gegen die generierten Typen. Die Runtimes bekommen höchstens generische Mechanik.
 5. **Effect UI für die App.** Spielliste, Folgen, Zeitleiste, Steuerung und Zustand sind Effect-UI-Komponenten; die 3D-Ansicht ist eine Komponente, die ihr Canvas und ihre Worker als Effect-Services hält.
 
+## Pflege bei Updates
+
+Jede Minecraft-Version soll ohne Handarbeit laufen:
+
+- **Was in den Assets steht, liest der Browser zur Laufzeit aus dem JAR**: welche Blöcke es gibt, ihre Modelle und Rotationen, welche Texturen in den Atlas gehören (`atlases/blocks.json`), Animationen, Colormaps. Auch die Render-Schicht (fest, ausgeschnitten, durchscheinend) steht seit 26.x nicht mehr in einer Liste im Code: Der Client bestimmt sie aus den Pixeln im UV-Bereich und `force_translucent`.
+- **Was nur im Spielcode steckt, berechnet der echte Client und schickt es im Weltstrom mit**: Tönung (Biome, Rotstein), Zustände als Namen statt als IDs. Keine Tabellen wie in [minecraft-web-client](https://github.com/zardoy/minecraft-web-client), dessen Tönungen aus 1.16 stammen.
+- **Die Backregeln folgen benannten Client-Klassen** (`FaceBakery`, `BlockModelRotation`, `BlockMath`, `CuboidRotation`, `VariantSelector`, `KeyValueCondition`). Ein Orakel prüft sie: Ein Client-Bundle schreibt die gebackenen Quads des echten Clients für jeden Blockzustand, `packages/view/test/models.e2e.ts` vergleicht sie mit unseren. Nach einem Update nennt der Test jeden Zustand, der anders backt. Stand 26.3: alle 35.723 Zustände gleich.
+
 ## Datenweg
 
 ```
@@ -71,7 +79,9 @@ Ein eigenes, versioniertes Format mit Effect Schema, binär übertragen (`HttpAp
 
 ## Renderer
 
-- **three.js mit WebGPU, WebGL2 als Rückfall.** Eigene Geometrie pro Section, kein Szenengraph pro Block.
+- **WebGPU mit [vgpu](https://github.com/vercel-labs/vgpu)** (Vercel Labs, MIT, 0.6). Ein Voxel-Renderer braucht keinen Szenengraph, keine PBR-Materialien und keine Loader von three.js, sondern eigene Shader: Atlas, Lichtkarte, AO pro Ecke, Nebel. vgpu ist eine dünne Schicht genau dafür: eigene Vertex-Buffer pro Section, Tiefe, Render-Bundles (einmal aufzeichnen, jedes Bild abspielen), Indirect-Draws für Culling auf der GPU. WGSL-Dateien werden typisiert importiert, Bindungen kommen aus der Reflexion. Derselbe Code rendert headless in Node (Dawn) und gegen einen Mock. So vergleicht ein Test echte Pixel mit einem Screenshot aus dem Client. vgpu ist nicht von sich aus schneller als three.js, beide laufen auf WebGPU. Der Gewinn ist, dass nichts zwischen unseren Buffern und der GPU liegt.
+- **Kein WebGL2-Rückfall.** vgpu kennt nur WebGPU. Das ist [in allen großen Browsern verfügbar](https://web.dev/blog/webgpu-supported-major-browsers). Ohne WebGPU zeigt die Seite einen Hinweis. Assets, Modelle und Meshing hängen nicht an der GPU-Schicht; ein WebGL2-Pfad könnte dieselben Buffer zeichnen, wenn Nutzerzahlen ihn verlangen.
+- **Risiko**: vgpu steht vor 1.0, die API kann sich ändern. Die GPU-Schicht bleibt deshalb klein und an einer Stelle.
 - **Meshing in einem Worker-Pool**, eine Section (16³) pro Auftrag, Ergebnis als Transferable. Flächen zu verdeckten Nachbarn entfallen; Licht und AO pro Ecke wie Vanilla.
 - **Atlas im Worker** aus den PNGs des JARs, mit `.mcmeta`-Animationen und Mipmaps.
 - **Spieler** mit echtem Skin (Layout ist öffentlich bekannt); andere Entities zunächst einfach. Echte Entity-Modelle stecken im Spielcode, nicht in den Assets: Sie aus dem Client zu exportieren und auszuliefern wäre Verteilung abgeleiteter Daten (Entscheidung Minekube).
@@ -81,7 +91,7 @@ Ein eigenes, versioniertes Format mit Effect Schema, binär übertragen (`HttpAp
 
 ## Schritte
 
-1. Assets im Browser: Version wählen, JAR-Verzeichnis per Range lesen, Blockstates, Modelle und Texturen laden, Atlas bauen. Eine Testseite zeigt jeden Block einzeln, gegen Screenshots aus dem echten Client geprüft.
+1. Assets im Browser: Version wählen, JAR-Verzeichnis per Range lesen, Blockstates, Modelle und Texturen laden, Atlas bauen. Eine Testseite zeigt jeden Block einzeln, gegen Screenshots aus dem echten Client geprüft. Erledigt: Laden (`Mojang`, `Zip`, `Assets`) und Backen (`BlockState`, `Model`), gegen das Orakel geprüft. Offen: Atlas, Testseite.
 2. Weltstrom-Schema und Kamera-Bundle im Client; der Daemon reicht den Strom durch.
 3. Section-Renderer mit Licht und Tönung; die Launcher-Welt im Browser neben einem Screenshot aus dem Client.
 4. Entities und Spieler, Folgen und Fliegen.
@@ -92,7 +102,7 @@ Ein eigenes, versioniertes Format mit Effect Schema, binär übertragen (`HttpAp
 ## Offen
 
 - Kosten und Ort der Clients beim Spielen (ein Prozess pro Spieler, nahe am Spieler für kurze Latenz): Minekube entscheidet.
-
 - Entity-Modelle aus dem Spielcode exportieren und ausliefern: Minekube entscheidet.
+- Ob Browser ohne WebGPU einen WebGL2-Pfad bekommen: erst, wenn Zahlen zeigen, dass Spieler fehlen.
 - Ob der Games-Browser in diese App oder auf die Minekube-Website gehört (`apps/web/README.md`).
 - Replay im Spiel (wie Arcades `ReplayViewer`) bleibt möglich: Der Server kann aus dem Weltstrom Pakete für einen Zuschauer erzeugen.

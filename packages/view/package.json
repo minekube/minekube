@@ -1,0 +1,19 @@
+{
+  "name": "@minekube/view",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Minecraft worlds in the browser: the real block models and textures, fetched from Mojang by the browser itself, and the renderer for the world stream.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/platform-bun": "catalog:",
+    "@minekube/cli": "workspace:*",
+    "@minekube/client": "workspace:*",
+    "@minekube/minecraft": "workspace:*"
+  }
+}

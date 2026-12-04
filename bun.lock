@@ -101,6 +101,19 @@
         "effect": "catalog:",
       },
     },
+    "packages/view": {
+      "name": "@minekube/view",
+      "version": "0.1.0",
+      "dependencies": {
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@effect/platform-bun": "catalog:",
+        "@minekube/cli": "workspace:*",
+        "@minekube/client": "workspace:*",
+        "@minekube/minecraft": "workspace:*",
+      },
+    },
     "tools/java-protocol-codegen": {
       "name": "minekube-java-protocol-codegen",
       "dependencies": {
@@ -258,6 +271,8 @@
     "@minekube/paper-runtime": ["@minekube/paper-runtime@workspace:apps/paper-runtime"],
 
     "@minekube/runtime": ["@minekube/runtime@workspace:packages/runtime"],
+
+    "@minekube/view": ["@minekube/view@workspace:packages/view"],
 
     "@oxc-project/types": ["@oxc-project/types@0.156.0", "", {}, "sha512-1Duyg48TdJNdyhEB8Xn1L36bT9Pv6GUtlKjHxOys8xkaF/rQq3XJE+bAurSK/AgIz5mGFsb77cn9Pb20+WCScw=="],
 
