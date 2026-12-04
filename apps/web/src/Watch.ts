@@ -1,0 +1,109 @@
+import { Assets, Atlas, Gallery, Renderer, Terrain, World } from "@minekube/view";
+import { Cause, Effect, Queue, Schedule, Schema, Stream } from "effect";
+import { FetchHttpClient, HttpClient } from "effect/http";
+import { Mount, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
+
+// What a client sees, drawn in the browser from its world stream: open /watch?client=<name> while
+// `mk daemon` runs that client with the camera bundle (`packages/view/camera`). The eye follows the
+// client; /watch?client=<name>&fly flies freely instead.
+
+const Status = UiSchema.TaggedEnum({
+  Loading: { step: Schema.String },
+  Watching: { client: Schema.String, version: Schema.String, sections: Schema.Number, meshes: Schema.Number, waiting: Schema.Number },
+  Failed: { message: Schema.String },
+});
+type Status = typeof Status.Type;
+
+/** Milliseconds of each frame spent meshing sections. */
+const budget = 6;
+
+/** The client's view, with its field of view but this canvas's shape. */
+const fit = (view: Renderer.View, canvas: HTMLCanvasElement): Renderer.View => {
+  const projection = Array.from(view.projection);
+  projection[0] = projection[5]! / (canvas.width / Math.max(1, canvas.height));
+  return { ...view, projection };
+};
+
+const ShowWorld = Mount.makeStream("ShowWorld", { args: { client: Schema.String, fly: Schema.Boolean } }, (canvas: HTMLCanvasElement, { client, fly }) =>
+  Stream.callback<Status>((queue) => {
+    const say = (status: Status) => Effect.sync(() => Queue.offerUnsafe(queue, status));
+    return Effect.gen(function* () {
+      yield* say(Status.Loading({ step: `Waiting for the world of ${client}` }));
+      const http = yield* HttpClient.HttpClient;
+      const frames = yield* Queue.unbounded<World.Frame, unknown>();
+      const decode = Schema.decodeUnknownEffect(World.FrameJson);
+      yield* Stream.unwrap(Effect.map(http.get(`/daemon/clients/${encodeURIComponent(client)}/world`), (response) => response.stream)).pipe(
+        Stream.decodeText,
+        Stream.splitLines,
+        Stream.mapEffect((line) => decode(line)),
+        Stream.runForEach((frame) => Queue.offer(frames, frame)),
+        Effect.catchCause((cause) => Queue.failCause(frames, cause)),
+        Effect.forkScoped,
+      );
+      // The stream starts with the version, which says which JAR to read.
+      const hello = yield* Queue.take(frames);
+      if (hello._tag !== "Hello") return yield* Effect.die(new Error(`The world stream began with ${hello._tag}, not Hello`));
+      yield* say(Status.Loading({ step: `Reading the Minecraft ${hello.version} client JAR from Mojang` }));
+      const assets = yield* Assets.load(hello.version);
+      yield* say(Status.Loading({ step: "Preparing textures" }));
+      const atlas = Atlas.stitch(yield* Gallery.sprites(assets));
+      const terrain = Terrain.make(assets, atlas);
+      terrain.apply(hello);
+      yield* Queue.take(frames).pipe(Effect.map(terrain.apply), Effect.forever, Effect.forkScoped);
+      yield* Effect.sync(() => {
+        const { sections, meshes, waiting } = terrain.stats();
+        return Status.Watching({ client, version: hello.version, sections, meshes, waiting });
+      }).pipe(Effect.flatMap(say), Effect.repeat(Schedule.spaced("1 second")), Effect.forkScoped);
+
+      const camera = { x: 0, y: 100, z: 0, yaw: 0, pitch: 30 };
+      const follow = () => {
+        const view = terrain.view();
+        return view === undefined ? Renderer.cameraView(camera, canvas.width / Math.max(1, canvas.height)) : fit(view, canvas);
+      };
+      // Flying starts where the client is, once it said so.
+      let placed = false;
+      return yield* Renderer.run(canvas, {
+        atlas,
+        meshes: () => {
+          const view = terrain.view();
+          if (fly && !placed && view !== undefined) {
+            [camera.x, camera.y, camera.z] = view.position;
+            placed = true;
+          }
+          terrain.mesh(fly ? [camera.x, camera.y, camera.z] : follow().position, budget);
+          return terrain.meshes();
+        },
+        environment: terrain.environment,
+        eye: fly ? camera : follow,
+      });
+    }).pipe(
+      Effect.catchCause((cause) => say(Status.Failed({ message: Cause.pretty(cause) }))),
+      Effect.scoped,
+      Effect.provide(FetchHttpClient.layer),
+    );
+  }));
+
+export const Watch = Html.component({
+  name: "Watch",
+  model: Status,
+  message: Status,
+}).make({
+  init: () => Status.Loading({ step: "Starting" }),
+  update: {
+    Loading: (_, status) => status,
+    Watching: (_, status) => status,
+    Failed: (_, status) => status,
+  },
+  view: (h, status) => {
+    const search = new URLSearchParams(location.search);
+    return h.main.class("blocks").children(
+      h.canvas.class("view").onMount(ShowWorld({ client: search.get("client") ?? "Camera", fly: search.has("fly") })),
+      h.div.class("status").children(
+        status._tag === "Loading" ? `${status.step}…`
+          : status._tag === "Watching" ? `${status.client} on Minecraft ${status.version}: ${status.sections} sections, ${status.meshes} drawn${status.waiting > 0 ? `, ${status.waiting} to mesh` : ""}.`
+          : status.message,
+      ),
+    );
+  },
+});

@@ -5,6 +5,7 @@ import * as Atlas from "../../src/Atlas.ts";
 import * as BlockState from "../../src/BlockState.ts";
 import type * as Environment from "../../src/Environment.ts";
 import * as Gallery from "../../src/Gallery.ts";
+import * as Lighter from "../../src/Lighter.ts";
 import * as Mesh from "../../src/Mesh.ts";
 import * as Model from "../../src/Model.ts";
 import * as Renderer from "../../src/Renderer.ts";
@@ -48,24 +49,23 @@ const draw = Effect.gen(function* () {
   const atlas = Atlas.stitch(yield* Gallery.sprites(assets));
   const blocks = scene.blocks.map((reported) => {
     // Every property of the state, as the client has it.
-    const [, name, list = ""] = /^Block\{minecraft:([^}]+)\}(?:\[(.*)\])?$/.exec(reported.state)!;
-    const properties = Object.fromEntries(list.split(",").filter((pair) => pair !== "").map((pair) => pair.split("=", 2) as [string, string]));
-    const quads = BlockState.choose(assets.blockstates.get(name!)!, properties, BlockState.seed(reported.x, reported.y, reported.z))
+    const { name, properties } = BlockState.parse(reported.state)!;
+    const quads = BlockState.choose(assets.blockstates.get(name)!, properties, BlockState.seed(reported.x, reported.y, reported.z))
       .flatMap((variant) => Model.bake(Model.resolve(assets.models, variant.model), variant).quads);
     return {
       x: reported.x, y: reported.y, z: reported.z, quads,
       tint: (index: number) => (reported.tints[index] ?? -1) >>> 0,
-      light: (quad: Model.Quad) => reported.light[onFace(quad) ? quad.direction : "self"]!,
+      lit: (quad: Model.Quad) => Lighter.plain(quad, scene.shades, reported.light[onFace(quad) ? quad.direction : "self"]!),
     };
   });
-  const layers = Mesh.build(atlas, blocks, scene.shades);
+  const placed = { origin: [0, 0, 0] as const, layers: Mesh.build(atlas, blocks) };
   const canvas = document.createElement("canvas");
   canvas.style.cssText = `display:block;width:${scene.window.width}px;height:${scene.window.height}px`;
   document.body.append(canvas);
   setTimeout(() => (document.title = "drawn"), 1000);
   return yield* Renderer.run(canvas, {
-    atlas, layers, environment: scene, transparent: true, dpr: 1,
-    eye: { position: scene.camera.position, projection: scene.camera.projection, viewRotation: scene.camera.viewRotation },
+    atlas, meshes: () => [placed], environment: () => scene, transparent: true, dpr: 1,
+    eye: () => scene.camera,
   });
 });
 

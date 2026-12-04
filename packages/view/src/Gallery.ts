@@ -1,6 +1,8 @@
 import { Effect } from "effect";
 import type * as Assets from "./Assets.ts";
 import * as BlockState from "./BlockState.ts";
+import type { Shades } from "./Environment.ts";
+import * as Lighter from "./Lighter.ts";
 import type * as Mesh from "./Mesh.ts";
 import * as Model from "./Model.ts";
 import * as Png from "./Png.ts";
@@ -29,8 +31,8 @@ export interface Layout {
   readonly columns: number;
 }
 
-/** Places each block two apart, `columns` per row, on the x/z plane at y 0. */
-export const layout = Effect.fn("Gallery.layout")(function* (assets: Assets.Assets, columns = 40) {
+/** Places each block two apart, `columns` per row, on the x/z plane at y 0, lit as in the open. */
+export const layout = Effect.fn("Gallery.layout")(function* (assets: Assets.Assets, shades: Shades, columns = 40) {
   const grass = yield* Png.decode(assets.colormaps.get("grass")!);
   // GrassColor.get(0.5, 1.0): x = (1 - temperature) * 255, y = (1 - downfall * temperature) * 255.
   const plains = grass.pixels[127 * grass.width + 127]!;
@@ -42,7 +44,7 @@ export const layout = Effect.fn("Gallery.layout")(function* (assets: Assets.Asse
     const x = (index % columns) * 2, z = Math.floor(index / columns) * 2;
     const quads = BlockState.choose(definition, firstState(definition), BlockState.seed(x, 0, z))
       .flatMap((variant) => Model.bake(Model.resolve(assets.models, variant.model), variant).quads);
-    return quads.length === 0 ? [] : [{ name, x, y: 0, z, quads, tint: () => plains, light: () => daylight }];
+    return quads.length === 0 ? [] : [{ name, x, y: 0, z, quads, tint: () => plains, lit: (quad: Model.Quad) => Lighter.plain(quad, shades, daylight) }];
   });
   return { blocks, columns } satisfies Layout;
 });

@@ -13,18 +13,21 @@ export const daemon = HttpRouter.serve(Daemon.layer().pipe(Layer.provide([FetchH
 );
 
 /**
- * A client named `name` on the dev server running the bundle `entry` (relative to this package),
+ * A client named `name` on the dev server running the bundles `entries` (relative to this package),
  * removed when the Scope closes. `ready(file)` waits until the client wrote `minekube/oracle/<file>`
  * and fails as soon as the client exits.
  */
-export const client = Effect.fn("client")(function* (name: string, entry: string) {
+export const client = Effect.fn("client")(function* (name: string, entries: string | ReadonlyArray<string>) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const project = path.resolve(import.meta.dir, "..");
-  const bundle = yield* buildBundle(project, path.join(project, entry), "@minekube/client/prelude");
+  const bundles: Record<string, string> = {};
+  for (const entry of typeof entries === "string" ? [entries] : entries) {
+    bundles[`view-${path.basename(entry, ".ts")}`] = yield* buildBundle(project, path.join(project, entry), "@minekube/client/prelude");
+  }
   const api = yield* HttpApiClient.make(Api);
   const created = yield* Effect.acquireRelease(
-    api.clients.create({ payload: { name, server: "localhost:25569", bundles: { [`view-${path.basename(entry, ".ts")}`]: bundle } } }),
+    api.clients.create({ payload: { name, server: "localhost:25569", bundles } }),
     () => Effect.ignore(api.clients.remove({ params: { name } })),
   );
   const oracle = path.join(created.directory, "minekube/oracle");

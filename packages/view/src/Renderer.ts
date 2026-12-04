@@ -1,6 +1,6 @@
 import { prepareShader } from "@vgpu/wgsl/prepare";
 import { Data, Effect, type Scope } from "effect";
-import { draw, frameLoop, type Gpu, init, sampler, surface, texture } from "vgpu";
+import { type Draw, draw, frameLoop, type Gpu, init, sampler, surface, texture, uniforms } from "vgpu";
 import type * as Atlas from "./Atlas.ts";
 import * as Environment from "./Environment.ts";
 import * as Mesh from "./Mesh.ts";
@@ -11,7 +11,9 @@ import * as Mesh from "./Mesh.ts";
  * `texture_sampling.glsl`): the atlas sampled linearly with mipmaps through `sampleNearest`, which
  * keeps texels sharp and smooths only their edges, the vertex color times the lightmap, cutout
  * faces discarded below alpha 0.5 and translucent ones blended and cut below 0.1, fog by distance,
- * back faces culled. A free camera flies: click to look around, WASD to move, space and shift for
+ * back faces culled. Each mesh sits at a whole-block origin, taken relative to the block the eye is
+ * in before anything becomes a float, like the client's `ChunkPosition` and `CameraBlockPos`, so
+ * the world looks the same far from its center. A free camera flies: click to look around, WASD to move, space and shift for
  * up and down, the wheel for speed. A fixed view uses the client's own matrices.
  */
 
@@ -21,8 +23,9 @@ const shader = prepareShader(/* wgsl */ `
 struct Globals {
   projection: mat4x4f,
   viewRotation: mat4x4f,
-  cameraPosition: vec3f,
+  cameraBlock: vec3i,
   fogEnvironmentalStart: f32,
+  cameraOffset: vec3f,
   fogColor: vec4f,
   fogEnvironmentalEnd: f32,
   fogRenderDistanceStart: f32,
@@ -45,9 +48,9 @@ struct VertexOut {
   @location(3) uv: vec2f,
 }
 
-@vertex fn vs_main(@location(0) position: vec3f, @location(1) uv: vec2f, @location(2) color: vec4f, @location(3) light: vec2u) -> VertexOut {
+@vertex fn vs_main(@location(0) position: vec3f, @location(1) uv: vec2f, @location(2) color: vec4f, @location(3) light: vec2u, @location(4) origin: vec3i) -> VertexOut {
   var out: VertexOut;
-  let pos = position - globals.cameraPosition;
+  let pos = vec3f(origin - globals.cameraBlock) + position - globals.cameraOffset;
   var clip = globals.projection * globals.viewRotation * vec4f(pos, 1.0);
   // OpenGL depth (-w to w) to WebGPU depth (0 to w); reversed, as in the client: near is 1.
   clip.z = 0.5 * (clip.z + clip.w);
@@ -112,7 +115,7 @@ const radians = (degrees: number) => (degrees * Math.PI) / 180;
  * The view of a free camera: Minecraft's 70 degree field of view, and its projection: OpenGL
  * depth, reversed (near is 1), with no far plane.
  */
-const cameraView = (camera: Camera, aspect: number): View => {
+export const cameraView = (camera: Camera, aspect: number): View => {
   const near = 0.05;
   const f = 1 / Math.tan(radians(70) / 2);
   const projection = [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, 1, -1, 0, 0, 2 * near, 0];
@@ -129,9 +132,9 @@ const cameraView = (camera: Camera, aspect: number): View => {
   return { position: [camera.x, camera.y, camera.z], viewRotation, projection };
 };
 
-const buffer = (gpu: Gpu, data: ArrayBuffer | Uint32Array, usage: number) => {
+const buffer = (gpu: Gpu, data: ArrayBuffer | ArrayBufferView, usage: number) => {
   const created = gpu.gpu.createBuffer({ size: Math.max(16, Math.ceil(data.byteLength / 4) * 4), usage: usage | GPUBufferUsage.COPY_DST });
-  if (data.byteLength > 0) gpu.gpu.queue.writeBuffer(created, 0, data instanceof Uint32Array ? data : new Uint8Array(data));
+  if (data.byteLength > 0) gpu.gpu.queue.writeBuffer(created, 0, data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer as ArrayBuffer, data.byteOffset, data.byteLength));
   return created;
 };
 
@@ -184,32 +187,43 @@ const controls = (canvas: HTMLCanvasElement, camera: Camera) =>
     ({ release }) => Effect.sync(release),
   );
 
-/** What to draw and from where: a free `Camera` the user flies, or a fixed `View` from the client. */
+/** A mesh to draw with its vertices relative to `origin`, a block position. */
+export interface Placed {
+  readonly origin: readonly [number, number, number];
+  readonly layers: Mesh.Layers;
+}
+
+/**
+ * What to draw and from where, read every frame: the meshes (the same object as long as one is
+ * unchanged, since its GPU buffers are kept by identity), the environment, and the eye, a free
+ * `Camera` the user flies or a `View` from the client.
+ */
 export interface Scene {
   readonly atlas: Atlas.Atlas;
-  readonly layers: Mesh.Layers;
-  readonly environment: Environment.Environment;
-  readonly eye: Camera | View;
+  readonly meshes: () => Iterable<Placed>;
+  readonly environment: () => Environment.Environment;
+  readonly eye: Camera | (() => View);
   /** Clear to transparent instead of the fog color, to compare only the blocks. */
   readonly transparent?: boolean;
   /** Pixels per CSS pixel; defaults to the screen's, at most 2. */
   readonly dpr?: number;
 }
 
+const layerNames = ["SOLID", "CUTOUT", "TRANSLUCENT"] as const;
+
 /** Draws `scene` on `canvas` until the Scope closes. */
 export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElement, scene: Scene) {
-  const { atlas, layers, environment, eye } = scene;
+  const { atlas, eye } = scene;
   if (navigator.gpu === undefined) return yield* new NoWebGpu({ message: "This browser has no WebGPU." });
   const gpu = yield* Effect.acquireRelease(
     Effect.tryPromise({ try: () => init(), catch: (cause) => new NoWebGpu({ message: String(cause) }) }),
     (gpu) => Effect.sync(() => gpu.dispose()),
   );
-  const fog = environment.fog.color;
   const screen = surface(gpu, canvas, {
     depth: true,
     dpr: scene.dpr ?? [1, 2],
     alphaMode: scene.transparent ? "premultiplied" : "opaque",
-    clearColor: scene.transparent ? [0, 0, 0, 0] : [fog[0], fog[1], fog[2], 1],
+    clearColor: [0, 0, 0, 0],
   });
 
   const atlasTexture = texture(gpu, {
@@ -226,61 +240,122 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
   // The client's chunk layer sampler: linear, linear between mip levels, clamped.
   const atlasSampler = sampler(gpu, { magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
   const lightmapTexture = texture(gpu, { kind: "2d", size: [16, 16], format: "rgba8unorm", usage: ["texture_binding", "copy_dst"] });
-  gpu.gpu.queue.writeTexture({ texture: lightmapTexture.gpu }, Environment.lightmap(environment.lightmap) as Uint8Array<ArrayBuffer>, { bytesPerRow: 64 }, [16, 16]);
   const lightmapSampler = sampler(gpu, { magFilter: "linear", minFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
-
-  const layout: GPUVertexBufferLayout = {
-    arrayStride: Mesh.stride,
-    attributes: [
-      { shaderLocation: 0, format: "float32x3", offset: 0 },
-      { shaderLocation: 1, format: "float32x2", offset: 12 },
-      { shaderLocation: 2, format: "unorm8x4", offset: 20 },
-      { shaderLocation: 3, format: "uint16x2", offset: 24 },
-    ],
-  };
-  const draws = (["SOLID", "CUTOUT", "TRANSLUCENT"] as const).flatMap((name) => {
-    const mesh = layers[name];
-    if (mesh.quads === 0) return [];
-    return [draw(gpu, {
-      shader,
-      label: name,
-      geometry: {
-        vertexBuffers: [buffer(gpu, mesh.vertices, GPUBufferUsage.VERTEX)],
-        vertexBufferLayouts: [layout],
-        indexBuffer: buffer(gpu, mesh.indices, GPUBufferUsage.INDEX),
-        indexFormat: "uint32",
-        indexCount: mesh.indices.length,
-      },
-      cull: "back",
-      depth: { compare: "greater-equal" },
-      constants: { cutout: name === "SOLID" ? 0 : name === "CUTOUT" ? 0.5 : 0.1, blended: name === "TRANSLUCENT" },
-      ...(name === "TRANSLUCENT" ? { blend: "alpha" as const } : {}),
-      set: { atlas: atlasTexture, atlasSampler, lightmap: lightmapTexture, lightmapSampler },
-    })];
+  const globals = uniforms(gpu, {
+    projection: new Float32Array(16),
+    viewRotation: new Float32Array(16),
+    cameraBlock: new Int32Array(3),
+    cameraOffset: new Float32Array(3),
+    fogColor: new Float32Array(4),
+    fogEnvironmentalStart: 0,
+    fogEnvironmentalEnd: 0,
+    fogRenderDistanceStart: 0,
+    fogRenderDistanceEnd: 0,
+    textureSize: new Float32Array([atlas.width, atlas.height]),
   });
 
-  const fixed = "projection" in eye ? eye : undefined;
-  const fly = fixed === undefined ? yield* controls(canvas, eye as Camera) : undefined;
+  const layout: ReadonlyArray<GPUVertexBufferLayout> = [
+    {
+      arrayStride: Mesh.stride,
+      attributes: [
+        { shaderLocation: 0, format: "float32x3", offset: 0 },
+        { shaderLocation: 1, format: "float32x2", offset: 12 },
+        { shaderLocation: 2, format: "unorm8x4", offset: 20 },
+        { shaderLocation: 3, format: "uint16x2", offset: 24 },
+      ],
+    },
+    { arrayStride: 12, stepMode: "instance", attributes: [{ shaderLocation: 4, format: "sint32x3", offset: 0 }] },
+  ];
+
+  /** The GPU side of a placed mesh: a draw per layer that has quads, and the buffers they use. */
+  interface Uploaded {
+    readonly draws: Partial<Record<(typeof layerNames)[number], Draw>>;
+    readonly buffers: ReadonlyArray<GPUBuffer>;
+  }
+  const upload = (placed: Placed): Uploaded => {
+    const origin = buffer(gpu, new Int32Array(placed.origin), GPUBufferUsage.VERTEX);
+    const buffers = [origin];
+    const draws: Uploaded["draws"] = {};
+    for (const name of layerNames) {
+      const mesh = placed.layers[name];
+      if (mesh.quads === 0) continue;
+      const vertices = buffer(gpu, mesh.vertices, GPUBufferUsage.VERTEX);
+      const indices = buffer(gpu, mesh.indices, GPUBufferUsage.INDEX);
+      buffers.push(vertices, indices);
+      draws[name] = draw(gpu, {
+        shader,
+        label: name,
+        geometry: {
+          vertexBuffers: [vertices, origin],
+          vertexBufferLayouts: layout,
+          indexBuffer: indices,
+          indexFormat: "uint32",
+          indexCount: mesh.indices.length,
+          instanceCount: 1,
+        },
+        cull: "back",
+        depth: { compare: "greater-equal" },
+        constants: { cutout: name === "SOLID" ? 0 : name === "CUTOUT" ? 0.5 : 0.1, blended: name === "TRANSLUCENT" },
+        ...(name === "TRANSLUCENT" ? { blend: "alpha" as const } : {}),
+        set: { globals, atlas: atlasTexture, atlasSampler, lightmap: lightmapTexture, lightmapSampler },
+      });
+    }
+    return { draws, buffers };
+  };
+  const release = (uploaded: Uploaded) => {
+    for (const d of Object.values(uploaded.draws)) d.dispose();
+    for (const b of uploaded.buffers) b.destroy();
+  };
+  const uploaded = new Map<Placed, Uploaded>();
+  yield* Effect.addFinalizer(() => Effect.sync(() => uploaded.forEach(release)));
+
+  const fly = typeof eye === "function" ? undefined : yield* controls(canvas, eye);
   let last = performance.now();
+  let environment: Environment.Environment | undefined;
   const loop = frameLoop(gpu, (frame) => {
     const now = performance.now();
     fly?.step(Math.min(0.1, (now - last) / 1000));
     last = now;
-    const view = fixed ?? cameraView(eye as Camera, canvas.width / Math.max(1, canvas.height));
-    const globals = {
+    const view = typeof eye === "function" ? eye() : cameraView(eye, canvas.width / Math.max(1, canvas.height));
+
+    const current = scene.environment();
+    if (current !== environment) {
+      environment = current;
+      gpu.gpu.queue.writeTexture({ texture: lightmapTexture.gpu }, Environment.lightmap(current.lightmap) as Uint8Array<ArrayBuffer>, { bytesPerRow: 64 }, [16, 16]);
+    }
+    const fog = current.fog;
+    const block = view.position.map(Math.floor);
+    globals.set({
       projection: new Float32Array(view.projection),
       viewRotation: new Float32Array(view.viewRotation),
-      cameraPosition: new Float32Array(view.position),
-      fogColor: new Float32Array(environment.fog.color),
-      fogEnvironmentalStart: environment.fog.environmentalStart,
-      fogEnvironmentalEnd: environment.fog.environmentalEnd,
-      fogRenderDistanceStart: environment.fog.renderDistanceStart,
-      fogRenderDistanceEnd: environment.fog.renderDistanceEnd,
-      textureSize: new Float32Array([atlas.width, atlas.height]),
-    };
-    for (const d of draws) d.set({ globals });
-    frame.pass({ target: screen, clearDepth: 0 }, (pass) => {
-      for (const d of draws) pass.draw(d);
+      cameraBlock: new Int32Array(block),
+      cameraOffset: new Float32Array(view.position.map((value, axis) => value - block[axis]!)),
+      fogColor: new Float32Array(fog.color),
+      fogEnvironmentalStart: fog.environmentalStart,
+      fogEnvironmentalEnd: fog.environmentalEnd,
+      fogRenderDistanceStart: fog.renderDistanceStart,
+      fogRenderDistanceEnd: fog.renderDistanceEnd,
+    });
+
+    // Upload what is new, let go of what is gone.
+    const seen = new Set<Placed>();
+    for (const placed of scene.meshes()) {
+      seen.add(placed);
+      if (!uploaded.has(placed)) uploaded.set(placed, upload(placed));
+    }
+    for (const [placed, gone] of uploaded) {
+      if (seen.has(placed)) continue;
+      release(gone);
+      uploaded.delete(placed);
+    }
+    // Translucent faces last, the farthest mesh first, so nearer ones blend over them.
+    const distance = (placed: Placed) => placed.origin.reduce((sum, value, axis) => sum + (value + 8 - view.position[axis]!) ** 2, 0);
+    const translucent = [...uploaded].filter(([, { draws }]) => draws.TRANSLUCENT !== undefined).sort(([a], [b]) => distance(b) - distance(a));
+    const clear = scene.transparent ? ([0, 0, 0, 0] as const) : ([fog.color[0], fog.color[1], fog.color[2], 1] as const);
+    frame.pass({ target: screen, clear, clearDepth: 0 }, (pass) => {
+      for (const { draws } of uploaded.values()) if (draws.SOLID) pass.draw(draws.SOLID);
+      for (const { draws } of uploaded.values()) if (draws.CUTOUT) pass.draw(draws.CUTOUT);
+      for (const [, { draws }] of translucent) pass.draw(draws.TRANSLUCENT!);
     });
   });
   yield* Effect.addFinalizer(() => Effect.sync(() => loop.stop()));

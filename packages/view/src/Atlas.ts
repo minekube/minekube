@@ -3,8 +3,10 @@ import * as Sprite from "./Sprite.ts";
 /**
  * The block atlas: every sprite's first frame in one texture with its mip levels, as the client
  * prepares them. Where a sprite sits is ours to choose (the client's `Stitcher` packs differently);
- * what it contains is the client's, pixel for pixel. Regions are aligned to 16 texels, so mip level 4
- * still starts on whole texels.
+ * what it contains is the client's, pixel for pixel, including the border the client draws around
+ * each sprite (`1 << mipLevels` texels of its edge repeated, `animate_sprite.vsh` with a clamping
+ * sampler), so filtering at a sprite's edge never reaches its neighbor. Regions are aligned to 16
+ * texels, so mip level 4 still starts on whole texels.
  */
 
 export interface Region {
@@ -35,19 +37,22 @@ const up = (value: number) => Math.ceil(value / align) * align;
 
 /** Packs `sprites` (and `missing`) into shelves and renders `mipLevels` levels below the full size. */
 export const stitch = (sprites: Iterable<Sprite.Contents>, mipLevels = 4): Atlas => {
+  // `Stitcher`: the border, and a sprite with it rounded up to whole texels at the last mip level.
+  const border = 1 << mipLevels;
+  const outer = (size: number) => up(size + border * 2);
   const all = [...sprites, missing].sort((a, b) => b.height - a.height || b.width - a.width || (a.id < b.id ? -1 : 1));
-  const area = all.reduce((sum, sprite) => sum + up(sprite.width) * up(sprite.height), 0);
+  const area = all.reduce((sum, sprite) => sum + outer(sprite.width) * outer(sprite.height), 0);
   let width = align;
   while (width * width < area) width *= 2;
-  width = Math.max(width, ...all.map((sprite) => up(sprite.width)));
+  width = Math.max(width, ...all.map((sprite) => outer(sprite.width)));
 
   const regions = new Map<string, Region>();
   let x = 0, y = 0, shelf = 0;
   for (const sprite of all) {
-    if (x + up(sprite.width) > width) (x = 0), (y += shelf), (shelf = 0);
-    regions.set(sprite.id, { x, y, width: sprite.width, height: sprite.height });
-    x += up(sprite.width);
-    shelf = Math.max(shelf, up(sprite.height));
+    if (x + outer(sprite.width) > width) (x = 0), (y += shelf), (shelf = 0);
+    regions.set(sprite.id, { x: x + border, y: y + border, width: sprite.width, height: sprite.height });
+    x += outer(sprite.width);
+    shelf = Math.max(shelf, outer(sprite.height));
   }
   const height = up(y + shelf);
 
@@ -60,10 +65,12 @@ export const stitch = (sprites: Iterable<Sprite.Contents>, mipLevels = 4): Atlas
       const stride = Math.max(1, width >> level);
       const w = sprite.width >> level, h = sprite.height >> level;
       const fx = frameX >> level, fy = frameY >> level;
-      const rx = region.x >> level, ry = region.y >> level;
-      for (let row = 0; row < h; row++) {
-        for (let column = 0; column < w; column++) {
-          const pixel = image.pixels[(fy + row) * image.width + fx + column]!;
+      const rx = region.x >> level, ry = region.y >> level, b = border >> level;
+      // The sprite and its border: outside the sprite, its nearest edge texel.
+      for (let row = -b; row < h + b; row++) {
+        for (let column = -b; column < w + b; column++) {
+          const sy = Math.min(h - 1, Math.max(0, row)), sx = Math.min(w - 1, Math.max(0, column));
+          const pixel = image.pixels[(fy + sy) * image.width + fx + sx]!;
           const at = ((ry + row) * stride + rx + column) * 4;
           target[at] = (pixel >>> 16) & 0xff;
           target[at + 1] = (pixel >>> 8) & 0xff;

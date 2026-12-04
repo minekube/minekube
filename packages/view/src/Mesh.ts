@@ -1,5 +1,5 @@
 import * as Atlas from "./Atlas.ts";
-import type { Shades } from "./Environment.ts";
+import type * as Lighter from "./Lighter.ts";
 import type * as Model from "./Model.ts";
 import * as Sprite from "./Sprite.ts";
 
@@ -21,8 +21,9 @@ export interface Mesh {
 export type Layers = Readonly<Record<Sprite.Layer, Mesh>>;
 
 /**
- * A block's quads at a position. `tint` gives the color of a tint index as the client computes it
- * (0xAARRGGBB, or -1 for none); `light` the packed light (`LightCoordsUtil.pack`) a face gets.
+ * A block's quads at a position (with its model offset). `tint` gives the color of a tint index as
+ * the client computes it (0xAARRGGBB, or -1 for none); `lit` the shade and light of a quad's
+ * corners (`Lighter`).
  */
 export interface Placed {
   readonly x: number;
@@ -30,7 +31,7 @@ export interface Placed {
   readonly z: number;
   readonly quads: ReadonlyArray<Model.Quad>;
   readonly tint: (index: number) => number;
-  readonly light: (quad: Model.Quad) => number;
+  readonly lit: (quad: Model.Quad) => Lighter.Lit;
 }
 
 const channel = (color: number, shift: number) => (color >>> shift) & 0xff;
@@ -42,12 +43,6 @@ const multiply = (a: number, b: number) => {
   let out = 0;
   for (const shift of [24, 16, 8, 0]) out |= Math.floor((channel(a, shift) * channel(b, shift)) / 255) << shift;
   return out >>> 0;
-};
-
-/** `ARGB.gray`: `floor(brightness * 255)` in single precision. */
-const gray = (brightness: number) => {
-  const value = Math.floor(Math.fround(Math.fround(brightness) * 255));
-  return (0xff000000 | (value << 16) | (value << 8) | value) >>> 0;
 };
 
 /** `LightCoordsUtil.lightCoordsWithEmission` for packed light. */
@@ -64,7 +59,7 @@ class Builder {
   private words = new Uint16Array(this.vertices);
   quads = 0;
 
-  add(placed: Placed, quad: Model.Quad, atlas: Atlas.Atlas, shades: Shades) {
+  add(placed: Placed, quad: Model.Quad, atlas: Atlas.Atlas) {
     if ((this.quads + 1) * 4 * stride > this.vertices.byteLength) {
       const grown = new ArrayBuffer(this.vertices.byteLength * 2);
       new Uint8Array(grown).set(this.bytes);
@@ -73,10 +68,12 @@ class Builder {
       this.bytes = new Uint8Array(grown);
       this.words = new Uint16Array(grown);
     }
-    // A lone face: flat light and `gray(shade)`; tint multiplied after, as in `putQuadWithTint`.
-    const color = multiply(gray(shades[quad.shade]), quad.tintIndex < 0 ? -1 : placed.tint(quad.tintIndex));
-    const light = withEmission(placed.light(quad), quad.lightEmission);
+    // The tint multiplied after the shade, as in `putQuadWithTint`.
+    const tint = quad.tintIndex < 0 ? -1 : placed.tint(quad.tintIndex);
+    const lit = placed.lit(quad);
     for (let vertex = 0; vertex < 4; vertex++) {
+      const color = multiply(lit.colors[vertex]!, tint);
+      const light = withEmission(lit.lights[vertex]!, quad.lightEmission);
       const at = (this.quads * 4 + vertex) * stride;
       const [u, v] = Atlas.uv(atlas, quad.material.sprite, quad.uvs[vertex * 2]!, quad.uvs[vertex * 2 + 1]!);
       this.floats[at / 4] = placed.x + quad.positions[vertex * 3]!;
@@ -103,12 +100,12 @@ class Builder {
 }
 
 /** Sorts every quad of `placed` into its section layer and writes its vertices. */
-export const build = (atlas: Atlas.Atlas, placed: Iterable<Placed>, shades: Shades): Layers => {
+export const build = (atlas: Atlas.Atlas, placed: Iterable<Placed>): Layers => {
   const layers = { SOLID: new Builder(), CUTOUT: new Builder(), TRANSLUCENT: new Builder() };
   for (const block of placed) {
     for (const quad of block.quads) {
       const sprite = atlas.sprites.get(quad.material.sprite) ?? Atlas.missing;
-      layers[Sprite.layer(sprite, quad.uvRect, quad.material.forceTranslucent)].add(block, quad, atlas, shades);
+      layers[Sprite.layer(sprite, quad.uvRect, quad.material.forceTranslucent)].add(block, quad, atlas);
     }
   }
   return { SOLID: layers.SOLID.build(), CUTOUT: layers.CUTOUT.build(), TRANSLUCENT: layers.TRANSLUCENT.build() };

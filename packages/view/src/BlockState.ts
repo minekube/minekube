@@ -76,36 +76,78 @@ export const parts = (definition: BlockStateJson, properties: Properties): Reado
 export const models = (definition: BlockStateJson): ReadonlySet<string> =>
   new Set([...Object.values(definition.variants ?? {}), ...(definition.multipart ?? []).map((entry) => entry.apply)].flatMap((json) => part(json).map((v) => v.model)));
 
+// Java's `Random` reads only the low 48 bits of a seed, so seeds here are those bits as a number
+// (exact below 2^53), and 48-bit products are split so that no step loses a bit.
+
+const two24 = 0x1000000, two32 = 0x100000000, two48 = 0x1000000000000;
+
+/** `a * b mod 2^48` for `a < 2^48` and `b < 2^36`. */
+const multiply48 = (a: number, b: number) => {
+  const aLow = a % two24, aHigh = Math.floor(a / two24);
+  const bLow = b % two24, bHigh = Math.floor(b / two24);
+  const middle = (aLow * bHigh + aHigh * bLow) % two24;
+  return (aLow * bLow + middle * two24) % two48;
+};
+
 /** `SingleThreadedRandomSource`: Java's 48-bit linear congruential generator, which picks variants. */
 export class Random {
-  private state = 0n;
-  constructor(seed: bigint) {
+  private state = 0;
+  constructor(seed: number) {
     this.setSeed(seed);
   }
-  setSeed(seed: bigint) {
-    this.state = (seed ^ 0x5deece66dn) & 0xffffffffffffn;
+  /** Seeds with the low 48 bits of a Java long, given as `0 <= seed < 2^48`. */
+  setSeed(seed: number) {
+    const low = seed % two24, high = Math.floor(seed / two24);
+    this.state = ((low ^ 0xece66d) >>> 0) + ((high ^ 0x5de) >>> 0) * two24;
   }
   next(bits: number): number {
-    this.state = (this.state * 25214903917n + 11n) & 0xffffffffffffn;
-    return Number(BigInt.asIntN(32, this.state >> BigInt(48 - bits)));
+    this.state = (multiply48(this.state, 0x5deece66d) + 11) % two48;
+    return Math.floor(this.state / 2 ** (48 - bits)) | 0;
   }
   nextInt(bound: number): number {
-    if ((bound & (bound - 1)) === 0) return Number((BigInt(bound) * BigInt(this.next(31))) >> 31n);
+    if ((bound & (bound - 1)) === 0) return Math.floor((bound * this.next(31)) / 0x80000000);
     for (;;) {
       const sample = this.next(31), modulo = sample % bound;
       if (sample - modulo + (bound - 1) <= 0x7fffffff) return modulo;
     }
   }
-  nextLong(): bigint {
-    return BigInt.asIntN(64, (BigInt(this.next(32)) << 32n) + BigInt(this.next(32)));
+  /** The low 48 bits of `nextLong`. */
+  nextLong(): number {
+    const high = this.next(32), low = this.next(32);
+    return (((high & 0xffff) * two32 + low) % two48 + two48) % two48;
   }
 }
 
-/** `Mth.getSeed`: the seed a block position renders with. */
-export const seed = (x: number, y: number, z: number): bigint => {
-  let value = BigInt(Math.imul(x, 3129871)) ^ (BigInt(z) * 116129781n) ^ BigInt(y);
-  value = BigInt.asIntN(64, value * value * 42317861n + value * 11n);
-  return value >> 16n;
+// 64-bit integers as four 16-bit limbs, lowest first, for `Mth.getSeed`.
+type Limbs = readonly [number, number, number, number];
+const limbs = (value: number): Limbs => {
+  const low = value >>> 0, high = value < 0 ? 0xffff : 0;
+  return [low & 0xffff, low >>> 16, high, high];
+};
+/** `a * b mod 2^64`: every column sum stays far below 2^53. */
+const times = (a: Limbs, b: Limbs): Limbs => {
+  const c0 = a[0] * b[0];
+  const c1 = a[0] * b[1] + a[1] * b[0] + Math.floor(c0 / 0x10000);
+  const c2 = a[0] * b[2] + a[1] * b[1] + a[2] * b[0] + Math.floor(c1 / 0x10000);
+  const c3 = a[0] * b[3] + a[1] * b[2] + a[2] * b[1] + a[3] * b[0] + Math.floor(c2 / 0x10000);
+  return [c0 % 0x10000, c1 % 0x10000, c2 % 0x10000, c3 % 0x10000];
+};
+const plus = (a: Limbs, value: number): Limbs => {
+  const c0 = a[0] + value;
+  const c1 = a[1] + (c0 >>> 16);
+  const c2 = a[2] + (c1 >>> 16);
+  return [c0 & 0xffff, c1 & 0xffff, c2 & 0xffff, (a[3] + (c2 >>> 16)) & 0xffff];
+};
+const xor = (a: Limbs, b: Limbs): Limbs => [a[0] ^ b[0], a[1] ^ b[1], a[2] ^ b[2], a[3] ^ b[3]];
+const factor = limbs(116129781), multiplier = limbs(42317861);
+
+/** `Mth.getSeed`, the seed a block position renders with, as its low 48 bits. */
+export const seed = (x: number, y: number, z: number): number => {
+  const value = xor(xor(limbs(Math.imul(x, 3129871)), times(limbs(z), factor)), limbs(y));
+  // `value * value * 42317861 + value * 11`, which is `value * (value * 42317861 + 11)` modulo 2^64.
+  const mixed = times(value, plus(times(value, multiplier), 11));
+  // `>> 16`, then the low 48 bits: limbs 1 to 3.
+  return mixed[1] + mixed[2] * 0x10000 + mixed[3] * two32;
 };
 
 /** `WeightedList.getRandom`: a variant by weight; a part of one variant draws nothing. */
@@ -124,13 +166,27 @@ export const pick = (part: Part, random: Random): Variant => {
  * them: one random source seeded once; for multipart, every part reseeded with the same drawn value
  * (`MultiPartModel.collectParts`).
  */
-export const choose = (definition: BlockStateJson, properties: Properties, seed: bigint): ReadonlyArray<Variant> => {
+export const choose = (definition: BlockStateJson, properties: Properties, seed: number): ReadonlyArray<Variant> =>
+  select(parts(definition, properties), definition.variants === undefined, seed);
+
+/** `choose` from parts already found: one random pick per part, each from the same seed for `multipart`. */
+export const select = (selected: ReadonlyArray<Part>, multipart: boolean, seed: number): ReadonlyArray<Variant> => {
   const random = new Random(seed);
-  const selected = parts(definition, properties);
-  if (definition.variants !== undefined) return selected.map((part) => pick(part, random));
+  if (!multipart) return selected.map((part) => pick(part, random));
   const shared = random.nextLong();
   return selected.map((part) => {
     random.setSeed(shared);
     return pick(part, random);
   });
+};
+
+/**
+ * A block state as the client writes it (`BlockState.toString`): `Block{minecraft:oak_stairs}[facing=east,half=bottom]`
+ * is `oak_stairs` with those properties. Only `minecraft` blocks have assets in the JAR.
+ */
+export const parse = (state: string): { readonly name: string; readonly properties: Properties } | undefined => {
+  const match = /^Block\{minecraft:([^}]+)\}(?:\[(.*)\])?$/.exec(state);
+  if (match === null) return undefined;
+  const properties = Object.fromEntries((match[2] ?? "").split(",").filter((pair) => pair !== "").map((pair) => pair.split("=", 2) as [string, string]));
+  return { name: match[1]!, properties };
 };

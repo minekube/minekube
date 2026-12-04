@@ -24,10 +24,10 @@ test("the world stream shows the client's blocks, faces, light and tints, and fo
     const server = yield* defaultServer;
     const properties = yield* readProperties(server);
     const send = (line: string) => rcon({ host: "127.0.0.1", port: Number(properties.get("rcon.port")), password: properties.get("rcon.password") ?? "" }, line);
-    const { api } = yield* client("Camera", "camera/camera.ts");
-    yield* send("list").pipe(Effect.filterOrFail((list) => list.includes("Camera")), Effect.retry({ times: 240, schedule: Schedule.spaced("1 second") }));
-    yield* send("gamemode spectator Camera");
-    yield* send(`tp Camera 4.5 ${y + 2} ${z - 4}.5 0 20`);
+    const { api } = yield* client("Stream", "camera/camera.ts");
+    yield* send("list").pipe(Effect.filterOrFail((list) => list.includes("Stream")), Effect.retry({ times: 240, schedule: Schedule.spaced("1 second") }));
+    yield* send("gamemode spectator Stream");
+    yield* send(`tp Stream 4.5 ${y + 2} ${z - 4}.5 0 20`);
     const place = (x: number, at: number, block: string) =>
       Effect.gen(function* () {
         yield* Effect.addFinalizer(() => Effect.ignore(send(`setblock ${x} ${at} ${z} minecraft:air`)));
@@ -39,7 +39,7 @@ test("the world stream shows the client's blocks, faces, light and tints, and fo
     // Every frame through the daemon, decoded, into a queue the checks below take from.
     const frames = yield* Queue.unbounded<World.Frame, unknown>();
     const decode = Schema.decodeUnknownEffect(World.FrameJson);
-    yield* Stream.unwrap(api.clients.world({ params: { name: "Camera" } })).pipe(
+    yield* Stream.unwrap(api.clients.world({ params: { name: "Stream" } })).pipe(
       Stream.decodeText,
       Stream.splitLines,
       Stream.mapEffect((line) => decode(line).pipe(Effect.orDie)),
@@ -62,7 +62,9 @@ test("the world stream shows the client's blocks, faces, light and tints, and fo
     const name = (section: World.Section, at: number) => states[World.at(section.blocks, at, 2)]?.state ?? "";
     const placed = (section: World.Section) => blocks.every(([x, block]) => name(section, index(x)).startsWith(`Block{minecraft:${block}}`));
 
-    const first = yield* section(placed);
+    // The client places the blocks, then works out their light: wait for both.
+    const lit = (section: World.Section) => (World.at(section.light, index(9)) & 15) === 14;
+    const first = yield* section((section) => placed(section) && lit(section));
     expect(hello?.dimension).toBe("minecraft:overworld");
     const faces = (x: number, section = first) => World.at(section.faces, index(x));
     const has = (mask: number, direction: number) => (mask >> direction & 1) === 1;

@@ -24,19 +24,19 @@ const ShowBlocks = Mount.makeStream("ShowBlocks", { args: { version: Schema.Stri
       yield* say(Status.Loading({ step: "Preparing textures" }));
       const atlas = Atlas.stitch(yield* Gallery.sprites(assets));
       yield* say(Status.Loading({ step: "Baking models" }));
-      const { blocks } = yield* Gallery.layout(assets);
       const environment = Environment.noon;
-      const layers = Mesh.build(atlas, blocks, environment.shades);
+      const { blocks } = yield* Gallery.layout(assets, environment.shades);
+      const placed = { origin: [0, 0, 0] as const, layers: Mesh.build(atlas, blocks) };
       yield* say(Status.Ready({
         version: assets.version,
         blocks: blocks.length,
-        quads: layers.SOLID.quads + layers.CUTOUT.quads + layers.TRANSLUCENT.quads,
+        quads: placed.layers.SOLID.quads + placed.layers.CUTOUT.quads + placed.layers.TRANSLUCENT.quads,
         seconds: Math.round((performance.now() - started) / 100) / 10,
       }));
       // Above the first rows, looking across the field, unless the URL names a camera.
       const [x = -6, y = 10, z = -6, yaw = -45, pitch = 30] = (new URLSearchParams(location.search).get("camera") ?? "").split(",").filter((part) => part !== "").map(Number);
       const camera = { x, y, z, yaw, pitch };
-      return yield* Renderer.run(canvas, { atlas, layers, environment, eye: camera });
+      return yield* Renderer.run(canvas, { atlas, meshes: () => [placed], environment: () => environment, eye: camera });
     }).pipe(
       Effect.catchCause((cause) => say(Status.Failed({ message: Cause.pretty(cause) }))),
       Effect.provide(FetchHttpClient.layer),
