@@ -33,15 +33,16 @@ export interface Layout {
 export const layout = Effect.fn("Gallery.layout")(function* (assets: Assets.Assets, columns = 40) {
   const grass = yield* Png.decode(assets.colormaps.get("grass")!);
   // GrassColor.get(0.5, 1.0): x = (1 - temperature) * 255, y = (1 - downfall * temperature) * 255.
-  const plains = grass.pixels[127 * grass.width + 127]! & 0xffffff;
+  const plains = grass.pixels[127 * grass.width + 127]!;
+  // In the open at full daylight: sky light 15, no block light (`LightCoordsUtil.pack(0, 15)`).
+  const daylight = 15 << 20;
   const names = [...assets.blockstates.keys()].sort();
   const blocks = names.flatMap((name, index) => {
     const definition = assets.blockstates.get(name)!;
-    const quads = BlockState.parts(definition, firstState(definition)).flatMap((part) => {
-      const variant = BlockState.pick(part, 0);
-      return Model.bake(Model.resolve(assets.models, variant.model), variant).quads;
-    });
-    return quads.length === 0 ? [] : [{ name, x: (index % columns) * 2, y: 0, z: Math.floor(index / columns) * 2, quads, tint: () => plains }];
+    const x = (index % columns) * 2, z = Math.floor(index / columns) * 2;
+    const quads = BlockState.choose(definition, firstState(definition), BlockState.seed(x, 0, z))
+      .flatMap((variant) => Model.bake(Model.resolve(assets.models, variant.model), variant).quads);
+    return quads.length === 0 ? [] : [{ name, x, y: 0, z, quads, tint: () => plains, light: () => daylight }];
   });
   return { blocks, columns } satisfies Layout;
 });

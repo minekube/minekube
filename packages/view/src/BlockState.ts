@@ -76,14 +76,61 @@ export const parts = (definition: BlockStateJson, properties: Properties): Reado
 export const models = (definition: BlockStateJson): ReadonlySet<string> =>
   new Set([...Object.values(definition.variants ?? {}), ...(definition.multipart ?? []).map((entry) => entry.apply)].flatMap((json) => part(json).map((v) => v.model)));
 
-/** Picks a variant by weight from a seed (the block position's hash, in the renderer). */
-export const pick = (part: Part, seed: number): Variant => {
+/** `SingleThreadedRandomSource`: Java's 48-bit linear congruential generator, which picks variants. */
+export class Random {
+  private state = 0n;
+  constructor(seed: bigint) {
+    this.setSeed(seed);
+  }
+  setSeed(seed: bigint) {
+    this.state = (seed ^ 0x5deece66dn) & 0xffffffffffffn;
+  }
+  next(bits: number): number {
+    this.state = (this.state * 25214903917n + 11n) & 0xffffffffffffn;
+    return Number(BigInt.asIntN(32, this.state >> BigInt(48 - bits)));
+  }
+  nextInt(bound: number): number {
+    if ((bound & (bound - 1)) === 0) return Number((BigInt(bound) * BigInt(this.next(31))) >> 31n);
+    for (;;) {
+      const sample = this.next(31), modulo = sample % bound;
+      if (sample - modulo + (bound - 1) <= 0x7fffffff) return modulo;
+    }
+  }
+  nextLong(): bigint {
+    return BigInt.asIntN(64, (BigInt(this.next(32)) << 32n) + BigInt(this.next(32)));
+  }
+}
+
+/** `Mth.getSeed`: the seed a block position renders with. */
+export const seed = (x: number, y: number, z: number): bigint => {
+  let value = BigInt(Math.imul(x, 3129871)) ^ (BigInt(z) * 116129781n) ^ BigInt(y);
+  value = BigInt.asIntN(64, value * value * 42317861n + value * 11n);
+  return value >> 16n;
+};
+
+/** `WeightedList.getRandom`: a variant by weight; a part of one variant draws nothing. */
+export const pick = (part: Part, random: Random): Variant => {
   if (part.length === 1) return part[0]!;
-  const total = part.reduce((sum, v) => sum + v.weight, 0);
-  let at = Math.abs(seed) % total;
+  let at = random.nextInt(part.reduce((sum, v) => sum + v.weight, 0));
   for (const v of part) {
     if (at < v.weight) return v;
     at -= v.weight;
   }
   return part[0]!;
+};
+
+/**
+ * The variants a block state shows at a position with seed `seed`, as `ModelBlockRenderer` collects
+ * them: one random source seeded once; for multipart, every part reseeded with the same drawn value
+ * (`MultiPartModel.collectParts`).
+ */
+export const choose = (definition: BlockStateJson, properties: Properties, seed: bigint): ReadonlyArray<Variant> => {
+  const random = new Random(seed);
+  const selected = parts(definition, properties);
+  if (definition.variants !== undefined) return selected.map((part) => pick(part, random));
+  const shared = random.nextLong();
+  return selected.map((part) => {
+    random.setSeed(shared);
+    return pick(part, random);
+  });
 };

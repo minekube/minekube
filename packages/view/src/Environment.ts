@@ -1,0 +1,123 @@
+import { Schema } from "effect";
+
+/**
+ * How the world looks right now, as the client works it out from game code: the lightmap inputs
+ * (`LightmapRenderState`, from the time of day, the dimension and effects), the fog (`FogData`),
+ * and the brightness of faces by direction (`CardinalLighting` of the dimension). The browser
+ * never computes these; the client sends them in the world stream.
+ */
+
+const Vector3 = Schema.Tuple([Schema.Number, Schema.Number, Schema.Number]);
+
+/** `LightmapRenderState`, the inputs of `lightmap.fsh`. */
+export const Lightmap = Schema.Struct({
+  skyFactor: Schema.Number,
+  blockFactor: Schema.Number,
+  nightVisionFactor: Schema.Number,
+  darknessScale: Schema.Number,
+  bossOverlayDarkening: Schema.Number,
+  brightness: Schema.Number,
+  blockLightTint: Vector3,
+  skyLightColor: Vector3,
+  ambientColor: Vector3,
+  nightVisionColor: Vector3,
+});
+export type Lightmap = typeof Lightmap.Type;
+
+/** `FogData`, the inputs of `fog.glsl`. */
+export const Fog = Schema.Struct({
+  color: Schema.Tuple([Schema.Number, Schema.Number, Schema.Number, Schema.Number]),
+  environmentalStart: Schema.Number,
+  environmentalEnd: Schema.Number,
+  renderDistanceStart: Schema.Number,
+  renderDistanceEnd: Schema.Number,
+  skyEnd: Schema.Number,
+  cloudEnd: Schema.Number,
+});
+export type Fog = typeof Fog.Type;
+
+/** `CardinalLighting`: how bright a face is by the direction it shades as. */
+export const Shades = Schema.Struct({
+  down: Schema.Number,
+  up: Schema.Number,
+  north: Schema.Number,
+  south: Schema.Number,
+  west: Schema.Number,
+  east: Schema.Number,
+});
+export type Shades = typeof Shades.Type;
+
+export const Environment = Schema.Struct({ lightmap: Lightmap, fog: Fog, shades: Shades });
+export type Environment = typeof Environment.Type;
+
+/**
+ * The overworld at noon in clear weather with brightness at its default, as a 26.3 client reports
+ * it (`scene.e2e.ts` prints what it reads), at 12 chunks render distance and without the flicker
+ * of block light. For pages without a client, like the block gallery.
+ */
+export const noon: Environment = {
+  lightmap: {
+    skyFactor: 1,
+    blockFactor: 1.4,
+    nightVisionFactor: 0,
+    darknessScale: 0,
+    bossOverlayDarkening: 0,
+    brightness: 0.5,
+    blockLightTint: [1, 0.8470588326454163, 0.5490196347236633],
+    skyLightColor: [1, 1, 1],
+    ambientColor: [0.03921568766236305, 0.03921568766236305, 0.03921568766236305],
+    nightVisionColor: [0.6000000238418579, 0.6000000238418579, 0.6000000238418579],
+  },
+  fog: {
+    color: [0.6867868900299072, 0.8020371794700623, 1, 1],
+    environmentalStart: 0,
+    environmentalEnd: 1024,
+    // `FogRenderer.setupFog`: the last tenth of the render distance, at least 4 and at most 64 blocks.
+    renderDistanceStart: 172.8,
+    renderDistanceEnd: 192,
+    skyEnd: 192,
+    cloudEnd: 2048,
+  },
+  shades: { down: 0.5, up: 1, north: 0.8, south: 0.8, west: 0.6, east: 0.6 },
+};
+
+const f = Math.fround;
+
+/**
+ * The 16 x 16 lightmap, RGBA, as `lightmap.fsh` renders it into the client's RGBA8 texture: block
+ * light along x, sky light along y. Single-precision arithmetic, like the GPU.
+ */
+export const lightmap = (state: Lightmap): Uint8Array => {
+  const out = new Uint8Array(16 * 16 * 4);
+  const brightness = (level: number) => f(level / f(4 - f(3 * level)));
+  const parabolic = (level: number) => f(f(f(2 * level) - 1) * f(f(2 * level) - 1));
+  const mix = (a: number, b: number, t: number) => f(a + f(f(b - a) * t));
+  for (let sky = 0; sky < 16; sky++) {
+    for (let block = 0; block < 16; block++) {
+      // The fragment at texel center (block + 0.5) / 16: floor(texCoord * 16) / 15.
+      const blockLevel = f(block / 15), skyLevel = f(sky / 15);
+      const blockBrightness = f(brightness(blockLevel) * f(state.blockFactor));
+      const skyBrightness = f(brightness(skyLevel) * f(state.skyFactor));
+      const color = [0, 1, 2].map((channel) => {
+        const nightVision = f(f(state.nightVisionColor[channel]!) * f(state.nightVisionFactor));
+        let value = Math.max(f(state.ambientColor[channel]!), nightVision);
+        value = f(value + f(f(state.skyLightColor[channel]!) * skyBrightness));
+        const blockLightColor = mix(f(state.blockLightTint[channel]!), 1, f(f(0.9) * parabolic(blockLevel)));
+        value = f(value + f(blockLightColor * blockBrightness));
+        value = mix(value, f(value * f([0.7, 0.6, 0.6][channel]!)), f(state.bossOverlayDarkening));
+        value = f(value - f(state.darknessScale));
+        return Math.min(1, Math.max(0, value));
+      });
+      const max = Math.max(color[0]!, color[1]!, color[2]!);
+      const inverted = f(1 - max);
+      const scaled = f(1 - f(f(f(inverted * inverted) * inverted) * inverted));
+      const at = (sky * 16 + block) * 4;
+      for (let channel = 0; channel < 3; channel++) {
+        const notGamma = max === 0 ? 0 : f(color[channel]! * f(scaled / max));
+        out[at + channel] = Math.round(mix(color[channel]!, notGamma, f(state.brightness)) * 255);
+      }
+      out[at + 3] = 255;
+    }
+  }
+  return out;
+};

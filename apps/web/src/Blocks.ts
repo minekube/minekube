@@ -1,4 +1,4 @@
-import { Assets, Atlas, Gallery, Mesh, Renderer } from "@minekube/view";
+import { Assets, Atlas, Environment, Gallery, Mesh, Renderer } from "@minekube/view";
 import { Cause, Effect, Queue, Schema, Stream } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { Mount, UiSchema } from "effect/ui";
@@ -25,7 +25,8 @@ const ShowBlocks = Mount.makeStream("ShowBlocks", { args: { version: Schema.Stri
       const atlas = Atlas.stitch(yield* Gallery.sprites(assets));
       yield* say(Status.Loading({ step: "Baking models" }));
       const { blocks } = yield* Gallery.layout(assets);
-      const layers = Mesh.build(atlas, blocks);
+      const environment = Environment.noon;
+      const layers = Mesh.build(atlas, blocks, environment.shades);
       yield* say(Status.Ready({
         version: assets.version,
         blocks: blocks.length,
@@ -35,7 +36,7 @@ const ShowBlocks = Mount.makeStream("ShowBlocks", { args: { version: Schema.Stri
       // Above the first rows, looking across the field, unless the URL names a camera.
       const [x = -6, y = 10, z = -6, yaw = -45, pitch = 30] = (new URLSearchParams(location.search).get("camera") ?? "").split(",").filter((part) => part !== "").map(Number);
       const camera = { x, y, z, yaw, pitch };
-      return yield* Renderer.run(canvas, atlas, layers, camera);
+      return yield* Renderer.run(canvas, { atlas, layers, environment, eye: camera });
     }).pipe(
       Effect.catchCause((cause) => say(Status.Failed({ message: Cause.pretty(cause) }))),
       Effect.provide(FetchHttpClient.layer),

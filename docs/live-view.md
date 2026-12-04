@@ -91,7 +91,7 @@ Ein eigenes, versioniertes Format mit Effect Schema, binär übertragen (`HttpAp
 
 ## Schritte
 
-1. Assets im Browser: Version wählen, JAR-Verzeichnis per Range lesen, Blockstates, Modelle und Texturen laden, Atlas bauen. Eine Testseite zeigt jeden Block einzeln, gegen Screenshots aus dem echten Client geprüft. Erledigt: Laden (`Mojang`, `Zip`, `Assets`), Backen (`BlockState`, `Model`), Texturen samt Mip-Stufen und Render-Schicht (`Png`, `Sprite`, `Atlas`), alles gegen das Orakel geprüft; `/blocks` in `apps/web` zeichnet jeden Block mit vgpu. Offen: Vergleich mit einem Screenshot aus dem Client (Blöcke frei in der Luft, gleiche Kamera), Lichtkarte und Nebel wie `terrain.vsh`.
+1. Assets im Browser: Version wählen, JAR-Verzeichnis per Range lesen, Blockstates, Modelle und Texturen laden, Atlas bauen. Eine Testseite zeigt jeden Block einzeln, gegen Screenshots aus dem echten Client geprüft. Erledigt: Laden (`Mojang`, `Zip`, `Assets`), Backen (`BlockState`, `Model`, Zufallsvarianten mit dem Positions-Seed des Clients), Texturen samt Mip-Stufen und Render-Schicht (`Png`, `Sprite`, `Atlas`), alles gegen das Orakel geprüft; `/blocks` in `apps/web` zeichnet jeden Block mit vgpu. Der Renderer portiert die Shader des Clients (Lichtkarte, Nebel, `sampleNearest`, umgekehrte Tiefe). `scene.e2e.ts` vergleicht ein Bild aus dem Browser mit dem Screenshot des Clients: Stand 26.3 weichen 0,4 % der Pixel im Inneren um mehr als 8 von 255 ab, im Mittel 0,1.
 2. Weltstrom-Schema und Kamera-Bundle im Client; der Daemon reicht den Strom durch.
 3. Section-Renderer mit Licht und Tönung; die Launcher-Welt im Browser neben einem Screenshot aus dem Client.
 4. Entities und Spieler, Folgen und Fliegen.

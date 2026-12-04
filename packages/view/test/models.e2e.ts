@@ -3,19 +3,14 @@
 // block texture, and each is compared with what `@minekube/view` does with the same JAR. After a
 // Minecraft update this test names everything that differs. Run with `bun run test:e2e`; needs the
 // dev server and Java 25.
-import { BunHttpServer, BunServices } from "@effect/platform-bun";
-import { Api } from "@minekube/cli/api";
-import * as Daemon from "@minekube/cli/daemon";
-import { buildBundle } from "@minekube/cli/dev";
+import { BunServices } from "@effect/platform-bun";
 import { expect, test } from "bun:test";
-import { Effect, FileSystem, Layer, Path, Schedule } from "effect";
-import { Digest } from "effect/crypto";
-import { FetchHttpClient, HttpRouter } from "effect/http";
-import { HttpApiClient } from "effect/http-api";
+import { Effect, FileSystem, Path } from "effect";
 import * as BlockState from "../src/BlockState.ts";
 import * as Png from "../src/Png.ts";
 import * as Sprite from "../src/Sprite.ts";
 import * as Model from "../src/Model.ts";
+import { client, daemon } from "./client.ts";
 import { loadAssets } from "./jar.ts";
 
 interface OracleQuad {
@@ -44,28 +39,17 @@ interface OracleState {
   readonly parts: ReadonlyArray<{ readonly ambientOcclusion: boolean; readonly faces: Readonly<Record<string, ReadonlyArray<OracleQuad>>> }>;
 }
 
-const daemon = HttpRouter.serve(Daemon.layer().pipe(Layer.provide([FetchHttpClient.layer, Digest.layerWebCrypto])), { disableLogger: true, disableListenLog: true }).pipe(
-  Layer.provideMerge(BunHttpServer.layerTest),
-);
 
 /** The client's quads for every block state and its sprites, from the oracle bundle in a fresh client. */
-const oracle = Effect.gen(function* () {
+const oracle = Effect.scoped(Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const project = path.resolve(import.meta.dir, "..");
-  const bundle = yield* buildBundle(project, path.join(project, "test/oracle/blocks.ts"), "@minekube/client/prelude");
-  const api = yield* HttpApiClient.make(Api);
-  const client = yield* api.clients.create({ payload: { name: "Oracle", server: "localhost:25569", bundles: { "view-oracle": bundle } } });
-  const file = path.join(client.directory, "minekube/oracle/blocks.ndjson");
-  yield* fs.remove(file, { force: true });
-  yield* Effect.gen(function* () {
-    const { state, message } = yield* api.clients.get({ params: { name: "Oracle" } });
-    if (state === "exited" || state === "failed") return yield* Effect.die(new Error(`the client ${state}: ${message}`));
-    if (!(yield* fs.exists(file))) return yield* Effect.fail("not written yet");
-  }).pipe(Effect.retry(Schedule.spaced("1 second")), Effect.timeout("4 minutes"), Effect.ensuring(Effect.ignore(api.clients.remove({ params: { name: "Oracle" } }))));
-  const lines = <A>(name: string) => Effect.map(fs.readFileString(path.join(path.dirname(file), name)), (text) => text.split("\n").filter((line) => line !== "").map((line) => JSON.parse(line) as A));
+  const { oracle, ready } = yield* client("Oracle", "test/oracle/blocks.ts");
+  yield* fs.remove(path.join(oracle, "blocks.ndjson"), { force: true });
+  yield* ready("blocks.ndjson");
+  const lines = <A>(name: string) => Effect.map(fs.readFileString(path.join(oracle, name)), (text) => text.split("\n").filter((line) => line !== "").map((line) => JSON.parse(line) as A));
   return { states: yield* lines<OracleState>("blocks.ndjson"), sprites: yield* lines<OracleSprite>("sprites.ndjson") };
-});
+}));
 
 /** FNV-1a over 0xAARRGGBB pixels, as the oracle hashes. */
 const checksum = (image: Png.Image) => {
