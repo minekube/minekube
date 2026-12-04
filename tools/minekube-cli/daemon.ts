@@ -135,9 +135,9 @@ const clientsLayer = Layer.effect(Clients, Effect.gen(function* () {
   };
 
   const encoder = new TextEncoder();
-  /** The lines of the client's world stream since it started, as bytes. */
+  /** The lines of the client's world stream since it started, as bytes; read every tick, since views move with it. */
   const world = (client: Running): Stream.Stream<Uint8Array> =>
-    lines(path.join(client.directory, "minekube/world/stream.ndjson"), client.since).pipe(
+    lines(path.join(client.directory, "minekube/world/stream.ndjson"), client.since, "50 millis").pipe(
       Stream.map((line) => encoder.encode(`${line}\n`)),
       Stream.provideContext(context),
     );

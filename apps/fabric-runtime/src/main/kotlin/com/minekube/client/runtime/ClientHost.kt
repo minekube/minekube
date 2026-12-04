@@ -17,7 +17,10 @@ class ClientHost internal constructor(private val runtime: MinekubeClient, id: S
     private class Task(var remaining: Long, val period: Long, val run: Value)
     private val tasks = mutableListOf<Task>()
 
-    /** Runs [task] after [delayTicks] client ticks, then every [periodTicks] when it is positive. */
+    /**
+     * Runs [task] at the [delayTicks]th client tick from now (the next one for 0 or 1, as Paper's
+     * scheduler does), then every [periodTicks] when it is positive.
+     */
     fun schedule(delayTicks: Long, periodTicks: Long, task: Value): Subscription {
         val scheduled = Task(delayTicks, periodTicks, task)
         tasks += scheduled
@@ -41,8 +44,8 @@ class ClientHost internal constructor(private val runtime: MinekubeClient, id: S
 
     internal fun tick() {
         for (task in tasks.toList()) {
-            if (task !in tasks || task.remaining-- > 0) continue
-            if (task.period > 0) task.remaining = task.period - 1 else tasks.remove(task)
+            if (task !in tasks || --task.remaining > 0) continue
+            if (task.period > 0) task.remaining = task.period else tasks.remove(task)
             invoke("scheduled task") { task.run.executeVoid() }
         }
     }

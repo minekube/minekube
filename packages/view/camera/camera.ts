@@ -179,17 +179,17 @@ export default make(Effect.gen(function* () {
       write(World.Hello.make({ version: String(SharedConstants.getCurrentVersion().name()), dimension: String(level.dimension().identifier()), minY: level.getMinY(), height: level.getHeight() }));
     }
 
-    const view = World.View.make({
-      position: [camera.pos.x, camera.pos.y, camera.pos.z],
+    const view = {
+      position: [camera.pos.x, camera.pos.y, camera.pos.z] as const,
       yaw: camera.yRot,
       pitch: camera.xRot,
       projection: matrix(camera.projectionMatrix),
       viewRotation: matrix(camera.viewRotationMatrix),
-    });
+    };
     const viewLine = JSON.stringify(view);
     if (viewLine !== lastView && view.projection.every(Number.isFinite)) {
       lastView = viewLine;
-      write(view);
+      write(World.View.make({ ...view, time: Date.now() }));
     }
 
     const lightmap = state.lightmapRenderState;

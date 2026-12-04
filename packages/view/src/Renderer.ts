@@ -119,7 +119,12 @@ export const cameraView = (camera: Camera, aspect: number): View => {
   const near = 0.05;
   const f = 1 / Math.tan(radians(70) / 2);
   const projection = [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, 1, -1, 0, 0, 2 * near, 0];
-  const yaw = radians(camera.yaw), pitch = radians(camera.pitch);
+  return { position: [camera.x, camera.y, camera.z], viewRotation: rotation(camera.yaw, camera.pitch), projection };
+};
+
+/** The client's view rotation for a yaw and pitch in degrees (`Camera.setRotation`), column-major. */
+export const rotation = (yawDegrees: number, pitchDegrees: number): ReadonlyArray<number> => {
+  const yaw = radians(yawDegrees), pitch = radians(pitchDegrees);
   // Forward in Minecraft: yaw 0 is +z, positive pitch looks down.
   const forward = [-Math.sin(yaw) * Math.cos(pitch), -Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)] as const;
   const right = [-Math.cos(yaw), 0, -Math.sin(yaw)] as const;
@@ -128,8 +133,7 @@ export const cameraView = (camera: Camera, aspect: number): View => {
     right[2] * forward[0] - right[0] * forward[2],
     right[0] * forward[1] - right[1] * forward[0],
   ] as const;
-  const viewRotation = [right[0], up[0], -forward[0], 0, right[1], up[1], -forward[1], 0, right[2], up[2], -forward[2], 0, 0, 0, 0, 1];
-  return { position: [camera.x, camera.y, camera.z], viewRotation, projection };
+  return [right[0], up[0], -forward[0], 0, right[1], up[1], -forward[1], 0, right[2], up[2], -forward[2], 0, 0, 0, 0, 1];
 };
 
 const buffer = (gpu: Gpu, data: ArrayBuffer | ArrayBufferView, usage: number) => {

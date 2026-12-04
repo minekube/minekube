@@ -75,14 +75,20 @@ export const compact = (array: Uint8Array, width: 1 | 2 = 1): Uint8Array => {
 /** A section the client dropped. */
 export const Unload = Schema.TaggedStruct("Unload", { x: Schema.Number, y: Schema.Number, z: Schema.Number });
 
-/** Where the client's eye is and how it projects: `CameraRenderState`, column-major matrices. */
+/**
+ * Where the client's eye is and how it projects: `CameraRenderState`, column-major matrices, sent
+ * each tick it changes. `time` is the client's clock in milliseconds when it took the view, so a
+ * browser can play views back smoothly between ticks however they arrive.
+ */
 export const View = Schema.TaggedStruct("View", {
+  time: Schema.Number,
   position: Schema.Tuple([Schema.Number, Schema.Number, Schema.Number]),
   yaw: Schema.Number,
   pitch: Schema.Number,
   projection: Schema.Array(Schema.Number),
   viewRotation: Schema.Array(Schema.Number),
 });
+export type View = typeof View.Type;
 
 /** The light, fog and face shading, when they change. */
 export const Look = Schema.TaggedStruct("Look", { environment: Environment });

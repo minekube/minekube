@@ -5,6 +5,7 @@ import * as Environment from "./Environment.ts";
 import * as Lighter from "./Lighter.ts";
 import * as Mesh from "./Mesh.ts";
 import * as Model from "./Model.ts";
+import * as Playback from "./Playback.ts";
 import type * as Renderer from "./Renderer.ts";
 import * as World from "./World.ts";
 
@@ -48,8 +49,8 @@ export interface Terrain {
   readonly meshes: () => Iterable<Renderer.Placed>;
   /** The client's latest light, fog and shades, or noon until it sent them. */
   readonly environment: () => Environment.Environment;
-  /** The client's latest view, if it sent one. */
-  readonly view: () => Renderer.View | undefined;
+  /** The client's view at browser time `now` (`performance.now()`), played back smoothly, if it sent one. */
+  readonly view: (now?: number) => Renderer.View | undefined;
   /** Sections received and meshed, and how many wait to be meshed. */
   readonly stats: () => { readonly sections: number; readonly meshes: number; readonly waiting: number };
 }
@@ -62,7 +63,7 @@ export const make = (assets: Assets.Assets, atlas: Atlas.Atlas, options: { reado
   const dirty = new Map<number, readonly [number, number, number]>();
   const baked = new WeakMap<BlockState.Variant, Model.BakedModel>();
   let environment: Environment.Environment = Environment.noon;
-  let view: Renderer.View | undefined;
+  const playback = Playback.make();
 
   const bake = (variant: BlockState.Variant) => {
     let model = baked.get(variant);
@@ -92,6 +93,7 @@ export const make = (assets: Assets.Assets, atlas: Atlas.Atlas, options: { reado
         sections.clear();
         placed.clear();
         dirty.clear();
+        playback.clear();
         return;
       case "States":
         for (const facts of frame.states) {
@@ -115,7 +117,7 @@ export const make = (assets: Assets.Assets, atlas: Atlas.Atlas, options: { reado
         return;
       }
       case "View":
-        view = { position: frame.position, projection: frame.projection, viewRotation: frame.viewRotation };
+        playback.push(frame, performance.now());
         return;
       case "Look": {
         const shadesChanged = JSON.stringify(frame.environment.shades) !== JSON.stringify(environment.shades);
@@ -208,7 +210,7 @@ export const make = (assets: Assets.Assets, atlas: Atlas.Atlas, options: { reado
     mesh,
     meshes: () => placed.values(),
     environment: () => environment,
-    view: () => view,
+    view: (now = performance.now()) => playback.at(now),
     stats: () => ({ sections: sections.size, meshes: placed.size, waiting: dirty.size }),
   };
 };

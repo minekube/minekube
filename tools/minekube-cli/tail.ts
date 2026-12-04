@@ -1,13 +1,11 @@
-import { Effect, FileSystem, Option, Path, Schedule, Stream } from "effect";
-
-const every = Schedule.spaced("250 millis");
+import { type Duration, Effect, FileSystem, Option, Path, Schedule, Stream } from "effect";
 
 /**
- * The complete lines of `file`, from its start and then as they are appended, polled every 250 ms.
+ * The complete lines of `file`, from its start and then as they are appended, polled every `every`.
  * A missing file, or one last written before `since` (a previous run's), has no lines yet; a file
  * that shrinks was replaced and is read again from its start.
  */
-export const lines = (file: string, since = 0): Stream.Stream<string, never, FileSystem.FileSystem> =>
+export const lines = (file: string, since = 0, every: Duration.Input = "250 millis"): Stream.Stream<string, never, FileSystem.FileSystem> =>
   Stream.unwrap(Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     let offset = 0;
@@ -23,14 +21,16 @@ export const lines = (file: string, since = 0): Stream.Stream<string, never, Fil
         decoder = new TextDecoder();
       }
       if (size === offset) return [];
-      const bytes = yield* fs.readFile(file);
-      const text = partial + decoder.decode(bytes.subarray(offset, size), { stream: true });
-      offset = size;
+      // Only what was appended since the last read.
+      const bytes = yield* Effect.scoped(Effect.flatMap(fs.open(file), (handle) =>
+        Effect.map(handle.readAlloc(size - offset, { position: BigInt(offset) }), Option.getOrElse(() => new Uint8Array()))));
+      const text = partial + decoder.decode(bytes, { stream: true });
+      offset += bytes.length;
       const complete = text.split("\n");
       partial = complete.pop() ?? "";
       return complete.filter((line) => line !== "");
     }).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-    return Stream.fromEffectSchedule(poll, every).pipe(Stream.flattenIterable);
+    return Stream.fromEffectSchedule(poll, Schedule.spaced(every)).pipe(Stream.flattenIterable);
   }));
 
 export interface Recorded {
@@ -64,7 +64,7 @@ export const recordings = (root: string, since: number): Stream.Stream<Recorded,
       }
       return found;
     });
-    return Stream.fromEffectSchedule(discover, every).pipe(
+    return Stream.fromEffectSchedule(discover, Schedule.spaced("250 millis")).pipe(
       Stream.flattenIterable,
       Stream.flatMap(({ bundle, file }) => Stream.map(lines(file), (line) => ({ bundle, file, line })), { concurrency: "unbounded" }),
     );
