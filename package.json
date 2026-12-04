@@ -1,0 +1,11 @@
+{
+  "name": "minekube-edge-stack",
+  "private": true,
+  "packageManager": "bun@1.4.4",
+  "workspaces": ["apps/control"],
+  "scripts": {
+    "dev:control": "bun run --filter @minekube/control dev",
+    "check:control": "bun run --filter @minekube/control check",
+    "build:control": "bun run --filter @minekube/control build"
+  }
+}

@@ -1,0 +1,9 @@
+**
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!apps/
+!apps/java-edge/
+!apps/java-edge/Cargo.toml
+!apps/java-edge/src/
+!apps/java-edge/src/**
