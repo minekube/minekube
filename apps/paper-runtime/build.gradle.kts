@@ -7,14 +7,19 @@ repositories {
     maven("https://repo.papermc.io/repository/maven-public/")
 }
 
-val paperApi = "io.papermc.paper:paper-api:1.21.11-R0.1-SNAPSHOT"
+val paperVersion: String by project
+val paperBuild: String by project
+// Types are generated from the pinned Paper build; the runtime compiles against the oldest Paper it supports,
+// so using API newer servers alone have fails the build.
+val paperApi = "io.papermc.paper:paper-api:$paperVersion.build.$paperBuild-stable"
+val oldestPaperApi = "io.papermc.paper:paper-api:1.21.11-R0.1-SNAPSHOT"
 val graalVersion = "25.0.5"
 val kotlinVersion = "2.4.10"
 
 val typegen: SourceSet by sourceSets.creating
 
 dependencies {
-    compileOnly(paperApi)
+    compileOnly(oldestPaperApi)
     compileOnly("org.graalvm.polyglot:polyglot:$graalVersion")
     "typegenImplementation"(paperApi)
     "typegenImplementation"("org.ow2.asm:asm:9.9")
@@ -44,6 +49,7 @@ tasks.register<JavaExec>("generateTypes") {
     outputs.file(typesOutput)
 }
 
+// One runtime jar for every supported Paper version: Java 21 bytecode runs on 1.21 (Java 21) and 26 (Java 25).
 java {
     targetCompatibility = JavaVersion.VERSION_21
 }
@@ -51,4 +57,14 @@ java {
 kotlin {
     compilerOptions.freeCompilerArgs.add("-Xjdk-release=21")
     compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+}
+
+// The generator is a build tool on the build's JDK, so it can read the newest Paper jars.
+for (name in listOf(typegen.compileClasspathConfigurationName, typegen.runtimeClasspathConfigurationName)) {
+    configurations.named(name) { attributes { attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 25) } }
+}
+tasks.named<JavaCompile>(typegen.compileJavaTaskName) { options.release.set(25) }
+tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileTypegenKotlin") {
+    compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_25)
+    compilerOptions.freeCompilerArgs.set(listOf("-Xjdk-release=25"))
 }

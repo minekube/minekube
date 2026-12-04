@@ -58,6 +58,10 @@ flowchart LR
 
 Beide Registrierungsarten gehören der Runtime. Stoppt ein Game, auch nach einem Absturz, sind seine Listener und Tasks weg.
 
+### Paper-Versionen
+
+Die Runtime unterstützt Paper 1.21 und neuer mit einem einzigen JAR: Sie kompiliert gegen die älteste unterstützte API (1.21.11) zu Java-21-Bytecode und läuft unverändert auf neueren Servern. Versionsabhängig ist nur `@minekube/paper`, Typen und Schemas aus den JARs einer Paper-Version. `@minekube/games` erwartet es als Peer-Dependency, also wählt jedes Game die Version seines Zielservers. `apps/paper-runtime/gradle.properties` pinnt den Build, auf dem der Dev-Server läuft und aus dem die Typen im Repo entstehen (heute 26.3). Später erzeugt CI `@minekube/paper` pro unterstützter Paper-Version.
+
 ### Threading
 
 GraalJS-Contexts sind single-threaded. JS läuft deshalb nur auf dem Server-Thread. Asynchrone Events wie `AsyncChatEvent` warten bis zu einer Sekunde auf den Server-Thread und laufen dort. Der Handler kann sie damit ganz normal abbrechen.

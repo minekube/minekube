@@ -12,7 +12,7 @@ Gemessen im Stand `0.3.7` (`09191eb0`):
 - **Handgeschriebene Bindings pro Minecraft-Version**: `driver-fabric/.../v1_21_6/` mit `FabricExecutionAdapters`, `FabricRecipeProjection`, `FabricPathfinderBackend` und 14 weiteren Dateien. Jede Fähigkeit (Chat, Bewegung, Inventar, Crafting, Navigation) ist eigener JVM-Code.
 - **Projektion statt API**: Fähigkeiten werden als Graph in ein OpenAPI pro Client projiziert, aufgerufen per JSON über HTTP (`POST /clients/{id}:run`). Architektur-Checks verbieten ausdrücklich, dass rohe Minecraft-Namen nach außen gelangen.
 - **554 Prozess-Dokumente** (`docs/superpowers/specs`, `plans`, `evidence`).
-- **Versionen 26.2, 1.21.6 und 1.20.6.** Unser Dev-Server (Paper 1.21.11) ist damit nicht erreichbar.
+- **Versionen 26.2, 1.21.6 und 1.20.6.** Unser Dev-Server lief bis zum 4. Dezember 2026 auf Paper 1.21.11 und war damit nicht erreichbar.
 
 Das ist derselbe Fehler wie beim ersten Games-Adapter: Eine eigene Vertragsschicht über der echten API erzwingt Feature-Code auf der JVM, pro Version und pro Fähigkeit.
 

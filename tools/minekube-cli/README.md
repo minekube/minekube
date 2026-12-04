@@ -9,7 +9,7 @@ mise exec -- bun tools/minekube-cli/cli.ts server --accept-eula   # the one loca
 bun tools/minekube-cli/cli.ts dev examples/launcher                # build, install, reinstall on save
 ```
 
-`server` downloads Paper (checksum verified), builds `apps/paper-runtime`, installs it, and runs the server in the foreground on port 25569. `dev` bundles `src/game.ts` with the `@minekube/games` prelude, writes it atomically to `plugins/MinekubeGames/games/<folder name>.js`, and watches the game and the SDK sources. The runtime swaps the game on the next tick.
+`server` downloads the Paper build pinned in `apps/paper-runtime/gradle.properties` (checksum verified), builds `apps/paper-runtime`, installs it, and runs the server in the foreground on port 25569. `dev` bundles `src/game.ts` with the `@minekube/games` prelude, writes it atomically to `plugins/MinekubeGames/games/<folder name>.js`, and watches the game and the SDK sources. The runtime swaps the game on the next tick.
 
 ## Projects and checks
 

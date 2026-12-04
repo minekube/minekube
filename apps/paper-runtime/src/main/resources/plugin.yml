@@ -1,7 +1,8 @@
 name: MinekubeGames
 version: '0.1.0'
 main: com.minekube.games.runtime.MinekubeGames
-api-version: '1.21.11'
+# The oldest Paper the runtime supports; it runs unchanged on newer ones.
+api-version: '1.21'
 permissions:
   minekube.games.dev:
     description: See game reloads and runtime errors in chat

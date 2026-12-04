@@ -50,13 +50,18 @@
       "name": "@minekube/games",
       "version": "0.1.0",
       "dependencies": {
-        "@minekube/paper": "workspace:*",
         "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@minekube/paper": "workspace:*",
+      },
+      "peerDependencies": {
+        "@minekube/paper": "*",
       },
     },
     "packages/paper": {
       "name": "@minekube/paper",
-      "version": "1.21.11",
+      "version": "26.3.0",
       "dependencies": {
         "effect": "catalog:",
       },

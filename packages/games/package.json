@@ -2,6 +2,7 @@
   "name": "@minekube/games",
   "version": "0.1.0",
   "private": true,
+  "description": "The Minekube Games SDK. Works with any Paper version; the game picks it through its @minekube/paper dependency.",
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
@@ -9,7 +10,12 @@
     "./testing": "./src/testing.ts"
   },
   "dependencies": {
-    "@minekube/paper": "workspace:*",
     "effect": "catalog:"
+  },
+  "peerDependencies": {
+    "@minekube/paper": "*"
+  },
+  "devDependencies": {
+    "@minekube/paper": "workspace:*"
   }
 }

@@ -35,14 +35,28 @@ const properties = (rconPassword: string) => [
   "",
 ].join("\n");
 
-const downloadPaper = Effect.fn("downloadPaper")(function* (version: string, destination: string) {
+/** The Paper build the runtime compiles against, pinned once in `apps/paper-runtime/gradle.properties`. */
+const pinnedPaper = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const text = yield* fs.readFileString(path.resolve(import.meta.dirname, "../../apps/paper-runtime/gradle.properties"));
+  const value = (key: string) => text.split("\n").find((line) => line.startsWith(`${key}=`))?.slice(key.length + 1).trim();
+  const version = value("paperVersion");
+  const build = value("paperBuild");
+  if (version === undefined || build === undefined) {
+    return yield* new ServerSetupFailed({ message: "apps/paper-runtime/gradle.properties has no paperVersion or paperBuild." });
+  }
+  return { version, build };
+});
+
+const downloadPaper = Effect.fn("downloadPaper")(function* (version: string, buildId: string, destination: string) {
   const fs = yield* FileSystem.FileSystem;
   const digest = yield* Digest.Digest;
   const client = (yield* HttpClient.HttpClient).pipe(
     HttpClient.mapRequest(HttpClientRequest.setHeader("User-Agent", "minekube-cli")),
     HttpClient.filterStatusOk,
   );
-  const build = yield* client.get(`https://fill.papermc.io/v3/projects/paper/versions/${version}/builds/latest`).pipe(
+  const build = yield* client.get(`https://fill.papermc.io/v3/projects/paper/versions/${version}/builds/${buildId}`).pipe(
     Effect.flatMap(HttpClientResponse.schemaBodyJson(Build)),
   );
   const download = build.downloads["server:default"];
@@ -57,10 +71,9 @@ const downloadPaper = Effect.fn("downloadPaper")(function* (version: string, des
 
 export const serverCommand = Command.make("server", {
   server: Flag.String("server").pipe(Flag.optional, Flag.withDescription("Server directory. Defaults to the monorepo's .dev/server.")),
-  paper: Flag.String("paper").pipe(Flag.withDefault("1.21.11"), Flag.withDescription("Paper version to download for a new server.")),
   java: Flag.String("java").pipe(Flag.withDefault("java"), Flag.withDescription("Java executable. GraalVM JDKs JIT-compile game code.")),
   eula: Flag.Boolean("accept-eula").pipe(Flag.withDefault(false), Flag.withDescription("Accept the Minecraft EULA (https://aka.ms/MinecraftEULA) for a new server.")),
-}, ({ server, paper, java, eula }) =>
+}, ({ server, java, eula }) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -75,8 +88,10 @@ export const serverCommand = Command.make("server", {
     }
     const propertiesFile = path.join(directory, "server.properties");
     if (!(yield* fs.exists(propertiesFile))) yield* fs.writeFileString(propertiesFile, properties(crypto.randomUUID()));
-    const jar = path.join(directory, "paper.jar");
-    if (!(yield* fs.exists(jar))) yield* downloadPaper(paper, jar);
+    // A new pin downloads its jar; the world upgrades on the next start.
+    const paper = yield* pinnedPaper;
+    const jarName = `paper-${paper.version}-${paper.build}.jar`;
+    if (!(yield* fs.exists(path.join(directory, jarName)))) yield* downloadPaper(paper.version, paper.build, path.join(directory, jarName));
 
     const runtime = path.resolve(import.meta.dirname, "../../apps/paper-runtime");
     yield* Console.log("Building the Minekube Paper runtime");
@@ -87,8 +102,8 @@ export const serverCommand = Command.make("server", {
     yield* fs.copyFile(path.join(runtime, "build/libs/minekube-paper-runtime.jar"), path.join(directory, "plugins/minekube-paper-runtime.jar"));
 
     yield* Effect.forkScoped(devtools(directory));
-    yield* Console.log(`Starting Paper in ${directory} on port 25569`);
-    yield* spawner.exitCode(ChildProcess.make(java, ["-Xms512M", "-Xmx2G", "-jar", "paper.jar", "--nogui"], {
+    yield* Console.log(`Starting Paper ${paper.version} build ${paper.build} in ${directory} on port 25569`);
+    yield* spawner.exitCode(ChildProcess.make(java, ["-Xms512M", "-Xmx2G", "-jar", jarName, "--nogui"], {
       cwd: directory, stdin: "inherit", stdout: "inherit", stderr: "inherit",
     }));
   }).pipe(Effect.scoped),

@@ -26,6 +26,7 @@ class GameHost internal constructor(private val runtime: MinekubeGames, val id: 
 
     private val owned = LinkedHashSet<Subscription>()
     private var lastError = 0L
+    private val warmed = HashSet<String>()
 
     /** Calls [handler] for each [eventClass] event on the server thread until the subscription closes. */
     fun listen(eventClass: String, priority: String, ignoreCancelled: Boolean, handler: Value): Subscription {
@@ -87,7 +88,9 @@ class GameHost internal constructor(private val runtime: MinekubeGames, val id: 
             reportError(label, failure)
         }
         val millis = (System.nanoTime() - started) / 1_000_000.0
-        if (millis > 10) runtime.logger.warning("[$id] $label took ${"%.1f".format(millis)} ms on the server thread")
+        // A revision's first call of each kind runs its code paths cold; say so instead of looking like a slow handler.
+        val first = warmed.add(label)
+        if (millis > 10) runtime.logger.warning("[$id] $label took ${"%.1f".format(millis)} ms on the server thread${if (first) " (first call, warming up)" else ""}")
     }
 
     private fun reportError(label: String, failure: Exception) {
