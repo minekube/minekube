@@ -44,12 +44,18 @@ class Bundles<H : Host>(private val platform: Platform<H>, val directory: Path) 
             val modified = Files.getLastModifiedTime(file)
             val current = bundles[id]
             if (current?.modified == modified) continue
-            install(id, file, modified, current)
+            val source = Files.readAllBytes(file)
+            // Rewritten with the same content: nothing to reload.
+            if (current?.revision == revisionOf(source)) {
+                current.modified = modified
+                continue
+            }
+            install(id, source, modified, current)
         }
     }
 
-    private fun install(id: String, file: Path, modified: FileTime, current: Bundle<H>?) {
-        val next = Bundle(platform, engine, id, file, modified)
+    private fun install(id: String, source: ByteArray, modified: FileTime, current: Bundle<H>?) {
+        val next = Bundle(platform, engine, id, source, modified)
         try {
             next.load()
         } catch (failure: Exception) {

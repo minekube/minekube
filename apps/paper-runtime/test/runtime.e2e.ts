@@ -1,75 +1,96 @@
 // What the runtime promises every game, checked on the running dev server (`mk server`).
-// Run with `bun run --cwd apps/paper-runtime test:e2e`. No game feature is tested here.
+// Run with `bun run test:e2e` from the repo root. No game feature is tested here.
+import { BunServices } from "@effect/platform-bun";
 import { buildGame, defaultServer, installGame } from "@minekube/cli/dev";
 import { rcon } from "@minekube/cli/rcon";
 import { readProperties } from "@minekube/cli/server";
 import { motd } from "@minekube/cli/status";
-import { BunServices } from "@effect/platform-bun";
-import { beforeAll, describe, expect, test } from "bun:test";
-import { Effect, FileSystem, Path, Schedule } from "effect";
+import { describe, expect, test } from "bun:test";
+import { Data, Effect, FileSystem, Path, Schedule } from "effect";
+
+class Unexpected extends Data.TaggedError("Unexpected")<{ readonly message: string }> {}
+
+const id = "runtime-probe";
+
+/** The dev server, its RCON access, and the probe game, built once for all tests. */
+const setup = Effect.runSync(Effect.cached(Effect.gen(function* () {
+  const server = yield* defaultServer;
+  const properties = yield* readProperties(server);
+  const target = { host: "127.0.0.1", port: Number(properties.get("rcon.port")), password: properties.get("rcon.password") ?? "" };
+  const probe = yield* buildGame(`${import.meta.dir}/probe`);
+  return { server, target, probe, next: `${probe}\n// next revision\n` };
+})));
 
 const run = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>) =>
   Effect.runPromise(effect.pipe(Effect.provide(BunServices.layer)));
 
-const id = "runtime-probe";
-let server = "";
-let probe = "";
-let target = { host: "127.0.0.1", port: 25575, password: "" };
-
 const revision = (bundle: string) => new Bun.CryptoHasher("sha256").update(bundle).digest("hex").slice(0, 8);
-const install = (bundle: string) => run(installGame(server, id, bundle));
+const expected = (bundle: string) => `probe ${revision(bundle)} primary=true dust=1.4 sound=minecraft:entity.player.levelup same`;
+const install = (bundle: string) => Effect.flatMap(setup, ({ server }) => installGame(server, id, bundle));
+const log = Effect.flatMap(setup, ({ server }) => Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(`${server}/logs/latest.log`)));
+/** The server's MOTD, which the probe sets from an event Paper fires off the server thread. */
+const status = motd("127.0.0.1", 25569);
+
 /** Asks the probe over RCON until `accept` holds, for up to five seconds. */
 const ask = (accept: (reply: string) => boolean) =>
-  Effect.runPromise(rcon(target, "probe").pipe(
-    Effect.filterOrFail(accept, (reply) => new Error(`unexpected reply: ${JSON.stringify(reply)}`)),
+  Effect.flatMap(setup, ({ target }) => rcon(target, "probe")).pipe(
+    Effect.filterOrFail(accept, (reply) => new Unexpected({ message: `unexpected reply: ${JSON.stringify(reply)}` })),
     Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 50 }),
-  ));
-const expected = (bundle: string) => `probe ${revision(bundle)} primary=true dust=1.4 sound=minecraft:entity.player.levelup same`;
-const log = () => Bun.file(`${server}/logs/latest.log`).text();
+  );
 
-beforeAll(async () => {
-  server = await run(defaultServer);
-  const properties = await run(readProperties(server));
-  target = { ...target, port: Number(properties.get("rcon.port")), password: properties.get("rcon.password") ?? "" };
-  probe = await run(buildGame(`${import.meta.dir}/probe`));
-});
+/** Waits until the log, past `offset`, contains `text`, for up to five seconds. */
+const logged = (offset: number, text: string) =>
+  log.pipe(
+    Effect.filterOrFail((current) => current.slice(offset).includes(text), () => new Unexpected({ message: `not logged: ${text}` })),
+    Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 50 }),
+  );
 
 describe("Paper runtime", () => {
-  test("installs a game without a restart, converts JS numbers to float, and maps registry values to keys", async () => {
-    await install(probe);
-    expect(await ask((reply) => reply.includes(revision(probe)))).toBe(expected(probe));
-  });
+  test("installs a game without a restart, converts JS numbers to float, and maps registry values to keys", () =>
+    run(Effect.gen(function* () {
+      const { probe } = yield* setup;
+      yield* install(probe);
+      expect(yield* ask((reply) => reply.includes(revision(probe)))).toBe(expected(probe));
+    })));
 
-  test("a new revision replaces the old one and releases its listeners", async () => {
-    const next = `${probe}\n// next revision\n`;
-    await install(next);
-    const reply = await ask((reply) => reply.includes(revision(next)));
-    expect(reply).toBe(expected(next));
-  });
+  test("a new revision replaces the old one and releases its listeners", () =>
+    run(Effect.gen(function* () {
+      const { next } = yield* setup;
+      yield* install(next);
+      expect(yield* ask((reply) => reply.includes(revision(next)))).toBe(expected(next));
+    })));
 
-  test("a bundle that fails to load is rejected and the running revision stays", async () => {
-    const running = `${probe}\n// next revision\n`;
-    const before = (await log()).length;
-    await install("throw new Error('broken on purpose');");
-    await Effect.runPromise(Effect.promise(log).pipe(
-      Effect.filterOrFail((text) => text.slice(before).includes(`${id}: bundle rejected`), () => new Error("no rejection logged")),
-      Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 50 }),
-    ));
-    expect(await ask(() => true)).toBe(expected(running));
-  });
+  test("the same bundle written again is not reloaded", () =>
+    run(Effect.gen(function* () {
+      const { next } = yield* setup;
+      const before = (yield* log).length;
+      yield* install(next);
+      yield* Effect.sleep("2 seconds"); // several sync passes
+      expect((yield* log).slice(before)).not.toContain(`Reloaded ${id}`);
+      expect(yield* ask(() => true)).toBe(expected(next));
+    })));
 
-  test("events Paper fires on another thread reach the game on the server thread", async () => {
-    const running = `${probe}\n// next revision\n`;
-    expect(await Effect.runPromise(motd("127.0.0.1", 25569))).toBe(expected(running));
-  });
+  test("a bundle that fails to load is rejected and the running revision stays", () =>
+    run(Effect.gen(function* () {
+      const { next } = yield* setup;
+      const before = (yield* log).length;
+      yield* install("throw new Error('broken on purpose');");
+      yield* logged(before, `${id}: bundle rejected`);
+      expect(yield* ask(() => true)).toBe(expected(next));
+    })));
 
-  test("deleting the bundle uninstalls the game and its listeners", async () => {
-    await run(Effect.gen(function* () {
+  test("events Paper fires on another thread reach the game on the server thread", () =>
+    run(Effect.gen(function* () {
+      const { next } = yield* setup;
+      expect(yield* status).toBe(expected(next));
+    })));
+
+  test("deleting the bundle uninstalls the game and its listeners", () =>
+    run(Effect.gen(function* () {
+      const { server } = yield* setup;
       const fs = yield* FileSystem.FileSystem;
       yield* fs.remove(`${server}/plugins/MinekubeGames/games/${id}.js`);
-    }));
-    const reply = await ask((reply) => !reply.startsWith("probe"));
-    expect(reply).not.toContain("probe ");
-    expect(await Effect.runPromise(motd("127.0.0.1", 25569))).toBe("Minekube Games dev server");
-  });
+      expect(yield* ask((reply) => !reply.startsWith("probe"))).not.toContain("probe ");
+      expect(yield* status).toBe("Minekube Games dev server");
+    })));
 });
