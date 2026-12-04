@@ -1,7 +1,0 @@
-[workspace]
-members = ["apps/java-edge"]
-resolver = "3"
-
-[profile.release]
-lto = "thin"
-strip = "symbols"

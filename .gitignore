@@ -1,7 +1,6 @@
-/target/
+.alchemy/
 node_modules/
-.wrangler/
 dist/
-.dev.vars*
-.env*
+.env
+.env.*
 .DS_Store

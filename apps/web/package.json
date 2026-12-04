@@ -1,0 +1,16 @@
+{
+  "name": "minekube-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@e0b7cec",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "vite": "catalog:"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "name": "minekube-infra",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "plan": "bun alchemy plan",
+    "deploy": "bun alchemy deploy"
+  },
+  "dependencies": {
+    "@alchemy.run/cloudflare": "catalog:",
+    "@alchemy.run/frontend-frameworks": "catalog:",
+    "@effect/platform-bun": "catalog:",
+    "@effect/platform-node": "catalog:",
+    "alchemy": "catalog:",
+    "effect": "catalog:",
+    "vite": "catalog:"
+  }
+}

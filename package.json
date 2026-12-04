@@ -1,11 +1,29 @@
 {
   "name": "minekube",
   "private": true,
+  "type": "module",
   "packageManager": "bun@1.4.4",
-  "workspaces": ["apps/control"],
+  "workspaces": {
+    "packages": ["apps/*", "infra"],
+    "catalog": {
+      "@alchemy.run/cloudflare": "2.0.0-beta.87",
+      "@alchemy.run/frontend-frameworks": "2.0.0-beta.87",
+      "@effect/platform-bun": "4.1.7",
+      "@effect/platform-node": "4.1.7",
+      "alchemy": "2.0.0-beta.87",
+      "effect": "4.1.7",
+      "vite": "8.4.0"
+    }
+  },
   "scripts": {
-    "dev:control": "bun run --cwd apps/control dev",
-    "check:control": "bun run --cwd apps/control check",
-    "build:control": "bun run --cwd apps/control build"
+    "dev": "bun run --cwd apps/web dev",
+    "check": "tsc --noEmit",
+    "build": "bun run --cwd apps/web build",
+    "plan": "bun run --cwd infra plan",
+    "deploy": "bun run --cwd infra deploy"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "typescript": "7.0.2"
   }
 }
