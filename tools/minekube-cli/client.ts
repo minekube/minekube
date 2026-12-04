@@ -1,0 +1,222 @@
+import { Console, Data, Effect, FileSystem, Path, Schema } from "effect";
+import { Command, Flag } from "effect/cli";
+import { Digest } from "effect/crypto";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
+
+/**
+ * Provisions and runs a Minecraft client with Fabric and the Minekube client runtime, for testing
+ * games from a player's view. Everything comes from Mojang's and Fabric's own metadata, verified by
+ * checksum and cached in `.dev/minecraft`; each client gets its own game directory in `.dev/clients`.
+ */
+
+class ClientSetupFailed extends Data.TaggedError("ClientSetupFailed")<{ readonly message: string }> {}
+
+const Download = Schema.Struct({ url: Schema.String, sha1: Schema.String });
+const Rule = Schema.Struct({
+  action: Schema.Literals(["allow", "disallow"]),
+  os: Schema.optional(Schema.Struct({ name: Schema.optional(Schema.String), arch: Schema.optional(Schema.String) })),
+  features: Schema.optional(Schema.Record(Schema.String, Schema.Boolean)),
+});
+const Argument = Schema.Union([
+  Schema.String,
+  Schema.Struct({ rules: Schema.Array(Rule), value: Schema.Union([Schema.String, Schema.Array(Schema.String)]) }),
+]);
+const Manifest = Schema.Struct({ versions: Schema.Array(Schema.Struct({ id: Schema.String, url: Schema.String, sha1: Schema.String })) });
+const Version = Schema.Struct({
+  id: Schema.String,
+  type: Schema.String,
+  downloads: Schema.Struct({ client: Download }),
+  libraries: Schema.Array(Schema.Struct({
+    name: Schema.String,
+    downloads: Schema.Struct({ artifact: Schema.optional(Schema.Struct({ path: Schema.String, url: Schema.String, sha1: Schema.String })) }),
+    rules: Schema.optional(Schema.Array(Rule)),
+  })),
+  arguments: Schema.Struct({ game: Schema.Array(Argument), jvm: Schema.Array(Argument) }),
+  assetIndex: Schema.Struct({ id: Schema.String, url: Schema.String, sha1: Schema.String }),
+});
+const AssetIndex = Schema.Struct({ objects: Schema.Record(Schema.String, Schema.Struct({ hash: Schema.String })) });
+const FabricProfile = Schema.Struct({
+  mainClass: Schema.String,
+  arguments: Schema.Struct({ game: Schema.Array(Schema.String), jvm: Schema.Array(Schema.String) }),
+  libraries: Schema.Array(Schema.Struct({ name: Schema.String, url: Schema.String, sha1: Schema.optional(Schema.String) })),
+});
+
+const os = process.platform === "darwin" ? "osx" : process.platform === "win32" ? "windows" : "linux";
+const arch = process.arch === "arm64" ? "arm64" : process.arch === "x64" ? "x86_64" : process.arch;
+const features: Record<string, boolean> = { has_quick_plays_support: true, is_quick_play_multiplayer: true };
+
+/** Mojang's rule semantics: rules allow only when the last matching rule allows. */
+const allowed = (rules: ReadonlyArray<typeof Rule.Type> | undefined) => {
+  if (rules === undefined) return true;
+  let result = false;
+  for (const rule of rules) {
+    const osMatches = rule.os === undefined || ((rule.os.name === undefined || rule.os.name === os) && (rule.os.arch === undefined || rule.os.arch === arch));
+    const featuresMatch = rule.features === undefined || Object.entries(rule.features).every(([name, value]) => (features[name] ?? false) === value);
+    if (osMatches && featuresMatch) result = rule.action === "allow";
+  }
+  return result;
+};
+
+const expand = (args: ReadonlyArray<typeof Argument.Type>, values: Record<string, string>) =>
+  args.flatMap((arg) => typeof arg === "string" ? [arg] : allowed(arg.rules) ? (typeof arg.value === "string" ? [arg.value] : [...arg.value]) : [])
+    .map((arg) => arg.replace(/\$\{(\w+)\}/g, (_, key: string) => values[key] ?? ""));
+
+/** `group:artifact:version[:classifier]` as a Maven repository path. */
+const mavenPath = (name: string) => {
+  const [group, artifact, version, classifier] = name.split(":");
+  return `${group!.replaceAll(".", "/")}/${artifact}/${version}/${artifact}-${version}${classifier ? `-${classifier}` : ""}.jar`;
+};
+/** The coordinates without the version, so a Fabric library replaces Mojang's copy of the same one. */
+const libraryKey = (name: string) => {
+  const [group, artifact, , classifier] = name.split(":");
+  return `${group}:${artifact}${classifier ? `:${classifier}` : ""}`;
+};
+
+/** The UUID offline-mode servers give a name, so the client and server agree on the player. */
+const offlineUuid = (name: string) => {
+  const hash = new Bun.CryptoHasher("md5").update(`OfflinePlayer:${name}`).digest();
+  hash[6] = (hash[6]! & 0x0f) | 0x30;
+  hash[8] = (hash[8]! & 0x3f) | 0x80;
+  const hex = hash.toString("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+};
+
+// A client for automated play: no sound, no onboarding, no pause when the window is in the background.
+const automation = [
+  "onboardAccessibility:false",
+  "pauseOnLostFocus:false",
+  "skipMultiplayerWarning:true",
+  "joinedFirstServer:true",
+  "tutorialStep:none",
+  "narrator:0",
+  "renderDistance:4",
+  "simulationDistance:5",
+  "maxFps:30",
+  "soundCategory_master:0.0",
+  "",
+].join("\n");
+
+const fetchClient = Effect.gen(function* () {
+  return (yield* HttpClient.HttpClient).pipe(
+    HttpClient.mapRequest(HttpClientRequest.setHeader("User-Agent", "minekube-cli")),
+    HttpClient.filterStatusOk,
+  );
+});
+
+/** Downloads `url` to `file` unless a file with that SHA-1 is already there. */
+const cached = Effect.fn("cached")(function* (url: string, file: string, sha1: string | undefined) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const digest = yield* Digest.Digest;
+  if (yield* fs.exists(file)) {
+    if (sha1 === undefined || (yield* digest.digestHex(Digest.sha1, yield* fs.readFile(file))) === sha1) return file;
+  }
+  const client = yield* fetchClient;
+  const bytes = new Uint8Array(yield* client.get(url).pipe(Effect.flatMap((response) => response.arrayBuffer)));
+  if (sha1 !== undefined && (yield* digest.digestHex(Digest.sha1, bytes)) !== sha1) {
+    return yield* new ClientSetupFailed({ message: `Checksum mismatch for ${url}` });
+  }
+  yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+  yield* fs.writeFile(file, bytes);
+  return file;
+});
+
+const json = <S extends Schema.Top>(schema: S, url: string) =>
+  Effect.flatMap(fetchClient, (client) => client.get(url).pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(schema))));
+
+export interface ClientOptions {
+  readonly name: string;
+  readonly minecraft: string;
+  readonly fabricLoader: string;
+  readonly server: string;
+  readonly mods: ReadonlyArray<string>;
+}
+
+/** Everything needed to start the client: the Java arguments and its game directory. */
+export const prepareClient = Effect.fn("prepareClient")(function* (root: string, options: ClientOptions) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const cache = path.join(root, ".dev/minecraft");
+  const gameDir = path.join(root, ".dev/clients", options.name);
+
+  const manifest = yield* json(Manifest, "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json");
+  const entry = manifest.versions.find((version) => version.id === options.minecraft);
+  if (entry === undefined) return yield* new ClientSetupFailed({ message: `Mojang has no Minecraft ${options.minecraft}` });
+  const version = yield* json(Version, entry.url);
+  const fabric = yield* json(FabricProfile, `https://meta.fabricmc.net/v2/versions/loader/${options.minecraft}/${options.fabricLoader}/profile/json`);
+
+  yield* Console.log(`Preparing Minecraft ${version.id} with Fabric Loader ${options.fabricLoader} for ${options.name}`);
+  const libraries = new Map<string, { readonly url: string; readonly file: string; readonly sha1: string | undefined }>();
+  for (const library of version.libraries) {
+    if (!allowed(library.rules) || library.downloads.artifact === undefined) continue;
+    const artifact = library.downloads.artifact;
+    libraries.set(libraryKey(library.name), { url: artifact.url, file: path.join(cache, "libraries", artifact.path), sha1: artifact.sha1 });
+  }
+  for (const library of fabric.libraries) {
+    const file = mavenPath(library.name);
+    libraries.set(libraryKey(library.name), { url: new URL(file, library.url).toString(), file: path.join(cache, "libraries", file), sha1: library.sha1 });
+  }
+  const jars = yield* Effect.forEach([...libraries.values()], ({ url, file, sha1 }) => cached(url, file, sha1), { concurrency: 8 });
+  const clientJar = yield* cached(version.downloads.client.url, path.join(cache, "versions", version.id, `${version.id}.jar`), version.downloads.client.sha1);
+  // Assets without sounds and other languages: about 17 of 490 MB, and all a client needs to play muted in English.
+  const index = yield* cached(version.assetIndex.url, path.join(cache, "assets/indexes", `${version.assetIndex.id}.json`), version.assetIndex.sha1);
+  const { objects } = Schema.decodeUnknownSync(AssetIndex)(JSON.parse(yield* fs.readFileString(index)));
+  const needed = Object.entries(objects).filter(([name]) => !name.endsWith(".ogg") && (!name.includes("/lang/") || name.endsWith("/en_us.json")));
+  yield* Effect.forEach(needed, ([, { hash }]) => {
+    const object = `${hash.slice(0, 2)}/${hash}`;
+    return cached(`https://resources.download.minecraft.net/${object}`, path.join(cache, "assets/objects", object), hash);
+  }, { concurrency: 8 });
+
+  yield* fs.makeDirectory(path.join(gameDir, "mods"), { recursive: true });
+  if (!(yield* fs.exists(path.join(gameDir, "options.txt")))) yield* fs.writeFileString(path.join(gameDir, "options.txt"), automation);
+  for (const mod of options.mods) yield* fs.copyFile(mod, path.join(gameDir, "mods", path.basename(mod)));
+
+  const values: Record<string, string> = {
+    auth_player_name: options.name,
+    auth_uuid: offlineUuid(options.name),
+    auth_access_token: "0",
+    auth_xuid: "0",
+    clientid: "0",
+    version_name: version.id,
+    version_type: version.type,
+    game_directory: gameDir,
+    assets_root: path.join(cache, "assets"),
+    assets_index_name: version.assetIndex.id,
+    natives_directory: path.join(gameDir, "natives"),
+    launcher_name: "minekube",
+    launcher_version: "0.1.0",
+    classpath: [...jars, clientJar].join(process.platform === "win32" ? ";" : ":"),
+    quickPlayPath: path.join(gameDir, "quickplay.json"),
+    quickPlayMultiplayer: options.server,
+  };
+  return {
+    gameDir,
+    args: [
+      ...expand(version.arguments.jvm, values),
+      ...fabric.arguments.jvm,
+      fabric.mainClass,
+      ...expand(version.arguments.game, values),
+      ...fabric.arguments.game,
+    ],
+  };
+});
+
+export const clientCommand = Command.make("client", {
+  name: Flag.String("name").pipe(Flag.withDefault("Bot"), Flag.withDescription("Offline player name; also the client's directory in .dev/clients.")),
+  server: Flag.String("server").pipe(Flag.withDefault("localhost:25569"), Flag.withDescription("Server to join on start.")),
+  minecraft: Flag.String("minecraft").pipe(Flag.withDefault("26.3"), Flag.withDescription("Minecraft version, matching the server.")),
+  loader: Flag.String("fabric-loader").pipe(Flag.withDefault("0.20.1"), Flag.withDescription("Fabric Loader version.")),
+  java: Flag.String("java").pipe(Flag.withDefault("java"), Flag.withDescription("Java executable (Java 25 for Minecraft 26).")),
+}, ({ name, server, minecraft, loader, java }) =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const root = path.resolve(import.meta.dirname, "../..");
+    const client = yield* prepareClient(root, { name, minecraft, fabricLoader: loader, server, mods: [] });
+    yield* Console.log(`Starting ${name}, joining ${server}`);
+    yield* spawner.exitCode(ChildProcess.make(java, ["-Xmx2G", ...client.args], {
+      cwd: client.gameDir, stdin: "ignore", stdout: "inherit", stderr: "inherit",
+    }));
+  }),
+).pipe(Command.withDescription("Prepare and run a Minecraft client with Fabric that joins the dev server as an offline player."));
