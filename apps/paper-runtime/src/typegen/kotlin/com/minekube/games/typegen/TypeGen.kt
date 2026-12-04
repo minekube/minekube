@@ -67,9 +67,30 @@ private class Generator(private val scanned: List<Class<*>>, private val event: 
     )
 
     /**
+     * Registry-backed types that are not enums (`Sound`, `Biome`, …), keyed by the `RegistryKey` field
+     * Paper declares for them. Read from the fields' generic types, without initializing any class.
+     */
+    private val registries: Map<Class<*>, String> = scanned.firstOrNull { it.name == "io.papermc.paper.registry.RegistryKey" }
+        ?.declaredFields.orEmpty()
+        .filter { Modifier.isStatic(it.modifiers) && Modifier.isPublic(it.modifiers) }
+        .mapNotNull { field ->
+            val argument = (field.genericType as? ParameterizedType)?.actualTypeArguments?.singleOrNull()
+            val type = when (argument) {
+                is Class<*> -> argument
+                is ParameterizedType -> argument.rawType as? Class<*>
+                else -> null
+            }
+            type?.takeIf { !it.isEnum && it in scanned }?.let { it to field.name }
+        }
+        .distinctBy { it.first }
+        .sortedBy { it.first.name }
+        .toMap()
+
+    /**
      * Effect Schemas for the Java values a game's messages and Commands carry as data: `java.util.UUID`
-     * as its string and every enum of the scanned jars as its constant names. Enum constants are read
-     * from the class file, without initializing the class.
+     * as its string, every enum of the scanned jars as its constant names, and every registry type as
+     * its key (`minecraft:entity.player.levelup`). Enum constants are read from the class file, without
+     * initializing the class.
      */
     fun renderSchemas(): String = buildString {
         val uuid = java.util.UUID::class.java
@@ -79,30 +100,50 @@ private class Generator(private val scanned: List<Class<*>>, private val event: 
         appendLine("import { Schema } from \"effect\";")
         appendLine()
         appendLine("/** The data form of a Java value in a message, keyed by binary class name. */")
+        appendLine("// A namespaced key, as `Key.key` accepts it.")
+        appendLine("const key = /^[a-z0-9_.-]+:[a-z0-9_.\\/-]+$/;")
+        appendLine()
+        appendLine("/** The `RegistryKey` field of each registry type, to look its values up on the server. */")
+        appendLine("const registries: Record<string, string> = {")
+        for ((type, field) in registries) appendLine("  \"${type.name}\": \"$field\",")
+        appendLine("};")
+        appendLine()
         appendLine("export const Schemas = {")
         appendLine("  \"${uuid.name}\": Schema.String.check(Schema.isUUID()).pipe(Schema.brand(\"${uuid.name}\")),")
         for (type in enums) {
             val constants = type.declaredFields.filter { it.isEnumConstant }.joinToString(", ") { "\"${it.name}\"" }
             appendLine("  \"${type.name}\": Schema.Literals([$constants]),")
         }
+        for (type in registries.keys) appendLine("  \"${type.name}\": Schema.String.check(Schema.isPattern(key)).pipe(Schema.brand(\"${type.name}\")),")
         appendLine("} as const;")
         appendLine()
         appendLine("/** A class with a data form, and the Java value it stands for. */")
         appendLine("export interface JavaValues {")
         appendLine("  \"${uuid.name}\": ${ref(uuid)};")
-        for (type in enums) appendLine("  \"${type.name}\": ${ref(type)};")
+        for (type in enums + registries.keys) appendLine("  \"${type.name}\": ${ref(type)};")
         appendLine("}")
         appendLine()
         appendLine("export type Data<K extends keyof JavaValues> = (typeof Schemas)[K][\"Type\"];")
         appendLine()
-        appendLine("/** The data form of `value`, for a message. */")
-        appendLine("export const fromJava = <K extends keyof JavaValues>(className: K, value: JavaValues[K]): Data<K> =>")
-        appendLine("  (className === \"${uuid.name}\" ? String(value) : (value as unknown as { name(): string }).name()) as Data<K>;")
+        appendLine("const registry = (field: string) =>")
+        appendLine("  Java.type(\"io.papermc.paper.registry.RegistryAccess\").registryAccess().getRegistry(")
+        appendLine("    (Java.type(\"io.papermc.paper.registry.RegistryKey\") as unknown as Record<string, io.papermc.paper.registry.RegistryKey>)[field]!,")
+        appendLine("  );")
+        appendLine()
+        appendLine("/** The data form of `value`, for a message. Registry types only on the server. */")
+        appendLine("export const fromJava = <K extends keyof JavaValues>(className: K, value: JavaValues[K]): Data<K> => {")
+        appendLine("  if (className === \"${uuid.name}\") return String(value) as Data<K>;")
+        appendLine("  const field = registries[className];")
+        appendLine("  if (field !== undefined) return registry(field).getKeyOrThrow(value).asString() as Data<K>;")
+        appendLine("  return (value as unknown as { name(): string }).name() as Data<K>;")
+        appendLine("};")
         appendLine()
         appendLine("/** The Java value `data` stands for, for a Command. Only on the server. */")
         appendLine("export const toJava = <K extends keyof JavaValues>(className: K, data: Data<K>): JavaValues[K] => {")
-        appendLine("  const type = Java.type(className) as unknown as { fromString(value: string): unknown; valueOf(value: string): unknown };")
-        appendLine("  return (className === \"${uuid.name}\" ? type.fromString(data) : type.valueOf(data)) as JavaValues[K];")
+        appendLine("  if (className === \"${uuid.name}\") return Java.type(\"java.util.UUID\").fromString(data as string) as JavaValues[K];")
+        appendLine("  const field = registries[className];")
+        appendLine("  if (field !== undefined) return registry(field).getOrThrow(Java.type(\"net.kyori.adventure.key.Key\").key(data as string)) as JavaValues[K];")
+        appendLine("  return (Java.type(className) as unknown as { valueOf(value: string): JavaValues[K] }).valueOf(data as string);")
         appendLine("};")
     }
 

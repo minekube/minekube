@@ -47,7 +47,7 @@ Before starting a server, check whether 25569 is listening. Restart only for a n
 
 **Runtime (`apps/paper-runtime`).** Mechanism only (see its `AGENTS.md`). A change is a guarantee for every game: add a case to `test/runtime.e2e.ts` that shows it, with the probe game as the only game. After a new jar, restart the dev server and run `bun run test:e2e`.
 
-**Generator (`src/typegen`).** Change the generator, never `packages/paper`. Regenerate and commit both files; CI fails on drift. A missing Schema for a Java value type (today: registry types such as `Sound`, as their `NamespacedKey`) belongs here, generated for every type of its kind. Never add a handwritten Schema for a Paper type to the SDK or a game.
+**Generator (`src/typegen`).** Change the generator, never `packages/paper`. Regenerate and commit both files; CI fails on drift. Value types get Schemas by kind: `UUID`, enums (constant names), registry types (their key, found through the `RegistryKey` fields; converted with the server's registry). A missing one belongs here, generated for every type of its kind; `runtime.e2e.ts` checks the conversions on the server. Never add a handwritten Schema for a Paper type to the SDK or a game.
 
 **SDK (`packages/games`).** Keep it small and close to Effect UI. A missing Web global goes into the `prelude`, backed by the JDK, for every game. Anything a game sees changes the public skill.
 
@@ -74,5 +74,4 @@ Before starting a server, check whether 25569 is listening. Restart only for a n
 
 - The SDK is not published. A project gets it packed from the checkout at `mk init` and keeps that version; there is no update command yet. The repo is private, so per-commit package URLs (pkg.pr.new) are not available. Switching to npm changes only the template's dependency specifiers.
 - `mk` runs from a checkout, and `mk server` / `mk dev` use its `.dev/server`.
-- Registry types (`Sound`, `Particle`, `Biome`) have no generated Schema.
 - The first handler calls after a reload exceed 10 ms while the JIT warms up.

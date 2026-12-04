@@ -27,11 +27,12 @@ Messages, Models, and Command args are data. For Java values, use the generated 
 | Java type | `Schemas[...]` | Data form |
 |---|---|---|
 | `java.util.UUID` | `Schemas["java.util.UUID"]` | checked UUID string, branded `java.util.UUID` |
-| every enum of the scanned jars (`org.bukkit.Material`, `org.bukkit.event.block.Action`, `org.bukkit.GameMode`, …) | `Schemas["org.bukkit.Material"]` | union of the constant names |
+| every enum of the scanned jars (`org.bukkit.Material`, `org.bukkit.Particle`, `org.bukkit.GameMode`, …) | `Schemas["org.bukkit.Material"]` | union of the constant names |
+| every registry type that is not an enum (`org.bukkit.Sound`, `org.bukkit.block.Biome`, `org.bukkit.enchantments.Enchantment`, …) | `Schemas["org.bukkit.Sound"]` | its key, such as `minecraft:entity.player.levelup`, branded by class |
 
-`fromJava(className, value)` turns a Java value into its data form for a message; `toJava(className, data)` turns it back inside a Command. `Schemas[...].make(...)` builds checked values in tests.
+`fromJava(className, value)` turns a Java value into its data form for a message; `toJava(className, data)` turns it back inside a Command. Registry types look their keys up in the server's registry, so convert them in `game.ts`, not in the rules. `Schemas[...].make(...)` builds checked values in tests.
 
-Registry types that stopped being enums (`Sound`, `Particle`, `Biome`) have no Schema yet. Keep them out of messages (pass the game's own choice, such as `count`, and pick the sound in the Command), and report the missing Schema to Minekube.
+If a Java type you want in a message has no Schema, report it to Minekube.
 
 ## Threads and time
 

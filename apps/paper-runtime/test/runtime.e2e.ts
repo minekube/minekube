@@ -24,6 +24,7 @@ const ask = (accept: (reply: string) => boolean) =>
     Effect.filterOrFail(accept, (reply) => new Error(`unexpected reply: ${JSON.stringify(reply)}`)),
     Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 50 }),
   ));
+const expected = (bundle: string) => `probe ${revision(bundle)} primary=true dust=1.4 sound=minecraft:entity.player.levelup same`;
 const log = () => Bun.file(`${server}/logs/latest.log`).text();
 
 beforeAll(async () => {
@@ -34,16 +35,16 @@ beforeAll(async () => {
 });
 
 describe("Paper runtime", () => {
-  test("installs a game without a restart and converts JS numbers to float", async () => {
+  test("installs a game without a restart, converts JS numbers to float, and maps registry values to keys", async () => {
     await install(probe);
-    expect(await ask((reply) => reply.includes(revision(probe)))).toBe(`probe ${revision(probe)} primary=true dust=1.4`);
+    expect(await ask((reply) => reply.includes(revision(probe)))).toBe(expected(probe));
   });
 
   test("a new revision replaces the old one and releases its listeners", async () => {
     const next = `${probe}\n// next revision\n`;
     await install(next);
     const reply = await ask((reply) => reply.includes(revision(next)));
-    expect(reply).toBe(`probe ${revision(next)} primary=true dust=1.4`);
+    expect(reply).toBe(expected(next));
   });
 
   test("a bundle that fails to load is rejected and the running revision stays", async () => {
@@ -54,12 +55,12 @@ describe("Paper runtime", () => {
       Effect.filterOrFail((text) => text.slice(before).includes(`${id}: bundle rejected`), () => new Error("no rejection logged")),
       Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 50 }),
     ));
-    expect(await ask(() => true)).toBe(`probe ${revision(running)} primary=true dust=1.4`);
+    expect(await ask(() => true)).toBe(expected(running));
   });
 
   test("events Paper fires on another thread reach the game on the server thread", async () => {
     const running = `${probe}\n// next revision\n`;
-    expect(await Effect.runPromise(motd("127.0.0.1", 25569))).toBe(`probe ${revision(running)} primary=true dust=1.4`);
+    expect(await Effect.runPromise(motd("127.0.0.1", 25569))).toBe(expected(running));
   });
 
   test("deleting the bundle uninstalls the game and its listeners", async () => {
