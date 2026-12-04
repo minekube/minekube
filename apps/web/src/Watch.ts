@@ -10,7 +10,7 @@ import { Html } from "effect/ui/html";
 
 const Status = UiSchema.TaggedEnum({
   Loading: { step: Schema.String },
-  Watching: { client: Schema.String, version: Schema.String, sections: Schema.Number, meshes: Schema.Number, waiting: Schema.Number },
+  Watching: { client: Schema.String, version: Schema.String, sections: Schema.Number, meshes: Schema.Number, waiting: Schema.Number, quiet: Schema.Number },
   Failed: { message: Schema.String },
 });
 type Status = typeof Status.Type;
@@ -50,10 +50,19 @@ const ShowWorld = Mount.makeStream("ShowWorld", { args: { client: Schema.String,
       const atlas = Atlas.stitch(yield* Gallery.sprites(assets));
       const terrain = Terrain.make(assets, atlas);
       terrain.apply(hello);
-      yield* Queue.take(frames).pipe(Effect.map(terrain.apply), Effect.forever, Effect.forkScoped);
+      // The client ticks 20 times a second; a quiet stream means it is not in a world.
+      let heard = performance.now();
+      yield* Queue.take(frames).pipe(
+        Effect.map((frame) => {
+          heard = performance.now();
+          terrain.apply(frame);
+        }),
+        Effect.forever,
+        Effect.forkScoped,
+      );
       yield* Effect.sync(() => {
         const { sections, meshes, waiting } = terrain.stats();
-        return Status.Watching({ client, version: hello.version, sections, meshes, waiting });
+        return Status.Watching({ client, version: hello.version, sections, meshes, waiting, quiet: Math.floor((performance.now() - heard) / 1000) });
       }).pipe(Effect.flatMap(say), Effect.repeat(Schedule.spaced("1 second")), Effect.forkScoped);
 
       const camera = { x: 0, y: 100, z: 0, yaw: 0, pitch: 30 };
@@ -101,7 +110,7 @@ export const Watch = Html.component({
       h.canvas.class("view").onMount(ShowWorld({ client: search.get("client") ?? "Camera", fly: search.has("fly") })),
       h.div.class("status").children(
         status._tag === "Loading" ? `${status.step}…`
-          : status._tag === "Watching" ? `${status.client} on Minecraft ${status.version}: ${status.sections} sections, ${status.meshes} drawn${status.waiting > 0 ? `, ${status.waiting} to mesh` : ""}.`
+          : status._tag === "Watching" ? `${status.client} on Minecraft ${status.version}: ${status.sections} sections, ${status.meshes} drawn${status.waiting > 0 ? `, ${status.waiting} to mesh` : ""}.${status.quiet >= 3 ? ` Nothing from the client for ${status.quiet} s: it is not in a world.` : ""}`
           : status.message,
       ),
     );

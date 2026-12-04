@@ -27,6 +27,7 @@ export const StateFacts = Schema.Struct({
 });
 export type StateFacts = typeof StateFacts.Type;
 
+/** The stream starts (again): the client entered a world, by joining or changing dimension. Forget everything before. */
 export const Hello = Schema.TaggedStruct("Hello", {
   version: Schema.String,
   dimension: Schema.String,

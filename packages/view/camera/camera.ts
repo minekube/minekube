@@ -147,7 +147,9 @@ export default make(Effect.gen(function* () {
   let around = "";
   let age = 0;
   const dirty = new Set<string>();
-  let lastView = "", lastLook = "", dimension = "";
+  let lastView = "", lastLook = "";
+  /** The world followed: a new one (another dimension, or joining again) starts the stream over. */
+  let following: unknown = null;
 
   // Whatever the client draws again (blocks, light, chunks arriving), the browser gets again.
   yield* Effect.acquireRelease(
@@ -162,16 +164,20 @@ export default make(Effect.gen(function* () {
 
   const tick = () => {
     const level = minecraft.level;
-    if (level === null) return;
-    const name = String(level.dimension().identifier());
-    if (name !== dimension) {
-      dimension = name;
-      sent.clear();
-      dirty.clear();
-      write(World.Hello.make({ version: String(SharedConstants.getCurrentVersion().name()), dimension: name, minY: level.getMinY(), height: level.getHeight() }));
-    }
     const state = minecraft.gameRenderer.gameRenderState();
     const camera = state.levelRenderState.cameraRenderState;
+    // Not in a world, or the client has not placed its camera in it yet.
+    if (level === null || !camera.initialized) return;
+    if (level !== following) {
+      following = level;
+      sent.clear();
+      dirty.clear();
+      wanted = [];
+      around = "";
+      lastView = "";
+      lastLook = "";
+      write(World.Hello.make({ version: String(SharedConstants.getCurrentVersion().name()), dimension: String(level.dimension().identifier()), minY: level.getMinY(), height: level.getHeight() }));
+    }
 
     const view = World.View.make({
       position: [camera.pos.x, camera.pos.y, camera.pos.z],
@@ -181,7 +187,6 @@ export default make(Effect.gen(function* () {
       viewRotation: matrix(camera.viewRotationMatrix),
     });
     const viewLine = JSON.stringify(view);
-    // Before its first frame the client has no projection yet.
     if (viewLine !== lastView && view.projection.every(Number.isFinite)) {
       lastView = viewLine;
       write(view);
