@@ -1,0 +1,14 @@
+{
+  "name": "@minekube/paper-runtime",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:e2e": "bun test ./test/runtime.e2e.ts"
+  },
+  "devDependencies": {
+    "@effect/platform-bun": "catalog:",
+    "@minekube/cli": "workspace:*",
+    "@minekube/games": "workspace:*",
+    "effect": "catalog:"
+  }
+}

@@ -70,11 +70,39 @@ GraalJS-Contexts sind single-threaded. JS läuft deshalb nur auf dem Server-Thre
 
 Game-Code ist normales Effect. Ein Handler aus `Game.on` läuft synchron in Paper's Dispatch (`Effect.runSyncWith`), kann also abbrechen und ändern. Wer länger arbeitet, forkt in den Scope des Games (`Effect.forkScoped`). Die Fiber läuft über Timer weiter und wird beim Reload unterbrochen.
 
+## Games als Effect-UI-Komponenten
+
+Ein Game, das getestet und abgespielt werden soll, besteht aus zwei Hälften. Effect UI trennt Logik und Host genauso, etwa mit `Html.component(logic)`.
+
+| Hälfte | Datei im Beispiel | Inhalt | Läuft in |
+|---|---|---|---|
+| Logik | [`Launcher.ts`](../examples/launcher/src/Launcher.ts) | `Component.define(...).logic(...)`: Model, Messages, `update`, Commands als Deklarationen. Kein `Java.type`. | Bun (Tests, Replay) und Server |
+| Server | [`game.ts`](../examples/launcher/src/game.ts) | `Minecraft.component(logic).make({ subscriptions })`: Paper-Events werden mit `Game.event` zu Messages, Commands rufen Paper direkt auf (`toLayer`). | Server |
+
+- **Events im selben Tick.** `Game.event` ist eine `Subscription.direct`. Paper liefert das Event, `update` läuft synchron, und die Commands laufen bis zu ihrem ersten Warten, bevor Paper weitermacht. `cancel: true` bricht das Event ab, sobald daraus eine Message wird.
+- **Daten aus der API.** Messages und Command-Argumente sind Daten. Ihre Schemas für Java-Werte erzeugt der Typgenerator aus den JARs ([`@minekube/paper/schemas`](../packages/paper/schemas.ts)): `java.util.UUID` als geprüfter, gebrandeter String und jedes Enum als Literal-Union. `fromJava` und `toJava` übersetzen an der Grenze. Kein handgeschriebenes Schema für Paper-Typen.
+- **`Minecraft` ist ein Effect-UI-Vokabular** (`Component.withElements`). Der Host-Marker ist `Paper`. Menüs, Sidebar und Bossbar kommen als Tags dazu.
+
+## Testen, Aufnehmen, Nachvollziehen
+
+| Ebene | Werkzeug | Prüft | Braucht |
+|---|---|---|---|
+| Regeln | `Story`, `Story.explore` | `update` und ausgelöste Commands, alle Reihenfolgen bis zu einer Tiefe | nur Bun |
+| Aufnahmen | `Story.fromLog` über `recordings/*.ndjson` | Eine echte Runde läuft durch die heutigen Regeln, Abweichungen zeigen die erste andere Message | nur Bun |
+| Runtime | [`runtime.e2e.ts`](../apps/paper-runtime/test/runtime.e2e.ts) mit einem Probe-Game | Installieren ohne Neustart, Revision ersetzt Listener, kaputtes Bundle wird abgewiesen, Async-Events auf dem Server-Thread, Deinstallation, `float`-Konvertierung | laufender Dev-Server (RCON, Status-Ping), kein Client |
+| Im Spiel | Craftless | Was ein Spieler sieht | Client, siehe [Craftless im Monorepo](craftless.md) |
+
+`bun run test` läuft in CI. `bun run test:e2e` braucht `mk server`.
+
+**Aufnahme.** Jede Revision schreibt ihr `MessageLog` als Wire-Frames nach `plugins/MinekubeGames/recordings/<game>/<start>-<revision>.ndjson`, kodiert über die Schemas der Komponente. Eine Runde wird zum Regressionstest, indem man die Datei nach `examples/<game>/recordings/` kopiert.
+
+**Devtools.** `mk server` startet die [Effect-UI-Devtools](https://github.com/Effect-TS/effect/tree/main/packages/ui/devtools) und streamt jede laufende Aufnahme als Session hinein. `http://127.0.0.1:4774` zeigt Timeline, Ursachenketten und Model-Diffs read-only. Agents nutzen dieselben Daten über MCP (`.mcp.json`, `list_sessions`, `get_state`, `get_chain`, `diff_state`). `dispatch` bleibt aus.
+
 ## Nächste Schritte
 
-### Effect UI als Minecraft-Renderer
+### Minecraft-Vokabular
 
-`effect/ui` trennt den Renderer über eine öffentliche `Host`-Schnittstelle ab, ausdrücklich auch für native Ziele. Eine Minecraft-Vocabulary (`sidebar`, `line`, `bossbar`, `actionbar`, `menu`, `slot`) macht sichtbaren Spielerzustand zu `view(model)`. Ein Inventar-Menü ist dann ein View mit Klick-Handlern, die Messages senden, statt einer Kette von Aktionen. Hot Reload tauscht `update` und `view` und behält das Model. Der `MessageLog` von Effect UI liefert das Logik-Replay. Die Welt selbst (Blöcke) bleibt imperativ.
+Das `Minecraft`-Vokabular bekommt Tags für sichtbaren Spielerzustand (`sidebar`, `line`, `bossbar`, `actionbar`, `menu`, `slot`). Ein Inventar-Menü ist dann ein View mit Klick-Handlern, die Messages senden. Scenes und Plays von `effect/ui/testing` greifen darauf ohne Server, weil der Host denselben Baum (`tag`, `attrs`, `text`, `children`) hält, den die Locators lesen. Die Welt selbst (Blöcke) bleibt imperativ.
 
 ### Remote-Ausführung
 
@@ -86,7 +114,7 @@ Das Message-Log rekonstruiert Spiellogik, nicht das, was Spieler sahen. Pakete a
 
 ### Typen als Pakete
 
-`@minekube/paper` wird pro Paper-Build in CI erzeugt und veröffentlicht. Ein Server meldet seinen Fingerabdruck (Version, Plugins); nur für fremde Plugins wird lokal ergänzt. Parameternamen fehlen heute (`arg1`), weil die API-JAR sie nicht enthält. Sie kommen aus dem Sources-JAR.
+`@minekube/paper` wird pro Paper-Build in CI erzeugt und veröffentlicht. Ein Server meldet seinen Fingerabdruck (Version, Plugins); nur für fremde Plugins wird lokal ergänzt. Parameternamen fehlen heute (`arg1`), weil die API-JAR sie nicht enthält. Sie kommen aus dem Sources-JAR. Für Registry-Typen wie `Sound` oder `Particle`, die seit 1.21 keine Enums mehr sind, fehlen noch Schemas (Daten-Form: ihr `NamespacedKey`).
 
 ### Sicherheit
 

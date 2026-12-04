@@ -9,6 +9,14 @@
   },
   "dependencies": {
     "@effect/platform-bun": "catalog:",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "@effect/ui-devtools": "catalog:",
+    "@effect/platform-node": "catalog:"
+  },
+  "exports": {
+    "./dev": "./dev.ts",
+    "./rcon": "./rcon.ts",
+    "./server": "./server.ts",
+    "./status": "./status.ts"
   }
 }

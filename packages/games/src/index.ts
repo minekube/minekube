@@ -1,4 +1,6 @@
 /// <reference types="@minekube/paper" />
 export * as Game from "./Game.ts";
-export { Paper } from "./Game.ts";
+export * as Minecraft from "./Minecraft.ts";
+export { Paper } from "./Paper.ts";
+export * as Recording from "./Recording.ts";
 export type { EventPriority, GameHost, Subscription } from "./host.ts";

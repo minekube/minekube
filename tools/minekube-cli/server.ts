@@ -4,6 +4,7 @@ import { Digest } from "effect/crypto";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { defaultServer } from "./dev.ts";
+import { devtools } from "./devtools.ts";
 
 class ServerSetupFailed extends Data.TaggedError("ServerSetupFailed")<{ readonly message: string }> {}
 
@@ -18,7 +19,7 @@ const Build = Schema.Struct({
   }),
 });
 
-const properties = [
+const properties = (rconPassword: string) => [
   "server-port=25569",
   "online-mode=false",
   "gamemode=creative",
@@ -27,6 +28,10 @@ const properties = [
   "generate-structures=false",
   "spawn-protection=0",
   "motd=Minekube Games dev server",
+  // Local console access for tests and tools; the password is new for every server.
+  "enable-rcon=true",
+  "rcon.port=25575",
+  `rcon.password=${rconPassword}`,
   "",
 ].join("\n");
 
@@ -69,7 +74,7 @@ export const serverCommand = Command.make("server", {
       yield* fs.writeFileString(eulaFile, "eula=true\n");
     }
     const propertiesFile = path.join(directory, "server.properties");
-    if (!(yield* fs.exists(propertiesFile))) yield* fs.writeFileString(propertiesFile, properties);
+    if (!(yield* fs.exists(propertiesFile))) yield* fs.writeFileString(propertiesFile, properties(crypto.randomUUID()));
     const jar = path.join(directory, "paper.jar");
     if (!(yield* fs.exists(jar))) yield* downloadPaper(paper, jar);
 
@@ -81,9 +86,21 @@ export const serverCommand = Command.make("server", {
     if (built !== 0) return yield* new ServerSetupFailed({ message: "The runtime build failed." });
     yield* fs.copyFile(path.join(runtime, "build/libs/minekube-paper-runtime.jar"), path.join(directory, "plugins/minekube-paper-runtime.jar"));
 
+    yield* Effect.forkScoped(devtools(directory));
     yield* Console.log(`Starting Paper in ${directory} on port 25569`);
     yield* spawner.exitCode(ChildProcess.make(java, ["-Xms512M", "-Xmx2G", "-jar", "paper.jar", "--nogui"], {
       cwd: directory, stdin: "inherit", stdout: "inherit", stderr: "inherit",
     }));
-  }),
-).pipe(Command.withDescription("Set up and run the single local Paper dev server with the Minekube runtime."));
+  }).pipe(Effect.scoped),
+).pipe(Command.withDescription("Set up and run the single local Paper dev server with the Minekube runtime and the Effect UI devtools."));
+
+/** Reads a server.properties file into key/value pairs. */
+export const readProperties = Effect.fn("readProperties")(function* (directory: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const text = yield* fs.readFileString(path.join(directory, "server.properties"));
+  return new Map(text.split("\n").filter((line) => line.includes("=") && !line.startsWith("#")).map((line) => {
+    const index = line.indexOf("=");
+    return [line.slice(0, index), line.slice(index + 1)] as const;
+  }));
+});

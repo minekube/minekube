@@ -3,10 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "bun ../../tools/minekube-cli/cli.ts dev ."
+    "dev": "bun ../../tools/minekube-cli/cli.ts dev .",
+    "test": "bun test"
   },
   "dependencies": {
     "@minekube/games": "workspace:*",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "@minekube/paper": "workspace:*"
   }
 }

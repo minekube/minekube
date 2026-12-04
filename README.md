@@ -25,12 +25,14 @@ mise exec -- bun tools/minekube-cli/cli.ts server --accept-eula   # Paper on loc
 bun tools/minekube-cli/cli.ts dev examples/launcher                # builds and reinstalls on every save
 ```
 
-Join `localhost:25569` with a 1.21.11 client and right-click the sign next to spawn. Edit [`examples/launcher/src/game.ts`](examples/launcher/src/game.ts) and save: the server swaps the game without a restart.
+Join `localhost:25569` with a 1.21.11 client and right-click the sign next to spawn. Edit [`examples/launcher/src/game.ts`](examples/launcher/src/game.ts) and save: the server swaps the game without a restart. Open `http://127.0.0.1:4774` to watch the game's messages and state in the Effect UI devtools; agents read the same through MCP (`.mcp.json`).
 
 ## Checks
 
 ```sh
 bun run check
+bun run test       # game rules and recorded sessions
+bun run test:e2e   # runtime guarantees, against the running dev server
 bun run build
 (cd apps/paper-runtime && mise exec -- ./gradlew jar generateTypes)
 ```

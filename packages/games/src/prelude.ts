@@ -49,5 +49,58 @@ if (globalThis.performance === undefined) {
   Object.assign(globalThis, { performance: { now: () => Date.now() - origin, timeOrigin: origin } });
 }
 
+// GraalJS has no Encoding API. Effect UI encodes log frames with it; UTF-8 is all the Web requires.
+class Utf8Encoder {
+  readonly encoding = "utf-8";
+  encode(input = ""): Uint8Array {
+    const bytes: Array<number> = [];
+    for (const char of input) {
+      let code = char.codePointAt(0)!;
+      if (code >= 0xd800 && code <= 0xdfff) code = 0xfffd;
+      if (code < 0x80) bytes.push(code);
+      else if (code < 0x800) bytes.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f));
+      else if (code < 0x10000) bytes.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
+      else bytes.push(0xf0 | (code >> 18), 0x80 | ((code >> 12) & 0x3f), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
+    }
+    return Uint8Array.from(bytes);
+  }
+}
+
+class Utf8Decoder {
+  readonly encoding = "utf-8";
+  decode(input?: ArrayBuffer | ArrayBufferView): string {
+    if (input === undefined) return "";
+    const bytes = input instanceof ArrayBuffer
+      ? new Uint8Array(input)
+      : new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+    let out = "";
+    let i = 0;
+    while (i < bytes.length) {
+      const first = bytes[i++]!;
+      if (first < 0x80) {
+        out += String.fromCharCode(first);
+        continue;
+      }
+      const extra = first >= 0xf8 ? -1 : first >= 0xf0 ? 3 : first >= 0xe0 ? 2 : first >= 0xc0 ? 1 : -1;
+      let code = first & (0x3f >> extra);
+      let valid = extra > 0 && i + extra <= bytes.length;
+      for (let k = 0; valid && k < extra; k++) {
+        const next = bytes[i + k]!;
+        valid = (next & 0xc0) === 0x80;
+        code = (code << 6) | (next & 0x3f);
+      }
+      if (!valid || code > 0x10ffff) {
+        out += "�";
+        continue;
+      }
+      i += extra;
+      out += String.fromCodePoint(code);
+    }
+    return out;
+  }
+}
+
+if (globalThis.TextEncoder === undefined) Object.assign(globalThis, { TextEncoder: Utf8Encoder, TextDecoder: Utf8Decoder });
+
 const print = (...values: unknown[]) => host.log(values.map((value) => typeof value === "string" ? value : String(value)).join(" "));
 Object.assign(globalThis, { console: { log: print, info: print, warn: print, error: print, debug: print, trace: print } });

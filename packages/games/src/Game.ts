@@ -1,14 +1,10 @@
 /// <reference types="@minekube/paper" />
-import { Cause, Context, Effect, Exit, Scope } from "effect";
-import { currentHost, type EventPriority, type GameHost } from "./host.ts";
-
-
-/** The server a game runs on, with the full Paper API typed from the installed jars. */
-export class Paper extends Context.Service<Paper, {
-  readonly server: org.bukkit.Server;
-  readonly plugin: org.bukkit.plugin.Plugin;
-  readonly host: GameHost;
-}>()("@minekube/games/Paper") {}
+import { Cause, Context, Effect, Exit, Fiber, Layer, Scope } from "effect";
+import { type Component, Renderer, Subscription, type View } from "effect/ui";
+import { currentHost, type EventPriority } from "./host.ts";
+import { Paper } from "./Paper.ts";
+import * as Recording from "./Recording.ts";
+import * as ServerHost from "./ServerHost.ts";
 
 /** Any event class the server can register a listener for, by its binary Java name. */
 export type EventName = keyof JavaEvents;
@@ -40,6 +36,63 @@ export const on = <K extends EventName, E, R>(
     );
   });
 
+export interface EventOptions extends ListenOptions {
+  /** Cancels the event whenever it becomes a message, before `update` runs, in the same tick. */
+  readonly cancel?: boolean;
+  /** Tells two subscriptions to the same event class apart. */
+  readonly key?: string;
+}
+
+/**
+ * A Subscription that turns a Paper event into a component message. `toMessage` runs
+ * synchronously inside Paper's dispatch with the latest declaration, so it can read the Model
+ * it was declared with; `undefined` ignores the event. The message's `update`, and the Commands
+ * it issues up to their first wait, run before Paper continues.
+ */
+export const event = <K extends EventName, Msg>(
+  eventClass: K,
+  toMessage: (event: JavaEvents[K]) => Msg | undefined,
+  options: EventOptions = {},
+): Subscription.Subscription<Msg, Paper> =>
+  Subscription.direct<(event: JavaEvents[K]) => Msg | undefined, Msg, Paper>(
+    eventClass,
+    options.key,
+    toMessage,
+    (context, controls) => {
+      const { host } = Context.get(context, Paper);
+      const subscription = host.listen(
+        eventClass,
+        options.priority ?? "NORMAL",
+        options.ignoreCancelled ?? false,
+        (value) =>
+          controls.enter((latest) => {
+            const event = value as JavaEvents[K];
+            const message = latest(event);
+            if (message === undefined) return;
+            controls.emit(
+              message,
+              options.cancel === true
+                ? () => (event as unknown as org.bukkit.event.Cancellable).setCancelled(true)
+                : undefined,
+            );
+          }),
+      );
+      return () => subscription.close();
+    },
+  );
+
+/**
+ * Mounts an Effect UI component as the game, with its message log recorded (see `Recording`).
+ * Runs until the revision stops; then the component unmounts and the recording is completed.
+ */
+export const mount = <Name extends string, Props, Model, Msg, Events, R, V extends View.Elements>(
+  root: Component.Members<Name, Props, Model, Msg, Events, R, V, any>,
+  props: Component.PropsInput<Props, never, never>,
+): Effect.Effect<never, never, Exclude<R, Renderer.Renderer> | Paper> =>
+  Effect.scoped(Effect.andThen(Renderer.mount(root, props, ServerHost.container()), Effect.never)).pipe(
+    Effect.provide(Layer.mergeAll(Renderer.layer(ServerHost.host), Recording.layer)),
+  ) as never;
+
 /** A game bundle's entry, as the runtime calls it. */
 export interface Game {
   start(): void;
@@ -47,25 +100,31 @@ export interface Game {
 }
 
 /**
- * Defines a game from an Effect program. The program runs once per revision; everything it
- * acquires in its Scope (listeners, fibers, commands) is released when the revision stops.
+ * Defines a game from an Effect program. The program runs once per revision, until it ends or
+ * the revision stops. Everything it acquires in its Scope (listeners, fibers, Layers) is
+ * released when the revision stops.
  */
-export const make = <E>(program: Effect.Effect<void, E, Paper | Scope.Scope>): Game => {
-  let scope: Scope.Closeable | undefined;
+export const make = <E>(program: Effect.Effect<unknown, E, Paper | Scope.Scope>): Game => {
+  let running: { readonly scope: Scope.Closeable; readonly fiber: Fiber.Fiber<unknown, unknown> } | undefined;
   return {
     start() {
       const host = currentHost();
-      const open = Effect.runSync(Scope.make());
-      scope = open;
-      Effect.runFork(program.pipe(
-        Scope.provide(open),
+      const scope = Effect.runSync(Scope.make());
+      const fiber = Effect.runFork(program.pipe(
+        Scope.provide(scope),
         Effect.provideService(Paper, Paper.of({ host, server: host.getServer(), plugin: host.getPlugin() })),
-        Effect.catchCause((cause) => Effect.sync(() => host.report(Cause.pretty(cause)))),
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause) ? Effect.void : Effect.sync(() => host.report(Cause.pretty(cause)))
+        ),
       ));
+      running = { scope, fiber };
     },
     stop() {
-      if (scope !== undefined) Effect.runSync(Scope.close(scope, Exit.void));
-      scope = undefined;
+      if (running === undefined) return undefined;
+      const { scope, fiber } = running;
+      running = undefined;
+      const exit = Effect.runSyncExit(Effect.andThen(Fiber.interrupt(fiber), Scope.close(scope, Exit.void)));
+      if (Exit.isFailure(exit)) currentHost().report(`stop: ${Cause.pretty(exit.cause)}`);
       return undefined;
     },
   };
