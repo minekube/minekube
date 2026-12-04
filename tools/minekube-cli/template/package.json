@@ -4,10 +4,13 @@
   "type": "module",
   "packageManager": "bun@1.4.4",
   "scripts": {
-    "start": "bun src/game.ts",
+    "dev": "mk dev .",
+    "test": "bun test",
     "check": "effect-tsgo --tsrs-lint oxlint --type-aware --type-check ."
   },
   "dependencies": {
+    "@minekube/games": "file:./vendor/minekube-games.tgz",
+    "@minekube/paper": "file:./vendor/minekube-paper.tgz",
     "effect": "4.2.0"
   },
   "devDependencies": {
@@ -16,5 +19,8 @@
     "oxlint": "1.94.0",
     "tsrs": "7.1.0-beta.tsrs3",
     "typescript": "7.0.2"
+  },
+  "overrides": {
+    "@minekube/paper": "file:./vendor/minekube-paper.tgz"
   }
 }

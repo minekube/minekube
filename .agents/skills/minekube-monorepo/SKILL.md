@@ -37,7 +37,7 @@ Why the platform works this way: [docs/runtime.md](../../../docs/runtime.md). Pr
 | `mk dev examples/<game>` | Installs and watches a game and the SDK sources. |
 | `./gradlew jar generateTypes` in `apps/paper-runtime` | Builds the plugin and regenerates `packages/paper`. Use the `mise` Java (GraalVM). |
 | `bun run check` | Typecheck. |
-| `bun run test` | Stories and recording replays of `examples`, `packages`, `tools`. Runs in CI. |
+| `bun run test` | Stories and recording replays of `examples` and `packages`. Runs in CI, with a project fresh from `mk init`. |
 | `bun run test:e2e` | Runtime contract tests against the running dev server, over RCON and the status ping. Local only, CI has no server. |
 | `bun run build` | The web app. |
 
@@ -51,7 +51,7 @@ Before starting a server, check whether 25569 is listening. Restart only for a n
 
 **SDK (`packages/games`).** Keep it small and close to Effect UI. A missing Web global goes into the `prelude`, backed by the JDK, for every game. Anything a game sees changes the public skill.
 
-**CLI and template (`tools/minekube-cli`).** `mk init` copies `template/` (the file list in `cli.ts`) and the public skill. Verify by running `mk init` into the scratchpad and checking the project there.
+**CLI and template (`tools/minekube-cli`).** `mk init` copies `template/` (the file list in `cli.ts`) and the public skill, packs `packages/games` and `packages/paper` into the project's `vendor/`, and runs `bun install`. The template is a standalone project, outside the root typecheck and tests. Verify it as a user gets it: `mk init` into the scratchpad, then `bun run check`, `bun test`, and `mk dev .` there (CI runs the first three). Uninstall the test game afterwards by deleting it from `.dev/server/plugins/MinekubeGames/games/`.
 
 **Example games (`examples/*`).** Write them exactly as a game developer would, following the public skill; they are its proof. Keep at least one recording with `Update` entries per game. If an example needs something the public skill doesn't describe, fix the platform or the skill, not the example.
 
@@ -72,7 +72,8 @@ Before starting a server, check whether 25569 is listening. Restart only for a n
 
 ## Known gaps
 
-- A project from `mk init` cannot install `@minekube/games` or `@minekube/paper` yet (not published), and `mk server` / `mk dev` default to this checkout's `.dev/server`. Until that changes, the public skill describes the target state.
+- The SDK is not published. A project gets it packed from the checkout at `mk init` and keeps that version; there is no update command yet. The repo is private, so per-commit package URLs (pkg.pr.new) are not available. Switching to npm changes only the template's dependency specifiers.
+- `mk` runs from a checkout, and `mk server` / `mk dev` use its `.dev/server`.
 - Registry types (`Sound`, `Particle`, `Biome`) have no generated Schema.
 - Recordings accumulate on the server, one file per revision.
 - The first handler calls after a reload exceed 10 ms while the JIT warms up.

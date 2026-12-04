@@ -23,6 +23,7 @@ Your game is TypeScript and Effect UI that runs inside a Paper server. The Minek
 | `src/game.ts` | the server half: Paper events to messages, Command implementations, `export default Game.make(...)` |
 | `src/<Name>.test.ts` | Stories and recording replays |
 | `recordings/*.ndjson` | real sessions from the server, replayed by the tests |
+| `vendor/` | the Minekube SDK packages (`@minekube/games`, `@minekube/paper`); don't edit |
 
 ## Workflow
 

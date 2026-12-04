@@ -14,11 +14,26 @@ const templateFiles = [
   "tsconfig.json",
   ".gitignore",
   ".oxlintrc.json",
-  ".mcp.json",
   "AGENTS.md",
   "CLAUDE.md",
+  ".mcp.json",
+  "src/Round.ts",
+  "src/Round.test.ts",
   "src/game.ts",
+  "recordings/README.md",
 ];
+
+/** The SDK packages a new project gets, packed from this checkout as `bun publish` would ship them. */
+const sdkPackages = [
+  { directory: "../../packages/games", tarball: "minekube-games.tgz" },
+  { directory: "../../packages/paper", tarball: "minekube-paper.tgz" },
+];
+
+class InitFailed extends Data.TaggedError("InitFailed")<{ readonly step: string; readonly exitCode: number }> {
+  override get message() {
+    return `${this.step} exited with code ${this.exitCode}`;
+  }
+}
 
 const init = Command.make("init", { directory: Argument.String("directory") }, ({ directory }) =>
   Effect.gen(function* () {
@@ -45,8 +60,20 @@ const init = Command.make("init", { directory: Argument.String("directory") }, (
       yield* fs.copyFile(path.join(template, file), output);
     }
     yield* fs.copy(path.join(template, ".agents/skills/minekube-games"), path.join(staged, ".agents/skills/minekube-games"));
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const run = (step: string, args: ReadonlyArray<string>, cwd: string) =>
+      spawner.exitCode(ChildProcess.make(process.execPath, args, { cwd, stdin: "ignore", stdout: "ignore", stderr: "inherit" })).pipe(
+        Effect.flatMap((exitCode) => exitCode === 0 ? Effect.void : Effect.fail(new InitFailed({ step, exitCode }))),
+      );
+    const vendor = path.join(staged, "vendor");
+    yield* fs.makeDirectory(vendor, { recursive: true });
+    for (const sdk of sdkPackages) {
+      const source = yield* path.fromFileUrl(new URL(sdk.directory, import.meta.url));
+      yield* run(`pack ${sdk.tarball}`, ["pm", "pack", "--quiet", "--ignore-scripts", "--filename", path.join(vendor, sdk.tarball)], source);
+    }
+    yield* run("bun install", ["install"], staged);
     yield* fs.rename(staged, destination);
-    yield* Console.log(`Created ${destination}. Run \`bun install --frozen-lockfile\` and \`bun run check\` there.`);
+    yield* Console.log(`Created ${destination} with the Minekube SDK from this checkout. Run \`bun run check\` and \`bun test\` there, and \`mk dev .\` to play it.`);
   }).pipe(Effect.scoped),
 ).pipe(Command.withDescription("Create a standalone Effect game project in a new directory."));
 

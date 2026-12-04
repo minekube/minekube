@@ -70,8 +70,10 @@ export const devCommand = Command.make("dev", {
     }).pipe(Effect.catchTag("BuildFailed", ({ message }) => Console.error(`${id}: build failed\n${message}`)));
 
     yield* deploy;
-    yield* Console.log(`Watching ${path.join(project, "src")} and the Minekube packages. Save a file to reload the game.`);
-    const sources = [path.join(project, "src"), path.resolve(import.meta.dirname, "../../packages/games/src")];
+    // The SDK as this project resolves it: the workspace in the Minekube repo, the installed package elsewhere.
+    const sdk = path.join(yield* fs.realPath(path.dirname(Bun.resolveSync("@minekube/games/package.json", project))), "src");
+    const sources = [path.join(project, "src"), sdk];
+    yield* Console.log(`Watching ${sources.join(" and ")}. Save a file to reload the game.`);
     yield* Stream.mergeAll(sources.map((source) => fs.watch(source, { recursive: true })), { concurrency: "unbounded" }).pipe(
       Stream.debounce(Duration.millis(100)),
       Stream.runForEach(() => deploy),

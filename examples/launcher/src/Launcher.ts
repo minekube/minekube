@@ -19,12 +19,12 @@ export class Greet extends Command.Service<Greet>()("launcher/Greet", { args: { 
 
 /** Throws a player into the air, for their `count`th launch. */
 export class Launch extends Command.Service<Launch>()("launcher/Launch", {
-  args: { player: PlayerId, count: Schema.Number },
+  args: { player: PlayerId, count: Schema.Int },
 }) {}
 
 export const Launcher = Component.define({
   name: "Launcher",
-  model: Schema.Struct({ launches: Schema.Record(PlayerId, Schema.Number) }),
+  model: Schema.Struct({ launches: Schema.Record(PlayerId, Schema.Int) }),
   message: LauncherMessage,
 }).logic({
   init: ($) => $.set({ launches: {} }).run(PlaceSign.make()),

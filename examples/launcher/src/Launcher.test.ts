@@ -67,7 +67,7 @@ describe("recorded sessions replay through today's rules", () => {
     // The same component, except that a click counts twice.
     const Changed = Component.define({
       name: "Launcher",
-      model: Schema.Struct({ launches: Schema.Record(PlayerId, Schema.Number) }),
+      model: Schema.Struct({ launches: Schema.Record(PlayerId, Schema.Int) }),
       message: LauncherMessage,
     }).logic({
       init: ($) => $.set({ launches: {} }).run(PlaceSign.make()),

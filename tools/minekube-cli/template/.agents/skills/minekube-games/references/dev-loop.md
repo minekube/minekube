@@ -3,7 +3,7 @@
 | Command | Does |
 |---|---|
 | `mk server [--accept-eula]` | Runs the local Paper dev server in the foreground on port 25569 (flat creative world, offline mode) with the Minekube runtime and the Effect UI devtools on port 4774. `--accept-eula` accepts the Minecraft EULA when the server is created; ask the user before passing it. |
-| `mk dev .` | Bundles `src/game.ts`, installs it on the dev server, and reinstalls on every save. |
+| `mk dev .` (or `bun run dev`) | Bundles `src/game.ts`, installs it on the dev server under the project folder's name, and reinstalls on every save. |
 | `mk check` | Runs the project's `check` script. |
 
 `mk` is also called `minekube`; `mk <command> --help` lists the options.

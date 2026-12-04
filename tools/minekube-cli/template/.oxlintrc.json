@@ -1,5 +1,9 @@
 {
   "$schema": "./node_modules/@effect/tsgo/oxlint-schema.json",
   "extends": ["./node_modules/@effect/tsgo/oxlint-presets/strict.json"],
+  "rules": {
+    // A Minekube game is Effect UI throughout, and all of Effect UI is unstable. package.json pins its version.
+    "effecttsgo/unstable-api-usage": "off"
+  },
   "ignorePatterns": ["**/node_modules/**", "**/build/**", "**/dist/**", "**/coverage/**"]
 }

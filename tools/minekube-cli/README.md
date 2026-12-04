@@ -13,6 +13,6 @@ bun tools/minekube-cli/cli.ts dev examples/launcher                # build, inst
 
 ## Projects and checks
 
-`init <directory>` creates a standalone Bun project with the strict Effect check, a short `AGENTS.md`, the public `minekube-games` skill (`template/.agents/skills`), and an `.mcp.json` for the Effect UI devtools. `check [directory]` runs that project's `check` script (Oxlint with Effect's `strict` preset and TSRS type checking in one invocation).
+`init <directory>` creates a standalone game project from `template/`: a small game split into rules, server half, and tests, the strict Effect check, a short `AGENTS.md`, the public `minekube-games` skill, and an `.mcp.json` for the Effect UI devtools. It packs `@minekube/games` and `@minekube/paper` from this checkout into the project's `vendor/` (the tarballs `bun publish` would ship) and runs `bun install`. CI creates a project this way and runs its check and tests. `check [directory]` runs that project's `check` script (Oxlint with Effect's `strict` preset and TSRS type checking in one invocation).
 
 To use the executables from anywhere, run `bun link --cwd tools/minekube-cli`. Use `minekube` if `mk` already means something else in your shell.

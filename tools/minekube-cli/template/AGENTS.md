@@ -1,7 +1,8 @@
 # Minekube game
 
-Use Bun and run `bun run check` before handing off changes.
+Read [the Minekube Games skill](.agents/skills/minekube-games/SKILL.md) before changing the game. It covers the rules, the Paper API from TypeScript, tests and recordings, and the dev server.
 
-Read [the Minekube Games skill](.agents/skills/minekube-games/SKILL.md) when working on game rules, menus, or anything that touches the server.
-
-The Minekube CLI (`minekube`, or `mk`) handles project setup, the local dev server, live install, and checks. From a Minekube checkout with dependencies installed, link it with `bun link --cwd tools/minekube-cli`. Use `minekube --help` and subcommand help for current options.
+- `bun run check` and `bun test` before handing off changes.
+- `mk dev .` (or `bun run dev`) installs the game on the running dev server and reinstalls it on every save.
+- `vendor/` holds the Minekube SDK packages this project was created with. Don't edit them.
+- The Minekube CLI (`minekube`, or `mk`) comes from a Minekube checkout: `bun link --cwd tools/minekube-cli` there. `mk <command> --help` lists the options.

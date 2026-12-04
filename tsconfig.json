@@ -26,5 +26,8 @@
     "examples/*/src/**/*.ts",
     "apps/*/test/**/*.ts",
     "examples/*/src/**/*.test.ts"
+  ],
+  "exclude": [
+    "tools/minekube-cli/template"
   ]
 }
