@@ -1,12 +1,10 @@
 /// <reference types="@minekube/paper" />
-import { Bundle } from "@minekube/runtime";
-import { Context, Effect, Layer, type Scope } from "effect";
-import { type Component, Renderer, Subscription } from "effect/ui";
+import { Bundle, Mount } from "@minekube/runtime";
+import { Context, Effect, type Scope } from "effect";
+import { type Component, type Renderer, Subscription } from "effect/ui";
 import type { EventPriority, GameHost } from "./host.ts";
+import * as Minecraft from "./Minecraft.ts";
 import { Paper } from "./Paper.ts";
-import * as Recording from "./Recording.ts";
-import * as ServerHost from "./ServerHost.ts";
-import * as Supervisor from "./Supervisor.ts";
 
 /** Any event class the server can register a listener for, by its binary Java name. */
 export type EventName = keyof JavaEvents;
@@ -92,9 +90,18 @@ export const mount = <Props, Events, R>(
   game: Component.Mountable<Props, Events, R>,
   props: Props,
 ): Effect.Effect<never, never, Exclude<R, Renderer.Renderer> | Paper> =>
-  Effect.scoped(Effect.andThen(Renderer.mount(Supervisor.around(game, props), {}, ServerHost.container()), Effect.never)).pipe(
-    Effect.provide(Layer.mergeAll(Renderer.layer(ServerHost.host), Recording.layer, Supervisor.reportRestart)),
-  ) as never;
+  Effect.gen(function* () {
+    const { host, plugin } = yield* Paper;
+    return yield* Mount.mount({
+      define: Minecraft.component,
+      elements: Minecraft.vocabulary.name,
+      component: game,
+      props,
+      host,
+      recordings: plugin.getDataFolder().toPath().resolve("recordings"),
+      wireHost: "server",
+    });
+  });
 
 /**
  * Defines a game from an Effect program. The program runs once per revision, until it ends or

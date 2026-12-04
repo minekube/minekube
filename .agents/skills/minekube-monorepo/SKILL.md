@@ -22,9 +22,9 @@ Why the platform works this way: [docs/runtime.md](../../../docs/runtime.md). Pr
 | `apps/paper-runtime` | Paper plugin | `GameHost`: Paper listeners, scheduler, the server thread; `generateTypes` into `packages/paper` |
 | `apps/fabric-runtime` | Fabric client mod | `ClientHost`: the client, tick-based scheduler; `generateTypes` into `packages/minecraft` |
 | `packages/paper`, `packages/minecraft` | generated, never edited | types (`paper.d.ts`, `minecraft.d.ts`), the `Java` global (`index.d.ts`), `schemas.ts` (data only) |
-| `packages/runtime` | what every runtime gives a bundle | `Host`, `Bundle.make` (the lifecycle), the `prelude` (Web globals) |
-| `packages/games` | the SDK games import | `Game`, `Minecraft`, `Paper`, `Recording`, `ServerHost`, `Supervisor` (restarts a failed game), `fromJava`/`toJava` (generic, driven by `Conversions`), `testing` |
-| `packages/client` | the SDK client bundles import | `Client` (the Minecraft client as a service), `make` |
+| `packages/runtime` | what every runtime gives a bundle | `Host`, `Bundle.make` (the lifecycle), `Jvm`, `Mount.mount` (a component under the `Supervisor`, which restarts it on failure, recorded by `Recording`, on the `Tree` host), `testing` (`decodeRecording`), the `prelude` (Web globals) |
+| `packages/games` | the SDK games import | `Game` (`Game.mount` is `Mount.mount` with the server's vocabulary and recordings), `Minecraft`, `Paper`, `fromJava`/`toJava` (generic, driven by `Conversions`), `testing` |
+| `packages/client` | the SDK client bundles import | `Client` (the Minecraft client as a service), `make`, `component` and `mount` (recorded to `<game dir>/minekube/recordings`) |
 | `tools/minekube-cli` | `mk` | `server`, `dev`, `client`, `init`, `check`; devtools relay, RCON, status ping; `template/` for new projects, including the public skill |
 | `examples/*` | reference games | each one is a complete, tested game with recordings |
 | `apps/paper-runtime/test` | runtime contract tests | the probe game and `runtime.e2e.ts` |

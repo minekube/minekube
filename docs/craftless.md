@@ -37,8 +37,9 @@ Das ist derselbe Fehler wie beim ersten Games-Adapter: Eine eigene Vertragsschic
 1. Erledigt: Dev-Server auf Paper 26.3, Typen neu erzeugt.
 2. Erledigt: `mk client` stellt einen 26.3-Client mit Fabric und dem Runtime-Mod bereit und startet ihn mit Offline-Name, ohne sichtbares Fenster.
 3. Erledigt: `apps/fabric-runtime` auf dem gemeinsamen Kern (`apps/runtime-core`), Typen in `packages/minecraft` aus demselben Generator, Client-Bundles mit `@minekube/client`.
-4. Erledigt: `examples/launcher/launcher.e2e.ts`. Der Bot (`examples/launcher/client/bot.ts`) sucht das Schild, läuft hin, klickt und meldet die Höhe; der Test prüft dazu die Aufnahme des Servers.
-5. Als Nächstes: Client-Bundles aufnehmen wie Games, dann der Daemon mit `HttpApi` (Clients anlegen, Bundles installieren, Ereignisse per SSE) und die Devtools im Browser für Clients.
+4. Erledigt: `examples/launcher/launcher.e2e.ts`. Die Regeln des Bots sind eine Effect-UI-Komponente (`examples/launcher/client/LauncherBot.ts`, mit Story getestet), seine Commands rufen die Client-API (`bot.ts`): Schild suchen, hinlaufen, klicken, Höhe messen.
+5. Erledigt: Client-Bundles werden aufgenommen wie Games (`Client.mount`, nach `<Spielverzeichnis>/minekube/recordings`, Wire-Host `native`), mit demselben Supervisor. Der Test liest beide Seiten aus ihren Aufnahmen, und `mk server` schickt die Aufnahmen der Clients unter `.dev/clients` mit in die Devtools.
+6. Als Nächstes: der Daemon mit `HttpApi` (Clients anlegen, Bundles installieren, Ereignisse per SSE), dann gemeinsame Tick-Uhr und Welt-Spur für Replays.
 
 ## Offen
 

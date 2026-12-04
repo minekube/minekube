@@ -1,2 +1,2 @@
 export { Jvm } from "@minekube/runtime";
-export { Client, type ClientHost, make } from "./Client.ts";
+export { Client, type ClientHost, component, type Elements, make, mount, vocabulary } from "./Client.ts";

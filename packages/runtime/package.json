@@ -6,7 +6,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./prelude": "./src/prelude.ts"
+    "./prelude": "./src/prelude.ts",
+    "./testing": "./src/testing.ts"
   },
   "dependencies": {
     "effect": "catalog:"
