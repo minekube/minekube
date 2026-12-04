@@ -1,5 +1,5 @@
-import { Html } from "@effect/ui/html";
 import { Schema } from "effect";
+import { Html } from "effect/ui/html";
 
 export const Home = Html.component({
   name: "Home",

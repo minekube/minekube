@@ -1,5 +1,5 @@
-import { BrowserHost } from "@effect/ui/html";
 import { Effect, Layer } from "effect";
+import { BrowserHost } from "effect/ui/html";
 import { Home } from "./Home.ts";
 
 const root = document.getElementById("app");

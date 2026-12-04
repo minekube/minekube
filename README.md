@@ -20,4 +20,4 @@ bun run build
 
 `infra/alchemy.run.ts` is the Cloudflare deployment definition. Once a Cloudflare profile is configured, preview changes with `bun run plan --stage dev`. Use `bun run deploy --stage dev` to apply them. CI checks the TypeScript and builds the site without deploying.
 
-The Effect UI dependency is pinned to a preview commit. The Bun lockfile pins the resolved workspace dependencies.
+Effect UI ships in Effect 4.2 under `effect/ui`. The Bun catalog keeps the workspace's Effect and Alchemy versions aligned.
