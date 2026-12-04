@@ -1,0 +1,78 @@
+# Live zuschauen im Browser
+
+*Vorschlag, 4. Dezember 2026. Noch nicht entschieden. Bezug: [Craftless im Monorepo](craftless.md), [Game-Runtime](runtime.md).*
+
+Wer ein Minekube Game im Games-Browser findet, soll es sofort live im Browser sehen: die echte Welt mit den echten Texturen, flüssig, einem Spieler folgend oder frei fliegend. Dieselben Daten sind die Welt-Spur jeder Aufnahme, sodass ein Replay im Browser und die Devtools tickgenau dasselbe zeigen. Dieses Dokument hält fest, was wir von bestehenden Projekten lernen und wie die Teile zusammenpassen.
+
+## Was es schon gibt
+
+Gelesen im Quelltext, Stand Dezember 2026:
+
+| Projekt | Was es macht | Was wir lernen |
+|---|---|---|
+| [prismarine-viewer](https://github.com/PrismarineJS/prismarine-viewer) (410 Sterne, MIT) | Ein Mineflayer-Bot dekodiert das Protokoll in Node und schickt Chunks per socket.io an three.js im Browser. Section-Meshing in Web Workern. | Worker pro Section ist richtig. Es sieht schlecht aus, weil Tönungen fest aus 1.16.2 stammen (`minecraft-data('1.16.2').tints`), es kein Licht gibt ("Fake lighting"), AO vereinfacht ist (`TODO correctly interpolate ao`), Entity-Modelle handgebaut sind und Assets aus einer Community-Kopie kommen. three.js 0.128. |
+| [minecraft-web-client](https://github.com/zardoy/minecraft-web-client) (375 Sterne, MIT) | Voller Client im Browser über einen Protokoll-Proxy, React-UI. | Gute Steuerung im Browser: `requestPointerLock({ unadjustedMovement: true })`, Gamepad, Touch. Laut eigener Doku "we don't even support lighting". Wartung eingestellt. |
+| [ServerReplay](https://github.com/senseiwells/ServerReplay) / [Arcade](https://github.com/CasualChampionships/arcade) (MIT) | Serverseitige Aufnahme der Pakete an zwei Stellen: `ChunkHolder.broadcast` und `TrackedEntity.sendToTrackingPlayers`. Der Start ist ein simulierter Login (`ChunkSender`). `ReplayViewer` spielt einem Spieler eine Aufnahme über seine Verbindung vor, ohne Weltkopie. | Pakete statt Events: vollständig. Schnappschuss plus Deltas. |
+| [Flashback](https://modrinth.com/mod/flashback) (462 Sterne, alle Rechte vorbehalten, nur Ideen) | Client-Aufnahme, Zeit in Ticks (`NextTick`), alle 5 Minuten ein Abschnitt mit Schnappschuss, Chunk-Daten dedupliziert. | Ticks als Uhr. Schnappschüsse in Abständen machen Spulen schnell. |
+| [ReplayMod](https://github.com/ReplayMod/ReplayMod) (1030 Sterne, GPL-3) | Client-Aufnahme der Pakete als `.mcpr`. | Offenes Format, Marker auf der Zeitleiste. |
+| [CoreProtect](https://github.com/PlayPro/CoreProtect), [Ledger](https://github.com/QuiltServerTools/Ledger), [AdvancedReplay](https://github.com/Jumper251/AdvancedReplay) | Blockänderungen über 95 Listener, 105 Mixins oder einzelne Events. | Event-basiert bleibt lückenhaft (`/fill`, Physik, Flüssigkeiten). Nicht so. |
+
+## Grundsätze
+
+1. **Echte Ressourcen, nicht von uns verteilt.** Der Browser lädt das Client-JAR der Server-Version direkt von Mojang. Geprüft: `piston-meta` und `piston-data` senden `Access-Control-Allow-Origin: *` und beantworten Range-Requests (`206`). Er liest nur das ZIP-Verzeichnis und die nötigen Einträge (`blockstates`, `models`, `textures`, etwa 2 MB von 41 MB) und hält sie im Browser-Cache. Skins kommen ebenso direkt von `textures.minecraft.net` (CORS offen).
+2. **Die Welt wird so gezeichnet wie im Spiel.** Blockstates mit Varianten und Multipart, Modell-Vererbung, Element-Rotation, UV-Lock, die Tönung aus dem Spiel selbst, Smooth Lighting aus Himmels- und Blocklicht mit AO wie Vanilla, animierte Texturen, Mipmaps, sortierte Transparenz für Wasser und Glas, Nebel und Himmelsfarbe nach Tageszeit.
+3. **Ein Weltstrom für alles.** Live-Ansicht, Welt-Spur einer Aufnahme, Replay im Browser und Devtools lesen dasselbe Format mit derselben Tick-Uhr wie das Game-Log (`tick`, die Spielzeit der Welt).
+4. **Kein handgeschriebener Feature-Code auf der JVM.** Wer den Weltstrom erzeugt, ist ein Bundle in Effect TS gegen die generierten Typen. Die Runtimes bekommen höchstens generische Mechanik.
+5. **Effect UI für die App.** Spielliste, Folgen, Zeitleiste, Steuerung und Zustand sind Effect-UI-Komponenten; die 3D-Ansicht ist eine Komponente, die ihr Canvas und ihre Worker als Effect-Services hält.
+
+## Datenweg
+
+```
+Game-Server (Paper) ──Spielerpakete──▶ Kamera-Client (Fabric, Bundle in Effect TS, Spectator)
+                                              │ Weltstrom: Schnappschuss + Deltas pro Tick
+                                              ▼
+                                       Daemon (HttpApi, Stream pro Game)
+                                         │                    │
+                              Browser-Zuschauer (viele)   Aufnahme (Welt-Spur neben dem Game-Log)
+```
+
+**Erzeuger, erster Schritt: ein Kamera-Client.** Der Daemon startet pro beobachtetem Game einen headless Client im Spectator-Modus. Das echte Spiel dekodiert jedes Paket jeder Version, hält Licht und Biome und kennt die Tönung. Ein Kamera-Bundle liest daraus den Weltstrom: beim Start die geladenen Sections, danach Änderungen und Entity-Positionen pro Tick. Die Fabric-Runtime braucht dafür eine generische Mechanik, die Bundles über empfangene Pakete und geänderte Sections informiert; dieselbe Stelle schreibt bei Bedarf `.mcpr`. Kosten: ein Client-Prozess pro beobachtetem Game, nicht pro Zuschauer.
+
+**Erzeuger, später: auf dem Server.** Für viele Server ohne zusätzlichen Prozess liest die Paper-Runtime den Schnappschuss über die stabile `ChunkSnapshot`-API und die Deltas aus den Paketen, die der Server ohnehin an Spieler schickt (Netty-Pipeline, wie ProtocolLib). Das braucht Server-Interna pro Version und kommt erst, wenn der Browser-Teil steht. Der Browser merkt den Unterschied nicht: Das Format ist dasselbe.
+
+## Weltstrom
+
+Ein eigenes, versioniertes Format mit Effect Schema, binär übertragen (`HttpApiSchema.StreamUint8Array` aus dem Daemon), nicht das Minecraft-Protokoll. Der Browser bleibt so frei von Protokoll-Codecs pro Version; Blockstates reisen als Namen (`minecraft:oak_stairs[facing=north,half=bottom]`) und werden mit den Modellen aus demselben JAR aufgelöst.
+
+- `Hello`: Minecraft-Version, Dimension, Höhe, Tick.
+- `Section`: Position, Palette aus Blockstate-Namen, gepackte Indizes, Himmels- und Blocklicht, Biom-Farben für Gras, Laub und Wasser.
+- `Blocks`: geänderte Blöcke einer Section in einem Tick.
+- `Light`: geändertes Licht einer Section.
+- `Entity`: erscheint (Typ, Name, Skin), bewegt sich (Position, Blick, pro Tick), Ausrüstung, verschwindet.
+- `Tick`: Spielzeit und Tageszeit; trennt die Ticks.
+- In Aufnahmen alle paar Minuten ein voller Schnappschuss, damit Spulen nicht von vorn beginnt.
+
+## Renderer
+
+- **three.js mit WebGPU, WebGL2 als Rückfall.** Eigene Geometrie pro Section, kein Szenengraph pro Block.
+- **Meshing in einem Worker-Pool**, eine Section (16³) pro Auftrag, Ergebnis als Transferable. Flächen zu verdeckten Nachbarn entfallen; Licht und AO pro Ecke wie Vanilla.
+- **Atlas im Worker** aus den PNGs des JARs, mit `.mcmeta`-Animationen und Mipmaps.
+- **Spieler** mit echtem Skin (Layout ist öffentlich bekannt); andere Entities zunächst einfach. Echte Entity-Modelle stecken im Spielcode, nicht in den Assets: Sie aus dem Client zu exportieren und auszuliefern wäre Verteilung abgeleiteter Daten (Entscheidung Minekube).
+- **Bewegung zwischen Ticks interpoliert**, gezeichnet mit der Bildrate des Bildschirms.
+- **Kamera**: Spieler folgen (weich, wahlweise aus seiner Sicht oder dahinter), frei fliegen mit Pointer Lock (`unadjustedMovement`), WASD und Beschleunigung, Touch und Gamepad.
+- **Budget**: 60 fps bei 8 Chunks Sichtweite auf einem Laptop; Sections außerhalb des Sichtkegels werden nicht gezeichnet.
+
+## Schritte
+
+1. Assets im Browser: Version wählen, JAR-Verzeichnis per Range lesen, Blockstates, Modelle und Texturen laden, Atlas bauen. Eine Testseite zeigt jeden Block einzeln, gegen Screenshots aus dem echten Client geprüft.
+2. Weltstrom-Schema und Kamera-Bundle im Client; der Daemon reicht den Strom durch.
+3. Section-Renderer mit Licht und Tönung; die Launcher-Welt im Browser neben einem Screenshot aus dem Client.
+4. Entities und Spieler, Folgen und Fliegen.
+5. Welt-Spur in Aufnahmen, Replay im Browser mit Zeitleiste neben dem Game-Log.
+6. Erzeuger auf dem Server, wenn viele Games gleichzeitig zu sehen sein sollen.
+
+## Offen
+
+- Entity-Modelle aus dem Spielcode exportieren und ausliefern: Minekube entscheidet.
+- Ob der Games-Browser in diese App oder auf die Minekube-Website gehört (`apps/web/README.md`).
+- Replay im Spiel (wie Arcades `ReplayViewer`) bleibt möglich: Der Server kann aus dem Weltstrom Pakete für einen Zuschauer erzeugen.
