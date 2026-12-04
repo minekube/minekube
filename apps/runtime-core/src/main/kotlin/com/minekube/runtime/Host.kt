@@ -52,9 +52,13 @@ abstract class Host(val id: String, private val logger: Logger, private val noti
         notify("$id: $label failed. ${failure.message}", true)
     }
 
+    /** Called after everything the bundle owned is released, when the bundle stops. */
+    protected open fun closed() {}
+
     internal fun close() {
         owned.toList().forEach(Subscription::close)
         owned.clear()
+        closed()
     }
 }
 

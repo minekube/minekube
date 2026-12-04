@@ -3,6 +3,7 @@ import { Command, Flag } from "effect/cli";
 import { Digest } from "effect/crypto";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { gradleProperties } from "./properties.ts";
 
 /**
  * Provisions and runs a Minecraft client with Fabric and the Minekube client runtime, for testing
@@ -205,18 +206,35 @@ export const prepareClient = Effect.fn("prepareClient")(function* (root: string,
 export const clientCommand = Command.make("client", {
   name: Flag.String("name").pipe(Flag.withDefault("Bot"), Flag.withDescription("Offline player name; also the client's directory in .dev/clients.")),
   server: Flag.String("server").pipe(Flag.withDefault("localhost:25569"), Flag.withDescription("Server to join on start.")),
-  minecraft: Flag.String("minecraft").pipe(Flag.withDefault("26.3"), Flag.withDescription("Minecraft version, matching the server.")),
-  loader: Flag.String("fabric-loader").pipe(Flag.withDefault("0.20.1"), Flag.withDescription("Fabric Loader version.")),
+  showWindow: Flag.Boolean("show-window").pipe(Flag.withDefault(false), Flag.withDescription("Show the client's window. Hidden by default; the client plays the same.")),
   java: Flag.String("java").pipe(Flag.withDefault("java"), Flag.withDescription("Java executable (Java 25 for Minecraft 26).")),
-}, ({ name, server, minecraft, loader, java }) =>
+}, ({ name, server, showWindow, java }) =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const root = path.resolve(import.meta.dirname, "../..");
-    const client = yield* prepareClient(root, { name, minecraft, fabricLoader: loader, server, mods: [] });
-    yield* Console.log(`Starting ${name}, joining ${server}`);
+    const versions = yield* gradleProperties("fabric-runtime", ["minecraftVersion", "fabricLoaderVersion"]);
+    const mod = yield* buildClientRuntime(root);
+    const client = yield* prepareClient(root, {
+      name, server, minecraft: versions.minecraftVersion, fabricLoader: versions.fabricLoaderVersion, mods: [mod],
+    });
+    yield* Console.log(`Starting ${name} (Minecraft ${versions.minecraftVersion}), joining ${server}. Bundles: ${path.join(client.gameDir, "minekube/bundles")}`);
     yield* spawner.exitCode(ChildProcess.make(java, ["-Xmx2G", ...client.args], {
       cwd: client.gameDir, stdin: "ignore", stdout: "inherit", stderr: "inherit",
+      env: showWindow ? {} : { MINEKUBE_HIDE_WINDOW: "1" }, extendEnv: true,
     }));
   }),
-).pipe(Command.withDescription("Prepare and run a Minecraft client with Fabric that joins the dev server as an offline player."));
+).pipe(Command.withDescription("Run a Minecraft client with Fabric and the Minekube client runtime that joins the dev server as an offline player."));
+
+/** Builds the client runtime mod (`apps/fabric-runtime`) and returns its jar. */
+const buildClientRuntime = Effect.fn("buildClientRuntime")(function* (root: string) {
+  const path = yield* Path.Path;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const project = path.join(root, "apps/fabric-runtime");
+  yield* Console.log("Building the Minekube client runtime");
+  const built = yield* spawner.exitCode(ChildProcess.make(path.join(project, "gradlew"), ["-q", "build"], {
+    cwd: project, stdin: "ignore", stdout: "inherit", stderr: "inherit",
+  }));
+  if (built !== 0) return yield* new ClientSetupFailed({ message: "The client runtime build failed." });
+  return path.join(project, "build/libs/minekube-fabric-runtime.jar");
+});

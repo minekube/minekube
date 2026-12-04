@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "minekube-client-runtime",
+  "version": "${version}",
+  "name": "Minekube client runtime",
+  "description": "Hosts JS bundles in the Minecraft client, hot-reloaded from minekube/bundles. Mechanism only: bundles call the client's own API.",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["com.minekube.client.runtime.MinekubeClient"]
+  },
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "~${minecraftVersion}",
+    "java": ">=25"
+  }
+}

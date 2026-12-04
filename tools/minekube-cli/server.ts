@@ -3,6 +3,7 @@ import { Command, Flag } from "effect/cli";
 import { Digest } from "effect/crypto";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { gradleProperties } from "./properties.ts";
 import { defaultServer } from "./dev.ts";
 import { devtools } from "./devtools.ts";
 
@@ -35,19 +36,10 @@ const properties = (rconPassword: string) => [
   "",
 ].join("\n");
 
-/** The Paper build the runtime compiles against, pinned once in `apps/paper-runtime/gradle.properties`. */
-const pinnedPaper = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const text = yield* fs.readFileString(path.resolve(import.meta.dirname, "../../apps/paper-runtime/gradle.properties"));
-  const value = (key: string) => text.split("\n").find((line) => line.startsWith(`${key}=`))?.slice(key.length + 1).trim();
-  const version = value("paperVersion");
-  const build = value("paperBuild");
-  if (version === undefined || build === undefined) {
-    return yield* new ServerSetupFailed({ message: "apps/paper-runtime/gradle.properties has no paperVersion or paperBuild." });
-  }
-  return { version, build };
-});
+/** The Paper build the dev server runs, pinned once in `apps/paper-runtime/gradle.properties`. */
+const pinnedPaper = gradleProperties("paper-runtime", ["paperVersion", "paperBuild"]).pipe(
+  Effect.map(({ paperVersion, paperBuild }) => ({ version: paperVersion, build: paperBuild })),
+);
 
 const downloadPaper = Effect.fn("downloadPaper")(function* (version: string, buildId: string, destination: string) {
   const fs = yield* FileSystem.FileSystem;
