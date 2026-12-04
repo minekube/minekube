@@ -1,4 +1,4 @@
-# Minekube Edge Stack
+# Minekube
 
 Minekube's next Connect stack: native Cloudflare Workers for coordination, Rust for the Minecraft data plane. New stack work lives here. The existing Minekube services continue to serve production while components earn parity.
 
