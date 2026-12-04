@@ -1,16 +1,35 @@
 import { Client, Jvm, make } from "@minekube/client";
 import { Effect, Schedule } from "effect";
 
-// The oracle for `@minekube/view`: the client's own baked block models, for every block state, as
-// one JSON line each in `<game directory>/minekube/oracle/blocks.ndjson`. `models.e2e.ts` compares
-// the browser's baking with it, so a Minecraft update shows exactly what changed. Runs in a client
-// by `models.e2e.ts`, never by players.
+// The oracle for `@minekube/view`, in `<game directory>/minekube/oracle`: `blocks.ndjson` has the
+// client's own baked block models for every block state, `sprites.ndjson` what the client makes of
+// every block texture (its decoded pixels, transparency, frames and mip levels, as checksums).
+// `models.e2e.ts` compares the browser's work with it, so a Minecraft update shows exactly what
+// changed. Runs in a client by `models.e2e.ts`, never by players.
 const BuiltInRegistries = Java.type("net.minecraft.core.registries.BuiltInRegistries");
 const Direction = Java.type("net.minecraft.core.Direction");
 const Files = Java.type("java.nio.file.Files");
 const List = Java.type("java.util.List");
 const RandomSource = Java.type("net.minecraft.util.RandomSource");
 const UVPair = Java.type("net.minecraft.client.model.geom.builders.UVPair");
+const AtlasIds = Java.type("net.minecraft.data.AtlasIds");
+const Identifier = Java.type("net.minecraft.resources.Identifier");
+const MipmapGenerator = Java.type("net.minecraft.client.renderer.texture.MipmapGenerator");
+const MipmapStrategy = Java.type("net.minecraft.client.renderer.texture.MipmapStrategy");
+const NativeImage = Java.type("com.mojang.blaze3d.platform.NativeImage");
+const TextureMetadataSection = Java.type("net.minecraft.client.resources.metadata.texture.TextureMetadataSection");
+
+/** FNV-1a over the pixels (0xAARRGGBB), row by row; `models.e2e.ts` hashes the same way. */
+const checksum = (image: $com.mojang.blaze3d.platform.NativeImage) => {
+  let hash = 0x811c9dc5;
+  for (let y = 0; y < image.getHeight(); y++) {
+    for (let x = 0; x < image.getWidth(); x++) {
+      const pixel = image.getPixel(x, y) >>> 0;
+      for (let shift = 0; shift < 32; shift += 8) hash = Math.imul(hash ^ ((pixel >>> shift) & 0xff), 0x01000193) >>> 0;
+    }
+  }
+  return hash;
+};
 
 const round = (value: number) => Math.round(value * 1e5) / 1e5;
 
@@ -25,6 +44,39 @@ export default make(Effect.gen(function* () {
   const models = minecraft.getModelManager().getBlockStateModelSet();
   const directory = minecraft.gameDirectory.toPath().resolve("minekube/oracle");
   yield* Jvm.attempt(Files, (files) => files.createDirectories(directory));
+  const atlas = minecraft.getAtlasManager().getAtlasOrThrow(AtlasIds.BLOCKS);
+  const sprites: Array<string> = [];
+  const textures = minecraft.getResourceManager().listResources("textures/block", (id: $net.minecraft.resources.Identifier) => id.getPath().endsWith(".png")).entrySet().iterator();
+  while (textures.hasNext()) {
+    const entry = textures.next();
+    const name = String(entry.getKey().getPath()).slice("textures/".length, -".png".length);
+    const contents = atlas.getSprite(Identifier.withDefaultNamespace(name)).contents();
+    const section = (yield* Jvm.attempt(entry.getValue(), (resource) => resource.metadata())).getSection(TextureMetadataSection.TYPE);
+    const texture = section.isPresent() ? section.get() : undefined;
+    yield* Effect.scoped(Effect.gen(function* () {
+      const stream = yield* Jvm.acquire(entry.getValue(), (resource) => resource.open());
+      const image = yield* Jvm.acquire(NativeImage, (images) => images.read(stream as $java.io.InputStream));
+      const transparency = image.computeTransparency();
+      const original = checksum(image);
+      const mips = Java.from(MipmapGenerator.generateMipLevels(
+        Identifier.withDefaultNamespace(name), Java.to([image], "com.mojang.blaze3d.platform.NativeImage[]"), 4,
+        texture?.mipmapStrategy() ?? MipmapStrategy.AUTO, texture?.alphaCutoffBias() ?? 0, transparency,
+      ));
+      sprites.push(JSON.stringify({
+        sprite: name,
+        width: contents.width(),
+        height: contents.height(),
+        transparent: transparency.hasTransparent(),
+        translucent: transparency.hasTranslucent(),
+        // fastutil's IntList has no generated members.
+        frames: Java.from(contents.getUniqueFrames() as never) as Array<number>,
+        original,
+        mips: mips.map(checksum),
+      }));
+      // Level 0 is the image itself, closed with the scope.
+      for (const level of mips.slice(1)) level.close();
+    }));
+  }
   const lines: Array<string> = [];
   const sides = [null, ...Direction.values()];
   const blocks = BuiltInRegistries.BLOCK.iterator();
@@ -80,11 +132,12 @@ export default make(Effect.gen(function* () {
       lines.push(JSON.stringify({ block: name, properties, parts: baked }));
     }
   }
-  // Written aside and moved, so the test never reads half a file.
+  yield* Jvm.attempt(Files, (files) => files.writeString(directory.resolve("sprites.ndjson"), `${sprites.join("\n")}\n`));
+  // Written aside and moved last, so the test never reads half a file.
   const written = directory.resolve("blocks.ndjson");
   const temporary = directory.resolve("blocks.ndjson.tmp");
   yield* Jvm.attempt(Files, (files) => files.deleteIfExists(written));
   yield* Jvm.attempt(Files, (files) => files.writeString(temporary, `${lines.join("\n")}\n`));
   yield* Jvm.attempt(Files, (files) => files.move(temporary, written));
-  yield* Effect.log(`oracle: ${lines.length} block states written`);
+  yield* Effect.log(`oracle: ${lines.length} block states and ${sprites.length} sprites written`);
 }));

@@ -15,7 +15,7 @@ describe.skipIf(!hasJar)("assets from the 26.3 client JAR", () => {
     expect(assets.models.size).toBeGreaterThan(2000);
     expect(assets.sprites.has("block/stone")).toBe(true);
     expect(assets.sprites.has("entity/bell/bell_body")).toBe(true);
-    expect(assets.sprites.get("block/water_still")?.animation?.frametime).toBe(2);
+    expect(assets.sprites.get("block/water_still")?.mcmeta?.animation?.frametime).toBe(2);
     expect([...assets.colormaps.keys()].sort()).toEqual(["dry_foliage", "foliage", "grass"]);
     expect(requests).toBeLessThan(30);
   });

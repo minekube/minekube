@@ -1,6 +1,7 @@
 import { Effect, Schema } from "effect";
 import type { BlockStateJson } from "./BlockState.ts";
 import type { ModelJson } from "./Model.ts";
+import type { Mcmeta } from "./Sprite.ts";
 import * as Mojang from "./Mojang.ts";
 import * as Zip from "./Zip.ts";
 
@@ -12,17 +13,10 @@ import * as Zip from "./Zip.ts";
 
 const root = "assets/minecraft/";
 
-export interface Animation {
-  readonly frametime?: number;
-  readonly interpolate?: boolean;
-  readonly frames?: ReadonlyArray<number | { readonly index: number; readonly time?: number }>;
-  readonly width?: number;
-  readonly height?: number;
-}
-
 export interface Sprite {
   readonly png: Uint8Array;
-  readonly animation: Animation | undefined;
+  /** Its `.mcmeta`: animation and mipmap settings. */
+  readonly mcmeta: Mcmeta | undefined;
 }
 
 export interface Assets {
@@ -87,7 +81,7 @@ export const read = Effect.fn("Assets.read")(function* (archive: Zip.Archive, ve
     sprites: new Map([...sprites].flatMap(([id, file]) => {
       const png = second.get(file);
       const meta = second.get(`${file}.mcmeta`);
-      return png === undefined ? [] : [[id, { png, animation: meta === undefined ? undefined : (json(meta) as { animation?: Animation }).animation }] as const];
+      return png === undefined ? [] : [[id, { png, mcmeta: meta === undefined ? undefined : (json(meta) as Mcmeta) }] as const];
     })),
     colormaps: new Map(colormaps.flatMap((file) => {
       const png = second.get(file);
