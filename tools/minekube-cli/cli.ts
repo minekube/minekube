@@ -24,7 +24,11 @@ const templateFiles = [
   "recordings/README.md",
 ];
 
-/** The SDK packages a new project gets, packed from this checkout as `bun publish` would ship them. */
+/**
+ * The SDK packages a new project gets, packed from this checkout as `bun publish` would ship them. The
+ * template names each `file:./vendor/<tarball>`; the project gets it named by its content hash, so Bun
+ * resolves new SDK contents instead of reusing a cached tarball the lockfile pins by integrity.
+ */
 const sdkPackages = [
   { directory: "../../packages/games", tarball: "minekube-games.tgz" },
   { directory: "../../packages/runtime", tarball: "minekube-runtime.tgz" },
@@ -69,10 +73,19 @@ const init = Command.make("init", { directory: Argument.String("directory") }, (
       );
     const vendor = path.join(staged, "vendor");
     yield* fs.makeDirectory(vendor, { recursive: true });
+    const digest = yield* Digest.Digest;
+    const manifestFile = path.join(staged, "package.json");
+    let manifest = yield* fs.readFileString(manifestFile);
     for (const sdk of sdkPackages) {
       const source = yield* path.fromFileUrl(new URL(sdk.directory, import.meta.url));
-      yield* run(`pack ${sdk.tarball}`, ["pm", "pack", "--quiet", "--ignore-scripts", "--filename", path.join(vendor, sdk.tarball)], source);
+      const packed = path.join(vendor, sdk.tarball);
+      yield* run(`pack ${sdk.tarball}`, ["pm", "pack", "--quiet", "--ignore-scripts", "--filename", packed], source);
+      const hash = (yield* digest.digestHex(Digest.sha256, yield* fs.readFile(packed))).slice(0, 12);
+      const named = sdk.tarball.replace(/\.tgz$/, `-${hash}.tgz`);
+      yield* fs.rename(packed, path.join(vendor, named));
+      manifest = manifest.replaceAll(`file:./vendor/${sdk.tarball}`, `file:./vendor/${named}`);
     }
+    yield* fs.writeFileString(manifestFile, manifest);
     yield* run("bun install", ["install"], staged);
     yield* fs.rename(staged, destination);
     yield* Console.log(`Created ${destination} with the Minekube SDK from this checkout. Run \`bun run check\` and \`bun test\` there, and \`mk dev .\` to play it.`);
