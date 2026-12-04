@@ -19,7 +19,7 @@ export const buildGame = Effect.fn("buildGame")(function* (directory: string) {
   yield* fs.writeFileString(wrapper, [
     `import "@minekube/games/prelude";`,
     `import game from ${JSON.stringify(entry)};`,
-    `globalThis.minekubeGame = game;`,
+    `globalThis.minekubeBundle = game;`,
     "",
   ].join("\n"));
   const result = yield* Effect.tryPromise({

@@ -16,6 +16,9 @@ val oldestPaperApi = "io.papermc.paper:paper-api:1.21.11-R0.1-SNAPSHOT"
 val graalVersion = "25.0.5"
 val kotlinVersion = "2.4.10"
 
+// Bundle hosting shared with the Fabric client runtime.
+sourceSets.main { kotlin.srcDir("../runtime-core/src/main/kotlin") }
+
 val typegen: SourceSet by sourceSets.creating
 
 dependencies {

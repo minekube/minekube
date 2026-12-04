@@ -21,8 +21,8 @@
 | `<id>: bundle rejected, keeping the previous revision. <error>` | Evaluating the bundle failed: a top-level error, a missing global, a bad Java call at module level. The old revision keeps running. | Fix the error. A missing Web global is a missing capability (see `paper-api.md`). |
 | `<id>: start failed. <error>` | The bundle loaded but starting the game threw. | Read the error; it is usually the game's own code. |
 | `<path> failed in <phase>: <cause>` (red, in chat) | A component failed in `update`, a Command, a Subscription, or `init`. It is in the recording as `Failed` too. | Look it up in the devtools with `get_chain`. |
-| `[<id>] <label> took N ms on the server thread` | A handler or task held the tick over 10 ms. The first calls after a reload are slower while the JIT warms up. | Repeat and measure; split or move the work if it stays. |
-| `[<id>] <label> skipped: the server thread did not answer within a second` | An event from another thread could not reach the game. | The server is overloaded or blocked. |
+| `[<id>] <label> took N ms on the main thread` | A handler or task held the server tick over 10 ms. `(first call, warming up)` marks a revision's first call of that kind, which runs cold. | Repeat and measure; split or move the work if it stays. |
+| `[<id>] <label> skipped: the main thread did not answer within a second` | An event from another thread could not reach the game. | The server is overloaded or blocked. |
 
 ## When the types are wrong
 
