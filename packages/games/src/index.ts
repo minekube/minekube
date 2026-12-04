@@ -1,4 +1,5 @@
 /// <reference types="@minekube/paper" />
+export { Jvm } from "@minekube/runtime";
 export * as Game from "./Game.ts";
 export * as Minecraft from "./Minecraft.ts";
 export { Paper } from "./Paper.ts";

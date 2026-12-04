@@ -20,6 +20,28 @@ Your game sees the server's public JVM through GraalJS, typed by `@minekube/pape
 - **Collections:** a `java.util.List` indexes like an array (`list[0]`, `list.length`) and iterates with `for…of`. `Java.from(collection)` copies into a JS array; `Java.to(array, "java.lang.String[]")` copies out.
 - **Varargs:** pass the values one by one.
 
+## Exceptions and resources: `Jvm`
+
+The types mark what a Java call obliges you to handle, and only `Jvm` from `@minekube/games` lets you make such a call:
+
+- A method that declares checked exceptions (most of `java.nio.file.Files`, `BufferedReader.readLine`) takes `this: Guarded`. Calling it directly does not compile, even as a statement. `Jvm.attempt(receiver, (guarded) => guarded.method(...))` returns an `Effect` whose failure is the Java exception itself, typed from the declaration.
+- A call that hands you something to close (`Files.newBufferedReader`, `Files.lines`, `new FileInputStream(...)`) returns `Resource<A>`. `Jvm.acquire(receiver, (guarded) => ...)` opens it and closes it when the Effect's Scope closes. In a game, that is at the latest when the revision stops.
+- The receiver is the object, or the class from `Java.type` for static methods and constructors.
+
+```ts
+const Files = Java.type("java.nio.file.Files");
+const FileAlreadyExists = Java.type("java.nio.file.FileAlreadyExistsException");
+
+const saves = plugin.getDataFolder().toPath().resolve("saves");
+yield* Jvm.attempt(Files, (files) => files.createDirectory(saves)).pipe(
+  Effect.catchIf((error) => error instanceof FileAlreadyExists, () => Effect.void),
+);
+const reader = yield* Jvm.acquire(Files, (files) => files.newBufferedReader(saves.resolve("scores.txt")));
+const first = yield* Jvm.attempt(reader, (open) => open.readLine());
+```
+
+Every other Java call stays a plain call. What it throws (`IllegalArgumentException`, `NullPointerException`) is a bug; inside an Effect it becomes a defect, which the runtime reports. Things you create in the world, such as entities, boss bars, or teams, are not `AutoCloseable`. Pair them with their removal in `Effect.acquireRelease`, so a reload does not leave them behind.
+
 ## Data for messages: generated Schemas
 
 Messages, Models, and Command args are data. For Java values, use the generated Schemas from `@minekube/paper/schemas`:

@@ -25,7 +25,8 @@ const run = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path
   Effect.runPromise(effect.pipe(Effect.provide(BunServices.layer)));
 
 const revision = (bundle: string) => new Bun.CryptoHasher("sha256").update(bundle).digest("hex").slice(0, 8);
-const expected = (bundle: string) => `probe ${revision(bundle)} primary=true dust=1.4 sound=minecraft:entity.player.levelup same`;
+const expected = (bundle: string) =>
+  `probe ${revision(bundle)} primary=true dust=1.4 sound=minecraft:entity.player.levelup same checked=FileAlreadyExistsException unchecked=defect closed=true`;
 const install = (bundle: string) => Effect.flatMap(setup, ({ server }) => installGame(server, id, bundle));
 const log = Effect.flatMap(setup, ({ server }) => Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(`${server}/logs/latest.log`)));
 /** The server's MOTD, which the probe sets from an event Paper fires off the server thread. */
@@ -46,7 +47,7 @@ const logged = (offset: number, text: string) =>
   );
 
 describe("Paper runtime", () => {
-  test("installs a game without a restart, converts JS numbers to float, and maps registry values to keys", () =>
+  test("installs a game without a restart, converts JS numbers to float, maps registry values to keys, and types Java exceptions and resources", () =>
     run(Effect.gen(function* () {
       const { probe } = yield* setup;
       yield* install(probe);
