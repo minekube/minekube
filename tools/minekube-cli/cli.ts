@@ -14,6 +14,7 @@ const templateFiles = [
   "tsconfig.json",
   ".gitignore",
   ".oxlintrc.json",
+  ".mcp.json",
   "AGENTS.md",
   "CLAUDE.md",
   "src/game.ts",
@@ -43,9 +44,7 @@ const init = Command.make("init", { directory: Argument.String("directory") }, (
       yield* fs.makeDirectory(path.dirname(output), { recursive: true });
       yield* fs.copyFile(path.join(template, file), output);
     }
-    // The same skill agents use in the Minekube repo, with its references.
-    const skill = yield* path.fromFileUrl(new URL("../../.agents/skills/minekube-games", import.meta.url));
-    yield* fs.copy(skill, path.join(staged, ".agents/skills/minekube-games"));
+    yield* fs.copy(path.join(template, ".agents/skills/minekube-games"), path.join(staged, ".agents/skills/minekube-games"));
     yield* fs.rename(staged, destination);
     yield* Console.log(`Created ${destination}. Run \`bun install --frozen-lockfile\` and \`bun run check\` there.`);
   }).pipe(Effect.scoped),

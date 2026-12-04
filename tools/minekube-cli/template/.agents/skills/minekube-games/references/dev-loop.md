@@ -1,0 +1,29 @@
+# Dev loop
+
+| Command | Does |
+|---|---|
+| `mk server [--accept-eula]` | Runs the local Paper dev server in the foreground on port 25569 (flat creative world, offline mode) with the Minekube runtime and the Effect UI devtools on port 4774. `--accept-eula` accepts the Minecraft EULA when the server is created; ask the user before passing it. |
+| `mk dev .` | Bundles `src/game.ts`, installs it on the dev server, and reinstalls on every save. |
+| `mk check` | Runs the project's `check` script. |
+
+`mk` is also called `minekube`; `mk <command> --help` lists the options.
+
+- Use one dev server. Before starting one, check whether port 25569 is already listening.
+- Stopping `mk dev` leaves the game installed. Reinstalling replaces it.
+- Join with a Minecraft client of the server's version at `localhost:25569`. Operators see the runtime's messages in chat, prefixed `[games]`.
+- The server log is the `mk server` terminal, or `logs/latest.log` in the server directory.
+
+## Runtime messages
+
+| Message | Meaning | What to do |
+|---|---|---|
+| `Installed <id> (<revision>)`, `Reloaded <id> (<revision>)` | The bundle loaded and started. The revision is the first 8 hex digits of the bundle's SHA-256. | Play it. |
+| `<id>: bundle rejected, keeping the previous revision. <error>` | Evaluating the bundle failed: a top-level error, a missing global, a bad Java call at module level. The old revision keeps running. | Fix the error. A missing Web global is a missing capability (see `paper-api.md`). |
+| `<id>: start failed. <error>` | The bundle loaded but starting the game threw. | Read the error; it is usually the game's own code. |
+| `<path> failed in <phase>: <cause>` (red, in chat) | A component failed in `update`, a Command, a Subscription, or `init`. It is in the recording as `Failed` too. | Look it up in the devtools with `get_chain`. |
+| `[<id>] <label> took N ms on the server thread` | A handler or task held the tick over 10 ms. The first calls after a reload are slower while the JIT warms up. | Repeat and measure; split or move the work if it stays. |
+| `[<id>] <label> skipped: the server thread did not answer within a second` | An event from another thread could not reach the game. | The server is overloaded or blocked. |
+
+## When the types are wrong
+
+A missing event or class, or wrong nullability, is a bug in the generated types. Report it with the class name and the Paper version (`@minekube/paper`'s version) instead of casting around it.

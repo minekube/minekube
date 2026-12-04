@@ -1,6 +1,6 @@
 # Example games
 
-Follow the [`minekube-games` skill](../.agents/skills/minekube-games/SKILL.md). `launcher` is its complete reference game.
+Write these exactly as a game developer would, following the public [`minekube-games` skill](../tools/minekube-cli/template/.agents/skills/minekube-games/SKILL.md). They prove it. `launcher` is the complete reference.
 
 - Each folder is one game; the folder name is the installed game id. `src/game.ts` default-exports `Game.make(...)`.
 - Split a game in two: `src/<Name>.ts` holds the rules as `Component.define(...).logic(...)` with no `Java.type`, so Stories and replays run in Bun; `src/game.ts` finishes it with `Minecraft.component(logic)`, turns Paper events into messages with `Game.event`, and implements the Commands with Paper calls.

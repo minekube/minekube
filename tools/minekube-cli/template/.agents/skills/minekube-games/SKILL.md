@@ -1,0 +1,41 @@
+---
+name: minekube-games
+description: Build, test, and debug a Minekube game, Minecraft gameplay written in TypeScript with Effect UI against the Paper server's own API, hot-reloaded on a running server, recorded, and replayable. Use when creating or changing the game's rules, its Paper events and Commands, its tests or recordings, or when finding out why the game behaves as it does on the dev server.
+---
+
+# Minekube games
+
+Your game is TypeScript and Effect UI that runs inside a Paper server. The Minekube runtime on the server hosts your bundle and swaps it on every save, without a restart. You call Paper's real classes, typed from the server's own jars. Every revision records what happened as a message log, which your tests replay and the Effect UI devtools show live.
+
+## Rules
+
+- **Paper's API as it is.** Use its classes, names, and overloads directly. Don't wrap or rename them.
+- **Rules without the server.** The rules module imports no Java, so it runs in Bun under Stories and replays. Paper appears only in `src/game.ts`.
+- **Messages are data.** Use the generated Schemas from `@minekube/paper/schemas` for Java values such as player UUIDs and enums. Never write your own Schema for a Paper type.
+- **No plugin code.** If something cannot be done through the server's API from TypeScript, name the missing capability and report it to Minekube instead of working around it.
+- **One dev server.** Reuse the running one; your game reloads on save.
+
+## Your project
+
+| Path | Holds |
+|---|---|
+| `src/<Name>.ts` | the rules: `Component.define(...).logic(...)` and the Command declarations |
+| `src/game.ts` | the server half: Paper events to messages, Command implementations, `export default Game.make(...)` |
+| `src/<Name>.test.ts` | Stories and recording replays |
+| `recordings/*.ndjson` | real sessions from the server, replayed by the tests |
+
+## Workflow
+
+1. **Start the dev server** with `mk server` in its own terminal, unless one is already running ([dev loop](references/dev-loop.md)).
+2. **Write the rules**: Model, messages, `update`, Commands as declarations. Test them with `Story` and `Story.explore` ([testing](references/testing.md)).
+3. **Write the server half**: `Minecraft.component(logic).make({ subscriptions })` with `Game.event(...)`, and a layer per Command that calls Paper ([game structure](references/game-structure.md), [Paper from TypeScript](references/paper-api.md)).
+4. **Install and play**: `mk dev .` reinstalls on every save. Read what happened in the devtools at `http://127.0.0.1:4774`, or through the `effect-ui` MCP server: `list_sessions`, `list_entries`, `get_chain`, `get_state`, `diff_state`.
+5. **Keep the evidence**: copy a recording that shows the behavior into `recordings/`. From then on the tests replay it through your current rules.
+6. **Verify**: `bun run check` and `bun test`.
+
+## References
+
+- [references/game-structure.md](references/game-structure.md): the two halves of a game with a complete example, Commands, events, lifetime across reloads.
+- [references/paper-api.md](references/paper-api.md): calling Paper from TypeScript: classes, events, null, numbers, collections, generated Schemas, threads, timers, available globals.
+- [references/testing.md](references/testing.md): Stories, `explore`, recordings and replays, devtools and MCP.
+- [references/dev-loop.md](references/dev-loop.md): the commands, the server log, and what each runtime message means.

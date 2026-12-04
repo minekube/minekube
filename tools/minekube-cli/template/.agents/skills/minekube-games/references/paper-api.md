@@ -1,6 +1,6 @@
 # Paper from TypeScript
 
-Games see the server's public JVM through GraalJS, typed by `@minekube/paper` (generated from the Paper, Adventure, Brigadier, and JOML jars). Read the types instead of guessing: `packages/paper/paper.d.ts` has every class with Paper's own names, overloads, nullability, and `@deprecated` marks.
+Your game sees the server's public JVM through GraalJS, typed by `@minekube/paper` (generated from the Paper, Adventure, Brigadier, and JOML jars). Read the types instead of guessing: `node_modules/@minekube/paper/paper.d.ts` has every class with Paper's own names, overloads, nullability, and `@deprecated` marks.
 
 ## Classes
 
@@ -19,7 +19,6 @@ Games see the server's public JVM through GraalJS, typed by `@minekube/paper` (g
 - **Functions:** a JS function passes where Java expects a functional interface (`Consumer`, `Runnable`, `Predicate`).
 - **Collections:** a `java.util.List` indexes like an array (`list[0]`, `list.length`) and iterates with `for…of`. `Java.from(collection)` copies into a JS array; `Java.to(array, "java.lang.String[]")` copies out.
 - **Varargs:** pass the values one by one.
-- **Subclassing:** `Java.extend` creates a class implementing or extending Java types. It is untested in games so far.
 
 ## Data for messages: generated Schemas
 
@@ -32,7 +31,7 @@ Messages, Models, and Command args are data. For Java values, use the generated 
 
 `fromJava(className, value)` turns a Java value into its data form for a message; `toJava(className, data)` turns it back inside a Command. `Schemas[...].make(...)` builds checked values in tests.
 
-Registry types that stopped being enums (`Sound`, `Particle`, `Biome`) have no Schema yet. Their data form would be their `NamespacedKey`; add it to the generator (`apps/paper-runtime/src/typegen`), not to a game.
+Registry types that stopped being enums (`Sound`, `Particle`, `Biome`) have no Schema yet. Keep them out of messages (pass the game's own choice, such as `count`, and pick the sound in the Command), and report the missing Schema to Minekube.
 
 ## Threads and time
 
@@ -42,7 +41,7 @@ Registry types that stopped being enums (`Sound`, `Particle`, `Biome`) have no S
 
 ## Other globals
 
-Available: the timers above, `performance.now()`, `console` (goes to the server log), `TextEncoder`/`TextDecoder` (UTF-8), and the JDK (for example `java.nio.file.Files` with `plugin.getDataFolder().toPath()`). Not available: `fetch`, `WebSocket`, `crypto`. If a game needs one, that is a runtime gap: add it for every game in `@minekube/games/prelude`, backed by the JDK.
+Available: the timers above, `performance.now()`, `console` (goes to the server log), `TextEncoder`/`TextDecoder` (UTF-8), and the JDK (for example `java.nio.file.Files` with `plugin.getDataFolder().toPath()`). Not available: `fetch`, `WebSocket`, `crypto`. If your game needs one, report it to Minekube as a missing capability.
 
 ## What the runtime adds
 

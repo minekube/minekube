@@ -1,6 +1,6 @@
 # Game structure
 
-A game is a folder whose name is its id. It has two halves, the same split Effect UI uses for `Html.component(logic)`:
+A game is a project folder; its name is the game id on the server. The game has two halves, the same split Effect UI uses for `Html.component(logic)`:
 
 | File | Holds | Imports Java | Runs in |
 |---|---|---|---|
