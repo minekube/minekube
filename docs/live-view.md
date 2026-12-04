@@ -78,7 +78,9 @@ Ein eigenes Format mit Effect Schema (`packages/view/src/World.ts`), eine JSON-Z
 - `Tick`: Spielzeit und Tageszeit, einmal pro Sekunde; zeigt auch, dass der Client noch in einer Welt ist.
 
 In Ruhe, ohne Blocklicht in Sicht, schickt der Strom so nur den `Tick` pro Sekunde (unter 50 Bytes).
-- Später: Entities (erscheint, bewegt sich, Ausrüstung, verschwindet); in Aufnahmen alle paar Minuten ein voller Schnappschuss, damit Spulen nicht von vorn beginnt.
+- Geplant, `Models`: die Geometrie eines Entity-Modells, einmal pro Modell (Teilebaum, Würfel, Polygone mit UVs), nummeriert wie `States`.
+- Geplant, `Entities`: pro Tick die Entities in Sichtweite. Jedes besteht aus den Modellen, die sein Renderer submittet: Modellnummer, Textur oder Atlas-Region, Pose (`PoseStack`), Lichtkoordinaten, Overlay, Tönung, Render-Typ und die Pose jedes Teils nach `setupAnim` (Position, Rotation, Skalierung, sichtbar). Dazu die Position des Entities und seine Nummer, damit der Browser zwischen Ticks interpoliert und Verschwundene entfernt. Nur was sich geändert hat.
+- Später: in Aufnahmen alle paar Minuten ein voller Schnappschuss, damit Spulen nicht von vorn beginnt.
 
 ## Renderer
 
@@ -87,7 +89,9 @@ In Ruhe, ohne Blocklicht in Sicht, schickt der Strom so nur den `Tick` pro Sekun
 - **Risiko**: vgpu steht vor 1.0, die API kann sich ändern. Die GPU-Schicht bleibt deshalb klein und an einer Stelle.
 - **Meshing in einem Worker-Pool**, eine Section (16³) pro Auftrag, Ergebnis als Transferable. Flächen zu verdeckten Nachbarn entfallen; Licht und AO pro Ecke wie Vanilla.
 - **Atlas im Worker** aus den PNGs des JARs, mit `.mcmeta`-Animationen und Mipmaps.
-- **Spieler** mit echtem Skin (Layout ist öffentlich bekannt); andere Entities zunächst einfach. Echte Entity-Modelle stecken im Spielcode, nicht in den Assets: Sie aus dem Client zu exportieren und auszuliefern wäre Verteilung abgeleiteter Daten (Entscheidung Minekube).
+- **Entities wie im Client.** Entity-Modelle stecken im Spielcode, nicht in den Assets. Der Client baut seit 26.x für jedes Entity einen Render-State und "submittet" dann Modelle an einen Sammler (`SubmitNodeCollector`): einen Baum aus `ModelPart`s mit Würfeln, dazu Render-Typ mit Textur, Pose, Licht, Overlay und Tönung. Das Kamera-Bundle ruft dafür jeden Tick die Methoden des Clients auf (`EntityRenderDispatcher.extractEntity` und `submit` in einen eigenen `SubmitNodeStorage`), ruft `setupAnim` des Modells auf und liest die Teile ab (`ModelPart.visit`; Bundles dürfen Java-Interfaces mit JS-Funktionen bedienen). So kommen Animationen, Rüstung, Sättel, Köpfe und Block-Entities (Truhen, Schilder, Banner, Betten) auf einem Weg, ohne Tabelle pro Mob. Nichts wird vorab exportiert oder von uns gehostet: Der laufende Client des Zuschauers liefert die Geometrie wie die Sections.
+- **Entity-Shader**: Portierung von `entity.vsh`/`entity.fsh` des Clients (zwei Richtungslichter aus `Lighting`, Lichtkarte über die Lichtkoordinaten, Overlay-Textur für das Rot bei Schaden, Tönung, Cutout und Transparenz je Render-Typ). Welche Eigenschaften ein Render-Typ hat (Mischen, Culling, Tiefe schreiben), schickt der Client mit.
+- **Spieler-Skins** sind keine Dateien im JAR: Standard-Skins schon, echte Skins lädt der Browser über die Profil-Textur-URL von `textures.minecraft.net` (CORS offen), die der Client mitschickt.
 - **Bewegung zwischen Ticks interpoliert**, gezeichnet mit der Bildrate des Bildschirms.
 - **Kamera**: Spieler folgen (weich, wahlweise aus seiner Sicht oder dahinter), frei fliegen mit Pointer Lock (`unadjustedMovement`), WASD und Beschleunigung, Touch und Gamepad.
 - **Budget**: 60 fps bei 8 Chunks Sichtweite auf einem Laptop; Sections außerhalb des Sichtkegels werden nicht gezeichnet.
@@ -97,15 +101,34 @@ In Ruhe, ohne Blocklicht in Sicht, schickt der Strom so nur den `Tick` pro Sekun
 1. Assets im Browser: Version wählen, JAR laden und im Browser behalten, Blockstates, Modelle und Texturen laden, Atlas bauen. Eine Testseite zeigt jeden Block einzeln, gegen Screenshots aus dem echten Client geprüft. Erledigt: Laden (`Mojang`, `Zip`, `Assets`), Backen (`BlockState`, `Model`, Zufallsvarianten mit dem Positions-Seed des Clients), Texturen samt Mip-Stufen und Render-Schicht (`Png`, `Sprite`, `Atlas`), alles gegen das Orakel geprüft; `/blocks` in `apps/web` zeichnet jeden Block mit vgpu. Der Renderer portiert die Shader des Clients (Lichtkarte, Nebel, `sampleNearest`, umgekehrte Tiefe). `scene.e2e.ts` vergleicht ein Bild aus dem Browser mit dem Screenshot des Clients: Stand 26.3 weichen 0,4 % der Pixel im Inneren um mehr als 8 von 255 ab, im Mittel 0,1.
 2. Weltstrom-Schema und Kamera-Bundle im Client; der Daemon reicht den Strom durch. Erledigt: `world.e2e.ts` liest den Strom eines echten Clients über den Daemon und prüft Flächen, Licht, Tönung und eine Änderung danach.
 3. Section-Renderer mit Licht und Tönung; die Launcher-Welt im Browser neben einem Screenshot aus dem Client. Erledigt: `Terrain` vernetzt die Sections des Stroms wie `ModelBlockRenderer` (Flächenmasken des Clients, Zufallsvarianten, Versätze, Tönungen), `Lighter` portiert `BlockModelLighter` (AO und weiches Licht, flaches Licht bei leuchtenden Blöcken), der Atlas hat den Rand des Clients um jedes Sprite. Eine Section kostet im Mittel 1,6 ms. `terrain.e2e.ts` vergleicht ein Bauwerk auf der Launcher-Welt mit dem Screenshot des Clients: 2 von 1,1 Millionen Pixeln weichen um mehr als 8 von 255 ab, im Mittel 0,01. `/watch?client=<Name>` in `apps/web` zeigt einen laufenden Client live (Vite leitet `/daemon` an den lokalen Daemon weiter). Den Blick spielt `Playback` weich ab: Jeder View trägt die Uhrzeit des Clients, der Browser läuft 120 ms hinterher und interpoliert Position, Yaw und Pitch zwischen zwei Views, egal wie gebündelt sie ankommen. Offen: Flüssigkeiten, Block-Entities wie Schilder und Truhen, Sortierung durchscheinender Flächen innerhalb einer Section, Meshing im Worker.
-4. Entities und Spieler, Folgen und Fliegen.
+4. Entities und Spieler. Plan: `Models`- und `Entities`-Frames im Kamera-Bundle aus den Submits des Clients (siehe Renderer), Entity-Shader im Browser, Interpolation der Teile-Posen zwischen Ticks wie beim Blick. Prüfung: ein Orakel-Test stellt Schwein, Zombie mit Rüstung, Rüstungsständer, Dorfbewohner und eine Truhe ohne KI auf und vergleicht Browser und Client-Screenshot pixelweise. Danach: gehaltene Items und Items am Boden (kommen als Item-Quads, `submitItem`), Spieler-Skins, Namensschilder (`submitNameTag`, braucht die Schrift aus dem JAR), Schatten, Feuer am Entity, Leinen.
 5. Spielen: Eingaben an den Client, Hotbar, Chat, Inventar; der Client rendert nicht mehr selbst.
 6. Welt-Spur in Aufnahmen, Replay im Browser mit Zeitleiste neben dem Game-Log.
 7. Erzeuger auf dem Server, wenn viele Games gleichzeitig zu sehen sein sollen.
 
 ## Offen
 
+Im Bild fehlt noch (Stand Schritt 3):
+
+- Entities, Block-Entities (Truhen, Schilder, Banner, Betten), Items am Boden und in der Hand, Spieler und ihre Skins, Namensschilder: Schritt 4.
+- Flüssigkeiten: Wasser und Lava mit Fließrichtung, Höhe pro Ecke und Tönung (Biome).
+- Animierte Texturen: Der Atlas kennt die `.mcmeta`-Animationen, der Renderer spielt sie noch nicht ab (Wasser, Lava, Feuer, Portale, Seegras).
+- Himmel: Sonne, Mond, Sterne, Wolken und die Himmelsfarbe über dem Horizont. Bisher füllt die Nebelfarbe den Hintergrund.
+- Wetter (Regen, Schnee, Gewitter) und Partikel.
+- Sortierung durchscheinender Flächen innerhalb einer Section (Wasser, Glas hintereinander).
+- Hand und gehaltenes Item in der Ich-Ansicht, Block-Umriss, Abbau-Animation.
+
+Technik:
+
+- Meshing in einem Worker-Pool statt im Haupt-Thread (heute 1,6 ms pro Section mit einem Budget von 6 ms pro Bild).
+- Der Kamera-Bot verliert `/spectate`, wenn der beobachtete Spieler neu verbindet oder die Dimension wechselt. Das Bundle sollte dem Ziel selbst wieder folgen.
+- Mehrere Zuschauer: Heute liest jeder Browser den Strom einzeln über den Daemon. Für viele Zuschauer verteilt ein Durable Object pro Game den Strom (siehe Deployment).
+- Ein Browser, der später einsteigt, bekommt den ganzen Strom seit dem Start des Clients. Besser: ein Schnappschuss des aktuellen Stands, danach die Änderungen.
+
+Entscheidungen:
+
 - Kosten und Ort der Clients beim Spielen (ein Prozess pro Spieler, nahe am Spieler für kurze Latenz): Minekube entscheidet.
-- Entity-Modelle aus dem Spielcode exportieren und ausliefern: Minekube entscheidet.
+- Entity-Modelle: Der geplante Weg exportiert nichts vorab, der laufende Client schickt die Geometrie im Weltstrom wie die Sections. Ob das so in Ordnung ist, wenn ein gehosteter Kamera-Client viele Zuschauer bedient: Minekube entscheidet.
 - Ob Browser ohne WebGPU einen WebGL2-Pfad bekommen: erst, wenn Zahlen zeigen, dass Spieler fehlen.
 - Ob der Games-Browser in diese App oder auf die Minekube-Website gehört (`apps/web/README.md`).
 - Replay im Spiel (wie Arcades `ReplayViewer`) bleibt möglich: Der Server kann aus dem Weltstrom Pakete für einen Zuschauer erzeugen.
