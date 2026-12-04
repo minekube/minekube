@@ -1,8 +1,8 @@
-# Live zuschauen im Browser
+# Zuschauen und spielen im Browser
 
 *Vorschlag, 4. Dezember 2026. Noch nicht entschieden. Bezug: [Craftless im Monorepo](craftless.md), [Game-Runtime](runtime.md).*
 
-Wer ein Minekube Game im Games-Browser findet, soll es sofort live im Browser sehen: die echte Welt mit den echten Texturen, flüssig, einem Spieler folgend oder frei fliegend. Dieselben Daten sind die Welt-Spur jeder Aufnahme, sodass ein Replay im Browser und die Devtools tickgenau dasselbe zeigen. Dieses Dokument hält fest, was wir von bestehenden Projekten lernen und wie die Teile zusammenpassen.
+Wer ein Minekube Game im Games-Browser findet, soll es sofort live im Browser sehen und ohne installiertes Minecraft mitspielen können: die echte Welt mit den echten Texturen, flüssig, einem Spieler folgend, frei fliegend oder selbst spielend. Über Minekube Connect gilt das für jeden erreichbaren Server, auch einen lokalen hinter dem Tunnel. Dieselben Daten sind die Welt-Spur jeder Aufnahme, sodass ein Replay im Browser und die Devtools tickgenau dasselbe zeigen. Dieses Dokument hält fest, was wir von bestehenden Projekten lernen und wie die Teile zusammenpassen.
 
 ## Was es schon gibt
 
@@ -40,6 +40,23 @@ Game-Server (Paper) ──Spielerpakete──▶ Kamera-Client (Fabric, Bundle i
 
 **Erzeuger, später: auf dem Server.** Für viele Server ohne zusätzlichen Prozess liest die Paper-Runtime den Schnappschuss über die stabile `ChunkSnapshot`-API und die Deltas aus den Paketen, die der Server ohnehin an Spieler schickt (Netty-Pipeline, wie ProtocolLib). Das braucht Server-Interna pro Version und kommt erst, wenn der Browser-Teil steht. Der Browser merkt den Unterschied nicht: Das Format ist dasselbe.
 
+## Im Browser spielen
+
+Drei Wege, ein Spiel im Browser spielbar zu machen:
+
+| Weg | Genauigkeit | Kosten pro Spieler | Bild |
+|---|---|---|---|
+| Client in JS nachbauen (minecraft-web-client) | Protokoll, Physik und Inventar nachgebaut; laut eigener Doku ungenau, Arbeit pro Version | keine | eigener Renderer |
+| Echten Client als Video streamen (Cloud-Gaming) | exakt | GPU und Video-Encoder | komprimiertes Video, Latenz bei jeder Bewegung |
+| **Echter Client ohne Bild, unser Renderer im Browser** | exakt: das echte Spiel spricht das Protokoll, simuliert Bewegung und Inventar | ein Client-Prozess ohne GPU | scharf, in Bildschirmauflösung, lokal gezeichnet |
+
+Wir nehmen den dritten Weg. Er ist derselbe Datenweg wie das Zuschauen: Zuschauen ist Spielen ohne Eingaben.
+
+- Der Daemon startet pro Spieler einen Client der Fabric-Runtime, der nicht rendert (generische Mechanik in der Runtime) und den Weltstrom aus seiner Sicht erzeugt.
+- Der Browser zeichnet den Strom und schickt Eingaben zurück: Tasten, Blickrichtung, Klicks, Hotbar, Chat. Die Blickrichtung wirkt sofort lokal; Bewegung kommt zunächst vom Client zurück (Latenz Browser zu Client), später mit lokaler Vorhersage und Abgleich.
+- Hotbar, Leben, Chat, Inventar und Container sind Effect-UI-Komponenten aus dem Zustand des Clients, mit den echten Item-Texturen.
+- Der Client verbindet sich mit jeder Adresse, auch mit lokalen Servern über einen Connect-Tunnel. Für Server im Online-Modus meldet sich der Spieler im Browser bei Microsoft an; das Token nutzt nur sein Client.
+
 ## Weltstrom
 
 Ein eigenes, versioniertes Format mit Effect Schema, binär übertragen (`HttpApiSchema.StreamUint8Array` aus dem Daemon), nicht das Minecraft-Protokoll. Der Browser bleibt so frei von Protokoll-Codecs pro Version; Blockstates reisen als Namen (`minecraft:oak_stairs[facing=north,half=bottom]`) und werden mit den Modellen aus demselben JAR aufgelöst.
@@ -68,10 +85,13 @@ Ein eigenes, versioniertes Format mit Effect Schema, binär übertragen (`HttpAp
 2. Weltstrom-Schema und Kamera-Bundle im Client; der Daemon reicht den Strom durch.
 3. Section-Renderer mit Licht und Tönung; die Launcher-Welt im Browser neben einem Screenshot aus dem Client.
 4. Entities und Spieler, Folgen und Fliegen.
-5. Welt-Spur in Aufnahmen, Replay im Browser mit Zeitleiste neben dem Game-Log.
-6. Erzeuger auf dem Server, wenn viele Games gleichzeitig zu sehen sein sollen.
+5. Spielen: Eingaben an den Client, Hotbar, Chat, Inventar; der Client rendert nicht mehr selbst.
+6. Welt-Spur in Aufnahmen, Replay im Browser mit Zeitleiste neben dem Game-Log.
+7. Erzeuger auf dem Server, wenn viele Games gleichzeitig zu sehen sein sollen.
 
 ## Offen
+
+- Kosten und Ort der Clients beim Spielen (ein Prozess pro Spieler, nahe am Spieler für kurze Latenz): Minekube entscheidet.
 
 - Entity-Modelle aus dem Spielcode exportieren und ausliefern: Minekube entscheidet.
 - Ob der Games-Browser in diese App oder auf die Minekube-Website gehört (`apps/web/README.md`).
