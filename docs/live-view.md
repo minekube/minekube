@@ -73,9 +73,11 @@ Ein eigenes Format mit Effect Schema (`packages/view/src/World.ts`), eine JSON-Z
 - `States`: neue Blockstates, fortlaufend nummeriert, mit den Fakten, die Licht und AO brauchen (Lichtemission, `solidRender`, `shadeBrightness`, volle Kollisionsform, ...).
 - `Section`: Blockstate-Nummern, pro Block die sichtbaren Flächen (`Block.shouldRenderFace` mit allen Ausnahmen wie Glas an Glas), Himmels- und Blocklicht aus dem Lichtspeicher des Clients, Tönungen (Biome, Rotstein) und Modell-Versätze. Einheitliche Arrays reisen als ein Eintrag. Im Mittel 1,3 KB pro Section, 0,35 ms Client-Zeit; die Kamera nimmt sich höchstens 4 ms pro Tick.
 - `Unload`: Section verlassen.
-- `View`: Position, Blick und die Matrizen des Clients.
-- `Look`: Lichtkarte, Nebel und Flächenhelligkeit, wenn sie sich ändern.
-- `Tick`: Spielzeit und Tageszeit; trennt die Ticks.
+- `View`: Position, Blick und die Matrizen des Clients, mit der Uhrzeit des Clients, wenn sie sich ändern.
+- `Look`: Lichtkarte, Nebel und Flächenhelligkeit, nur die geänderten Felder und nur, wenn sich dadurch ein Pixel der gesendeten Sections ändert. Das Flackern des Blocklichts würfelt der Client jeden Tick neu; es zählt nur, wenn in den Sections Blocklicht vorkommt.
+- `Tick`: Spielzeit und Tageszeit, einmal pro Sekunde; zeigt auch, dass der Client noch in einer Welt ist.
+
+In Ruhe, ohne Blocklicht in Sicht, schickt der Strom so nur den `Tick` pro Sekunde (unter 50 Bytes).
 - Später: Entities (erscheint, bewegt sich, Ausrüstung, verschwindet); in Aufnahmen alle paar Minuten ein voller Schnappschuss, damit Spulen nicht von vorn beginnt.
 
 ## Renderer

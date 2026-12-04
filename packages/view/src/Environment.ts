@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Schema, Struct } from "effect";
 
 /**
  * How the world looks right now, as the client works it out from game code: the lightmap inputs
@@ -49,6 +49,31 @@ export type Shades = typeof Shades.Type;
 
 export const Environment = Schema.Struct({ lightmap: Lightmap, fog: Fog, shades: Shades });
 export type Environment = typeof Environment.Type;
+
+/** Only the fields of an environment that changed. */
+export const Change = Schema.Struct({
+  lightmap: Schema.optionalKey(Lightmap.mapFields(Struct.map(Schema.optionalKey))),
+  fog: Schema.optionalKey(Fog.mapFields(Struct.map(Schema.optionalKey))),
+  shades: Schema.optionalKey(Shades.mapFields(Struct.map(Schema.optionalKey))),
+});
+export type Change = typeof Change.Type;
+
+/** `environment` with `change` applied. */
+export const apply = (environment: Environment, change: Change): Environment => ({
+  lightmap: { ...environment.lightmap, ...change.lightmap },
+  fog: { ...environment.fog, ...change.fog },
+  shades: { ...environment.shades, ...change.shades },
+});
+
+/** The fields of `next` that differ from `previous`, everything when there is none. */
+export const change = (previous: Environment | undefined, next: Environment): Change => {
+  const differing = <A extends object>(before: A | undefined, after: A): Partial<A> | undefined => {
+    const fields = Object.entries(after).filter(([name, value]) => before === undefined || JSON.stringify(before[name as keyof A]) !== JSON.stringify(value));
+    return fields.length === 0 ? undefined : (Object.fromEntries(fields) as Partial<A>);
+  };
+  const lightmap = differing(previous?.lightmap, next.lightmap), fog = differing(previous?.fog, next.fog), shades = differing(previous?.shades, next.shades);
+  return { ...(lightmap && { lightmap }), ...(fog && { fog }), ...(shades && { shades }) };
+};
 
 /**
  * The overworld at noon in clear weather with brightness at its default, as a 26.3 client reports

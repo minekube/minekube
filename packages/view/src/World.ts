@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { Environment } from "./Environment.ts";
+import * as Environment from "./Environment.ts";
 
 /**
  * The world stream: what a client sees, as the browser needs it to draw the same picture. A camera
@@ -90,10 +90,13 @@ export const View = Schema.TaggedStruct("View", {
 });
 export type View = typeof View.Type;
 
-/** The light, fog and face shading, when they change. */
-export const Look = Schema.TaggedStruct("Look", { environment: Environment });
+/**
+ * What changed in the light, fog and face shading, when it changes a pixel of the sections sent:
+ * only the fields that did. The first after `Hello` has them all.
+ */
+export const Look = Schema.TaggedStruct("Look", { change: Environment.Change });
 
-/** A game tick: the world's game time and time of day. */
+/** Once a second: the world's game time and time of day. Also says the client is still in a world. */
 export const Tick = Schema.TaggedStruct("Tick", { gameTime: Schema.Number, dayTime: Schema.Number });
 
 export const Frame = Schema.Union([Hello, States, Section, Unload, View, Look, Tick]);

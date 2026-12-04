@@ -1,6 +1,6 @@
 import { Client, Jvm, make } from "@minekube/client";
 import { Effect, Schedule, Schema } from "effect";
-import type * as Environment from "../src/Environment.ts";
+import * as Environment from "../src/Environment.ts";
 import * as World from "../src/World.ts";
 
 // The camera: writes what this client sees as the world stream (`src/World.ts`) to
@@ -141,13 +141,17 @@ export default make(Effect.gen(function* () {
   };
 
   // Waiting for a world, then following it.
-  const sent = new Set<string>();
+  /** Sections sent, with the highest block light in each. */
+  const sent = new Map<string, number>();
   /** Sections in the render distance nearest first, from the camera's section `around`. */
   let wanted: Array<readonly [number, number, number]> = [];
   let around = "";
   let age = 0;
   const dirty = new Set<string>();
   let lastView = "", lastLook = "";
+  /** The environment as the browser has it. */
+  let shown: Environment.Environment | undefined;
+  let ticks = 0;
   /** The world followed: a new one (another dimension, or joining again) starts the stream over. */
   let following: unknown = null;
 
@@ -176,6 +180,7 @@ export default make(Effect.gen(function* () {
       around = "";
       lastView = "";
       lastLook = "";
+      shown = undefined;
       write(World.Hello.make({ version: String(SharedConstants.getCurrentVersion().name()), dimension: String(level.dimension().identifier()), minY: level.getMinY(), height: level.getHeight() }));
     }
 
@@ -219,11 +224,17 @@ export default make(Effect.gen(function* () {
       },
       shades: { down: lighting.down(), up: lighting.up(), north: lighting.north(), south: lighting.south(), west: lighting.west(), east: lighting.east() },
     };
-    // The block light flicker changes every tick; a step of 1/255 in the lightmap is the least that shows.
-    const lookLine = JSON.stringify(environment, (_, value) => (typeof value === "number" ? Math.round(value * 255) : value));
+    // What the browser draws with: the lightmap texels of the block light levels in the sections
+    // sent (the flicker of block light changes every tick, but only where there is block light),
+    // the fog and the shades, to 1/255.
+    let blockLight = 0;
+    for (const highest of sent.values()) blockLight = Math.max(blockLight, highest);
+    const texels = Environment.lightmap(environment.lightmap).filter((_, at) => ((at >> 2) & 15) <= blockLight);
+    const lookLine = String(texels) + JSON.stringify([environment.fog, environment.shades], (_, value) => (typeof value === "number" ? Math.round(value * 255) : value));
     if (lookLine !== lastLook) {
       lastLook = lookLine;
-      write(World.Look.make({ environment }));
+      write(World.Look.make({ change: Environment.change(shown, environment) }));
+      shown = environment;
     }
 
     // Changed sections first, then new ones nearest to the camera, within the render distance.
@@ -247,7 +258,7 @@ export default make(Effect.gen(function* () {
       found.sort((a, b) => a[3] - b[3]);
       wanted = found.map(([x, y, z]) => [x, y, z] as const);
       // Sections the client let go of, or that left the render distance.
-      for (const k of sent) {
+      for (const k of sent.keys()) {
         const [x, y, z] = k.split(",").map(Number) as [number, number, number];
         if (Math.abs(x - cx) <= radius && Math.abs(z - cz) <= radius && level.getChunkSource().getChunk(x, z, ChunkStatus.FULL, false) !== null) continue;
         sent.delete(k);
@@ -267,10 +278,12 @@ export default make(Effect.gen(function* () {
       if (encoded === undefined) continue;
       if (pending.length > 0) write(World.States.make({ states: pending.splice(0) }));
       write(encoded);
-      sent.add(k);
+      let highest = 0;
+      for (const value of encoded.light) highest = Math.max(highest, value & 15);
+      sent.set(k, highest);
     }
     wanted = wanted.filter(([x, y, z]) => !sent.has(key(x, y, z)));
-    write(World.Tick.make({ gameTime: level.getGameTime(), dayTime: level.getOverworldClockTime() }));
+    if (ticks++ % 20 === 0) write(World.Tick.make({ gameTime: level.getGameTime(), dayTime: level.getOverworldClockTime() }));
   };
   // Every tick: what changed, then the lines to the file.
   return yield* Effect.gen(function* () {

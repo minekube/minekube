@@ -120,8 +120,9 @@ export const make = (assets: Assets.Assets, atlas: Atlas.Atlas, options: { reado
         playback.push(frame, performance.now());
         return;
       case "Look": {
-        const shadesChanged = JSON.stringify(frame.environment.shades) !== JSON.stringify(environment.shades);
-        environment = frame.environment;
+        const next = Environment.apply(environment, frame.change);
+        const shadesChanged = JSON.stringify(next.shades) !== JSON.stringify(environment.shades);
+        environment = next;
         if (shadesChanged) for (const section of sections.values()) dirty.set(key(section.x, section.y, section.z), [section.x, section.y, section.z]);
         return;
       }
