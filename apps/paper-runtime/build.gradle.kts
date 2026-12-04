@@ -20,6 +20,7 @@ val kotlinVersion = "2.4.10"
 sourceSets.main { kotlin.srcDir("../runtime-core/src/main/kotlin") }
 
 val typegen: SourceSet by sourceSets.creating
+typegen.kotlin.srcDir("../runtime-core/src/typegen/kotlin")
 
 dependencies {
     compileOnly(oldestPaperApi)
@@ -43,7 +44,7 @@ val typesOutput = rootProject.file("../../packages/paper/paper.d.ts")
 tasks.register<JavaExec>("generateTypes") {
     val classpath = typegen.runtimeClasspath
     this.classpath = classpath
-    mainClass.set("com.minekube.games.typegen.TypeGenKt")
+    mainClass.set("com.minekube.typegen.TypeGenKt")
     val scanned = Regex("^(paper-api|adventure-[a-z-]+|examination-api|brigadier|joml)-.*\\.jar$")
     argumentProviders.add(CommandLineArgumentProvider {
         listOf(typesOutput.absolutePath) + classpath.files.filter { scanned.matches(it.name) }.map { it.absolutePath }

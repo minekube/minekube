@@ -1,4 +1,4 @@
-package com.minekube.games.typegen
+package com.minekube.typegen
 
 import org.objectweb.asm.AnnotationVisitor
 import org.objectweb.asm.ClassReader

@@ -1,4 +1,4 @@
-package com.minekube.games.typegen
+package com.minekube.typegen
 
 import java.lang.reflect.AnnotatedElement
 import java.lang.reflect.AnnotatedType
@@ -32,10 +32,12 @@ fun main(args: Array<String>) {
     }.mapNotNull { name -> runCatching { Class.forName(name, false, loader) }.getOrNull() }
         .filter(::visible)
         .sortedBy { it.name }
-    val event = Class.forName("org.bukkit.event.Event", false, loader)
+    // Bukkit's events when the jars are Paper's; other APIs (the Minecraft client) have none to register.
+    val event = runCatching { Class.forName("org.bukkit.event.Event", false, loader) }.getOrNull()
     Files.createDirectories(output.parent)
     val generator = Generator(classes, event, Nullability(loader))
     Files.writeString(output, generator.render())
+    Files.writeString(output.resolveSibling("index.d.ts"), renderIndex(output.fileName.toString()))
     val schemas = output.resolveSibling("schemas.ts")
     Files.writeString(schemas, generator.renderSchemas())
     println("Wrote ${classes.size} classes to $output and their value schemas to $schemas")
@@ -55,7 +57,7 @@ private val reserved = setOf(
 
 private fun safe(name: String) = if (name in reserved) "${name}_" else name
 
-private class Generator(private val scanned: List<Class<*>>, private val event: Class<*>, private val nulls: Nullability) {
+private class Generator(private val scanned: List<Class<*>>, private val event: Class<*>?, private val nulls: Nullability) {
     // Games read and write their own files (recordings, saves) through the JDK, so these always get members.
     private val jdkRoots = listOf("java.nio.file.Files", "java.nio.file.Paths", "java.nio.file.StandardOpenOption", "java.io.File")
     private val expanded = linkedSetOf<Class<*>>().apply { addAll(scanned); addAll(jdkRoots.map(Class<*>::forName)) }
@@ -71,7 +73,7 @@ private class Generator(private val scanned: List<Class<*>>, private val event: 
      * Paper declares for them. Read from the fields' generic types, without initializing any class.
      */
     private val registries: Map<Class<*>, String> = scanned.firstOrNull { it.name == "io.papermc.paper.registry.RegistryKey" }
-        ?.declaredFields.orEmpty()
+        ?.declaredFields.orEmpty().sortedBy { it.name }
         .filter { Modifier.isStatic(it.modifiers) && Modifier.isPublic(it.modifiers) }
         .mapNotNull { field ->
             val argument = (field.genericType as? ParameterizedType)?.actualTypeArguments?.singleOrNull()
@@ -107,7 +109,7 @@ private class Generator(private val scanned: List<Class<*>>, private val event: 
         appendLine("export const Schemas = {")
         appendLine("  \"${uuid.name}\": Schema.String.check(Schema.isUUID()).pipe(Schema.brand(\"${uuid.name}\")),")
         for (type in enums) {
-            val constants = type.declaredFields.filter { it.isEnumConstant }.joinToString(", ") { "\"${it.name}\"" }
+            val constants = type.declaredFields.filter { it.isEnumConstant }.sortedBy { it.name }.joinToString(", ") { "\"${it.name}\"" }
             appendLine("  \"${type.name}\": Schema.Literals([$constants]),")
         }
         for (type in registries.keys) appendLine("  \"${type.name}\": Schema.String.check(Schema.isPattern(key)).pipe(Schema.brand(\"${type.name}\")),")
@@ -170,7 +172,7 @@ private class Generator(private val scanned: List<Class<*>>, private val event: 
     }
 
     /** As Bukkit decides it: the class or a superclass below `Event` declares a static `getHandlerList`. */
-    private fun registrableEvent(type: Class<*>): Boolean = event.isAssignableFrom(type) && type != event &&
+    private fun registrableEvent(type: Class<*>): Boolean = event != null && event.isAssignableFrom(type) && type != event &&
         generateSequence(type) { it.superclass }.takeWhile { it != event }
             .any { owner -> owner.declaredMethods.any { it.name == "getHandlerList" && Modifier.isStatic(it.modifiers) } }
 
@@ -271,13 +273,15 @@ private class Generator(private val scanned: List<Class<*>>, private val event: 
         out.append(deprecated(type)).append("  interface $name${params(type.typeParameters, emptySet())}$extends {\n")
         if (type.name == "java.util.List") out.append("    readonly [index: number]: E;\n    readonly length: number;\n")
 
-        for (field in type.fields.filter { !Modifier.isStatic(it.modifiers) && it.declaringClass == type }) {
+        // Reflection returns members in no fixed order; sort every list so the output is the same on every run.
+        for (field in type.fields.filter { !Modifier.isStatic(it.modifiers) && it.declaringClass == type }.sortedBy { it.name }) {
             out.append("    ${field.name}: ${type(field.genericType, classScope)};\n")
         }
         // Java inherits every overload; a TS member hides its base's overloads, so repeat them all.
         val declared = type.declaredMethods.filter { usable(it) && !Modifier.isStatic(it.modifiers) }.map { it.name }.toSortedSet()
         for (methodName in declared) {
             val overloads = type.methods.filter { it.name == methodName && usable(it) && !Modifier.isStatic(it.modifiers) }
+                .sortedWith(compareBy<Method>({ signature(it) }, { it.declaringClass != type }, { it.declaringClass.name }))
                 .distinctBy { it.parameterTypes.toList() }
             for (method in overloads) {
                 val scope = classScope + method.typeParameters.map { it.name }
@@ -291,22 +295,22 @@ private class Generator(private val scanned: List<Class<*>>, private val event: 
         out.append("    readonly class: \$java.lang.Class<${ref(type)}>;\n").also { roots += "java" }
         out.append("    [Symbol.hasInstance](value: unknown): value is ${ref(type)};\n")
         if (!type.isInterface && !Modifier.isAbstract(type.modifiers)) {
-            for (constructor in type.constructors) {
+            for (constructor in type.constructors.sortedBy(::signature)) {
                 val generics = params(type.typeParameters, classScope)
                 val instance = if (type.typeParameters.isEmpty()) ref(type) else "${ref(type)}<${type.typeParameters.joinToString(", ") { safe(it.name) }}>"
                 out.append(deprecated(constructor))
                 out.append("    new$generics(${parameterList(constructor, classScope)}): $instance;\n")
             }
         }
-        for (field in type.fields.filter { Modifier.isStatic(it.modifiers) && it.declaringClass == type }) {
+        for (field in type.fields.filter { Modifier.isStatic(it.modifiers) && it.declaringClass == type }.sortedBy { it.name }) {
             out.append(deprecated(field)).append("    readonly ${field.name}: ${type(field.genericType, emptySet())};\n")
         }
-        for (method in type.declaredMethods.filter { usable(it) && Modifier.isStatic(it.modifiers) }.sortedBy { it.name }) {
+        for (method in type.declaredMethods.filter { usable(it) && Modifier.isStatic(it.modifiers) }.sortedBy(::signature)) {
             val scope = method.typeParameters.map { it.name }.toSet()
             out.append(deprecated(method))
             out.append("    ${method.name}${params(method.typeParameters, scope)}(${parameterList(method, scope)}): ${returns(method, scope)};\n")
         }
-        for (nested in type.declaredClasses.filter { visible(it) && Modifier.isStatic(it.modifiers) || it.isInterface && visible(it) }) {
+        for (nested in type.declaredClasses.filter { visible(it) && Modifier.isStatic(it.modifiers) || it.isInterface && visible(it) }.sortedBy { it.name }) {
             out.append("    readonly ${nested.simpleName}: ${use(nested)}\$static;\n")
         }
         out.append("  }\n")
@@ -314,3 +318,30 @@ private class Generator(private val scanned: List<Class<*>>, private val event: 
     }
 }
 
+
+/** A method or constructor's name and erased parameter types: a total order for overloads. */
+private fun signature(member: Executable) = member.name + member.parameterTypes.joinToString(",", "(", ")") { it.typeName }
+
+/** The package entry: the GraalJS `Java` global, typed against the generated classes. */
+private fun renderIndex(declarations: String): String {
+    val dollar = '$'
+    return """
+        |// Generated by `generateTypes`. Do not edit.
+        |/// <reference path="./$declarations" />
+        |
+        |/** A Java array as GraalJS exposes it: indexable, with `length`, and iterable. */
+        |type JavaArray<T> = { readonly length: number; [index: number]: T } & Iterable<T>;
+        |
+        |/** The GraalJS `Java` global, typed against the generated classes. */
+        |declare const Java: {
+        |  /** Loads a class by binary name, such as `java.util.Map${dollar}Entry`, for its static members and constructors. */
+        |  type<const K extends keyof JavaClasses>(className: K): JavaClasses[K];
+        |  /** Creates a class that extends or implements `types`, with JS functions for its methods. */
+        |  extend(...types: ReadonlyArray<{ readonly class: unknown } | Record<string, (...args: any[]) => any>>): new (...args: any[]) => any;
+        |  /** Copies a Java collection or array into a JS array. */
+        |  from<T>(javaValue: Iterable<T> | JavaArray<T>): T[];
+        |  /** Copies a JS array into a Java array or collection of `className`. */
+        |  to(jsValue: ReadonlyArray<unknown>, className?: string): any;
+        |};
+        |""".trimMargin()
+}
