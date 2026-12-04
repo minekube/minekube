@@ -1,0 +1,5 @@
+{
+  "$schema": "./node_modules/@effect/tsgo/oxlint-schema.json",
+  "extends": ["./node_modules/@effect/tsgo/oxlint-presets/strict.json"],
+  "ignorePatterns": ["**/node_modules/**", "**/build/**", "**/dist/**", "**/coverage/**"]
+}

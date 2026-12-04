@@ -1,0 +1,16 @@
+{
+  "name": "@minekube/games-demo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "contract": "bun contract-cli.ts",
+    "replay": "bun src/replay-cli.ts"
+  },
+  "dependencies": {
+    "@effect/platform-bun": "catalog:",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@minekube/cli": "workspace:*"
+  }
+}

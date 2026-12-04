@@ -1,0 +1,18 @@
+{
+  "name": "@minekube/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "minekube": "./cli.ts",
+    "mk": "./cli.ts"
+  },
+  "exports": {
+    "./contract": "./contract.ts"
+  },
+  "dependencies": {
+    "@effect/platform-bun": "catalog:",
+    "effect": "catalog:",
+    "yaml": "2.9.1"
+  }
+}

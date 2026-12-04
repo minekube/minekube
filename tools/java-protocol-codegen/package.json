@@ -1,0 +1,9 @@
+{
+  "name": "minekube-java-protocol-codegen",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@effect/platform-bun": "catalog:",
+    "effect": "catalog:"
+  }
+}

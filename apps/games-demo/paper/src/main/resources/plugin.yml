@@ -1,0 +1,14 @@
+name: MinekubeGamesDemo
+version: '0.1.0'
+main: com.minekube.games.demo.GamesAdapter
+api-version: '1.21.11'
+permissions:
+  minekube.games.command:
+    description: Use the game command
+    default: true
+  minekube.games.admin:
+    description: Run administrative game commands
+    default: op
+libraries:
+  - 'org.graalvm.js:js-language:${graalVersion}'
+  - 'org.graalvm.truffle:truffle-runtime:${graalVersion}'

@@ -1,0 +1,8 @@
+name: MinekubeOpenCodeChat
+version: '0.1.0'
+main: com.minekube.opencode.OpenCodeChatPlugin
+api-version: '1.21.11'
+commands:
+  opencode:
+    description: Enter or leave the private OpenCode chat
+    usage: /opencode [leave]

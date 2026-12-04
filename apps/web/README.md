@@ -1,7 +1,9 @@
-# Web
+# Games web tools
 
-**Ownership:** Private monorepo. The Effect UI starter is already here. [Minekube Website](https://github.com/minekube/website) is the existing dashboard and the migration reference.
+This local Vite app hosts the Effect UI replay prototype. [Minekube Website](https://github.com/minekube/website) remains the public entry point and dashboard for Connect. A Games surface can be integrated there when it is ready.
 
-**Target:** TypeScript, Bun, Effect, and `effect/ui`, built with Vite and deployed by Alchemy. Serve public pages and hashed assets from Cloudflare Static Assets. Add server rendering where it makes a concrete difference. The dashboard owns the UI for accounts, organizations, endpoints, domains, and billing; write operations go through the Connect API.
+## Match replay
 
-**First slice:** Move one endpoint screen over with its authentication, permissions, and server-side behavior intact.
+Run `bun run dev` from the monorepo and choose **Open a match recording** on the home page (`/?view=replay`). Open a JSON file exported from the [Paper demo](../games-demo/README.md#eine-runde-als-regelspur-aufnehmen). Playback uses the recorded event intervals. Pause, step, or scrub to inspect the event, resulting game state, planned actions, and Paper acknowledgements.
+
+The viewer reads files locally and makes no game-server requests. It displays the rule trace; recreating the Minecraft world requires a separate world recording.

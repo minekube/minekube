@@ -8,5 +8,5 @@ export const Home = Html.component({
 }).make({
   init: () => undefined,
   update: {},
-  view: (h) => h.main(h.h1("Minekube")),
+  view: (h) => h.main(h.h1("Minekube"), h.a.attr("href", "/?view=replay").children("Open a match recording")),
 });

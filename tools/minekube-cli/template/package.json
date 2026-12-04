@@ -1,0 +1,20 @@
+{
+  "name": "minekube-game",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.4.4",
+  "scripts": {
+    "start": "bun src/game.ts",
+    "check": "effect-tsgo --tsrs-lint oxlint --type-aware --type-check ."
+  },
+  "dependencies": {
+    "effect": "4.2.0"
+  },
+  "devDependencies": {
+    "@effect/tsgo": "0.73.2",
+    "@types/bun": "1.4.5",
+    "oxlint": "1.94.0",
+    "tsrs": "7.1.0-beta.tsrs3",
+    "typescript": "7.0.2"
+  }
+}

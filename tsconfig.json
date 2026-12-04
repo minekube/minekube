@@ -11,5 +11,5 @@
     "skipLibCheck": true,
     "types": ["bun"]
   },
-  "include": ["apps/*/src/**/*.ts", "infra/**/*.ts"]
+  "include": ["apps/*/*.ts", "apps/*/src/**/*.ts", "infra/**/*.ts", "tools/**/*.ts"]
 }
