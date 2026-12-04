@@ -8,6 +8,7 @@ export * as Mesh from "./Mesh.ts";
 export * as Model from "./Model.ts";
 export * as Mojang from "./Mojang.ts";
 export * as Png from "./Png.ts";
+export * as Playback from "./Playback.ts";
 export * as Renderer from "./Renderer.ts";
 export * as Sprite from "./Sprite.ts";
 export * as Terrain from "./Terrain.ts";

@@ -5,7 +5,7 @@ import { simple } from "./Zip.ts";
 /**
  * Mojang's own metadata for a Minecraft version. Mojang serves it, and the client JAR it points to,
  * with `Access-Control-Allow-Origin: *`, so a browser reads them directly: nothing of Mojang's is
- * hosted or redistributed by us.
+ * hosted or redistributed by us. The browser keeps the JAR it downloaded.
  */
 
 export const manifestUrl = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
@@ -20,6 +20,8 @@ const Version = Schema.Struct({
 });
 
 export class UnknownVersion extends Data.TaggedError("UnknownVersion")<{ readonly version: string }> {}
+
+export class CorruptJar extends Data.TaggedError("CorruptJar")<{ readonly url: string; readonly sha1: string }> {}
 
 /** The client JAR of a Minecraft version: where it is, how big, and its SHA-1. */
 export interface ClientJar {
@@ -38,4 +40,34 @@ export const clientJar = Effect.fn("Mojang.clientJar")(function* (version?: stri
   if (entry === undefined) return yield* new UnknownVersion({ version: id });
   const meta = yield* http.get(entry.url).pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(Version)), simple);
   return { version: meta.id, ...meta.downloads.client } satisfies ClientJar;
+});
+
+/** Where the browser keeps client JARs, by URL: Mojang names each by its SHA-1, so one never changes. */
+const cacheName = "minecraft-client-jars";
+
+const sha1 = (bytes: Uint8Array) =>
+  Effect.promise(async () => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-1", bytes as Uint8Array<ArrayBuffer>)), (byte) => byte.toString(16).padStart(2, "0")).join(""));
+
+/**
+ * The bytes of a client JAR, checked against its SHA-1. A browser downloads it once and keeps it in
+ * its Cache Storage; elsewhere (Bun) it is downloaded each time.
+ */
+export const download = Effect.fn("Mojang.download")(function* (jar: ClientJar) {
+  const cache = typeof caches === "undefined" ? undefined : yield* Effect.promise(() => caches.open(cacheName));
+  const kept = cache === undefined ? undefined : yield* Effect.promise(() => cache.match(jar.url));
+  if (kept !== undefined) {
+    const bytes = new Uint8Array(yield* Effect.promise(() => kept.arrayBuffer()));
+    if ((yield* sha1(bytes)) === jar.sha1) return bytes;
+  }
+  const http = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
+  const bytes = new Uint8Array(yield* http.get(jar.url).pipe(Effect.flatMap((response) => response.arrayBuffer), simple));
+  if ((yield* sha1(bytes)) !== jar.sha1) return yield* new CorruptJar({ url: jar.url, sha1: jar.sha1 });
+  if (cache !== undefined) {
+    // Only the newest version is kept: a JAR is 40 MB.
+    yield* Effect.promise(async () => {
+      for (const request of await cache.keys()) await cache.delete(request);
+      await cache.put(jar.url, new Response(bytes as Uint8Array<ArrayBuffer>, { headers: { "content-type": "application/java-archive" } }));
+    });
+  }
+  return bytes;
 });

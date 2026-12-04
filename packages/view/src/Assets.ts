@@ -90,9 +90,8 @@ export const read = Effect.fn("Assets.read")(function* (archive: Zip.Archive, ve
   } satisfies Assets;
 });
 
-/** The assets of a Minecraft version (the latest release when omitted), straight from Mojang. */
+/** The assets of a Minecraft version (the latest release when omitted), from Mojang's client JAR. */
 export const load = Effect.fn("Assets.load")(function* (version?: string) {
   const jar = yield* Mojang.clientJar(version);
-  const archive = yield* Zip.open(jar.url, jar.size);
-  return yield* read(archive, jar.version);
+  return yield* read(yield* Zip.open(yield* Mojang.download(jar)), jar.version);
 });

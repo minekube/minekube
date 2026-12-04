@@ -9,7 +9,7 @@ let loaded: ReturnType<typeof Effect.runPromise<Effect.Success<typeof loadAssets
 const load = () => (loaded ??= Effect.runPromise(loadAssets));
 
 describe.skipIf(!hasJar)("assets from the 26.3 client JAR", () => {
-  test("are read with a handful of range requests", async () => {
+  test("are read from one download", async () => {
     const { assets, requests } = await load();
     expect(assets.blockstates.size).toBeGreaterThan(1000);
     expect(assets.models.size).toBeGreaterThan(2000);
@@ -17,13 +17,13 @@ describe.skipIf(!hasJar)("assets from the 26.3 client JAR", () => {
     expect(assets.sprites.has("entity/bell/bell_body")).toBe(true);
     expect(assets.sprites.get("block/water_still")?.mcmeta?.animation?.frametime).toBe(2);
     expect([...assets.colormaps.keys()].sort()).toEqual(["dry_foliage", "foliage", "grass"]);
-    expect(requests).toBeLessThan(30);
+    expect(requests).toBe(1);
   });
 
   test("sends only headers a browser allows without asking Mojang first (no CORS preflight)", async () => {
     const { headers } = await load();
-    // What Bun adds on its own (a browser sets these itself), and the single Range.
-    const allowed = new Set(["accept", "accept-encoding", "connection", "host", "user-agent", "range"]);
+    // What Bun adds on its own (a browser sets these itself).
+    const allowed = new Set(["accept", "accept-encoding", "connection", "host", "user-agent"]);
     expect([...headers].filter((name) => !allowed.has(name))).toEqual([]);
   });
 

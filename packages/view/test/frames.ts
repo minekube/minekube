@@ -85,7 +85,7 @@ export const compare = (client: Image, browser: Image): Comparison => {
 
 /**
  * The frame the browser page `entry` draws in headless Chrome at `window` size, on a transparent
- * background. The page is served with the local JAR (`/26.3.jar`, with ranges) and `routes`; it
+ * background. The page is served with the local JAR (`/26.3.jar`) and `routes`; it
  * sets its title to "drawn" once its frame is on screen, or to the error.
  */
 export const browserFrame = (entry: string, window: { readonly width: number; readonly height: number }, routes: Readonly<Record<string, () => Response>>) =>
@@ -103,10 +103,8 @@ export const browserFrame = (entry: string, window: { readonly width: number; re
           if (url.pathname === "/page.js") return new Response(script, { headers: { "content-type": "text/javascript" } });
           const route = routes[url.pathname];
           if (route !== undefined) return route();
-          const range = /^bytes=(\d+)-(\d+)$/.exec(request.headers.get("range") ?? "");
-          if (range === null) return new Response(request.method === "HEAD" ? null : file, { headers: { "content-length": String(file.size) } });
-          const start = Number(range[1]), end = Number(range[2]) + 1;
-          return new Response(file.slice(start, end), { status: 206, headers: { "content-range": `bytes ${start}-${end - 1}/${file.size}` } });
+          if (url.pathname === "/26.3.jar") return new Response(file);
+          return new Response(null, { status: 404 });
         },
       })),
       (server) => Effect.sync(() => server.stop(true)),

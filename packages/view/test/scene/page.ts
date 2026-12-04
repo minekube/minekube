@@ -43,9 +43,8 @@ const onFace = (quad: Model.Quad) => {
 const draw = Effect.gen(function* () {
   const json = <A>(url: string) => Effect.promise(() => fetch(url).then((response) => response.json() as Promise<A>));
   const scene = yield* json<Scene>("/scene.json");
-  const jar = new URL("/26.3.jar", location.href).href;
-  const size = Number((yield* Effect.promise(() => fetch(jar, { method: "HEAD" }))).headers.get("content-length"));
-  const assets = yield* Assets.read(yield* Zip.open(jar, size), "26.3");
+  const jar = new Uint8Array(yield* Effect.promise(() => fetch("/26.3.jar").then((response) => response.arrayBuffer())));
+  const assets = yield* Assets.read(yield* Zip.open(jar), "26.3");
   const atlas = Atlas.stitch(yield* Gallery.sprites(assets));
   const blocks = scene.blocks.map((reported) => {
     // Every property of the state, as the client has it.

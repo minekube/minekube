@@ -24,9 +24,8 @@ const draw = Effect.gen(function* () {
   const scene = JSON.parse(yield* fetched("/scene.json")) as Scene;
   const decode = Schema.decodeUnknownSync(World.FrameJson);
   const frames = (yield* fetched("/stream.ndjson")).split("\n").filter((line) => line !== "").map((line) => decode(line));
-  const jar = new URL("/26.3.jar", location.href).href;
-  const size = Number((yield* Effect.promise(() => fetch(jar, { method: "HEAD" }))).headers.get("content-length"));
-  const assets = yield* Assets.read(yield* Zip.open(jar, size), "26.3");
+  const jar = new Uint8Array(yield* Effect.promise(() => fetch("/26.3.jar").then((response) => response.arrayBuffer())));
+  const assets = yield* Assets.read(yield* Zip.open(jar), "26.3");
   const atlas = Atlas.stitch(yield* Gallery.sprites(assets));
   const terrain = Terrain.make(assets, atlas);
   for (const frame of frames) terrain.apply(frame);
