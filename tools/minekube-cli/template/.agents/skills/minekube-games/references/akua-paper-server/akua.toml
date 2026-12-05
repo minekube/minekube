@@ -1,0 +1,21 @@
+[package]
+name = "paper-server"
+version = "0.2.0"
+edition = "akua.dev/v1alpha1"
+
+[dependencies.gateway_api]
+# The Gateway API v1.4.1 HTTPRoute CRD (the version cilium-cni installs), as typed
+# schemas for the connect page's HTTPRoute; generated into .akua/crds/.
+git = "https://github.com/kubernetes-sigs/gateway-api"
+tag = "v1.4.1"
+crds = "config/crd/standard/gateway.networking.k8s.io_httproutes.yaml"
+
+[dependencies.k8s]
+# Typed Kubernetes schemas; switch versions with `akuapkg add k8s --k8s <version> --force`.
+oci = "oci://ghcr.io/kcl-lang/k8s"
+version = "1.35"
+
+[dependencies.minecraft]
+# The itzg minecraft chart; `akua pkg publish` embeds it in the Package.
+oci = "oci://ghcr.io/itzg/minecraft-server-charts/minecraft"
+version = "5.4.1"

@@ -43,3 +43,4 @@ Your game is TypeScript and Effect UI that runs inside a Paper server. The Minek
 - [references/testing.md](references/testing.md): Stories, `explore`, recordings and replays, devtools and MCP.
 - [references/dev-loop.md](references/dev-loop.md): the commands, the server log, and what each runtime message means.
 - [references/network.md](references/network.md): developing a network: the dev network (`mk server --network`) and its ports, how a save swaps the bundle, `Network.command`, `Network.event` and its `result`, threads.
+- [references/production.md](references/production.md): running the game on a real server: an Akua cluster, the `akua-paper-server/` Package as the starting point, making it yours, and where the game's bundle goes.
