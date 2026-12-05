@@ -99,7 +99,102 @@ export const Look = Schema.TaggedStruct("Look", { change: Environment.Change });
 /** Once a second: the world's game time and time of day. Also says the client is still in a world. */
 export const Tick = Schema.TaggedStruct("Tick", { gameTime: Schema.Number, dayTime: Schema.Number });
 
-export const Frame = Schema.Union([Hello, States, Section, Unload, View, Look, Tick]);
+/**
+ * A part of an entity model (`ModelPart`): its faces and the pose it starts from. Parts come in the
+ * order the client draws them, each after its parent.
+ */
+export const Part = Schema.Struct({
+  /** The parent's index in the model, -1 for the root. */
+  parent: Schema.Number,
+  /** `ModelPart.getInitialPose`: x, y, z (in pixels), xRot, yRot, zRot (radians), xScale, yScale, zScale. */
+  pose: Schema.Array(Schema.Number),
+  /**
+   * Its cubes' faces (`ModelPart.Polygon`), 32-bit floats, little-endian: the normal, then four
+   * corners of x, y, z (in pixels) and u, v (as a fraction of the texture).
+   */
+  faces: Schema.Uint8ArrayFromBase64,
+});
+export type Part = typeof Part.Type;
+
+/** An entity model's geometry (the tree of a `ModelPart` root), sent once. */
+export const Model = Schema.Struct({ parts: Schema.Array(Part) });
+export type Model = typeof Model.Type;
+
+/** One side of a `BlendFunction`: factors and operation by their client names (`SRC_ALPHA`, `ADD`). */
+export const Blend = Schema.Tuple([Schema.String, Schema.String, Schema.String]);
+
+/**
+ * How the client draws a submitted model (`RenderType` and its `RenderPipeline`): the texture, the
+ * shader and its defines, culling, blending, depth, and the layering transform the client applies
+ * to the model-view matrix, as a matrix (column-major).
+ */
+export const RenderType = Schema.Struct({
+  name: Schema.String,
+  /** `Sampler0`: a texture (`minecraft:textures/entity/pig/pig_temperate.png`) or a sprite atlas. */
+  texture: Schema.NullOr(Schema.String),
+  /** The vertex shader, `minecraft:core/entity`. */
+  shader: Schema.String,
+  defines: Schema.Record(Schema.String, Schema.String),
+  flags: Schema.Array(Schema.String),
+  cull: Schema.Boolean,
+  blend: Schema.NullOr(Schema.Struct({ color: Blend, alpha: Blend })),
+  /** `CompareOp` by name, `GREATER_THAN_OR_EQUAL`: the client's depth is reversed too. */
+  depthTest: Schema.NullOr(Schema.String),
+  depthWrite: Schema.Boolean,
+  depthBias: Schema.Tuple([Schema.Number, Schema.Number]),
+  lightmap: Schema.Boolean,
+  overlay: Schema.Boolean,
+  layering: Schema.Array(Schema.Number),
+});
+export type RenderType = typeof RenderType.Type;
+
+/** New entity models and render types, each numbered in order of appearance from 0, like `States`. */
+export const Models = Schema.TaggedStruct("Models", { models: Schema.Array(Model), renderTypes: Schema.Array(RenderType) });
+
+/**
+ * One model an entity's renderer submitted (`ModelFeatureRenderer.Submit`), after `setupAnim`.
+ * Its pose is relative to the entity's position.
+ */
+export const Submit = Schema.Struct({
+  model: Schema.Number,
+  renderType: Schema.Number,
+  /** The sprite of the render type's atlas the model is drawn with (`minecraft:entity/chest/normal`). */
+  sprite: Schema.optionalKey(Schema.String),
+  /** `PoseStack.Pose`: the matrix (column-major, 16) and the normal matrix (9). */
+  pose: Schema.Array(Schema.Number),
+  normal: Schema.Array(Schema.Number),
+  /** Packed light coordinates, as sections have them per block: block light times 16, sky light times 16 shifted by 16. */
+  light: Schema.Number,
+  /** The color of the client's overlay texture at the submit's overlay coordinates (0xAARRGGBB): red when hurt. */
+  overlay: Schema.Number,
+  /** The tint (0xAARRGGBB), -1 for none. */
+  tint: Schema.Number,
+  /** Parts away from their initial pose: index, then the nine numbers of `Part.pose`. */
+  poses: Schema.Array(Schema.Array(Schema.Number)),
+  /** Parts not drawn with their children (`visible` false). */
+  hidden: Schema.Array(Schema.Number),
+  /** Parts whose own cubes are not drawn, only their children's (`skipDraw`). */
+  skipped: Schema.Array(Schema.Number),
+});
+export type Submit = typeof Submit.Type;
+
+/** An entity or block entity as the client would draw it this tick. */
+export const Entity = Schema.Struct({
+  /** `e<entity id>`, or `b<x>,<y>,<z>` for a block entity. */
+  id: Schema.String,
+  position: Schema.Tuple([Schema.Number, Schema.Number, Schema.Number]),
+  submits: Schema.Array(Submit),
+});
+export type Entity = typeof Entity.Type;
+
+/**
+ * The entities that changed this tick, whole, and the ones gone. `time` is the client's clock in
+ * milliseconds, as in `View`, so the browser moves them smoothly between ticks.
+ */
+export const Entities = Schema.TaggedStruct("Entities", { time: Schema.Number, entities: Schema.Array(Entity), removed: Schema.Array(Schema.String) });
+export type Entities = typeof Entities.Type;
+
+export const Frame = Schema.Union([Hello, States, Section, Unload, View, Look, Tick, Models, Entities]);
 export type Frame = typeof Frame.Type;
 
 /** One frame as a line of the stream. */

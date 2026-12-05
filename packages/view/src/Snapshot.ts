@@ -1,7 +1,8 @@
 /**
  * What a viewer who joins a world stream late needs, kept from the frames so far: the last
- * `Hello`, every `States` since, the current version of every section, the light, fog and shades
- * merged from every `Look`, the last `View` and `Tick`. `lines()` replays it as frames of the
+ * `Hello`, every `States` and `Models` since, the current version of every section, the light, fog
+ * and shades merged from every `Look`, the last `View` and `Tick`, and every entity there is now
+ * as one `Entities`. `lines()` replays it as frames of the
  * stream, so a viewer who reads them and then the live frames sees what one who read from the start
  * does. Works on the lines as they travel, reading only what it must of each.
  */
@@ -17,24 +18,46 @@ type Group = Record<string, unknown>;
 export const make = (): Snapshot => {
   let hello: string | undefined;
   let states: Array<string> = [];
+  let models: Array<string> = [];
   const sections = new Map<string, string>();
+  const entities = new Map<string, unknown>();
+  let entitiesTime = 0;
   let look: Record<string, Group> = {};
   let view: string | undefined;
   let tick: string | undefined;
 
   const add = (line: string) => {
-    const frame = JSON.parse(line) as { readonly _tag: string; readonly x?: number; readonly y?: number; readonly z?: number; readonly change?: Record<string, Group> };
+    const frame = JSON.parse(line) as {
+      readonly _tag: string;
+      readonly x?: number;
+      readonly y?: number;
+      readonly z?: number;
+      readonly change?: Record<string, Group>;
+      readonly time?: number;
+      readonly entities?: ReadonlyArray<{ readonly id: string }>;
+      readonly removed?: ReadonlyArray<string>;
+    };
     switch (frame._tag) {
       case "Hello":
         hello = line;
         states = [];
+        models = [];
         sections.clear();
+        entities.clear();
         look = {};
         view = undefined;
         tick = undefined;
         return;
       case "States":
         states.push(line);
+        return;
+      case "Models":
+        models.push(line);
+        return;
+      case "Entities":
+        for (const entity of frame.entities ?? []) entities.set(entity.id, entity);
+        for (const id of frame.removed ?? []) entities.delete(id);
+        entitiesTime = frame.time ?? entitiesTime;
         return;
       case "Section":
         sections.set(`${frame.x},${frame.y},${frame.z}`, line);
@@ -58,9 +81,11 @@ export const make = (): Snapshot => {
     hello === undefined ? [] : [
       hello,
       ...states,
+      ...models,
       ...sections.values(),
       ...(Object.keys(look).length === 0 ? [] : [JSON.stringify({ _tag: "Look", change: look })]),
       ...(view === undefined ? [] : [view]),
+      ...(entities.size === 0 ? [] : [JSON.stringify({ _tag: "Entities", time: entitiesTime, entities: [...entities.values()], removed: [] })]),
       ...(tick === undefined ? [] : [tick]),
     ];
 

@@ -3,7 +3,8 @@ import { Schema, Struct } from "effect";
 /**
  * How the world looks right now, as the client works it out from game code: the lightmap inputs
  * (`LightmapRenderState`, from the time of day, the dimension and effects), the fog (`FogData`),
- * and the brightness of faces by direction (`CardinalLighting` of the dimension). The browser
+ * the brightness of faces by direction (`CardinalLighting` of the dimension), and the two lights
+ * entities are lit by (`Lighting`, also by dimension). The browser
  * never computes these; the client sends them in the world stream.
  */
 
@@ -47,7 +48,11 @@ export const Shades = Schema.Struct({
 });
 export type Shades = typeof Shades.Type;
 
-export const Environment = Schema.Struct({ lightmap: Lightmap, fog: Fog, shades: Shades });
+/** The `Lighting` uniform the client draws entities in the world with: two directions, toward the light. */
+export const Lights = Schema.Struct({ light0: Vector3, light1: Vector3 });
+export type Lights = typeof Lights.Type;
+
+export const Environment = Schema.Struct({ lightmap: Lightmap, fog: Fog, shades: Shades, lights: Lights });
 export type Environment = typeof Environment.Type;
 
 /** Only the fields of an environment that changed. */
@@ -55,6 +60,7 @@ export const Change = Schema.Struct({
   lightmap: Schema.optionalKey(Lightmap.mapFields(Struct.map(Schema.optionalKey))),
   fog: Schema.optionalKey(Fog.mapFields(Struct.map(Schema.optionalKey))),
   shades: Schema.optionalKey(Shades.mapFields(Struct.map(Schema.optionalKey))),
+  lights: Schema.optionalKey(Lights.mapFields(Struct.map(Schema.optionalKey))),
 });
 export type Change = typeof Change.Type;
 
@@ -63,6 +69,7 @@ export const apply = (environment: Environment, change: Change): Environment => 
   lightmap: { ...environment.lightmap, ...change.lightmap },
   fog: { ...environment.fog, ...change.fog },
   shades: { ...environment.shades, ...change.shades },
+  lights: { ...environment.lights, ...change.lights },
 });
 
 /** The fields of `next` that differ from `previous`, everything when there is none. */
@@ -72,7 +79,8 @@ export const change = (previous: Environment | undefined, next: Environment): Ch
     return fields.length === 0 ? undefined : (Object.fromEntries(fields) as Partial<A>);
   };
   const lightmap = differing(previous?.lightmap, next.lightmap), fog = differing(previous?.fog, next.fog), shades = differing(previous?.shades, next.shades);
-  return { ...(lightmap && { lightmap }), ...(fog && { fog }), ...(shades && { shades }) };
+  const lights = differing(previous?.lights, next.lights);
+  return { ...(lightmap && { lightmap }), ...(fog && { fog }), ...(shades && { shades }), ...(lights && { lights }) };
 };
 
 /**
@@ -104,6 +112,7 @@ export const noon: Environment = {
     cloudEnd: 2048,
   },
   shades: { down: 0.5, up: 1, north: 0.8, south: 0.8, west: 0.6, east: 0.6 },
+  lights: { light0: [0.16169041395187378, 0.8084520697593689, -0.5659164190292358], light1: [-0.16169041395187378, 0.8084520697593689, 0.5659164190292358] },
 };
 
 const f = Math.fround;

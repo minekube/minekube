@@ -2,11 +2,13 @@ import { Client, Jvm, make } from "@minekube/client";
 import { Effect, Schedule, Schema } from "effect";
 import * as Environment from "../src/Environment.ts";
 import * as World from "../src/World.ts";
+import * as Entities from "./entities.ts";
 
 // The camera: writes what this client sees as the world stream (`src/World.ts`) to
 // `<game directory>/minekube/world/stream.ndjson`, for the daemon to pass to browsers. Sections go
 // out nearest first, as many as a few milliseconds of each tick allow, and again whenever the
-// client draws them again; the view every tick it moves; light and fog when they change.
+// client draws them again; the view every tick it moves; light and fog when they change; entities
+// and block entities every tick they change (`entities.ts`).
 // Everything it reports, the client works out with its own code.
 const Files = Java.type("java.nio.file.Files");
 const StandardOpenOption = Java.type("java.nio.file.StandardOpenOption");
@@ -48,9 +50,10 @@ export default make(Effect.gen(function* () {
   const write = (frame: World.Frame) => lines.push(`${encode(frame)}\n`);
 
   // Block states by number, in order of first appearance.
-  const numbers = new Map<unknown, number>();
-  const tinted = new Map<unknown, number>();
-  const pending: Array<World.StateFacts> = [];
+  let numbers = new Map<unknown, number>();
+  let tinted = new Map<unknown, number>();
+  let pending: Array<World.StateFacts> = [];
+  const entities = Entities.make(minecraft);
   const colors = minecraft.getBlockColors();
   const number = (state: $net.minecraft.world.level.block.state.BlockState, level: $net.minecraft.client.multiplayer.ClientLevel, pos: $net.minecraft.core.BlockPos) => {
     let known = numbers.get(state);
@@ -101,6 +104,8 @@ export default make(Effect.gen(function* () {
     const light = new Uint8Array(4096);
     const tints: Array<Array<number>> = [];
     const offsets: Array<Array<number>> = [];
+    const blockEntities = [...chunk.getBlockEntities().values()].filter((blockEntity) => blockEntity.getBlockPos().getY() >> 4 === sy);
+    entities.section(key(sx, sy, sz), blockEntities);
     const pos = new BlockPos.MutableBlockPos();
     const neighbor = new BlockPos.MutableBlockPos();
     const air = states.hasOnlyAir();
@@ -181,6 +186,11 @@ export default make(Effect.gen(function* () {
       lastView = "";
       lastLook = "";
       shown = undefined;
+      // The browser forgets every state and model with the world.
+      numbers = new Map();
+      tinted = new Map();
+      pending = [];
+      entities.clear();
       write(World.Hello.make({ version: String(SharedConstants.getCurrentVersion().name()), dimension: String(level.dimension().identifier()), minY: level.getMinY(), height: level.getHeight() }));
     }
 
@@ -223,6 +233,7 @@ export default make(Effect.gen(function* () {
         cloudEnd: fog.cloudEnd,
       },
       shades: { down: lighting.down(), up: lighting.up(), north: lighting.north(), south: lighting.south(), west: lighting.west(), east: lighting.east() },
+      lights: Entities.lights(level),
     };
     // What the browser draws with: the lightmap texels of the block light levels in the sections
     // sent (the flicker of block light changes every tick, but only where there is block light),
@@ -230,7 +241,7 @@ export default make(Effect.gen(function* () {
     let blockLight = 0;
     for (const highest of sent.values()) blockLight = Math.max(blockLight, highest);
     const texels = Environment.lightmap(environment.lightmap).filter((_, at) => ((at >> 2) & 15) <= blockLight);
-    const lookLine = String(texels) + JSON.stringify([environment.fog, environment.shades], (_, value) => (typeof value === "number" ? Math.round(value * 255) : value));
+    const lookLine = String(texels) + JSON.stringify([environment.fog, environment.shades, environment.lights], (_, value) => (typeof value === "number" ? Math.round(value * 255) : value));
     if (lookLine !== lastLook) {
       lastLook = lookLine;
       write(World.Look.make({ change: Environment.change(shown, environment) }));
@@ -263,6 +274,7 @@ export default make(Effect.gen(function* () {
         if (Math.abs(x - cx) <= radius && Math.abs(z - cz) <= radius && level.getChunkSource().getChunk(x, z, ChunkStatus.FULL, false) !== null) continue;
         sent.delete(k);
         dirty.delete(k);
+        entities.unload(k);
         write(World.Unload.make({ x, y, z }));
       }
     }
@@ -283,6 +295,7 @@ export default make(Effect.gen(function* () {
       sent.set(k, highest);
     }
     wanted = wanted.filter(([x, y, z]) => !sent.has(key(x, y, z)));
+    for (const frame of entities.tick(level, camera, Date.now())) write(frame);
     if (ticks++ % 20 === 0) write(World.Tick.make({ gameTime: level.getGameTime(), dayTime: level.getOverworldClockTime() }));
   };
   // Every tick: what changed, then the lines to the file.
