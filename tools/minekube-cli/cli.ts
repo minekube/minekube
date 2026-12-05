@@ -124,10 +124,11 @@ const init = Command.make("init", {
     const servers = parts.map((part) => part === "game" ? "`mk server`" : "`mk server --network`").join(" and ");
     const source = current._tag === "Checkout" ? "this checkout" : `build ${current.manifest.build}`;
     const missing = parts.filter((part) => !copied.includes(partTypes[part].types));
-    yield* Console.log(`Created ${destination} (${parts.join(" and ")}) with the Minekube SDK from ${source}. Run \`bun run check\` and \`bun test\` there, and \`mk dev .\` with ${servers} running to play it.`);
-    if (missing.length > 0) {
-      yield* Console.log(`It has no ${missing.map((part) => partTypes[part].name).join(" and ")} types yet: ${servers} write${missing.length > 1 ? "" : "s"} them when ${missing.length > 1 ? "they start" : "it starts"}, and \`mk dev .\` copies them into types/.`);
-    }
+    yield* Console.log(`Created ${destination} (${parts.join(" and ")}) with the Minekube SDK from ${source}.`);
+    yield* Console.log(missing.length === 0
+      ? `Run \`bun run check\` and \`bun test\` there, and \`mk dev .\` with ${servers} running to play it.`
+      // The platform types come from the servers, so a project made from a release checks once one ran.
+      : `Start ${servers}, then run \`mk dev .\` there: it installs the ${parts.join(" and ")} and copies the ${missing.map((part) => partTypes[part].name).join(" and ")} types the server${missing.length > 1 ? "s write" : " writes"} into types/. From then on \`bun run check\` and \`bun test\` work.`);
   }).pipe(Effect.scoped),
 ).pipe(Command.withDescription("Create a standalone Effect project in a new directory: a game, a network, or both."));
 

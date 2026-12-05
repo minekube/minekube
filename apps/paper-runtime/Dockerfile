@@ -1,3 +1,5 @@
+# check=skip=InvalidDefaultArgInFrom
+# (GRAALVM has no default on purpose: CI passes the version the distribution's manifest pins.)
 # Paper with the Minekube runtime, ghcr.io/minekube/minekube-paper: the pinned Paper build and the runtime jar of
 # one distribution (`bun run dist`), on the GraalVM that distribution pins. CI (`paper-image` in ci.yml) builds it
 # with a context holding `paper.jar` and `minekube-paper-runtime.jar`. Nothing in it is specific to one server:

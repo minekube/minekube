@@ -73,6 +73,9 @@ jobs:
           key: ${{ matrix.target }}
       - if: matrix.zig
         uses: astral-sh/setup-uv@v10.4.2
+        # Only for uvx below; there is nothing of ours to cache.
+        with:
+          enable-cache: false
       - if: matrix.zig
         run: uvx cargo-zigbuild zigbuild --profile dist --locked -p connector --lib --target ${{ matrix.target }}.2.17
       - if: ${{ !matrix.zig }}
