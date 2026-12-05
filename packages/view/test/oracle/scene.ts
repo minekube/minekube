@@ -1,11 +1,12 @@
 import { Client, Jvm, make } from "@minekube/client";
 import { Effect, Schedule } from "effect";
+import { lights } from "../../camera/entities.ts";
 
 // A screenshot from the client and everything it drew it with, for `scene.e2e.ts` to draw the same
 // frame in the browser and compare. The test places blocks and the camera through the server, then
 // writes `<game directory>/minekube/oracle/scene-request.json`; this bundle waits until every
 // section around is drawn and writes `scene.png` (the client's own screenshot) and `scene.json`:
-// the camera, the lightmap and fog state, the face shading, and for each block the test names its
+// the camera, the lightmap and fog state, the face shading, the entity lights, and for each block the test names its
 // tint and light, as the client works them out. Runs in a client by `scene.e2e.ts`, never by players.
 const Files = Java.type("java.nio.file.Files");
 const Screenshot = Java.type("net.minecraft.client.Screenshot");
@@ -32,12 +33,14 @@ export default make(Effect.gen(function* () {
   const request = directory.resolve("scene-request.json");
 
   // The same picture on every machine: no GUI, no view bobbing, no clouds, 70 degrees. FOV effects
-  // stay: the browser takes the projection the client used.
+  // stay: the browser takes the projection the client used. No entity shadows: the browser draws
+  // none yet.
   const options = minecraft.options;
   if (!minecraft.gui.hud.isHidden()) minecraft.gui.hud.toggle();
   options.bobView().set(false as never);
   options.fov().set(70 as never);
   options.cloudStatus().set(CloudStatus.OFF);
+  options.entityShadows().set(false as never);
 
   const asked = yield* Effect.gen(function* () {
     if (!Files.exists(request)) return yield* Effect.fail("no request yet");
@@ -77,10 +80,13 @@ export default make(Effect.gen(function* () {
     };
   });
 
+  // The client's clock when it drew the screenshot, to pose entities from the stream as they were.
+  const time = Date.now();
   yield* Effect.callback<void>((resume) => {
     Screenshot.grab(minecraft.gameDirectory, "scene.png", minecraft.gameRenderer.mainRenderTarget(), 1, () => resume(Effect.void));
   });
   const scene = {
+    time,
     window: { width: window.getWidth(), height: window.getHeight() },
     camera: {
       position: [camera.pos.x, camera.pos.y, camera.pos.z],
@@ -111,6 +117,7 @@ export default make(Effect.gen(function* () {
       cloudEnd: fog.cloudEnd,
     },
     shades: { down: lighting.down(), up: lighting.up(), north: lighting.north(), south: lighting.south(), west: lighting.west(), east: lighting.east() },
+    lights: lights(level),
     blocks,
   };
   const temporary = directory.resolve("scene.json.tmp");

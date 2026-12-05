@@ -1,0 +1,128 @@
+// The browser draws entities like the client: a real client runs the camera bundle
+// (`camera/camera.ts`) and the screenshot oracle (`oracle/scene.ts`) on the dev server and looks at
+// a pig, a zombie in armor, an armor stand, a villager and a chest on the launcher world's grass in
+// daylight. The server's ticks are frozen while it takes the screenshot, so the client draws every
+// entity at the end of a tick, as the camera streams them. Headless Chrome builds the same frame
+// from the stream with `@minekube/view` and draws it twice: whole, and without the entities. Pixels
+// where the entities show (the two differ) are compared; `.dev/view/entities-diff.png` shows client,
+// browser and difference side by side. Run with `bun run test:e2e`; needs the dev server, Java 25
+// and Google Chrome.
+import { BunServices } from "@effect/platform-bun";
+import { defaultServer } from "@minekube/cli/dev";
+import { rcon } from "@minekube/cli/rcon";
+import { readProperties } from "@minekube/cli/server";
+import { expect, test } from "bun:test";
+import { Console, Effect, FileSystem, Path, Schedule } from "effect";
+import * as Png from "../src/Png.ts";
+import { client, daemon } from "./client.ts";
+import { browserFrame, compare, encode, hasChrome } from "./frames.ts";
+
+/** Still, silent, unhurt and facing the camera (north): the same picture every time. */
+const still = "Tags:[\"view_test\"],NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,Rotation:[180f,0f]";
+const armor = (slot: string, item: string, extra = "") => `${slot}:{id:"minecraft:${item}",count:1${extra}}`;
+
+/** South of the camera, on the grass (y -61) east of spawn. */
+const scene = [
+  `summon minecraft:pig 50.5 -60 52.5 {${still}}`,
+  `summon minecraft:zombie 52.5 -60 52.5 {${still},equipment:{${[
+    armor("head", "iron_helmet"),
+    armor("chest", "diamond_chestplate"),
+    armor("legs", "leather_leggings", `,components:{"minecraft:dyed_color":11546150}`),
+    armor("feet", "golden_boots"),
+  ].join(",")}}}`,
+  `summon minecraft:armor_stand 54.5 -60 52.5 {${still},ShowArms:1b}`,
+  `summon minecraft:villager 56.5 -60 52.5 {${still},VillagerData:{type:"minecraft:plains",profession:"minecraft:farmer",level:2}}`,
+  "setblock 58 -60 52 minecraft:chest[facing=north]",
+];
+
+test.skipIf(!hasChrome)("the browser draws the client's entities from its stream", () =>
+  Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const server = yield* defaultServer;
+    const properties = yield* readProperties(server);
+    const send = (line: string) => rcon({ host: "127.0.0.1", port: Number(properties.get("rcon.port")), password: properties.get("rcon.password") ?? "" }, line);
+    const { directory, oracle, ready } = yield* client("Entities", ["camera/camera.ts", "test/oracle/scene.ts"]);
+    yield* fs.remove(path.join(oracle, "scene.json"), { force: true });
+    yield* fs.remove(path.join(oracle, "scene-request.json"), { force: true });
+    yield* send("list").pipe(Effect.filterOrFail((list) => list.includes("Entities")), Effect.retry({ times: 240, schedule: Schedule.spaced("1 second") }));
+    const time = Number(/is at (\d+)/.exec(yield* send("time query day"))?.[1] ?? "1000");
+    yield* Effect.addFinalizer(() => Effect.ignore(send(`time set ${time}`)));
+    const clear = Effect.gen(function* () {
+      yield* send("kill @e[tag=view_test]");
+      yield* send("setblock 58 -60 52 minecraft:air");
+    });
+    yield* Effect.addFinalizer(() => Effect.ignore(clear));
+    // A zombie needs a difficulty other than peaceful.
+    const difficulty = /The difficulty is (\w+)/.exec(yield* send("difficulty"))?.[1]?.toLowerCase() ?? "easy";
+    yield* Effect.addFinalizer(() => Effect.ignore(send(`difficulty ${difficulty}`)));
+    if (difficulty === "peaceful") yield* send("difficulty easy");
+    yield* send("gamemode spectator Entities");
+    yield* send("time set noon");
+    yield* send("weather clear");
+    yield* clear;
+    for (const line of scene) {
+      const reply = yield* send(line);
+      if (!/Summoned|Changed/.test(reply)) return yield* Effect.die(new Error(`${line}: ${reply}`));
+    }
+    yield* send("tp Entities 54.5 -58.2 47.5 0 15");
+    yield* Effect.sleep("3 seconds");
+    // Frozen, the client draws every entity at the end of its last tick, without moving it.
+    yield* Effect.addFinalizer(() => Effect.ignore(send("tick unfreeze")));
+    // Slimes spawn on the flat world and hop around, leaving particles, and items lie around; the
+    // browser draws neither yet. Into the void with the slimes, which removes them without
+    // splitting them here, and a moment for their particles to fade.
+    yield* send("tp @e[type=minecraft:slime,x=54,y=-60,z=52,distance=..64] 54 -300 52");
+    yield* send("kill @e[type=minecraft:item,x=54,y=-60,z=52,distance=..64]");
+    yield* Effect.sleep("1500 millis");
+    yield* send("tick freeze");
+    yield* Effect.sleep("1 second");
+    yield* fs.writeFileString(path.join(oracle, "scene-request.json"), JSON.stringify({ blocks: [] }));
+    yield* ready("scene.json", "2 minutes");
+    yield* send("tick unfreeze");
+    const report = JSON.parse(yield* fs.readFileString(path.join(oracle, "scene.json")));
+    const screenshot = yield* Png.decode(yield* fs.readFile(path.join(directory, "screenshots/scene.png")));
+
+    // The stream, once the camera sent every section in view: no new section for three seconds.
+    const file = path.join(directory, "minekube/world/stream.ndjson");
+    const sections = Effect.map(fs.readFileString(file), (text) => text.split("\n").filter((line) => line.startsWith(`{"_tag":"Section"`)).length);
+    let last = -1;
+    yield* Effect.gen(function* () {
+      const now = yield* sections;
+      const settled = now === last;
+      last = now;
+      if (!settled) return yield* Effect.fail("still sending");
+    }).pipe(Effect.retry(Schedule.spaced("3 seconds")), Effect.timeout("2 minutes"));
+    const stream = yield* fs.readFileString(file);
+    const lines = stream.split("\n");
+    const models = lines.filter((line) => line.startsWith(`{"_tag":"Models"`)).map((line) => JSON.parse(line) as { models: Array<unknown>; renderTypes: Array<{ name: string; texture: string }> });
+    yield* Console.log(`stream: ${(stream.length / 1e6).toFixed(1)} MB, ${models.reduce((sum, frame) => sum + frame.models.length, 0)} models, render types ${models.flatMap((frame) => frame.renderTypes.map((type) => `${type.name} ${type.texture}`)).join(", ")}`);
+
+    const out = `${import.meta.dir}/../../../.dev/view`;
+    yield* fs.makeDirectory(`${out}/entities`, { recursive: true });
+    yield* fs.writeFileString(`${out}/entities/scene.json`, JSON.stringify(report));
+    yield* fs.writeFileString(`${out}/entities/stream.ndjson`, stream);
+    yield* fs.copyFile(path.join(directory, "screenshots/scene.png"), `${out}/entities/client.png`);
+    const frame = (draw: { readonly terrain: boolean; readonly entities: boolean }) =>
+      browserFrame(`${import.meta.dir}/terrain/page.ts`, report.window, {
+        "/scene.json": () => Response.json(report),
+        "/stream.ndjson": () => new Response(stream),
+        "/draw.json": () => Response.json(draw),
+      });
+    const whole = yield* frame({ terrain: true, entities: true });
+    const terrain = yield* frame({ terrain: true, entities: false });
+    expect([whole.width, whole.height]).toEqual([screenshot.width, screenshot.height]);
+    // The whole frame where an entity shows, transparent elsewhere.
+    const shown = { ...whole, pixels: whole.pixels.map((pixel, at) => (pixel === terrain.pixels[at] ? 0 : pixel)) };
+
+    const entities = compare(screenshot, shown);
+    const all = compare(screenshot, whole);
+    yield* fs.writeFile(`${out}/entities-diff.png`, encode(entities.sideBySide));
+    yield* fs.writeFile(`${out}/entities-whole-diff.png`, encode(all.sideBySide));
+    yield* Console.log(`entities: compared ${entities.covered} pixels with the client: ${entities.off} differ by more than 8 of 255, mean difference ${entities.mean.toFixed(2)}; ${entities.outlineOff} of ${entities.outline} outline pixels differ`);
+    yield* Console.log(`whole frame: compared ${all.covered} pixels: ${all.off} differ by more than 8 of 255, mean difference ${all.mean.toFixed(2)}`);
+    expect(entities.covered).toBeGreaterThan(20_000);
+    expect(entities.off / entities.covered).toBeLessThan(0.001);
+    expect(entities.mean).toBeLessThan(0.1);
+    expect(all.off / all.covered).toBeLessThan(0.001);
+  })).pipe(Effect.provide(daemon), Effect.provide(BunServices.layer))), 420_000);

@@ -3,12 +3,14 @@ import type { BlockStateJson } from "./BlockState.ts";
 import type { ModelJson } from "./Model.ts";
 import type { Mcmeta } from "./Sprite.ts";
 import * as Mojang from "./Mojang.ts";
+import * as Png from "./Png.ts";
 import * as Zip from "./Zip.ts";
 
 /**
  * Everything the browser needs to draw blocks, read from a client JAR: blockstates, block models,
  * the block atlas' sprites with their animations, and the colormaps. Which files those are comes
  * from the JAR itself (the atlas definition), so a new Minecraft version needs no change here.
+ * Entity textures are read when an entity first needs one (`texture`).
  */
 
 const root = "assets/minecraft/";
@@ -29,6 +31,10 @@ export interface Assets {
   readonly sprites: ReadonlyMap<string, Sprite>;
   /** By name: `grass`, `foliage`, `dry_foliage`. */
   readonly colormaps: ReadonlyMap<string, Uint8Array>;
+  /** The sprites of every atlas (chests, shulker boxes, ...) by id, `entity/chest/normal`, and the file each comes from. */
+  readonly atlasFiles: ReadonlyMap<string, string>;
+  /** The JAR, for files read later. */
+  readonly archive: Zip.Archive;
 }
 
 const AtlasSource = Schema.Union([
@@ -65,9 +71,15 @@ export const read = Effect.fn("Assets.read")(function* (archive: Zip.Archive, ve
   const names = [...archive.entries.keys()];
   const under = (prefix: string, suffix: string) => names.filter((name) => name.startsWith(prefix) && name.endsWith(suffix));
   const atlasFile = `${root}atlases/blocks.json`;
-  const first = yield* Zip.read(archive, [atlasFile, ...under(`${root}blockstates/`, ".json"), ...under(`${root}models/block/`, ".json")]);
+  const atlasFiles = under(`${root}atlases/`, ".json");
+  const first = yield* Zip.read(archive, [...atlasFiles, ...under(`${root}blockstates/`, ".json"), ...under(`${root}models/block/`, ".json")]);
   const atlas = yield* Schema.decodeUnknownEffect(Atlas)(decoder.decode(first.get(atlasFile) ?? new Uint8Array()));
   const sprites = atlasSprites(names, atlas.sources);
+  const everyAtlas = new Map<string, string>();
+  for (const file of atlasFiles) {
+    const other = yield* Schema.decodeUnknownEffect(Atlas)(decoder.decode(first.get(file)!));
+    for (const [id, png] of atlasSprites(names, other.sources)) if (!everyAtlas.has(id)) everyAtlas.set(id, png);
+  }
   const colormaps = under(`${root}textures/colormap/`, ".png");
   const second = yield* Zip.read(archive, [...sprites.values(), ...[...sprites.values()].map((file) => `${file}.mcmeta`), ...colormaps]);
 
@@ -87,7 +99,22 @@ export const read = Effect.fn("Assets.read")(function* (archive: Zip.Archive, ve
       const png = second.get(file);
       return png === undefined ? [] : [[file.slice(`${root}textures/colormap/`.length, -4), png] as const];
     })),
+    atlasFiles: everyAtlas,
+    archive,
   } satisfies Assets;
+});
+
+/**
+ * A texture as the client names it: a file (`minecraft:textures/entity/pig/pig_temperate.png`) or a
+ * sprite of an atlas (`minecraft:entity/chest/normal`). Undefined when the JAR has no such file,
+ * like a player's skin downloaded at runtime.
+ */
+export const texture = Effect.fn("Assets.texture")(function* (assets: Assets, id: string) {
+  const [namespace, path] = id.includes(":") ? (id.split(":", 2) as [string, string]) : ["minecraft", id];
+  const file = path.endsWith(".png") ? `assets/${namespace}/${path}` : namespace === "minecraft" ? assets.atlasFiles.get(path) : undefined;
+  if (file === undefined) return undefined;
+  const png = (yield* Zip.read(assets.archive, [file])).get(file);
+  return png === undefined ? undefined : yield* Png.decode(png);
 });
 
 /** The assets of a Minecraft version (the latest release when omitted), from Mojang's client JAR. */

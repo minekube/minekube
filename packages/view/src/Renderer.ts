@@ -2,8 +2,11 @@ import { prepareShader } from "@vgpu/wgsl/prepare";
 import { Data, Effect, type Scope } from "effect";
 import { type Draw, draw, frameLoop, type Gpu, init, sampler, surface, texture, uniforms } from "vgpu";
 import type * as Atlas from "./Atlas.ts";
+import * as Entities from "./Entities.ts";
 import * as Environment from "./Environment.ts";
 import * as Mesh from "./Mesh.ts";
+import type * as Png from "./Png.ts";
+import type * as World from "./World.ts";
 
 /**
  * Draws meshes of baked blocks with WebGPU the way the client draws terrain, ported from its own
@@ -13,7 +16,8 @@ import * as Mesh from "./Mesh.ts";
  * faces discarded below alpha 0.5 and translucent ones blended and cut below 0.1, fog by distance,
  * back faces culled. Each mesh sits at a whole-block origin, taken relative to the block the eye is
  * in before anything becomes a float, like the client's `ChunkPosition` and `CameraBlockPos`, so
- * the world looks the same far from its center. A free camera flies: click to look around, WASD to move, space and shift for
+ * the world looks the same far from its center. Entities are drawn with a port of `entity.vsh` and
+ * `entity.fsh`, the shader defines of each render type as pipeline constants. A free camera flies: click to look around, WASD to move, space and shift for
  * up and down, the wheel for speed. A fixed view uses the client's own matrices.
  */
 
@@ -91,6 +95,112 @@ fn linearFog(distance: f32, start: f32, end: f32) -> f32 {
   return vec4f(mix(color.rgb, globals.fogColor.rgb, fog * globals.fogColor.a), select(1.0, color.a, blended));
 }
 `, "terrain.wgsl");
+
+
+/**
+ * The client's `entity.vsh` and `entity.fsh` (with `light.glsl`): the two directional lights of
+ * `Lighting`, per face front and back for render types without culling (`PER_FACE_LIGHTING`), the
+ * overlay color mixed in (red when hurt), the lightmap at the vertex's light, cutout, fog. The
+ * render type's layering transform scales the model-view matrix, as the client's does.
+ */
+const entityShader = prepareShader(/* wgsl */ `
+struct Globals {
+  projection: mat4x4f,
+  viewRotation: mat4x4f,
+  fogColor: vec4f,
+  light0: vec3f,
+  fogEnvironmentalStart: f32,
+  light1: vec3f,
+  fogEnvironmentalEnd: f32,
+  fogRenderDistanceStart: f32,
+  fogRenderDistanceEnd: f32,
+}
+struct Layer {
+  transform: mat4x4f,
+}
+@group(0) @binding(0) var<uniform> globals: Globals;
+@group(0) @binding(1) var<uniform> layer: Layer;
+@group(0) @binding(2) var image: texture_2d<f32>;
+@group(0) @binding(3) var imageSampler: sampler;
+@group(0) @binding(4) var lightmap: texture_2d<f32>;
+@group(0) @binding(5) var lightmapSampler: sampler;
+override cutout: f32 = -1.0;
+override perFaceLighting: bool = false;
+override cardinalLighting: bool = true;
+override useOverlay: bool = true;
+override emissive: bool = false;
+override blended: bool = false;
+
+struct VertexOut {
+  @builtin(position) position: vec4f,
+  @location(0) sphericalDistance: f32,
+  @location(1) cylindricalDistance: f32,
+  @location(2) back: vec4f,
+  @location(3) front: vec4f,
+  @location(4) light: vec4f,
+  @location(5) overlay: vec4f,
+  @location(6) uv: vec2f,
+}
+
+fn mixLight(light: vec2f, color: vec4f) -> vec4f {
+  let value = max(vec2f(0.0), light);
+  let accum = min(1.0, (value.x + value.y) * 0.6 + 0.4);
+  return vec4f(color.rgb * accum, color.a);
+}
+
+@vertex fn vs_main(@location(0) position: vec3f, @location(1) uv: vec2f, @location(2) color: vec4f, @location(3) overlay: vec4f, @location(4) light: vec2u, @location(5) normal: vec4f) -> VertexOut {
+  var out: VertexOut;
+  var clip = globals.projection * globals.viewRotation * layer.transform * vec4f(position, 1.0);
+  // OpenGL depth (-w to w) to WebGPU depth (0 to w); reversed, as in the client: near is 1.
+  clip.z = 0.5 * (clip.z + clip.w);
+  out.position = clip;
+  out.sphericalDistance = length(position);
+  out.cylindricalDistance = max(length(position.xz), abs(position.y));
+  let lit = vec2f(dot(globals.light0, normal.xyz), dot(globals.light1, normal.xyz));
+  if (perFaceLighting) {
+    out.back = mixLight(-lit, color);
+    out.front = mixLight(lit, color);
+  } else if (cardinalLighting) {
+    out.back = mixLight(lit, color);
+    out.front = out.back;
+  } else {
+    out.back = color;
+    out.front = color;
+  }
+  let lightUv = clamp(vec2f(light) / 256.0 + 0.5 / 16.0, vec2f(0.5 / 16.0), vec2f(15.5 / 16.0));
+  out.light = textureSampleLevel(lightmap, lightmapSampler, lightUv, 0.0);
+  out.overlay = overlay;
+  out.uv = uv;
+  return out;
+}
+
+fn linearFog(distance: f32, start: f32, end: f32) -> f32 {
+  if (distance <= start) { return 0.0; }
+  if (distance >= end) { return 1.0; }
+  return (distance - start) / (end - start);
+}
+
+@fragment fn fs_main(in: VertexOut, @builtin(front_facing) facing: bool) -> @location(0) vec4f {
+  var color = textureSample(image, imageSampler, in.uv);
+  if (color.a < cutout) { discard; }
+  color *= select(in.back, in.front, facing);
+  if (useOverlay) { color = vec4f(mix(in.overlay.rgb, color.rgb, in.overlay.a), color.a); }
+  if (!emissive) { color *= in.light; }
+  let fog = max(
+    linearFog(in.sphericalDistance, globals.fogEnvironmentalStart, globals.fogEnvironmentalEnd),
+    linearFog(in.cylindricalDistance, globals.fogRenderDistanceStart, globals.fogRenderDistanceEnd),
+  );
+  return vec4f(mix(color.rgb, globals.fogColor.rgb, fog * globals.fogColor.a), select(1.0, color.a, blended));
+}
+`, "entity.wgsl");
+
+/** WebGPU's name of a client `BlendFactor`, `BlendOp` or `CompareOp`. */
+const blendFactor = (name: string) => (name === "SRC_ALPHA_SATURATE" ? "src-alpha-saturated" : name.toLowerCase().replaceAll("_", "-").replace("constant-color", "constant")) as GPUBlendFactor;
+const blendOperation = (name: string) => name.toLowerCase().replaceAll("_", "-") as GPUBlendOperation;
+const compare: Readonly<Record<string, GPUCompareFunction>> = {
+  ALWAYS_PASS: "always", LESS_THAN: "less", LESS_THAN_OR_EQUAL: "less-equal", EQUAL: "equal", NOT_EQUAL: "not-equal",
+  GREATER_THAN_OR_EQUAL: "greater-equal", GREATER_THAN: "greater", NEVER_PASS: "never",
+};
 
 export interface Camera {
   x: number;
@@ -207,6 +317,8 @@ export interface Scene {
   readonly meshes: () => Iterable<Placed>;
   readonly environment: () => Environment.Environment;
   readonly eye: Camera | (() => View);
+  /** The entities to draw, relative to the eye at `eye`. */
+  readonly entities?: (eye: readonly [number, number, number]) => ReadonlyArray<Entities.Batch>;
   /** Clear to transparent instead of the fog color, to compare only the blocks. */
   readonly transparent?: boolean;
   /** Pixels per CSS pixel; defaults to the screen's, at most 2. */
@@ -257,6 +369,113 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
     fogRenderDistanceEnd: 0,
     textureSize: new Float32Array([atlas.width, atlas.height]),
   });
+
+  const entityGlobals = uniforms(gpu, {
+    projection: new Float32Array(16),
+    viewRotation: new Float32Array(16),
+    fogColor: new Float32Array(4),
+    light0: new Float32Array(3),
+    light1: new Float32Array(3),
+    fogEnvironmentalStart: 0,
+    fogEnvironmentalEnd: 0,
+    fogRenderDistanceStart: 0,
+    fogRenderDistanceEnd: 0,
+  });
+  // Entity textures as the client samples them: nearest, no mipmaps.
+  const imageSampler = sampler(gpu, { magFilter: "nearest", minFilter: "nearest", addressModeU: "repeat", addressModeV: "repeat" });
+  const entityLayout: ReadonlyArray<GPUVertexBufferLayout> = [{
+    arrayStride: Entities.stride,
+    attributes: [
+      { shaderLocation: 0, format: "float32x3", offset: 0 },
+      { shaderLocation: 1, format: "float32x2", offset: 12 },
+      { shaderLocation: 2, format: "unorm8x4", offset: 20 },
+      { shaderLocation: 3, format: "unorm8x4", offset: 24 },
+      { shaderLocation: 4, format: "uint16x2", offset: 28 },
+      { shaderLocation: 5, format: "snorm8x4", offset: 32 },
+    ],
+  }];
+  /** One vertex buffer for every entity face of a frame, and indices for as many quads. */
+  let entityVertices: GPUBuffer | undefined;
+  let entityIndices: GPUBuffer | undefined;
+  let entityQuads = 0;
+  const images = new Map<Png.Image, ReturnType<typeof texture>>();
+  const layers = new Map<World.RenderType, ReturnType<typeof uniforms>>();
+  const entityDraws = new Map<string, Draw>();
+  const image = (pixels: Png.Image) => {
+    let found = images.get(pixels);
+    if (found === undefined) {
+      found = texture(gpu, { kind: "2d", size: [pixels.width, pixels.height], format: "rgba8unorm", usage: ["texture_binding", "copy_dst"] });
+      const rgba = new Uint8Array(pixels.pixels.length * 4);
+      pixels.pixels.forEach((pixel, at) => rgba.set([(pixel >>> 16) & 0xff, (pixel >>> 8) & 0xff, pixel & 0xff, pixel >>> 24], at * 4));
+      gpu.gpu.queue.writeTexture({ texture: found.gpu }, rgba, { bytesPerRow: pixels.width * 4 }, [pixels.width, pixels.height]);
+      images.set(pixels, found);
+    }
+    return found;
+  };
+  const typeKeys = new WeakMap<World.RenderType, string>();
+  const entityDraw = (batch: Entities.Batch) => {
+    let typeKey = typeKeys.get(batch.renderType);
+    if (typeKey === undefined) typeKeys.set(batch.renderType, (typeKey = JSON.stringify(batch.renderType)));
+    const key = `${typeKey} ${batch.texture}`;
+    let found = entityDraws.get(key);
+    if (found !== undefined) return found;
+    const type = batch.renderType;
+    let layer = layers.get(type);
+    if (layer === undefined) layers.set(type, (layer = uniforms(gpu, { transform: new Float32Array(type.layering) })));
+    const cutout = type.defines["ALPHA_CUTOUT"];
+    const blend = type.blend === null ? undefined : {
+      color: { src: blendFactor(type.blend.color[0]), dst: blendFactor(type.blend.color[1]), op: blendOperation(type.blend.color[2]) },
+      alpha: { src: blendFactor(type.blend.alpha[0]), dst: blendFactor(type.blend.alpha[1]), op: blendOperation(type.blend.alpha[2]) },
+    };
+    found = draw(gpu, {
+      shader: entityShader,
+      label: type.name,
+      geometry: { vertexBuffers: [entityVertices!], vertexBufferLayouts: entityLayout, indexBuffer: entityIndices!, indexFormat: "uint32", indexCount: 6 },
+      cull: type.cull ? "back" : "none",
+      depth: type.depthTest === null ? false : { compare: compare[type.depthTest] ?? "greater-equal", write: type.depthWrite },
+      constants: {
+        cutout: cutout === undefined ? -1 : Number(cutout),
+        perFaceLighting: type.flags.includes("PER_FACE_LIGHTING"),
+        cardinalLighting: !type.flags.includes("NO_CARDINAL_LIGHTING"),
+        useOverlay: !type.flags.includes("NO_OVERLAY"),
+        emissive: type.flags.includes("EMISSIVE"),
+        blended: blend !== undefined,
+      },
+      ...(blend === undefined ? {} : { blend }),
+      set: { globals: entityGlobals, layer, image: image(batch.image), imageSampler, lightmap: lightmapTexture, lightmapSampler },
+    });
+    entityDraws.set(key, found);
+    return found;
+  };
+  /** The batches' vertices in one buffer: where each starts, in vertices. */
+  const uploadEntities = (batches: ReadonlyArray<Entities.Batch>) => {
+    const quads = batches.reduce((sum, batch) => sum + batch.quads, 0);
+    if (entityVertices === undefined || quads > entityQuads) {
+      entityQuads = Math.max(1024, 2 ** Math.ceil(Math.log2(Math.max(1, quads))));
+      entityVertices?.destroy();
+      entityIndices?.destroy();
+      entityVertices = gpu.gpu.createBuffer({ size: entityQuads * 4 * Entities.stride, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+      const indices = new Uint32Array(entityQuads * 6);
+      for (let quad = 0; quad < entityQuads; quad++) indices.set([0, 1, 2, 0, 2, 3].map((corner) => quad * 4 + corner), quad * 6);
+      entityIndices = buffer(gpu, indices, GPUBufferUsage.INDEX);
+      // Draws hold the buffers they were made with.
+      for (const d of entityDraws.values()) d.dispose();
+      entityDraws.clear();
+    }
+    const starts: Array<number> = [];
+    let vertex = 0;
+    for (const batch of batches) {
+      starts.push(vertex);
+      if (batch.vertices.byteLength > 0) gpu.gpu.queue.writeBuffer(entityVertices, vertex * Entities.stride, batch.vertices as Uint8Array<ArrayBuffer>);
+      vertex += batch.quads * 4;
+    }
+    return starts;
+  };
+  yield* Effect.addFinalizer(() => Effect.sync(() => {
+    for (const d of entityDraws.values()) d.dispose();
+    entityVertices?.destroy();
+    entityIndices?.destroy();
+  }));
 
   const layout: ReadonlyArray<GPUVertexBufferLayout> = [
     {
@@ -340,6 +559,23 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
       fogRenderDistanceStart: fog.renderDistanceStart,
       fogRenderDistanceEnd: fog.renderDistanceEnd,
     });
+    entityGlobals.set({
+      projection: new Float32Array(view.projection),
+      viewRotation: new Float32Array(view.viewRotation),
+      fogColor: new Float32Array(fog.color),
+      light0: new Float32Array(current.lights.light0),
+      light1: new Float32Array(current.lights.light1),
+      fogEnvironmentalStart: fog.environmentalStart,
+      fogEnvironmentalEnd: fog.environmentalEnd,
+      fogRenderDistanceStart: fog.renderDistanceStart,
+      fogRenderDistanceEnd: fog.renderDistanceEnd,
+    });
+    const batches = scene.entities?.(view.position).filter((batch) => batch.quads > 0) ?? [];
+    const starts = uploadEntities(batches);
+    const entityPass = batches.map((batch, index) => ({ batch, draw: entityDraw(batch), start: starts[index]! }));
+    // Blended entities after everything else, the farthest first, as the client sorts them.
+    const opaqueEntities = entityPass.filter(({ batch }) => batch.renderType.blend === null);
+    const blendedEntities = entityPass.filter(({ batch }) => batch.renderType.blend !== null).sort((a, b) => b.batch.distance - a.batch.distance);
 
     // Upload what is new, let go of what is gone.
     const seen = new Set<Placed>();
@@ -359,7 +595,9 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
     frame.pass({ target: screen, clear, clearDepth: 0 }, (pass) => {
       for (const { draws } of uploaded.values()) if (draws.SOLID) pass.draw(draws.SOLID);
       for (const { draws } of uploaded.values()) if (draws.CUTOUT) pass.draw(draws.CUTOUT);
+      for (const { batch, draw: d, start } of opaqueEntities) pass.draw(d, { indices: batch.quads * 6, baseVertex: start });
       for (const [, { draws }] of translucent) pass.draw(draws.TRANSLUCENT!);
+      for (const { batch, draw: d, start } of blendedEntities) pass.draw(d, { indices: batch.quads * 6, baseVertex: start });
     });
   });
   yield* Effect.addFinalizer(() => Effect.sync(() => loop.stop()));

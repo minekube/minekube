@@ -1,0 +1,342 @@
+import { Effect, FiberSet, type Scope } from "effect";
+import * as Assets from "./Assets.ts";
+import * as Clock from "./Clock.ts";
+import type * as Png from "./Png.ts";
+import type * as World from "./World.ts";
+
+/**
+ * The entities and block entities a client sees, from its world stream: the models their renderers
+ * submitted (`World.Models`, `World.Entities`), posed between ticks on the client's `Clock` and
+ * turned into vertices the way `ModelPart.render` compiles them: each part translated, rotated
+ * (`rotationZYX`) and scaled in its parent's pose, every face's corners through the part's matrix
+ * and its normal through the normal matrix, as the client's `PoseStack` keeps them.
+ */
+
+/**
+ * A vertex is 36 bytes, the client's `ENTITY` format in the order the shader reads it: position
+ * relative to the eye (3 x f32), texture UV (2 x f32), color (4 x u8, the tint), overlay color
+ * (4 x u8), light (2 x u16: block and sky, 0 to 240), normal (4 x i8, as the client packs it).
+ */
+export const stride = 36;
+
+/** Faces of one render type and texture, to draw together. */
+export interface Batch {
+  readonly renderType: World.RenderType;
+  /** The texture, by the name the client gave it, and its pixels. */
+  readonly texture: string;
+  readonly image: Png.Image;
+  readonly vertices: Uint8Array;
+  readonly quads: number;
+  /** Squared distance of its nearest submit from the eye, to draw blended batches far to near. */
+  readonly distance: number;
+}
+
+export interface Entities {
+  /** Takes a frame of the stream, which arrived at browser time `arrived`. */
+  readonly apply: (frame: World.Frame, arrived?: number) => void;
+  /** The faces to draw at browser time `now`, relative to `eye`. */
+  readonly batches: (eye: readonly [number, number, number], now?: number) => ReadonlyArray<Batch>;
+  /** Entities known, and textures still being read. */
+  readonly stats: () => { readonly entities: number; readonly loading: number };
+}
+
+interface Sample {
+  readonly time: number;
+  /** Undefined once the entity is gone. */
+  readonly entity: World.Entity | undefined;
+}
+
+/** A model ready for posing: its parts' faces as floats. */
+interface Model {
+  readonly parts: ReadonlyArray<{ readonly parent: number; readonly pose: ReadonlyArray<number>; readonly faces: Float32Array }>;
+}
+
+const lerp = (from: number, to: number, t: number) => from + (to - from) * t;
+
+/** Column-major 4x4 times 4x4. */
+const multiply4 = (a: ArrayLike<number>, b: ArrayLike<number>, out: Float64Array) => {
+  for (let column = 0; column < 4; column++) {
+    for (let row = 0; row < 4; row++) {
+      let sum = 0;
+      for (let k = 0; k < 4; k++) sum += a[k * 4 + row]! * b[column * 4 + k]!;
+      out[column * 4 + row] = sum;
+    }
+  }
+  return out;
+};
+const multiply3 = (a: ArrayLike<number>, b: ArrayLike<number>, out: Float64Array) => {
+  for (let column = 0; column < 3; column++) {
+    for (let row = 0; row < 3; row++) {
+      let sum = 0;
+      for (let k = 0; k < 3; k++) sum += a[k * 3 + row]! * b[column * 3 + k]!;
+      out[column * 3 + row] = sum;
+    }
+  }
+  return out;
+};
+
+/**
+ * `ModelPart.translateAndRotate` of a pose (x, y, z, xRot, yRot, zRot, xScale, yScale, zScale): the
+ * part's matrix and normal matrix, `PoseStack.translate`, `rotate(rotationZYX)` and `scale`.
+ */
+const partTransform = (pose: ArrayLike<number>) => {
+  const [x, y, z, xRot, yRot, zRot, sx, sy, sz] = Array.from(pose) as [number, number, number, number, number, number, number, number, number];
+  const cx = Math.cos(xRot), snx = Math.sin(xRot), cy = Math.cos(yRot), sny = Math.sin(yRot), cz = Math.cos(zRot), snz = Math.sin(zRot);
+  // Rz * Ry * Rx, column-major.
+  const r = [
+    cz * cy, snz * cy, -sny,
+    cz * sny * snx - snz * cx, snz * sny * snx + cz * cx, cy * snx,
+    cz * sny * cx + snz * snx, snz * sny * cx - cz * snx, cy * cx,
+  ];
+  const matrix = new Float64Array([
+    r[0]! * sx, r[1]! * sx, r[2]! * sx, 0,
+    r[3]! * sy, r[4]! * sy, r[5]! * sy, 0,
+    r[6]! * sz, r[7]! * sz, r[8]! * sz, 0,
+    x / 16, y / 16, z / 16, 1,
+  ]);
+  // `PoseStack.Pose.scale`: the same size on every axis keeps only the signs, otherwise the inverse.
+  const uniform = Math.abs(sx) === Math.abs(sy) && Math.abs(sy) === Math.abs(sz);
+  const [nx, ny, nz] = uniform ? [Math.sign(sx), Math.sign(sy), Math.sign(sz)] : [1 / sx, 1 / sy, 1 / sz];
+  const normal = new Float64Array([r[0]! * nx, r[1]! * nx, r[2]! * nx, r[3]! * ny, r[4]! * ny, r[5]! * ny, r[6]! * nz, r[7]! * nz, r[8]! * nz]);
+  return { matrix, normal };
+};
+
+/** A matrix between two, its columns kept at their lengths so a turn does not shrink what turns. */
+const between = (from: ReadonlyArray<number>, to: ReadonlyArray<number>, t: number, size: 3 | 4) => {
+  const out = from.map((value, index) => lerp(value, to[index]!, t));
+  for (let column = 0; column < 3; column++) {
+    const length = (array: ReadonlyArray<number>) => Math.hypot(array[column * size]!, array[column * size + 1]!, array[column * size + 2]!);
+    const wanted = lerp(length(from), length(to), t), now = length(out);
+    if (now === 0) continue;
+    for (let row = 0; row < 3; row++) out[column * size + row]! *= wanted / now;
+  }
+  return out;
+};
+
+/** Every part's pose in a submit: the initial ones with the client's changes. */
+const poses = (model: Model, submit: World.Submit) => {
+  const out = model.parts.map((part) => part.pose);
+  for (const [index, ...pose] of submit.poses) out[index!] = pose;
+  return out;
+};
+
+/** `entity` between two samples of it, `t` of the way, when its submits are the same models. */
+const interpolate = (models: ReadonlyArray<Model>, from: World.Entity, to: World.Entity, t: number): World.Entity => {
+  if (t >= 1) return to;
+  const same = from.submits.length === to.submits.length && from.submits.every((submit, index) => submit.model === to.submits[index]!.model);
+  if (!same) return t < 0.5 ? from : to;
+  return {
+    id: to.id,
+    position: [lerp(from.position[0], to.position[0], t), lerp(from.position[1], to.position[1], t), lerp(from.position[2], to.position[2], t)],
+    submits: to.submits.map((submit, index) => {
+      const before = from.submits[index]!;
+      const model = models[submit.model]!;
+      const a = poses(model, before), b = poses(model, submit);
+      return {
+        ...submit,
+        pose: between(before.pose, submit.pose, t, 4),
+        normal: between(before.normal, submit.normal, t, 3),
+        poses: b.map((pose, part) => [part, ...pose.map((value, at) => lerp(a[part]![at]!, value, t))]),
+      };
+    }),
+  };
+};
+
+/** Writes the vertices of `submit` of an entity at `position` (relative to the eye) into `out`. */
+const compile = (model: Model, submit: World.Submit, offset: readonly [number, number, number], out: Writer) => {
+  const pose = poses(model, submit);
+  const hidden = new Set(submit.hidden), skipped = new Set(submit.skipped);
+  const matrices: Array<Float64Array | undefined> = [];
+  const normals: Array<Float64Array | undefined> = [];
+  const color = submit.tint >>> 0, overlay = submit.overlay >>> 0;
+  model.parts.forEach((part, index) => {
+    const parentMatrix = part.parent === -1 ? submit.pose : matrices[part.parent];
+    const parentNormal = part.parent === -1 ? submit.normal : normals[part.parent];
+    // A hidden part hides its children too.
+    if (parentMatrix === undefined || parentNormal === undefined || hidden.has(index)) return;
+    const local = partTransform(pose[index]!);
+    const matrix = multiply4(parentMatrix, local.matrix, new Float64Array(16));
+    const normal = multiply3(parentNormal, local.normal, new Float64Array(9));
+    matrices[index] = matrix;
+    normals[index] = normal;
+    if (skipped.has(index)) return;
+    const faces = part.faces;
+    for (let at = 0; at < faces.length; at += 23) {
+      const fx = faces[at]!, fy = faces[at + 1]!, fz = faces[at + 2]!;
+      let nx = normal[0]! * fx + normal[3]! * fy + normal[6]! * fz;
+      let ny = normal[1]! * fx + normal[4]! * fy + normal[7]! * fz;
+      let nz = normal[2]! * fx + normal[5]! * fy + normal[8]! * fz;
+      const length = Math.hypot(nx, ny, nz) || 1;
+      nx /= length;
+      ny /= length;
+      nz /= length;
+      for (let corner = 0; corner < 4; corner++) {
+        const v = at + 3 + corner * 5;
+        const x = faces[v]! / 16, y = faces[v + 1]! / 16, z = faces[v + 2]! / 16;
+        out.vertex(
+          matrix[0]! * x + matrix[4]! * y + matrix[8]! * z + matrix[12]! + offset[0],
+          matrix[1]! * x + matrix[5]! * y + matrix[9]! * z + matrix[13]! + offset[1],
+          matrix[2]! * x + matrix[6]! * y + matrix[10]! * z + matrix[14]! + offset[2],
+          faces[v + 3]!, faces[v + 4]!, color, overlay, submit.light, nx, ny, nz,
+        );
+      }
+    }
+  });
+};
+
+class Writer {
+  private buffer = new ArrayBuffer(stride * 4 * 256);
+  private floats = new Float32Array(this.buffer);
+  private bytes = new Uint8Array(this.buffer);
+  private view = new DataView(this.buffer);
+  vertices = 0;
+
+  vertex(x: number, y: number, z: number, u: number, v: number, color: number, overlay: number, light: number, nx: number, ny: number, nz: number) {
+    if ((this.vertices + 1) * stride > this.buffer.byteLength) {
+      const grown = new ArrayBuffer(this.buffer.byteLength * 2);
+      new Uint8Array(grown).set(this.bytes);
+      this.buffer = grown;
+      this.floats = new Float32Array(grown);
+      this.bytes = new Uint8Array(grown);
+      this.view = new DataView(grown);
+    }
+    const at = this.vertices * stride;
+    this.floats.set([x, y, z, u, v], at / 4);
+    // Colors as RGBA bytes from 0xAARRGGBB.
+    this.bytes.set([(color >>> 16) & 0xff, (color >>> 8) & 0xff, color & 0xff, color >>> 24], at + 20);
+    this.bytes.set([(overlay >>> 16) & 0xff, (overlay >>> 8) & 0xff, overlay & 0xff, overlay >>> 24], at + 24);
+    this.view.setUint16(at + 28, light & 0xffff, true);
+    this.view.setUint16(at + 30, light >>> 16, true);
+    // `BufferBuilder.normalIntValue`: clamped, times 127, rounded toward zero.
+    const pack = (value: number) => Math.trunc(Math.max(-1, Math.min(1, Math.fround(value))) * 127);
+    this.view.setInt8(at + 32, pack(nx));
+    this.view.setInt8(at + 33, pack(ny));
+    this.view.setInt8(at + 34, pack(nz));
+    this.view.setInt8(at + 35, 0);
+    this.vertices++;
+  }
+
+  done() {
+    return this.bytes.slice(0, this.vertices * stride);
+  }
+}
+
+export const make = Effect.fn("Entities.make")(function* (assets: Assets.Assets, clock: Clock.Clock = Clock.make()) {
+  const run = yield* FiberSet.makeRuntime<never, unknown, unknown>();
+  let models: Array<Model> = [];
+  let renderTypes: Array<World.RenderType> = [];
+  const history = new Map<string, Array<Sample>>();
+  /** Textures by name: the image, or undefined while it is read or when the JAR has none. */
+  const textures = new Map<string, Png.Image | undefined>();
+  let loading = 0;
+
+  const texture = (name: string) => {
+    if (textures.has(name)) return textures.get(name);
+    textures.set(name, undefined);
+    loading++;
+    run(Assets.texture(assets, name).pipe(
+      Effect.tap((image) => Effect.sync(() => textures.set(name, image))),
+      Effect.ignore,
+      Effect.ensuring(Effect.sync(() => loading--)),
+    ));
+    return undefined;
+  };
+
+  const apply = (frame: World.Frame, arrived = performance.now()) => {
+    switch (frame._tag) {
+      case "Hello":
+        models = [];
+        renderTypes = [];
+        history.clear();
+        return;
+      case "Models":
+        for (const model of frame.models) {
+          models.push({
+            parts: model.parts.map((part) => ({
+              parent: part.parent,
+              pose: part.pose,
+              faces: new Float32Array(part.faces.slice().buffer),
+            })),
+          });
+        }
+        renderTypes.push(...frame.renderTypes);
+        for (const renderType of frame.renderTypes) if (renderType.texture !== null && !renderType.texture.includes("/atlas/")) texture(renderType.texture);
+        return;
+      case "Entities": {
+        clock.note(frame.time, arrived);
+        const add = (id: string, entity: World.Entity | undefined) => {
+          let samples = history.get(id);
+          if (samples === undefined) history.set(id, (samples = []));
+          if (samples.length > 0 && samples.at(-1)!.time > frame.time) samples.length = 0;
+          samples.push({ time: frame.time, entity });
+          while (samples.length > 2 && samples[1]!.time < frame.time - Clock.kept) samples.shift();
+        };
+        for (const entity of frame.entities) {
+          add(entity.id, entity);
+          for (const submit of entity.submits) if (submit.sprite !== undefined) texture(submit.sprite);
+        }
+        for (const id of frame.removed) add(id, undefined);
+        return;
+      }
+      default:
+        return;
+    }
+  };
+
+  /** Each entity as it stands at client time `time`. */
+  const shown = function* (time: number | undefined): Generator<World.Entity> {
+    for (const [id, samples] of history) {
+      const last = samples.at(-1)!;
+      if (time === undefined || last.time <= time) {
+        if (last.entity !== undefined) yield last.entity;
+        // Gone long enough that no moment shown can need it.
+        else if (time !== undefined && last.time < time - Clock.kept) history.delete(id);
+        continue;
+      }
+      const after = samples.findIndex((sample) => sample.time > time);
+      // Before its first sample, as it was then: a late viewer's snapshot says it is there.
+      if (after === 0) {
+        if (samples[0]!.entity !== undefined) yield samples[0]!.entity;
+        continue;
+      }
+      const from = samples[after - 1]!, to = samples[after]!;
+      if (from.entity === undefined) continue;
+      yield to.entity === undefined ? from.entity : interpolate(models, from.entity, to.entity, Clock.progress(from.time, to.time, time));
+    }
+  };
+
+  const batches = (eye: readonly [number, number, number], now = performance.now()): ReadonlyArray<Batch> => {
+    const groups = new Map<string, { renderType: World.RenderType; texture: string; image: Png.Image; writer: Writer; distance: number }>();
+    for (const entity of shown(clock.at(now))) {
+      const offset = [entity.position[0] - eye[0], entity.position[1] - eye[1], entity.position[2] - eye[2]] as const;
+      for (const submit of entity.submits) {
+        const renderType = renderTypes[submit.renderType], model = models[submit.model];
+        const name = submit.sprite ?? renderType?.texture;
+        if (renderType === undefined || model === undefined || name === undefined || name === null) continue;
+        const image = texture(name);
+        if (image === undefined) continue;
+        const distance = (offset[0] + submit.pose[12]!) ** 2 + (offset[1] + submit.pose[13]!) ** 2 + (offset[2] + submit.pose[14]!) ** 2;
+        // Blended faces sort by distance, each submit on its own, as the client sorts them.
+        const key = renderType.blend === null ? `${submit.renderType} ${name}` : `${submit.renderType} ${name} ${entity.id} ${groups.size}`;
+        let group = groups.get(key);
+        if (group === undefined) groups.set(key, (group = { renderType, texture: name, image, writer: new Writer(), distance }));
+        group.distance = Math.min(group.distance, distance);
+        compile(model, submit, offset, group.writer);
+      }
+    }
+    return [...groups.values()].map(({ renderType, texture, image, writer, distance }) => ({
+      renderType,
+      texture,
+      image,
+      vertices: writer.done(),
+      quads: writer.vertices / 4,
+      distance,
+    }));
+  };
+
+  return {
+    apply,
+    batches,
+    stats: () => ({ entities: history.size, loading }),
+  } satisfies Entities;
+}) satisfies (...args: never) => Effect.Effect<Entities, never, Scope.Scope>;
