@@ -32,6 +32,8 @@ interface Shot {
   readonly settle?: Duration.Input;
   /** Commands right before the ticks freeze, for what lasts only a moment. */
   readonly moment?: ReadonlyArray<string>;
+  /** The share of pixels that may differ, and the mean difference, when not 0.001 and 0.1. */
+  readonly tolerance?: readonly [off: number, mean: number];
 }
 
 /** The client's screenshot of `shot`, and the browser's frame from its stream. */
@@ -42,10 +44,12 @@ const shoot = ({ name, time, place, clouds = "OFF", weather = "clear", setup = [
     const server = yield* defaultServer;
     const properties = yield* readProperties(server);
     const send = (line: string) => rcon({ host: "127.0.0.1", port: Number(properties.get("rcon.port")), password: properties.get("rcon.password") ?? "" }, line);
+    // The last shot's client gone from the server first, or the commands below may reach it.
+    yield* send("list").pipe(Effect.filterOrFail((list) => !/\bSky\b/.test(list)), Effect.retry({ times: 60, schedule: Schedule.spaced("1 second") }));
     const { directory, oracle, ready } = yield* client("Sky", ["camera/camera.ts", "test/oracle/scene.ts"]);
     yield* fs.remove(path.join(oracle, "scene.json"), { force: true });
     yield* fs.remove(path.join(oracle, "scene-request.json"), { force: true });
-    yield* send("list").pipe(Effect.filterOrFail((list) => list.includes("Sky")), Effect.retry({ times: 240, schedule: Schedule.spaced("1 second") }));
+    yield* send("list").pipe(Effect.filterOrFail((list) => /\bSky\b/.test(list)), Effect.retry({ times: 240, schedule: Schedule.spaced("1 second") }));
     // The clock of the dimension: the End has its own, which places its flashes.
     const clock = (line: string) => `execute in ${dimension} run time ${line}`;
     const before = /is at (\d+)/.exec(yield* send(clock("query time")))?.[1];
@@ -58,7 +62,8 @@ const shoot = ({ name, time, place, clouds = "OFF", weather = "clear", setup = [
     yield* send("gamemode spectator Sky");
     yield* send(`weather ${weather}`);
     yield* send(clock(`set ${time}`));
-    yield* send(`execute in ${dimension} run tp Sky ${place}`);
+    const moved = yield* send(`execute in ${dimension} run tp Sky ${place}`);
+    if (!moved.startsWith("Teleported")) return yield* Effect.die(new Error(`tp Sky ${place} in ${dimension}: ${moved}`));
     // Rain sets in over five seconds.
     yield* Effect.sleep(settle ?? (weather === "clear" ? "3 seconds" : "8 seconds"));
     for (const line of moment) yield* send(line);
@@ -127,7 +132,10 @@ test.skipIf(!hasChrome)("the browser draws the client's fancy clouds from below 
 const snowy = "fillbiome 48 -64 48 79 -40 79";
 for (const shot of [
   { name: "rain", time: 6000, place: "0.5 -58 0.5 20 10", weather: "rain" },
-  { name: "snow", time: 6000, place: "63.5 -58 63.5 20 10", weather: "rain", setup: [`${snowy} minecraft:snowy_plains`], undo: [`${snowy} minecraft:plains`, "fill 48 -61 48 79 -55 79 air replace minecraft:snow"] },
+  // Flakes are single texels of a texture shifted by thousands of turns (the client's offsets grow
+  // with the game time): where a texel's edge meets a pixel's center, the client's GPU and the
+  // browser's round differently, a pixel here and there (0.1 to 0.15 % of the frame from run to run).
+  { name: "snow", tolerance: [0.002, 0.2], time: 6000, place: "63.5 -58 63.5 20 10", weather: "rain", setup: [`${snowy} minecraft:snowy_plains`], undo: [`${snowy} minecraft:plains`, "fill 48 -61 48 79 -55 79 air replace minecraft:snow"] },
   {
     name: "particles",
     time: 6000,
@@ -187,8 +195,9 @@ for (const shot of [
   test.skipIf(!hasChrome)(`the browser draws the client's ${shot.name}`, () =>
     Effect.runPromise(Effect.gen(function* () {
       const { covered, off, mean } = yield* shoot(shot);
+      const [share, meanAtMost] = shot.tolerance ?? [0.001, 0.1];
       expect(covered).toBeGreaterThan(1_000_000);
-      expect(off / covered).toBeLessThan(0.001);
-      expect(mean).toBeLessThan(0.1);
+      expect(off / covered).toBeLessThan(share);
+      expect(mean).toBeLessThan(meanAtMost);
     })), 420_000);
 }
