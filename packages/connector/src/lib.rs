@@ -40,7 +40,8 @@ const MAX_PLAYERS_PER_PEER: u32 = 10_000;
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Config {
-    /// The instance key file, made on first start.
+    /// The instance key file, made on first start; relative to the data directory.
+    #[serde(default = "default_key")]
     pub key: PathBuf,
     /// The network this instance belongs to.
     pub network: String,
@@ -49,6 +50,25 @@ pub struct Config {
     #[serde(default)]
     pub labels: BTreeMap<String, String>,
     pub directory: DirectoryConfig,
+    /// For a proxy: the names it knows its backends by, each with the label selector that picks the
+    /// backend. Each gets a loopback port ([`Connector::servers`]).
+    #[serde(default)]
+    pub servers: BTreeMap<String, String>,
+}
+
+fn default_key() -> PathBuf {
+    "instance.key".into()
+}
+
+impl Config {
+    /// Makes the paths in the config relative to `directory` (the plugin's data folder).
+    pub fn within(mut self, directory: &std::path::Path) -> Self {
+        self.key = directory.join(&self.key);
+        match &mut self.directory {
+            DirectoryConfig::File(path) => *path = directory.join(&*path),
+        }
+        self
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -155,6 +175,7 @@ pub struct Connector {
     shared: Arc<Shared>,
     endpoint: Endpoint,
     runtime: tokio::runtime::Handle,
+    servers: Vec<(String, u16)>,
 }
 
 impl Connector {
@@ -180,16 +201,27 @@ impl Connector {
             events,
             sessions: Default::default(),
             directory: config.directory.open(),
-            network: config.network,
+            network: config.network.clone(),
             peers: Mutex::default(),
             pool: dial::Pool::new(endpoint.clone()),
         });
         tokio::spawn(sessions::accept(endpoint.clone(), shared.clone()));
-        Ok(Self {
+        let mut connector = Self {
             shared,
             endpoint,
             runtime: tokio::runtime::Handle::current(),
-        })
+            servers: Vec::new(),
+        };
+        for (name, selector) in &config.servers {
+            let port = connector.forward(selector)?;
+            connector.servers.push((name.clone(), port));
+        }
+        Ok(connector)
+    }
+
+    /// The loopback port of each configured server name.
+    pub fn servers(&self) -> &[(String, u16)] {
+        &self.servers
     }
 
     pub fn id(&self) -> EndpointId {

@@ -22,9 +22,17 @@ sourceSets.main { kotlin.srcDir("../runtime-core/src/main/kotlin") }
 val typegen: SourceSet by sourceSets.creating
 typegen.kotlin.srcDir("../runtime-core/src/typegen/kotlin")
 
+// The connector (FFM, so Java 22 and newer): its JVM side shared with the Velocity runtime, and the Paper
+// injection. Compiled apart from the Java 21 runtime and loaded only on a JVM that has FFM.
+val connector: SourceSet by sourceSets.creating
+connector.java.srcDirs("../runtime-core/src/connector/java", "src/connector/java")
+
 dependencies {
     compileOnly(oldestPaperApi)
     compileOnly("org.graalvm.polyglot:polyglot:$graalVersion")
+    "connectorCompileOnly"(oldestPaperApi)
+    // The oldest Netty a supported Paper ships; 4.2 runs what compiles against it.
+    "connectorCompileOnly"("io.netty:netty-transport:4.1.115.Final")
     "typegenImplementation"(paperApi)
     "typegenImplementation"("org.ow2.asm:asm:9.9")
 }
@@ -37,7 +45,12 @@ tasks.processResources {
 
 tasks.jar {
     archiveFileName.set("minekube-paper-runtime.jar")
+    from(connector.output)
 }
+
+tasks.named<JavaCompile>(connector.compileJavaTaskName) { options.release.set(22) }
+
+apply(from = "../runtime-core/connector.gradle.kts")
 
 // Types come from the jars a game can call: the Paper API and the libraries it exposes.
 val typesOutput = rootProject.file("../../packages/paper/paper.d.ts")

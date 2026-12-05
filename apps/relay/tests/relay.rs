@@ -158,6 +158,7 @@ async fn start_connector(bridge: Arc<Bridge>, scratch: &std::path::Path, name: &
         relays: vec![relay.relay_url.to_string()],
         labels: Default::default(),
         directory: DirectoryConfig::File(file.clone()),
+        servers: Default::default(),
     };
     let connector = Arc::new(Connector::start(config, bridge).await.unwrap());
     tokio::time::timeout(Duration::from_secs(10), connector.online())

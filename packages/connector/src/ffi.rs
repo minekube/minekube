@@ -129,12 +129,15 @@ unsafe fn handle<'a>(handle: *mut c_void) -> Option<&'a Handle> {
 /// connector, `warn` for iroh).
 ///
 /// # Safety
-/// `config` must point to `config_len` readable bytes and `error` to `error_capacity` writable ones.
+/// `config` must point to `config_len` readable bytes, `directory` (the data folder, UTF-8) to
+/// `directory_len`, and `error` to `error_capacity` writable ones.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn mk_start(
     config: *const u8,
     config_len: usize,
+    directory: *const u8,
+    directory_len: usize,
     on_session: OnSession,
     on_data: OnData,
     on_writable: OnWritable,
@@ -147,6 +150,8 @@ pub unsafe extern "C" fn mk_start(
         let filter = EnvFilter::try_from_env("MINEKUBE_CONNECTOR_LOG").unwrap_or_else(|_| EnvFilter::new("info,iroh=warn,noq=warn,noq_proto=warn"));
         let _ = tracing_subscriber::registry().with(LogLayer(on_log).with_filter(filter)).try_init();
         let config: Config = serde_json::from_slice(unsafe { slice(config, config_len) }).map_err(|error| format!("invalid config: {error}"))?;
+        let directory = std::str::from_utf8(unsafe { slice(directory, directory_len) }).map_err(|_| "the directory is not UTF-8".to_string())?;
+        let config = config.within(std::path::Path::new(directory));
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .thread_name("minekube-connector")
@@ -272,5 +277,23 @@ pub unsafe extern "C" fn mk_stop(handle: *mut c_void) {
         });
         drop(connector);
         runtime.shutdown_timeout(std::time::Duration::from_secs(1));
+    })
+}
+
+/// Writes the configured server names with their loopback ports into `buffer`, one `name port` per
+/// line; returns the length, or -1 when it does not fit.
+///
+/// # Safety
+/// `handle` must come from `mk_start` and `buffer` must have `capacity` writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mk_servers(handle: *mut c_void, buffer: *mut u8, capacity: usize) -> i64 {
+    guarded(-1, || {
+        let Some(handle) = (unsafe { self::handle(handle) }) else { return -1 };
+        let text: String = handle.connector.servers().iter().map(|(name, port)| format!("{name} {port}\n")).collect();
+        if text.len() > capacity {
+            return -1;
+        }
+        unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), buffer, text.len()) };
+        text.len() as i64
     })
 }

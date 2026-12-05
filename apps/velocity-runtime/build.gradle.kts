@@ -13,7 +13,11 @@ val graalVersion = "25.0.5"
 val kotlinVersion = "2.4.10"
 
 // Bundle hosting shared with the Paper and Fabric runtimes.
-sourceSets.main { kotlin.srcDir("../runtime-core/src/main/kotlin") }
+sourceSets.main {
+    kotlin.srcDir("../runtime-core/src/main/kotlin")
+    // The connector's JVM side, shared with the Paper runtime.
+    java.srcDir("../runtime-core/src/connector/java")
+}
 
 val typegen: SourceSet by sourceSets.creating
 typegen.kotlin.srcDir("../runtime-core/src/typegen/kotlin")
@@ -24,6 +28,8 @@ val bundled: Configuration by configurations.creating
 
 dependencies {
     compileOnly(velocityApi)
+    // Velocity's Netty, for the connector's local channels.
+    compileOnly("io.netty:netty-transport:4.2.16.Final")
     compileOnly("org.graalvm.polyglot:polyglot:$graalVersion")
     bundled("org.jetbrains.kotlin:kotlin-stdlib:$kotlinVersion")
     bundled("org.graalvm.polyglot:polyglot:$graalVersion")
@@ -37,6 +43,8 @@ tasks.jar {
     archiveFileName.set("minekube-velocity-runtime.jar")
     into("libraries") { from(bundled) }
 }
+
+apply(from = "../runtime-core/connector.gradle.kts")
 
 // Velocity 4 runs on Java 25 and is the oldest Velocity the runtime supports.
 java {

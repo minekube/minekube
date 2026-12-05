@@ -26,6 +26,7 @@ public final class MinekubeNetworkPlugin {
   private final ProxyServer proxy;
   private final Path dataDirectory;
   private AutoCloseable runtime;
+  private AutoCloseable connector;
 
   @Inject
   public MinekubeNetworkPlugin(ProxyServer proxy, @DataDirectory Path dataDirectory) {
@@ -39,10 +40,14 @@ public final class MinekubeNetworkPlugin {
     runtime = (AutoCloseable) Class.forName("com.minekube.network.runtime.MinekubeNetwork", true, getClass().getClassLoader())
         .getConstructor(Object.class, ProxyServer.class, Path.class)
         .newInstance(this, proxy, dataDirectory);
+    // With a `connector.json`, players and backends go through Minekube's connector (see `VelocityConnector`).
+    Path config = dataDirectory.resolve("connector.json");
+    if (Files.exists(config)) connector = new com.minekube.network.runtime.connector.VelocityConnector(proxy, dataDirectory, config);
   }
 
   @Subscribe
   public void onShutdown(ProxyShutdownEvent event) throws Exception {
+    if (connector != null) connector.close();
     if (runtime != null) runtime.close();
   }
 
