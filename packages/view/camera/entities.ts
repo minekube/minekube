@@ -761,6 +761,13 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
     return { submits: out, meshes: meshSubmits, geometry };
   };
 
+  // Geometry bytes as one string each to compare: as JSON, a typed array is an object with a key per byte.
+  const unchanged = (_key: string, value: unknown) => {
+    if (!(value instanceof Uint8Array)) return value;
+    let text = "";
+    for (let at = 0; at < value.length; at += 4096) text += String.fromCharCode(...value.subarray(at, at + 4096));
+    return text;
+  };
   const tick = (level: $net.minecraft.client.multiplayer.ClientLevel, camera: $net.minecraft.client.renderer.state.level.CameraRenderState, time: number) => {
     const seen = new Map<string, World.Entity>();
     const eye = camera.pos;
@@ -794,7 +801,7 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
     }
     const changed: Array<World.Entity> = [];
     for (const [id, entity] of seen) {
-      const line = JSON.stringify(entity);
+      const line = JSON.stringify(entity, unchanged);
       if (shown.get(id) === line) continue;
       shown.set(id, line);
       changed.push(entity);
