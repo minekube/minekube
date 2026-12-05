@@ -68,7 +68,7 @@ mise exec -- bun tools/minekube-cli/cli.ts server --network --accept-eula
 bun tools/minekube-cli/cli.ts dev examples/lobby-network
 ```
 
-Join `localhost:25577` and type `/lobby`. `mk init` and `mk init --network` start a project of your own; the [CLI's README](tools/minekube-cli/README.md) covers every command. A release of `mk` that installs without this repository comes with the first GitHub release.
+Join `localhost:25577` and type `/lobby`. `mk init` and `mk init --network` start a project of your own; the [CLI's README](tools/minekube-cli/README.md) covers every command. Without this repository, `bun add -g https://github.com/minekube/minekube/releases/latest/download/minekube-cli.tgz` installs `mk` from the newest GitHub Release; it downloads Java, Paper and the runtimes of its own build.
 
 ## Status
 

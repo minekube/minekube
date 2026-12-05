@@ -85,7 +85,8 @@ jobs:
           path: natives
 
   # The distribution (`bun run dist`): the CLI, the SDK packages and the runtime jars with every platform's
-  # connector, and the manifest with their SHA-256. Kept as a workflow artifact; hosting it is separate.
+  # connector, and the manifest with their SHA-256. From main it is built for the GitHub Release of its build
+  # (`release` below), which the CLI downloads its files from; elsewhere it stays a workflow artifact.
   distribution:
     needs: natives
     runs-on: ubuntu-latest
@@ -106,7 +107,7 @@ jobs:
         with:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
-      - run: bun tools/minekube-cli/release.ts dist --natives "$RUNNER_TEMP/natives"
+      - run: bun tools/minekube-cli/release.ts dist --natives "$RUNNER_TEMP/natives" ${{ github.event_name == 'push' && '--dist https://github.com/minekube/minekube/releases/download' || '' }}
       - name: Every platform is in both jars
         run: |
           for jar in dist/*/minekube-paper-runtime.jar dist/*/minekube-velocity-runtime.jar; do
@@ -207,3 +208,30 @@ jobs:
           digests=(); for digest in *; do digests+=("$IMAGE@sha256:$digest"); done
           docker buildx imagetools create -t "$IMAGE:main" -t "$IMAGE:sha-${GITHUB_SHA::12}" "${digests[@]}"
           docker buildx imagetools inspect "$IMAGE:main"
+
+  # Every build of main that passes is a GitHub Release, tagged with its build (`git describe`, the commit's first
+  # 12 hex digits) and holding the distribution's files: `<dist>/<build>/<file>` is the release's download URL, so
+  # the CLI's manifest points here. The newest is `latest`: `bun add -g
+  # https://github.com/minekube/minekube/releases/latest/download/minekube-cli.tgz` installs it, and that CLI
+  # downloads exactly the runtimes of its own build. Made with the workflow's own short-lived token.
+  release:
+    if: github.event_name == 'push'
+    needs: [check, distribution]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: distribution
+          path: ${{ runner.temp }}/dist
+      - name: Release the build
+        working-directory: ${{ runner.temp }}/dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          build=$(ls)
+          version=$(jq -r .version "$build/manifest.json")
+          gh release create "$build" "$build"/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "Minekube $version, build $build" \
+            --notes "The Minekube CLI, SDK packages and runtime jars built from $GITHUB_SHA. Install the CLI: \`bun add -g https://github.com/$GITHUB_REPOSITORY/releases/download/$build/minekube-cli.tgz\`. \`manifest.json\` lists every file with its SHA-256; the CLI checks each download against it."

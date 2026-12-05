@@ -4,7 +4,7 @@
 
 ## Checkout and release
 
-The CLI runs from a Minekube checkout or as a release. A release is the package `bun run dist` builds (`release.ts`): the CLI bundled into one `cli.js`, its `template/`, and `manifest.json` with the versions it runs and the SHA-256 of every file of its distribution. Someone without the checkout installs it with `bun add -g <MINEKUBE_DIST>/<build>/minekube-cli.tgz`. The manifest decides which one runs (`installation.ts`):
+The CLI runs from a Minekube checkout or as a release. A release is the package `bun run dist` builds (`release.ts`): the CLI bundled into one `cli.js`, its `template/`, and `manifest.json` with the versions it runs and the SHA-256 of every file of its distribution. Someone without the checkout installs the newest build of `main` with `bun add -g https://github.com/minekube/minekube/releases/latest/download/minekube-cli.tgz`; CI publishes every build as a GitHub Release, whose assets are its distribution. The manifest decides which one runs (`installation.ts`):
 
 | | Checkout | Release |
 |---|---|---|

@@ -76,6 +76,8 @@ Before starting a server, check whether 25569 is listening. Restart only for a n
 | `minekube-runtime.tgz`, `minekube-games.tgz`, `minekube-network.tgz` | the SDK packages a project's `package.json` names by URL |
 | `minekube-paper-runtime.jar`, `minekube-velocity-runtime.jar`, `minekube-fabric-runtime.jar` | the runtimes, the first two with every platform's connector in CI |
 
+Every build of `main` that passes CI is a GitHub Release (`release` in ci.yml), tagged `<build>`, with these files as its assets and `--dist https://github.com/minekube/minekube/releases/download`, so `<dist>/<build>/<file>` is the asset's URL. The newest is `latest`: `bun add -g https://github.com/minekube/minekube/releases/latest/download/minekube-cli.tgz`.
+
 The released CLI keeps everything in `~/.minekube` (`MINEKUBE_HOME`): `server`, `network`, `clients`, `minecraft` (the client cache), and `cache` with `graalvm-jdk-<version>` and `<build>/` (the runtime jars). It downloads from `MINEKUBE_DIST/<build>/` (or the manifest's `dist`, set with `--dist`) and verifies each file against the manifest before it gets its name. The GraalVM SHA-256 is Oracle's own (`opc-meta-content-sha256` of its download), read by `release.ts`. Oracle builds GraalVM 25 for neither macOS on x86-64 nor Linux on musl: there `--java` names a Java 25.
 
 ## Changing each part

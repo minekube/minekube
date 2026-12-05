@@ -1,27 +1,34 @@
 # Offene Aufgaben
 
-Die User Stories der ersten Version stehen in [docs/minekube-games.md](docs/minekube-games.md#die-erste-version), die Netzwerk-Schritte in [docs/network.md](docs/network.md#reihenfolge-und-versuche), der Bauplan für Connector, Relay und Registry in [docs/connector.md](docs/connector.md).
+Die User Stories der ersten Version stehen in [docs/minekube-games.md](docs/minekube-games.md#die-erste-version), die Netzwerk-Schritte in [docs/network.md](docs/network.md#reihenfolge-und-versuche), der Bauplan für Connector, Relay und Registry in [docs/connector.md](docs/connector.md). Die Infrastruktur ist in [infra/](infra/AGENTS.md) mit Alchemy beschrieben, Stages `local`, `staging` und `prod`.
+
+## Stand
+
+- **Lokal:** `mk init`, `mk server`, `mk dev`, Tests, Replays, Devtools und MCP; Velocity-Netzwerke mit Labels und Selektoren; Connector, Relay und Registry.
+- **Verteilung:** Jeder Build von `main`, der CI besteht, ist ein GitHub Release (Tag = Build) mit CLI, SDK-Paketen, Runtime-JARs und `manifest.json`. `bun add -g https://github.com/minekube/minekube/releases/latest/download/minekube-cli.tgz` installiert `mk`.
+- **Staging** (`network.run.ts`, Cluster minekube-prod): Registry auf `registry.staging.minekube.net` (Worker, öffentlich per Access-Bypass), Relay auf `relay.staging.minekube.net`, Netzwerke auf `<netzwerk>.staging.minekube.net`, der Hub `play` auf `play.staging.minekube.net` (`apps/hub` auf dem Image `ghcr.io/minekube/minekube-paper`).
+- **Keine festen Tokens:** Server treten per OIDC-Federation bei (Vertrauensregeln, `POST /v1/joins`, Kubernetes-Tokens mit Projektion). Betreiber der Registry sind die ServiceAccounts `relay` und `mk-admin` des Clusters.
 
 ## Reihenfolge
 
 ### A. Lokal anfangen, Freunde einladen (Story 2)
 
-1. **Pakete ohne npm.** CI baut die Verteilung bei jedem Push auf `main` (Job `distribution`, `dist/<build>/` mit `manifest.json`, CLI, SDK-Paketen und Runtime-JARs, Aufbau im `minekube-monorepo`-Skill unter „Releases“). Offen: sie als GitHub Release ausliefern, sobald das Repo öffentlich ist (Tag = Build, die Dateien als Assets), mit `--dist https://github.com/minekube/minekube/releases/download` in CI, damit das CLI sie ohne `MINEKUBE_DIST` findet. Das CLI kommt dann mit `bun add -g https://github.com/minekube/minekube/releases/latest/download/minekube-cli.tgz`; so steht es in den Docs. Kein R2, kein eigener Worker.
-2. **`mk` außerhalb des Monorepos.** Erledigt bis auf das Dev-Netzwerk: Ein Release des CLI (`bun run dist`, CI-Artefakt `distribution`) lebt in `~/.minekube`, lädt GraalVM, Paper und die Runtime-JARs seiner Version aus `MINEKUBE_DIST` und prüft sie gegen sein Manifest; `bun run test:release` beweist es. Offen: `mk server --network` außerhalb des Monorepos braucht das Relay-Programm je Plattform und die Registry (workerd) in der Verteilung.
-3. **Production-Infrastruktur.** Registry mit `bun run network:deploy` in `infra`, ein Relay auf einem Hetzner-VPS (Programm aus CI, systemd, TLS per ACME, Wildcard-DNS). Offen: die Domain für Netzwerke.
-4. **Konten per Minecraft-Join.** Better Auth auf Workers mit D1 als Kontenspeicher. `mk login`: Geräteanmeldung, bestätigt per Join im Online-Modus und klickbarem [Bestätigen] im Chat. Tokens für CI. Der Login-Server ist ein Minekube-Netzwerk, gebaut mit dem öffentlichen SDK.
-5. **Ein lokaler Dev-Server mit öffentlicher Adresse** über das Relay, ohne offenen Port.
+1. ~~**Pakete ohne npm.**~~ Erledigt: GitHub Releases aus CI (Job `release`).
+2. **`mk` außerhalb des Monorepos.** Erledigt bis auf das Dev-Netzwerk: `mk server --network`, `relay` und `registry` brauchen das Relay-Programm je Plattform und die Registry (workerd) in der Verteilung.
+3. **Production.** Staging läuft. Offen: die Domain für Netzwerke in Prod (`*.minekube.net` zeigt heute auf Fly.io, also auf Connect), dann die Stage `prod`.
+4. **Konten per Minecraft-Join.** Better Auth auf Workers mit D1 als Kontenspeicher. `mk login`: Geräteanmeldung, bestätigt per Join im Online-Modus und klickbarem [Bestätigen] im Chat. Netzwerke bekommen Besitzer, `mk trust` braucht kein `mk-admin` mehr. Tokens für CI per GitHub-OIDC statt fester Schlüssel. Der Login-Server ist ein Minekube-Netzwerk, gebaut mit dem öffentlichen SDK.
+5. **Ein lokaler Dev-Server mit öffentlicher Adresse** über das Relay, ohne offenen Port. Braucht A4.
 
 ### B. Von lokal nach Production (Story 3)
 
 6. **Revisionen über die Registry.** Bundle mit Hash in R2, Zuweisung an einen Selektor im Durable Object, Auslieferung über den Kontrollkanal des Connectors, Installation wie bei `mk dev`. Daraus werden zwei Befehle: `mk dev` gegen einen Server im Netzwerk (Entwicklungs-Revisionen bei jedem Speichern) und `mk publish -l …` (feste Revision, Rollback durch erneutes Zuweisen).
-7. **Server, die selbst beitreten, per OIDC-Federation.** Gebaut: Vertrauensregeln (`mk trust`), `POST /v1/joins`, `join` in `connector.json`, JWKS und Discovery je Netzwerk (`/n/<netzwerk>`). Offen: Labels aus Regel und Umgebung, Rechte für `mk trust` statt Dev-Token (kommt mit A4), Instanz-Tokens im SDK signieren, Schlüssel des Netzwerks.
-8. **Akua-Paket mit der Minekube-Runtime.** Startpunkt ist `akua-paper-server/` im Skill (`references/production.md`), erweitert um Runtime-JAR und Beitritt per Token. Das Hosting-Kapitel der Docs zeigt es.
+7. **Server, die selbst beitreten.** Gebaut und auf Staging im Einsatz (der Hub). Offen: Labels aus Regel und Umgebung (`game=parkour` für `mk publish`), Rechte für `mk trust` (kommt mit A4), Instanz-Tokens im SDK signieren, Schlüssel des Netzwerks.
+8. **Akua-Paket mit der Minekube-Runtime.** `akua-paper-server/` im Skill (`references/production.md`) nutzt noch das Connect-Plugin und `<endpoint>.play.minekube.net`. Umstellen auf das Image `ghcr.io/minekube/minekube-paper`, Beitritt per Token und Labels; `infra/src/Hub.ts` zeigt, wie ein Server damit läuft. Das Hosting-Kapitel der Docs zeigt es.
 
 ### C. Spieler zuerst (Story 1)
 
 9. **`Route.Hold` im Relay** für Neustarts und Wecken.
-10. **Hub `play.minekube.net`:** `/create`, Prompt mit Einmal-Code per `copy_to_clipboard`, `/invite`, Browser für Netzwerke mit `minekube.com/public=true`.
+10. **Hub:** läuft auf Staging mit Begrüßung. Offen: `/create`, Prompt mit Einmal-Code per `copy_to_clipboard`, `/invite`, Browser für Netzwerke mit `minekube.com/public=true`; danach `play.minekube.net` in Prod.
 11. **Pool für eigene Server**, mit Schlafen und Wecken. Offen: Minekube-Pool auf einem Akua-Cluster oder ein Akua-Trial-Server je Spieler, und was ein kostenloser Server kostet.
 
 ### D. Später
@@ -30,21 +37,28 @@ Die User Stories der ersten Version stehen in [docs/minekube-games.md](docs/mine
 13. Gehostete Agents über Akua (OpenCode), mit angemeldetem CLI und Plattform-API.
 14. Ideal-Ausbau aus [network.md](docs/network.md#reihenfolge-und-versuche): Proxy-Betriebsart, Bedrock, iroh im Client, Anycast.
 
+## Daneben
+
+- **Lokal mit portless:** Registry, Relay, Web und Daemon unter festen Namen statt Ports.
+- **`mk` startet `alchemy dev`** für die Stage `local`.
+- **Kleineres Paper-Image:** heute 1,6 GB mit dem vollen GraalVM-JDK.
+- **`scene.e2e`:** Die Browser-Ansicht zeichnet ein leeres Bild.
+- **Browser-Wand:** Kitesurf rendert Webseiten auf eine Kartenwand, je Zuschauer eine eigene Seite (`examples/`, in Arbeit).
+
 ## Website
 
-- **minekube.com und Games-Docs:** Branch `docs/games` im Connect-Repo, Worktree `~/Developer/minekube/connect-games-docs`. Beim Deploy: Custom Domain `minekube.com` am Docs-Worker, die bestehende 302-Regel minekube.com → connect.minekube.com entfernen, `www` klären, Algolia auf minekube.com umstellen.
+- **minekube.com und Games-Docs:** Draft-PR [minekube/connect#216](https://github.com/minekube/connect/pull/216), Branch `docs/games`, Worktree `~/Developer/minekube/connect-games-docs`. Beim Deploy: Custom Domain `minekube.com` am Docs-Worker, die bestehende 302-Regel minekube.com → connect.minekube.com entfernen, `www` klären, Algolia auf minekube.com umstellen.
 - **Kamera-Bundle auf games.minekube.com:** Wetter, Partikel und Himmel (`packages/view/camera/`) sind gebaut, live läuft noch die alte Kamera.
   1. `mk server` und den Camera-Client starten.
   2. Das Bundle in den laufenden Client installieren.
   3. In `infra` `bun run deploy` ausführen.
   4. `mk share Camera --relay https://games.minekube.com` mit geladener `infra/.env` neu starten.
 
-## Ungetestet in Schritt 2
+## Ungetestet
 
-Auf dem Relay-VPS nachholen, sobald er läuft:
-
+- Ein Join mit echtem Account auf `play.staging.minekube.net` bis zur Begrüßung.
+- Der Live-Tausch des Hub-Games auf Staging, wenn ein Deploy nur das Game ändert.
 - Ein echter IP-Wechsel, zum Beispiel von WLAN auf Mobilfunk, während Spieler verbunden sind.
 - Latenz und Last unter Linux sowie über den direkten Pfad ohne Relay.
-- Ein vollständiger TLS-Handshake gegen eine `https`-Registry.
 - Der Timer für Bestätigungscodes, live statt im Unit-Test.
 - Ein Cache im Connector für das Nachschlagen von Selektoren: den Routen-Cache des Relays in eine gemeinsame Crate ziehen.
