@@ -1,12 +1,15 @@
 import { BunServices } from "@effect/platform-bun";
 import type { Operator, TrustRule } from "@minekube/network/Registry";
-import { Config, Effect, Schema } from "effect";
+import { Config, ConfigProvider, Effect, Schema } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-/** The minekube-prod cluster: `~/.kube/minekube-prod`, or MINEKUBE_KUBECONFIG. */
+/**
+ * The minekube-prod cluster: `~/.kube/minekube-prod`, or MINEKUBE_KUBECONFIG. Read from the process environment, as
+ * the machine that deploys has it, not from the stage's config.
+ */
 export const kubeconfig = Config.String("MINEKUBE_KUBECONFIG").pipe(
   Config.orElse(() => Config.String("HOME").pipe(Config.map((home) => `${home}/.kube/minekube-prod`))),
-);
+).parse(ConfigProvider.fromEnv());
 
 const Discovery = Schema.Struct({ issuer: Schema.String });
 const KeySet = Schema.Struct({ keys: Schema.Array(Schema.Record(Schema.String, Schema.Json)) });
