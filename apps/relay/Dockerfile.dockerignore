@@ -1,0 +1,9 @@
+# The build context is the repository root; the image needs only the Rust workspace.
+*
+!Cargo.toml
+!Cargo.lock
+!packages/connect-wire
+!packages/connector
+!apps/relay
+apps/relay/Dockerfile*
+**/target
