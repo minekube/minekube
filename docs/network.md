@@ -234,6 +234,34 @@ Ein Spieler tippt nie eine IP, sondern einen Namen, und DNS entscheidet, wohin e
 - **Direkter Modus** ist eine Option für Betreiber, die uns nicht im Weg haben wollen. Dort gibt es kein Sicherheitsnetz von Minekube; das ist ihre Entscheidung.
 - **Bandbreite kostet nur dort, wo ein Netzwerk uns braucht** (hinter NAT oder mit verborgener IP). Spieler mit dem Minekube-Client verbinden sich per iroh meist direkt. Wächst ein Netzwerk über ein Kontingent hinaus, ist das die natürliche bezahlte Stufe, zusammen mit DDoS-Schutz und Anycast.
 
+## Server-Namen, Schlüssel und Gruppen
+
+Im Code stehen nur Namen; der Schlüssel ist die Identität darunter.
+
+| Ebene | Was | Beispiel | Wer nutzt es |
+|---|---|---|---|
+| **Schlüssel** | iroh-Public-Key einer laufenden Instanz (ihres Connectors); damit wird gewählt | `k51q…` | Relay, Connector, Registry; nie der Code |
+| **Instanz** | Ein laufender Prozess mit Labels (Region, Version, Kapazität, Spielerzahl, Plattform) | `arena#7f3` | Registry, Auswahl, Dashboard |
+| **Server-Name** | Alias im Netzwerk für eine oder mehrere Instanzen (Pool) | `lobby`, `arena` | Code: `Route.To({ server: "arena" })` |
+| **Hostname** | Öffentliche Adresse, aus den Namen abgeleitet | `arena.meinnetz.play.minekube.net` | Spieler, `Transfer`, DNS |
+
+- **Hierarchie:** Workspace (Team oder Konto), darin Netzwerke (Projekte), darin Server-Namen, dahinter Instanzen mit je einem Schlüssel. Die Zuordnung liegt in der Registry auf Cloudflare.
+- **Ein Name kann ein Pool sein.** `Route.To({ server: "arena" })` heißt „eine passende Arena“, ausgewählt nach Labels und Strategie (Region, Platz, Version), wie bei Passage über Filter und Füllstrategie. Wer eine bestimmte Instanz braucht, etwa für Freunde in derselben Runde, bekommt sie aus der Registry.
+- **Schlüssel wechseln, Namen bleiben:** Neu aufsetzen, umziehen oder Schlüssel austauschen ändert keinen Code.
+- **Namen sind typisiert:** Die Projekt-Konfiguration listet die Server-Namen; daraus entsteht ein Typ, und `Route.To({ server: "lobi" })` ist schon im Editor ein Fehler.
+- **Andere Netzwerke** mit vollem Namen (`netz-b/arena`) oder Hostname; ob das Ziel Transfers aus deinem Netzwerk annimmt, entscheidet dessen Routing.
+- **Velocity:** `velocity.toml` nennt weiter Namen; der Connector löst sie über die Registry zu Schlüsseln auf statt zu IP und Port.
+
+**Ein Endpunkt gibt sich seinen Namen selbst**, wie beim heutigen Connect:
+
+1. Plugin installieren, Server starten. Der Connector erzeugt seinen Schlüssel und nimmt den Namen aus der Konfiguration, oder schlägt einen vor (aus dem Ordnernamen oder zufällig, etwa `brave-otter`).
+2. Er gibt einen Link mit kurzem Code aus, wie bei einer Geräteanmeldung; wer ihn eingeloggt öffnet, ordnet den Server seinem Workspace und Netzwerk zu. Mit `mk login` oder einem Token aus dem Dashboard ohne Klick.
+3. Der Name ist im Netzwerk ansprechbar, der Hostname zeigt darauf.
+
+Ein Name allein gibt keine Rechte: Der Schlüssel muss zum Workspace gehören. Gleicher Name im selben Netzwerk heißt gleicher Pool, so skaliert man; wer das nicht will, begrenzt den Namen im Dashboard auf eine Instanz. Öffentliche Hostnamen direkt unter `play.minekube.net` sind global eindeutig und gehen an den, der sie zuerst beansprucht; Hostnamen pro Netzwerk (`lobby.meinnetz.play.minekube.net`) kennen keine Konflikte. Umbenennen geht im Dashboard und mit `mk`; der alte Name bleibt eine Weile als Alias.
+
+**Gruppen** für das Ausrollen (siehe [Updates ausrollen](#updates-ausrollen)) gibt es auf drei Arten: das ganze Netzwerk, ein Server-Name mit allen Instanzen seines Pools, und Labels als Querschnitt (`region=eu`, `kanal=canary`, `plattform=velocity`).
+
 ## Spieler erreichen den Server
 
 - **Java:** Der Hostname des Servers zeigt per DNS (SRV-Eintrag, verwaltet in Cloudflare) direkt auf den Endpunkt, wenn er erreichbar ist und der Betreiber das will: öffentliche IPv4, IPv6 oder eine per UPnP geöffnete Portweiterleitung. Der Connector erkennt das selbst. Sonst zeigt der Eintrag auf ein Relay nahe am Server. Der Handshake trägt den eingegebenen Hostnamen, nicht das SRV-Ziel; darauf beruhen Gate Lite und TCPShield, und so findet das Relay den Endpunkt. Was dabei zu beachten ist:
@@ -314,32 +342,56 @@ Mit dem Minekube-Proxy ist Velocity für neue Netzwerke überflüssig. Netzwerk-
 
 ### Den Proxy steuern
 
-Der Proxy bleibt Mechanik; gesteuert wird er auf drei Ebenen, alle in Effect und TypeScript:
+Im Proxy-Betrieb macht der Proxy den Login selbst und sieht damit jedes Paket im Klartext, in beide Richtungen, auch wenn gerade kein Paper dahinter läuft. Er kann also mindestens so viel wie Velocity. Seine API hat deshalb zwei Ebenen:
 
-| Ebene | Was | Wo der Code läuft | Wann gefragt |
-|---|---|---|---|
-| **Entscheidungen** | Wohin beim Join, wohin aus dem Fallback-Raum, wie lange warten, Warteschlangen, Zugang | Bundle auf Cloudflare (Dynamic Worker, Durable Object) | Nur in diesen Momenten, nie pro Paket; ein Aufruf von wenigen Millisekunden fällt dort nicht auf |
-| **Regeln als Daten** | Timeout des Fallback-Raums, Wartungs-MOTD, Standardziele | Vom Bundle gesetzt, im Proxy gecacht | Der Proxy wendet sie selbst an, auch wenn Cloudflare nicht erreichbar ist |
-| **Pakete** (später, bei Bedarf) | Einzelne Pakete ändern oder beantworten | `workerd` neben dem Proxy | Pro abonniertem Paket |
+| Ebene | Was | Woher |
+|---|---|---|
+| **Protokoll** | Jedes Paket als Effect Schema mit Mojangs Namen (`ClientboundSetTitleTextPacket`, `ServerboundChatCommandPacket`, …): senden, beobachten, abfangen | Aus Mojangs JAR generiert (Grundsatz 3: für einen Proxy ist das Protokoll die echte API). Kein handgeschriebenes Feature-API |
+| **Routing** | Die Frage „wohin mit diesem Spieler?“ (`Join`, `BackendLost`, `Kicked`, `Waiting`) und ihre Antwort als Daten (`Route.To`, `Route.Reconnect`, `Route.Hold`, `Route.Transfer`) | Eine kleine TS-Bibliothek von uns auf der Protokoll-Ebene (Grundsatz 7); dieselbe Frage stellen Wartesaal, Fallback-Raum, Hub und Kick-Behandlung |
+
+Wo der Code läuft, hängt davon ab, wie dicht er am Paket sein muss:
+
+| Was | Wo | Kosten |
+|---|---|---|
+| Routing-Entscheidungen | Bundle auf Cloudflare (Dynamic Worker, Durable Object) | Ein Aufruf nur bei Join, Kick, Absturz; wenige Millisekunden fallen dort nicht auf |
+| Pakete senden und beobachten | Von überall per RPC, auch von Cloudflare oder aus einem Game | Kein JS im Proxy |
+| Regeln als Daten (Timeout des Fallback-Raums, Wartungs-MOTD, Standardziele) | Vom Bundle gesetzt, im Proxy gecacht | Der Proxy wendet sie selbst an, auch wenn Cloudflare nicht erreichbar ist |
+| Pakete abfangen und ändern | `workerd` neben dem Proxy, Opt-in | Zusätzliche MB, erst messen |
 
 Skizze, die Namen sind nicht festgelegt:
 
 ```ts
-const Fallback = Network.proxy({
-  // Paper ist weg, der Spieler sitzt im Fallback-Raum.
-  backendLost: ({ server }) =>
+import { Packets, Route, Routing, Sessions } from "@minekube/network";
+
+// Routing: Handler pro Frage, Antwort als Daten. Ein einfacher Wert genügt, Effect nur zum Warten.
+export const routing = Routing.make({
+  Join: ({ player, hostname }) => Queue.place(player, hostname),
+  BackendLost: ({ server }) =>
     Servers.waitUntilUp(server).pipe(
-      Effect.as(Proxy.reconnect(server)),
-      Effect.timeoutOrElse({ duration: "30 seconds", onTimeout: () => Effect.succeed(Proxy.connect("lobby")) }),
+      Effect.as(Route.Reconnect()),
+      Effect.timeoutOrElse({ duration: "30 seconds", onTimeout: () => Effect.succeed(Route.To({ server: "lobby" })) }),
     ),
-  join: ({ player, hostname }) => Queue.place(player, hostname),
+  Kicked: ({ reason }) => Route.To({ server: "lobby", message: reason }),
 });
+
+// Protokoll: senden geht von überall ...
+const warn = (player: PlayerId) =>
+  Effect.flatMap(Sessions, (sessions) => sessions.send(player, Clientbound.SetTitleText({ text: Component.text("Neustart") })));
+
+// ... abfangen braucht Code am Paketpfad (workerd neben dem Proxy).
+export const packets = Packets.on("ServerboundChatCommandPacket", (packet, session) =>
+  packet.command === "lobby" ? Effect.as(Sessions.route(session, Route.To({ server: "lobby" })), Packets.Cancel) : Packets.Pass);
 ```
 
-- **Eine Quelle für die API.** Bei Paper und Velocity ist die JAR der Vertrag; beim Proxy gehört die API uns. Ereignisse (`join`, `backendLost`, `kicked`) und Aktionen (`connect`, `reconnect`, `transfer`, `hold`) sind einmal als Effect Schema und RPC-Gruppe beschrieben; daraus entstehen die Rust-Typen (über JSON Schema), sodass keine Seite abweichen kann und Agenten die Typen sehen wie bei Paper.
-- **Kein V8 im Proxy.** Der Proxy soll einige zehn MB klein bleiben; Entscheidungen fallen nur bei Join, Kick und Absturz.
-- **`mk dev`** startet Proxy, Paper und eine lokale Cloudflare-Umgebung (`workerd` mit Worker Loader). Speichern tauscht die Entscheidungslogik, ohne dass der Proxy neu startet oder Spieler die Verbindung verlieren.
-- **Mit Games zusammen:** Ein Game in Paper spricht den Proxy über einen lokalen Kanal mit demselben Schema an, etwa „ich starte gleich neu, halte meine Spieler“. Unsere eigenen Fallback-Regeln sind genau so ein Bundle (Grundsatz 7).
+- **Benennung:** `Routing`, `Route` und `Sessions` statt `Proxy`. `Proxy` ist ein eingebautes JavaScript-Objekt, das ein Import verdecken würde, und „Proxy“ ist mehrdeutig, weil Velocity auch einer ist. `@minekube/paper` und `@minekube/velocity` bleiben generiert mit den Originalnamen; `Game` und `Network` bleiben die SDKs für Code in Paper und Velocity.
+- **Antworten als Daten:** Derselbe `Route`-Wert funktioniert in Wartesaal, Fallback-Raum und Hub, geht per RPC an Rust, und Tests prüfen nur, welcher Wert herauskommt.
+- **Eine Quelle für die API.** `Route`, die Routing-Fragen und die Aktionen von `Sessions` sind einmal als Effect Schema und RPC-Gruppe beschrieben; die Rust-Typen entstehen daraus (über JSON Schema), sodass keine Seite abweichen kann.
+- **Kein V8 im Proxy selbst.** Er soll einige zehn MB klein bleiben; `workerd` kommt nur dazu, wer Pakete abfangen will.
+- **Die große Arbeit ist der Generator.** Heute erzeugt er Codecs für 4 von 260 Paketen; Text-Komponenten, Items mit Data Components und der Befehlsbaum fehlen. Weil Versionen Daten bleiben sollen, liest der Proxy die Feldbeschreibungen jeder Version aus der signierten Tabelle, statt sie einzukompilieren. Das ist anspruchsvoller als bei wenigen Paketen, hält aber Grundsatz 8.
+- **Chat-Signaturen:** Wer Chat ändert, macht sie ungültig, wie bei Velocity.
+- **`mk dev`** startet Proxy, Paper und eine lokale Cloudflare-Umgebung (`workerd` mit Worker Loader). Speichern tauscht Routing und Paket-Handler, ohne dass der Proxy neu startet oder Spieler die Verbindung verlieren.
+- **Mit Games zusammen:** Ein Game in Paper nutzt `Sessions` über einen lokalen Kanal mit demselben Schema, etwa `sessions.hold(player)` vor einem Neustart.
+
 
 **Warum Effect hier passt, und wo es aufpassen muss.** Was der Proxy von seinem Steuer-Code braucht, ist genau das, was Effect eingebaut hat:
 
@@ -349,7 +401,7 @@ const Fallback = Network.proxy({
 - **Testen ohne Warten:** `TestClock` spielt „Paper ist 30 Sekunden weg“ in Millisekunden durch.
 - **Durable Objects und Workflows** sind mit Effect schon die Basis von Wartesaal und Warteschlangen; dieselbe Sprache auf allen Ebenen.
 
-Aufpassen muss die API an zwei Stellen: Sie darf Einsteiger nicht mit Effect-Begriffen erschlagen (ein Handler, der einen einfachen Wert zurückgibt, muss reichen; Effect kommt erst ins Spiel, wenn gewartet, abgebrochen oder Zustand gelesen wird), und die Größe eines Bundles auf Dynamic Workers ist zu messen, weil sie die Kaltstartzeit bestimmt. Eine Steuer-API ohne UI-Komponente (`Network.proxy({...})` statt `Minecraft.component`) genügt; der Proxy hat nichts anzuzeigen.
+Aufpassen muss die API an zwei Stellen: Sie darf Einsteiger nicht mit Effect-Begriffen erschlagen (ein Handler, der einen einfachen Wert zurückgibt, muss reichen; Effect kommt erst ins Spiel, wenn gewartet, abgebrochen oder Zustand gelesen wird), und die Größe eines Bundles auf Dynamic Workers ist zu messen, weil sie die Kaltstartzeit bestimmt. Routing braucht keine UI-Komponente (`Routing.make({...})` statt `Minecraft.component`); es hat nichts anzuzeigen.
 
 **Später, wenn Bedarf da ist: Netzwerk-Code im Proxy.** Für Netzwerke, die einzelne Pakete abfangen oder Bedrock und alte Versionen ohne Java-Plugins bedienen wollen, kann der Proxy Bundles in `workerd` hosten. Was der erste Entwurf dafür vorsah und was davon nach der Prüfung bleibt; Skizze, die Namen sind nicht festgelegt:
 
@@ -450,6 +502,15 @@ Vier Dinge ändern sich, auf vier Wegen. Nichts davon ist gebaut; `mk dev` tausc
 | **Unsere Bundles auf Cloudflare** (Wartesaal-Regeln, Hub, Browser) | Wir, wie `infra/` heute | Deploy über Alchemy, schrittweise; beim Betreiber ändert sich nichts |
 | **Versionsdaten** (Paket-Tabellen für Proxy und Wartesaal) | Wir, generiert aus Mojangs JAR | Signierte Daten über die Kontrollebene, automatisch |
 | **Native Teile** (Connector, Runtime-JARs, Proxy) | Wir, selten | Signierte Releases. Der Connector handelt beim Verbinden Version und Fähigkeiten aus, alte Kerne funktionieren lange weiter, das Dashboard und `mk` warnen. Der Proxy kann sich auf Wunsch selbst aktualisieren, weil er seinen Prozess ohnehin selbst führt |
+
+**Soll-Zustand statt Push.** Eine Revision wird einer Gruppe zugewiesen („`arena` soll Revision 42 haben“), und jede Instanz der Gruppe gleicht sich an. Eine Instanz, die später startet, etwa eine neue Arena von Akua, bekommt automatisch die aktuelle Revision ihrer Gruppe. Zurückrollen heißt, der Gruppe wieder Revision 41 zuzuweisen; stufenweise heißt erst `kanal=canary`, dann ein Anteil, dann alle, mit automatischem Stopp, wenn Joins oder Fehler auffällig werden. Eine Projekt-Revision enthält Game-Bundles, Netzwerk-Bundles und Routing; jede Instanz nimmt sich den Teil, der zu Plattform und Rolle passt. Die Zuweisungen liegen versioniert in einem Durable Object pro Netzwerk: wer welche Revision hat, wer wann was ausgerollt hat.
+
+```
+mk publish                          # ganze Revision, ganzes Netzwerk
+mk publish --to arena               # nur der Pool arena
+mk publish --select region=eu       # alle Instanzen mit diesem Label
+mk publish --canary 10%             # stufenweise, mit Zurückrollen
+```
 
 Was oft wechselt, ist damit Code im Bundle oder Daten; was beim Betreiber als Binary liegt, wechselt selten.
 
