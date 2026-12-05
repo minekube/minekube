@@ -29,7 +29,7 @@ Mit dem Simplen allein läuft ein komplettes Netzwerk: Plugin auf zwei Paper-Ser
 | Halten | `Route.Hold` im Wartesaal des Relays | Im Fallback-Raum des Proxys, ohne Verbindungsabbruch, auch bei Abstürzen | offen |
 | Routing | `Routing.make` auf Cloudflare mit `Route.To`, `Hold`, `Kick` | Offline-Antworten im Proxy, Paket-Abfangen in `workerd` | offen |
 | Ausrollen | `mk publish` an das ganze Netzwerk, Soll-Zustand | Selektoren, Canary, automatisches Zurückrollen, Tauschzeitpunkt aus dem Bundle | offen |
-| Versionen | ViaVersion auf Paper, Matrix lokal | Matrix nachts in CI unter `xvfb`, Paket-Tabellen als signierte Daten | Matrix gebaut, lÃ¤uft nachts in CI |
+| Versionen | ViaVersion auf Paper, Matrix lokal | Matrix nachts in CI unter `xvfb`, Paket-Tabellen als signierte Daten | Matrix gebaut, läuft nachts in CI |
 | Bedrock | Geyser als Plugin am Einstieg, Signalisierung auf einem Worker | WebRTC über Cloudflare TURN oder direkt, Geyserite | offen |
 | Hub | `play.minekube.net` als Netzwerk aus Paper-Servern mit Browser-Bundle | Live-Vorschau, `/browser` als Standard, Hub-Knopf im Minekube-Client | Live-Ansicht gebaut |
 | Unsere Updates | Signierte Releases, Aushandlung der Fähigkeiten | Paket-Tabellen und unsere Bundles als Revisionen, Selbst-Update des Proxys | offen |
@@ -613,7 +613,7 @@ Außerdem bestätigt Passage, dass Halten in der Konfigurationsphase in der Prax
 6. **Proxy-Betriebsart** im selben Programm: Fallback-Raum über einen Paper-Absturz auf einer VM, Wechsel ohne neuen Login, Paket-Tabellen als Daten, RAM pro Host. Dafür der Protokoll-Generator für alle Pakete.
 7. **Bedrock.** Ein Client ab 26.60 verbindet sich per WebRTC mit einem Connector, signalisiert über einen Worker auf Port 443. Matrix: öffentliche IP, Portweiterleitung, typischer Heimrouter, CGNAT, Host ohne UDP mit TURN über TLS. Transfer zwischen zwei Endpunkten mit geteiltem Identitätsschlüssel ohne Nachfrage. Netzwechsel des Bedrock-Spielers.
 8. **iroh im Minekube-Client.** Direkte Verbindung zum Connector, Wechsel von WLAN ins Mobilnetz ohne Disconnect.
-9. **Versionsmatrix nachts in CI** unter Linux mit `xvfb`, damit lokal keine Fenster aufgehen. Gebaut: `.github/workflows/matrix.yml`, nachts, auf Knopfdruck und wenn sich die Matrix Ã¤ndert; der erste Lauf spielte alle Versionen in 12 Minuten.
+9. **Versionsmatrix nachts in CI** unter Linux mit `xvfb`, damit lokal keine Fenster aufgehen. Gebaut: `.github/workflows/matrix.yml`, nachts, auf Knopfdruck und wenn sich die Matrix ändert; der erste Lauf spielte alle Versionen in 12 Minuten.
 10. **DNS und Anycast.** Wie lange dauert es bei einem Relay-Ausfall mit 60-s-TTL, bis neue Java-Joins wieder gehen, über verbreitete Resolver? Danach Anycast als bezahlte Stufe.
 11. **Pakete abfangen in `workerd`**, wenn Bedarf da ist: RSS, Zeit zum Tauschen, Speicher nach 500 Speichervorgängen, AES-CFB8 nativ gegen Wasm.
 
