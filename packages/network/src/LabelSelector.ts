@@ -102,7 +102,7 @@ export const parse = (input: string): Effect.Effect<LabelSelector, InvalidSelect
         const invalid = valueProblem(value);
         if (invalid !== undefined) return fail(invalid);
         if (after.text === "!=") matchExpressions.push({ key: key.text, operator: "NotIn", values: [value] });
-        else if (key.text in matchLabels && matchLabels[key.text] !== value) return fail(`"${key.text}" cannot equal two values`);
+        else if (Object.hasOwn(matchLabels, key.text) && matchLabels[key.text] !== value) return fail(`"${key.text}" cannot equal two values`);
         else matchLabels[key.text] = value;
       } else if (after.kind === "word" && (after.text === "in" || after.text === "notin")) {
         at++;
@@ -149,13 +149,16 @@ export const format = (selector: LabelSelector): string =>
     }),
   ].join(",");
 
+/** The value of label `key`: only the object's own keys, not `toString` and the rest every object has. */
+const label = (labels: Labels, key: string): string | undefined => (Object.hasOwn(labels, key) ? labels[key] : undefined);
+
 /** Whether `labels` satisfy every requirement of `selector`. */
 export const matches =
   (selector: LabelSelector) =>
   (labels: Labels): boolean =>
-    Object.entries(selector.matchLabels ?? {}).every(([key, value]) => labels[key] === value) &&
+    Object.entries(selector.matchLabels ?? {}).every(([key, value]) => label(labels, key) === value) &&
     (selector.matchExpressions ?? []).every(({ key, operator, values = [] }) => {
-      const value = labels[key];
+      const value = label(labels, key);
       switch (operator) {
         case "In":
           return value !== undefined && values.includes(value);

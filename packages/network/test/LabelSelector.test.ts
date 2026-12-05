@@ -83,3 +83,16 @@ test("invalid selectors are rejected with a reason", () => {
   expect(failure(`stage=${"x".repeat(64)}`)).toContain("not a valid label value");
   expect(failure("stage=lob by")).toContain('expected ","');
 });
+
+test("keys that name what every object has are labels like any other", () => {
+  for (const key of ["toString", "constructor", "valueOf", "hasOwnProperty"]) {
+    expect(selects(key, {})).toBe(false);
+    expect(selects(`!${key}`, {})).toBe(true);
+    expect(selects(`${key}=a`, {})).toBe(false);
+    expect(selects(`${key}=a`, { [key]: "a" })).toBe(true);
+    expect(selects(`${key} notin (a)`, {})).toBe(true);
+  }
+  const proto = LabelSelector.matches({ matchLabels: JSON.parse('{"__proto__": "a"}') });
+  expect(proto({})).toBe(false);
+  expect(proto(JSON.parse('{"__proto__": "a"}'))).toBe(true);
+});
