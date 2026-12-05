@@ -1,0 +1,196 @@
+/// <reference types="@minekube/velocity" />
+import { Bundle, Mount } from "@minekube/runtime";
+import { Context, Effect, type Scope } from "effect";
+import { Component, type Renderer, Subscription, type View } from "effect/ui";
+import type { NetworkHost, PostOrder } from "./host.ts";
+import { Velocity } from "./Velocity.ts";
+
+/** Any event class of Velocity's API, by its binary Java name. */
+export type EventName = keyof JavaEvents;
+
+/** What `setResult` takes on a `ResultedEvent`, such as `KickedFromServerEvent.ServerKickResult`. */
+export type ResultOf<E> = E extends { setResult(result: infer R): void } ? R : never;
+
+type Source = com.velocitypowered.api.command.CommandSource;
+type CommandContext = com.mojang.brigadier.context.CommandContext<Source>;
+
+export interface ListenOptions {
+  /** Where the handler runs among the others for the event; `NORMAL` by default. */
+  readonly order?: PostOrder;
+}
+
+/**
+ * Handles `event` while the surrounding Scope is open. The handler runs on the runtime's thread while
+ * Velocity waits for it, so it can change the event's result.
+ */
+export const on = <K extends EventName, E, R>(
+  event: K,
+  handler: (event: JavaEvents[K]) => Effect.Effect<void, E, R>,
+  options: ListenOptions = {},
+): Effect.Effect<void, never, Velocity | Scope.Scope | R> =>
+  Effect.gen(function* () {
+    const { host } = yield* Velocity;
+    const run = Effect.runSyncWith(yield* Effect.context<R>());
+    yield* Effect.acquireRelease(
+      Effect.sync(() => host.listen(event, options.order ?? "NORMAL", (value) => run(handler(value as JavaEvents[K]).pipe(Effect.orDie)))),
+      (subscription) => Effect.sync(() => subscription.close()),
+    );
+  });
+
+export interface EventOptions<E> extends ListenOptions {
+  /**
+   * The result the event gets whenever it becomes a message, before `update` runs, while Velocity waits:
+   * where a kicked player goes, whether a login is allowed. Velocity's analog of `cancel` on Paper events.
+   */
+  readonly result?: (event: E, velocity: typeof Velocity.Service) => ResultOf<E>;
+  /** Tells two subscriptions to the same event class apart. */
+  readonly key?: string;
+}
+
+/**
+ * A Subscription that turns a Velocity event into a component message. `toMessage` runs on the
+ * runtime's thread while Velocity waits, with the latest declaration, so it can read the Model it was
+ * declared with; `undefined` ignores the event. The message's `update`, and the Commands it issues up
+ * to their first wait, run before Velocity continues.
+ */
+export const event = <K extends EventName, Msg>(
+  eventClass: K,
+  toMessage: (event: JavaEvents[K]) => Msg | undefined,
+  options: EventOptions<JavaEvents[K]> = {},
+): Subscription.Subscription<Msg, Velocity> =>
+  Subscription.direct<{ readonly toMessage: typeof toMessage; readonly result: EventOptions<JavaEvents[K]>["result"] }, Msg, Velocity>(
+    eventClass,
+    options.key,
+    { toMessage, result: options.result },
+    (context, controls) => {
+      const velocity = Context.get(context, Velocity);
+      const subscription = velocity.host.listen(eventClass, options.order ?? "NORMAL", (value) =>
+        controls.enter((latest) => {
+          const event = value as JavaEvents[K];
+          const message = latest.toMessage(event);
+          if (message === undefined) return;
+          const result = latest.result;
+          controls.emit(
+            message,
+            result === undefined ? undefined : () => (event as unknown as { setResult(result: unknown): void }).setResult(result(event, velocity)),
+          );
+        }));
+      return () => subscription.close();
+    },
+  );
+
+export interface CommandOptions {
+  /** More names for the same command. */
+  readonly aliases?: ReadonlyArray<string>;
+  /** Tells two subscriptions to the same command apart. */
+  readonly key?: string;
+}
+
+/**
+ * A Subscription that registers the proxy command `/<name>` (a Brigadier literal, through Velocity's
+ * `CommandManager`) and turns each run of it into a component message. `toMessage` gets Brigadier's
+ * `CommandContext`, whose `getSource()` is the player or the console; `undefined` ignores the run. The
+ * command exists while the subscription does and is gone when the revision stops.
+ */
+export const command = <Msg>(
+  name: string,
+  toMessage: (context: CommandContext) => Msg | undefined,
+  options: CommandOptions = {},
+): Subscription.Subscription<Msg, Velocity> =>
+  Subscription.direct<typeof toMessage, Msg, Velocity>(`/${name}`, options.key, toMessage, (context, controls) => {
+    const { host, proxy, plugin } = Context.get(context, Velocity);
+    const BrigadierCommand = Java.type("com.velocitypowered.api.command.BrigadierCommand");
+    const node = BrigadierCommand.literalArgumentBuilder(name)
+      .executes((run: CommandContext) => {
+        controls.enter((latest) => {
+          const message = latest(run);
+          if (message !== undefined) controls.emit(message);
+        });
+        return 1;
+      })
+      .build();
+    const meta = proxy.getCommandManager().metaBuilder(name).aliases(...(options.aliases ?? [])).plugin(plugin).build();
+    const subscription = host.register(meta, new BrigadierCommand(node));
+    return () => subscription.close();
+  });
+
+/**
+ * Registers `command` under `meta` while the surrounding Scope is open: any kind Velocity has
+ * (`BrigadierCommand`, `SimpleCommand`, `RawCommand`), with its callbacks on the runtime's thread.
+ */
+export const register = (
+  meta: com.velocitypowered.api.command.CommandMeta,
+  command: com.velocitypowered.api.command.Command,
+): Effect.Effect<void, never, Velocity | Scope.Scope> =>
+  Effect.gen(function* () {
+    const { host } = yield* Velocity;
+    yield* Effect.acquireRelease(Effect.sync(() => host.register(meta, command)), (subscription) => Effect.sync(() => subscription.close()));
+  });
+
+/** Registers a plugin message channel while the surrounding Scope is open; `PluginMessageEvent` delivers its messages. */
+export const channel = (
+  identifier: com.velocitypowered.api.proxy.messages.ChannelIdentifier,
+): Effect.Effect<void, never, Velocity | Scope.Scope> =>
+  Effect.gen(function* () {
+    const { host } = yield* Velocity;
+    yield* Effect.acquireRelease(Effect.sync(() => host.channel(identifier)), (subscription) => Effect.sync(() => subscription.close()));
+  });
+
+/**
+ * Waits for a future Velocity completes on its own threads (`ConnectionRequestBuilder.connect()`,
+ * `EventManager.fire`, …) and resumes on the runtime's thread. Its failure is the Java exception. Never
+ * pass a JS function to a Java future's own callbacks: they would run JS on Velocity's threads.
+ */
+export const future = <A>(
+  value: java.util.concurrent.CompletableFuture<A>,
+): Effect.Effect<A, java.lang.Throwable, Velocity> =>
+  Effect.flatMap(Velocity, ({ host }) =>
+    Effect.callback<A, java.lang.Throwable>((resume) => {
+      const subscription = host.await(value, (result, failure) =>
+        resume(failure === null || failure === undefined ? Effect.succeed(result as A) : Effect.fail(failure as java.lang.Throwable)));
+      return Effect.sync(() => subscription.close());
+    }));
+
+/**
+ * The network vocabulary: what a bundle adds to its host-free logic on a proxy. Its host marker is
+ * `Velocity`, so mounting one needs the proxy.
+ */
+export interface Elements extends View.Elements {
+  readonly Tags: {};
+  readonly Host: Velocity;
+}
+
+export const vocabulary: View.Vocabulary<Elements> = { name: "Network", tags: {} };
+
+/** `Html.component` for a proxy: finish a `Component.define(...).logic(...)` with Velocity subscriptions. */
+export const component: Component.Define<Elements> = Component.withElements(vocabulary);
+
+/**
+ * Mounts an Effect UI component as the network bundle, with its message log recorded to
+ * `plugins/minekube-network/recordings/<bundle>`. Runs until the revision stops. A bundle that fails
+ * starts over from `init` and the failure is reported, as games do.
+ */
+export const mount = <Props, Events, R>(
+  root: Component.Mountable<Props, Events, R>,
+  props: Props,
+): Effect.Effect<never, never, Exclude<R, Renderer.Renderer> | Velocity> =>
+  Effect.gen(function* () {
+    const { host } = yield* Velocity;
+    return yield* Mount.mount({
+      define: component,
+      elements: vocabulary.name,
+      component: root,
+      props,
+      host,
+      recordings: host.getDataDirectory().resolve("recordings"),
+      wireHost: "server",
+    });
+  });
+
+/**
+ * Defines a network bundle from an Effect program, run once per revision on the runtime's thread.
+ * Everything it acquires in its Scope (listeners, commands, channels, fibers, Layers) is released when
+ * the revision stops.
+ */
+export const make = <E>(program: Effect.Effect<unknown, E, Velocity | Scope.Scope>): Bundle.Bundle =>
+  Bundle.make((host: NetworkHost) => Context.make(Velocity, Velocity.of({ host, proxy: host.getProxy(), plugin: host.getPlugin() })), program);

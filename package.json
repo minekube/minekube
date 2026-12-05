@@ -23,7 +23,7 @@
   },
   "scripts": {
     "dev": "bun run --cwd apps/web dev",
-    "check": "tsc --noEmit && tsc --noEmit -p tsconfig.client.json",
+    "check": "tsc --noEmit && tsc --noEmit -p tsconfig.client.json && tsc --noEmit -p tsconfig.network.json",
     "build": "bun run --cwd apps/web build",
     "test": "bun test ./examples ./packages ./tools/minekube-cli/daemon.test.ts",
     "test:e2e": "bun test ./apps/paper-runtime/test/runtime.e2e.ts ./examples/launcher/launcher.e2e.ts ./packages/view/test/models.e2e.ts ./packages/view/test/scene.e2e.ts ./packages/view/test/world.e2e.ts ./packages/view/test/terrain.e2e.ts ./packages/view/test/entities.e2e.ts"

@@ -32,6 +32,9 @@
   "exclude": [
     "tools/minekube-cli/template",
     "packages/client",
-    "examples/*/client"
+    "examples/*/client",
+    "packages/network",
+    "examples/*/network",
+    "apps/*/test/*/network"
   ]
 }

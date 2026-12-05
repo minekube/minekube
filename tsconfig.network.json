@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "include": [
+    "packages/network/src/**/*.ts",
+    "examples/*/network/**/*.ts",
+    "apps/*/test/*/network/**/*.ts"
+  ],
+  "exclude": []
+}
