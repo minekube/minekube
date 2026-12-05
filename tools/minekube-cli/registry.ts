@@ -27,7 +27,7 @@ class RegistryRefused extends Data.TaggedError("RegistryRefused")<{ readonly sta
   }
 }
 
-const registryFlag = Flag.String("registry").pipe(
+export const registryFlag = Flag.String("registry").pipe(
   Flag.withFallbackConfig(Config.String("MINEKUBE_REGISTRY")),
   Flag.withDefault(defaultRegistry),
   Flag.withDescription("The registry's URL; or MINEKUBE_REGISTRY."),
@@ -48,7 +48,7 @@ const isRefusal = (error: unknown): error is Refusal =>
 const statuses = { BadRequest: 400, Unauthorized: 401, Forbidden: 403, NotFound: 404 } as const;
 
 /** Why the registry refused, with its status. */
-const refused = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+export const refused = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.mapError(effect, (error) => (isRefusal(error) ? new RegistryRefused({ status: statuses[error._tag], reason: error.reason }) : error));
 
 /** A selector given on the command line, read here so a typo fails before the registry is asked. */

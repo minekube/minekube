@@ -48,6 +48,14 @@ To start a client, the daemon downloads the Minecraft and Fabric versions pinned
 
 `client` starts one through the daemon and prints its events until you stop it, which stops the client (`--show-window` shows its window, `--daemon` names another daemon). Tests use the same API through `HttpApiClient`: `examples/launcher/launcher.e2e.ts` runs the daemon in its own process (`layer` from `@minekube/cli/daemon`), `daemon.test.ts` with a fake `Launcher` instead of Minecraft.
 
+## Log in
+
+```sh
+mk login --registry https://registry.staging.minekube.net   # or MINEKUBE_REGISTRY
+```
+
+A Minecraft account is a Minekube account. Join the hub (`play.<domain>` for `registry.<domain>`) with Minecraft: Java Edition, click [Log in] in the chat, and give `login` the code it copies (or `--code`, for an agent). The code works once, for five minutes. The session lives in the home's `sessions.json` (mode 0600), one per registry: an access token for an hour, which `mk` refreshes as it needs, until 30 days without use or 90 days after the login. `whoami` shows the account, `logout` ends the session at the registry. See `docs/network.md`, "Konten".
+
 ## Projects and checks
 
 `init <directory> [--game] [--network]` creates a standalone project from `template/`: a game (`src/`, the default), a network bundle (`network/`, a lobby with `/lobby` and kick fallback), or both, each split into rules, server or proxy half, and tests, with the strict Effect check, a short `AGENTS.md`, the public `minekube-games` skill, and an `.mcp.json` for the Effect UI devtools. It takes the SDK packages the project's parts need (`@minekube/games`, `@minekube/network`, and `@minekube/runtime`), from a checkout packed into the project's `vendor/` (the tarballs `bun publish` would ship), from a release as its distribution's URLs, puts the dev servers' types into `types/` if they ran already (from a checkout, else those `bun run types` generated), and runs `bun install`. CI creates a game project and one with both parts this way and runs their checks and tests. `check [directory]` runs that project's `check` script (Oxlint with Effect's `strict` preset and TSRS type checking in one invocation).
