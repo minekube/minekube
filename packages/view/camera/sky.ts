@@ -27,6 +27,7 @@ export const sky = (minecraft: $net.minecraft.client.Minecraft): Environment.Sky
     moon: `moon/${String(state.moonPhase.getSerializedName())}`,
     skyColor: overworld && color !== null ? [color.x(), color.y(), color.z()] : [0, 0, 0],
     darkDisc: overworld && state.shouldRenderDarkDisc,
+    endFlash: state.skybox === Skybox.END ? [state.endFlashIntensity, state.endFlashXAngle, state.endFlashYAngle] : [0, 0, 0],
   };
 };
 

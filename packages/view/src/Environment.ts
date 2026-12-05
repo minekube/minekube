@@ -73,6 +73,8 @@ export const Sky = Schema.Struct({
   skyColor: Vector3,
   /** Below the horizon and not under water: the sky's lower half is dark. */
   darkDisc: Schema.Boolean,
+  /** In the End: how bright its flash is, and where (`EndFlashState`: x and y angles in degrees); absent from older streams. */
+  endFlash: Schema.optionalKey(Vector3),
 });
 export type Sky = typeof Sky.Type;
 

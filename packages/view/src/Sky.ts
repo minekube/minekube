@@ -7,13 +7,14 @@ import type * as Png from "./Png.ts";
 import * as Random from "./Random.ts";
 
 /**
- * The sky as `SkyRenderer` draws it in the overworld, from what the client says of it
- * (`Environment.Sky`): the sky disc in the sky color under fog, the sunrise and sunset fan, sun and
- * moon from the celestial textures, the stars the client places with its own random seed, and the
- * dark lower half below the horizon. Drawn first, without depth, as the client's sky pass.
+ * The sky as `SkyRenderer` draws it, from what the client says of it (`Environment.Sky`). In the
+ * overworld: the sky disc in the sky color under fog, the sunrise and sunset fan, sun and moon from
+ * the celestial textures, the stars the client places with its own random seed, and the dark lower
+ * half below the horizon. In the End: the box of `end_sky.png` around the eye, and the End flash
+ * where the client has one. Drawn first, without depth, as the client's sky pass.
  */
 
-/** The client's `sky`, `position_color`, `position_tex` and `stars` shaders, chosen by `mode`. */
+/** The client's `sky`, `position_color`, `position_tex`, `stars` and `position_tex_color` shaders, chosen by `mode`. */
 const shader = prepareShader(/* wgsl */ `
 struct Globals {
   projection: mat4x4f,
@@ -28,7 +29,7 @@ struct Part {
 @group(0) @binding(1) var<uniform> part: Part;
 @group(0) @binding(2) var image: texture_2d<f32>;
 @group(0) @binding(3) var imageSampler: sampler;
-// 0: sky disc with fog, 1: vertex color, 2: texture, 3: the modulator alone.
+// 0: sky disc with fog, 1: vertex color, 2: texture, 3: the modulator alone, 4: texture times vertex color.
 override mode: u32 = 0u;
 
 struct VertexOut {
@@ -71,6 +72,11 @@ fn linearFog(distance: f32, start: f32, end: f32) -> f32 {
   if (mode == 2u) {
     if (sampled.a == 0.0) { discard; }
     return sampled * part.modulator;
+  }
+  if (mode == 4u) {
+    let color = sampled * in.color;
+    if (color.a == 0.0) { discard; }
+    return color * part.modulator;
   }
   return part.modulator;
 }
@@ -157,6 +163,22 @@ const stars = (): Array<Vertex> => {
   return out;
 };
 
+/** `buildEndSky`: six faces of a box of 200 around the eye, the texture 16 times along each, in a dark gray. */
+const endSky = (): Array<Vertex> => {
+  const gray = 0x28 / 255;
+  const face: ReadonlyArray<readonly [number, number, number, number, number]> = [[-100, -100, -100, 0, 0], [-100, -100, 100, 0, 16], [100, -100, 100, 16, 16], [100, -100, -100, 16, 0]];
+  const turns: ReadonlyArray<(x: number, y: number, z: number) => readonly [number, number, number]> = [
+    (x, y, z) => [x, y, z],
+    // `rotationX(PI / 2)`, `rotationX(-PI / 2)`, `rotationX(PI)`, `rotationZ(PI / 2)`, `rotationZ(-PI / 2)`.
+    (x, y, z) => [x, -z, y],
+    (x, y, z) => [x, z, -y],
+    (x, y, z) => [x, -y, -z],
+    (x, y, z) => [-y, x, z],
+    (x, y, z) => [y, -x, z],
+  ];
+  return turns.flatMap((turn) => face.map(([x, y, z, u, v]): Vertex => [...turn(x, y, z), u, v, gray, gray, gray, 1]));
+};
+
 /** Column-major 4 by 4 matrices. */
 type Matrix = ArrayLike<number>;
 const multiply = (a: Matrix, b: Matrix): Array<number> => {
@@ -171,7 +193,7 @@ const translate = (x: number, y: number, z: number): Matrix => [1, 0, 0, 0, 0, 1
 const scale = (x: number, y: number, z: number): Matrix => [x, 0, 0, 0, 0, y, 0, 0, 0, 0, z, 0, 0, 0, 0, 1];
 const degrees = Math.PI / 180;
 
-/** The celestial textures of the JAR by their sprite name (`sun`, `moon/full_moon`). */
+/** The celestial textures of the JAR by their sprite name (`sun`, `moon/full_moon`, `end_flash`), and the End's sky as `end_sky`. */
 export const celestials = Effect.fn("Sky.celestials")(function* (assets: Assets.Assets) {
   const root = "assets/minecraft/textures/environment/celestial/";
   const names = [...assets.archive.entries.keys()].filter((name) => name.startsWith(root) && name.endsWith(".png")).map((name) => name.slice(root.length, -4));
@@ -180,6 +202,8 @@ export const celestials = Effect.fn("Sky.celestials")(function* (assets: Assets.
     const image = yield* Assets.texture(assets, `minecraft:textures/environment/celestial/${name}.png`);
     if (image !== undefined) out.set(name, image);
   }
+  const end = yield* Assets.texture(assets, "minecraft:textures/environment/end_sky.png");
+  if (end !== undefined) out.set("end_sky", end);
   return out as ReadonlyMap<string, Png.Image>;
 });
 
@@ -204,6 +228,7 @@ export const make = (gpu: Gpu, textures: ReadonlyMap<string, Png.Image>): Sky =>
     sun: buffer(quads(unit.map(([x, y, z], at): Vertex => [x, y, z, [0, 1, 1, 0][at]!, [0, 0, 1, 1][at]!]))),
     moon: buffer(quads(unit.map(([x, y, z], at): Vertex => [x, y, z, [1, 0, 0, 1][at]!, [1, 1, 0, 0][at]!]))),
     stars: buffer(quads(stars())),
+    end: buffer(quads(endSky())),
   };
   const images = new Map<string, ReturnType<typeof texture>>();
   const image = (name: string) => {
@@ -219,11 +244,12 @@ export const make = (gpu: Gpu, textures: ReadonlyMap<string, Png.Image>): Sky =>
     return found;
   };
   const imageSampler = sampler(gpu, { magFilter: "nearest", minFilter: "nearest", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
+  const repeatSampler = sampler(gpu, { magFilter: "nearest", minFilter: "nearest", addressModeU: "repeat", addressModeV: "repeat" });
   const globals = uniforms(gpu, { projection: new Float32Array(16), fogColor: new Float32Array(4), skyEnd: 0 });
   const translucent = { color: { src: "src-alpha", dst: "one-minus-src-alpha", op: "add" }, alpha: { src: "one", dst: "one-minus-src-alpha", op: "add" } } as const;
   const overlay = { color: { src: "src-alpha", dst: "one", op: "add" }, alpha: { src: "one", dst: "zero", op: "add" } } as const;
   const parts = new Map<string, { readonly draw: Draw; readonly part: ReturnType<typeof uniforms> }>();
-  const part = (name: string, shape: { readonly buffer: GPUBuffer; readonly count: number }, mode: number, blend: typeof translucent | typeof overlay | undefined, textureName = "sun") => {
+  const part = (name: string, shape: { readonly buffer: GPUBuffer; readonly count: number }, mode: number, blend: typeof translucent | typeof overlay | undefined, textureName = "sun", repeat = false) => {
     let found = parts.get(name);
     if (found === undefined) {
       const values = uniforms(gpu, { modelView: new Float32Array(16), modulator: new Float32Array(4) });
@@ -235,7 +261,7 @@ export const make = (gpu: Gpu, textures: ReadonlyMap<string, Png.Image>): Sky =>
         depth: false,
         constants: { mode },
         ...(blend === undefined ? {} : { blend }),
-        set: { globals, part: values, image: image(textureName)!, imageSampler },
+        set: { globals, part: values, image: image(textureName)!, imageSampler: repeat ? repeatSampler : imageSampler },
       });
       parts.set(name, (found = { draw: made, part: values }));
     }
@@ -248,8 +274,18 @@ export const make = (gpu: Gpu, textures: ReadonlyMap<string, Png.Image>): Sky =>
 
   return {
     draws: (sky, fog, projection, viewRotation) => {
-      if (sky.skybox !== "OVERWORLD" || textures.size === 0) return [];
+      if ((sky.skybox !== "OVERWORLD" && sky.skybox !== "END") || textures.size === 0) return [];
       globals.set({ projection: Float32Array.from(projection), fogColor: new Float32Array(fog.color), skyEnd: fog.skyEnd });
+      if (sky.skybox === "END") {
+        const out = [set(part("end", geometry.end, 4, translucent, "end_sky", true), viewRotation, [1, 1, 1, 1])];
+        const [intensity = 0, xAngle = 0, yAngle = 0] = sky.endFlash ?? [];
+        if (intensity > f(1e-5)) {
+          // `renderEndFlash`: turned toward where the flash is, 100 up, 60 wide.
+          const pose = multiply(multiply(viewRotation, rotateY((180 - yAngle) * degrees)), rotateX((-90 - xAngle) * degrees));
+          out.push(set(part("end flash", geometry.sun, 2, overlay, "end_flash"), multiply(multiply(pose, translate(0, 100, 0)), scale(60, 1, 60)), [intensity, intensity, intensity, intensity]));
+        }
+        return out;
+      }
       const out: Array<Draw> = [set(part("disc", geometry.top, 0, undefined), viewRotation, [...sky.skyColor, 1])];
       const [r = 0, g = 0, b = 0, alpha = 0] = sky.sunriseColor;
       if (alpha > f(0.001)) {

@@ -1,9 +1,10 @@
 // The browser draws the sky like the client: a real client runs the camera bundle and the
 // screenshot oracle (`oracle/scene.ts`) on the dev server and looks west over the launcher world at
 // dusk, at the setting sun, its glow and the first stars; up at fancy clouds from below, and down at
-// them from above; at rain, at snow in a patch of snowy plains, and at particles of every atlas; with ticks frozen. Headless Chrome draws the same frame from the client's stream
-// (`terrain/page.ts`). Every pixel is compared; `.dev/view/<name>-diff.png` shows client, browser
-// and difference side by side. Run with
+// them from above; at rain, at snow in a patch of snowy plains, at particles of every atlas, at a
+// lightning bolt, at the End's sky and its flash, and into the Nether; with ticks frozen. Headless
+// Chrome draws the same frame from the client's stream (`terrain/page.ts`). Every pixel is
+// compared; `.dev/view/<name>-diff.png` shows client, browser and difference side by side. Run with
 // `bun run test:e2e`; needs the dev server, Java 25 and Google Chrome.
 import { BunServices } from "@effect/platform-bun";
 import { defaultServer } from "@minekube/cli/dev";
@@ -19,8 +20,9 @@ interface Shot {
   readonly name: string;
   /** Time of day. */
   readonly time: number;
-  /** Where the client looks from: `x y z yaw pitch`. */
+  /** Where the client looks from: `x y z yaw pitch`, in `dimension` (the overworld when omitted). */
   readonly place: string;
+  readonly dimension?: string;
   readonly clouds?: "OFF" | "FAST" | "FANCY";
   readonly weather?: "clear" | "rain";
   /** Commands before, and the commands that undo them. */
@@ -31,7 +33,7 @@ interface Shot {
 }
 
 /** The client's screenshot of `shot`, and the browser's frame from its stream. */
-const shoot = ({ name, time, place, clouds = "OFF", weather = "clear", setup = [], undo = [], moment = [] }: Shot) =>
+const shoot = ({ name, time, place, clouds = "OFF", weather = "clear", setup = [], undo = [], moment = [], dimension = "minecraft:overworld" }: Shot) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -42,16 +44,18 @@ const shoot = ({ name, time, place, clouds = "OFF", weather = "clear", setup = [
     yield* fs.remove(path.join(oracle, "scene.json"), { force: true });
     yield* fs.remove(path.join(oracle, "scene-request.json"), { force: true });
     yield* send("list").pipe(Effect.filterOrFail((list) => list.includes("Sky")), Effect.retry({ times: 240, schedule: Schedule.spaced("1 second") }));
-    const before = Number(/is at (\d+)/.exec(yield* send("time query day"))?.[1] ?? "1000");
-    yield* Effect.addFinalizer(() => Effect.ignore(send(`time set ${before}`)));
+    // The clock of the dimension: the End has its own, which places its flashes.
+    const clock = (line: string) => `execute in ${dimension} run time ${line}`;
+    const before = /is at (\d+)/.exec(yield* send(clock("query time")))?.[1];
+    if (before !== undefined) yield* Effect.addFinalizer(() => Effect.ignore(send(clock(`set ${before}`))));
     yield* Effect.addFinalizer(() => Effect.ignore(send("tick unfreeze")));
     yield* Effect.addFinalizer(() => Effect.ignore(send("weather clear")));
     for (const line of undo) yield* Effect.addFinalizer(() => Effect.ignore(send(line)));
     for (const line of setup) yield* send(line);
     yield* send("gamemode spectator Sky");
     yield* send(`weather ${weather}`);
-    yield* send(`time set ${time}`);
-    yield* send(`tp Sky ${place}`);
+    yield* send(clock(`set ${time}`));
+    yield* send(`execute in ${dimension} run tp Sky ${place}`);
     // Rain sets in over five seconds.
     yield* Effect.sleep(weather === "clear" ? "3 seconds" : "8 seconds");
     for (const line of moment) yield* send(line);
@@ -145,6 +149,9 @@ for (const shot of [
     moment: ["summon minecraft:lightning_bolt 0.5 -60 14"],
     undo: ["fill -8 -61 6 9 -57 22 air replace minecraft:fire"],
   },
+  // At the height of the End flash of clock time 6000 to 6599, looking at it, away from the dragon's fog.
+  { name: "end", time: 6199, place: "600.5 80 0.5 -158.7 -31", dimension: "minecraft:the_end" },
+  { name: "nether", time: 6000, place: "0.5 100 0.5 30 10", dimension: "minecraft:the_nether" },
 ] satisfies ReadonlyArray<Shot>) {
   test.skipIf(!hasChrome)(`the browser draws the client's ${shot.name}`, () =>
     Effect.runPromise(Effect.gen(function* () {
