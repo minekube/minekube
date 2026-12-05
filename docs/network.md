@@ -1,6 +1,6 @@
 # Netzwerke: jeder Endpunkt erreichbar, jede Plattform programmierbar
 
-*Architektur, festgelegt am 5. Dezember 2026; gebaut sind davon die Paper-Runtime und die Velocity-Runtime (Schritt 1, `mk server --network`, Beispiel `examples/lobby-network`, Netzwerk-Projekte mit `mk init --network`) und die Versionsmatrix mit dem offiziellen Client von 1.20.6 bis 26.3 (`bun run test:matrix`, ViaVersion auf den Paper-Servern; 1.21.2 scheitert noch an ViaVersion). Ersetzt den Edge-Teil von [Connect: der gemeinsame, schlanke Edge](minekube-games.md#connect-der-gemeinsame-schlanke-edge); die Messungen dort bleiben die Grundlage. Bezug: [Game-Runtime](runtime.md), [Live-Ansicht](live-view.md). Der erste Entwurf („ein Proxy beim Server“) wurde am selben Tag gegen Primärquellen geprüft; was davon bleibt, steht unter [Der Minekube-Proxy](#der-minekube-proxy-ein-programm-zwei-betriebsarten).*
+*Architektur, festgelegt am 5. Dezember 2026. Gebaut: Paper-Runtime, Velocity-Runtime (`mk server --network`, `examples/lobby-network`), Netzwerk-Projekte mit `mk init --network`, Versionsmatrix mit dem offiziellen Client von 1.20.6 bis 26.3 (`bun run test:matrix`; 1.21.2 scheitert noch an ViaVersion). Jeder Bereich nennt zuerst die einfachste Version, die schon trägt, dann das Ziel; die [Übersicht](#simpel-und-ideal) fasst beides zusammen. Ersetzt den Edge-Teil von [Connect: der gemeinsame, schlanke Edge](minekube-games.md#connect-der-gemeinsame-schlanke-edge); die Messungen dort bleiben die Grundlage. Bezug: [Game-Runtime](runtime.md), [Live-Ansicht](live-view.md).*
 
 Ein Netzwerk soll sich so entwickeln lassen wie heute ein Game auf Paper: Effect-Code gegen die echte, generierte API, `mk dev`, speichern, und die Änderung wirkt, während die Spieler verbunden bleiben. Dazu gehören Befehle wie `/lobby`, Routing zwischen Servern, Warteschlangen, Partys und was nach einem Kick passiert. Jeder Server und jeder Proxy soll für Spieler erreichbar sein, auch zu Hause hinter NAT, ohne dass Minekube pro Server etwas betreibt.
 
@@ -15,6 +15,24 @@ Drei Fragen, die der erste Entwurf vermischt hat, haben drei verschiedene Antwor
 | **Wo läuft programmierbarer Code?** | Die **Runtime der jeweiligen Plattform**, mit Typen aus deren echter API | Paper (gibt es), Velocity (gibt es), Fabric-Client (gibt es), später der Minekube-Proxy |
 
 Ein Velocity-Netzwerk ist damit genauso erreichbar wie ein einzelner Paper-Server; der Unterschied ist nur, welcher Endpunkt der Einstieg ist. Minekube betreibt Relays in einigen Regionen und Cloudflare, nichts pro Server, und beim Betreiber läuft kein zweiter Prozess.
+
+## Simpel und Ideal
+
+Mit dem Simplen allein läuft ein komplettes Netzwerk: Plugin auf zwei Paper-Servern hinter NAT, Labels gesetzt, Spieler joinen `netz.play.minekube.net`, das Relay tunnelt zum Connector, `/lobby` und Kick-Behandlung sind ein Bundle, `mk publish` rollt es aus, Wechsel laufen per `Transfer` über Minekube-Hostnamen, und fällt ein Ziel aus, hält der Wartesaal. Minekube betreibt dafür ein paar VPS und Cloudflare.
+
+| Bereich | Simpel | Ideal | Stand |
+|---|---|---|---|
+| Programmierbarkeit | Paper- und Velocity-Runtime, Effect-Bundles mit Hot Reload | Dazu Routing auf Cloudflare und die Protokoll-API des Proxys | gebaut: Paper, Velocity, `mk init --network` |
+| Erreichbarkeit | Connector im Prozess (Rust und iroh per FFM), Relays auf ein paar VPS | Relay-Wahl nach Latenz mit DNS, Anycast als bezahlte Stufe, Minekube-Client direkt per iroh | offen, Schritt 2 |
+| Labels | Labels aus der Plugin-Konfiguration, Bestätigungslink, Registry auf Cloudflare | Labels von Akua, typisierte Label-Schemas, Hostnamen im Dashboard | offen |
+| Netzwerkform | Nur Paper, Zustand in Durable Objects; Velocity, wo vorhanden | Dazu der Minekube-Proxy, wo er unabhängig von Paper lebt | Velocity gebaut |
+| Halten | `Route.Hold` im Wartesaal des Relays | Im Fallback-Raum des Proxys, ohne Verbindungsabbruch, auch bei Abstürzen | offen |
+| Routing | `Routing.make` auf Cloudflare mit `Route.To`, `Hold`, `Kick` | Offline-Antworten im Proxy, Paket-Abfangen in `workerd` | offen |
+| Ausrollen | `mk publish` an das ganze Netzwerk, Soll-Zustand | Selektoren, Canary, automatisches Zurückrollen, Tauschzeitpunkt aus dem Bundle | offen |
+| Versionen | ViaVersion auf Paper, Matrix lokal | Matrix nachts in CI unter `xvfb`, Paket-Tabellen als signierte Daten | Matrix gebaut |
+| Bedrock | Geyser als Plugin am Einstieg, Signalisierung auf einem Worker | WebRTC über Cloudflare TURN oder direkt, Geyserite | offen |
+| Hub | `play.minekube.net` als Netzwerk aus Paper-Servern mit Browser-Bundle | Live-Vorschau, `/browser` als Standard, Hub-Knopf im Minekube-Client | Live-Ansicht gebaut |
+| Unsere Updates | Signierte Releases, Aushandlung der Fähigkeiten | Paket-Tabellen und unsere Bundles als Revisionen, Selbst-Update des Proxys | offen |
 
 ## Drei Begriffe: Labels, Route, Revision
 
@@ -91,9 +109,8 @@ mk instances -l minekube.com/region=eu-central
 4. **Kein Feature-Code in nativen Schichten.** Connector, Runtimes, Relay und Wartesaal sind Mechanik. `/lobby`, Warteschlangen und Kick-Verhalten sind Code des Netzwerks.
 5. **Relays sind dumme Leitungen.** Sie lesen den Hostnamen, reichen Bytes weiter und führen keinen Kundencode aus. Wer eines betreibt, sieht trotzdem Spieler-IPs und könnte Clients einen falschen Server zeigen; wer Relays für fremde Netzwerke betreiben darf, ist eine Vertrauensfrage (siehe [Community-Relays](#community-relays)).
 6. **Netzwerke sind eigenständig.** Ein Netzwerk läuft auf eigener Hardware mit offenem Code; Minekube liefert, was allein schwer ist: Erreichbarkeit, Schutz, Bedrock, Wartesaal, Auffindbarkeit (siehe [Wer was kontrolliert](#wer-was-kontrolliert)).
-7. **Wir bauen auf derselben Basis wie alle.** Minekubes eigene Netzwerk-Features (Wartesaal-Regeln, Rückweg nach einem Kick, Aufwecken, Warteschlangen, Routing zwischen Netzwerken) sind Effect-Bundles gegen dieselben öffentlichen SDKs und Runtimes, die jedes Netzwerk bekommt. Sie sind offen, lassen sich ändern oder ersetzen, und es gibt keinen privaten Pfad für uns. Fehlt uns etwas, ist es eine Lücke der Plattform und wird für alle geschlossen.
+7. **Wir bauen auf derselben Basis wie alle.** Minekubes eigene Netzwerk-Features (Routing für Wartesaal und Rückweg nach einem Kick, Aufwecken, Warteschlangen, Routing zwischen Netzwerken) sind Effect-Bundles gegen dieselben öffentlichen SDKs und Runtimes, die jedes Netzwerk bekommt. Sie sind offen, lassen sich ändern oder ersetzen, und es gibt keinen privaten Pfad für uns. Fehlt uns etwas, ist es eine Lücke der Plattform und wird für alle geschlossen.
 8. **Was wir selbst ausrollen, gehört nicht auf den Server des Betreibers.** Beim Betreiber läuft ein kleiner, stabiler Kern (Connector, Runtime), der Fähigkeiten aushandelt, damit alte Versionen lange weiter funktionieren. Unsere Features laufen als Bundles auf Cloudflare (Dynamic Workers, Durable Objects) oder auf Minekube-Endpunkten, und dort rollen wir sie selbst aus. Code im Prozess eines Betreibers ändert sich nur, wenn er neu veröffentlicht, oder über einen Opt-in-Kanal mit signierten Revisionen, stufenweisem Ausrollen und automatischem Zurückrollen. Die Ausnahme sind Teile, die Mojang folgen müssen (Geyser, ViaVersion); für sie lohnt dieser Kanal.
-
 
 ## Aufbau
 
@@ -161,6 +178,9 @@ sequenceDiagram
 
 ## Formen von Netzwerken
 
+> **Simpel:** Nur Paper-Server mit `Transfer` über Minekube-Hostnamen und Zustand in Durable Objects; Velocity, wo ein Netzwerk es schon hat.
+> **Ideal:** Dazu der Minekube-Proxy überall, wo er unabhängig von Paper lebt.
+
 ```mermaid
 flowchart LR
     subgraph A["Netzwerk A: mit Velocity"]
@@ -206,84 +226,10 @@ flowchart LR
 | Ein Relay fällt aus | Sitzungen darüber sind weg; neue Joins gehen wieder, wenn DNS umschaltet (60 s TTL plus Caches), mit Anycast sofort |
 | Cloudflare fällt aus | Java-Joins laufen aus Caches in Relay und Connector weiter; Bedrock-Joins, Revisionen und Dashboard warten |
 
-## Wer was kontrolliert
-
-Ein Netzwerk kann fast eigenständig sein. Velocity, Paper, Runtimes, Netzwerk-Code und Games laufen auf eigener Hardware, und der Code ist offen. Mit öffentlicher IP braucht es kein Relay. Identität und Login liegen bei Mojang und Xbox, wer rein darf, entscheidet der Netzwerk-Code im Pre-Login. Ein Betreiber kann sogar eigene Relays betreiben.
-
-Minekube liefert, was allein schwer oder teuer ist:
-
-| Dienst | Warum ein Netzwerk ihn will |
-|---|---|
-| Erreichbarkeit hinter NAT: Relays, iroh-Discovery, `*.minekube.net` | Zu Hause oder ohne offene Ports geht es sonst nicht |
-| DDoS-Schutz, Anycast | Teuer und Betrieb |
-| Bedrock-Signalisierung und TURN | Ohne Port 443, Zertifikat und Relay-Adresse kein Bedrock hinter NAT |
-| Wartesaal, Aufwecken, Hosting über Akua | Schlafende Server, unsichtbare Neustarts |
-| Minekube Browser, Live-View, Replays | Spieler finden das Netzwerk |
-| Wechsel zwischen Netzwerken, Freunde und Partys über Netzwerke hinweg | Braucht eine gemeinsame Stelle |
-
-**Kontrolle über Namen und Anmeldung, nicht über Verkehr.** Verkehr kostet Geld, Namen und Anmeldungen fast nichts. Diese Kontrollpunkte bleiben auch, wenn der Verkehr nicht durch uns läuft:
-
-| Kontrollpunkt | Was Minekube damit kann | Kosten |
-|---|---|---|
-| Namen (`*.play.minekube.net`, CNAMEs auf uns) | Netzwerk umleiten, sperren, Namen entziehen | DNS bei Cloudflare, praktisch null |
-| Anmeldung des Connectors (Schlüssel gehört zu einem Workspace) | Relays nehmen nur registrierte Schlüssel an; Schlüssel sperren heißt offline | Worker und Datenbank, Cent-Beträge |
-| Verzeichnis (Discovery, Minekube Browser) | Wer gelistet und auffindbar ist, wer Ziel von Transfers sein darf | Worker, Cent-Beträge |
-| Status-Snapshots (Relays beantworten Pings) | Spielerzahlen, Version, Online-Status | Ein paar Bytes pro Ping |
-| Transfers an Minekube-Namen | Wohin Spieler wechseln; Fehlschläge landen im Wartesaal | Nur der Join |
-
-Ein Netzwerk mit eigener IP, das im Browser gelistet sein, Transfers empfangen oder den Wartesaal nutzen will, meldet seinen Connector trotzdem an; es hängt dann an unserem Verzeichnis, nicht an unserer Bandbreite.
-
-**Kontrolle im Spiel über die Runtime, nicht über das Relay.** Im Online-Modus ist die Verbindung zwischen Client und Endpunkt Ende-zu-Ende verschlüsselt; das Relay kann nicht mitlesen und nichts einfügen. Nachrichten, Befehle und Transfers kommen vom Endpunkt, über die echte API in seiner Runtime (`sendMessage`, `CommandManager`, `transferToHost`). Minekubes Standard-Features dort (`/browser`, Rückweg nach einem Kick, Hinweise) sind Bundles, die Connect mitbringt und der Betreiber abschalten kann (Grundsatz 7). Erzwungene Kontrolle im Spiel gäbe es nur mit einem Relay, das den Login terminiert und Pakete liest; das ist der alte Edge-Plan mit jeder Minecraft-Version nachziehen, CPU pro Byte und Zustand, den diese Architektur ersetzt. Wo Minekube Kontrolle braucht, betreibt es den Endpunkt selbst: im [Hub](#der-hub) und auf Servern, die Akua hostet.
-
-Über Spieler hat Minekube bewusst kaum Kontrolle: Wir authentifizieren niemanden und sehen keinen Spielinhalt; ein Relay sieht Metadaten (IP, Hostname, Zeiten, Datenmenge). Bannen kann der Betreiber auf seinen Servern. Minekube kann ein *Netzwerk* von seinen Diensten nehmen: Relay-Schlüssel sperren, aus dem Browser nehmen, Namen entziehen. Das reicht für Missbrauch und rechtliche Fälle. Die Bindung zu Spielern entsteht dort, wo sie freiwillig Minekube-Produkte nutzen: Browser, Minekube-Client, ein optionales Minekube-Profil (Mojang-UUID plus Freunde, Verlauf, Partys über Netzwerke hinweg). Mehr Kontrolle gäbe es nur, wenn alle Logins durch Minekube liefen; das wäre wieder der teure, angreifbare Edge, den diese Architektur ersetzt.
-
-## Ein Netzwerk entwickeln
-
-```
-mein-netz/
-├─ shared/messages.ts      Effect Schema / RPC: Nachrichten zwischen allen Teilen, ein Typ überall
-├─ network/velocity.ts     /lobby, Kicks, Routing        → Velocity-Runtime (Typen aus der Velocity-API-JAR)
-├─ games/arena/game.ts     das Spiel                     → Paper-Runtime (paper.d.ts, wie heute)
-└─ state/queue.ts          Warteschlange, Partys         → Durable Object auf Cloudflare
-```
-
-- **`mk dev`** startet lokal Velocity und zwei Paper-Server mit ihren Runtimes, Connector an. Speichern tauscht das betroffene Bundle auf der laufenden Plattform; Spieler bleiben verbunden. Eine Devtools-Ansicht und MCP für alle Teile.
-- **Velocity-Code** sieht Velocitys echte API: `KickedFromServerEvent`, `ServerPreConnectEvent`, `PlayerChooseInitialServerEvent`, `createConnectionRequest`, Befehle über den `CommandManager`. Ein Bundle hat dieselbe Form wie ein Game: Effect-UI-Komponente mit Zustand und Nachrichten, Abos auf Events, Commands als Layer.
-- **Ohne Velocity** liegt Netzwerk-Code in der Paper-Runtime: `PlayerCommonConnection.transfer`, `storeCookie` und `retrieveCookie`, `PlayerKickEvent`, Events der Konfigurationsphase; alles schon in [`@minekube/paper`](../packages/paper/paper.d.ts).
-- **Typen zwischen den Teilen:** Ein gemeinsames Modul beschreibt Nachrichten als Effect Schema oder RPC-Gruppe (etwa „Spieler X zur Lobby“, „Match beendet“). Der Transport ist ein Layer: im selben Prozess, über einen Plugin-Kanal auf der Minecraft-Verbindung zwischen Velocity und Paper, oder per RPC zum Durable Object. Kein Projekt schreibt eigene Kanäle mit Hand-Serialisierung.
-- **`mk publish`** erzeugt eine Revision; jede Plattform im Netzwerk bekommt ihren Teil über die Kontrollebene und schaltet zum gewünschten Zeitpunkt um.
-
-## Der Wartesaal
-
-Ein kleiner Limbo-Dienst im Relay-Programm, ohne Welt. Das Relay liefert nur die Mechanik: Spieler annehmen, halten, per `Transfer` weiterschicken. Er ist der Ort, an dem `Route.Hold` landet, wenn der Spieler nicht in einem Proxy ist. Wann und wohin es weitergeht, entscheidet das Routing des Netzwerks (siehe [Route](#route-eine-frage-drei-antworten)); ohne eigenes Routing gilt ein Standard-Bundle von Minekube, gegen dasselbe SDK wie jedes Netzwerk (Grundsatz 7). Er nimmt Spieler an, die gerade nirgends hinkönnen, hält sie in der Konfigurationsphase oder einer leeren Welt und schickt sie per `Transfer` zurück, sobald ihr Ziel meldet, dass es bereit ist. Er deckt ab:
-
-- **Endpunkt nicht erreichbar:** Absturz, Neustart, Update. Das Relay schickt neue Joins dorthin statt sie abzuweisen.
-- **Gescheiterte Transfers:** `Transfer` ist eine Einbahnstraße; scheitert das Ziel, sieht der Spieler den Disconnect-Bildschirm. Transfers gehen deshalb immer an Minekube-Hostnamen. Ist das Ziel nicht erreichbar, nimmt der Wartesaal den Spieler an und schickt ihn zurück oder weiter. Lehnt das Ziel nach dem Login ab, sieht das Relay das wegen der Verschlüsselung nicht; das bleibt Sache des Ziels.
-- **Geplante Neustarts:** Die Runtime schickt Spieler vor dem Herunterfahren (`PlayerKickEvent` mit Grund `RESTART_COMMAND`, oder beim Stoppen) mit signiertem Cookie dorthin.
-- **Aufwecken:** Ein schlafender Server wird beim Join über Akua gestartet.
-- **Warteschlangen:** Ein volles Ziel hält Spieler, bis Platz ist; die Reihenfolge entscheidet der Netzwerk-Code im Durable Object.
-
-Er braucht keine Mojang-Prüfung, denn er gibt keinen Zugang; das Ziel prüft beim Zurückkommen selbst. Grenzen: Abstürze trennen bestehende Verbindungen sofort, und `Transfer` gibt es erst ab 1.20.5. Ältere Clients bekommen eine Meldung und verbinden selbst neu.
-
-## Der Hub
-
-Der Minekube-Hub im Spiel ist selbst ein Minekube-Netzwerk, auf unseren Servern und gebaut wie jedes andere: Velocity mit Runtime, Paper-Server mit dem Browser als Effect-Bundle gegen dasselbe SDK. Er ist unser wichtigstes Dogfooding (Grundsatz 7).
-
-```mermaid
-flowchart LR
-    P["Spieler"] -->|"play.minekube.net"| R1["Relay"]
-    R1 --> V["Minekube-Velocity"]
-    V --> H1["Paper hub<br/>Browser-Bundle"]
-    V --> H2["Paper hub-2"]
-    H1 -.->|"Transfer an netz.play.minekube.net"| R2["Relay"]
-    R2 --> N["Connector des Netzwerks"]
-```
-
-- **Hin:** Spieler joinen `play.minekube.net`, stöbern im Browser (Netzwerke, Games, Live-Vorschau aus der [Live-Ansicht](live-view.md)) und werden per `Transfer` an den Minekube-Namen des Ziels geschickt. Ist das Ziel nicht erreichbar, fängt das Relay den Spieler im Wartesaal auf.
-- **Zurück**, ohne Zwang, über drei Türen: `/browser` aus dem Standard-Bundle von Connect (Netzwerke lassen es an, weil der Hub ihnen Spieler bringt), „Zurück zum Hub“ im Wartesaal, und ein Hub-Knopf im Minekube-Client, unabhängig vom Server.
-- **Kosten:** die Hub-Server selbst, wachsend mit den Spielern im Hub. Das ist das Schaufenster des Produkts, kein Aufwand pro Netzwerk.
-
 ## Namen, IPs und Relays
+
+> **Simpel:** Ein paar Hetzner-VPS als Relays, DNS des Netzwerks auf das Relay seiner Region, der Connector verbindet sich mit dem nächsten.
+> **Ideal:** Relay-Wahl nach gemessener Latenz, DNS folgt automatisch; Anycast als bezahlte Stufe; der Minekube-Client verbindet direkt per iroh.
 
 Ein Spieler tippt nie eine IP, sondern einen Namen, und DNS entscheidet, wohin er führt:
 
@@ -303,6 +249,9 @@ Ein Spieler tippt nie eine IP, sondern einen Namen, und DNS entscheidet, wohin e
 
 ## Instanzen und Anmeldung
 
+> **Simpel:** Labels aus der Plugin-Konfiguration, Bestätigungslink, Registry auf Cloudflare, Hostnamen unter dem Netzwerk.
+> **Ideal:** Labels von Akua beim Start, typisierte Label-Schemas pro Netzwerk, Hostnamen und Aliase im Dashboard.
+
 Im Code stehen Selektoren; der Schlüssel ist die Identität darunter (siehe [Labels und Selektoren](#labels-und-selektoren-wie-in-kubernetes)).
 
 - **Hierarchie:** Workspace (Team oder Konto), darin Netzwerke (Projekte), darin Instanzen mit je einem Schlüssel und ihren Labels. Die Registry liegt auf Cloudflare; Relays und Connectoren cachen sie.
@@ -318,6 +267,9 @@ Im Code stehen Selektoren; der Schlüssel ist die Identität darunter (siehe [La
 Labels allein geben keine Rechte: Der Schlüssel muss zum Netzwerk gehören. Hostnamen direkt unter `play.minekube.net` sind global eindeutig und gehen an das Netzwerk, das sie zuerst beansprucht; Hostnamen unter dem Netzwerk (`bedwars.meinnetz.play.minekube.net`) kennen keine Konflikte. Umbenennen lässt den alten Hostnamen eine Weile als Alias stehen.
 
 ## Spieler erreichen den Server
+
+> **Simpel:** Java über das Relay; Bedrock mit Geyser als Plugin am Einstieg und Signalisierung auf einem Worker.
+> **Ideal:** Bedrock per WebRTC über Cloudflare TURN oder direkt, Geyserite statt Geyser.
 
 - **Java:** Der Hostname des Servers zeigt per DNS (SRV-Eintrag, verwaltet in Cloudflare) direkt auf den Endpunkt, wenn er erreichbar ist und der Betreiber das will: öffentliche IPv4, IPv6 oder eine per UPnP geöffnete Portweiterleitung. Der Connector erkennt das selbst. Sonst zeigt der Eintrag auf ein Relay nahe am Server. Der Handshake trägt den eingegebenen Hostnamen, nicht das SRV-Ziel; darauf beruhen Gate Lite und TCPShield, und so findet das Relay den Endpunkt. Was dabei zu beachten ist:
   - **SRV taugt nicht für Ausfallsicherheit.** Der Client wählt bei mehreren SRV-Einträgen zufällig, ignoriert Priorität und Gewicht und versucht nach einem Fehlschlag keinen weiteren Eintrag ([MC-49826](https://mojira.dev/MC-49826), [MC-151920](https://mojira.dev/MC-151920), beide offen; zuletzt bestätigt für 1.21.5 in [MC-297458](https://mojira.dev/MC-297458)). Umschalten geht also nur über einen geänderten Eintrag: Cloudflare erlaubt außerhalb von Enterprise mindestens 60 s [TTL](https://developers.cloudflare.com/dns/manage-dns-records/reference/ttl/), dazu kommen Caches in JVM, Betriebssystem und Resolvern. Bestehende TCP-Verbindungen über ein ausgefallenes Relay sind ohnehin weg.
@@ -336,6 +288,9 @@ Labels allein geben keine Rechte: Der Schlüssel muss zum Netzwerk gehören. Hos
 
 ## Netzwechsel
 
+> **Simpel:** iroh zwischen Relay und Connector: Der Endpunkt darf seine IP wechseln.
+> **Ideal:** iroh auch im Minekube-Client: Spieler dürfen ihr Netz wechseln.
+
 Die Verbindung zwischen Relay und Connector, zwischen Endpunkten und vom Minekube-Client zum Connector ist eine iroh-Verbindung. Sie hängt am Schlüssel, nicht an der IP: Wechselt eine Seite das Netz, wandert die QUIC-Verbindung mit (eigenes QUIC-Multipath), notfalls kurz über einen iroh-Relay, bis wieder ein direkter Weg steht. iroh 1.0 testet genau das in [`switch-uplink.rs`](https://docs.rs/crate/iroh/1.0.0/source/tests/patchbay/switch-uplink.rs): Jede Kombination aus wechselnder Seite (Client oder Server) und IPv4, IPv6 oder beidem; das Gerät wechselt den Router, ein neuer direkter Weg muss entstehen und Daten tragen. Keiner dieser Tests ist abgeschaltet. In 0.96 startete nach einem Netzwechsel meist kein neues Hole Punching ([Release-Notes](https://iroh.computer/blog/iroh-0-96-0-the-quic-multipaths-to-1-0)); die Tests in 1.0 decken das ab. Das heutige Connect auf `jvm-libp2p` verschiebt bestehende Verbindungen nicht, es baut neue auf.
 
 - **Endpunkt wechselt die IP** (Router zu Hause, Notebook von WLAN auf LAN, Umzug): Spieler bleiben verbunden.
@@ -345,41 +300,51 @@ Die Verbindung zwischen Relay und Connector, zwischen Endpunkten und vom Minekub
 
 ## Zwischen Servern wechseln
 
+> **Simpel:** `Route.To` per `Transfer` an Minekube-Hostnamen, mit Mojang-Prüfung, Sitzungs-Cookie für Traces.
+> **Ideal:** Wechsel ohne neuen Login, wo ein Proxy oder Velocity dazwischen sitzt.
+
 - **`Transfer` (ab 1.20.5):** Der Client verbindet sich neu mit dem Zielserver, über dessen Relay oder direkt, mit Absicht „Transfer“ im Handshake. Kein Proxy dazwischen, kein Umweg für den Verkehr. Ein Paper-Ziel lehnt solche Verbindungen ab, solange `accepts-transfers=false` (Standard) in `server.properties` steht; die Einrichtung von Connect setzt es. Paper kann selbst transferieren und Cookies setzen und lesen (`PlayerCommonConnection.transfer`, `storeCookie`, `retrieveCookie` in [`@minekube/paper`](../packages/paper/paper.d.ts)), also schon heute aus einem Game.
 - **Signierte Cookies, ohne die Mojang-Prüfung zu überspringen.** Das Netzwerk signiert Identität und Kontext, etwa einen Kick-Grund oder ein Ziel. Ein Cookie hat höchstens 5 KiB, und jeder Server, zu dem der Client danach transferiert wird, kann jeden Schlüssel abfragen; der Cookie braucht also Ziel, Ablaufzeit und Einmal-Nonce. Zwischen `storeCookie` und `Transfer` muss ein Client-Tick liegen, sonst fehlt der Cookie ([MC-270609](https://bugs.mojang.com/browse/MC-270609)). Den Entwurf, mit dem Cookie die erneute Mojang-Prüfung zu überspringen, halte ich mit Relays für falsch: Ohne `hasJoined` bindet nichts die Verschlüsselung an den Spieler. Seit 1.20.5 kann der Server zwar ohne Mojang-Prüfung verschlüsseln ([„should authenticate“](https://minecraft.wiki/w/Java_Edition_protocol/Encryption)), aber dann kann ein Relay die Verschlüsselung selbst beenden, den Cookie lesen und sich damit beim Ziel-Endpunkt als Spieler anmelden. Eine Bindung an die Client-IP wie bei [Passage](https://passage.scrayos.net/overview/security/) hilft nicht, weil das Relay die IP meldet. Sicher ist das Überspringen nur, wenn kein fremdes Relay im Pfad liegt. Die Prüfung kostet einen Aufruf bei Mojang auf beiden Seiten; Versuch 3 misst, ob sich das Überspringen überhaupt lohnt.
 - **Ältere Clients:** Hinter Velocity wechseln sie wie immer, denn Velocity verbindet selbst zum Ziel, über den Connector auch zu Backends auf anderen Hosts. Ohne Proxy gibt es für sie keinen Wechsel ohne Neuverbinden; wer das braucht, nimmt Velocity oder den Minekube-Proxy.
 
-## Versionen
+## Der Wartesaal
 
-Übersetzt wird am Einstieg und nur für Sitzungen, deren Version von der des Servers abweicht: auf Velocity und Paper mit ViaVersion als Plugin, wie heute üblich, im Minekube-Proxy mit ViaLite. Netzwerk-Code und Paper sehen damit immer die Version des Servers, und die generierten Typen sind die einer Version. ViaLite läuft dort als ein warmer Prozess pro Proxy, der viele Sitzungen trägt, und nur, wenn eine solche Sitzung existiert. Gate betreibt [ViaLite](../vendor/gate/.web/docs/vialite/index.md) heute hinter dem Proxy, als Subprozess (Standard) oder eingebettete native Bibliothek, wo unterstützt. Wie oft das vorkommt, wird zuerst gemessen.
+> **Simpel:** `Route.Hold` im Relay für Neustart, Aufwecken und Warteschlange.
+> **Ideal:** Halten im Fallback-Raum des Proxys, ohne dass der Spieler die Verbindung verliert.
 
-Versionsgrenzen, die diese Architektur voraussetzt: Velocity Modern Forwarding zu Paper ab [1.13](https://docs.papermc.io/velocity/player-information-forwarding/) (Paper mit `online-mode=false` und `proxies.velocity.secret`), Konfigurationsphase ab 1.20.2, `Transfer` und Cookies ab 1.20.5. Ältere Clients bekommen Wartesaal und Wechsel ohne Velocity nicht.
+Ein kleiner Limbo-Dienst im Relay-Programm, ohne Welt. Das Relay liefert nur die Mechanik: Spieler annehmen, halten, per `Transfer` weiterschicken. Er ist der Ort, an dem `Route.Hold` landet, wenn der Spieler nicht in einem Proxy ist. Wann und wohin es weitergeht, entscheidet das Routing des Netzwerks (siehe [Route](#route-eine-frage-drei-antworten)); ohne eigenes Routing gilt ein Standard-Bundle von Minekube, gegen dasselbe SDK wie jedes Netzwerk (Grundsatz 7). Er nimmt Spieler an, die gerade nirgends hinkönnen, hält sie in der Konfigurationsphase oder einer leeren Welt und schickt sie per `Transfer` zurück, sobald ihr Ziel meldet, dass es bereit ist. Er deckt ab:
 
-## Was auf Cloudflare liegt
+- **Endpunkt nicht erreichbar:** Absturz, Neustart, Update. Das Relay schickt neue Joins dorthin statt sie abzuweisen.
+- **Gescheiterte Transfers:** `Transfer` ist eine Einbahnstraße; scheitert das Ziel, sieht der Spieler den Disconnect-Bildschirm. Transfers gehen deshalb immer an Minekube-Hostnamen. Ist das Ziel nicht erreichbar, nimmt der Wartesaal den Spieler an und schickt ihn zurück oder weiter. Lehnt das Ziel nach dem Login ab, sieht das Relay das wegen der Verschlüsselung nicht; das bleibt Sache des Ziels.
+- **Geplante Neustarts:** Die Runtime schickt Spieler vor dem Herunterfahren (`PlayerKickEvent` mit Grund `RESTART_COMMAND`, oder beim Stoppen) mit signiertem Cookie dorthin.
+- **Aufwecken:** Ein schlafender Server wird beim Join über Akua gestartet.
+- **Warteschlangen:** Ein volles Ziel hält Spieler, bis Platz ist; die Reihenfolge entscheidet der Netzwerk-Code im Durable Object.
 
-Autorisierung (welcher Connector-Schlüssel gehört zu welchem Workspace und Netzwerk), iroh-Discovery, DNS-Steuerung, Bedrock-Signalisierung, Revisionen und ihre Zuweisung, netzwerkweiter Zustand (Effect Entities, Workflows), Dashboard und API, der Minekube Browser und das Live-Relay. Kein Watch-Service und kein NATS im Join-Pfad: Ein Relay öffnet einfach einen Stream zum Connector, und der nimmt an oder lehnt ab. Java-Joins hängen damit nur an Caches in Relay und Connector, nicht an einem Aufruf bei Cloudflare. Bedrock-Joins hängen dagegen an der Signalisierung auf dem Worker; fällt Cloudflare aus, joint kein Bedrock-Spieler, der über diesen Hostnamen kommt.
+Er braucht keine Mojang-Prüfung, denn er gibt keinen Zugang; das Ziel prüft beim Zurückkommen selbst. Grenzen: Abstürze trennen bestehende Verbindungen sofort, und `Transfer` gibt es erst ab 1.20.5. Ältere Clients bekommen eine Meldung und verbinden selbst neu.
 
-## Von Passage gelernt
+## Ein Netzwerk entwickeln
 
-[Passage](https://github.com/scrayosnet/passage) (Scrayos, Rust, MIT) ist ein Einstieg ohne Proxy: Login im Online-Modus, Ressourcenpakete in der Konfigurationsphase, dann `Transfer` zum Backend und die Verbindung ist weg. Wir deployen es nicht; jedes Backend muss dort für den Client direkt erreichbar sein, und Paket-IDs sind von Hand aus dem Wiki übertragen. Drei Dinge übernehmen wir:
+> **Simpel:** Paper- und Velocity-Runtime mit `mk init --network` und `mk dev` (gebaut).
+> **Ideal:** Routing-Bundles und Protokoll-API mit derselben Schleife, eine Devtools-Ansicht für alle Teile.
 
-- **Eine Versionsmatrix mit dem offiziellen Client.** Passage schreibt selbst, dass Unit-Tests falsche Paket-IDs nicht finden, weil beide Seiten denselben Code teilen. Sein [`client_conformance.rs`](https://github.com/scrayosnet/passage/blob/main/tests/client_conformance.rs) installiert den offiziellen Client wie ein Launcher (JAR, Bibliotheken, Assets, mit Cache) für jede Protokollgrenze von 1.20.6 bis 26.3, startet ihn mit Offline-Sitzung (`--accessToken 0`, feste `--uuid`) und `--quickPlayMultiplayer`, auf CI unter `xvfb-run`, nachts, und verlangt, dass er dem `Transfer` folgt. Unsere e2e-Tests mit echtem Client laufen nur gegen 26.3. Für Velocity, ViaVersion, Wartesaal und Connector bekommen sie dieselbe Matrix über die Versionen, die wir unterstützen. Hinweis von dort: 26.3 hängt ohne Vulkan-Treiber, statt abzubrechen.
-- **Ein Trace pro Spielerreise.** Neben einem signierten Auth-Cookie setzt Passage einen unsignierten Sitzungs-Cookie (`passage:session`) mit Sitzungs-ID, ursprünglicher Adresse und OpenTelemetry-Kontext. Ein Join über Relay, Wartesaal und mehrere Transfers wird so ein Trace. Wir übernehmen nur den Sitzungs-Cookie: Er gibt keinen Zugang, also schadet es nicht, dass jeder Zielserver ihn lesen kann. Das Überspringen der Mojang-Prüfung per Auth-Cookie bleibt bei uns aus (siehe [Zwischen Servern wechseln](#zwischen-servern-wechseln)).
-- **PROXY-Protokoll für die echte Client-IP.** Passage spricht HAProxy-PROXY-Protokoll v1 und v2, und Velocity und Paper verstehen es ab Werk (`proxy-protocol`). Der Connector setzt die Adresse der lokalen Verbindung im Prozess selbst; wo eine Verbindung über einen Socket weitergeht (Wartesaal, direkter Modus hinter einem Load Balancer, Minekube-Proxy zu Paper), übergeben wir die Client-IP als PROXY-Protokoll v2 statt in einem eigenen Format.
+```
+mein-netz/
+├─ shared/messages.ts      Effect Schema / RPC: Nachrichten zwischen allen Teilen, ein Typ überall
+├─ network/velocity.ts     /lobby, Kicks, Routing        → Velocity-Runtime (Typen aus der Velocity-API-JAR)
+├─ games/arena/game.ts     das Spiel                     → Paper-Runtime (paper.d.ts, wie heute)
+└─ state/queue.ts          Warteschlange, Partys         → Durable Object auf Cloudflare
+```
 
-Außerdem bestätigt Passage, dass Halten in der Konfigurationsphase in der Praxis trägt (Keepalive alle 16 s, solange Ressourcenpakete laden), und sein Test-Adapter [`held.rs`](https://github.com/scrayosnet/passage/blob/main/passage-router/src/adapter/held.rs), der erst auf Freigabe antwortet, ist das Muster für Tests des Wartesaals, während er auf eine Entscheidung von Cloudflare wartet. Sein Protokoll-Toolkit `passage-core` (Login, Konfigurationsphase, Transfer) kommt als Bibliothek für den Wartesaal in Frage; entschieden wird das bei Schritt 3.
-
-## Sicherheit und Missbrauch
-
-- Relays bedienen nur registrierte Schlüssel und nur Hostnamen, die zu diesem Schlüssel gehören (Moxy #776, #777).
-- Quotas pro Netzwerk für Bandbreite und Sitzungen auf Minekube-Relays (#778). Sperren heißt: Schlüssel aus der Tabelle nehmen, offene Streams schließen (#779).
-- Relays sehen Spieler-IPs, und eine IP ist nach DSGVO ein personenbezogenes Datum. Wer ein Relay für fremde Netzwerke betreibt, verarbeitet sie im Auftrag und braucht eine Vereinbarung nach Art. 28 DSGVO, außerhalb der EU auch eine Grundlage für die Übermittlung. Für den Betreiber eines Relays gilt für durchgeleitete Inhalte das Haftungsprivileg der reinen Durchleitung ([DSA Art. 4](https://eur-lex.europa.eu/legal-content/DE/TXT/?uri=CELEX:32022R2065)), solange er nichts auswählt oder ändert; Missbrauchsmeldungen und DDoS gegen seine IP landen trotzdem bei ihm. Das ist eine Einschätzung, keine Rechtsberatung. Stufen: Minekube-Relays als Standard, Relays, die ein Betreiber für sein eigenes Netzwerk betreibt (er sieht die IPs ohnehin), und verifizierte Partner mit Vereinbarung.
-- Ein Relay kann eine falsche Spieler-IP weitergeben. Bans hängen an Konto und UUID, die IP ist nur ein Hinweis.
-- DDoS trifft das Relay, nicht den Server, solange die Adresse des Servers nicht veröffentlicht ist. Direkter Java-Zugang und direktes WebRTC für Bedrock veröffentlichen sie. DNS schwenkt auf andere Relays; für große Netzwerke ein geschütztes Relay (TCPShield, Spectrum) als bezahlte Stufe.
-- Netzwerk-Code läuft beim Betreiber und hat dessen Rechte. Relays führen keinen Kundencode aus.
-
+- **`mk dev`** startet lokal Velocity und zwei Paper-Server mit ihren Runtimes, Connector an. Speichern tauscht das betroffene Bundle auf der laufenden Plattform; Spieler bleiben verbunden. Eine Devtools-Ansicht und MCP für alle Teile.
+- **Velocity-Code** sieht Velocitys echte API: `KickedFromServerEvent`, `ServerPreConnectEvent`, `PlayerChooseInitialServerEvent`, `createConnectionRequest`, Befehle über den `CommandManager`. Ein Bundle hat dieselbe Form wie ein Game: Effect-UI-Komponente mit Zustand und Nachrichten, Abos auf Events, Commands als Layer.
+- **Ohne Velocity** liegt Netzwerk-Code in der Paper-Runtime: `PlayerCommonConnection.transfer`, `storeCookie` und `retrieveCookie`, `PlayerKickEvent`, Events der Konfigurationsphase; alles schon in [`@minekube/paper`](../packages/paper/paper.d.ts).
+- **Typen zwischen den Teilen:** Ein gemeinsames Modul beschreibt Nachrichten als Effect Schema oder RPC-Gruppe (etwa „Spieler X zur Lobby“, „Match beendet“). Der Transport ist ein Layer: im selben Prozess, über einen Plugin-Kanal auf der Minecraft-Verbindung zwischen Velocity und Paper, oder per RPC zum Durable Object. Kein Projekt schreibt eigene Kanäle mit Hand-Serialisierung.
+- **`mk publish`** erzeugt eine Revision; jede Plattform im Netzwerk bekommt ihren Teil über die Kontrollebene und schaltet zum gewünschten Zeitpunkt um.
 
 ## Der Minekube-Proxy: ein Programm, zwei Betriebsarten
+
+> **Simpel:** Es gibt ihn noch nicht; der Connector allein reicht für das Simple.
+> **Ideal:** Zwei Betriebsarten in einem Rust-Programm, Fallback-Raum, Protokoll als API, Paket-Tabellen als Daten.
 
 Ein Programm in Rust mit zwei Betriebsarten, aus denselben Crates wie Connector und Relay:
 
@@ -440,59 +405,17 @@ export const packets = Packets.on("ServerboundChatCommandPacket", (packet, sessi
 
 **Warum Effect hier passt, und wo es aufpassen muss.** Was der Proxy von seinem Steuer-Code braucht, ist genau das, was Effect eingebaut hat:
 
-- **Abbruch:** Verlässt ein Spieler den Fallback-Raum, während das Bundle noch wartet, wird die Fiber unterbrochen und räumt auf. Mit Promises bliebe die Entscheidung hängen und würde später für einen Spieler ausgeführt, der weg ist.
-- **Zeitlimits und Rückfall:** Jede Entscheidung hat ein Zeitbudget; läuft es ab, greift die Regel aus den Daten.
+- **Abbruch:** Verlässt ein Spieler `Route.Hold`, während das Bundle noch wartet, wird die Fiber unterbrochen und räumt auf. Mit Promises bliebe die Entscheidung hängen und würde später für einen Spieler ausgeführt, der weg ist.
+- **Zeitlimits und Rückfall:** Jede Entscheidung hat ein Zeitbudget; läuft es ab, greift die Offline-Antwort, die das Bundle selbst als Daten hinterlegt hat.
 - **Schema als Vertrag** zwischen Rust, Cloudflare und den Runtimes, und RPC, deren Transport ein Layer ist (lokal, Plugin-Kanal, Durable Object).
 - **Testen ohne Warten:** `TestClock` spielt „Paper ist 30 Sekunden weg“ in Millisekunden durch.
 - **Durable Objects und Workflows** sind mit Effect schon die Basis von Wartesaal und Warteschlangen; dieselbe Sprache auf allen Ebenen.
 
 Aufpassen muss die API an zwei Stellen: Sie darf Einsteiger nicht mit Effect-Begriffen erschlagen (ein Handler, der einen einfachen Wert zurückgibt, muss reichen; Effect kommt erst ins Spiel, wenn gewartet, abgebrochen oder Zustand gelesen wird), und die Größe eines Bundles auf Dynamic Workers ist zu messen, weil sie die Kaltstartzeit bestimmt. Routing braucht keine UI-Komponente (`Routing.make({...})` statt `Minecraft.component`); es hat nichts anzuzeigen.
 
-**Später, wenn Bedarf da ist: Netzwerk-Code im Proxy.** Für Netzwerke, die einzelne Pakete abfangen oder Bedrock und alte Versionen ohne Java-Plugins bedienen wollen, kann der Proxy Bundles in `workerd` hosten. Was der erste Entwurf dafür vorsah und was davon nach der Prüfung bleibt; Skizze, die Namen sind nicht festgelegt:
+### Pakete abfangen in `workerd` (später, bei Bedarf)
 
-
-
-```ts
-import { Network, Proxy } from "@minekube/network";
-import { Effect, Layer } from "effect";
-import { Lobby, LobbyMessage, SendToLobby } from "./Lobby.ts";
-
-const LobbyNetwork = Network.component(Lobby).make({
-  subscriptions: () => [
-    // Ein Befehl: der Proxy hängt ihn in den Befehlsbaum, den Paper schickt, und fängt ihn ab.
-    Network.command("lobby", (session) => LobbyMessage.Asked({ session: session.id })),
-    // Ein Kick von Paper: abgefangen, bevor der Client ihn sieht.
-    Network.packet("net.minecraft.network.protocol.common.ClientboundDisconnectPacket", (packet, session) =>
-      LobbyMessage.Kicked({ session: session.id, reason: packet.reason }), { cancel: true }),
-    // Paper ist weg (Absturz, Neustart): die Sitzung wartet im Ladebildschirm.
-    Network.backendLost((session) => LobbyMessage.ServerGone({ session: session.id })),
-  ],
-});
-
-const Commands = Layer.mergeAll(
-  SendToLobby.toLayer(Effect.gen(function* () {
-    const proxy = yield* Proxy;
-    return ({ session, reason }) => proxy.transfer(session, "lobby.example.net", { reason });
-  })),
-);
-```
-
-**Der Ablauf:**
-
-1. `mk init` legt ein Projekt an, das Games und Netzwerk-Code nebeneinander enthalten kann. `mk dev` startet lokal Paper mit Runtime und den Proxy davor; man joint `localhost` wie heute.
-2. Speichern baut das Bundle neu und tauscht es im laufenden Proxy. Der alte Scope räumt seine Abos und Befehle ab. Der Proxy schickt dem Client den neuen Befehlsbaum, also erscheint `/lobby` sofort in der Tab-Vervollständigung. Die Verbindung bleibt.
-3. Paper neu starten oder abstürzen lassen: Der Proxy holt den Client in die Konfigurationsphase (Ladebildschirm, Keepalive läuft weiter), meldet ihn an, sobald Paper zurück ist, oder führt aus, was das Netzwerk für `backendLost` vorsieht. Die Konfigurationsphase gibt es ab 1.20.2; ältere Clients brauchen eine Limbo-Welt im Spielzustand, wie sie Velocity-Plugins ([LimboAPI](https://github.com/Elytrium/LimboAPI/releases/), [VelocityReconnect](https://hangar.papermc.io/MrFinky/Velocityautoreconnect)) bauen. Velocity selbst hält Spieler nicht, es leitet bei einem Ausfall nur auf einen anderen Server um oder kickt.
-4. Die Devtools zeigen Nachrichten und Zustand des Netzwerk-Bundles wie bei Games; MCP gibt Agenten denselben Zugang. Ein Agent sieht über die Typen, welche Pakete es gibt, mit Mojangs Namen.
-5. Tests wie bei Games: Regeln gegen aufgezeichnete Nachrichten, und e2e mit echten Clients, die über den Proxy joinen.
-6. `mk publish` erzeugt eine Revision. Jeder Proxy im Netzwerk bekommt sie über die Kontrollebene und schaltet sie zum gewünschten Zeitpunkt um, wie eine Game-Revision.
-
-**Wo welcher Teil läuft:**
-
-| Ort | Wofür | Kosten pro Aufruf |
-|---|---|---|
-| Im Proxy | Alles, was ein Paket betrifft: abbrechen, ändern, beantworten, Befehle, Kick-Verhalten | Kein Netzwerk. Nur abonnierte Pakete werden dekodiert und an JS gegeben; alles andere geht roh durch |
-| In Paper | Spiellogik im Tick (Games wie heute) | Kein Netzwerk |
-| Auf Cloudflare | Was mehrere Server teilen: Warteschlangen und Partys als Effect Entities auf Durable Objects, Workflows für das Starten von Instanzen | Ein Aufruf von wenigen Millisekunden; nie im Pfad eines Pakets, das auf die Antwort warten müsste |
+Wer einzelne Pakete abfangen oder ändern will, braucht Code direkt am Paketpfad. Dafür hostet der Proxy auf Wunsch Bundles in `workerd`; Routing und Senden brauchen das nicht.
 
 **JS im Proxy: `workerd`, nicht `deno_core`.** Der Entwurf wollte V8 über `deno_core` einbetten. Das ist eine Sackgasse: Cloudflare hat am 9. Oktober 2026 das Deno-Team übernommen, Deno bekommt bis Oktober 2027 nur noch Fehler- und Sicherheitsreleases, neue Features werden nicht mehr gemergt ([Socket](https://socket.dev/blog/deno-acquisition)). Das Repository von `deno_core` ist archiviert und in `denoland/deno` aufgegangen; die letzte Crate-Version ist 0.413.0 vom 21. Oktober 2026. Weiter gepflegt wird `rusty_v8`, mit dem Ziel, es in `workerd` zu integrieren. Der Ersatz ist [`workerd`](https://github.com/cloudflare/workerd), Cloudflares Open-Source-Runtime für Workers, als eigener Prozess neben dem Rust-Kern:
 
@@ -506,8 +429,113 @@ Speicher und Startzeit von `workerd` sind ein Versuch (siehe unten); die rund 35
 
 **Alternative: der ganze Proxy als Worker.** Selbst betriebenes `workerd` kann Sockets als `tcp` (Klartext, TLS oder `startTls`) und sogar `udp` öffnen und sie an den `connect()`-Handler eines Workers geben ([`workerd.capnp`](https://github.com/cloudflare/workerd/blob/main/src/workerd/server/workerd.capnp), Abschnitt Sockets). Ein Proxy ganz in TypeScript, mit AES-CFB8 und Codecs als Rust nach Wasm, wäre also möglich und könnte auf Cloudflare hinter Spectrum laufen. Dagegen spricht die Arbeit pro Byte: AES-CFB8 rechnet einen AES-Block pro Byte, Wasm hat keine AES-Befehle der CPU, und jedes Paket kreuzt die Grenze zwischen JS und Wasm. Auf Cloudflare kostet das CPU-Zeit pro Byte, und Spectrum erlaubt auf Pro und Business nur eine Worker-App pro Zone (siehe [Anycast](#anycast-als-ausfallschutz)). Das halte ich für den schwächeren Weg; Versuch 2 sollte trotzdem einen Durchsatz pro Kern für beide messen, damit die Entscheidung auf Zahlen steht.
 
-**Die größte Lücke ist die Typquelle, nicht die Engine.** Der [Codegen-Prototyp](../tools/java-protocol-codegen/README.md) liefert Paket-IDs für alle 260 Pakete von 26.3, aber Payload-Codecs für vier. Zusammengesetzte und registry-abhängige Felder (Text-Komponenten, Item-Stacks mit Data Components, Befehlsbaum) fehlen. Genau die braucht das Beispiel oben (`reason` ist eine Text-Komponente, `/lobby` ändert den Befehlsbaum). Bis der Generator sie trägt, hängt das Modell „Pakete als Vertrag“ an Handarbeit. Siehe [Wo Netzwerk-Code läuft](#ein-netzwerk-entwickeln) für den Weg, der darauf nicht wartet: Netzwerk-Code in den Runtimes von Velocity und Paper.
+## Updates ausrollen
 
+> **Simpel:** `mk publish` an das ganze Netzwerk, Soll-Zustand im Durable Object.
+> **Ideal:** Selektoren, Canary, automatisches Zurückrollen, Tauschzeitpunkt aus dem Bundle.
+
+Alles außer nativen Releases ist eine [Revision an einen Selektor](#revision-alles-was-ausgerollt-wird). Nichts davon ist gebaut; `mk dev` tauscht heute nur lokal.
+
+| Was | Wer | Wie |
+|---|---|---|
+| **Code des Betreibers** (Games, Netzwerk-Bundles, Routing) | Der Betreiber, `mk publish -l …` | Revision, inhaltsadressiert auf Cloudflare (R2), Zuweisungen versioniert in einem Durable Object pro Netzwerk. Runtimes erfahren über den Connector davon und tauschen wie in `mk dev`, sofort, wenn leer, am Rundenende (das Bundle sagt, wann es sicher ist) oder stufenweise |
+| **Unsere Bundles beim Betreiber** (`/browser`, Rückweg nach einem Kick) | Wir | Als Abhängigkeit mit seinem nächsten `mk publish`, oder als Revision an Instanzen mit `kanal=minekube` |
+| **Paket-Tabellen** für Proxy und Wartesaal | Wir, aus Mojangs JAR generiert | Revision an alle Proxys, signiert |
+| **Unsere Bundles auf Cloudflare** (Routing-Standard, Hub, Browser) | Wir, wie `infra/` heute | Deploy über Alchemy; beim Betreiber ändert sich nichts |
+| **Native Teile** (Connector, Runtime-JARs, Proxy) | Wir, selten | Signierte Releases. Der Connector handelt beim Verbinden Version und Fähigkeiten aus, alte Kerne funktionieren lange weiter, Dashboard und `mk` warnen. Der Proxy kann sich auf Wunsch selbst aktualisieren |
+
+Was oft wechselt, ist damit Code im Bundle oder Daten; was beim Betreiber als Binary liegt, wechselt selten.
+
+## Der Hub
+
+> **Simpel:** `play.minekube.net` als Netzwerk aus Paper-Servern mit Browser-Bundle.
+> **Ideal:** Live-Vorschau, `/browser` als Standard-Bundle, Hub-Knopf im Minekube-Client.
+
+Der Minekube-Hub im Spiel ist selbst ein Minekube-Netzwerk, auf unseren Servern und gebaut wie jedes andere: Velocity mit Runtime, Paper-Server mit dem Browser als Effect-Bundle gegen dasselbe SDK. Er ist unser wichtigstes Dogfooding (Grundsatz 7).
+
+```mermaid
+flowchart LR
+    P["Spieler"] -->|"play.minekube.net"| R1["Relay"]
+    R1 --> V["Minekube-Velocity"]
+    V --> H1["Paper hub<br/>Browser-Bundle"]
+    V --> H2["Paper hub-2"]
+    H1 -.->|"Transfer an netz.play.minekube.net"| R2["Relay"]
+    R2 --> N["Connector des Netzwerks"]
+```
+
+- **Hin:** Spieler joinen `play.minekube.net`, stöbern im Browser (Netzwerke, Games, Live-Vorschau aus der [Live-Ansicht](live-view.md)) und werden per `Transfer` an den Minekube-Namen des Ziels geschickt. Ist das Ziel nicht erreichbar, fängt das Relay den Spieler im Wartesaal auf.
+- **Zurück**, ohne Zwang, über drei Türen: `/browser` aus dem Standard-Bundle von Connect (Netzwerke lassen es an, weil der Hub ihnen Spieler bringt), „Zurück zum Hub“ im Wartesaal, und ein Hub-Knopf im Minekube-Client, unabhängig vom Server.
+- **Kosten:** die Hub-Server selbst, wachsend mit den Spielern im Hub. Das ist das Schaufenster des Produkts, kein Aufwand pro Netzwerk.
+
+## Wer was kontrolliert
+
+Ein Netzwerk kann fast eigenständig sein. Velocity, Paper, Runtimes, Netzwerk-Code und Games laufen auf eigener Hardware, und der Code ist offen. Mit öffentlicher IP braucht es kein Relay. Identität und Login liegen bei Mojang und Xbox, wer rein darf, entscheidet der Netzwerk-Code im Pre-Login. Ein Betreiber kann sogar eigene Relays betreiben.
+
+Minekube liefert, was allein schwer oder teuer ist:
+
+| Dienst | Warum ein Netzwerk ihn will |
+|---|---|
+| Erreichbarkeit hinter NAT: Relays, iroh-Discovery, `*.minekube.net` | Zu Hause oder ohne offene Ports geht es sonst nicht |
+| DDoS-Schutz, Anycast | Teuer und Betrieb |
+| Bedrock-Signalisierung und TURN | Ohne Port 443, Zertifikat und Relay-Adresse kein Bedrock hinter NAT |
+| Wartesaal, Aufwecken, Hosting über Akua | Schlafende Server, unsichtbare Neustarts |
+| Minekube Browser, Live-View, Replays | Spieler finden das Netzwerk |
+| Wechsel zwischen Netzwerken, Freunde und Partys über Netzwerke hinweg | Braucht eine gemeinsame Stelle |
+
+**Kontrolle über Namen und Anmeldung, nicht über Verkehr.** Verkehr kostet Geld, Namen und Anmeldungen fast nichts. Diese Kontrollpunkte bleiben auch, wenn der Verkehr nicht durch uns läuft:
+
+| Kontrollpunkt | Was Minekube damit kann | Kosten |
+|---|---|---|
+| Namen (`*.play.minekube.net`, CNAMEs auf uns) | Netzwerk umleiten, sperren, Namen entziehen | DNS bei Cloudflare, praktisch null |
+| Anmeldung des Connectors (Schlüssel gehört zu einem Workspace) | Relays nehmen nur registrierte Schlüssel an; Schlüssel sperren heißt offline | Worker und Datenbank, Cent-Beträge |
+| Verzeichnis (Discovery, Minekube Browser) | Wer gelistet und auffindbar ist, wer Ziel von Transfers sein darf | Worker, Cent-Beträge |
+| Status-Snapshots (Relays beantworten Pings) | Spielerzahlen, Version, Online-Status | Ein paar Bytes pro Ping |
+| Transfers an Minekube-Namen | Wohin Spieler wechseln; Fehlschläge landen im Wartesaal | Nur der Join |
+
+Ein Netzwerk mit eigener IP, das im Browser gelistet sein, Transfers empfangen oder den Wartesaal nutzen will, meldet seinen Connector trotzdem an; es hängt dann an unserem Verzeichnis, nicht an unserer Bandbreite.
+
+**Kontrolle im Spiel über die Runtime, nicht über das Relay.** Im Online-Modus ist die Verbindung zwischen Client und Endpunkt Ende-zu-Ende verschlüsselt; das Relay kann nicht mitlesen und nichts einfügen. Nachrichten, Befehle und Transfers kommen vom Endpunkt, über die echte API in seiner Runtime (`sendMessage`, `CommandManager`, `transferToHost`). Minekubes Standard-Features dort (`/browser`, Rückweg nach einem Kick, Hinweise) sind Bundles, die Connect mitbringt und der Betreiber abschalten kann (Grundsatz 7). Erzwungene Kontrolle im Spiel gäbe es nur mit einem Relay, das den Login terminiert und Pakete liest; das ist der alte Edge-Plan mit jeder Minecraft-Version nachziehen, CPU pro Byte und Zustand, den diese Architektur ersetzt. Wo Minekube Kontrolle braucht, betreibt es den Endpunkt selbst: im [Hub](#der-hub) und auf Servern, die Akua hostet.
+
+Über Spieler hat Minekube bewusst kaum Kontrolle: Wir authentifizieren niemanden und sehen keinen Spielinhalt; ein Relay sieht Metadaten (IP, Hostname, Zeiten, Datenmenge). Bannen kann der Betreiber auf seinen Servern. Minekube kann ein *Netzwerk* von seinen Diensten nehmen: Relay-Schlüssel sperren, aus dem Browser nehmen, Namen entziehen. Das reicht für Missbrauch und rechtliche Fälle. Die Bindung zu Spielern entsteht dort, wo sie freiwillig Minekube-Produkte nutzen: Browser, Minekube-Client, ein optionales Minekube-Profil (Mojang-UUID plus Freunde, Verlauf, Partys über Netzwerke hinweg). Mehr Kontrolle gäbe es nur, wenn alle Logins durch Minekube liefen; das wäre wieder der teure, angreifbare Edge, den diese Architektur ersetzt.
+
+## Was auf Cloudflare liegt
+
+Autorisierung (welcher Connector-Schlüssel gehört zu welchem Workspace und Netzwerk), iroh-Discovery, DNS-Steuerung, Bedrock-Signalisierung, Revisionen und ihre Zuweisung, netzwerkweiter Zustand (Effect Entities, Workflows), Dashboard und API, der Minekube Browser und das Live-Relay. Kein Watch-Service und kein NATS im Join-Pfad: Ein Relay öffnet einfach einen Stream zum Connector, und der nimmt an oder lehnt ab. Java-Joins hängen damit nur an Caches in Relay und Connector, nicht an einem Aufruf bei Cloudflare. Bedrock-Joins hängen dagegen an der Signalisierung auf dem Worker; fällt Cloudflare aus, joint kein Bedrock-Spieler, der über diesen Hostnamen kommt.
+
+## Versionen
+
+> **Simpel:** ViaVersion auf den Paper-Servern, Matrix lokal (gebaut).
+> **Ideal:** Matrix nachts in CI unter `xvfb`; ältere Clients nur hinter Velocity oder dem Proxy.
+
+Übersetzt wird am Einstieg und nur für Sitzungen, deren Version von der des Servers abweicht: auf den Paper-Servern mit ViaVersion und ViaBackwards, auch hinter Velocity (Velocity spricht jede Client-Version selbst, und auf Paper kennt ViaVersion den Zustand des Servers), im Minekube-Proxy später mit ViaLite. Netzwerk-Code und Paper sehen damit immer die Version des Servers, und die generierten Typen sind die einer Version. ViaLite läuft dort als ein warmer Prozess pro Proxy, der viele Sitzungen trägt, und nur, wenn eine solche Sitzung existiert. Gate betreibt [ViaLite](../vendor/gate/.web/docs/vialite/index.md) heute hinter dem Proxy, als Subprozess (Standard) oder eingebettete native Bibliothek, wo unterstützt. Wie oft das vorkommt, wird zuerst gemessen.
+
+Versionsgrenzen, die diese Architektur voraussetzt: Velocity Modern Forwarding zu Paper ab [1.13](https://docs.papermc.io/velocity/player-information-forwarding/) (Paper mit `online-mode=false` und `proxies.velocity.secret`), Konfigurationsphase ab 1.20.2, `Transfer` und Cookies ab 1.20.5. Ältere Clients bekommen Wartesaal und Wechsel ohne Velocity nicht.
+
+## Sicherheit und Missbrauch
+
+- Relays bedienen nur registrierte Schlüssel und nur Hostnamen, die zu diesem Schlüssel gehören (Moxy #776, #777).
+- Quotas pro Netzwerk für Bandbreite und Sitzungen auf Minekube-Relays (#778). Sperren heißt: Schlüssel aus der Tabelle nehmen, offene Streams schließen (#779).
+- Relays sehen Spieler-IPs, und eine IP ist nach DSGVO ein personenbezogenes Datum. Wer ein Relay für fremde Netzwerke betreibt, verarbeitet sie im Auftrag und braucht eine Vereinbarung nach Art. 28 DSGVO, außerhalb der EU auch eine Grundlage für die Übermittlung. Für den Betreiber eines Relays gilt für durchgeleitete Inhalte das Haftungsprivileg der reinen Durchleitung ([DSA Art. 4](https://eur-lex.europa.eu/legal-content/DE/TXT/?uri=CELEX:32022R2065)), solange er nichts auswählt oder ändert; Missbrauchsmeldungen und DDoS gegen seine IP landen trotzdem bei ihm. Das ist eine Einschätzung, keine Rechtsberatung. Stufen: Minekube-Relays als Standard, Relays, die ein Betreiber für sein eigenes Netzwerk betreibt (er sieht die IPs ohnehin), und verifizierte Partner mit Vereinbarung.
+- Ein Relay kann eine falsche Spieler-IP weitergeben. Bans hängen an Konto und UUID, die IP ist nur ein Hinweis.
+- DDoS trifft das Relay, nicht den Server, solange die Adresse des Servers nicht veröffentlicht ist. Direkter Java-Zugang und direktes WebRTC für Bedrock veröffentlichen sie. DNS schwenkt auf andere Relays; für große Netzwerke ein geschütztes Relay (TCPShield, Spectrum) als bezahlte Stufe.
+- Netzwerk-Code läuft beim Betreiber und hat dessen Rechte. Relays führen keinen Kundencode aus.
+
+## Betrieb und Kosten
+
+**Was Minekube noch betreibt:** Cloudflare (Workers, Durable Objects, DNS, Bedrock-Signalisierung, TURN als Rückfall), Relays mit eingebautem iroh-Relay in einigen Regionen und den Wartesaal. Alles andere läuft beim Betreiber.
+
+**Größenordnung, Listenpreise, nicht gemessen:** Bei Hetzner sind in EU-Standorten 20 TB Traffic pro Monat enthalten, Überschreitung rund 1 € pro TB; in USA und Singapur weniger und je nach Tarif ([Abrechnung](https://docs.hetzner.com/cloud/billing/faq/)). Rund ein TB Gameplay im Monat passt damit in die Inklusivmenge. Ein Dutzend kleine VPS für sechs Regionen läge um eine Größenordnung unter den bisherigen 121 bis 160 $ für Fly. TURN kostet erst nach 1.000 GB im Monat. Den Workers-Tarif und Durable Objects zahlt Minekube ohnehin.
+
+**Was um 3 Uhr nachts ausfällt:**
+
+| Ausfall | Wirkung | Gegenmittel |
+|---|---|---|
+| Ein Relay | Alle Java-Spieler darauf fliegen; neue Joins scheitern bis DNS umschaltet und Caches ablaufen | Zwei Relays pro Region, Health-Prüfung, Anycast als Stufe |
+| Connector eines Endpunkts | Neue Joins über Relays landen im Wartesaal; bestehende Spieler bleiben, solange die Plattform läuft | Der Connector verbindet selbst neu; er hält keinen Zustand außer Schlüssel und Cache |
+| Endpunkt (Velocity oder Paper) | Seine Spieler fliegen; neue Joins landen im Wartesaal | Hinter Velocity nur das Backend; der Rest hängt am Betreiber |
+| Netzwerk-Bundle hängt (Minekube-Proxy) | Abonnierte Pakete warten | Zeitbudget im Rust-Kern, danach unverändert weiter; `workerd` neu starten, bis dahin reine Mechanik |
+| Cloudflare | Keine Revisionen, kein Dashboard, keine Bedrock-Joins; Java-Joins laufen aus Caches weiter | Caches in Relay und Connector; Bedrock hat keinen Rückfall außer direkter Signalisierung im Connector |
+| Mojangs Session-Server | Keine neuen Online-Logins, für alle Minecraft-Server gleich | Keiner, der die Sicherheit hält (siehe Cookies) |
 
 ## Festgelegt nach der Prüfung
 
@@ -535,38 +563,15 @@ Ohne Anycast hängt die Ausfallsicherheit an DNS, und das kann der Java-Client n
 
 **Festgelegt:** Zwei Minekube-Relays pro Region hinter einer Health-Prüfung mit 60-s-TTL als Start. Anycast (eigene Adressen oder Spectrum) als bezahlte Stufe für Netzwerke, denen ein paar Minuten Ausfall zu viel sind. Die Spectrum-Variante als eigener Kostenversuch.
 
+## Von Passage gelernt
 
-## Updates ausrollen
+[Passage](https://github.com/scrayosnet/passage) (Scrayos, Rust, MIT) ist ein Einstieg ohne Proxy: Login im Online-Modus, Ressourcenpakete in der Konfigurationsphase, dann `Transfer` zum Backend und die Verbindung ist weg. Wir deployen es nicht; jedes Backend muss dort für den Client direkt erreichbar sein, und Paket-IDs sind von Hand aus dem Wiki übertragen. Drei Dinge übernehmen wir:
 
-Alles außer nativen Releases ist eine [Revision an einen Selektor](#revision-alles-was-ausgerollt-wird). Nichts davon ist gebaut; `mk dev` tauscht heute nur lokal.
+- **Eine Versionsmatrix mit dem offiziellen Client.** Passage schreibt selbst, dass Unit-Tests falsche Paket-IDs nicht finden, weil beide Seiten denselben Code teilen. Sein [`client_conformance.rs`](https://github.com/scrayosnet/passage/blob/main/tests/client_conformance.rs) installiert den offiziellen Client wie ein Launcher (JAR, Bibliotheken, Assets, mit Cache) für jede Protokollgrenze von 1.20.6 bis 26.3, startet ihn mit Offline-Sitzung (`--accessToken 0`, feste `--uuid`) und `--quickPlayMultiplayer`, auf CI unter `xvfb-run`, nachts, und verlangt, dass er dem `Transfer` folgt. Unsere e2e-Tests mit echtem Client laufen nur gegen 26.3. Für Velocity, ViaVersion, Wartesaal und Connector bekommen sie dieselbe Matrix über die Versionen, die wir unterstützen. Hinweis von dort: 26.3 hängt ohne Vulkan-Treiber, statt abzubrechen.
+- **Ein Trace pro Spielerreise.** Neben einem signierten Auth-Cookie setzt Passage einen unsignierten Sitzungs-Cookie (`passage:session`) mit Sitzungs-ID, ursprünglicher Adresse und OpenTelemetry-Kontext. Ein Join über Relay, Wartesaal und mehrere Transfers wird so ein Trace. Wir übernehmen nur den Sitzungs-Cookie: Er gibt keinen Zugang, also schadet es nicht, dass jeder Zielserver ihn lesen kann. Das Überspringen der Mojang-Prüfung per Auth-Cookie bleibt bei uns aus (siehe [Zwischen Servern wechseln](#zwischen-servern-wechseln)).
+- **PROXY-Protokoll für die echte Client-IP.** Passage spricht HAProxy-PROXY-Protokoll v1 und v2, und Velocity und Paper verstehen es ab Werk (`proxy-protocol`). Der Connector setzt die Adresse der lokalen Verbindung im Prozess selbst; wo eine Verbindung über einen Socket weitergeht (Wartesaal, direkter Modus hinter einem Load Balancer, Minekube-Proxy zu Paper), übergeben wir die Client-IP als PROXY-Protokoll v2 statt in einem eigenen Format.
 
-| Was | Wer | Wie |
-|---|---|---|
-| **Code des Betreibers** (Games, Netzwerk-Bundles, Routing) | Der Betreiber, `mk publish -l …` | Revision, inhaltsadressiert auf Cloudflare (R2), Zuweisungen versioniert in einem Durable Object pro Netzwerk. Runtimes erfahren über den Connector davon und tauschen wie in `mk dev`, sofort, wenn leer, am Rundenende (das Bundle sagt, wann es sicher ist) oder stufenweise |
-| **Unsere Bundles beim Betreiber** (`/browser`, Rückweg nach einem Kick) | Wir | Als Abhängigkeit mit seinem nächsten `mk publish`, oder als Revision an Instanzen mit `kanal=minekube` |
-| **Paket-Tabellen** für Proxy und Wartesaal | Wir, aus Mojangs JAR generiert | Revision an alle Proxys, signiert |
-| **Unsere Bundles auf Cloudflare** (Routing-Standard, Hub, Browser) | Wir, wie `infra/` heute | Deploy über Alchemy; beim Betreiber ändert sich nichts |
-| **Native Teile** (Connector, Runtime-JARs, Proxy) | Wir, selten | Signierte Releases. Der Connector handelt beim Verbinden Version und Fähigkeiten aus, alte Kerne funktionieren lange weiter, Dashboard und `mk` warnen. Der Proxy kann sich auf Wunsch selbst aktualisieren |
-
-Was oft wechselt, ist damit Code im Bundle oder Daten; was beim Betreiber als Binary liegt, wechselt selten.
-
-## Betrieb und Kosten
-
-**Was Minekube noch betreibt:** Cloudflare (Workers, Durable Objects, DNS, Bedrock-Signalisierung, TURN als Rückfall), Relays mit eingebautem iroh-Relay in einigen Regionen und den Wartesaal. Alles andere läuft beim Betreiber.
-
-**Größenordnung, Listenpreise, nicht gemessen:** Bei Hetzner sind in EU-Standorten 20 TB Traffic pro Monat enthalten, Überschreitung rund 1 € pro TB; in USA und Singapur weniger und je nach Tarif ([Abrechnung](https://docs.hetzner.com/cloud/billing/faq/)). Rund ein TB Gameplay im Monat passt damit in die Inklusivmenge. Ein Dutzend kleine VPS für sechs Regionen läge um eine Größenordnung unter den bisherigen 121 bis 160 $ für Fly. TURN kostet erst nach 1.000 GB im Monat. Den Workers-Tarif und Durable Objects zahlt Minekube ohnehin.
-
-**Was um 3 Uhr nachts ausfällt:**
-
-| Ausfall | Wirkung | Gegenmittel |
-|---|---|---|
-| Ein Relay | Alle Java-Spieler darauf fliegen; neue Joins scheitern bis DNS umschaltet und Caches ablaufen | Zwei Relays pro Region, Health-Prüfung, Anycast als Stufe |
-| Connector eines Endpunkts | Neue Joins über Relays landen im Wartesaal; bestehende Spieler bleiben, solange die Plattform läuft | Der Connector verbindet selbst neu; er hält keinen Zustand außer Schlüssel und Cache |
-| Endpunkt (Velocity oder Paper) | Seine Spieler fliegen; neue Joins landen im Wartesaal | Hinter Velocity nur das Backend; der Rest hängt am Betreiber |
-| Netzwerk-Bundle hängt (Minekube-Proxy) | Abonnierte Pakete warten | Zeitbudget im Rust-Kern, danach unverändert weiter; `workerd` neu starten, bis dahin reine Mechanik |
-| Cloudflare | Keine Revisionen, kein Dashboard, keine Bedrock-Joins; Java-Joins laufen aus Caches weiter | Caches in Relay und Connector; Bedrock hat keinen Rückfall außer direkter Signalisierung im Connector |
-| Mojangs Session-Server | Keine neuen Online-Logins, für alle Minecraft-Server gleich | Keiner, der die Sicherheit hält (siehe Cookies) |
-
+Außerdem bestätigt Passage, dass Halten in der Konfigurationsphase in der Praxis trägt (Keepalive alle 16 s, solange Ressourcenpakete laden), und sein Test-Adapter [`held.rs`](https://github.com/scrayosnet/passage/blob/main/passage-router/src/adapter/held.rs), der erst auf Freigabe antwortet, ist das Muster für Tests des Wartesaals, während er auf eine Entscheidung von Cloudflare wartet. Sein Protokoll-Toolkit `passage-core` (Login, Konfigurationsphase, Transfer) kommt als Bibliothek für den Wartesaal in Frage; entschieden wird das bei Schritt 3.
 
 ## Was sich gegenüber dem bisherigen Plan ändert
 
@@ -582,10 +587,19 @@ Was oft wechselt, ist damit Code im Bundle oder Daten; was beim Betreiber als Bi
 
 ## Reihenfolge und Versuche
 
-1. **Velocity-Runtime** (gebaut: Velocity 4.3.1, `lobby-network.e2e.ts`; die Versionsmatrix fehlt noch, der Test nimmt die Client-Version schon als Parameter). `apps/runtime-core` in einem Velocity-Plugin, Typen aus der Velocity-API-JAR mit dem Generator von Paper, `mk dev` mit Velocity vor Paper und Hot Reload. Beweis: `/lobby` und Kick-Behandlung als Bundle, beim Speichern getauscht, während ein echter 26.3-Client verbunden bleibt. Die e2e-Tests laufen von hier an über eine Versionsmatrix mit dem offiziellen Client (siehe [Von Passage gelernt](#von-passage-gelernt)).
-2. **Ein Programm, zwei Betriebsarten: zuerst der Connector mit iroh im Prozess.** Rust-Bibliothek per FFM in der JVM, Netty-Injektion aus `connect-java`. Beweis: Velocity ohne offenen Port ist für einen echten Client über ein Relay erreichbar, und ein Paper-Backend auf einem anderen Host hinter NAT hängt per Schlüssel dran. Gemessen: Latenz, Speicher im Prozess, wie oft ausgehendes UDP gesperrt ist, IP-Wechsel des Endpunkts während des Spiels. Danach im selben Programm die Proxy-Betriebsart: Fallback-Raum über einen Paper-Absturz auf einer VM, Wechsel ohne neuen Login, Paket-Tabellen als Daten, RAM pro Host. Die Steuer-API des Proxys entsteht von Anfang an aus einer Quelle (siehe [Den Proxy steuern](#den-proxy-steuern)).
-3. **Wartesaal im Relay.** Geplanter Neustart, Aufwecken und Warteschlange; `Transfer` mit signiertem Cookie und Mojang-Prüfung. Wie lange dauert der Wechsel, und wie viel davon ist die Prüfung?
-4. **Bedrock.** Ein Client ab 26.60 verbindet sich per WebRTC mit einem Connector, signalisiert über einen Worker auf Port 443. Matrix: öffentliche IP, Portweiterleitung, typischer Heimrouter, CGNAT, Host ohne UDP mit TURN über TLS. Transfer zwischen zwei Endpunkten mit geteiltem Identitätsschlüssel ohne Nachfrage. Netzwechsel des Bedrock-Spielers.
-5. **iroh im Minekube-Client.** Direkte Verbindung zum Connector, Wechsel von WLAN ins Mobilnetz ohne Disconnect.
-6. **DNS.** Wie lange dauert es bei einem Relay-Ausfall mit 60-s-TTL, bis neue Java-Joins wieder gehen, über verbreitete Resolver?
-7. **Netzwerk-Code im Proxy, wenn Bedarf da ist.** Der Versuch aus [Der Minekube-Proxy](#der-minekube-proxy-ein-programm-zwei-betriebsarten): Bundle in `workerd`, RSS, Zeit zum Tauschen, Speicher nach 500 Speichervorgängen, AES-CFB8 nativ gegen Wasm.
+**Simpel, in dieser Reihenfolge:**
+
+1. **Velocity-Runtime.** Gebaut: Velocity 4.3.1, `mk server --network`, `examples/lobby-network`, `mk init --network`, Thread-Sicherheit für JS-Callbacks in `runtime-core`, Versionsmatrix (`bun run test:matrix`).
+2. **Connector, Relay und Registry.** Rust mit iroh, Connector per FFM in der JVM mit der Netty-Injektion aus `connect-java`, Relay liest den Hostnamen und öffnet den Stream, Registry mit Labels und Selektoren auf Cloudflare, Anmeldung per Bestätigungslink. Beweis: Velocity und ein Paper ohne offenen Port sind für einen echten Client über ein lokales Relay erreichbar; ein Backend auf einem anderen Host hängt per Selektor dran; die IP des Endpunkts wechselt während des Spiels ohne Disconnect. Gemessen: Latenz, Speicher im Prozess, wie oft ausgehendes UDP gesperrt ist. Die Schema-Quelle für `Route`, `LabelSelector` und `Sessions` entsteht hier.
+3. **`mk publish`.** Revisionen an Selektoren, Soll-Zustand im Durable Object, Tausch wie in `mk dev`.
+4. **Route und Wartesaal.** `Routing.make` auf Cloudflare, `Route.Hold` im Relay für Neustart, Aufwecken und Warteschlange, `Transfer` über Minekube-Hostnamen mit Mojang-Prüfung. Gemessen: Dauer eines Wechsels und wie viel davon die Prüfung ist.
+5. **Hub** `play.minekube.net` als erstes eigenes Netzwerk, mit Browser-Bundle.
+
+**Ideal-Ausbau, wenn das Simple trägt:**
+
+6. **Proxy-Betriebsart** im selben Programm: Fallback-Raum über einen Paper-Absturz auf einer VM, Wechsel ohne neuen Login, Paket-Tabellen als Daten, RAM pro Host. Dafür der Protokoll-Generator für alle Pakete.
+7. **Bedrock.** Ein Client ab 26.60 verbindet sich per WebRTC mit einem Connector, signalisiert über einen Worker auf Port 443. Matrix: öffentliche IP, Portweiterleitung, typischer Heimrouter, CGNAT, Host ohne UDP mit TURN über TLS. Transfer zwischen zwei Endpunkten mit geteiltem Identitätsschlüssel ohne Nachfrage. Netzwechsel des Bedrock-Spielers.
+8. **iroh im Minekube-Client.** Direkte Verbindung zum Connector, Wechsel von WLAN ins Mobilnetz ohne Disconnect.
+9. **Versionsmatrix nachts in CI** unter Linux mit `xvfb`, damit lokal keine Fenster aufgehen.
+10. **DNS und Anycast.** Wie lange dauert es bei einem Relay-Ausfall mit 60-s-TTL, bis neue Java-Joins wieder gehen, über verbreitete Resolver? Danach Anycast als bezahlte Stufe.
+11. **Pakete abfangen in `workerd`**, wenn Bedarf da ist: RSS, Zeit zum Tauschen, Speicher nach 500 Speichervorgängen, AES-CFB8 nativ gegen Wasm.
