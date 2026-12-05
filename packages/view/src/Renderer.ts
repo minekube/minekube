@@ -8,6 +8,7 @@ import * as Entities from "./Entities.ts";
 import * as Environment from "./Environment.ts";
 import * as Mesh from "./Mesh.ts";
 import * as Sky from "./Sky.ts";
+import * as Particles from "./Particles.ts";
 import * as Weather from "./Weather.ts";
 import type * as Png from "./Png.ts";
 import * as Sprite from "./Sprite.ts";
@@ -404,6 +405,11 @@ export interface Scene {
   readonly clouds?: Png.Image;
   /** `rain.png` and `snow.png` (`Weather.textures`), and the rain and snow to draw now. */
   readonly weather?: { readonly textures: { readonly rain: Png.Image; readonly snow: Png.Image }; readonly state: () => Weather.State };
+  /**
+   * The particles to draw (`Particles.make`), and how far through its tick a particle frame sent
+   * at client time `since` is now: 0 to 1, 1 when the game is frozen.
+   */
+  readonly particles?: { readonly state: Particles.Particles; readonly partial: (since: number) => number };
   /** The celestial textures (`Sky.celestials`), to draw the sky with; without them there is none. */
   readonly celestials?: ReadonlyMap<string, Png.Image>;
   /** Clear to transparent instead of the fog color, to compare only the blocks. */
@@ -681,6 +687,7 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
   const sky = scene.celestials === undefined ? undefined : Sky.make(gpu, scene.celestials);
   const clouds = scene.clouds === undefined ? undefined : Clouds.make(gpu, scene.clouds);
   const weather = scene.weather === undefined ? undefined : Weather.make(gpu, scene.weather.textures, lightmapTexture, lightmapSampler);
+  const particles = scene.particles === undefined ? undefined : Particles.renderer(gpu, lightmapTexture, lightmapSampler);
   const fly = typeof eye === "function" ? undefined : yield* controls(canvas, eye);
   let last = performance.now();
   let environment: Environment.Environment | undefined;
@@ -767,13 +774,19 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
     const ticks = scene.ticks?.();
     const cloudsDraw = ticks === undefined ? undefined : clouds?.draw(current.clouds, fog, view, ticks);
     const weatherDraws = ticks === undefined || scene.weather === undefined ? [] : (weather?.draws(scene.weather.state(), fog, view, ticks) ?? []);
+    const particleDraws = scene.particles === undefined || particles === undefined
+      ? undefined
+      : particles.draws(scene.particles.state.build(view.position, view.viewRotation, scene.particles.partial), fog, view);
     frame.pass({ target: screen, clear, clearDepth: 0 }, (pass) => {
       for (const d of skyDraws) pass.draw(d);
       for (const [, { draws }] of shown) if (draws.SOLID) pass.draw(draws.SOLID);
       for (const [, { draws }] of shown) if (draws.CUTOUT) pass.draw(draws.CUTOUT);
       for (const { batch, draw: d, start } of opaqueEntities) pass.draw(d, { indices: batch.quads * 6, baseVertex: start });
+      // Submitted after the entities, as `LevelRenderer.submitFeatures`.
+      if (particleDraws?.opaque) pass.draw(particleDraws.opaque.draw, { indices: particleDraws.opaque.count * 6 });
       for (const [, { draws }] of shownTranslucent) pass.draw(draws.TRANSLUCENT!);
       for (const { batch, draw: d, start } of blendedEntities) pass.draw(d, { indices: batch.quads * 6, baseVertex: start });
+      if (particleDraws?.translucent) pass.draw(particleDraws.translucent.draw, { firstIndex: particleDraws.translucent.first * 6, indices: particleDraws.translucent.count * 6 });
       // After everything translucent, as `executeClassicTransparency`.
       if (cloudsDraw !== undefined) pass.draw(cloudsDraw);
       for (const { draw: d, first, count } of weatherDraws) pass.draw(d, { firstIndex: first * 6, indices: count * 6 });

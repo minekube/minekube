@@ -1,4 +1,4 @@
-import { Animation, Assets, Atlas, Clock, Clouds, Entities, Gallery, Renderer, Sky, Terrain, Weather, World } from "@minekube/view";
+import { Animation, Assets, Atlas, Clock, Clouds, Entities, Gallery, Particles, Renderer, Sky, Terrain, Weather, World } from "@minekube/view";
 import { Cause, Effect, Queue, Schedule, Schema, Stream } from "effect";
 import { Socket } from "effect/socket";
 import { FetchHttpClient, HttpClient } from "effect/http";
@@ -91,8 +91,10 @@ const ShowWorld = Mount.makeStream("ShowWorld", { args: { source: Source, fly: S
       );
       const animation = Animation.make();
       const entities = yield* Entities.make(assets, clock, animation);
+      const particles = yield* Particles.make(assets);
       terrain.apply(hello);
       entities.apply(hello);
+      particles.apply(hello);
       // The client ticks 20 times a second; a quiet stream means it is not in a world.
       let heard = performance.now();
       // The game time goes on between ticks: clouds drift with it.
@@ -106,6 +108,7 @@ const ShowWorld = Mount.makeStream("ShowWorld", { args: { source: Source, fly: S
             if (frame._tag === "Tick") tick = frame;
             entities.apply(frame, heard);
             animation.apply(frame);
+            particles.apply(frame);
           }).pipe(Effect.catch((error) => Effect.logWarning(`Skipped a ${frame._tag} frame`, error)))),
         Effect.forever,
         Effect.forkScoped,
@@ -140,6 +143,15 @@ const ShowWorld = Mount.makeStream("ShowWorld", { args: { source: Source, fly: S
         ticks: () => {
           const time = clock.at(performance.now());
           return tick === undefined || time === undefined ? undefined : World.gameTicks(tick, time);
+        },
+        // Particles move through their tick on the same clock; they stand still while the game is frozen.
+        particles: {
+          state: particles,
+          partial: (since) => {
+            const time = clock.at(performance.now());
+            const rate = tick?.rate ?? 1 / 50;
+            return time === undefined || rate === 0 ? 1 : Math.min(1, Math.max(0, (time - since) * rate));
+          },
         },
         ...(cloudImage === undefined ? {} : { clouds: cloudImage }),
         ...(weatherTextures === undefined ? {} : { weather: { textures: weatherTextures, state: terrain.weather } }),

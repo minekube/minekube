@@ -33,6 +33,8 @@ export interface Assets {
   readonly colormaps: ReadonlyMap<string, Uint8Array>;
   /** The sprites of every atlas (chests, shulker boxes, ...) by id, `entity/chest/normal`, and the file each comes from. */
   readonly atlasFiles: ReadonlyMap<string, string>;
+  /** The same by atlas (`particles`, `blocks`), where ids of two atlases may be the same. */
+  readonly atlases: ReadonlyMap<string, ReadonlyMap<string, string>>;
   /** The JAR, for files read later. */
   readonly archive: Zip.Archive;
 }
@@ -76,9 +78,12 @@ export const read = Effect.fn("Assets.read")(function* (archive: Zip.Archive, ve
   const atlas = yield* Schema.decodeUnknownEffect(Atlas)(decoder.decode(first.get(atlasFile) ?? new Uint8Array()));
   const sprites = atlasSprites(names, atlas.sources);
   const everyAtlas = new Map<string, string>();
+  const byAtlas = new Map<string, ReadonlyMap<string, string>>();
   for (const file of atlasFiles) {
     const other = yield* Schema.decodeUnknownEffect(Atlas)(decoder.decode(first.get(file)!));
-    for (const [id, png] of atlasSprites(names, other.sources)) if (!everyAtlas.has(id)) everyAtlas.set(id, png);
+    const found = atlasSprites(names, other.sources);
+    byAtlas.set(file.slice(`${root}atlases/`.length, -".json".length), found);
+    for (const [id, png] of found) if (!everyAtlas.has(id)) everyAtlas.set(id, png);
   }
   const colormaps = under(`${root}textures/colormap/`, ".png");
   const second = yield* Zip.read(archive, [...sprites.values(), ...[...sprites.values()].map((file) => `${file}.mcmeta`), ...colormaps]);
@@ -100,6 +105,7 @@ export const read = Effect.fn("Assets.read")(function* (archive: Zip.Archive, ve
       return png === undefined ? [] : [[file.slice(`${root}textures/colormap/`.length, -4), png] as const];
     })),
     atlasFiles: everyAtlas,
+    atlases: byAtlas,
     archive,
   } satisfies Assets;
 });

@@ -11,6 +11,7 @@ import * as Mesher from "../../src/Mesher.ts";
 import * as Renderer from "../../src/Renderer.ts";
 import * as Sky from "../../src/Sky.ts";
 import * as Terrain from "../../src/Terrain.ts";
+import * as Particles from "../../src/Particles.ts";
 import * as Weather from "../../src/Weather.ts";
 import * as World from "../../src/World.ts";
 import * as Zip from "../../src/Zip.ts";
@@ -50,7 +51,10 @@ const draw = Effect.gen(function* () {
   const entities = yield* Entities.make(assets, { note: () => {}, at: () => scene.time }, animation);
   // The game time when the client took its screenshot, for the clouds.
   let tick: World.Tick | undefined;
+  // The particles as the client last said before its screenshot.
+  const particles = yield* Particles.make(assets);
   for (const frame of frames) {
+    if (frame._tag !== "Particles" || frame.time <= scene.time) particles.apply(frame);
     terrain.apply(frame);
     if (frame._tag === "Tick" && (frame.time ?? 0) <= scene.time) tick = frame;
     if (frame._tag !== "Animate" || frame.time <= scene.time) animation.apply(frame);
@@ -62,6 +66,9 @@ const draw = Effect.gen(function* () {
   // The entities' textures, read from the JAR as they are first needed.
   entities.batches(scene.camera.position);
   while (entities.stats().loading > 0) yield* Effect.sleep("20 millis");
+  // And the particles' sprites.
+  while (particles.stats().loading > 0) yield* Effect.sleep("20 millis");
+  const partial = (since: number) => (tick === undefined || (tick.rate ?? 0) === 0 ? 1 : Math.min(1, Math.max(0, (scene.time - since) * tick.rate!)));
   const canvas = document.createElement("canvas");
   canvas.style.cssText = `display:block;width:${scene.window.width}px;height:${scene.window.height}px`;
   document.body.append(canvas);
@@ -75,6 +82,7 @@ const draw = Effect.gen(function* () {
     eye: () => scene.camera,
     ...(parts.sky ? { celestials: yield* Sky.celestials(assets) } : {}),
     ...(tick === undefined ? {} : { ticks: () => World.gameTicks(tick, scene.time) }),
+    ...(parts.entities ? { particles: { state: particles, partial } } : {}),
     ...(parts.sky ? { clouds: (yield* Clouds.texture(assets))!, weather: { textures: (yield* Weather.textures(assets))!, state: terrain.weather } } : {}),
     transparent: !parts.sky,
     dpr: 1,

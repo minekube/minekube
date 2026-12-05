@@ -1,7 +1,7 @@
 // The browser draws the sky like the client: a real client runs the camera bundle and the
 // screenshot oracle (`oracle/scene.ts`) on the dev server and looks west over the launcher world at
 // dusk, at the setting sun, its glow and the first stars; up at fancy clouds from below, and down at
-// them from above; at rain, and at snow in a patch of snowy plains; with ticks frozen. Headless Chrome draws the same frame from the client's stream
+// them from above; at rain, at snow in a patch of snowy plains, and at particles of every atlas; with ticks frozen. Headless Chrome draws the same frame from the client's stream
 // (`terrain/page.ts`). Every pixel is compared; `.dev/view/<name>-diff.png` shows client, browser
 // and difference side by side. Run with
 // `bun run test:e2e`; needs the dev server, Java 25 and Google Chrome.
@@ -26,10 +26,12 @@ interface Shot {
   /** Commands before, and the commands that undo them. */
   readonly setup?: ReadonlyArray<string>;
   readonly undo?: ReadonlyArray<string>;
+  /** Commands right before the ticks freeze, for what lasts only a moment. */
+  readonly moment?: ReadonlyArray<string>;
 }
 
 /** The client's screenshot of `shot`, and the browser's frame from its stream. */
-const shoot = ({ name, time, place, clouds = "OFF", weather = "clear", setup = [], undo = [] }: Shot) =>
+const shoot = ({ name, time, place, clouds = "OFF", weather = "clear", setup = [], undo = [], moment = [] }: Shot) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -52,6 +54,9 @@ const shoot = ({ name, time, place, clouds = "OFF", weather = "clear", setup = [
     yield* send(`tp Sky ${place}`);
     // Rain sets in over five seconds.
     yield* Effect.sleep(weather === "clear" ? "3 seconds" : "8 seconds");
+    for (const line of moment) yield* send(line);
+    // The client adds new particles as it ticks.
+    if (moment.length > 0) yield* Effect.sleep("250 millis");
     yield* send("tick freeze");
     yield* Effect.sleep("1 second");
     yield* fs.writeFileString(path.join(oracle, "scene-request.json"), JSON.stringify({ blocks: [], clouds }));
@@ -71,8 +76,10 @@ const shoot = ({ name, time, place, clouds = "OFF", weather = "clear", setup = [
     }).pipe(Effect.retry(Schedule.spaced("3 seconds")), Effect.timeout("2 minutes"));
     const stream = yield* fs.readFileString(file);
     yield* Console.log(`${name}: sky ${JSON.stringify(report.sky)}, clouds ${JSON.stringify(report.clouds)}`);
-    const weatherFrames = stream.split("\n").filter((line) => line.startsWith(`{"_tag":"Weather"`));
-    yield* Console.log(`${name}: ${weatherFrames.length} weather frames, ${weatherFrames.reduce((sum, line) => sum + line.length, 0)} characters`);
+    for (const tag of ["Weather", "Particles"]) {
+      const lines = stream.split("\n").filter((line) => line.startsWith(`{"_tag":"${tag}"`));
+      yield* Console.log(`${name}: ${lines.length} ${tag} frames, ${lines.reduce((sum, line) => sum + line.length, 0)} characters`);
+    }
 
     const out = `${import.meta.dir}/../../../.dev/view`;
     yield* fs.makeDirectory(`${out}/${name}`, { recursive: true });
@@ -114,6 +121,21 @@ const snowy = "fillbiome 48 -64 48 79 -40 79";
 for (const shot of [
   { name: "rain", time: 6000, place: "0.5 -58 0.5 20 10", weather: "rain" },
   { name: "snow", time: 6000, place: "63.5 -58 63.5 20 10", weather: "rain", setup: [`${snowy} minecraft:snowy_plains`], undo: [`${snowy} minecraft:plains`, "fill 48 -61 48 79 -55 79 air replace minecraft:snow"] },
+  {
+    name: "particles",
+    time: 6000,
+    place: "0.5 -58 0.5 0 15",
+    // Particles of each atlas, opaque and blended, tinted and not.
+    moment: [
+      `particle minecraft:flame -1.5 -58.5 6 0.4 0.4 0.4 0.01 30 force`,
+      `particle minecraft:block{block_state:"minecraft:redstone_block"} 0.5 -58.5 6 0.4 0.4 0.4 0 30 force`,
+      `particle minecraft:item{item:"minecraft:diamond"} 2.5 -58.5 6 0.4 0.4 0.4 0 20 force`,
+      `particle minecraft:dust{color:[1.0,0.2,0.2],scale:2.0} -1.5 -57 6 0.4 0.3 0.4 0 30 force`,
+      `particle minecraft:end_rod 0.5 -57 6 0.4 0.3 0.4 0.01 20 force`,
+      `particle minecraft:heart 2.5 -57 6 0.4 0.3 0.4 0 10 force`,
+      `particle minecraft:glow 0.5 -56 7 1 0.2 0.2 0 20 force`,
+    ],
+  },
 ] satisfies ReadonlyArray<Shot>) {
   test.skipIf(!hasChrome)(`the browser draws the client's ${shot.name}`, () =>
     Effect.runPromise(Effect.gen(function* () {

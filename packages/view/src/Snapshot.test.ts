@@ -23,6 +23,7 @@ const view = (time: number) => World.View.make({ time, position: [time, 64, 0], 
 /** What a viewer ends up with after reading `lines`: the world as Terrain keeps it. */
 const read = (lines: ReadonlyArray<string>) => {
   let states: Array<string> = [];
+  let sprites: Array<string> = [];
   let models: Array<number> = [];
   const sections = new Map<string, World.Section>();
   const entities = new Map<string, number>();
@@ -31,6 +32,7 @@ const read = (lines: ReadonlyArray<string>) => {
   for (const frame of lines.map((text) => Schema.decodeUnknownSync(World.FrameJson)(text))) {
     if (frame._tag === "Hello") {
       states = [];
+      sprites = [];
       models = [];
       sections.clear();
       entities.clear();
@@ -43,8 +45,9 @@ const read = (lines: ReadonlyArray<string>) => {
     else if (frame._tag === "Unload") sections.delete(`${frame.x}`);
     else if (frame._tag === "Look") environment = Environment.apply(environment, frame.change);
     else if (frame._tag === "View") last = frame;
+    else if (frame._tag === "Particles") sprites.push(...(frame.sprites ?? []));
   }
-  return { states, models, entities: [...entities].sort(), sections: [...sections.entries()].map(([x, s]) => [x, Array.from(s.blocks)]), environment, view: last?.time };
+  return { states, sprites, models, entities: [...entities].sort(), sections: [...sections.entries()].map(([x, s]) => [x, Array.from(s.blocks)]), environment, view: last?.time };
 };
 
 describe("Snapshot", () => {
@@ -56,6 +59,7 @@ describe("Snapshot", () => {
       World.Hello.make({ version: "26.3", dimension: "minecraft:overworld", minY: -64, height: 384 }),
       World.Models.make({ models: [model(1)], renderTypes: [renderType] }),
       World.Entities.make({ time: 1, entities: [entity("e1", 0)], removed: [] }),
+      World.Particles.make({ time: 1, eye: [0, 0, 0], sprites: ["minecraft:textures/atlas/particles.png minecraft:flame"], particles: new Uint8Array(56) }),
       World.Hello.make({ version: "26.3", dimension: "minecraft:overworld", minY: -64, height: 384 }),
       World.States.make({ states: [facts("air"), facts("stone")] }),
       World.Models.make({ models: [model(3)], renderTypes: [renderType] }),
@@ -73,6 +77,8 @@ describe("Snapshot", () => {
       World.Look.make({ change: Environment.change(Environment.noon, dusk) }),
       World.Look.make({ change: { lightmap: { blockFactor: 1.4 } } }),
       view(2),
+      World.Particles.make({ time: 3, eye: [0, 0, 0], sprites: ["minecraft:textures/atlas/particles.png minecraft:splash_0"], particles: new Uint8Array(56) }),
+      World.Particles.make({ time: 4, eye: [0, 0, 0], sprites: ["minecraft:textures/atlas/blocks.png minecraft:block/stone"], particles: new Uint8Array(112) }),
       World.Tick.make({ gameTime: 20, dayTime: 1000 }),
     ].map(line);
     const snapshot = Snapshot.make();
@@ -81,6 +87,7 @@ describe("Snapshot", () => {
     expect(read(snapshot.lines())).toEqual(read(stream));
     expect(read(snapshot.lines()).entities).toEqual([["b1,2,3", 1], ["e2", 5]]);
     expect(read(snapshot.lines()).models).toEqual([3, 2]);
+    expect(read(snapshot.lines()).sprites).toEqual(["minecraft:textures/atlas/particles.png minecraft:splash_0", "minecraft:textures/atlas/blocks.png minecraft:block/stone"]);
     expect(read(snapshot.lines()).environment.lightmap).toEqual({ ...dusk.lightmap, blockFactor: 1.4 });
   });
 

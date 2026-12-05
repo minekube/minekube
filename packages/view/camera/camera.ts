@@ -5,6 +5,7 @@ import * as World from "../src/World.ts";
 import * as Animations from "./animations.ts";
 import * as Entities from "./entities.ts";
 import * as Fluids from "./fluids.ts";
+import * as Particles from "./particles.ts";
 import { clouds, sky } from "./sky.ts";
 import * as Weather from "./weather.ts";
 
@@ -173,6 +174,7 @@ export default make(Effect.gen(function* () {
   let ticks = 0;
   let lastRate: number | undefined;
   let weather = Weather.make();
+  const particles = Particles.make(minecraft);
   /** The world followed: a new one (another dimension, or joining again) starts the stream over. */
   let following: unknown = null;
 
@@ -209,6 +211,7 @@ export default make(Effect.gen(function* () {
       entities.clear();
       animations.clear();
       weather = Weather.make();
+      particles.clear();
       lastRate = undefined;
       write(World.Hello.make({ version: String(SharedConstants.getCurrentVersion().name()), dimension: String(level.dimension().identifier()), minY: level.getMinY(), height: level.getHeight() }));
     }
@@ -324,6 +327,8 @@ export default make(Effect.gen(function* () {
     wanted = wanted.filter(([x, y, z]) => !sent.has(key(x, y, z)));
     for (const frame of entities.tick(level, camera, Date.now(), (pos) => sent.has(key(pos.getX() >> 4, pos.getY() >> 4, pos.getZ() >> 4)))) write(frame);
     for (const frame of animations.tick(Date.now())) write(frame);
+    const particleFrame = particles.tick(Date.now());
+    if (particleFrame !== undefined) write(particleFrame);
     const weatherFrame = weather.tick(minecraft);
     if (weatherFrame !== undefined) write(weatherFrame);
     // The game time, and how fast it goes on: clouds move with it.

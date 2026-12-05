@@ -377,7 +377,27 @@ export const Weather = Schema.TaggedStruct("Weather", {
 });
 export type Weather = typeof Weather.Type;
 
-export const Frame = Schema.Union([Hello, States, Section, Unload, View, Look, Tick, Models, Entities, Animations, Animate, Weather]);
+/**
+ * The particles the client draws this tick, at its start and at its end (`QuadParticleRenderState`),
+ * so a browser moves them in between; an empty list once they are gone. `eye` is where the camera
+ * was, which the positions are relative to; `sprites` names the sprites first used here (`<atlas>
+ * <sprite>`, `minecraft:textures/atlas/particles.png minecraft:splash_0`), numbered on from those
+ * before, like `States`. Each particle is 56 bytes, little-endian: its position at the start and at
+ * the end of the tick (f32 x 3 each); its turn from facing the camera, a quaternion x, y, z, w (i16
+ * each, of 32767); its size at the start and at the end (f32 each); u0, u1, v0, v1 within its
+ * sprite (u16 each, of 65535); its sprite's number, with 0x8000 when it is blended (u16); its
+ * light, block then sky (u8 each, of 240 as `LightCoordsUtil` packs them); its color (u32,
+ * 0xAARRGGBB).
+ */
+export const Particles = Schema.TaggedStruct("Particles", {
+  time: Schema.Number,
+  eye: Schema.Tuple([Schema.Number, Schema.Number, Schema.Number]),
+  sprites: Schema.optionalKey(Schema.Array(Schema.String)),
+  particles: Schema.Uint8ArrayFromBase64,
+});
+export type Particles = typeof Particles.Type;
+
+export const Frame = Schema.Union([Hello, States, Section, Unload, View, Look, Tick, Models, Entities, Animations, Animate, Weather, Particles]);
 export type Frame = typeof Frame.Type;
 
 /** One frame as a line of the stream. */

@@ -12,6 +12,8 @@ export * as Mesh from "./Mesh.ts";
 export * as Mesher from "./Mesher.ts";
 export * as Model from "./Model.ts";
 export * as Mojang from "./Mojang.ts";
+export * as Particle from "./Particle.ts";
+export * as Particles from "./Particles.ts";
 export * as Png from "./Png.ts";
 export * as Playback from "./Playback.ts";
 export * as Renderer from "./Renderer.ts";
