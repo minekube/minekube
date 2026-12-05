@@ -9,6 +9,7 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
+clap = { version = "4.6", features = ["derive", "env"] }
 connect-wire = { path = "packages/connect-wire" }
 connector = { path = "packages/connector" }
 iroh = { version = "1.6", default-features = false, features = ["tls-ring"] }

@@ -2,25 +2,65 @@
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
+use clap::Parser;
 use minekube_connector::{connect_wire::registry::RelayInfo, directory, registry::RelayClient};
-use relay::{Config, Relay};
+use relay::{Config, Relay, Tls};
 use tracing_subscriber::EnvFilter;
 
-const USAGE: &str = "\
-minekube-relay: takes Java connections and passes them to Minekube connectors over iroh.
-
-Options:
-  --listen <addr>            Java players connect here (default 0.0.0.0:25565)
-  --relay-listen <addr>      the iroh relay server, plain HTTP (default 127.0.0.1:3340)
-  --relay-url <url>          the URL connectors use for the iroh relay (default http://<relay-listen>)
-  --key <file>               the relay's key, made on first start (default relay.key)
-  --registry <url>           the registry; the relay token comes from MINEKUBE_RELAY_TOKEN
-  --region <name>            where this relay runs, a label on the instances homed here (default local)
-  --domain <domain>          networks are reached at <network>.<domain>; other hosts are refused (default localhost)
-  --directory-file <file>    answer lookups from a JSON file instead of the registry
-  --default-network <name>   development: hosts outside the domain (localhost, IPs) go to this network's entry
-";
+/// Takes Java connections and passes them to Minekube connectors over iroh. Every option can also come from
+/// its environment variable.
+#[derive(Parser)]
+#[command(name = "minekube-relay", version)]
+#[command(group = clap::ArgGroup::new("directory").required(true).args(["registry", "directory_file"]))]
+struct Args {
+    /// Java players connect here.
+    #[arg(long, env = "MINEKUBE_RELAY_LISTEN", default_value = "0.0.0.0:25565")]
+    listen: std::net::SocketAddr,
+    /// The iroh relay server over plain HTTP; with --tls-domain only iroh's captive portal check.
+    #[arg(long, env = "MINEKUBE_RELAY_HTTP_LISTEN", default_value = "127.0.0.1:3340")]
+    relay_listen: std::net::SocketAddr,
+    /// The URL connectors use for the iroh relay [default: https://<tls-domain>, else http://<relay-listen>].
+    #[arg(long, env = "MINEKUBE_RELAY_URL")]
+    relay_url: Option<String>,
+    /// The relay's key, made on first start. Its public key is how connectors recognize the relay.
+    #[arg(long, env = "MINEKUBE_RELAY_KEY", default_value = "relay.key")]
+    key: PathBuf,
+    /// The registry to look up routes in and announce the relay to.
+    #[arg(long, env = "MINEKUBE_REGISTRY", requires = "relay_token")]
+    registry: Option<String>,
+    /// The relay token the registry accepts.
+    #[arg(long, env = "MINEKUBE_RELAY_TOKEN", hide_env_values = true)]
+    relay_token: Option<String>,
+    /// Answer lookups from a JSON file instead of the registry.
+    #[arg(long, env = "MINEKUBE_RELAY_DIRECTORY_FILE")]
+    directory_file: Option<PathBuf>,
+    /// Where this relay runs, a label on the instances homed here.
+    #[arg(long, env = "MINEKUBE_RELAY_REGION", default_value = "local")]
+    region: String,
+    /// Networks are reached at <network>.<domain>; other hosts are refused.
+    #[arg(long, env = "MINEKUBE_NETWORK_DOMAIN", default_value = "localhost")]
+    domain: String,
+    /// Development: hosts outside the domain (localhost, IPs) go to this network's entry.
+    #[arg(long, env = "MINEKUBE_DEFAULT_NETWORK")]
+    default_network: Option<String>,
+    /// Serve the iroh relay over HTTPS for this name, with a certificate the relay gets from Let's Encrypt and
+    /// renews itself. Needs port 443 reachable from the internet.
+    #[arg(long, env = "MINEKUBE_RELAY_TLS_DOMAIN")]
+    tls_domain: Option<String>,
+    /// The iroh relay over HTTPS.
+    #[arg(long, env = "MINEKUBE_RELAY_HTTPS_LISTEN", default_value = "0.0.0.0:443", requires = "tls_domain")]
+    https_listen: std::net::SocketAddr,
+    /// Where the certificate and the ACME account are kept across restarts.
+    #[arg(long, env = "MINEKUBE_RELAY_TLS_CACHE", default_value = "acme", requires = "tls_domain")]
+    tls_cache: PathBuf,
+    /// An address Let's Encrypt writes to about the certificate.
+    #[arg(long, env = "MINEKUBE_RELAY_TLS_CONTACT", requires = "tls_domain")]
+    tls_contact: Option<String>,
+    /// Let's Encrypt's staging directory, for trying it out; nothing trusts its certificates.
+    #[arg(long, env = "MINEKUBE_RELAY_TLS_STAGING", requires = "tls_domain")]
+    tls_staging: bool,
+}
 
 fn main() -> Result<()> {
     tracing_subscriber::fmt()
@@ -30,55 +70,36 @@ fn main() -> Result<()> {
             EnvFilter::try_from_env("MINEKUBE_RELAY_LOG").unwrap_or_else(|_| EnvFilter::new("info,iroh=warn,iroh_relay=warn,noq=warn,noq_proto=warn")),
         )
         .init();
-    let mut listen = "0.0.0.0:25565".to_string();
-    let mut relay_listen = "127.0.0.1:3340".to_string();
-    let mut relay_url = None;
-    let mut key = PathBuf::from("relay.key");
-    let mut directory_file = None;
-    let mut registry = None;
-    let mut region = "local".to_string();
-    let mut domain = "localhost".to_string();
-    let mut default_network = None;
-    let mut args = std::env::args().skip(1);
-    while let Some(flag) = args.next() {
-        let mut value = || args.next().with_context(|| format!("{flag} needs a value"));
-        match flag.as_str() {
-            "--listen" => listen = value()?,
-            "--relay-listen" => relay_listen = value()?,
-            "--relay-url" => relay_url = Some(value()?),
-            "--key" => key = value()?.into(),
-            "--directory-file" => directory_file = Some(PathBuf::from(value()?)),
-            "--registry" => registry = Some(value()?),
-            "--region" => region = value()?,
-            "--domain" => domain = value()?,
-            "--default-network" => default_network = Some(value()?),
-            "-h" | "--help" => {
-                print!("{USAGE}");
-                return Ok(());
-            }
-            other => bail!("unknown option {other}\n\n{USAGE}"),
-        }
-    }
-    let client = match registry {
-        Some(url) => {
-            let token = std::env::var("MINEKUBE_RELAY_TOKEN").context("--registry needs MINEKUBE_RELAY_TOKEN")?;
-            Some(Arc::new(RelayClient::new(url.parse().context("--registry")?, token, default_network.clone())))
-        }
-        None => None,
+    let args = Args::parse();
+    let client = match (args.registry, args.relay_token) {
+        (Some(url), Some(token)) => Some(Arc::new(RelayClient::new(
+            url.parse().context("--registry")?,
+            token,
+            args.default_network.clone(),
+        ))),
+        _ => None,
     };
-    let directory: directory::Shared = match (&client, directory_file) {
-        (Some(client), None) => client.clone(),
+    let directory: directory::Shared = match (&client, args.directory_file) {
+        (Some(client), _) => client.clone(),
         (None, Some(file)) => Arc::new(directory::File(file)),
-        _ => bail!("give either --registry or --directory-file\n\n{USAGE}"),
+        (None, None) => unreachable!("clap requires --registry or --directory-file"),
     };
+    let region = args.region;
     let config = Config {
-        listen: listen.parse().context("--listen")?,
-        relay_listen: relay_listen.parse().context("--relay-listen")?,
-        relay_url,
-        key,
+        listen: args.listen,
+        relay_listen: args.relay_listen,
+        relay_url: args.relay_url,
+        key: args.key,
         directory,
-        domain,
-        default_network,
+        domain: args.domain,
+        default_network: args.default_network,
+        tls: args.tls_domain.map(|domain| Tls {
+            https_listen: args.https_listen,
+            domain,
+            cache: args.tls_cache,
+            contact: args.tls_contact.map(|email| format!("mailto:{email}")),
+            production: !args.tls_staging,
+        }),
     };
     tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(async {
         let relay = Relay::start(config).await?;
@@ -90,6 +111,16 @@ fn main() -> Result<()> {
             };
             tokio::spawn(announce(client, info));
         }
+        // Ctrl-C in a terminal, SIGTERM from Kubernetes or systemd.
+        #[cfg(unix)]
+        {
+            let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+            tokio::select! {
+                result = tokio::signal::ctrl_c() => result?,
+                _ = terminate.recv() => {}
+            }
+        }
+        #[cfg(not(unix))]
         tokio::signal::ctrl_c().await?;
         relay.stop().await;
         Ok(())

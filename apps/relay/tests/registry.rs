@@ -170,6 +170,7 @@ async fn admits_relays_and_its_network_only() {
         directory: client.clone(),
         domain: "localhost".into(),
         default_network: None,
+        tls: None,
     })
     .await
     .unwrap();
@@ -287,6 +288,7 @@ async fn a_key_moved_to_another_network_leaves_the_old_one() {
         directory: client.clone(),
         domain: "localhost".into(),
         default_network: None,
+        tls: None,
     })
     .await
     .unwrap();
@@ -391,6 +393,7 @@ async fn joins_with_a_token_a_trust_rule_covers() {
         directory: client,
         domain: "localhost".into(),
         default_network: None,
+        tls: None,
     })
     .await
     .unwrap();

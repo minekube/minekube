@@ -71,6 +71,7 @@ async fn start_relay(directory: Arc<RwLock<Recorded>>, relay_listen: SocketAddr,
         directory,
         domain: "localhost".into(),
         default_network: Some("dev".into()),
+        tls: None,
     })
     .await
     .unwrap()

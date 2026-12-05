@@ -50,10 +50,14 @@ const ROUTE_IDLE: Duration = Duration::from_secs(600);
 pub struct Config {
     /// Where players connect (Java TCP).
     pub listen: SocketAddr,
-    /// Where the iroh relay server listens (plain HTTP in development).
+    /// Where the iroh relay server listens: plain HTTP, which serves the relay itself without `tls`, and
+    /// only iroh's captive portal check with it.
     pub relay_listen: SocketAddr,
-    /// The URL connectors use for this relay; defaults to `http://<relay_listen>`.
+    /// The URL connectors use for this relay; defaults to `https://<domain>` with `tls`, else `http://<relay_listen>`.
     pub relay_url: Option<String>,
+    /// HTTPS for the iroh relay, with a certificate from Let's Encrypt. In production connectors reach it over the
+    /// internet and expect a certificate their platform trusts.
+    pub tls: Option<Tls>,
     /// The relay's key file, made on first start; its public key is how connectors recognize it.
     pub key: PathBuf,
     pub directory: directory::Shared,
@@ -62,6 +66,19 @@ pub struct Config {
     pub domain: String,
     /// The network whose entry answers every host outside the domain (`localhost`, IPs). Development only.
     pub default_network: Option<String>,
+}
+
+/// The iroh relay over HTTPS. The relay asks Let's Encrypt for a certificate for `domain` itself (TLS-ALPN-01
+/// on `https_listen`, which must be port 443 from the internet) and renews it; `cache` keeps it across restarts,
+/// so a restart does not count against Let's Encrypt's rate limits.
+pub struct Tls {
+    pub https_listen: SocketAddr,
+    pub domain: String,
+    pub cache: PathBuf,
+    /// An address Let's Encrypt writes to about the certificate, as `mailto:…`.
+    pub contact: Option<String>,
+    /// Let's Encrypt's production directory; its staging one otherwise, whose certificates nobody trusts.
+    pub production: bool,
 }
 
 /// Routes by host, renewed in the background once stale, kept when the directory is unreachable, and
@@ -188,14 +205,35 @@ impl Relay {
         let key = minekube_connector::key::load_or_create(&config.key)?;
 
         let http = std::net::TcpListener::bind(config.relay_listen).with_context(|| format!("binding {}", config.relay_listen))?;
-        let relay_url: RelayUrl = config
-            .relay_url
-            .clone()
-            .unwrap_or_else(|| format!("http://{}", http.local_addr().expect("bound")))
-            .parse()
-            .context("relay URL")?;
+        let relay_url: RelayUrl = match (&config.relay_url, &config.tls) {
+            (Some(url), _) => url.clone(),
+            (None, Some(tls)) => format!("https://{}", tls.domain),
+            (None, None) => format!("http://{}", http.local_addr().expect("bound")),
+        }
+        .parse()
+        .context("relay URL")?;
         let mut relay = relay_server::RelayConfig::from_http_listener(http)?;
         relay.relay_urls = Some(RelayUrls::new([relay_url.clone()]).context("relay URL")?);
+        if let Some(tls) = &config.tls {
+            let mut acme = relay_server::AcmeConfig::letsencrypt(tls.production)
+                .domains(vec![tls.domain.clone()])
+                .cache_path(tls.cache.clone());
+            if let Some(contact) = &tls.contact {
+                acme = acme.contact(vec![contact.clone()]);
+            }
+            let server_config_builder = rustls::ServerConfig::builder_with_provider(iroh::tls::default_provider())
+                .with_safe_default_protocol_versions()
+                .context("TLS versions")?
+                .with_no_client_auth();
+            let https = std::net::TcpListener::bind(tls.https_listen).with_context(|| format!("binding {}", tls.https_listen))?;
+            relay.tls = Some(relay_server::TlsConfig::from_https_listener(
+                https,
+                relay_server::CertConfig::LetsEncrypt {
+                    acme_config: acme,
+                    server_config_builder,
+                },
+            )?);
+        }
         let mut server_config = relay_server::ServerConfig::default();
         server_config.relay = Some(relay);
         let server = relay_server::Server::spawn(server_config).await.context("starting the iroh relay server")?;
