@@ -1,6 +1,6 @@
 # Bauplan: Connector, Relay und Registry
 
-*Schritt 2 aus [network.md](network.md#reihenfolge-und-versuche), geschrieben am 5. Dezember 2026. Simpel zuerst: Was hier steht, macht jeden Endpunkt ohne offenen Port für einen echten Client erreichbar. Alles unter „Nicht in diesem Schritt“ kommt danach.*
+*Schritt 2 aus [network.md](network.md#reihenfolge-und-versuche), geschrieben am 5. Dezember 2026. Simpel zuerst: Was hier steht, macht jeden Endpunkt ohne offenen Port für einen echten Client erreichbar. Alles unter „Nicht in diesem Schritt“ kommt danach. Stand: Punkte 1 bis 5 der [Reihenfolge](#reihenfolge) gebaut und getestet, die Messungen stehen in [network.md](network.md#stand-schritt-2); offen ist Punkt 6 (Natives für alle Plattformen). Wo der Bau vom Plan abwich, ist der Text unten berichtigt.*
 
 ## Beweis am Ende
 
@@ -56,7 +56,9 @@ Ein Binary, drei Aufgaben:
 2. **iroh-Relay-Dienst** (`iroh-relay` mit Feature `server`) für Endpunkte ohne ausgehendes UDP und als Heim-Relay. Lokal ohne TLS im Dev-Modus.
 3. **Ein iroh-Endpunkt** mit eigenem Schlüssel, über den es Connectoren anwählt.
 
-Cache der Registry: Antworten pro Hostname 5 s gültig, danach im Hintergrund erneuern und so lange die alte Antwort nutzen (stale-while-revalidate). Ist die Registry weg, läuft das Relay mit dem Cache weiter. Später (Ideal) schiebt die Registry Änderungen per WebSocket.
+Cache der Registry: Antworten pro Hostname 1 s gültig, danach im Hintergrund erneuern und so lange die alte Antwort nutzen (stale-while-revalidate). Eine Antwort, die niemanden unterbringt, gilt nur 250 ms und wird vor dem Antworten erneuert; scheitert jeder Stream einer Antwort (3 s Zeitlimit je Instanz), fragt der nächste Spieler neu. So kommt ein neu gestarteter Endpunkt ohne Wartezeit aus dem Cache zurück (geplant waren 5 s; gemessen hat das jeden Neustart um diese 5 s verlängert). Ist die Registry weg, läuft das Relay mit dem Cache weiter. Später (Ideal) schiebt die Registry Änderungen per WebSocket.
+
+**QUIC-Zeiten** gelten für Relay und Connector gleich (`minekube_connector::transport()`): Keep-alive alle 2 s, eine Verbindung ohne Lebenszeichen ist nach 10 s tot (iroh: 5 s und 30 s). Kommt ein Endpunkt unter neuen direkten Adressen zurück, öffnet der Pool für neue Spieler eine neue Verbindung, statt die alte, womöglich tote zu nehmen; wer auf der alten spielt, bleibt dort.
 
 Ein dummes Relay soll einige zehn MB RAM brauchen. Keine Allokation pro Byte, Puffer pro Stream begrenzt, `mimalloc` nur, wenn eine Messung es rechtfertigt.
 
@@ -119,8 +121,8 @@ Was es speichert und beantwortet:
 
 ### CLI
 
-- `mk relay` startet das Relay lokal (Dev-Modus, ohne TLS, Port 25565).
-- `mk server --network` startet Velocity und Paper mit Connector, alle an Loopback gebunden, und nennt den Hostnamen, über den man joint.
+- `mk registry` startet die Registry lokal in `workerd` (Port 4776) mit den Dev-Tokens; `mk relay` das Relay (Dev-Modus, ohne TLS, Port 25565). Beide Tokens haben lokal Standardwerte, `MINEKUBE_RELAY_TOKEN` und `MINEKUBE_DEV_TOKEN` überschreiben sie.
+- `mk server --network` startet die Registry (falls sie nicht schon läuft), das Relay auf 25577, dem Port, auf dem man bisher Velocity erreichte, und Velocity (127.0.0.1:25578) und die beiden Paper-Server (127.0.0.1:25580 und 25581) mit Connector. Es schreibt jedem `connector.json` (Labels `minekube.com/entry=true`, `stage=lobby`, `game=arena`; Velocity dazu `servers`), macht fehlende Schlüssel selbst und nimmt sie mit dem Dev-Token ohne Code ins Netzwerk `dev` auf (`POST /v1/admissions`). Die JVMs laufen mit `--enable-native-access=ALL-UNNAMED`. Die Einträge unter `[servers]` in `velocity.toml` braucht Velocity zum Start; der Connector ersetzt sie durch seine Selektor-Ports.
 - `mk claim <code> --network <netz>`, `mk instances --network <netz> [-l selector]` gegen `MINEKUBE_REGISTRY` (Standard: die lokale Registry) mit `MINEKUBE_DEV_TOKEN`.
 - Ohne DNS lokal: Das Relay nimmt im Dev-Modus `--default-network <netz>` für Hostnamen, die es nicht kennt (`localhost`, IPs). Das Routing nach Hostnamen testen Rust-Tests mit echten Handshakes.
 
@@ -138,6 +140,8 @@ Jeder Punkt endet mit grünen Tests und einem Commit.
 ## Netzwechsel
 
 iroh 1.0 testet den Wechsel des Uplinks in `tests/patchbay/switch-uplink.rs`. Lokal reicht ein Test, der dem Connector mitten in einer Sitzung eine neue Adresse gibt (zweiter Loopback-Alias oder neuer Socket, dann `Endpoint::network_change()`) und prüft, dass die Sitzung weiterläuft und der direkte Weg wiederkommt. Wenn das lokal nicht sauber nachzustellen ist: aufschreiben, was fehlt, und weiter.
+
+Gebaut: `keeps_players_across_a_network_change` in `apps/relay/tests/relay.rs` schickt 100 Ticks im Abstand von 50 ms durch Relay und Connector und meldet beiden Seiten zweimal mittendrin einen Netzwechsel. Kein Tick geht verloren, die Sitzung bleibt, das langsamste Echo braucht 14 ms. Was fehlt: Eine echte neue Adresse lässt sich ohne Root nicht anlegen (ein Loopback-Alias braucht `sudo ifconfig`), der Test prüft also den Neuaufbau der Pfade in iroh, nicht den Wechsel der IP. Den deckt der Patchbay-Test von iroh ab; ein eigener unter Linux mit Netzwerk-Namespaces gehört in die CI-Matrix.
 
 ## Regeln beim Bauen
 

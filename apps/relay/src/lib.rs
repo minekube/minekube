@@ -34,10 +34,13 @@ use tokio::{
 };
 use tracing::{debug, info, warn};
 
-/// How long a route answer is used before it is renewed in the background.
-const ROUTE_FRESH: Duration = Duration::from_secs(5);
+/// How long a route answer is used before it is renewed in the background: about as long as an
+/// instance that went away still gets players, until the registry pushes changes.
+const ROUTE_FRESH: Duration = Duration::from_secs(1);
+/// How long a route that places nobody is trusted: a restarting instance is back within this long.
+const EMPTY_ROUTE_FRESH: Duration = Duration::from_millis(250);
 /// How long opening a stream to an instance may take before the next one is tried.
-const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
+const OPEN_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub struct Config {
     /// Where players connect (Java TCP).
@@ -78,12 +81,14 @@ impl Shared {
     }
 
     /// The route for `host`: from the cache while fresh, the stale answer while a renewal runs, and the
-    /// directory only for a host seen for the first time.
+    /// directory for a host seen for the first time. A route that places nobody is asked again after
+    /// 250 ms, before answering: the player waits for the instance that is just coming back, not a second.
     async fn route(self: &Arc<Self>, host: &str) -> Result<Option<Route>> {
         let cached = self.routes.entries.lock().expect("routes lock").get(host).cloned();
+        let places = |route: &Option<Route>| route.as_ref().is_some_and(|route| route.instances.iter().any(|i| i.takes_players()));
         match cached {
-            Some((at, route)) if at.elapsed() < ROUTE_FRESH => Ok(route),
-            Some((_, route)) => {
+            Some((at, route)) if at.elapsed() < if places(&route) { ROUTE_FRESH } else { EMPTY_ROUTE_FRESH } => Ok(route),
+            Some((_, route)) if places(&route) => {
                 if self.routes.renewing.lock().expect("renewing lock").insert(host.to_string()) {
                     let shared = self.clone();
                     let host = host.to_string();
@@ -99,7 +104,7 @@ impl Shared {
                 }
                 Ok(route)
             }
-            None => {
+            _ => {
                 let route = self.lookup(host).await?;
                 self.routes
                     .entries
@@ -142,6 +147,7 @@ impl Relay {
 
         let endpoint = Endpoint::builder(presets::Minimal)
             .secret_key(key)
+            .transport_config(minekube_connector::transport())
             .relay_mode(RelayMode::custom([relay_url.clone()]))
             .bind()
             .await
@@ -166,6 +172,11 @@ impl Relay {
             server,
             accept,
         })
+    }
+
+    /// Tells iroh the network changed (new addresses, a new uplink), as the OS would.
+    pub async fn network_change(&self) {
+        self.endpoint.network_change().await
     }
 
     /// Player streams open right now.
@@ -238,6 +249,8 @@ async fn player(shared: Arc<Shared>, mut stream: TcpStream, client: SocketAddr) 
             Err(_) => warn!(instance = %*instance.id, "opening a stream took longer than {OPEN_TIMEOUT:?}"),
         }
     }
+    // The route may name an instance that is gone: the next player asks the registry again.
+    shared.routes.entries.lock().expect("routes lock").remove(&handshake.host);
     refuse(
         stream,
         &handshake,

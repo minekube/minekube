@@ -39,6 +39,19 @@ pub use directory::{Directory, Instance, InstanceExt, Load, Route};
 /// Player streams one peer (a relay, a proxy) may have open to this instance at once.
 const MAX_PLAYERS_PER_PEER: u32 = 10_000;
 
+/// QUIC settings for every Minekube endpoint (connectors and relays). One stream per player on one
+/// connection per peer: QUIC's default of 100 open streams is too few. A peer that went away without
+/// closing (a crash) is noticed after 10 s of silence instead of 30 s, so players reach its restart
+/// sooner; keep-alives every 2 s keep a healthy connection from looking silent, also across a network
+/// change, which takes iroh a second or two.
+pub fn transport() -> QuicTransportConfig {
+    QuicTransportConfig::builder()
+        .max_concurrent_bidi_streams(MAX_PLAYERS_PER_PEER.into())
+        .keep_alive_interval(std::time::Duration::from_secs(2))
+        .max_idle_timeout(Some(iroh::endpoint::VarInt::from_u32(10_000).into()))
+        .build()
+}
+
 /// How the connector starts, given as JSON over the C ABI.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -216,8 +229,7 @@ impl Connector {
         let endpoint = Endpoint::builder(presets::Minimal)
             .secret_key(key)
             .alpns(vec![ALPN_PLAY.to_vec()])
-            // One stream per player on one connection per peer: QUIC's default of 100 open streams is too few.
-            .transport_config(QuicTransportConfig::builder().max_concurrent_bidi_streams(MAX_PLAYERS_PER_PEER.into()).build())
+            .transport_config(transport())
             .relay_mode(if relays.is_empty() { RelayMode::Disabled } else { RelayMode::custom(relays) })
             .bind()
             .await

@@ -362,3 +362,36 @@ async fn forwards_a_loopback_port_to_a_selected_instance() {
     assert_eq!(&echoed, b"from velocity");
     assert_eq!(setup.handshakes.recv().await.unwrap(), login);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn keeps_players_across_a_network_change() {
+    let setup = setup("network-change").await;
+    let relay = setup.relay.as_ref().unwrap();
+    let mut player = TcpStream::connect(relay.listen).await.unwrap();
+    player.write_all(&handshake::encode(775, "localhost", 25565, Intent::Login)).await.unwrap();
+    // A player keeps sending, as a client does every tick, while both ends see their network change twice.
+    let started = Instant::now();
+    let mut changes = 0;
+    let mut slowest = Duration::ZERO;
+    for tick in 0u32..100 {
+        if tick == 30 || tick == 60 {
+            tokio::join!(setup.connector.endpoint().network_change(), relay.network_change());
+            changes += 1;
+        }
+        let message = tick.to_be_bytes();
+        let sent = Instant::now();
+        player.write_all(&message).await.unwrap();
+        let mut echoed = [0; 4];
+        tokio::time::timeout(Duration::from_secs(5), player.read_exact(&mut echoed))
+            .await
+            .expect("echo in time")
+            .unwrap();
+        assert_eq!(echoed, message, "tick {tick}");
+        slowest = slowest.max(sent.elapsed());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(changes, 2);
+    assert_eq!(setup.connector.sessions(), 1, "the session survived");
+    assert_eq!(relay.streams(), 1);
+    eprintln!("100 ticks over {:?} with 2 network changes, slowest echo {slowest:?}", started.elapsed());
+}

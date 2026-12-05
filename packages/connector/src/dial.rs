@@ -1,6 +1,9 @@
 //! Streams to other endpoints: one QUIC connection per peer, reused for every player, one stream each.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::Arc,
+};
 
 use anyhow::{Context, Result};
 use connect_wire::{ALPN_PLAY, preamble::Preamble};
@@ -10,8 +13,8 @@ use iroh::{
 };
 use tokio::sync::Mutex;
 
-/// The connection to one peer, behind its own lock.
-type Slot = Arc<Mutex<Option<Connection>>>;
+/// The connection to one peer with the direct addresses it was dialed at, behind its own lock.
+type Slot = Arc<Mutex<Option<(BTreeSet<std::net::SocketAddr>, Connection)>>>;
 
 /// Open connections by peer. Each peer has its own lock, so dialing one does not hold up the others.
 #[derive(Debug, Clone)]
@@ -35,7 +38,14 @@ impl Pool {
     async fn connection(&self, addr: &EndpointAddr, fresh: bool) -> Result<Connection> {
         let slot = self.peers.lock().expect("pool lock").entry(addr.id).or_default().clone();
         let mut slot = slot.lock().await;
-        if let Some(connection) = slot.as_ref().filter(|connection| !fresh && connection.close_reason().is_none()) {
+        // A peer under new direct addresses is a restarted process (or one on a new network): its old
+        // connection may be dead without knowing it yet, so new players get a new one. Players on the old
+        // connection stay on it for as long as it lives.
+        let addrs: BTreeSet<_> = addr.ip_addrs().copied().collect();
+        if let Some((_, connection)) = slot
+            .as_ref()
+            .filter(|(dialed, connection)| !fresh && *dialed == addrs && connection.close_reason().is_none())
+        {
             return Ok(connection.clone());
         }
         let connection = self
@@ -43,7 +53,7 @@ impl Pool {
             .connect(addr.clone(), ALPN_PLAY)
             .await
             .with_context(|| format!("connecting to {}", addr.id.fmt_short()))?;
-        *slot = Some(connection.clone());
+        *slot = Some((addrs, connection.clone()));
         Ok(connection)
     }
 
@@ -77,7 +87,7 @@ impl Pool {
             .lock()
             .expect("pool lock")
             .values()
-            .filter(|slot| slot.try_lock().is_ok_and(|c| c.as_ref().is_some_and(|c| c.close_reason().is_none())))
+            .filter(|slot| slot.try_lock().is_ok_and(|c| c.as_ref().is_some_and(|(_, c)| c.close_reason().is_none())))
             .count()
     }
 }

@@ -1,6 +1,6 @@
 # Netzwerke: jeder Endpunkt erreichbar, jede Plattform programmierbar
 
-*Architektur, festgelegt am 5. Dezember 2026. Gebaut: Paper-Runtime, Velocity-Runtime (`mk server --network`, `examples/lobby-network`), Netzwerk-Projekte mit `mk init --network`, Versionsmatrix mit dem offiziellen Client von 1.20.6 bis 26.3 (`bun run test:matrix`; 1.21.2 scheitert noch an ViaVersion). Jeder Bereich nennt zuerst die einfachste Version, die schon trägt, dann das Ziel; die [Übersicht](#simpel-und-ideal) fasst beides zusammen. Ersetzt den Edge-Teil von [Connect: der gemeinsame, schlanke Edge](minekube-games.md#connect-der-gemeinsame-schlanke-edge); die Messungen dort bleiben die Grundlage. Bezug: [Game-Runtime](runtime.md), [Live-Ansicht](live-view.md).*
+*Architektur, festgelegt am 5. Dezember 2026. Gebaut: Paper-Runtime, Velocity-Runtime (`mk server --network`, `examples/lobby-network`), Netzwerk-Projekte mit `mk init --network`, Versionsmatrix mit dem offiziellen Client von 1.20.6 bis 26.3 (`bun run test:matrix`; 1.21.2 scheitert noch an ViaVersion), Connector, Relay und Registry lokal ([Schritt 2](#stand-schritt-2): Velocity und Paper ohne offenen Port, über ein Relay und Selektoren erreichbar; Natives nur für den Bau-Rechner). Jeder Bereich nennt zuerst die einfachste Version, die schon trägt, dann das Ziel; die [Übersicht](#simpel-und-ideal) fasst beides zusammen. Ersetzt den Edge-Teil von [Connect: der gemeinsame, schlanke Edge](minekube-games.md#connect-der-gemeinsame-schlanke-edge); die Messungen dort bleiben die Grundlage. Bezug: [Game-Runtime](runtime.md), [Live-Ansicht](live-view.md).*
 
 Ein Netzwerk soll sich so entwickeln lassen wie heute ein Game auf Paper: Effect-Code gegen die echte, generierte API, `mk dev`, speichern, und die Änderung wirkt, während die Spieler verbunden bleiben. Dazu gehören Befehle wie `/lobby`, Routing zwischen Servern, Warteschlangen, Partys und was nach einem Kick passiert. Jeder Server und jeder Proxy soll für Spieler erreichbar sein, auch zu Hause hinter NAT, ohne dass Minekube pro Server etwas betreibt.
 
@@ -23,8 +23,8 @@ Mit dem Simplen allein läuft ein komplettes Netzwerk: Plugin auf zwei Paper-Ser
 | Bereich | Simpel | Ideal | Stand |
 |---|---|---|---|
 | Programmierbarkeit | Paper- und Velocity-Runtime, Effect-Bundles mit Hot Reload | Dazu Routing auf Cloudflare und die Protokoll-API des Proxys | gebaut: Paper, Velocity, `mk init --network` |
-| Erreichbarkeit | Connector im Prozess (Rust und iroh per FFM), Relays auf ein paar VPS | Relay-Wahl nach Latenz mit DNS, Anycast als bezahlte Stufe, Minekube-Client direkt per iroh | offen, Schritt 2 |
-| Labels | Labels aus der Plugin-Konfiguration, Bestätigungslink, Registry auf Cloudflare | Labels von Akua, typisierte Label-Schemas, Hostnamen im Dashboard | offen |
+| Erreichbarkeit | Connector im Prozess (Rust und iroh per FFM), Relays auf ein paar VPS | Relay-Wahl nach Latenz mit DNS, Anycast als bezahlte Stufe, Minekube-Client direkt per iroh | lokal gebaut, ohne VPS |
+| Labels | Labels aus der Plugin-Konfiguration, Bestätigungslink, Registry auf Cloudflare | Labels von Akua, typisierte Label-Schemas, Hostnamen im Dashboard | Registry lokal in `workerd`, Bestätigung mit `mk claim` |
 | Netzwerkform | Nur Paper, Zustand in Durable Objects; Velocity, wo vorhanden | Dazu der Minekube-Proxy, wo er unabhängig von Paper lebt | Velocity gebaut |
 | Halten | `Route.Hold` im Wartesaal des Relays | Im Fallback-Raum des Proxys, ohne Verbindungsabbruch, auch bei Abstürzen | offen |
 | Routing | `Routing.make` auf Cloudflare mit `Route.To`, `Hold`, `Kick` | Offline-Antworten im Proxy, Paket-Abfangen in `workerd` | offen |
@@ -603,7 +603,7 @@ Außerdem bestätigt Passage, dass Halten in der Konfigurationsphase in der Prax
 **Simpel, in dieser Reihenfolge:**
 
 1. **Velocity-Runtime.** Gebaut: Velocity 4.3.1, `mk server --network`, `examples/lobby-network`, `mk init --network`, Thread-Sicherheit für JS-Callbacks in `runtime-core`, Versionsmatrix (`bun run test:matrix`).
-2. **Connector, Relay und Registry.** Bauplan: [connector.md](connector.md). Rust mit iroh, Connector per FFM in der JVM mit der Netty-Injektion aus `connect-java`, Relay liest den Hostnamen und öffnet den Stream, Registry mit Labels und Selektoren auf Cloudflare, Anmeldung per Bestätigungslink. Beweis: Velocity und ein Paper ohne offenen Port sind für einen echten Client über ein lokales Relay erreichbar; ein Backend auf einem anderen Host hängt per Selektor dran; die IP des Endpunkts wechselt während des Spiels ohne Disconnect. Gemessen: Latenz, Speicher im Prozess, wie oft ausgehendes UDP gesperrt ist. Die Schema-Quelle für `Route`, `LabelSelector` und `Sessions` entsteht hier.
+2. **Connector, Relay und Registry.** Gebaut bis auf die Natives für alle Plattformen, siehe [Stand](#stand-schritt-2). Bauplan: [connector.md](connector.md). Rust mit iroh, Connector per FFM in der JVM mit der Netty-Injektion aus `connect-java`, Relay liest den Hostnamen und öffnet den Stream, Registry mit Labels und Selektoren auf Cloudflare, Anmeldung per Bestätigungslink. Beweis: Velocity und ein Paper ohne offenen Port sind für einen echten Client über ein lokales Relay erreichbar; ein Backend auf einem anderen Host hängt per Selektor dran; die IP des Endpunkts wechselt während des Spiels ohne Disconnect. Gemessen: Latenz, Speicher im Prozess, wie oft ausgehendes UDP gesperrt ist. Die Schema-Quelle für `Route`, `LabelSelector` und `Sessions` entsteht hier.
 3. **`mk publish`.** Revisionen an Selektoren, Soll-Zustand im Durable Object, Tausch wie in `mk dev`.
 4. **Route und Wartesaal.** `Routing.make` auf Cloudflare, `Route.Hold` im Relay für Neustart, Aufwecken und Warteschlange, `Transfer` über Minekube-Hostnamen mit Mojang-Prüfung. Gemessen: Dauer eines Wechsels und wie viel davon die Prüfung ist.
 5. **Hub** `play.minekube.net` als erstes eigenes Netzwerk, mit Browser-Bundle.
@@ -616,3 +616,46 @@ Außerdem bestätigt Passage, dass Halten in der Konfigurationsphase in der Prax
 9. **Versionsmatrix nachts in CI** unter Linux mit `xvfb`, damit lokal keine Fenster aufgehen.
 10. **DNS und Anycast.** Wie lange dauert es bei einem Relay-Ausfall mit 60-s-TTL, bis neue Java-Joins wieder gehen, über verbreitete Resolver? Danach Anycast als bezahlte Stufe.
 11. **Pakete abfangen in `workerd`**, wenn Bedarf da ist: RSS, Zeit zum Tauschen, Speicher nach 500 Speichervorgängen, AES-CFB8 nativ gegen Wasm.
+
+## Stand Schritt 2
+
+*Gebaut und gemessen am 5. Dezember 2026, alles lokal auf einem Mac mit Apple Silicon, über Loopback. Nichts davon läuft in Produktion: kein Relay auf einer VPS, keine Registry auf Cloudflare.*
+
+**Was läuft.** `mk server --network` startet die Registry in `workerd`, das Relay auf 25577 und Velocity und zwei Paper-Server mit Connector, alle nur auf 127.0.0.1. Velocity findet `lobby` und `arena` per Selektor (`stage=lobby`, `game=arena`) über die Registry und erreicht sie Connector zu Connector über iroh. Ein neuer Connector ohne Netzwerk gibt einen Code aus, `mk claim <code> --network <netz>` nimmt ihn auf, `mk instances -l …` listet mit Labels, Spielern und Status.
+
+| Beweis | Test |
+|---|---|
+| Echter 26.3-Client über das Relay: Lobby, `/lobby`, Kick zurück in die Lobby, eine Verbindung, kein Disconnect | `examples/lobby-network/lobby-network.e2e.ts`, unverändert |
+| Offizielle Clients 1.20.6 und 26.3 über das Relay | `MINEKUBE_CLIENT_VERSIONS=1.20.6,26.3 bun run test:matrix` |
+| Status-Pings an Velocity über das Relay | `apps/velocity-runtime/test/runtime.e2e.ts` |
+| Paper allein erreichbar | in Schritt 2 von Hand (Ping über das Relay direkt an die Lobby); in Rust `admits_relays_and_its_network_only` mit einem Einstiegs-Server ohne Proxy |
+| Netzwerkgrenze: fremdes Netzwerk, unbestätigte Instanz und unbekannter Schlüssel abgewiesen, Relay mit Token angenommen, Relay ohne Token 401 | `apps/relay/tests/registry.rs` gegen die Registry in `workerd` |
+| Backend startet unter neuem Schlüssel neu und ist per Selektor ohne Änderung wieder erreichbar | ebenda |
+| Netzwechsel ohne Disconnect | `keeps_players_across_a_network_change` (mit der Einschränkung aus [connector.md](connector.md#netzwechsel)) |
+
+**Messungen.** Latenz als Status-Ping, 200 Proben je Weg, je eine neue Verbindung, Median und p95:
+
+| Weg | Ping in der Verbindung | Status ab Verbindungsaufbau |
+|---|---|---|
+| Velocity direkt (127.0.0.1:25578) | 0,08 / 0,12 ms | 0,26 / 0,44 ms |
+| Velocity über das Relay (25577) | 0,25 / 0,30 ms | 0,44 / 0,58 ms |
+| Paper direkt (25580) | 0,05 / 0,09 ms | 0,29 / 0,47 ms |
+| Paper über Velocitys Selektor-Port (Connector zu Connector) | 0,30 / 0,38 ms | 1,68 / 2,41 ms |
+
+Das Relay kostet auf Loopback rund 0,2 ms pro Hin und Zurück. Der Aufbau über den Selektor-Port enthält eine `select`-Anfrage an die Registry pro neuer Backend-Verbindung, lokal gut 1 ms, in Produktion eine Runde bis Cloudflare; ein Cache wie im Relay ist der nächste Schritt dort.
+
+| Größe | Wert |
+|---|---|
+| RSS des Connectors (eigener Prozess, `packages/connector/examples/echo.rs`, ohne JVM) | 15 MB beim Start, 18 MB im Netzwerk ohne Spieler, 20 MB mit 200 Sitzungen |
+| Relay ohne Spieler | 20 MB RSS, 0,1 % CPU |
+| Relay mit 200 Streams, jeder 1 KiB 20-mal pro Sekunde hin und zurück (4 MB/s je Richtung) | 27 MB RSS, 43 % eines Kerns; der Echo-Connector 16 % |
+| Start bis erreichbar | rund 3 s (Paper selbst braucht 6,5 s bis `Done`, Velocity 1,6 s) |
+| Ausfall beim Neustart, vom Signal bis zum ersten Echo über das Relay | 5,1 s nach `SIGTERM` wie nach `SIGKILL`; vorher 5 s und 28 s |
+
+Was die Zahlen einschränkt:
+
+- **Die 200 Streams liefen über den iroh-Relay-Dienst, nicht direkt.** Die macOS-Firewall (Stealth-Modus) lässt eingehendes UDP zu einem neuen, unsignierten Programm wie dem Echo-Beispiel nicht durch, also nahm iroh den Weg über den Relay-Dienst, und jedes Byte lief zweimal durch den Relay-Prozess. Java und `minekube-relay` sind freigegeben; zwischen ihnen lief Verkehr direkt über UDP. Direkt gemessen fehlt noch, ebenso RTT unter Last: Bei 200 Streams mit 20 Hz lag das Echo im Median bei 11 ms (p95 15 ms), bei 1 Hz bei 0,7 ms. Ob das am Relay-Dienst liegt (eine TCP-Verbindung für alle Streams), ist nicht geklärt.
+- **Die 3 s bis erreichbar sind fast ganz die Wartezeit von iroh auf seine Netzwerk-Proben** (`PROBES_TIMEOUT`), bevor es das Heim-Relay wählt: Das lokale Relay hat ohne TLS keine QUIC-Adresserkennung, die Probe läuft ins Leere. Ein Relay mit TLS beantwortet sie in einer Runde.
+- **Ausfall beim Neustart:** Die 5,1 s sind diese 3 s plus das Zeitlimit von 3 s für den ersten Stream, der vor dem Neustart losging. Vorher hielt das Relay nach einem Absturz die tote QUIC-Verbindung, bis iroh sie nach 30 s aufgab, und vertraute 5 s lang seinem Cache. Behoben: Keep-alive 2 s, totes Ende nach 10 s, eine Antwort ohne Ziel gilt 250 ms, und ein Endpunkt unter neuen Adressen bekommt eine neue Verbindung.
+- **Speicher im Prozess:** Die Zahl ist der Connector als eigener Prozess. Im JVM-Prozess teilt er sich `malloc` mit der JVM und lässt sich dort nicht sauber trennen.
+

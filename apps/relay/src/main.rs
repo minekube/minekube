@@ -23,6 +23,8 @@ Options:
 
 fn main() -> Result<()> {
     tracing_subscriber::fmt()
+        // Colors only for a terminal, not in a log file.
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
         .with_env_filter(
             EnvFilter::try_from_env("MINEKUBE_RELAY_LOG").unwrap_or_else(|_| EnvFilter::new("info,iroh=warn,iroh_relay=warn,noq=warn,noq_proto=warn")),
         )
