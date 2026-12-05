@@ -136,6 +136,15 @@ for (const shot of [
       `particle minecraft:glow 0.5 -56 7 1 0.2 0.2 0 20 force`,
     ],
   },
+  {
+    name: "lightning",
+    time: 13000,
+    place: "0.5 -58 0.5 0 -10",
+    weather: "rain",
+    // The bolt, and the sky and the light as it flashes.
+    moment: ["summon minecraft:lightning_bolt 0.5 -60 14"],
+    undo: ["fill -8 -61 6 9 -57 22 air replace minecraft:fire"],
+  },
 ] satisfies ReadonlyArray<Shot>) {
   test.skipIf(!hasChrome)(`the browser draws the client's ${shot.name}`, () =>
     Effect.runPromise(Effect.gen(function* () {

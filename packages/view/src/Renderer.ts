@@ -152,6 +152,7 @@ override shadow: bool = false;
 override plain: bool = false;
 override glint: bool = false;
 override block: bool = false;
+override lightning: bool = false;
 
 struct VertexOut {
   @builtin(position) position: vec4f,
@@ -180,7 +181,7 @@ fn mixLight(light: vec2f, color: vec4f) -> vec4f {
   out.sphericalDistance = length(position);
   out.cylindricalDistance = max(length(position.xz), abs(position.y));
   let lit = vec2f(dot(globals.light0, normal.xyz), dot(globals.light1, normal.xyz));
-  if (text || shadow || plain || block) {
+  if (text || shadow || plain || block || lightning) {
     out.back = color;
     out.front = color;
   } else if (perFaceLighting) {
@@ -221,6 +222,10 @@ fn linearFog(distance: f32, start: f32, end: f32) -> f32 {
     if (seeThrough) { return color; }
     return vec4f(mix(color.rgb, globals.fogColor.rgb, fog * globals.fogColor.a), color.a);
   }
+  if (lightning) {
+    // \`rendertype_lightning\`: the vertex color faded by the fog, added to what is behind.
+    return in.front * (1.0 - fog);
+  }
   if (block) {
     color *= in.front * in.light;
     if (color.a < cutout) { discard; }
@@ -244,7 +249,7 @@ fn linearFog(distance: f32, start: f32, end: f32) -> f32 {
 `, "entity.wgsl");
 
 /** The client shaders the entity shader ports; render types with others are not drawn yet. */
-const ported = new Set(["minecraft:core/entity", "minecraft:core/item", "minecraft:core/text", "minecraft:core/rendertype_entity_shadow", "minecraft:core/rendertype_leash", "minecraft:core/block"]);
+const ported = new Set(["minecraft:core/entity", "minecraft:core/item", "minecraft:core/text", "minecraft:core/rendertype_entity_shadow", "minecraft:core/rendertype_leash", "minecraft:core/block", "minecraft:core/rendertype_lightning"]);
 const unported = new Set<string>();
 const drawable = (type: World.RenderType) => {
   if (ported.has(type.shader)) return true;
@@ -587,6 +592,7 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
         plain: type.shader === "minecraft:core/rendertype_leash",
         glint: type.flags.includes("GLINT") && batch.glint !== undefined,
         block: type.shader === "minecraft:core/block",
+        lightning: type.shader === "minecraft:core/rendertype_lightning",
       },
       ...(blend === undefined ? {} : { blend }),
       // Without a glint the glint binding holds the texture: it is not sampled.
