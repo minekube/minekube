@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as Atlas from "./Atlas.ts";
 import * as Sprite from "./Sprite.ts";
+import { present } from "../test/present.ts";
 
 const solid = (id: string, width: number, height: number, color: number) =>
   Sprite.contents(id, { width, height, pixels: new Uint32Array(width * height).fill(color) }, undefined);
@@ -24,7 +25,7 @@ describe("Atlas", () => {
 
   test("writes each sprite's pixels into its region, at every mip level", () => {
     const atlas = Atlas.stitch([solid("red", 16, 16, 0xffff0000)]);
-    const region = atlas.regions.get("red")!;
+    const region = present(atlas.regions.get("red"), "red");
     expect(atlas.levels).toHaveLength(5);
     for (const [level, pixels] of atlas.levels.entries()) {
       const stride = atlas.width >> level;
@@ -36,8 +37,8 @@ describe("Atlas", () => {
   test("shows the first frame of an animation", () => {
     const strip = Sprite.contents("lava", { width: 16, height: 32, pixels: Uint32Array.from({ length: 512 }, (_, i) => (i < 256 ? 0xff000001 : 0xff000002)) }, { animation: { frames: [1, 0] } });
     const atlas = Atlas.stitch([strip]);
-    const region = atlas.regions.get("lava")!;
+    const region = present(atlas.regions.get("lava"), "lava");
     expect(region.height).toBe(16);
-    expect(atlas.levels[0]![(region.y * atlas.width + region.x) * 4 + 2]).toBe(2);
+    expect(atlas.levels[0][(region.y * atlas.width + region.x) * 4 + 2]).toBe(2);
   });
 });

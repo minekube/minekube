@@ -26,7 +26,7 @@ export interface Face {
 /** A cell of the texture: 0 when empty, else 16 with a bit for each empty neighbor (north 8, east 4, south 2, west 1). */
 export const cells = (image: Png.Image): Uint8Array => {
   const { width, height, pixels } = image;
-  const empty = (x: number, y: number) => pixels[x + y * width]! >>> 24 < 10;
+  const empty = (x: number, y: number) => pixels[x + y * width] >>> 24 < 10;
   const mod = (value: number, by: number) => ((value % by) + by) % by;
   const out = new Uint8Array(width * height);
   for (let y = 0; y < height; y++) {
@@ -44,7 +44,7 @@ export const faces = (cellData: Uint8Array, width: number, height: number, relat
   const out: Array<Face> = [];
   const mod = (value: number, by: number) => ((value % by) + by) % by;
   const cell = (x: number, z: number) => {
-    const data = cellData[mod(centerX + x, width) + mod(centerZ + z, height) * width]!;
+    const data = cellData[mod(centerX + x, width) + mod(centerZ + z, height) * width];
     if (data === 0) return;
     if (!fancy) return void out.push({ x, z, direction: 0, flags: 32 });
     if (relative !== "below") out.push({ x, z, direction: 1, flags: 0 });
@@ -165,9 +165,9 @@ export const make = (gpu: Gpu, image: Png.Image): Clouds => {
     const vertices = new Float32Array(list.length * 4 * (stride / 4));
     const indices = new Uint32Array(list.length * 6);
     list.forEach(({ x, z, direction, flags }, face) => {
-      const shade = (flags & 32) !== 0 ? shades[1]! : shades[direction]!;
+      const shade = (flags & 32) !== 0 ? shades[1] : shades[direction];
       for (let vertex = 0; vertex < 4; vertex++) {
-        const corner = corners[direction]![(flags & 16) !== 0 ? 3 - vertex : vertex]!;
+        const corner = corners[direction][(flags & 16) !== 0 ? 3 - vertex : vertex];
         vertices.set([...corner, x, z, shade], (face * 4 + vertex) * (stride / 4));
       }
       indices.set([0, 1, 2, 0, 2, 3].map((at) => face * 4 + at), face * 6);

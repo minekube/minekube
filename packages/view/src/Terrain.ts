@@ -147,7 +147,7 @@ export const make = (assets: Assets.Assets, atlas: Atlas.Atlas, options: Options
     if (pool === undefined) return;
     // Two jobs a worker, so none waits for the page between two; a section once at a time.
     while (taken < queue.length && pool.busy() < pool.size * 2) {
-      const [k, at] = queue[taken++]!;
+      const [k, at] = queue[taken++];
       if (!dirty.has(k) || meshing.has(k)) continue;
       dirty.delete(k);
       meshing.add(k);
@@ -165,7 +165,8 @@ export const make = (assets: Assets.Assets, atlas: Atlas.Atlas, options: Options
     if (dirty.size === 0) return;
     const distance = ([x, y, z]: readonly [number, number, number]) => (x * 16 + 8 - eye[0]) ** 2 + (y * 16 + 8 - eye[1]) ** 2 + (z * 16 + 8 - eye[2]) ** 2;
     const sorted = [...dirty].sort(([, a], [, b]) => distance(a) - distance(b));
-    if (pool !== undefined) {
+    // With a pool, it meshes; without, the local mesher.
+    if (local === undefined) {
       queue = sorted;
       taken = 0;
       pump();
@@ -175,7 +176,7 @@ export const make = (assets: Assets.Assets, atlas: Atlas.Atlas, options: Options
     for (const [k, at] of sorted) {
       if (performance.now() - started >= budget) break;
       dirty.delete(k);
-      if (sections.has(k)) done(k, at, Result.try(() => local!.build(job(...at))));
+      if (sections.has(k)) done(k, at, Result.try(() => local.build(job(...at))));
     }
   };
 

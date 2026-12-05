@@ -1,4 +1,6 @@
-import type * as World from "../src/World.ts";
+import { Schema } from "effect";
+import * as World from "../src/World.ts";
+import { method, number } from "./jdk.ts";
 
 // Fluids as the client's `FluidRenderer.tesselate` sees them: which faces show, the heights of the
 // four corners, which way it flows, its tint and light. It follows `tesselate` with the client's own
@@ -13,22 +15,10 @@ const Mth = Java.type("net.minecraft.util.Mth");
 const BlockPos = Java.type("net.minecraft.core.BlockPos");
 const Shapes = Java.type("net.minecraft.world.phys.shapes.Shapes");
 
-interface Method {
-  getName(): string;
-  getParameterCount(): number;
-  setAccessible(on: boolean): void;
-  invoke(target: unknown, ...args: Array<unknown>): unknown;
-}
-/** A method the client keeps private, by its name and number of parameters. */
-const declared = (name: string, parameters: number) => {
-  const found = [...(FluidRenderer.class as unknown as { getDeclaredMethods(): Array<Method> }).getDeclaredMethods()]
-    .find((method) => method.getName() === name && method.getParameterCount() === parameters);
-  if (found === undefined) throw new Error(`FluidRenderer.${name} with ${parameters} parameters is missing`);
-  found.setAccessible(true);
-  return found;
-};
-const getHeight = declared("getHeight", 5);
-const getLightCoords = declared("getLightCoords", 2);
+// Methods the client keeps private.
+const getHeight = method(FluidRenderer, "getHeight", 5);
+const getLightCoords = method(FluidRenderer, "getLightCoords", 2);
+const isLayer = Schema.is(World.FluidFacts.fields.layer);
 
 /** Bytes per fluid block in `World.Section.fluids`. */
 export const size = 40;
@@ -74,7 +64,10 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Fluids => {
     const fluid = state.getFluidState();
     if (fluid.isEmpty()) return undefined;
     const model = minecraft.getModelManager().getFluidStateModelSet().get(fluid);
-    return { layer: String(model.layer().name()), still: name(model.stillMaterial())!, flowing: name(model.flowingMaterial())!, overlay: name(model.overlayMaterial()) };
+    const layer = String(model.layer().name()), still = name(model.stillMaterial()), flowing = name(model.flowingMaterial());
+    // A fluid the browser could not draw: a layer it does not know, or no sprites.
+    if (!isLayer(layer) || still === null || flowing === null) return undefined;
+    return { layer, still, flowing, overlay: name(model.overlayMaterial()) };
   };
 
   const neighbor = new BlockPos.MutableBlockPos();
@@ -86,7 +79,7 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Fluids => {
       const neighborState = level.getBlockState(neighbor.setWithOffset(pos, direction));
       return { direction, state: neighborState, fluid: neighborState.getFluidState() };
     });
-    const [down, up, north, south, west, east] = around as [(typeof around)[number], (typeof around)[number], (typeof around)[number], (typeof around)[number], (typeof around)[number], (typeof around)[number]];
+    const [down, up, north, south, west, east] = around;
     const renderUp = !up.fluid.getType().isSame(type);
     const renderDown = FluidRenderer.shouldRenderFace(fluid, state, Direction.DOWN, down.fluid) && !occluded(Direction.DOWN, f(0.8888889), down.state);
     const sides = [north, south, west, east].map((side) => FluidRenderer.shouldRenderFace(fluid, state, side.direction, side.fluid));
@@ -95,7 +88,7 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Fluids => {
     const model = minecraft.getModelManager().getFluidStateModelSet().get(fluid);
     const tintSource = model.tintSource();
     const tint = tintSource === null ? -1 : tintSource.colorInWorld(state, level, pos);
-    const height = (at: $net.minecraft.core.BlockPos, atState: State) => getHeight.invoke(fluids, level, type, at, atState, atState.getFluidState()) as number;
+    const height = (at: $net.minecraft.core.BlockPos, atState: State) => number(getHeight.invoke(fluids, level, type, at, atState, atState.getFluidState()), "FluidRenderer.getHeight");
     const self = height(pos, state);
     let northWest = 1, southWest = 1, southEast = 1, northEast = 1;
     if (self < 1) {
@@ -127,8 +120,8 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Fluids => {
     let faces = (renderDown ? 1 : 0) | (top ? 2 : 0);
     let flags = 0;
     [north, south, west, east].forEach((side, at) => {
-      const [h0, h1] = [corners.north, corners.south, corners.west, corners.east][at]!;
-      if (!sides[at] || occluded(side.direction, Math.max(h0!, h1!), side.state)) return;
+      const [h0, h1] = [corners.north, corners.south, corners.west, corners.east][at];
+      if (!sides[at] || occluded(side.direction, Math.max(h0, h1), side.state)) return;
       faces |= 4 << at;
       const block = side.state.getBlock();
       if (model.overlayMaterial() !== null && (block instanceof HalfTransparentBlock || block instanceof LeavesBlock)) flags |= 4 << at;
@@ -156,8 +149,8 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Fluids => {
     out.setFloat32(offset + 20, s, true);
     out.setFloat32(offset + 24, c, true);
     out.setUint32(offset + 28, tint >>> 0, true);
-    out.setUint32(offset + 32, (getLightCoords.invoke(fluids, level, pos) as number) >>> 0, true);
-    out.setUint32(offset + 36, (getLightCoords.invoke(fluids, level, pos.below()) as number) >>> 0, true);
+    out.setUint32(offset + 32, number(getLightCoords.invoke(fluids, level, pos), "FluidRenderer.getLightCoords") >>> 0, true);
+    out.setUint32(offset + 36, number(getLightCoords.invoke(fluids, level, pos.below()), "FluidRenderer.getLightCoords") >>> 0, true);
     return true;
   };
   return { facts, write };

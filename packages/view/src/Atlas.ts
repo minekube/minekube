@@ -26,7 +26,7 @@ export interface Layout {
 
 export interface Atlas extends Layout {
   /** RGBA8 per mip level, level 0 first. */
-  readonly levels: ReadonlyArray<Uint8Array>;
+  readonly levels: ReadonlyArray<Uint8Array<ArrayBuffer>>;
 }
 
 /** `atlas` without its texture. */
@@ -53,22 +53,26 @@ export const stitch = (sprites: Iterable<Sprite.Contents>, mipLevels = 4): Atlas
   while (width * width < area) width *= 2;
   width = Math.max(width, ...all.map((sprite) => outer(sprite.width)));
 
-  const regions = new Map<string, Region>();
+  const placed: Array<{ readonly sprite: Sprite.Contents; readonly region: Region }> = [];
   let x = 0, y = 0, shelf = 0;
   for (const sprite of all) {
-    if (x + outer(sprite.width) > width) (x = 0), (y += shelf), (shelf = 0);
-    regions.set(sprite.id, { x: x + border, y: y + border, width: sprite.width, height: sprite.height });
+    if (x + outer(sprite.width) > width) {
+      x = 0;
+      y += shelf;
+      shelf = 0;
+    }
+    placed.push({ sprite, region: { x: x + border, y: y + border, width: sprite.width, height: sprite.height } });
     x += outer(sprite.width);
     shelf = Math.max(shelf, outer(sprite.height));
   }
   const height = up(y + shelf);
+  const regions = new Map(placed.map(({ sprite, region }) => [sprite.id, region]));
 
   const levels = Array.from({ length: mipLevels + 1 }, (_, level) => new Uint8Array(Math.max(1, width >> level) * Math.max(1, height >> level) * 4));
-  for (const sprite of all) {
-    const region = regions.get(sprite.id)!;
+  for (const { sprite, region } of placed) {
     const [frameX, frameY] = Sprite.frameOrigin(sprite, sprite.animation?.frames[0]?.index ?? 0);
     Sprite.mipmaps(sprite, mipLevels).forEach((image, level) => {
-      const target = levels[level]!;
+      const target = levels[level];
       const stride = Math.max(1, width >> level);
       const w = sprite.width >> level, h = sprite.height >> level;
       const fx = frameX >> level, fy = frameY >> level;
@@ -77,7 +81,7 @@ export const stitch = (sprites: Iterable<Sprite.Contents>, mipLevels = 4): Atlas
       for (let row = -b; row < h + b; row++) {
         for (let column = -b; column < w + b; column++) {
           const sy = Math.min(h - 1, Math.max(0, row)), sx = Math.min(w - 1, Math.max(0, column));
-          const pixel = image.pixels[(fy + sy) * image.width + fx + sx]!;
+          const pixel = image.pixels[(fy + sy) * image.width + fx + sx];
           const at = ((ry + row) * stride + rx + column) * 4;
           target[at] = (pixel >>> 16) & 0xff;
           target[at + 1] = (pixel >>> 8) & 0xff;
@@ -90,8 +94,15 @@ export const stitch = (sprites: Iterable<Sprite.Contents>, mipLevels = 4): Atlas
   return { width, height, levels, regions, sprites: new Map(all.map((sprite) => [sprite.id, sprite])) };
 };
 
+/** Where `sprite` sits in the atlas, or the missing sprite when the atlas does not hold it. */
+export const regionOf = (atlas: Layout, sprite: string): Region => {
+  const region = atlas.regions.get(sprite) ?? atlas.regions.get(missing.id);
+  if (region === undefined) throw new Error(`The atlas holds neither ${sprite} nor ${missing.id}`);
+  return region;
+};
+
 /** Where `u`, `v` (0 to 1 within the sprite) land in the atlas (`TextureAtlasSprite.getU`, `getV`). */
 export const uv = (atlas: Layout, sprite: string, u: number, v: number): readonly [number, number] => {
-  const region = atlas.regions.get(sprite) ?? atlas.regions.get("missingno")!;
+  const region = regionOf(atlas, sprite);
   return [(region.x + region.width * u) / atlas.width, (region.y + region.height * v) / atlas.height];
 };

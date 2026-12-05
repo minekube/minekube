@@ -11,7 +11,7 @@ import { defaultServer } from "@minekube/cli/dev";
 import { rcon } from "@minekube/cli/rcon";
 import { readProperties } from "@minekube/cli/server";
 import { expect, test } from "bun:test";
-import { Console, type Duration, Effect, FileSystem, Path, Schedule } from "effect";
+import { Console, type Duration, Effect, FileSystem, Layer, Path, Schedule } from "effect";
 import * as Png from "../src/Png.ts";
 import { client, daemon } from "./client.ts";
 import { browserFrame, compare, encode, hasChrome } from "./frames.ts";
@@ -107,7 +107,7 @@ const shoot = ({ name, time, place, clouds = "OFF", weather = "clear", setup = [
     yield* fs.writeFile(`${out}/${name}-diff.png`, encode(comparison.sideBySide));
     yield* Console.log(`${name}: compared ${comparison.covered} pixels with the client: ${comparison.off} differ by more than 8 of 255, mean difference ${comparison.mean.toFixed(2)}`);
     return { report, ...comparison };
-  }).pipe(Effect.scoped, Effect.provide(daemon), Effect.provide(BunServices.layer));
+  }).pipe(Effect.scoped, Effect.provide(daemon.pipe(Layer.provideMerge(BunServices.layer))));
 
 test.skipIf(!hasChrome)("the browser draws the client's sky at dusk from its stream", () =>
   Effect.runPromise(Effect.gen(function* () {

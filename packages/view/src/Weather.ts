@@ -118,7 +118,7 @@ export const quads = (state: State, eye: readonly [number, number, number], tick
     const maxAlpha = column.snow ? f(0.8) : 1;
     const alpha = f(f(maxAlpha + f(Math.min(f(distanceSquared / radiusSquared), 1) * f(0.5 - maxAlpha))) * f(state.intensity));
     const index = (column.z - cameraZ + 16) * 32 + column.x - cameraX + 16;
-    const halfX = f(sizes.x[index]! / 2), halfZ = f(sizes.z[index]! / 2);
+    const halfX = f(sizes.x[index] / 2), halfZ = f(sizes.z[index] / 2);
     const x0 = f(relativeX - halfX), x1 = f(relativeX + halfX), z0 = f(relativeZ - halfZ), z1 = f(relativeZ + halfZ);
     const y1 = f(column.top - eye[1]), y0 = f(column.bottom - eye[1]);
     const u0 = f(uOffset + 0), u1 = f(uOffset + 1);
@@ -158,30 +158,29 @@ export const make = (gpu: Gpu, images: { readonly rain: Png.Image; readonly snow
   const globals = uniforms(gpu, { projection: new Float32Array(16), viewRotation: new Float32Array(16), fogColor: new Float32Array(4), fogEnvironmentalStart: 0, fogEnvironmentalEnd: 0, fogRenderDistanceStart: 0, fogRenderDistanceEnd: 0 });
   const cache = new Map<string, Seeded>();
   let capacity = 0;
-  let vertexBuffer: GPUBuffer | undefined, indexBuffer: GPUBuffer | undefined;
-  let made: { readonly rain: Draw; readonly snow: Draw } | undefined;
+  let made: { readonly rain: Draw; readonly snow: Draw; readonly vertexBuffer: GPUBuffer; readonly indexBuffer: GPUBuffer } | undefined;
   const ensure = (columns: number) => {
     if (columns <= capacity && made !== undefined) return made;
     made?.rain.dispose();
     made?.snow.dispose();
-    vertexBuffer?.destroy();
-    indexBuffer?.destroy();
+    made?.vertexBuffer.destroy();
+    made?.indexBuffer.destroy();
     capacity = Math.max(columns, capacity * 2, 64);
-    vertexBuffer = gpu.gpu.createBuffer({ size: capacity * 4 * Particle.stride, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
-    indexBuffer = gpu.gpu.createBuffer({ size: capacity * 6 * 4, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
+    const vertexBuffer = gpu.gpu.createBuffer({ size: capacity * 4 * Particle.stride, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    const indexBuffer = gpu.gpu.createBuffer({ size: capacity * 6 * 4, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
     const indices = new Uint32Array(capacity * 6);
     for (let quad = 0; quad < capacity; quad++) indices.set([0, 1, 2, 0, 2, 3].map((at) => quad * 4 + at), quad * 6);
     gpu.gpu.queue.writeBuffer(indexBuffer, 0, indices);
     const one = (image: Png.Image, label: string) => draw(gpu, {
       shader: Particle.shader,
       label,
-      geometry: { vertexBuffers: [vertexBuffer!], vertexBufferLayouts: Particle.layout, indexBuffer: indexBuffer!, indexFormat: "uint32", indexCount: capacity * 6, instanceCount: 1 },
+      geometry: { vertexBuffers: [vertexBuffer], vertexBufferLayouts: Particle.layout, indexBuffer, indexFormat: "uint32", indexCount: capacity * 6, instanceCount: 1 },
       cull: "none",
       depth: { compare: "greater-equal", write: false },
       blend: { color: { src: "src-alpha", dst: "one-minus-src-alpha", op: "add" }, alpha: { src: "one", dst: "one-minus-src-alpha", op: "add" } },
       set: { globals, image: upload(image), imageSampler, lightmap, lightmapSampler },
     });
-    made = { rain: one(images.rain, "rain"), snow: one(images.snow, "snow") };
+    made = { rain: one(images.rain, "rain"), snow: one(images.snow, "snow"), vertexBuffer, indexBuffer };
     return made;
   };
   return {
@@ -200,7 +199,7 @@ export const make = (gpu: Gpu, images: { readonly rain: Png.Image; readonly snow
           words[at / 2 + 13] = light >>> 16;
         });
       });
-      gpu.gpu.queue.writeBuffer(vertexBuffer!, 0, data);
+      gpu.gpu.queue.writeBuffer(draws.vertexBuffer, 0, data);
       globals.set({
         projection: Float32Array.from(view.projection),
         viewRotation: Float32Array.from(view.viewRotation),

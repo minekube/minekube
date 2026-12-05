@@ -1,4 +1,5 @@
 import * as World from "../src/World.ts";
+import { classOf, field, instance, number } from "./jdk.ts";
 
 // Where the client's animated textures are. Every animated sprite of an atlas starts at its first
 // frame when the atlas loads and moves one step each time the client ticks its textures (once in a
@@ -10,16 +11,9 @@ import * as World from "../src/World.ts";
 const TextureAtlas = Java.type("net.minecraft.client.renderer.texture.TextureAtlas");
 const AnimationState = Java.type("net.minecraft.client.renderer.texture.SpriteContents$AnimationState");
 const SpriteContents = Java.type("net.minecraft.client.renderer.texture.SpriteContents");
-
-interface Reflected {
-  getDeclaredField(name: string): { setAccessible(on: boolean): void; get(target: unknown): unknown };
-}
-const field = (type: { readonly class: unknown }, name: string) => {
-  const found = (type.class as Reflected).getDeclaredField(name);
-  found.setAccessible(true);
-  return found;
-};
-const classOf = (value: unknown) => ({ class: (value as { getClass(): unknown }).getClass() });
+const List = Java.type("java.util.List");
+const JavaMap = Java.type("java.util.Map");
+const TextureAtlasSprite = Java.type("net.minecraft.client.renderer.texture.TextureAtlasSprite");
 
 const statesOf = field(TextureAtlas, "animatedTexturesStates");
 const stateFrame = field(AnimationState, "frame");
@@ -57,14 +51,15 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Animations => 
   const names = new Map<unknown, string>();
   const statesNow = () => atlases.flatMap((location) => {
     const atlas = minecraft.getTextureManager().getTexture(location);
-    return atlas instanceof TextureAtlas ? [...(statesOf.get(atlas) as $java.util.List<unknown>)] : [];
+    return atlas instanceof TextureAtlas ? [...instance(List, statesOf.get(atlas), "TextureAtlas.animatedTexturesStates")] : [];
   });
   const readNames = () => {
     names.clear();
     for (const location of atlases) {
       const atlas = minecraft.getTextureManager().getTexture(location);
       if (!(atlas instanceof TextureAtlas)) continue;
-      for (const sprite of (spritesOf.get(atlas) as $java.util.Map<unknown, $net.minecraft.client.renderer.texture.TextureAtlasSprite>).values()) {
+      for (const value of instance(JavaMap, spritesOf.get(atlas), "TextureAtlas.texturesByName").values()) {
+        const sprite = instance(TextureAtlasSprite, value, "a sprite of TextureAtlas.texturesByName");
         const animation = contentsAnimation.get(sprite.contents());
         if (animation !== null) names.set(animation, String(sprite.contents().name()));
       }
@@ -73,12 +68,12 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Animations => 
   /** Frame durations of a state, in texture ticks. */
   const timesOf = (state: unknown) => {
     const info = stateInfo.get(state);
-    const frames = field(classOf(info), "frames").get(info) as $java.util.List<unknown>;
-    return [...frames].map((frame) => field(classOf(frame), "time").get(frame) as number);
+    const frames = instance(List, field(classOf(info), "frames").get(info), "AnimatedTexture.frames");
+    return [...frames].map((frame) => number(field(classOf(frame), "time").get(frame), "FrameInfo.time"));
   };
   const position = (state: unknown, times: ReadonlyArray<number>) => {
-    const frame = stateFrame.get(state) as number;
-    return times.slice(0, frame).reduce((sum, time) => sum + time, 0) + (stateSubFrame.get(state) as number);
+    const frame = number(stateFrame.get(state), "AnimationState.frame");
+    return times.slice(0, frame).reduce((sum, time) => sum + time, 0) + number(stateSubFrame.get(state), "AnimationState.subFrame");
   };
 
   return {
@@ -103,7 +98,7 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Animations => 
           tick: ticks,
           sprites: states.flatMap((state) => {
             const name = names.get(stateInfo.get(state));
-            return name === undefined ? [] : [[name, stateFrame.get(state) as number, stateSubFrame.get(state) as number] as const];
+            return name === undefined ? [] : [[name, number(stateFrame.get(state), "AnimationState.frame"), number(stateSubFrame.get(state), "AnimationState.subFrame")] as const];
           }),
         }));
         sent = undefined;
@@ -115,7 +110,7 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Animations => 
       lastTicks = ticks;
       history.push([now, ticks]);
       history = history.filter(([time]) => time >= now - window);
-      const [firstTime, firstTicks] = history[0]!;
+      const [firstTime, firstTicks] = history[0];
       const rate = now - moved >= still || now === firstTime ? 0 : (ticks - firstTicks) / (now - firstTime);
       const expected = sent === undefined ? undefined : sent.tick + (now - sent.time) * sent.rate;
       if (sent === undefined || expected === undefined || Math.abs(ticks - expected) > (sent.rate === 0 ? 0 : 1.5) || (rate === 0) !== (sent.rate === 0)) {

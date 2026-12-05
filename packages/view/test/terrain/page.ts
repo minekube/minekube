@@ -1,11 +1,10 @@
-import { Effect, Schema } from "effect";
-import { FetchHttpClient } from "effect/http";
+import { Cause, Effect, Schema } from "effect";
+import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import * as Animation from "../../src/Animation.ts";
 import * as Assets from "../../src/Assets.ts";
 import * as Clouds from "../../src/Clouds.ts";
 import * as Atlas from "../../src/Atlas.ts";
 import * as Entities from "../../src/Entities.ts";
-import type * as Environment from "../../src/Environment.ts";
 import * as Gallery from "../../src/Gallery.ts";
 import * as Mesher from "../../src/Mesher.ts";
 import * as Renderer from "../../src/Renderer.ts";
@@ -15,6 +14,7 @@ import * as Particles from "../../src/Particles.ts";
 import * as Weather from "../../src/Weather.ts";
 import * as World from "../../src/World.ts";
 import * as Zip from "../../src/Zip.ts";
+import { Report } from "../scene/report.ts";
 
 // The browser half of `terrain.e2e.ts` and `entities.e2e.ts`: builds the world from the client's
 // stream (`/stream.ndjson`), meshes every section, poses every entity as it was last, and draws it
@@ -24,21 +24,22 @@ import * as Zip from "../../src/Zip.ts";
 // Sets the title to "drawn" (or the error) when the frame is on screen.
 // The same script meshes in workers (`Mesher.serve`), as `/watch` does.
 
-interface Scene extends Environment.Environment {
-  /** The client's clock when it took the screenshot. */
-  readonly time: number;
-  readonly window: { readonly width: number; readonly height: number };
-  readonly camera: Renderer.View;
-}
+/** What `/draw.json` may leave out; everything is drawn by default. */
+const Parts = Schema.Struct({
+  terrain: Schema.optionalKey(Schema.Boolean),
+  entities: Schema.optionalKey(Schema.Boolean),
+  sky: Schema.optionalKey(Schema.Boolean),
+});
 
 const draw = Effect.gen(function* () {
-  const fetched = (url: string) => Effect.promise(() => fetch(url).then((response) => response.text()));
-  const scene = JSON.parse(yield* fetched("/scene.json")) as Scene;
-  const asked = yield* Effect.promise(() => fetch("/draw.json").then((response) => (response.ok ? response.json() : {})));
-  const parts = { terrain: true, entities: true, sky: true, ...asked } as { readonly terrain: boolean; readonly entities: boolean; readonly sky: boolean };
-  const decode = Schema.decodeUnknownSync(World.FrameJson);
-  const frames = (yield* fetched("/stream.ndjson")).split("\n").filter((line) => line !== "").map((line) => decode(line));
-  const jar = new Uint8Array(yield* Effect.promise(() => fetch("/26.3.jar").then((response) => response.arrayBuffer())));
+  const scene = yield* HttpClient.get("/scene.json").pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(Report)));
+  const asked = yield* HttpClient.get("/draw.json").pipe(Effect.flatMap((response) =>
+    response.status === 200 ? HttpClientResponse.schemaBodyJson(Parts)(response) : Effect.succeed({})));
+  const parts = { terrain: true, entities: true, sky: true, ...asked };
+  const decode = Schema.decodeEffect(World.FrameJson);
+  const stream = yield* HttpClient.get("/stream.ndjson").pipe(Effect.flatMap((response) => response.text));
+  const frames = yield* Effect.forEach(stream.split("\n").filter((line) => line !== ""), (line) => decode(line));
+  const jar = new Uint8Array(yield* HttpClient.get("/26.3.jar").pipe(Effect.flatMap((response) => response.arrayBuffer)));
   const assets = yield* Assets.read(yield* Zip.open(jar), "26.3");
   const atlas = Atlas.stitch(yield* Gallery.sprites(assets));
   const terrain = yield* Effect.acquireRelease(
@@ -68,10 +69,14 @@ const draw = Effect.gen(function* () {
   while (entities.stats().loading > 0) yield* Effect.sleep("20 millis");
   // And the particles' sprites.
   while (particles.stats().loading > 0) yield* Effect.sleep("20 millis");
-  const partial = (since: number) => (tick === undefined || (tick.rate ?? 0) === 0 ? 1 : Math.min(1, Math.max(0, (scene.time - since) * tick.rate!)));
+  const rate = tick?.rate ?? 0;
+  const partial = (since: number) => (rate === 0 ? 1 : Math.min(1, Math.max(0, (scene.time - since) * rate)));
   const canvas = document.createElement("canvas");
   canvas.style.cssText = `display:block;width:${scene.window.width}px;height:${scene.window.height}px`;
   document.body.append(canvas);
+  const cloudTexture = parts.sky ? yield* Clouds.texture(assets) : undefined;
+  const weatherTextures = parts.sky ? yield* Weather.textures(assets) : undefined;
+  if (parts.sky && (cloudTexture === undefined || weatherTextures === undefined)) return yield* Effect.die(new Error("The JAR has no cloud or weather textures"));
   setTimeout(() => (document.title = "drawn"), 1000);
   return yield* Renderer.run(canvas, {
     atlas,
@@ -83,7 +88,7 @@ const draw = Effect.gen(function* () {
     ...(parts.sky ? { celestials: yield* Sky.celestials(assets) } : {}),
     ...(tick === undefined ? {} : { ticks: () => World.gameTicks(tick, scene.time) }),
     ...(parts.entities ? { particles: { state: particles, partial } } : {}),
-    ...(parts.sky ? { clouds: (yield* Clouds.texture(assets))!, weather: { textures: (yield* Weather.textures(assets))!, state: terrain.weather } } : {}),
+    ...(cloudTexture === undefined || weatherTextures === undefined ? {} : { clouds: cloudTexture, weather: { textures: weatherTextures, state: terrain.weather } }),
     transparent: !parts.sky,
     dpr: 1,
   });
@@ -93,5 +98,5 @@ if (typeof document === "undefined") Mesher.serve();
 else Effect.runFork(draw.pipe(
   Effect.scoped,
   Effect.provide(FetchHttpClient.layer),
-  Effect.catchCause((cause) => Effect.sync(() => (document.title = `failed: ${cause}`))),
+  Effect.catchCause((cause) => Effect.sync(() => (document.title = `failed: ${Cause.pretty(cause)}`))),
 ));

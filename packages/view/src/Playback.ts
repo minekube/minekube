@@ -24,7 +24,7 @@ export const make = (clock: Clock.Clock = Clock.make()): Playback => {
     const last = views.at(-1);
     if (last !== undefined && view.time < last.time) views = [];
     views.push(view);
-    while (views.length > 2 && views[1]!.time < view.time - Clock.kept) views.shift();
+    while (views.length > 2 && views[1].time < view.time - Clock.kept) views.shift();
     clock.note(view.time, arrived);
   };
 
@@ -34,8 +34,8 @@ export const make = (clock: Clock.Clock = Clock.make()): Playback => {
     if (last === undefined || time === undefined) return undefined;
     const after = views.findIndex((view) => view.time > time);
     if (after === -1) return show(last);
-    if (after === 0) return show(views[0]!);
-    const from = views[after - 1]!, to = views[after]!;
+    if (after === 0) return show(views[0]);
+    const from = views[after - 1], to = views[after];
     const t = Clock.progress(from.time, to.time, time);
     return {
       position: [lerp(from.position[0], to.position[0], t), lerp(from.position[1], to.position[1], t), lerp(from.position[2], to.position[2], t)],

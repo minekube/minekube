@@ -88,39 +88,40 @@ export const make = Effect.fn("Particles.make")(function* (assets: Assets.Assets
       atlas = Atlas.stitch([...images].flatMap(([key, found]) => (found === undefined ? [] : [Sprite.contents(key, found, undefined)])), 0);
     }
     const frame = current;
-    if (frame === undefined || atlas === undefined) return { atlas, vertices: new ArrayBuffer(0), opaque: 0, translucent: 0 };
+    const stitched = atlas;
+    if (frame === undefined || stitched === undefined) return { atlas: stitched, vertices: new ArrayBuffer(0), opaque: 0, translucent: 0 };
     const bytes = new DataView(frame.particles.buffer, frame.particles.byteOffset, frame.particles.byteLength);
     const count = frame.particles.byteLength / 56;
     const progress = partial(frame.time);
     // The camera's rotation, row by row: the view rotation (column-major) turned back.
     const r = viewRotation;
-    const camera = [r[0]!, r[1]!, r[2]!, r[4]!, r[5]!, r[6]!, r[8]!, r[9]!, r[10]!];
-    const shift = [0, 1, 2].map((axis) => frame.eye[axis]! - eye[axis]!);
+    const camera = [r[0], r[1], r[2], r[4], r[5], r[6], r[8], r[9], r[10]];
+    const shift = [0, 1, 2].map((axis) => frame.eye[axis] - eye[axis]);
     const out = new ArrayBuffer(count * 4 * Particle.stride);
     const floats = new Float32Array(out), colors = new Uint8Array(out), words = new Uint16Array(out);
     let written = 0;
     const write = (at: number) => {
       const sprite = names[bytes.getUint16(at + 48, true) & 0x7fff];
-      if (sprite === undefined || !atlas!.regions.has(sprite)) return;
+      if (sprite === undefined || !stitched.regions.has(sprite)) return;
       const position = [0, 1, 2].map((axis) => {
         const start = bytes.getFloat32(at + axis * 4, true), end = bytes.getFloat32(at + 12 + axis * 4, true);
-        return start + progress * (end - start) + shift[axis]!;
+        return start + progress * (end - start) + shift[axis];
       });
-      const [qx, qy, qz, qw] = [0, 1, 2, 3].map((part) => bytes.getInt16(at + 24 + part * 2, true) / 32767) as [number, number, number, number];
+      const [qx, qy, qz, qw] = [0, 1, 2, 3].map((part) => bytes.getInt16(at + 24 + part * 2, true) / 32767);
       const startSize = bytes.getFloat32(at + 32, true), endSize = bytes.getFloat32(at + 36, true);
       const size = f(startSize + progress * (endSize - startSize));
-      const [u0, u1, v0, v1] = [0, 1, 2, 3].map((part) => bytes.getUint16(at + 40 + part * 2, true) / 65535) as [number, number, number, number];
+      const [u0, u1, v0, v1] = [0, 1, 2, 3].map((part) => bytes.getUint16(at + 40 + part * 2, true) / 65535);
       const block = bytes.getUint8(at + 50), sky = bytes.getUint8(at + 51);
       const color = bytes.getUint32(at + 52, true);
       for (let corner = 0; corner < 4; corner++) {
-        const [nx, ny, useU1, useV1] = corners[corner]!;
+        const [nx, ny, useU1, useV1] = corners[corner];
         // The quaternion turns (nx, ny, 0), then the camera.
-        const tx = 2 * (qy * 0 - qz * ny), ty = 2 * (qz * nx - qx * 0), tz = 2 * (qx * ny - qy * nx);
+        const tx = 2 * -(qz * ny), ty = 2 * (qz * nx), tz = 2 * (qx * ny - qy * nx);
         const turned = [nx + qw * tx + (qy * tz - qz * ty), ny + qw * ty + (qz * tx - qx * tz), 0 + qw * tz + (qx * ty - qy * tx)];
-        const world = [0, 1, 2].map((row) => camera[row * 3]! * turned[0]! + camera[row * 3 + 1]! * turned[1]! + camera[row * 3 + 2]! * turned[2]!);
-        const [u, v] = Atlas.uv(atlas!, sprite, useU1 ? u1 : u0, useV1 ? v1 : v0);
+        const world = [0, 1, 2].map((row) => camera[row * 3] * turned[0] + camera[row * 3 + 1] * turned[1] + camera[row * 3 + 2] * turned[2]);
+        const [u, v] = Atlas.uv(stitched, sprite, useU1 ? u1 : u0, useV1 ? v1 : v0);
         const vertex = (written * 4 + corner) * Particle.stride;
-        floats.set([world[0]! * size + position[0]!, world[1]! * size + position[1]!, world[2]! * size + position[2]!, u, v], vertex / 4);
+        floats.set([world[0] * size + position[0], world[1] * size + position[1], world[2] * size + position[2], u, v], vertex / 4);
         colors.set([(color >>> 16) & 0xff, (color >>> 8) & 0xff, color & 0xff, color >>> 24], vertex + 20);
         words[vertex / 2 + 12] = block;
         words[vertex / 2 + 13] = sky;
@@ -145,43 +146,46 @@ export const renderer = (gpu: Gpu, lightmap: Texture, lightmapSampler: GPUSample
   let shown: Atlas.Atlas | undefined;
   let draws: { readonly opaque: Draw; readonly translucent: Draw } | undefined;
   let capacity = 0;
-  let vertexBuffer: GPUBuffer | undefined, indexBuffer: GPUBuffer | undefined;
+  let buffers: { readonly vertex: GPUBuffer; readonly index: GPUBuffer } | undefined;
   const prepare = (atlas: Atlas.Atlas, quads: number) => {
-    if (atlas === shown && quads <= capacity && draws !== undefined) return draws;
+    if (atlas === shown && quads <= capacity && draws !== undefined && buffers !== undefined) return { draws, vertexBuffer: buffers.vertex };
     draws?.opaque.dispose();
     draws?.translucent.dispose();
-    if (quads > capacity) {
-      vertexBuffer?.destroy();
-      indexBuffer?.destroy();
+    if (quads > capacity || buffers === undefined) {
+      buffers?.vertex.destroy();
+      buffers?.index.destroy();
       capacity = Math.max(quads, capacity * 2, 256);
-      vertexBuffer = gpu.gpu.createBuffer({ size: capacity * 4 * Particle.stride, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
-      indexBuffer = gpu.gpu.createBuffer({ size: capacity * 6 * 4, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
+      buffers = {
+        vertex: gpu.gpu.createBuffer({ size: capacity * 4 * Particle.stride, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }),
+        index: gpu.gpu.createBuffer({ size: capacity * 6 * 4, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST }),
+      };
       const indices = new Uint32Array(capacity * 6);
       for (let quad = 0; quad < capacity; quad++) indices.set([0, 1, 2, 0, 2, 3].map((at) => quad * 4 + at), quad * 6);
-      gpu.gpu.queue.writeBuffer(indexBuffer, 0, indices);
+      gpu.gpu.queue.writeBuffer(buffers.index, 0, indices);
     }
+    const { vertex: vertexBuffer, index: indexBuffer } = buffers;
     shown = atlas;
     const image = texture(gpu, { kind: "2d", size: [atlas.width, atlas.height], format: "rgba8unorm", usage: ["texture_binding", "copy_dst"] });
-    gpu.gpu.queue.writeTexture({ texture: image.gpu }, atlas.levels[0]! as Uint8Array<ArrayBuffer>, { bytesPerRow: atlas.width * 4 }, [atlas.width, atlas.height]);
+    gpu.gpu.queue.writeTexture({ texture: image.gpu }, atlas.levels[0], { bytesPerRow: atlas.width * 4 }, [atlas.width, atlas.height]);
     const one = (blended: boolean) => draw(gpu, {
       shader: Particle.shader,
       label: blended ? "translucent particles" : "opaque particles",
-      geometry: { vertexBuffers: [vertexBuffer!], vertexBufferLayouts: Particle.layout, indexBuffer: indexBuffer!, indexFormat: "uint32", indexCount: capacity * 6, instanceCount: 1 },
+      geometry: { vertexBuffers: [vertexBuffer], vertexBufferLayouts: Particle.layout, indexBuffer, indexFormat: "uint32", indexCount: capacity * 6, instanceCount: 1 },
       cull: "back",
       depth: { compare: "greater-equal" },
       ...(blended ? { blend: { color: { src: "src-alpha", dst: "one-minus-src-alpha", op: "add" }, alpha: { src: "one", dst: "one-minus-src-alpha", op: "add" } } } as const : {}),
       set: { globals, image, imageSampler: atlasSampler, lightmap, lightmapSampler },
     });
     draws = { opaque: one(false), translucent: one(true) };
-    return draws;
+    return { draws, vertexBuffer };
   };
   return {
     /** The opaque and the blended draws of this frame, each with its range of quads. */
     draws: (built: ReturnType<Particles["build"]>, fog: Environment.Fog, view: { readonly projection: ArrayLike<number>; readonly viewRotation: ArrayLike<number> }) => {
       const quads = built.opaque + built.translucent;
       if (built.atlas === undefined || quads === 0) return { opaque: undefined, translucent: undefined };
-      const made = prepare(built.atlas, quads);
-      gpu.gpu.queue.writeBuffer(vertexBuffer!, 0, built.vertices);
+      const { draws: made, vertexBuffer } = prepare(built.atlas, quads);
+      gpu.gpu.queue.writeBuffer(vertexBuffer, 0, built.vertices);
       globals.set({
         projection: Float32Array.from(view.projection),
         viewRotation: Float32Array.from(view.viewRotation),

@@ -59,7 +59,7 @@ export const quads = (block: Block, facts: World.FluidFacts, shades: Environment
   let southEast = bytes.getFloat32(12, true), northEast = bytes.getFloat32(16, true);
   const s = bytes.getFloat32(20, true), c = bytes.getFloat32(24, true);
   const tint = bytes.getUint32(28, true), light = bytes.getUint32(32, true), lightBelow = bytes.getUint32(36, true);
-  const layer = facts.layer as Sprite.Layer;
+  const layer = facts.layer;
   const renderDown = (faces & 1) !== 0, top = (faces & 2) !== 0;
   const bottomOffs = renderDown ? offs : 0;
   const out: Array<Quad> = [];
@@ -67,8 +67,8 @@ export const quads = (block: Block, facts: World.FluidFacts, shades: Environment
   const face = (sprite: string, corners: ReadonlyArray<readonly [number, number, number, number, number]>, color: number, lightCoords: number, back: boolean) => {
     const quad = (order: ReadonlyArray<number>) => out.push({
       layer, sprite, color, light: lightCoords,
-      positions: order.flatMap((at) => corners[at]!.slice(0, 3)),
-      uvs: order.flatMap((at) => corners[at]!.slice(3)),
+      positions: order.flatMap((at) => corners[at].slice(0, 3)),
+      uvs: order.flatMap((at) => corners[at].slice(3)),
     });
     quad([0, 1, 2, 3]);
     if (back) quad([0, 3, 2, 1]);
@@ -111,7 +111,7 @@ export const quads = (block: Block, facts: World.FluidFacts, shades: Environment
     if ((faces & (4 << side)) === 0) return;
     const overlay = (flags & (4 << side)) !== 0 && facts.overlay !== null;
     const v01 = f(f(1 - h0) * 0.5), v02 = f(f(1 - h1) * 0.5);
-    face(overlay ? facts.overlay! : facts.flowing, [
+    face(overlay ? facts.overlay : facts.flowing, [
       [x0, f(y + h0), z0, 0, v01],
       [x1, f(y + h1), z1, 0.5, v02],
       [x1, f(y + bottomOffs), z1, 0.5, 0.5],

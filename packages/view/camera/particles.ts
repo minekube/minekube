@@ -1,4 +1,5 @@
 import * as World from "../src/World.ts";
+import { classOf, copyNumbers, field, instance, number } from "./jdk.ts";
 
 // Particles as the client draws them: each tick the camera has the client's own particle groups
 // extract what they draw (`QuadParticleRenderState`) at the start and at the end of the tick, and
@@ -9,17 +10,10 @@ import * as World from "../src/World.ts";
 const Frustum = Java.type("net.minecraft.client.renderer.culling.Frustum");
 const QuadParticleRenderState = Java.type("net.minecraft.client.renderer.state.level.QuadParticleRenderState");
 const TextureAtlas = Java.type("net.minecraft.client.renderer.texture.TextureAtlas");
-/** The JDK's `Arrays`, which the generated types leave out. */
-const Arrays = (Java.type as (name: string) => { copyOf(array: unknown, length: number): unknown })("java.util.Arrays");
-
-interface Reflected {
-  getDeclaredField(name: string): { setAccessible(value: boolean): void; get(target: unknown): unknown };
-}
-const field = (type: unknown, name: string) => {
-  const found = (type as Reflected).getDeclaredField(name);
-  found.setAccessible(true);
-  return found;
-};
+const JavaMap = Java.type("java.util.Map");
+const ParticleGroup = Java.type("net.minecraft.client.particle.ParticleGroup");
+const Layer = Java.type("net.minecraft.client.particle.SingleQuadParticle$Layer");
+const TextureAtlasSprite = Java.type("net.minecraft.client.renderer.texture.TextureAtlasSprite");
 
 /** Bytes a particle, as `World.Particles` describes them. */
 const size = 56;
@@ -31,10 +25,10 @@ interface Sprites {
 const cell = (u: number, v: number) => Math.floor(u * 64) * 64 + Math.floor(v * 64);
 
 export const make = (minecraft: $net.minecraft.client.Minecraft) => {
-  const groups = field((minecraft.particleEngine as unknown as { getClass(): unknown }).getClass(), "particles");
-  const storages = field(QuadParticleRenderState.class, "particles");
+  const groups = field(classOf(minecraft.particleEngine), "particles");
+  const storages = field(QuadParticleRenderState, "particles");
   let storage: { readonly floats: ReturnType<typeof field>; readonly ints: ReturnType<typeof field>; readonly count: ReturnType<typeof field> } | undefined;
-  const textureByName = field(TextureAtlas.class, "texturesByName");
+  const textureByName = field(TextureAtlas, "texturesByName");
   const atlases = new Map<string, Sprites>();
   /** The sprite names sent, `<atlas> <sprite>`, by their number. */
   let numbers = new Map<string, number>();
@@ -51,8 +45,8 @@ export const make = (minecraft: $net.minecraft.client.Minecraft) => {
       const texture = minecraft.getTextureManager().getTexture(Java.type("net.minecraft.resources.Identifier").parse(atlas));
       sprites = { cells: new Map() };
       if (texture instanceof TextureAtlas) {
-        const byName = textureByName.get(texture) as $java.util.Map<unknown, $net.minecraft.client.renderer.texture.TextureAtlasSprite>;
-        for (const sprite of byName.values()) {
+        for (const value of instance(JavaMap, textureByName.get(texture), "TextureAtlas.texturesByName").values()) {
+          const sprite = instance(TextureAtlasSprite, value, "a sprite of TextureAtlas.texturesByName");
           const entry = [sprite.getU0(), sprite.getV0(), sprite.getU1(), sprite.getV1(), String(sprite.contents().name())] as const;
           for (let x = Math.floor(entry[0] * 64); x <= Math.floor(entry[2] * 64); x++) {
             for (let y = Math.floor(entry[1] * 64); y <= Math.floor(entry[3] * 64); y++) {
@@ -75,7 +69,8 @@ export const make = (minecraft: $net.minecraft.client.Minecraft) => {
     const frustum = new Frustum(camera.getCullFrustum()).offset(-3);
     const out: Array<{ readonly atlas: string; readonly translucent: boolean; readonly floats: ArrayLike<number>; readonly ints: ArrayLike<number> }> = [];
     for (const state of states) state.clear();
-    for (const group of (groups.get(minecraft.particleEngine) as $java.util.Map<unknown, $net.minecraft.client.particle.ParticleGroup<any>>).values()) {
+    for (const value of instance(JavaMap, groups.get(minecraft.particleEngine), "ParticleEngine.particles").values()) {
+      const group = instance(ParticleGroup, value, "a group of ParticleEngine.particles");
       if (group.isEmpty()) continue;
       let state = group.extractRenderState(frustum, camera, partial);
       if (!states.has(state)) {
@@ -85,21 +80,21 @@ export const make = (minecraft: $net.minecraft.client.Minecraft) => {
         state = group.extractRenderState(frustum, camera, partial);
       }
       if (!(state instanceof QuadParticleRenderState)) continue;
-      const byLayer = storages.get(state) as $java.util.Map<$net.minecraft.client.particle.SingleQuadParticle$Layer, unknown>;
-      for (const entry of byLayer.entrySet()) {
-        const layer = entry.getKey(), stored = entry.getValue();
+      for (const entry of instance(JavaMap, storages.get(state), "QuadParticleRenderState.particles").entrySet()) {
+        const layer = instance(Layer, entry.getKey(), "a layer of QuadParticleRenderState.particles");
+        const stored: unknown = entry.getValue();
         if (storage === undefined) {
-          const type = (stored as { getClass(): unknown }).getClass();
+          const type = classOf(stored);
           storage = { floats: field(type, "floatValues"), ints: field(type, "intValues"), count: field(type, "currentParticleIndex") };
         }
-        const count = storage.count.get(stored) as number;
+        const count = number(storage.count.get(stored), "QuadParticleRenderState.Storage.currentParticleIndex");
         if (count === 0) continue;
         // Two calls into the client for every particle of the layer.
         out.push({
           atlas: String(layer.textureAtlasLocation()),
           translucent: layer.translucent(),
-          floats: Java.from(Arrays.copyOf(storage.floats.get(stored), count * 12) as never) as Array<number>,
-          ints: Java.from(Arrays.copyOf(storage.ints.get(stored), count * 2) as never) as Array<number>,
+          floats: copyNumbers(storage.floats.get(stored), count * 12, "QuadParticleRenderState.Storage.floatValues"),
+          ints: copyNumbers(storage.ints.get(stored), count * 2, "QuadParticleRenderState.Storage.intValues"),
         });
       }
       state.clear();
@@ -136,7 +131,7 @@ export const make = (minecraft: $net.minecraft.client.Minecraft) => {
         const moved = before !== undefined && before.atlas === layer.atlas && before.floats.length === layer.floats.length ? before.floats : layer.floats;
         for (let particle = 0; particle < layer.floats.length / 12; particle++) {
           const f = particle * 12;
-          const [u0, u1, v0, v1] = [layer.floats[f + 8]!, layer.floats[f + 9]!, layer.floats[f + 10]!, layer.floats[f + 11]!];
+          const [u0, u1, v0, v1] = [layer.floats[f + 8], layer.floats[f + 9], layer.floats[f + 10], layer.floats[f + 11]];
           const sprite = spriteAt(layer.atlas, (u0 + u1) / 2, (v0 + v1) / 2);
           if (sprite === undefined) continue;
           const key = `${layer.atlas} ${sprite[4]}`;
@@ -147,10 +142,10 @@ export const make = (minecraft: $net.minecraft.client.Minecraft) => {
           }
           const at = written * size;
           for (let axis = 0; axis < 3; axis++) {
-            bytes.setFloat32(at + axis * 4, moved[f + axis]!, true);
-            bytes.setFloat32(at + 12 + axis * 4, layer.floats[f + axis]!, true);
+            bytes.setFloat32(at + axis * 4, moved[f + axis], true);
+            bytes.setFloat32(at + 12 + axis * 4, layer.floats[f + axis], true);
           }
-          const [qx, qy, qz, qw] = [layer.floats[f + 3]!, layer.floats[f + 4]!, layer.floats[f + 5]!, layer.floats[f + 6]!];
+          const [qx, qy, qz, qw] = [layer.floats[f + 3], layer.floats[f + 4], layer.floats[f + 5], layer.floats[f + 6]];
           // conjugate(camera) * particle
           const relative = [
             cw * qx + cx * qw + cy * qz - cz * qy,
@@ -159,16 +154,16 @@ export const make = (minecraft: $net.minecraft.client.Minecraft) => {
             cw * qw - cx * qx - cy * qy - cz * qz,
           ];
           relative.forEach((value, part) => bytes.setInt16(at + 24 + part * 2, Math.round(Math.max(-1, Math.min(1, value)) * 32767), true));
-          bytes.setFloat32(at + 32, moved[f + 7]!, true);
-          bytes.setFloat32(at + 36, layer.floats[f + 7]!, true);
+          bytes.setFloat32(at + 32, moved[f + 7], true);
+          bytes.setFloat32(at + 36, layer.floats[f + 7], true);
           const [su0, sv0, su1, sv1] = sprite;
           [(u0 - su0) / (su1 - su0), (u1 - su0) / (su1 - su0), (v0 - sv0) / (sv1 - sv0), (v1 - sv0) / (sv1 - sv0)]
             .forEach((value, part) => bytes.setUint16(at + 40 + part * 2, Math.round(Math.max(0, Math.min(1, value)) * 65535), true));
           bytes.setUint16(at + 48, number | (layer.translucent ? 0x8000 : 0), true);
-          const light = layer.ints[particle * 2 + 1]!;
+          const light = layer.ints[particle * 2 + 1];
           bytes.setUint8(at + 50, light & 0xff);
           bytes.setUint8(at + 51, (light >> 16) & 0xff);
-          bytes.setUint32(at + 52, layer.ints[particle * 2]! >>> 0, true);
+          bytes.setUint32(at + 52, layer.ints[particle * 2] >>> 0, true);
           written++;
         }
       });

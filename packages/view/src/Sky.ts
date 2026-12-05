@@ -97,10 +97,10 @@ type Vertex = readonly [x: number, y: number, z: number, u?: number, v?: number,
 const f = Math.fround;
 
 /** Triangles of a fan, a list of quads, as vertices. */
-const fan = (vertices: ReadonlyArray<Vertex>) => vertices.slice(1, -1).flatMap((vertex, at) => [vertices[0]!, vertex, vertices[at + 2]!]);
+const fan = (vertices: ReadonlyArray<Vertex>) => vertices.slice(1, -1).flatMap((vertex, at) => [vertices[0], vertex, vertices[at + 2]]);
 const quads = (vertices: ReadonlyArray<Vertex>) => {
   const out: Array<Vertex> = [];
-  for (let at = 0; at + 4 <= vertices.length; at += 4) out.push(vertices[at]!, vertices[at + 1]!, vertices[at + 2]!, vertices[at]!, vertices[at + 2]!, vertices[at + 3]!);
+  for (let at = 0; at + 4 <= vertices.length; at += 4) out.push(vertices[at], vertices[at + 1], vertices[at + 2], vertices[at], vertices[at + 2], vertices[at + 3]);
   return out;
 };
 const pack = (vertices: ReadonlyArray<Vertex>) => {
@@ -150,14 +150,16 @@ const stars = (): Array<Vertex> => {
     const zRot = f(source.nextDouble() * f(Math.PI) * 2);
     // `Matrix3f.rotateTowards(-center, up)`: columns left, up, direction; then `rotateZ(-zRot)`.
     const length = Math.hypot(...center);
-    const dir = center.map((value) => -value / length) as [number, number, number];
-    let left = [1 * dir[2] - 0 * dir[1], 0 * dir[0] - 0 * dir[2], 0 * dir[1] - 1 * dir[0]];
+    const dir = center.map((value) => -value / length);
+    // up (0, 1, 0) cross direction.
+    let left = [dir[2], 0, -dir[0]];
     const leftLength = Math.hypot(...left);
     left = left.map((value) => value / leftLength);
-    const up = [dir[1] * left[2]! - dir[2] * left[1]!, dir[2] * left[0]! - dir[0] * left[2]!, dir[0] * left[1]! - dir[1] * left[0]!];
+    const up = [dir[1] * left[2] - dir[2] * left[1], dir[2] * left[0] - dir[0] * left[2], dir[0] * left[1] - dir[1] * left[0]];
     const c = Math.cos(-zRot), s = Math.sin(-zRot);
-    const column0 = left.map((value, axis) => value * c + up[axis]! * s), column1 = left.map((value, axis) => -value * s + up[axis]! * c);
-    const corner = (a: number, b: number): Vertex => [0, 1, 2].map((axis) => f(column0[axis]! * a + column1[axis]! * b + center[axis]!)) as unknown as Vertex;
+    const column0 = left.map((value, axis) => value * c + up[axis] * s), column1 = left.map((value, axis) => -value * s + up[axis] * c);
+    const at = (axis: number, a: number, b: number) => f(column0[axis] * a + column1[axis] * b + center[axis]);
+    const corner = (a: number, b: number): Vertex => [at(0, a, b), at(1, a, b), at(2, a, b)];
     out.push(corner(size, -size), corner(size, size), corner(-size, size), corner(-size, -size));
   }
   return out;
@@ -182,8 +184,8 @@ const endSky = (): Array<Vertex> => {
 /** Column-major 4 by 4 matrices. */
 type Matrix = ArrayLike<number>;
 const multiply = (a: Matrix, b: Matrix): Array<number> => {
-  const out = new Array<number>(16).fill(0);
-  for (let column = 0; column < 4; column++) for (let row = 0; row < 4; row++) for (let k = 0; k < 4; k++) out[column * 4 + row]! += a[k * 4 + row]! * b[column * 4 + k]!;
+  const out = Array.from({ length: 16 }, () => 0);
+  for (let column = 0; column < 4; column++) for (let row = 0; row < 4; row++) for (let k = 0; k < 4; k++) out[column * 4 + row] += a[k * 4 + row] * b[column * 4 + k];
   return out;
 };
 const rotateX = (angle: number): Matrix => [1, 0, 0, 0, 0, Math.cos(angle), Math.sin(angle), 0, 0, -Math.sin(angle), Math.cos(angle), 0, 0, 0, 0, 1];
@@ -204,7 +206,7 @@ export const celestials = Effect.fn("Sky.celestials")(function* (assets: Assets.
   }
   const end = yield* Assets.texture(assets, "minecraft:textures/environment/end_sky.png");
   if (end !== undefined) out.set("end_sky", end);
-  return out as ReadonlyMap<string, Png.Image>;
+  return out;
 });
 
 export interface Sky {
@@ -225,8 +227,8 @@ export const make = (gpu: Gpu, textures: ReadonlyMap<string, Png.Image>): Sky =>
     bottom: buffer(fan(skyDisc(-16))),
     sunrise: buffer(fan(sunriseFan())),
     // `buildCelestialQuad`, and the moon turned around (`buildMoonPhases`).
-    sun: buffer(quads(unit.map(([x, y, z], at): Vertex => [x, y, z, [0, 1, 1, 0][at]!, [0, 0, 1, 1][at]!]))),
-    moon: buffer(quads(unit.map(([x, y, z], at): Vertex => [x, y, z, [1, 0, 0, 1][at]!, [1, 1, 0, 0][at]!]))),
+    sun: buffer(quads(unit.map(([x, y, z], at): Vertex => [x, y, z, [0, 1, 1, 0][at], [0, 0, 1, 1][at]]))),
+    moon: buffer(quads(unit.map(([x, y, z], at): Vertex => [x, y, z, [1, 0, 0, 1][at], [1, 1, 0, 0][at]]))),
     stars: buffer(quads(stars())),
     end: buffer(quads(endSky())),
   };
@@ -252,6 +254,9 @@ export const make = (gpu: Gpu, textures: ReadonlyMap<string, Png.Image>): Sky =>
   const part = (name: string, shape: { readonly buffer: GPUBuffer; readonly count: number }, mode: number, blend: typeof translucent | typeof overlay | undefined, textureName = "sun", repeat = false) => {
     let found = parts.get(name);
     if (found === undefined) {
+      const picture = image(textureName);
+      // Without the texture (or the sun's) in the JAR, the part is not drawn.
+      if (picture === undefined) return undefined;
       const values = uniforms(gpu, { modelView: new Float32Array(16), modulator: new Float32Array(4) });
       const made = draw(gpu, {
         shader,
@@ -261,15 +266,16 @@ export const make = (gpu: Gpu, textures: ReadonlyMap<string, Png.Image>): Sky =>
         depth: false,
         constants: { mode },
         ...(blend === undefined ? {} : { blend }),
-        set: { globals, part: values, image: image(textureName)!, imageSampler: repeat ? repeatSampler : imageSampler },
+        set: { globals, part: values, image: picture, imageSampler: repeat ? repeatSampler : imageSampler },
       });
       parts.set(name, (found = { draw: made, part: values }));
     }
     return found;
   };
-  const set = (found: { readonly draw: Draw; readonly part: ReturnType<typeof uniforms> }, modelView: Matrix, modulator: ReadonlyArray<number>) => {
+  const set = (found: { readonly draw: Draw; readonly part: ReturnType<typeof uniforms> } | undefined, modelView: Matrix, modulator: ReadonlyArray<number>): ReadonlyArray<Draw> => {
+    if (found === undefined) return [];
     found.part.set({ modelView: Float32Array.from(modelView), modulator: new Float32Array(modulator) });
-    return found.draw;
+    return [found.draw];
   };
 
   return {
@@ -277,31 +283,31 @@ export const make = (gpu: Gpu, textures: ReadonlyMap<string, Png.Image>): Sky =>
       if ((sky.skybox !== "OVERWORLD" && sky.skybox !== "END") || textures.size === 0) return [];
       globals.set({ projection: Float32Array.from(projection), fogColor: new Float32Array(fog.color), skyEnd: fog.skyEnd });
       if (sky.skybox === "END") {
-        const out = [set(part("end", geometry.end, 4, translucent, "end_sky", true), viewRotation, [1, 1, 1, 1])];
+        const out = [...set(part("end", geometry.end, 4, translucent, "end_sky", true), viewRotation, [1, 1, 1, 1])];
         const [intensity = 0, xAngle = 0, yAngle = 0] = sky.endFlash ?? [];
         if (intensity > f(1e-5)) {
           // `renderEndFlash`: turned toward where the flash is, 100 up, 60 wide.
           const pose = multiply(multiply(viewRotation, rotateY((180 - yAngle) * degrees)), rotateX((-90 - xAngle) * degrees));
-          out.push(set(part("end flash", geometry.sun, 2, overlay, "end_flash"), multiply(multiply(pose, translate(0, 100, 0)), scale(60, 1, 60)), [intensity, intensity, intensity, intensity]));
+          out.push(...set(part("end flash", geometry.sun, 2, overlay, "end_flash"), multiply(multiply(pose, translate(0, 100, 0)), scale(60, 1, 60)), [intensity, intensity, intensity, intensity]));
         }
         return out;
       }
-      const out: Array<Draw> = [set(part("disc", geometry.top, 0, undefined), viewRotation, [...sky.skyColor, 1])];
+      const out: Array<Draw> = [...set(part("disc", geometry.top, 0, undefined), viewRotation, [...sky.skyColor, 1])];
       const [r = 0, g = 0, b = 0, alpha = 0] = sky.sunriseColor;
       if (alpha > f(0.001)) {
         const turn = sin(sky.sunAngle) < 0 ? 180 : 0;
         const pose = multiply(rotateX(90 * degrees), rotateZ((turn + 90) * degrees));
-        out.push(set(part("sunrise", geometry.sunrise, 1, translucent), multiply(multiply(viewRotation, pose), scale(1, 1, alpha)), [r, g, b, alpha]));
+        out.push(...set(part("sunrise", geometry.sunrise, 1, translucent), multiply(multiply(viewRotation, pose), scale(1, 1, alpha)), [r, g, b, alpha]));
       }
       const around = multiply(viewRotation, rotateY(-90 * degrees));
       const body = (angle: number, size: number) => multiply(multiply(multiply(around, rotateX(angle)), translate(0, 100, 0)), scale(size, 1, size));
-      out.push(set(part("sun", geometry.sun, 2, overlay), body(sky.sunAngle, 30), [1, 1, 1, sky.rainBrightness]));
-      out.push(set(part(sky.moon, geometry.moon, 2, overlay, sky.moon), body(sky.moonAngle, 20), [1, 1, 1, sky.rainBrightness]));
+      out.push(...set(part("sun", geometry.sun, 2, overlay), body(sky.sunAngle, 30), [1, 1, 1, sky.rainBrightness]));
+      out.push(...set(part(sky.moon, geometry.moon, 2, overlay, sky.moon), body(sky.moonAngle, 20), [1, 1, 1, sky.rainBrightness]));
       if (sky.starBrightness > 0) {
         const brightness = sky.starBrightness;
-        out.push(set(part("stars", geometry.stars, 3, overlay), multiply(around, rotateX(sky.starAngle)), [brightness, brightness, brightness, brightness]));
+        out.push(...set(part("stars", geometry.stars, 3, overlay), multiply(around, rotateX(sky.starAngle)), [brightness, brightness, brightness, brightness]));
       }
-      if (sky.darkDisc) out.push(set(part("dark", geometry.bottom, 0, undefined), multiply(viewRotation, translate(0, 12, 0)), [0, 0, 0, 1]));
+      if (sky.darkDisc) out.push(...set(part("dark", geometry.bottom, 0, undefined), multiply(viewRotation, translate(0, 12, 0)), [0, 0, 0, 1]));
       return out;
     },
   };

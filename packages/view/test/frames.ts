@@ -34,7 +34,7 @@ export const encode = ({ width, height, pixels }: Image) => {
   const raw = new Uint8Array(height * (width * 4 + 1));
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
-      const pixel = pixels[y * width + x]!, at = y * (width * 4 + 1) + 1 + x * 4;
+      const pixel = pixels[y * width + x], at = y * (width * 4 + 1) + 1 + x * 4;
       raw.set([(pixel >>> 16) & 0xff, (pixel >>> 8) & 0xff, pixel & 0xff, pixel >>> 24], at);
     }
   }
@@ -59,12 +59,12 @@ export interface Comparison {
 /** Compares the browser's frame (transparent where it drew nothing) with the client's screenshot. */
 export const compare = (client: Image, browser: Image): Comparison => {
   const { width, height } = browser;
-  const drawn = (x: number, y: number) => x >= 0 && y >= 0 && x < width && y < height && browser.pixels[y * width + x]! >>> 24 === 0xff;
+  const drawn = (x: number, y: number) => x >= 0 && y >= 0 && x < width && y < height && browser.pixels[y * width + x] >>> 24 === 0xff;
   const side = new Uint32Array(width * 3 * height);
   let covered = 0, off = 0, total = 0, outline = 0, outlineOff = 0;
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
-      const theirs = client.pixels[y * width + x]!, mine = browser.pixels[y * width + x]!;
+      const theirs = client.pixels[y * width + x], mine = browser.pixels[y * width + x];
       side[y * width * 3 + x] = theirs;
       side[y * width * 3 + width + x] = mine;
       if (!drawn(x, y)) continue;
@@ -91,8 +91,8 @@ export const compare = (client: Image, browser: Image): Comparison => {
 export const browserFrame = (entry: string, window: { readonly width: number; readonly height: number }, routes: Readonly<Record<string, () => Response>>) =>
   Effect.gen(function* () {
     const build = yield* Effect.promise(() => Bun.build({ entrypoints: [entry], target: "browser", format: "esm" }));
-    if (!build.success) return yield* Effect.die(new Error(build.logs.join("\n")));
-    const script = yield* Effect.promise(() => build.outputs[0]!.text());
+    if (!build.success) return yield* Effect.die(new Error(build.logs.map((log) => log.message).join("\n")));
+    const script = yield* Effect.promise(() => build.outputs[0].text());
     const file = Bun.file(jar);
     const server = yield* Effect.acquireRelease(
       Effect.sync(() => Bun.serve({
@@ -107,7 +107,7 @@ export const browserFrame = (entry: string, window: { readonly width: number; re
           return new Response(null, { status: 404 });
         },
       })),
-      (server) => Effect.sync(() => server.stop(true)),
+      (server) => Effect.promise(() => server.stop(true)),
     );
     const browser = yield* Effect.acquireRelease(
       Effect.promise(() => chromium.launch({ executablePath: chrome, headless: true, args: ["--enable-unsafe-webgpu", "--ignore-gpu-blocklist"] })),

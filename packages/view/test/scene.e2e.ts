@@ -10,7 +10,7 @@ import { defaultServer } from "@minekube/cli/dev";
 import { rcon } from "@minekube/cli/rcon";
 import { readProperties } from "@minekube/cli/server";
 import { expect, test } from "bun:test";
-import { Console, Effect, FileSystem, Path, Schedule } from "effect";
+import { Console, Effect, FileSystem, Layer, Path, Schedule } from "effect";
 import type * as BlockState from "../src/BlockState.ts";
 import * as Png from "../src/Png.ts";
 import { client, daemon } from "./client.ts";
@@ -88,4 +88,4 @@ test.skipIf(!hasChrome)("the browser draws the client's frame of blocks in dayli
     expect(covered).toBeGreaterThan(50_000);
     expect(off / covered).toBeLessThan(0.005);
     expect(mean).toBeLessThan(0.5);
-  }).pipe(Effect.provide(daemon), Effect.provide(BunServices.layer))), 360_000);
+  }).pipe(Effect.provide(daemon.pipe(Layer.provideMerge(BunServices.layer))))), 360_000);

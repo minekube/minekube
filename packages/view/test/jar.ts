@@ -31,6 +31,6 @@ export const loadAssets = Effect.gen(function* () {
   const sha1 = new Bun.CryptoHasher("sha1").update(yield* Effect.promise(() => Bun.file(jar).bytes())).digest("hex");
   const bytes = yield* Mojang.download({ version: "26.3", url: server.url, sha1, size: server.size });
   const assets = yield* Assets.read(yield* Zip.open(bytes), "26.3");
-  server.stop();
+  yield* Effect.promise(server.stop);
   return { assets, requests: server.requests(), headers: server.headers };
 }).pipe(Effect.provide(FetchHttpClient.layer));

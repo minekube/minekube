@@ -2,6 +2,7 @@ import { Jvm } from "@minekube/client";
 import { Effect, Exit, Scope } from "effect";
 import * as World from "../src/World.ts";
 import type * as Environment from "../src/Environment.ts";
+import { ByteBuffer, type Bytes, classOf, field, fresh, instance, method, number, superOf, weakMap } from "./jdk.ts";
 
 // Entities and block entities as the client draws them, for the camera (`camera.ts`). Each tick the
 // client's own renderers extract a render state (`extractEntity`, `tryExtractRenderState`) and
@@ -45,34 +46,16 @@ const OverlayTexture = Java.type("net.minecraft.client.renderer.texture.OverlayT
 const Lighting = Java.type("com.mojang.blaze3d.platform.Lighting");
 const CardinalLightingType = Java.type("net.minecraft.world.level.CardinalLighting$Type");
 
-/**
- * What the client keeps private but draws with: the texture of a render type, the pixels of the
- * overlay texture, the light directions. Read through reflection, field by its name in the client.
- */
-interface Reflected {
-  getDeclaredField(name: string): { setAccessible(on: boolean): void; get(target: unknown): unknown; set(target: unknown, value: unknown): void };
-  getDeclaredMethod(name: string): { setAccessible(on: boolean): void; invoke(target: unknown): unknown };
-  getDeclaredConstructor(): { setAccessible(on: boolean): void; newInstance(): unknown };
-}
-const field = (type: { readonly class: unknown }, name: string) => {
-  const found = (type.class as Reflected).getDeclaredField(name);
-  found.setAccessible(true);
-  return found;
-};
-const classOf = (value: unknown) => ({ class: (value as { getClass(): unknown }).getClass() });
-const method = (type: { readonly class: unknown }, name: string) => {
-  const found = (type.class as Reflected).getDeclaredMethod(name);
-  found.setAccessible(true);
-  return found;
-};
-
-/** The JDK's `ByteBuffer`, which the generated types leave opaque. */
-interface Bytes {
-  get(index: number): number;
-  getFloat(index: number): number;
-  getShort(index: number): number;
-  limit(): number;
-}
+// What the client keeps private but draws with (the texture of a render type, the pixels of the
+// overlay texture, the light directions) is read through reflection, field by its name in the client.
+const JavaMap = Java.type("java.util.Map");
+const Vector3fc = Java.type("org.joml.Vector3fc");
+const LayeringTransform = Java.type("net.minecraft.client.renderer.rendertype.LayeringTransform");
+const FeatureRendererMap = Java.type("net.minecraft.client.renderer.feature.FeatureRendererMap");
+const SubmitNode = Java.type("net.minecraft.client.renderer.feature.submit.SubmitNode");
+const VertexFormat = Java.type("com.mojang.renderpearl.api.vertex.VertexFormat");
+const BufferResult = Java.type("com.mojang.blaze3d.vertex.ByteBufferBuilder$Result");
+const StandaloneBackground = Java.type("net.minecraft.client.renderer.feature.TextFeatureRenderer$Content$StandaloneBackground");
 
 /**
  * A vertex as the client wrote it into a buffer: position, texture coordinates, color, overlay and
@@ -127,9 +110,6 @@ const setupOverlay = field(RenderSetup, "useOverlay");
 const setupLayering = field(RenderSetup, "layeringTransform");
 const setupTextureTransform = field(RenderSetup, "textureTransform");
 const TextureTransform = Java.type("net.minecraft.client.renderer.rendertype.TextureTransform");
-/** A map that forgets a key once nothing else holds it; the JDK's, which the generated types leave out. */
-const WeakHashMap = (Java.type as unknown as (name: string) => new () => $java.util.Map<unknown, unknown>)("java.util.WeakHashMap");
-const FoilType = Java.type("net.minecraft.client.renderer.item.ItemStackRenderState$FoilType");
 const projectionType = field(RenderSystem, "projectionType");
 
 /** A vertex as the client writes it into a `VertexConsumer`. */
@@ -150,22 +130,22 @@ interface Vertex {
 const recorder = (() => {
   let out: Array<Vertex> = [];
   let self: unknown;
-  const last = () => out[out.length - 1]!;
+  const last = () => out[out.length - 1];
   const Recorder = Java.extend(VertexConsumer, {
     addVertex: (...args: Array<unknown>) => {
       // `addVertex(x, y, z, color, u, v, overlay, light, nx, ny, nz)`, or a position, after a pose
       // that is the identity here.
       if (args.length === 11) {
-        const [x, y, z, color, u, v] = args as Array<number>;
-        out.push({ x: x!, y: y!, z: z!, color: color!, u: u!, v: v! });
+        const [x, y, z, color, u, v] = args.map((arg) => number(arg, "a vertex"));
+        out.push({ x, y, z, color, u, v });
         return;
       }
-      const [x, y, z] = args.slice(-3) as Array<number>;
-      out.push({ x: x!, y: y!, z: z!, color: -1, u: 0, v: 0 });
+      const [x, y, z] = args.slice(-3).map((arg) => number(arg, "a vertex"));
+      out.push({ x, y, z, color: -1, u: 0, v: 0 });
       return self;
     },
     setColor: (...args: Array<number>) => {
-      last().color = args.length === 1 ? args[0]! : ((args[3]! << 24) | (args[0]! << 16) | (args[1]! << 8) | args[2]!);
+      last().color = args.length === 1 ? args[0] : ((args[3] << 24) | (args[0] << 16) | (args[1] << 8) | args[2]);
       return self;
     },
     setUv: (u: number, v: number) => {
@@ -205,7 +185,7 @@ const quadInstance = new QuadInstance();
 export const lights = (level: $net.minecraft.client.multiplayer.ClientLevel): Environment.Lights => {
   const nether = level.dimensionType().cardinalLightType() === CardinalLightingType.NETHER;
   const read = (name: string) => {
-    const vector = field(Lighting, `${nether ? "NETHER_" : ""}${name}`).get(null) as $org.joml.Vector3fc;
+    const vector = instance(Vector3fc, field(Lighting, `${nether ? "NETHER_" : ""}${name}`).get(null), `Lighting.${name}`);
     return [vector.x(), vector.y(), vector.z()] as const;
   };
   return { light0: read("DIFFUSE_LIGHT_0"), light1: read("DIFFUSE_LIGHT_1") };
@@ -251,7 +231,7 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
   const dispatcher = minecraft.getEntityRenderDispatcher();
   const blockDispatcher = minecraft.getBlockEntityRenderDispatcher();
   const storage = new SubmitNodeStorage();
-  const overlayPixels = (field(OverlayTexture, "texture").get(minecraft.gameRenderer.overlayTexture()) as $net.minecraft.client.renderer.texture.DynamicTexture).getPixels();
+  const overlayPixels = instance(DynamicTexture, field(OverlayTexture, "texture").get(minecraft.gameRenderer.overlayTexture()), "OverlayTexture.texture").getPixels();
 
   let models = new Map<unknown, Known>();
   /**
@@ -260,7 +240,7 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
    * are remembered weakly, so those can go.
    */
   let renderTypes = new Map<string, number>();
-  let renderTypesSeen = new WeakHashMap() as $java.util.Map<unknown, number>;
+  let renderTypesSeen = weakMap<unknown, number>();
   let newModels: Array<World.Model> = [];
   let newRenderTypes: Array<World.RenderType> = [];
   let newTextures: Array<World.Texture> = [];
@@ -286,13 +266,13 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
       if (found !== undefined) return found;
       const cut = path.lastIndexOf("/");
       const parent = path === "" ? -1 : at(path.slice(0, cut));
-      const part = parent === -1 ? root : parts[parent]!.part.getChild(path.slice(cut + 1));
+      const part = parent === -1 ? root : parts[parent].part.getChild(path.slice(cut + 1));
       parts.push({ part, parent, initial: pose(part.getInitialPose()), faces: [] });
       byPath.set(path, parts.length - 1);
       return parts.length - 1;
     };
     root.visit(new PoseStack(), (_pose: unknown, path: string, _index: number, cube: $net.minecraft.client.model.geom.ModelPart$Cube) => {
-      const faces = parts[at(path)]!.faces;
+      const faces = parts[at(path)].faces;
       for (const polygon of cube.polygons) {
         const normal = polygon.normal();
         faces.push(normal.x(), normal.y(), normal.z());
@@ -308,11 +288,11 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
   };
 
   /** The texture a render type draws with (`Sampler0`), by name. */
-  const textureNames = new WeakHashMap() as $java.util.Map<unknown, string>;
+  const textureNames = weakMap<unknown, string>();
   const textureName = (type: $net.minecraft.client.renderer.rendertype.RenderType) => {
     let name = textureNames.get(type);
     if (name !== null && name !== undefined) return name;
-    const binding = (setupTextures.get(renderSetup.get(type)) as $java.util.Map<string, unknown>).get("Sampler0");
+    const binding: unknown = instance(JavaMap, setupTextures.get(renderSetup.get(type)), "RenderSetup.textures").get("Sampler0");
     name = binding === null || binding === undefined ? "" : String(field(classOf(binding), "location").get(binding));
     textureNames.put(type, name);
     return name;
@@ -323,24 +303,28 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
    * offset of a swirl), or nothing when it has the default one.
    */
   const textureMatrix = (type: $net.minecraft.client.renderer.rendertype.RenderType) => {
-    const transform = setupTextureTransform.get(renderSetup.get(type)) as $net.minecraft.client.renderer.rendertype.TextureTransform;
+    const transform = instance(TextureTransform, setupTextureTransform.get(renderSetup.get(type)), "RenderSetup.textureTransform");
     return transform === TextureTransform.DEFAULT_TEXTURING ? undefined : matrix4(transform.createMatrix());
   };
-  const location = (binding: unknown) => (binding === null || binding === undefined ? null : field(classOf(binding), "location").get(binding) as $net.minecraft.resources.Identifier);
+  const location = (binding: unknown) => {
+    const found = binding === null || binding === undefined ? null : field(classOf(binding), "location").get(binding);
+    return found === null ? null : instance(Identifier, found, "a texture binding's location");
+  };
 
   const renderType = (type: $net.minecraft.client.renderer.rendertype.RenderType): number => {
     const seen = renderTypesSeen.get(type);
     if (seen !== null && seen !== undefined) return seen;
     const setup = renderSetup.get(type);
-    const textures = setupTextures.get(setup) as $java.util.Map<string, unknown>;
-    const binding = textures.get("Sampler0");
+    const textures = instance(JavaMap, setupTextures.get(setup), "RenderSetup.textures");
+    const binding: unknown = textures.get("Sampler0");
     const pipeline = type.pipeline();
     const defines = pipeline.getShaderDefines();
     const target = pipeline.getColorTargetStates().get(0);
-    const blend = target === null ? undefined : target.blendFunction().orElse(null as never);
+    const blendFunction = target === null ? undefined : target.blendFunction();
+    const blend = blendFunction?.isPresent() === true ? blendFunction.get() : undefined;
     const depth = pipeline.getDepthStencilState();
     // The layering transform works on the model-view matrix of the world, a perspective one.
-    const modifier = (setupLayering.get(setup) as $net.minecraft.client.renderer.rendertype.LayeringTransform).getModifier();
+    const modifier = instance(LayeringTransform, setupLayering.get(setup), "RenderSetup.layeringTransform").getModifier();
     const layering = new Matrix4f();
     if (modifier !== null) {
       const before = projectionType.get(null);
@@ -385,9 +369,9 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
       // A texture the client made, a downloaded skin say, is not in the JAR: its pixels go along.
       const made = texture === null ? null : minecraft.getTextureManager().getTexture(texture);
       if (made instanceof DynamicTexture) {
-        const image = (made as $net.minecraft.client.renderer.texture.DynamicTexture).getPixels();
+        const image = (made).getPixels();
         if (image !== null) {
-          newTextures.push({ name: String(texture), width: image.getWidth(), height: image.getHeight(), pixels: new Uint8Array(new Uint32Array([...image.getPixels()]).buffer) });
+          newTextures.push({ name: String(texture), width: image.getWidth(), height: image.getHeight(), pixels: new Uint8Array(new Uint32Array(image.getPixels()).buffer) });
         }
       }
     }
@@ -456,8 +440,8 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
     const buffer = Effect.runSync(Jvm.acquire(device, (gpu) => gpu.createBuffer(() => "view-camera glyphs", 9, width * height * size)).pipe(Scope.provide(scope)));
     const copied = Effect.scoped(Effect.gen(function* () {
       const view = yield* Effect.acquireRelease(Effect.sync(() => buffer.map(true, false)), (mapped) => Effect.sync(() => mapped.close()));
-      // The generated types leave the JDK's `ByteBuffer` opaque; `get(index)` reads one byte.
-      const data = view.data() as unknown as { get(index: number): number };
+      // `get(index)` reads one byte.
+      const data = instance(ByteBuffer, view.data(), "a mapped GPU buffer's data");
       const pixels = new Uint32Array(width * height);
       for (let at = 0; at < pixels.length; at++) {
         const byte = (offset: number) => data.get(at * size + offset) & 0xff;
@@ -488,7 +472,7 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
       const vertices = recorder.record(() => renderable.render(recorder.matrix, recorder.consumer, submit.lightCoords(), false));
       for (let at = 0; at + 4 <= vertices.length; at += 4) {
         const quad = vertices.slice(at, at + 4);
-        const group = { renderType: number, sprite: page, tintIndex: -1, emission: 0, color: quad[0]!.color };
+        const group = { renderType: number, sprite: page, tintIndex: -1, emission: 0, color: quad[0].color };
         const key = JSON.stringify(group);
         let found = groups.get(key);
         if (found === undefined) groups.set(key, (found = { ...group, faces: [] }));
@@ -501,7 +485,7 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
     };
     const content = submit.content();
     if (content instanceof TextContent) {
-      const line = content as $net.minecraft.client.renderer.feature.TextFeatureRenderer$Content$Text;
+      const line = content;
       if (line.outlineColor() === 0) {
         font.prepareText(line.string(), line.x(), line.y(), line.color(), line.dropShadow(), false, line.backgroundColor()).visit(visitor);
       } else {
@@ -513,8 +497,8 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
         mode = DisplayMode.POLYGON_OFFSET;
         over.visit(visitor);
       }
-    } else {
-      const background = content as $net.minecraft.client.renderer.feature.TextFeatureRenderer$Content$StandaloneBackground;
+    } else if (content instanceof StandaloneBackground) {
+      const background = content;
       visitor.acceptRenderable(font.prepareBackground(background.x0(), background.y0(), background.x1(), background.y1(), background.color()));
     }
     const list = [...groups.values()];
@@ -543,8 +527,8 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
   const drawFormat = field(StagedDraw, "format");
   const drawTopology = field(StagedDraw, "primitiveTopology");
   const drawSlices = field(StagedDraw, "vertexBufferSlices");
-  const freeDraw = method(StagedDraw, "freeVertexData");
-  const finishLast = method(StagedVertexBuffer, "finishLastVertexBuilder");
+  const freeDraw = method(StagedDraw, "freeVertexData", 0);
+  const finishLast = method(StagedVertexBuffer, "finishLastVertexBuilder", 0);
   const drawTypes = new Map<unknown, $net.minecraft.client.renderer.rendertype.RenderType>();
   let lastRenderType: ReturnType<typeof field> | undefined;
   let staged: $net.minecraft.client.renderer.StagedVertexBuffer;
@@ -552,8 +536,8 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
     getVertexBuilder: (draw: unknown) => {
       const group = currentGroup.get(preparing);
       lastRenderType ??= field(classOf(group), "lastRenderType");
-      drawTypes.set(draw, lastRenderType.get(group) as $net.minecraft.client.renderer.rendertype.RenderType);
-      return (Java as unknown as { super(of: unknown): $net.minecraft.client.renderer.StagedVertexBuffer }).super(staged).getVertexBuilder(draw as $net.minecraft.client.renderer.StagedVertexBuffer$Draw);
+      drawTypes.set(draw, instance(RenderType, lastRenderType.get(group), "a group's lastRenderType"));
+      return superOf(staged).getVertexBuilder(instance(StagedDraw, draw, "a draw of StagedVertexBuffer"));
     },
     requestIndexCount: () => {},
   });
@@ -570,19 +554,14 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
     staged,
   );
   const liveRenderers = field(FeatureRenderDispatcher, "featureRenderers");
-  const renderers = new Map<unknown, unknown>();
-  const rendererFor = (type: unknown) => {
+  const renderers = new Map<unknown, $net.minecraft.client.renderer.feature.RenderTypeFeatureRenderer | undefined>();
+  const rendererFor = (type: $net.minecraft.client.renderer.feature.FeatureRendererType) => {
     if (renderers.has(type)) return renderers.get(type);
-    const live = liveRenderers.get(minecraft.gameRenderer.featureRenderDispatcher()) as $net.minecraft.client.renderer.feature.FeatureRendererMap;
-    const found = live.get(type as $net.minecraft.client.renderer.feature.FeatureRendererType<any>);
-    let fresh: unknown;
-    if (found instanceof RenderTypeFeatureRenderer) {
-      const constructor = (classOf(found).class as Reflected).getDeclaredConstructor();
-      constructor.setAccessible(true);
-      fresh = constructor.newInstance();
-    }
-    renderers.set(type, fresh);
-    return fresh;
+    const live = instance(FeatureRendererMap, liveRenderers.get(minecraft.gameRenderer.featureRenderDispatcher()), "FeatureRenderDispatcher.featureRenderers");
+    const found = live.get(type);
+    const made = found instanceof RenderTypeFeatureRenderer ? instance(RenderTypeFeatureRenderer, fresh(found), "a fresh feature renderer") : undefined;
+    renderers.set(type, made);
+    return made;
   };
 
   /** Where each sprite of an atlas is, to find the sprite a texture coordinate falls in. */
@@ -591,8 +570,11 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
     let sprites = atlases.get(atlas);
     if (sprites === undefined) {
       const texture = minecraft.getTextureManager().getTexture(Identifier.parse(atlas));
-      const byName = texture instanceof TextureAtlas ? (field(TextureAtlas, "texturesByName").get(texture) as $java.util.Map<unknown, $net.minecraft.client.renderer.texture.TextureAtlasSprite>) : null;
-      sprites = byName === null ? [] : [...byName.values()].map((sprite) => [sprite.getU0(), sprite.getV0(), sprite.getU1(), sprite.getV1(), String(sprite.contents().name())] as const);
+      const byName = texture instanceof TextureAtlas ? instance(JavaMap, field(TextureAtlas, "texturesByName").get(texture), "TextureAtlas.texturesByName") : null;
+      sprites = byName === null ? [] : [...byName.values()].map((value) => {
+        const sprite = instance(TextureAtlasSprite, value, "a sprite of TextureAtlas.texturesByName");
+        return [sprite.getU0(), sprite.getV0(), sprite.getU1(), sprite.getV1(), String(sprite.contents().name())] as const;
+      });
       atlases.set(atlas, sprites);
     }
     return sprites.find(([u0, v0, u1, v1]) => u >= u0 && u <= u1 && v >= v0 && v <= v1);
@@ -600,7 +582,7 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
 
   /** What the client's feature renderer writes for `node`, as quads by render type and sprite. */
   const feature = (node: $net.minecraft.client.renderer.feature.submit.SubmitNode): Array<World.Geometry> => {
-    const renderer = rendererFor(node.featureType()) as $net.minecraft.client.renderer.feature.RenderTypeFeatureRenderer<any> | undefined;
+    const renderer = rendererFor(node.featureType());
     if (renderer === undefined) return [];
     preparing = renderer;
     drawTypes.clear();
@@ -608,23 +590,24 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
     renderer.prepareGroup(context, JavaList.of(node), true);
     finishLast.invoke(staged);
     const out = new Map<string, { renderType: number; sprite?: string; vertices: Array<Written> }>();
-    for (const group of groupsOf.get(renderer) as $java.util.List<unknown>) {
-      for (const draw of field(classOf(group), "draws").get(group) as $java.util.List<unknown>) {
+    for (const group of instance(JavaList, groupsOf.get(renderer), "RenderTypeFeatureRenderer.groups")) {
+      for (const draw of instance(JavaList, field(classOf(group), "draws").get(group), "a group's draws")) {
         const type = drawTypes.get(draw);
-        const format = drawFormat.get(draw) as $com.mojang.renderpearl.api.vertex.VertexFormat;
+        const format = instance(VertexFormat, drawFormat.get(draw), "a draw's format");
         const topology = drawTopology.get(draw);
         if (type === undefined || type.isOutline()) continue;
         const written: Array<Written> = [];
-        for (const slice of drawSlices.get(draw) as $java.util.List<$com.mojang.blaze3d.vertex.ByteBufferBuilder$Result>) {
-          written.push(...decode(slice.byteBuffer() as unknown as Bytes, format));
+        for (const value of instance(JavaList, drawSlices.get(draw), "a draw's vertexBufferSlices")) {
+          const slice = instance(BufferResult, value, "a vertex buffer slice");
+          written.push(...decode(instance(ByteBuffer, slice.byteBuffer(), "a slice's bytes"), format));
         }
         // Triangles become quads whose last corners are one; a strip's every other one turns around.
         const quads: Array<Written> = [];
         if (topology === PrimitiveTopology.QUADS) quads.push(...written);
-        else if (topology === PrimitiveTopology.TRIANGLES) for (let at = 0; at + 3 <= written.length; at += 3) quads.push(written[at]!, written[at + 1]!, written[at + 2]!, written[at + 2]!);
+        else if (topology === PrimitiveTopology.TRIANGLES) for (let at = 0; at + 3 <= written.length; at += 3) quads.push(written[at], written[at + 1], written[at + 2], written[at + 2]);
         else if (topology === PrimitiveTopology.TRIANGLE_STRIP) {
           for (let at = 0; at + 3 <= written.length; at++) {
-            const [a, b, c] = [written[at]!, written[at + 1]!, written[at + 2]!];
+            const [a, b, c] = [written[at], written[at + 1], written[at + 2]];
             // As OpenGL draws a strip: the last corner gives the triangle its flat color.
             const flat = (vertex: Written) => ({ ...vertex, color: c.color, light: c.light });
             quads.push(...(at % 2 === 0 ? [a, b, c, c] : [b, a, c, c]).map(flat));
@@ -678,10 +661,10 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
     const out: Array<World.Submit> = [];
     const meshSubmits: Array<World.MeshSubmit> = [];
     const geometry: Array<World.Geometry> = [];
-    storage.drainPhases((phase: $net.minecraft.client.renderer.feature.phase.FeatureRenderPhase<any>) =>
+    storage.drainPhases((phase: $net.minecraft.client.renderer.feature.phase.FeatureRenderPhase) =>
       phase.sortInto((node: unknown) => {
         if (node instanceof ItemSubmit) {
-          const submit = node as $net.minecraft.client.renderer.feature.ItemFeatureRenderer$Submit;
+          const submit = node;
           if (submit.outlineColor() !== 0) return;
           const list = [...submit.quads()];
           // With the glint over it: `SPECIAL` (compass, clock) places it by the quad's position (`GLINT_SPECIAL`).
@@ -701,7 +684,7 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
           return;
         }
         if (node instanceof TextSubmit) {
-          const submit = node as $net.minecraft.client.renderer.feature.TextFeatureRenderer$Submit;
+          const submit = node;
           meshSubmits.push({
             mesh: text(submit),
             pose: matrix4(submit.pose()),
@@ -714,7 +697,7 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
           return;
         }
         if (node instanceof BlockSubmit) {
-          const submit = node as $net.minecraft.client.renderer.feature.BlockModelFeatureRenderer$Submit;
+          const submit = node;
           if (submit.renderType().isOutline() || submit.sheetedDecalPose() !== null) return;
           // `BlockModelFeatureRenderer.putPartQuads`: each part's quads by direction, then the rest.
           const list: Array<$net.minecraft.client.resources.model.geometry.BakedQuad> = [];
@@ -734,10 +717,10 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
           return;
         }
         if (!(node instanceof ModelSubmit)) {
-          geometry.push(...feature(node as $net.minecraft.client.renderer.feature.submit.SubmitNode));
+          geometry.push(...feature(instance(SubmitNode, node, "a submit node")));
           return;
         }
-        const submit = node as $net.minecraft.client.renderer.feature.ModelFeatureRenderer$Submit<any>;
+        const submit = node;
         const type = submit.renderType();
         if (type.isOutline() || submit.sheetedDecalPose() !== null) return;
         const target = submit.model();
@@ -757,7 +740,7 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
           model: known.number,
           renderType: renderType(type),
           ...(matrix === undefined ? {} : { textureMatrix: matrix }),
-          ...(mapping instanceof TextureAtlasSprite ? { sprite: String((mapping as $net.minecraft.client.renderer.texture.TextureAtlasSprite).contents().name()) } : {}),
+          ...(mapping instanceof TextureAtlasSprite ? { sprite: String((mapping).contents().name()) } : {}),
           pose: matrix4(submit.pose().pose()),
           normal: matrix3(submit.pose().normal()),
           light: submit.lightCoords(),
@@ -850,7 +833,7 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
     clear: () => {
       models = new Map();
       renderTypes = new Map();
-      renderTypesSeen = new WeakHashMap() as $java.util.Map<unknown, number>;
+      renderTypesSeen = weakMap<unknown, number>();
       newModels = [];
       newRenderTypes = [];
       meshes = new Map();

@@ -2,7 +2,7 @@ import { prepareShader } from "@vgpu/wgsl/prepare";
 import { Data, Effect, type Scope } from "effect";
 import { type Draw, draw, frameLoop, type Gpu, init, sampler, surface, texture, uniforms } from "vgpu";
 import type * as Animation from "./Animation.ts";
-import type * as Atlas from "./Atlas.ts";
+import * as Atlas from "./Atlas.ts";
 import * as Clouds from "./Clouds.ts";
 import * as Entities from "./Entities.ts";
 import * as Environment from "./Environment.ts";
@@ -313,9 +313,18 @@ const drawable = (type: World.RenderType) => {
   return false;
 };
 
-/** WebGPU's name of a client `BlendFactor`, `BlendOp` or `CompareOp`. */
-const blendFactor = (name: string) => (name === "SRC_ALPHA_SATURATE" ? "src-alpha-saturated" : name.toLowerCase().replaceAll("_", "-").replace("constant-color", "constant")) as GPUBlendFactor;
-const blendOperation = (name: string) => name.toLowerCase().replaceAll("_", "-") as GPUBlendOperation;
+/** WebGPU's name of a client `BlendFactor`, `BlendOp` or `CompareOp`. WebGPU has one blend constant, the color. */
+const blendFactors: Readonly<Record<string, GPUBlendFactor>> = {
+  ZERO: "zero", ONE: "one", SRC_COLOR: "src", ONE_MINUS_SRC_COLOR: "one-minus-src", DST_COLOR: "dst", ONE_MINUS_DST_COLOR: "one-minus-dst",
+  SRC_ALPHA: "src-alpha", ONE_MINUS_SRC_ALPHA: "one-minus-src-alpha", DST_ALPHA: "dst-alpha", ONE_MINUS_DST_ALPHA: "one-minus-dst-alpha",
+  SRC_ALPHA_SATURATE: "src-alpha-saturated", CONSTANT_COLOR: "constant", ONE_MINUS_CONSTANT_COLOR: "one-minus-constant",
+  CONSTANT_ALPHA: "constant", ONE_MINUS_CONSTANT_ALPHA: "one-minus-constant",
+};
+const blendFactor = (name: string) => blendFactors[name] ?? "one";
+const blendOperations: Readonly<Record<string, GPUBlendOperation>> = {
+  ADD: "add", SUBTRACT: "subtract", REVERSE_SUBTRACT: "reverse-subtract", MIN: "min", MAX: "max",
+};
+const blendOperation = (name: string) => blendOperations[name] ?? "add";
 const compare: Readonly<Record<string, GPUCompareFunction>> = {
   ALWAYS_PASS: "always", LESS_THAN: "less", LESS_THAN_OR_EQUAL: "less-equal", EQUAL: "equal", NOT_EQUAL: "not-equal",
   GREATER_THAN_OR_EQUAL: "greater-equal", GREATER_THAN: "greater", NEVER_PASS: "never",
@@ -371,20 +380,20 @@ export const rotation = (yawDegrees: number, pitchDegrees: number): ReadonlyArra
  */
 export const frustum = (view: View) => {
   const p = view.projection, r = view.viewRotation;
-  const m = new Array<number>(16).fill(0);
-  for (let column = 0; column < 4; column++) for (let row = 0; row < 4; row++) for (let k = 0; k < 4; k++) m[column * 4 + row]! += p[k * 4 + row]! * r[column * 4 + k]!;
-  const row = (index: number) => [m[index]!, m[4 + index]!, m[8 + index]!, m[12 + index]!];
+  const m = Array.from({ length: 16 }, () => 0);
+  for (let column = 0; column < 4; column++) for (let row = 0; row < 4; row++) for (let k = 0; k < 4; k++) m[column * 4 + row] += p[k * 4 + row] * r[column * 4 + k];
+  const row = (index: number) => [m[index], m[4 + index], m[8 + index], m[12 + index]];
   const [x, y, w] = [row(0), row(1), row(3)];
-  const planes = [[1, x], [-1, x], [1, y], [-1, y]].map(([sign, axis]) => w.map((value, at) => value + (sign as number) * (axis as Array<number>)[at]!));
+  const planes = ([[1, x], [-1, x], [1, y], [-1, y]] as const).map(([sign, axis]) => w.map((value, at) => value + sign * axis[at]));
   return (origin: readonly [number, number, number], eye: readonly [number, number, number]) => {
-    const min = [0, 1, 2].map((axis) => origin[axis]! - 1 - eye[axis]!), max = min.map((value) => value + 18);
-    return planes.every(([a, b, c, d]) => a! * (a! > 0 ? max[0]! : min[0]!) + b! * (b! > 0 ? max[1]! : min[1]!) + c! * (c! > 0 ? max[2]! : min[2]!) + d! >= 0);
+    const min = [0, 1, 2].map((axis) => origin[axis] - 1 - eye[axis]), max = min.map((value) => value + 18);
+    return planes.every(([a, b, c, d]) => a * (a > 0 ? max[0] : min[0]) + b * (b > 0 ? max[1] : min[1]) + c * (c > 0 ? max[2] : min[2]) + d >= 0);
   };
 };
 
-const buffer = (gpu: Gpu, data: ArrayBuffer | ArrayBufferView, usage: number) => {
+const buffer = (gpu: Gpu, data: ArrayBuffer | ArrayBufferView<ArrayBuffer>, usage: number) => {
   const created = gpu.gpu.createBuffer({ size: Math.max(16, Math.ceil(data.byteLength / 4) * 4), usage: usage | GPUBufferUsage.COPY_DST });
-  if (data.byteLength > 0) gpu.gpu.queue.writeBuffer(created, 0, data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer as ArrayBuffer, data.byteOffset, data.byteLength));
+  if (data.byteLength > 0) gpu.gpu.queue.writeBuffer(created, 0, data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
   return created;
 };
 
@@ -502,7 +511,7 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
   });
   atlas.levels.forEach((pixels, level) => {
     const width = Math.max(1, atlas.width >> level), height = Math.max(1, atlas.height >> level);
-    gpu.gpu.queue.writeTexture({ texture: atlasTexture.gpu, mipLevel: level }, pixels as Uint8Array<ArrayBuffer>, { bytesPerRow: width * 4 }, [width, height]);
+    gpu.gpu.queue.writeTexture({ texture: atlasTexture.gpu, mipLevel: level }, pixels, { bytesPerRow: width * 4 }, [width, height]);
   });
   // Animated sprites, as `SpriteContents.AnimationState.drawToAtlas` draws them into every mip level:
   // the frame, or two mixed for interpolating ones, with the border `Atlas.stitch` draws.
@@ -514,7 +523,7 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
     const key = `${phase.frame} ${phase.next} ${phase.progress}`;
     if (showing.get(sprite) === key) return;
     showing.set(sprite, key);
-    const region = atlas.regions.get(sprite.id)!;
+    const region = Atlas.regionOf(atlas, sprite.id);
     let chain = chains.get(sprite);
     if (chain === undefined) chains.set(sprite, (chain = Sprite.mipmaps(sprite, mipLevels)));
     const [currentX, currentY] = Sprite.frameOrigin(sprite, phase.frame), [nextX, nextY] = Sprite.frameOrigin(sprite, phase.next);
@@ -525,8 +534,8 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
       for (let row = -b; row < h + b; row++) {
         for (let column = -b; column < w + b; column++) {
           const sy = Math.min(h - 1, Math.max(0, row)), sx = Math.min(w - 1, Math.max(0, column));
-          const a = image.pixels[((currentY >> level) + sy) * image.width + (currentX >> level) + sx]!;
-          const c = image.pixels[((nextY >> level) + sy) * image.width + (nextX >> level) + sx]!;
+          const a = image.pixels[((currentY >> level) + sy) * image.width + (currentX >> level) + sx];
+          const c = image.pixels[((nextY >> level) + sy) * image.width + (nextX >> level) + sx];
           const at = ((row + b) * (w + 2 * b) + column + b) * 4;
           // `mix` in the shader, written to an 8-bit texture: rounded to the nearest step.
           const channel = (shift: number) => {
@@ -594,8 +603,7 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
     ],
   }];
   /** One vertex buffer for every entity face of a frame, and indices for as many quads. */
-  let entityVertices: GPUBuffer | undefined;
-  let entityIndices: GPUBuffer | undefined;
+  let entityBuffers: { readonly vertices: GPUBuffer; readonly indices: GPUBuffer } | undefined;
   let entityQuads = 0;
   const images = new Map<Png.Image, ReturnType<typeof texture>>();
   const layers = new Map<World.RenderType, ReturnType<typeof uniforms>>();
@@ -612,7 +620,7 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
     return found;
   };
   const typeKeys = new WeakMap<World.RenderType, string>();
-  const entityDraw = (batch: Entities.Batch) => {
+  const entityDraw = (batch: Entities.Batch, buffers: NonNullable<typeof entityBuffers>) => {
     let typeKey = typeKeys.get(batch.renderType);
     if (typeKey === undefined) typeKeys.set(batch.renderType, (typeKey = JSON.stringify(batch.renderType)));
     const key = `${typeKey} ${batch.texture}`;
@@ -629,7 +637,7 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
     found = draw(gpu, {
       shader: entityShader,
       label: type.name,
-      geometry: { vertexBuffers: [entityVertices!], vertexBufferLayouts: entityLayout, indexBuffer: entityIndices!, indexFormat: "uint32", indexCount: 6 },
+      geometry: { vertexBuffers: [buffers.vertices], vertexBufferLayouts: entityLayout, indexBuffer: buffers.indices, indexFormat: "uint32", indexCount: 6 },
       cull: type.cull ? "back" : "none",
       // The client's polygon offset (\`glPolygonOffset(scale, constant)\`), toward the eye in its reversed depth as in ours.
       depth: type.depthTest === null ? false : { compare: compare[type.depthTest] ?? "greater-equal", write: type.depthWrite, bias: Math.round(type.depthBias[1]), biasSlopeScale: type.depthBias[0] },
@@ -661,14 +669,16 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
   /** The batches' vertices in one buffer: where each starts, in vertices. */
   const uploadEntities = (batches: ReadonlyArray<Entities.Batch>) => {
     const quads = batches.reduce((sum, batch) => sum + batch.quads, 0);
-    if (entityVertices === undefined || quads > entityQuads) {
+    if (entityBuffers === undefined || quads > entityQuads) {
       entityQuads = Math.max(1024, 2 ** Math.ceil(Math.log2(Math.max(1, quads))));
-      entityVertices?.destroy();
-      entityIndices?.destroy();
-      entityVertices = gpu.gpu.createBuffer({ size: entityQuads * 4 * Entities.stride, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+      entityBuffers?.vertices.destroy();
+      entityBuffers?.indices.destroy();
       const indices = new Uint32Array(entityQuads * 6);
       for (let quad = 0; quad < entityQuads; quad++) indices.set([0, 1, 2, 0, 2, 3].map((corner) => quad * 4 + corner), quad * 6);
-      entityIndices = buffer(gpu, indices, GPUBufferUsage.INDEX);
+      entityBuffers = {
+        vertices: gpu.gpu.createBuffer({ size: entityQuads * 4 * Entities.stride, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }),
+        indices: buffer(gpu, indices, GPUBufferUsage.INDEX),
+      };
       // Draws hold the buffers they were made with.
       for (const d of entityDraws.values()) d.dispose();
       entityDraws.clear();
@@ -677,15 +687,15 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
     let vertex = 0;
     for (const batch of batches) {
       starts.push(vertex);
-      if (batch.vertices.byteLength > 0) gpu.gpu.queue.writeBuffer(entityVertices, vertex * Entities.stride, batch.vertices as Uint8Array<ArrayBuffer>);
+      if (batch.vertices.byteLength > 0) gpu.gpu.queue.writeBuffer(entityBuffers.vertices, vertex * Entities.stride, batch.vertices);
       vertex += batch.quads * 4;
     }
-    return starts;
+    return { starts, buffers: entityBuffers };
   };
   yield* Effect.addFinalizer(() => Effect.sync(() => {
     for (const d of entityDraws.values()) d.dispose();
-    entityVertices?.destroy();
-    entityIndices?.destroy();
+    entityBuffers?.vertices.destroy();
+    entityBuffers?.indices.destroy();
   }));
 
   const layout: ReadonlyArray<GPUVertexBufferLayout> = [
@@ -771,7 +781,7 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
     const current = scene.environment();
     if (current !== environment) {
       environment = current;
-      gpu.gpu.queue.writeTexture({ texture: lightmapTexture.gpu }, Environment.lightmap(current.lightmap) as Uint8Array<ArrayBuffer>, { bytesPerRow: 64 }, [16, 16]);
+      gpu.gpu.queue.writeTexture({ texture: lightmapTexture.gpu }, Environment.lightmap(current.lightmap), { bytesPerRow: 64 }, [16, 16]);
     }
     const fog = current.fog;
     const block = view.position.map(Math.floor);
@@ -779,7 +789,7 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
       projection: new Float32Array(view.projection),
       viewRotation: new Float32Array(view.viewRotation),
       cameraBlock: new Int32Array(block),
-      cameraOffset: new Float32Array(view.position.map((value, axis) => value - block[axis]!)),
+      cameraOffset: new Float32Array(view.position.map((value, axis) => value - block[axis])),
       fogColor: new Float32Array(fog.color),
       fogEnvironmentalStart: fog.environmentalStart,
       fogEnvironmentalEnd: fog.environmentalEnd,
@@ -802,8 +812,8 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
       gameTime: ((ticks ?? 0) % 24000) / 24000,
     });
     const batches = scene.entities?.(view.position).filter((batch) => batch.quads > 0 && drawable(batch.renderType)) ?? [];
-    const starts = uploadEntities(batches);
-    const entityPass = batches.map((batch, index) => ({ batch, draw: entityDraw(batch), start: starts[index]! }));
+    const { starts, buffers: entityBuffersNow } = uploadEntities(batches);
+    const entityPass = batches.map((batch, index) => ({ batch, draw: entityDraw(batch, entityBuffersNow), start: starts[index] }));
     // Blended entities after everything else, the farthest first, as the client sorts them.
     const opaqueEntities = entityPass.filter(({ batch }) => batch.renderType.blend === null);
     const blendedEntities = entityPass.filter(({ batch }) => batch.renderType.blend !== null).sort((a, b) => b.batch.distance - a.batch.distance);
@@ -820,14 +830,14 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
       uploaded.delete(placed);
     }
     // Translucent faces last, the farthest mesh first, so nearer ones blend over them.
-    const distance = (placed: Placed) => placed.origin.reduce((sum, value, axis) => sum + (value + 8 - view.position[axis]!) ** 2, 0);
+    const distance = (placed: Placed) => placed.origin.reduce((sum, value, axis) => sum + (value + 8 - view.position[axis]) ** 2, 0);
     const translucent = [...uploaded].filter(([, { draws }]) => draws.TRANSLUCENT !== undefined).sort(([a], [b]) => distance(b) - distance(a));
     // Within a mesh too, as `LevelRenderer.scheduleTranslucentSectionResort` has the client sort again.
     const eyeBlock = block.join(" ");
     for (const [placed, { translucent: sortable }] of translucent) {
       if (sortable === undefined || sortable.sortedFor === eyeBlock) continue;
       sortable.sortedFor = eyeBlock;
-      const relative = [0, 1, 2].map((axis) => view.position[axis]! - placed.origin[axis]!) as [number, number, number];
+      const relative: readonly [number, number, number] = [view.position[0] - placed.origin[0], view.position[1] - placed.origin[1], view.position[2] - placed.origin[2]];
       const indices = Mesh.sorted(sortable.mesh, relative);
       gpu.gpu.queue.writeBuffer(sortable.indices, 0, indices.buffer, indices.byteOffset, indices.byteLength);
     }
@@ -849,7 +859,7 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
       for (const { batch, draw: d, start } of opaqueEntities) pass.draw(d, { indices: batch.quads * 6, baseVertex: start });
       // Submitted after the entities, as `LevelRenderer.submitFeatures`.
       if (particleDraws?.opaque) pass.draw(particleDraws.opaque.draw, { indices: particleDraws.opaque.count * 6 });
-      for (const [, { draws }] of shownTranslucent) pass.draw(draws.TRANSLUCENT!);
+      for (const [, { draws }] of shownTranslucent) if (draws.TRANSLUCENT) pass.draw(draws.TRANSLUCENT);
       for (const { batch, draw: d, start } of blendedEntities) pass.draw(d, { indices: batch.quads * 6, baseVertex: start });
       if (particleDraws?.translucent) pass.draw(particleDraws.translucent.draw, { firstIndex: particleDraws.translucent.first * 6, indices: particleDraws.translucent.count * 6 });
       // After everything translucent, as `executeClassicTransparency`.

@@ -38,10 +38,11 @@ const matrix = (value: $org.joml.Matrix4f) => {
   return out;
 };
 const vector3 = (vector: $org.joml.Vector3fc) => [vector.x(), vector.y(), vector.z()] as const;
-const base64 = (bytes: Uint8Array) => {
-  let binary = "";
-  for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
-  return btoa(binary);
+const encode = Schema.encodeSync(World.FrameJson);
+/** A section's position from its key, `x,y,z`. */
+const position = (key: string): readonly [number, number, number] => {
+  const [x, y, z] = key.split(",").map(Number);
+  return [x, y, z];
 };
 
 export default make(Effect.gen(function* () {
@@ -50,7 +51,6 @@ export default make(Effect.gen(function* () {
   yield* Jvm.attempt(Files, (files) => files.createDirectories(directory));
   const writer = yield* Jvm.acquire(Files, (files) =>
     files.newBufferedWriter(directory.resolve("stream.ndjson"), StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE));
-  const encode = Schema.encodeSync(World.FrameJson);
   // Lines of the current tick, written together at its end.
   const lines: Array<string> = [];
   const write = (frame: World.Frame) => lines.push(`${encode(frame)}\n`);
@@ -92,23 +92,23 @@ export default make(Effect.gen(function* () {
     const data = level.getLightEngine().getLayerListener(layer).getDataLayerData(SectionPos.of(sx, sy, sz));
     if (data !== null && data.isDefinitelyHomogenous()) {
       const value = data.get(0, 0, 0) << shift;
-      for (let at = 0; at < 4096; at++) out[at]! |= value;
+      for (let at = 0; at < 4096; at++) out[at] |= value;
     } else if (data !== null) {
       const bytes = data.getData();
-      for (let at = 0; at < 4096; at++) out[at]! |= ((((bytes[at >> 1]! & 0xff) >> ((at & 1) * 4)) & 15) << shift);
+      for (let at = 0; at < 4096; at++) out[at] |= ((((bytes[at >> 1] & 0xff) >> ((at & 1) * 4)) & 15) << shift);
     } else {
       const pos = new BlockPos.MutableBlockPos();
-      for (let at = 0; at < 4096; at++) out[at]! |= level.getBrightness(layer, pos.set(sx * 16 + (at & 15), sy * 16 + (at >> 8), sz * 16 + ((at >> 4) & 15))) << shift;
+      for (let at = 0; at < 4096; at++) out[at] |= level.getBrightness(layer, pos.set(sx * 16 + (at & 15), sy * 16 + (at >> 8), sz * 16 + ((at >> 4) & 15))) << shift;
     }
   };
 
-  const section = (level: $net.minecraft.client.multiplayer.ClientLevel, sx: number, sy: number, sz: number): typeof World.Section.Type | undefined => {
+  const section = (level: $net.minecraft.client.multiplayer.ClientLevel, sx: number, sy: number, sz: number): World.Section | undefined => {
     const chunk = level.getChunkSource().getChunk(sx, sz, ChunkStatus.FULL, false);
     if (chunk === null) return undefined;
     const index = level.getSectionIndexFromSectionY(sy);
     const sections = chunk.getSections();
     if (index < 0 || index >= sections.length) return undefined;
-    const states = sections[index]!;
+    const states = sections[index];
     const blocks = new Uint16Array(4096);
     const faces = new Uint8Array(4096);
     const light = new Uint8Array(4096);
@@ -134,7 +134,7 @@ export default make(Effect.gen(function* () {
           if (state.isAir()) continue;
           let mask = 0;
           for (let d = 0; d < 6; d++) {
-            const direction = directions[d]!;
+            const direction = directions[d];
             const nx = x + direction.getStepX(), ny = y + direction.getStepY(), nz = z + direction.getStepZ();
             const other = nx >= 0 && nx < 16 && ny >= 0 && ny < 16 && nz >= 0 && nz < 16
               ? states.getBlockState(nx, ny, nz)
@@ -142,7 +142,7 @@ export default make(Effect.gen(function* () {
             if (Block.shouldRenderFace(state, other, direction)) mask |= 1 << d;
           }
           faces[at] = mask;
-          const tintCount = tinted.get(state)!;
+          const tintCount = tinted.get(state) ?? 0;
           if (tintCount > 0) {
             const sources = colors.getTintSources(state);
             tints.push([at, ...Array.from({ length: tintCount }, (_, tint) => sources.get(tint).colorInWorld(state, level, pos))]);
@@ -182,7 +182,7 @@ export default make(Effect.gen(function* () {
   yield* Effect.acquireRelease(
     Effect.sync(() => host.onSectionsChanged((sections) => {
       for (let at = 0; at < sections.length; at += 3) {
-        const k = key(sections[at]!, sections[at + 1]!, sections[at + 2]!);
+        const k = key(sections[at], sections[at + 1], sections[at + 2]);
         if (sent.has(k)) dirty.add(k);
       }
     })),
@@ -300,7 +300,7 @@ export default make(Effect.gen(function* () {
       wanted = found.map(([x, y, z]) => [x, y, z] as const);
       // Sections the client let go of, or that left the render distance.
       for (const k of sent.keys()) {
-        const [x, y, z] = k.split(",").map(Number) as [number, number, number];
+        const [x, y, z] = position(k);
         if (inView(x, z) && level.getChunkSource().getChunk(x, z, ChunkStatus.FULL, false) !== null) continue;
         sent.delete(k);
         dirty.delete(k);
@@ -309,7 +309,7 @@ export default make(Effect.gen(function* () {
       }
     }
     const queue: Array<readonly [number, number, number]> = [];
-    for (const k of dirty) queue.push(k.split(",").map(Number) as unknown as readonly [number, number, number]);
+    for (const k of dirty) queue.push(position(k));
     queue.push(...wanted);
     const started = Date.now();
     for (const [x, y, z] of queue) {

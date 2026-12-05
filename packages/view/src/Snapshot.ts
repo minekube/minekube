@@ -1,3 +1,5 @@
+import { Schema } from "effect";
+
 /**
  * What a viewer who joins a world stream late needs, kept from the frames so far: the last
  * `Hello`, every `States` and `Models` since, the current version of every section, the light, fog
@@ -16,6 +18,23 @@ export interface Snapshot {
 
 type Group = Record<string, unknown>;
 
+/** A JSON object's other fields, kept as they are. */
+const Rest = Schema.Record(Schema.String, Schema.Unknown);
+/** A line of the stream, as far as a snapshot reads it. */
+const Line = Schema.fromJsonString(Schema.StructWithRest(Schema.Struct({
+  _tag: Schema.String,
+  x: Schema.optionalKey(Schema.Finite),
+  y: Schema.optionalKey(Schema.Finite),
+  z: Schema.optionalKey(Schema.Finite),
+  change: Schema.optionalKey(Schema.Record(Schema.String, Rest)),
+  time: Schema.optionalKey(Schema.Finite),
+  entities: Schema.optionalKey(Schema.Array(Schema.StructWithRest(Schema.Struct({ id: Schema.String }), [Rest]))),
+  removed: Schema.optionalKey(Schema.Array(Schema.String)),
+  columns: Schema.optionalKey(Schema.String),
+  sprites: Schema.optionalKey(Schema.Array(Schema.String)),
+}), [Rest]));
+const decodeLine = Schema.decodeSync(Line);
+
 export const make = (): Snapshot => {
   let hello: string | undefined;
   let states: Array<string> = [];
@@ -32,18 +51,7 @@ export const make = (): Snapshot => {
   let particleSprites: Array<string> = [];
 
   const add = (line: string) => {
-    const frame = JSON.parse(line) as {
-      readonly _tag: string;
-      readonly x?: number;
-      readonly y?: number;
-      readonly z?: number;
-      readonly change?: Record<string, Group>;
-      readonly time?: number;
-      readonly entities?: ReadonlyArray<{ readonly id: string }>;
-      readonly removed?: ReadonlyArray<string>;
-      readonly columns?: string;
-      readonly sprites?: ReadonlyArray<string>;
-    };
+    const frame = decodeLine(line);
     switch (frame._tag) {
       case "Hello":
         hello = line;

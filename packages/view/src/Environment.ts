@@ -8,16 +8,16 @@ import { Schema, Struct } from "effect";
  * never computes these; the client sends them in the world stream.
  */
 
-const Vector3 = Schema.Tuple([Schema.Number, Schema.Number, Schema.Number]);
+const Vector3 = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite]);
 
 /** `LightmapRenderState`, the inputs of `lightmap.fsh`. */
 export const Lightmap = Schema.Struct({
-  skyFactor: Schema.Number,
-  blockFactor: Schema.Number,
-  nightVisionFactor: Schema.Number,
-  darknessScale: Schema.Number,
-  bossOverlayDarkening: Schema.Number,
-  brightness: Schema.Number,
+  skyFactor: Schema.Finite,
+  blockFactor: Schema.Finite,
+  nightVisionFactor: Schema.Finite,
+  darknessScale: Schema.Finite,
+  bossOverlayDarkening: Schema.Finite,
+  brightness: Schema.Finite,
   blockLightTint: Vector3,
   skyLightColor: Vector3,
   ambientColor: Vector3,
@@ -27,24 +27,24 @@ export type Lightmap = typeof Lightmap.Type;
 
 /** `FogData`, the inputs of `fog.glsl`. */
 export const Fog = Schema.Struct({
-  color: Schema.Tuple([Schema.Number, Schema.Number, Schema.Number, Schema.Number]),
-  environmentalStart: Schema.Number,
-  environmentalEnd: Schema.Number,
-  renderDistanceStart: Schema.Number,
-  renderDistanceEnd: Schema.Number,
-  skyEnd: Schema.Number,
-  cloudEnd: Schema.Number,
+  color: Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]),
+  environmentalStart: Schema.Finite,
+  environmentalEnd: Schema.Finite,
+  renderDistanceStart: Schema.Finite,
+  renderDistanceEnd: Schema.Finite,
+  skyEnd: Schema.Finite,
+  cloudEnd: Schema.Finite,
 });
 export type Fog = typeof Fog.Type;
 
 /** `CardinalLighting`: how bright a face is by the direction it shades as. */
 export const Shades = Schema.Struct({
-  down: Schema.Number,
-  up: Schema.Number,
-  north: Schema.Number,
-  south: Schema.Number,
-  west: Schema.Number,
-  east: Schema.Number,
+  down: Schema.Finite,
+  up: Schema.Finite,
+  north: Schema.Finite,
+  south: Schema.Finite,
+  west: Schema.Finite,
+  east: Schema.Finite,
 });
 export type Shades = typeof Shades.Type;
 
@@ -53,7 +53,7 @@ export const Lights = Schema.Struct({ light0: Vector3, light1: Vector3 });
 export type Lights = typeof Lights.Type;
 
 /** Of the client's `Globals` uniform: how strong the enchantment glint is (the Glint Strength option). */
-export const Globals = Schema.Struct({ glintAlpha: Schema.Number });
+export const Globals = Schema.Struct({ glintAlpha: Schema.Finite });
 export type Globals = typeof Globals.Type;
 
 /**
@@ -63,12 +63,12 @@ export type Globals = typeof Globals.Type;
  */
 export const Sky = Schema.Struct({
   skybox: Schema.String,
-  sunAngle: Schema.Number,
-  moonAngle: Schema.Number,
-  starAngle: Schema.Number,
-  rainBrightness: Schema.Number,
-  starBrightness: Schema.Number,
-  sunriseColor: Schema.Array(Schema.Number),
+  sunAngle: Schema.Finite,
+  moonAngle: Schema.Finite,
+  starAngle: Schema.Finite,
+  rainBrightness: Schema.Finite,
+  starBrightness: Schema.Finite,
+  sunriseColor: Schema.Array(Schema.Finite),
   moon: Schema.String,
   skyColor: Vector3,
   /** Below the horizon and not under water: the sky's lower half is dark. */
@@ -83,7 +83,7 @@ export type Sky = typeof Sky.Type;
  * `CLOUD_COLOR` attribute), the height of their bottom, the Clouds option (`OFF` where the client
  * draws none, also with a clear color, `FAST` or `FANCY`) and the Cloud Distance option in chunks.
  */
-export const Clouds = Schema.Struct({ color: Schema.Number, height: Schema.Number, status: Schema.String, range: Schema.Number });
+export const Clouds = Schema.Struct({ color: Schema.Finite, height: Schema.Finite, status: Schema.String, range: Schema.Finite });
 export type Clouds = typeof Clouds.Type;
 
 export const Environment = Schema.Struct({ lightmap: Lightmap, fog: Fog, shades: Shades, lights: Lights, globals: Globals, sky: Sky, clouds: Clouds });
@@ -115,8 +115,14 @@ export const apply = (environment: Environment, change: Change): Environment => 
 /** The fields of `next` that differ from `previous`, everything when there is none. */
 export const change = (previous: Environment | undefined, next: Environment): Change => {
   const differing = <A extends object>(before: A | undefined, after: A): Partial<A> | undefined => {
-    const fields = Object.entries(after).filter(([name, value]) => before === undefined || JSON.stringify(before[name as keyof A]) !== JSON.stringify(value));
-    return fields.length === 0 ? undefined : (Object.fromEntries(fields) as Partial<A>);
+    const fields: Partial<A> = {};
+    let changed = false;
+    for (const name of Struct.keys(after)) {
+      if (before !== undefined && JSON.stringify(before[name]) === JSON.stringify(after[name])) continue;
+      fields[name] = after[name];
+      changed = true;
+    }
+    return changed ? fields : undefined;
   };
   const lightmap = differing(previous?.lightmap, next.lightmap), fog = differing(previous?.fog, next.fog), shades = differing(previous?.shades, next.shades);
   const lights = differing(previous?.lights, next.lights), globals = differing(previous?.globals, next.globals), sky = differing(previous?.sky, next.sky);
@@ -177,7 +183,7 @@ const f = Math.fround;
  * The 16 x 16 lightmap, RGBA, as `lightmap.fsh` renders it into the client's RGBA8 texture: block
  * light along x, sky light along y. Single-precision arithmetic, like the GPU.
  */
-export const lightmap = (state: Lightmap): Uint8Array => {
+export const lightmap = (state: Lightmap): Uint8Array<ArrayBuffer> => {
   const out = new Uint8Array(16 * 16 * 4);
   const brightness = (level: number) => f(level / f(4 - f(3 * level)));
   const parabolic = (level: number) => f(f(f(2 * level) - 1) * f(f(2 * level) - 1));
@@ -189,22 +195,22 @@ export const lightmap = (state: Lightmap): Uint8Array => {
       const blockBrightness = f(brightness(blockLevel) * f(state.blockFactor));
       const skyBrightness = f(brightness(skyLevel) * f(state.skyFactor));
       const color = [0, 1, 2].map((channel) => {
-        const nightVision = f(f(state.nightVisionColor[channel]!) * f(state.nightVisionFactor));
-        let value = Math.max(f(state.ambientColor[channel]!), nightVision);
-        value = f(value + f(f(state.skyLightColor[channel]!) * skyBrightness));
-        const blockLightColor = mix(f(state.blockLightTint[channel]!), 1, f(f(0.9) * parabolic(blockLevel)));
+        const nightVision = f(f(state.nightVisionColor[channel]) * f(state.nightVisionFactor));
+        let value = Math.max(f(state.ambientColor[channel]), nightVision);
+        value = f(value + f(f(state.skyLightColor[channel]) * skyBrightness));
+        const blockLightColor = mix(f(state.blockLightTint[channel]), 1, f(f(0.9) * parabolic(blockLevel)));
         value = f(value + f(blockLightColor * blockBrightness));
-        value = mix(value, f(value * f([0.7, 0.6, 0.6][channel]!)), f(state.bossOverlayDarkening));
+        value = mix(value, f(value * f([0.7, 0.6, 0.6][channel])), f(state.bossOverlayDarkening));
         value = f(value - f(state.darknessScale));
         return Math.min(1, Math.max(0, value));
       });
-      const max = Math.max(color[0]!, color[1]!, color[2]!);
+      const max = Math.max(color[0], color[1], color[2]);
       const inverted = f(1 - max);
       const scaled = f(1 - f(f(f(inverted * inverted) * inverted) * inverted));
       const at = (sky * 16 + block) * 4;
       for (let channel = 0; channel < 3; channel++) {
-        const notGamma = max === 0 ? 0 : f(color[channel]! * f(scaled / max));
-        out[at + channel] = Math.round(mix(color[channel]!, notGamma, f(state.brightness)) * 255);
+        const notGamma = max === 0 ? 0 : f(color[channel] * f(scaled / max));
+        out[at + channel] = Math.round(mix(color[channel], notGamma, f(state.brightness)) * 255);
       }
       out[at + 3] = 255;
     }

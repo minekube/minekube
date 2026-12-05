@@ -5,7 +5,7 @@
 // dev server and Java 25.
 import { BunServices } from "@effect/platform-bun";
 import { expect, test } from "bun:test";
-import { Effect, FileSystem, Path } from "effect";
+import { Effect, FileSystem, Layer, Path, Schema } from "effect";
 import * as BlockState from "../src/BlockState.ts";
 import * as Png from "../src/Png.ts";
 import * as Sprite from "../src/Sprite.ts";
@@ -13,31 +13,33 @@ import * as Model from "../src/Model.ts";
 import { client, daemon } from "./client.ts";
 import { loadAssets } from "./jar.ts";
 
-interface OracleQuad {
-  readonly positions: ReadonlyArray<number>;
-  readonly uvs: ReadonlyArray<number>;
-  readonly direction: string;
-  readonly sprite: string;
-  readonly tintIndex: number;
-  readonly shade: string | null;
-  readonly lightEmission: number;
-  readonly layer: string;
-}
-interface OracleSprite {
-  readonly sprite: string;
-  readonly width: number;
-  readonly height: number;
-  readonly transparent: boolean;
-  readonly translucent: boolean;
-  readonly frames: ReadonlyArray<number>;
-  readonly original: number;
-  readonly mips: ReadonlyArray<number>;
-}
-interface OracleState {
-  readonly block: string;
-  readonly properties: BlockState.Properties;
-  readonly parts: ReadonlyArray<{ readonly ambientOcclusion: boolean; readonly faces: Readonly<Record<string, ReadonlyArray<OracleQuad>>> }>;
-}
+// What the oracle bundle writes, a JSON object a line.
+const OracleQuad = Schema.Struct({
+  positions: Schema.Array(Schema.Finite),
+  uvs: Schema.Array(Schema.Finite),
+  direction: Schema.String,
+  sprite: Schema.String,
+  tintIndex: Schema.Finite,
+  shade: Schema.NullOr(Schema.String),
+  lightEmission: Schema.Finite,
+  layer: Schema.String,
+});
+type OracleQuad = typeof OracleQuad.Type;
+const OracleSprite = Schema.Struct({
+  sprite: Schema.String,
+  width: Schema.Finite,
+  height: Schema.Finite,
+  transparent: Schema.Boolean,
+  translucent: Schema.Boolean,
+  frames: Schema.Array(Schema.Finite),
+  original: Schema.Finite,
+  mips: Schema.Array(Schema.Finite),
+});
+const OracleState = Schema.Struct({
+  block: Schema.String,
+  properties: Schema.Record(Schema.String, Schema.String),
+  parts: Schema.Array(Schema.Struct({ ambientOcclusion: Schema.Boolean, faces: Schema.Record(Schema.String, Schema.Array(OracleQuad)) })),
+});
 
 
 /** The client's quads for every block state and its sprites, from the oracle bundle in a fresh client. */
@@ -47,8 +49,11 @@ const oracle = Effect.scoped(Effect.gen(function* () {
   const { oracle, ready } = yield* client("Oracle", "test/oracle/blocks.ts");
   yield* fs.remove(path.join(oracle, "blocks.ndjson"), { force: true });
   yield* ready("blocks.ndjson");
-  const lines = <A>(name: string) => Effect.map(fs.readFileString(path.join(oracle, name)), (text) => text.split("\n").filter((line) => line !== "").map((line) => JSON.parse(line) as A));
-  return { states: yield* lines<OracleState>("blocks.ndjson"), sprites: yield* lines<OracleSprite>("sprites.ndjson") };
+  const lines = <A>(name: string, schema: Schema.Codec<A, unknown>) => {
+    const decode = Schema.decodeEffect(Schema.fromJsonString(schema));
+    return fs.readFileString(path.join(oracle, name)).pipe(Effect.flatMap((text) => Effect.forEach(text.split("\n").filter((line) => line !== ""), (line) => decode(line))));
+  };
+  return { states: yield* lines("blocks.ndjson", OracleState), sprites: yield* lines("sprites.ndjson", OracleSprite) };
 }));
 
 /** FNV-1a over 0xAARRGGBB pixels, as the oracle hashes. */
@@ -59,13 +64,14 @@ const checksum = (image: Png.Image) => {
 };
 
 const close = (a: ReadonlyArray<number>, b: ArrayLike<number>, tolerance: number) =>
-  a.length === b.length && a.every((value, index) => Math.abs(value - b[index]!) <= tolerance);
+  a.length === b.length && a.every((value, index) => Math.abs(value - b[index]) <= tolerance);
 
 /** Why `ours` differs from the client's quads of one side, or undefined when they match. */
 const differs = (theirs: ReadonlyArray<OracleQuad>, ours: ReadonlyArray<Model.Quad>, sprites: ReadonlyMap<string, Sprite.Contents>): string | undefined => {
   if (theirs.length !== ours.length) return `${ours.length} quads, the client has ${theirs.length}`;
   for (let index = 0; index < theirs.length; index++) {
-    const t = theirs[index]!, o = ours[index]!;
+    const t = theirs[index], o = ours[index];
+    const sprite = sprites.get(o.material.sprite);
     const shade = o.shade === o.direction ? null : o.shade;
     const checks: Array<[string, boolean]> = [
       ["positions", close(t.positions, o.positions, 1e-4)],
@@ -75,7 +81,7 @@ const differs = (theirs: ReadonlyArray<OracleQuad>, ours: ReadonlyArray<Model.Qu
       ["tintIndex", t.tintIndex === o.tintIndex],
       ["shade", t.shade === shade || t.shade === o.shade],
       ["lightEmission", t.lightEmission === o.lightEmission],
-      ["layer", sprites.get(o.material.sprite) === undefined || t.layer === Sprite.layer(sprites.get(o.material.sprite)!, o.uvRect, o.material.forceTranslucent)],
+      ["layer", sprite === undefined || t.layer === Sprite.layer(sprite, o.uvRect, o.material.forceTranslucent)],
     ];
     const failed = checks.filter(([, ok]) => !ok).map(([name]) => name);
     if (failed.length > 0) {
@@ -133,7 +139,7 @@ test("every block texture and every block state come out as in the client", () =
         continue;
       }
       parts.forEach((part, index) => {
-        const theirs = state.parts[index]!;
+        const theirs = state.parts[index];
         // A weighted part: the client picked one variant; one of ours must match it.
         const reasons = part.map((variant) => {
           const baked = bake(variant);
@@ -158,4 +164,4 @@ test("every block texture and every block state come out as in the client", () =
     expect(mismatches.slice(0, 20)).toEqual([]);
     expect(theirSprites.length).toBeGreaterThan(1000);
     expect(compared).toBeGreaterThan(20_000);
-  }).pipe(Effect.provide(daemon), Effect.provide(BunServices.layer))), 360_000);
+  }).pipe(Effect.provide(daemon.pipe(Layer.provideMerge(BunServices.layer))))), 360_000);

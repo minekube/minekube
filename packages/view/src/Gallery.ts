@@ -23,7 +23,7 @@ export const sprites = Effect.fn("Gallery.sprites")(function* (assets: Assets.As
 /** The first state a blockstate file names: its first variant key, or no properties for multipart. */
 const firstState = (definition: BlockState.BlockStateJson): BlockState.Properties => {
   const key = Object.keys(definition.variants ?? {})[0] ?? "";
-  return Object.fromEntries(key.split(",").filter((pair) => pair.includes("=")).map((pair) => pair.split("=", 2) as [string, string]));
+  return Object.fromEntries(key.split(",").filter((pair) => pair.includes("=")).map(BlockState.property));
 };
 
 export interface Layout {
@@ -33,14 +33,15 @@ export interface Layout {
 
 /** Places each block two apart, `columns` per row, on the x/z plane at y 0, lit as in the open. */
 export const layout = Effect.fn("Gallery.layout")(function* (assets: Assets.Assets, shades: Shades, columns = 40) {
-  const grass = yield* Png.decode(assets.colormaps.get("grass")!);
+  const grassMap = assets.colormaps.get("grass");
+  if (grassMap === undefined) return yield* Effect.die(new Error(`The ${assets.version} assets have no grass colormap`));
+  const grass = yield* Png.decode(grassMap);
   // GrassColor.get(0.5, 1.0): x = (1 - temperature) * 255, y = (1 - downfall * temperature) * 255.
-  const plains = grass.pixels[127 * grass.width + 127]!;
+  const plains = grass.pixels[127 * grass.width + 127];
   // In the open at full daylight: sky light 15, no block light (`LightCoordsUtil.pack(0, 15)`).
   const daylight = 15 << 20;
-  const names = [...assets.blockstates.keys()].sort();
-  const blocks = names.flatMap((name, index) => {
-    const definition = assets.blockstates.get(name)!;
+  const definitions = [...assets.blockstates].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const blocks = definitions.flatMap(([name, definition], index) => {
     const x = (index % columns) * 2, z = Math.floor(index / columns) * 2;
     const quads = BlockState.choose(definition, firstState(definition), BlockState.seed(x, 0, z))
       .flatMap((variant) => Model.bake(Model.resolve(assets.models, variant.model), variant).quads);

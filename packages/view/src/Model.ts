@@ -1,3 +1,5 @@
+import { Schema } from "effect";
+
 /**
  * Block models as the client bakes them, read from the model JSON in the client JAR. The rules
  * follow the 26.3 client (`FaceBakery`, `UnbakedCuboidGeometry`, `BlockModelRotation`, `BlockMath`,
@@ -5,52 +7,73 @@
  * which blocks exist, how they look and how they rotate all come from the JAR.
  */
 
-export type Direction = "down" | "up" | "north" | "south" | "west" | "east";
+const DirectionJson = Schema.Literals(["down", "up", "north", "south", "west", "east"]);
+export type Direction = typeof DirectionJson.Type;
 export const directions: ReadonlyArray<Direction> = ["down", "up", "north", "south", "west", "east"];
 
 export type Vec3 = readonly [number, number, number];
 /** Row-major 3x3. */
 type Mat3 = readonly [number, number, number, number, number, number, number, number, number];
 
+/** A vector of `g` per axis. */
+const vec3 = (g: (axis: 0 | 1 | 2) => number): Vec3 => [g(0), g(1), g(2)];
+/** A matrix of `g` per row-major index. */
+const mat3 = (g: (index: number) => number): Mat3 => [g(0), g(1), g(2), g(3), g(4), g(5), g(6), g(7), g(8)];
+
 const normals: Record<Direction, Vec3> = {
   down: [0, -1, 0], up: [0, 1, 0], north: [0, 0, -1], south: [0, 0, 1], west: [-1, 0, 0], east: [1, 0, 0],
 };
+const isDirection = (name: string): name is Direction => Object.hasOwn(normals, name);
 
 // The JSON as written in assets/minecraft/models.
 
-export type TextureValue = string | { readonly sprite: string; readonly force_translucent?: boolean };
+const Vec3Json = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite]);
 
-export interface FaceJson {
-  readonly texture: string;
-  readonly uv?: readonly [number, number, number, number];
-  readonly rotation?: number;
-  readonly cullface?: string;
-  readonly tintindex?: number;
-}
+export const TextureValue = Schema.Union([Schema.String, Schema.Struct({ sprite: Schema.String, force_translucent: Schema.optionalKey(Schema.Boolean) })]);
+export type TextureValue = typeof TextureValue.Type;
 
-export interface ElementJson {
-  readonly from: Vec3;
-  readonly to: Vec3;
-  readonly rotation?: {
-    readonly origin: Vec3;
-    readonly axis?: "x" | "y" | "z";
-    readonly angle?: number;
-    readonly x?: number;
-    readonly y?: number;
-    readonly z?: number;
-    readonly rescale?: boolean;
-  };
-  readonly faces: Partial<Record<Direction, FaceJson>>;
-  readonly shade_direction_override?: Direction;
-  readonly light_emission?: number;
-}
+export const FaceJson = Schema.Struct({
+  texture: Schema.String,
+  uv: Schema.optionalKey(Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite])),
+  rotation: Schema.optionalKey(Schema.Finite),
+  cullface: Schema.optionalKey(Schema.String),
+  tintindex: Schema.optionalKey(Schema.Finite),
+});
+export type FaceJson = typeof FaceJson.Type;
 
-export interface ModelJson {
-  readonly parent?: string;
-  readonly textures?: Readonly<Record<string, TextureValue>>;
-  readonly elements?: ReadonlyArray<ElementJson>;
-  readonly ambientocclusion?: boolean;
-}
+export const ElementJson = Schema.Struct({
+  from: Vec3Json,
+  to: Vec3Json,
+  rotation: Schema.optionalKey(Schema.Struct({
+    origin: Vec3Json,
+    axis: Schema.optionalKey(Schema.Literals(["x", "y", "z"])),
+    angle: Schema.optionalKey(Schema.Finite),
+    x: Schema.optionalKey(Schema.Finite),
+    y: Schema.optionalKey(Schema.Finite),
+    z: Schema.optionalKey(Schema.Finite),
+    rescale: Schema.optionalKey(Schema.Boolean),
+  })),
+  faces: Schema.Struct({
+    down: Schema.optionalKey(FaceJson),
+    up: Schema.optionalKey(FaceJson),
+    north: Schema.optionalKey(FaceJson),
+    south: Schema.optionalKey(FaceJson),
+    west: Schema.optionalKey(FaceJson),
+    east: Schema.optionalKey(FaceJson),
+  }),
+  shade_direction_override: Schema.optionalKey(DirectionJson),
+  light_emission: Schema.optionalKey(Schema.Finite),
+});
+export type ElementJson = typeof ElementJson.Type;
+
+/** A file of assets/minecraft/models. */
+export const ModelJson = Schema.Struct({
+  parent: Schema.optionalKey(Schema.String),
+  textures: Schema.optionalKey(Schema.Record(Schema.String, TextureValue)),
+  elements: Schema.optionalKey(Schema.Array(ElementJson)),
+  ambientocclusion: Schema.optionalKey(Schema.Boolean),
+});
+export type ModelJson = typeof ModelJson.Type;
 
 /** A texture a face resolved to: the sprite's id (`block/stone`) and whether it is always drawn translucent. */
 export interface Material {
@@ -156,7 +179,7 @@ const rotation = (axis: Vec3, degrees: number): Mat3 => {
   return [t * x * x + c, t * x * y - s * z, t * x * z + s * y, t * x * y + s * z, t * y * y + c, t * y * z - s * x, t * x * z - s * y, t * y * z + s * x, t * z * z + c];
 };
 /** Exact for quarter turns, so faces stay on the grid. */
-const snap = (m: Mat3): Mat3 => m.map((value) => Math.round(value)) as unknown as Mat3;
+const snap = (m: Mat3): Mat3 => mat3((index) => Math.round(m[index]));
 
 const nearest = (v: Vec3): Direction => {
   let best: Direction = "north";
@@ -164,7 +187,10 @@ const nearest = (v: Vec3): Direction => {
   for (const direction of directions) {
     const n = normals[direction];
     const dot = n[0] * v[0] + n[1] * v[1] + n[2] * v[2];
-    if (dot > bestDot) (bestDot = dot), (best = direction);
+    if (dot > bestDot) {
+      bestDot = dot;
+      best = direction;
+    }
   }
   return best;
 };
@@ -228,10 +254,11 @@ const elementTransform = (rotationJson: NonNullable<ElementJson["rotation"]>): M
   }
   if (rotationJson.rescale === true && !isIdentity(m)) {
     const scale = [0, 1, 2].map((axis) => {
-      const turned = [0, 1, 2].map((row) => Math.abs(fma(m[row * 3]!, axis === 0 ? 1 : 0, fma(m[row * 3 + 1]!, axis === 1 ? 1 : 0, f(m[row * 3 + 2]! * (axis === 2 ? 1 : 0))))));
+      const turned = [0, 1, 2].map((row) => Math.abs(fma(m[row * 3], axis === 0 ? 1 : 0, fma(m[row * 3 + 1], axis === 1 ? 1 : 0, f(m[row * 3 + 2] * (axis === 2 ? 1 : 0))))));
       return f(1 / Math.max(...turned));
     });
-    m = m.map((value, index) => f(value * scale[index % 3]!)) as unknown as Mat3;
+    const unscaled = m;
+    m = mat3((index) => f(unscaled[index] * scale[index % 3]));
   }
   return m;
 };
@@ -239,7 +266,7 @@ const elementTransform = (rotationJson: NonNullable<ElementJson["rotation"]>): M
 /** `vertex - origin`, turned by `m`, `+ origin`, in floats (`FaceBakery.rotateVertexBy`). */
 const turnAround = (m: Mat3, p: Vec3, origin: Vec3): Vec3 => {
   const x = f(p[0] - origin[0]), y = f(p[1] - origin[1]), z = f(p[2] - origin[2]);
-  const row = (r: number) => fma(m[r * 3]!, x, fma(m[r * 3 + 1]!, y, fma(m[r * 3 + 2]!, z, 0)));
+  const row = (r: number) => fma(m[r * 3], x, fma(m[r * 3 + 1], y, fma(m[r * 3 + 2], z, 0)));
   return [f(row(0) + origin[0]), f(row(1) + origin[1]), f(row(2) + origin[2])];
 };
 
@@ -249,14 +276,19 @@ const facing = (a: Vec3, b: Vec3, c: Vec3): Direction | undefined => {
   let y = f(f(f(b[2] - a[2]) * f(c[0] - a[0])) - f(f(b[0] - a[0]) * f(c[2] - a[2])));
   let z = f(f(f(b[0] - a[0]) * f(c[1] - a[1])) - f(f(b[1] - a[1]) * f(c[0] - a[0])));
   const scalar = f(1 / f(Math.sqrt(f(f(x * x) + f(f(y * y) + f(z * z))))));
-  x = f(x * scalar), y = f(y * scalar), z = f(z * scalar);
+  x = f(x * scalar);
+  y = f(y * scalar);
+  z = f(z * scalar);
   if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return undefined;
   let best: Direction | undefined;
   let closest = 0;
   for (const direction of directions) {
     const n = normals[direction];
     const product = fma(x, n[0], fma(y, n[1], f(z * n[2])));
-    if (product >= 0 && product > closest) (closest = product), (best = direction);
+    if (product >= 0 && product > closest) {
+      closest = product;
+      best = direction;
+    }
   }
   return best;
 };
@@ -285,14 +317,14 @@ const defaultUv = (from: Vec3, to: Vec3, side: Direction): readonly [number, num
 
 /** Puts the corners of an axis-aligned quad back into the client's order for its final direction (`recalculateWinding`). */
 const rewind = (positions: Array<Vec3>, uvs: Array<readonly [number, number]>, direction: Direction) => {
-  const min = [0, 1, 2].map((axis) => Math.min(...positions.map((p) => p[axis]!)));
-  const max = [0, 1, 2].map((axis) => Math.max(...positions.map((p) => p[axis]!)));
+  const min = [0, 1, 2].map((axis) => Math.min(...positions.map((p) => p[axis])));
+  const max = [0, 1, 2].map((axis) => Math.max(...positions.map((p) => p[axis])));
   corners[direction].forEach((corner, vertex) => {
-    const target = corner.map((useMax, axis) => (useMax ? max[axis]! : min[axis]!));
+    const target = corner.map((useMax, axis) => (useMax ? max[axis] : min[axis]));
     const found = positions.findIndex((p, index) => index >= vertex && p.every((value, axis) => value === target[axis]));
     if (found === -1) throw new ModelError("cannot rewind a quad");
-    [positions[vertex], positions[found]] = [positions[found]!, positions[vertex]!];
-    [uvs[vertex], uvs[found]] = [uvs[found]!, uvs[vertex]!];
+    [positions[vertex], positions[found]] = [positions[found], positions[vertex]];
+    [uvs[vertex], uvs[found]] = [uvs[found], uvs[vertex]];
   });
 };
 
@@ -319,7 +351,10 @@ export const bake = (model: ResolvedModel, transform: VariantTransform = noTrans
     const drawX = from[1] !== to[1] && from[2] !== to[2];
     const drawY = from[0] !== to[0] && from[2] !== to[2];
     const drawZ = from[0] !== to[0] && from[1] !== to[1];
-    const rotated = element.rotation === undefined ? undefined : { origin: element.rotation.origin.map((v) => f(f(v) * 0.0625)) as unknown as Vec3, matrix: elementTransform(element.rotation) };
+    const elementRotation = element.rotation;
+    const rotated = elementRotation === undefined
+      ? undefined
+      : { origin: vec3((axis) => f(f(elementRotation.origin[axis]) * 0.0625)), matrix: elementTransform(elementRotation) };
     for (const side of directions) {
       const face = element.faces[side];
       if (face === undefined) continue;
@@ -330,7 +365,7 @@ export const bake = (model: ResolvedModel, transform: VariantTransform = noTrans
       const positions: Array<Vec3> = [];
       const uvs: Array<readonly [number, number]> = [];
       corners[side].forEach((corner, vertex) => {
-        let p: Vec3 = corner.map((useMax, axis) => f(f(useMax ? to[axis]! : from[axis]!) / 16)) as unknown as Vec3;
+        let p = vec3((axis) => f(f(corner[axis] ? to[axis] : from[axis]) / 16));
         if (rotated !== undefined) p = turnAround(rotated.matrix, p, rotated.origin);
         if (turned) p = turnAround(turn, p, [0.5, 0.5, 0.5]);
         positions.push(p);
@@ -345,10 +380,10 @@ export const bake = (model: ResolvedModel, transform: VariantTransform = noTrans
         uvs.push([u, v]);
       });
       // A quad without area faces up, like in the client.
-      const direction = facing(positions[0]!, positions[1]!, positions[2]!) ?? "up";
+      const direction = facing(positions[0], positions[1], positions[2]) ?? "up";
       if (rotated === undefined) rewind(positions, uvs, direction);
       const resolved = material(model.textures, face.texture);
-      const cullface = face.cullface === undefined || !(face.cullface in normals) ? undefined : nearest(apply(turn, normals[face.cullface as Direction]));
+      const cullface = face.cullface === undefined || !isDirection(face.cullface) ? undefined : nearest(apply(turn, normals[face.cullface]));
       quads.push({
         positions: new Float32Array(positions.flat()),
         uvs: new Float32Array(uvs.flat()),

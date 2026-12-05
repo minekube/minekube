@@ -1,5 +1,5 @@
 import { Client, Jvm, make } from "@minekube/client";
-import { Effect, Schedule } from "effect";
+import { Effect, Schedule, Schema } from "effect";
 import { lights } from "../../camera/entities.ts";
 import { clouds, sky } from "../../camera/sky.ts";
 
@@ -16,11 +16,12 @@ const Direction = Java.type("net.minecraft.core.Direction");
 const LightCoordsUtil = Java.type("net.minecraft.util.LightCoordsUtil");
 const CloudStatus = Java.type("net.minecraft.client.CloudStatus");
 
-interface Request {
-  readonly blocks: ReadonlyArray<{ readonly x: number; readonly y: number; readonly z: number }>;
+/** What the test asks for in `scene-request.json`. */
+const Request = Schema.fromJsonString(Schema.Struct({
+  blocks: Schema.Array(Schema.Struct({ x: Schema.Finite, y: Schema.Finite, z: Schema.Finite })),
   /** The Clouds option for the screenshot: `OFF` unless asked. */
-  readonly clouds?: "OFF" | "FAST" | "FANCY";
-}
+  clouds: Schema.optionalKey(Schema.Literals(["OFF", "FAST", "FANCY"])),
+}));
 
 const vector3 = (vector: $org.joml.Vector3fc) => [vector.x(), vector.y(), vector.z()];
 const matrix = (value: $org.joml.Matrix4f) => {
@@ -39,14 +40,14 @@ export default make(Effect.gen(function* () {
   // degrees. FOV effects stay: the browser takes the projection the client used.
   const options = minecraft.options;
   if (!minecraft.gui.hud.isHidden()) minecraft.gui.hud.toggle();
-  options.bobView().set(false as never);
-  options.fov().set(70 as never);
+  options.bobView().set(false);
+  options.fov().set(70);
   options.cloudStatus().set(CloudStatus.OFF);
-  options.entityShadows().set(true as never);
+  options.entityShadows().set(true);
 
   const asked = yield* Effect.gen(function* () {
     if (!Files.exists(request)) return yield* Effect.fail("no request yet");
-    return JSON.parse(String(yield* Jvm.attempt(Files, (files) => files.readString(request)))) as Request;
+    return yield* Schema.decodeEffect(Request)(String(yield* Jvm.attempt(Files, (files) => files.readString(request))));
   }).pipe(Effect.retry(Schedule.spaced("500 millis")), Effect.orDie);
   options.cloudStatus().set(CloudStatus.valueOf(asked.clouds ?? "OFF"));
 
@@ -62,7 +63,7 @@ export default make(Effect.gen(function* () {
   const camera = state.levelRenderState.cameraRenderState;
   const lightmap = state.lightmapRenderState;
   const fog = camera.fogData;
-  const level = minecraft.level!;
+  const level = minecraft.level;
   const lighting = level.cardinalLighting();
   const window = minecraft.getWindow();
   const colors = minecraft.getBlockColors();

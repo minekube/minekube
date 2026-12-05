@@ -8,7 +8,7 @@ import { defaultServer } from "@minekube/cli/dev";
 import { rcon } from "@minekube/cli/rcon";
 import { readProperties } from "@minekube/cli/server";
 import { expect, test } from "bun:test";
-import { Effect, Queue, Schedule, Schema, Stream } from "effect";
+import { Effect, Layer, Queue, Schedule, Schema, Stream } from "effect";
 import * as World from "../src/World.ts";
 import { client, daemon } from "./client.ts";
 
@@ -37,12 +37,14 @@ test("the world stream shows the client's blocks, faces, light and tints, and fo
     for (const [x, block] of blocks) yield* place(x, y, block);
 
     // Every frame through the daemon, decoded, into a queue the checks below take from.
-    const frames = yield* Queue.unbounded<World.Frame, unknown>();
     const decode = Schema.decodeUnknownEffect(World.FrameJson);
-    yield* Stream.unwrap(api.clients.world({ params: { name: "Stream" } })).pipe(
+    const stream = Stream.unwrap(api.clients.world({ params: { name: "Stream" } })).pipe(
       Stream.decodeText,
       Stream.splitLines,
       Stream.mapEffect((line) => decode(line).pipe(Effect.orDie)),
+    );
+    const frames = yield* Queue.unbounded<World.Frame, Stream.Error<typeof stream>>();
+    yield* stream.pipe(
       Stream.runForEach((frame) => Queue.offer(frames, frame)),
       Effect.catchCause((cause) => Queue.failCause(frames, cause)),
       Effect.forkScoped,
@@ -85,4 +87,4 @@ test("the world stream shows the client's blocks, faces, light and tints, and fo
     const after = yield* section((section) => name(section, index(0, y + 1)) === "Block{minecraft:stone}");
     expect(has(World.at(after.faces, index(0)), up)).toBe(false);
     expect(has(World.at(after.faces, index(0)), down)).toBe(true);
-  })).pipe(Effect.provide(daemon), Effect.provide(BunServices.layer))), 360_000);
+  })).pipe(Effect.provide(daemon.pipe(Layer.provideMerge(BunServices.layer))))), 360_000);

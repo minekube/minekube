@@ -128,7 +128,7 @@ interface Shape {
 const shape = (facts: Facts, quad: Model.Quad): Shape => {
   let minX = 32, minY = 32, minZ = 32, maxX = -32, maxY = -32, maxZ = -32;
   for (let vertex = 0; vertex < 4; vertex++) {
-    const x = quad.positions[vertex * 3]!, y = quad.positions[vertex * 3 + 1]!, z = quad.positions[vertex * 3 + 2]!;
+    const x = quad.positions[vertex * 3], y = quad.positions[vertex * 3 + 1], z = quad.positions[vertex * 3 + 2];
     minX = Math.min(minX, x);
     minY = Math.min(minY, y);
     minZ = Math.min(minZ, z);
@@ -234,24 +234,25 @@ export const smooth = (level: Level, facts: Facts, x: number, y: number, z: numb
   const light3 = smoothBlend(s2.light, s1.light, s12.light, lightCenter);
   const light4 = smoothBlend(s3.light, s1.light, s13.light, lightCenter);
 
-  const colors = [0, 0, 0, 0];
-  const lights = [0, 0, 0, 0];
+  const colors: [number, number, number, number] = [0, 0, 0, 0];
+  const lights: [number, number, number, number] = [0, 0, 0, 0];
   const order = remap[direction];
   if (!partial) {
-    [shade1, shade2, shade3, shade4].forEach((value, corner) => (colors[order[corner]!] = gray(value)));
-    [light1, light2, light3, light4].forEach((value, corner) => (lights[order[corner]!] = value));
+    [shade1, shade2, shade3, shade4].forEach((value, corner) => (colors[order[corner]] = gray(value)));
+    [light1, light2, light3, light4].forEach((value, corner) => (lights[order[corner]] = value));
   } else {
     for (let corner = 0; corner < 4; corner++) {
-      const pairs = info.weights[corner]!;
-      const weights = [0, 2, 4, 6].map((index) => f(sizes[pairs[index]!]! * sizes[pairs[index + 1]!]!)) as unknown as readonly [number, number, number, number];
+      const pairs = info.weights[corner];
+      const weight = (index: number) => f(sizes[pairs[index]] * sizes[pairs[index + 1]]);
+      const weights = [weight(0), weight(2), weight(4), weight(6)] as const;
       const blended = f(f(f(f(shade1 * weights[0]) + f(shade2 * weights[1])) + f(shade3 * weights[2])) + f(shade4 * weights[3]));
-      colors[order[corner]!] = gray(Math.min(1, Math.max(0, blended)));
-      lights[order[corner]!] = smoothWeightedBlend([light1, light2, light3, light4], weights);
+      colors[order[corner]] = gray(Math.min(1, Math.max(0, blended)));
+      lights[order[corner]] = smoothWeightedBlend([light1, light2, light3, light4], weights);
     }
   }
   const brightness = shades[quad.shade];
   return {
-    colors: colors.map((color) => scale(color, brightness)) as unknown as Lit["colors"],
-    lights: lights as unknown as Lit["lights"],
+    colors: [scale(colors[0], brightness), scale(colors[1], brightness), scale(colors[2], brightness), scale(colors[3], brightness)],
+    lights,
   };
 };

@@ -15,7 +15,7 @@ export const stride = 28;
 export interface Mesh {
   readonly vertices: ArrayBuffer;
   /** Two triangles per quad. */
-  readonly indices: Uint32Array;
+  readonly indices: Uint32Array<ArrayBuffer>;
   readonly quads: number;
 }
 
@@ -92,13 +92,13 @@ class Builder {
     const tint = quad.tintIndex < 0 ? -1 : placed.tint(quad.tintIndex);
     const lit = placed.lit(quad);
     for (let vertex = 0; vertex < 4; vertex++) {
-      const [u, v] = Atlas.uv(atlas, quad.material.sprite, quad.uvs[vertex * 2]!, quad.uvs[vertex * 2 + 1]!);
+      const [u, v] = Atlas.uv(atlas, quad.material.sprite, quad.uvs[vertex * 2], quad.uvs[vertex * 2 + 1]);
       this.vertex(
         vertex,
-        placed.x + quad.positions[vertex * 3]!, placed.y + quad.positions[vertex * 3 + 1]!, placed.z + quad.positions[vertex * 3 + 2]!,
+        placed.x + quad.positions[vertex * 3], placed.y + quad.positions[vertex * 3 + 1], placed.z + quad.positions[vertex * 3 + 2],
         u, v,
-        multiply(lit.colors[vertex]!, tint),
-        withEmission(lit.lights[vertex]!, quad.lightEmission),
+        multiply(lit.colors[vertex], tint),
+        withEmission(lit.lights[vertex], quad.lightEmission),
       );
     }
     this.quads++;
@@ -108,8 +108,8 @@ class Builder {
   addFluid(quad: Fluid.Quad, atlas: Atlas.Layout) {
     this.grow();
     for (let vertex = 0; vertex < 4; vertex++) {
-      const [u, v] = Atlas.uv(atlas, quad.sprite, quad.uvs[vertex * 2]!, quad.uvs[vertex * 2 + 1]!);
-      this.vertex(vertex, quad.positions[vertex * 3]!, quad.positions[vertex * 3 + 1]!, quad.positions[vertex * 3 + 2]!, u, v, quad.color, quad.light);
+      const [u, v] = Atlas.uv(atlas, quad.sprite, quad.uvs[vertex * 2], quad.uvs[vertex * 2 + 1]);
+      this.vertex(vertex, quad.positions[vertex * 3], quad.positions[vertex * 3 + 1], quad.positions[vertex * 3 + 2], u, v, quad.color, quad.light);
     }
     this.quads++;
   }
@@ -130,17 +130,17 @@ class Builder {
 export const sorted = (mesh: Mesh, eye: readonly [number, number, number]): Uint32Array => {
   const f = Math.fround;
   const floats = new Float32Array(mesh.vertices);
-  const [ex, ey, ez] = eye.map(f) as [number, number, number];
+  const [ex, ey, ez] = eye.map(f);
   const keys = new Float32Array(mesh.quads);
   for (let quad = 0; quad < mesh.quads; quad++) {
     const first = (quad * 4 * stride) / 4, third = ((quad * 4 + 2) * stride) / 4;
-    const dx = f(f(f(floats[first]! + floats[third]!) / 2) - ex);
-    const dy = f(f(f(floats[first + 1]! + floats[third + 1]!) / 2) - ey);
-    const dz = f(f(f(floats[first + 2]! + floats[third + 2]!) / 2) - ez);
+    const dx = f(f(f(floats[first] + floats[third]) / 2) - ex);
+    const dy = f(f(f(floats[first + 1] + floats[third + 1]) / 2) - ey);
+    const dz = f(f(f(floats[first + 2] + floats[third + 2]) / 2) - ez);
     keys[quad] = f(f(f(dx * dx) + f(dy * dy)) + f(dz * dz));
   }
   // `Array.prototype.sort` is stable, as the client's merge sort.
-  const order = Array.from({ length: mesh.quads }, (_, quad) => quad).sort((a, b) => keys[b]! - keys[a]!);
+  const order = Array.from({ length: mesh.quads }, (_, quad) => quad).sort((a, b) => keys[b] - keys[a]);
   const indices = new Uint32Array(mesh.quads * 6);
   order.forEach((quad, at) => indices.set([0, 1, 2, 0, 2, 3].map((corner) => quad * 4 + corner), at * 6));
   return indices;

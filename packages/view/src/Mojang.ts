@@ -45,8 +45,8 @@ export const clientJar = Effect.fn("Mojang.clientJar")(function* (version?: stri
 /** Where the browser keeps client JARs, by URL: Mojang names each by its SHA-1, so one never changes. */
 const cacheName = "minecraft-client-jars";
 
-const sha1 = (bytes: Uint8Array) =>
-  Effect.promise(async () => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-1", bytes as Uint8Array<ArrayBuffer>)), (byte) => byte.toString(16).padStart(2, "0")).join(""));
+const sha1 = (bytes: Uint8Array<ArrayBuffer>) =>
+  Effect.promise(async () => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-1", bytes)), (byte) => byte.toString(16).padStart(2, "0")).join(""));
 
 /**
  * The bytes of a client JAR, checked against its SHA-1. A browser downloads it once and keeps it in
@@ -66,7 +66,7 @@ export const download = Effect.fn("Mojang.download")(function* (jar: ClientJar) 
     // Only the newest version is kept: a JAR is 40 MB.
     yield* Effect.promise(async () => {
       for (const request of await cache.keys()) await cache.delete(request);
-      await cache.put(jar.url, new Response(bytes as Uint8Array<ArrayBuffer>, { headers: { "content-type": "application/java-archive" } }));
+      await cache.put(jar.url, new Response(bytes, { headers: { "content-type": "application/java-archive" } }));
     });
   }
   return bytes;

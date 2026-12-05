@@ -15,7 +15,7 @@ export interface Entry {
 }
 
 export interface Archive {
-  readonly bytes: Uint8Array;
+  readonly bytes: Uint8Array<ArrayBuffer>;
   readonly entries: ReadonlyMap<string, Entry>;
 }
 
@@ -30,7 +30,7 @@ const view = (data: Uint8Array) => new DataView(data.buffer, data.byteOffset, da
 const decoder = new TextDecoder();
 
 /** Opens the archive in `bytes` by reading its central directory. */
-export const open = Effect.fn("Zip.open")(function* (bytes: Uint8Array) {
+export const open = Effect.fn("Zip.open")(function* (bytes: Uint8Array<ArrayBuffer>) {
   const all = view(bytes);
   let end = bytes.length - 22;
   while (end >= Math.max(0, bytes.length - 65_557) && all.getUint32(end, true) !== 0x06054b50) end--;
@@ -55,9 +55,9 @@ export const open = Effect.fn("Zip.open")(function* (bytes: Uint8Array) {
   return { bytes, entries } satisfies Archive;
 });
 
-const inflate = (data: Uint8Array) =>
+const inflate = (data: Uint8Array<ArrayBuffer>) =>
   Effect.promise(async () =>
-    new Uint8Array(await new Response(new Blob([data as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer())
+    new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer())
   );
 
 /** The contents of `names`; missing names are skipped. */

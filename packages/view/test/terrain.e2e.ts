@@ -10,7 +10,7 @@ import { defaultServer } from "@minekube/cli/dev";
 import { rcon } from "@minekube/cli/rcon";
 import { readProperties } from "@minekube/cli/server";
 import { expect, test } from "bun:test";
-import { Console, Effect, FileSystem, Path, Schedule } from "effect";
+import { Console, Effect, FileSystem, Layer, Path, Schedule } from "effect";
 import * as Png from "../src/Png.ts";
 import { client, daemon } from "./client.ts";
 import { browserFrame, compare, encode, hasChrome } from "./frames.ts";
@@ -106,4 +106,4 @@ test.skipIf(!hasChrome)("the browser draws the client's world from its stream", 
     expect(covered).toBeGreaterThan(200_000);
     expect(off / covered).toBeLessThan(0.001);
     expect(mean).toBeLessThan(0.1);
-  })).pipe(Effect.provide(daemon), Effect.provide(BunServices.layer))), 420_000);
+  })).pipe(Effect.provide(daemon.pipe(Layer.provideMerge(BunServices.layer))))), 420_000);

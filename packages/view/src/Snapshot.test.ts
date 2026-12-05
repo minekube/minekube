@@ -29,7 +29,7 @@ const read = (lines: ReadonlyArray<string>) => {
   const entities = new Map<string, number>();
   let environment = Environment.noon;
   let last: World.View | undefined;
-  for (const frame of lines.map((text) => Schema.decodeUnknownSync(World.FrameJson)(text))) {
+  for (const frame of lines.map((text) => Schema.decodeSync(World.FrameJson)(text))) {
     if (frame._tag === "Hello") {
       states = [];
       sprites = [];
@@ -47,7 +47,7 @@ const read = (lines: ReadonlyArray<string>) => {
     else if (frame._tag === "View") last = frame;
     else if (frame._tag === "Particles") sprites.push(...(frame.sprites ?? []));
   }
-  return { states, sprites, models, entities: [...entities].sort(), sections: [...sections.entries()].map(([x, s]) => [x, Array.from(s.blocks)]), environment, view: last?.time };
+  return { states, sprites, models, entities: [...entities].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)), sections: [...sections.entries()].map(([x, s]) => [x, Array.from(s.blocks)]), environment, view: last?.time };
 };
 
 describe("Snapshot", () => {

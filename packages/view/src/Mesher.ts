@@ -37,7 +37,8 @@ interface State {
 /** A sprite as the atlas names it: without the default namespace. */
 const atlasName = (name: string) => (name.startsWith("minecraft:") ? name.slice("minecraft:".length) : name);
 
-const direction = Object.fromEntries(Model.directions.map((name, index) => [name, index])) as Readonly<Record<Model.Direction, number>>;
+/** Each direction's index in `Model.directions`. */
+const direction: Readonly<Record<Model.Direction, number>> = { down: 0, up: 1, north: 2, south: 3, west: 4, east: 5 };
 const step: Readonly<Record<Model.Direction, readonly [number, number, number]>> = {
   down: [0, -1, 0], up: [0, 1, 0], north: [0, 0, -1], south: [0, 0, 1], west: [-1, 0, 0], east: [1, 0, 0],
 };
@@ -95,7 +96,7 @@ export const make = (assets: Models, atlas: Atlas.Layout, options: Options = {})
         const parsed = BlockState.parse(facts.state);
         const definition = parsed === undefined ? undefined : assets.blockstates.get(parsed.name);
         const parts = definition === undefined ? [] : BlockState.parts(definition, parsed?.properties ?? {});
-        const fixed = parts.every((part) => part.length === 1) ? parts.map((part) => part[0]!) : undefined;
+        const fixed = parts.every((part) => part.length === 1) ? parts.map((part) => part[0]) : undefined;
         const culled = parts.every((part) => part.every((variant) => bake(variant).quads.every((quad) => quad.cullface !== undefined)));
         return { facts, definition, parts, multipart: definition?.variants === undefined, fixed, culled, fluid };
       });
@@ -105,7 +106,9 @@ export const make = (assets: Models, atlas: Atlas.Layout, options: Options = {})
   };
 
   const build = ({ x: sx, y: sy, z: sz, around, shades }: Job): Mesh.Layers => {
-    const section = around[13]!;
+    const section = around[13];
+    // The pool and the page build only sections they hold.
+    if (section === undefined) throw new Error(`Section ${sx} ${sy} ${sz} is not in its job`);
     const ox = sx * 16, oy = sy * 16, oz = sz * 16;
     const locate = (x: number, y: number, z: number) => {
       const lx = x - ox, ly = y - oy, lz = z - oz;
@@ -124,8 +127,8 @@ export const make = (assets: Models, atlas: Atlas.Layout, options: Options = {})
         return ((light & 15) << 4) | ((light >> 4) << 20);
       },
     };
-    const tints = new Map(section.tints.map(([index, ...colors]) => [index!, colors]));
-    const offsets = new Map(section.offsets.map(([index, x, y, z]) => [index!, [x!, y!, z!] as const]));
+    const tints = new Map(section.tints.map(([index, ...colors]) => [index, colors]));
+    const offsets = new Map(section.offsets.map(([index, x, y, z]) => [index, [x, y, z] as const]));
     // Fluids first, as `SectionCompiler` writes them before each block's model.
     const fluids = Fluid.blocks(section.fluids).flatMap((block) => {
       const fluid = states[World.at(section.blocks, block.index, 2)]?.fluid;
@@ -145,7 +148,7 @@ export const make = (assets: Models, atlas: Atlas.Layout, options: Options = {})
       const quads = models.flatMap((model) => model.quads.filter((quad) => quad.cullface === undefined || ((mask >> direction[quad.cullface]) & 1) === 1));
       if (quads.length === 0) continue;
       const facts = state.facts;
-      const smooth = ambientOcclusion && facts.lightEmission === 0 && models[0]!.ambientOcclusion;
+      const smooth = ambientOcclusion && facts.lightEmission === 0 && models[0].ambientOcclusion;
       const colors = tints.get(index);
       const offset = offsets.get(index) ?? [0, 0, 0];
       blocks.push({
@@ -178,13 +181,15 @@ type Request =
 type Reply = { readonly id: number; readonly layers: Mesh.Layers } | { readonly id: number; readonly error: string };
 
 const buffers = (layers: Mesh.Layers): Array<ArrayBuffer> =>
-  Object.values(layers).flatMap((mesh) => [mesh.vertices, mesh.indices.buffer as ArrayBuffer]);
+  Object.values(layers).flatMap((mesh) => [mesh.vertices, mesh.indices.buffer]);
+
+/** The worker's global scope, which the DOM lib of this program does not describe. */
+declare const self: { onmessage: ((event: MessageEvent<Request>) => void) | null; postMessage(message: Reply, transfer: Array<Transferable>): void };
 
 /** Runs a mesher in this worker for the page's `pool`: the entry of a worker script calls it. */
 export const serve = () => {
-  const scope = globalThis as unknown as { onmessage: ((event: MessageEvent<Request>) => void) | null; postMessage: (message: Reply, transfer: Array<Transferable>) => void };
   let mesher: Mesher | undefined;
-  scope.onmessage = ({ data: request }) => {
+  self.onmessage = ({ data: request }) => {
     switch (request._tag) {
       case "Init":
         mesher = make(request.assets, request.atlas, request.options);
@@ -196,9 +201,12 @@ export const serve = () => {
         mesher?.clear();
         return;
       case "Build": {
-        const result = Result.try(() => mesher!.build(request.job));
-        if (Result.isSuccess(result)) scope.postMessage({ id: request.id, layers: result.success }, buffers(result.success));
-        else scope.postMessage({ id: request.id, error: String(result.failure) }, []);
+        const result = Result.try(() => {
+          if (mesher === undefined) throw new Error("The mesher got Build before Init");
+          return mesher.build(request.job);
+        });
+        if (Result.isSuccess(result)) self.postMessage({ id: request.id, layers: result.success }, buffers(result.success));
+        else self.postMessage({ id: request.id, error: String(result.failure) }, []);
         return;
       }
     }

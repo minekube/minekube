@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import { hasJar, loadAssets } from "../test/jar.ts";
 import * as BlockState from "./BlockState.ts";
 import * as Model from "./Model.ts";
+import { present } from "../test/present.ts";
 
 // Read once, and only when the JAR is there.
 let loaded: ReturnType<typeof Effect.runPromise<Effect.Success<typeof loadAssets>, Effect.Error<typeof loadAssets>>> | undefined;
@@ -34,7 +35,7 @@ describe.skipIf(!hasJar)("assets from the 26.3 client JAR", () => {
     for (const [block, definition] of assets.blockstates) {
       const parts = [...Object.values(definition.variants ?? {}), ...(definition.multipart ?? []).map((entry) => entry.apply)];
       for (const json of parts) for (const raw of Array.isArray(json) ? json : [json]) {
-        const variant = BlockState.parts({ variants: { "": raw } }, {})[0]![0]!;
+        const variant = BlockState.parts({ variants: { "": raw } }, {})[0][0];
         const baked = Model.bake(Model.resolve(assets.models, variant.model), variant);
         for (const quad of baked.quads) {
           quads++;
@@ -49,8 +50,8 @@ describe.skipIf(!hasJar)("assets from the 26.3 client JAR", () => {
 
   test("a full block has six faces, each culled by the neighbour it faces", async () => {
     const { assets } = await load();
-    const [stone] = BlockState.parts(assets.blockstates.get("stone")!, {});
-    const baked = Model.bake(Model.resolve(assets.models, stone![0]!.model), stone![0]!);
+    const [stone] = BlockState.parts(present(assets.blockstates.get("stone"), "stone"), {});
+    const baked = Model.bake(Model.resolve(assets.models, stone[0].model), stone[0]);
     expect(baked.quads.map((q) => [q.direction, q.cullface, q.material.sprite])).toEqual(
       Model.directions.map((d) => [d, d, "block/stone"]),
     );
@@ -60,8 +61,8 @@ describe.skipIf(!hasJar)("assets from the 26.3 client JAR", () => {
 
   test("multipart picks parts by condition, with | and !", async () => {
     const { assets } = await load();
-    const fence = assets.blockstates.get("oak_fence")!;
-    const models = (properties: BlockState.Properties) => BlockState.parts(fence, properties).map((part) => [part[0]!.model, part[0]!.y]);
+    const fence = present(assets.blockstates.get("oak_fence"), "oak_fence");
+    const models = (properties: BlockState.Properties) => BlockState.parts(fence, properties).map((part) => [part[0].model, part[0].y]);
     expect(models({ north: "false", east: "false", south: "false", west: "false", waterlogged: "false" })).toEqual([["block/oak_fence_post", 0]]);
     expect(models({ north: "true", east: "true", south: "false", west: "false", waterlogged: "false" })).toEqual([
       ["block/oak_fence_post", 0], ["block/oak_fence_side", 0], ["block/oak_fence_side", 1],

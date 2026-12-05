@@ -27,6 +27,7 @@ export const make = () => {
       const eye = level.cameraRenderState.pos;
       const where = `${Math.floor(eye.x)} ${Math.floor(eye.y)} ${Math.floor(eye.z)} ${state.radius} ${intensity > 0}`;
       if (read === undefined || read.where !== where || read.age++ >= 20) {
+        // oxlint-disable-next-line typescript/no-base-to-string -- a Java List's toString lists its records, which `column` reads.
         const listed = intensity > 0 ? [String(state.rainColumns.toString()), String(state.snowColumns.toString())] : ["", ""];
         const found = listed.map((text) => [...text.matchAll(column)]);
         // What the browser needs of the columns, without the offsets that move every frame.
@@ -42,7 +43,7 @@ export const make = () => {
       const changed = last?.columns !== columns;
       last = { intensity, radius, columns };
       if (!changed) return World.Weather.make({ intensity, radius });
-      const bytes = new Uint8Array((found[0]!.length + found[1]!.length) * size);
+      const bytes = new Uint8Array((found[0].length + found[1].length) * size);
       const view = new DataView(bytes.buffer);
       let at = 0;
       found.forEach((matches, kind) => {

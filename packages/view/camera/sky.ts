@@ -40,6 +40,6 @@ export const clouds = (minecraft: $net.minecraft.client.Minecraft): Environment.
     color: color >>> 0,
     height: level.cloudHeight,
     status: (color >>> 24) === 0 ? "OFF" : status,
-    range: minecraft.options.cloudRange().get() as unknown as number,
+    range: minecraft.options.cloudRange().get(),
   };
 };

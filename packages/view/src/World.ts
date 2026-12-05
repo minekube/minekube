@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import * as Environment from "./Environment.ts";
+import * as Sprite from "./Sprite.ts";
 
 /**
  * The world stream: what a client sees, as the browser needs it to draw the same picture. A camera
@@ -15,7 +16,7 @@ import * as Environment from "./Environment.ts";
 /** The fluid of a block state (`FluidModel`): its section layer and sprites, as the atlas names them. */
 export const FluidFacts = Schema.Struct({
   /** `ChunkSectionLayer`: `TRANSLUCENT` for water, `SOLID` for lava. */
-  layer: Schema.String,
+  layer: Sprite.Layer,
   still: Schema.String,
   flowing: Schema.String,
   /** Drawn on sides next to glass or leaves instead of the flowing sprite. */
@@ -27,12 +28,12 @@ export type FluidFacts = typeof FluidFacts.Type;
 export const StateFacts = Schema.Struct({
   /** `BlockState.toString`: `Block{minecraft:oak_stairs}[facing=east,half=bottom,...]`. */
   state: Schema.String,
-  lightEmission: Schema.Number,
+  lightEmission: Schema.Finite,
   emissiveRendering: Schema.Boolean,
   solidRender: Schema.Boolean,
   lightPermeable: Schema.Boolean,
   /** `BlockState.getShadeBrightness`: 1 for most, 0.2 for blocks that darken their corners. */
-  shadeBrightness: Schema.Number,
+  shadeBrightness: Schema.Finite,
   /** `BlockState.isCollisionShapeFullBlock`, which decides whether a face is lit from beyond it. */
   fullBlock: Schema.Boolean,
   /** Its fluid, for blocks of water or lava and waterlogged ones. */
@@ -44,8 +45,8 @@ export type StateFacts = typeof StateFacts.Type;
 export const Hello = Schema.TaggedStruct("Hello", {
   version: Schema.String,
   dimension: Schema.String,
-  minY: Schema.Number,
-  height: Schema.Number,
+  minY: Schema.Finite,
+  height: Schema.Finite,
 });
 
 /** New block states, numbered in order of appearance from 0: sections refer to them by number. */
@@ -57,9 +58,9 @@ export const States = Schema.TaggedStruct("States", { states: Schema.Array(State
  * the same (all air, full sky light).
  */
 export const Section = Schema.TaggedStruct("Section", {
-  x: Schema.Number,
-  y: Schema.Number,
-  z: Schema.Number,
+  x: Schema.Finite,
+  y: Schema.Finite,
+  z: Schema.Finite,
   /** Block state numbers (see `States`), little-endian 16 bit. */
   blocks: Schema.Uint8ArrayFromBase64,
   /** Faces that show, one bit per direction in `Direction` order: down, up, north, south, west, east. */
@@ -67,9 +68,9 @@ export const Section = Schema.TaggedStruct("Section", {
   /** Sky light in the high four bits, block light in the low four. */
   light: Schema.Uint8ArrayFromBase64,
   /** Tint colors (0xAARRGGBB) of tinted blocks: block index, then one color per tint index. */
-  tints: Schema.Array(Schema.Array(Schema.Number)),
+  tints: Schema.Array(Schema.Array(Schema.Finite)),
   /** Model offsets (`BlockState.getOffset`) of blocks that have one: block index, x, y, z. */
-  offsets: Schema.Array(Schema.Array(Schema.Number)),
+  offsets: Schema.Array(Schema.Array(Schema.Finite)),
   /**
    * Fluid blocks with a face that shows (`FluidRenderer.tesselate`), 40 bytes each, little-endian:
    * block index (u16); faces that show (u8, a bit per direction in `Direction` order); flags (u8:
@@ -85,7 +86,7 @@ export type Section = typeof Section.Type;
 /** The value of block `index` in a section array of `width` bytes per entry, single or full. */
 export const at = (array: Uint8Array, index: number, width: 1 | 2 = 1): number => {
   const from = array.length === width ? 0 : index * width;
-  return width === 1 ? array[from]! : array[from]! | (array[from + 1]! << 8);
+  return width === 1 ? array[from] : array[from] | (array[from + 1] << 8);
 };
 
 /** `array` as a single entry when every entry is the same. */
@@ -95,7 +96,7 @@ export const compact = (array: Uint8Array, width: 1 | 2 = 1): Uint8Array => {
 };
 
 /** A section the client dropped. */
-export const Unload = Schema.TaggedStruct("Unload", { x: Schema.Number, y: Schema.Number, z: Schema.Number });
+export const Unload = Schema.TaggedStruct("Unload", { x: Schema.Finite, y: Schema.Finite, z: Schema.Finite });
 
 /**
  * Where the client's eye is and how it projects: `CameraRenderState`, column-major matrices, sent
@@ -103,12 +104,12 @@ export const Unload = Schema.TaggedStruct("Unload", { x: Schema.Number, y: Schem
  * browser can play views back smoothly between ticks however they arrive.
  */
 export const View = Schema.TaggedStruct("View", {
-  time: Schema.Number,
-  position: Schema.Tuple([Schema.Number, Schema.Number, Schema.Number]),
-  yaw: Schema.Number,
-  pitch: Schema.Number,
-  projection: Schema.Array(Schema.Number),
-  viewRotation: Schema.Array(Schema.Number),
+  time: Schema.Finite,
+  position: Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite]),
+  yaw: Schema.Finite,
+  pitch: Schema.Finite,
+  projection: Schema.Array(Schema.Finite),
+  viewRotation: Schema.Array(Schema.Finite),
 });
 export type View = typeof View.Type;
 
@@ -125,10 +126,10 @@ export const Look = Schema.TaggedStruct("Look", { change: Environment.Change });
  * tell the game time in between, as the client draws clouds with it (`gameTicks`).
  */
 export const Tick = Schema.TaggedStruct("Tick", {
-  gameTime: Schema.Number,
-  dayTime: Schema.Number,
-  time: Schema.optionalKey(Schema.Number),
-  rate: Schema.optionalKey(Schema.Number),
+  gameTime: Schema.Finite,
+  dayTime: Schema.Finite,
+  time: Schema.optionalKey(Schema.Finite),
+  rate: Schema.optionalKey(Schema.Finite),
 });
 export type Tick = typeof Tick.Type;
 
@@ -148,9 +149,9 @@ export const gameTicks = (tick: Tick, time: number): number =>
  */
 export const Part = Schema.Struct({
   /** The parent's index in the model, -1 for the root. */
-  parent: Schema.Number,
+  parent: Schema.Finite,
   /** `ModelPart.getInitialPose`: x, y, z (in pixels), xRot, yRot, zRot (radians), xScale, yScale, zScale. */
-  pose: Schema.Array(Schema.Number),
+  pose: Schema.Array(Schema.Finite),
   /**
    * Its cubes' faces (`ModelPart.Polygon`), 32-bit floats, little-endian: the normal, then four
    * corners of x, y, z (in pixels) and u, v (as a fraction of the texture).
@@ -188,10 +189,10 @@ export const RenderType = Schema.Struct({
   /** `CompareOp` by name, `GREATER_THAN_OR_EQUAL`: the client's depth is reversed too. */
   depthTest: Schema.NullOr(Schema.String),
   depthWrite: Schema.Boolean,
-  depthBias: Schema.Tuple([Schema.Number, Schema.Number]),
+  depthBias: Schema.Tuple([Schema.Finite, Schema.Finite]),
   lightmap: Schema.Boolean,
   overlay: Schema.Boolean,
-  layering: Schema.Array(Schema.Number),
+  layering: Schema.Array(Schema.Finite),
   /** Its quads are drawn far to near (`sortOnUpload`), each draw on its own. */
   sort: Schema.optionalKey(Schema.Boolean),
 });
@@ -202,20 +203,20 @@ export type RenderType = typeof RenderType.Type;
  * and light emission (`BakedQuad.MaterialInfo`).
  */
 export const QuadGroup = Schema.Struct({
-  renderType: Schema.Number,
+  renderType: Schema.Finite,
   /**
    * The atlas sprite, `minecraft:item/apple` or `minecraft:block/stone`; for text the texture of the
    * client's font page, `minecraft:default/0`, sent as a `Texture`.
    */
   sprite: Schema.String,
   /** Which of the submit's tint layers colors these quads, -1 for none. */
-  tintIndex: Schema.Number,
+  tintIndex: Schema.Finite,
   /** Block and sky light the quads give themselves (0 to 15). */
-  emission: Schema.Number,
+  emission: Schema.Finite,
   /** The quads' own color (0xAARRGGBB), times the submit's: a glyph's, its shadow's, a text background's. */
-  color: Schema.optionalKey(Schema.Number),
+  color: Schema.optionalKey(Schema.Finite),
   /** Where the sprite is in the client's atlas (u0, v0, u1, v1): the glint is laid out over the atlas. */
-  atlas: Schema.optionalKey(Schema.Tuple([Schema.Number, Schema.Number, Schema.Number, Schema.Number])),
+  atlas: Schema.optionalKey(Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite])),
   /**
    * 32-bit floats, little-endian, per quad: the normal of its direction, then four corners of x, y,
    * z (in blocks) and u, v (as a fraction of the sprite).
@@ -239,10 +240,10 @@ export type Mesh = typeof Mesh.Type;
 export const Texture = Schema.Struct({
   /** As render types name it: `minecraft:skins/0ee174b1...`. */
   name: Schema.String,
-  width: Schema.Number,
-  height: Schema.Number,
+  width: Schema.Finite,
+  height: Schema.Finite,
   /** Only this part changed (x, y, width, height); the pixels are of it, the rest stays. */
-  region: Schema.optionalKey(Schema.Tuple([Schema.Number, Schema.Number, Schema.Number, Schema.Number])),
+  region: Schema.optionalKey(Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite])),
   /** One 0xAARRGGBB per pixel, row by row, 32-bit little-endian. */
   pixels: Schema.Uint8ArrayFromBase64,
 });
@@ -264,49 +265,49 @@ export const Models = Schema.TaggedStruct("Models", {
  * Its pose is relative to the entity's position.
  */
 export const Submit = Schema.Struct({
-  model: Schema.Number,
-  renderType: Schema.Number,
+  model: Schema.Finite,
+  renderType: Schema.Finite,
   /**
    * The render type's texture matrix as the client had it this tick (`TextureTransform`, column-major),
    * when it is not the identity: the moving glint, the offset of a swirl.
    */
-  textureMatrix: Schema.optionalKey(Schema.Array(Schema.Number)),
+  textureMatrix: Schema.optionalKey(Schema.Array(Schema.Finite)),
   /** The sprite of the render type's atlas the model is drawn with (`minecraft:entity/chest/normal`). */
   sprite: Schema.optionalKey(Schema.String),
   /** `PoseStack.Pose`: the matrix (column-major, 16) and the normal matrix (9). */
-  pose: Schema.Array(Schema.Number),
-  normal: Schema.Array(Schema.Number),
+  pose: Schema.Array(Schema.Finite),
+  normal: Schema.Array(Schema.Finite),
   /** Packed light coordinates, as sections have them per block: block light times 16, sky light times 16 shifted by 16. */
-  light: Schema.Number,
+  light: Schema.Finite,
   /** The color of the client's overlay texture at the submit's overlay coordinates (0xAARRGGBB): red when hurt. */
-  overlay: Schema.Number,
+  overlay: Schema.Finite,
   /** The tint (0xAARRGGBB), -1 for none. */
-  tint: Schema.Number,
+  tint: Schema.Finite,
   /** Parts away from their initial pose: index, then the nine numbers of `Part.pose`. */
-  poses: Schema.Array(Schema.Array(Schema.Number)),
+  poses: Schema.Array(Schema.Array(Schema.Finite)),
   /** Parts not drawn with their children (`visible` false). */
-  hidden: Schema.Array(Schema.Number),
+  hidden: Schema.Array(Schema.Finite),
   /** Parts whose own cubes are not drawn, only their children's (`skipDraw`). */
-  skipped: Schema.Array(Schema.Number),
+  skipped: Schema.Array(Schema.Finite),
 });
 export type Submit = typeof Submit.Type;
 
 /** An item or block model an entity's renderer submitted. Its pose is relative to the entity's position. */
 export const MeshSubmit = Schema.Struct({
-  mesh: Schema.Number,
+  mesh: Schema.Finite,
   /**
    * The render type's texture matrix as the client had it this tick (`TextureTransform`, column-major),
    * when it is not the identity: the moving glint, the offset of a swirl.
    */
-  textureMatrix: Schema.optionalKey(Schema.Array(Schema.Number)),
-  pose: Schema.Array(Schema.Number),
-  normal: Schema.Array(Schema.Number),
-  light: Schema.Number,
-  overlay: Schema.Number,
+  textureMatrix: Schema.optionalKey(Schema.Array(Schema.Finite)),
+  pose: Schema.Array(Schema.Finite),
+  normal: Schema.Array(Schema.Finite),
+  light: Schema.Finite,
+  overlay: Schema.Finite,
   /** The color of every quad (0xAARRGGBB, -1 for none), times its tint layer when it has one. */
-  tint: Schema.Number,
+  tint: Schema.Finite,
   /** The tint layers (`tintLayers`): an item's dye, a potion's color, grass on a carried block. */
-  tints: Schema.Array(Schema.Number),
+  tints: Schema.Array(Schema.Finite),
 });
 export type MeshSubmit = typeof MeshSubmit.Type;
 
@@ -315,7 +316,7 @@ export type MeshSubmit = typeof MeshSubmit.Type;
  * leash, a falling block, a beam. Triangles come as quads whose last two corners are one.
  */
 export const Geometry = Schema.Struct({
-  renderType: Schema.Number,
+  renderType: Schema.Finite,
   /** The atlas sprite the texture coordinates are a fraction of, when the render type draws from an atlas. */
   sprite: Schema.optionalKey(Schema.String),
   /**
@@ -331,8 +332,8 @@ export type Geometry = typeof Geometry.Type;
  * into the frames of its `.mcmeta`) and ticks into that frame, when the texture tick count was `tick`.
  */
 export const Animations = Schema.TaggedStruct("Animations", {
-  tick: Schema.Number,
-  sprites: Schema.Array(Schema.Tuple([Schema.String, Schema.Number, Schema.Number])),
+  tick: Schema.Finite,
+  sprites: Schema.Array(Schema.Tuple([Schema.String, Schema.Finite, Schema.Finite])),
 });
 export type Animations = typeof Animations.Type;
 
@@ -341,14 +342,14 @@ export type Animations = typeof Animations.Type;
  * (the client ticks textures once in each frame it draws, at most 20 times a second; 0 while ticks
  * are frozen or the game is paused). Sent only when the count strays from that.
  */
-export const Animate = Schema.TaggedStruct("Animate", { tick: Schema.Number, time: Schema.Number, rate: Schema.Number });
+export const Animate = Schema.TaggedStruct("Animate", { tick: Schema.Finite, time: Schema.Finite, rate: Schema.Finite });
 export type Animate = typeof Animate.Type;
 
 /** An entity or block entity as the client would draw it this tick. */
 export const Entity = Schema.Struct({
   /** `e<entity id>`, or `b<x>,<y>,<z>` for a block entity. */
   id: Schema.String,
-  position: Schema.Tuple([Schema.Number, Schema.Number, Schema.Number]),
+  position: Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite]),
   submits: Schema.Array(Submit),
   /** Items, blocks and text it draws: held, carried, on the ground, in a frame, a name tag. */
   meshes: Schema.optionalKey(Schema.Array(MeshSubmit)),
@@ -361,7 +362,7 @@ export type Entity = typeof Entity.Type;
  * The entities that changed this tick, whole, and the ones gone. `time` is the client's clock in
  * milliseconds, as in `View`, so the browser moves them smoothly between ticks.
  */
-export const Entities = Schema.TaggedStruct("Entities", { time: Schema.Number, entities: Schema.Array(Entity), removed: Schema.Array(Schema.String) });
+export const Entities = Schema.TaggedStruct("Entities", { time: Schema.Finite, entities: Schema.Array(Entity), removed: Schema.Array(Schema.String) });
 export type Entities = typeof Entities.Type;
 
 /**
@@ -373,8 +374,8 @@ export type Entities = typeof Entities.Type;
  * the client's random seed of its position, as `WeatherEffectRenderer` works it out.
  */
 export const Weather = Schema.TaggedStruct("Weather", {
-  intensity: Schema.Number,
-  radius: Schema.Number,
+  intensity: Schema.Finite,
+  radius: Schema.Finite,
   columns: Schema.optionalKey(Schema.Uint8ArrayFromBase64),
 });
 export type Weather = typeof Weather.Type;
@@ -392,8 +393,8 @@ export type Weather = typeof Weather.Type;
  * 0xAARRGGBB).
  */
 export const Particles = Schema.TaggedStruct("Particles", {
-  time: Schema.Number,
-  eye: Schema.Tuple([Schema.Number, Schema.Number, Schema.Number]),
+  time: Schema.Finite,
+  eye: Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite]),
   sprites: Schema.optionalKey(Schema.Array(Schema.String)),
   particles: Schema.Uint8ArrayFromBase64,
 });

@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect";
-import type { BlockStateJson } from "./BlockState.ts";
-import type { ModelJson } from "./Model.ts";
+import { BlockStateJson } from "./BlockState.ts";
+import { ModelJson } from "./Model.ts";
 import * as SpriteContents from "./Sprite.ts";
 import * as Mojang from "./Mojang.ts";
 import * as Png from "./Png.ts";
@@ -47,7 +47,12 @@ const AtlasSource = Schema.Union([
 const Atlas = Schema.fromJsonString(Schema.Struct({ sources: Schema.Array(AtlasSource) }));
 
 const decoder = new TextDecoder();
-const json = (bytes: Uint8Array) => JSON.parse(decoder.decode(bytes)) as unknown;
+/** Decodes a JSON file of the JAR with `schema`. */
+const json = <S extends Schema.Codec<unknown, unknown>>(schema: S) => {
+  const decode = Schema.decodeEffect(Schema.fromJsonString(schema));
+  return (bytes: Uint8Array) => decode(decoder.decode(bytes));
+};
+const mcmeta = json(SpriteContents.Mcmeta);
 const strip = (id: string) => id.replace(/^minecraft:/, "");
 
 /** The sprite ids of the block atlas and the texture file each comes from. */
@@ -75,12 +80,12 @@ export const read = Effect.fn("Assets.read")(function* (archive: Zip.Archive, ve
   const atlasFile = `${root}atlases/blocks.json`;
   const atlasFiles = under(`${root}atlases/`, ".json");
   const first = yield* Zip.read(archive, [...atlasFiles, ...under(`${root}blockstates/`, ".json"), ...under(`${root}models/block/`, ".json")]);
-  const atlas = yield* Schema.decodeUnknownEffect(Atlas)(decoder.decode(first.get(atlasFile) ?? new Uint8Array()));
+  const atlas = yield* Schema.decodeEffect(Atlas)(decoder.decode(first.get(atlasFile) ?? new Uint8Array()));
   const sprites = atlasSprites(names, atlas.sources);
   const everyAtlas = new Map<string, string>();
   const byAtlas = new Map<string, ReadonlyMap<string, string>>();
   for (const file of atlasFiles) {
-    const other = yield* Schema.decodeUnknownEffect(Atlas)(decoder.decode(first.get(file)!));
+    const other = yield* Schema.decodeEffect(Atlas)(decoder.decode(first.get(file)));
     const found = atlasSprites(names, other.sources);
     byAtlas.set(file.slice(`${root}atlases/`.length, -".json".length), found);
     for (const [id, png] of found) if (!everyAtlas.has(id)) everyAtlas.set(id, png);
@@ -88,18 +93,25 @@ export const read = Effect.fn("Assets.read")(function* (archive: Zip.Archive, ve
   const colormaps = under(`${root}textures/colormap/`, ".png");
   const second = yield* Zip.read(archive, [...sprites.values(), ...[...sprites.values()].map((file) => `${file}.mcmeta`), ...colormaps]);
 
-  const byName = <A>(prefix: string, suffix: string, files: ReadonlyMap<string, Uint8Array>, key: (rest: string) => string) =>
-    new Map([...files].flatMap(([name, bytes]) => name.startsWith(prefix) && name.endsWith(suffix) ? [[key(name.slice(prefix.length, -suffix.length)), json(bytes) as A] as const] : []));
+  /** The JSON files under `prefix`, decoded with `decode`, by the rest of their name. */
+  const byName = <A, E>(prefix: string, decode: (bytes: Uint8Array) => Effect.Effect<A, E>) =>
+    Effect.map(
+      Effect.forEach([...first].filter(([name]) => name.startsWith(prefix) && name.endsWith(".json")), ([name, bytes]) =>
+        Effect.map(decode(bytes), (value) => [name.slice(prefix.length, -".json".length), value] as const)),
+      (entries) => new Map(entries),
+    );
+  const spriteFiles = yield* Effect.forEach([...sprites], ([id, file]) => {
+    const png = second.get(file);
+    const meta = second.get(`${file}.mcmeta`);
+    if (png === undefined) return Effect.succeed([]);
+    return Effect.map(meta === undefined ? Effect.undefined : mcmeta(meta), (decoded) => [[id, { png, mcmeta: decoded }] as const]);
+  });
 
   return {
     version,
-    blockstates: byName<BlockStateJson>(`${root}blockstates/`, ".json", first, (rest) => rest),
-    models: byName<ModelJson>(`${root}models/`, ".json", first, (rest) => rest),
-    sprites: new Map([...sprites].flatMap(([id, file]) => {
-      const png = second.get(file);
-      const meta = second.get(`${file}.mcmeta`);
-      return png === undefined ? [] : [[id, { png, mcmeta: meta === undefined ? undefined : (json(meta) as SpriteContents.Mcmeta) }] as const];
-    })),
+    blockstates: yield* byName(`${root}blockstates/`, json(BlockStateJson)),
+    models: yield* byName(`${root}models/`, json(ModelJson)),
+    sprites: new Map(spriteFiles.flat()),
     colormaps: new Map(colormaps.flatMap((file) => {
       const png = second.get(file);
       return png === undefined ? [] : [[file.slice(`${root}textures/colormap/`.length, -4), png] as const];
@@ -112,7 +124,7 @@ export const read = Effect.fn("Assets.read")(function* (archive: Zip.Archive, ve
 
 /** The texture `id` as its file holds it, and how it animates when it is an animated sprite. */
 export const sprite = Effect.fn("Assets.sprite")(function* (assets: Assets, id: string) {
-  const [namespace, path] = id.includes(":") ? (id.split(":", 2) as [string, string]) : ["minecraft", id];
+  const [namespace, path] = id.includes(":") ? id.split(":", 2) : ["minecraft", id];
   const file = path.endsWith(".png") ? `assets/${namespace}/${path}` : namespace === "minecraft" ? assets.atlasFiles.get(path) : undefined;
   if (file === undefined) return undefined;
   const files = yield* Zip.read(assets.archive, [file, `${file}.mcmeta`]);
@@ -120,8 +132,8 @@ export const sprite = Effect.fn("Assets.sprite")(function* (assets: Assets, id: 
   if (png === undefined) return undefined;
   const image = yield* Png.decode(png);
   const meta = files.get(`${file}.mcmeta`);
-  const contents = meta === undefined ? undefined : SpriteContents.contents(id, image, JSON.parse(new TextDecoder().decode(meta)) as SpriteContents.Mcmeta);
-  return { image, animated: contents?.animation === undefined ? undefined : contents };
+  const contents = meta === undefined ? undefined : SpriteContents.contents(id, image, yield* mcmeta(meta));
+  return { image, animated: contents !== undefined && SpriteContents.isAnimated(contents) ? contents : undefined };
 });
 
 /** Frame `index` of an animated sprite. */
@@ -140,7 +152,7 @@ export const frame = (sprite: SpriteContents.Contents, index: number): Png.Image
 export const texture = Effect.fn("Assets.texture")(function* (assets: Assets, id: string) {
   const found = yield* sprite(assets, id);
   // An animated sprite: its first frame, as the client's atlas holds it until the animation ticks.
-  return found?.animated === undefined ? found?.image : frame(found.animated, found.animated.animation!.frames[0]!.index);
+  return found?.animated === undefined ? found?.image : frame(found.animated, found.animated.animation.frames[0].index);
 });
 
 /** The assets of a Minecraft version (the latest release when omitted), from Mojang's client JAR. */

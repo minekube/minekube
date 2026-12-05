@@ -29,7 +29,7 @@ export interface Batch {
   readonly image: Png.Image;
   /** The second texture: the enchantment glint when the render type has one (`GlintSampler`), or its `Sampler1`. */
   readonly glint?: Png.Image;
-  readonly vertices: Uint8Array;
+  readonly vertices: Uint8Array<ArrayBuffer>;
   readonly quads: number;
   /** Squared distance of its nearest submit from the eye, to draw blended batches far to near. */
   readonly distance: number;
@@ -107,7 +107,7 @@ const multiply4 = (a: ArrayLike<number>, b: ArrayLike<number>, out: Float64Array
   for (let column = 0; column < 4; column++) {
     for (let row = 0; row < 4; row++) {
       let sum = 0;
-      for (let k = 0; k < 4; k++) sum += a[k * 4 + row]! * b[column * 4 + k]!;
+      for (let k = 0; k < 4; k++) sum += a[k * 4 + row] * b[column * 4 + k];
       out[column * 4 + row] = sum;
     }
   }
@@ -117,7 +117,7 @@ const multiply3 = (a: ArrayLike<number>, b: ArrayLike<number>, out: Float64Array
   for (let column = 0; column < 3; column++) {
     for (let row = 0; row < 3; row++) {
       let sum = 0;
-      for (let k = 0; k < 3; k++) sum += a[k * 3 + row]! * b[column * 3 + k]!;
+      for (let k = 0; k < 3; k++) sum += a[k * 3 + row] * b[column * 3 + k];
       out[column * 3 + row] = sum;
     }
   }
@@ -129,7 +129,7 @@ const multiply3 = (a: ArrayLike<number>, b: ArrayLike<number>, out: Float64Array
  * part's matrix and normal matrix, `PoseStack.translate`, `rotate(rotationZYX)` and `scale`.
  */
 const partTransform = (pose: ArrayLike<number>) => {
-  const [x, y, z, xRot, yRot, zRot, sx, sy, sz] = Array.from(pose) as [number, number, number, number, number, number, number, number, number];
+  const [x, y, z, xRot, yRot, zRot, sx, sy, sz] = Array.from(pose);
   const cx = Math.cos(xRot), snx = Math.sin(xRot), cy = Math.cos(yRot), sny = Math.sin(yRot), cz = Math.cos(zRot), snz = Math.sin(zRot);
   // Rz * Ry * Rx, column-major.
   const r = [
@@ -138,26 +138,26 @@ const partTransform = (pose: ArrayLike<number>) => {
     cz * sny * cx + snz * snx, snz * sny * cx - cz * snx, cy * cx,
   ];
   const matrix = new Float64Array([
-    r[0]! * sx, r[1]! * sx, r[2]! * sx, 0,
-    r[3]! * sy, r[4]! * sy, r[5]! * sy, 0,
-    r[6]! * sz, r[7]! * sz, r[8]! * sz, 0,
+    r[0] * sx, r[1] * sx, r[2] * sx, 0,
+    r[3] * sy, r[4] * sy, r[5] * sy, 0,
+    r[6] * sz, r[7] * sz, r[8] * sz, 0,
     x / 16, y / 16, z / 16, 1,
   ]);
   // `PoseStack.Pose.scale`: the same size on every axis keeps only the signs, otherwise the inverse.
   const uniform = Math.abs(sx) === Math.abs(sy) && Math.abs(sy) === Math.abs(sz);
   const [nx, ny, nz] = uniform ? [Math.sign(sx), Math.sign(sy), Math.sign(sz)] : [1 / sx, 1 / sy, 1 / sz];
-  const normal = new Float64Array([r[0]! * nx, r[1]! * nx, r[2]! * nx, r[3]! * ny, r[4]! * ny, r[5]! * ny, r[6]! * nz, r[7]! * nz, r[8]! * nz]);
+  const normal = new Float64Array([r[0] * nx, r[1] * nx, r[2] * nx, r[3] * ny, r[4] * ny, r[5] * ny, r[6] * nz, r[7] * nz, r[8] * nz]);
   return { matrix, normal };
 };
 
 /** A matrix between two, its columns kept at their lengths so a turn does not shrink what turns. */
 const between = (from: ReadonlyArray<number>, to: ReadonlyArray<number>, t: number, size: 3 | 4) => {
-  const out = from.map((value, index) => lerp(value, to[index]!, t));
+  const out = from.map((value, index) => lerp(value, to[index], t));
   for (let column = 0; column < 3; column++) {
-    const length = (array: ReadonlyArray<number>) => Math.hypot(array[column * size]!, array[column * size + 1]!, array[column * size + 2]!);
+    const length = (array: ReadonlyArray<number>) => Math.hypot(array[column * size], array[column * size + 1], array[column * size + 2]);
     const wanted = lerp(length(from), length(to), t), now = length(out);
     if (now === 0) continue;
-    for (let row = 0; row < 3; row++) out[column * size + row]! *= wanted / now;
+    for (let row = 0; row < 3; row++) out[column * size + row] *= wanted / now;
   }
   return out;
 };
@@ -165,7 +165,7 @@ const between = (from: ReadonlyArray<number>, to: ReadonlyArray<number>, t: numb
 /** Every part's pose in a submit: the initial ones with the client's changes. */
 const poses = (model: Model, submit: World.Submit) => {
   const out = model.parts.map((part) => part.pose);
-  for (const [index, ...pose] of submit.poses) out[index!] = pose;
+  for (const [index, ...pose] of submit.poses) out[index] = pose;
   return out;
 };
 
@@ -173,8 +173,8 @@ const poses = (model: Model, submit: World.Submit) => {
 const interpolate = (models: ReadonlyArray<Model | undefined>, from: World.Entity, to: World.Entity, t: number): World.Entity => {
   if (t >= 1) return to;
   const fromMeshes = from.meshes ?? [], toMeshes = to.meshes ?? [];
-  const same = from.submits.length === to.submits.length && from.submits.every((submit, index) => submit.model === to.submits[index]!.model)
-    && fromMeshes.length === toMeshes.length && fromMeshes.every((submit, index) => submit.mesh === toMeshes[index]!.mesh);
+  const same = from.submits.length === to.submits.length && from.submits.every((submit, index) => submit.model === to.submits[index].model)
+    && fromMeshes.length === toMeshes.length && fromMeshes.every((submit, index) => submit.mesh === toMeshes[index].mesh);
   if (!same) return t < 0.5 ? from : to;
   return {
     id: to.id,
@@ -182,19 +182,21 @@ const interpolate = (models: ReadonlyArray<Model | undefined>, from: World.Entit
     ...(to.geometry === undefined ? {} : { geometry: to.geometry }),
     meshes: toMeshes.map((submit, index) => ({
       ...submit,
-      pose: between(fromMeshes[index]!.pose, submit.pose, t, 4),
-      normal: between(fromMeshes[index]!.normal, submit.normal, t, 3),
+      pose: between(fromMeshes[index].pose, submit.pose, t, 4),
+      normal: between(fromMeshes[index].normal, submit.normal, t, 3),
     })),
     position: [lerp(from.position[0], to.position[0], t), lerp(from.position[1], to.position[1], t), lerp(from.position[2], to.position[2], t)],
     submits: to.submits.map((submit, index) => {
-      const before = from.submits[index]!;
-      const model = models[submit.model]!;
+      const before = from.submits[index];
+      const model = models[submit.model];
+      // Never: the stream's submits are of known models.
+      if (model === undefined) return submit;
       const a = poses(model, before), b = poses(model, submit);
       return {
         ...submit,
         pose: between(before.pose, submit.pose, t, 4),
         normal: between(before.normal, submit.normal, t, 3),
-        poses: b.map((pose, part) => [part, ...pose.map((value, at) => lerp(a[part]![at]!, value, t))]),
+        poses: b.map((pose, part) => [part, ...pose.map((value, at) => lerp(a[part][at], value, t))]),
       };
     }),
   };
@@ -205,7 +207,7 @@ const interpolate = (models: ReadonlyArray<Model | undefined>, from: World.Entit
  * moves the texture coordinates (`APPLY_TEXTURE_MATRIX`), or gives the glint its own (`GLINT`).
  */
 const textured = (renderType: World.RenderType, matrix: ReadonlyArray<number> | undefined) => {
-  const apply = (u: number, v: number): readonly [number, number] => matrix === undefined ? [u, v] : [matrix[0]! * u + matrix[4]! * v + matrix[12]!, matrix[1]! * u + matrix[5]! * v + matrix[13]!];
+  const apply = (u: number, v: number): readonly [number, number] => matrix === undefined ? [u, v] : [matrix[0] * u + matrix[4] * v + matrix[12], matrix[1] * u + matrix[5] * v + matrix[13]];
   return {
     uv: renderType.flags.includes("APPLY_TEXTURE_MATRIX") ? apply : (u: number, v: number) => [u, v] as const,
     glint: renderType.flags.includes("GLINT") ? apply : () => [0, 0] as const,
@@ -225,7 +227,7 @@ const compile = (model: Model, renderType: World.RenderType, submit: World.Submi
     const parentNormal = part.parent === -1 ? submit.normal : normals[part.parent];
     // A hidden part hides its children too.
     if (parentMatrix === undefined || parentNormal === undefined || hidden.has(index)) return;
-    const local = partTransform(pose[index]!);
+    const local = partTransform(pose[index]);
     const matrix = multiply4(parentMatrix, local.matrix, new Float64Array(16));
     const normal = multiply3(parentNormal, local.normal, new Float64Array(9));
     matrices[index] = matrix;
@@ -233,22 +235,22 @@ const compile = (model: Model, renderType: World.RenderType, submit: World.Submi
     if (skipped.has(index)) return;
     const faces = part.faces;
     for (let at = 0; at < faces.length; at += 23) {
-      const fx = faces[at]!, fy = faces[at + 1]!, fz = faces[at + 2]!;
-      let nx = normal[0]! * fx + normal[3]! * fy + normal[6]! * fz;
-      let ny = normal[1]! * fx + normal[4]! * fy + normal[7]! * fz;
-      let nz = normal[2]! * fx + normal[5]! * fy + normal[8]! * fz;
+      const fx = faces[at], fy = faces[at + 1], fz = faces[at + 2];
+      let nx = normal[0] * fx + normal[3] * fy + normal[6] * fz;
+      let ny = normal[1] * fx + normal[4] * fy + normal[7] * fz;
+      let nz = normal[2] * fx + normal[5] * fy + normal[8] * fz;
       const length = Math.hypot(nx, ny, nz) || 1;
       nx /= length;
       ny /= length;
       nz /= length;
       for (let corner = 0; corner < 4; corner++) {
         const v = at + 3 + corner * 5;
-        const x = faces[v]! / 16, y = faces[v + 1]! / 16, z = faces[v + 2]! / 16;
-        const [u, uv] = texturing.uv(faces[v + 3]!, faces[v + 4]!), [gu, gv] = texturing.glint(faces[v + 3]!, faces[v + 4]!);
+        const x = faces[v] / 16, y = faces[v + 1] / 16, z = faces[v + 2] / 16;
+        const [u, uv] = texturing.uv(faces[v + 3], faces[v + 4]), [gu, gv] = texturing.glint(faces[v + 3], faces[v + 4]);
         out.vertex(
-          matrix[0]! * x + matrix[4]! * y + matrix[8]! * z + matrix[12]! + offset[0],
-          matrix[1]! * x + matrix[5]! * y + matrix[9]! * z + matrix[13]! + offset[1],
-          matrix[2]! * x + matrix[6]! * y + matrix[10]! * z + matrix[14]! + offset[2],
+          matrix[0] * x + matrix[4] * y + matrix[8] * z + matrix[12] + offset[0],
+          matrix[1] * x + matrix[5] * y + matrix[9] * z + matrix[13] + offset[1],
+          matrix[2] * x + matrix[6] * y + matrix[10] * z + matrix[14] + offset[2],
           u, uv, color, overlay, submit.light, nx, ny, nz, gu, gv,
         );
       }
@@ -273,7 +275,7 @@ const decalTurns: ReadonlyArray<readonly [readonly [number, number, number], (x:
  */
 const decalUv = (x: number, y: number, z: number, nx: number, ny: number, nz: number): readonly [number, number] => {
   // `Direction.getApproximateNearest`: the first of the largest.
-  let best = decalTurns[0]!, most = Number.NEGATIVE_INFINITY;
+  let best = decalTurns[0], most = Number.NEGATIVE_INFINITY;
   for (const turn of decalTurns) {
     const dot = turn[0][0] * nx + turn[0][1] * ny + turn[0][2] * nz;
     if (dot > most) [best, most] = [turn, dot];
@@ -292,28 +294,28 @@ const compileQuads = (group: Mesh["groups"][number], renderType: World.RenderTyp
   const [u0, v0, u1, v1] = group.atlas ?? [0, 0, 1, 1];
   const special = renderType.flags.includes("GLINT_SPECIAL");
   const index = group.tintIndex;
-  const tinted = index >= 0 && index < submit.tints.length ? multiply(submit.tint, submit.tints[index]!) : submit.tint;
+  const tinted = index >= 0 && index < submit.tints.length ? multiply(submit.tint, submit.tints[index]) : submit.tint;
   const color = (group.color === undefined ? tinted : multiply(group.color, tinted)) >>> 0;
   const light = withEmission(submit.light, group.emission);
   const faces = group.faces;
   for (let at = 0; at < faces.length; at += 23) {
-    const fx = faces[at]!, fy = faces[at + 1]!, fz = faces[at + 2]!;
-    let nx = normal[0]! * fx + normal[3]! * fy + normal[6]! * fz;
-    let ny = normal[1]! * fx + normal[4]! * fy + normal[7]! * fz;
-    let nz = normal[2]! * fx + normal[5]! * fy + normal[8]! * fz;
+    const fx = faces[at], fy = faces[at + 1], fz = faces[at + 2];
+    let nx = normal[0] * fx + normal[3] * fy + normal[6] * fz;
+    let ny = normal[1] * fx + normal[4] * fy + normal[7] * fz;
+    let nz = normal[2] * fx + normal[5] * fy + normal[8] * fz;
     const length = Math.hypot(nx, ny, nz) || 1;
     nx /= length;
     ny /= length;
     nz /= length;
     for (let corner = 0; corner < 4; corner++) {
       const v = at + 3 + corner * 5;
-      const x = faces[v]!, y = faces[v + 1]!, z = faces[v + 2]!;
-      const [gu, gv] = special ? texturing.glint(...decalUv(x, y, z, fx, fy, fz)) : texturing.glint(u0 + faces[v + 3]! * (u1 - u0), v0 + faces[v + 4]! * (v1 - v0));
+      const x = faces[v], y = faces[v + 1], z = faces[v + 2];
+      const [gu, gv] = special ? texturing.glint(...decalUv(x, y, z, fx, fy, fz)) : texturing.glint(u0 + faces[v + 3] * (u1 - u0), v0 + faces[v + 4] * (v1 - v0));
       out.vertex(
-        matrix[0]! * x + matrix[4]! * y + matrix[8]! * z + matrix[12]! + offset[0],
-        matrix[1]! * x + matrix[5]! * y + matrix[9]! * z + matrix[13]! + offset[1],
-        matrix[2]! * x + matrix[6]! * y + matrix[10]! * z + matrix[14]! + offset[2],
-        faces[v + 3]!, faces[v + 4]!, color, submit.overlay >>> 0, light, nx, ny, nz, gu, gv,
+        matrix[0] * x + matrix[4] * y + matrix[8] * z + matrix[12] + offset[0],
+        matrix[1] * x + matrix[5] * y + matrix[9] * z + matrix[13] + offset[1],
+        matrix[2] * x + matrix[6] * y + matrix[10] * z + matrix[14] + offset[2],
+        faces[v + 3], faces[v + 4], color, submit.overlay >>> 0, light, nx, ny, nz, gu, gv,
       );
     }
   }
@@ -381,10 +383,10 @@ class Writer {
     const distance = new Float32Array(quads);
     for (let quad = 0; quad < quads; quad++) {
       const a = quad * 4 * floats, c = a + 2 * floats;
-      const x = Math.fround((this.floats[a]! + this.floats[c]!) / 2), y = Math.fround((this.floats[a + 1]! + this.floats[c + 1]!) / 2), z = Math.fround((this.floats[a + 2]! + this.floats[c + 2]!) / 2);
+      const x = Math.fround((this.floats[a] + this.floats[c]) / 2), y = Math.fround((this.floats[a + 1] + this.floats[c + 1]) / 2), z = Math.fround((this.floats[a + 2] + this.floats[c + 2]) / 2);
       distance[quad] = x * x + y * y + z * z;
     }
-    const order = Array.from({ length: quads }, (_, quad) => quad).sort((a, b) => distance[b]! - distance[a]!);
+    const order = Array.from({ length: quads }, (_, quad) => quad).sort((a, b) => distance[b] - distance[a]);
     const out = new Uint8Array(quads * 4 * stride);
     order.forEach((quad, at) => out.set(this.bytes.subarray(quad * 4 * stride, (quad + 1) * 4 * stride), at * 4 * stride));
     return out;
@@ -428,7 +430,7 @@ export const make = Effect.fn("Entities.make")(function* (assets: Assets.Assets,
         if (found.animated === undefined) textures.set(name, found.image);
         else {
           animated.set(name, found.animated);
-          textures.set(name, Assets.frame(found.animated, found.animated.animation!.frames[0]!.index));
+          textures.set(name, Assets.frame(found.animated, found.animated.animation.frames[0].index));
         }
       })),
       Effect.ignore,
@@ -480,9 +482,9 @@ export const make = Effect.fn("Entities.make")(function* (assets: Assets.Assets,
         const add = (id: string, entity: World.Entity | undefined) => {
           let samples = history.get(id);
           if (samples === undefined) history.set(id, (samples = []));
-          if (samples.length > 0 && samples.at(-1)!.time > frame.time) samples.length = 0;
+          if ((samples.at(-1)?.time ?? -Infinity) > frame.time) samples.length = 0;
           samples.push({ time: frame.time, entity });
-          while (samples.length > 2 && samples[1]!.time < frame.time - Clock.kept) samples.shift();
+          while (samples.length > 2 && samples[1].time < frame.time - Clock.kept) samples.shift();
         };
         let dropped = 0;
         for (const entity of frame.entities) {
@@ -507,7 +509,8 @@ export const make = Effect.fn("Entities.make")(function* (assets: Assets.Assets,
   /** Each entity as it stands at client time `time`. */
   const shown = function* (time: number | undefined): Generator<World.Entity> {
     for (const [id, samples] of history) {
-      const last = samples.at(-1)!;
+      const last = samples.at(-1);
+      if (last === undefined) continue;
       if (time === undefined || last.time <= time) {
         if (last.entity !== undefined) yield last.entity;
         // Gone long enough that no moment shown can need it.
@@ -517,10 +520,10 @@ export const make = Effect.fn("Entities.make")(function* (assets: Assets.Assets,
       const after = samples.findIndex((sample) => sample.time > time);
       // Before its first sample, as it was then: a late viewer's snapshot says it is there.
       if (after === 0) {
-        if (samples[0]!.entity !== undefined) yield samples[0]!.entity;
+        if (samples[0].entity !== undefined) yield samples[0].entity;
         continue;
       }
-      const from = samples[after - 1]!, to = samples[after]!;
+      const from = samples[after - 1], to = samples[after];
       if (from.entity === undefined) continue;
       yield to.entity === undefined ? from.entity : interpolate(models, from.entity, to.entity, Clock.progress(from.time, to.time, time));
     }
@@ -548,7 +551,7 @@ export const make = Effect.fn("Entities.make")(function* (assets: Assets.Assets,
         const renderType = renderTypes[submit.renderType], model = models[submit.model];
         const name = submit.sprite ?? renderType?.texture;
         if (renderType === undefined || model === undefined || name === undefined || name === null) continue;
-        const distance = (offset[0] + submit.pose[12]!) ** 2 + (offset[1] + submit.pose[13]!) ** 2 + (offset[2] + submit.pose[14]!) ** 2;
+        const distance = (offset[0] + submit.pose[12]) ** 2 + (offset[1] + submit.pose[13]) ** 2 + (offset[2] + submit.pose[14]) ** 2;
         // Blended faces sort by distance, each submit on its own, as the client sorts them.
         const key = renderType.blend === null ? `${submit.renderType} ${name}` : `${submit.renderType} ${name} ${entity.id} ${groups.size}`;
         const group = groupOf(key, renderType, name, distance);
@@ -573,9 +576,9 @@ export const make = Effect.fn("Entities.make")(function* (assets: Assets.Assets,
       for (const submit of entity.meshes ?? []) {
         const mesh = meshes[submit.mesh];
         if (mesh === undefined) continue;
-        const distance = (offset[0] + submit.pose[12]!) ** 2 + (offset[1] + submit.pose[13]!) ** 2 + (offset[2] + submit.pose[14]!) ** 2;
+        const distance = (offset[0] + submit.pose[12]) ** 2 + (offset[1] + submit.pose[13]) ** 2 + (offset[2] + submit.pose[14]) ** 2;
         for (const quads of mesh.groups) {
-          const renderType = renderTypes[quads.renderType]!;
+          const renderType = renderTypes[quads.renderType];
           const key = renderType.blend === null ? `${quads.renderType} ${quads.sprite}` : `${quads.renderType} ${quads.sprite} ${entity.id} ${groups.size}`;
           const group = groupOf(key, renderType, quads.sprite, distance);
           if (group === undefined) continue;

@@ -82,7 +82,7 @@ describe.skipIf(!hasJar)("Entities", () => {
       World.Models.make({ models: [], renderTypes: [{ ...renderType, sort: true }] }),
       World.Entities.make({ time: 0, entities: [{ ...entity("e1", 0, []), geometry: [{ renderType: 0, vertices }] }], removed: [] }),
     ], 0);
-    const drawn = new DataView(batches[0]!.vertices.buffer, batches[0]!.vertices.byteOffset);
+    const drawn = new DataView(batches[0].vertices.buffer, batches[0].vertices.byteOffset);
     expect([drawn.getFloat32(0, true), drawn.getFloat32(4 * Entities.stride, true)]).toEqual([5, 1]);
   });
 

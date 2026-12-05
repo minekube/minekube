@@ -60,9 +60,9 @@ export const make = (): Animation => {
       const then = animation.frames.slice(0, frameThen).reduce((sum, frame) => sum + frame.time, 0) + subFrameThen;
       let left = (((then + tick - start) % cycle) + cycle) % cycle;
       let index = 0;
-      while (left >= animation.frames[index]!.time) left -= animation.frames[index++]!.time;
-      const current = animation.frames[index]!;
-      const following = animation.frames[(index + 1) % animation.frames.length]!;
+      while (left >= animation.frames[index].time) left -= animation.frames[index++].time;
+      const current = animation.frames[index];
+      const following = animation.frames[(index + 1) % animation.frames.length];
       return {
         frame: current.index,
         next: following.index,

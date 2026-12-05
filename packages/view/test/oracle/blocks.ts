@@ -1,5 +1,6 @@
 import { Client, Jvm, make } from "@minekube/client";
 import { Effect, Schedule } from "effect";
+import { elements, instance, number } from "../../camera/jdk.ts";
 
 // The oracle for `@minekube/view`, in `<game directory>/minekube/oracle`: `blocks.ndjson` has the
 // client's own baked block models for every block state, `sprites.ndjson` what the client makes of
@@ -9,7 +10,7 @@ import { Effect, Schedule } from "effect";
 const BuiltInRegistries = Java.type("net.minecraft.core.registries.BuiltInRegistries");
 const Direction = Java.type("net.minecraft.core.Direction");
 const Files = Java.type("java.nio.file.Files");
-const List = Java.type("java.util.List");
+const BlockState = Java.type("net.minecraft.world.level.block.state.BlockState");
 const RandomSource = Java.type("net.minecraft.util.RandomSource");
 const UVPair = Java.type("net.minecraft.client.model.geom.builders.UVPair");
 const AtlasIds = Java.type("net.minecraft.data.AtlasIds");
@@ -55,6 +56,7 @@ export default make(Effect.gen(function* () {
     const texture = section.isPresent() ? section.get() : undefined;
     yield* Effect.scoped(Effect.gen(function* () {
       const stream = yield* Jvm.acquire(entry.getValue(), (resource) => resource.open());
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the generated `Resource.open` names its own class where it means the `Resource` mark, so the stream's type is lost.
       const image = yield* Jvm.acquire(NativeImage, (images) => images.read(stream as $java.io.InputStream));
       const transparency = image.computeTransparency();
       const original = checksum(image);
@@ -69,7 +71,7 @@ export default make(Effect.gen(function* () {
         transparent: transparency.hasTransparent(),
         translucent: transparency.hasTranslucent(),
         // fastutil's IntList has no generated members.
-        frames: Java.from(contents.getUniqueFrames() as never) as Array<number>,
+        frames: elements(contents.getUniqueFrames(), "SpriteContents.getUniqueFrames").map((frame) => number(frame, "a frame")),
         original,
         mips: mips.map(checksum),
       }));
@@ -83,10 +85,9 @@ export default make(Effect.gen(function* () {
   while (blocks.hasNext()) {
     const block = blocks.next();
     const name = BuiltInRegistries.BLOCK.getKey(block).getPath();
-    // Guava's ImmutableList has no generated members: copied into a java.util.List.
-    const states = List.copyOf<$net.minecraft.world.level.block.state.BlockState>(block.getStateDefinition().getPossibleStates() as never);
-    for (let index = 0; index < states.size(); index++) {
-      const state = states.get(index);
+    // Guava's ImmutableList has no generated members.
+    const states = elements(block.getStateDefinition().getPossibleStates(), "StateDefinition.getPossibleStates").map((state) => instance(BlockState, state, "a block state"));
+    for (const state of states) {
       const properties = Object.fromEntries(
         (/\[(.*)\]$/.exec(String(state.toString()))?.[1] ?? "").split(",").filter((pair) => pair !== "").map((pair) => pair.split("=", 2)),
       );

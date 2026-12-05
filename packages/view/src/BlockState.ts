@@ -1,3 +1,4 @@
+import { Schema } from "effect";
 import { modelId, type VariantTransform } from "./Model.ts";
 
 /**
@@ -8,20 +9,36 @@ import { modelId, type VariantTransform } from "./Model.ts";
 
 export type Properties = Readonly<Record<string, string>>;
 
-interface VariantJson {
-  readonly model: string;
-  readonly x?: number;
-  readonly y?: number;
-  readonly z?: number;
-  readonly uvlock?: boolean;
-  readonly weight?: number;
-}
-type ConditionJson = { readonly OR: ReadonlyArray<ConditionJson> } | { readonly AND: ReadonlyArray<ConditionJson> } | Readonly<Record<string, string | boolean | number>>;
+/** `facing=east` as its key and value. */
+export const property = (pair: string): readonly [string, string] => {
+  const [key, value] = pair.split("=", 2);
+  return [key, value];
+};
 
-export interface BlockStateJson {
-  readonly variants?: Readonly<Record<string, VariantJson | ReadonlyArray<VariantJson>>>;
-  readonly multipart?: ReadonlyArray<{ readonly when?: ConditionJson; readonly apply: VariantJson | ReadonlyArray<VariantJson> }>;
-}
+const VariantJson = Schema.Struct({
+  model: Schema.String,
+  x: Schema.optionalKey(Schema.Finite),
+  y: Schema.optionalKey(Schema.Finite),
+  z: Schema.optionalKey(Schema.Finite),
+  uvlock: Schema.optionalKey(Schema.Boolean),
+  weight: Schema.optionalKey(Schema.Finite),
+});
+type VariantJson = typeof VariantJson.Type;
+const Apply = Schema.Union([VariantJson, Schema.Array(VariantJson)]);
+
+type ConditionJson = { readonly OR: ReadonlyArray<ConditionJson> } | { readonly AND: ReadonlyArray<ConditionJson> } | Readonly<Record<string, string | boolean | number>>;
+const ConditionJson: Schema.Codec<ConditionJson> = Schema.Union([
+  Schema.Struct({ OR: Schema.Array(Schema.suspend(() => ConditionJson)) }),
+  Schema.Struct({ AND: Schema.Array(Schema.suspend(() => ConditionJson)) }),
+  Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Boolean, Schema.Finite])),
+]);
+
+/** A file of assets/minecraft/blockstates. */
+export const BlockStateJson = Schema.Struct({
+  variants: Schema.optionalKey(Schema.Record(Schema.String, Apply)),
+  multipart: Schema.optionalKey(Schema.Array(Schema.Struct({ when: Schema.optionalKey(ConditionJson), apply: Apply }))),
+});
+export type BlockStateJson = typeof BlockStateJson.Type;
 
 /** A model to draw with its rotation; `weight` picks among alternatives. */
 export interface Variant extends VariantTransform {
@@ -42,14 +59,15 @@ const variant = (json: VariantJson): Variant => ({
   uvlock: json.uvlock === true,
   weight: json.weight ?? 1,
 });
-const part = (json: VariantJson | ReadonlyArray<VariantJson>): Part => (Array.isArray(json) ? json : [json as VariantJson]).map(variant);
+const isList = (json: VariantJson | ReadonlyArray<VariantJson>): json is ReadonlyArray<VariantJson> => Array.isArray(json);
+const part = (json: VariantJson | ReadonlyArray<VariantJson>): Part => (isList(json) ? json : [json]).map(variant);
 
 /** `facing=east,half=top`: every named property must match; `""` matches every state. */
 const selectorMatches = (selector: string, properties: Properties) =>
   selector.split(",").every((pair) => {
     if (pair === "") return true;
-    const [key, value] = pair.split("=", 2) as [string, string | undefined];
-    return value !== undefined && properties[key] === value;
+    const [key, ...values] = pair.split("=");
+    return values.length > 0 && properties[key] === values[0];
   });
 
 /** `{"OR": [...]}`, `{"AND": [...]}`, or `{"north": "side|up", "east": "!none"}`. */
@@ -152,13 +170,13 @@ export const seed = (x: number, y: number, z: number): number => {
 
 /** `WeightedList.getRandom`: a variant by weight; a part of one variant draws nothing. */
 export const pick = (part: Part, random: Random): Variant => {
-  if (part.length === 1) return part[0]!;
+  if (part.length === 1) return part[0];
   let at = random.nextInt(part.reduce((sum, v) => sum + v.weight, 0));
   for (const v of part) {
     if (at < v.weight) return v;
     at -= v.weight;
   }
-  return part[0]!;
+  return part[0];
 };
 
 /**
@@ -187,6 +205,6 @@ export const select = (selected: ReadonlyArray<Part>, multipart: boolean, seed: 
 export const parse = (state: string): { readonly name: string; readonly properties: Properties } | undefined => {
   const match = /^Block\{minecraft:([^}]+)\}(?:\[(.*)\])?$/.exec(state);
   if (match === null) return undefined;
-  const properties = Object.fromEntries((match[2] ?? "").split(",").filter((pair) => pair !== "").map((pair) => pair.split("=", 2) as [string, string]));
-  return { name: match[1]!, properties };
+  const properties = Object.fromEntries((match[2] ?? "").split(",").filter((pair) => pair !== "").map(property));
+  return { name: match[1], properties };
 };

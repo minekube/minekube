@@ -12,7 +12,7 @@ const quad = (y: number): Fluid.Quad => ({
 describe("Mesh", () => {
   test("sorts translucent quads the farthest from the eye first, equally far ones as written", () => {
     const { TRANSLUCENT: mesh } = Mesh.build(Atlas.stitch([]), [], [quad(1), quad(5), quad(3), quad(3)]);
-    const first = (indices: Uint32Array) => Array.from({ length: indices.length / 6 }, (_, at) => indices[at * 6]! / 4);
+    const first = (indices: Uint32Array) => Array.from({ length: indices.length / 6 }, (_, at) => indices[at * 6] / 4);
     expect(first(Mesh.sorted(mesh, [0.5, 0, 0.5]))).toEqual([1, 2, 3, 0]);
     expect(first(Mesh.sorted(mesh, [0.5, 6, 0.5]))).toEqual([0, 2, 3, 1]);
   });

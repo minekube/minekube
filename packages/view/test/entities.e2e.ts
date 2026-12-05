@@ -14,8 +14,9 @@ import { defaultServer } from "@minekube/cli/dev";
 import { rcon } from "@minekube/cli/rcon";
 import { readProperties } from "@minekube/cli/server";
 import { expect, test } from "bun:test";
-import { Console, Effect, FileSystem, Path, Schedule } from "effect";
+import { Console, Effect, FileSystem, Layer, Path, Schedule, Schema } from "effect";
 import * as Png from "../src/Png.ts";
+import * as World from "../src/World.ts";
 import { client, daemon } from "./client.ts";
 import { browserFrame, compare, encode, hasChrome } from "./frames.ts";
 
@@ -131,7 +132,8 @@ test.skipIf(!hasChrome)("the browser draws the client's entities from its stream
     }).pipe(Effect.retry(Schedule.spaced("3 seconds")), Effect.timeout("2 minutes"));
     const stream = yield* fs.readFileString(file);
     const lines = stream.split("\n");
-    const models = lines.filter((line) => line.startsWith(`{"_tag":"Models"`)).map((line) => JSON.parse(line) as { models: Array<unknown>; renderTypes: Array<{ name: string; texture: string }> });
+    const decodeModels = Schema.decodeEffect(Schema.fromJsonString(World.Models));
+    const models = yield* Effect.forEach(lines.filter((line) => line.startsWith(`{"_tag":"Models"`)), (line) => decodeModels(line));
     yield* Console.log(`stream: ${(stream.length / 1e6).toFixed(1)} MB, ${models.reduce((sum, frame) => sum + frame.models.length, 0)} models, render types ${models.flatMap((frame) => frame.renderTypes.map((type) => `${type.name} ${type.texture}`)).join(", ")}`);
 
     const out = `${import.meta.dir}/../../../.dev/view`;
@@ -163,4 +165,4 @@ test.skipIf(!hasChrome)("the browser draws the client's entities from its stream
     // the end of a tick, the frozen client draws them a little later, a fraction of a texel apart.
     expect(entities.mean).toBeLessThan(0.15);
     expect(all.off / all.covered).toBeLessThan(0.001);
-  })).pipe(Effect.provide(daemon), Effect.provide(BunServices.layer))), 420_000);
+  })).pipe(Effect.provide(daemon.pipe(Layer.provideMerge(BunServices.layer))))), 420_000);

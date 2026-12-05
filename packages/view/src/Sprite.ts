@@ -1,3 +1,4 @@
+import { Schema } from "effect";
 import type { Image } from "./Png.ts";
 
 /**
@@ -7,22 +8,27 @@ import type { Image } from "./Png.ts";
  * tables, so they match pixel for pixel.
  */
 
-export interface Mcmeta {
-  readonly animation?: {
-    readonly frametime?: number;
-    readonly interpolate?: boolean;
-    readonly frames?: ReadonlyArray<number | { readonly index: number; readonly time?: number }>;
-    readonly width?: number;
-    readonly height?: number;
-  };
-  readonly texture?: {
-    readonly mipmap_strategy?: MipmapStrategy;
-    readonly alpha_cutoff_bias?: number;
-  };
-}
+export const MipmapStrategy = Schema.Literals(["auto", "mean", "cutout", "strict_cutout", "dark_cutout"]);
+export type MipmapStrategy = typeof MipmapStrategy.Type;
 
-export type MipmapStrategy = "auto" | "mean" | "cutout" | "strict_cutout" | "dark_cutout";
-export type Layer = "SOLID" | "CUTOUT" | "TRANSLUCENT";
+/** A texture's `.mcmeta`, as far as sprites read it. */
+export const Mcmeta = Schema.Struct({
+  animation: Schema.optionalKey(Schema.Struct({
+    frametime: Schema.optionalKey(Schema.Finite),
+    interpolate: Schema.optionalKey(Schema.Boolean),
+    frames: Schema.optionalKey(Schema.Array(Schema.Union([Schema.Finite, Schema.Struct({ index: Schema.Finite, time: Schema.optionalKey(Schema.Finite) })]))),
+    width: Schema.optionalKey(Schema.Finite),
+    height: Schema.optionalKey(Schema.Finite),
+  })),
+  texture: Schema.optionalKey(Schema.Struct({
+    mipmap_strategy: Schema.optionalKey(MipmapStrategy),
+    alpha_cutoff_bias: Schema.optionalKey(Schema.Finite),
+  })),
+});
+export type Mcmeta = typeof Mcmeta.Type;
+/** `ChunkSectionLayer`. */
+export const Layer = Schema.Literals(["SOLID", "CUTOUT", "TRANSLUCENT"]);
+export type Layer = typeof Layer.Type;
 
 export interface Transparency {
   /** Some pixel has alpha 0. */
@@ -57,6 +63,12 @@ export interface Contents {
   readonly alphaCutoffBias: number;
 }
 
+/** A sprite with frames to step through. */
+export interface Animated extends Contents {
+  readonly animation: Animation;
+}
+export const isAnimated = (sprite: Contents): sprite is Animated => sprite.animation !== undefined;
+
 const f = Math.fround;
 const alpha = (color: number) => color >>> 24;
 const argb = (a: number, rgb: number) => ((a << 24) | (rgb & 0xffffff)) >>> 0;
@@ -66,7 +78,7 @@ const transparencyOf = (image: Image, x0: number, y0: number, x1: number, y1: nu
   let transparent = false, translucent = false;
   for (let y = y0; y < y1; y++) {
     for (let x = x0; x < x1; x++) {
-      const a = alpha(image.pixels[y * image.width + x]!);
+      const a = alpha(image.pixels[y * image.width + x]);
       if (a === 0) transparent = true;
       else if (a !== 255) translucent = true;
     }
@@ -114,7 +126,7 @@ export const frameOrigin = (sprite: Contents, index: number): readonly [number, 
 export const regionTransparency = (sprite: Contents, rect: readonly [number, number, number, number]): Transparency => {
   const { transparency } = sprite;
   if (!transparency.transparent && !transparency.translucent) return transparency;
-  const [u0, v0, u1, v1] = rect.map(f) as unknown as [number, number, number, number];
+  const [u0, v0, u1, v1] = rect.map(f);
   if (u0 === 0 && v0 === 0 && u1 === 1 && v1 === 1) return transparency;
   const x0 = Math.floor(f(u0 * sprite.width)), y0 = Math.floor(f(v0 * sprite.height));
   const x1 = Math.ceil(f(u1 * sprite.width)), y1 = Math.ceil(f(v1 * sprite.height));
@@ -148,7 +160,7 @@ const linearToSrgb = Uint8Array.from({ length: 1024 }, (_, i) => {
   return roundFloat(f(srgb * 255)) & 0xff;
 });
 const linearMean = (c1: number, c2: number, c3: number, c4: number) =>
-  linearToSrgb[Math.trunc((srgbToLinear[c1]! + srgbToLinear[c2]! + srgbToLinear[c3]! + srgbToLinear[c4]!) / 4)]!;
+  linearToSrgb[Math.trunc((srgbToLinear[c1] + srgbToLinear[c2] + srgbToLinear[c3] + srgbToLinear[c4]) / 4)];
 const channel = (color: number, shift: number) => (color >>> shift) & 0xff;
 const meanLinear = (a: number, b: number, c: number, d: number) =>
   (((Math.trunc((alpha(a) + alpha(b) + alpha(c) + alpha(d)) / 4) & 0xff) << 24)
@@ -159,9 +171,9 @@ const darkenedAlphaBlend = (colors: ReadonlyArray<number>) => {
   const total = [0, 0, 0, 0];
   for (const color of colors) {
     if (alpha(color) === 0) continue;
-    [24, 16, 8, 0].forEach((shift, index) => (total[index] = f(total[index]! + f(srgbToLinear[channel(color, shift)]! / 1023))));
+    [24, 16, 8, 0].forEach((shift, index) => (total[index] = f(total[index] + f(srgbToLinear[channel(color, shift)] / 1023))));
   }
-  const [a, r, g, b] = total.map((sum) => linearToSrgb[Math.floor(f(f(sum / 4) * 1023))]!) as [number, number, number, number];
+  const [a, r, g, b] = total.map((sum) => linearToSrgb[Math.floor(f(f(sum / 4) * 1023))]);
   return ((a << 24) | (r << 16) | (g << 8) | b) >>> 0;
 };
 
@@ -171,7 +183,7 @@ const clamp = (value: number) => Math.min(Math.max(value, 0), 1);
 /** `MipmapGenerator.alphaTestCoverage`. */
 const coverage = (image: Image, reference: number, scale: number) => {
   const { width, height, pixels } = image;
-  const a = (x: number, y: number) => clamp(f(f(alpha(pixels[y * width + x]!) / 255) * scale));
+  const a = (x: number, y: number) => clamp(f(f(alpha(pixels[y * width + x]) / 255) * scale));
   let total = 0;
   for (let y = 0; y < height - 1; y++) {
     for (let x = 0; x < width - 1; x++) {
@@ -197,14 +209,17 @@ const scaleAlphaToCoverage = (image: Image, desired: number, reference: number, 
   for (let i = 0; i < 5; i++) {
     const current = coverage(image, reference, scale);
     const error = Math.abs(f(current - desired));
-    if (error < bestError) (bestError = error), (best = scale);
+    if (error < bestError) {
+      bestError = error;
+      best = scale;
+    }
     if (current < desired) min = scale;
     else if (current > desired) max = scale;
     else break;
     scale = f(f(min + max) * 0.5);
   }
   for (let index = 0; index < image.pixels.length; index++) {
-    const pixel = image.pixels[index]!;
+    const pixel = image.pixels[index];
     const value = clamp(f(f(f(f(alpha(pixel) / 255) * best) + bias) + f(0.025)));
     image.pixels[index] = argb(toEight(value), pixel);
   }
@@ -219,25 +234,25 @@ const solidify = (image: Image) => {
   for (let x = 0; x < width; x++) {
     for (let y = 0; y < height; y++) {
       const at = x + y * width;
-      if (alpha(pixels[at]!) === 0) continue;
+      if (alpha(pixels[at]) === 0) continue;
       distance[at] = 0;
-      nearest[at] = pixels[at]!;
+      nearest[at] = pixels[at];
       queue.push(at);
     }
   }
   for (let head = 0; head < queue.length; head++) {
-    const at = queue[head]!;
+    const at = queue[head];
     const x = at % width, y = Math.floor(at / width);
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
       const nx = x + dx, ny = y + dy;
       const next = nx + ny * width;
-      if (nx < 0 || ny < 0 || nx >= width || ny >= height || distance[next]! <= distance[at]! + 1) continue;
-      distance[next] = distance[at]! + 1;
-      nearest[next] = nearest[at]!;
+      if (nx < 0 || ny < 0 || nx >= width || ny >= height || distance[next] <= distance[at] + 1) continue;
+      distance[next] = distance[at] + 1;
+      nearest[next] = nearest[at];
       queue.push(next);
     }
   }
-  for (let at = 0; at < pixels.length; at++) if (alpha(pixels[at]!) === 0) pixels[at] = argb(0, nearest[at]!);
+  for (let at = 0; at < pixels.length; at++) if (alpha(pixels[at]) === 0) pixels[at] = argb(0, nearest[at]);
 };
 
 /** `TextureUtil.fillEmptyAreasWithDarkColor`. */
@@ -245,7 +260,7 @@ const fillEmptyAreasWithDarkColor = (image: Image) => {
   let darkest = -1, minBrightness = 0x7fffffff;
   for (let x = 0; x < image.width; x++) {
     for (let y = 0; y < image.height; y++) {
-      const color = image.pixels[y * image.width + x]!;
+      const color = image.pixels[y * image.width + x];
       const brightness = channel(color, 16) + channel(color, 8) + channel(color, 0);
       if (alpha(color) === 0 || brightness >= minBrightness) continue;
       minBrightness = brightness;
@@ -254,7 +269,7 @@ const fillEmptyAreasWithDarkColor = (image: Image) => {
   }
   const dark = (shift: number) => Math.trunc((3 * channel(darkest >>> 0, shift)) / 4);
   const darkened = ((dark(16) << 16) | (dark(8) << 8) | dark(0)) >>> 0;
-  for (let at = 0; at < image.pixels.length; at++) if (alpha(image.pixels[at]!) === 0) image.pixels[at] = darkened;
+  for (let at = 0; at < image.pixels.length; at++) if (alpha(image.pixels[at]) === 0) image.pixels[at] = darkened;
 };
 
 /** The sprite's whole image and its `levels` smaller versions (`MipmapGenerator.generateMipLevels`). */
@@ -270,10 +285,10 @@ export const mipmaps = (sprite: Contents, levels: number): ReadonlyArray<Image> 
   const original = cutout ? coverage(base, reference, 1) : 0;
   const result: Array<Image> = [base];
   for (let level = 1; level <= levels; level++) {
-    const last = result[level - 1]!;
+    const last = result[level - 1];
     const width = last.width >> 1, height = last.height >> 1;
     const pixels = new Uint32Array(width * height);
-    const at = (x: number, y: number) => last.pixels[y * last.width + x]!;
+    const at = (x: number, y: number) => last.pixels[y * last.width + x];
     for (let x = 0; x < width; x++) {
       for (let y = 0; y < height; y++) {
         const corners = [at(x * 2, y * 2), at(x * 2 + 1, y * 2), at(x * 2, y * 2 + 1), at(x * 2 + 1, y * 2 + 1)] as const;
