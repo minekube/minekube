@@ -5,13 +5,14 @@ import {
   FromRegistry,
   proof,
   proofHeaders,
+  Operators,
   RelayInfo,
   type Route,
   type TrustRule,
 } from "@minekube/network/Registry";
 import {
+  AdminToken,
   BadRequest,
-  DevToken,
   Forbidden,
   Member,
   NetworkMember,
@@ -332,17 +333,24 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
     // One directory for everything; a stub per request, as the namespace exists only at runtime.
     const directory = () => directories.getByName("directory");
     const networks = yield* Network;
-    const relayToken = yield* Config.Redacted("MINEKUBE_RELAY_TOKEN");
-    const devToken = yield* Config.Redacted("MINEKUBE_DEV_TOKEN");
+    // Who runs relays and manages networks: issuers of short-lived tokens, never a static one. Without any, only
+    // instances and the issuer routes answer.
+    const operators = yield* Config.schema(Schema.fromJsonString(Operators), "MINEKUBE_OPERATORS").pipe(Config.withDefault([]));
     const domain = yield* Config.String("MINEKUBE_NETWORK_DOMAIN").pipe(Config.withDefault("localhost"));
 
     /** After a key moved: the network it was in lets it go, so it is no longer a member there. */
     const moved = (result: { readonly id: string; readonly previous: string | undefined }) =>
       result.previous === undefined ? Effect.void : networks.getByName(result.previous).leave(result.id);
 
-    const bearer = (token: Redacted.Redacted<string>, reason: string) =>
-    <A, E, R>(httpEffect: Effect.Effect<A, E, R>, { credential }: { readonly credential: Redacted.Redacted<string> }) =>
-      Redacted.value(credential) === Redacted.value(token) ? httpEffect : Effect.fail(new Unauthorized({ reason }));
+    /** Lets a request through if an operator with `role` covers its bearer token. */
+    const operator = (role: "relay" | "admin", refusal: string) => {
+      const rules = operators.filter((operator) => operator.role === role);
+      return <A, E, R>(httpEffect: Effect.Effect<A, E, R>, { credential }: { readonly credential: Redacted.Redacted<string> }) =>
+        Identity.trusted(Redacted.value(credential), rules).pipe(
+          Effect.mapError(({ reason }) => new Unauthorized({ reason: `${refusal}: ${reason}` })),
+          Effect.andThen(httpEffect),
+        );
+    };
 
     const middleware = Layer.mergeAll(
       Layer.succeed(SignedByInstance, {
@@ -357,8 +365,8 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
             return yield* Effect.provideService(httpEffect, Member, { id, network, relays });
           }),
       }),
-      Layer.succeed(RelayToken, { bearer: bearer(relayToken, "Relays only") }),
-      Layer.succeed(DevToken, { bearer: bearer(devToken, "Needs the dev token") }),
+      Layer.succeed(RelayToken, { bearer: operator("relay", "Relays only") }),
+      Layer.succeed(AdminToken, { bearer: operator("admin", "Admins only") }),
       HttpApiMiddleware.layerSchemaErrorTransform(Refusals, (error) => {
         switch (error.kind) {
           // A path that names no network is a path the registry does not serve.
@@ -413,7 +421,7 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
           }))
         .handle("announce", ({ payload }) => directory().announceRelay(payload)));
 
-    const dev = HttpApiBuilder.group(RegistryApi, "dev", (handlers) =>
+    const admin = HttpApiBuilder.group(RegistryApi, "admin", (handlers) =>
       handlers
         .handle("claim", ({ payload }) =>
           Effect.gen(function* () {
@@ -459,7 +467,7 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
 
     const routes = yield* HttpApiBuilder.layer(RegistryApi).pipe(
       Layer.merge(connect),
-      Layer.provide([instance, join, relay, dev, issuer]),
+      Layer.provide([instance, join, relay, admin, issuer]),
       Layer.provide(middleware),
       Layer.provide([Etag.layer, platform, Path.layer]),
       HttpRouter.toHttpEffect,

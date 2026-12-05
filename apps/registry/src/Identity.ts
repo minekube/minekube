@@ -39,7 +39,7 @@ const algorithms = ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256
 const claimWords = {
   invalid: "is invalid",
   missing: "is missing",
-  mismatch: "does not match the network's rules",
+  mismatch: "does not match the rules",
   expired: "has expired",
   notYetValid: "is not valid yet",
   tooOld: "is too old",
@@ -103,7 +103,7 @@ export const trusted = Effect.fn("Identity.trusted")(function* (token: string, r
   const unverified = yield* Jwt.decodeUnverified(token).pipe(Effect.mapError(() => new Untrusted({ reason: "the token is not a signed JWT" })));
   const issuer = unverified.claims.iss;
   const candidates = rules.filter((rule) => rule.issuer === issuer);
-  if (typeof issuer !== "string" || candidates.length === 0) return yield* new Untrusted({ reason: "the network trusts no token of this issuer" });
+  if (typeof issuer !== "string" || candidates.length === 0) return yield* new Untrusted({ reason: "no rule trusts tokens of this issuer" });
   const jwks = candidates.find((rule) => rule.jwks !== undefined)?.jwks;
   const verified = yield* Jwt.verifyWithKeySet(Schema.Struct({}), token, {
     issuer,
@@ -119,6 +119,6 @@ export const trusted = Effect.fn("Identity.trusted")(function* (token: string, r
   const { sub, aud } = verified.registeredClaims;
   const audiences = typeof aud === "string" ? [aud] : (aud ?? []);
   const rule = candidates.find((rule) => audiences.includes(rule.audience) && sub !== undefined && covers(rule, sub));
-  if (rule === undefined) return yield* new Untrusted({ reason: "no rule of the network covers the token's subject" });
+  if (rule === undefined) return yield* new Untrusted({ reason: "no rule covers the token's subject" });
   return { rule, subject: sub! };
 });

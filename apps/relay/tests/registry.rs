@@ -4,7 +4,8 @@
 //! network's OpenID key set lists its instances' keys.
 //!
 //! Needs a running registry: `mk registry`, then `MINEKUBE_REGISTRY=http://localhost:4776 cargo test -p relay
-//! --test registry` (the tokens default to the local registry's, as in `mk`). Skipped without.
+//! --test registry`. The tests make their relay and admin tokens with `mk`'s key, which the local registry trusts
+//! (`.dev/operator.json` in the checkout, or MINEKUBE_OPERATOR_KEY). Skipped without a registry.
 
 mod common;
 
@@ -27,18 +28,24 @@ use tokio::{
 
 struct Registry {
     url: String,
-    relay_token: String,
-    dev_token: String,
+    /// `mk`'s key, the local registry's operator.
+    operator: Issuer,
+    /// A file with a relay token, as a relay reads it.
+    relay_token: std::path::PathBuf,
     http: reqwest::Client,
 }
 
 impl Registry {
     fn from_env() -> Option<Self> {
         let url = std::env::var("MINEKUBE_REGISTRY").ok()?;
+        let key = std::env::var("MINEKUBE_OPERATOR_KEY").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../.dev/operator.json").into());
+        let operator = Issuer::operator(&key);
+        let relay_token = scratch("registry-operator").join("relay.token");
+        std::fs::write(&relay_token, operator.token("relay", &url)).unwrap();
         Some(Self {
             url,
-            relay_token: std::env::var("MINEKUBE_RELAY_TOKEN").unwrap_or_else(|_| "dev-relay-token".into()),
-            dev_token: std::env::var("MINEKUBE_DEV_TOKEN").unwrap_or_else(|_| "dev-token".into()),
+            operator,
+            relay_token,
             http: minekube_connector::registry::http(),
         })
     }
@@ -48,12 +55,17 @@ impl Registry {
         let response = self
             .http
             .post(format!("{}/v1/claims", self.url))
-            .bearer_auth(&self.dev_token)
+            .bearer_auth(self.admin())
             .json(&body)
             .send()
             .await
             .unwrap();
         response.status()
+    }
+
+    /// An admin token, good for five minutes.
+    fn admin(&self) -> String {
+        self.operator.token("admin", &self.url)
     }
 
     async fn status(&self, request: reqwest::RequestBuilder) -> u16 {
@@ -312,7 +324,7 @@ async fn a_key_moved_to_another_network_leaves_the_old_one() {
         let instances: Vec<Instance> = registry
             .http
             .get(format!("{}/v1/instances?network={network}", registry.url))
-            .bearer_auth(&registry.dev_token)
+            .bearer_auth(registry.admin())
             .send()
             .await
             .unwrap()
@@ -329,7 +341,7 @@ async fn a_key_moved_to_another_network_leaves_the_old_one() {
     let admitted = registry
         .http
         .post(format!("{}/v1/admissions", registry.url))
-        .bearer_auth(&registry.dev_token)
+        .bearer_auth(registry.admin())
         .json(&serde_json::json!({ "id": mover_id, "network": beta }))
         .send()
         .await
@@ -348,6 +360,7 @@ async fn a_key_moved_to_another_network_leaves_the_old_one() {
 /// A token issuer outside Minekube (a cluster's service accounts, a CI system): an Ed25519 key and its JWK.
 struct Issuer {
     url: String,
+    kid: &'static str,
     key: iroh::SecretKey,
 }
 
@@ -355,20 +368,35 @@ impl Issuer {
     fn new(url: &str) -> Self {
         Self {
             url: url.into(),
+            kid: "issuer-1",
             key: iroh::SecretKey::generate(),
+        }
+    }
+
+    /// `mk`'s key (`operator.json`, an Ed25519 key pair as JWKs) and issuer.
+    fn operator(file: &str) -> Self {
+        let text = std::fs::read_to_string(file).unwrap_or_else(|error| panic!("{file}: {error}; start the registry with `mk registry` first"));
+        let pair: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let seed = data_encoding::BASE64URL_NOPAD
+            .decode(pair["privateKey"]["d"].as_str().unwrap().as_bytes())
+            .unwrap();
+        Self {
+            url: "https://mk.localhost".into(),
+            kid: "mk",
+            key: iroh::SecretKey::from_bytes(&seed.try_into().unwrap()),
         }
     }
 
     fn jwk(&self) -> serde_json::Value {
         let x = data_encoding::BASE64URL_NOPAD.encode(self.key.public().as_bytes());
-        serde_json::json!({ "kty": "OKP", "crv": "Ed25519", "x": x, "kid": "issuer-1", "alg": "EdDSA", "use": "sig" })
+        serde_json::json!({ "kty": "OKP", "crv": "Ed25519", "x": x, "kid": self.kid, "alg": "EdDSA", "use": "sig" })
     }
 
     /// A compact JWT for `subject` and `audience`, good for five minutes.
     fn token(&self, subject: &str, audience: &str) -> String {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
         let part = |value: serde_json::Value| data_encoding::BASE64URL_NOPAD.encode(value.to_string().as_bytes());
-        let header = part(serde_json::json!({ "alg": "EdDSA", "typ": "JWT", "kid": "issuer-1" }));
+        let header = part(serde_json::json!({ "alg": "EdDSA", "typ": "JWT", "kid": self.kid }));
         let claims = part(serde_json::json!({ "iss": self.url, "sub": subject, "aud": audience, "iat": now, "exp": now + 300 }));
         let signature = self.key.sign(format!("{header}.{claims}").as_bytes());
         format!("{header}.{claims}.{}", data_encoding::BASE64URL_NOPAD.encode(&signature.to_bytes()))
@@ -408,7 +436,7 @@ async fn joins_with_a_token_a_trust_rule_covers() {
     let trusted = registry
         .http
         .post(&trust_url)
-        .bearer_auth(&registry.dev_token)
+        .bearer_auth(registry.admin())
         .json(&serde_json::json!({ "network": network, "rule": rule }));
     assert_eq!(registry.status(trusted).await, 204);
     assert_eq!(
@@ -420,7 +448,7 @@ async fn joins_with_a_token_a_trust_rule_covers() {
     let rules: Vec<serde_json::Value> = registry
         .http
         .get(format!("{trust_url}?network={network}"))
-        .bearer_auth(&registry.dev_token)
+        .bearer_auth(registry.admin())
         .send()
         .await
         .unwrap()
@@ -521,7 +549,7 @@ async fn joins_with_a_token_a_trust_rule_covers() {
     let removed = registry
         .http
         .delete(format!("{trust_url}?network={network}&issuer={}&subject=repo:acme/", issuer.url))
-        .bearer_auth(&registry.dev_token);
+        .bearer_auth(registry.admin());
     assert_eq!(registry.status(removed).await, 204);
     let (late, _) = joining(&dir, "late", &registry, &relay, &[], &[], join("late", "repo:acme/game", "minekube")).await;
     eventually("a claim code", async || late.claim_code()).await;

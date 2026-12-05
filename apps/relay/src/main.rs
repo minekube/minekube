@@ -27,11 +27,12 @@ struct Args {
     #[arg(long, env = "MINEKUBE_RELAY_KEY", default_value = "relay.key")]
     key: PathBuf,
     /// The registry to look up routes in and announce the relay to.
-    #[arg(long, env = "MINEKUBE_REGISTRY", requires = "relay_token")]
+    #[arg(long, env = "MINEKUBE_REGISTRY", requires = "registry_token_file")]
     registry: Option<String>,
-    /// The relay token the registry accepts.
-    #[arg(long, env = "MINEKUBE_RELAY_TOKEN", hide_env_values = true)]
-    relay_token: Option<String>,
+    /// A file with a short-lived token of an issuer the registry trusts for relays, read before each request,
+    /// as its issuer renews it there: a Kubernetes projected service account token, or `mk`'s locally.
+    #[arg(long, env = "MINEKUBE_REGISTRY_TOKEN_FILE")]
+    registry_token_file: Option<PathBuf>,
     /// Answer lookups from a JSON file instead of the registry.
     #[arg(long, env = "MINEKUBE_RELAY_DIRECTORY_FILE")]
     directory_file: Option<PathBuf>,
@@ -71,7 +72,7 @@ fn main() -> Result<()> {
         )
         .init();
     let args = Args::parse();
-    let client = match (args.registry, args.relay_token) {
+    let client = match (args.registry, args.registry_token_file) {
         (Some(url), Some(token)) => Some(Arc::new(RelayClient::new(
             url.parse().context("--registry")?,
             token,

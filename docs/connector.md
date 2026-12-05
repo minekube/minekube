@@ -19,7 +19,7 @@
 - `mk publish`, Revisionen (Schritt 3).
 - Proxy-Betriebsart, Paket-Generator, Bedrock, iroh im Minekube-Client, Anycast.
 - Produktion: Kein Relay auf einer VPS, kein DNS-Eintrag, kein Deploy der Registry ohne ausdrückliche Zustimmung. Der heutige Connect-Dienst unter `*.play.minekube.net` bleibt unberührt.
-- Login im Browser für die Bestätigung. In diesem Schritt bestätigt `mk claim <code>` mit einem Dev-Token.
+- Login im Browser für die Bestätigung. In diesem Schritt bestätigt `mk claim <code>` als Admin der Registry (siehe Operatoren).
 
 ## Bausteine
 
@@ -112,9 +112,10 @@ Was es speichert und beantwortet:
 
 - **Instanzen:** Schlüssel, Labels, Status, Heim-Relay, zuletzt gesehen. Offline, sobald der Kontrollkanal 30 s schweigt.
 - **Hostnamen:** Hostname zu Selektor. `<netz>.<domain>` zeigt standardmäßig auf alle Instanzen mit `minekube.com/entry=true` (Velocity setzt das von selbst, ein einzelnes Paper auch).
-- **`GET /v1/route?host=…[&default=…]`** und **`POST /v1/relays`** für Relays, mit dem Relay-Token: Netzwerk und Einstiegs-Instanzen; das Relay meldet sich mit ID, URL und Region an.
+- **`GET /v1/route?host=…[&default=…]`** und **`POST /v1/relays`** für Relays, mit einem Relay-Token (siehe Operatoren): Netzwerk und Einstiegs-Instanzen; das Relay meldet sich mit ID, URL und Region an.
 - **`GET /v1/select?selector=…`**, **`GET /v1/peers`**, **`GET /v1/connect`** (WebSocket) für Instanzen, signiert; `select` und `peers` nur im eigenen Netzwerk, eine Instanz ohne Netzwerk bekommt 403.
-- **`POST /v1/claims`**, **`GET /v1/instances?network=…&selector=…`** für `mk`, mit dem Dev-Token.
+- **`POST /v1/claims`**, **`GET /v1/instances?network=…&selector=…`** für `mk`, mit einem Admin-Token.
+- **Operatoren statt statischer Tokens:** Wer Relays betreibt (`relay`) und Netzwerke verwaltet (`admin`), sagt `MINEKUBE_OPERATORS`: Regeln wie die Vertrauensregeln eines Netzwerks (Issuer, Audience, Subject, optional JWKS), je mit Rolle. Die Registry prüft jeden Bearer-Token als JWT dagegen. Es gibt keinen statischen Token: in Staging sind es die ServiceAccounts des Clusters (projizierte Tokens, die Kubernetes erneuert), lokal ist `mk` der Issuer, mit einem Schlüssel nur dieses Rechners (`.dev/operator.json`) und Tokens von wenigen Minuten.
 - **Bestätigung:** Ein unbekannter Schlüssel bekommt einen Code mit 8 Zeichen (ohne 0/O, 1/I/L), 15 min gültig, danach ein neuer. `mk claim <code> --network <netz>` ordnet ihn zu.
 - **System-Labels** setzt die Registry, nicht der Connector: `minekube.com/platform`, `minekube.com/version`, `minekube.com/region` (aus dem Heim-Relay).
 
@@ -122,9 +123,9 @@ Was es speichert und beantwortet:
 
 ### CLI
 
-- `mk registry` startet die Registry lokal in `workerd` (Port 4776) mit den Dev-Tokens; `mk relay` das Relay (Dev-Modus, ohne TLS, Port 25565). Beide Tokens haben lokal Standardwerte, `MINEKUBE_RELAY_TOKEN` und `MINEKUBE_DEV_TOKEN` überschreiben sie.
-- `mk server --network` startet die Registry (falls sie nicht schon läuft), das Relay auf 25577, dem Port, auf dem man bisher Velocity erreichte, und Velocity (127.0.0.1:25578) und die beiden Paper-Server (127.0.0.1:25580 und 25581) mit Connector. Es schreibt jedem `connector.json` (Labels `minekube.com/entry=true`, `stage=lobby`, `game=arena`; Velocity dazu `servers`), macht fehlende Schlüssel selbst und nimmt sie mit dem Dev-Token ohne Code ins Netzwerk `dev` auf (`POST /v1/admissions`). Die JVMs laufen mit `--enable-native-access=ALL-UNNAMED`. Die Einträge unter `[servers]` in `velocity.toml` braucht Velocity zum Start; der Connector ersetzt sie durch seine Selektor-Ports.
-- `mk claim <code> --network <netz>`, `mk instances --network <netz> [-l selector]` gegen `MINEKUBE_REGISTRY` (Standard: die lokale Registry) mit `MINEKUBE_DEV_TOKEN`.
+- `mk registry` startet die Registry lokal in `workerd` (Port 4776) mit `mk` als Operator; `mk relay` das Relay (Dev-Modus, ohne TLS, Port 25565) und hält ihm einen Relay-Token in `registry.token` aktuell, den es vor jeder Anfrage liest (`--registry-token-file`).
+- `mk server --network` startet die Registry (falls sie nicht schon läuft), das Relay auf 25577, dem Port, auf dem man bisher Velocity erreichte, und Velocity (127.0.0.1:25578) und die beiden Paper-Server (127.0.0.1:25580 und 25581) mit Connector. Es schreibt jedem `connector.json` (Labels `minekube.com/entry=true`, `stage=lobby`, `game=arena`; Velocity dazu `servers`), macht fehlende Schlüssel selbst und nimmt sie als Admin ohne Code ins Netzwerk `dev` auf (`POST /v1/admissions`). Die JVMs laufen mit `--enable-native-access=ALL-UNNAMED`. Die Einträge unter `[servers]` in `velocity.toml` braucht Velocity zum Start; der Connector ersetzt sie durch seine Selektor-Ports.
+- `mk claim <code> --network <netz>`, `mk instances --network <netz> [-l selector]` gegen `MINEKUBE_REGISTRY` (Standard: die lokale Registry) als Admin: lokal mit einem Token, den `mk` selbst macht, sonst mit `MINEKUBE_REGISTRY_TOKEN`, einem kurzlebigen Token vom Issuer der Registry (Staging: `kubectl create token mk-admin -n minekube-staging --audience https://registry.staging.minekube.net`).
 - Ohne DNS lokal: Das Relay nimmt im Dev-Modus `--default-network <netz>` für Hostnamen außerhalb seiner Domain (`localhost`, IPs). Das Routing nach Hostnamen testen Rust-Tests mit echten Handshakes.
 
 ## Reihenfolge

@@ -1,7 +1,8 @@
 //! Asking the registry (`apps/registry`) over HTTP. Instances sign each request with their key;
-//! relays show the relay token. The types come from `connect_wire::registry`.
+//! relays show a short-lived token of an issuer the registry trusts for relays. The types come from `connect_wire::registry`.
 
 use std::{
+    path::PathBuf,
     sync::{Arc, OnceLock},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -131,17 +132,19 @@ impl Directory for InstanceClient {
     }
 }
 
-/// The registry as a relay sees it: routes for every network, with the relay token.
+/// The registry as a relay sees it: routes for every network, with a relay token.
 pub struct RelayClient {
     base: Url,
-    token: String,
+    /// Holds the token, read before each request: the issuer renews it there (a Kubernetes projected
+    /// service account token, or `mk` locally), so the relay never holds a lasting one.
+    token: PathBuf,
     /// The network for hosts that name none (`localhost`, IPs), in development.
     default_network: Option<String>,
     http: reqwest::Client,
 }
 
 impl RelayClient {
-    pub fn new(base: Url, token: String, default_network: Option<String>) -> Self {
+    pub fn new(base: Url, token: PathBuf, default_network: Option<String>) -> Self {
         Self {
             base,
             token,
@@ -152,7 +155,7 @@ impl RelayClient {
 
     /// Tells the registry this relay exists, so instances accept its streams.
     pub async fn announce(&self, relay: &RelayInfo) -> Result<()> {
-        let request = self.http.post(url(&self.base, "v1/relays", &[])?).bearer_auth(&self.token).json(relay);
+        let request = self.http.post(url(&self.base, "v1/relays", &[])?).bearer_auth(self.token().await?).json(relay);
         let response = request.send().await.context("announcing the relay")?;
         if !response.status().is_success() {
             bail!(
@@ -163,6 +166,13 @@ impl RelayClient {
         }
         Ok(())
     }
+
+    async fn token(&self) -> Result<String> {
+        let token = tokio::fs::read_to_string(&self.token)
+            .await
+            .with_context(|| format!("reading the relay token {}", self.token.display()))?;
+        Ok(token.trim().to_owned())
+    }
 }
 
 impl Directory for RelayClient {
@@ -172,7 +182,7 @@ impl Directory for RelayClient {
             if let Some(network) = &self.default_network {
                 query.push(("default", network));
             }
-            read(self.http.get(url(&self.base, "v1/route", &query)?).bearer_auth(&self.token), "a route").await
+            read(self.http.get(url(&self.base, "v1/route", &query)?).bearer_auth(self.token().await?), "a route").await
         })
     }
 

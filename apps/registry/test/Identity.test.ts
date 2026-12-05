@@ -50,9 +50,9 @@ describe("trusted", () => {
   it("refuses what no rule covers", async () => {
     const { jwks, token } = await run(cluster);
     expect(await reason(Identity.trusted(await run(token({ sub: "system:serviceaccount:other:paper" })), [rule(jwks)]))).toContain("subject");
-    expect(await reason(Identity.trusted(await run(token({ aud: "someone-else" })), [rule(jwks)]))).toBe("the token's aud claim does not match the network's rules");
+    expect(await reason(Identity.trusted(await run(token({ aud: "someone-else" })), [rule(jwks)]))).toBe("the token's aud claim does not match the rules");
     expect(await reason(Identity.trusted(await run(token({ exp: now() - 120 })), [rule(jwks)]))).toBe("the token's exp claim has expired");
-    expect(await reason(Identity.trusted(await run(token({ iss: "https://elsewhere.example" })), [rule(jwks)]))).toContain("no token of this issuer");
+    expect(await reason(Identity.trusted(await run(token({ iss: "https://elsewhere.example" })), [rule(jwks)]))).toContain("no rule trusts tokens of this issuer");
     expect(await reason(Identity.trusted("not-a-token", [rule(jwks)]))).toContain("not a signed JWT");
     // An exact rule does not cover a longer subject.
     expect(await reason(Identity.trusted(await run(token()), [rule(jwks, { subject: "system:serviceaccount:games:", match: "exact" })]))).toContain("subject");

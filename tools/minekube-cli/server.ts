@@ -233,7 +233,7 @@ const runNetwork = Effect.fn("runNetwork")(function* (javaFlag: Option.Option<st
   const relayBinary = yield* buildRelay;
   const relayDirectory = path.join(root, "relay");
   yield* fs.makeDirectory(relayDirectory, { recursive: true });
-  const relay = yield* relayCommandLine({ listen: `127.0.0.1:${network.proxy.port}`, registry, defaultNetwork: Option.some(network.name) });
+  const relay = yield* relayCommandLine({ listen: `127.0.0.1:${network.proxy.port}`, registry, defaultNetwork: Option.some(network.name) }, relayDirectory);
   yield* Console.log(`Starting the relay on 127.0.0.1:${network.proxy.port}; log in ${path.join(relayDirectory, "relay.log")}`);
   yield* spawnLogged("The relay", ChildProcess.make(relayBinary, relay.args, { cwd: relayDirectory, env: relay.env, extendEnv: true }), path.join(relayDirectory, "relay.log"));
   const connect = Effect.fn("connect")(function* (plugin: string, config: { readonly labels: Record<string, string>; readonly servers?: Record<string, string> }) {

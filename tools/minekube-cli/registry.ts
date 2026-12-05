@@ -1,22 +1,25 @@
 import * as LabelSelector from "@minekube/network/LabelSelector";
 import { TrustRule } from "@minekube/network/Registry";
 import { BadRequest, Forbidden, NotFound, type Refusal, RegistryApi, Unauthorized } from "@minekube/network/RegistryApi";
-import { Config, Console, Data, Effect, FileSystem, Option, Path, Redacted, Schedule, Schema, Stream } from "effect";
+import { Config, Console, Data, Effect, FileSystem, Option, Path, Schedule, Schema, Stream } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { checkout, home } from "./installation.ts";
+import * as Operator from "./operator.ts";
 
 /** Where the registry from `apps/registry` runs locally (`mk registry`). */
 export const defaultRegistry = "http://localhost:4776";
 
 /**
- * The tokens of the local registry, unless MINEKUBE_RELAY_TOKEN and MINEKUBE_DEV_TOKEN say otherwise. Only
- * for the registry in workerd on this machine; a deployed one gets its own.
+ * An admin token for `registry`: MINEKUBE_REGISTRY_TOKEN, short-lived from the registry's issuer (for staging
+ * `kubectl create token mk-admin -n minekube-staging --audience <registry>`), or else one `mk` makes, which only
+ * the local registry trusts.
  */
-export const relayToken = Config.Redacted("MINEKUBE_RELAY_TOKEN").pipe(Config.withDefault(Redacted.make("dev-relay-token")));
-const devToken = Config.Redacted("MINEKUBE_DEV_TOKEN").pipe(Config.withDefault(Redacted.make("dev-token")));
+const adminToken = (registry: string) =>
+  Effect.flatMap(Config.option(Config.Redacted("MINEKUBE_REGISTRY_TOKEN")), (configured) =>
+    configured._tag === "Some" ? Effect.succeed(configured.value) : Operator.token("admin", registry));
 
 class RegistryRefused extends Data.TaggedError("RegistryRefused")<{ readonly status: number; readonly reason: string }> {
   override get message() {
@@ -32,9 +35,9 @@ const registryFlag = Flag.String("registry").pipe(
 
 const networkFlag = Flag.String("network").pipe(Flag.withDescription("The network's name, as in <network>.minekube.net."));
 
-/** The registry's API at `registry`, with the dev token. */
+/** The registry's API at `registry`, as an admin. */
 const api = (registry: string) =>
-  Effect.flatMap(devToken, (token) =>
+  Effect.flatMap(adminToken(registry), (token) =>
     HttpApiClient.make(RegistryApi, {
       baseUrl: registry,
       transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(token)),
@@ -58,10 +61,10 @@ export const claimCommand = Command.make("claim", {
   registry: registryFlag,
 }, ({ code, network, registry }) =>
   Effect.gen(function* () {
-    const claimed = yield* refused(Effect.flatMap(api(registry), (registry) => registry.dev.claim({ payload: { code: code.toUpperCase(), network } })));
+    const claimed = yield* refused(Effect.flatMap(api(registry), (registry) => registry.admin.claim({ payload: { code: code.toUpperCase(), network } })));
     yield* Console.log(`${claimed.id} is in ${claimed.network} now`);
   })
-).pipe(Command.withDescription("Add a new instance to a network with the code it logs. With MINEKUBE_DEV_TOKEN, by default the local registry's."));
+).pipe(Command.withDescription("Add a new instance to a network with the code it logs. With MINEKUBE_REGISTRY_TOKEN, an admin token of the registry's issuer; for the local registry mk makes one."));
 
 export const instancesCommand = Command.make("instances", {
   network: networkFlag,
@@ -74,7 +77,7 @@ export const instancesCommand = Command.make("instances", {
 }, ({ network, selector, registry }) =>
   Effect.gen(function* () {
     const query = { network, ...(yield* selectorOf(selector)) };
-    const instances = yield* refused(Effect.flatMap(api(registry), (registry) => registry.dev.instances({ query })));
+    const instances = yield* refused(Effect.flatMap(api(registry), (registry) => registry.admin.instances({ query })));
     if (instances.length === 0) return yield* Console.log(`No instances in ${network}${selector._tag === "Some" ? ` match ${selector.value}` : ""}`);
     for (const instance of instances) {
       const load = `${instance.load.players}/${instance.load.maxPlayers === 0 ? "-" : instance.load.maxPlayers}`;
@@ -82,7 +85,7 @@ export const instancesCommand = Command.make("instances", {
       yield* Console.log(`${instance.id.slice(0, 12)}  ${instance.online ? "online " : "offline"}  ${load.padEnd(7)}  ${labels}`);
     }
   })
-).pipe(Command.withDescription("List a network's instances, with their labels, players and whether they are online. With MINEKUBE_DEV_TOKEN, by default the local registry's."));
+).pipe(Command.withDescription("List a network's instances, with their labels, players and whether they are online. With MINEKUBE_REGISTRY_TOKEN, an admin token of the registry's issuer; for the local registry mk makes one."));
 
 const issuerFlag = Flag.String("issuer").pipe(Flag.withDescription("The token issuer, exactly as its tokens' iss claim says."));
 const subjectFlag = Flag.String("subject").pipe(Flag.withDescription("The subject the rule covers (sub claim)."));
@@ -103,14 +106,14 @@ const addTrust = Command.make("add", {
     const fs = yield* FileSystem.FileSystem;
     const keys = jwks._tag === "Some" ? { jwks: yield* Schema.decodeUnknownEffect(Schema.fromJsonString(TrustRule.fields.jwks))(yield* fs.readFileString(jwks.value)) } : {};
     const rule = { issuer, audience, subject, match: prefix ? "prefix" : "exact", ...keys } satisfies TrustRule;
-    yield* refused(Effect.flatMap(api(registry), (registry) => registry.dev.trust({ payload: { network, rule } })));
+    yield* refused(Effect.flatMap(api(registry), (registry) => registry.admin.trust({ payload: { network, rule } })));
     yield* Console.log(`${network} lets in servers with a token of ${issuer} for ${audience} whose subject ${prefix ? "starts with" : "is"} ${subject}`);
   })
 ).pipe(Command.withDescription("Let servers join a network with a token their environment gives them (a cluster's service account, a CI job), instead of a claim code."));
 
 const listTrust = Command.make("list", { network: networkFlag, registry: registryFlag }, ({ network, registry }) =>
   Effect.gen(function* () {
-    const rules = yield* refused(Effect.flatMap(api(registry), (registry) => registry.dev.rules({ query: { network } })));
+    const rules = yield* refused(Effect.flatMap(api(registry), (registry) => registry.admin.rules({ query: { network } })));
     if (rules.length === 0) return yield* Console.log(`${network} trusts no token issuer`);
     for (const rule of rules) {
       const keys = rule.jwks === undefined ? "keys by discovery" : `${rule.jwks.keys.length === 1 ? "1 key" : `${rule.jwks.keys.length} keys`} given`;
@@ -121,20 +124,20 @@ const listTrust = Command.make("list", { network: networkFlag, registry: registr
 
 const removeTrust = Command.make("remove", { network: networkFlag, issuer: issuerFlag, subject: subjectFlag, registry: registryFlag }, ({ network, issuer, subject, registry }) =>
   Effect.gen(function* () {
-    yield* refused(Effect.flatMap(api(registry), (registry) => registry.dev.distrust({ query: { network, issuer, subject } })));
+    yield* refused(Effect.flatMap(api(registry), (registry) => registry.admin.distrust({ query: { network, issuer, subject } })));
     yield* Console.log(`${network} no longer trusts ${issuer} for ${subject}`);
   })
 ).pipe(Command.withDescription("Stop trusting a token issuer for a subject. Servers already in the network stay."));
 
 export const trustCommand = Command.make("trust").pipe(
-  Command.withDescription("Which token issuers let servers join a network (OpenID Connect federation). With MINEKUBE_DEV_TOKEN, by default the local registry's."),
+  Command.withDescription("Which token issuers let servers join a network (OpenID Connect federation). With MINEKUBE_REGISTRY_TOKEN, an admin token of the registry's issuer; for the local registry mk makes one."),
   Command.withSubcommands([addTrust, listTrust, removeTrust]),
 );
 
-/** Puts the key `id` into `network` without a code, as only the holder of the dev token may. */
+/** Puts the key `id` into `network` without a code, as only an admin may. */
 export const admit = Effect.fn("admit")(function* (registry: string, id: string, network: string) {
   const client = yield* api(registry);
-  return yield* refused(client.dev.admit({ payload: { id, network } }));
+  return yield* refused(client.admin.admit({ payload: { id, network } }));
 });
 
 const hex = (bytes: Uint8Array) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -192,7 +195,8 @@ export const localRegistry = Effect.fn("localRegistry")(function* (log: string) 
   const path = yield* Path.Path;
   const root = yield* checkout("The local registry");
   yield* Console.log(`Starting the registry in workerd on ${defaultRegistry}; log in ${log}`);
-  const env = { MINEKUBE_RELAY_TOKEN: Redacted.value(yield* relayToken), MINEKUBE_DEV_TOKEN: Redacted.value(yield* devToken) };
+  // Its operators are this machine's key: mk makes the relay's and its own tokens with it.
+  const env = { MINEKUBE_OPERATORS: JSON.stringify(yield* Operator.operators(defaultRegistry)) };
   yield* spawnLogged("registry", ChildProcess.make("bun", ["run", "dev"], { cwd: path.join(root, "apps/registry"), env, extendEnv: true }), log);
   yield* reachable(defaultRegistry).pipe(
     Effect.filterOrFail((up) => up, () => new RegistryRefused({ status: 0, reason: "not up yet" })),
@@ -209,4 +213,4 @@ export const registryCommand = Command.make("registry", {}, () =>
     yield* Console.log("The registry runs; stop it with Ctrl-C.");
     return yield* Effect.never;
   }).pipe(Effect.scoped)
-).pipe(Command.withDescription(`Run the registry locally in workerd on ${defaultRegistry}, with the development tokens (MINEKUBE_RELAY_TOKEN, MINEKUBE_DEV_TOKEN).`));
+).pipe(Command.withDescription(`Run the registry locally in workerd on ${defaultRegistry}; it trusts tokens of this machine's key (<home>/operator.json), which mk makes for its relay and itself.`));

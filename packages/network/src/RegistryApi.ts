@@ -5,7 +5,7 @@
  * `HttpApi` does not declare; the registry routes it next to this API.
  *
  * Who may call what is middleware: instances sign their requests with their key (`proofHeaders`), relays
- * and `mk` show bearer tokens (`MINEKUBE_RELAY_TOKEN`, and for now `MINEKUBE_DEV_TOKEN` in place of a login).
+ * and `mk` show short-lived tokens of an issuer the registry's operators name (`Operator`), never a static one.
  * A refusal is its status and the reason in plain text, which the connector and relay print as they get it.
  */
 import { Context, ErrorReporter, Schema, SchemaTransformation } from "effect";
@@ -87,14 +87,14 @@ export class NetworkMember extends HttpApiMiddleware.Service<NetworkMember, { pr
   error: [UnauthorizedText, ForbiddenText],
 }) {}
 
-/** Minekube's relays. */
+/** Minekube's relays: a token an `Operator` with the role `relay` covers. */
 export class RelayToken extends HttpApiMiddleware.Service<RelayToken>()("RelayToken", {
   security: { bearer: HttpApiSecurity.bearer },
   error: UnauthorizedText,
 }) {}
 
-/** `mk`, with the dev token for now in place of a login. */
-export class DevToken extends HttpApiMiddleware.Service<DevToken>()("DevToken", {
+/** `mk` and whoever runs the registry: a token an `Operator` with the role `admin` covers. */
+export class AdminToken extends HttpApiMiddleware.Service<AdminToken>()("AdminToken", {
   security: { bearer: HttpApiSecurity.bearer },
   error: UnauthorizedText,
 }) {}
@@ -135,7 +135,7 @@ export class RelayApi extends HttpApiGroup.make("relay")
 const network = { network: NetworkName };
 
 /** For `mk`. */
-export class DevApi extends HttpApiGroup.make("dev")
+export class AdminApi extends HttpApiGroup.make("admin")
   /** Puts the instance waiting with `code` into `network`. */
   .add(HttpApiEndpoint.post("claim", "/v1/claims", { payload: ClaimRequest, success: Claimed, error: NotFoundText }))
   /** Puts a key into a network without a code (`mk server --network`). */
@@ -150,7 +150,7 @@ export class DevApi extends HttpApiGroup.make("dev")
     success: HttpApiSchema.NoContent,
     error: NotFoundText,
   }))
-  .middleware(DevToken) {}
+  .middleware(AdminToken) {}
 
 /** Caches for `seconds`, in the `cache-control` header. */
 const cachedFor = (seconds: number) => ({
@@ -173,5 +173,5 @@ export class IssuerApi extends HttpApiGroup.make("issuer")
   .add(HttpApiEndpoint.get("jwks", "/n/:network/jwks", { params: network, success: Jwks })) {}
 
 export class RegistryApi extends HttpApi.make("registry")
-  .add(InstanceApi, JoinApi, RelayApi, DevApi, IssuerApi)
+  .add(InstanceApi, JoinApi, RelayApi, AdminApi, IssuerApi)
   .middleware(Refusals) {}

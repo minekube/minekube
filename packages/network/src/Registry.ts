@@ -59,14 +59,14 @@ export const RelayInfo = Schema.Struct({
 }).annotate({ identifier: "RelayInfo" });
 export type RelayInfo = typeof RelayInfo.Type;
 
-/** `POST /v1/claims` (with a dev token): puts the instance waiting with `code` into `network`. */
+/** `POST /v1/claims` (as an admin): puts the instance waiting with `code` into `network`. */
 export const ClaimRequest = Schema.Struct({ code: Schema.String, network: NetworkName }).annotate({ identifier: "ClaimRequest" });
 export type ClaimRequest = typeof ClaimRequest.Type;
 
 export const Claimed = Schema.Struct({ id: InstanceId, network: NetworkName }).annotate({ identifier: "Claimed" });
 export type Claimed = typeof Claimed.Type;
 
-/** Puts a key into a network without a code, for whoever holds the dev token (`mk server --network`). */
+/** Puts a key into a network without a code, for an admin (`mk server --network`). */
 export const Admission = Schema.Struct({ id: InstanceId, network: NetworkName }).annotate({ identifier: "Admission" });
 export type Admission = typeof Admission.Type;
 
@@ -87,10 +87,21 @@ export const TrustRule = Schema.Struct({
 }).annotate({ identifier: "TrustRule" });
 export type TrustRule = typeof TrustRule.Type;
 
-/** `GET /v1/trust?network=…` (with a dev token): a network's rules. */
+/**
+ * Who may run the registry's relays (`relay`) and manage its networks (`admin`): tokens of an issuer, as a trust
+ * rule lets servers into a network. A deployed registry gets them from its stage, e.g. the service accounts of the
+ * cluster its relay runs in; locally `mk` is the issuer. No static token is ever one of them.
+ */
+export const Operator = Schema.Struct({ role: Schema.Literals(["relay", "admin"]), ...TrustRule.fields }).annotate({ identifier: "Operator" });
+export type Operator = typeof Operator.Type;
+
+/** `MINEKUBE_OPERATORS`, the registry's operators as JSON. */
+export const Operators = Schema.Array(Operator).annotate({ identifier: "Operators" });
+
+/** `GET /v1/trust?network=…` (as an admin): a network's rules. */
 export const TrustRules = Schema.Array(TrustRule).annotate({ identifier: "TrustRules" });
 
-/** `POST /v1/trust` (with a dev token, for now in place of a login): adds or replaces a rule of `network`. */
+/** `POST /v1/trust` (as an admin): adds or replaces a rule of `network`. */
 export const TrustRequest = Schema.Struct({ network: NetworkName, rule: TrustRule }).annotate({ identifier: "TrustRequest" });
 export type TrustRequest = typeof TrustRequest.Type;
 
