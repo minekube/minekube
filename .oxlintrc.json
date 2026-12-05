@@ -12,5 +12,5 @@
       "rules": { "typescript/triple-slash-reference": "off", "no-useless-escape": "off", "no-unused-vars": "off" }
     }
   ],
-  "ignorePatterns": ["**/node_modules/**", "**/build/**", "**/dist/**", "**/coverage/**", "vendor/**", "target/**", ".dev/**", "tools/minekube-cli/template/**"]
+  "ignorePatterns": ["**/node_modules/**", "**/build/**", "**/dist/**", "**/coverage/**", "vendor/**", "packages/runtime/test/wpt/**", "target/**", ".dev/**", "tools/minekube-cli/template/**"]
 }

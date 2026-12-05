@@ -2,11 +2,19 @@
  * Web globals for a bundle in a Minekube runtime's JS context, evaluated before any other module.
  * Timers run on the platform's main thread through the host's scheduler (50 ms per tick);
  * `setImmediate` and `queueMicrotask` run before control returns to the platform. `WebSocket` is the
- * JDK's, its events on the main thread too.
+ * JDK's, its events on the main thread too. `URL` and `URLSearchParams` follow the URL Standard,
+ * `AbortController` and `EventTarget` the DOM Standard.
  */
+import { AbortController, AbortSignal, DOMException, Event, EventTarget } from "./abort.ts";
 import { currentHost, type Subscription } from "./host.ts";
+import { URL, URLSearchParams } from "./url.ts";
+import { decode, encode } from "./utf8.ts";
 // `WebSocket`, backed by the JDK.
 import "./webSocket.ts";
+
+for (const [name, value] of Object.entries({ AbortController, AbortSignal, DOMException, Event, EventTarget, URL, URLSearchParams })) {
+  if (!(name in globalThis)) Object.assign(globalThis, { [name]: value });
+}
 
 const host = currentHost();
 const timers = new Map<number, Subscription>();
@@ -56,16 +64,7 @@ if (globalThis.performance === undefined) {
 class Utf8Encoder {
   readonly encoding = "utf-8";
   encode(input = ""): Uint8Array {
-    const bytes: Array<number> = [];
-    for (const char of input) {
-      let code = char.codePointAt(0) ?? 0xfffd;
-      if (code >= 0xd800 && code <= 0xdfff) code = 0xfffd;
-      if (code < 0x80) bytes.push(code);
-      else if (code < 0x800) bytes.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f));
-      else if (code < 0x10000) bytes.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
-      else bytes.push(0xf0 | (code >> 18), 0x80 | ((code >> 12) & 0x3f), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
-    }
-    return Uint8Array.from(bytes);
+    return encode(input);
   }
 }
 
@@ -73,33 +72,9 @@ class Utf8Decoder {
   readonly encoding = "utf-8";
   decode(input?: ArrayBuffer | ArrayBufferView): string {
     if (input === undefined) return "";
-    const bytes = input instanceof ArrayBuffer
-      ? new Uint8Array(input)
-      : new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
-    let out = "";
-    let i = 0;
-    while (i < bytes.length) {
-      const first = bytes[i++];
-      if (first < 0x80) {
-        out += String.fromCharCode(first);
-        continue;
-      }
-      const extra = first >= 0xf8 ? -1 : first >= 0xf0 ? 3 : first >= 0xe0 ? 2 : first >= 0xc0 ? 1 : -1;
-      let code = first & (0x3f >> extra);
-      let valid = extra > 0 && i + extra <= bytes.length;
-      for (let k = 0; valid && k < extra; k++) {
-        const next = bytes[i + k];
-        valid = (next & 0xc0) === 0x80;
-        code = (code << 6) | (next & 0x3f);
-      }
-      if (!valid || code > 0x10ffff) {
-        out += "�";
-        continue;
-      }
-      i += extra;
-      out += String.fromCodePoint(code);
-    }
-    return out;
+    const bytes = input instanceof ArrayBuffer ? new Uint8Array(input) : new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+    // The BOM is dropped, as `ignoreBOM: false` does.
+    return decode(bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? bytes.subarray(3) : bytes);
   }
 }
 
