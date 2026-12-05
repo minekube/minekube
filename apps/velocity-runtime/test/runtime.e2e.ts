@@ -27,7 +27,7 @@ const revision = (bundle: string) => new Bun.CryptoHasher("sha256").update(bundl
 const thread = "Minekube Network";
 const expected = (bundle: string) => {
   const current = revision(bundle);
-  return `${description} | probe ${current} event=${thread} command=${thread} ran=true future=${thread} commands=probe-${current} channels=probe:${current}`;
+  return `${description} | probe ${current} event=${thread} command=${thread} ran=true future=${thread} scheduled=${thread} supplied=${thread} callback=${thread} commands=probe-${current} channels=probe:${current}`;
 };
 const install = (bundle: string) => Effect.flatMap(setup, ({ proxy }) => installNetwork(proxy, id, bundle));
 const log = Effect.flatMap(setup, ({ proxy }) => Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(`${proxy}/logs/latest.log`)));

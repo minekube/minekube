@@ -1,4 +1,5 @@
-// What the runtime promises every game, checked on the running dev server (`mk server`).
+// What the runtime promises every game, checked on the running dev server (`mk server`), or on the Paper
+// server in the directory `MINEKUBE_SERVER` names, such as a dev network's lobby (`.dev/network/lobby`).
 // Run with `bun run test:e2e` from the repo root. No game feature is tested here.
 import { BunServices } from "@effect/platform-bun";
 import { buildGame, defaultServer, installGame } from "@minekube/cli/dev";
@@ -14,11 +15,11 @@ const id = "runtime-probe";
 
 /** The dev server, its RCON access, and the probe game, built once for all tests. */
 const setup = Effect.runSync(Effect.cached(Effect.gen(function* () {
-  const server = yield* defaultServer;
+  const server = process.env.MINEKUBE_SERVER ? (yield* Path.Path).resolve(process.env.MINEKUBE_SERVER) : yield* defaultServer;
   const properties = yield* readProperties(server);
   const target = { host: "127.0.0.1", port: Number(properties.get("rcon.port")), password: properties.get("rcon.password") ?? "" };
   const probe = yield* buildGame(`${import.meta.dir}/probe`);
-  return { server, target, probe, next: `${probe}\n// next revision\n` };
+  return { server, port: Number(properties.get("server-port")), motd: properties.get("motd"), target, probe, next: `${probe}\n// next revision\n` };
 })));
 
 const run = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>) =>
@@ -26,11 +27,11 @@ const run = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path
 
 const revision = (bundle: string) => new Bun.CryptoHasher("sha256").update(bundle).digest("hex").slice(0, 8);
 const expected = (bundle: string) =>
-  `probe ${revision(bundle)} primary=true dust=1.4 sound=minecraft:entity.player.levelup same checked=FileAlreadyExistsException unchecked=defect closed=true`;
+  `probe ${revision(bundle)} primary=true dust=1.4 sound=minecraft:entity.player.levelup same checked=FileAlreadyExistsException unchecked=defect closed=true async=Server thread supplied=Server thread then=Server thread`;
 const install = (bundle: string) => Effect.flatMap(setup, ({ server }) => installGame(server, id, bundle));
 const log = Effect.flatMap(setup, ({ server }) => Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(`${server}/logs/latest.log`)));
 /** The server's MOTD, which the probe sets from an event Paper fires off the server thread. */
-const status = motd("127.0.0.1", 25569);
+const status = Effect.flatMap(setup, ({ port }) => motd("127.0.0.1", port));
 
 /** Sends `command` to the probe over RCON until its reply satisfies `accept`, for up to five seconds. */
 const send = (command: string, accept: (reply: string) => boolean = () => true) =>
@@ -48,7 +49,7 @@ const logged = (offset: number, text: string) =>
   );
 
 describe("Paper runtime", () => {
-  test("installs a game without a restart, converts JS numbers to float, maps registry values to keys, and types Java exceptions and resources", () =>
+  test("installs a game without a restart, converts JS numbers to float, maps registry values to keys, types Java exceptions and resources, and runs JS functions Paper calls from other threads on the server thread", () =>
     run(Effect.gen(function* () {
       const { probe } = yield* setup;
       yield* install(probe);
@@ -123,10 +124,10 @@ describe("Paper runtime", () => {
 
   test("deleting the bundle uninstalls the game and its listeners", () =>
     run(Effect.gen(function* () {
-      const { server } = yield* setup;
+      const { server, motd } = yield* setup;
       const fs = yield* FileSystem.FileSystem;
       yield* fs.remove(`${server}/plugins/MinekubeGames/games/${id}.js`);
       expect(yield* ask((reply) => !reply.startsWith("probe"))).not.toContain("probe ");
-      expect(yield* status).toBe("Minekube Games dev server");
+      expect(yield* status).toBe(motd);
     })));
 });

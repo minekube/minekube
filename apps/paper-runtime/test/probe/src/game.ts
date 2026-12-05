@@ -2,8 +2,9 @@ import { fromJava, Game, Jvm, Minecraft, Paper, toJava } from "@minekube/games";
 import { Cause, Effect, Exit, Layer, Schema } from "effect";
 import { Command, Component, UiSchema, View } from "effect/ui";
 
-// A game that reports what the runtime does for it: which revision answers, on which thread,
-// whether a JS number reached a `float` parameter, and how Java exceptions and resources reach Effect.
+// A game that reports what the runtime does for it: which revision answers, on which thread (its own
+// handlers, and JS functions Paper or a future calls from other threads), whether a JS number reached a
+// `float` parameter, and how Java exceptions and resources reach Effect.
 // Used by runtime.e2e.ts, never by players.
 const Bukkit = Java.type("org.bukkit.Bukkit");
 const Color = Java.type("org.bukkit.Color");
@@ -13,6 +14,13 @@ const FileAlreadyExistsException = Java.type("java.nio.file.FileAlreadyExistsExc
 const Files = Java.type("java.nio.file.Files");
 const Paths = Java.type("java.nio.file.Paths");
 const Sound = Java.type("org.bukkit.Sound");
+// The generated types leave out most of `java.lang` and `java.util.concurrent`.
+const Thread = (Java.type as (name: string) => { currentThread(): { getName(): string } })("java.lang.Thread");
+const CompletableFuture = (Java.type as (name: string) => {
+  supplyAsync<A>(supplier: () => A): { thenAccept(consumer: (value: A) => void): unknown };
+})("java.util.concurrent.CompletableFuture");
+
+const thread = () => Thread.currentThread().getName();
 
 const dust = new DustOptions(Color.RED, 1.4).getSize().toFixed(1);
 
@@ -71,10 +79,21 @@ export default Game.make(Effect.gen(function* () {
     Effect.match({ onFailure: () => true, onSuccess: () => false }),
   );
   const jvm = `checked=${checked} unchecked=${unchecked} closed=${closed}`;
+  // JS functions Java calls from other threads: an async task without a result, a supplier with one on
+  // the common pool, and the callback the pool completes the future with.
+  // `runTaskAsynchronously` takes a `Runnable` or a `Consumer`; GraalJS needs the overload named for a JS function.
+  const scheduler = Bukkit.getScheduler() as unknown as Record<string, (plugin: unknown, task: () => void) => unknown>;
+  const asyncTask = yield* Effect.callback<string>((resume) => {
+    scheduler["runTaskAsynchronously(org.bukkit.plugin.Plugin,java.lang.Runnable)"](plugin, () => resume(Effect.succeed(thread())));
+  });
+  const [supplied, then] = yield* Effect.callback<readonly [string, string]>((resume) => {
+    CompletableFuture.supplyAsync(thread).thenAccept((name) => resume(Effect.succeed([name, thread()] as const)));
+  });
+  const threads = `async=${asyncTask} supplied=${supplied} then=${then}`;
   // A registry value through its generated Schema form and back, against the server's registry.
   const sound = fromJava("org.bukkit.Sound", Sound.ENTITY_PLAYER_LEVELUP);
   const roundTrip = toJava("org.bukkit.Sound", sound) === Sound.ENTITY_PLAYER_LEVELUP;
-  const report = () => `probe ${host.getRevision()} primary=${Bukkit.isPrimaryThread()} dust=${dust} sound=${sound} ${roundTrip ? "same" : "different"} ${jvm}`;
+  const report = () => `probe ${host.getRevision()} primary=${Bukkit.isPrimaryThread()} dust=${dust} sound=${sound} ${roundTrip ? "same" : "different"} ${jvm} ${threads}`;
 
   yield* Game.on("org.bukkit.event.server.RemoteServerCommandEvent", (event) =>
     Effect.sync(() => {
