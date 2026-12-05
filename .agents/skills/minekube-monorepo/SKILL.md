@@ -44,15 +44,16 @@ Why the platform works this way: [docs/runtime.md](../../../docs/runtime.md). Pr
 |---|---|
 | `mise exec -- mk server` | The one dev server in `.dev/server`: builds and installs the runtime, runs Paper on 25569, RCON on 25575 (password in `server.properties`), devtools on 4774. |
 | `mk dev examples/<game>` | Installs and watches a game and the SDK sources; a project's `network/velocity.ts` goes to the dev proxy. |
-| `mise exec -- mk server --network` | The dev network in `.dev/network`: Velocity on 25577 with the network runtime, in front of `lobby` (25580, RCON 25590) and `arena` (25581, RCON 25591), Paper with modern forwarding. Runs next to the dev server. |
+| `mise exec -- mk server --network` | The dev network in `.dev/network`: Velocity on 25577 with the network runtime, in front of `lobby` (25580, RCON 25590) and `arena` (25581, RCON 25591), Paper with modern forwarding and ViaVersion/ViaBackwards. Runs next to the dev server. |
 | `./gradlew jar generateTypes` in `apps/paper-runtime` | Builds the plugin and regenerates `packages/paper`. Use the `mise` Java (GraalVM). |
 | `./gradlew jar generateTypes` in `apps/velocity-runtime` | Builds the proxy plugin and regenerates `packages/velocity`. |
 | `./gradlew build generateTypes` in `apps/fabric-runtime` | Builds the client mod and regenerates `packages/minecraft`. |
 | `mk daemon` | The Minekube daemon on 127.0.0.1:4775: an `HttpApi` (`tools/minekube-cli/api.ts`) that starts clients, installs their bundles and streams their state, log and recordings as SSE. OpenAPI at `/openapi.json`, reference at `/docs`. |
-| `mk client [--name Bot] [--show-window]` | A client in the daemon: Fabric and the client runtime, joining the dev server as an offline player, window hidden by default. Prints its events; stopping the command stops the client. Bundles go in `.dev/clients/<name>/minekube/bundles`. |
+| `mk client [--name Bot] [--show-window]` | A client in the daemon: Fabric and the client runtime, joining the dev server as an offline player, window hidden by default. Prints its events; stopping the command stops the client. Bundles go in `.dev/clients/<name>/minekube/bundles`. `--minecraft <version>` runs that version vanilla instead (no runtime, no bundles, window shown). |
 | `bun run check` | Typecheck: the server program, then client bundles (`tsconfig.client.json`) and network bundles (`tsconfig.network.json`); the `Java` globals can't share a program. |
 | `bun run test` | Stories and recording replays of `examples` and `packages`, and the daemon's API against a fake client. Runs in CI, with a project fresh from `mk init`. |
 | `bun run test:e2e` | Against the running dev server and dev network: the runtime contract tests (RCON, status ping), then the player-view tests, which start a real client (needs `mk dev examples/launcher` and `mk server --network`). Local only, CI has no server. |
+| `bun run test:matrix` | The client version matrix: the official client of every protocol Velocity serves from 1.20.5 on joins the dev network one at a time and must land in the lobby, get `/lobby`'s answer and survive a kick (`examples/lobby-network/matrix.e2e.ts`). `MINEKUBE_CLIENT_VERSIONS=1.21.4,26.3` picks versions. Opens a window per client; local only, not part of `test:e2e`. |
 | `bun run build` | The web app. |
 
 Before starting a server, check whether 25569 is listening. Restart only for a new plugin jar or a `server.properties` change, and say so first.
@@ -83,6 +84,8 @@ What a network developer sees is the public skill's [`references/network.md`](..
 - `mk dev <project>` builds `network/velocity.ts` with the `@minekube/network` prelude into `velocity/plugins/minekube-network/bundles/<folder>.js`. The runtime polls that folder every 250 ms and swaps by content revision, so a save shows up within about half a second while players stay connected; a bundle that fails to evaluate is rejected and the old revision keeps running.
 - `Network.event(..., { result })` sets the event's result while Velocity waits for the handler (the host listens through `EventTask.withContinuation`), only for events that became a message. `Network.command` builds a Brigadier literal and registers it through `NetworkHost.register`, owned by the revision.
 - Two bundles on one proxy that register the same command or decide the same event fight over it: keep one network project installed (`examples/lobby-network` is one).
+- Older clients: the backends run ViaVersion and ViaBackwards, not the proxy. Velocity speaks every client's protocol itself (its own packets, the command tree, the network's chat), and on the backend Via sees the server's state for its translation, as its authors recommend. A new client version needs a Velocity build that lists it and a Via release that translates it; bump both pins (`gradle.properties`, `backendPlugins` in `server.ts`) and run `test:matrix` with the new version added to its breakpoints.
+- A vanilla client runs no bundles, so in the matrix a driver network bundle (`examples/lobby-network/test/driver`) runs `/server` and `/lobby` as the player; the pinned client types for itself in `lobby-network.e2e.ts`.
 - The Paper runtime test runs against a network backend with `MINEKUBE_SERVER=.dev/network/lobby`, so both runtimes can be tested on one dev network without touching the dev server.
 
 ## The public skill
@@ -107,4 +110,6 @@ What a network developer sees is the public skill's [`references/network.md`](..
 - The first handler calls after a reload exceed 10 ms while the JIT warms up. Warm-up is marked per call label, so a cold path inside an already warm label (a client bundle's first big scan in a "scheduled task") is reported without the warm-up note.
 - `packages/minecraft/minecraft.d.ts` is 12 MB; a Minecraft version bump rewrites it.
 - Classes a bundle makes with `Java.extend` run JS on whatever thread calls them; `Callbacks` covers JS functions and objects only.
+- 1.21.2 clients (protocol 768, which 1.21.3 shares; only 1.21.2 was tried) are kicked by the 26.3 lobby for an "Invalid move player packet" through ViaVersion 5.12.3 and its latest snapshot; `test:matrix` expects that failure (`broken` in `matrix.e2e.ts`) and turns red once it plays. Not reported upstream yet.
+- Vanilla clients in the matrix show their windows: only the client runtime can hide one.
 - Client bundles are not recorded yet; the player-view test reads the client's log.

@@ -35,6 +35,7 @@
     "examples/*/client",
     "packages/network",
     "examples/*/network",
-    "apps/*/test/*/network"
+    "apps/*/test/*/network",
+    "examples/*/test/*/network"
   ]
 }

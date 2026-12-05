@@ -3,7 +3,8 @@
   "include": [
     "packages/network/src/**/*.ts",
     "examples/*/network/**/*.ts",
-    "apps/*/test/*/network/**/*.ts"
+    "apps/*/test/*/network/**/*.ts",
+    "examples/*/test/*/network/**/*.ts"
   ],
   "exclude": []
 }
