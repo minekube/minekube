@@ -131,5 +131,5 @@ iroh 1.0 testet den Wechsel des Uplinks in `tests/patchbay/switch-uplink.rs`. Lo
 - TS mit Effect; `bun`, nie `npm` oder `npx`.
 - Ein e2e zur Zeit, danach Server und Clients stoppen. Der Rechner hat wenig Speicher übrig (`top -l1 | grep PhysMem`, Kompressor unter 15 GB halten).
 - Nichts nach außen: kein Deploy, kein DNS, keine VPS ohne Rückfrage.
-- Commits ohne Co-Authored-By und ohne Session-Zeilen. Kein Gedankenstrich „—“, nur „-“.
+- Commits ohne Co-Authored-By und ohne Session-Zeilen. Kein langer Gedankenstrich (U+2014), nur ein einfacher Bindestrich.
 - Was sich beim Bauen als falsch herausstellt, hier korrigieren statt drumherum bauen.
