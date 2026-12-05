@@ -66,8 +66,12 @@ export class Directory extends Cloudflare.DurableObject<Directory>()(
         if (pending !== null) yield* storage.delete(`code:${pending.code}`);
       });
 
-      /** Records the key's network and sends a waiting instance there. */
+      /**
+       * Records the key's network and sends a waiting instance there. Answers the network it was in before,
+       * which the Worker then tells to let it go.
+       */
       const admit = Effect.fn(function* (id: string, network: string) {
+        const previous = yield* storage.get<string>(`key:${id}`);
         yield* storage.put(`key:${id}`, network);
         for (const socket of yield* state.getWebSockets(id)) {
           yield* forget(socket);
@@ -75,7 +79,7 @@ export class Directory extends Cloudflare.DurableObject<Directory>()(
           yield* send(socket, { _tag: "Joined", network });
           yield* socket.close(4001, "Joined a network");
         }
-        return { _tag: "Claimed" as const, id, network };
+        return { _tag: "Claimed" as const, id, network, previous: previous === network ? undefined : previous };
       });
 
       return {
@@ -190,6 +194,16 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         instances: (selector: LabelSelector.LabelSelector) =>
           Effect.map(all, (instances) => instances.filter((instance) => LabelSelector.matches(selector)(instance.labels))),
 
+        /** Lets go of an instance whose key moved to another network: it is no member, and its channel closes. */
+        leave: (id: string) =>
+          Effect.gen(function* () {
+            yield* storage.delete(`instance:${id}`);
+            for (const socket of yield* state.getWebSockets(id)) {
+              socket.serializeAttachment(null);
+              yield* socket.close(4001, "Moved to another network");
+            }
+          }),
+
         /** The ids of the network's instances, which may open streams to each other. */
         members: () => Effect.map(storage.list({ prefix: "instance:" }), (stored) => [...stored.keys()].map((key) => key.slice("instance:".length))),
 
@@ -270,6 +284,10 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
     const devToken = yield* Config.Redacted("MINEKUBE_DEV_TOKEN");
     const domain = yield* Config.String("MINEKUBE_NETWORK_DOMAIN").pipe(Config.withDefault("localhost"));
 
+    /** After a key moved: the network it was in lets it go, so it is no longer a member there. */
+    const moved = (result: { readonly id: string; readonly previous: string | undefined }) =>
+      result.previous === undefined ? Effect.void : networks.getByName(result.previous).leave(result.id);
+
     /** The network of a request signed by an instance, or the response that refuses it. */
     const member = Effect.fn(function* (request: HttpServerRequest.HttpServerRequest) {
       const id = yield* instanceOf(request);
@@ -332,6 +350,7 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
           if (claim._tag === "Failure") return text(400, String(claim.failure));
           const result = yield* directory().claim(claim.success.code, claim.success.network);
           if (result._tag === "UnknownCode") return text(404, "No instance waits with this code; it may have expired");
+          yield* moved(result);
           return HttpServerResponse.jsonUnsafe({ id: result.id, network: result.network });
         }
 
@@ -340,6 +359,7 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
           const admission = yield* Effect.result(HttpServerRequest.schemaBodyJson(Admission));
           if (admission._tag === "Failure") return text(400, String(admission.failure));
           const result = yield* directory().admit(admission.success.id, admission.success.network);
+          yield* moved(result);
           return HttpServerResponse.jsonUnsafe({ id: result.id, network: result.network });
         }
 

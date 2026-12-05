@@ -251,3 +251,76 @@ async fn admits_relays_and_its_network_only() {
     // Its code still works afterwards.
     assert_eq!(registry.claim(&code, &beta).await, reqwest::StatusCode::OK);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_key_moved_to_another_network_leaves_the_old_one() {
+    let Some(registry) = Registry::from_env() else {
+        eprintln!("skipped: no MINEKUBE_REGISTRY");
+        return;
+    };
+    let dir = scratch("registry-move");
+    let run = std::process::id();
+    let (alpha, beta) = (format!("from-{run}"), format!("to-{run}"));
+    let client = Arc::new(registry::RelayClient::new(registry.url.parse().unwrap(), registry.relay_token.clone(), None));
+    // Its own statement: a listener made inside the call would hold the port until the call returns.
+    let relay_listen = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let relay = Relay::start(relay::Config {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        relay_listen,
+        relay_url: None,
+        key: dir.join("relay.key"),
+        directory: client.clone(),
+        domain: "localhost".into(),
+        default_network: None,
+    })
+    .await
+    .unwrap();
+
+    let ((server, _), (mover, _)) = tokio::join!(
+        instance(&dir, "server", &registry, &relay, &[("stage", "lobby")], &[]),
+        instance(&dir, "mover", &registry, &relay, &[("stage", "lobby")], &[]),
+    );
+    claim(&registry, &server, &alpha).await;
+    claim(&registry, &mover, &alpha).await;
+    let server_key = key::load_or_create(&dir.join("server.key")).unwrap();
+    let peers = async || -> Vec<String> {
+        let mut request = registry.http.get(format!("{}/v1/peers", registry.url));
+        for (name, value) in registry::proof(&server_key) {
+            request = request.header(name, value);
+        }
+        let peers: connect_wire::registry::Peers = request.send().await.unwrap().json().await.unwrap();
+        peers.instances.iter().map(|id| id.to_string()).collect()
+    };
+    let listed = async |network: &str| -> Vec<String> {
+        let instances: Vec<Instance> = registry
+            .http
+            .get(format!("{}/v1/instances?network={network}", registry.url))
+            .bearer_auth(&registry.dev_token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        instances.iter().map(|instance| instance.id.to_string()).collect()
+    };
+    let mover_id = mover.id().to_string();
+    eventually("both in the old network", async || (peers().await.len() == 2).then_some(())).await;
+    assert!(listed(&alpha).await.contains(&mover_id));
+
+    // `mk` admits the key into another network: it joins that one and is gone from the old one.
+    let admitted = registry
+        .http
+        .post(format!("{}/v1/admissions", registry.url))
+        .bearer_auth(&registry.dev_token)
+        .json(&serde_json::json!({ "id": mover_id, "network": beta }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(admitted.status(), reqwest::StatusCode::OK);
+    eventually("joining the new network", async || (mover.network().as_deref() == Some(beta.as_str())).then_some(())).await;
+    assert_eq!(peers().await, vec![server.id().to_string()], "still a peer of the old network");
+    assert!(!listed(&alpha).await.contains(&mover_id), "still listed in the old network");
+    assert!(listed(&beta).await.contains(&mover_id));
+    assert!(!dial(mover.endpoint(), &server, &alpha).await, "a key of another network got into the old one");
+}

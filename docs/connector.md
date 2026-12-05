@@ -102,7 +102,7 @@ Ein dummes Relay soll einige zehn MB RAM brauchen. Keine Allokation pro Byte, Pu
 
 Ein Worker und zwei Durable Objects, in Effect wie der Rest von `infra`, als eigener Alchemy-Stack (`infra/network.run.ts`, lokaler State). `bun run registry` in `infra` startet ihn in `workerd` auf Port 4776 (`MINEKUBE_RELAY_TOKEN`, `MINEKUBE_DEV_TOKEN` aus der Umgebung). Nach den Regeln aus akua: der Worker ohne Zustand, die Objekte transaktional, vom Worker genau ein Hop zu einem Objekt, nie Objekt zu Objekt im Pfad eines Spielers, Fehler als getaggte Werte.
 
-- **`Directory`** (eines): Schlüssel zu Netzwerk, offene Codes, Relays. Hält die Kanäle der Instanzen ohne Netzwerk, bis sie bestätigt sind; dann `Joined` und Schließen mit 4001, der Connector verbindet sofort neu und landet im Netzwerk.
+- **`Directory`** (eines): Schlüssel zu Netzwerk, offene Codes, Relays. Hält die Kanäle der Instanzen ohne Netzwerk, bis sie bestätigt sind; dann `Joined` und Schließen mit 4001, der Connector verbindet sofort neu und landet im Netzwerk. Zieht ein Schlüssel in ein anderes Netzwerk um, lässt der Worker das alte ihn danach los (`leave`): Er ist dort kein Mitglied mehr, sein Kanal schließt mit 4001.
 - **`Network`** (eines pro Netzwerk): Instanzen mit Labels, Last, Heim-Relay, Adressen, zuletzt gesehen; ihre Kanäle mit Hibernation.
 
 Effect Cluster (`Entity`) und Workflows passen hier noch nicht: Eine Entity braucht `Sharding` mit einem Runner, den es auf Cloudflare nicht gibt, und ein Durable Object ist schon eine Entity mit Adresse und Zustand. Eine Workflow-Engine für die Bestätigung hätte ein weiteres Objekt und einen Hop gebracht für etwas, das in einer Transaktion des `Directory` passiert.
