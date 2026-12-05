@@ -19,6 +19,16 @@
         "effect": "catalog:",
       },
     },
+    "apps/velocity-runtime": {
+      "name": "@minekube/velocity-runtime",
+      "devDependencies": {
+        "@effect/platform-bun": "catalog:",
+        "@minekube/cli": "workspace:*",
+        "@minekube/network": "workspace:*",
+        "@minekube/velocity": "workspace:*",
+        "effect": "catalog:",
+      },
+    },
     "apps/web": {
       "name": "minekube-web",
       "dependencies": {
@@ -36,6 +46,20 @@
         "@minekube/games": "workspace:*",
         "@minekube/minecraft": "workspace:*",
         "@minekube/paper": "workspace:*",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@effect/platform-bun": "catalog:",
+        "@minekube/cli": "workspace:*",
+      },
+    },
+    "examples/lobby-network": {
+      "name": "@minekube/example-lobby-network",
+      "dependencies": {
+        "@minekube/client": "workspace:*",
+        "@minekube/minecraft": "workspace:*",
+        "@minekube/network": "workspace:*",
+        "@minekube/velocity": "workspace:*",
         "effect": "catalog:",
       },
       "devDependencies": {
@@ -92,6 +116,20 @@
         "effect": "catalog:",
       },
     },
+    "packages/network": {
+      "name": "@minekube/network",
+      "version": "0.1.0",
+      "dependencies": {
+        "@minekube/runtime": "workspace:*",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@minekube/velocity": "workspace:*",
+      },
+      "peerDependencies": {
+        "@minekube/velocity": "*",
+      },
+    },
     "packages/paper": {
       "name": "@minekube/paper",
       "version": "26.3.0",
@@ -102,6 +140,13 @@
     "packages/runtime": {
       "name": "@minekube/runtime",
       "version": "0.1.0",
+      "dependencies": {
+        "effect": "catalog:",
+      },
+    },
+    "packages/velocity": {
+      "name": "@minekube/velocity",
+      "version": "4.3.1",
       "dependencies": {
         "effect": "catalog:",
       },
@@ -272,15 +317,23 @@
 
     "@minekube/example-launcher": ["@minekube/example-launcher@workspace:examples/launcher"],
 
+    "@minekube/example-lobby-network": ["@minekube/example-lobby-network@workspace:examples/lobby-network"],
+
     "@minekube/games": ["@minekube/games@workspace:packages/games"],
 
     "@minekube/minecraft": ["@minekube/minecraft@workspace:packages/minecraft"],
+
+    "@minekube/network": ["@minekube/network@workspace:packages/network"],
 
     "@minekube/paper": ["@minekube/paper@workspace:packages/paper"],
 
     "@minekube/paper-runtime": ["@minekube/paper-runtime@workspace:apps/paper-runtime"],
 
     "@minekube/runtime": ["@minekube/runtime@workspace:packages/runtime"],
+
+    "@minekube/velocity": ["@minekube/velocity@workspace:packages/velocity"],
+
+    "@minekube/velocity-runtime": ["@minekube/velocity-runtime@workspace:apps/velocity-runtime"],
 
     "@minekube/view": ["@minekube/view@workspace:packages/view"],
 

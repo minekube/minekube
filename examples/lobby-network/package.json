@@ -1,0 +1,20 @@
+{
+  "name": "@minekube/example-lobby-network",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun ../../tools/minekube-cli/cli.ts dev .",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@minekube/client": "workspace:*",
+    "@minekube/minecraft": "workspace:*",
+    "@minekube/network": "workspace:*",
+    "@minekube/velocity": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/platform-bun": "catalog:",
+    "@minekube/cli": "workspace:*"
+  }
+}
