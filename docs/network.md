@@ -24,6 +24,9 @@ Ein Velocity-Netzwerk ist damit genauso erreichbar wie ein einzelner Paper-Serve
 4. **Kein Feature-Code in nativen Schichten.** Connector, Runtimes, Relay und Wartesaal sind Mechanik. `/lobby`, Warteschlangen und Kick-Verhalten sind Code des Netzwerks.
 5. **Relays sind dumme Leitungen.** Sie lesen den Hostnamen, reichen Bytes weiter und führen keinen Kundencode aus. Wer eines betreibt, sieht trotzdem Spieler-IPs und könnte Clients einen falschen Server zeigen; wer Relays für fremde Netzwerke betreiben darf, ist eine Vertrauensfrage (siehe [Community-Relays](#community-relays)).
 6. **Netzwerke sind eigenständig.** Ein Netzwerk läuft auf eigener Hardware mit offenem Code; Minekube liefert, was allein schwer ist: Erreichbarkeit, Schutz, Bedrock, Wartesaal, Auffindbarkeit (siehe [Wer was kontrolliert](#wer-was-kontrolliert)).
+7. **Wir bauen auf derselben Basis wie alle.** Minekubes eigene Netzwerk-Features (Wartesaal-Regeln, Rückweg nach einem Kick, Aufwecken, Warteschlangen, Routing zwischen Netzwerken) sind Effect-Bundles gegen dieselben öffentlichen SDKs und Runtimes, die jedes Netzwerk bekommt. Sie sind offen, lassen sich ändern oder ersetzen, und es gibt keinen privaten Pfad für uns. Fehlt uns etwas, ist es eine Lücke der Plattform und wird für alle geschlossen.
+8. **Was wir selbst ausrollen, gehört nicht auf den Server des Betreibers.** Beim Betreiber läuft ein kleiner, stabiler Kern (Connector, Runtime), der Fähigkeiten aushandelt, damit alte Versionen lange weiter funktionieren. Unsere Features laufen als Bundles auf Cloudflare (Dynamic Workers, Durable Objects) oder auf Minekube-Endpunkten, und dort rollen wir sie selbst aus. Code im Prozess eines Betreibers ändert sich nur, wenn er neu veröffentlicht, oder über einen Opt-in-Kanal mit signierten Revisionen, stufenweisem Ausrollen und automatischem Zurückrollen. Die Ausnahme sind Teile, die Mojang folgen müssen (Geyser, ViaVersion); für sie lohnt dieser Kanal.
+
 
 ## Aufbau
 
@@ -157,9 +160,10 @@ mein-netz/
 
 ## Der Wartesaal
 
-Ein kleiner Limbo-Dienst im Relay-Programm, ohne Welt und ohne Kundencode. Er nimmt Spieler an, die gerade nirgends hinkönnen, hält sie in der Konfigurationsphase oder einer leeren Welt und schickt sie per `Transfer` zurück, sobald ihr Ziel meldet, dass es bereit ist. Er deckt ab:
+Ein kleiner Limbo-Dienst im Relay-Programm, ohne Welt. Das Relay liefert nur die Mechanik: Spieler annehmen, halten, per `Transfer` weiterschicken. Wann und wohin, entscheidet ein Effect-Bundle von Minekube auf Cloudflare, gegen dasselbe SDK wie jedes Netzwerk (Grundsatz 7); Netzwerke können es durch eigenes ersetzen. Er nimmt Spieler an, die gerade nirgends hinkönnen, hält sie in der Konfigurationsphase oder einer leeren Welt und schickt sie per `Transfer` zurück, sobald ihr Ziel meldet, dass es bereit ist. Er deckt ab:
 
 - **Endpunkt nicht erreichbar:** Absturz, Neustart, Update. Das Relay schickt neue Joins dorthin statt sie abzuweisen.
+- **Gescheiterte Transfers:** `Transfer` ist eine Einbahnstraße; scheitert das Ziel, sieht der Spieler den Disconnect-Bildschirm. Transfers gehen deshalb immer an Minekube-Hostnamen. Ist das Ziel nicht erreichbar, nimmt der Wartesaal den Spieler an und schickt ihn zurück oder weiter. Lehnt das Ziel nach dem Login ab, sieht das Relay das wegen der Verschlüsselung nicht; das bleibt Sache des Ziels.
 - **Geplante Neustarts:** Die Runtime schickt Spieler vor dem Herunterfahren (`PlayerKickEvent` mit Grund `RESTART_COMMAND`, oder beim Stoppen) mit signiertem Cookie dorthin.
 - **Aufwecken:** Ein schlafender Server wird beim Join über Akua gestartet.
 - **Warteschlangen:** Ein volles Ziel hält Spieler, bis Platz ist; die Reihenfolge entscheidet der Netzwerk-Code im Durable Object.
