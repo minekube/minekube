@@ -105,7 +105,8 @@ fn linearFog(distance: f32, start: f32, end: f32) -> f32 {
  * it is the client's `text.vsh` and `text.fsh` instead: glyph times color times lightmap, cut out
  * below an alpha of 0.1, without light or fog when seen through walls. With `shadow` it is
  * `rendertype_entity_shadow` (texture at clamped coordinates times color), with `plain`
- * `rendertype_leash` (color times lightmap, no texture).
+ * `rendertype_leash` (color times lightmap, no texture). With `glint` the enchantment glint of
+ * `GLINT` is added, at texture coordinates the texture matrix already moved.
  */
 const entityShader = prepareShader(/* wgsl */ `
 struct Globals {
@@ -118,6 +119,7 @@ struct Globals {
   fogEnvironmentalEnd: f32,
   fogRenderDistanceStart: f32,
   fogRenderDistanceEnd: f32,
+  glintAlpha: f32,
 }
 struct Layer {
   transform: mat4x4f,
@@ -128,6 +130,8 @@ struct Layer {
 @group(0) @binding(3) var imageSampler: sampler;
 @group(0) @binding(4) var lightmap: texture_2d<f32>;
 @group(0) @binding(5) var lightmapSampler: sampler;
+@group(0) @binding(6) var glintImage: texture_2d<f32>;
+@group(0) @binding(7) var glintSampler: sampler;
 override cutout: f32 = -1.0;
 override perFaceLighting: bool = false;
 override cardinalLighting: bool = true;
@@ -139,6 +143,7 @@ override grayscale: bool = false;
 override seeThrough: bool = false;
 override shadow: bool = false;
 override plain: bool = false;
+override glint: bool = false;
 
 struct VertexOut {
   @builtin(position) position: vec4f,
@@ -149,6 +154,7 @@ struct VertexOut {
   @location(4) light: vec4f,
   @location(5) overlay: vec4f,
   @location(6) uv: vec2f,
+  @location(7) glintUv: vec2f,
 }
 
 fn mixLight(light: vec2f, color: vec4f) -> vec4f {
@@ -157,7 +163,7 @@ fn mixLight(light: vec2f, color: vec4f) -> vec4f {
   return vec4f(color.rgb * accum, color.a);
 }
 
-@vertex fn vs_main(@location(0) position: vec3f, @location(1) uv: vec2f, @location(2) color: vec4f, @location(3) overlay: vec4f, @location(4) light: vec2u, @location(5) normal: vec4f) -> VertexOut {
+@vertex fn vs_main(@location(0) position: vec3f, @location(1) uv: vec2f, @location(2) color: vec4f, @location(3) overlay: vec4f, @location(4) light: vec2u, @location(5) normal: vec4f, @location(6) glintUv: vec2f) -> VertexOut {
   var out: VertexOut;
   var clip = globals.projection * globals.viewRotation * layer.transform * vec4f(position, 1.0);
   // OpenGL depth (-w to w) to WebGPU depth (0 to w); reversed, as in the client: near is 1.
@@ -183,6 +189,7 @@ fn mixLight(light: vec2f, color: vec4f) -> vec4f {
   out.light = textureSampleLevel(lightmap, lightmapSampler, lightUv, 0.0);
   out.overlay = overlay;
   out.uv = uv;
+  out.glintUv = glintUv;
   return out;
 }
 
@@ -212,8 +219,13 @@ fn linearFog(distance: f32, start: f32, end: f32) -> f32 {
   }
   if (color.a < cutout) { discard; }
   color *= select(in.back, in.front, facing);
+  if (glint) { color.a = max(color.a, globals.glintAlpha); }
   if (useOverlay) { color = vec4f(mix(in.overlay.rgb, color.rgb, in.overlay.a), color.a); }
   if (!emissive) { color *= in.light; }
+  if (glint) {
+    let shine = globals.glintAlpha * textureSample(glintImage, glintSampler, in.glintUv);
+    color = vec4f(color.rgb + shine.rgb * shine.rgb, color.a);
+  }
   return vec4f(mix(color.rgb, globals.fogColor.rgb, fog * globals.fogColor.a), select(1.0, color.a, blended));
 }
 `, "entity.wgsl");
@@ -416,9 +428,12 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
     fogEnvironmentalEnd: 0,
     fogRenderDistanceStart: 0,
     fogRenderDistanceEnd: 0,
+    glintAlpha: 0,
   });
   // Entity textures as the client samples them: nearest, no mipmaps.
   const imageSampler = sampler(gpu, { magFilter: "nearest", minFilter: "nearest", addressModeU: "repeat", addressModeV: "repeat" });
+  // The glint textures blur (`"blur": true` in their .mcmeta) and repeat.
+  const glintSampler = sampler(gpu, { magFilter: "linear", minFilter: "linear", addressModeU: "repeat", addressModeV: "repeat" });
   const entityLayout: ReadonlyArray<GPUVertexBufferLayout> = [{
     arrayStride: Entities.stride,
     attributes: [
@@ -428,6 +443,7 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
       { shaderLocation: 3, format: "unorm8x4", offset: 24 },
       { shaderLocation: 4, format: "uint16x2", offset: 28 },
       { shaderLocation: 5, format: "snorm8x4", offset: 32 },
+      { shaderLocation: 6, format: "float32x2", offset: 36 },
     ],
   }];
   /** One vertex buffer for every entity face of a frame, and indices for as many quads. */
@@ -481,9 +497,11 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
         seeThrough: type.flags.includes("IS_SEE_THROUGH"),
         shadow: type.shader === "minecraft:core/rendertype_entity_shadow",
         plain: type.shader === "minecraft:core/rendertype_leash",
+        glint: type.flags.includes("GLINT") && batch.glint !== undefined,
       },
       ...(blend === undefined ? {} : { blend }),
-      set: { globals: entityGlobals, layer, image: image(batch.image), imageSampler, lightmap: lightmapTexture, lightmapSampler },
+      // Without a glint the glint binding holds the texture: it is not sampled.
+      set: { globals: entityGlobals, layer, image: image(batch.image), imageSampler, lightmap: lightmapTexture, lightmapSampler, glintImage: image(batch.glint ?? batch.image), glintSampler },
     });
     entityDraws.set(key, found);
     return found;
@@ -610,6 +628,7 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
       fogEnvironmentalEnd: fog.environmentalEnd,
       fogRenderDistanceStart: fog.renderDistanceStart,
       fogRenderDistanceEnd: fog.renderDistanceEnd,
+      glintAlpha: current.globals.glintAlpha,
     });
     const batches = scene.entities?.(view.position).filter((batch) => batch.quads > 0 && drawable(batch.renderType)) ?? [];
     const starts = uploadEntities(batches);

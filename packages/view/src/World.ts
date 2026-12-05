@@ -132,6 +132,8 @@ export const RenderType = Schema.Struct({
   name: Schema.String,
   /** `Sampler0`: a texture (`minecraft:textures/entity/pig/pig_temperate.png`) or a sprite atlas. */
   texture: Schema.NullOr(Schema.String),
+  /** `GlintSampler`: the enchantment glint drawn over it (`minecraft:textures/misc/enchanted_glint_item.png`). */
+  glint: Schema.optionalKey(Schema.String),
   /** The vertex shader, `minecraft:core/entity`. */
   shader: Schema.String,
   defines: Schema.Record(Schema.String, Schema.String),
@@ -145,6 +147,8 @@ export const RenderType = Schema.Struct({
   lightmap: Schema.Boolean,
   overlay: Schema.Boolean,
   layering: Schema.Array(Schema.Number),
+  /** Its quads are drawn far to near (`sortOnUpload`), each draw on its own. */
+  sort: Schema.optionalKey(Schema.Boolean),
 });
 export type RenderType = typeof RenderType.Type;
 
@@ -165,6 +169,8 @@ export const QuadGroup = Schema.Struct({
   emission: Schema.Number,
   /** The quads' own color (0xAARRGGBB), times the submit's: a glyph's, its shadow's, a text background's. */
   color: Schema.optionalKey(Schema.Number),
+  /** Where the sprite is in the client's atlas (u0, v0, u1, v1): the glint is laid out over the atlas. */
+  atlas: Schema.optionalKey(Schema.Tuple([Schema.Number, Schema.Number, Schema.Number, Schema.Number])),
   /**
    * 32-bit floats, little-endian, per quad: the normal of its direction, then four corners of x, y,
    * z (in blocks) and u, v (as a fraction of the sprite).
@@ -215,6 +221,11 @@ export const Models = Schema.TaggedStruct("Models", {
 export const Submit = Schema.Struct({
   model: Schema.Number,
   renderType: Schema.Number,
+  /**
+   * The render type's texture matrix as the client had it this tick (`TextureTransform`, column-major),
+   * when it is not the identity: the moving glint, the offset of a swirl.
+   */
+  textureMatrix: Schema.optionalKey(Schema.Array(Schema.Number)),
   /** The sprite of the render type's atlas the model is drawn with (`minecraft:entity/chest/normal`). */
   sprite: Schema.optionalKey(Schema.String),
   /** `PoseStack.Pose`: the matrix (column-major, 16) and the normal matrix (9). */
@@ -238,6 +249,11 @@ export type Submit = typeof Submit.Type;
 /** An item or block model an entity's renderer submitted. Its pose is relative to the entity's position. */
 export const MeshSubmit = Schema.Struct({
   mesh: Schema.Number,
+  /**
+   * The render type's texture matrix as the client had it this tick (`TextureTransform`, column-major),
+   * when it is not the identity: the moving glint, the offset of a swirl.
+   */
+  textureMatrix: Schema.optionalKey(Schema.Array(Schema.Number)),
   pose: Schema.Array(Schema.Number),
   normal: Schema.Array(Schema.Number),
   light: Schema.Number,

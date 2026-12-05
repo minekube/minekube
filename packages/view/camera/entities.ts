@@ -125,6 +125,11 @@ const setupTextures = field(RenderSetup, "textures");
 const setupLightmap = field(RenderSetup, "useLightmap");
 const setupOverlay = field(RenderSetup, "useOverlay");
 const setupLayering = field(RenderSetup, "layeringTransform");
+const setupTextureTransform = field(RenderSetup, "textureTransform");
+const TextureTransform = Java.type("net.minecraft.client.renderer.rendertype.TextureTransform");
+/** A map that forgets a key once nothing else holds it; the JDK's, which the generated types leave out. */
+const WeakHashMap = (Java.type as unknown as (name: string) => new () => $java.util.Map<unknown, unknown>)("java.util.WeakHashMap");
+const FoilType = Java.type("net.minecraft.client.renderer.item.ItemStackRenderState$FoilType");
 const projectionType = field(RenderSystem, "projectionType");
 
 /** A vertex as the client writes it into a `VertexConsumer`. */
@@ -245,7 +250,13 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
   const overlayPixels = (field(OverlayTexture, "texture").get(minecraft.gameRenderer.overlayTexture()) as $net.minecraft.client.renderer.texture.DynamicTexture).getPixels();
 
   let models = new Map<unknown, Known>();
-  let renderTypes = new Map<unknown, number>();
+  /**
+   * Render types by number, by what they are: some renderers make a new one each frame (a charged
+   * creeper's swirl, a breeze's wind), which only differ in their texture transform. The ones seen
+   * are remembered weakly, so those can go.
+   */
+  let renderTypes = new Map<string, number>();
+  let renderTypesSeen = new WeakHashMap() as $java.util.Map<unknown, number>;
   let newModels: Array<World.Model> = [];
   let newRenderTypes: Array<World.RenderType> = [];
   let newTextures: Array<World.Texture> = [];
@@ -293,19 +304,29 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
   };
 
   /** The texture a render type draws with (`Sampler0`), by name. */
-  const textureNames = new Map<unknown, string>();
+  const textureNames = new WeakHashMap() as $java.util.Map<unknown, string>;
   const textureName = (type: $net.minecraft.client.renderer.rendertype.RenderType) => {
     let name = textureNames.get(type);
-    if (name !== undefined) return name;
+    if (name !== null && name !== undefined) return name;
     const binding = (setupTextures.get(renderSetup.get(type)) as $java.util.Map<string, unknown>).get("Sampler0");
     name = binding === null || binding === undefined ? "" : String(field(classOf(binding), "location").get(binding));
-    textureNames.set(type, name);
+    textureNames.put(type, name);
     return name;
   };
 
+  /**
+   * The texture matrix of `type` right now (`TextureTransform`: the moving enchantment glint, the
+   * offset of a swirl), or nothing when it has the default one.
+   */
+  const textureMatrix = (type: $net.minecraft.client.renderer.rendertype.RenderType) => {
+    const transform = setupTextureTransform.get(renderSetup.get(type)) as $net.minecraft.client.renderer.rendertype.TextureTransform;
+    return transform === TextureTransform.DEFAULT_TEXTURING ? undefined : matrix4(transform.createMatrix());
+  };
+  const location = (binding: unknown) => (binding === null || binding === undefined ? null : field(classOf(binding), "location").get(binding) as $net.minecraft.resources.Identifier);
+
   const renderType = (type: $net.minecraft.client.renderer.rendertype.RenderType): number => {
-    let number = renderTypes.get(type);
-    if (number !== undefined) return number;
+    const seen = renderTypesSeen.get(type);
+    if (seen !== null && seen !== undefined) return seen;
     const setup = renderSetup.get(type);
     const textures = setupTextures.get(setup) as $java.util.Map<string, unknown>;
     const binding = textures.get("Sampler0");
@@ -326,21 +347,13 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
         projectionType.set(null, before);
       }
     }
-    const location = binding === null || binding === undefined ? null : field(classOf(binding), "location").get(binding) as $net.minecraft.resources.Identifier;
-    // A texture the client made, a downloaded skin say, is not in the JAR: its pixels go along.
-    const made = location === null ? null : minecraft.getTextureManager().getTexture(location);
-    if (made instanceof DynamicTexture) {
-      const image = (made as $net.minecraft.client.renderer.texture.DynamicTexture).getPixels();
-      if (image !== null) {
-        newTextures.push({ name: String(location), width: image.getWidth(), height: image.getHeight(), pixels: new Uint8Array(new Uint32Array([...image.getPixels()]).buffer) });
-      }
-    }
+    const texture = location(binding);
+    const glint = location(textures.get("GlintSampler"));
     const equation = (side: $com.mojang.renderpearl.api.pipeline.BlendEquation) => [String(side.sourceFactor().name()), String(side.destFactor().name()), String(side.op().name())] as const;
-    number = renderTypes.size;
-    renderTypes.set(type, number);
-    newRenderTypes.push({
+    const described: World.RenderType = {
       name: String(type).replace(/^RenderType\[([^:]*):.*$/s, "$1"),
-      texture: location === null ? null : String(location),
+      texture: texture === null ? null : String(texture),
+      ...(glint === null ? {} : { glint: String(glint) }),
       shader: String(pipeline.getShaders().get(Java.type("com.mojang.renderpearl.api.pipeline.ShaderType").VERTEX)),
       defines: Object.fromEntries([...defines.values().entrySet()].map((entry) => [String(entry.getKey()), String(entry.getValue())])),
       flags: [...defines.flags()].map(String).sort(),
@@ -352,7 +365,24 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
       lightmap: setupLightmap.get(setup) === true,
       overlay: setupOverlay.get(setup) === true,
       layering: matrix4(layering),
-    });
+      ...(type.sortOnUpload() ? { sort: true } : {}),
+    };
+    const key = JSON.stringify(described);
+    let number = renderTypes.get(key);
+    if (number === undefined) {
+      number = renderTypes.size;
+      renderTypes.set(key, number);
+      newRenderTypes.push(described);
+      // A texture the client made, a downloaded skin say, is not in the JAR: its pixels go along.
+      const made = texture === null ? null : minecraft.getTextureManager().getTexture(texture);
+      if (made instanceof DynamicTexture) {
+        const image = (made as $net.minecraft.client.renderer.texture.DynamicTexture).getPixels();
+        if (image !== null) {
+          newTextures.push({ name: String(texture), width: image.getWidth(), height: image.getHeight(), pixels: new Uint8Array(new Uint32Array([...image.getPixels()]).buffer) });
+        }
+      }
+    }
+    renderTypesSeen.put(type, number);
     return number;
   };
 
@@ -360,20 +390,26 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
    * The mesh of `list`, quads in the order the client draws them; drawn with `type` (a block model)
    * or each quad's own item render type.
    */
-  const mesh = (list: ReadonlyArray<$net.minecraft.client.resources.model.geometry.BakedQuad>, type: $net.minecraft.client.renderer.rendertype.RenderType | undefined) => {
+  const mesh = (list: ReadonlyArray<$net.minecraft.client.resources.model.geometry.BakedQuad>, type: $net.minecraft.client.renderer.rendertype.RenderType | undefined, foil = false) => {
     const ids = list.map((quad) => {
       let id = quads.get(quad);
       if (id === undefined) quads.set(quad, (id = quads.size));
       return id;
     });
-    const key = `${type === undefined ? "item" : renderType(type)} ${ids.join(",")}`;
+    const key = `${type === undefined ? (foil ? "foil" : "item") : renderType(type)} ${ids.join(",")}`;
     let number = meshes.get(key);
     if (number !== undefined) return number;
-    const groups = new Map<string, { renderType: number; sprite: string; tintIndex: number; emission: number; faces: Array<number> }>();
+    const groups = new Map<string, { renderType: number; sprite: string; tintIndex: number; emission: number; atlas: readonly [number, number, number, number]; faces: Array<number> }>();
     for (const quad of list) {
       const material = quad.materialInfo();
       const sprite = material.sprite();
-      const group = { renderType: renderType(type ?? material.itemRenderType()), sprite: String(sprite.contents().name()), tintIndex: material.tintIndex(), emission: material.lightEmission() };
+      const group = {
+        renderType: renderType(type ?? (foil ? material.itemGlintRenderType() : material.itemRenderType())),
+        sprite: String(sprite.contents().name()),
+        tintIndex: material.tintIndex(),
+        emission: material.lightEmission(),
+        atlas: [sprite.getU0(), sprite.getV0(), sprite.getU1(), sprite.getV1()] as const,
+      };
       const groupKey = JSON.stringify(group);
       let found = groups.get(groupKey);
       if (found === undefined) groups.set(groupKey, (found = { ...group, faces: [] }));
@@ -638,8 +674,13 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
         if (node instanceof ItemSubmit) {
           const submit = node as $net.minecraft.client.renderer.feature.ItemFeatureRenderer$Submit;
           if (submit.outlineColor() !== 0) return;
+          const list = [...submit.quads()];
+          // With the glint over it: `FoilType.SPECIAL` (glint placed by a decal pose) is drawn as the standard one.
+          const foil = submit.foilType() !== FoilType.NONE && list.length > 0;
+          const matrix = foil ? textureMatrix(list[0]!.materialInfo().itemGlintRenderType()) : undefined;
           meshSubmits.push({
-            mesh: mesh([...submit.quads()], undefined),
+            mesh: mesh(list, undefined, foil),
+            ...(matrix === undefined ? {} : { textureMatrix: matrix }),
             pose: matrix4(submit.pose().pose()),
             normal: matrix3(submit.pose().normal()),
             light: submit.lightCoords(),
@@ -701,9 +742,11 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
         });
         const mapping = submit.uvMapping();
         const overlay = submit.overlayCoords();
+        const matrix = textureMatrix(type);
         out.push({
           model: known.number,
           renderType: renderType(type),
+          ...(matrix === undefined ? {} : { textureMatrix: matrix }),
           ...(mapping instanceof TextureAtlasSprite ? { sprite: String((mapping as $net.minecraft.client.renderer.texture.TextureAtlasSprite).contents().name()) } : {}),
           pose: matrix4(submit.pose().pose()),
           normal: matrix3(submit.pose().normal()),
@@ -785,6 +828,7 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
     clear: () => {
       models = new Map();
       renderTypes = new Map();
+      renderTypesSeen = new WeakHashMap() as $java.util.Map<unknown, number>;
       newModels = [];
       newRenderTypes = [];
       meshes = new Map();

@@ -72,6 +72,20 @@ describe.skipIf(!hasJar)("Entities", () => {
     expect(batches.map((batch) => batch.quads)).toEqual([2]);
   });
 
+  test("sorts the quads of render types the client sorts, far from the eye first", async () => {
+    // Two quads in one draw: the near one (x 1) written first.
+    const vertices = new Uint8Array(8 * 44);
+    const bytes = new DataView(vertices.buffer);
+    for (let corner = 0; corner < 8; corner++) bytes.setFloat32(corner * 44, corner < 4 ? 1 : 5, true);
+    const batches = await play([
+      hello,
+      World.Models.make({ models: [], renderTypes: [{ ...renderType, sort: true }] }),
+      World.Entities.make({ time: 0, entities: [{ ...entity("e1", 0, []), geometry: [{ renderType: 0, vertices }] }], removed: [] }),
+    ], 0);
+    const drawn = new DataView(batches[0]!.vertices.buffer, batches[0]!.vertices.byteOffset);
+    expect([drawn.getFloat32(0, true), drawn.getFloat32(4 * Entities.stride, true)]).toEqual([5, 1]);
+  });
+
   test("leaves out a model whose parts come before their parents, keeping the numbers of the rest", async () => {
     const batches = await play([
       hello,

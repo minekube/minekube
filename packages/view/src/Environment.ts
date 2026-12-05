@@ -52,7 +52,11 @@ export type Shades = typeof Shades.Type;
 export const Lights = Schema.Struct({ light0: Vector3, light1: Vector3 });
 export type Lights = typeof Lights.Type;
 
-export const Environment = Schema.Struct({ lightmap: Lightmap, fog: Fog, shades: Shades, lights: Lights });
+/** Of the client's `Globals` uniform: how strong the enchantment glint is (the Glint Strength option). */
+export const Globals = Schema.Struct({ glintAlpha: Schema.Number });
+export type Globals = typeof Globals.Type;
+
+export const Environment = Schema.Struct({ lightmap: Lightmap, fog: Fog, shades: Shades, lights: Lights, globals: Globals });
 export type Environment = typeof Environment.Type;
 
 /** Only the fields of an environment that changed. */
@@ -61,6 +65,7 @@ export const Change = Schema.Struct({
   fog: Schema.optionalKey(Fog.mapFields(Struct.map(Schema.optionalKey))),
   shades: Schema.optionalKey(Shades.mapFields(Struct.map(Schema.optionalKey))),
   lights: Schema.optionalKey(Lights.mapFields(Struct.map(Schema.optionalKey))),
+  globals: Schema.optionalKey(Globals.mapFields(Struct.map(Schema.optionalKey))),
 });
 export type Change = typeof Change.Type;
 
@@ -70,6 +75,7 @@ export const apply = (environment: Environment, change: Change): Environment => 
   fog: { ...environment.fog, ...change.fog },
   shades: { ...environment.shades, ...change.shades },
   lights: { ...environment.lights, ...change.lights },
+  globals: { ...environment.globals, ...change.globals },
 });
 
 /** The fields of `next` that differ from `previous`, everything when there is none. */
@@ -79,8 +85,8 @@ export const change = (previous: Environment | undefined, next: Environment): Ch
     return fields.length === 0 ? undefined : (Object.fromEntries(fields) as Partial<A>);
   };
   const lightmap = differing(previous?.lightmap, next.lightmap), fog = differing(previous?.fog, next.fog), shades = differing(previous?.shades, next.shades);
-  const lights = differing(previous?.lights, next.lights);
-  return { ...(lightmap && { lightmap }), ...(fog && { fog }), ...(shades && { shades }), ...(lights && { lights }) };
+  const lights = differing(previous?.lights, next.lights), globals = differing(previous?.globals, next.globals);
+  return { ...(lightmap && { lightmap }), ...(fog && { fog }), ...(shades && { shades }), ...(lights && { lights }), ...(globals && { globals }) };
 };
 
 /**
@@ -113,6 +119,7 @@ export const noon: Environment = {
   },
   shades: { down: 0.5, up: 1, north: 0.8, south: 0.8, west: 0.6, east: 0.6 },
   lights: { light0: [0.16169041395187378, 0.8084520697593689, -0.5659164190292358], light1: [-0.16169041395187378, 0.8084520697593689, 0.5659164190292358] },
+  globals: { glintAlpha: 0.75 },
 };
 
 const f = Math.fround;

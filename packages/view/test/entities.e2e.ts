@@ -1,7 +1,7 @@
 // The browser draws entities like the client: a real client runs the camera bundle
 // (`camera/camera.ts`) and the screenshot oracle (`oracle/scene.ts`) on the dev server and looks at
-// a pig, a zombie in armor with a sword, an armor stand, a villager, a chest, items on the ground, an
-// item frame, a named furnace minecart, a mannequin with a skin, a sign and a pig on a leash, all
+// a pig, a zombie in armor with a sword (both enchanted, with the glint), an armor stand, a villager, a chest, items on the ground, an
+// item frame, a named furnace minecart, a mannequin with a skin, a charged creeper, a sign and a pig on a leash, all
 // with their shadows on the launcher world's grass in
 // daylight. The server's ticks are frozen while it takes the screenshot, so the client draws every
 // entity at the end of a tick, as the camera streams them. Headless Chrome builds the same frame
@@ -32,9 +32,9 @@ const scene = [
   // On a leash, tied to a fence.
   "setblock 49 -60 51 minecraft:oak_fence",
   `summon minecraft:pig 50.5 -60 52.5 {${still},leash:[I;49,-60,51]}`,
-  `summon minecraft:zombie 52.5 -60 52.5 {${still},equipment:{mainhand:{id:"minecraft:iron_sword",count:1},${[
+  `summon minecraft:zombie 52.5 -60 52.5 {${still},equipment:{mainhand:{id:"minecraft:iron_sword",count:1,components:{"minecraft:enchantment_glint_override":true}},${[
     armor("head", "iron_helmet"),
-    armor("chest", "diamond_chestplate"),
+    armor("chest", "diamond_chestplate", `,components:{"minecraft:enchantment_glint_override":true}`),
     armor("legs", "leather_leggings", `,components:{"minecraft:dyed_color":11546150}`),
     armor("feet", "golden_boots"),
   ].join(",")}}}`,
@@ -52,6 +52,8 @@ const scene = [
   `summon minecraft:furnace_minecart 59.5 -60 55.5 {Tags:["view_test"],Rotation:[90f,0f],CustomName:"Minekube",CustomNameVisible:1b}`,
   // Notch's skin, from Mojang (the default skin when offline, in both).
   `summon minecraft:mannequin 49.5 -60 55.5 {${still},profile:{name:"Notch"}}`,
+  // Charged: the swirl's texture moves with its age (\`APPLY_TEXTURE_MATRIX\`).
+  `summon minecraft:creeper 52.5 -60 57.5 {${still},powered:1b}`,
   'setblock 48 -60 53 minecraft:oak_sign[rotation=8]{front_text:{messages:["Watch",{text:"in the",color:"red"},{text:"browser",bold:true},""]}}',
 ];
 
@@ -148,6 +150,8 @@ test.skipIf(!hasChrome)("the browser draws the client's entities from its stream
     yield* Console.log(`whole frame: compared ${all.covered} pixels: ${all.off} differ by more than 8 of 255, mean difference ${all.mean.toFixed(2)}`);
     expect(entities.covered).toBeGreaterThan(20_000);
     expect(entities.off / entities.covered).toBeLessThan(0.001);
-    expect(entities.mean).toBeLessThan(0.1);
+    // The glint moves with the clock and the swirl with the creeper's age: the camera samples both at
+    // the end of a tick, the frozen client draws them a little later, a fraction of a texel apart.
+    expect(entities.mean).toBeLessThan(0.15);
     expect(all.off / all.covered).toBeLessThan(0.001);
   })).pipe(Effect.provide(daemon), Effect.provide(BunServices.layer))), 420_000);

@@ -234,6 +234,7 @@ export default make(Effect.gen(function* () {
       },
       shades: { down: lighting.down(), up: lighting.up(), north: lighting.north(), south: lighting.south(), west: lighting.west(), east: lighting.east() },
       lights: Entities.lights(level),
+      globals: { glintAlpha: minecraft.gameRenderer.gameRenderState().optionsRenderState.glintStrength },
     };
     // What the browser draws with: the lightmap texels of the block light levels in the sections
     // sent (the flicker of block light changes every tick, but only where there is block light),
@@ -241,7 +242,7 @@ export default make(Effect.gen(function* () {
     let blockLight = 0;
     for (const highest of sent.values()) blockLight = Math.max(blockLight, highest);
     const texels = Environment.lightmap(environment.lightmap).filter((_, at) => ((at >> 2) & 15) <= blockLight);
-    const lookLine = String(texels) + JSON.stringify([environment.fog, environment.shades, environment.lights], (_, value) => (typeof value === "number" ? Math.round(value * 255) : value));
+    const lookLine = String(texels) + JSON.stringify([environment.fog, environment.shades, environment.lights, environment.globals], (_, value) => (typeof value === "number" ? Math.round(value * 255) : value));
     if (lookLine !== lastLook) {
       lastLook = lookLine;
       write(World.Look.make({ change: Environment.change(shown, environment) }));

@@ -17,7 +17,7 @@ import type * as World from "./World.ts";
  * relative to the eye (3 x f32), texture UV (2 x f32), color (4 x u8, the tint), overlay color
  * (4 x u8), light (2 x u16: block and sky, 0 to 240), normal (4 x i8, as the client packs it).
  */
-export const stride = 36;
+export const stride = 44;
 
 /** Faces of one render type and texture, to draw together. */
 export interface Batch {
@@ -25,6 +25,8 @@ export interface Batch {
   /** The texture, by the name the client gave it, and its pixels. */
   readonly texture: string;
   readonly image: Png.Image;
+  /** The enchantment glint texture when the render type has one (`GlintSampler`). */
+  readonly glint?: Png.Image;
   readonly vertices: Uint8Array;
   readonly quads: number;
   /** Squared distance of its nearest submit from the eye, to draw blended batches far to near. */
@@ -56,7 +58,7 @@ const faceBytes = 23 * 4;
 
 /** An item's or block model's quads, by render type and sprite. */
 interface Mesh {
-  readonly groups: ReadonlyArray<{ readonly renderType: number; readonly sprite: string; readonly tintIndex: number; readonly emission: number; readonly color?: number; readonly faces: Float32Array }>;
+  readonly groups: ReadonlyArray<{ readonly renderType: number; readonly sprite: string; readonly tintIndex: number; readonly emission: number; readonly color?: number; readonly atlas?: readonly [number, number, number, number]; readonly faces: Float32Array }>;
 }
 
 /** `mesh` ready to draw, or undefined when its quads name a render type this stream did not define. */
@@ -196,8 +198,21 @@ const interpolate = (models: ReadonlyArray<Model | undefined>, from: World.Entit
   };
 };
 
+/**
+ * What the render type does with the submit's texture matrix, as `entity.vsh` and `item.vsh` do:
+ * moves the texture coordinates (`APPLY_TEXTURE_MATRIX`), or gives the glint its own (`GLINT`).
+ */
+const textured = (renderType: World.RenderType, matrix: ReadonlyArray<number> | undefined) => {
+  const apply = (u: number, v: number): readonly [number, number] => matrix === undefined ? [u, v] : [matrix[0]! * u + matrix[4]! * v + matrix[12]!, matrix[1]! * u + matrix[5]! * v + matrix[13]!];
+  return {
+    uv: renderType.flags.includes("APPLY_TEXTURE_MATRIX") ? apply : (u: number, v: number) => [u, v] as const,
+    glint: renderType.flags.includes("GLINT") ? apply : () => [0, 0] as const,
+  };
+};
+
 /** Writes the vertices of `submit` of an entity at `position` (relative to the eye) into `out`. */
-const compile = (model: Model, submit: World.Submit, offset: readonly [number, number, number], out: Writer) => {
+const compile = (model: Model, renderType: World.RenderType, submit: World.Submit, offset: readonly [number, number, number], out: Writer) => {
+  const texturing = textured(renderType, submit.textureMatrix);
   const pose = poses(model, submit);
   const hidden = new Set(submit.hidden), skipped = new Set(submit.skipped);
   const matrices: Array<Float64Array | undefined> = [];
@@ -227,11 +242,12 @@ const compile = (model: Model, submit: World.Submit, offset: readonly [number, n
       for (let corner = 0; corner < 4; corner++) {
         const v = at + 3 + corner * 5;
         const x = faces[v]! / 16, y = faces[v + 1]! / 16, z = faces[v + 2]! / 16;
+        const [u, uv] = texturing.uv(faces[v + 3]!, faces[v + 4]!), [gu, gv] = texturing.glint(faces[v + 3]!, faces[v + 4]!);
         out.vertex(
           matrix[0]! * x + matrix[4]! * y + matrix[8]! * z + matrix[12]! + offset[0],
           matrix[1]! * x + matrix[5]! * y + matrix[9]! * z + matrix[13]! + offset[1],
           matrix[2]! * x + matrix[6]! * y + matrix[10]! * z + matrix[14]! + offset[2],
-          faces[v + 3]!, faces[v + 4]!, color, overlay, submit.light, nx, ny, nz,
+          u, uv, color, overlay, submit.light, nx, ny, nz, gu, gv,
         );
       }
     }
@@ -239,8 +255,11 @@ const compile = (model: Model, submit: World.Submit, offset: readonly [number, n
 };
 
 /** Writes the quads of a mesh submit's `group` of an entity at `offset` (relative to the eye) into `out`, as `putBakedQuad` does. */
-const compileQuads = (group: Mesh["groups"][number], submit: World.MeshSubmit, offset: readonly [number, number, number], out: Writer) => {
+const compileQuads = (group: Mesh["groups"][number], renderType: World.RenderType, submit: World.MeshSubmit, offset: readonly [number, number, number], out: Writer) => {
   const matrix = submit.pose, normal = submit.normal;
+  const texturing = textured(renderType, submit.textureMatrix);
+  // The glint goes by where the sprite is in the client's atlas.
+  const [u0, v0, u1, v1] = group.atlas ?? [0, 0, 1, 1];
   const index = group.tintIndex;
   const tinted = index >= 0 && index < submit.tints.length ? multiply(submit.tint, submit.tints[index]!) : submit.tint;
   const color = (group.color === undefined ? tinted : multiply(group.color, tinted)) >>> 0;
@@ -258,11 +277,12 @@ const compileQuads = (group: Mesh["groups"][number], submit: World.MeshSubmit, o
     for (let corner = 0; corner < 4; corner++) {
       const v = at + 3 + corner * 5;
       const x = faces[v]!, y = faces[v + 1]!, z = faces[v + 2]!;
+      const [gu, gv] = texturing.glint(u0 + faces[v + 3]! * (u1 - u0), v0 + faces[v + 4]! * (v1 - v0));
       out.vertex(
         matrix[0]! * x + matrix[4]! * y + matrix[8]! * z + matrix[12]! + offset[0],
         matrix[1]! * x + matrix[5]! * y + matrix[9]! * z + matrix[13]! + offset[1],
         matrix[2]! * x + matrix[6]! * y + matrix[10]! * z + matrix[14]! + offset[2],
-        faces[v + 3]!, faces[v + 4]!, color, submit.overlay >>> 0, light, nx, ny, nz,
+        faces[v + 3]!, faces[v + 4]!, color, submit.overlay >>> 0, light, nx, ny, nz, gu, gv,
       );
     }
   }
@@ -293,7 +313,7 @@ class Writer {
   private view = new DataView(this.buffer);
   vertices = 0;
 
-  vertex(x: number, y: number, z: number, u: number, v: number, color: number, overlay: number, light: number, nx: number, ny: number, nz: number) {
+  vertex(x: number, y: number, z: number, u: number, v: number, color: number, overlay: number, light: number, nx: number, ny: number, nz: number, gu = 0, gv = 0) {
     if ((this.vertices + 1) * stride > this.buffer.byteLength) {
       const grown = new ArrayBuffer(this.buffer.byteLength * 2);
       new Uint8Array(grown).set(this.bytes);
@@ -315,11 +335,28 @@ class Writer {
     this.view.setInt8(at + 33, pack(ny));
     this.view.setInt8(at + 34, pack(nz));
     this.view.setInt8(at + 35, 0);
+    this.view.setFloat32(at + 36, gu, true);
+    this.view.setFloat32(at + 40, gv, true);
     this.vertices++;
   }
 
-  done() {
-    return this.bytes.slice(0, this.vertices * stride);
+  /**
+   * The vertices written; with `sorted`, quads far from the eye first, as `VertexSorting.DISTANCE_TO_ORIGIN`
+   * orders them: by the middle of their first and third corner, stable.
+   */
+  done(sorted = false) {
+    if (!sorted) return this.bytes.slice(0, this.vertices * stride);
+    const quads = this.vertices >> 2, floats = stride / 4;
+    const distance = new Float32Array(quads);
+    for (let quad = 0; quad < quads; quad++) {
+      const a = quad * 4 * floats, c = a + 2 * floats;
+      const x = Math.fround((this.floats[a]! + this.floats[c]!) / 2), y = Math.fround((this.floats[a + 1]! + this.floats[c + 1]!) / 2), z = Math.fround((this.floats[a + 2]! + this.floats[c + 2]!) / 2);
+      distance[quad] = x * x + y * y + z * z;
+    }
+    const order = Array.from({ length: quads }, (_, quad) => quad).sort((a, b) => distance[b]! - distance[a]!);
+    const out = new Uint8Array(quads * 4 * stride);
+    order.forEach((quad, at) => out.set(this.bytes.subarray(quad * 4 * stride, (quad + 1) * 4 * stride), at * 4 * stride));
+    return out;
   }
 }
 
@@ -438,24 +475,31 @@ export const make = Effect.fn("Entities.make")(function* (assets: Assets.Assets,
   };
 
   const batches = (eye: readonly [number, number, number], now = performance.now()): ReadonlyArray<Batch> => {
-    const groups = new Map<string, { renderType: World.RenderType; texture: string; image: Png.Image; writer: Writer; distance: number }>();
+    const groups = new Map<string, { renderType: World.RenderType; texture: string; image: Png.Image; glint?: Png.Image; writer: Writer; distance: number }>();
+    /** The group of faces drawn with `renderType` and texture `name`; undefined while a texture is read. */
+    const groupOf = (key: string, renderType: World.RenderType, name: string, distance: number) => {
+      const image = texture(name);
+      const glint = renderType.glint === undefined ? undefined : texture(renderType.glint);
+      if (image === undefined || (renderType.glint !== undefined && glint === undefined)) return undefined;
+      let group = groups.get(key);
+      if (group === undefined) groups.set(key, (group = { renderType, texture: name, image, ...(glint === undefined ? {} : { glint }), writer: new Writer(), distance }));
+      group.distance = Math.min(group.distance, distance);
+      return group;
+    };
     for (const entity of shown(clock.at(now))) {
       const offset = [entity.position[0] - eye[0], entity.position[1] - eye[1], entity.position[2] - eye[2]] as const;
       for (const submit of entity.submits) {
         const renderType = renderTypes[submit.renderType], model = models[submit.model];
         const name = submit.sprite ?? renderType?.texture;
         if (renderType === undefined || model === undefined || name === undefined || name === null) continue;
-        const image = texture(name);
-        if (image === undefined) continue;
         const distance = (offset[0] + submit.pose[12]!) ** 2 + (offset[1] + submit.pose[13]!) ** 2 + (offset[2] + submit.pose[14]!) ** 2;
         // Blended faces sort by distance, each submit on its own, as the client sorts them.
         const key = renderType.blend === null ? `${submit.renderType} ${name}` : `${submit.renderType} ${name} ${entity.id} ${groups.size}`;
-        let group = groups.get(key);
-        if (group === undefined) groups.set(key, (group = { renderType, texture: name, image, writer: new Writer(), distance }));
-        group.distance = Math.min(group.distance, distance);
+        const group = groupOf(key, renderType, name, distance);
+        if (group === undefined) continue;
         // Whatever the stream held, one entity cannot stop the drawing: it is forgotten instead.
         const written = group.writer.vertices;
-        if (Result.isFailure(Result.try(() => compile(model, submit, offset, group.writer)))) {
+        if (Result.isFailure(Result.try(() => compile(model, renderType, submit, offset, group.writer)))) {
           group.writer.vertices = written;
           history.delete(entity.id);
         }
@@ -464,13 +508,10 @@ export const make = Effect.fn("Entities.make")(function* (assets: Assets.Assets,
         const renderType = renderTypes[geometry.renderType];
         if (renderType === undefined || geometry.vertices.byteLength % geometryStride !== 0) continue;
         const name = geometry.sprite ?? renderType.texture ?? white;
-        const image = texture(name);
-        if (image === undefined) continue;
         const distance = offset[0] ** 2 + offset[1] ** 2 + offset[2] ** 2;
         const key = renderType.blend === null ? `${geometry.renderType} ${name}` : `${geometry.renderType} ${name} ${entity.id} ${groups.size}`;
-        let group = groups.get(key);
-        if (group === undefined) groups.set(key, (group = { renderType, texture: name, image, writer: new Writer(), distance }));
-        group.distance = Math.min(group.distance, distance);
+        const group = groupOf(key, renderType, name, distance);
+        if (group === undefined) continue;
         compileGeometry(geometry, offset, group.writer);
       }
       for (const submit of entity.meshes ?? []) {
@@ -479,21 +520,19 @@ export const make = Effect.fn("Entities.make")(function* (assets: Assets.Assets,
         const distance = (offset[0] + submit.pose[12]!) ** 2 + (offset[1] + submit.pose[13]!) ** 2 + (offset[2] + submit.pose[14]!) ** 2;
         for (const quads of mesh.groups) {
           const renderType = renderTypes[quads.renderType]!;
-          const image = texture(quads.sprite);
-          if (image === undefined) continue;
           const key = renderType.blend === null ? `${quads.renderType} ${quads.sprite}` : `${quads.renderType} ${quads.sprite} ${entity.id} ${groups.size}`;
-          let group = groups.get(key);
-          if (group === undefined) groups.set(key, (group = { renderType, texture: quads.sprite, image, writer: new Writer(), distance }));
-          group.distance = Math.min(group.distance, distance);
-          compileQuads(quads, submit, offset, group.writer);
+          const group = groupOf(key, renderType, quads.sprite, distance);
+          if (group === undefined) continue;
+          compileQuads(quads, renderType, submit, offset, group.writer);
         }
       }
     }
-    return [...groups.values()].map(({ renderType, texture, image, writer, distance }) => ({
+    return [...groups.values()].map(({ renderType, texture, image, glint, writer, distance }) => ({
       renderType,
       texture,
       image,
-      vertices: writer.done(),
+      ...(glint === undefined ? {} : { glint }),
+      vertices: writer.done(renderType.sort === true),
       quads: writer.vertices / 4,
       distance,
     }));

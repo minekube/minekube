@@ -118,6 +118,7 @@ export default make(Effect.gen(function* () {
     },
     shades: { down: lighting.down(), up: lighting.up(), north: lighting.north(), south: lighting.south(), west: lighting.west(), east: lighting.east() },
     lights: lights(level),
+    globals: { glintAlpha: minecraft.gameRenderer.gameRenderState().optionsRenderState.glintStrength },
     blocks,
   };
   const temporary = directory.resolve("scene.json.tmp");
