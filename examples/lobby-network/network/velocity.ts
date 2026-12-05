@@ -63,9 +63,7 @@ const Commands = Layer.mergeAll(
         if (!target.isPresent() || !registered.isPresent()) return LobbyMessage.Connected({ player, server, ok: false });
         const result = yield* Network.future(target.get().createConnectionRequest(registered.get()).connect());
         return LobbyMessage.Connected({ player, server, ok: result.isSuccessful() });
-      }).pipe(
-        Effect.catch(() => Effect.succeed(LobbyMessage.Connected({ player, server, ok: false }))),
-      );
+      }).pipe(Effect.orElseSucceed(() => LobbyMessage.Connected({ player, server, ok: false })));
   })),
 );
 
