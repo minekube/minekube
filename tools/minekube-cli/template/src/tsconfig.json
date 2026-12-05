@@ -1,0 +1,7 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "types": ["bun", "@minekube/paper"]
+  },
+  "include": ["**/*.ts"]
+}

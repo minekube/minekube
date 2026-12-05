@@ -23,6 +23,10 @@ jobs:
         run: |
           bun tools/minekube-cli/cli.ts init "$RUNNER_TEMP/game"
           cd "$RUNNER_TEMP/game" && bun run check && bun test
+      - name: A new project with a game and a network checks and tests
+        run: |
+          bun tools/minekube-cli/cli.ts init --game --network "$RUNNER_TEMP/both"
+          cd "$RUNNER_TEMP/both" && bun run check && bun test
       - uses: actions/setup-java@v5
         with:
           distribution: graalvm
@@ -31,5 +35,7 @@ jobs:
         working-directory: apps/paper-runtime
       - run: ./gradlew build generateTypes
         working-directory: apps/fabric-runtime
-      - run: git diff --exit-code packages/paper packages/minecraft
+      - run: ./gradlew jar generateTypes
+        working-directory: apps/velocity-runtime
+      - run: git diff --exit-code packages/paper packages/minecraft packages/velocity apps/paper-runtime/src/main/resources apps/fabric-runtime/src/main/resources apps/velocity-runtime/src/main/resources
       - run: bun run build

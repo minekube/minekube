@@ -6,7 +6,9 @@
       "name": "minekube-game",
       "dependencies": {
         "@minekube/games": "file:./vendor/minekube-games.tgz",
+        "@minekube/network": "file:./vendor/minekube-network.tgz",
         "@minekube/paper": "file:./vendor/minekube-paper.tgz",
+        "@minekube/velocity": "file:./vendor/minekube-velocity.tgz",
         "effect": "4.2.0",
       },
       "devDependencies": {
@@ -40,9 +42,13 @@
 
     "@minekube/games": ["@minekube/games@./vendor/minekube-games.tgz", { "dependencies": { "@minekube/runtime": "0.1.0", "effect": "4.2.0" }, "peerDependencies": { "@minekube/paper": "*" } }, "sha512-hx/26c6GWOgoNtrHz/XLvC0gzrrvk6er/UMR6UBDdGlS/kPToiEdW73AYGlw7jHtCDOpXszYgD2CbgmYrfECEQ=="],
 
+    "@minekube/network": ["@minekube/network@./vendor/minekube-network.tgz", { "dependencies": { "@minekube/runtime": "0.1.0", "effect": "4.2.0" }, "peerDependencies": { "@minekube/velocity": "*" } }, "sha512-XumCua8U/4NJfYqvgUAhucUh6L2+NbBZ10WSI6XfgjJLja1BaIiVdLMHgyjfE1dhl6Y3tpCO62wOu3P1I3297w=="],
+
     "@minekube/paper": ["@minekube/paper@./vendor/minekube-paper.tgz", { "dependencies": { "effect": "4.2.0" } }, "sha512-ZDycx9v9LZz6Z9VIGx32+aVNL0XB9jj+hBp0Rf1y9ks9m6ZiehLfYiQXw7dwdAexUdzqCMvcem1jNgB0qSnrMg=="],
 
     "@minekube/runtime": ["@minekube/runtime@./vendor/minekube-runtime.tgz", { "dependencies": { "effect": "4.2.0" } }, "sha512-2+88bfKBx1PixJLjeeKV7ODwMtRUNucHw3ipQAhrJI+W0V5QrWzZ3x8FjTK43SK7aLIYBbMmciJLL8qBw4xmCw=="],
+
+    "@minekube/velocity": ["@minekube/velocity@./vendor/minekube-velocity.tgz", { "dependencies": { "effect": "4.2.0" } }, "sha512-BLSctVr67JmxkX7PLzp1oVMELjP6CVJkPRFL1QfVCPuZXM7cOqNzdPtCGUrNPrWKvHX5RiotxMlqcoUDlHeulQ=="],
 
     "@oxlint/binding-android-arm-eabi": ["@oxlint/binding-android-arm-eabi@1.94.0", "", { "os": "android", "cpu": "arm" }, "sha512-730FKSBsKg/NawYnpI3gXRroXptOVqY32iYBPLUZaSx0vgYzOeiNtwojZL4gJdzo9wDvHUlstShmGRHrWcbRYg=="],
 

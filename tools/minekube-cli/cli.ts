@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { BunRuntime, BunServices } from "@effect/platform-bun";
 import { Console, Data, Effect, FileSystem, Path, Runtime, Schema } from "effect";
-import { Argument, CliError, Command } from "effect/cli";
+import { Argument, CliError, Command, Flag } from "effect/cli";
 import { Digest } from "effect/crypto";
 import { FetchHttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -11,31 +11,30 @@ import { devCommand } from "./dev.ts";
 import { serverCommand } from "./server.ts";
 import { shareCommand } from "./share.ts";
 
-const templateFiles = [
-  "package.json",
-  "bun.lock",
-  "tsconfig.json",
-  ".gitignore",
-  ".oxlintrc.json",
-  "AGENTS.md",
-  "CLAUDE.md",
-  ".mcp.json",
-  "src/Round.ts",
-  "src/Round.test.ts",
-  "src/game.ts",
-  "recordings/README.md",
-];
+type Part = "game" | "network";
+
+/** The template's files: those every project gets, and those of each part it contains. */
+const templateFiles: Record<Part | "project", ReadonlyArray<string>> = {
+  project: ["package.json", "bun.lock", "tsconfig.json", ".gitignore", ".oxlintrc.json", "AGENTS.md", "CLAUDE.md", ".mcp.json", "recordings/README.md"],
+  game: ["src/tsconfig.json", "src/Round.ts", "src/Round.test.ts", "src/game.ts"],
+  network: ["network/tsconfig.json", "network/Lobby.ts", "network/Lobby.test.ts", "network/velocity.ts"],
+};
 
 /**
- * The SDK packages a new project gets, packed from this checkout as `bun publish` would ship them. The
- * template names each `file:./vendor/<tarball>`; the project gets it named by its content hash, so Bun
- * resolves new SDK contents instead of reusing a cached tarball the lockfile pins by integrity.
+ * The SDK packages a new project gets, packed from this checkout as `bun publish` would ship them, with
+ * the part that needs them. The template names each `file:./vendor/<tarball>`; the project gets it named
+ * by its content hash, so Bun resolves new SDK contents instead of reusing a cached tarball the lockfile
+ * pins by integrity.
  */
-const sdkPackages = [
-  { directory: "../../packages/games", tarball: "minekube-games.tgz" },
-  { directory: "../../packages/runtime", tarball: "minekube-runtime.tgz" },
-  { directory: "../../packages/paper", tarball: "minekube-paper.tgz" },
+const sdkPackages: ReadonlyArray<{ readonly name: string; readonly directory: string; readonly tarball: string; readonly part?: Part }> = [
+  { name: "@minekube/runtime", directory: "../../packages/runtime", tarball: "minekube-runtime.tgz" },
+  { name: "@minekube/games", directory: "../../packages/games", tarball: "minekube-games.tgz", part: "game" },
+  { name: "@minekube/paper", directory: "../../packages/paper", tarball: "minekube-paper.tgz", part: "game" },
+  { name: "@minekube/network", directory: "../../packages/network", tarball: "minekube-network.tgz", part: "network" },
+  { name: "@minekube/velocity", directory: "../../packages/velocity", tarball: "minekube-velocity.tgz", part: "network" },
 ];
+
+const TemplateManifest = Schema.fromJsonString(Schema.Struct({ dependencies: Schema.Record(Schema.String, Schema.String) }));
 
 class InitFailed extends Data.TaggedError("InitFailed")<{ readonly step: string; readonly exitCode: number }> {
   override get message() {
@@ -43,8 +42,13 @@ class InitFailed extends Data.TaggedError("InitFailed")<{ readonly step: string;
   }
 }
 
-const init = Command.make("init", { directory: Argument.String("directory") }, ({ directory }) =>
+const init = Command.make("init", {
+  directory: Argument.String("directory"),
+  game: Flag.Boolean("game").pipe(Flag.withDefault(false), Flag.withDescription("A game for the Paper server, in src/. The default when neither part is named.")),
+  network: Flag.Boolean("network").pipe(Flag.withDefault(false), Flag.withDescription("A network bundle for the Velocity proxy, in network/: a lobby with /lobby and kick fallback.")),
+}, ({ directory, game, network }) =>
   Effect.gen(function* () {
+    const parts: ReadonlyArray<Part> = [...(game || !network ? ["game" as const] : []), ...(network ? ["network" as const] : [])];
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const destination = path.resolve(directory);
@@ -59,10 +63,10 @@ const init = Command.make("init", { directory: Argument.String("directory") }, (
 
     const parent = path.dirname(destination);
     yield* fs.makeDirectory(parent, { recursive: true });
-    const temporary = yield* fs.makeTempDirectoryScoped({ directory: parent, prefix: ".minekube-games-" });
-    const staged = path.join(temporary, "game");
+    const temporary = yield* fs.makeTempDirectoryScoped({ directory: parent, prefix: ".minekube-project-" });
+    const staged = path.join(temporary, "project");
     const template = yield* path.fromFileUrl(new URL("./template", import.meta.url));
-    for (const file of templateFiles) {
+    for (const file of [...templateFiles.project, ...parts.flatMap((part) => templateFiles[part])]) {
       const output = path.join(staged, file);
       yield* fs.makeDirectory(path.dirname(output), { recursive: true });
       yield* fs.copyFile(path.join(template, file), output);
@@ -77,8 +81,14 @@ const init = Command.make("init", { directory: Argument.String("directory") }, (
     yield* fs.makeDirectory(vendor, { recursive: true });
     const digest = yield* Digest.Digest;
     const manifestFile = path.join(staged, "package.json");
+    // The template depends on every part's SDK; the project keeps those of its parts.
     let manifest = yield* fs.readFileString(manifestFile);
+    const { dependencies } = yield* Schema.decodeUnknownEffect(TemplateManifest)(manifest);
+    const unused = sdkPackages.filter((sdk) => sdk.part !== undefined && !parts.includes(sdk.part));
+    const kept = Object.fromEntries(Object.entries(dependencies).filter(([name]) => !unused.some((sdk) => sdk.name === name)));
+    manifest = JSON.stringify({ ...JSON.parse(manifest), dependencies: kept }, null, 2) + "\n";
     for (const sdk of sdkPackages) {
+      if (unused.includes(sdk)) continue;
       const source = yield* path.fromFileUrl(new URL(sdk.directory, import.meta.url));
       const packed = path.join(vendor, sdk.tarball);
       yield* run(`pack ${sdk.tarball}`, ["pm", "pack", "--quiet", "--ignore-scripts", "--filename", packed], source);
@@ -90,9 +100,10 @@ const init = Command.make("init", { directory: Argument.String("directory") }, (
     yield* fs.writeFileString(manifestFile, manifest);
     yield* run("bun install", ["install"], staged);
     yield* fs.rename(staged, destination);
-    yield* Console.log(`Created ${destination} with the Minekube SDK from this checkout. Run \`bun run check\` and \`bun test\` there, and \`mk dev .\` to play it.`);
+    const servers = parts.map((part) => part === "game" ? "`mk server`" : "`mk server --network`").join(" and ");
+    yield* Console.log(`Created ${destination} (${parts.join(" and ")}) with the Minekube SDK from this checkout. Run \`bun run check\` and \`bun test\` there, and \`mk dev .\` with ${servers} running to play it.`);
   }).pipe(Effect.scoped),
-).pipe(Command.withDescription("Create a standalone Effect game project in a new directory."));
+).pipe(Command.withDescription("Create a standalone Effect project in a new directory: a game, a network, or both."));
 
 const CheckManifest = Schema.fromJsonString(Schema.Struct({
   scripts: Schema.Struct({ check: Schema.String }),
