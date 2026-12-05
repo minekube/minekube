@@ -1,28 +1,50 @@
 # Offene Aufgaben
 
-Die Reihenfolge der großen Schritte steht in [docs/network.md](docs/network.md#reihenfolge-und-versuche), der Bauplan für Schritt 2 in [docs/connector.md](docs/connector.md).
+Die User Stories der ersten Version stehen in [docs/minekube-games.md](docs/minekube-games.md#die-erste-version), die Netzwerk-Schritte in [docs/network.md](docs/network.md#reihenfolge-und-versuche), der Bauplan für Connector, Relay und Registry in [docs/connector.md](docs/connector.md).
 
-## Deployen
+## Reihenfolge
 
-- **Kamera-Bundle auf games.minekube.com:** Wetter, Partikel und Himmel (`packages/view/camera/`) sind gebaut, live läuft noch die alte Kamera. Ablauf:
+### A. Lokal anfangen, Freunde einladen (Story 2)
+
+1. **Pakete ohne npm.** Das Repo ist privat, also geht pkg.pr.new nicht. CI packt bei jedem Push auf `main` alle Pakete (`bun pm pack`) und legt sie in R2. Ein kleiner Worker liefert sie unter `<host>/<paket>@<sha>.tgz` und `@latest` aus. Das CLI kommt mit `bun add -g <host>/@minekube/cli@latest.tgz`, das Template zeigt auf dieselben URLs statt auf `vendor/`. Offen: der Host.
+2. **`mk` außerhalb des Monorepos.** Eigener Ordner `~/.minekube` statt `.dev/` im Monorepo. Das CLI lädt GraalVM, Paper, Velocity und die Runtime-JARs passend zu seiner Version selbst. Die Runtime-JARs enthalten den Connector für alle fünf Plattformen aus dem CI-Job `natives`.
+3. **Production-Infrastruktur.** Registry mit `bun run network:deploy` in `infra`, ein Relay auf einem Hetzner-VPS (Programm aus CI, systemd, TLS per ACME, Wildcard-DNS). Offen: die Domain für Netzwerke.
+4. **Konten per Minecraft-Join.** Better Auth auf Workers mit D1 als Kontenspeicher. `mk login`: Geräteanmeldung, bestätigt per Join im Online-Modus und klickbarem [Bestätigen] im Chat. Tokens für CI. Der Login-Server ist ein Minekube-Netzwerk, gebaut mit dem öffentlichen SDK.
+5. **Ein lokaler Dev-Server mit öffentlicher Adresse** über das Relay, ohne offenen Port.
+
+### B. Von lokal nach Production (Story 3)
+
+6. **Revisionen über die Registry.** Bundle mit Hash in R2, Zuweisung an einen Selektor im Durable Object, Auslieferung über den Kontrollkanal des Connectors, Installation wie bei `mk dev`. Daraus werden zwei Befehle: `mk dev` gegen einen Server im Netzwerk (Entwicklungs-Revisionen bei jedem Speichern) und `mk publish -l …` (feste Revision, Rollback durch erneutes Zuweisen).
+7. **Server, die selbst beitreten:** Runtime mit Token und Labels aus der Umgebung.
+8. **Akua-Paket mit der Minekube-Runtime.** Startpunkt ist `akua-paper-server/` im Skill (`references/production.md`), erweitert um Runtime-JAR und Beitritt per Token. Das Hosting-Kapitel der Docs zeigt es.
+
+### C. Spieler zuerst (Story 1)
+
+9. **`Route.Hold` im Relay** für Neustarts und Wecken.
+10. **Hub `play.minekube.net`:** `/create`, Prompt mit Einmal-Code per `copy_to_clipboard`, `/invite`, Browser für Netzwerke mit `minekube.com/public=true`.
+11. **Pool für eigene Server**, mit Schlafen und Wecken. Offen: Minekube-Pool auf einem Akua-Cluster oder ein Akua-Trial-Server je Spieler, und was ein kostenloser Server kostet.
+
+### D. Später
+
+12. Eigene Routing-Bundles auf Cloudflare, `Transfer` mit signiertem Cookie.
+13. Gehostete Agents über Akua (OpenCode), mit angemeldetem CLI und Plattform-API.
+14. Ideal-Ausbau aus [network.md](docs/network.md#reihenfolge-und-versuche): Proxy-Betriebsart, Bedrock, iroh im Client, Anycast.
+
+## Website
+
+- **minekube.com und Games-Docs:** Branch `docs/games` im Connect-Repo, Worktree `~/Developer/minekube/connect-games-docs`. Beim Deploy: Custom Domain `minekube.com` am Docs-Worker, die bestehende 302-Regel minekube.com → connect.minekube.com entfernen, `www` klären, Algolia auf minekube.com umstellen.
+- **Kamera-Bundle auf games.minekube.com:** Wetter, Partikel und Himmel (`packages/view/camera/`) sind gebaut, live läuft noch die alte Kamera.
   1. `mk server` und den Camera-Client starten.
   2. Das Bundle in den laufenden Client installieren.
   3. In `infra` `bun run deploy` ausführen.
   4. `mk share Camera --relay https://games.minekube.com` mit geladener `infra/.env` neu starten.
-- **Registry auf Cloudflare:** `bun run network:plan` und `bun run network:deploy` in `infra` sind noch nie gelaufen. Bisher läuft die Registry nur lokal.
-- **Relay auf einem VPS:** Es gibt noch keinen Server und kein Deployment. Bisher läuft das Relay nur lokal über `mk server --network`.
 
 ## Ungetestet in Schritt 2
 
-- Der CI-Job `natives`, der den Connector für alle Plattformen baut.
+Auf dem Relay-VPS nachholen, sobald er läuft:
+
 - Ein echter IP-Wechsel, zum Beispiel von WLAN auf Mobilfunk, während Spieler verbunden sind.
 - Latenz und Last unter Linux sowie über den direkten Pfad ohne Relay.
 - Ein vollständiger TLS-Handshake gegen eine `https`-Registry.
 - Der Timer für Bestätigungscodes, live statt im Unit-Test.
-- Ein Cache im Connector für das Nachschlagen von Selektoren.
-
-## Nächste Schritte
-
-3. `mk publish`
-4. Route und Wartesaal
-5. Hub
+- Ein Cache im Connector für das Nachschlagen von Selektoren: den Routen-Cache des Relays in eine gemeinsame Crate ziehen.

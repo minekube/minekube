@@ -420,6 +420,43 @@ Vor einem Wechsel: Lizenz für Plattformcode und Regeln für Beiträge wählen; 
 
 **Name:** `Minekube` kann der Dachname bleiben, `Minekube Connect` die Verbindungsschicht und **Minekube Games** das Erlebnis für Spieler und Creator. „Games“ ist ein guter Einstieg und der vorhandene Produktname. Wenn Welten und ganze Netzwerke gleichwertig in den Vordergrund rücken, wären **Minekube Worlds** oder **Minekube** mit „Play / Create / Connect“ als Bereichen mögliche Varianten. „Minecraft Games“ beschreibt die Kategorie; als Hauptmarke würde es Verwechslungen mit einem offiziellen Minecraft-Produkt riskieren.
 
+## Die erste Version
+
+*Festgelegt am 5. Dezember 2026. Die Reihenfolge, in der wir sie bauen, steht in [tasks.md](../tasks.md).*
+
+Minecraft selbst ist der Einstieg, und lokal entwickeln und Production sind derselbe Weg mit einem anderen Ziel. Wer schreibt den Code? Der Coding-Agent des Nutzers. Die Docs und der Skill sind deshalb für Agenten genauso geschrieben wie für Menschen.
+
+**Story 1: Spieler zuerst, ohne Installation.**
+1. Ich joine `play.minekube.net`. Mit dem Join im Online-Modus bin ich angemeldet.
+2. `/create` gibt mir einen eigenen, leeren Server, auf dem ich Sekunden später stehe.
+3. Im Chat steht „Gib das deinem Coding-Agent“ mit einem Knopf, der einen Prompt mit Einmal-Code kopiert (`copy_to_clipboard`).
+4. Mein Agent installiert damit das CLI, meldet sich an (`mk login --code …`), legt das Projekt an und baut, was ich ihm sage.
+5. Ich bleibe auf dem Server stehen, und das Spiel entsteht bei jedem Speichern um mich herum.
+6. `/invite` holt Freunde dazu. Ein öffentliches Spiel erscheint im Browser des Hubs.
+
+Der Einmal-Code entsteht im Spiel bei mir, und ich gebe ihn selbst meinem Agenten. So kann mir niemand eine fremde Anmeldung unterschieben.
+
+**Story 2: Entwickler zuerst, lokal.** CLI installieren, dann `mk init`, `mk server` und `mk dev .`, und ich spiele auf `localhost`. `mk login` bestätige ich per Join. Danach hat mein lokaler Dev-Server eine öffentliche Adresse ohne offenen Port, und Freunde joinen meinem Laptop.
+
+**Story 3: Von lokal nach Production.**
+1. Der Skill zeigt meinem Agenten den Weg zu einem eigenen Server mit Akua: Trial-Server, eigener Linux-Server oder eigener Cluster.
+2. Startpunkt ist ein Akua-Paket im Skill, das der Agent wie den Spielcode anpasst.
+3. Der Server tritt per Token meinem Netzwerk bei, mit Labels wie `game=parkour`.
+4. `mk publish -l game=parkour` bringt genau die Revision dorthin, die ich lokal gespielt habe.
+
+**Story 4: Das Netzwerk wächst.** Lobby, Arenen, `/lobby` und das Zurückfallen nach einem Kick sind ein Network-Bundle. Server finden sich per Selektor. Ein schlafender Match-Server wird beim Join geweckt, der Spieler wartet so lange.
+
+**Story 5: Gehostete Agents, später.** OpenCode über Akua, mit angemeldetem CLI und der Plattform-API. Story 1 geht dann ohne eigenen Rechner.
+
+**Was es dafür braucht und noch nicht gibt:**
+- **Konten:** Login per Minecraft-Join, Kontenspeicher in Better Auth auf Workers.
+- **Production:** Relay und Registry.
+- **Verteilung:** Pakete ohne npm und `mk` außerhalb des Monorepos.
+- **Revisionen über die Registry:** Sie sind zugleich `mk dev` gegen einen entfernten Server und `mk publish`, ein Mechanismus für zwei Features.
+- **Runtime für Production:** Server, die per Token beitreten, und das Akua-Paket mit der Runtime.
+- **Hub:** `/create` und der Server-Pool.
+- **Wartesaal:** `Route.Hold`.
+
 ## Was schon da ist und wie wir es beweisen
 
 **Vorhanden:** Moxy/Gate, Java-Connector, Hub/Browser, Bedrock-Baseline, Craftless und der Akua-Paket-/Hosting-Pfad. Die Referenzstände der früheren Integrations-Checkouts waren Gate `75dd6b5` (`v0.83.4`), Geyserite `c29924e` und Connect Java `35e70a2` (`0.16.0`). Der separate Prototyp unter `tools/java-protocol-codegen/` nutzt Mojang-Download mit Größen-/SHA-1-Prüfung oder eine lokale JAR, Effect für CLI/HTTP/Dateisystem/Prozesse, ein mit Effect Schema validiertes Zwischenformat und einen Rust-Renderer. Für Java 26.2/776 und 26.3/777 wurden **256 bzw. 260 Paket-IDs** und **131 geänderte bestehende IDs** gefunden. Vier Payload-Codecs wurden bytegenau gegen Mojang geprüft, Multi-Version-Rust wurde kompiliert. Komplexe Registry- und bedingte Layouts bleiben offen. [PrismarineJS](https://github.com/PrismarineJS/minecraft-data/blob/master/doc/protocol.md) ist eine Referenz: Der JAR-Extractor liefert Teile, die gepflegten Layouts speisen ProtoDef. `effect/Codegen` kann bei Textausgabe helfen; es ist kein Minecraft-Rust-Codec-Generator.
