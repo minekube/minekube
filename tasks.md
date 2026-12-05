@@ -16,7 +16,7 @@ Die User Stories der ersten Version stehen in [docs/minekube-games.md](docs/mine
 1. ~~**Pakete ohne npm.**~~ Erledigt: GitHub Releases aus CI (Job `release`).
 2. **`mk` außerhalb des Monorepos.** Erledigt bis auf das Dev-Netzwerk: `mk server --network`, `relay` und `registry` brauchen das Relay-Programm je Plattform und die Registry (workerd) in der Verteilung.
 3. **Production.** Staging läuft. Offen: die Domain für Netzwerke in Prod (`*.minekube.net` zeigt heute auf Fly.io, also auf Connect), dann die Stage `prod`.
-4. **Konten per Minecraft-Join.** Better Auth auf Workers mit D1 als Kontenspeicher. `mk login`: Geräteanmeldung, bestätigt per Join im Online-Modus und klickbarem [Bestätigen] im Chat. Netzwerke bekommen Besitzer, `mk trust` braucht kein `mk-admin` mehr. Tokens für CI per GitHub-OIDC statt fester Schlüssel. Der Login-Server ist ein Minekube-Netzwerk, gebaut mit dem öffentlichen SDK.
+4. **Konten per Minecraft-Join.** Gebaut und auf Staging: eigene Lösung in Effect (`docs/network.md`, „Konten“), Codes vom Login-Server, `mk login`, `logout`, `whoami`, Netzwerke mit Besitzern (`mk network create`, `list`; `claim`, `trust`, `instances` als Besitzer). Offen: der Hub gibt Spielern den Code (braucht HTTP aus Games, siehe unten), Tokens für CI per GitHub-OIDC statt fester Schlüssel, Anmeldung im Web.
 5. **Ein lokaler Dev-Server mit öffentlicher Adresse** über das Relay, ohne offenen Port. Braucht A4.
 
 ### B. Von lokal nach Production (Story 3)
@@ -39,6 +39,7 @@ Die User Stories der ersten Version stehen in [docs/minekube-games.md](docs/mine
 
 ## Daneben
 
+- **HTTP aus Games:** `fetch` (oder ein Effect-`HttpClient`) über `java.net.http`, neben dem `WebSocket` des Preludes. Braucht der Hub für Login-Codes.
 - **Lokal mit portless:** Registry, Relay, Web und Daemon unter festen Namen statt Ports.
 - **`mk` startet `alchemy dev`** für die Stage `local`.
 - **Kleineres Paper-Image:** heute 1,6 GB mit dem vollen GraalVM-JDK.
