@@ -2,18 +2,19 @@ import { Schemas } from "@minekube/paper/schemas";
 import { describe, expect, test } from "bun:test";
 import { Component } from "effect/ui";
 import { Story } from "effect/ui/testing";
-import { Hub, HubMessage, Prepare, Welcome } from "./Hub.ts";
+import { Hub, HubMessage, IssueLoginCode, Prepare, ShowLoginCode, Tell, Welcome } from "./Hub.ts";
 
 const PlayerId = Schemas["java.util.UUID"];
 const alex = { player: PlayerId.make("b2fd8387-c4d5-3f70-bdad-86ce5faea46a"), name: "Alex" };
 const sam = { player: PlayerId.make("77bfcc1c-1831-3a3c-84d6-63015aaf34af"), name: "Sam" };
+const expiresAt = Date.UTC(2026, 11, 6, 12, 5);
 
 /** A Story past `init`, with the world prepared. */
 const started = () => Story.start(Hub, {}).expectExact(Prepare.make()).resolve(Prepare, Component.noop);
 
 describe("Hub rules", () => {
   test("prepares the world once, when it starts", () => {
-    expect(started().model).toEqual({ welcomed: 0 });
+    expect(started().model).toEqual({ welcomed: 0, loggingIn: [] });
   });
 
   test("welcomes every player who joins, new or returning", () => {
@@ -25,5 +26,28 @@ describe("Hub rules", () => {
       .expectExact(Welcome.make({ ...sam, returning: true }))
       .resolve(Welcome, Component.noop);
     expect(story.model.welcomed).toBe(2);
+  });
+
+  test("gives a player who asks a login code, asking the registry once however often they click", () => {
+    const story = started()
+      .send(HubMessage.LoginRequested(alex))
+      .expectExact(IssueLoginCode.make(alex))
+      .keepPending(IssueLoginCode)
+      .send(HubMessage.LoginRequested(alex))
+      .resolve(IssueLoginCode, HubMessage.LoginIssued({ player: alex.player, code: "ABCDE-FGHJK", expiresAt }))
+      .expectExact(ShowLoginCode.make({ player: alex.player, code: "ABCDE-FGHJK", expiresAt }))
+      .resolve(ShowLoginCode, Component.noop);
+    expect(story.model.loggingIn).toEqual([]);
+  });
+
+  test("tells a player when there is no code, and lets them ask again", () => {
+    started()
+      .send(HubMessage.LoginRequested(sam))
+      .expectExact(IssueLoginCode.make(sam))
+      .resolve(IssueLoginCode, HubMessage.LoginFailed({ player: sam.player, reason: "the registry is unreachable" }))
+      .expectExact(Tell.make({ player: sam.player, text: "No login code right now: the registry is unreachable" }))
+      .resolve(Tell, Component.noop)
+      .send(HubMessage.LoginRequested(sam))
+      .expectExact(IssueLoginCode.make(sam));
   });
 });

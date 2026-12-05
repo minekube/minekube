@@ -54,7 +54,7 @@ To start a client, the daemon downloads the Minecraft and Fabric versions pinned
 mk login --registry https://registry.staging.minekube.net   # or MINEKUBE_REGISTRY
 ```
 
-A Minecraft account is a Minekube account. Join the hub (`play.<domain>` for `registry.<domain>`) with Minecraft: Java Edition, click [Log in] in the chat, and give `login` the code it copies (or `--code`, for an agent). The code works once, for five minutes. The session lives in the home's `sessions.json` (mode 0600), one per registry: an access token for an hour, which `mk` refreshes as it needs, until 30 days without use or 90 days after the login. `whoami` shows the account, `logout` ends the session at the registry. See `docs/network.md`, "Konten".
+A Minecraft account is a Minekube account. Join the hub (`play.<domain>` for `registry.<domain>`) with Minecraft: Java Edition, click [Log in] in the chat (or type `/login`), and give `login` the code it copies (or `--code`, for an agent). The code works once, for five minutes. The session lives in the home's `sessions.json` (mode 0600), one per registry: an access token for an hour, which `mk` refreshes as it needs, until 30 days without use or 90 days after the login. `whoami` shows the account, `logout` ends the session at the registry. See `docs/network.md`, "Konten".
 
 ## Publish to a network
 

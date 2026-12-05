@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@minekube/games": "workspace:*",
+    "@minekube/network": "workspace:*",
     "@minekube/paper": "workspace:*",
     "effect": "catalog:"
   },

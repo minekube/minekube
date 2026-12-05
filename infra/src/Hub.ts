@@ -168,7 +168,12 @@ export const Hub = Effect.fn(function* (options: {
               {
                 name: "paper",
                 image,
-                env: [{ name: "JAVA_TOOL_OPTIONS", value: "-Dcom.mojang.eula.agree=true -XX:MaxRAMPercentage=75" }],
+                env: [
+                  { name: "JAVA_TOOL_OPTIONS", value: "-Dcom.mojang.eula.agree=true -XX:MaxRAMPercentage=75" },
+                  // The hub is the stage's login server: the registry trusts its service account's token for login codes.
+                  { name: "MINEKUBE_REGISTRY", value: options.registry },
+                  { name: "MINEKUBE_LOGIN_TOKEN", value: `${tokenDirectory}/token` },
+                ],
                 volumeMounts: [
                   { name: "data", mountPath: "/data" },
                   { name: "tmp", mountPath: "/tmp" },
