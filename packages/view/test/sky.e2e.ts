@@ -11,7 +11,7 @@ import { defaultServer } from "@minekube/cli/dev";
 import { rcon } from "@minekube/cli/rcon";
 import { readProperties } from "@minekube/cli/server";
 import { expect, test } from "bun:test";
-import { Console, Effect, FileSystem, Path, Schedule } from "effect";
+import { Console, type Duration, Effect, FileSystem, Path, Schedule } from "effect";
 import * as Png from "../src/Png.ts";
 import { client, daemon } from "./client.ts";
 import { browserFrame, compare, encode, hasChrome } from "./frames.ts";
@@ -28,12 +28,14 @@ interface Shot {
   /** Commands before, and the commands that undo them. */
   readonly setup?: ReadonlyArray<string>;
   readonly undo?: ReadonlyArray<string>;
+  /** How long the world goes on after the setup, before the moment and the freeze. */
+  readonly settle?: Duration.Input;
   /** Commands right before the ticks freeze, for what lasts only a moment. */
   readonly moment?: ReadonlyArray<string>;
 }
 
 /** The client's screenshot of `shot`, and the browser's frame from its stream. */
-const shoot = ({ name, time, place, clouds = "OFF", weather = "clear", setup = [], undo = [], moment = [], dimension = "minecraft:overworld" }: Shot) =>
+const shoot = ({ name, time, place, clouds = "OFF", weather = "clear", setup = [], undo = [], moment = [], dimension = "minecraft:overworld", settle }: Shot) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -50,14 +52,15 @@ const shoot = ({ name, time, place, clouds = "OFF", weather = "clear", setup = [
     if (before !== undefined) yield* Effect.addFinalizer(() => Effect.ignore(send(clock(`set ${before}`))));
     yield* Effect.addFinalizer(() => Effect.ignore(send("tick unfreeze")));
     yield* Effect.addFinalizer(() => Effect.ignore(send("weather clear")));
-    for (const line of undo) yield* Effect.addFinalizer(() => Effect.ignore(send(line)));
+    // In the order given, before the ticks run again.
+    yield* Effect.addFinalizer(() => Effect.forEach(undo, (line) => Effect.ignore(send(line)), { discard: true }));
     for (const line of setup) yield* send(line);
     yield* send("gamemode spectator Sky");
     yield* send(`weather ${weather}`);
     yield* send(clock(`set ${time}`));
     yield* send(`execute in ${dimension} run tp Sky ${place}`);
     // Rain sets in over five seconds.
-    yield* Effect.sleep(weather === "clear" ? "3 seconds" : "8 seconds");
+    yield* Effect.sleep(settle ?? (weather === "clear" ? "3 seconds" : "8 seconds"));
     for (const line of moment) yield* send(line);
     // The client adds new particles as it ticks.
     if (moment.length > 0) yield* Effect.sleep("250 millis");
@@ -152,6 +155,34 @@ for (const shot of [
   // At the height of the End flash of clock time 6000 to 6599, looking at it, away from the dragon's fog.
   { name: "end", time: 6199, place: "600.5 80 0.5 -158.7 -31", dimension: "minecraft:the_end" },
   { name: "nether", time: 6000, place: "0.5 100 0.5 30 10", dimension: "minecraft:the_nether" },
+  {
+    name: "blocks",
+    time: 6000,
+    place: "25 -57.5 0.5 0 20",
+    // A beacon's beam (it lights up within 80 ticks), the End portal and gateway, glowing sign text,
+    // and an enchanted compass and clock, whose glint the client places by their shape.
+    settle: "6 seconds",
+    setup: [
+      "fill 19 -61 5 21 -61 7 minecraft:iron_block",
+      "setblock 20 -60 6 minecraft:beacon",
+      "setblock 23 -61 6 minecraft:end_portal",
+      "setblock 25 -60 7 minecraft:end_gateway",
+      'setblock 27 -60 6 minecraft:oak_sign[rotation=8]{front_text:{has_glowing_text:1b,color:"light_blue",messages:["Glow",{text:"and",color:"black"},"",""]}}',
+      "fill 29 -60 7 30 -60 7 minecraft:oak_planks",
+      `summon minecraft:item_frame 29 -60 6 {Tags:["view_test"],Facing:2b,Fixed:1b,Item:{id:"minecraft:compass",count:1,components:{"minecraft:enchantment_glint_override":true}}}`,
+      `summon minecraft:item_frame 30 -60 6 {Tags:["view_test"],Facing:2b,Fixed:1b,Item:{id:"minecraft:clock",count:1,components:{"minecraft:enchantment_glint_override":true}}}`,
+    ],
+    undo: [
+      "fill 19 -61 5 21 -61 7 minecraft:grass_block",
+      "setblock 20 -60 6 minecraft:air",
+      "setblock 23 -61 6 minecraft:grass_block",
+      "setblock 25 -60 7 minecraft:air",
+      "setblock 27 -60 6 minecraft:air",
+      "kill @e[tag=view_test]",
+      "fill 29 -60 7 30 -60 7 minecraft:air",
+      "kill @e[type=minecraft:item,x=25,y=-60,z=6,distance=..8]",
+    ],
+  },
 ] satisfies ReadonlyArray<Shot>) {
   test.skipIf(!hasChrome)(`the browser draws the client's ${shot.name}`, () =>
     Effect.runPromise(Effect.gen(function* () {

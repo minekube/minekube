@@ -27,7 +27,7 @@ export interface Batch {
   /** The texture, by the name the client gave it, and its pixels. */
   readonly texture: string;
   readonly image: Png.Image;
-  /** The enchantment glint texture when the render type has one (`GlintSampler`). */
+  /** The second texture: the enchantment glint when the render type has one (`GlintSampler`), or its `Sampler1`. */
   readonly glint?: Png.Image;
   readonly vertices: Uint8Array;
   readonly quads: number;
@@ -256,12 +256,41 @@ const compile = (model: Model, renderType: World.RenderType, submit: World.Submi
   });
 };
 
+/** The directions a model's face can have, in `Direction` order, and the turn of each (`Direction.getRotation`) as a function. */
+const decalTurns: ReadonlyArray<readonly [readonly [number, number, number], (x: number, y: number, z: number) => readonly [number, number, number]]> = [
+  [[0, -1, 0], (x, y, z) => [x, -y, -z]],
+  [[0, 1, 0], (x, y, z) => [x, y, z]],
+  // `rotationXYZ(PI / 2, 0, c)`: about z by c, then about x by a quarter turn.
+  [[0, 0, -1], (x, y, z) => [-x, -z, -y]],
+  [[0, 0, 1], (x, y, z) => [x, -z, y]],
+  [[-1, 0, 0], (x, y, z) => [-y, -z, x]],
+  [[1, 0, 0], (x, y, z) => [y, -z, -x]],
+];
+
+/**
+ * `SheetedDecalTextureGenerator.setSheetedDecalUv` for an item in the world, where the decal pose
+ * is the item's: the glint by the corner's place in the model, seen from the face's direction.
+ */
+const decalUv = (x: number, y: number, z: number, nx: number, ny: number, nz: number): readonly [number, number] => {
+  // `Direction.getApproximateNearest`: the first of the largest.
+  let best = decalTurns[0]!, most = Number.NEGATIVE_INFINITY;
+  for (const turn of decalTurns) {
+    const dot = turn[0][0] * nx + turn[0][1] * ny + turn[0][2] * nz;
+    if (dot > most) [best, most] = [turn, dot];
+  }
+  // `rotateY(PI)`, then `rotateX(-PI / 2)`.
+  const [tx, ty] = best[1](-x, -z, -y);
+  const scale = 0.0078125;
+  return [-tx * scale, -ty * scale];
+};
+
 /** Writes the quads of a mesh submit's `group` of an entity at `offset` (relative to the eye) into `out`, as `putBakedQuad` does. */
 const compileQuads = (group: Mesh["groups"][number], renderType: World.RenderType, submit: World.MeshSubmit, offset: readonly [number, number, number], out: Writer) => {
   const matrix = submit.pose, normal = submit.normal;
   const texturing = textured(renderType, submit.textureMatrix);
-  // The glint goes by where the sprite is in the client's atlas.
+  // The glint goes by where the sprite is in the client's atlas, or by where the corner is (`GLINT_SPECIAL`).
   const [u0, v0, u1, v1] = group.atlas ?? [0, 0, 1, 1];
+  const special = renderType.flags.includes("GLINT_SPECIAL");
   const index = group.tintIndex;
   const tinted = index >= 0 && index < submit.tints.length ? multiply(submit.tint, submit.tints[index]!) : submit.tint;
   const color = (group.color === undefined ? tinted : multiply(group.color, tinted)) >>> 0;
@@ -279,7 +308,7 @@ const compileQuads = (group: Mesh["groups"][number], renderType: World.RenderTyp
     for (let corner = 0; corner < 4; corner++) {
       const v = at + 3 + corner * 5;
       const x = faces[v]!, y = faces[v + 1]!, z = faces[v + 2]!;
-      const [gu, gv] = texturing.glint(u0 + faces[v + 3]! * (u1 - u0), v0 + faces[v + 4]! * (v1 - v0));
+      const [gu, gv] = special ? texturing.glint(...decalUv(x, y, z, fx, fy, fz)) : texturing.glint(u0 + faces[v + 3]! * (u1 - u0), v0 + faces[v + 4]! * (v1 - v0));
       out.vertex(
         matrix[0]! * x + matrix[4]! * y + matrix[8]! * z + matrix[12]! + offset[0],
         matrix[1]! * x + matrix[5]! * y + matrix[9]! * z + matrix[13]! + offset[1],
@@ -503,8 +532,9 @@ export const make = Effect.fn("Entities.make")(function* (assets: Assets.Assets,
     const time = clock.at(now);
     const groupOf = (key: string, renderType: World.RenderType, name: string, distance: number) => {
       const frame = frameOf(name, time);
-      const glint = renderType.glint === undefined ? undefined : texture(renderType.glint);
-      if (frame === undefined || (renderType.glint !== undefined && glint === undefined)) return undefined;
+      const second = renderType.glint ?? renderType.samplers?.["Sampler1"];
+      const glint = second === undefined ? undefined : texture(second);
+      if (frame === undefined || (second !== undefined && glint === undefined)) return undefined;
       // An animated sprite's frames are textures of their own.
       key = `${key} ${frame.name}`;
       let group = groups.get(key);

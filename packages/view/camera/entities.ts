@@ -353,11 +353,16 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
     }
     const texture = location(binding);
     const glint = location(textures.get("GlintSampler"));
+    const samplers = Object.fromEntries([...textures.entrySet()].flatMap((entry) => {
+      const name = String(entry.getKey()), at = location(entry.getValue());
+      return name === "Sampler0" || name === "GlintSampler" || at === null ? [] : [[name, String(at)] as const];
+    }));
     const equation = (side: $com.mojang.renderpearl.api.pipeline.BlendEquation) => [String(side.sourceFactor().name()), String(side.destFactor().name()), String(side.op().name())] as const;
     const described: World.RenderType = {
       name: String(type).replace(/^RenderType\[([^:]*):.*$/s, "$1"),
       texture: texture === null ? null : String(texture),
       ...(glint === null ? {} : { glint: String(glint) }),
+      ...(Object.keys(samplers).length === 0 ? {} : { samplers }),
       shader: String(pipeline.getShaders().get(Java.type("com.mojang.renderpearl.api.pipeline.ShaderType").VERTEX)),
       defines: Object.fromEntries([...defines.values().entrySet()].map((entry) => [String(entry.getKey()), String(entry.getValue())])),
       flags: [...defines.flags()].map(String).sort(),
@@ -392,15 +397,15 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
 
   /**
    * The mesh of `list`, quads in the order the client draws them; drawn with `type` (a block model)
-   * or each quad's own item render type.
+   * or each quad's own item render type, with the glint when `foil` is `STANDARD` or `SPECIAL`.
    */
-  const mesh = (list: ReadonlyArray<$net.minecraft.client.resources.model.geometry.BakedQuad>, type: $net.minecraft.client.renderer.rendertype.RenderType | undefined, foil = false) => {
+  const mesh = (list: ReadonlyArray<$net.minecraft.client.resources.model.geometry.BakedQuad>, type: $net.minecraft.client.renderer.rendertype.RenderType | undefined, foil = "NONE") => {
     const ids = list.map((quad) => {
       let id = quads.get(quad);
       if (id === undefined) quads.set(quad, (id = quads.size));
       return id;
     });
-    const key = `${type === undefined ? (foil ? "foil" : "item") : renderType(type)} ${ids.join(",")}`;
+    const key = `${type === undefined ? foil : renderType(type)} ${ids.join(",")}`;
     let number = meshes.get(key);
     if (number !== undefined) return number;
     const groups = new Map<string, { renderType: number; sprite: string; tintIndex: number; emission: number; atlas: readonly [number, number, number, number]; faces: Array<number> }>();
@@ -408,7 +413,7 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
       const material = quad.materialInfo();
       const sprite = material.sprite();
       const group = {
-        renderType: renderType(type ?? (foil ? material.itemGlintRenderType() : material.itemRenderType())),
+        renderType: renderType(type ?? (foil === "SPECIAL" ? material.itemGlintSpecialRenderType() : foil === "STANDARD" ? material.itemGlintRenderType() : material.itemRenderType())),
         sprite: String(sprite.contents().name()),
         tintIndex: material.tintIndex(),
         emission: material.lightEmission(),
@@ -679,9 +684,10 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
           const submit = node as $net.minecraft.client.renderer.feature.ItemFeatureRenderer$Submit;
           if (submit.outlineColor() !== 0) return;
           const list = [...submit.quads()];
-          // With the glint over it: `FoilType.SPECIAL` (glint placed by a decal pose) is drawn as the standard one.
-          const foil = submit.foilType() !== FoilType.NONE && list.length > 0;
-          const matrix = foil ? textureMatrix(list[0]!.materialInfo().itemGlintRenderType()) : undefined;
+          // With the glint over it: `SPECIAL` (compass, clock) places it by the quad's position (`GLINT_SPECIAL`).
+          const foil = list.length === 0 ? "NONE" : String(submit.foilType().name());
+          const material = list[0]?.materialInfo();
+          const matrix = material === undefined || foil === "NONE" ? undefined : textureMatrix(foil === "SPECIAL" ? material.itemGlintSpecialRenderType() : material.itemGlintRenderType());
           meshSubmits.push({
             mesh: mesh(list, undefined, foil),
             ...(matrix === undefined ? {} : { textureMatrix: matrix }),
@@ -794,7 +800,10 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
     for (const list of blockEntities.values()) {
       for (const blockEntity of list) {
         if (blockEntity.isRemoved()) continue;
-        const state = blockDispatcher.tryExtractRenderState(blockEntity, 1, null, false);
+        // Beacons are drawn as the client draws them from afar too (`shouldRenderOffScreen`), as global block entities.
+        const renderer = blockDispatcher.getRenderer(blockEntity);
+        if (renderer === null) continue;
+        const state = blockDispatcher.tryExtractRenderState(blockEntity, 1, null, renderer.shouldRenderOffScreen());
         if (state === null) continue;
         blockDispatcher.submit(state, new PoseStack(), storage, camera);
         const { submits, meshes, geometry } = drain();

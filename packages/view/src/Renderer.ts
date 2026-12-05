@@ -114,6 +114,10 @@ fn linearFog(distance: f32, start: f32, end: f32) -> f32 {
  * `rendertype_leash` (color times lightmap, no texture). With `glint` the enchantment glint of
  * `GLINT` is added, at texture coordinates the texture matrix already moved. With `block` it is
  * `block.vsh` and `block.fsh`, which draw moving blocks: texture times color times lightmap, cutout.
+ * With `lightning`, `beacon` or `portal` it is `rendertype_lightning` (color under fog, added),
+ * `rendertype_beacon_beam` (texture times color, fogged by the depth in view) or
+ * `rendertype_end_portal` (layers of the second texture at screen coordinates, turning with the
+ * game time).
  */
 const entityShader = prepareShader(/* wgsl */ `
 struct Globals {
@@ -127,6 +131,7 @@ struct Globals {
   fogRenderDistanceStart: f32,
   fogRenderDistanceEnd: f32,
   glintAlpha: f32,
+  gameTime: f32,
 }
 struct Layer {
   transform: mat4x4f,
@@ -153,6 +158,8 @@ override plain: bool = false;
 override glint: bool = false;
 override block: bool = false;
 override lightning: bool = false;
+override beacon: bool = false;
+override portalLayers: u32 = 0u;
 
 struct VertexOut {
   @builtin(position) position: vec4f,
@@ -164,6 +171,7 @@ struct VertexOut {
   @location(5) overlay: vec4f,
   @location(6) uv: vec2f,
   @location(7) glintUv: vec2f,
+  @location(8) screen: vec4f,
 }
 
 fn mixLight(light: vec2f, color: vec4f) -> vec4f {
@@ -177,11 +185,13 @@ fn mixLight(light: vec2f, color: vec4f) -> vec4f {
   var clip = globals.projection * globals.viewRotation * layer.transform * vec4f(position, 1.0);
   // OpenGL depth (-w to w) to WebGPU depth (0 to w); reversed, as in the client: near is 1.
   clip.z = 0.5 * (clip.z + clip.w);
+  // \`projection_from_position\`, before the depth moves.
+  out.screen = vec4f(0.5 * (clip.x + clip.w), 0.5 * (clip.y + clip.w), 0.0, clip.w);
   out.position = clip;
   out.sphericalDistance = length(position);
   out.cylindricalDistance = max(length(position.xz), abs(position.y));
   let lit = vec2f(dot(globals.light0, normal.xyz), dot(globals.light1, normal.xyz));
-  if (text || shadow || plain || block || lightning) {
+  if (text || shadow || plain || block || lightning || beacon) {
     out.back = color;
     out.front = color;
   } else if (perFaceLighting) {
@@ -208,6 +218,35 @@ fn linearFog(distance: f32, start: f32, end: f32) -> f32 {
   return (distance - start) / (end - start);
 }
 
+const portalColors = array<vec3f, 16>(
+  vec3f(0.022087, 0.098399, 0.110818), vec3f(0.011892, 0.095924, 0.089485), vec3f(0.027636, 0.101689, 0.100326), vec3f(0.046564, 0.109883, 0.114838),
+  vec3f(0.064901, 0.117696, 0.097189), vec3f(0.063761, 0.086895, 0.123646), vec3f(0.084817, 0.111994, 0.166380), vec3f(0.097489, 0.154120, 0.091064),
+  vec3f(0.106152, 0.131144, 0.195191), vec3f(0.097721, 0.110188, 0.187229), vec3f(0.133516, 0.138278, 0.148582), vec3f(0.070006, 0.243332, 0.235792),
+  vec3f(0.196766, 0.142899, 0.214696), vec3f(0.047281, 0.315338, 0.321970), vec3f(0.204675, 0.390010, 0.302066), vec3f(0.080955, 0.314821, 0.661491),
+);
+
+// \`end_portal_layer\`: each layer scaled, turned and moving with the game time.
+fn portalLayer(layer: f32) -> mat4x4f {
+  let translate = mat4x4f(
+    1.0, 0.0, 0.0, 17.0 / layer,
+    0.0, 1.0, 0.0, (2.0 + layer / 1.5) * (globals.gameTime * 1.5),
+    0.0, 0.0, 1.0, 0.0,
+    0.0, 0.0, 0.0, 1.0,
+  );
+  let angle = radians((layer * layer * 4321.0 + layer * 9.0) * 2.0);
+  let size = (4.5 - layer / 4.0) * 2.0;
+  // \`mat4(scale * rotate)\` with \`mat2_rotate_z\`.
+  let turned = mat2x2f(size, 0.0, 0.0, size) * mat2x2f(cos(angle), -sin(angle), sin(angle), cos(angle));
+  let turn = mat4x4f(vec4f(turned[0], 0.0, 0.0), vec4f(turned[1], 0.0, 0.0), vec4f(0.0, 0.0, 1.0, 0.0), vec4f(0.0, 0.0, 0.0, 1.0));
+  let scaleTranslate = mat4x4f(0.5, 0.0, 0.0, 0.25, 0.0, 0.5, 0.0, 0.25, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0);
+  return turn * translate * scaleTranslate;
+}
+
+// \`textureProj\` with the client's screen coordinates: y up, where the texture's first row is v 0.
+fn projected(image: texture_2d<f32>, at: vec4f) -> vec3f {
+  return textureSampleLevel(image, imageSampler, at.xy / at.w, 0.0).rgb;
+}
+
 @fragment fn fs_main(in: VertexOut, @builtin(front_facing) facing: bool) -> @location(0) vec4f {
   var color = textureSample(image, imageSampler, select(in.uv, clamp(in.uv, vec2f(0.0), vec2f(1.0)), shadow));
   let fog = max(
@@ -221,6 +260,20 @@ fn linearFog(distance: f32, start: f32, end: f32) -> f32 {
     if (color.a < 0.1) { discard; }
     if (seeThrough) { return color; }
     return vec4f(mix(color.rgb, globals.fogColor.rgb, fog * globals.fogColor.a), color.a);
+  }
+  if (portalLayers > 0u) {
+    var portal = projected(image, in.screen) * portalColors[0];
+    for (var at = 0u; at < portalLayers; at++) {
+      portal += projected(glintImage, in.screen * portalLayer(f32(at + 1u))) * portalColors[at];
+    }
+    return vec4f(mix(portal, globals.fogColor.rgb, fog * globals.fogColor.a), 1.0);
+  }
+  if (beacon) {
+    // Fogged by the depth in view (\`1 / gl_FragCoord.w\`), both ways.
+    let depth = in.screen.w;
+    let beamFog = max(linearFog(depth, globals.fogEnvironmentalStart, globals.fogEnvironmentalEnd), linearFog(depth, globals.fogRenderDistanceStart, globals.fogRenderDistanceEnd));
+    color *= in.front;
+    return vec4f(mix(color.rgb, globals.fogColor.rgb, beamFog * globals.fogColor.a), select(1.0, color.a, blended));
   }
   if (lightning) {
     // \`rendertype_lightning\`: the vertex color faded by the fog, added to what is behind.
@@ -249,7 +302,7 @@ fn linearFog(distance: f32, start: f32, end: f32) -> f32 {
 `, "entity.wgsl");
 
 /** The client shaders the entity shader ports; render types with others are not drawn yet. */
-const ported = new Set(["minecraft:core/entity", "minecraft:core/item", "minecraft:core/text", "minecraft:core/rendertype_entity_shadow", "minecraft:core/rendertype_leash", "minecraft:core/block", "minecraft:core/rendertype_lightning"]);
+const ported = new Set(["minecraft:core/entity", "minecraft:core/item", "minecraft:core/text", "minecraft:core/rendertype_entity_shadow", "minecraft:core/rendertype_leash", "minecraft:core/block", "minecraft:core/rendertype_lightning", "minecraft:core/rendertype_beacon_beam", "minecraft:core/rendertype_end_portal"]);
 const unported = new Set<string>();
 const drawable = (type: World.RenderType) => {
   if (ported.has(type.shader)) return true;
@@ -522,6 +575,7 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
     fogRenderDistanceStart: 0,
     fogRenderDistanceEnd: 0,
     glintAlpha: 0,
+    gameTime: 0,
   });
   // Entity textures as the client samples them: nearest, no mipmaps.
   const imageSampler = sampler(gpu, { magFilter: "nearest", minFilter: "nearest", addressModeU: "repeat", addressModeV: "repeat" });
@@ -577,7 +631,8 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
       label: type.name,
       geometry: { vertexBuffers: [entityVertices!], vertexBufferLayouts: entityLayout, indexBuffer: entityIndices!, indexFormat: "uint32", indexCount: 6 },
       cull: type.cull ? "back" : "none",
-      depth: type.depthTest === null ? false : { compare: compare[type.depthTest] ?? "greater-equal", write: type.depthWrite },
+      // The client's polygon offset (\`glPolygonOffset(scale, constant)\`), toward the eye in its reversed depth as in ours.
+      depth: type.depthTest === null ? false : { compare: compare[type.depthTest] ?? "greater-equal", write: type.depthWrite, bias: Math.round(type.depthBias[1]), biasSlopeScale: type.depthBias[0] },
       constants: {
         cutout: cutout === undefined ? -1 : Number(cutout),
         perFaceLighting: type.flags.includes("PER_FACE_LIGHTING"),
@@ -593,6 +648,8 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
         glint: type.flags.includes("GLINT") && batch.glint !== undefined,
         block: type.shader === "minecraft:core/block",
         lightning: type.shader === "minecraft:core/rendertype_lightning",
+        beacon: type.shader === "minecraft:core/rendertype_beacon_beam",
+        portalLayers: type.shader === "minecraft:core/rendertype_end_portal" ? Number(type.defines["PORTAL_LAYERS"] ?? 15) : 0,
       },
       ...(blend === undefined ? {} : { blend }),
       // Without a glint the glint binding holds the texture: it is not sampled.
@@ -729,6 +786,7 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
       fogRenderDistanceStart: fog.renderDistanceStart,
       fogRenderDistanceEnd: fog.renderDistanceEnd,
     });
+    const ticks = scene.ticks?.();
     entityGlobals.set({
       projection: new Float32Array(view.projection),
       viewRotation: new Float32Array(view.viewRotation),
@@ -740,6 +798,8 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
       fogRenderDistanceStart: fog.renderDistanceStart,
       fogRenderDistanceEnd: fog.renderDistanceEnd,
       glintAlpha: current.globals.glintAlpha,
+      // \`GlobalSettingsUniform\`: the day's share of the game time.
+      gameTime: ((ticks ?? 0) % 24000) / 24000,
     });
     const batches = scene.entities?.(view.position).filter((batch) => batch.quads > 0 && drawable(batch.renderType)) ?? [];
     const starts = uploadEntities(batches);
@@ -777,7 +837,6 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
     const shownTranslucent = translucent.filter(([placed]) => inView(placed.origin, view.position));
     const clear = scene.transparent ? ([0, 0, 0, 0] as const) : ([fog.color[0], fog.color[1], fog.color[2], 1] as const);
     const skyDraws = sky?.draws(current.sky, fog, view.projection, view.viewRotation) ?? [];
-    const ticks = scene.ticks?.();
     const cloudsDraw = ticks === undefined ? undefined : clouds?.draw(current.clouds, fog, view, ticks);
     const weatherDraws = ticks === undefined || scene.weather === undefined ? [] : (weather?.draws(scene.weather.state(), fog, view, ticks) ?? []);
     const particleDraws = scene.particles === undefined || particles === undefined

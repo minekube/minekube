@@ -177,6 +177,8 @@ export const RenderType = Schema.Struct({
   texture: Schema.NullOr(Schema.String),
   /** `GlintSampler`: the enchantment glint drawn over it (`minecraft:textures/misc/enchanted_glint_item.png`). */
   glint: Schema.optionalKey(Schema.String),
+  /** The textures of its other samplers by name: `Sampler1` of the End portal (`minecraft:textures/entity/end_portal.png`). */
+  samplers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   /** The vertex shader, `minecraft:core/entity`. */
   shader: Schema.String,
   defines: Schema.Record(Schema.String, Schema.String),
