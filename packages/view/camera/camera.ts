@@ -4,6 +4,7 @@ import * as Environment from "../src/Environment.ts";
 import * as World from "../src/World.ts";
 import * as Animations from "./animations.ts";
 import * as Entities from "./entities.ts";
+import * as Fluids from "./fluids.ts";
 
 // The camera: writes what this client sees as the world stream (`src/World.ts`) to
 // `<game directory>/minekube/world/stream.ndjson`, for the daemon to pass to browsers. Sections go
@@ -56,6 +57,7 @@ export default make(Effect.gen(function* () {
   let pending: Array<World.StateFacts> = [];
   const entities = yield* Effect.acquireRelease(Effect.sync(() => Entities.make(minecraft)), (made) => Effect.sync(() => made.close()));
   const animations = Animations.make(minecraft);
+  const fluids = Fluids.make(minecraft);
   const colors = minecraft.getBlockColors();
   const number = (state: $net.minecraft.world.level.block.state.BlockState, level: $net.minecraft.client.multiplayer.ClientLevel, pos: $net.minecraft.core.BlockPos) => {
     let known = numbers.get(state);
@@ -63,6 +65,7 @@ export default make(Effect.gen(function* () {
       known = numbers.size;
       numbers.set(state, known);
       tinted.set(state, colors.getTintSources(state).size());
+      const fluid = fluids.facts(state);
       pending.push({
         state: String(state),
         lightEmission: state.getLightEmission(),
@@ -71,6 +74,7 @@ export default make(Effect.gen(function* () {
         lightPermeable: state.isLightPermeable(),
         shadeBrightness: state.getShadeBrightness(level, pos),
         fullBlock: state.isCollisionShapeFullBlock(level, pos),
+        ...(fluid === undefined ? {} : { fluid }),
       });
     }
     return known;
@@ -106,6 +110,8 @@ export default make(Effect.gen(function* () {
     const light = new Uint8Array(4096);
     const tints: Array<Array<number>> = [];
     const offsets: Array<Array<number>> = [];
+    const fluidBytes = new DataView(new ArrayBuffer(Fluids.size * 4096));
+    let fluidCount = 0;
     const blockEntities = [...chunk.getBlockEntities().values()].filter((blockEntity) => blockEntity.getBlockPos().getY() >> 4 === sy);
     entities.section(key(sx, sy, sz), blockEntities);
     const pos = new BlockPos.MutableBlockPos();
@@ -137,6 +143,7 @@ export default make(Effect.gen(function* () {
             const sources = colors.getTintSources(state);
             tints.push([at, ...Array.from({ length: tintCount }, (_, tint) => sources.get(tint).colorInWorld(state, level, pos))]);
           }
+          if (!state.getFluidState().isEmpty() && fluids.write(level, pos, state, at, fluidBytes, fluidCount * Fluids.size)) fluidCount++;
           if (state.hasOffsetFunction()) {
             const offset = state.getOffset(pos);
             offsets.push([at, offset.x, offset.y, offset.z]);
@@ -144,7 +151,9 @@ export default make(Effect.gen(function* () {
         }
       }
     }
-    return World.Section.make({ x: sx, y: sy, z: sz, blocks: World.compact(new Uint8Array(blocks.buffer), 2), faces: World.compact(faces), light: World.compact(light), tints, offsets });
+    return World.Section.make({ x: sx, y: sy, z: sz, blocks: World.compact(new Uint8Array(blocks.buffer), 2), faces: World.compact(faces), light: World.compact(light), tints, offsets,
+      ...(fluidCount === 0 ? {} : { fluids: new Uint8Array(fluidBytes.buffer, 0, fluidCount * Fluids.size).slice() }),
+    });
   };
 
   // Waiting for a world, then following it.

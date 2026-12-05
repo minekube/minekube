@@ -12,6 +12,17 @@ import * as Environment from "./Environment.ts";
  * browser never keeps tables of blocks, so a new Minecraft version needs no change here.
  */
 
+/** The fluid of a block state (`FluidModel`): its section layer and sprites, as the atlas names them. */
+export const FluidFacts = Schema.Struct({
+  /** `ChunkSectionLayer`: `TRANSLUCENT` for water, `SOLID` for lava. */
+  layer: Schema.String,
+  still: Schema.String,
+  flowing: Schema.String,
+  /** Drawn on sides next to glass or leaves instead of the flowing sprite. */
+  overlay: Schema.NullOr(Schema.String),
+});
+export type FluidFacts = typeof FluidFacts.Type;
+
 /** What every block state in the stream is, for lighting: `BlockModelLighter` and `LightCoordsUtil`. */
 export const StateFacts = Schema.Struct({
   /** `BlockState.toString`: `Block{minecraft:oak_stairs}[facing=east,half=bottom,...]`. */
@@ -24,6 +35,8 @@ export const StateFacts = Schema.Struct({
   shadeBrightness: Schema.Number,
   /** `BlockState.isCollisionShapeFullBlock`, which decides whether a face is lit from beyond it. */
   fullBlock: Schema.Boolean,
+  /** Its fluid, for blocks of water or lava and waterlogged ones. */
+  fluid: Schema.optionalKey(FluidFacts),
 });
 export type StateFacts = typeof StateFacts.Type;
 
@@ -57,6 +70,15 @@ export const Section = Schema.TaggedStruct("Section", {
   tints: Schema.Array(Schema.Array(Schema.Number)),
   /** Model offsets (`BlockState.getOffset`) of blocks that have one: block index, x, y, z. */
   offsets: Schema.Array(Schema.Array(Schema.Number)),
+  /**
+   * Fluid blocks with a face that shows (`FluidRenderer.tesselate`), 40 bytes each, little-endian:
+   * block index (u16); faces that show (u8, a bit per direction in `Direction` order); flags (u8:
+   * 1 flowing, 2 the top also drawn from below, 4 << side for the overlay sprite on the north,
+   * south, west, east side); heights of the north-west, south-west, south-east and north-east corners
+   * (f32, before the top lowers them by 0.001); the flow's sine and cosine, a quarter each (f32);
+   * tint (u32, 0xAARRGGBB or -1); light of the top and sides, and of the bottom (u32, packed).
+   */
+  fluids: Schema.optionalKey(Schema.Uint8ArrayFromBase64),
 });
 export type Section = typeof Section.Type;
 

@@ -608,17 +608,21 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
   interface Uploaded {
     readonly draws: Partial<Record<(typeof layerNames)[number], Draw>>;
     readonly buffers: ReadonlyArray<GPUBuffer>;
+    /** The translucent quads' indices, sorted again when the eye moves to another block. */
+    readonly translucent?: { readonly mesh: Mesh.Mesh; readonly indices: GPUBuffer; sortedFor: string };
   }
   const upload = (placed: Placed): Uploaded => {
     const origin = buffer(gpu, new Int32Array(placed.origin), GPUBufferUsage.VERTEX);
     const buffers = [origin];
     const draws: Uploaded["draws"] = {};
+    let translucent: Uploaded["translucent"];
     for (const name of layerNames) {
       const mesh = placed.layers[name];
       if (mesh.quads === 0) continue;
       const vertices = buffer(gpu, mesh.vertices, GPUBufferUsage.VERTEX);
       const indices = buffer(gpu, mesh.indices, GPUBufferUsage.INDEX);
       buffers.push(vertices, indices);
+      if (name === "TRANSLUCENT") translucent = { mesh, indices, sortedFor: "" };
       draws[name] = draw(gpu, {
         shader,
         label: name,
@@ -637,7 +641,7 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
         set: { globals, atlas: atlasTexture, atlasSampler, lightmap: lightmapTexture, lightmapSampler },
       });
     }
-    return { draws, buffers };
+    return { draws, buffers, ...(translucent === undefined ? {} : { translucent }) };
   };
   const release = (uploaded: Uploaded) => {
     for (const d of Object.values(uploaded.draws)) d.dispose();
@@ -714,6 +718,15 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
     // Translucent faces last, the farthest mesh first, so nearer ones blend over them.
     const distance = (placed: Placed) => placed.origin.reduce((sum, value, axis) => sum + (value + 8 - view.position[axis]!) ** 2, 0);
     const translucent = [...uploaded].filter(([, { draws }]) => draws.TRANSLUCENT !== undefined).sort(([a], [b]) => distance(b) - distance(a));
+    // Within a mesh too, as `LevelRenderer.scheduleTranslucentSectionResort` has the client sort again.
+    const eyeBlock = block.join(" ");
+    for (const [placed, { translucent: sortable }] of translucent) {
+      if (sortable === undefined || sortable.sortedFor === eyeBlock) continue;
+      sortable.sortedFor = eyeBlock;
+      const relative = [0, 1, 2].map((axis) => view.position[axis]! - placed.origin[axis]!) as [number, number, number];
+      const indices = Mesh.sorted(sortable.mesh, relative);
+      gpu.gpu.queue.writeBuffer(sortable.indices, 0, indices.buffer, indices.byteOffset, indices.byteLength);
+    }
     const clear = scene.transparent ? ([0, 0, 0, 0] as const) : ([fog.color[0], fog.color[1], fog.color[2], 1] as const);
     frame.pass({ target: screen, clear, clearDepth: 0 }, (pass) => {
       for (const { draws } of uploaded.values()) if (draws.SOLID) pass.draw(draws.SOLID);

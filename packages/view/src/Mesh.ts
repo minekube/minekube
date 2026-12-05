@@ -1,4 +1,5 @@
 import * as Atlas from "./Atlas.ts";
+import type * as Fluid from "./Fluid.ts";
 import type * as Lighter from "./Lighter.ts";
 import type * as Model from "./Model.ts";
 import * as Sprite from "./Sprite.ts";
@@ -59,35 +60,56 @@ class Builder {
   private words = new Uint16Array(this.vertices);
   quads = 0;
 
+  private grow() {
+    if ((this.quads + 1) * 4 * stride <= this.vertices.byteLength) return;
+    const grown = new ArrayBuffer(this.vertices.byteLength * 2);
+    new Uint8Array(grown).set(this.bytes);
+    this.vertices = grown;
+    this.floats = new Float32Array(grown);
+    this.bytes = new Uint8Array(grown);
+    this.words = new Uint16Array(grown);
+  }
+
+  private vertex(vertex: number, x: number, y: number, z: number, u: number, v: number, color: number, light: number) {
+    const at = (this.quads * 4 + vertex) * stride;
+    this.floats[at / 4] = x;
+    this.floats[at / 4 + 1] = y;
+    this.floats[at / 4 + 2] = z;
+    this.floats[at / 4 + 3] = u;
+    this.floats[at / 4 + 4] = v;
+    this.bytes[at + 20] = channel(color, 16);
+    this.bytes[at + 21] = channel(color, 8);
+    this.bytes[at + 22] = channel(color, 0);
+    this.bytes[at + 23] = channel(color, 24);
+    // `smoothBlock` and `smoothSky` of the packed light: level times 16.
+    this.words[at / 2 + 12] = light & 0xff;
+    this.words[at / 2 + 13] = (light >> 16) & 0xff;
+  }
+
   add(placed: Placed, quad: Model.Quad, atlas: Atlas.Atlas) {
-    if ((this.quads + 1) * 4 * stride > this.vertices.byteLength) {
-      const grown = new ArrayBuffer(this.vertices.byteLength * 2);
-      new Uint8Array(grown).set(this.bytes);
-      this.vertices = grown;
-      this.floats = new Float32Array(grown);
-      this.bytes = new Uint8Array(grown);
-      this.words = new Uint16Array(grown);
-    }
+    this.grow();
     // The tint multiplied after the shade, as in `putQuadWithTint`.
     const tint = quad.tintIndex < 0 ? -1 : placed.tint(quad.tintIndex);
     const lit = placed.lit(quad);
     for (let vertex = 0; vertex < 4; vertex++) {
-      const color = multiply(lit.colors[vertex]!, tint);
-      const light = withEmission(lit.lights[vertex]!, quad.lightEmission);
-      const at = (this.quads * 4 + vertex) * stride;
       const [u, v] = Atlas.uv(atlas, quad.material.sprite, quad.uvs[vertex * 2]!, quad.uvs[vertex * 2 + 1]!);
-      this.floats[at / 4] = placed.x + quad.positions[vertex * 3]!;
-      this.floats[at / 4 + 1] = placed.y + quad.positions[vertex * 3 + 1]!;
-      this.floats[at / 4 + 2] = placed.z + quad.positions[vertex * 3 + 2]!;
-      this.floats[at / 4 + 3] = u;
-      this.floats[at / 4 + 4] = v;
-      this.bytes[at + 20] = channel(color, 16);
-      this.bytes[at + 21] = channel(color, 8);
-      this.bytes[at + 22] = channel(color, 0);
-      this.bytes[at + 23] = channel(color, 24);
-      // `smoothBlock` and `smoothSky` of the packed light: level times 16.
-      this.words[at / 2 + 12] = light & 0xff;
-      this.words[at / 2 + 13] = (light >> 16) & 0xff;
+      this.vertex(
+        vertex,
+        placed.x + quad.positions[vertex * 3]!, placed.y + quad.positions[vertex * 3 + 1]!, placed.z + quad.positions[vertex * 3 + 2]!,
+        u, v,
+        multiply(lit.colors[vertex]!, tint),
+        withEmission(lit.lights[vertex]!, quad.lightEmission),
+      );
+    }
+    this.quads++;
+  }
+
+  /** A fluid face: its corners as the client writes them. */
+  addFluid(quad: Fluid.Quad, atlas: Atlas.Atlas) {
+    this.grow();
+    for (let vertex = 0; vertex < 4; vertex++) {
+      const [u, v] = Atlas.uv(atlas, quad.sprite, quad.uvs[vertex * 2]!, quad.uvs[vertex * 2 + 1]!);
+      this.vertex(vertex, quad.positions[vertex * 3]!, quad.positions[vertex * 3 + 1]!, quad.positions[vertex * 3 + 2]!, u, v, quad.color, quad.light);
     }
     this.quads++;
   }
@@ -99,9 +121,35 @@ class Builder {
   }
 }
 
-/** Sorts every quad of `placed` into its section layer and writes its vertices. */
-export const build = (atlas: Atlas.Atlas, placed: Iterable<Placed>): Layers => {
+/**
+ * The order to draw a translucent mesh's quads in, as `MeshData.sortQuads` with
+ * `VertexSorting.byDistance` sorts them for the client's camera at `eye` (relative to the mesh's
+ * origin): each quad by the middle of its first and third corner, the farthest first, quads equally
+ * far in the order they were written.
+ */
+export const sorted = (mesh: Mesh, eye: readonly [number, number, number]): Uint32Array => {
+  const f = Math.fround;
+  const floats = new Float32Array(mesh.vertices);
+  const [ex, ey, ez] = eye.map(f) as [number, number, number];
+  const keys = new Float32Array(mesh.quads);
+  for (let quad = 0; quad < mesh.quads; quad++) {
+    const first = (quad * 4 * stride) / 4, third = ((quad * 4 + 2) * stride) / 4;
+    const dx = f(f(f(floats[first]! + floats[third]!) / 2) - ex);
+    const dy = f(f(f(floats[first + 1]! + floats[third + 1]!) / 2) - ey);
+    const dz = f(f(f(floats[first + 2]! + floats[third + 2]!) / 2) - ez);
+    keys[quad] = f(f(f(dx * dx) + f(dy * dy)) + f(dz * dz));
+  }
+  // `Array.prototype.sort` is stable, as the client's merge sort.
+  const order = Array.from({ length: mesh.quads }, (_, quad) => quad).sort((a, b) => keys[b]! - keys[a]!);
+  const indices = new Uint32Array(mesh.quads * 6);
+  order.forEach((quad, at) => indices.set([0, 1, 2, 0, 2, 3].map((corner) => quad * 4 + corner), at * 6));
+  return indices;
+};
+
+/** Sorts every quad of `placed` and every fluid face into its section layer and writes its vertices. */
+export const build = (atlas: Atlas.Atlas, placed: Iterable<Placed>, fluids: Iterable<Fluid.Quad> = []): Layers => {
   const layers = { SOLID: new Builder(), CUTOUT: new Builder(), TRANSLUCENT: new Builder() };
+  for (const quad of fluids) layers[quad.layer].addFluid(quad, atlas);
   for (const block of placed) {
     for (const quad of block.quads) {
       const sprite = atlas.sprites.get(quad.material.sprite) ?? Atlas.missing;

@@ -4,6 +4,7 @@ import type * as Atlas from "./Atlas.ts";
 import * as BlockState from "./BlockState.ts";
 import type * as Clock from "./Clock.ts";
 import * as Environment from "./Environment.ts";
+import * as Fluid from "./Fluid.ts";
 import * as Lighter from "./Lighter.ts";
 import * as Mesh from "./Mesh.ts";
 import * as Model from "./Model.ts";
@@ -32,7 +33,12 @@ interface State {
   readonly fixed: ReadonlyArray<BlockState.Variant> | undefined;
   /** Every quad of every variant faces a neighbor: with all faces hidden, nothing shows. */
   readonly culled: boolean;
+  /** Its fluid, with sprites as the atlas names them. */
+  readonly fluid: World.FluidFacts | undefined;
 }
+
+/** A sprite as the atlas names it: without the default namespace. */
+const atlasName = (name: string) => (name.startsWith("minecraft:") ? name.slice("minecraft:".length) : name);
 
 /** Section coordinates as one exact number: x and z within ±2^21, y within ±2^8. */
 const key = (x: number, y: number, z: number) => ((x + 0x200000) * 0x400000 + (z + 0x200000)) * 0x200 + (y + 0x100);
@@ -99,6 +105,12 @@ export const make = (assets: Assets.Assets, atlas: Atlas.Atlas, options: { reado
         return;
       case "States":
         for (const facts of frame.states) {
+          const fluid = facts.fluid === undefined ? undefined : {
+            layer: facts.fluid.layer,
+            still: atlasName(facts.fluid.still),
+            flowing: atlasName(facts.fluid.flowing),
+            overlay: facts.fluid.overlay === null ? null : atlasName(facts.fluid.overlay),
+          };
           // A state whose models do not bake draws nothing, and keeps its number.
           const state = Result.try((): State => {
             const parsed = BlockState.parse(facts.state);
@@ -106,10 +118,10 @@ export const make = (assets: Assets.Assets, atlas: Atlas.Atlas, options: { reado
             const parts = definition === undefined ? [] : BlockState.parts(definition, parsed?.properties ?? {});
             const fixed = parts.every((part) => part.length === 1) ? parts.map((part) => part[0]!) : undefined;
             const culled = parts.every((part) => part.every((variant) => bake(variant).quads.every((quad) => quad.cullface !== undefined)));
-            return { facts, definition, parts, multipart: definition?.variants === undefined, fixed, culled };
+            return { facts, definition, parts, multipart: definition?.variants === undefined, fixed, culled, fluid };
           });
           if (Result.isFailure(state)) console.warn(`Terrain: ${facts.state} does not bake, it is not drawn`, state.failure);
-          states.push(Result.isSuccess(state) ? state.success : { facts, definition: undefined, parts: [], multipart: false, fixed: [], culled: true });
+          states.push(Result.isSuccess(state) ? state.success : { facts, definition: undefined, parts: [], multipart: false, fixed: [], culled: true, fluid });
         }
         return;
       case "Section":
@@ -166,6 +178,11 @@ export const make = (assets: Assets.Assets, atlas: Atlas.Atlas, options: { reado
     const tints = new Map(section.tints.map(([index, ...colors]) => [index!, colors]));
     const offsets = new Map(section.offsets.map(([index, x, y, z]) => [index!, [x!, y!, z!] as const]));
     const shades = environment.shades;
+    // Fluids first, as `SectionCompiler` writes them before each block's model.
+    const fluids = Fluid.blocks(section.fluids).flatMap((block) => {
+      const fluid = states[World.at(section.blocks, block.index, 2)]?.fluid;
+      return fluid === undefined ? [] : Fluid.quads(block, fluid, shades, block.index & 15, block.index >> 8, (block.index >> 4) & 15);
+    });
     const blocks: Array<Mesh.Placed> = [];
     for (let index = 0; index < 4096; index++) {
       const state = states[World.at(section.blocks, index, 2)];
@@ -196,7 +213,7 @@ export const make = (assets: Assets.Assets, atlas: Atlas.Atlas, options: { reado
         },
       });
     }
-    return { origin: [ox, oy, oz], layers: Mesh.build(atlas, blocks) };
+    return { origin: [ox, oy, oz], layers: Mesh.build(atlas, blocks, fluids) };
   };
 
   const mesh = (eye: readonly [number, number, number], budget: number) => {

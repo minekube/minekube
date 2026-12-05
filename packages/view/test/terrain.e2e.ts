@@ -15,8 +15,19 @@ import * as Png from "../src/Png.ts";
 import { client, daemon } from "./client.ts";
 import { browserFrame, compare, encode, hasChrome } from "./frames.ts";
 
-/** On the grass (y -61) south of spawn: a wall with an overhang, stairs, glass, light, a log, leaves. */
+/**
+ * On the grass (y -61) south of spawn: a wall with an overhang, stairs, glass, light, a log, leaves;
+ * in front of it fluids: a stone basin where water flows from one corner, past glass and a
+ * waterlogged stair, a pool sunk into the grass, and lava.
+ */
 const build = [
+  "fill 17 -60 22 22 -60 25 minecraft:stone",
+  "fill 18 -60 23 21 -60 24 minecraft:air",
+  "setblock 21 -60 24 minecraft:glass",
+  "setblock 19 -60 24 minecraft:oak_stairs[facing=west,waterlogged=true]",
+  "setblock 18 -60 23 minecraft:water",
+  "fill 24 -61 23 25 -61 24 minecraft:water",
+  "setblock 27 -61 24 minecraft:lava",
   "fill 20 -60 30 26 -58 30 minecraft:stone",
   "fill 20 -58 29 26 -58 29 minecraft:stone_slab[type=top]",
   "setblock 21 -60 28 minecraft:oak_stairs[facing=south]",
@@ -40,7 +51,9 @@ test.skipIf(!hasChrome)("the browser draws the client's world from its stream", 
     yield* send("list").pipe(Effect.filterOrFail((list) => list.includes("Terrain")), Effect.retry({ times: 240, schedule: Schedule.spaced("1 second") }));
     const time = Number(/is at (\d+)/.exec(yield* send("time query day"))?.[1] ?? "1000");
     yield* Effect.addFinalizer(() => Effect.ignore(send(`time set ${time}`)));
-    yield* Effect.addFinalizer(() => Effect.ignore(send("fill 18 -60 25 28 -58 31 minecraft:air")));
+    yield* Effect.addFinalizer(() => Effect.ignore(send("fill 17 -60 22 28 -58 31 minecraft:air")));
+    yield* Effect.addFinalizer(() => Effect.ignore(send("fill 24 -61 23 27 -61 24 minecraft:grass_block")));
+    yield* Effect.addFinalizer(() => Effect.ignore(send("tick unfreeze")));
     // No monsters in the picture: the browser draws no entities yet.
     const difficulty = /The difficulty is (\w+)/.exec(yield* send("difficulty"))?.[1]?.toLowerCase() ?? "easy";
     yield* Effect.addFinalizer(() => Effect.ignore(send(`difficulty ${difficulty}`)));
@@ -52,10 +65,14 @@ test.skipIf(!hasChrome)("the browser draws the client's world from its stream", 
       const reply = yield* send(line);
       if (!/Changed|Successfully filled/.test(reply)) return yield* Effect.die(new Error(`${line}: ${reply}`));
     }
-    yield* send("tp Terrain 23.5 -57.5 21.5 0 20");
+    yield* send("tp Terrain 22.5 -56.5 18.5 0 25");
+    // Time for the water to spread, then still animated textures (water, lava) for the screenshot.
     yield* Effect.sleep("3 seconds");
+    yield* send("tick freeze");
+    yield* Effect.sleep("1 second");
     yield* fs.writeFileString(path.join(oracle, "scene-request.json"), JSON.stringify({ blocks: [] }));
     yield* ready("scene.json", "2 minutes");
+    yield* send("tick unfreeze");
     const report = JSON.parse(yield* fs.readFileString(path.join(oracle, "scene.json")));
     const screenshot = yield* Png.decode(yield* fs.readFile(path.join(directory, "screenshots/scene.png")));
 
