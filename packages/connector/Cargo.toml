@@ -1,0 +1,26 @@
+[package]
+name = "connector"
+version = "0.1.0"
+description = "Minekube's connector: makes a Minecraft endpoint reachable through relays over iroh, in the endpoint's own process."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "minekube_connector"
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+connect-wire.workspace = true
+iroh.workspace = true
+tokio.workspace = true
+bytes.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

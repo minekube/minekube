@@ -1,0 +1,289 @@
+//! The connector makes an endpoint (Velocity, Paper, any server side of the Minecraft protocol)
+//! reachable without an open port. It runs in the endpoint's process, holds an iroh endpoint whose key
+//! is the instance's identity, takes player streams from relays and other instances of its network, and
+//! hands each to the platform as a session ([`Events`]). The platform writes back with
+//! [`Connector::write`]. For a proxy, [`Connector::forward`] opens a loopback port that reaches the
+//! instances a selector picks.
+//!
+//! The JVM uses it through the C ABI in [`ffi`].
+
+pub mod dial;
+pub mod directory;
+pub mod ffi;
+pub mod key;
+mod sessions;
+
+use std::{
+    collections::{BTreeMap, HashSet},
+    path::PathBuf,
+    str::FromStr,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use anyhow::{Context, Result};
+use connect_wire::{ALPN_PLAY, preamble::Preamble};
+use iroh::{
+    Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl,
+    endpoint::{QuicTransportConfig, presets},
+};
+use serde::Deserialize;
+use tokio::net::TcpListener;
+use tracing::{debug, info, warn};
+
+pub use directory::{Directory, Instance, Route, Status};
+
+/// Player streams one peer (a relay, a proxy) may have open to this instance at once.
+const MAX_PLAYERS_PER_PEER: u32 = 10_000;
+
+/// How the connector starts, given as JSON over the C ABI.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Config {
+    /// The instance key file, made on first start.
+    pub key: PathBuf,
+    /// The network this instance belongs to.
+    pub network: String,
+    /// Relays to pick the home relay from (iroh measures and takes the nearest).
+    pub relays: Vec<String>,
+    #[serde(default)]
+    pub labels: BTreeMap<String, String>,
+    pub directory: DirectoryConfig,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DirectoryConfig {
+    /// A [`directory::Recorded`] JSON file.
+    File(PathBuf),
+}
+
+impl DirectoryConfig {
+    pub fn open(&self) -> directory::Shared {
+        match self {
+            Self::File(path) => Arc::new(directory::File(path.clone())),
+        }
+    }
+}
+
+/// What the connector tells the platform. Called from the connector's threads; each call should do
+/// the least it can and return.
+pub trait Events: Send + Sync + 'static {
+    /// A player stream arrived. Its bytes follow in [`Events::data`], the handshake first.
+    fn session(&self, id: u64, preamble: &Preamble);
+    /// Bytes from the player.
+    fn data(&self, id: u64, bytes: &[u8]);
+    /// The session's write queue drained after [`Connector::write`] reported it full.
+    fn writable(&self, id: u64);
+    /// The player side ended. Not called for sessions the platform closed itself.
+    fn closed(&self, id: u64, reason: &str);
+}
+
+/// Who opened a connection to this instance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Peer {
+    /// A Minekube relay: its preambles carry the player's real address.
+    Relay,
+    /// An instance of the same network (a proxy reaching its backend): its preambles say nothing
+    /// trustworthy about the player, so the client address is dropped.
+    Instance,
+}
+
+#[derive(Default)]
+struct KnownPeers {
+    at: Option<Instant>,
+    relays: HashSet<EndpointId>,
+    instances: HashSet<EndpointId>,
+}
+
+impl KnownPeers {
+    fn kind(&self, peer: &EndpointId) -> Option<Peer> {
+        if self.relays.contains(peer) {
+            Some(Peer::Relay)
+        } else if self.instances.contains(peer) {
+            Some(Peer::Instance)
+        } else {
+            None
+        }
+    }
+}
+
+fn ids(ids: &[String]) -> HashSet<EndpointId> {
+    ids.iter().filter_map(|id| EndpointId::from_str(id).ok()).collect()
+}
+pub(crate) struct Shared {
+    pub events: Arc<dyn Events>,
+    pub sessions: sessions::Table,
+    pub directory: directory::Shared,
+    pub network: String,
+    peers: Mutex<KnownPeers>,
+    pub pool: dial::Pool,
+}
+
+impl Shared {
+    /// What `peer` is, if it may open player streams here: a relay or an instance of this network.
+    async fn peer(&self, peer: EndpointId) -> Option<Peer> {
+        let fresh = |at: Option<Instant>, max: Duration| at.is_some_and(|at| at.elapsed() < max);
+        {
+            let known = self.peers.lock().expect("peers lock");
+            let kind = known.kind(&peer);
+            if (kind.is_some() && fresh(known.at, Duration::from_secs(30))) || fresh(known.at, Duration::from_secs(1)) {
+                return kind;
+            }
+        }
+        match self.directory.peers().await {
+            Ok(peers) => {
+                let known = KnownPeers {
+                    at: Some(Instant::now()),
+                    relays: ids(&peers.relays),
+                    instances: ids(&peers.instances),
+                };
+                let kind = known.kind(&peer);
+                *self.peers.lock().expect("peers lock") = known;
+                kind
+            }
+            Err(error) => {
+                warn!("looking up allowed peers failed, using the last answer: {error:#}");
+                self.peers.lock().expect("peers lock").kind(&peer)
+            }
+        }
+    }
+}
+
+/// A running connector.
+pub struct Connector {
+    shared: Arc<Shared>,
+    endpoint: Endpoint,
+    runtime: tokio::runtime::Handle,
+}
+
+impl Connector {
+    /// Starts the connector on the current Tokio runtime.
+    pub async fn start(config: Config, events: Arc<dyn Events>) -> Result<Self> {
+        let key = key::load_or_create(&config.key)?;
+        let relays = config
+            .relays
+            .iter()
+            .map(|url| RelayUrl::from_str(url).with_context(|| format!("relay {url}")))
+            .collect::<Result<Vec<_>>>()?;
+        let endpoint = Endpoint::builder(presets::Minimal)
+            .secret_key(key)
+            .alpns(vec![ALPN_PLAY.to_vec()])
+            // One stream per player on one connection per peer: QUIC's default of 100 open streams is too few.
+            .transport_config(QuicTransportConfig::builder().max_concurrent_bidi_streams(MAX_PLAYERS_PER_PEER.into()).build())
+            .relay_mode(if relays.is_empty() { RelayMode::Disabled } else { RelayMode::custom(relays) })
+            .bind()
+            .await
+            .context("binding the iroh endpoint")?;
+        info!(id = %endpoint.id(), network = %config.network, "connector started");
+        let shared = Arc::new(Shared {
+            events,
+            sessions: Default::default(),
+            directory: config.directory.open(),
+            network: config.network,
+            peers: Mutex::default(),
+            pool: dial::Pool::new(endpoint.clone()),
+        });
+        tokio::spawn(sessions::accept(endpoint.clone(), shared.clone()));
+        Ok(Self {
+            shared,
+            endpoint,
+            runtime: tokio::runtime::Handle::current(),
+        })
+    }
+
+    pub fn id(&self) -> EndpointId {
+        self.endpoint.id()
+    }
+
+    /// How to reach this instance right now: its home relay and direct addresses.
+    pub fn addr(&self) -> EndpointAddr {
+        self.endpoint.addr()
+    }
+
+    pub fn endpoint(&self) -> &Endpoint {
+        &self.endpoint
+    }
+
+    /// Waits until the connector has a home relay.
+    pub async fn online(&self) {
+        self.endpoint.online().await
+    }
+
+    /// Queues bytes for the player. `false` means the queue is over its limit: stop reading from the
+    /// platform until [`Events::writable`]. The bytes are taken either way.
+    pub fn write(&self, id: u64, bytes: &[u8]) -> bool {
+        self.shared.sessions.write(id, bytes)
+    }
+
+    /// Stops or resumes reading from the player, for backpressure toward the platform.
+    pub fn pause(&self, id: u64, paused: bool) {
+        self.shared.sessions.pause(id, paused)
+    }
+
+    /// Ends a session from the platform's side, after what is queued has been sent.
+    pub fn close(&self, id: u64) {
+        self.shared.sessions.close(id)
+    }
+
+    pub fn sessions(&self) -> usize {
+        self.shared.sessions.len()
+    }
+
+    /// Opens a loopback port; each connection to it becomes a stream to an instance `selector` picks.
+    pub fn forward(&self, selector: &str) -> Result<u16> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").context("binding a loopback port")?;
+        listener.set_nonblocking(true)?;
+        let port = listener.local_addr()?.port();
+        let listener = {
+            let _entered = self.runtime.enter();
+            TcpListener::from_std(listener)?
+        };
+        let shared = self.shared.clone();
+        let selector = selector.to_string();
+        info!(%selector, port, "forwarding");
+        self.runtime.spawn(async move {
+            loop {
+                match listener.accept().await {
+                    Ok((stream, peer)) => {
+                        let shared = shared.clone();
+                        let selector = selector.clone();
+                        tokio::spawn(async move {
+                            if let Err(error) = forward(&shared, &selector, stream, peer).await {
+                                warn!(%selector, "forwarding failed: {error:#}");
+                            }
+                        });
+                    }
+                    Err(error) => warn!("accepting on the {selector} port failed: {error}"),
+                }
+            }
+        });
+        Ok(port)
+    }
+
+    /// Tells the endpoint its network changed (a new address, an interface up or down).
+    pub async fn network_change(&self) {
+        self.endpoint.network_change().await
+    }
+
+    pub async fn stop(&self) {
+        self.endpoint.close().await
+    }
+}
+
+async fn forward(shared: &Shared, selector: &str, mut stream: tokio::net::TcpStream, peer: std::net::SocketAddr) -> Result<()> {
+    let instances = shared.directory.select(selector).await?;
+    let instance = directory::pick(&instances).with_context(|| format!("no instance matches {selector}"))?;
+    let preamble = Preamble {
+        client: peer,
+        host: String::new(),
+        network: shared.network.clone(),
+        handshake: Default::default(),
+    };
+    let (send, recv) = shared.pool.open(&instance.endpoint_addr()?, &preamble).await?;
+    debug!(%selector, instance = %instance.id, "forwarded stream open");
+    let mut remote = tokio::io::join(recv, send);
+    stream.set_nodelay(true)?;
+    tokio::io::copy_bidirectional(&mut stream, &mut remote).await?;
+    Ok(())
+}

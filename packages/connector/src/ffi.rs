@@ -1,0 +1,276 @@
+//! The C ABI the JVM binds through FFM (`java.lang.foreign`).
+//!
+//! The connector runs on a Tokio runtime of its own with two worker threads. The callbacks are called
+//! from those threads; they must copy what they need and return. No call here lets a panic cross the
+//! boundary: each catches it and reports a failure instead.
+//!
+//! Errors are written as UTF-8 into a buffer the caller passes (`error`, `error_capacity`) and signalled
+//! by the return value.
+
+use std::{
+    ffi::c_void,
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::Arc,
+};
+
+use connect_wire::preamble::Preamble;
+use tracing::{Level, Subscriber, field::Visit};
+use tracing_subscriber::{EnvFilter, Layer, layer::Context, prelude::*};
+
+use crate::{Config, Connector, Events};
+
+/// `on_session(id, ip, ip_len, port, host, host_len)`: a new session; `ip` is 4 or 16 bytes, or empty
+/// when the stream did not come from a relay.
+pub type OnSession = extern "C" fn(u64, *const u8, usize, u16, *const u8, usize);
+/// `on_data(id, bytes, len)`: bytes from the player.
+pub type OnData = extern "C" fn(u64, *const u8, usize);
+/// `on_writable(id)`: the write queue drained.
+pub type OnWritable = extern "C" fn(u64);
+/// `on_closed(id, reason, len)`: the player side ended.
+pub type OnClosed = extern "C" fn(u64, *const u8, usize);
+/// `on_log(level, message, len)`: a log line; level 1 error, 2 warn, 3 info, 4 debug, 5 trace.
+pub type OnLog = extern "C" fn(i32, *const u8, usize);
+
+struct Callbacks {
+    session: OnSession,
+    data: OnData,
+    writable: OnWritable,
+    closed: OnClosed,
+}
+
+impl Events for Callbacks {
+    fn session(&self, id: u64, preamble: &Preamble) {
+        let ip = match preamble.client.ip() {
+            ip if ip.is_unspecified() => Vec::new(),
+            std::net::IpAddr::V4(ip) => ip.octets().to_vec(),
+            std::net::IpAddr::V6(ip) => ip.octets().to_vec(),
+        };
+        (self.session)(id, ip.as_ptr(), ip.len(), preamble.client.port(), preamble.host.as_ptr(), preamble.host.len());
+    }
+
+    fn data(&self, id: u64, bytes: &[u8]) {
+        (self.data)(id, bytes.as_ptr(), bytes.len())
+    }
+
+    fn writable(&self, id: u64) {
+        (self.writable)(id)
+    }
+
+    fn closed(&self, id: u64, reason: &str) {
+        (self.closed)(id, reason.as_ptr(), reason.len())
+    }
+}
+
+/// What `mk_start` returns: the connector and the runtime it runs on.
+pub struct Handle {
+    runtime: tokio::runtime::Runtime,
+    connector: Connector,
+}
+
+/// Sends log lines to the platform's logger.
+struct LogLayer(OnLog);
+
+impl<S: Subscriber> Layer<S> for LogLayer {
+    fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
+        struct Message(String);
+        impl Visit for Message {
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                use std::fmt::Write;
+                if field.name() == "message" {
+                    let _ = write!(self.0, "{value:?}");
+                } else {
+                    let _ = write!(self.0, " {}={value:?}", field.name());
+                }
+            }
+        }
+        let mut message = Message(String::new());
+        event.record(&mut message);
+        let level = match *event.metadata().level() {
+            Level::ERROR => 1,
+            Level::WARN => 2,
+            Level::INFO => 3,
+            Level::DEBUG => 4,
+            Level::TRACE => 5,
+        };
+        (self.0)(level, message.0.as_ptr(), message.0.len());
+    }
+}
+
+unsafe fn slice<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
+    if ptr.is_null() || len == 0 {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(ptr, len) }
+    }
+}
+
+fn report(error: impl std::fmt::Display, buffer: *mut u8, capacity: usize) {
+    if buffer.is_null() || capacity == 0 {
+        return;
+    }
+    let text = error.to_string();
+    let len = text.len().min(capacity);
+    unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), buffer, len) };
+    if len < capacity {
+        unsafe { *buffer.add(len) = 0 };
+    }
+}
+
+fn guarded<T>(fallback: T, call: impl FnOnce() -> T) -> T {
+    catch_unwind(AssertUnwindSafe(call)).unwrap_or(fallback)
+}
+
+unsafe fn handle<'a>(handle: *mut c_void) -> Option<&'a Handle> {
+    unsafe { (handle as *const Handle).as_ref() }
+}
+
+/// Starts a connector from its JSON [`Config`]. Returns a handle, or null with the error written to
+/// `error`. Log lines go to `on_log` (filtered by `MINEKUBE_CONNECTOR_LOG`, default `info` for the
+/// connector, `warn` for iroh).
+///
+/// # Safety
+/// `config` must point to `config_len` readable bytes and `error` to `error_capacity` writable ones.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn mk_start(
+    config: *const u8,
+    config_len: usize,
+    on_session: OnSession,
+    on_data: OnData,
+    on_writable: OnWritable,
+    on_closed: OnClosed,
+    on_log: OnLog,
+    error: *mut u8,
+    error_capacity: usize,
+) -> *mut c_void {
+    let started = guarded(Err("the connector panicked while starting".to_string()), || {
+        let filter = EnvFilter::try_from_env("MINEKUBE_CONNECTOR_LOG").unwrap_or_else(|_| EnvFilter::new("info,iroh=warn,noq=warn,noq_proto=warn"));
+        let _ = tracing_subscriber::registry().with(LogLayer(on_log).with_filter(filter)).try_init();
+        let config: Config = serde_json::from_slice(unsafe { slice(config, config_len) }).map_err(|error| format!("invalid config: {error}"))?;
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("minekube-connector")
+            .enable_all()
+            .build()
+            .map_err(|error| format!("starting the runtime: {error}"))?;
+        let events = Arc::new(Callbacks {
+            session: on_session,
+            data: on_data,
+            writable: on_writable,
+            closed: on_closed,
+        });
+        let connector = runtime.block_on(Connector::start(config, events)).map_err(|error| format!("{error:#}"))?;
+        Ok(Box::into_raw(Box::new(Handle { runtime, connector })) as *mut c_void)
+    });
+    started.unwrap_or_else(|message| {
+        report(message, error, error_capacity);
+        std::ptr::null_mut()
+    })
+}
+
+/// Writes the instance id (its public key) into `buffer`; returns its length, or -1.
+///
+/// # Safety
+/// `handle` must come from `mk_start` and `buffer` must have `capacity` writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mk_id(handle: *mut c_void, buffer: *mut u8, capacity: usize) -> i64 {
+    guarded(-1, || {
+        let Some(handle) = (unsafe { self::handle(handle) }) else { return -1 };
+        let id = handle.connector.id().to_string();
+        if id.len() > capacity {
+            return -1;
+        }
+        unsafe { std::ptr::copy_nonoverlapping(id.as_ptr(), buffer, id.len()) };
+        id.len() as i64
+    })
+}
+
+/// Queues bytes for the player of session `id`. Returns 1 to keep reading from the platform, 0 when
+/// the queue is full (wait for `on_writable`), -1 on failure. The bytes are taken in every case but -1.
+///
+/// # Safety
+/// `handle` must come from `mk_start` and `bytes` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mk_write(handle: *mut c_void, id: u64, bytes: *const u8, len: usize) -> i32 {
+    guarded(-1, || match unsafe { self::handle(handle) } {
+        Some(handle) => i32::from(handle.connector.write(id, unsafe { slice(bytes, len) })),
+        None => -1,
+    })
+}
+
+/// Stops reading from the player of session `id` until `mk_resume`.
+///
+/// # Safety
+/// `handle` must come from `mk_start`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mk_pause(handle: *mut c_void, id: u64) {
+    guarded((), || {
+        if let Some(handle) = unsafe { self::handle(handle) } {
+            handle.connector.pause(id, true)
+        }
+    })
+}
+
+/// # Safety
+/// `handle` must come from `mk_start`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mk_resume(handle: *mut c_void, id: u64) {
+    guarded((), || {
+        if let Some(handle) = unsafe { self::handle(handle) } {
+            handle.connector.pause(id, false)
+        }
+    })
+}
+
+/// Ends session `id` from the platform's side once its queue is sent. No `on_closed` follows.
+///
+/// # Safety
+/// `handle` must come from `mk_start`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mk_close(handle: *mut c_void, id: u64) {
+    guarded((), || {
+        if let Some(handle) = unsafe { self::handle(handle) } {
+            handle.connector.close(id)
+        }
+    })
+}
+
+/// Opens a loopback port that reaches an instance the label `selector` picks; returns the port, or -1
+/// with the error written to `error`.
+///
+/// # Safety
+/// `handle` must come from `mk_start`, `selector` must point to `len` readable bytes and `error` to
+/// `error_capacity` writable ones.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mk_forward(handle: *mut c_void, selector: *const u8, len: usize, error: *mut u8, error_capacity: usize) -> i32 {
+    guarded(-1, || {
+        let Some(handle) = (unsafe { self::handle(handle) }) else { return -1 };
+        let selector = String::from_utf8_lossy(unsafe { slice(selector, len) });
+        match handle.connector.forward(&selector) {
+            Ok(port) => i32::from(port),
+            Err(failure) => {
+                report(format!("{failure:#}"), error, error_capacity);
+                -1
+            }
+        }
+    })
+}
+
+/// Stops the connector and frees the handle. Sessions end.
+///
+/// # Safety
+/// `handle` must come from `mk_start` and must not be used again.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mk_stop(handle: *mut c_void) {
+    guarded((), || {
+        if handle.is_null() {
+            return;
+        }
+        let Handle { runtime, connector } = *unsafe { Box::from_raw(handle as *mut Handle) };
+        runtime.block_on(async {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(3), connector.stop()).await;
+        });
+        drop(connector);
+        runtime.shutdown_timeout(std::time::Duration::from_secs(1));
+    })
+}
