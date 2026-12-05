@@ -1,6 +1,7 @@
 //! The network boundary, against the real registry (`apps/registry` in workerd): new instances
 //! wait to be claimed, the relay routes by host through the registry, and an instance admits only
-//! Minekube relays and instances of its own network.
+//! Minekube relays and instances of its own network. Servers join with a token a trust rule covers, and a
+//! network's OpenID key set lists its instances' keys.
 //!
 //! Needs a running registry: `mk registry`, then `MINEKUBE_REGISTRY=http://localhost:4776 cargo test -p relay
 //! --test registry` (the tokens default to the local registry's, as in `mk`). Skipped without.
@@ -17,7 +18,7 @@ use connect_wire::{
     registry::{Instance, RelayInfo},
 };
 use iroh::Endpoint;
-use minekube_connector::{Config, Connector, Directory, DirectoryConfig, key, registry};
+use minekube_connector::{Config, Connector, Directory, DirectoryConfig, JoinConfig, key, registry};
 use relay::Relay;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -69,6 +70,19 @@ async fn instance(
     labels: &[(&str, &str)],
     servers: &[(&str, &str)],
 ) -> (Arc<Connector>, Arc<Bridge>) {
+    joining(dir, name, registry, relay, labels, servers, None).await
+}
+
+/// An instance that joins with the token in `join`'s file, if any.
+async fn joining(
+    dir: &std::path::Path,
+    name: &str,
+    registry: &Registry,
+    relay: &Relay,
+    labels: &[(&str, &str)],
+    servers: &[(&str, &str)],
+    join: Option<JoinConfig>,
+) -> (Arc<Connector>, Arc<Bridge>) {
     let (server, _) = fake_server().await;
     let bridge = Arc::new(Bridge::default());
     bridge.server.set(server).unwrap();
@@ -76,6 +90,7 @@ async fn instance(
     let config = Config {
         key: dir.join(format!("{name}.key")),
         network: None,
+        join,
         relays: vec![relay.relay_url.to_string()],
         labels: pairs(labels),
         directory: DirectoryConfig::Registry(registry.url.clone()),
@@ -326,4 +341,186 @@ async fn a_key_moved_to_another_network_leaves_the_old_one() {
     assert!(!listed(&alpha).await.contains(&mover_id), "still listed in the old network");
     assert!(listed(&beta).await.contains(&mover_id));
     assert!(!dial(mover.endpoint(), &server, &alpha).await, "a key of another network got into the old one");
+}
+
+/// A token issuer outside Minekube (a cluster's service accounts, a CI system): an Ed25519 key and its JWK.
+struct Issuer {
+    url: String,
+    key: iroh::SecretKey,
+}
+
+impl Issuer {
+    fn new(url: &str) -> Self {
+        Self {
+            url: url.into(),
+            key: iroh::SecretKey::generate(),
+        }
+    }
+
+    fn jwk(&self) -> serde_json::Value {
+        let x = data_encoding::BASE64URL_NOPAD.encode(self.key.public().as_bytes());
+        serde_json::json!({ "kty": "OKP", "crv": "Ed25519", "x": x, "kid": "issuer-1", "alg": "EdDSA", "use": "sig" })
+    }
+
+    /// A compact JWT for `subject` and `audience`, good for five minutes.
+    fn token(&self, subject: &str, audience: &str) -> String {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let part = |value: serde_json::Value| data_encoding::BASE64URL_NOPAD.encode(value.to_string().as_bytes());
+        let header = part(serde_json::json!({ "alg": "EdDSA", "typ": "JWT", "kid": "issuer-1" }));
+        let claims = part(serde_json::json!({ "iss": self.url, "sub": subject, "aud": audience, "iat": now, "exp": now + 300 }));
+        let signature = self.key.sign(format!("{header}.{claims}").as_bytes());
+        format!("{header}.{claims}.{}", data_encoding::BASE64URL_NOPAD.encode(&signature.to_bytes()))
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn joins_with_a_token_a_trust_rule_covers() {
+    let Some(registry) = Registry::from_env() else {
+        eprintln!("skipped: no MINEKUBE_REGISTRY");
+        return;
+    };
+    let dir = scratch("registry-join");
+    let network = format!("federated-{}", std::process::id());
+    let relay_listen = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let client = Arc::new(registry::RelayClient::new(registry.url.parse().unwrap(), registry.relay_token.clone(), None));
+    let relay = Relay::start(relay::Config {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        relay_listen,
+        relay_url: None,
+        key: dir.join("relay.key"),
+        directory: client,
+        domain: "localhost".into(),
+        default_network: None,
+    })
+    .await
+    .unwrap();
+
+    // The network trusts the CI system's tokens for its own audience, for one organization's repositories.
+    let issuer = Issuer::new("https://ci.example");
+    let rule = serde_json::json!({
+        "issuer": issuer.url, "audience": "minekube", "subject": "repo:acme/", "match": "prefix",
+        "jwks": { "keys": [issuer.jwk()] },
+    });
+    let trust_url = format!("{}/v1/trust", registry.url);
+    let trusted = registry
+        .http
+        .post(&trust_url)
+        .bearer_auth(&registry.dev_token)
+        .json(&serde_json::json!({ "network": network, "rule": rule }));
+    assert_eq!(registry.status(trusted).await, 204);
+    assert_eq!(
+        registry
+            .status(registry.http.post(&trust_url).json(&serde_json::json!({ "network": network, "rule": rule })))
+            .await,
+        401
+    );
+    let rules: Vec<serde_json::Value> = registry
+        .http
+        .get(format!("{trust_url}?network={network}"))
+        .bearer_auth(&registry.dev_token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(rules.len(), 1);
+
+    let join = |name: &str, subject: &str, audience: &str| {
+        let token = dir.join(format!("{name}.token"));
+        std::fs::write(&token, format!("{}\n", issuer.token(subject, audience))).unwrap();
+        Some(JoinConfig {
+            network: network.clone(),
+            token,
+        })
+    };
+    let ((server, _), (stranger, _), (elsewhere, _), (forged, _)) = tokio::join!(
+        joining(
+            &dir,
+            "server",
+            &registry,
+            &relay,
+            &[],
+            &[],
+            join("server", "repo:acme/game:ref:main", "minekube")
+        ),
+        joining(&dir, "stranger", &registry, &relay, &[], &[], join("stranger", "repo:evil/game", "minekube")),
+        joining(
+            &dir,
+            "elsewhere",
+            &registry,
+            &relay,
+            &[],
+            &[],
+            join("elsewhere", "repo:acme/game", "another-service")
+        ),
+        joining(&dir, "forged", &registry, &relay, &[], &[], {
+            let forger = Issuer::new("https://ci.example");
+            let token = dir.join("forged.token");
+            std::fs::write(&token, forger.token("repo:acme/game", "minekube")).unwrap();
+            Some(JoinConfig {
+                network: network.clone(),
+                token,
+            })
+        }),
+    );
+    // The covered server is in the network without a claim; the others wait to be claimed.
+    eventually("joining with the token", async || {
+        (server.network().as_deref() == Some(network.as_str())).then_some(())
+    })
+    .await;
+    for refused in [&stranger, &elsewhere, &forged] {
+        eventually("a claim code", async || refused.claim_code()).await;
+        assert_eq!(refused.network(), None);
+    }
+
+    // A join must be signed by the key it puts in, and the reason for a refusal comes back.
+    let body = serde_json::json!({ "network": network, "token": issuer.token("repo:acme/game", "minekube") });
+    let joins_url = format!("{}/v1/joins", registry.url);
+    assert_eq!(registry.status(registry.http.post(&joins_url).json(&body)).await, 401);
+    let stranger_key = key::load_or_create(&dir.join("stranger.key")).unwrap();
+    let mut refused = registry
+        .http
+        .post(&joins_url)
+        .json(&serde_json::json!({ "network": network, "token": issuer.token("repo:evil/x", "minekube") }));
+    for (name, value) in registry::proof(&stranger_key) {
+        refused = refused.header(name, value);
+    }
+    let refused = refused.send().await.unwrap();
+    assert_eq!(refused.status(), 403);
+    assert!(refused.text().await.unwrap().contains("subject"));
+
+    // The network is an OpenID issuer: its key set lists the member's key, which signs its own tokens.
+    let discovery: serde_json::Value = registry
+        .http
+        .get(format!("{}/n/{network}/.well-known/openid-configuration", registry.url))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(discovery["issuer"], format!("{}/n/{network}", registry.url.trim_end_matches('/')));
+    let jwks: serde_json::Value = registry
+        .http
+        .get(discovery["jwks_uri"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let kids: Vec<&str> = jwks["keys"].as_array().unwrap().iter().map(|key| key["kid"].as_str().unwrap()).collect();
+    assert_eq!(kids, vec![server.id().to_string().as_str()]);
+    assert_eq!(jwks["keys"][0]["x"], data_encoding::BASE64URL_NOPAD.encode(server.id().as_bytes()));
+
+    // Without the rule, the same token lets no one in any more.
+    let removed = registry
+        .http
+        .delete(format!("{trust_url}?network={network}&issuer={}&subject=repo:acme/", issuer.url))
+        .bearer_auth(&registry.dev_token);
+    assert_eq!(registry.status(removed).await, 204);
+    let (late, _) = joining(&dir, "late", &registry, &relay, &[], &[], join("late", "repo:acme/game", "minekube")).await;
+    eventually("a claim code", async || late.claim_code()).await;
+    assert_eq!(late.network(), None);
 }

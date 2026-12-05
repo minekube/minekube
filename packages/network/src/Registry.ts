@@ -70,6 +70,31 @@ export type Claimed = typeof Claimed.Type;
 export const Admission = Schema.Struct({ id: InstanceId, network: NetworkName }).annotate({ identifier: "Admission" });
 export type Admission = typeof Admission.Type;
 
+// Federated joins (docs/network.md, "Jedes Netzwerk ist ein OIDC-Issuer"): a server shows the token its
+// environment gave it, and a trust rule of the network lets its key in.
+
+/**
+ * A network trusts tokens of `issuer` for `audience` whose `sub` is `subject` (or starts with it, for
+ * `match: "prefix"`). Without `jwks` the registry finds the issuer's keys through its OpenID discovery over
+ * HTTPS; with it, it uses these keys, for an issuer nobody can reach (a cluster's own service account issuer).
+ */
+export const TrustRule = Schema.Struct({
+  issuer: Schema.String.check(Schema.isMinLength(1)),
+  audience: Schema.String.check(Schema.isMinLength(1)),
+  subject: Schema.String.check(Schema.isMinLength(1)),
+  match: Schema.Literals(["exact", "prefix"]),
+  jwks: Schema.optionalKey(Schema.Struct({ keys: Schema.Array(Schema.Record(Schema.String, Schema.Json)) })),
+}).annotate({ identifier: "TrustRule" });
+export type TrustRule = typeof TrustRule.Type;
+
+/** `POST /v1/trust` (with a dev token, for now in place of a login): adds or replaces a rule of `network`. */
+export const TrustRequest = Schema.Struct({ network: NetworkName, rule: TrustRule }).annotate({ identifier: "TrustRequest" });
+export type TrustRequest = typeof TrustRequest.Type;
+
+/** `POST /v1/joins`, signed by the instance key: puts that key into `network` if a rule trusts `token`. */
+export const JoinRequest = Schema.Struct({ network: NetworkName, token: Schema.String }).annotate({ identifier: "JoinRequest" });
+export type JoinRequest = typeof JoinRequest.Type;
+
 // The control channel: a WebSocket from the connector to `GET /v1/connect`. The connector proves its key on
 // every request (`proofHeaders`); select and peers are plain signed requests (`GET /v1/select`, `/v1/peers`).
 
@@ -115,7 +140,7 @@ export type FromRegistry = typeof FromRegistry.Type;
 export const Instances = Schema.Array(Instance).annotate({ identifier: "Instances" });
 
 /** Everything Rust reads or writes, as roots of one JSON Schema document. */
-export const wire = [Route, Peers, Instances, RelayInfo, ClaimRequest, Claimed, FromConnector, FromRegistry] as const;
+export const wire = [Route, Peers, Instances, RelayInfo, ClaimRequest, Claimed, JoinRequest, FromConnector, FromRegistry] as const;
 
 /** An instance proves its key with these headers: its id, the time, and its signature of [`proof`]. */
 export const proofHeaders = { id: "x-minekube-instance", at: "x-minekube-at", signature: "x-minekube-signature" } as const;

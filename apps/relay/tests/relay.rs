@@ -80,6 +80,7 @@ async fn start_connector(bridge: Arc<Bridge>, scratch: &std::path::Path, name: &
     let config = Config {
         key: scratch.join(format!("{name}.key")),
         network: Some("dev".into()),
+        join: None,
         relays: vec![relay.relay_url.to_string()],
         labels: Default::default(),
         // Unused: the connector shares the relay's in-memory directory.

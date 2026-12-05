@@ -12,7 +12,7 @@ use reqwest::Url;
 use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest, http::HeaderValue};
 use tracing::{info, warn};
 
-use crate::{Shared, registry};
+use crate::{JoinConfig, Shared, registry};
 
 /// How often the instance reports its load and addresses.
 pub const REPORT_EVERY: Duration = Duration::from_secs(10);
@@ -24,11 +24,17 @@ pub struct About {
     pub version: String,
 }
 
-/// Keeps the control channel open for as long as the connector runs.
-pub async fn run(base: Url, key: SecretKey, endpoint: Endpoint, shared: Arc<Shared>, about: About) {
+/// Keeps the control channel open for as long as the connector runs. With `join`, an instance outside a
+/// network joins with its token first, and again whenever the registry says it waits to be claimed.
+pub async fn run(base: Url, key: SecretKey, endpoint: Endpoint, shared: Arc<Shared>, about: About, join: Option<JoinConfig>) {
     let mut backoff = Duration::from_secs(1);
     loop {
-        match session(&base, &key, &endpoint, &shared, &about).await {
+        if let Some(join) = &join
+            && shared.network.read().expect("network lock").is_none()
+        {
+            joining(&base, &key, join).await;
+        }
+        match session(&base, &key, &endpoint, &shared, &about, join.as_ref()).await {
             Ok(()) => backoff = Duration::from_secs(1),
             Err(error) => {
                 warn!("the registry's control channel failed, again in {}s: {error:#}", backoff.as_secs());
@@ -36,6 +42,19 @@ pub async fn run(base: Url, key: SecretKey, endpoint: Endpoint, shared: Arc<Shar
                 backoff = (backoff * 2).min(Duration::from_secs(30));
             }
         }
+    }
+}
+
+/// One attempt to join with the token the environment keeps in its file. A refusal is logged with the
+/// registry's reason; the instance then waits to be claimed, and tries again with the next code.
+async fn joining(base: &Url, key: &SecretKey, join: &JoinConfig) {
+    let token = match tokio::fs::read_to_string(&join.token).await {
+        Ok(token) => token,
+        Err(error) => return warn!("no token to join {} with in {}: {error}", join.network, join.token.display()),
+    };
+    match registry::join(base, key, &join.network, token.trim()).await {
+        Ok(()) => info!(network = %join.network, "joined with the environment's token"),
+        Err(error) => warn!("could not join {} with the environment's token: {error:#}", join.network),
     }
 }
 
@@ -84,13 +103,14 @@ async fn connect(base: &Url, key: &SecretKey) -> Result<Socket> {
 }
 
 /// One connection, until it closes. `Ok` when the registry closed it on purpose (the instance joined a network).
-async fn session(base: &Url, key: &SecretKey, endpoint: &Endpoint, shared: &Shared, about: &About) -> Result<()> {
+async fn session(base: &Url, key: &SecretKey, endpoint: &Endpoint, shared: &Shared, about: &About, join: Option<&JoinConfig>) -> Result<()> {
     let mut socket = connect(base, key).await?;
     socket.send(report(endpoint, shared, Some(about))?).await?;
     let mut ticks = tokio::time::interval(REPORT_EVERY);
     ticks.tick().await;
     // Right after start the home relay is not known yet; report it as soon as it is.
     let mut homed = endpoint.addr().relay_urls().next().is_some();
+    let mut codes = 0;
     loop {
         tokio::select! {
             _ = ticks.tick() => socket.send(report(endpoint, shared, None)?).await?,
@@ -100,7 +120,18 @@ async fn session(base: &Url, key: &SecretKey, endpoint: &Endpoint, shared: &Shar
             }
             message = socket.next() => match message {
                 Some(Ok(Message::Text(text))) => match serde_json::from_str::<FromRegistry>(&text) {
-                    Ok(message) => heard(shared, message),
+                    Ok(message) => {
+                        // Each new code after the first (every 15 min) is the moment to try the token again: it
+                        // may have been missing, or the network's rules changed. `run` tried just before the first.
+                        if let (FromRegistry::Unclaimed { .. }, Some(join)) = (&message, join) {
+                            if codes > 0 {
+                                let (base, key, join) = (base.clone(), key.clone(), join.clone());
+                                tokio::spawn(async move { joining(&base, &key, &join).await });
+                            }
+                            codes += 1;
+                        }
+                        heard(shared, message);
+                    }
                     Err(error) => warn!("the registry said something this connector does not know: {error}"),
                 },
                 Some(Ok(Message::Close(frame))) => {

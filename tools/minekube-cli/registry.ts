@@ -1,5 +1,5 @@
-import { Claimed, Instances } from "@minekube/network/Registry";
-import { Config, Console, Data, Effect, FileSystem, Path, Redacted, Schedule, Stream } from "effect";
+import { Claimed, Instances, TrustRule } from "@minekube/network/Registry";
+import { Config, Console, Data, Effect, FileSystem, Path, Redacted, Schedule, Schema, Stream } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -72,6 +72,55 @@ export const instancesCommand = Command.make("instances", {
     }
   })
 ).pipe(Command.withDescription("List a network's instances, with their labels, players and whether they are online. With MINEKUBE_DEV_TOKEN, by default the local registry's."));
+
+const issuerFlag = Flag.String("issuer").pipe(Flag.withDescription("The token issuer, exactly as its tokens' iss claim says."));
+const subjectFlag = Flag.String("subject").pipe(Flag.withDescription("The subject the rule covers (sub claim)."));
+
+const addTrust = Command.make("add", {
+  network: networkFlag,
+  issuer: issuerFlag,
+  audience: Flag.String("audience").pipe(Flag.withDefault("minekube"), Flag.withDescription("The audience the tokens are made for (aud claim).")),
+  subject: subjectFlag,
+  prefix: Flag.Boolean("prefix").pipe(Flag.withDefault(false), Flag.withDescription("Cover every subject that starts with --subject, like system:serviceaccount:games:.")),
+  jwks: Flag.File("jwks").pipe(
+    Flag.optional,
+    Flag.withDescription("The issuer's public key set as a file, for an issuer the registry cannot reach. Otherwise it reads it through the issuer's OpenID discovery."),
+  ),
+  registry: registryFlag,
+}, ({ network, issuer, audience, subject, prefix, jwks, registry }) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const keys = jwks._tag === "Some" ? { jwks: yield* Schema.decodeUnknownEffect(Schema.fromJsonString(TrustRule.fields.jwks))(yield* fs.readFileString(jwks.value)) } : {};
+    const rule = { issuer, audience, subject, match: prefix ? "prefix" : "exact", ...keys } satisfies TrustRule;
+    yield* send(HttpClientRequest.post(`${registry}/v1/trust`).pipe(HttpClientRequest.bodyJsonUnsafe({ network, rule })), () => Effect.void);
+    yield* Console.log(`${network} lets in servers with a token of ${issuer} for ${audience} whose subject ${prefix ? "starts with" : "is"} ${subject}`);
+  })
+).pipe(Command.withDescription("Let servers join a network with a token their environment gives them (a cluster's service account, a CI job), instead of a claim code."));
+
+const listTrust = Command.make("list", { network: networkFlag, registry: registryFlag }, ({ network, registry }) =>
+  Effect.gen(function* () {
+    const request = HttpClientRequest.get(`${registry}/v1/trust`).pipe(HttpClientRequest.setUrlParams({ network }));
+    const rules = yield* send(request, HttpClientResponse.schemaBodyJson(Schema.Array(TrustRule)));
+    if (rules.length === 0) return yield* Console.log(`${network} trusts no token issuer`);
+    for (const rule of rules) {
+      const keys = rule.jwks === undefined ? "keys by discovery" : `${rule.jwks.keys.length === 1 ? "1 key" : `${rule.jwks.keys.length} keys`} given`;
+      yield* Console.log(`${rule.issuer}  aud=${rule.audience}  sub ${rule.match === "prefix" ? "starts with" : "is"} ${rule.subject}  (${keys})`);
+    }
+  })
+).pipe(Command.withDescription("List the token issuers a network trusts."));
+
+const removeTrust = Command.make("remove", { network: networkFlag, issuer: issuerFlag, subject: subjectFlag, registry: registryFlag }, ({ network, issuer, subject, registry }) =>
+  Effect.gen(function* () {
+    const request = HttpClientRequest.delete(`${registry}/v1/trust`).pipe(HttpClientRequest.setUrlParams({ network, issuer, subject }));
+    yield* send(request, () => Effect.void);
+    yield* Console.log(`${network} no longer trusts ${issuer} for ${subject}`);
+  })
+).pipe(Command.withDescription("Stop trusting a token issuer for a subject. Servers already in the network stay."));
+
+export const trustCommand = Command.make("trust").pipe(
+  Command.withDescription("Which token issuers let servers join a network (OpenID Connect federation). With MINEKUBE_DEV_TOKEN, by default the local registry's."),
+  Command.withSubcommands([addTrust, listTrust, removeTrust]),
+);
 
 /** Puts the key `id` into `network` without a code, as only the holder of the dev token may. */
 export const admit = Effect.fn("admit")(function* (registry: string, id: string, network: string) {

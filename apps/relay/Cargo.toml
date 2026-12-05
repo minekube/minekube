@@ -26,6 +26,7 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 reqwest.workspace = true
+data-encoding = "2.11"
 
 [lints]
 workspace = true

@@ -7,7 +7,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
-use connect_wire::registry::{Instance, Peers, RelayInfo, Route};
+use connect_wire::registry::{Instance, JoinRequest, Peers, RelayInfo, Route};
 use iroh::SecretKey;
 use reqwest::{RequestBuilder, StatusCode, Url};
 use serde::de::DeserializeOwned;
@@ -76,6 +76,24 @@ fn url(base: &Url, path: &str, query: &[(&str, &str)]) -> Result<Url> {
         url.query_pairs_mut().extend_pairs(query);
     }
     Ok(url)
+}
+
+/// Puts this instance's key into `network` with a token from its environment (`POST /v1/joins`). The
+/// request is signed by the key, so the token alone lets no one else in.
+pub async fn join(base: &Url, key: &SecretKey, network: &str, token: &str) -> Result<()> {
+    let body = JoinRequest {
+        network: network.parse().context("network name")?,
+        token: token.to_owned(),
+    };
+    let mut request = http().post(url(base, "v1/joins", &[])?).json(&body);
+    for (name, value) in proof(key) {
+        request = request.header(name, value);
+    }
+    let response = request.send().await.context("asking the registry to join")?;
+    if !response.status().is_success() {
+        bail!("{} {}", response.status(), response.text().await.unwrap_or_default());
+    }
+    Ok(())
 }
 
 /// The registry as an instance sees it: the instances of its own network.

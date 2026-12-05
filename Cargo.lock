@@ -2921,6 +2921,7 @@ dependencies = [
  "bytes",
  "connect-wire",
  "connector",
+ "data-encoding",
  "iroh",
  "iroh-relay",
  "reqwest",

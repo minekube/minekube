@@ -62,6 +62,10 @@ pub struct Config {
     /// The network this instance belongs to, with a `file` directory. The registry knows it otherwise.
     #[serde(default)]
     pub network: Option<String>,
+    /// Joins a network with a token its environment gives it, where a trust rule of the network covers
+    /// the token's issuer and subject (`mk trust`), instead of waiting to be claimed. Needs the registry.
+    #[serde(default)]
+    pub join: Option<JoinConfig>,
     /// Relays to pick the home relay from (iroh measures and takes the nearest).
     pub relays: Vec<String>,
     #[serde(default)]
@@ -87,12 +91,24 @@ impl Config {
     /// Makes the paths in the config relative to `directory` (the plugin's data folder).
     pub fn within(mut self, directory: &std::path::Path) -> Self {
         self.key = directory.join(&self.key);
+        if let Some(join) = &mut self.join {
+            join.token = directory.join(&join.token);
+        }
         match &mut self.directory {
             DirectoryConfig::File(path) => *path = directory.join(&*path),
             DirectoryConfig::Registry(_) => {}
         }
         self
     }
+}
+
+/// A federated join: the network, and the file the environment keeps a fresh token in (a Kubernetes
+/// projected service account token, a CI job's OIDC token). Read again for every attempt, as it rotates.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JoinConfig {
+    pub network: String,
+    pub token: PathBuf,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -248,6 +264,9 @@ impl Connector {
         };
         if registry_url.is_none() {
             config.network.as_ref().context("without the registry, the config names the network")?;
+            if config.join.is_some() {
+                anyhow::bail!("joining with a token needs the registry");
+            }
         }
         let shared = Arc::new(Shared {
             events,
@@ -266,7 +285,8 @@ impl Connector {
                 platform: config.platform.clone(),
                 version: config.version.clone(),
             };
-            tasks.push(tokio::spawn(control::run(url, endpoint.secret_key().clone(), endpoint.clone(), shared.clone(), about)).abort_handle());
+            let control = control::run(url, endpoint.secret_key().clone(), endpoint.clone(), shared.clone(), about, config.join.clone());
+            tasks.push(tokio::spawn(control).abort_handle());
         }
         let mut connector = Self {
             shared,

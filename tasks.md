@@ -15,7 +15,7 @@ Die User Stories der ersten Version stehen in [docs/minekube-games.md](docs/mine
 ### B. Von lokal nach Production (Story 3)
 
 6. **Revisionen über die Registry.** Bundle mit Hash in R2, Zuweisung an einen Selektor im Durable Object, Auslieferung über den Kontrollkanal des Connectors, Installation wie bei `mk dev`. Daraus werden zwei Befehle: `mk dev` gegen einen Server im Netzwerk (Entwicklungs-Revisionen bei jedem Speichern) und `mk publish -l …` (feste Revision, Rollback durch erneutes Zuweisen).
-7. **Server, die selbst beitreten, per OIDC-Federation:** Jedes Netzwerk ist ein OIDC-Issuer ([network.md](docs/network.md#jedes-netzwerk-ist-ein-oidc-issuer)). Ein Server zeigt das Token seiner Umgebung (Kubernetes-Service-Account, GitHub Actions), eine Vertrauensregel des Netzwerks gibt ihm Mitgliedschaft und Labels, ohne Secret von uns. Dazu Discovery und JWKS je Netzwerk und Instanz-Tokens, die die Instanz mit ihrem Schlüssel selbst signiert. Offen: ob Akua-Cluster ihren Service-Account-Issuer öffentlich anbieten.
+7. **Server, die selbst beitreten, per OIDC-Federation.** Gebaut: Vertrauensregeln (`mk trust`), `POST /v1/joins`, `join` in `connector.json`, JWKS und Discovery je Netzwerk (`/n/<netzwerk>`). Offen: Labels aus Regel und Umgebung, Rechte für `mk trust` statt Dev-Token (kommt mit A4), Instanz-Tokens im SDK signieren, Schlüssel des Netzwerks.
 8. **Akua-Paket mit der Minekube-Runtime.** Startpunkt ist `akua-paper-server/` im Skill (`references/production.md`), erweitert um Runtime-JAR und Beitritt per Token. Das Hosting-Kapitel der Docs zeigt es.
 
 ### C. Spieler zuerst (Story 1)

@@ -211,6 +211,21 @@
         "$ref": "#/definitions/Instance"
       }
     },
+    "JoinRequest": {
+      "type": "object",
+      "properties": {
+        "network": {
+          "$ref": "#/definitions/NetworkName"
+        },
+        "token": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "network",
+        "token"
+      ]
+    },
     "Labels": {
       "type": "object",
       "additionalProperties": {

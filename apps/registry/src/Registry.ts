@@ -6,14 +6,19 @@ import {
   FromConnector,
   FromRegistry,
   type Instance,
+  JoinRequest,
+  NetworkName,
   type Peers,
   proof,
   proofHeaders,
   RelayInfo,
   type Route,
+  type TrustRule,
+  TrustRequest,
 } from "@minekube/network/Registry";
 import { Config, Effect, Redacted, Schema } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as Identity from "./Identity.ts";
 import * as Instances from "./Instances.ts";
 
 // The registry: which instance belongs to which network, and how to reach the instances of a network.
@@ -209,6 +214,15 @@ export class Network extends Cloudflare.DurableObject<Network>()(
             }
           }),
 
+        /** The rules by which tokens of other issuers let a key in ([`Identity.trusted`]). */
+        rules: () => Effect.map(storage.list<TrustRule>({ prefix: "trust:" }), (rules) => [...rules.values()]),
+
+        /** Adds a rule, replacing the one for the same issuer and subject. */
+        trust: (rule: TrustRule) => storage.put(`trust:${rule.issuer} ${rule.subject}`, rule),
+
+        /** Removes the rule for `issuer` and `subject`; whether there was one. */
+        distrust: (issuer: string, subject: string) => storage.delete(`trust:${issuer} ${subject}`),
+
         /** The ids of the network's instances, which may open streams to each other. */
         members: () => Effect.map(storage.list({ prefix: "instance:" }), (stored) => [...stored.keys()].map((key) => key.slice("instance:".length))),
 
@@ -261,6 +275,10 @@ const bearer = (request: HttpServerRequest.HttpServerRequest, token: Redacted.Re
 
 const text = (status: number, body: string) => HttpServerResponse.text(body, { status });
 
+/** `/n/<network>/<rest>`: a network's OpenID issuer. */
+const issuerPath = /^\/n\/([^/]+)\/(\.well-known\/openid-configuration|jwks)$/u;
+const isNetworkName = Schema.is(NetworkName);
+
 const selectorOf = (url: URL) => LabelSelector.parse(url.searchParams.get("selector") ?? "");
 
 /**
@@ -271,6 +289,10 @@ const selectorOf = (url: URL) => LabelSelector.parse(url.searchParams.get("selec
  * - `GET /v1/select?selector=…`, `GET /v1/peers`: for instances, within their own network.
  * - `GET /v1/route?host=…[&default=…]`, `POST /v1/relays`: for relays.
  * - `POST /v1/claims`, `POST /v1/admissions`, `GET /v1/instances?network=…[&selector=…]`: for `mk`.
+ * - `POST /v1/joins`: an instance shows a token another issuer gave it, and a trust rule lets its key in.
+ * - `POST`, `GET`, `DELETE /v1/trust`: a network's trust rules, for `mk trust`.
+ * - `GET /n/<network>/.well-known/openid-configuration`, `GET /n/<network>/jwks`: the network as an
+ *   OpenID issuer, for anyone: its key set holds its instances' keys.
  */
 export default class Registry extends Cloudflare.Worker<Registry>()(
   "Registry",
@@ -307,6 +329,17 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
         const request = yield* HttpServerRequest.HttpServerRequest;
         const url = new URL(request.url, "http://registry");
         const route = `${request.method} ${url.pathname}`;
+
+        const issued = request.method === "GET" ? issuerPath.exec(url.pathname) : null;
+        if (issued !== null) {
+          const network = issued[1]!;
+          if (!isNetworkName(network)) return text(404, "Not found");
+          if (issued[2] === "jwks") {
+            const members = yield* networks.getByName(network).members();
+            return HttpServerResponse.jsonUnsafe({ keys: members.map(Identity.memberKey) }, { headers: { "cache-control": "max-age=60" } });
+          }
+          return HttpServerResponse.jsonUnsafe(Identity.discovery(Identity.issuerOf(new URL(request.originalUrl).origin, network)), { headers: { "cache-control": "max-age=3600" } });
+        }
 
         if (route === "GET /v1/connect") {
           if (request.headers.upgrade?.toLowerCase() !== "websocket") return text(426, "Expected a WebSocket");
@@ -366,6 +399,37 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
           const result = yield* directory().admit(admission.success.id, admission.success.network);
           yield* moved(result);
           return HttpServerResponse.jsonUnsafe({ id: result.id, network: result.network });
+        }
+
+        if (route === "POST /v1/joins") {
+          const id = yield* instanceOf(request);
+          if (id === undefined) return text(401, "Sign the request with the instance key");
+          const join = yield* Effect.result(HttpServerRequest.schemaBodyJson(JoinRequest));
+          if (join._tag === "Failure") return text(400, String(join.failure));
+          const rules = yield* networks.getByName(join.success.network).rules();
+          const trusted = yield* Effect.result(Identity.trusted(join.success.token, rules));
+          if (trusted._tag === "Failure") return text(403, `Not let into ${join.success.network}: ${trusted.failure.reason}`);
+          const result = yield* directory().admit(id, join.success.network);
+          yield* moved(result);
+          return HttpServerResponse.jsonUnsafe({ id: result.id, network: result.network });
+        }
+
+        if (url.pathname === "/v1/trust") {
+          if (!bearer(request, devToken)) return text(401, "Needs the dev token");
+          if (request.method === "POST") {
+            const trust = yield* Effect.result(HttpServerRequest.schemaBodyJson(TrustRequest));
+            if (trust._tag === "Failure") return text(400, String(trust.failure));
+            yield* networks.getByName(trust.success.network).trust(trust.success.rule);
+            return HttpServerResponse.empty({ status: 204 });
+          }
+          const network = url.searchParams.get("network") ?? "";
+          if (!isNetworkName(network)) return text(400, "Name a network");
+          if (request.method === "GET") return HttpServerResponse.jsonUnsafe(yield* networks.getByName(network).rules());
+          if (request.method === "DELETE") {
+            const removed = yield* networks.getByName(network).distrust(url.searchParams.get("issuer") ?? "", url.searchParams.get("subject") ?? "");
+            return removed ? HttpServerResponse.empty({ status: 204 }) : text(404, "No such rule");
+          }
+          return text(405, "Use POST, GET or DELETE");
         }
 
         if (route === "GET /v1/instances") {
