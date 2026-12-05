@@ -1,0 +1,10 @@
+{
+  "id": "minekube-network",
+  "name": "Minekube Network",
+  "version": "0.1.0",
+  "description": "Hosts network bundles: Effect TypeScript against Velocity's API, hot-swapped while players stay connected.",
+  "url": "https://minekube.com",
+  "authors": ["Minekube"],
+  "main": "com.minekube.network.runtime.MinekubeNetworkPlugin",
+  "dependencies": []
+}
