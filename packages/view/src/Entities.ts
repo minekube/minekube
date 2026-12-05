@@ -56,7 +56,7 @@ const faceBytes = 23 * 4;
 
 /** An item's or block model's quads, by render type and sprite. */
 interface Mesh {
-  readonly groups: ReadonlyArray<{ readonly renderType: number; readonly sprite: string; readonly tintIndex: number; readonly emission: number; readonly faces: Float32Array }>;
+  readonly groups: ReadonlyArray<{ readonly renderType: number; readonly sprite: string; readonly tintIndex: number; readonly emission: number; readonly color?: number; readonly faces: Float32Array }>;
 }
 
 /** `mesh` ready to draw, or undefined when its quads name a render type this stream did not define. */
@@ -240,7 +240,8 @@ const compile = (model: Model, submit: World.Submit, offset: readonly [number, n
 const compileQuads = (group: Mesh["groups"][number], submit: World.MeshSubmit, offset: readonly [number, number, number], out: Writer) => {
   const matrix = submit.pose, normal = submit.normal;
   const index = group.tintIndex;
-  const color = (index >= 0 && index < submit.tints.length ? multiply(submit.tint, submit.tints[index]!) : submit.tint) >>> 0;
+  const tinted = index >= 0 && index < submit.tints.length ? multiply(submit.tint, submit.tints[index]!) : submit.tint;
+  const color = (group.color === undefined ? tinted : multiply(group.color, tinted)) >>> 0;
   const light = withEmission(submit.light, group.emission);
   const faces = group.faces;
   for (let at = 0; at < faces.length; at += 23) {
@@ -318,7 +319,8 @@ export const make = Effect.fn("Entities.make")(function* (assets: Assets.Assets,
     textures.set(name, undefined);
     loading++;
     run(Assets.texture(assets, name).pipe(
-      Effect.tap((image) => Effect.sync(() => textures.set(name, image))),
+      // Pixels the stream sent in the meantime win over a texture the JAR does not have.
+      Effect.tap((image) => Effect.sync(() => image !== undefined && textures.set(name, image))),
       Effect.ignore,
       Effect.ensuring(Effect.sync(() => loading--)),
     ));
@@ -338,6 +340,21 @@ export const make = Effect.fn("Entities.make")(function* (assets: Assets.Assets,
           const prepared = prepare(model);
           if (prepared === undefined) console.warn(`Entities: model ${models.length} does not hold together; entities using it are not drawn`);
           models.push(prepared);
+        }
+        // Textures the client made come with the frame; the rest from the JAR.
+        for (const made of frame.textures ?? []) {
+          const [x, y, width, height] = made.region ?? [0, 0, made.width, made.height];
+          if (made.pixels.byteLength !== width * height * 4 || x < 0 || y < 0 || x + width > made.width || y + height > made.height) continue;
+          const pixels = new Uint32Array(made.pixels.slice().buffer);
+          if (made.region === undefined) {
+            textures.set(made.name, { width, height, pixels });
+            continue;
+          }
+          // A part of a font page: into a copy of what the page had, so the renderer sees a new image.
+          const before = textures.get(made.name);
+          const page = before !== undefined && before.width === made.width && before.height === made.height ? new Uint32Array(before.pixels) : new Uint32Array(made.width * made.height);
+          for (let row = 0; row < height; row++) page.set(pixels.subarray(row * width, (row + 1) * width), (y + row) * made.width + x);
+          textures.set(made.name, { width: made.width, height: made.height, pixels: page });
         }
         renderTypes.push(...frame.renderTypes);
         for (const renderType of frame.renderTypes) if (renderType.texture !== null && !renderType.texture.includes("/atlas/")) texture(renderType.texture);

@@ -43,6 +43,9 @@ struct Globals {
 @group(0) @binding(4) var lightmapSampler: sampler;
 override cutout: f32 = 0.0;
 override blended: bool = false;
+override text: bool = false;
+override grayscale: bool = false;
+override seeThrough: bool = false;
 
 struct VertexOut {
   @builtin(position) position: vec4f,
@@ -101,7 +104,9 @@ fn linearFog(distance: f32, start: f32, end: f32) -> f32 {
  * The client's `entity.vsh` and `entity.fsh` (with `light.glsl`): the two directional lights of
  * `Lighting`, per face front and back for render types without culling (`PER_FACE_LIGHTING`), the
  * overlay color mixed in (red when hurt), the lightmap at the vertex's light, cutout, fog. The
- * render type's layering transform scales the model-view matrix, as the client's does.
+ * render type's layering transform scales the model-view matrix, as the client's does. With `text`
+ * it is the client's `text.vsh` and `text.fsh` instead: glyph times color times lightmap, cut out
+ * below an alpha of 0.1, without light or fog when seen through walls.
  */
 const entityShader = prepareShader(/* wgsl */ `
 struct Globals {
@@ -130,6 +135,9 @@ override cardinalLighting: bool = true;
 override useOverlay: bool = true;
 override emissive: bool = false;
 override blended: bool = false;
+override text: bool = false;
+override grayscale: bool = false;
+override seeThrough: bool = false;
 
 struct VertexOut {
   @builtin(position) position: vec4f,
@@ -157,7 +165,10 @@ fn mixLight(light: vec2f, color: vec4f) -> vec4f {
   out.sphericalDistance = length(position);
   out.cylindricalDistance = max(length(position.xz), abs(position.y));
   let lit = vec2f(dot(globals.light0, normal.xyz), dot(globals.light1, normal.xyz));
-  if (perFaceLighting) {
+  if (text) {
+    out.back = color;
+    out.front = color;
+  } else if (perFaceLighting) {
     out.back = mixLight(-lit, color);
     out.front = mixLight(lit, color);
   } else if (cardinalLighting) {
@@ -182,14 +193,22 @@ fn linearFog(distance: f32, start: f32, end: f32) -> f32 {
 
 @fragment fn fs_main(in: VertexOut, @builtin(front_facing) facing: bool) -> @location(0) vec4f {
   var color = textureSample(image, imageSampler, in.uv);
-  if (color.a < cutout) { discard; }
-  color *= select(in.back, in.front, facing);
-  if (useOverlay) { color = vec4f(mix(in.overlay.rgb, color.rgb, in.overlay.a), color.a); }
-  if (!emissive) { color *= in.light; }
   let fog = max(
     linearFog(in.sphericalDistance, globals.fogEnvironmentalStart, globals.fogEnvironmentalEnd),
     linearFog(in.cylindricalDistance, globals.fogRenderDistanceStart, globals.fogRenderDistanceEnd),
   );
+  if (text) {
+    if (grayscale) { color = color.rrrr; }
+    color *= in.front;
+    if (!seeThrough) { color *= in.light; }
+    if (color.a < 0.1) { discard; }
+    if (seeThrough) { return color; }
+    return vec4f(mix(color.rgb, globals.fogColor.rgb, fog * globals.fogColor.a), color.a);
+  }
+  if (color.a < cutout) { discard; }
+  color *= select(in.back, in.front, facing);
+  if (useOverlay) { color = vec4f(mix(in.overlay.rgb, color.rgb, in.overlay.a), color.a); }
+  if (!emissive) { color *= in.light; }
   return vec4f(mix(color.rgb, globals.fogColor.rgb, fog * globals.fogColor.a), select(1.0, color.a, blended));
 }
 `, "entity.wgsl");
@@ -440,6 +459,9 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
         useOverlay: !type.flags.includes("NO_OVERLAY"),
         emissive: type.flags.includes("EMISSIVE"),
         blended: blend !== undefined,
+        text: type.shader === "minecraft:core/text",
+        grayscale: type.flags.includes("IS_GRAYSCALE"),
+        seeThrough: type.flags.includes("IS_SEE_THROUGH"),
       },
       ...(blend === undefined ? {} : { blend }),
       set: { globals: entityGlobals, layer, image: image(batch.image), imageSampler, lightmap: lightmapTexture, lightmapSampler },

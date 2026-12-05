@@ -1,7 +1,7 @@
 // The browser draws entities like the client: a real client runs the camera bundle
 // (`camera/camera.ts`) and the screenshot oracle (`oracle/scene.ts`) on the dev server and looks at
 // a pig, a zombie in armor with a sword, an armor stand, a villager, a chest, items on the ground, an
-// item frame and a furnace minecart on the launcher world's grass in
+// item frame, a named furnace minecart, a mannequin with a skin and a sign on the launcher world's grass in
 // daylight. The server's ticks are frozen while it takes the screenshot, so the client draws every
 // entity at the end of a tick, as the camera streams them. Headless Chrome builds the same frame
 // from the stream with `@minekube/view` and draws it twice: whole, and without the entities. Pixels
@@ -45,7 +45,11 @@ const scene = [
   // Tinted by the item: grass by its color map, leather by its dye.
   `summon minecraft:item 50.5 -60 50.5 {${lying},${item("grass_block")}}`,
   `summon minecraft:item 57.5 -60 50.5 {${lying},Item:{id:"minecraft:leather_helmet",count:1,components:{"minecraft:dyed_color":3949738}}}`,
-  `summon minecraft:furnace_minecart 59.5 -60 55.5 {Tags:["view_test"],Rotation:[90f,0f]}`,
+  // A name tag: living entities show theirs only with the HUD, which the screenshot hides.
+  `summon minecraft:furnace_minecart 59.5 -60 55.5 {Tags:["view_test"],Rotation:[90f,0f],CustomName:"Minekube",CustomNameVisible:1b}`,
+  // Notch's skin, from Mojang (the default skin when offline, in both).
+  `summon minecraft:mannequin 49.5 -60 55.5 {${still},profile:{name:"Notch"}}`,
+  'setblock 48 -60 53 minecraft:oak_sign[rotation=8]{front_text:{messages:["Watch",{text:"in the",color:"red"},{text:"browser",bold:true},""]}}',
 ];
 
 test.skipIf(!hasChrome)("the browser draws the client's entities from its stream", () =>
@@ -65,6 +69,7 @@ test.skipIf(!hasChrome)("the browser draws the client's entities from its stream
       yield* send("kill @e[tag=view_test]");
       yield* send("setblock 58 -60 52 minecraft:air");
       yield* send("setblock 56 -60 56 minecraft:air");
+      yield* send("setblock 48 -60 53 minecraft:air");
       // What the killed frame and minecart dropped.
       yield* send("kill @e[type=minecraft:item,x=54,y=-60,z=52,distance=..12]");
     });
