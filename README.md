@@ -72,7 +72,7 @@ Join `localhost:25577` and type `/lobby`. `mk init` and `mk init --network` star
 
 ## Status
 
-Games and networks run locally today, end to end: `mk server --network` starts the registry, a relay, Velocity and two Paper servers, and the client matrix plays them nightly. Staging runs the registry at `registry.staging.minekube.net` and the first public relay at `relay.staging.minekube.net`. Next there is the hub, itself a network on the same SDK as everyone else's. Production and the first release of `mk` come next. [`tasks.md`](tasks.md) has the plan.
+Games and networks run locally today, end to end: `mk server --network` starts the registry, a relay, Velocity and two Paper servers, and the client matrix plays them nightly. Staging runs the registry at `registry.staging.minekube.net`, the first public relay at `relay.staging.minekube.net`, and the hub at `play.staging.minekube.net`: a network like anyone's, a stock Paper server running [`apps/hub`](apps/hub) on the public SDK, joined by its Kubernetes service account. Production and the first release of `mk` come next. [`tasks.md`](tasks.md) has the plan.
 
 ## Repository
 
@@ -81,6 +81,7 @@ Games and networks run locally today, end to end: `mk server --network` starts t
 | [`apps/paper-runtime`](apps/paper-runtime), [`apps/velocity-runtime`](apps/velocity-runtime), [`apps/fabric-runtime`](apps/fabric-runtime) | The runtimes inside Paper, Velocity and the Fabric client (Kotlin, GraalJS), on [`apps/runtime-core`](apps/runtime-core) |
 | [`apps/registry`](apps/registry) | The registry, a Cloudflare Worker with Durable Objects, in Effect |
 | [`apps/relay`](apps/relay) | The relay (Rust): Minecraft in, iroh out, with its own Let's Encrypt certificate |
+| [`apps/hub`](apps/hub) | The Minekube hub, a game on the public SDK |
 | [`apps/web`](apps/web) | The web app with the live view of a world |
 | [`packages/games`](packages/games), [`packages/network`](packages/network), [`packages/client`](packages/client) | The SDKs: `@minekube/games`, `@minekube/network`, `@minekube/client` |
 | [`packages/connector`](packages/connector), [`packages/connect-wire`](packages/connect-wire) | The connector (Rust) inside every server, and the wire it shares with the relay and registry |
