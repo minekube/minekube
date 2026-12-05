@@ -25,7 +25,7 @@ typegen.kotlin.srcDir("../runtime-core/src/typegen/kotlin")
 // The connector (FFM, so Java 22 and newer): its JVM side shared with the Velocity runtime, and the Paper
 // injection. Compiled apart from the Java 21 runtime and loaded only on a JVM that has FFM.
 val connector: SourceSet by sourceSets.creating
-connector.java.srcDirs("../runtime-core/src/connector/java", "src/connector/java")
+connector.kotlin.srcDirs("../runtime-core/src/connector/kotlin", "src/connector/kotlin")
 
 dependencies {
     compileOnly(oldestPaperApi)
@@ -49,6 +49,10 @@ tasks.jar {
 }
 
 tasks.named<JavaCompile>(connector.compileJavaTaskName) { options.release.set(22) }
+tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileConnectorKotlin") {
+    compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_22)
+    compilerOptions.freeCompilerArgs.set(listOf("-Xjdk-release=22"))
+}
 
 apply(from = "../runtime-core/connector.gradle.kts")
 

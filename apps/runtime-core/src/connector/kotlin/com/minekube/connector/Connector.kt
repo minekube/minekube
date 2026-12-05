@@ -1,0 +1,261 @@
+package com.minekube.connector
+
+import io.netty.bootstrap.Bootstrap
+import io.netty.buffer.ByteBuf
+import io.netty.buffer.ByteBufAllocator
+import io.netty.channel.Channel
+import io.netty.channel.ChannelFuture
+import io.netty.channel.ChannelHandlerContext
+import io.netty.channel.ChannelInboundHandlerAdapter
+import io.netty.channel.EventLoopGroup
+import java.lang.foreign.MemorySegment
+import java.lang.foreign.ValueLayout.JAVA_BYTE
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.SocketAddress
+import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
+import java.util.logging.Level
+import java.util.logging.Logger
+
+/**
+ * The connector in this process: the Rust library from `packages/connector`, started from the plugin's
+ * `connector.json`. Each player stream it takes becomes a local Netty connection to `target`, the
+ * platform's [PlayerServerChannel], so the platform sees an ordinary connection with the player's
+ * address. Mechanism only: what the connector does is in its config.
+ */
+class Connector private constructor(
+    private val lib: Native,
+    private val target: SocketAddress,
+    private val group: EventLoopGroup,
+) : AutoCloseable {
+    @Volatile
+    private var handle: MemorySegment = MemorySegment.NULL
+    private val sessions = ConcurrentHashMap<Long, Session>()
+
+    /** The instance id, the connector's public key. */
+    val id: String get() = lib.id(handle)
+
+    /** The loopback port of each server name the config gives a selector. */
+    val servers: Map<String, Int>
+        get() = lib.servers(handle).lines().filter { it.isNotBlank() }.associate { line ->
+            line.substringBeforeLast(' ') to line.substringAfterLast(' ').toInt()
+        }
+
+    val sessionCount: Int get() = sessions.size
+
+    @Synchronized
+    override fun close() {
+        if (current !== this) return
+        lib.stop(handle)
+        current = null
+        sessions.values.toList().forEach(Session::close)
+    }
+
+    /** One player stream and the local channel it is bridged to. */
+    private inner class Session(val id: Long) {
+        private var channel: Channel? = null
+        private var pending: MutableList<ByteBuf>? = mutableListOf()
+        private var closed = false
+
+        /** Bytes from the player; held until the local connection is up. */
+        fun data(bytes: ByteBuf) {
+            val open = synchronized(this) {
+                when {
+                    closed -> null.also { bytes.release() }
+                    channel == null -> null.also { pending!!.add(bytes) }
+                    else -> channel
+                }
+            } ?: return
+            open.writeAndFlush(bytes, open.voidPromise())
+        }
+
+        /** On the channel's event loop, once connected: sends what arrived meanwhile. */
+        fun connected(connected: Channel) {
+            synchronized(this) {
+                if (closed) {
+                    connected.close()
+                    return
+                }
+                pending!!.forEach { connected.write(it, connected.voidPromise()) }
+                pending = null
+                channel = connected
+            }
+            connected.flush()
+        }
+
+        /** The player side ended (or the connector stopped). */
+        fun close() {
+            val open = synchronized(this) {
+                if (closed) return
+                closed = true
+                pending?.forEach(ByteBuf::release)
+                pending = null
+                channel
+            }
+            open?.close()
+        }
+
+        fun writable() {
+            val open = synchronized(this) { channel } ?: return
+            open.eventLoop().execute {
+                open.config().isAutoRead = true
+                open.read()
+            }
+        }
+    }
+
+    /** Bytes the platform sends go to the player; the platform closing ends the session. */
+    private inner class Bridge(private val session: Session) : ChannelInboundHandlerAdapter() {
+        override fun channelRead(ctx: ChannelHandlerContext, message: Any) {
+            val bytes = message as ByteBuf
+            try {
+                val written = lib.write(handle, session.id, MemorySegment.ofBuffer(bytes.nioBuffer()), bytes.readableBytes().toLong())
+                if (written == 0) ctx.channel().config().isAutoRead = false
+            } catch (failure: Throwable) {
+                logger.log(Level.WARNING, "Passing bytes to the connector failed", failure)
+                ctx.close()
+            } finally {
+                bytes.release()
+            }
+        }
+
+        override fun channelWritabilityChanged(ctx: ChannelHandlerContext) {
+            try {
+                lib.pause(handle, session.id, !ctx.channel().isWritable)
+            } catch (failure: Throwable) {
+                logger.log(Level.WARNING, "Backpressure toward the connector failed", failure)
+            }
+            super.channelWritabilityChanged(ctx)
+        }
+
+        override fun channelInactive(ctx: ChannelHandlerContext) {
+            if (sessions.remove(session.id) != null) closeNative(session.id)
+            super.channelInactive(ctx)
+        }
+
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun exceptionCaught(ctx: ChannelHandlerContext, cause: Throwable) {
+            logger.log(Level.FINE, "Connector session ${session.id} failed", cause)
+            ctx.close()
+        }
+    }
+
+    private fun closeNative(id: Long) {
+        try {
+            lib.close(handle, id)
+        } catch (failure: Throwable) {
+            logger.log(Level.WARNING, "Closing a connector session failed", failure)
+        }
+    }
+
+    private fun open(id: Long, client: InetSocketAddress) {
+        val session = Session(id)
+        sessions[id] = session
+        Bootstrap()
+            .group(group)
+            .channelFactory { SessionChannel(client) }
+            .handler(Bridge(session))
+            .connect(target)
+            .addListener { future ->
+                if (future.isSuccess) {
+                    session.connected((future as ChannelFuture).channel())
+                } else {
+                    logger.warning("Connecting a player to the server failed: ${future.cause()}")
+                    session.close()
+                    if (sessions.remove(id) != null) closeNative(id)
+                }
+            }
+    }
+
+    companion object {
+        /** Set while a connector runs; the native callbacks go here. One per process. */
+        @Volatile
+        private var current: Connector? = null
+
+        @Volatile
+        private var logger: Logger = Logger.getLogger("MinekubeConnector")
+
+        /**
+         * Starts the connector with `config` (the contents of `connector.json`), keeping its key and native
+         * library in `directory`, and connecting every player stream to `target` with a local channel on
+         * `group`, which the caller owns.
+         */
+        @JvmStatic
+        @Synchronized
+        fun start(directory: Path, config: String, target: SocketAddress, group: EventLoopGroup, log: Logger): Connector {
+            check(current == null) { "A connector already runs in this process" }
+            logger = log
+            val lib = Native.load(directory)
+            val connector = Connector(lib, target, group)
+            current = connector
+            try {
+                connector.handle = lib.start(config, directory)
+            } catch (failure: RuntimeException) {
+                current = null
+                throw failure
+            }
+            return connector
+        }
+
+        // Native callbacks, on the connector's threads. They must never throw: an exception here ends the JVM.
+
+        @JvmStatic
+        fun onSession(id: Long, ip: MemorySegment, ipLen: Long, port: Short, host: MemorySegment, hostLen: Long) {
+            try {
+                val connector = current ?: return
+                val address = ip.reinterpret(ipLen).toArray(JAVA_BYTE)
+                val inet = InetAddress.getByAddress(if (address.isEmpty()) ByteArray(4) else address)
+                connector.open(id, InetSocketAddress(inet, port.toInt() and 0xffff))
+            } catch (failure: Throwable) {
+                logger.log(Level.WARNING, "Taking a connector session failed", failure)
+            }
+        }
+
+        @JvmStatic
+        fun onData(id: Long, bytes: MemorySegment, len: Long) {
+            try {
+                val session = current?.sessions?.get(id) ?: return
+                val buffer = ByteBufAllocator.DEFAULT.buffer(len.toInt())
+                buffer.writeBytes(bytes.reinterpret(len).asByteBuffer())
+                session.data(buffer)
+            } catch (failure: Throwable) {
+                logger.log(Level.WARNING, "Passing player bytes failed", failure)
+            }
+        }
+
+        @JvmStatic
+        fun onWritable(id: Long) {
+            try {
+                current?.sessions?.get(id)?.writable()
+            } catch (failure: Throwable) {
+                logger.log(Level.WARNING, "Resuming a connector session failed", failure)
+            }
+        }
+
+        @JvmStatic
+        fun onClosed(id: Long, reason: MemorySegment, len: Long) {
+            try {
+                current?.sessions?.remove(id)?.close()
+            } catch (failure: Throwable) {
+                logger.log(Level.WARNING, "Closing a connector session failed", failure)
+            }
+        }
+
+        @JvmStatic
+        fun onLog(level: Int, message: MemorySegment, len: Long) {
+            try {
+                val text = String(message.reinterpret(len).toArray(JAVA_BYTE))
+                val severity = when (level) {
+                    1 -> Level.SEVERE
+                    2 -> Level.WARNING
+                    3 -> Level.INFO
+                    else -> Level.FINE
+                }
+                logger.log(severity, "[connector] $text")
+            } catch (_: Throwable) {
+                // Nothing to report it to.
+            }
+        }
+    }
+}

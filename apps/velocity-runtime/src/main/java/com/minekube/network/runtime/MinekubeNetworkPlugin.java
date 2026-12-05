@@ -42,7 +42,11 @@ public final class MinekubeNetworkPlugin {
         .newInstance(this, proxy, dataDirectory);
     // With a `connector.json`, players and backends go through Minekube's connector (see `VelocityConnector`).
     Path config = dataDirectory.resolve("connector.json");
-    if (Files.exists(config)) connector = new com.minekube.network.runtime.connector.VelocityConnector(proxy, dataDirectory, config);
+    if (Files.exists(config)) {
+      connector = (AutoCloseable) Class.forName("com.minekube.network.runtime.connector.VelocityConnector", true, getClass().getClassLoader())
+          .getConstructor(ProxyServer.class, Path.class, Path.class)
+          .newInstance(proxy, dataDirectory, config);
+    }
   }
 
   @Subscribe

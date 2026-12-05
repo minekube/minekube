@@ -16,7 +16,7 @@ val kotlinVersion = "2.4.10"
 sourceSets.main {
     kotlin.srcDir("../runtime-core/src/main/kotlin")
     // The connector's JVM side, shared with the Paper runtime.
-    java.srcDir("../runtime-core/src/connector/java")
+    kotlin.srcDir("../runtime-core/src/connector/kotlin")
 }
 
 val typegen: SourceSet by sourceSets.creating
