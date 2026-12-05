@@ -7,8 +7,8 @@ repositories {
     maven("https://repo.papermc.io/repository/maven-public/")
 }
 
-val paperVersion: String by project
-val paperBuild: String by project
+val paperVersion = providers.gradleProperty("paperVersion").get()
+val paperBuild = providers.gradleProperty("paperBuild").get()
 // Types are generated from the pinned Paper build; the runtime compiles against the oldest Paper it supports,
 // so using API newer servers alone have fails the build.
 val paperApi = "io.papermc.paper:paper-api:$paperVersion.build.$paperBuild-stable"
@@ -19,12 +19,12 @@ val kotlinVersion = "2.4.10"
 // Bundle hosting shared with the Fabric client runtime.
 sourceSets.main { kotlin.srcDir("../runtime-core/src/main/kotlin") }
 
-val typegen: SourceSet by sourceSets.creating
+val typegen: SourceSet = sourceSets.create("typegen")
 typegen.kotlin.srcDir("../runtime-core/src/typegen/kotlin")
 
 // The connector (FFM, so Java 22 and newer): its JVM side shared with the Velocity runtime, and the Paper
 // injection. Compiled apart from the Java 21 runtime and loaded only on a JVM that has FFM.
-val connector: SourceSet by sourceSets.creating
+val connector: SourceSet = sourceSets.create("connector")
 connector.kotlin.srcDirs("../runtime-core/src/connector/kotlin", "src/connector/kotlin")
 
 dependencies {
@@ -92,3 +92,6 @@ tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileTypegenKotl
     compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_25)
     compilerOptions.freeCompilerArgs.set(listOf("-Xjdk-release=25"))
 }
+
+// generateTypes writes interfaces.txt into the resources: in a build that runs both, copy them afterwards.
+tasks.processResources { mustRunAfter("generateTypes") }

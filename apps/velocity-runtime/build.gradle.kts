@@ -7,7 +7,7 @@ repositories {
     maven("https://repo.papermc.io/repository/maven-public/")
 }
 
-val velocityVersion: String by project
+val velocityVersion = providers.gradleProperty("velocityVersion").get()
 val velocityApi = "com.velocitypowered:velocity-api:$velocityVersion"
 val graalVersion = "25.0.5"
 val kotlinVersion = "2.4.10"
@@ -19,12 +19,12 @@ sourceSets.main {
     kotlin.srcDir("../runtime-core/src/connector/kotlin")
 }
 
-val typegen: SourceSet by sourceSets.creating
+val typegen: SourceSet = sourceSets.create("typegen")
 typegen.kotlin.srcDir("../runtime-core/src/typegen/kotlin")
 
 // Velocity loads a plugin from its one jar and has no library loading: these jars ship inside it, under
 // `libraries/`, and the plugin puts them on its class path before the runtime loads (see `MinekubeNetworkPlugin`).
-val bundled: Configuration by configurations.creating
+val bundled: Configuration = configurations.create("bundled")
 
 dependencies {
     compileOnly(velocityApi)
@@ -102,3 +102,6 @@ tasks.test {
     jvmArgs("--enable-native-access=ALL-UNNAMED")
     testLogging { events("failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
+
+// generateTypes writes interfaces.txt into the resources: in a build that runs both, copy them afterwards.
+tasks.processResources { mustRunAfter("generateTypes") }

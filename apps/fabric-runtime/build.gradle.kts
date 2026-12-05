@@ -74,3 +74,6 @@ tasks.register<JavaExec>("generateTypes") {
     outputs.file(typesOutput)
     outputs.file(interfacesOutput)
 }
+
+// generateTypes writes interfaces.txt into the resources: in a build that runs both, copy them afterwards.
+tasks.processResources { mustRunAfter("generateTypes") }
