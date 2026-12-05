@@ -88,6 +88,46 @@ const download = Effect.fn("download")(function* (pinned: Pinned, directory: str
   return jarName;
 });
 
+/**
+ * The plugins every dev network backend runs next to the Minekube runtime: ViaVersion and ViaBackwards,
+ * so a client older than the backends (any protocol Velocity serves) can play. On the backends rather than
+ * the proxy: there Via sees the server's state (blocks, inventories, entities) for its translation, as its
+ * authors recommend, while Velocity already speaks every client's protocol itself.
+ */
+const backendPlugins = [
+  {
+    name: "ViaVersion-5.12.3.jar",
+    url: "https://cdn.modrinth.com/data/P1OZGk5p/versions/MBRBVfoZ/ViaVersion-5.12.3.jar",
+    sha512: "9255b7d27e4753b4f1c276136f238cb62f6e72205b84179f9968b1334188f9adb4ed88e7db8f3784008434cfcbaf3ccdacd0bc4267b0c5da7aaa227b4bde65fe",
+  },
+  {
+    name: "ViaBackwards-5.12.3.jar",
+    url: "https://cdn.modrinth.com/data/NpvuJQoq/versions/Z5xofDU6/ViaBackwards-5.12.3.jar",
+    sha512: "b12ab40b131cef51458548bbd462a0c1322c66367749bb667ba869c0c8ccd17ad02633a6374356e420ff4ab7fe04086d865a9ab30fad6091588c988c0108fd7e",
+  },
+] as const;
+
+/** Downloads a pinned plugin into `directory` unless it is there, verified by its SHA-512, and returns its path. */
+const downloadPlugin = Effect.fn("downloadPlugin")(function* (plugin: typeof backendPlugins[number], directory: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const digest = yield* Digest.Digest;
+  const destination = path.join(directory, plugin.name);
+  if (yield* fs.exists(destination)) return destination;
+  const client = (yield* HttpClient.HttpClient).pipe(
+    HttpClient.mapRequest(HttpClientRequest.setHeader("User-Agent", "minekube-cli")),
+    HttpClient.filterStatusOk,
+  );
+  yield* Console.log(`Downloading ${plugin.name}`);
+  const bytes = new Uint8Array(yield* client.get(plugin.url).pipe(Effect.flatMap((response) => response.arrayBuffer)));
+  if ((yield* digest.digestHex(Digest.sha512, bytes)) !== plugin.sha512) {
+    return yield* new ServerSetupFailed({ message: `Checksum mismatch for ${plugin.name}` });
+  }
+  yield* fs.makeDirectory(directory, { recursive: true });
+  yield* fs.writeFile(destination, bytes);
+  return destination;
+});
+
 /** Builds a runtime with Gradle (`apps/<app>`) and returns its plugin jar. */
 const buildRuntime = Effect.fn("buildRuntime")(function* (app: string, jar: string) {
   const path = yield* Path.Path;
@@ -178,10 +218,12 @@ const runNetwork = Effect.fn("runNetwork")(function* (java: string, eula: boolea
   const velocityRuntime = yield* buildRuntime("velocity-runtime", "minekube-velocity-runtime.jar");
   yield* fs.copyFile(velocityRuntime, path.join(proxy, "plugins/minekube-velocity-runtime.jar"));
   const velocityJar = yield* download(yield* pinnedVelocity, proxy);
+  const plugins = yield* Effect.forEach(backendPlugins, (plugin) => downloadPlugin(plugin, path.join(root, "plugins")));
 
   for (const server of network.servers) {
     const directory = path.join(root, server.name);
     const jar = yield* preparePaper(directory, { ...server, motd: `Minekube network ${server.name}`, forwardingSecret: secret }, paperRuntime, eula, root);
+    for (const plugin of plugins) yield* fs.copyFile(plugin, path.join(directory, "plugins", path.basename(plugin)));
     yield* Console.log(`Starting ${server.name} (Paper) in ${directory} on 127.0.0.1:${server.port}, RCON ${server.rconPort}; log in logs/latest.log`);
     yield* Effect.forkScoped(spawner.exitCode(ChildProcess.make(java, ["-Xms256M", "-Xmx512M", "-jar", jar, "--nogui"], {
       cwd: directory, stdin: "ignore", stdout: "ignore", stderr: "ignore",
