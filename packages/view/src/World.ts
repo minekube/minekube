@@ -118,8 +118,29 @@ export type View = typeof View.Type;
  */
 export const Look = Schema.TaggedStruct("Look", { change: Environment.Change });
 
-/** Once a second: the world's game time and time of day. Also says the client is still in a world. */
-export const Tick = Schema.TaggedStruct("Tick", { gameTime: Schema.Number, dayTime: Schema.Number });
+/**
+ * Once a second, and when the game stops or goes on: the world's game time and time of day. Also
+ * says the client is still in a world. `time` is the client's clock in milliseconds at that tick
+ * and `rate` how many game ticks go by a millisecond (0 while the game is frozen), so a browser can
+ * tell the game time in between, as the client draws clouds with it (`gameTicks`).
+ */
+export const Tick = Schema.TaggedStruct("Tick", {
+  gameTime: Schema.Number,
+  dayTime: Schema.Number,
+  time: Schema.optionalKey(Schema.Number),
+  rate: Schema.optionalKey(Schema.Number),
+});
+export type Tick = typeof Tick.Type;
+
+/**
+ * The game time with the part of a tick gone by at client time `time`, from the last `Tick`: as
+ * the client's `gameTime` plus `worldPartialTicks`, which is a whole tick while the game is frozen.
+ * Between two `Tick`s a second apart, it goes on at `rate`.
+ */
+export const gameTicks = (tick: Tick, time: number): number =>
+  tick.rate === undefined || tick.time === undefined ? tick.gameTime
+    : tick.rate === 0 ? tick.gameTime + 1
+    : tick.gameTime + Math.max(0, (time - tick.time) * tick.rate);
 
 /**
  * A part of an entity model (`ModelPart`): its faces and the pose it starts from. Parts come in the

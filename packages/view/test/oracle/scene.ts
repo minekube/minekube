@@ -1,7 +1,7 @@
 import { Client, Jvm, make } from "@minekube/client";
 import { Effect, Schedule } from "effect";
 import { lights } from "../../camera/entities.ts";
-import { sky } from "../../camera/sky.ts";
+import { clouds, sky } from "../../camera/sky.ts";
 
 // A screenshot from the client and everything it drew it with, for `scene.e2e.ts` to draw the same
 // frame in the browser and compare. The test places blocks and the camera through the server, then
@@ -18,6 +18,8 @@ const CloudStatus = Java.type("net.minecraft.client.CloudStatus");
 
 interface Request {
   readonly blocks: ReadonlyArray<{ readonly x: number; readonly y: number; readonly z: number }>;
+  /** The Clouds option for the screenshot: `OFF` unless asked. */
+  readonly clouds?: "OFF" | "FAST" | "FANCY";
 }
 
 const vector3 = (vector: $org.joml.Vector3fc) => [vector.x(), vector.y(), vector.z()];
@@ -33,9 +35,8 @@ export default make(Effect.gen(function* () {
   yield* Jvm.attempt(Files, (files) => files.createDirectories(directory));
   const request = directory.resolve("scene-request.json");
 
-  // The same picture on every machine: no GUI, no view bobbing, no clouds, 70 degrees. FOV effects
-  // stay: the browser takes the projection the client used. No entity shadows: the browser draws
-  // none yet.
+  // The same picture on every machine: no GUI, no view bobbing, no clouds (unless asked), 70
+  // degrees. FOV effects stay: the browser takes the projection the client used.
   const options = minecraft.options;
   if (!minecraft.gui.hud.isHidden()) minecraft.gui.hud.toggle();
   options.bobView().set(false as never);
@@ -47,6 +48,7 @@ export default make(Effect.gen(function* () {
     if (!Files.exists(request)) return yield* Effect.fail("no request yet");
     return JSON.parse(String(yield* Jvm.attempt(Files, (files) => files.readString(request)))) as Request;
   }).pipe(Effect.retry(Schedule.spaced("500 millis")), Effect.orDie);
+  options.cloudStatus().set(CloudStatus.valueOf(asked.clouds ?? "OFF"));
 
   // Every section around drawn, then a few quiet frames for fades and the lightmap to settle.
   yield* Effect.sync(() => minecraft.levelRenderer.hasRenderedAllSections() && minecraft.level !== null).pipe(
@@ -121,6 +123,8 @@ export default make(Effect.gen(function* () {
     lights: lights(level),
     globals: { glintAlpha: minecraft.gameRenderer.gameRenderState().optionsRenderState.glintStrength },
     sky: sky(minecraft),
+    clouds: clouds(minecraft),
+    gameTime: level.getGameTime(),
     blocks,
   };
   const temporary = directory.resolve("scene.json.tmp");

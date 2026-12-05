@@ -29,3 +29,16 @@ export const sky = (minecraft: $net.minecraft.client.Minecraft): Environment.Sky
     darkDisc: overworld && state.shouldRenderDarkDisc,
   };
 };
+
+/** What the client draws clouds from this frame (`LevelRenderer.prepareTranslucents`), and whether it draws any. */
+export const clouds = (minecraft: $net.minecraft.client.Minecraft): Environment.Clouds => {
+  const level = minecraft.gameRenderer.gameRenderState().levelRenderState;
+  const color = level.cloudColor;
+  const status = String(minecraft.options.getCloudStatus().name());
+  return {
+    color: color >>> 0,
+    height: level.cloudHeight,
+    status: (color >>> 24) === 0 ? "OFF" : status,
+    range: minecraft.options.cloudRange().get() as unknown as number,
+  };
+};

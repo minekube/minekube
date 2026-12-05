@@ -1,4 +1,4 @@
-import { Animation, Assets, Atlas, Clock, Entities, Gallery, Renderer, Sky, Terrain, World } from "@minekube/view";
+import { Animation, Assets, Atlas, Clock, Clouds, Entities, Gallery, Renderer, Sky, Terrain, World } from "@minekube/view";
 import { Cause, Effect, Queue, Schedule, Schema, Stream } from "effect";
 import { Socket } from "effect/socket";
 import { FetchHttpClient, HttpClient } from "effect/http";
@@ -81,6 +81,7 @@ const ShowWorld = Mount.makeStream("ShowWorld", { args: { source: Source, fly: S
       yield* say(Status.Loading({ step: "Preparing textures" }));
       const atlas = Atlas.stitch(yield* Gallery.sprites(assets));
       const celestials = yield* Sky.celestials(assets);
+      const cloudImage = yield* Clouds.texture(assets);
       // Eye and entities move on the same clock.
       const clock = Clock.make();
       const terrain = yield* Effect.acquireRelease(
@@ -93,12 +94,15 @@ const ShowWorld = Mount.makeStream("ShowWorld", { args: { source: Source, fly: S
       entities.apply(hello);
       // The client ticks 20 times a second; a quiet stream means it is not in a world.
       let heard = performance.now();
+      // The game time goes on between ticks: clouds drift with it.
+      let tick: World.Tick | undefined;
       // A frame that cannot be applied is skipped: one bad frame does not stop the page.
       yield* Queue.take(frames).pipe(
         Effect.flatMap((frame) =>
           Effect.try(() => {
             heard = performance.now();
             terrain.apply(frame);
+            if (frame._tag === "Tick") tick = frame;
             entities.apply(frame, heard);
             animation.apply(frame);
           }).pipe(Effect.catch((error) => Effect.logWarning(`Skipped a ${frame._tag} frame`, error)))),
@@ -131,6 +135,15 @@ const ShowWorld = Mount.makeStream("ShowWorld", { args: { source: Source, fly: S
         entities: (eye) => entities.batches(eye),
         environment: terrain.environment,
         celestials,
+        ...(cloudImage === undefined ? {} : {
+          clouds: {
+            image: cloudImage,
+            ticks: () => {
+              const time = clock.at(performance.now());
+              return tick === undefined || time === undefined ? undefined : World.gameTicks(tick, time);
+            },
+          },
+        }),
         // Animated textures on the clock of the view and the entities.
         animations: () => {
           const time = clock.at(performance.now());

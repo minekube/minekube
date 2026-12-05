@@ -3,6 +3,7 @@ export * as Assets from "./Assets.ts";
 export * as Atlas from "./Atlas.ts";
 export * as BlockState from "./BlockState.ts";
 export * as Clock from "./Clock.ts";
+export * as Clouds from "./Clouds.ts";
 export * as Entities from "./Entities.ts";
 export * as Environment from "./Environment.ts";
 export * as Gallery from "./Gallery.ts";

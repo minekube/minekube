@@ -76,7 +76,15 @@ export const Sky = Schema.Struct({
 });
 export type Sky = typeof Sky.Type;
 
-export const Environment = Schema.Struct({ lightmap: Lightmap, fog: Fog, shades: Shades, lights: Lights, globals: Globals, sky: Sky });
+/**
+ * What the client draws clouds from (`CloudRenderer.prepare`): their color (0xAARRGGBB, the
+ * `CLOUD_COLOR` attribute), the height of their bottom, the Clouds option (`OFF` where the client
+ * draws none, also with a clear color, `FAST` or `FANCY`) and the Cloud Distance option in chunks.
+ */
+export const Clouds = Schema.Struct({ color: Schema.Number, height: Schema.Number, status: Schema.String, range: Schema.Number });
+export type Clouds = typeof Clouds.Type;
+
+export const Environment = Schema.Struct({ lightmap: Lightmap, fog: Fog, shades: Shades, lights: Lights, globals: Globals, sky: Sky, clouds: Clouds });
 export type Environment = typeof Environment.Type;
 
 /** Only the fields of an environment that changed. */
@@ -87,6 +95,7 @@ export const Change = Schema.Struct({
   lights: Schema.optionalKey(Lights.mapFields(Struct.map(Schema.optionalKey))),
   globals: Schema.optionalKey(Globals.mapFields(Struct.map(Schema.optionalKey))),
   sky: Schema.optionalKey(Sky.mapFields(Struct.map(Schema.optionalKey))),
+  clouds: Schema.optionalKey(Clouds.mapFields(Struct.map(Schema.optionalKey))),
 });
 export type Change = typeof Change.Type;
 
@@ -98,6 +107,7 @@ export const apply = (environment: Environment, change: Change): Environment => 
   lights: { ...environment.lights, ...change.lights },
   globals: { ...environment.globals, ...change.globals },
   sky: { ...environment.sky, ...change.sky },
+  clouds: { ...environment.clouds, ...change.clouds },
 });
 
 /** The fields of `next` that differ from `previous`, everything when there is none. */
@@ -108,7 +118,8 @@ export const change = (previous: Environment | undefined, next: Environment): Ch
   };
   const lightmap = differing(previous?.lightmap, next.lightmap), fog = differing(previous?.fog, next.fog), shades = differing(previous?.shades, next.shades);
   const lights = differing(previous?.lights, next.lights), globals = differing(previous?.globals, next.globals), sky = differing(previous?.sky, next.sky);
-  return { ...(lightmap && { lightmap }), ...(fog && { fog }), ...(shades && { shades }), ...(lights && { lights }), ...(globals && { globals }), ...(sky && { sky }) };
+  const clouds = differing(previous?.clouds, next.clouds);
+  return { ...(lightmap && { lightmap }), ...(fog && { fog }), ...(shades && { shades }), ...(lights && { lights }), ...(globals && { globals }), ...(sky && { sky }), ...(clouds && { clouds }) };
 };
 
 /**
@@ -154,6 +165,8 @@ export const noon: Environment = {
     skyColor: [0.47058823704719543, 0.6549019813537598, 1],
     darkDisc: false,
   },
+  // The client's clouds at noon, but none until a client says it draws them.
+  clouds: { color: 0xccffffff, height: 192.3300018310547, status: "OFF", range: 128 },
 };
 
 const f = Math.fround;

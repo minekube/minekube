@@ -5,7 +5,7 @@ import * as World from "../src/World.ts";
 import * as Animations from "./animations.ts";
 import * as Entities from "./entities.ts";
 import * as Fluids from "./fluids.ts";
-import { sky } from "./sky.ts";
+import { clouds, sky } from "./sky.ts";
 
 // The camera: writes what this client sees as the world stream (`src/World.ts`) to
 // `<game directory>/minekube/world/stream.ndjson`, for the daemon to pass to browsers. Sections go
@@ -170,6 +170,7 @@ export default make(Effect.gen(function* () {
   /** The environment as the browser has it. */
   let shown: Environment.Environment | undefined;
   let ticks = 0;
+  let lastRate: number | undefined;
   /** The world followed: a new one (another dimension, or joining again) starts the stream over. */
   let following: unknown = null;
 
@@ -250,6 +251,7 @@ export default make(Effect.gen(function* () {
       lights: Entities.lights(level),
       globals: { glintAlpha: minecraft.gameRenderer.gameRenderState().optionsRenderState.glintStrength },
       sky: sky(minecraft),
+      clouds: clouds(minecraft),
     };
     // What the browser draws with: the lightmap texels of the block light levels in the sections
     // sent (the flicker of block light changes every tick, but only where there is block light),
@@ -260,7 +262,7 @@ export default make(Effect.gen(function* () {
     // Angles of the sun, moon and stars to a twentieth of a degree: the sun moves less than a pixel.
     const { sunAngle, moonAngle, starAngle, ...skyRest } = environment.sky;
     const angles = [sunAngle, moonAngle, starAngle].map((angle) => Math.round((angle * 180 * 20) / Math.PI));
-    const lookLine = String(texels) + JSON.stringify([environment.fog, environment.shades, environment.lights, environment.globals, skyRest], (_, value) => (typeof value === "number" ? Math.round(value * 255) : value)) + String(angles);
+    const lookLine = String(texels) + JSON.stringify([environment.fog, environment.shades, environment.lights, environment.globals, skyRest, environment.clouds], (_, value) => (typeof value === "number" ? Math.round(value * 255) : value)) + String(angles);
     if (lookLine !== lastLook) {
       lastLook = lookLine;
       write(World.Look.make({ change: Environment.change(shown, environment) }));
@@ -318,7 +320,11 @@ export default make(Effect.gen(function* () {
     wanted = wanted.filter(([x, y, z]) => !sent.has(key(x, y, z)));
     for (const frame of entities.tick(level, camera, Date.now(), (pos) => sent.has(key(pos.getX() >> 4, pos.getY() >> 4, pos.getZ() >> 4)))) write(frame);
     for (const frame of animations.tick(Date.now())) write(frame);
-    if (ticks++ % 20 === 0) write(World.Tick.make({ gameTime: level.getGameTime(), dayTime: level.getOverworldClockTime() }));
+    // The game time, and how fast it goes on: clouds move with it.
+    const tickRate = level.tickRateManager();
+    const rate = tickRate.runsNormally() ? tickRate.tickrate() / 1000 : 0;
+    if (ticks++ % 20 === 0 || rate !== lastRate) write(World.Tick.make({ gameTime: level.getGameTime(), dayTime: level.getOverworldClockTime(), time: Date.now(), rate }));
+    lastRate = rate;
   };
   // Every tick: what changed, then the lines to the file.
   return yield* Effect.gen(function* () {

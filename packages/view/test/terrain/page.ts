@@ -2,6 +2,7 @@ import { Effect, Schema } from "effect";
 import { FetchHttpClient } from "effect/http";
 import * as Animation from "../../src/Animation.ts";
 import * as Assets from "../../src/Assets.ts";
+import * as Clouds from "../../src/Clouds.ts";
 import * as Atlas from "../../src/Atlas.ts";
 import * as Entities from "../../src/Entities.ts";
 import type * as Environment from "../../src/Environment.ts";
@@ -46,8 +47,11 @@ const draw = Effect.gen(function* () {
   // Animated textures where they were then.
   const animation = Animation.make();
   const entities = yield* Entities.make(assets, { note: () => {}, at: () => scene.time }, animation);
+  // The game time when the client took its screenshot, for the clouds.
+  let tick: World.Tick | undefined;
   for (const frame of frames) {
     terrain.apply(frame);
+    if (frame._tag === "Tick" && (frame.time ?? 0) <= scene.time) tick = frame;
     if (frame._tag !== "Animate" || frame.time <= scene.time) animation.apply(frame);
     // The stream goes on after the screenshot; entities keep only the last seconds of it.
     if (frame._tag !== "Entities" || frame.time <= scene.time) entities.apply(frame);
@@ -69,6 +73,7 @@ const draw = Effect.gen(function* () {
     animations: () => (sprite) => animation.at(sprite, scene.time),
     eye: () => scene.camera,
     ...(parts.sky ? { celestials: yield* Sky.celestials(assets) } : {}),
+    ...(parts.sky && tick !== undefined ? { clouds: { image: (yield* Clouds.texture(assets))!, ticks: () => World.gameTicks(tick, scene.time) } } : {}),
     transparent: !parts.sky,
     dpr: 1,
   });
