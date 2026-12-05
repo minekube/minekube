@@ -37,7 +37,7 @@ jobs:
         working-directory: apps/paper-runtime
       - run: ./gradlew build generateTypes
         working-directory: apps/fabric-runtime
-      - run: ./gradlew jar generateTypes
+      - run: ./gradlew jar test generateTypes
         working-directory: apps/velocity-runtime
       - run: bun packages/network/scripts/registry-schema.ts
       - run: git diff --exit-code packages/connect-wire/registry.schema.json packages/paper packages/minecraft packages/velocity apps/paper-runtime/src/main/resources apps/fabric-runtime/src/main/resources apps/velocity-runtime/src/main/resources

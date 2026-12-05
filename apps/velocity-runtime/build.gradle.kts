@@ -73,3 +73,32 @@ tasks.register<JavaExec>("generateTypes") {
     outputs.file(typesOutput)
     outputs.file(interfacesOutput)
 }
+
+// The connector's JVM side against the real native library, with players through a real relay.
+val relayBinary: File = rootProject.file("../../target/release/minekube-relay")
+val buildRelay = tasks.register<Exec>("buildRelay") {
+    workingDir(rootProject.file("../.."))
+    commandLine("cargo", "build", "--release", "--locked", "-p", "relay")
+}
+val connectorPlatform = extra["connectorPlatform"] as String
+val testNatives = tasks.register<Sync>("testNatives") {
+    val build = tasks.named("buildConnector")
+    dependsOn(build)
+    from(build.map { it.outputs.files }) { into("natives/$connectorPlatform") }
+    into(layout.buildDirectory.dir("test-natives"))
+}
+
+dependencies {
+    testImplementation(kotlin("test"))
+    testImplementation("io.netty:netty-transport:4.2.16.Final")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    testRuntimeOnly(files(layout.buildDirectory.dir("test-natives")).builtBy(testNatives))
+}
+
+tasks.test {
+    useJUnitPlatform()
+    dependsOn(buildRelay)
+    systemProperty("minekube.relay", relayBinary.absolutePath)
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+    testLogging { events("failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
+}

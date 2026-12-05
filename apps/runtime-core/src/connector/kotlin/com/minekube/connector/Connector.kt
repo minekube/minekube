@@ -17,6 +17,7 @@ import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.StampedLock
 import java.util.logging.Level
 import java.util.logging.Logger
 
@@ -31,16 +32,18 @@ class Connector private constructor(
     private val target: SocketAddress,
     private val group: EventLoopGroup,
 ) : AutoCloseable {
-    @Volatile
+    // The native connector; NULL once stopped. Every native call holds the read lock and checks it, and
+    // close() takes it away under the write lock before freeing it, so no call ever uses a freed handle.
     private var handle: MemorySegment = MemorySegment.NULL
+    private val calls = StampedLock()
     private val sessions = ConcurrentHashMap<Long, Session>()
 
     /** The instance id, the connector's public key. */
-    val id: String get() = lib.id(handle)
+    val id: String get() = running(lib::id)
 
     /** The loopback port of each server name the config gives a selector. */
     val servers: Map<String, Int>
-        get() = lib.servers(handle).lines().filter { it.isNotBlank() }.associate { line ->
+        get() = running(lib::servers).lines().filter { it.isNotBlank() }.associate { line ->
             line.substringBeforeLast(' ') to line.substringAfterLast(' ').toInt()
         }
 
@@ -49,13 +52,37 @@ class Connector private constructor(
     // Reports the platform's players to the connector, which tells the registry.
     private val reports = Executors.newSingleThreadScheduledExecutor { task -> Thread(task, "Minekube Connector Report").apply { isDaemon = true } }
 
-    @Synchronized
-    override fun close() {
+    /** Calls into the connector with its handle, or answers `stopped` once it stopped. */
+    private inline fun <T> native(stopped: T, call: (MemorySegment) -> T): T {
+        val stamp = calls.readLock()
+        try {
+            val native = handle
+            return if (native == MemorySegment.NULL) stopped else call(native)
+        } finally {
+            calls.unlockRead(stamp)
+        }
+    }
+
+    private fun <T : Any> running(call: (MemorySegment) -> T): T = native(null, call) ?: throw IllegalStateException("The connector stopped")
+
+    /**
+     * Stops the connector. Players still connected lose their connection; their local channels close
+     * once the native side is gone, and closing them calls nothing native.
+     */
+    override fun close(): Unit = synchronized(Companion) {
         if (current !== this) return
         reports.shutdownNow()
-        lib.stop(handle)
+        reports.awaitTermination(10, TimeUnit.SECONDS)
+        val stamp = calls.writeLock()
+        val stopping = handle
+        handle = MemorySegment.NULL
+        calls.unlockWrite(stamp)
+        // No callback runs once this returns: the connector's runtime is shut down.
+        lib.stop(stopping)
         current = null
-        sessions.values.toList().forEach(Session::close)
+        val open = sessions.values.toList()
+        sessions.clear()
+        open.forEach(Session::close)
     }
 
     /** One player stream and the local channel it is bridged to. */
@@ -116,7 +143,7 @@ class Connector private constructor(
         override fun channelRead(ctx: ChannelHandlerContext, message: Any) {
             val bytes = message as ByteBuf
             try {
-                val written = lib.write(handle, session.id, MemorySegment.ofBuffer(bytes.nioBuffer()), bytes.readableBytes().toLong())
+                val written = native(-1) { lib.write(it, session.id, MemorySegment.ofBuffer(bytes.nioBuffer()), bytes.readableBytes().toLong()) }
                 if (written == 0) ctx.channel().config().isAutoRead = false
             } catch (failure: Throwable) {
                 logger.log(Level.WARNING, "Passing bytes to the connector failed", failure)
@@ -128,7 +155,7 @@ class Connector private constructor(
 
         override fun channelWritabilityChanged(ctx: ChannelHandlerContext) {
             try {
-                lib.pause(handle, session.id, !ctx.channel().isWritable)
+                native(Unit) { lib.pause(it, session.id, !ctx.channel().isWritable) }
             } catch (failure: Throwable) {
                 logger.log(Level.WARNING, "Backpressure toward the connector failed", failure)
             }
@@ -149,7 +176,7 @@ class Connector private constructor(
 
     private fun closeNative(id: Long) {
         try {
-            lib.close(handle, id)
+            native(Unit) { lib.close(it, id) }
         } catch (failure: Throwable) {
             logger.log(Level.WARNING, "Closing a connector session failed", failure)
         }
@@ -188,8 +215,8 @@ class Connector private constructor(
          * `group`, which the caller owns.
          */
         @JvmStatic
-        @Synchronized
-        fun start(directory: Path, config: String, platform: Platform, target: SocketAddress, group: EventLoopGroup, log: Logger): Connector {
+        fun start(directory: Path, config: String, platform: Platform, target: SocketAddress, group: EventLoopGroup, log: Logger): Connector = synchronized(Companion) {
+            // Under the same lock as close(), so a new connector starts only once the old one is gone.
             check(current == null) { "A connector already runs in this process" }
             logger = log
             val lib = Native.load(directory)
@@ -204,7 +231,7 @@ class Connector private constructor(
             connector.reports.scheduleWithFixedDelay({
                 try {
                     val load = platform.load()
-                    lib.report(connector.handle, load.ready, load.players, load.maxPlayers)
+                    connector.native(Unit) { lib.report(it, load.ready, load.players, load.maxPlayers) }
                 } catch (failure: Exception) {
                     logger.log(Level.FINE, "Reading the platform's players failed", failure)
                 }

@@ -9,6 +9,9 @@ val arch = System.getProperty("os.arch").lowercase().let { if (it == "amd64" || 
 val library: File = repository.resolve("target/release/" + System.mapLibraryName("minekube_connector"))
 val prebuilt: File? = providers.gradleProperty("connectorNatives").orNull?.let { file(it) }
 
+// The folder under `natives/` for this machine, for tests that load the library from the class path.
+extra["connectorPlatform"] = "$os-$arch"
+
 val buildConnector = tasks.register<Exec>("buildConnector") {
     onlyIf { prebuilt == null }
     workingDir(repository)
