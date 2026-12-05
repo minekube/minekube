@@ -4,8 +4,8 @@
 //! from those threads; they must copy what they need and return. No call here lets a panic cross the
 //! boundary: each catches it and reports a failure instead.
 //!
-//! Errors are written as UTF-8 into a buffer the caller passes (`error`, `error_capacity`) and signalled
-//! by the return value.
+//! Errors are written as UTF-8 and NUL-terminated into a buffer the caller passes (`error`,
+//! `error_capacity`), cut between characters to fit, and signalled by the return value.
 
 use std::{
     ffi::c_void,
@@ -108,11 +108,12 @@ fn report(error: impl std::fmt::Display, buffer: *mut u8, capacity: usize) {
     if buffer.is_null() || capacity == 0 {
         return;
     }
+    // Room for the NUL the JVM reads up to, and never half a character.
     let text = error.to_string();
-    let len = text.len().min(capacity);
-    unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), buffer, len) };
-    if len < capacity {
-        unsafe { *buffer.add(len) = 0 };
+    let len = text.floor_char_boundary(capacity - 1);
+    unsafe {
+        std::ptr::copy_nonoverlapping(text.as_ptr(), buffer, len);
+        *buffer.add(len) = 0;
     }
 }
 
@@ -325,4 +326,31 @@ pub unsafe extern "C" fn mk_report(handle: *mut c_void, ready: i32, players: i32
             })
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::report;
+
+    fn reported(text: &str, capacity: usize) -> Vec<u8> {
+        let mut buffer = vec![0xff; capacity];
+        report(text, buffer.as_mut_ptr(), capacity);
+        buffer
+    }
+
+    #[test]
+    fn errors_always_end_in_nul() {
+        assert_eq!(reported("broken", 16)[..7], *b"broken\0");
+        assert_eq!(reported("broken", 4), b"bro\0");
+        assert_eq!(reported("broken", 1), b"\0");
+    }
+
+    #[test]
+    fn errors_are_cut_between_characters() {
+        // "ü" is two bytes; the cut falls inside it and moves before it.
+        let buffer = reported("grün", 4);
+        assert_eq!(buffer, b"gr\0\xff");
+        let text = std::ffi::CStr::from_bytes_until_nul(&buffer).unwrap();
+        assert_eq!(text.to_str().unwrap(), "gr");
+    }
 }
