@@ -5,3 +5,4 @@ export * as Supervisor from "./Supervisor.ts";
 export * as Tree from "./Tree.ts";
 export * as Jvm from "./Jvm.ts";
 export { currentHost, type Host, type Subscription } from "./host.ts";
+export * as Values from "./Values.ts";
