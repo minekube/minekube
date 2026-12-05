@@ -6,6 +6,7 @@ import * as Atlas from "../../src/Atlas.ts";
 import * as Entities from "../../src/Entities.ts";
 import type * as Environment from "../../src/Environment.ts";
 import * as Gallery from "../../src/Gallery.ts";
+import * as Mesher from "../../src/Mesher.ts";
 import * as Renderer from "../../src/Renderer.ts";
 import * as Sky from "../../src/Sky.ts";
 import * as Terrain from "../../src/Terrain.ts";
@@ -18,6 +19,7 @@ import * as Zip from "../../src/Zip.ts";
 // screenshot, under its sky; `/draw.json` may leave out the terrain, the entities or the sky (then
 // on a transparent background).
 // Sets the title to "drawn" (or the error) when the frame is on screen.
+// The same script meshes in workers (`Mesher.serve`), as `/watch` does.
 
 interface Scene extends Environment.Environment {
   /** The client's clock when it took the screenshot. */
@@ -36,7 +38,10 @@ const draw = Effect.gen(function* () {
   const jar = new Uint8Array(yield* Effect.promise(() => fetch("/26.3.jar").then((response) => response.arrayBuffer())));
   const assets = yield* Assets.read(yield* Zip.open(jar), "26.3");
   const atlas = Atlas.stitch(yield* Gallery.sprites(assets));
-  const terrain = Terrain.make(assets, atlas);
+  const terrain = yield* Effect.acquireRelease(
+    Effect.sync(() => Terrain.make(assets, atlas, { worker: () => new Worker(import.meta.url, { type: "module" }) })),
+    (terrain) => Effect.sync(terrain.close),
+  );
   // Entities as they were when the client took its screenshot.
   // Animated textures where they were then.
   const animation = Animation.make();
@@ -48,6 +53,7 @@ const draw = Effect.gen(function* () {
     if (frame._tag !== "Entities" || frame.time <= scene.time) entities.apply(frame);
   }
   terrain.mesh(scene.camera.position, Number.POSITIVE_INFINITY);
+  while (terrain.stats().waiting > 0) yield* Effect.sleep("20 millis");
   // The entities' textures, read from the JAR as they are first needed.
   entities.batches(scene.camera.position);
   while (entities.stats().loading > 0) yield* Effect.sleep("20 millis");
@@ -68,7 +74,8 @@ const draw = Effect.gen(function* () {
   });
 });
 
-Effect.runFork(draw.pipe(
+if (typeof document === "undefined") Mesher.serve();
+else Effect.runFork(draw.pipe(
   Effect.scoped,
   Effect.provide(FetchHttpClient.layer),
   Effect.catchCause((cause) => Effect.sync(() => (document.title = `failed: ${cause}`))),

@@ -16,14 +16,21 @@ export interface Region {
   readonly height: number;
 }
 
-export interface Atlas {
+/** Where each sprite sits, without the texture: what meshing needs, small enough to hand to a worker. */
+export interface Layout {
   readonly width: number;
   readonly height: number;
-  /** RGBA8 per mip level, level 0 first. */
-  readonly levels: ReadonlyArray<Uint8Array>;
   readonly regions: ReadonlyMap<string, Region>;
   readonly sprites: ReadonlyMap<string, Sprite.Contents>;
 }
+
+export interface Atlas extends Layout {
+  /** RGBA8 per mip level, level 0 first. */
+  readonly levels: ReadonlyArray<Uint8Array>;
+}
+
+/** `atlas` without its texture. */
+export const layout = ({ width, height, regions, sprites }: Layout): Layout => ({ width, height, regions, sprites });
 
 /** The sprite faces show when their texture is missing: the client's magenta and black checkers. */
 export const missing: Sprite.Contents = Sprite.contents("missingno", {
@@ -84,7 +91,7 @@ export const stitch = (sprites: Iterable<Sprite.Contents>, mipLevels = 4): Atlas
 };
 
 /** Where `u`, `v` (0 to 1 within the sprite) land in the atlas (`TextureAtlasSprite.getU`, `getV`). */
-export const uv = (atlas: Atlas, sprite: string, u: number, v: number): readonly [number, number] => {
+export const uv = (atlas: Layout, sprite: string, u: number, v: number): readonly [number, number] => {
   const region = atlas.regions.get(sprite) ?? atlas.regions.get("missingno")!;
   return [(region.x + region.width * u) / atlas.width, (region.y + region.height * v) / atlas.height];
 };

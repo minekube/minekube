@@ -86,7 +86,7 @@ class Builder {
     this.words[at / 2 + 13] = (light >> 16) & 0xff;
   }
 
-  add(placed: Placed, quad: Model.Quad, atlas: Atlas.Atlas) {
+  add(placed: Placed, quad: Model.Quad, atlas: Atlas.Layout) {
     this.grow();
     // The tint multiplied after the shade, as in `putQuadWithTint`.
     const tint = quad.tintIndex < 0 ? -1 : placed.tint(quad.tintIndex);
@@ -105,7 +105,7 @@ class Builder {
   }
 
   /** A fluid face: its corners as the client writes them. */
-  addFluid(quad: Fluid.Quad, atlas: Atlas.Atlas) {
+  addFluid(quad: Fluid.Quad, atlas: Atlas.Layout) {
     this.grow();
     for (let vertex = 0; vertex < 4; vertex++) {
       const [u, v] = Atlas.uv(atlas, quad.sprite, quad.uvs[vertex * 2]!, quad.uvs[vertex * 2 + 1]!);
@@ -147,7 +147,7 @@ export const sorted = (mesh: Mesh, eye: readonly [number, number, number]): Uint
 };
 
 /** Sorts every quad of `placed` and every fluid face into its section layer and writes its vertices. */
-export const build = (atlas: Atlas.Atlas, placed: Iterable<Placed>, fluids: Iterable<Fluid.Quad> = []): Layers => {
+export const build = (atlas: Atlas.Layout, placed: Iterable<Placed>, fluids: Iterable<Fluid.Quad> = []): Layers => {
   const layers = { SOLID: new Builder(), CUTOUT: new Builder(), TRANSLUCENT: new Builder() };
   for (const quad of fluids) layers[quad.layer].addFluid(quad, atlas);
   for (const block of placed) {

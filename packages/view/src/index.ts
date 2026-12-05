@@ -8,6 +8,7 @@ export * as Environment from "./Environment.ts";
 export * as Gallery from "./Gallery.ts";
 export * as Lighter from "./Lighter.ts";
 export * as Mesh from "./Mesh.ts";
+export * as Mesher from "./Mesher.ts";
 export * as Model from "./Model.ts";
 export * as Mojang from "./Mojang.ts";
 export * as Png from "./Png.ts";

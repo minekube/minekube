@@ -17,7 +17,7 @@ const Status = UiSchema.TaggedEnum({
 });
 type Status = typeof Status.Type;
 
-/** Milliseconds of each frame spent meshing sections. */
+/** Milliseconds of each frame spent meshing sections, were there no workers. */
 const budget = 6;
 
 /** The client's view, with its field of view but this canvas's shape. */
@@ -83,7 +83,10 @@ const ShowWorld = Mount.makeStream("ShowWorld", { args: { source: Source, fly: S
       const celestials = yield* Sky.celestials(assets);
       // Eye and entities move on the same clock.
       const clock = Clock.make();
-      const terrain = Terrain.make(assets, atlas, { clock });
+      const terrain = yield* Effect.acquireRelease(
+        Effect.sync(() => Terrain.make(assets, atlas, { clock, worker: () => new Worker(new URL("./Mesher.ts", import.meta.url), { type: "module" }) })),
+        (terrain) => Effect.sync(terrain.close),
+      );
       const animation = Animation.make();
       const entities = yield* Entities.make(assets, clock, animation);
       terrain.apply(hello);

@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./Mesher": "./src/Mesher.ts",
     "./Snapshot": "./src/Snapshot.ts"
   },
   "dependencies": {
