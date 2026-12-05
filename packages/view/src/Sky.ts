@@ -4,6 +4,7 @@ import { type Draw, draw, type Gpu, sampler, texture, uniforms } from "vgpu";
 import * as Assets from "./Assets.ts";
 import type * as Environment from "./Environment.ts";
 import type * as Png from "./Png.ts";
+import * as Random from "./Random.ts";
 
 /**
  * The sky as `SkyRenderer` draws it in the overworld, from what the client says of it
@@ -129,25 +130,9 @@ const sunriseFan = (): Array<Vertex> => {
   return out;
 };
 
-/** The client's `SingleThreadedRandomSource`: Java's linear congruential generator. */
-const random = (seed: bigint) => {
-  let state = (seed ^ 25214903917n) & 281474976710655n;
-  const next = (bits: number) => {
-    state = (state * 25214903917n + 11n) & 281474976710655n;
-    return Number(BigInt.asIntN(32, state >> BigInt(48 - bits)));
-  };
-  return {
-    nextFloat: () => f(next(24) * f(5.9604645e-8)),
-    nextDouble: () => {
-      const upper = next(26), lower = next(27);
-      return (upper * 2 ** 27 + lower) * f(1.110223e-16);
-    },
-  };
-};
-
 /** `buildStars`: 1500 tries at a star on the sphere of radius 100, with the client's seed. */
 const stars = (): Array<Vertex> => {
-  const source = random(10842n);
+  const source = Random.make(10842n);
   const out: Array<Vertex> = [];
   for (let at = 0; at < 1500; at++) {
     const x = f(f(source.nextFloat() * 2) - 1), y = f(f(source.nextFloat() * 2) - 1), z = f(f(source.nextFloat() * 2) - 1);

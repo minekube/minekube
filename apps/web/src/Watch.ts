@@ -1,4 +1,4 @@
-import { Animation, Assets, Atlas, Clock, Clouds, Entities, Gallery, Renderer, Sky, Terrain, World } from "@minekube/view";
+import { Animation, Assets, Atlas, Clock, Clouds, Entities, Gallery, Renderer, Sky, Terrain, Weather, World } from "@minekube/view";
 import { Cause, Effect, Queue, Schedule, Schema, Stream } from "effect";
 import { Socket } from "effect/socket";
 import { FetchHttpClient, HttpClient } from "effect/http";
@@ -82,6 +82,7 @@ const ShowWorld = Mount.makeStream("ShowWorld", { args: { source: Source, fly: S
       const atlas = Atlas.stitch(yield* Gallery.sprites(assets));
       const celestials = yield* Sky.celestials(assets);
       const cloudImage = yield* Clouds.texture(assets);
+      const weatherTextures = yield* Weather.textures(assets);
       // Eye and entities move on the same clock.
       const clock = Clock.make();
       const terrain = yield* Effect.acquireRelease(
@@ -135,15 +136,13 @@ const ShowWorld = Mount.makeStream("ShowWorld", { args: { source: Source, fly: S
         entities: (eye) => entities.batches(eye),
         environment: terrain.environment,
         celestials,
-        ...(cloudImage === undefined ? {} : {
-          clouds: {
-            image: cloudImage,
-            ticks: () => {
-              const time = clock.at(performance.now());
-              return tick === undefined || time === undefined ? undefined : World.gameTicks(tick, time);
-            },
-          },
-        }),
+        // Clouds and weather move with the game time.
+        ticks: () => {
+          const time = clock.at(performance.now());
+          return tick === undefined || time === undefined ? undefined : World.gameTicks(tick, time);
+        },
+        ...(cloudImage === undefined ? {} : { clouds: cloudImage }),
+        ...(weatherTextures === undefined ? {} : { weather: { textures: weatherTextures, state: terrain.weather } }),
         // Animated textures on the clock of the view and the entities.
         animations: () => {
           const time = clock.at(performance.now());

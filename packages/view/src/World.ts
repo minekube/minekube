@@ -362,7 +362,22 @@ export type Entity = typeof Entity.Type;
 export const Entities = Schema.TaggedStruct("Entities", { time: Schema.Number, entities: Schema.Array(Entity), removed: Schema.Array(Schema.String) });
 export type Entities = typeof Entities.Type;
 
-export const Frame = Schema.Union([Hello, States, Section, Unload, View, Look, Tick, Models, Entities, Animations, Animate]);
+/**
+ * Rain and snow around the camera (`WeatherRenderState`), when it changes: how strong (0 when none,
+ * then nothing else is said), the Weather Radius option, and with a change of columns the columns,
+ * 14 bytes each, little-endian, rain before snow as the client lists them: x and z (i32), bottom and
+ * top (i16), the light where the column is sampled (u8: block light in the low four bits, sky light
+ * in the high), and 0 for rain or 1 for snow (u8). How a column moves comes from the game time and
+ * the client's random seed of its position, as `WeatherEffectRenderer` works it out.
+ */
+export const Weather = Schema.TaggedStruct("Weather", {
+  intensity: Schema.Number,
+  radius: Schema.Number,
+  columns: Schema.optionalKey(Schema.Uint8ArrayFromBase64),
+});
+export type Weather = typeof Weather.Type;
+
+export const Frame = Schema.Union([Hello, States, Section, Unload, View, Look, Tick, Models, Entities, Animations, Animate, Weather]);
 export type Frame = typeof Frame.Type;
 
 /** One frame as a line of the stream. */

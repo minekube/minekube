@@ -1,8 +1,8 @@
 /**
  * What a viewer who joins a world stream late needs, kept from the frames so far: the last
  * `Hello`, every `States` and `Models` since, the current version of every section, the light, fog
- * and shades merged from every `Look`, the last `View` and `Tick`, and every entity there is now
- * as one `Entities`. `lines()` replays it as frames of the
+ * and shades merged from every `Look`, the last `View` and `Tick`, every entity there is now
+ * as one `Entities`, and the weather with its last columns. `lines()` replays it as frames of the
  * stream, so a viewer who reads them and then the live frames sees what one who read from the start
  * does. Works on the lines as they travel, reading only what it must of each.
  */
@@ -27,6 +27,7 @@ export const make = (): Snapshot => {
   let tick: string | undefined;
   let animations: string | undefined;
   let animate: string | undefined;
+  let weather: Record<string, unknown> | undefined;
 
   const add = (line: string) => {
     const frame = JSON.parse(line) as {
@@ -38,6 +39,7 @@ export const make = (): Snapshot => {
       readonly time?: number;
       readonly entities?: ReadonlyArray<{ readonly id: string }>;
       readonly removed?: ReadonlyArray<string>;
+      readonly columns?: string;
     };
     switch (frame._tag) {
       case "Hello":
@@ -51,6 +53,7 @@ export const make = (): Snapshot => {
         tick = undefined;
         animations = undefined;
         animate = undefined;
+        weather = undefined;
         return;
       case "States":
         states.push(line);
@@ -84,6 +87,9 @@ export const make = (): Snapshot => {
       case "Animate":
         animate = line;
         return;
+      case "Weather":
+        weather = { ...weather, ...frame };
+        return;
     }
   };
 
@@ -99,6 +105,7 @@ export const make = (): Snapshot => {
       ...(tick === undefined ? [] : [tick]),
       ...(animations === undefined ? [] : [animations]),
       ...(animate === undefined ? [] : [animate]),
+      ...(weather === undefined ? [] : [JSON.stringify(weather)]),
     ];
 
   return { add, lines };

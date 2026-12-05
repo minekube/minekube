@@ -6,6 +6,7 @@ import * as Environment from "./Environment.ts";
 import type * as Mesh from "./Mesh.ts";
 import * as Mesher from "./Mesher.ts";
 import * as Playback from "./Playback.ts";
+import * as Weather from "./Weather.ts";
 import type * as Renderer from "./Renderer.ts";
 import type * as World from "./World.ts";
 
@@ -35,6 +36,8 @@ export interface Terrain {
   readonly view: (now?: number) => Renderer.View | undefined;
   /** Sections received and meshed, and how many wait to be meshed (with those in a worker). */
   readonly stats: () => { readonly sections: number; readonly meshes: number; readonly waiting: number };
+  /** The rain and snow the client last said it draws. */
+  readonly weather: () => Weather.State;
   /** Stops the workers. */
   readonly close: () => void;
 }
@@ -58,6 +61,7 @@ export const make = (assets: Assets.Assets, atlas: Atlas.Atlas, options: Options
   let generation = 0;
   let environment: Environment.Environment = Environment.noon;
   const playback = Playback.make(options.clock);
+  const weather = Weather.follow();
   const mesherOptions = options.ambientOcclusion === undefined ? {} : { ambientOcclusion: options.ambientOcclusion };
   const size = options.workers ?? Math.max(1, Math.min(4, (globalThis.navigator?.hardwareConcurrency ?? 2) - 1));
   const pool = options.worker === undefined ? undefined : Mesher.pool(options.worker, size, assets, Atlas.layout(atlas), mesherOptions);
@@ -84,6 +88,7 @@ export const make = (assets: Assets.Assets, atlas: Atlas.Atlas, options: Options
         meshing.clear();
         generation++;
         playback.clear();
+        weather.clear();
         pool?.clear();
         local?.clear();
         return;
@@ -104,6 +109,9 @@ export const make = (assets: Assets.Assets, atlas: Atlas.Atlas, options: Options
       }
       case "View":
         playback.push(frame, performance.now());
+        return;
+      case "Weather":
+        weather.apply(frame);
         return;
       case "Look": {
         const next = Environment.apply(environment, frame.change);
@@ -178,6 +186,7 @@ export const make = (assets: Assets.Assets, atlas: Atlas.Atlas, options: Options
     environment: () => environment,
     view: (now = performance.now()) => playback.at(now),
     stats: () => ({ sections: sections.size, meshes: placed.size, waiting: dirty.size + meshing.size }),
+    weather: weather.state,
     close: () => pool?.close(),
   };
 };

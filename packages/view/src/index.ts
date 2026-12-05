@@ -19,5 +19,6 @@ export * as Sky from "./Sky.ts";
 export * as Snapshot from "./Snapshot.ts";
 export * as Sprite from "./Sprite.ts";
 export * as Terrain from "./Terrain.ts";
+export * as Weather from "./Weather.ts";
 export * as World from "./World.ts";
 export * as Zip from "./Zip.ts";

@@ -1,7 +1,7 @@
 // The browser draws the sky like the client: a real client runs the camera bundle and the
 // screenshot oracle (`oracle/scene.ts`) on the dev server and looks west over the launcher world at
 // dusk, at the setting sun, its glow and the first stars; up at fancy clouds from below, and down at
-// them from above; with ticks frozen. Headless Chrome draws the same frame from the client's stream
+// them from above; at rain, and at snow in a patch of snowy plains; with ticks frozen. Headless Chrome draws the same frame from the client's stream
 // (`terrain/page.ts`). Every pixel is compared; `.dev/view/<name>-diff.png` shows client, browser
 // and difference side by side. Run with
 // `bun run test:e2e`; needs the dev server, Java 25 and Google Chrome.
@@ -15,8 +15,21 @@ import * as Png from "../src/Png.ts";
 import { client, daemon } from "./client.ts";
 import { browserFrame, compare, encode, hasChrome } from "./frames.ts";
 
-/** The client's screenshot at `time` of day from `place` (`x y z yaw pitch`), and the browser's frame from its stream. */
-const shoot = (name: string, time: number, place: string, clouds: "OFF" | "FAST" | "FANCY") =>
+interface Shot {
+  readonly name: string;
+  /** Time of day. */
+  readonly time: number;
+  /** Where the client looks from: `x y z yaw pitch`. */
+  readonly place: string;
+  readonly clouds?: "OFF" | "FAST" | "FANCY";
+  readonly weather?: "clear" | "rain";
+  /** Commands before, and the commands that undo them. */
+  readonly setup?: ReadonlyArray<string>;
+  readonly undo?: ReadonlyArray<string>;
+}
+
+/** The client's screenshot of `shot`, and the browser's frame from its stream. */
+const shoot = ({ name, time, place, clouds = "OFF", weather = "clear", setup = [], undo = [] }: Shot) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -30,16 +43,19 @@ const shoot = (name: string, time: number, place: string, clouds: "OFF" | "FAST"
     const before = Number(/is at (\d+)/.exec(yield* send("time query day"))?.[1] ?? "1000");
     yield* Effect.addFinalizer(() => Effect.ignore(send(`time set ${before}`)));
     yield* Effect.addFinalizer(() => Effect.ignore(send("tick unfreeze")));
+    yield* Effect.addFinalizer(() => Effect.ignore(send("weather clear")));
+    for (const line of undo) yield* Effect.addFinalizer(() => Effect.ignore(send(line)));
+    for (const line of setup) yield* send(line);
     yield* send("gamemode spectator Sky");
-    yield* send("weather clear");
+    yield* send(`weather ${weather}`);
     yield* send(`time set ${time}`);
     yield* send(`tp Sky ${place}`);
-    yield* Effect.sleep("3 seconds");
+    // Rain sets in over five seconds.
+    yield* Effect.sleep(weather === "clear" ? "3 seconds" : "8 seconds");
     yield* send("tick freeze");
     yield* Effect.sleep("1 second");
     yield* fs.writeFileString(path.join(oracle, "scene-request.json"), JSON.stringify({ blocks: [], clouds }));
     yield* ready("scene.json", "2 minutes");
-    yield* send("tick unfreeze");
     const report = JSON.parse(yield* fs.readFileString(path.join(oracle, "scene.json")));
     const screenshot = yield* Png.decode(yield* fs.readFile(path.join(directory, "screenshots/scene.png")));
 
@@ -55,6 +71,8 @@ const shoot = (name: string, time: number, place: string, clouds: "OFF" | "FAST"
     }).pipe(Effect.retry(Schedule.spaced("3 seconds")), Effect.timeout("2 minutes"));
     const stream = yield* fs.readFileString(file);
     yield* Console.log(`${name}: sky ${JSON.stringify(report.sky)}, clouds ${JSON.stringify(report.clouds)}`);
+    const weatherFrames = stream.split("\n").filter((line) => line.startsWith(`{"_tag":"Weather"`));
+    yield* Console.log(`${name}: ${weatherFrames.length} weather frames, ${weatherFrames.reduce((sum, line) => sum + line.length, 0)} characters`);
 
     const out = `${import.meta.dir}/../../../.dev/view`;
     yield* fs.makeDirectory(`${out}/${name}`, { recursive: true });
@@ -74,7 +92,7 @@ const shoot = (name: string, time: number, place: string, clouds: "OFF" | "FAST"
 
 test.skipIf(!hasChrome)("the browser draws the client's sky at dusk from its stream", () =>
   Effect.runPromise(Effect.gen(function* () {
-    const { report, covered, off, mean } = yield* shoot("sky", 12700, "0.5 -50 0.5 90 -12", "OFF");
+    const { report, covered, off, mean } = yield* shoot({ name: "sky", time: 12700, place: "0.5 -50 0.5 90 -12" });
     expect(report.sky.sunriseColor[3]).toBeGreaterThan(0);
     expect(covered).toBeGreaterThan(1_000_000);
     expect(off / covered).toBeLessThan(0.001);
@@ -84,10 +102,24 @@ test.skipIf(!hasChrome)("the browser draws the client's sky at dusk from its str
 test.skipIf(!hasChrome)("the browser draws the client's fancy clouds from below and above", () =>
   Effect.runPromise(Effect.gen(function* () {
     for (const [name, place] of [["clouds-below", "0.5 150 0.5 30 -35"], ["clouds-above", "0.5 230 0.5 -60 40"]] as const) {
-      const { report, covered, off, mean } = yield* shoot(name, 6000, place, "FANCY");
+      const { report, covered, off, mean } = yield* shoot({ name, time: 6000, place, clouds: "FANCY" });
       expect(report.clouds.status).toBe("FANCY");
       expect(covered).toBeGreaterThan(1_000_000);
       expect(off / covered).toBeLessThan(0.001);
       expect(mean).toBeLessThan(0.1);
     }
   })), 840_000);
+
+const snowy = "fillbiome 48 -64 48 79 -40 79";
+for (const shot of [
+  { name: "rain", time: 6000, place: "0.5 -58 0.5 20 10", weather: "rain" },
+  { name: "snow", time: 6000, place: "63.5 -58 63.5 20 10", weather: "rain", setup: [`${snowy} minecraft:snowy_plains`], undo: [`${snowy} minecraft:plains`, "fill 48 -61 48 79 -55 79 air replace minecraft:snow"] },
+] satisfies ReadonlyArray<Shot>) {
+  test.skipIf(!hasChrome)(`the browser draws the client's ${shot.name}`, () =>
+    Effect.runPromise(Effect.gen(function* () {
+      const { covered, off, mean } = yield* shoot(shot);
+      expect(covered).toBeGreaterThan(1_000_000);
+      expect(off / covered).toBeLessThan(0.001);
+      expect(mean).toBeLessThan(0.1);
+    })), 420_000);
+}

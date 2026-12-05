@@ -11,6 +11,7 @@ import * as Mesher from "../../src/Mesher.ts";
 import * as Renderer from "../../src/Renderer.ts";
 import * as Sky from "../../src/Sky.ts";
 import * as Terrain from "../../src/Terrain.ts";
+import * as Weather from "../../src/Weather.ts";
 import * as World from "../../src/World.ts";
 import * as Zip from "../../src/Zip.ts";
 
@@ -73,7 +74,8 @@ const draw = Effect.gen(function* () {
     animations: () => (sprite) => animation.at(sprite, scene.time),
     eye: () => scene.camera,
     ...(parts.sky ? { celestials: yield* Sky.celestials(assets) } : {}),
-    ...(parts.sky && tick !== undefined ? { clouds: { image: (yield* Clouds.texture(assets))!, ticks: () => World.gameTicks(tick, scene.time) } } : {}),
+    ...(tick === undefined ? {} : { ticks: () => World.gameTicks(tick, scene.time) }),
+    ...(parts.sky ? { clouds: (yield* Clouds.texture(assets))!, weather: { textures: (yield* Weather.textures(assets))!, state: terrain.weather } } : {}),
     transparent: !parts.sky,
     dpr: 1,
   });

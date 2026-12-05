@@ -8,6 +8,7 @@ import * as Entities from "./Entities.ts";
 import * as Environment from "./Environment.ts";
 import * as Mesh from "./Mesh.ts";
 import * as Sky from "./Sky.ts";
+import * as Weather from "./Weather.ts";
 import type * as Png from "./Png.ts";
 import * as Sprite from "./Sprite.ts";
 import type * as World from "./World.ts";
@@ -397,11 +398,12 @@ export interface Scene {
   readonly entities?: (eye: readonly [number, number, number]) => ReadonlyArray<Entities.Batch>;
   /** Where the atlas's animated sprites are this frame; without it, each shows its first frame. */
   readonly animations?: () => ((sprite: Sprite.Contents) => Animation.Phase | undefined);
-  /**
-   * `clouds.png` (`Clouds.texture`) and the client's game time at this frame (`World.gameTicks`),
-   * which the clouds drift with; without them there are none.
-   */
-  readonly clouds?: { readonly image: Png.Image; readonly ticks: () => number | undefined };
+  /** The client's game time at this frame (`World.gameTicks`): clouds and weather move with it; without it there are none. */
+  readonly ticks?: () => number | undefined;
+  /** `clouds.png` (`Clouds.texture`), to draw clouds with. */
+  readonly clouds?: Png.Image;
+  /** `rain.png` and `snow.png` (`Weather.textures`), and the rain and snow to draw now. */
+  readonly weather?: { readonly textures: { readonly rain: Png.Image; readonly snow: Png.Image }; readonly state: () => Weather.State };
   /** The celestial textures (`Sky.celestials`), to draw the sky with; without them there is none. */
   readonly celestials?: ReadonlyMap<string, Png.Image>;
   /** Clear to transparent instead of the fog color, to compare only the blocks. */
@@ -677,7 +679,8 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
   yield* Effect.addFinalizer(() => Effect.sync(() => uploaded.forEach(release)));
 
   const sky = scene.celestials === undefined ? undefined : Sky.make(gpu, scene.celestials);
-  const clouds = scene.clouds === undefined ? undefined : Clouds.make(gpu, scene.clouds.image);
+  const clouds = scene.clouds === undefined ? undefined : Clouds.make(gpu, scene.clouds);
+  const weather = scene.weather === undefined ? undefined : Weather.make(gpu, scene.weather.textures, lightmapTexture, lightmapSampler);
   const fly = typeof eye === "function" ? undefined : yield* controls(canvas, eye);
   let last = performance.now();
   let environment: Environment.Environment | undefined;
@@ -761,8 +764,9 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
     const shownTranslucent = translucent.filter(([placed]) => inView(placed.origin, view.position));
     const clear = scene.transparent ? ([0, 0, 0, 0] as const) : ([fog.color[0], fog.color[1], fog.color[2], 1] as const);
     const skyDraws = sky?.draws(current.sky, fog, view.projection, view.viewRotation) ?? [];
-    const ticks = scene.clouds?.ticks();
+    const ticks = scene.ticks?.();
     const cloudsDraw = ticks === undefined ? undefined : clouds?.draw(current.clouds, fog, view, ticks);
+    const weatherDraws = ticks === undefined || scene.weather === undefined ? [] : (weather?.draws(scene.weather.state(), fog, view, ticks) ?? []);
     frame.pass({ target: screen, clear, clearDepth: 0 }, (pass) => {
       for (const d of skyDraws) pass.draw(d);
       for (const [, { draws }] of shown) if (draws.SOLID) pass.draw(draws.SOLID);
@@ -772,6 +776,7 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
       for (const { batch, draw: d, start } of blendedEntities) pass.draw(d, { indices: batch.quads * 6, baseVertex: start });
       // After everything translucent, as `executeClassicTransparency`.
       if (cloudsDraw !== undefined) pass.draw(cloudsDraw);
+      for (const { draw: d, first, count } of weatherDraws) pass.draw(d, { firstIndex: first * 6, indices: count * 6 });
     });
   });
   yield* Effect.addFinalizer(() => Effect.sync(() => loop.stop()));
