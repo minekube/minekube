@@ -119,15 +119,20 @@ export class Directory extends Cloudflare.DurableObject<Directory>()(
           return response;
         }),
 
+        /** New codes for the instances whose code ran out; then wakes again for the earliest code left. */
         alarm: () =>
           Effect.gen(function* () {
-            for (const socket of yield* state.getWebSockets()) {
+            const waiting = (yield* state.getWebSockets()).flatMap((socket) => {
               const pending = socket.deserializeAttachment<Pending>();
-              if (pending !== null && pending.expiresAt <= Date.now()) {
-                yield* forget(socket);
-                yield* issue(socket, pending.id);
-              }
+              return pending === null ? [] : [{ socket, ...pending }];
+            });
+            const { due, next } = Instances.codesDue(waiting, Date.now());
+            for (const { socket, id } of due) {
+              yield* forget(socket);
+              yield* issue(socket, id);
             }
+            const alarm = yield* storage.getAlarm();
+            if (next !== undefined && (alarm === null || alarm > next)) yield* storage.setAlarm(next);
           }),
 
         webSocketClose: Effect.fn(function* (socket: Cloudflare.WebSocket, code: number, reason: string) {

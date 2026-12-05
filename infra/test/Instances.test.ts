@@ -74,3 +74,19 @@ describe("networkOf", () => {
 test("claim codes avoid look-alike characters", () => {
   for (let n = 0; n < 200; n++) expect(Instances.newCode()).toMatch(/^[A-HJKMNP-Z2-9]{8}$/);
 });
+
+describe("codesDue", () => {
+  const code = (id: string, expiresAt: number) => ({ id, code: id.toUpperCase(), expiresAt });
+
+  test("expired codes are due and the alarm wakes for the earliest one left", () => {
+    expect(Instances.codesDue([code("a", 100), code("b", 300), code("c", 200)], 150)).toEqual({ due: [code("a", 100)], next: 200 });
+  });
+
+  test("when the instance that set the alarm left, the alarm still wakes for the others", () => {
+    expect(Instances.codesDue([code("b", 300)], 100)).toEqual({ due: [], next: 300 });
+  });
+
+  test("nothing waiting, nothing to wake for", () => {
+    expect(Instances.codesDue([], 100)).toEqual({ due: [], next: undefined });
+  });
+});

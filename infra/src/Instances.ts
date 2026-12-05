@@ -71,6 +71,17 @@ export const networkOf = (host: string, domain: string, fallback: string | undef
   return fallback;
 };
 
+/**
+ * What the Directory's alarm does with the codes of the instances waiting now: the expired ones are due
+ * for a new code, and it wakes again for the earliest one left. Whichever instance set the alarm may have
+ * left meanwhile; the others still need it.
+ */
+export const codesDue = <P extends { readonly expiresAt: number }>(pending: ReadonlyArray<P>, now: number) => {
+  const due = pending.filter((code) => code.expiresAt <= now);
+  const left = pending.filter((code) => code.expiresAt > now).map((code) => code.expiresAt);
+  return { due, next: left.length === 0 ? undefined : Math.min(...left) };
+};
+
 /** Claim codes: 8 characters from an alphabet without look-alikes (no 0/O, 1/I/L), about 40 bits. */
 export const newCode = (): string => {
   const alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
