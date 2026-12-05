@@ -312,6 +312,45 @@ Der Proxy macht den Login, reicht den Spielverkehr danach nur durch (entschlüss
 
 Mit dem Minekube-Proxy ist Velocity für neue Netzwerke überflüssig. Netzwerk-Code bleibt in den Runtimes von Paper und Velocity; im Proxy steckt nur Mechanik.
 
+### Den Proxy steuern
+
+Der Proxy bleibt Mechanik; gesteuert wird er auf drei Ebenen, alle in Effect und TypeScript:
+
+| Ebene | Was | Wo der Code läuft | Wann gefragt |
+|---|---|---|---|
+| **Entscheidungen** | Wohin beim Join, wohin aus dem Fallback-Raum, wie lange warten, Warteschlangen, Zugang | Bundle auf Cloudflare (Dynamic Worker, Durable Object) | Nur in diesen Momenten, nie pro Paket; ein Aufruf von wenigen Millisekunden fällt dort nicht auf |
+| **Regeln als Daten** | Timeout des Fallback-Raums, Wartungs-MOTD, Standardziele | Vom Bundle gesetzt, im Proxy gecacht | Der Proxy wendet sie selbst an, auch wenn Cloudflare nicht erreichbar ist |
+| **Pakete** (später, bei Bedarf) | Einzelne Pakete ändern oder beantworten | `workerd` neben dem Proxy | Pro abonniertem Paket |
+
+Skizze, die Namen sind nicht festgelegt:
+
+```ts
+const Fallback = Network.proxy({
+  // Paper ist weg, der Spieler sitzt im Fallback-Raum.
+  backendLost: ({ server }) =>
+    Servers.waitUntilUp(server).pipe(
+      Effect.as(Proxy.reconnect(server)),
+      Effect.timeoutOrElse({ duration: "30 seconds", onTimeout: () => Effect.succeed(Proxy.connect("lobby")) }),
+    ),
+  join: ({ player, hostname }) => Queue.place(player, hostname),
+});
+```
+
+- **Eine Quelle für die API.** Bei Paper und Velocity ist die JAR der Vertrag; beim Proxy gehört die API uns. Ereignisse (`join`, `backendLost`, `kicked`) und Aktionen (`connect`, `reconnect`, `transfer`, `hold`) sind einmal als Effect Schema und RPC-Gruppe beschrieben; daraus entstehen die Rust-Typen (über JSON Schema), sodass keine Seite abweichen kann und Agenten die Typen sehen wie bei Paper.
+- **Kein V8 im Proxy.** Der Proxy soll einige zehn MB klein bleiben; Entscheidungen fallen nur bei Join, Kick und Absturz.
+- **`mk dev`** startet Proxy, Paper und eine lokale Cloudflare-Umgebung (`workerd` mit Worker Loader). Speichern tauscht die Entscheidungslogik, ohne dass der Proxy neu startet oder Spieler die Verbindung verlieren.
+- **Mit Games zusammen:** Ein Game in Paper spricht den Proxy über einen lokalen Kanal mit demselben Schema an, etwa „ich starte gleich neu, halte meine Spieler“. Unsere eigenen Fallback-Regeln sind genau so ein Bundle (Grundsatz 7).
+
+**Warum Effect hier passt, und wo es aufpassen muss.** Was der Proxy von seinem Steuer-Code braucht, ist genau das, was Effect eingebaut hat:
+
+- **Abbruch:** Verlässt ein Spieler den Fallback-Raum, während das Bundle noch wartet, wird die Fiber unterbrochen und räumt auf. Mit Promises bliebe die Entscheidung hängen und würde später für einen Spieler ausgeführt, der weg ist.
+- **Zeitlimits und Rückfall:** Jede Entscheidung hat ein Zeitbudget; läuft es ab, greift die Regel aus den Daten.
+- **Schema als Vertrag** zwischen Rust, Cloudflare und den Runtimes, und RPC, deren Transport ein Layer ist (lokal, Plugin-Kanal, Durable Object).
+- **Testen ohne Warten:** `TestClock` spielt „Paper ist 30 Sekunden weg“ in Millisekunden durch.
+- **Durable Objects und Workflows** sind mit Effect schon die Basis von Wartesaal und Warteschlangen; dieselbe Sprache auf allen Ebenen.
+
+Aufpassen muss die API an zwei Stellen: Sie darf Einsteiger nicht mit Effect-Begriffen erschlagen (ein Handler, der einen einfachen Wert zurückgibt, muss reichen; Effect kommt erst ins Spiel, wenn gewartet, abgebrochen oder Zustand gelesen wird), und die Größe eines Bundles auf Dynamic Workers ist zu messen, weil sie die Kaltstartzeit bestimmt. Eine Steuer-API ohne UI-Komponente (`Network.proxy({...})` statt `Minecraft.component`) genügt; der Proxy hat nichts anzuzeigen.
+
 **Später, wenn Bedarf da ist: Netzwerk-Code im Proxy.** Für Netzwerke, die einzelne Pakete abfangen oder Bedrock und alte Versionen ohne Java-Plugins bedienen wollen, kann der Proxy Bundles in `workerd` hosten. Was der erste Entwurf dafür vorsah und was davon nach der Prüfung bleibt; Skizze, die Namen sind nicht festgelegt:
 
 
@@ -447,7 +486,7 @@ Was oft wechselt, ist damit Code im Bundle oder Daten; was beim Betreiber als Bi
 ## Reihenfolge und Versuche
 
 1. **Velocity-Runtime** (gebaut: Velocity 4.3.1, `lobby-network.e2e.ts`; die Versionsmatrix fehlt noch, der Test nimmt die Client-Version schon als Parameter). `apps/runtime-core` in einem Velocity-Plugin, Typen aus der Velocity-API-JAR mit dem Generator von Paper, `mk dev` mit Velocity vor Paper und Hot Reload. Beweis: `/lobby` und Kick-Behandlung als Bundle, beim Speichern getauscht, während ein echter 26.3-Client verbunden bleibt. Die e2e-Tests laufen von hier an über eine Versionsmatrix mit dem offiziellen Client (siehe [Von Passage gelernt](#von-passage-gelernt)).
-2. **Ein Programm, zwei Betriebsarten: zuerst der Connector mit iroh im Prozess.** Rust-Bibliothek per FFM in der JVM, Netty-Injektion aus `connect-java`. Beweis: Velocity ohne offenen Port ist für einen echten Client über ein Relay erreichbar, und ein Paper-Backend auf einem anderen Host hinter NAT hängt per Schlüssel dran. Gemessen: Latenz, Speicher im Prozess, wie oft ausgehendes UDP gesperrt ist, IP-Wechsel des Endpunkts während des Spiels. Danach im selben Programm die Proxy-Betriebsart: Fallback-Raum über einen Paper-Absturz auf einer VM, Wechsel ohne neuen Login, Paket-Tabellen als Daten, RAM pro Host.
+2. **Ein Programm, zwei Betriebsarten: zuerst der Connector mit iroh im Prozess.** Rust-Bibliothek per FFM in der JVM, Netty-Injektion aus `connect-java`. Beweis: Velocity ohne offenen Port ist für einen echten Client über ein Relay erreichbar, und ein Paper-Backend auf einem anderen Host hinter NAT hängt per Schlüssel dran. Gemessen: Latenz, Speicher im Prozess, wie oft ausgehendes UDP gesperrt ist, IP-Wechsel des Endpunkts während des Spiels. Danach im selben Programm die Proxy-Betriebsart: Fallback-Raum über einen Paper-Absturz auf einer VM, Wechsel ohne neuen Login, Paket-Tabellen als Daten, RAM pro Host. Die Steuer-API des Proxys entsteht von Anfang an aus einer Quelle (siehe [Den Proxy steuern](#den-proxy-steuern)).
 3. **Wartesaal im Relay.** Geplanter Neustart, Aufwecken und Warteschlange; `Transfer` mit signiertem Cookie und Mojang-Prüfung. Wie lange dauert der Wechsel, und wie viel davon ist die Prüfung?
 4. **Bedrock.** Ein Client ab 26.60 verbindet sich per WebRTC mit einem Connector, signalisiert über einen Worker auf Port 443. Matrix: öffentliche IP, Portweiterleitung, typischer Heimrouter, CGNAT, Host ohne UDP mit TURN über TLS. Transfer zwischen zwei Endpunkten mit geteiltem Identitätsschlüssel ohne Nachfrage. Netzwechsel des Bedrock-Spielers.
 5. **iroh im Minekube-Client.** Direkte Verbindung zum Connector, Wechsel von WLAN ins Mobilnetz ohne Disconnect.
