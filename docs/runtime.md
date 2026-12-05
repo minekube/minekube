@@ -68,6 +68,8 @@ Die Runtime unterstützt Paper 1.21 und neuer mit einem einzigen JAR: Sie kompil
 
 GraalJS-Contexts sind single-threaded. JS läuft deshalb nur auf dem Server-Thread. Asynchrone Events wie `AsyncChatEvent` warten bis zu einer Sekunde auf den Server-Thread und laufen dort. Der Handler kann sie damit ganz normal abbrechen.
 
+Dasselbe gilt für jede JS-Funktion und jedes JS-Objekt, das Java als Interface bekommt, auf jeder Plattform (`Callbacks` in `apps/runtime-core`): ein `Runnable` für `runTaskAsynchronously`, ein `BiConsumer` für `CompletableFuture.whenComplete`, ein Brigadier-`Command`. Ruft Java sie auf dem Server-Thread auf, laufen sie sofort. Von einem anderen Thread wird ein Aufruf ohne Rückgabewert eingereiht und kehrt sofort zurück. Ein Aufruf mit Rückgabewert läuft auf dem Server-Thread und wartet bis zu einer Sekunde, danach scheitert er. Der Server-Thread selbst wartet nie, also kein Deadlock. Welche Interfaces das sind, schreibt `generateTypes` mit den Typen. Nicht abgedeckt sind Klassen aus `Java.extend`.
+
 ### Hot Reload
 
 `mk dev` schreibt das Bundle atomar. Die Runtime sieht die neue Datei, evaluiert sie in einem neuen Context und tauscht erst dann. Ein Bundle, das nicht evaluiert, ersetzt die laufende Revision nicht. Beim Tausch schließt die alte Revision ihren Scope. `stop()` kann einen serialisierten Zustand zurückgeben, den die neue Revision als `previousState` bekommt.

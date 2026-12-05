@@ -59,6 +59,8 @@ If a Java type you want in a message has no Schema, report it to Minekube.
 ## Threads and time
 
 - Game code runs only on the server thread. Events Paper fires on another thread (the status ping, async chat, pre-login) wait for the server thread and are skipped, with a warning, if it does not answer within a second.
+- The same holds for any JS function you hand to Java: a `runTaskAsynchronously` task, a `CompletableFuture` callback, a Brigadier command. The runtime runs it on the server thread. Without a result it is queued; with one, the calling thread waits up to a second, then the call fails. So an async task is no way to move work off the tick: JS never runs in parallel.
+- Where a method has overloads for several interfaces (`runTaskAsynchronously(plugin, Runnable)` and `(plugin, Consumer)`), GraalJS cannot tell which one a JS function means. Name the overload: `scheduler["runTaskAsynchronously(org.bukkit.plugin.Plugin,java.lang.Runnable)"](plugin, () => ...)`.
 - `setTimeout` and `setInterval` run on server ticks (50 ms resolution). `setImmediate` and `queueMicrotask` run before control returns to Paper. Effect's `Schedule` and `Effect.sleep` use these.
 - Every handler, Command start, and task the runtime calls is timed; above 10 ms the server logs `<game> <label> took N ms`, with the label's usual time and whether it was a cold first call. Keep work per tick small, and move heavy work out of the tick.
 
