@@ -95,6 +95,30 @@ export const instancesCommand = Command.make("instances", {
 const issuerFlag = Flag.String("issuer").pipe(Flag.withDescription("The token issuer, exactly as its tokens' iss claim says."));
 const subjectFlag = Flag.String("subject").pipe(Flag.withDescription("The subject the rule covers (sub claim)."));
 
+class InvalidLabels extends Data.TaggedError("InvalidLabels")<{ readonly message: string }> {}
+
+/** Labels the registry gives the servers a rule or an invite lets in. */
+const labelsFlag = Flag.String("labels").pipe(
+  Flag.optional,
+  Flag.withDescription("Labels the registry gives each server this lets in, over its own: game=parkour,mode=solo. For selectors, as in mk publish -l."),
+);
+
+/** `--labels` as given, read here so a typo fails before the registry is asked. */
+const labelsOf = (labels: Option.Option<string>) =>
+  Option.match(labels, {
+    onNone: () => Effect.succeed<{ readonly labels?: Record<string, string> }>({}),
+    onSome: (text) =>
+      Effect.forEach(text.split(",").filter((pair) => pair.trim() !== ""), (pair) => {
+        const [key, value, ...rest] = pair.split("=").map((part) => part.trim());
+        return key === undefined || key === "" || value === undefined || rest.length > 0
+          ? Effect.fail(new InvalidLabels({ message: `${pair} is no label: key=value` }))
+          : Effect.succeed([key, value] as const);
+      }).pipe(Effect.map((pairs) => ({ labels: Object.fromEntries(pairs) }))),
+  });
+
+const describeLabels = (labels: Readonly<Record<string, string>> | undefined) =>
+  labels === undefined || Object.keys(labels).length === 0 ? "" : `, labeled ${Object.entries(labels).map(([key, value]) => `${key}=${value}`).join(",")}`;
+
 const addTrust = Command.make("add", {
   network: networkFlag,
   issuer: issuerFlag,
@@ -105,14 +129,16 @@ const addTrust = Command.make("add", {
     Flag.optional,
     Flag.withDescription("The issuer's public key set as a file, for an issuer the registry cannot reach. Otherwise it reads it through the issuer's OpenID discovery."),
   ),
+  labels: labelsFlag,
   registry: registryFlag,
-}, ({ network, issuer, audience, subject, prefix, jwks, registry }) =>
+}, ({ network, issuer, audience, subject, prefix, jwks, labels, registry }) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const keys = jwks._tag === "Some" ? { jwks: yield* Schema.decodeEffect(Schema.fromJsonString(TrustRule.fields.jwks))(yield* fs.readFileString(jwks.value)) } : {};
-    const rule = { issuer, audience, subject, match: prefix ? "prefix" : "exact", ...keys } satisfies TrustRule;
+    const given = yield* labelsOf(labels);
+    const rule = { issuer, audience, subject, match: prefix ? "prefix" : "exact", ...keys, ...given } satisfies TrustRule;
     yield* refused(Effect.flatMap(api(registry), (registry) => registry.admin.trust({ payload: { network, rule } })));
-    yield* Console.log(`${network} lets in servers with a token of ${issuer} for ${audience} whose subject ${prefix ? "starts with" : "is"} ${subject}`);
+    yield* Console.log(`${network} lets in servers with a token of ${issuer} for ${audience} whose subject ${prefix ? "starts with" : "is"} ${subject}${describeLabels(rule.labels)}`);
   })
 ).pipe(Command.withDescription("Let servers join a network with a token their environment gives them (a cluster's service account, a CI job), instead of a claim code."));
 
@@ -122,7 +148,7 @@ const listTrust = Command.make("list", { network: networkFlag, registry: registr
     if (rules.length === 0) return yield* Console.log(`${network} trusts no token issuer`);
     for (const rule of rules) {
       const keys = rule.jwks === undefined ? "keys by discovery" : `${rule.jwks.keys.length === 1 ? "1 key" : `${rule.jwks.keys.length} keys`} given`;
-      yield* Console.log(`${rule.issuer}  aud=${rule.audience}  sub ${rule.match === "prefix" ? "starts with" : "is"} ${rule.subject}  (${keys})`);
+      yield* Console.log(`${rule.issuer}  aud=${rule.audience}  sub ${rule.match === "prefix" ? "starts with" : "is"} ${rule.subject}  (${keys}${describeLabels(rule.labels)})`);
     }
   })
 ).pipe(Command.withDescription("List the token issuers a network trusts."));
@@ -241,14 +267,16 @@ const listNetworks = Command.make("list", { registry: registryFlag }, ({ registr
 const inviteToNetwork = Command.make("invite", {
   name: Argument.String("name").pipe(Argument.withDescription("The network.")),
   hours: Flag.Int("hours").pipe(Flag.withDefault(1), Flag.withDescription("How long the invite works, 1 to 168 hours.")),
+  labels: labelsFlag,
   registry: registryFlag,
-}, ({ name, hours, registry }) =>
+}, ({ name, hours, labels, registry }) =>
   Effect.gen(function* () {
     const client = yield* api(registry);
-    const invite = yield* refused(client.admin.invite({ payload: { network: name, lifetime: Math.min(Math.max(hours, 1), 168) * 3600 } }));
+    const given = yield* labelsOf(labels);
+    const invite = yield* refused(client.admin.invite({ payload: { network: name, lifetime: Math.min(Math.max(hours, 1), 168) * 3600, ...given } }));
     yield* Console.log(invite.token);
     yield* Console.error(
-      `Lets one server into ${invite.network}, once, until ${new Date(invite.expiresAt).toLocaleString()}. Keep it secret until then: ` +
+      `Lets one server into ${invite.network}${describeLabels(given.labels)}, once, until ${new Date(invite.expiresAt).toLocaleString()}. Keep it secret until then: ` +
         `put it in a file the server's connector.json names as join.token, with join.network ${invite.network}.`,
     );
   })

@@ -657,7 +657,7 @@ async fn joins_with_an_invite_once() {
             .http
             .post(format!("{}/v1/invites", registry.url))
             .bearer_auth(registry.admin())
-            .json(&serde_json::json!({ "network": network }))
+            .json(&serde_json::json!({ "network": network, "labels": { "game": "parkour" } }))
             .send()
             .await
             .unwrap();
@@ -679,6 +679,37 @@ async fn joins_with_an_invite_once() {
     let (server, _) = joining(&dir, "server", &registry, &relay, &[], &[], join("server", &token)).await;
     eventually("joining with the invite", async || {
         (server.network().as_deref() == Some(network.as_str())).then_some(())
+    })
+    .await;
+
+    // It has the invite's label, which a revision's selector picks.
+    let labeled = async || -> bool {
+        let instances: Vec<Instance> = registry
+            .http
+            .get(format!("{}/v1/instances?network={network}&selector=game%3Dparkour", registry.url))
+            .bearer_auth(registry.admin())
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        instances.len() == 1
+    };
+    eventually("the invite's label", async || labeled().await.then_some(())).await;
+    let published = registry
+        .http
+        .post(format!("{}/v1/revisions", registry.url))
+        .bearer_auth(registry.admin())
+        .json(&serde_json::json!({ "network": network, "selector": "game=parkour", "bundles": [{ "name": "parkour", "platform": "paper", "source": "export default 3" }] }))
+        .send()
+        .await
+        .unwrap();
+    assert!(published.status().is_success());
+    eventually("the parkour bundle", async || {
+        std::fs::read_to_string(dir.join("server-bundles/parkour.js"))
+            .ok()
+            .filter(|source| source == "export default 3")
     })
     .await;
 

@@ -292,7 +292,7 @@ Die Probe, ob die Primitive reichen: Whitelist, Bans, „nur Spieler aus dem Hub
 - **Spieler-Tokens, später.** Nach der Anmeldung per Join stellt das Netzwerk mit seinem eigenen Schlüssel Tokens mit der Minecraft-UUID als `sub` aus. So bekommt die Website, der Shop oder das Forum eines Netzwerks „Mit unserem Server anmelden“, mit demselben Ablauf wie `mk login`.
 - **Gebaut mit** `effect/jose`: `Jwt` und `Jws` zum Signieren und Prüfen, `Jwks.makeRemote` für fremde Issuer, mit Cache und ohne Anfrage pro unbekannter `kid`.
 
-Die Rechte bleiben dabei Primitive. Labels in einer Vertrauensregel sagen, wie eine Instanz gefunden wird, nicht was sie darf. Was ein Netzwerk mit einem geprüften Token anfängt, entscheidet sein Routing.
+Die Rechte bleiben dabei Primitive. Labels in einer Vertrauensregel sagen, wie eine Instanz gefunden wird, nicht was sie darf: `mk trust add --labels game=parkour` und `mk network invite --labels …` geben jeder Instanz, die damit beitritt, diese Labels von der Registry, über ihren eigenen und unter denen der Registry (`minekube.com/…`). So wählt ein Betreiber an einer Stelle, welche Server eine Revision bekommen (`mk publish -l game=parkour`), statt in jeder `connector.json`. Was ein Netzwerk mit einem geprüften Token anfängt, entscheidet sein Routing.
 
 ### Konten
 

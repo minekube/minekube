@@ -80,6 +80,7 @@ const networkHeader = "x-minekube-network";
 interface StoredInvite {
   readonly network: string;
   readonly expiresAt: number;
+  readonly labels?: Readonly<Record<string, string>>;
 }
 
 /** How long an invite works when `mk network invite` names no time. */
@@ -159,14 +160,14 @@ export class Directory extends Cloudflare.DurableObject<Directory>()(
             return yield* admit(pending.id, network);
           }),
 
-        /** Keeps an invite to `network` by its token's digest, and forgets those that ran out. */
-        invite: (digest: string, network: string, expiresAt: number) =>
+        /** Keeps an invite by its token's digest, and forgets those that ran out. */
+        invite: (digest: string, invite: StoredInvite) =>
           Effect.gen(function* () {
             const now = Date.now();
             for (const [key, invite] of yield* storage.list<StoredInvite>({ prefix: "invite:" })) {
               if (invite.expiresAt <= now) yield* storage.delete(key);
             }
-            yield* storage.put(`invite:${digest}`, { network, expiresAt } satisfies StoredInvite);
+            yield* storage.put(`invite:${digest}`, invite);
           }),
 
         /** Puts `id` into `network` with the invite whose token has `digest`, which is gone then. */
@@ -175,7 +176,7 @@ export class Directory extends Cloudflare.DurableObject<Directory>()(
             const invite = yield* storage.get<StoredInvite>(`invite:${digest}`);
             if (invite === undefined || invite.network !== network || invite.expiresAt <= Date.now()) return { _tag: "UnknownInvite" as const };
             yield* storage.delete(`invite:${digest}`);
-            return yield* admit(id, network);
+            return { ...yield* admit(id, network), labels: invite.labels ?? {} };
           }),
 
         /** Puts the key `id` into `network`, whether or not its instance waits now. */
@@ -242,7 +243,8 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         const relays = (yield* storage.get<ReadonlyArray<RelayInfo>>("relays")) ?? [];
         const connected = new Set((yield* state.getWebSockets()).flatMap((socket) => socket.deserializeAttachment<string>() ?? []));
         const now = Date.now();
-        return [...stored.values()].map((instance) => Instances.view(instance, connected.has(instance.id), now, relays));
+        const granted = yield* storage.list<Readonly<Record<string, string>>>({ prefix: "granted:" });
+        return [...stored.values()].map((instance) => Instances.view(instance, connected.has(instance.id), now, relays, granted.get(`granted:${instance.id}`)));
       });
 
       /** Which revision runs where, and those revisions. */
@@ -262,7 +264,8 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         const stored = id === null ? undefined : yield* storage.get<Instances.Stored>(`instance:${id}`);
         if (stored === undefined) return;
         const relays = (yield* storage.get<ReadonlyArray<RelayInfo>>("relays")) ?? [];
-        const { labels } = Instances.view(stored, true, Date.now(), relays);
+        const granted = yield* storage.get<Readonly<Record<string, string>>>(`granted:${stored.id}`);
+        const { labels } = Instances.view(stored, true, Date.now(), relays, granted);
         yield* send(socket, { _tag: "Bundles", bundles: Revisions.desired(current.assignments, current.revisions, labels, stored.platform) });
       });
 
@@ -302,7 +305,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         /** Lets go of an instance whose key moved to another network: it is no member, and its channel closes. */
         leave: (id: string) =>
           Effect.gen(function* () {
-            yield* storage.delete(`instance:${id}`);
+            yield* storage.delete([`instance:${id}`, `granted:${id}`]);
             for (const socket of yield* state.getWebSockets(id)) {
               socket.serializeAttachment(null);
               yield* socket.close(4001, "Moved to another network");
@@ -317,6 +320,18 @@ export class Network extends Cloudflare.DurableObject<Network>()(
 
         /** Removes the rule for `issuer` and `subject`; whether there was one. */
         distrust: (issuer: string, subject: string) => storage.delete(`trust:${issuer} ${subject}`),
+
+        /**
+         * Gives the instance `id` the labels of the rule or invite it joined by, in place of earlier ones, and tells it
+         * its bundles again, as they may depend on them.
+         */
+        grant: (id: string, labels: Readonly<Record<string, string>>) =>
+          Effect.gen(function* () {
+            if (Object.keys(labels).length === 0) yield* storage.delete(`granted:${id}`);
+            else yield* storage.put(`granted:${id}`, labels);
+            const current = yield* assigned;
+            for (const socket of yield* state.getWebSockets(id)) yield* offer(socket, current);
+          }),
 
         /** The account that owns the network, if one does; networks from before accounts have none. */
         owner: () => storage.get<Player>("owner"),
@@ -701,22 +716,26 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
       handlers.handle("join", ({ payload }) =>
         Effect.gen(function* () {
           const { id } = yield* Signer;
-          if ((yield* directory().lookup(id)).network === payload.network) return { id, network: payload.network };
-          if (payload.token.startsWith(invitePrefix)) {
-            const result = yield* directory().redeem(yield* Accounts.digest(payload.token).pipe(Effect.provide(webCrypto)), id, payload.network);
-            if (result._tag === "UnknownInvite") {
-              return yield* new Forbidden({ reason: `Not let into ${payload.network}: the invite is unknown, used or ran out` });
-            }
-            yield* moved(result);
-            return { id: result.id, network: result.network };
+          const network = networks.getByName(payload.network);
+          // A key in the network stays there: a server that restarts shows its used invite, or a token gone stale.
+          const member = (yield* directory().lookup(id)).network === payload.network;
+          const refuse = (reason: string) =>
+            member ? Effect.undefined : Effect.fail(new Forbidden({ reason: `Not let into ${payload.network}: ${reason}` }));
+          const joined = payload.token.startsWith(invitePrefix)
+            ? yield* directory().redeem(yield* Accounts.digest(payload.token).pipe(Effect.provide(webCrypto)), id, payload.network).pipe(
+              Effect.filterOrElse((result) => result._tag !== "UnknownInvite", () => refuse("the invite is unknown, used or ran out")),
+            )
+            : yield* Identity.trusted(payload.token, yield* network.rules()).pipe(
+              Effect.matchEffect({
+                onFailure: (untrusted) => refuse(untrusted.reason),
+                onSuccess: ({ rule }) => Effect.map(directory().admit(id, payload.network), (result) => ({ ...result, labels: rule.labels ?? {} })),
+              }),
+            );
+          if (joined !== undefined) {
+            yield* moved(joined);
+            yield* network.grant(id, joined.labels);
           }
-          const rules = yield* networks.getByName(payload.network).rules();
-          yield* Identity.trusted(payload.token, rules).pipe(
-            Effect.mapError((untrusted) => new Forbidden({ reason: `Not let into ${payload.network}: ${untrusted.reason}` })),
-          );
-          const result = yield* directory().admit(id, payload.network);
-          yield* moved(result);
-          return { id: result.id, network: result.network };
+          return { id, network: payload.network };
         })));
 
     const relay = HttpApiBuilder.group(RegistryApi, "relay", (handlers) =>
@@ -816,7 +835,7 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
             yield* manage(payload.network);
             const token = yield* Accounts.newToken("mki");
             const expiresAt = Date.now() + (payload.lifetime === undefined ? inviteLifetime : payload.lifetime * 1000);
-            yield* directory().invite(yield* Accounts.digest(token), payload.network, expiresAt);
+            yield* directory().invite(yield* Accounts.digest(token), { network: payload.network, expiresAt, ...(payload.labels === undefined ? {} : { labels: payload.labels }) });
             return { network: payload.network, token, expiresAt };
           }).pipe(Effect.provide(webCrypto)))
         .handle("revisions", ({ query }) => Effect.andThen(manage(query.network), networks.getByName(query.network).revisions())));

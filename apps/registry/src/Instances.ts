@@ -28,12 +28,20 @@ const own = (labels: LabelSelector.Labels) =>
  * How an instance looks to relays and other instances: its own labels plus `minekube.com/platform`,
  * `/version` and `/region` (its home relay's), and `online` while its channel is open and spoke recently.
  */
-export const view = (stored: Stored, connected: boolean, now: number, relays: ReadonlyArray<RelayInfo>): Instance => {
+export const view = (
+  stored: Stored,
+  connected: boolean,
+  now: number,
+  relays: ReadonlyArray<RelayInfo>,
+  /** Labels the registry gave the instance when it joined (a trust rule's, an invite's), over its own. */
+  granted: LabelSelector.Labels = {},
+): Instance => {
   const region = relays.find((relay) => sameRelay(relay.url, stored.relay))?.region;
   return {
     id: stored.id,
     labels: {
       ...own(stored.labels),
+      ...own(granted),
       ...known("platform", stored.platform),
       ...known("version", stored.version),
       ...known("region", region),

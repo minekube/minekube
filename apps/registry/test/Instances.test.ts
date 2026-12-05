@@ -30,6 +30,20 @@ describe("view", () => {
     expect(labels["minekube.com/entry"]).toBe("true");
   });
 
+  test("labels the registry granted (a rule's, an invite's) win over the instance's own, but not over the registry's", () => {
+    const labels = Instances.view(stored({ labels: { stage: "lobby", game: "skywars" } }), true, 2_000, relays, {
+      game: "parkour",
+      "minekube.com/region": "us",
+    }).labels;
+    expect(labels).toEqual({
+      stage: "lobby",
+      game: "parkour",
+      "minekube.com/platform": "paper",
+      "minekube.com/version": "26.3",
+      "minekube.com/region": "eu",
+    });
+  });
+
   test("leaves out what the instance does not know", () => {
     const { relay: _, ...unhomed } = stored({ platform: "", version: "" });
     expect(Instances.view(unhomed, true, 2_000, relays).labels).toEqual({ stage: "lobby" });

@@ -78,12 +78,21 @@ export type Admission = typeof Admission.Type;
  * `match: "prefix"`). Without `jwks` the registry finds the issuer's keys through its OpenID discovery over
  * HTTPS; with it, it uses these keys, for an issuer nobody can reach (a cluster's own service account issuer).
  */
-export const TrustRule = Schema.Struct({
+const tokenRule = {
   issuer: Schema.String.check(Schema.isMinLength(1)),
   audience: Schema.String.check(Schema.isMinLength(1)),
   subject: Schema.String.check(Schema.isMinLength(1)),
   match: Schema.Literals(["exact", "prefix"]),
   jwks: Schema.optionalKey(Schema.Struct({ keys: Schema.Array(Schema.Record(Schema.String, Schema.Json)) })),
+};
+
+export const TrustRule = Schema.Struct({
+  ...tokenRule,
+  /**
+   * Labels every instance that joins by this rule gets from the registry, over its own (`game=parkour`, for
+   * `mk publish -l`): how it is found, set in one place, not what it may do. `minekube.com/` ones are the registry's.
+   */
+  labels: Schema.optionalKey(Labels),
 }).annotate({ identifier: "TrustRule" });
 export type TrustRule = typeof TrustRule.Type;
 
@@ -93,7 +102,7 @@ export type TrustRule = typeof TrustRule.Type;
  * rule lets servers into a network. A deployed registry gets them from its stage, e.g. the service accounts of the
  * cluster its relay runs in; locally `mk` is the issuer. No static token is ever one of them.
  */
-export const Operator = Schema.Struct({ role: Schema.Literals(["relay", "admin", "login"]), ...TrustRule.fields }).annotate({ identifier: "Operator" });
+export const Operator = Schema.Struct({ role: Schema.Literals(["relay", "admin", "login"]), ...tokenRule }).annotate({ identifier: "Operator" });
 export type Operator = typeof Operator.Type;
 
 /** `MINEKUBE_OPERATORS`, the registry's operators as JSON. */
@@ -116,6 +125,8 @@ export const invitePrefix = "mki_";
 /** `POST /v1/invites` (as the network's owner or an admin). */
 export const InviteRequest = Schema.Struct({
   network: NetworkName,
+  /** Labels the server gets from the registry, as from a trust rule. */
+  labels: Schema.optionalKey(Labels),
   /** How long it works, in seconds: an hour without, a week at most. */
   lifetime: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 60, maximum: 7 * 24 * 3600 }))),
 }).annotate({ identifier: "InviteRequest" });

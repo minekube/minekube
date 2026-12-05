@@ -22,7 +22,7 @@ Die User Stories der ersten Version stehen in [docs/minekube-games.md](docs/mine
 ### B. Von lokal nach Production (Story 3)
 
 6. **Revisionen über die Registry.** Gebaut: `mk publish [-l selektor]`, `mk revisions`, Rollback mit `--revision`; Bundles in R2, Zuweisungen im `Network`-Objekt, Auslieferung über den Kontrollkanal, der Connector installiert wie `mk dev`. Offen: Zuweisung entfernen, Canary mit Anteil, `mk dev` gegen einen Server im Netzwerk (Entwicklungs-Revisionen bei jedem Speichern).
-7. **Server, die selbst beitreten.** Gebaut und auf Staging im Einsatz (der Hub). Offen: Labels aus Regel und Umgebung (`game=parkour` für `mk publish`), Rechte für `mk trust` (kommt mit A4), Instanz-Tokens im SDK signieren, Schlüssel des Netzwerks.
+7. **Server, die selbst beitreten.** Gebaut und auf Staging im Einsatz (der Hub). Labels aus Regel und Einladung sind gebaut (`--labels`). Offen: Instanz-Tokens im SDK signieren, Schlüssel des Netzwerks.
 8. **Akua-Paket mit der Minekube-Runtime.** `akua-paper-server/` im Skill (`references/production.md`) nutzt noch das Connect-Plugin und `<endpoint>.play.minekube.net`. Umstellen auf das Image `ghcr.io/minekube/minekube-paper`, Beitritt per Einladung (`mk network invite`, gebaut: Akua-Cluster haben keinen öffentlichen Issuer) und Labels; `infra/src/Hub.ts` zeigt, wie ein Server damit läuft. Das Hosting-Kapitel der Docs zeigt es.
 
 ### C. Spieler zuerst (Story 1)
