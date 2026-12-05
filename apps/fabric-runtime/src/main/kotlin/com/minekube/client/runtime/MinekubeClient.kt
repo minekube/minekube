@@ -49,6 +49,10 @@ class MinekubeClient : ClientModInitializer, Platform<ClientHost> {
 
     internal fun forget(host: ClientHost) = hosts.remove(host)
 
+    override fun isBundleThread(): Boolean = Minecraft.getInstance().isSameThread
+
+    override fun runOnBundleThread(task: () -> Unit) = Minecraft.getInstance().execute(task)
+
     override fun notify(message: String, failure: Boolean) {
         if (failure) logger.warning(message) else logger.info(message)
     }

@@ -9,14 +9,12 @@ import org.bukkit.event.HandlerList
 import org.bukkit.event.Listener
 import org.bukkit.plugin.Plugin
 import org.graalvm.polyglot.Value
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
 
 /**
  * What the Paper runtime adds next to the server's own API. Games call Paper directly; the host owns
  * what must be released when a game stops and keeps every JS call on the server thread.
  */
-class GameHost internal constructor(private val runtime: MinekubeGames, id: String) : Host(id, runtime.logger, runtime::notify) {
+class GameHost internal constructor(private val runtime: MinekubeGames, id: String) : Host(id, runtime, runtime.logger) {
     val plugin: Plugin get() = runtime
     val server: Server get() = runtime.server
     override val gameTime: Long? get() = runtime.server.worlds.firstOrNull()?.gameTime
@@ -49,13 +47,12 @@ class GameHost internal constructor(private val runtime: MinekubeGames, id: Stri
         return subscription
     }
 
-    // JS contexts are single-threaded. Async events wait briefly for the server thread instead.
+    // JS contexts are single-threaded. Async events wait briefly for the server thread instead, so handlers can still cancel them.
     private fun onServerThread(label: String, call: () -> Unit) {
-        if (runtime.server.isPrimaryThread) return invoke(label, call)
         try {
-            runtime.server.scheduler.callSyncMethod(runtime) { invoke(label, call) }.get(1, TimeUnit.SECONDS)
-        } catch (_: TimeoutException) {
-            warn("$label skipped: the main thread did not answer within a second")
+            call(label) { invoke(label, call) }
+        } catch (failure: IllegalStateException) {
+            warn("$label skipped: ${failure.message}")
         }
     }
 }

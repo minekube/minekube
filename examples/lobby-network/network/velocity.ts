@@ -55,8 +55,7 @@ const Commands = Layer.mergeAll(
       });
   })),
   Connect.toLayer(Effect.gen(function* () {
-    const velocity = yield* Velocity;
-    const { proxy } = velocity;
+    const { proxy } = yield* Velocity;
     return ({ player, server }) =>
       Effect.gen(function* () {
         const target = proxy.getPlayer(toJava("java.util.UUID", player));
@@ -66,7 +65,6 @@ const Commands = Layer.mergeAll(
         return LobbyMessage.Connected({ player, server, ok: result.isSuccessful() });
       }).pipe(
         Effect.catch(() => Effect.succeed(LobbyMessage.Connected({ player, server, ok: false }))),
-        Effect.provideService(Velocity, velocity),
       );
   })),
 );

@@ -17,15 +17,22 @@ interface Platform<H : Host> {
 
     /** Tells developers about installs, reloads, and failures. */
     fun notify(message: String, failure: Boolean)
+
+    /** True on the one thread bundles run on, the platform's main thread. */
+    fun isBundleThread(): Boolean
+
+    /** Runs [task] on the bundle thread soon; called from any other thread. */
+    fun runOnBundleThread(task: () -> Unit)
 }
 
 /**
  * Hosts JS bundles from [directory]: each `<id>.js` is one installed bundle with its own context.
  * Changing the file swaps it in place, deleting it uninstalls it. The platform calls [sync] on its
- * main thread, which is the only thread bundles run on.
+ * main thread, which is the only thread bundles run on: [Callbacks] brings Java's calls into JS there.
  */
 class Bundles<H : Host>(private val platform: Platform<H>, val directory: Path) : AutoCloseable {
     val engine: Engine = Engine.newBuilder("js").build()
+    private val callbacks = Callbacks(platform.bundleClassLoader)
     private val bundles = mutableMapOf<String, Bundle<H>>()
 
     init {
@@ -55,7 +62,7 @@ class Bundles<H : Host>(private val platform: Platform<H>, val directory: Path) 
     }
 
     private fun install(id: String, source: ByteArray, modified: FileTime, current: Bundle<H>?) {
-        val next = Bundle(platform, engine, id, source, modified)
+        val next = Bundle(platform, engine, callbacks, id, source, modified)
         try {
             next.load()
         } catch (failure: Exception) {

@@ -136,20 +136,21 @@ export const channel = (
     yield* Effect.acquireRelease(Effect.sync(() => host.channel(identifier)), (subscription) => Effect.sync(() => subscription.close()));
   });
 
+/** The part of `CompletableFuture` `future` uses: the generated types leave `java.util.concurrent` opaque. */
+interface Completable<A> {
+  whenComplete(callback: (result: A | null, failure: java.lang.Throwable | null) => void): unknown;
+}
+
 /**
  * Waits for a future Velocity completes on its own threads (`ConnectionRequestBuilder.connect()`,
- * `EventManager.fire`, …) and resumes on the runtime's thread. Its failure is the Java exception. Never
- * pass a JS function to a Java future's own callbacks: they would run JS on Velocity's threads.
+ * `EventManager.fire`, …). Its failure is the Java exception. The runtime runs the future's callback on
+ * its own thread, as it does any JS function Velocity calls, so the effect resumes there.
  */
-export const future = <A>(
-  value: java.util.concurrent.CompletableFuture<A>,
-): Effect.Effect<A, java.lang.Throwable, Velocity> =>
-  Effect.flatMap(Velocity, ({ host }) =>
-    Effect.callback<A, java.lang.Throwable>((resume) => {
-      const subscription = host.await(value, (result, failure) =>
-        resume(failure === null || failure === undefined ? Effect.succeed(result as A) : Effect.fail(failure as java.lang.Throwable)));
-      return Effect.sync(() => subscription.close());
-    }));
+export const future = <A>(value: java.util.concurrent.CompletableFuture<A>): Effect.Effect<A, java.lang.Throwable> =>
+  Effect.callback<A, java.lang.Throwable>((resume) => {
+    (value as unknown as Completable<A>).whenComplete((result, failure) =>
+      resume(failure === null || failure === undefined ? Effect.succeed(result as A) : Effect.fail(failure as java.lang.Throwable)));
+  });
 
 /**
  * The network vocabulary: what a bundle adds to its host-free logic on a proxy. Its host marker is

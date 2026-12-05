@@ -7,11 +7,9 @@ import com.velocitypowered.api.proxy.ProxyServer
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.format.NamedTextColor
 import java.nio.file.Path
-import java.util.concurrent.Callable
-import java.util.concurrent.ExecutionException
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
 import java.util.logging.Logger
 
 /**
@@ -20,7 +18,7 @@ import java.util.logging.Logger
  *
  * Velocity has no main thread: events, commands and futures arrive on its network and event threads.
  * Bundles run on one thread of their own, the runtime's, which is their main thread: everything that
- * calls into JS is handed to it ([execute] without waiting, [call] waiting for a result).
+ * calls into JS is handed to it, by the host and by the runtime core's `Callbacks`.
  */
 class MinekubeNetwork(internal val plugin: Any, internal val proxy: ProxyServer, internal val dataDirectory: Path) : Platform<NetworkHost>, AutoCloseable {
     internal val logger: Logger = Logger.getLogger("MinekubeNetwork")
@@ -46,24 +44,13 @@ class MinekubeNetwork(internal val plugin: Any, internal val proxy: ProxyServer,
         logger.info("Watching ${bundles.directory} for network bundles (JS engine: ${bundles.engine.implementationName})")
     }
 
-    internal val onThread: Boolean get() = ::thread.isInitialized && Thread.currentThread() === thread
+    override fun isBundleThread(): Boolean = ::thread.isInitialized && Thread.currentThread() === thread
 
-    /** Runs [task] on the runtime's thread: right away when already there, else next in line. */
-    internal fun execute(task: () -> Unit) = if (onThread) task() else executor.execute(task)
-
-    /**
-     * Runs [task] on the runtime's thread and returns its result, waiting up to a second when called from
-     * another thread, as Paper's runtime waits for the server thread. [fallback] stands in after that.
-     */
-    internal fun <T> call(label: String, fallback: T, task: () -> T): T {
-        if (onThread) return task()
-        return try {
-            executor.submit(Callable(task)).get(1, TimeUnit.SECONDS)
-        } catch (_: TimeoutException) {
-            logger.warning("$label skipped: the runtime thread did not answer within a second")
-            fallback
-        } catch (failure: ExecutionException) {
-            throw failure.cause ?: failure
+    override fun runOnBundleThread(task: () -> Unit) {
+        try {
+            executor.execute(task)
+        } catch (_: RejectedExecutionException) {
+            // Shut down: the bundles are gone.
         }
     }
 

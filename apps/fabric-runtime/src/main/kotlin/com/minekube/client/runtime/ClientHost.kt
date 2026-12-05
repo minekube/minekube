@@ -10,7 +10,7 @@ import org.graalvm.polyglot.Value
  * the sections it draws again, both ending with the bundle. Everything else a bundle does, it does
  * through `Minecraft.getInstance()`.
  */
-class ClientHost internal constructor(private val runtime: MinekubeClient, id: String) : Host(id, runtime.logger, runtime::notify) {
+class ClientHost internal constructor(private val runtime: MinekubeClient, id: String) : Host(id, runtime, runtime.logger) {
     val client: Minecraft get() = Minecraft.getInstance()
     override val gameTime: Long? get() = client.level?.gameTime
 

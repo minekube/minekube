@@ -2,7 +2,6 @@ package com.minekube.runtime
 
 import org.graalvm.polyglot.Context
 import org.graalvm.polyglot.Engine
-import org.graalvm.polyglot.HostAccess
 import org.graalvm.polyglot.Source
 import org.graalvm.polyglot.Value
 import java.nio.file.attribute.FileTime
@@ -13,6 +12,7 @@ import java.util.HexFormat
 internal class Bundle<H : Host>(
     private val platform: Platform<H>,
     engine: Engine,
+    private val callbacks: Callbacks,
     val id: String,
     private val source: ByteArray,
     var modified: FileTime,
@@ -22,11 +22,11 @@ internal class Bundle<H : Host>(
     // Per-installation allowlists replace HostAccess.ALL before untrusted bundles run.
     private val context = Context.newBuilder("js")
         .engine(engine)
-        .allowHostAccess(access)
+        .allowHostAccess(callbacks.access)
         .allowHostClassLookup { true }
         .hostClassLoader(platform.bundleClassLoader)
         .build()
-    private val host = platform.host(id)
+    private val host = platform.host(id).also { callbacks.register(context, it) }
     private var exported: Value? = null
     private var started = false
     /** Evaluates the bundle without starting it, so a broken build never replaces a running one. */
@@ -58,15 +58,9 @@ internal class Bundle<H : Host>(
         } else null
         started = false
         host.close()
+        callbacks.forget(context)
         context.close(true)
         return state
-    }
-
-    private companion object {
-        // JS has one number type. Accept it wherever the API takes a float, as Java source would with a cast.
-        val access: HostAccess = HostAccess.newBuilder(HostAccess.ALL)
-            .targetTypeMapping(Number::class.java, Float::class.javaObjectType, { it is Double || it is Int || it is Long }) { it.toFloat() }
-            .build()
     }
 }
 

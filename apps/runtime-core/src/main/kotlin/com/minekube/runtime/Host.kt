@@ -2,6 +2,10 @@ package com.minekube.runtime
 
 import org.graalvm.polyglot.PolyglotException
 import java.lang.management.ManagementFactory
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.logging.Logger
 
 /**
@@ -9,7 +13,7 @@ import java.util.logging.Logger
  * registrations it owns until it stops, and timed, failure-reporting calls into JS. Getters reach JS
  * as methods (`getId()`), since GraalJS exposes Kotlin properties as Java getters.
  */
-abstract class Host(val id: String, private val logger: Logger, private val notify: (String, Boolean) -> Unit) {
+abstract class Host(val id: String, private val platform: Platform<*>, private val logger: Logger) {
     var revision: String = "unloaded"
         internal set
     var previousState: String? = null
@@ -21,6 +25,11 @@ abstract class Host(val id: String, private val logger: Logger, private val noti
      */
     abstract val gameTime: Long?
 
+    /** False once the bundle stopped: calls queued for it are dropped. */
+    @Volatile
+    internal var active = true
+        private set
+
     private val owned = LinkedHashSet<Subscription>()
     private val timings = HashMap<String, Timing>()
     private val created = System.nanoTime()
@@ -29,7 +38,7 @@ abstract class Host(val id: String, private val logger: Logger, private val noti
     fun log(message: String) = logger.info("[$id] $message")
 
     /** Shows a bundle failure to developers. */
-    fun report(message: String) = notify("$id: $message", true)
+    fun report(message: String) = platform.notify("$id: $message", true)
 
     /** Registers what [release] undoes when the subscription closes or the bundle stops. */
     protected fun own(release: () -> Unit): Subscription = Subscription(release) { owned.remove(it) }.also(owned::add)
@@ -69,6 +78,43 @@ abstract class Host(val id: String, private val logger: Logger, private val noti
         timing.add(millis)
     }
 
+    internal fun isBundleThread(): Boolean = platform.isBundleThread()
+
+    /** Runs [task] on the bundle thread: right away when already on it, else queued. */
+    internal fun later(task: () -> Unit) = if (platform.isBundleThread()) task() else platform.runOnBundleThread(task)
+
+    /** Calls into JS like [invoke] on the bundle thread: right away on it, queued from any other thread, dropped once the bundle stopped. */
+    internal fun queue(label: String, call: () -> Unit) = later { if (active) invoke(label, call) }
+
+    /**
+     * Runs [call] on the bundle thread and returns its result. From another thread it waits up to a second,
+     * then fails; the bundle thread itself never waits, so it cannot deadlock on its own call.
+     */
+    internal fun <T> call(label: String, call: () -> T): T {
+        if (platform.isBundleThread()) return call()
+        check(active) { "$label called after $id stopped" }
+        val result = CompletableFuture<T>()
+        platform.runOnBundleThread {
+            when {
+                result.isDone -> {}
+                !active -> result.completeExceptionally(IllegalStateException("$label called after $id stopped"))
+                else -> try {
+                    result.complete(call())
+                } catch (failure: Throwable) {
+                    result.completeExceptionally(failure)
+                }
+            }
+        }
+        return try {
+            result.get(1, TimeUnit.SECONDS)
+        } catch (_: TimeoutException) {
+            result.cancel(false)
+            throw IllegalStateException("$label from ${Thread.currentThread().name} waited over a second for the bundle thread")
+        } catch (failure: ExecutionException) {
+            throw failure.cause ?: failure
+        }
+    }
+
     protected fun warn(message: String) = logger.warning("[$id] $message")
 
     private fun reportError(label: String, failure: Exception) {
@@ -76,13 +122,14 @@ abstract class Host(val id: String, private val logger: Logger, private val noti
         val now = System.currentTimeMillis()
         if (now - lastError < 5_000) return
         lastError = now
-        notify("$id: $label failed. ${failure.message}", true)
+        platform.notify("$id: $label failed. ${failure.message}", true)
     }
 
     /** Called after everything the bundle owned is released, when the bundle stops. */
     protected open fun closed() {}
 
     internal fun close() {
+        active = false
         owned.toList().forEach(Subscription::close)
         owned.clear()
         closed()

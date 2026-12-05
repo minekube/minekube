@@ -25,6 +25,12 @@ class MinekubeGames : JavaPlugin(), Platform<GameHost> {
 
     override fun host(id: String) = GameHost(this, id)
 
+    override fun isBundleThread(): Boolean = server.isPrimaryThread
+
+    override fun runOnBundleThread(task: () -> Unit) {
+        if (isEnabled) server.scheduler.runTask(this, Runnable(task))
+    }
+
     override fun notify(message: String, failure: Boolean) {
         logger.info(message)
         val text = Component.text("[games] ", NamedTextColor.DARK_AQUA)
