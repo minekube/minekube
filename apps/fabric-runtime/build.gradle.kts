@@ -42,6 +42,7 @@ tasks.processResources {
 
 tasks.jar {
     archiveFileName.set("minekube-fabric-runtime.jar")
+    from(rootProject.file("../../LICENSE"))
 }
 
 java {

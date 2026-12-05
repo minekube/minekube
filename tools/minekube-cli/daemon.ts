@@ -45,7 +45,7 @@ export interface DaemonOptions {
   readonly java?: string;
 }
 
-/** Minecraft with Fabric and the Minekube client runtime, provisioned in this checkout (`launchClient`). */
+/** Minecraft with Fabric and the Minekube client runtime, provisioned in the Minekube home (`launchClient`). */
 export const minecraft = (options: DaemonOptions = {}) =>
   Layer.effect(Launcher, Effect.gen(function* () {
     const context = yield* Effect.context<Exclude<Effect.Services<ReturnType<typeof launchClient>>, Scope.Scope>>();
@@ -203,11 +203,13 @@ export const layer = (options: DaemonOptions = {}) => routes.pipe(Layer.provide(
 
 export const daemonCommand = Command.make("daemon", {
   port: Flag.Int("port").pipe(Flag.withDefault(Number(new URL(defaultDaemon).port)), Flag.withDescription("Port on 127.0.0.1.")),
-  java: Flag.String("java").pipe(Flag.withDefault("java"), Flag.withDescription("Java executable for the clients (Java 25 for Minecraft 26).")),
+  java: Flag.String("java").pipe(Flag.optional, Flag.withDescription(
+    "Java executable for the clients (Java 25 for Minecraft 26). Defaults to the pinned GraalVM, as for `mk server`.",
+  )),
 }, ({ port, java }) =>
   Effect.gen(function* () {
     yield* Console.log(`Minekube daemon on http://127.0.0.1:${port}: API reference at /docs, OpenAPI at /openapi.json`);
-    return yield* Layer.launch(HttpRouter.serve(layer({ java }), { disableListenLog: true }).pipe(
+    return yield* Layer.launch(HttpRouter.serve(layer(Option.isSome(java) ? { java: java.value } : {}), { disableListenLog: true }).pipe(
       Layer.provide(BunHttpServer.layer({ port, hostname: "127.0.0.1" })),
     ));
   })).pipe(Command.withDescription("Run the Minekube daemon: an HTTP API that starts Minecraft clients, installs their bundles and streams what happens in them."));

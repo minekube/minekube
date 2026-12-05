@@ -1,19 +1,16 @@
 import { Console, Data, Duration, Effect, FileSystem, Path, Stream } from "effect";
 import type { PlatformError } from "effect/PlatformError";
 import { Argument, Command, Flag } from "effect/cli";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { home } from "./installation.ts";
 
 export class BuildFailed extends Data.TaggedError("BuildFailed")<{ readonly message: string }> {}
 
-export const defaultServer = Effect.gen(function* () {
-  const path = yield* Path.Path;
-  return path.resolve(import.meta.dirname, "../../.dev/server");
-});
+/** The dev server `mk server` runs, in the Minekube home. */
+export const defaultServer = Effect.map(home, (root) => `${root}/server`);
 
-/** The dev network `mk server --network` runs: `velocity`, `lobby` and `arena` directories. */
-export const defaultNetwork = Effect.gen(function* () {
-  const path = yield* Path.Path;
-  return path.resolve(import.meta.dirname, "../../.dev/network");
-});
+/** The dev network `mk server --network` runs: `velocity`, `lobby` and `arena` directories, in the Minekube home. */
+export const defaultNetwork = Effect.map(home, (root) => `${root}/network`);
 
 export const defaultProxy = Effect.map(defaultNetwork, (network) => `${network}/velocity`);
 
@@ -76,14 +73,66 @@ export const installGame = (server: string, id: string, bundle: string) => insta
 /** Installs a network bundle on the Velocity proxy in `proxy`. */
 export const installNetwork = (proxy: string, id: string, bundle: string) => install(`${proxy}/plugins/minekube-network/bundles`, id, bundle);
 
+/**
+ * The platform type packages a project gets from the servers it runs on: each runtime writes the types of its
+ * server into `types` in its plugin folder, and a project has `types/<package>/package.json` (a `file:`
+ * dependency of its own) to receive them. Nothing of Paper's or Velocity's API ships with Minekube.
+ */
+export const platformTypes = [
+  { name: "paper", plugin: "plugins/MinekubeGames/types" },
+  { name: "velocity", plugin: "plugins/minekube-network/types" },
+] as const;
+
+/** The files a runtime writes for a platform's types. */
+const typeFiles = (name: string) => [`${name}.d.ts`, "index.d.ts", "schemas.ts"];
+
+export type TypeSources = Partial<Record<typeof platformTypes[number]["name"], string>>;
+
+/**
+ * Copies the platform types from `sources` (the folders holding them, by package) into the project's
+ * `types/<package>/` where the project has one, and returns the packages it updated.
+ */
+export const copyTypes = Effect.fn("copyTypes")(function* (project: string, sources: TypeSources) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const updated: Array<string> = [];
+  for (const { name } of platformTypes) {
+    const source = sources[name];
+    const target = path.join(project, "types", name);
+    if (source === undefined || !(yield* fs.exists(path.join(target, "package.json")))) continue;
+    if (!(yield* fs.exists(path.join(source, `${name}.d.ts`)))) continue;
+    let changed = false;
+    for (const file of typeFiles(name)) {
+      const content = yield* fs.readFile(path.join(source, file));
+      const existing = yield* fs.readFile(path.join(target, file)).pipe(Effect.orElseSucceed(() => undefined));
+      if (existing !== undefined && Buffer.from(existing).equals(Buffer.from(content))) continue;
+      yield* fs.writeFile(path.join(target, file), content);
+      changed = true;
+    }
+    if (changed) updated.push(name);
+  }
+  return updated;
+});
+
+/** Copies the platform types into the project (`copyTypes`) and reinstalls when they changed, so `node_modules` has them. */
+export const syncTypes = Effect.fn("syncTypes")(function* (project: string, sources: TypeSources) {
+  const updated = yield* copyTypes(project, sources);
+  if (updated.length > 0) {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const exitCode = yield* spawner.exitCode(ChildProcess.make(process.execPath, ["install"], { cwd: project, stdin: "ignore", stdout: "ignore", stderr: "inherit" }));
+    if (exitCode !== 0) return yield* new BuildFailed({ message: `bun install in ${project} exited with code ${exitCode}` });
+  }
+  return updated;
+});
+
 const serverFlag = Flag.String("server").pipe(
   Flag.optional,
-  Flag.withDescription("Server directory to install a game into. Defaults to the monorepo's .dev/server."),
+  Flag.withDescription("Server directory to install a game into. Defaults to the dev server, `server` in the Minekube home (~/.minekube, .dev in a Minekube checkout, or MINEKUBE_HOME)."),
 );
 
 const proxyFlag = Flag.String("proxy").pipe(
   Flag.optional,
-  Flag.withDescription("Velocity directory to install a network bundle into. Defaults to the monorepo's .dev/network/velocity (`mk server --network`)."),
+  Flag.withDescription("Velocity directory to install a network bundle into. Defaults to the dev network's proxy (`mk server --network`), `network/velocity` in the Minekube home."),
 );
 
 /** What a project builds: a game (`src/game.ts`) for Paper, a network bundle (`network/velocity.ts`) for Velocity, or both. */
@@ -117,6 +166,18 @@ export const devCommand = Command.make("dev", {
       parts.push({ label: "network", build: buildNetwork(project), install: (bundle) => installNetwork(networkProxy, id, bundle), sdk: "@minekube/network", sources: "network" });
     }
     if (parts.length === 0) return yield* Console.error(`${project} has neither src/game.ts (a game) nor network/velocity.ts (a network bundle).`);
+
+    const updated = yield* syncTypes(project, {
+      paper: path.join(gameServer, platformTypes[0].plugin),
+      velocity: path.join(networkProxy, platformTypes[1].plugin),
+    });
+    for (const { name } of platformTypes) {
+      const types = path.join(project, "types", name);
+      if (updated.includes(name)) yield* Console.log(`Copied the ${name === "paper" ? "dev server's" : "dev proxy's"} types into ${types}`);
+      else if ((yield* fs.exists(path.join(types, "package.json"))) && !(yield* fs.exists(path.join(types, `${name}.d.ts`)))) {
+        yield* Console.error(`${types} has no types yet: the ${name === "paper" ? "dev server (`mk server`)" : "dev network (`mk server --network`)"} writes them when it starts. Start it, then run \`mk dev\` again.`);
+      }
+    }
 
     const deploy = Effect.forEach(parts, (part) =>
       Effect.gen(function* () {

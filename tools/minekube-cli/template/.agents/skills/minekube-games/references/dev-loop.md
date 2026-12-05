@@ -12,6 +12,8 @@
 - Stopping `mk dev` leaves the game installed. Reinstalling replaces it.
 - Join with a Minecraft client of the server's version at `localhost:25569`. Operators see the runtime's messages in chat, prefixed `[games]`.
 - The server log is the `mk server` terminal, or `logs/latest.log` in the server directory.
+- The dev server lives in `~/.minekube/server` (`MINEKUBE_HOME` moves the whole folder). Its first start downloads Java (GraalVM), Paper, Minecraft's server and the Minekube runtime matching the CLI, about 500 MB.
+- The Paper and Velocity types are not a package: the dev server and the dev proxy write them when they start, and `mk dev .` copies them into `types/paper` and `types/velocity` and runs `bun install`. They match the server you play on. Until a dev server ran, `bun run check` and `bun test` cannot find them; never edit them.
 
 ## Runtime messages
 
@@ -28,4 +30,4 @@
 
 ## When the types are wrong
 
-A missing event or class, or wrong nullability, is a bug in the generated types. Report it with the class name and the Paper version (`@minekube/paper`'s version) instead of casting around it.
+A missing event or class, or wrong nullability, is a bug in the generated types. Report it with the class name and the dev server's Paper version (the first line of its log) instead of casting around it.

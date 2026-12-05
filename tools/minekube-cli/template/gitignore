@@ -1,0 +1,8 @@
+/node_modules/
+/build/
+/dist/
+/coverage/
+/.minekube/
+# The platform types the dev servers write (`mk dev` copies them); only the package stubs are the project's.
+/types/*/*
+!/types/*/package.json

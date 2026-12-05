@@ -25,7 +25,7 @@ Your game is TypeScript and Effect UI that runs inside a Paper server. The Minek
 | `recordings/*.ndjson` | real sessions from the server, replayed by the tests |
 | `network/<Name>.ts`, `network/velocity.ts`, `network/<Name>.test.ts` | a network bundle for the Velocity proxy, built the same way ([developing a network](references/network.md)) |
 | `recordings/network/*.ndjson` | real sessions from the proxy, replayed by the network's tests |
-| `vendor/` | the Minekube SDK packages (`@minekube/games` and `@minekube/paper` for a game, `@minekube/network` and `@minekube/velocity` for a network); don't edit |
+| `types/paper`, `types/velocity` | `@minekube/paper` and `@minekube/velocity`: the types of your dev server's Paper and dev proxy's Velocity, written by them and copied here by `mk dev .`; only `package.json` is yours, don't edit the rest |
 
 ## Workflow
 

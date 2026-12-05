@@ -13,3 +13,10 @@ build/
 .gradle/
 .kotlin/
 /target/
+# Generated from the platforms' own jars (`bun run types`, or a runtime on its server), never committed.
+/packages/paper/*
+!/packages/paper/package.json
+/packages/velocity/*
+!/packages/velocity/package.json
+/packages/minecraft/*
+!/packages/minecraft/package.json

@@ -2,6 +2,7 @@ package com.minekube.games.runtime
 
 import com.minekube.runtime.Bundles
 import com.minekube.runtime.Platform
+import com.minekube.typegen.PlatformTypes
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.format.NamedTextColor
 import org.bukkit.plugin.java.JavaPlugin
@@ -20,11 +21,29 @@ class MinekubeGames : JavaPlugin(), Platform<GameHost> {
     override val bundleClassLoader: ClassLoader get() = javaClass.classLoader
 
     override fun onEnable() {
+        writeTypes()
         bundles = Bundles(this, dataFolder.toPath().resolve("games"))
         server.scheduler.runTaskTimer(this, Runnable(bundles::sync), 0L, 5L)
         logger.info("Watching ${bundles.directory} for game bundles (JS engine: ${bundles.engine.implementationName})")
         // The first tick: the server listens by then, and the connector takes its channel initializer.
         server.scheduler.runTask(this, Runnable(::startConnector))
+    }
+
+    /**
+     * The Paper API's types as this server has it, for `mk dev` to copy into a project (`types/`): from the API
+     * jars on the server's class path, the ones the build generates `packages/paper` from. Before the server
+     * starts, so they are there once it is; only the first start of a new Paper build or runtime takes the time.
+     */
+    private fun writeTypes() {
+        val api = Regex("^(paper-api|adventure-[a-z-]+|examination-api|brigadier|joml)-.*\\.jar$")
+        val jars = PlatformTypes.classPath(org.bukkit.Bukkit::class.java.classLoader).filter { api.matches(it.fileName.toString()) }
+        if (jars.isEmpty()) return logger.warning("Found no Paper API jars on the server's class path; no types for this server.")
+        try {
+            val took = PlatformTypes.write(dataFolder.toPath().resolve("types"), "paper.d.ts", jars, { true }, javaClass.classLoader)
+            if (took != null) logger.info("Wrote the types of ${server.version} to ${dataFolder.toPath().resolve("types")} in $took ms")
+        } catch (failure: Exception) {
+            logger.warning("Writing the server's types failed: $failure")
+        }
     }
 
     private fun startConnector() {

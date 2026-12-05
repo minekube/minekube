@@ -2,6 +2,7 @@ package com.minekube.network.runtime
 
 import com.minekube.runtime.Bundles
 import com.minekube.runtime.Platform
+import com.minekube.typegen.PlatformTypes
 import com.velocitypowered.api.permission.Tristate
 import com.velocitypowered.api.proxy.ProxyServer
 import net.kyori.adventure.text.Component
@@ -34,6 +35,7 @@ class MinekubeNetwork(internal val plugin: Any, internal val proxy: ProxyServer,
     override val bundleClassLoader: ClassLoader get() = javaClass.classLoader
 
     init {
+        writeTypes()
         executor.scheduleWithFixedDelay({
             try {
                 bundles.sync()
@@ -42,6 +44,23 @@ class MinekubeNetwork(internal val plugin: Any, internal val proxy: ProxyServer,
             }
         }, 0, 250, TimeUnit.MILLISECONDS)
         logger.info("Watching ${bundles.directory} for network bundles (JS engine: ${bundles.engine.implementationName})")
+    }
+
+    /**
+     * The Velocity API's types as this proxy has it, for `mk dev` to copy into a project (`types/`): the API's
+     * packages in Velocity's jar, the ones the build generates `packages/velocity` from. Before the proxy takes
+     * players; only the first start of a new Velocity build or runtime takes the time.
+     */
+    private fun writeTypes() {
+        val api = listOf("com.velocitypowered.api.", "com.mojang.brigadier.", "net.kyori.adventure.", "net.kyori.examination.")
+        try {
+            val directory = dataDirectory.resolve("types")
+            val jars = listOf(PlatformTypes.jarOf(ProxyServer::class.java))
+            val took = PlatformTypes.write(directory, "velocity.d.ts", jars, { name -> api.any(name::startsWith) }, javaClass.classLoader)
+            if (took != null) logger.info("Wrote the types of ${proxy.version.name} ${proxy.version.version} to $directory in $took ms")
+        } catch (failure: Exception) {
+            logger.warning("Writing the proxy's types failed: $failure")
+        }
     }
 
     override fun isBundleThread(): Boolean = ::thread.isInitialized && Thread.currentThread() === thread

@@ -3,6 +3,7 @@ import { Config, Console, Data, Effect, FileSystem, Path, Redacted, Schedule, St
 import { Argument, Command, Flag } from "effect/cli";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { checkout, home } from "./installation.ts";
 
 /** Where the registry from `apps/registry` runs locally (`mk registry`). */
 export const defaultRegistry = "http://localhost:4776";
@@ -131,9 +132,10 @@ export const localRegistry = Effect.fn("localRegistry")(function* (log: string) 
     return defaultRegistry;
   }
   const path = yield* Path.Path;
+  const root = yield* checkout("The local registry");
   yield* Console.log(`Starting the registry in workerd on ${defaultRegistry}; log in ${log}`);
   const env = { MINEKUBE_RELAY_TOKEN: Redacted.value(yield* relayToken), MINEKUBE_DEV_TOKEN: Redacted.value(yield* devToken) };
-  yield* spawnLogged("registry", ChildProcess.make("bun", ["run", "dev"], { cwd: path.resolve(import.meta.dirname, "../../apps/registry"), env, extendEnv: true }), log);
+  yield* spawnLogged("registry", ChildProcess.make("bun", ["run", "dev"], { cwd: path.join(root, "apps/registry"), env, extendEnv: true }), log);
   yield* reachable(defaultRegistry).pipe(
     Effect.filterOrFail((up) => up, () => new RegistryRefused({ status: 0, reason: "not up yet" })),
     Effect.retry(Schedule.spaced("500 millis").pipe(Schedule.upTo({ duration: "60 seconds" }))),
@@ -145,7 +147,7 @@ export const localRegistry = Effect.fn("localRegistry")(function* (log: string) 
 export const registryCommand = Command.make("registry", {}, () =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
-    yield* localRegistry(path.resolve(import.meta.dirname, "../../.dev/registry.log"));
+    yield* localRegistry(path.join(yield* home, "registry.log"));
     yield* Console.log("The registry runs; stop it with Ctrl-C.");
     return yield* Effect.never;
   }).pipe(Effect.scoped)

@@ -1,15 +1,30 @@
 # Minekube CLI
 
-`minekube` (short: `mk`) from the Minekube checkout, using Bun 1.4.4. `minekube --help` and each command's `--help` are the reference for options.
+`minekube` (short: `mk`), using Bun 1.4.4. `minekube --help` and each command's `--help` are the reference for options.
+
+## Checkout and release
+
+The CLI runs from a Minekube checkout or as a release. A release is the package `bun run dist` builds (`release.ts`): the CLI bundled into one `cli.js`, its `template/`, and `manifest.json` with the versions it runs and the SHA-256 of every file of its distribution. Someone without the checkout installs it with `bun add -g <MINEKUBE_DIST>/<build>/minekube-cli.tgz`. The manifest decides which one runs (`installation.ts`):
+
+| | Checkout | Release |
+|---|---|---|
+| State (the Minekube home: `server`, `network`, `clients`, `minecraft`, `cache`) | the repo's `.dev` | `~/.minekube` |
+| Java | `java` from the PATH (`mise exec`) | the pinned Oracle GraalVM, downloaded into `cache/graalvm-jdk-<version>` and checked against Oracle's SHA-256 |
+| Runtime jars | built with Gradle | downloaded from `MINEKUBE_DIST/<build>/` into `cache/<build>`, checked against the manifest |
+| Versions (Paper, Velocity, Minecraft, Fabric, GraalVM) | `gradle.properties`, `mise.toml` | the manifest |
+| SDK packages of `mk init` | packed into the project's `vendor/` | the distribution's tarball URLs |
+| `server --network`, `relay`, `registry` | built from the checkout | not yet |
+
+`MINEKUBE_HOME` moves the home in both; `MINEKUBE_DIST` names the distribution (a release built with `--dist <url>` has it as its default). `--java` overrides the Java of `server` and `daemon`.
 
 ## Develop a game live
 
 ```sh
-mise exec -- bun tools/minekube-cli/cli.ts server --accept-eula   # the one local Paper server, in .dev/server
+mise exec -- bun tools/minekube-cli/cli.ts server --accept-eula   # the one local Paper server, in the home's server (.dev/server here)
 bun tools/minekube-cli/cli.ts dev examples/launcher                # build, install, reinstall on save
 ```
 
-`server` downloads the Paper build pinned in `apps/paper-runtime/gradle.properties` (checksum verified), builds `apps/paper-runtime`, installs it, and runs the server in the foreground on port 25569. `dev` bundles `src/game.ts` with the `@minekube/games` prelude, writes it atomically to `plugins/MinekubeGames/games/<folder name>.js`, and watches the game and the SDK sources. The runtime swaps the game on the next tick.
+`server` downloads the pinned Paper build (checksum verified), builds `apps/paper-runtime` (a release downloads it), installs it, and runs the server in the foreground on port 25569. The runtime writes the types of the server's Paper API into `plugins/MinekubeGames/types` when it starts (only the first start of a new Paper build or runtime takes the time). `dev` bundles `src/game.ts` with the `@minekube/games` prelude, writes it atomically to `plugins/MinekubeGames/games/<folder name>.js`, and watches the game and the SDK sources. The runtime swaps the game on the next tick. A project with `types/paper` or `types/velocity` (every project from `mk init`) first gets the dev server's and the dev proxy's types copied there, and `bun install` when they changed: no package ships the platform types.
 
 ## Develop a network live
 
@@ -29,12 +44,12 @@ bun tools/minekube-cli/cli.ts client --name Bot   # a Minecraft client in the da
 
 `daemon` runs clients behind an HTTP API (Effect `HttpApi`, defined in `api.ts`): `/clients` to start, list and stop them, `/clients/<name>/bundles` to install and remove bundles, and `/clients/<name>/events`, Server-Sent Events with the client's state, its log lines and every frame its bundles record. The OpenAPI document is at `/openapi.json`, a reference page at `/docs`. It listens on loopback only.
 
-To start a client, the daemon downloads the Minecraft and Fabric versions pinned in `apps/fabric-runtime/gradle.properties` from Mojang's and Fabric's metadata (checksums verified, cached in `.dev/minecraft`), builds the client runtime, and starts an offline-mode client in `.dev/clients/<name>` with its window hidden. Bundles in its `minekube/bundles` run on the client thread and reload on change, like games on the server. A client created with `minecraft` (`mk client --minecraft 1.21.4`) is that version as Mojang ships it instead, installed the same way: no Fabric, no runtime, no bundles, its window shown. The client version matrix (`bun run test:matrix`) uses it.
+To start a client, the daemon downloads the Minecraft and Fabric versions pinned in `apps/fabric-runtime/gradle.properties` from Mojang's and Fabric's metadata (checksums verified, cached in the home's `minecraft`), builds the client runtime (a release downloads it), and starts an offline-mode client in the home's `clients/<name>` with its window hidden. Bundles in its `minekube/bundles` run on the client thread and reload on change, like games on the server. A client created with `minecraft` (`mk client --minecraft 1.21.4`) is that version as Mojang ships it instead, installed the same way: no Fabric, no runtime, no bundles, its window shown. The client version matrix (`bun run test:matrix`) uses it.
 
 `client` starts one through the daemon and prints its events until you stop it, which stops the client (`--show-window` shows its window, `--daemon` names another daemon). Tests use the same API through `HttpApiClient`: `examples/launcher/launcher.e2e.ts` runs the daemon in its own process (`layer` from `@minekube/cli/daemon`), `daemon.test.ts` with a fake `Launcher` instead of Minecraft.
 
 ## Projects and checks
 
-`init <directory> [--game] [--network]` creates a standalone project from `template/`: a game (`src/`, the default), a network bundle (`network/`, a lobby with `/lobby` and kick fallback), or both, each split into rules, server or proxy half, and tests, with the strict Effect check, a short `AGENTS.md`, the public `minekube-games` skill, and an `.mcp.json` for the Effect UI devtools. It packs the SDK packages the project's parts need (`@minekube/games` and `@minekube/paper`, `@minekube/network` and `@minekube/velocity`, and `@minekube/runtime`) from this checkout into the project's `vendor/` (the tarballs `bun publish` would ship) and runs `bun install`. CI creates a game project and one with both parts this way and runs their checks and tests. `check [directory]` runs that project's `check` script (Oxlint with Effect's `strict` preset and TSRS type checking in one invocation).
+`init <directory> [--game] [--network]` creates a standalone project from `template/`: a game (`src/`, the default), a network bundle (`network/`, a lobby with `/lobby` and kick fallback), or both, each split into rules, server or proxy half, and tests, with the strict Effect check, a short `AGENTS.md`, the public `minekube-games` skill, and an `.mcp.json` for the Effect UI devtools. It takes the SDK packages the project's parts need (`@minekube/games`, `@minekube/network`, and `@minekube/runtime`), from a checkout packed into the project's `vendor/` (the tarballs `bun publish` would ship), from a release as its distribution's URLs, puts the dev servers' types into `types/` if they ran already (from a checkout, else those `bun run types` generated), and runs `bun install`. CI creates a game project and one with both parts this way and runs their checks and tests. `check [directory]` runs that project's `check` script (Oxlint with Effect's `strict` preset and TSRS type checking in one invocation).
 
-To use the executables from anywhere, run `bun link --cwd tools/minekube-cli`. Use `minekube` if `mk` already means something else in your shell.
+To use the checkout's executables from anywhere, run `bun link --cwd tools/minekube-cli`. Use `minekube` if `mk` already means something else in your shell.

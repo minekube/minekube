@@ -43,7 +43,7 @@ flowchart LR
 | Runtime-Kern | `apps/runtime-core` | Gemeinsam für Server und Client. Beobachtet ein Verzeichnis mit `*.js`, ein JS-Context pro Bundle, Tausch bei neuer Revision (Inhalts-Hash), Deinstallation beim Löschen. |
 | Runtime | `apps/paper-runtime` | Paper-Plugin auf dem Kern, für `plugins/MinekubeGames/games/*.js`. |
 | Client-Runtime | `apps/fabric-runtime` | Fabric-Mod auf dem Kern, für `minekube/bundles/*.js` im Client. Typen in `packages/minecraft`. |
-| Typgenerator | `apps/runtime-core/src/typegen` | Liest alle öffentlichen Klassen aus `paper-api`, Adventure, Brigadier und JOML per Reflection, Nullability per ASM aus dem Bytecode. Schreibt `packages/paper/paper.d.ts`. |
+| Typgenerator | `apps/runtime-core/src/typegen` | Liest alle öffentlichen Klassen aus `paper-api`, Adventure, Brigadier und JOML per Reflection, Nullability per ASM aus dem Bytecode. Schreibt `packages/paper/paper.d.ts` im Monorepo (`bun run types`) und läuft in der Runtime selbst, die beim Start die Typen ihres Servers schreibt. Die Typen stehen in keinem Paket und nicht in Git. |
 | Typen | `packages/paper` | `Java.type("org.bukkit.Particle$DustOptions")` ist typisiert, `JavaEvents` listet jedes registrierbare Event. |
 | SDK | `packages/runtime`, `packages/games`, `packages/client` | Gemeinsam: Host, Lebenszyklus, Prelude mit Timern auf dem Scheduler der Plattform. Games: `Game.make`, `Game.on`, der `Paper`-Service. Client: der `Client`-Service. |
 | CLI | `tools/minekube-cli` | `mk server` richtet den einen Dev-Server ein und startet ihn, `mk dev <game>` baut und installiert bei jeder Änderung. |

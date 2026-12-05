@@ -17,10 +17,13 @@ sourceSets.main {
     kotlin.srcDir("../runtime-core/src/main/kotlin")
     // The connector's JVM side, shared with the Paper runtime.
     kotlin.srcDir("../runtime-core/src/connector/kotlin")
+    // The generator: the runtime writes the types of the proxy it runs on (`PlatformTypes`), the build those
+    // of the pinned build into packages/velocity.
+    kotlin.srcDir("../runtime-core/src/typegen/kotlin")
 }
 
-val typegen: SourceSet = sourceSets.create("typegen")
-typegen.kotlin.srcDir("../runtime-core/src/typegen/kotlin")
+// The generator's class path for `generateTypes`: the pinned Velocity API.
+val typegen: Configuration = configurations.create("typegen")
 
 // Velocity loads a plugin from its one jar and has no library loading: these jars ship inside it, under
 // `libraries/`, and the plugin puts them on its class path before the runtime loads (see `MinekubeNetworkPlugin`).
@@ -35,12 +38,16 @@ dependencies {
     bundled("org.graalvm.polyglot:polyglot:$graalVersion")
     bundled("org.graalvm.js:js-language:$graalVersion")
     bundled("org.graalvm.truffle:truffle-runtime:$graalVersion")
-    "typegenImplementation"(velocityApi)
-    "typegenImplementation"("org.ow2.asm:asm:9.9")
+    // The generator reads nullability from bytecode.
+    compileOnly("org.ow2.asm:asm:9.9")
+    bundled("org.ow2.asm:asm:9.9")
+    typegen(velocityApi)
+    typegen("org.ow2.asm:asm:9.9")
 }
 
 tasks.jar {
     archiveFileName.set("minekube-velocity-runtime.jar")
+    from(rootProject.file("../../LICENSE"))
     into("libraries") { from(bundled) }
 }
 
@@ -57,12 +64,14 @@ kotlin {
     compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_25)
 }
 
-// Types come from the jars a network bundle can call: the Velocity API and the libraries it exposes.
+// Types come from the jars a network bundle can call: the Velocity API and the libraries it exposes. Generated,
+// never committed: `bun run types` writes them for the monorepo's own checks.
 val typesOutput = rootProject.file("../../packages/velocity/velocity.d.ts")
 // Interfaces bundles implement with JS functions, read by the runtime (runtime-core's Callbacks).
 val interfacesOutput = file("src/main/resources/minekube/interfaces.txt")
 tasks.register<JavaExec>("generateTypes") {
-    val classpath = typegen.runtimeClasspath
+    // The compiled generator without the resources, which take interfaces.txt from this task.
+    val classpath = sourceSets.main.get().output.classesDirs + configurations.runtimeClasspath.get() + typegen
     this.classpath = classpath
     mainClass.set("com.minekube.typegen.TypeGenKt")
     val scanned = Regex("^(velocity-api|velocity-brigadier|adventure-[a-z-]+|examination-api)-.*\\.jar$")

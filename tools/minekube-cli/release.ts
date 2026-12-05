@@ -1,0 +1,143 @@
+#!/usr/bin/env bun
+/**
+ * Builds the Minekube distribution from this checkout into `<out>/<build>/`: the CLI (`mk`, its code bundled
+ * into one file next to its template, with Effect's packages as its only npm dependencies), the SDK packages a project depends on, the runtime jars, and `manifest.json` with
+ * the versions and SHA-256 of everything the CLI downloads. The CLI carries the same manifest, so a CLI and
+ * the runtimes it downloads always come from one build. `bun run dist`; CI runs it on every push to `main`.
+ * Hosting `<out>` at a public URL (MINEKUBE_DIST) is separate.
+ */
+import { BunRuntime, BunServices } from "@effect/platform-bun";
+import { Console, Data, Effect, FileSystem, Option, Path, Schema } from "effect";
+import { Argument, Command, Flag } from "effect/cli";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { buildRuntime, checkoutVersions, Manifest, runtimes, sdkPackages } from "./installation.ts";
+
+class ReleaseFailed extends Data.TaggedError("ReleaseFailed")<{ readonly message: string }> {}
+
+/** Oracle's names for the platforms it builds GraalVM for; it has no build for macOS on x86-64. */
+const graalvmPlatforms: Record<string, string> = {
+  "linux-x86_64": "linux-x64_bin.tar.gz",
+  "linux-aarch64": "linux-aarch64_bin.tar.gz",
+  "macos-aarch64": "macos-aarch64_bin.tar.gz",
+  "windows-x86_64": "windows-x64_bin.zip",
+};
+
+/** GraalVM's archive for each platform, with the SHA-256 Oracle's download server keeps for it. */
+const graalvmDownloads = Effect.fn("graalvmDownloads")(function* (version: string) {
+  const client = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
+  const downloads: Record<string, { url: string; sha256: string; size: number }> = {};
+  for (const [platform, suffix] of Object.entries(graalvmPlatforms)) {
+    const url = `https://gds.oracle.com/download/graal/${version.split(".")[0]}/archive/graalvm-jdk-${version}_${suffix}`;
+    const response = yield* client.execute(HttpClientRequest.head(url));
+    const sha256 = response.headers["opc-meta-content-sha256"];
+    const size = Number(response.headers["content-length"]);
+    if (sha256 === undefined || !Number.isFinite(size)) return yield* new ReleaseFailed({ message: `Oracle names no SHA-256 or size for ${url}` });
+    downloads[platform] = { url, sha256, size };
+  }
+  return downloads;
+});
+
+/** What the CLI bundle leaves to npm. */
+const external = ["effect", "@effect/*"] as const;
+
+const PackageJson = Schema.fromJsonString(Schema.Struct({ version: Schema.String, dependencies: Schema.Record(Schema.String, Schema.String) }));
+const RootPackageJson = Schema.fromJsonString(Schema.Struct({ workspaces: Schema.Struct({ catalog: Schema.Record(Schema.String, Schema.String) }) }));
+
+const output = (command: ChildProcess.Command) =>
+  Effect.flatMap(ChildProcessSpawner.ChildProcessSpawner, (spawner) => spawner.string(command)).pipe(Effect.map((text) => text.trim()));
+
+const release = Command.make("release", {
+  out: Argument.String("directory").pipe(Argument.withDescription("Where to write the distribution: <directory>/<build>/.")),
+  natives: Flag.String("natives").pipe(Flag.optional, Flag.withDescription(
+    "The connector's native libraries for every platform, as <dir>/<os>-<arch>/ (the natives CI job). Without it the jars carry this machine's only.",
+  )),
+  dist: Flag.String("dist").pipe(Flag.optional, Flag.withDescription("The URL the distribution will be served from, the CLI's default for MINEKUBE_DIST.")),
+}, ({ out, natives, dist }) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const root = path.resolve(import.meta.dirname, "../..");
+    const build = yield* output(ChildProcess.make("git", ["describe", "--always", "--dirty", "--abbrev=12", "--exclude=*"], { cwd: root }));
+    const directory = path.join(path.resolve(out), build);
+    yield* fs.remove(directory, { recursive: true, force: true });
+    yield* fs.makeDirectory(directory, { recursive: true });
+    yield* Console.log(`Building the Minekube distribution ${build} into ${directory}`);
+    const files: Record<string, { sha256: string; size: number }> = {};
+    const add = Effect.fn("add")(function* (name: string) {
+      const bytes = yield* fs.readFile(path.join(directory, name));
+      files[name] = { sha256: new Bun.CryptoHasher("sha256").update(bytes).digest("hex"), size: bytes.length };
+    });
+
+    const nativesArgs = Option.match(natives, { onNone: () => [], onSome: (dir) => [`-PconnectorNatives=${path.resolve(dir)}`] });
+    for (const runtime of Object.keys(runtimes) as Array<keyof typeof runtimes>) {
+      const jar = yield* buildRuntime(root, runtime, runtime === "fabric-runtime" ? [] : nativesArgs);
+      yield* fs.copyFile(jar, path.join(directory, runtimes[runtime].jar));
+      yield* add(runtimes[runtime].jar);
+    }
+    for (const sdk of sdkPackages) {
+      const exitCode = yield* spawner.exitCode(ChildProcess.make(process.execPath, ["pm", "pack", "--quiet", "--ignore-scripts", "--filename", path.join(directory, sdk.tarball)], {
+        cwd: path.join(root, sdk.directory), stdin: "ignore", stdout: "ignore", stderr: "inherit",
+      }));
+      if (exitCode !== 0) return yield* new ReleaseFailed({ message: `Packing ${sdk.name} failed` });
+      yield* add(sdk.tarball);
+    }
+
+    const versions = yield* checkoutVersions(root);
+    const { version, dependencies } = yield* fs.readFileString(path.join(import.meta.dirname, "package.json")).pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(PackageJson)),
+    );
+    const { workspaces } = yield* fs.readFileString(path.join(root, "package.json")).pipe(Effect.flatMap(Schema.decodeUnknownEffect(RootPackageJson)));
+    // Effect's packages stay npm dependencies: one copy of `effect` for all of them, and the devtools read their
+    // page from their own package. Everything else, the Minekube packages too, is bundled.
+    const npm = Object.fromEntries(Object.entries(dependencies).filter(([name]) => external.some((pattern) => new Bun.Glob(pattern).match(name)))
+      .map(([name, specifier]) => [name, specifier === "catalog:" ? workspaces.catalog[name] : specifier]));
+    const manifest = yield* Schema.encodeEffect(Manifest)({
+      build,
+      version,
+      ...Option.match(dist, { onNone: () => ({}), onSome: (url) => ({ dist: url }) }),
+      versions,
+      graalvm: yield* graalvmDownloads(versions.graalvm),
+      files,
+    });
+    const manifestJson = `${JSON.stringify(manifest, null, 2)}\n`;
+
+    // The CLI: one bundled file, its template and the manifest, packed as `bun add -g` installs it.
+    const stage = yield* fs.makeTempDirectoryScoped({ prefix: "minekube-cli-" });
+    const bundled = yield* Effect.promise(() => Bun.build({ entrypoints: [path.join(import.meta.dirname, "cli.ts")], target: "bun", external: [...external], throw: false }));
+    const [bundle] = bundled.outputs;
+    if (!bundled.success || bundle === undefined) return yield* new ReleaseFailed({ message: bundled.logs.map(String).join("\n") });
+    yield* fs.writeFileString(path.join(stage, "cli.js"), yield* Effect.promise(() => bundle.text()), { mode: 0o755 });
+    yield* fs.copy(path.join(import.meta.dirname, "template"), path.join(stage, "template"));
+    yield* fs.remove(path.join(stage, "template/node_modules"), { recursive: true, force: true });
+    yield* fs.writeFileString(path.join(stage, "manifest.json"), manifestJson);
+    yield* fs.writeFileString(path.join(stage, "package.json"), `${JSON.stringify({
+      name: "@minekube/cli",
+      version,
+      description: "The Minekube CLI: create Minecraft games and networks in Effect TypeScript and develop them on a local server with hot reload.",
+      license: "MIT",
+      type: "module",
+      bin: { minekube: "cli.js", mk: "cli.js" },
+      dependencies: npm,
+    }, null, 2)}\n`);
+    yield* fs.copyFile(path.join(root, "LICENSE"), path.join(stage, "LICENSE"));
+    const packed = yield* spawner.exitCode(ChildProcess.make(process.execPath, ["pm", "pack", "--quiet", "--ignore-scripts", "--filename", path.join(directory, "minekube-cli.tgz")], {
+      cwd: stage, stdin: "ignore", stdout: "ignore", stderr: "inherit",
+    }));
+    if (packed !== 0) return yield* new ReleaseFailed({ message: "Packing the CLI failed" });
+    yield* fs.writeFileString(path.join(directory, "manifest.json"), manifestJson);
+
+    for (const name of [...Object.keys(files), "minekube-cli.tgz"]) {
+      const { size } = yield* fs.stat(path.join(directory, name));
+      yield* Console.log(`  ${name.padEnd(32)} ${(Number(size) / 1024 / 1024).toFixed(1).padStart(6)} MB`);
+    }
+    yield* Console.log(`Install: bun add -g <MINEKUBE_DIST>/${build}/minekube-cli.tgz`);
+  }).pipe(Effect.scoped),
+).pipe(Command.withDescription("Build the Minekube distribution (CLI, SDK packages, runtime jars, manifest) from this checkout."));
+
+Command.run(release, { version: "0.1.0" }).pipe(
+  Effect.provide(FetchHttpClient.layer),
+  Effect.provide(BunServices.layer),
+  BunRuntime.runMain,
+);

@@ -3,8 +3,8 @@ import { Command, Flag } from "effect/cli";
 import { Digest } from "effect/crypto";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { gradleProperties } from "./properties.ts";
 import { defaultNetwork, defaultServer } from "./dev.ts";
+import { checkout, javaExecutable, runtimeJar, versions } from "./installation.ts";
 import { devtools } from "./devtools.ts";
 import { admit, instanceId, localRegistry, spawnLogged } from "./registry.ts";
 import { buildRelay, irohRelay, relayCommandLine } from "./relay.ts";
@@ -51,15 +51,11 @@ const properties = (options: PaperOptions, rconPassword: string) => [
   "",
 ].join("\n");
 
-/** The Paper build the dev servers run, pinned once in `apps/paper-runtime/gradle.properties`. */
-const pinnedPaper = gradleProperties("paper-runtime", ["paperVersion", "paperBuild"]).pipe(
-  Effect.map(({ paperVersion, paperBuild }) => ({ project: "paper", version: paperVersion, build: paperBuild })),
-);
+/** The Paper build the dev servers run: pinned once in `apps/paper-runtime/gradle.properties`, and in a release's manifest. */
+const pinnedPaper = Effect.map(versions, ({ paper }) => ({ project: "paper", ...paper }));
 
-/** The Velocity build the dev network runs, pinned once in `apps/velocity-runtime/gradle.properties`. */
-const pinnedVelocity = gradleProperties("velocity-runtime", ["velocityVersion", "velocityBuild"]).pipe(
-  Effect.map(({ velocityVersion, velocityBuild }) => ({ project: "velocity", version: velocityVersion, build: velocityBuild })),
-);
+/** The Velocity build the dev network runs: pinned once in `apps/velocity-runtime/gradle.properties`, and in a release's manifest. */
+const pinnedVelocity = Effect.map(versions, ({ velocity }) => ({ project: "velocity", ...velocity }));
 
 interface Pinned {
   readonly project: string;
@@ -131,19 +127,6 @@ const downloadPlugin = Effect.fn("downloadPlugin")(function* (plugin: typeof bac
   yield* fs.makeDirectory(directory, { recursive: true });
   yield* fs.writeFile(destination, bytes);
   return destination;
-});
-
-/** Builds a runtime with Gradle (`apps/<app>`) and returns its plugin jar. */
-const buildRuntime = Effect.fn("buildRuntime")(function* (app: string, jar: string) {
-  const path = yield* Path.Path;
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const runtime = path.resolve(import.meta.dirname, "../../apps", app);
-  yield* Console.log(`Building ${jar}`);
-  const built = yield* spawner.exitCode(ChildProcess.make(path.join(runtime, "gradlew"), ["-q", "jar"], {
-    cwd: runtime, stdin: "ignore", stdout: "inherit", stderr: "inherit",
-  }));
-  if (built !== 0) return yield* new ServerSetupFailed({ message: `The ${app} build failed.` });
-  return path.join(runtime, "build/libs", jar);
 });
 
 const acceptEula = Effect.fn("acceptEula")(function* (directory: string, eula: boolean) {
@@ -228,10 +211,13 @@ const velocityConfig = (secretFile: string) => [
 /** The connector calls its Rust library through FFM; without this, the JVM warns on the first call. */
 const nativeAccess = "--enable-native-access=ALL-UNNAMED";
 
-const runNetwork = Effect.fn("runNetwork")(function* (java: string, eula: boolean) {
+const runNetwork = Effect.fn("runNetwork")(function* (javaFlag: Option.Option<string>, eula: boolean) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  // The relay and the registry are built from the checkout; a release does not carry them yet.
+  yield* checkout("The dev network (`mk server --network`)");
+  const java = yield* javaExecutable(javaFlag);
   const root = yield* defaultNetwork;
   const proxy = path.join(root, network.proxy.name);
   yield* fs.makeDirectory(path.join(proxy, "plugins"), { recursive: true });
@@ -262,8 +248,8 @@ const runNetwork = Effect.fn("runNetwork")(function* (java: string, eula: boolea
   });
   for (const server of network.servers) yield* connect(path.join(root, server.name, "plugins/MinekubeGames"), { labels: server.labels });
 
-  const paperRuntime = yield* buildRuntime("paper-runtime", "minekube-paper-runtime.jar");
-  const velocityRuntime = yield* buildRuntime("velocity-runtime", "minekube-velocity-runtime.jar");
+  const paperRuntime = yield* runtimeJar("paper-runtime");
+  const velocityRuntime = yield* runtimeJar("velocity-runtime");
   yield* fs.copyFile(velocityRuntime, path.join(proxy, "plugins/minekube-velocity-runtime.jar"));
   const velocityJar = yield* download(yield* pinnedVelocity, proxy);
   const plugins = yield* Effect.forEach(backendPlugins, (plugin) => downloadPlugin(plugin, path.join(root, "plugins")));
@@ -290,21 +276,26 @@ const runNetwork = Effect.fn("runNetwork")(function* (java: string, eula: boolea
 });
 
 export const serverCommand = Command.make("server", {
-  server: Flag.String("server").pipe(Flag.optional, Flag.withDescription("Server directory. Defaults to the monorepo's .dev/server.")),
-  java: Flag.String("java").pipe(Flag.withDefault("java"), Flag.withDescription("Java executable. GraalVM JDKs JIT-compile game code.")),
+  server: Flag.String("server").pipe(Flag.optional, Flag.withDescription(
+    "Server directory. Defaults to `server` in the Minekube home: ~/.minekube (MINEKUBE_HOME), or .dev in a Minekube checkout.",
+  )),
+  java: Flag.String("java").pipe(Flag.optional, Flag.withDescription(
+    "Java executable. Defaults to the pinned Oracle GraalVM, downloaded once into the Minekube home (in a checkout: java from the PATH); GraalVM JIT-compiles game code.",
+  )),
   eula: Flag.Boolean("accept-eula").pipe(Flag.withDefault(false), Flag.withDescription("Accept the Minecraft EULA (https://aka.ms/MinecraftEULA) for a new server.")),
   network: Flag.Boolean("network").pipe(Flag.withDefault(false), Flag.withDescription(
-    `Run the dev network in .dev/network instead: players join the relay on port ${network.proxy.port}, which passes them over iroh to Velocity ` +
+    `Run the dev network in the Minekube home's network directory instead (from a Minekube checkout only, for now): players join the relay on port ${network.proxy.port}, which passes them over iroh to Velocity ` +
       `with the Minekube network runtime, in front of ${network.servers.map(({ name, port }) => `${name} (${port})`).join(" and ")}, Paper servers ` +
       "that only accept players through it (modern forwarding). Everything listens on loopback only; the registry runs in workerd (`mk registry`).",
   )),
-}, ({ server, java, eula, network }) =>
+}, ({ server, java: javaFlag, eula, network }) =>
   Effect.gen(function* () {
-    if (network) return yield* runNetwork(java, eula);
+    if (network) return yield* runNetwork(javaFlag, eula);
     const path = yield* Path.Path;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const directory = server._tag === "Some" ? path.resolve(server.value) : yield* defaultServer;
-    const runtime = yield* buildRuntime("paper-runtime", "minekube-paper-runtime.jar");
+    const java = yield* javaExecutable(javaFlag);
+    const runtime = yield* runtimeJar("paper-runtime");
     const jar = yield* preparePaper(directory, { port: 25569, rconPort: 25575, motd: "Minekube Games dev server" }, runtime, eula);
 
     yield* Effect.forkScoped(devtools(

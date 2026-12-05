@@ -11,8 +11,8 @@
   "dependencies": {
     "@minekube/games": "file:./vendor/minekube-games.tgz",
     "@minekube/network": "file:./vendor/minekube-network.tgz",
-    "@minekube/paper": "file:./vendor/minekube-paper.tgz",
-    "@minekube/velocity": "file:./vendor/minekube-velocity.tgz",
+    "@minekube/paper": "file:./types/paper",
+    "@minekube/velocity": "file:./types/velocity",
     "effect": "4.2.0"
   },
   "devDependencies": {
