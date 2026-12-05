@@ -64,8 +64,10 @@ fn report(endpoint: &Endpoint, shared: &Shared, about: Option<&About>) -> Result
     Ok(Message::text(serde_json::to_string(&message)?))
 }
 
-/// One connection, until it closes. `Ok` when the registry closed it on purpose (the instance joined a network).
-async fn session(base: &Url, key: &SecretKey, endpoint: &Endpoint, shared: &Shared, about: &About) -> Result<()> {
+type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// Opens the control channel to the registry at `base`, over TLS for `https`.
+async fn connect(base: &Url, key: &SecretKey) -> Result<Socket> {
     let mut url = base.join("v1/connect")?;
     url.set_scheme(if url.scheme() == "https" { "wss" } else { "ws" })
         .ok()
@@ -74,7 +76,16 @@ async fn session(base: &Url, key: &SecretKey, endpoint: &Endpoint, shared: &Shar
     for (name, value) in registry::proof(key) {
         request.headers_mut().insert(name, HeaderValue::from_str(&value)?);
     }
-    let (mut socket, _) = tokio_tungstenite::connect_async(request).await.context("connecting to the registry")?;
+    let tls = tokio_tungstenite::Connector::Rustls(registry::tls());
+    let (socket, _) = tokio_tungstenite::connect_async_tls_with_config(request, None, false, Some(tls))
+        .await
+        .context("connecting to the registry")?;
+    Ok(socket)
+}
+
+/// One connection, until it closes. `Ok` when the registry closed it on purpose (the instance joined a network).
+async fn session(base: &Url, key: &SecretKey, endpoint: &Endpoint, shared: &Shared, about: &About) -> Result<()> {
+    let mut socket = connect(base, key).await?;
     socket.send(report(endpoint, shared, Some(about))?).await?;
     let mut ticks = tokio::time::interval(REPORT_EVERY);
     ticks.tick().await;
@@ -135,5 +146,32 @@ pub fn default_load(sessions: usize) -> Load {
         ready: true,
         players: sessions as i64,
         max_players: 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::{io::AsyncReadExt, net::TcpListener};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn speaks_tls_to_an_https_registry() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base: Url = format!("https://localhost:{}/", listener.local_addr().unwrap().port()).parse().unwrap();
+        let key = SecretKey::from_bytes(&[7; 32]);
+        let connecting = tokio::spawn(async move { connect(&base, &key).await.map(|_| ()) });
+        let accepted = tokio::time::timeout(Duration::from_secs(5), listener.accept()).await;
+        let Ok(Ok((mut stream, _))) = accepted else {
+            panic!("the connector never connected: {:?}", connecting.await.unwrap());
+        };
+        // A TLS record of type handshake, carrying a ClientHello that names the registry.
+        let mut hello = vec![0; 512];
+        let read = stream.read(&mut hello).await.unwrap();
+        assert_eq!(&hello[..2], &[0x16, 0x03], "not TLS: {:?}", &hello[..read]);
+        assert_eq!(hello[5], 0x01, "not a ClientHello");
+        assert!(hello[..read].windows(9).any(|window| window == b"localhost"), "no server name");
+        drop(stream);
+        assert!(connecting.await.unwrap().is_err());
     }
 }

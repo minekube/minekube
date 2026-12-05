@@ -2,7 +2,7 @@
 //! relays show the relay token. The types come from `connect_wire::registry`.
 
 use std::{
-    sync::OnceLock,
+    sync::{Arc, OnceLock},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -19,14 +19,32 @@ pub const ID_HEADER: &str = "x-minekube-instance";
 pub const AT_HEADER: &str = "x-minekube-at";
 pub const SIGNATURE_HEADER: &str = "x-minekube-signature";
 
-/// The HTTP client for the registry. reqwest comes without TLS crypto here, so it gets iroh's (ring).
-/// Installing it first matters only for HTTPS; a second install by anyone else is a no-op.
+/// TLS for the registry, over HTTP and the control channel alike: rustls with the ring provider iroh
+/// brings (no second one in the library) and the platform's certificate roots.
+pub fn tls() -> Arc<rustls::ClientConfig> {
+    static CONFIG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
+    CONFIG
+        .get_or_init(|| {
+            use rustls_platform_verifier::BuilderVerifierExt;
+            let config = rustls::ClientConfig::builder_with_provider(iroh::tls::default_provider())
+                .with_safe_default_protocol_versions()
+                .and_then(|builder| builder.with_platform_verifier())
+                .expect("TLS with ring and the platform's roots")
+                .with_no_client_auth();
+            Arc::new(config)
+        })
+        .clone()
+}
+
+/// The HTTP client for the registry.
 pub fn http() -> reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT
         .get_or_init(|| {
-            let _ = std::sync::Arc::unwrap_or_clone(iroh::tls::default_provider()).install_default();
-            reqwest::Client::new()
+            reqwest::Client::builder()
+                .tls_backend_preconfigured(Arc::unwrap_or_clone(tls()))
+                .build()
+                .expect("the registry's HTTP client")
         })
         .clone()
 }
@@ -146,5 +164,26 @@ impl Directory for RelayClient {
 
     fn peers(&self) -> BoxFuture<'_, Result<Peers>> {
         Box::pin(async { bail!("relays take no streams") })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use tokio::{io::AsyncReadExt, net::TcpListener};
+
+    #[tokio::test]
+    async fn speaks_tls_to_an_https_registry() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("https://localhost:{}/v1/peers", listener.local_addr().unwrap().port());
+        let asking = tokio::spawn(async move { super::http().get(url).send().await.map(|_| ()) });
+        let (mut stream, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept()).await.unwrap().unwrap();
+        let mut hello = vec![0; 512];
+        let read = stream.read(&mut hello).await.unwrap();
+        assert_eq!(&hello[..2], &[0x16, 0x03], "not TLS: {:?}", &hello[..read]);
+        assert_eq!(hello[5], 0x01, "not a ClientHello");
+        drop(stream);
+        assert!(asking.await.unwrap().is_err());
     }
 }
