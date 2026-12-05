@@ -304,6 +304,23 @@ export const rotation = (yawDegrees: number, pitchDegrees: number): ReadonlyArra
   return [right[0], up[0], -forward[0], 0, right[1], up[1], -forward[1], 0, right[2], up[2], -forward[2], 0, 0, 0, 0, 1];
 };
 
+/**
+ * Whether a section at `origin` may show in `view`: its box, a block larger each way, against the
+ * left, right, bottom and top planes of the view (`Frustum`); near and far are left to depth and fog.
+ */
+export const frustum = (view: View) => {
+  const p = view.projection, r = view.viewRotation;
+  const m = new Array<number>(16).fill(0);
+  for (let column = 0; column < 4; column++) for (let row = 0; row < 4; row++) for (let k = 0; k < 4; k++) m[column * 4 + row]! += p[k * 4 + row]! * r[column * 4 + k]!;
+  const row = (index: number) => [m[index]!, m[4 + index]!, m[8 + index]!, m[12 + index]!];
+  const [x, y, w] = [row(0), row(1), row(3)];
+  const planes = [[1, x], [-1, x], [1, y], [-1, y]].map(([sign, axis]) => w.map((value, at) => value + (sign as number) * (axis as Array<number>)[at]!));
+  return (origin: readonly [number, number, number], eye: readonly [number, number, number]) => {
+    const min = [0, 1, 2].map((axis) => origin[axis]! - 1 - eye[axis]!), max = min.map((value) => value + 18);
+    return planes.every(([a, b, c, d]) => a! * (a! > 0 ? max[0]! : min[0]!) + b! * (b! > 0 ? max[1]! : min[1]!) + c! * (c! > 0 ? max[2]! : min[2]!) + d! >= 0);
+  };
+};
+
 const buffer = (gpu: Gpu, data: ArrayBuffer | ArrayBufferView, usage: number) => {
   const created = gpu.gpu.createBuffer({ size: Math.max(16, Math.ceil(data.byteLength / 4) * 4), usage: usage | GPUBufferUsage.COPY_DST });
   if (data.byteLength > 0) gpu.gpu.queue.writeBuffer(created, 0, data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer as ArrayBuffer, data.byteOffset, data.byteLength));
@@ -731,14 +748,18 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
       const indices = Mesh.sorted(sortable.mesh, relative);
       gpu.gpu.queue.writeBuffer(sortable.indices, 0, indices.buffer, indices.byteOffset, indices.byteLength);
     }
+    // Sections outside the view are not drawn, as the client culls them with its frustum.
+    const inView = frustum(view);
+    const shown = [...uploaded].filter(([placed]) => inView(placed.origin, view.position));
+    const shownTranslucent = translucent.filter(([placed]) => inView(placed.origin, view.position));
     const clear = scene.transparent ? ([0, 0, 0, 0] as const) : ([fog.color[0], fog.color[1], fog.color[2], 1] as const);
     const skyDraws = sky?.draws(current.sky, fog, view.projection, view.viewRotation) ?? [];
     frame.pass({ target: screen, clear, clearDepth: 0 }, (pass) => {
       for (const d of skyDraws) pass.draw(d);
-      for (const { draws } of uploaded.values()) if (draws.SOLID) pass.draw(draws.SOLID);
-      for (const { draws } of uploaded.values()) if (draws.CUTOUT) pass.draw(draws.CUTOUT);
+      for (const [, { draws }] of shown) if (draws.SOLID) pass.draw(draws.SOLID);
+      for (const [, { draws }] of shown) if (draws.CUTOUT) pass.draw(draws.CUTOUT);
       for (const { batch, draw: d, start } of opaqueEntities) pass.draw(d, { indices: batch.quads * 6, baseVertex: start });
-      for (const [, { draws }] of translucent) pass.draw(draws.TRANSLUCENT!);
+      for (const [, { draws }] of shownTranslucent) pass.draw(draws.TRANSLUCENT!);
       for (const { batch, draw: d, start } of blendedEntities) pass.draw(d, { indices: batch.quads * 6, baseVertex: start });
     });
   });
