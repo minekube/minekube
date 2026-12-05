@@ -140,6 +140,20 @@ Minekube liefert, was allein schwer oder teuer ist:
 | Minekube Browser, Live-View, Replays | Spieler finden das Netzwerk |
 | Wechsel zwischen Netzwerken, Freunde und Partys über Netzwerke hinweg | Braucht eine gemeinsame Stelle |
 
+**Kontrolle über Namen und Anmeldung, nicht über Verkehr.** Verkehr kostet Geld, Namen und Anmeldungen fast nichts. Diese Kontrollpunkte bleiben auch, wenn der Verkehr nicht durch uns läuft:
+
+| Kontrollpunkt | Was Minekube damit kann | Kosten |
+|---|---|---|
+| Namen (`*.play.minekube.net`, CNAMEs auf uns) | Netzwerk umleiten, sperren, Namen entziehen | DNS bei Cloudflare, praktisch null |
+| Anmeldung des Connectors (Schlüssel gehört zu einem Workspace) | Relays nehmen nur registrierte Schlüssel an; Schlüssel sperren heißt offline | Worker und Datenbank, Cent-Beträge |
+| Verzeichnis (Discovery, Minekube Browser) | Wer gelistet und auffindbar ist, wer Ziel von Transfers sein darf | Worker, Cent-Beträge |
+| Status-Snapshots (Relays beantworten Pings) | Spielerzahlen, Version, Online-Status | Ein paar Bytes pro Ping |
+| Transfers an Minekube-Namen | Wohin Spieler wechseln; Fehlschläge landen im Wartesaal | Nur der Join |
+
+Ein Netzwerk mit eigener IP, das im Browser gelistet sein, Transfers empfangen oder den Wartesaal nutzen will, meldet seinen Connector trotzdem an; es hängt dann an unserem Verzeichnis, nicht an unserer Bandbreite.
+
+**Kontrolle im Spiel über die Runtime, nicht über das Relay.** Im Online-Modus ist die Verbindung zwischen Client und Endpunkt Ende-zu-Ende verschlüsselt; das Relay kann nicht mitlesen und nichts einfügen. Nachrichten, Befehle und Transfers kommen vom Endpunkt, über die echte API in seiner Runtime (`sendMessage`, `CommandManager`, `transferToHost`). Minekubes Standard-Features dort (`/browser`, Rückweg nach einem Kick, Hinweise) sind Bundles, die Connect mitbringt und der Betreiber abschalten kann (Grundsatz 7). Erzwungene Kontrolle im Spiel gäbe es nur mit einem Relay, das den Login terminiert und Pakete liest; das ist der alte Edge-Plan mit jeder Minecraft-Version nachziehen, CPU pro Byte und Zustand, den diese Architektur ersetzt. Wo Minekube Kontrolle braucht, betreibt es den Endpunkt selbst: im [Hub](#der-hub) und auf Servern, die Akua hostet.
+
 Über Spieler hat Minekube bewusst kaum Kontrolle: Wir authentifizieren niemanden und sehen keinen Spielinhalt; ein Relay sieht Metadaten (IP, Hostname, Zeiten, Datenmenge). Bannen kann der Betreiber auf seinen Servern. Minekube kann ein *Netzwerk* von seinen Diensten nehmen: Relay-Schlüssel sperren, aus dem Browser nehmen, Namen entziehen. Das reicht für Missbrauch und rechtliche Fälle. Die Bindung zu Spielern entsteht dort, wo sie freiwillig Minekube-Produkte nutzen: Browser, Minekube-Client, ein optionales Minekube-Profil (Mojang-UUID plus Freunde, Verlauf, Partys über Netzwerke hinweg). Mehr Kontrolle gäbe es nur, wenn alle Logins durch Minekube liefen; das wäre wieder der teure, angreifbare Edge, den diese Architektur ersetzt.
 
 ## Ein Netzwerk entwickeln
@@ -169,6 +183,42 @@ Ein kleiner Limbo-Dienst im Relay-Programm, ohne Welt. Das Relay liefert nur die
 - **Warteschlangen:** Ein volles Ziel hält Spieler, bis Platz ist; die Reihenfolge entscheidet der Netzwerk-Code im Durable Object.
 
 Er braucht keine Mojang-Prüfung, denn er gibt keinen Zugang; das Ziel prüft beim Zurückkommen selbst. Grenzen: Abstürze trennen bestehende Verbindungen sofort, und `Transfer` gibt es erst ab 1.20.5. Ältere Clients bekommen eine Meldung und verbinden selbst neu.
+
+## Der Hub
+
+Der Minekube-Hub im Spiel ist selbst ein Minekube-Netzwerk, auf unseren Servern und gebaut wie jedes andere: Velocity mit Runtime, Paper-Server mit dem Browser als Effect-Bundle gegen dasselbe SDK. Er ist unser wichtigstes Dogfooding (Grundsatz 7).
+
+```mermaid
+flowchart LR
+    P["Spieler"] -->|"play.minekube.net"| R1["Relay"]
+    R1 --> V["Minekube-Velocity"]
+    V --> H1["Paper hub<br/>Browser-Bundle"]
+    V --> H2["Paper hub-2"]
+    H1 -.->|"Transfer an netz.play.minekube.net"| R2["Relay"]
+    R2 --> N["Connector des Netzwerks"]
+```
+
+- **Hin:** Spieler joinen `play.minekube.net`, stöbern im Browser (Netzwerke, Games, Live-Vorschau aus der [Live-Ansicht](live-view.md)) und werden per `Transfer` an den Minekube-Namen des Ziels geschickt. Ist das Ziel nicht erreichbar, fängt das Relay den Spieler im Wartesaal auf.
+- **Zurück**, ohne Zwang, über drei Türen: `/browser` aus dem Standard-Bundle von Connect (Netzwerke lassen es an, weil der Hub ihnen Spieler bringt), „Zurück zum Hub“ im Wartesaal, und ein Hub-Knopf im Minekube-Client, unabhängig vom Server.
+- **Kosten:** die Hub-Server selbst, wachsend mit den Spielern im Hub. Das ist das Schaufenster des Produkts, kein Aufwand pro Netzwerk.
+
+## Namen, IPs und Relays
+
+Ein Spieler tippt nie eine IP, sondern einen Namen, und DNS entscheidet, wohin er führt:
+
+| Spieler tippt | DNS | Wer annimmt |
+|---|---|---|
+| `meinnetz.play.minekube.net` | IPs des Heim-Relays des Netzwerks | Relay, per iroh weiter zum Connector |
+| `play.meinnetz.de` als CNAME | `meinnetz.play.minekube.net` | dasselbe, mit eigener Domain |
+| `play.meinnetz.de` als A-Eintrag | IP des Netzwerks selbst | der Endpunkt direkt, ohne Minekube |
+
+- **Alle Netzwerke teilen die wenigen IPs unserer Relays.** Der Handshake trägt den getippten Namen, wie SNI bei HTTPS; das Relay schlägt nach, welcher Connector dazu gehört. Ein Netzwerk braucht weder eine öffentliche IP noch einen offenen Port. Das ist das heutige Connect mit `*.play.minekube.net`, mit neuem Transport und für jeden Endpunkt-Typ.
+- **Die ganze Sitzung läuft durch das Relay**, nicht nur der Einstieg. Anders als bei [Passage](#von-passage-gelernt) gibt es keinen Login am Einstieg und keinen `Transfer` an die IP eines Backends; das würde öffentliche IPs bei den Backends verlangen und das Sicherheitsnetz des Wartesaals aufgeben.
+- **Wählen per Schlüssel.** Das Relay öffnet den Stream zum Connector über dessen Schlüssel. Möglich ist das, weil der Connector vorher von innen eine Verbindung zu seinem Heim-Relay aufgebaut hat (der iroh-Relay-Dienst steckt in unserem Relay); darüber laufen die ersten Pakete, danach entsteht per Hole Punching der direkte Weg. Weil unser Relay eine öffentliche IP hat, gelingt der praktisch immer.
+- **Niedrige Latenz durch die Wahl des Relays, nicht durch Anycast.** Die Strecke Spieler zu Server ist fest; ein Relay nahe am Server liegt fast auf ihr und kostet wenige Millisekunden Umweg. Der Connector misst beim Start die Latenz zu allen Relays und nimmt das nächste als Heim-Relay; der DNS-Eintrag des Netzwerks zeigt auf genau dieses. Ein Server in Frankfurt wird über Falkenstein erreicht, auch von Spielern in den USA, deren Daten ohnehin nach Frankfurt müssen.
+- **Wo die Relays stehen:** ein dummes Relay braucht einige zehn MB RAM, also kleine VPS statt Fly: Hetzner (Falkenstein, Nürnberg, Helsinki, Ashburn, Hillsboro, Singapur; ab etwa 4 € im Monat, in der EU 20 TB inklusive), Vultr oder OVH für weitere Regionen (São Paulo, Sydney, Tokio, Johannesburg; etwa 5 bis 6 $). Acht bis zehn Regionen liegen grob bei 50 € im Monat, geschätzt nach Listenpreisen. Anycast nur später für schnellen Ausfallschutz, über eigene IPs per BGP (Vultr unterstützt das) oder Spectrum; Fly braucht es dafür nicht.
+- **Direkter Modus** ist eine Option für Betreiber, die uns nicht im Weg haben wollen. Dort gibt es kein Sicherheitsnetz von Minekube; das ist ihre Entscheidung.
+- **Bandbreite kostet nur dort, wo ein Netzwerk uns braucht** (hinter NAT oder mit verborgener IP). Spieler mit dem Minekube-Client verbinden sich per iroh meist direkt. Wächst ein Netzwerk über ein Kontingent hinaus, ist das die natürliche bezahlte Stufe, zusammen mit DDoS-Schutz und Anycast.
 
 ## Spieler erreichen den Server
 
