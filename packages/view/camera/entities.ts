@@ -232,7 +232,11 @@ interface Known {
 
 export interface Entities {
   /** The frames for this tick: new models and render types, then the entities that changed. */
-  readonly tick: (level: $net.minecraft.client.multiplayer.ClientLevel, camera: $net.minecraft.client.renderer.state.level.CameraRenderState, time: number) => ReadonlyArray<World.Frame>;
+  /**
+   * The frames for this tick. `drawn` says whether the client draws the section at a block position:
+   * as `LevelExtractor.isEntityVisible`, an entity in a section it does not draw is left out.
+   */
+  readonly tick: (level: $net.minecraft.client.multiplayer.ClientLevel, camera: $net.minecraft.client.renderer.state.level.CameraRenderState, time: number, drawn: (pos: $net.minecraft.core.BlockPos) => boolean) => ReadonlyArray<World.Frame>;
   /** Block entities of a section the camera sent, to draw from now on (replacing what it had). */
   readonly section: (key: string, blockEntities: ReadonlyArray<$net.minecraft.world.level.block.entity.BlockEntity>) => void;
   /** A section the browser forgot. */
@@ -768,7 +772,7 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
     for (let at = 0; at < value.length; at += 4096) text += String.fromCharCode(...value.subarray(at, at + 4096));
     return text;
   };
-  const tick = (level: $net.minecraft.client.multiplayer.ClientLevel, camera: $net.minecraft.client.renderer.state.level.CameraRenderState, time: number) => {
+  const tick = (level: $net.minecraft.client.multiplayer.ClientLevel, camera: $net.minecraft.client.renderer.state.level.CameraRenderState, time: number, drawn: (pos: $net.minecraft.core.BlockPos) => boolean) => {
     const seen = new Map<string, World.Entity>();
     const eye = camera.pos;
     // As `LevelExtractor.extractVisibleEntities`, but around the eye rather than in its view, and
@@ -777,6 +781,8 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
     const detached = !minecraft.options.getCameraType().isFirstPerson();
     for (const entity of level.entitiesForRendering()) {
       if (!entity.shouldRender(eye.x, eye.y, eye.z)) continue;
+      const at = entity.blockPosition();
+      if (!level.isOutsideBuildHeight(at.getY()) && !drawn(at)) continue;
       if (entity === followed ? !detached : entity instanceof LocalPlayer) continue;
       const state = dispatcher.extractEntity(entity, 1);
       dispatcher.submit(state, camera, 0, 0, 0, new PoseStack(), storage);

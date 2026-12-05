@@ -1,6 +1,7 @@
 import { Client, Jvm, make } from "@minekube/client";
 import { Effect, Schedule } from "effect";
 import { lights } from "../../camera/entities.ts";
+import { sky } from "../../camera/sky.ts";
 
 // A screenshot from the client and everything it drew it with, for `scene.e2e.ts` to draw the same
 // frame in the browser and compare. The test places blocks and the camera through the server, then
@@ -119,6 +120,7 @@ export default make(Effect.gen(function* () {
     shades: { down: lighting.down(), up: lighting.up(), north: lighting.north(), south: lighting.south(), west: lighting.west(), east: lighting.east() },
     lights: lights(level),
     globals: { glintAlpha: minecraft.gameRenderer.gameRenderState().optionsRenderState.glintStrength },
+    sky: sky(minecraft),
     blocks,
   };
   const temporary = directory.resolve("scene.json.tmp");

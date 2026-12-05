@@ -56,7 +56,27 @@ export type Lights = typeof Lights.Type;
 export const Globals = Schema.Struct({ glintAlpha: Schema.Number });
 export type Globals = typeof Globals.Type;
 
-export const Environment = Schema.Struct({ lightmap: Lightmap, fog: Fog, shades: Shades, lights: Lights, globals: Globals });
+/**
+ * `SkyRenderState`: what the client draws the sky from. `skybox` is `NONE` where it draws none
+ * (also under lava or powder snow, or blinded), `OVERWORLD` or `END`; angles are in radians; `moon`
+ * is the celestial sprite of the moon's phase (`moon/full_moon`).
+ */
+export const Sky = Schema.Struct({
+  skybox: Schema.String,
+  sunAngle: Schema.Number,
+  moonAngle: Schema.Number,
+  starAngle: Schema.Number,
+  rainBrightness: Schema.Number,
+  starBrightness: Schema.Number,
+  sunriseColor: Schema.Array(Schema.Number),
+  moon: Schema.String,
+  skyColor: Vector3,
+  /** Below the horizon and not under water: the sky's lower half is dark. */
+  darkDisc: Schema.Boolean,
+});
+export type Sky = typeof Sky.Type;
+
+export const Environment = Schema.Struct({ lightmap: Lightmap, fog: Fog, shades: Shades, lights: Lights, globals: Globals, sky: Sky });
 export type Environment = typeof Environment.Type;
 
 /** Only the fields of an environment that changed. */
@@ -66,6 +86,7 @@ export const Change = Schema.Struct({
   shades: Schema.optionalKey(Shades.mapFields(Struct.map(Schema.optionalKey))),
   lights: Schema.optionalKey(Lights.mapFields(Struct.map(Schema.optionalKey))),
   globals: Schema.optionalKey(Globals.mapFields(Struct.map(Schema.optionalKey))),
+  sky: Schema.optionalKey(Sky.mapFields(Struct.map(Schema.optionalKey))),
 });
 export type Change = typeof Change.Type;
 
@@ -76,6 +97,7 @@ export const apply = (environment: Environment, change: Change): Environment => 
   shades: { ...environment.shades, ...change.shades },
   lights: { ...environment.lights, ...change.lights },
   globals: { ...environment.globals, ...change.globals },
+  sky: { ...environment.sky, ...change.sky },
 });
 
 /** The fields of `next` that differ from `previous`, everything when there is none. */
@@ -85,8 +107,8 @@ export const change = (previous: Environment | undefined, next: Environment): Ch
     return fields.length === 0 ? undefined : (Object.fromEntries(fields) as Partial<A>);
   };
   const lightmap = differing(previous?.lightmap, next.lightmap), fog = differing(previous?.fog, next.fog), shades = differing(previous?.shades, next.shades);
-  const lights = differing(previous?.lights, next.lights), globals = differing(previous?.globals, next.globals);
-  return { ...(lightmap && { lightmap }), ...(fog && { fog }), ...(shades && { shades }), ...(lights && { lights }), ...(globals && { globals }) };
+  const lights = differing(previous?.lights, next.lights), globals = differing(previous?.globals, next.globals), sky = differing(previous?.sky, next.sky);
+  return { ...(lightmap && { lightmap }), ...(fog && { fog }), ...(shades && { shades }), ...(lights && { lights }), ...(globals && { globals }), ...(sky && { sky }) };
 };
 
 /**
@@ -120,6 +142,18 @@ export const noon: Environment = {
   shades: { down: 0.5, up: 1, north: 0.8, south: 0.8, west: 0.6, east: 0.6 },
   lights: { light0: [0.16169041395187378, 0.8084520697593689, -0.5659164190292358], light1: [-0.16169041395187378, 0.8084520697593689, 0.5659164190292358] },
   globals: { glintAlpha: 0.75 },
+  sky: {
+    skybox: "OVERWORLD",
+    sunAngle: 0.01066625490784645,
+    moonAngle: 3.15225887298584,
+    starAngle: 0.01066625490784645,
+    rainBrightness: 1,
+    starBrightness: 0,
+    sunriseColor: [1, 0.8980392217636108, 0.20000000298023224, 0],
+    moon: "moon/full_moon",
+    skyColor: [0.47058823704719543, 0.6549019813537598, 1],
+    darkDisc: false,
+  },
 };
 
 const f = Math.fround;

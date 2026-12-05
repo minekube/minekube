@@ -1,4 +1,4 @@
-import { Animation, Assets, Atlas, Clock, Entities, Gallery, Renderer, Terrain, World } from "@minekube/view";
+import { Animation, Assets, Atlas, Clock, Entities, Gallery, Renderer, Sky, Terrain, World } from "@minekube/view";
 import { Cause, Effect, Queue, Schedule, Schema, Stream } from "effect";
 import { Socket } from "effect/socket";
 import { FetchHttpClient, HttpClient } from "effect/http";
@@ -80,6 +80,7 @@ const ShowWorld = Mount.makeStream("ShowWorld", { args: { source: Source, fly: S
       const assets = yield* Assets.load(hello.version);
       yield* say(Status.Loading({ step: "Preparing textures" }));
       const atlas = Atlas.stitch(yield* Gallery.sprites(assets));
+      const celestials = yield* Sky.celestials(assets);
       // Eye and entities move on the same clock.
       const clock = Clock.make();
       const terrain = Terrain.make(assets, atlas, { clock });
@@ -126,6 +127,7 @@ const ShowWorld = Mount.makeStream("ShowWorld", { args: { source: Source, fly: S
         },
         entities: (eye) => entities.batches(eye),
         environment: terrain.environment,
+        celestials,
         // Animated textures on the clock of the view and the entities.
         animations: () => {
           const time = clock.at(performance.now());

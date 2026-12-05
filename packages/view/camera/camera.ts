@@ -5,6 +5,7 @@ import * as World from "../src/World.ts";
 import * as Animations from "./animations.ts";
 import * as Entities from "./entities.ts";
 import * as Fluids from "./fluids.ts";
+import { sky } from "./sky.ts";
 
 // The camera: writes what this client sees as the world stream (`src/World.ts`) to
 // `<game directory>/minekube/world/stream.ndjson`, for the daemon to pass to browsers. Sections go
@@ -21,6 +22,7 @@ const LightLayer = Java.type("net.minecraft.world.level.LightLayer");
 const SectionPos = Java.type("net.minecraft.core.SectionPos");
 const ChunkStatus = Java.type("net.minecraft.world.level.chunk.status.ChunkStatus");
 const SharedConstants = Java.type("net.minecraft.SharedConstants");
+const ChunkTrackingView = Java.type("net.minecraft.server.level.ChunkTrackingView");
 
 /** Milliseconds of each tick the camera may spend on sections, so the client keeps its frame rate. */
 const budget = 4;
@@ -247,24 +249,30 @@ export default make(Effect.gen(function* () {
       shades: { down: lighting.down(), up: lighting.up(), north: lighting.north(), south: lighting.south(), west: lighting.west(), east: lighting.east() },
       lights: Entities.lights(level),
       globals: { glintAlpha: minecraft.gameRenderer.gameRenderState().optionsRenderState.glintStrength },
+      sky: sky(minecraft),
     };
     // What the browser draws with: the lightmap texels of the block light levels in the sections
     // sent (the flicker of block light changes every tick, but only where there is block light),
-    // the fog and the shades, to 1/255.
+    // the fog, the shades and the sky, to 1/255.
     let blockLight = 0;
     for (const highest of sent.values()) blockLight = Math.max(blockLight, highest);
     const texels = Environment.lightmap(environment.lightmap).filter((_, at) => ((at >> 2) & 15) <= blockLight);
-    const lookLine = String(texels) + JSON.stringify([environment.fog, environment.shades, environment.lights, environment.globals], (_, value) => (typeof value === "number" ? Math.round(value * 255) : value));
+    // Angles of the sun, moon and stars to a twentieth of a degree: the sun moves less than a pixel.
+    const { sunAngle, moonAngle, starAngle, ...skyRest } = environment.sky;
+    const angles = [sunAngle, moonAngle, starAngle].map((angle) => Math.round((angle * 180 * 20) / Math.PI));
+    const lookLine = String(texels) + JSON.stringify([environment.fog, environment.shades, environment.lights, environment.globals, skyRest], (_, value) => (typeof value === "number" ? Math.round(value * 255) : value)) + String(angles);
     if (lookLine !== lastLook) {
       lastLook = lookLine;
       write(World.Look.make({ change: Environment.change(shown, environment) }));
       shown = environment;
     }
 
-    // Changed sections first, then new ones nearest to the camera, within the render distance.
+    // Changed sections first, then new ones nearest to the camera, within the render distance as
+    // the client draws it (`SectionOcclusionGraph.isInViewDistance`: corners of the square cut off).
     const center = camera.blockPos;
     const cx = center.getX() >> 4, cy = center.getY() >> 4, cz = center.getZ() >> 4;
     const radius = minecraft.options.getEffectiveRenderDistance();
+    const inView = (x: number, z: number) => ChunkTrackingView.isInViewDistance(cx, cz, radius, x, z);
     // Again when the camera enters another section, and every two seconds for chunks that arrived.
     if (key(cx, cy, cz) !== around || age++ >= 40) {
       around = key(cx, cy, cz);
@@ -272,7 +280,7 @@ export default make(Effect.gen(function* () {
       const found: Array<readonly [number, number, number, number]> = [];
       for (let dx = -radius; dx <= radius; dx++) {
         for (let dz = -radius; dz <= radius; dz++) {
-          if (level.getChunkSource().getChunk(cx + dx, cz + dz, ChunkStatus.FULL, false) === null) continue;
+          if (!inView(cx + dx, cz + dz) || level.getChunkSource().getChunk(cx + dx, cz + dz, ChunkStatus.FULL, false) === null) continue;
           for (let sy = level.getMinSectionY(); sy <= level.getMaxSectionY(); sy++) {
             if (sent.has(key(cx + dx, sy, cz + dz))) continue;
             found.push([cx + dx, sy, cz + dz, dx * dx + dz * dz + (sy - cy) * (sy - cy)]);
@@ -284,7 +292,7 @@ export default make(Effect.gen(function* () {
       // Sections the client let go of, or that left the render distance.
       for (const k of sent.keys()) {
         const [x, y, z] = k.split(",").map(Number) as [number, number, number];
-        if (Math.abs(x - cx) <= radius && Math.abs(z - cz) <= radius && level.getChunkSource().getChunk(x, z, ChunkStatus.FULL, false) !== null) continue;
+        if (inView(x, z) && level.getChunkSource().getChunk(x, z, ChunkStatus.FULL, false) !== null) continue;
         sent.delete(k);
         dirty.delete(k);
         entities.unload(k);
@@ -308,7 +316,7 @@ export default make(Effect.gen(function* () {
       sent.set(k, highest);
     }
     wanted = wanted.filter(([x, y, z]) => !sent.has(key(x, y, z)));
-    for (const frame of entities.tick(level, camera, Date.now())) write(frame);
+    for (const frame of entities.tick(level, camera, Date.now(), (pos) => sent.has(key(pos.getX() >> 4, pos.getY() >> 4, pos.getZ() >> 4)))) write(frame);
     for (const frame of animations.tick(Date.now())) write(frame);
     if (ticks++ % 20 === 0) write(World.Tick.make({ gameTime: level.getGameTime(), dayTime: level.getOverworldClockTime() }));
   };

@@ -7,6 +7,7 @@ import * as Entities from "../../src/Entities.ts";
 import type * as Environment from "../../src/Environment.ts";
 import * as Gallery from "../../src/Gallery.ts";
 import * as Renderer from "../../src/Renderer.ts";
+import * as Sky from "../../src/Sky.ts";
 import * as Terrain from "../../src/Terrain.ts";
 import * as World from "../../src/World.ts";
 import * as Zip from "../../src/Zip.ts";
@@ -14,7 +15,8 @@ import * as Zip from "../../src/Zip.ts";
 // The browser half of `terrain.e2e.ts` and `entities.e2e.ts`: builds the world from the client's
 // stream (`/stream.ndjson`), meshes every section, poses every entity as it was last, and draws it
 // with the camera and environment the client reported in `/scene.json` when it took its
-// screenshot, on a transparent background; `/draw.json` may leave out the terrain or the entities.
+// screenshot, under its sky; `/draw.json` may leave out the terrain, the entities or the sky (then
+// on a transparent background).
 // Sets the title to "drawn" (or the error) when the frame is on screen.
 
 interface Scene extends Environment.Environment {
@@ -28,7 +30,7 @@ const draw = Effect.gen(function* () {
   const fetched = (url: string) => Effect.promise(() => fetch(url).then((response) => response.text()));
   const scene = JSON.parse(yield* fetched("/scene.json")) as Scene;
   const asked = yield* Effect.promise(() => fetch("/draw.json").then((response) => (response.ok ? response.json() : {})));
-  const parts = { terrain: true, entities: true, ...asked } as { readonly terrain: boolean; readonly entities: boolean };
+  const parts = { terrain: true, entities: true, sky: true, ...asked } as { readonly terrain: boolean; readonly entities: boolean; readonly sky: boolean };
   const decode = Schema.decodeUnknownSync(World.FrameJson);
   const frames = (yield* fetched("/stream.ndjson")).split("\n").filter((line) => line !== "").map((line) => decode(line));
   const jar = new Uint8Array(yield* Effect.promise(() => fetch("/26.3.jar").then((response) => response.arrayBuffer())));
@@ -60,7 +62,8 @@ const draw = Effect.gen(function* () {
     environment: () => scene,
     animations: () => (sprite) => animation.at(sprite, scene.time),
     eye: () => scene.camera,
-    transparent: true,
+    ...(parts.sky ? { celestials: yield* Sky.celestials(assets) } : {}),
+    transparent: !parts.sky,
     dpr: 1,
   });
 });

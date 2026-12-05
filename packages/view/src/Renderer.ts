@@ -6,6 +6,7 @@ import type * as Atlas from "./Atlas.ts";
 import * as Entities from "./Entities.ts";
 import * as Environment from "./Environment.ts";
 import * as Mesh from "./Mesh.ts";
+import * as Sky from "./Sky.ts";
 import type * as Png from "./Png.ts";
 import * as Sprite from "./Sprite.ts";
 import type * as World from "./World.ts";
@@ -378,6 +379,8 @@ export interface Scene {
   readonly entities?: (eye: readonly [number, number, number]) => ReadonlyArray<Entities.Batch>;
   /** Where the atlas's animated sprites are this frame; without it, each shows its first frame. */
   readonly animations?: () => ((sprite: Sprite.Contents) => Animation.Phase | undefined);
+  /** The celestial textures (`Sky.celestials`), to draw the sky with; without them there is none. */
+  readonly celestials?: ReadonlyMap<string, Png.Image>;
   /** Clear to transparent instead of the fog color, to compare only the blocks. */
   readonly transparent?: boolean;
   /** Pixels per CSS pixel; defaults to the screen's, at most 2. */
@@ -650,6 +653,7 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
   const uploaded = new Map<Placed, Uploaded>();
   yield* Effect.addFinalizer(() => Effect.sync(() => uploaded.forEach(release)));
 
+  const sky = scene.celestials === undefined ? undefined : Sky.make(gpu, scene.celestials);
   const fly = typeof eye === "function" ? undefined : yield* controls(canvas, eye);
   let last = performance.now();
   let environment: Environment.Environment | undefined;
@@ -728,7 +732,9 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
       gpu.gpu.queue.writeBuffer(sortable.indices, 0, indices.buffer, indices.byteOffset, indices.byteLength);
     }
     const clear = scene.transparent ? ([0, 0, 0, 0] as const) : ([fog.color[0], fog.color[1], fog.color[2], 1] as const);
+    const skyDraws = sky?.draws(current.sky, fog, view.projection, view.viewRotation) ?? [];
     frame.pass({ target: screen, clear, clearDepth: 0 }, (pass) => {
+      for (const d of skyDraws) pass.draw(d);
       for (const { draws } of uploaded.values()) if (draws.SOLID) pass.draw(draws.SOLID);
       for (const { draws } of uploaded.values()) if (draws.CUTOUT) pass.draw(draws.CUTOUT);
       for (const { batch, draw: d, start } of opaqueEntities) pass.draw(d, { indices: batch.quads * 6, baseVertex: start });
