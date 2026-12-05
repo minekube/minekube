@@ -90,5 +90,6 @@ jobs:
       - name: Tag both platforms as main and the commit
         working-directory: ${{ runner.temp }}/digests
         run: |
-          docker buildx imagetools create -t "$IMAGE:main" -t "$IMAGE:sha-${GITHUB_SHA::12}" $(printf "$IMAGE@sha256:%s " *)
+          digests=(); for digest in *; do digests+=("$IMAGE@sha256:$digest"); done
+          docker buildx imagetools create -t "$IMAGE:main" -t "$IMAGE:sha-${GITHUB_SHA::12}" "${digests[@]}"
           docker buildx imagetools inspect "$IMAGE:main"

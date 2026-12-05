@@ -119,3 +119,91 @@ jobs:
         with:
           name: distribution
           path: dist
+
+  # Paper with the Minekube runtime as a container image, ghcr.io/minekube/minekube-paper (apps/paper-runtime/Dockerfile):
+  # this distribution's runtime jar and the Paper build and GraalVM its manifest pins, for linux/arm64 and linux/amd64,
+  # each on its own runner. Only from main, pushed with the workflow's own short-lived token; `infra/` deploys the
+  # digest `:main` points at.
+  paper-image:
+    if: github.event_name == 'push'
+    needs: distribution
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - { platform: linux/arm64, runner: ubuntu-24.04-arm, arch: arm64 }
+          - { platform: linux/amd64, runner: ubuntu-latest, arch: amd64 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: distribution
+          path: ${{ runner.temp }}/dist
+      - id: context
+        name: The runtime jar, and the Paper build the manifest pins, checked against PaperMC's SHA-256
+        run: |
+          mkdir -p "$RUNNER_TEMP/image" && cd "$RUNNER_TEMP/dist"/*/
+          cp minekube-paper-runtime.jar "$RUNNER_TEMP/image/"
+          paper=$(jq -r '"\(.versions.paper.version)/builds/\(.versions.paper.build)"' manifest.json)
+          read -r url sha256 < <(curl -fsS -A "minekube-ci (https://github.com/minekube/minekube)" "https://fill.papermc.io/v3/projects/paper/versions/$paper" \
+            | jq -r '.downloads["server:default"] | "\(.url) \(.checksums.sha256)"')
+          curl -fsSL -o "$RUNNER_TEMP/image/paper.jar" "$url"
+          echo "$sha256  $RUNNER_TEMP/image/paper.jar" | sha256sum -c
+          echo "graalvm=$(jq -r .versions.graalvm manifest.json)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v4.4.1
+      - uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # By digest only; the next job puts both platforms under one tag.
+      - id: build
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: ${{ runner.temp }}/image
+          file: apps/paper-runtime/Dockerfile
+          platforms: ${{ matrix.platform }}
+          build-args: GRAALVM=${{ steps.context.outputs.graalvm }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=MIT
+          outputs: type=image,name=ghcr.io/minekube/minekube-paper,push-by-digest=true,name-canonical=true,push=true
+      - run: mkdir -p "$RUNNER_TEMP/digests" && touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: paper-digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          retention-days: 1
+
+  paper-image-publish:
+    needs: paper-image
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-latest
+    env:
+      IMAGE: ghcr.io/minekube/minekube-paper
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: paper-digest-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/digests
+      - uses: docker/setup-buildx-action@v4.4.1
+      - uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Tag both platforms as main and the commit
+        working-directory: ${{ runner.temp }}/digests
+        run: |
+          digests=(); for digest in *; do digests+=("$IMAGE@sha256:$digest"); done
+          docker buildx imagetools create -t "$IMAGE:main" -t "$IMAGE:sha-${GITHUB_SHA::12}" "${digests[@]}"
+          docker buildx imagetools inspect "$IMAGE:main"

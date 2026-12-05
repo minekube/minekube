@@ -12,6 +12,17 @@
         "typescript": "7.0.2",
       },
     },
+    "apps/hub": {
+      "name": "@minekube/hub",
+      "dependencies": {
+        "@minekube/games": "workspace:*",
+        "@minekube/paper": "workspace:*",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@minekube/cli": "workspace:*",
+      },
+    },
     "apps/paper-runtime": {
       "name": "@minekube/paper-runtime",
       "devDependencies": {
@@ -89,6 +100,7 @@
         "@alchemy.run/kubernetes": "catalog:",
         "@effect/platform-bun": "catalog:",
         "@effect/platform-node": "catalog:",
+        "@minekube/cli": "workspace:*",
         "@minekube/network": "workspace:*",
         "@minekube/registry": "workspace:*",
         "@minekube/view": "workspace:*",
@@ -358,6 +370,8 @@
     "@minekube/example-lobby-network": ["@minekube/example-lobby-network@workspace:examples/lobby-network"],
 
     "@minekube/games": ["@minekube/games@workspace:packages/games"],
+
+    "@minekube/hub": ["@minekube/hub@workspace:apps/hub"],
 
     "@minekube/minecraft": ["@minekube/minecraft@workspace:packages/minecraft"],
 

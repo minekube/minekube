@@ -1,0 +1,203 @@
+import * as Kubernetes from "@alchemy.run/kubernetes";
+import { BunServices } from "@effect/platform-bun";
+import { buildGame } from "@minekube/cli/dev";
+import type { TrustRule } from "@minekube/network/Registry";
+import { RegistryApi } from "@minekube/network/RegistryApi";
+import * as Alchemy from "alchemy";
+import * as Output from "alchemy/Output";
+import { Data, Effect } from "effect";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import { HttpApiClient } from "effect/http-api";
+import { fileURLToPath } from "node:url";
+import * as Cluster from "./Cluster.ts";
+import { kubeconfig } from "./Cluster.ts";
+import * as Image from "./Image.ts";
+
+/** The hub's game, `apps/hub`: an Effect bundle like anyone's. */
+const hubProject = fileURLToPath(new URL("../../apps/hub", import.meta.url));
+
+/** Where the projected service account token lies, which the connector shows the registry to join. */
+const tokenDirectory = "/var/run/secrets/minekube/registry";
+
+class NoRegistry extends Data.TaggedError("NoRegistry")<{}> {
+  override get message() {
+    return "The registry has no URL to set the hub's trust rule at";
+  }
+}
+
+/**
+ * Lets the hub's servers into its network: the network trusts tokens of their service account. Runs when the rule
+ * changes (a rotated cluster key included), with a ten-minute token of `mk-admin`, the stage's admin account.
+ */
+const Trust = Alchemy.Action(
+  "HubTrust",
+  Effect.fn(function* (input: { readonly registry: string | undefined; readonly namespace: string; readonly network: string; readonly rule: TrustRule }) {
+    if (input.registry === undefined) return yield* new NoRegistry();
+    const token = yield* Cluster.token(input.namespace, "mk-admin", input.rule.audience);
+    const registry = yield* HttpApiClient.make(RegistryApi, {
+      baseUrl: input.registry,
+      transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(token)),
+    });
+    yield* registry.admin.trust({ payload: { network: input.network, rule: input.rule } });
+    return { network: input.network, subject: input.rule.subject };
+  }, Effect.provide(FetchHttpClient.layer)),
+);
+
+/**
+ * The Minekube hub: a network like any other, here one Paper server with the Minekube runtime
+ * (`ghcr.io/minekube/minekube-paper`, the image CI publishes from main, by digest) running `apps/hub` as its game.
+ * Its connector dials out to the relay and joins the network with its service account's projected token, which the
+ * network trusts (`Trust`); nothing listens outside the pod. Players reach it at `<network>.<domain>`. The bundle
+ * is a ConfigMap the runtime watches: a deploy that changes only the game swaps it live, with players connected.
+ */
+export const Hub = Effect.fn(function* (options: {
+  /** The namespace the stage's relay made. */
+  readonly namespace: Alchemy.Input<string>;
+  /** The hub's network, reached at `<network>.<domain>`. */
+  readonly network: string;
+  /** The registry's URL, which the hub's tokens are made for. */
+  readonly registry: string;
+  /** The registry as deployed, so the trust rule is set once it serves. */
+  readonly deployed: Alchemy.Input<string | undefined>;
+  /** The relay's iroh URL, e.g. `https://relay.staging.minekube.net/`. */
+  readonly relay: string;
+}) {
+  const cluster = Kubernetes.KubeConfig({ path: yield* kubeconfig, architecture: "arm64" });
+  const image = yield* Image.pinned("minekube/minekube-paper", "main").pipe(Effect.orDie);
+  const game = yield* buildGame(hubProject).pipe(Effect.provide(BunServices.layer), Effect.orDie);
+  const namespace = options.namespace;
+  const labels = { "app.kubernetes.io/name": "minekube-hub" };
+
+  const account = yield* Kubernetes.Manifest("HubAccount", {
+    cluster,
+    // An identity only: the network trusts its tokens, the cluster grants it nothing.
+    manifest: { apiVersion: "v1", kind: "ServiceAccount", metadata: { name: "hub", namespace, labels }, automountServiceAccountToken: false },
+  });
+  yield* Trust({
+    registry: options.deployed,
+    namespace,
+    network: options.network,
+    rule: {
+      ...yield* Cluster.issuer.pipe(Effect.orDie),
+      audience: options.registry,
+      subject: Output.interpolate`system:serviceaccount:${account.namespace}:${account.name}`,
+      match: "exact",
+    },
+  });
+
+  // The world, the instance key (the server's identity in the network) and Paper's own state.
+  yield* Kubernetes.Manifest("HubData", {
+    cluster,
+    manifest: {
+      apiVersion: "v1",
+      kind: "PersistentVolumeClaim",
+      metadata: { name: "hub-data", namespace, labels },
+      spec: { accessModes: ["ReadWriteOnce"], resources: { requests: { storage: "5Gi" } } },
+    },
+  });
+  const connector = {
+    relays: [options.relay],
+    directory: { registry: options.registry },
+    join: { network: options.network, token: `${tokenDirectory}/token` },
+    labels: { "minekube.com/entry": "true" },
+  };
+  yield* Kubernetes.Manifest("HubConfig", {
+    cluster,
+    manifest: {
+      apiVersion: "v1",
+      kind: "ConfigMap",
+      metadata: { name: "hub-config", namespace, labels },
+      data: {
+        "server.properties": [
+          "motd=Minekube hub",
+          // Players come through the connector, inside the process; the port only answers the pod itself.
+          "server-ip=127.0.0.1",
+          "online-mode=true",
+          "max-players=200",
+          "level-type=minecraft\\:flat",
+          `generator-settings=${JSON.stringify({
+            layers: [{ block: "minecraft:bedrock", height: 1 }, { block: "minecraft:stone", height: 2 }, { block: "minecraft:grass_block", height: 1 }],
+            biome: "minecraft:plains",
+          })}`,
+          "generate-structures=false",
+          "view-distance=8",
+          "simulation-distance=6",
+          "",
+        ].join("\n"),
+        "connector.json": `${JSON.stringify(connector, null, 2)}\n`,
+      },
+    },
+  });
+  yield* Kubernetes.Manifest("HubGames", {
+    cluster,
+    manifest: { apiVersion: "v1", kind: "ConfigMap", metadata: { name: "hub-games", namespace, labels }, data: { "hub.js": game } },
+  });
+
+  const plugin = "/data/plugins/MinekubeGames";
+  const deployment = yield* Kubernetes.Manifest("Hub", {
+    cluster,
+    manifest: {
+      apiVersion: "apps/v1",
+      kind: "Deployment",
+      metadata: { name: "hub", namespace, labels },
+      spec: {
+        replicas: 1,
+        // One server owns the world and the instance key.
+        strategy: { type: "Recreate" },
+        selector: { matchLabels: labels },
+        template: {
+          metadata: { labels },
+          spec: {
+            serviceAccountName: "hub",
+            automountServiceAccountToken: false,
+            // Time to save the world.
+            terminationGracePeriodSeconds: 60,
+            securityContext: { runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000 },
+            // The plugin folder as the server's user before the config is mounted into it, which would make it root's.
+            initContainers: [
+              {
+                name: "plugin-folder",
+                image,
+                command: ["mkdir", "-p", plugin],
+                volumeMounts: [{ name: "data", mountPath: "/data" }],
+                resources: { requests: { cpu: "10m", memory: "16Mi" }, limits: { memory: "64Mi" } },
+                securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } },
+              },
+            ],
+            containers: [
+              {
+                name: "paper",
+                image,
+                env: [{ name: "JAVA_TOOL_OPTIONS", value: "-Dcom.mojang.eula.agree=true -XX:MaxRAMPercentage=75" }],
+                volumeMounts: [
+                  { name: "data", mountPath: "/data" },
+                  { name: "tmp", mountPath: "/tmp" },
+                  { name: "config", mountPath: "/data/server.properties", subPath: "server.properties", readOnly: true },
+                  { name: "config", mountPath: `${plugin}/connector.json`, subPath: "connector.json", readOnly: true },
+                  // Not a subPath, so the kubelet updates it in place and the runtime swaps the game.
+                  { name: "games", mountPath: `${plugin}/games`, readOnly: true },
+                  { name: "registry-token", mountPath: tokenDirectory, readOnly: true },
+                ],
+                // The node is shared with other workloads.
+                resources: { requests: { cpu: "250m", memory: "1536Mi" }, limits: { memory: "2Gi" } },
+                securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } },
+              },
+            ],
+            volumes: [
+              { name: "data", persistentVolumeClaim: { claimName: "hub-data" } },
+              { name: "tmp", emptyDir: {} },
+              { name: "config", configMap: { name: "hub-config" } },
+              { name: "games", configMap: { name: "hub-games" } },
+              // The token the network trusts: for the registry's URL only, an hour long, renewed by the kubelet.
+              {
+                name: "registry-token",
+                projected: { sources: [{ serviceAccountToken: { path: "token", audience: options.registry, expirationSeconds: 3600 } }] },
+              },
+            ],
+          },
+        },
+      },
+    },
+  });
+  return { image, deployment: deployment.name };
+});

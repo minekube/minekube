@@ -4,6 +4,7 @@ import * as Alchemy from "alchemy";
 import { ConfigProvider, Effect, Layer } from "effect";
 import * as Cluster from "./src/Cluster.ts";
 import Registry from "@minekube/registry/Registry";
+import { Hub } from "./src/Hub.ts";
 import { Relay } from "./src/Relay.ts";
 
 /** The zone every stage lives in. */
@@ -21,7 +22,8 @@ const namespace = "minekube-staging";
 
 /**
  * Minekube networks: the registry from `apps/registry` at `registry.<domain>` and the DNS that sends players to a
- * relay. Staging also runs the first public relay, in the minekube-prod cluster (`src/Relay.ts`); prod gets its own.
+ * relay. Staging also runs the first public relay, in the minekube-prod cluster (`src/Relay.ts`), and the hub at
+ * `play.<domain>` (`src/Hub.ts`); prod gets its own.
  * `bun run staging:plan`, then `bun run staging:deploy`. Relays and admins show the registry short-lived tokens of the
  * cluster's service accounts (`src/Cluster.ts`); no stage has a static token.
  */
@@ -69,6 +71,13 @@ export default Alchemy.Stack(
     // Unproxied: players speak Minecraft to 25565 and connectors TLS to the relay itself.
     yield* Cloudflare.DNS.Record("RelayRecord", { zoneId: dns.zoneId, name: host, type: "A", content: node, ttl: 300, proxied: false });
     yield* Cloudflare.DNS.Record("NetworksRecord", { zoneId: dns.zoneId, name: `*.${domain}`, type: "A", content: node, ttl: 300, proxied: false });
-    return { registry: registry.url, relay: `https://${host}`, image: relay.image };
+    const hub = yield* Hub({
+      namespace: relay.namespace,
+      network: "play",
+      registry: `https://registry.${domain}`,
+      deployed: registry.url,
+      relay: `https://${host}/`,
+    });
+    return { registry: registry.url, relay: `https://${host}`, image: relay.image, hub: `play.${domain}`, hubImage: hub.image };
   }),
 );

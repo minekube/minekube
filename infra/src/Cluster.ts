@@ -1,5 +1,5 @@
 import { BunServices } from "@effect/platform-bun";
-import type { Operator } from "@minekube/network/Registry";
+import type { Operator, TrustRule } from "@minekube/network/Registry";
 import { Config, Effect, Schema } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { homedir } from "node:os";
@@ -11,30 +11,44 @@ export const kubeconfig = Config.String("MINEKUBE_KUBECONFIG").pipe(Config.withD
 const Discovery = Schema.Struct({ issuer: Schema.String });
 const KeySet = Schema.Struct({ keys: Schema.Array(Schema.Record(Schema.String, Schema.Json)) });
 
-/** `kubectl get --raw <path>` against the cluster, decoded with `schema`. */
-const raw = <S extends Schema.Top>(path: string, schema: S) =>
+/** `kubectl <args>` against the cluster, its output. */
+const kubectl = (...args: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const text = yield* spawner.string(ChildProcess.make("kubectl", ["--kubeconfig", yield* kubeconfig, "get", "--raw", path]));
-    return yield* Schema.decodeEffect(Schema.fromJsonString(schema))(text);
+    return yield* spawner.string(ChildProcess.make("kubectl", ["--kubeconfig", yield* kubeconfig, ...args]));
   });
 
+/** `kubectl get --raw <path>` against the cluster, decoded with `schema`. */
+const raw = <S extends Schema.Top>(path: string, schema: S) =>
+  Effect.flatMap(kubectl("get", "--raw", path), Schema.decodeEffect(Schema.fromJsonString(schema)));
+
 /**
- * The registry's operators in a stage whose relay runs in the cluster: the cluster's service accounts `relay` and
- * `mk-admin` in `namespace`, by their projected tokens for `audience`, the registry's URL. The cluster's issuer
- * (`https://kubernetes.default.svc`) is not public, so its keys come along, read here through the Kubernetes API at
- * each deploy: a rotated signing key arrives with the next one.
+ * The cluster's service account token issuer (`https://kubernetes.default.svc`) and its keys. The issuer is not
+ * public, so a rule trusting it carries the keys, read here through the Kubernetes API at each deploy: a rotated
+ * signing key arrives with the next one.
+ */
+export const issuer = Effect.gen(function* () {
+  const { issuer } = yield* raw("/.well-known/openid-configuration", Discovery);
+  return { issuer, jwks: yield* raw("/openid/v1/jwks", KeySet) };
+}).pipe(Effect.provide(BunServices.layer));
+
+/** The rule that trusts the projected tokens of the service account `account` in `namespace`, made for `audience`. */
+export const rule = Effect.fn("Cluster.rule")(function* (namespace: string, account: string, audience: string) {
+  return { ...yield* issuer, audience, subject: `system:serviceaccount:${namespace}:${account}`, match: "exact" } satisfies TrustRule;
+});
+
+/**
+ * The registry's operators in a stage whose relay runs in the cluster: the service accounts `relay` and `mk-admin`
+ * in `namespace`, by their tokens for `audience`, the registry's URL.
  */
 export const operators = Effect.fn("Cluster.operators")(function* (namespace: string, audience: string) {
-  const { issuer } = yield* raw("/.well-known/openid-configuration", Discovery);
-  const jwks = yield* raw("/openid/v1/jwks", KeySet);
-  const operator = (role: Operator["role"], account: string): Operator => ({
-    role,
-    issuer,
-    audience,
-    subject: `system:serviceaccount:${namespace}:${account}`,
-    match: "exact",
-    jwks,
-  });
-  return [operator("relay", "relay"), operator("admin", "mk-admin")];
+  return [
+    { role: "relay", ...yield* rule(namespace, "relay", audience) },
+    { role: "admin", ...yield* rule(namespace, "mk-admin", audience) },
+  ] satisfies ReadonlyArray<Operator>;
+});
+
+/** A token of the service account `account` in `namespace` for `audience`, valid for ten minutes. */
+export const token = Effect.fn("Cluster.token")(function* (namespace: string, account: string, audience: string) {
+  return (yield* kubectl("create", "token", account, "-n", namespace, "--audience", audience, "--duration", "10m")).trim();
 }, Effect.provide(BunServices.layer));

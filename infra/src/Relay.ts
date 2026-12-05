@@ -120,5 +120,5 @@ export const Relay = Effect.fn(function* (options: {
       },
     },
   });
-  return { image, deployment: deployment.name };
+  return { image, namespace: namespace.name, deployment: deployment.name };
 });

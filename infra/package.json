@@ -8,6 +8,7 @@
     "@alchemy.run/kubernetes": "catalog:",
     "@effect/platform-bun": "catalog:",
     "@effect/platform-node": "catalog:",
+    "@minekube/cli": "workspace:*",
     "@minekube/network": "workspace:*",
     "@minekube/registry": "workspace:*",
     "@minekube/view": "workspace:*",
