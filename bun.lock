@@ -65,6 +65,20 @@
         "vite": "catalog:",
       },
     },
+    "examples/browser-wall": {
+      "name": "@minekube/example-browser-wall",
+      "dependencies": {
+        "@minekube/client": "workspace:*",
+        "@minekube/games": "workspace:*",
+        "@minekube/minecraft": "workspace:*",
+        "@minekube/paper": "workspace:*",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@effect/platform-bun": "catalog:",
+        "@minekube/cli": "workspace:*",
+      },
+    },
     "examples/launcher": {
       "name": "@minekube/example-launcher",
       "dependencies": {
@@ -364,6 +378,8 @@
     "@minekube/cli": ["@minekube/cli@workspace:tools/minekube-cli"],
 
     "@minekube/client": ["@minekube/client@workspace:packages/client"],
+
+    "@minekube/example-browser-wall": ["@minekube/example-browser-wall@workspace:examples/browser-wall"],
 
     "@minekube/example-launcher": ["@minekube/example-launcher@workspace:examples/launcher"],
 

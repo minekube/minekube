@@ -1,0 +1,21 @@
+{
+  "name": "@minekube/example-browser-wall",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "bun ../../tools/minekube-cli/cli.ts dev .",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@minekube/client": "workspace:*",
+    "@minekube/games": "workspace:*",
+    "@minekube/minecraft": "workspace:*",
+    "@minekube/paper": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/platform-bun": "catalog:",
+    "@minekube/cli": "workspace:*"
+  }
+}
