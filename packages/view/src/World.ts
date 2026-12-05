@@ -148,8 +148,39 @@ export const RenderType = Schema.Struct({
 });
 export type RenderType = typeof RenderType.Type;
 
-/** New entity models and render types, each numbered in order of appearance from 0, like `States`. */
-export const Models = Schema.TaggedStruct("Models", { models: Schema.Array(Model), renderTypes: Schema.Array(RenderType) });
+/**
+ * Baked quads (`BakedQuad`) of an item or block model that share a render type, sprite, tint index
+ * and light emission (`BakedQuad.MaterialInfo`).
+ */
+export const QuadGroup = Schema.Struct({
+  renderType: Schema.Number,
+  /** The atlas sprite, `minecraft:item/apple` or `minecraft:block/stone`. */
+  sprite: Schema.String,
+  /** Which of the submit's tint layers colors these quads, -1 for none. */
+  tintIndex: Schema.Number,
+  /** Block and sky light the quads give themselves (0 to 15). */
+  emission: Schema.Number,
+  /**
+   * 32-bit floats, little-endian, per quad: the normal of its direction, then four corners of x, y,
+   * z (in blocks) and u, v (as a fraction of the sprite).
+   */
+  faces: Schema.Uint8ArrayFromBase64,
+});
+export type QuadGroup = typeof QuadGroup.Type;
+
+/** The quads of an item (`ItemFeatureRenderer.Submit`) or block model (`BlockModelFeatureRenderer.Submit`), sent once. */
+export const Mesh = Schema.Struct({ groups: Schema.Array(QuadGroup) });
+export type Mesh = typeof Mesh.Type;
+
+/**
+ * New entity models, render types and item or block meshes, each numbered in order of appearance
+ * from 0, like `States`.
+ */
+export const Models = Schema.TaggedStruct("Models", {
+  models: Schema.Array(Model),
+  renderTypes: Schema.Array(RenderType),
+  meshes: Schema.optionalKey(Schema.Array(Mesh)),
+});
 
 /**
  * One model an entity's renderer submitted (`ModelFeatureRenderer.Submit`), after `setupAnim`.
@@ -178,12 +209,28 @@ export const Submit = Schema.Struct({
 });
 export type Submit = typeof Submit.Type;
 
+/** An item or block model an entity's renderer submitted. Its pose is relative to the entity's position. */
+export const MeshSubmit = Schema.Struct({
+  mesh: Schema.Number,
+  pose: Schema.Array(Schema.Number),
+  normal: Schema.Array(Schema.Number),
+  light: Schema.Number,
+  overlay: Schema.Number,
+  /** The color of every quad (0xAARRGGBB, -1 for none), times its tint layer when it has one. */
+  tint: Schema.Number,
+  /** The tint layers (`tintLayers`): an item's dye, a potion's color, grass on a carried block. */
+  tints: Schema.Array(Schema.Number),
+});
+export type MeshSubmit = typeof MeshSubmit.Type;
+
 /** An entity or block entity as the client would draw it this tick. */
 export const Entity = Schema.Struct({
   /** `e<entity id>`, or `b<x>,<y>,<z>` for a block entity. */
   id: Schema.String,
   position: Schema.Tuple([Schema.Number, Schema.Number, Schema.Number]),
   submits: Schema.Array(Submit),
+  /** Items and blocks it draws: held, carried, on the ground, in a frame. */
+  meshes: Schema.optionalKey(Schema.Array(MeshSubmit)),
 });
 export type Entity = typeof Entity.Type;
 
