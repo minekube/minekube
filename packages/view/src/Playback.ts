@@ -1,11 +1,11 @@
+import * as Clock from "./Clock.ts";
 import * as Renderer from "./Renderer.ts";
 import type * as World from "./World.ts";
 
 /**
- * Plays a client's views back smoothly. The client samples its eye about once a tick and stamps
- * each view with its own clock; views reach the browser in bursts, late by however long the trip
- * took. Playback runs a little behind the client's clock and interpolates between the two views
- * around that moment, as the client itself does between ticks.
+ * Plays a client's views back smoothly on its `Clock`: the client samples its eye about once a
+ * tick, and the browser interpolates position, yaw and pitch between the two views around the
+ * moment it shows.
  */
 export interface Playback {
   readonly push: (view: World.View, arrived: number) => void;
@@ -15,42 +15,28 @@ export interface Playback {
   readonly clear: () => void;
 }
 
-/** How far behind the client playback runs, in milliseconds: covers the jitter of the way here. */
-const delay = 120;
-/** Views further apart than this are a pause (the eye stood still), not one motion. */
-const tick = 100;
-/** Views kept, in milliseconds of the client's clock. */
-const kept = 2000;
-
 const lerp = (from: number, to: number, t: number) => from + (to - from) * t;
 
-export const make = (): Playback => {
+export const make = (clock: Clock.Clock = Clock.make()): Playback => {
   let views: Array<World.View> = [];
-  /** Browser time minus client time of the fastest recent view: the clocks' offset plus the shortest trip. */
-  let shift: number | undefined;
-  let shifts: Array<readonly [time: number, shift: number]> = [];
 
   const push = (view: World.View, arrived: number) => {
     const last = views.at(-1);
     if (last !== undefined && view.time < last.time) views = [];
     views.push(view);
-    while (views.length > 2 && views[1]!.time < view.time - kept) views.shift();
-    shifts.push([view.time, arrived - view.time]);
-    shifts = shifts.filter(([time]) => time >= view.time - kept);
-    shift = Math.min(...shifts.map(([, shift]) => shift));
+    while (views.length > 2 && views[1]!.time < view.time - Clock.kept) views.shift();
+    clock.note(view.time, arrived);
   };
 
   const at = (now: number): Renderer.View | undefined => {
     const last = views.at(-1);
-    if (last === undefined || shift === undefined) return undefined;
-    const time = now - shift - delay;
+    const time = clock.at(now);
+    if (last === undefined || time === undefined) return undefined;
     const after = views.findIndex((view) => view.time > time);
     if (after === -1) return show(last);
     if (after === 0) return show(views[0]!);
     const from = views[after - 1]!, to = views[after]!;
-    // After a pause the eye starts moving one tick before the next view, not when the pause began.
-    const start = Math.max(from.time, to.time - tick);
-    const t = time <= start ? 0 : (time - start) / (to.time - start);
+    const t = Clock.progress(from.time, to.time, time);
     return {
       position: [lerp(from.position[0], to.position[0], t), lerp(from.position[1], to.position[1], t), lerp(from.position[2], to.position[2], t)],
       viewRotation: Renderer.rotation(lerp(from.yaw, to.yaw, t), lerp(from.pitch, to.pitch, t)),

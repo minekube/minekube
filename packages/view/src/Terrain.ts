@@ -1,6 +1,7 @@
 import type * as Assets from "./Assets.ts";
 import type * as Atlas from "./Atlas.ts";
 import * as BlockState from "./BlockState.ts";
+import type * as Clock from "./Clock.ts";
 import * as Environment from "./Environment.ts";
 import * as Lighter from "./Lighter.ts";
 import * as Mesh from "./Mesh.ts";
@@ -55,7 +56,7 @@ export interface Terrain {
   readonly stats: () => { readonly sections: number; readonly meshes: number; readonly waiting: number };
 }
 
-export const make = (assets: Assets.Assets, atlas: Atlas.Atlas, options: { readonly ambientOcclusion?: boolean } = {}): Terrain => {
+export const make = (assets: Assets.Assets, atlas: Atlas.Atlas, options: { readonly ambientOcclusion?: boolean; readonly clock?: Clock.Clock } = {}): Terrain => {
   const ambientOcclusion = options.ambientOcclusion ?? true;
   const states: Array<State> = [];
   const sections = new Map<number, World.Section>();
@@ -63,7 +64,7 @@ export const make = (assets: Assets.Assets, atlas: Atlas.Atlas, options: { reado
   const dirty = new Map<number, readonly [number, number, number]>();
   const baked = new WeakMap<BlockState.Variant, Model.BakedModel>();
   let environment: Environment.Environment = Environment.noon;
-  const playback = Playback.make();
+  const playback = Playback.make(options.clock);
 
   const bake = (variant: BlockState.Variant) => {
     let model = baked.get(variant);
@@ -126,7 +127,7 @@ export const make = (assets: Assets.Assets, atlas: Atlas.Atlas, options: { reado
         if (shadesChanged) for (const section of sections.values()) dirty.set(key(section.x, section.y, section.z), [section.x, section.y, section.z]);
         return;
       }
-      case "Tick":
+      default:
         return;
     }
   };
