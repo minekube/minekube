@@ -19,6 +19,7 @@
     "./client": "./client.ts",
     "./daemon": "./daemon.ts",
     "./dev": "./dev.ts",
+    "./properties": "./properties.ts",
     "./rcon": "./rcon.ts",
     "./server": "./server.ts",
     "./status": "./status.ts",

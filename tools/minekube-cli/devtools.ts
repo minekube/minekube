@@ -2,27 +2,33 @@ import { DevToolsServer } from "@effect/ui-devtools/node";
 import { Console, Effect, FileSystem, Layer, Path, Schedule, Stream } from "effect";
 import { recordings } from "./tail.ts";
 
+/** A directory of recordings (`<root>/<bundle>/<start>-<revision>.ndjson`) and what the devtools call it. */
+export interface Recordings {
+  readonly label: string;
+  readonly root: string;
+}
+
 /**
  * Streams every recording written from now on to the Effect UI devtools, one session per recording:
- * the server's games, and the bundles of every client next to it (`.dev/clients/<name>`), so a
- * player-view test shows both sides. A recording starts with the Wire `Hello`, so its lines are
- * sent as they are, in order, the way `MessageLog.socket` sends a live log.
+ * the platforms' bundles (`roots`), and when `clients` is given, the bundles of every client in it
+ * (`.dev/clients/<name>`), so a player-view test shows both sides. A recording starts with the Wire
+ * `Hello`, so its lines are sent as they are, in order, the way `MessageLog.socket` sends a live log.
  */
-const relay = (server: string, endpoint: string) =>
+const relay = (fixed: ReadonlyArray<Recordings>, clients: string | undefined, endpoint: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const clients = path.join(server, "../clients");
     const since = Date.now();
     const sockets = new Map<string, WebSocket>();
     yield* Effect.addFinalizer(() => Effect.sync(() => sockets.forEach((socket) => socket.close())));
 
-    /** Recording roots by label: the server's, then each client's, including clients created later. */
+    /** Recording roots by label: the platforms', then each client's, including clients created later. */
     const followed = new Set<string>();
+    const clientNames = clients === undefined ? Effect.succeed([]) : fs.readDirectory(clients).pipe(Effect.orElseSucceed(() => []));
     const roots = Stream.fromEffectSchedule(
-      Effect.map(fs.readDirectory(clients).pipe(Effect.orElseSucceed(() => [])), (names) => [
-        { label: "server", root: path.join(server, "plugins/MinekubeGames/recordings") },
-        ...names.map((name) => ({ label: name, root: path.join(clients, name, "minekube/recordings") })),
+      Effect.map(clientNames, (names) => [
+        ...fixed,
+        ...names.map((name) => ({ label: name, root: path.join(clients!, name, "minekube/recordings") })),
       ]),
       Schedule.spaced("1 second"),
     ).pipe(
@@ -55,11 +61,17 @@ const relay = (server: string, endpoint: string) =>
     );
   });
 
-/** Runs the Effect UI devtools for the dev server: the read-only inspector page, `/mcp` for agents, and the relay. */
-export const devtools = (server: string) =>
+/**
+ * Runs the Effect UI devtools for the dev servers: the read-only inspector page, `/mcp` for agents, and
+ * the relay. When another `mk` already serves them (the dev server next to a network), the relay feeds
+ * that one, so one page and one MCP endpoint show every part.
+ */
+export const devtools = (roots: ReadonlyArray<Recordings>, clients?: string) =>
   Effect.gen(function* () {
     const url = DevToolsServer.url();
-    yield* Layer.build(DevToolsServer.layer());
-    yield* Console.log(`Effect UI devtools: ${url} (read-only), MCP for agents: ${url}/mcp`);
-    yield* relay(server, `${url.replace(/^http/, "ws")}/log`);
+    const started = yield* Layer.build(DevToolsServer.layer()).pipe(Effect.as(true), Effect.catch(() => Effect.succeed(false)));
+    yield* Console.log(started
+      ? `Effect UI devtools: ${url} (read-only), MCP for agents: ${url}/mcp`
+      : `Effect UI devtools already run at ${url}; sending ${roots.map(({ label }) => label).join(", ")} there`);
+    yield* relay(roots, clients, `${url.replace(/^http/, "ws")}/log`);
   }).pipe(Effect.scoped);

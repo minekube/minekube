@@ -4,7 +4,7 @@ import { Digest } from "effect/crypto";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { gradleProperties } from "./properties.ts";
-import { defaultServer } from "./dev.ts";
+import { defaultNetwork, defaultServer } from "./dev.ts";
 import { devtools } from "./devtools.ts";
 
 class ServerSetupFailed extends Data.TaggedError("ServerSetupFailed")<{ readonly message: string }> {}
@@ -20,86 +20,212 @@ const Build = Schema.Struct({
   }),
 });
 
-const properties = (rconPassword: string) => [
-  "server-port=25569",
+interface PaperOptions {
+  readonly port: number;
+  readonly rconPort: number;
+  readonly motd: string;
+  /** The Velocity forwarding secret, for a backend that accepts players only through the network's proxy. */
+  readonly forwardingSecret?: string;
+}
+
+const properties = (options: PaperOptions, rconPassword: string) => [
+  `server-port=${options.port}`,
   "online-mode=false",
   "gamemode=creative",
   "level-type=minecraft\\:flat",
   `generator-settings=${JSON.stringify({ layers: [{ block: "minecraft:bedrock", height: 1 }, { block: "minecraft:dirt", height: 2 }, { block: "minecraft:grass_block", height: 1 }], biome: "minecraft:plains" })}`,
   "generate-structures=false",
   "spawn-protection=0",
-  "motd=Minekube Games dev server",
+  // New Paper servers turn the allowlist on; dev players join as offline players of any name.
+  "white-list=false",
+  `motd=${options.motd}`,
   // Local console access for tests and tools; the password is new for every server.
   "enable-rcon=true",
-  "rcon.port=25575",
+  `rcon.port=${options.rconPort}`,
   `rcon.password=${rconPassword}`,
   "",
 ].join("\n");
 
-/** The Paper build the dev server runs, pinned once in `apps/paper-runtime/gradle.properties`. */
+/** The Paper build the dev servers run, pinned once in `apps/paper-runtime/gradle.properties`. */
 const pinnedPaper = gradleProperties("paper-runtime", ["paperVersion", "paperBuild"]).pipe(
-  Effect.map(({ paperVersion, paperBuild }) => ({ version: paperVersion, build: paperBuild })),
+  Effect.map(({ paperVersion, paperBuild }) => ({ project: "paper", version: paperVersion, build: paperBuild })),
 );
 
-const downloadPaper = Effect.fn("downloadPaper")(function* (version: string, buildId: string, destination: string) {
+/** The Velocity build the dev network runs, pinned once in `apps/velocity-runtime/gradle.properties`. */
+const pinnedVelocity = gradleProperties("velocity-runtime", ["velocityVersion", "velocityBuild"]).pipe(
+  Effect.map(({ velocityVersion, velocityBuild }) => ({ project: "velocity", version: velocityVersion, build: velocityBuild })),
+);
+
+interface Pinned {
+  readonly project: string;
+  readonly version: string;
+  readonly build: string;
+}
+
+/** Downloads a PaperMC project's pinned build into `directory` unless it is there, and returns the jar's name. */
+const download = Effect.fn("download")(function* (pinned: Pinned, directory: string) {
   const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   const digest = yield* Digest.Digest;
+  const jarName = `${pinned.project}-${pinned.version}-${pinned.build}.jar`;
+  const destination = path.join(directory, jarName);
+  if (yield* fs.exists(destination)) return jarName;
   const client = (yield* HttpClient.HttpClient).pipe(
     HttpClient.mapRequest(HttpClientRequest.setHeader("User-Agent", "minekube-cli")),
     HttpClient.filterStatusOk,
   );
-  const build = yield* client.get(`https://fill.papermc.io/v3/projects/paper/versions/${version}/builds/${buildId}`).pipe(
+  const build = yield* client.get(`https://fill.papermc.io/v3/projects/${pinned.project}/versions/${pinned.version}/builds/${pinned.build}`).pipe(
     Effect.flatMap(HttpClientResponse.schemaBodyJson(Build)),
   );
-  const download = build.downloads["server:default"];
-  yield* Console.log(`Downloading Paper ${version} build ${build.id}`);
-  const bytes = new Uint8Array(yield* client.get(download.url).pipe(Effect.flatMap((response) => response.arrayBuffer)));
+  const file = build.downloads["server:default"];
+  yield* Console.log(`Downloading ${pinned.project} ${pinned.version} build ${build.id}`);
+  const bytes = new Uint8Array(yield* client.get(file.url).pipe(Effect.flatMap((response) => response.arrayBuffer)));
   const sha256 = yield* digest.digestHex(Digest.sha256, bytes);
-  if (sha256 !== download.checksums.sha256) {
-    return yield* new ServerSetupFailed({ message: `Checksum mismatch for ${download.name}` });
+  if (sha256 !== file.checksums.sha256) {
+    return yield* new ServerSetupFailed({ message: `Checksum mismatch for ${file.name}` });
   }
   yield* fs.writeFile(destination, bytes);
+  return jarName;
+});
+
+/** Builds a runtime with Gradle (`apps/<app>`) and returns its plugin jar. */
+const buildRuntime = Effect.fn("buildRuntime")(function* (app: string, jar: string) {
+  const path = yield* Path.Path;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const runtime = path.resolve(import.meta.dirname, "../../apps", app);
+  yield* Console.log(`Building ${jar}`);
+  const built = yield* spawner.exitCode(ChildProcess.make(path.join(runtime, "gradlew"), ["-q", "jar"], {
+    cwd: runtime, stdin: "ignore", stdout: "inherit", stderr: "inherit",
+  }));
+  if (built !== 0) return yield* new ServerSetupFailed({ message: `The ${app} build failed.` });
+  return path.join(runtime, "build/libs", jar);
+});
+
+const acceptEula = Effect.fn("acceptEula")(function* (directory: string, eula: boolean) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const eulaFile = path.join(directory, "eula.txt");
+  if (yield* fs.exists(eulaFile)) return;
+  if (!eula) return yield* new ServerSetupFailed({ message: `Pass --accept-eula to accept the Minecraft EULA for ${directory}.` });
+  yield* fs.writeFileString(eulaFile, "eula=true\n");
+});
+
+/**
+ * Sets up a Paper server with the Minekube runtime in `directory` and returns the path of the jar to start,
+ * downloaded into `jars` (the server's own directory unless servers share it).
+ */
+const preparePaper = Effect.fn("preparePaper")(function* (directory: string, options: PaperOptions, runtimeJar: string, eula: boolean, jars = directory) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* fs.makeDirectory(path.join(directory, "plugins"), { recursive: true });
+  yield* acceptEula(directory, eula);
+  const propertiesFile = path.join(directory, "server.properties");
+  if (!(yield* fs.exists(propertiesFile))) yield* fs.writeFileString(propertiesFile, properties(options, crypto.randomUUID()));
+  if (options.forwardingSecret !== undefined) {
+    // Paper fills in every other setting; this one makes it accept players only through the proxy.
+    const paperGlobal = path.join(directory, "config/paper-global.yml");
+    if (!(yield* fs.exists(paperGlobal))) {
+      yield* fs.makeDirectory(path.dirname(paperGlobal), { recursive: true });
+      yield* fs.writeFileString(paperGlobal, `proxies:\n  velocity:\n    enabled: true\n    online-mode: false\n    secret: '${options.forwardingSecret}'\n`);
+    }
+  }
+  yield* fs.copyFile(runtimeJar, path.join(directory, "plugins/minekube-paper-runtime.jar"));
+  // A new pin downloads its jar; the world upgrades on the next start.
+  return path.join(jars, yield* download(yield* pinnedPaper, jars));
+});
+
+/** The local network `mk server --network` runs: Velocity in front of two Paper servers, each with its runtime. */
+export const network = {
+  proxy: { name: "velocity", port: 25577 },
+  servers: [
+    { name: "lobby", port: 25580, rconPort: 25590 },
+    { name: "arena", port: 25581, rconPort: 25591 },
+  ],
+} as const;
+
+const velocityConfig = (secretFile: string) => [
+  "# Written by `mk server --network` for local development.",
+  `config-version = "2.9"`,
+  `bind = "0.0.0.0:${network.proxy.port}"`,
+  `motd = "Minekube network dev proxy"`,
+  "online-mode = false",
+  "force-key-authentication = false",
+  `player-info-forwarding-mode = "modern"`,
+  `forwarding-secret-file = "${secretFile}"`,
+  "",
+  "[servers]",
+  ...network.servers.map(({ name, port }) => `${name} = "127.0.0.1:${port}"`),
+  `try = ["${network.servers[0].name}"]`,
+  "",
+  "[forced-hosts]",
+  "",
+].join("\n");
+
+const runNetwork = Effect.fn("runNetwork")(function* (java: string, eula: boolean) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const root = yield* defaultNetwork;
+  const proxy = path.join(root, network.proxy.name);
+  yield* fs.makeDirectory(path.join(proxy, "plugins"), { recursive: true });
+  const secretFile = path.join(proxy, "forwarding.secret");
+  if (!(yield* fs.exists(secretFile))) yield* fs.writeFileString(secretFile, crypto.randomUUID());
+  const secret = (yield* fs.readFileString(secretFile)).trim();
+  const configFile = path.join(proxy, "velocity.toml");
+  if (!(yield* fs.exists(configFile))) yield* fs.writeFileString(configFile, velocityConfig("forwarding.secret"));
+
+  const paperRuntime = yield* buildRuntime("paper-runtime", "minekube-paper-runtime.jar");
+  const velocityRuntime = yield* buildRuntime("velocity-runtime", "minekube-velocity-runtime.jar");
+  yield* fs.copyFile(velocityRuntime, path.join(proxy, "plugins/minekube-velocity-runtime.jar"));
+  const velocityJar = yield* download(yield* pinnedVelocity, proxy);
+
+  for (const server of network.servers) {
+    const directory = path.join(root, server.name);
+    const jar = yield* preparePaper(directory, { ...server, motd: `Minekube network ${server.name}`, forwardingSecret: secret }, paperRuntime, eula, root);
+    yield* Console.log(`Starting ${server.name} (Paper) in ${directory} on 127.0.0.1:${server.port}, RCON ${server.rconPort}; log in logs/latest.log`);
+    yield* Effect.forkScoped(spawner.exitCode(ChildProcess.make(java, ["-Xms256M", "-Xmx512M", "-jar", jar, "--nogui"], {
+      cwd: directory, stdin: "ignore", stdout: "ignore", stderr: "ignore",
+    })).pipe(Effect.tap((code) => Console.error(`${server.name} exited with code ${code}`))));
+  }
+
+  yield* Effect.forkScoped(devtools([
+    { label: "velocity", root: path.join(proxy, "plugins/minekube-network/recordings") },
+    ...network.servers.map(({ name }) => ({ label: name, root: path.join(root, name, "plugins/MinekubeGames/recordings") })),
+  ]));
+  yield* Console.log(`Starting Velocity in ${proxy} on port ${network.proxy.port}; join localhost:${network.proxy.port}`);
+  // The proxy owns the console; stopping it (`end`) stops the network.
+  yield* spawner.exitCode(ChildProcess.make(java, ["-Xms128M", "-Xmx512M", "-jar", velocityJar], {
+    cwd: proxy, stdin: "inherit", stdout: "inherit", stderr: "inherit",
+  }));
 });
 
 export const serverCommand = Command.make("server", {
   server: Flag.String("server").pipe(Flag.optional, Flag.withDescription("Server directory. Defaults to the monorepo's .dev/server.")),
   java: Flag.String("java").pipe(Flag.withDefault("java"), Flag.withDescription("Java executable. GraalVM JDKs JIT-compile game code.")),
   eula: Flag.Boolean("accept-eula").pipe(Flag.withDefault(false), Flag.withDescription("Accept the Minecraft EULA (https://aka.ms/MinecraftEULA) for a new server.")),
-}, ({ server, java, eula }) =>
+  network: Flag.Boolean("network").pipe(Flag.withDefault(false), Flag.withDescription(
+    `Run the dev network in .dev/network instead: Velocity on port ${network.proxy.port} with the Minekube network runtime, in front of ` +
+      `${network.servers.map(({ name, port }) => `${name} (${port})`).join(" and ")}, Paper servers that only accept players through it (modern forwarding).`,
+  )),
+}, ({ server, java, eula, network }) =>
   Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
+    if (network) return yield* runNetwork(java, eula);
     const path = yield* Path.Path;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const directory = server._tag === "Some" ? path.resolve(server.value) : yield* defaultServer;
-    yield* fs.makeDirectory(path.join(directory, "plugins"), { recursive: true });
+    const runtime = yield* buildRuntime("paper-runtime", "minekube-paper-runtime.jar");
+    const jar = yield* preparePaper(directory, { port: 25569, rconPort: 25575, motd: "Minekube Games dev server" }, runtime, eula);
 
-    const eulaFile = path.join(directory, "eula.txt");
-    if (!(yield* fs.exists(eulaFile))) {
-      if (!eula) return yield* new ServerSetupFailed({ message: "Pass --accept-eula to accept the Minecraft EULA for this server." });
-      yield* fs.writeFileString(eulaFile, "eula=true\n");
-    }
-    const propertiesFile = path.join(directory, "server.properties");
-    if (!(yield* fs.exists(propertiesFile))) yield* fs.writeFileString(propertiesFile, properties(crypto.randomUUID()));
-    // A new pin downloads its jar; the world upgrades on the next start.
-    const paper = yield* pinnedPaper;
-    const jarName = `paper-${paper.version}-${paper.build}.jar`;
-    if (!(yield* fs.exists(path.join(directory, jarName)))) yield* downloadPaper(paper.version, paper.build, path.join(directory, jarName));
-
-    const runtime = path.resolve(import.meta.dirname, "../../apps/paper-runtime");
-    yield* Console.log("Building the Minekube Paper runtime");
-    const built = yield* spawner.exitCode(ChildProcess.make(path.join(runtime, "gradlew"), ["-q", "jar"], {
-      cwd: runtime, stdin: "ignore", stdout: "inherit", stderr: "inherit",
-    }));
-    if (built !== 0) return yield* new ServerSetupFailed({ message: "The runtime build failed." });
-    yield* fs.copyFile(path.join(runtime, "build/libs/minekube-paper-runtime.jar"), path.join(directory, "plugins/minekube-paper-runtime.jar"));
-
-    yield* Effect.forkScoped(devtools(directory));
-    yield* Console.log(`Starting Paper ${paper.version} build ${paper.build} in ${directory} on port 25569`);
-    yield* spawner.exitCode(ChildProcess.make(java, ["-Xms512M", "-Xmx2G", "-jar", jarName, "--nogui"], {
+    yield* Effect.forkScoped(devtools(
+      [{ label: "server", root: path.join(directory, "plugins/MinekubeGames/recordings") }],
+      path.join(directory, "../clients"),
+    ));
+    yield* Console.log(`Starting ${path.basename(jar)} in ${directory} on port 25569`);
+    yield* spawner.exitCode(ChildProcess.make(java, ["-Xms512M", "-Xmx2G", "-jar", jar, "--nogui"], {
       cwd: directory, stdin: "inherit", stdout: "inherit", stderr: "inherit",
     }));
   }).pipe(Effect.scoped),
-).pipe(Command.withDescription("Set up and run the single local Paper dev server with the Minekube runtime and the Effect UI devtools."));
+).pipe(Command.withDescription("Set up and run the single local Paper dev server (or with --network, the dev network) with the Minekube runtimes and the Effect UI devtools."));
 
 /** Reads a server.properties file into key/value pairs. */
 export const readProperties = Effect.fn("readProperties")(function* (directory: string) {
