@@ -215,25 +215,30 @@ async fn carries_200_players_at_once() {
     for _ in 0..200 {
         connected.push(TcpStream::connect(relay).await.unwrap());
     }
-    let players = connected.into_iter().enumerate().map(|(n, mut stream)| {
-        tokio::spawn(async move {
-            let payload: Vec<u8> = (0..32 << 10).map(|i| (i * 7 + n) as u8).collect();
-            let sent = async {
-                stream.write_all(&handshake::encode(775, "localhost", 25565, Intent::Login)).await?;
-                stream.write_all(&payload).await
-            };
-            if let Err(error) = sent.await {
-                // A refused player gets the reason as a login disconnect before the relay closes.
-                let mut answer = Vec::new();
-                let _ = stream.read_to_end(&mut answer).await;
-                panic!("player {n}: {error}, the relay answered {:?}", String::from_utf8_lossy(&answer));
-            }
-            let mut echoed = vec![0; payload.len()];
-            stream.read_exact(&mut echoed).await.unwrap();
-            assert_eq!(echoed, payload, "player {n}");
-            stream
+    let players = connected
+        .into_iter()
+        .enumerate()
+        .map(|(n, mut stream)| {
+            tokio::spawn(async move {
+                let payload: Vec<u8> = (0..32 << 10).map(|i| (i * 7 + n) as u8).collect();
+                let sent = async {
+                    stream.write_all(&handshake::encode(775, "localhost", 25565, Intent::Login)).await?;
+                    stream.write_all(&payload).await
+                };
+                if let Err(error) = sent.await {
+                    // A refused player gets the reason as a login disconnect before the relay closes.
+                    let mut answer = Vec::new();
+                    let _ = stream.read_to_end(&mut answer).await;
+                    panic!("player {n}: {error}, the relay answered {:?}", String::from_utf8_lossy(&answer));
+                }
+                let mut echoed = vec![0; payload.len()];
+                stream.read_exact(&mut echoed).await.unwrap();
+                assert_eq!(echoed, payload, "player {n}");
+                stream
+            })
         })
-    });
+        // Spawned before any is awaited: all 200 send at once, as the name says.
+        .collect::<Vec<_>>();
     let mut streams = Vec::new();
     for player in players {
         streams.push(player.await.unwrap());
@@ -326,32 +331,37 @@ async fn admits_only_relays_and_its_own_network() {
     };
     let try_session = |endpoint: Endpoint| {
         let target = target.clone();
+        // The echo, or why there was none: a refused peer finds its connection closed at whichever step
+        // it has reached when the close arrives.
         async move {
-            let connection = endpoint.connect(target, ALPN_PLAY).await.unwrap();
-            let (mut send, mut recv) = connection.open_bi().await.unwrap();
+            let failed = |error: &dyn std::fmt::Display| error.to_string();
+            let connection = endpoint.connect(target, ALPN_PLAY).await.map_err(|e| failed(&e))?;
+            let (mut send, mut recv) = connection.open_bi().await.map_err(|e| failed(&e))?;
             let preamble = Preamble {
                 client: "198.51.100.1:4000".parse().unwrap(),
                 host: "localhost".into(),
                 network: "dev".into(),
                 handshake: handshake::encode(775, "localhost", 25565, Intent::Login),
             };
-            send.write_all(&preamble.encode()).await.unwrap();
-            send.write_all(b"ping!").await.unwrap();
+            send.write_all(&preamble.encode()).await.map_err(|e| failed(&e))?;
+            send.write_all(b"ping!").await.map_err(|e| failed(&e))?;
             let mut echoed = [0; 5];
             tokio::time::timeout(Duration::from_secs(10), recv.read_exact(&mut echoed))
                 .await
-                .map(|read| read.ok().map(|_| echoed))
+                .map_err(|_| "no echo within 10 s".to_string())?
+                .map_err(|e| failed(&e))?;
+            Ok::<_, String>(echoed)
         }
     };
 
     // An unknown key and an instance of another network (named by no directory of this one) are refused.
     let unknown = stranger("unknown").await;
-    assert!(!matches!(try_session(unknown).await, Ok(Some(_))), "an unknown key got a session");
+    assert!(try_session(unknown).await.is_err(), "an unknown key got a session");
     // A key of the same network is admitted, but its preamble's client address is not trusted.
     let sibling = stranger("sibling").await;
     setup.directory.write().unwrap().peers.instances.push(sibling.id().to_string().parse().unwrap());
     tokio::time::sleep(Duration::from_millis(1200)).await;
-    assert_eq!(try_session(sibling).await.unwrap(), Some(*b"ping!"));
+    assert_eq!(try_session(sibling).await, Ok(*b"ping!"));
     let clients = setup.bridge.clients.lock().unwrap().clone();
     assert!(!clients.iter().any(|client| client.to_string() == "198.51.100.1:4000"), "{clients:?}");
     assert!(clients.iter().any(|client| client.ip().is_unspecified()));
