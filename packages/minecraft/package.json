@@ -1,6 +1,7 @@
 {
   "name": "@minekube/minecraft",
   "version": "26.3.0",
+  "license": "MIT",
   "private": true,
   "description": "TypeScript declarations for the Minecraft client API as bundles see it through the Minekube client runtime.",
   "types": "./index.d.ts",

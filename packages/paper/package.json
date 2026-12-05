@@ -1,6 +1,7 @@
 {
   "name": "@minekube/paper",
   "version": "26.3.0",
+  "license": "MIT",
   "private": true,
   "description": "TypeScript declarations for the Paper API as games see it through the Minekube runtime.",
   "types": "./index.d.ts",

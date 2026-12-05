@@ -4,6 +4,7 @@
   "version": "${version}",
   "name": "Minekube client runtime",
   "description": "Hosts JS bundles in the Minecraft client, hot-reloaded from minekube/bundles. Mechanism only: bundles call the client's own API.",
+  "license": "MIT",
   "environment": "client",
   "entrypoints": {
     "client": [

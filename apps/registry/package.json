@@ -1,6 +1,7 @@
 {
   "name": "@minekube/registry",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "exports": {
     "./Registry": "./src/Registry.ts"

@@ -1,6 +1,7 @@
 {
   "name": "@minekube/games",
   "version": "0.1.0",
+  "license": "MIT",
   "private": true,
   "description": "The Minekube Games SDK. Works with any Paper version; the game picks it through its @minekube/paper dependency.",
   "type": "module",

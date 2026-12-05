@@ -1,6 +1,7 @@
 {
   "name": "@minekube/network",
   "version": "0.1.0",
+  "license": "MIT",
   "private": true,
   "description": "The Minekube Network SDK: network bundles in Effect TypeScript against Velocity's API, hot-swapped on a running proxy.",
   "type": "module",

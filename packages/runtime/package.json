@@ -1,6 +1,7 @@
 {
   "name": "@minekube/runtime",
   "version": "0.1.0",
+  "license": "MIT",
   "private": true,
   "description": "What every Minekube runtime gives a bundle, on a Paper server or a Minecraft client: the host, the bundle lifecycle, and the Web globals GraalJS lacks.",
   "type": "module",

@@ -1,6 +1,7 @@
 {
   "name": "minekube-java-protocol-codegen",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "dependencies": {
     "@effect/platform-bun": "catalog:",

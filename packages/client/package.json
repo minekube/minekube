@@ -1,6 +1,7 @@
 {
   "name": "@minekube/client",
   "version": "0.1.0",
+  "license": "MIT",
   "private": true,
   "description": "Bundles for the Minekube client runtime: Effect programs that play Minecraft through the client's own API.",
   "type": "module",
