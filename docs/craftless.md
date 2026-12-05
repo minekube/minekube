@@ -44,5 +44,5 @@ Das ist derselbe Fehler wie beim ersten Games-Adapter: Eine eigene Vertragsschic
 
 ## Offen
 
-- **Ohne Fenster.** Gelöst: Die Runtime versteckt das SDL-Fenster (`MINEKUBE_HIDE_WINDOW`), der Client spielt und rendert weiter. Unter Linux ohne Display trägt weiterhin `xvfb`.
+- **Ohne Fenster.** Gelöst: Die Runtime erzeugt das SDL-Fenster gleich versteckt (`MINEKUBE_HIDE_WINDOW`), es erscheint also nie kurz auf dem Bildschirm; der Client spielt und rendert weiter. Unter Linux ohne Display trägt weiterhin `xvfb`.
 - **CI.** Ein Linux-Runner mit `xvfb` kann Server und Client starten. Dafür muss die Minecraft-EULA dort akzeptiert werden. Das entscheidet Minekube.

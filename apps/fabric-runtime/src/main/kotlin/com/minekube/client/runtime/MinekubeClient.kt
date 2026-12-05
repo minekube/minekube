@@ -6,7 +6,6 @@ import net.fabricmc.api.ClientModInitializer
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents
 import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.client.Minecraft
-import org.lwjgl.sdl.SDLVideo
 import org.slf4j.LoggerFactory
 import java.util.logging.Handler
 import java.util.logging.Level
@@ -33,12 +32,10 @@ class MinekubeClient : ClientModInitializer, Platform<ClientHost> {
     override fun onInitializeClient() {
         bundles = Bundles(this, FabricLoader.getInstance().gameDir.resolve("minekube/bundles"))
         logger.info("Watching ${bundles.directory} for bundles (JS engine: ${bundles.engine.implementationName})")
-        ClientTickEvents.END_CLIENT_TICK.register(ClientTickEvents.EndTick { client -> tick(client) })
+        ClientTickEvents.END_CLIENT_TICK.register(ClientTickEvents.EndTick { tick() })
     }
 
-    private fun tick(client: Minecraft) {
-        // Automated runs need no window on screen; the client keeps ticking and rendering without it.
-        if (ticks == 0L && System.getenv("MINEKUBE_HIDE_WINDOW") == "1") SDLVideo.SDL_HideWindow(client.window.handle())
+    private fun tick() {
         if (ticks++ % 5 == 0L) bundles.sync()
         val sections = ChangedSections.drain()
         if (sections.isNotEmpty()) hosts.toList().forEach { it.sectionsChanged(sections) }
