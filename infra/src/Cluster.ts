@@ -48,6 +48,8 @@ export const operators = Effect.fn("Cluster.operators")(function* (namespace: st
   return [
     { role: "relay", ...yield* rule(namespace, "relay", audience) },
     { role: "admin", ...yield* rule(namespace, "mk-admin", audience) },
+    // The hub is the stage's login server: it vouches for the players Mojang authenticated on it.
+    { role: "login", ...yield* rule(namespace, "hub", audience) },
   ] satisfies ReadonlyArray<Operator>;
 });
 
