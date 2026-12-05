@@ -287,6 +287,19 @@ async fn refuses_joins_it_cannot_place() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn drops_a_refused_player_that_stays_silent() {
+    let setup = setup("silent").await;
+    let relay = setup.relay.as_ref().unwrap().listen;
+    setup.directory.write().unwrap().routes.clear();
+    // A server list ping that never sends its status request.
+    let mut stream = TcpStream::connect(relay).await.unwrap();
+    stream.write_all(&handshake::encode(775, "localhost", 25565, Intent::Status)).await.unwrap();
+    let mut rest = Vec::new();
+    let read = tokio::time::timeout(handshake::TIMEOUT + Duration::from_secs(2), stream.read_to_end(&mut rest)).await;
+    assert!(matches!(read, Ok(Ok(0))), "the relay kept the connection: {read:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn admits_only_relays_and_its_own_network() {
     let setup = setup("boundary").await;
     let target = setup.connector.addr();

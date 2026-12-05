@@ -259,14 +259,18 @@ async fn player(shared: Arc<Shared>, mut stream: TcpStream, client: SocketAddr) 
     .await
 }
 
-/// Answers without an instance: "offline" in the server list, a disconnect message for a join.
+/// Answers without an instance: "offline" in the server list, a disconnect message for a join. A player
+/// gets as long for it as for the handshake, so a silent one holds nothing for good.
 async fn refuse(mut stream: TcpStream, handshake: &Handshake, message: &str) -> Result<()> {
-    match handshake.intent {
-        Intent::Status => reply::answer_status(&mut stream, reply::offline_status(handshake.protocol, message)).await?,
-        _ => {
-            stream.write_all(&reply::login_disconnect(message)).await?;
-            stream.shutdown().await?;
+    let answer = async {
+        match handshake.intent {
+            Intent::Status => reply::answer_status(&mut stream, reply::offline_status(handshake.protocol, message)).await,
+            _ => {
+                stream.write_all(&reply::login_disconnect(message)).await?;
+                stream.shutdown().await
+            }
         }
-    }
+    };
+    tokio::time::timeout(handshake::TIMEOUT, answer).await.context("no status request in time")??;
     Ok(())
 }
