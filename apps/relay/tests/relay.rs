@@ -98,7 +98,7 @@ async fn start_connector(bridge: Arc<Bridge>, scratch: &std::path::Path, name: &
 async fn setup(name: &str) -> Setup {
     let _ = tracing_subscriber::fmt()
         .with_test_writer()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into()))
         .try_init();
     let scratch = scratch(name);
     let (server, handshakes) = fake_server().await;
@@ -218,8 +218,16 @@ async fn carries_200_players_at_once() {
     let players = connected.into_iter().enumerate().map(|(n, mut stream)| {
         tokio::spawn(async move {
             let payload: Vec<u8> = (0..32 << 10).map(|i| (i * 7 + n) as u8).collect();
-            stream.write_all(&handshake::encode(775, "localhost", 25565, Intent::Login)).await.unwrap();
-            stream.write_all(&payload).await.unwrap();
+            let sent = async {
+                stream.write_all(&handshake::encode(775, "localhost", 25565, Intent::Login)).await?;
+                stream.write_all(&payload).await
+            };
+            if let Err(error) = sent.await {
+                // A refused player gets the reason as a login disconnect before the relay closes.
+                let mut answer = Vec::new();
+                let _ = stream.read_to_end(&mut answer).await;
+                panic!("player {n}: {error}, the relay answered {:?}", String::from_utf8_lossy(&answer));
+            }
             let mut echoed = vec![0; payload.len()];
             stream.read_exact(&mut echoed).await.unwrap();
             assert_eq!(echoed, payload, "player {n}");
