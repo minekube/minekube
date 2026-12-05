@@ -31,6 +31,6 @@ declare global {
 export const currentHost = <H extends Host = Host>(): H => {
   const host = globalThis.__minekubeHost;
   if (host === undefined) throw new Error("No Minekube runtime: run this bundle on a server or client with a Minekube runtime.");
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- each runtime sets its own host (GameHost, NetworkHost, ClientHost); the platform package that asks names it.
+  // Each runtime sets its own host (GameHost, NetworkHost, ClientHost); the platform package that asks names it.
   return host as H;
 };

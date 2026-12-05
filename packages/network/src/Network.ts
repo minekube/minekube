@@ -152,7 +152,7 @@ interface Completable<A> {
  */
 export const future = <A>(value: java.util.concurrent.CompletableFuture<A>): Effect.Effect<A, java.lang.Throwable> =>
   Effect.callback<A, java.lang.Throwable>((resume) => {
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the generated types leave java.util.concurrent opaque; this is its CompletableFuture.
+    // The generated types leave java.util.concurrent opaque; this is its CompletableFuture.
     const completable = value as unknown as Completable<A>;
     completable.whenComplete((result, failure) => resume(failure === null || failure === undefined ? Effect.succeed(result) : Effect.fail(failure)));
   });

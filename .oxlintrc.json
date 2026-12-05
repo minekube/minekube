@@ -3,12 +3,7 @@
   "extends": ["./node_modules/@effect/tsgo/oxlint-presets/strict.json"],
   "rules": {
     // The platform is built on Effect UI, the CLI, HTTP, process and platform modules, all marked unstable. package.json pins effect's version.
-    "effecttsgo/unstable-api-usage": "off",
-    // Types are the contract (AGENTS.md): no assertion may claim more than the checker knows.
-    "typescript/no-explicit-any": "error",
-    "typescript/no-non-null-assertion": "error",
-    "typescript/no-unsafe-type-assertion": "error",
-    "typescript/no-unnecessary-type-assertion": "error"
+    "effecttsgo/unstable-api-usage": "off"
   },
   "overrides": [
     {

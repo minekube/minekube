@@ -12,7 +12,7 @@ export const gradleProperties = Effect.fn("gradleProperties")(function* <const K
   const path = yield* Path.Path;
   const file = path.resolve(import.meta.dirname, "../../apps", project, "gradle.properties");
   const lines = (yield* fs.readFileString(file)).split("\n");
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the loop sets every key of `keys` or fails, which TypeScript cannot follow.
+  // The loop sets every key of `keys` or fails, which TypeScript cannot follow.
   const values = {} as Record<K, string>;
   for (const key of keys) {
     const value = lines.find((line) => line.startsWith(`${key}=`))?.slice(key.length + 1).trim();

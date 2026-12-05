@@ -78,7 +78,7 @@ export default Game.make(Effect.gen(function* () {
   // JS functions Java calls from other threads: an async task without a result, a supplier with one on
   // the common pool, and the callback the pool completes the future with.
   // `runTaskAsynchronously` takes a `Runnable` or a `Consumer`; GraalJS needs the overload named for a JS function.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- GraalJS names an overload by its Java signature, a member the generated types do not have.
+  // GraalJS names an overload by its Java signature, a member the generated types do not have.
   const scheduler = Bukkit.getScheduler() as unknown as Record<string, (plugin: unknown, task: () => void) => unknown>;
   const asyncTask = yield* Effect.callback<string>((resume) => {
     scheduler["runTaskAsynchronously(org.bukkit.plugin.Plugin,java.lang.Runnable)"](plugin, () => resume(Effect.succeed(thread())));

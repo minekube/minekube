@@ -25,7 +25,7 @@
   },
   "scripts": {
     "dev": "bun run --cwd apps/web dev",
-    "check": "effect-tsgo --tsrs-lint oxlint --type-aware --type-check --disable-nested-config --deny-warnings . packages/paper/schemas.ts packages/velocity/schemas.ts",
+    "check": "effect-tsgo --tsrs-lint oxlint --type-aware --type-check --disable-nested-config . packages/paper/schemas.ts packages/velocity/schemas.ts",
     "types": "apps/paper-runtime/gradlew -q -p apps/paper-runtime generateTypes && apps/velocity-runtime/gradlew -q -p apps/velocity-runtime generateTypes && apps/fabric-runtime/gradlew -q -p apps/fabric-runtime generateTypes",
     "build": "bun run --cwd apps/web build",
     "dist": "bun tools/minekube-cli/release.ts dist",

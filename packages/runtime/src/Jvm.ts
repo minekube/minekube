@@ -26,12 +26,12 @@ const isChecked = (thrown: unknown): boolean =>
 // The marks are types only. At runtime the receiver is the object as given, a marked call returns the Java
 // value itself, and a checked exception it throws is one the method declares, which `E` lists.
 const guarded = <T>(receiver: T): T & Guarded =>
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Guarded is a type-only mark: the receiver is the object as given.
+  // Guarded is a type-only mark: the receiver is the object as given.
   receiver as T & Guarded;
 const call = <A, E>(run: () => Throwing<A, E> | Owned<A> | Throwing<Owned<A>, E>): Effect.Effect<A, E> =>
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Throws and Resource are type-only marks: the call returns the Java value itself.
+  // Throws and Resource are type-only marks: the call returns the Java value itself.
   Effect.sync(() => run() as A).pipe(
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a checked exception is one the method declares, which `E` lists.
+    // A checked exception is one the method declares, which `E` lists.
     Effect.catchDefect((thrown) => isChecked(thrown) ? Effect.fail(thrown as E) : Effect.die(thrown)),
   );
 

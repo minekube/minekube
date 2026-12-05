@@ -41,7 +41,7 @@ const relay = (fixed: ReadonlyArray<Recordings>, clients: string | undefined, en
     const open = (file: string) =>
       Effect.tryPromise(() =>
         new Promise<WebSocket>((resolve, reject) => {
-          // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the DOM lib in this program hides Bun's WebSocket constructor, which takes headers.
+          // The DOM lib in this program hides Bun's WebSocket constructor, which takes headers.
           const socket = new WebSocket(endpoint, { headers: { origin: "http://127.0.0.1" } } as never);
           socket.addEventListener("open", () => resolve(socket), { once: true });
           socket.addEventListener("error", () => reject(new Error(`devtools refused ${file}`)), { once: true });

@@ -56,7 +56,7 @@ export default make(Effect.gen(function* () {
     const texture = section.isPresent() ? section.get() : undefined;
     yield* Effect.scoped(Effect.gen(function* () {
       const stream = yield* Jvm.acquire(entry.getValue(), (resource) => resource.open());
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the generated `Resource.open` names its own class where it means the `Resource` mark, so the stream's type is lost.
+      // The generated `Resource.open` names its own class where it means the `Resource` mark, so the stream's type is lost.
       const image = yield* Jvm.acquire(NativeImage, (images) => images.read(stream as $java.io.InputStream));
       const transparency = image.computeTransparency();
       const original = checksum(image);
