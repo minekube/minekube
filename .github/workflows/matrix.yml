@@ -1,0 +1,68 @@
+name: Client version matrix
+
+# Every client version the dev network serves, as Mojang ships it, joins the lobby network
+# (`bun run test:matrix`). Too slow and heavy for every push, so nightly and on demand. Clients
+# render into a virtual X display with Mesa's software drivers, so nothing needs a GPU or a screen.
+
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+    inputs:
+      versions:
+        description: "Comma-separated client versions (empty: all)"
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  matrix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: graalvm
+          java-version: "25"
+      - name: Virtual display and software rendering
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb libgl1-mesa-dri mesa-vulkan-drivers \
+            libxcursor1 libxrandr2 libxi6 libxkbcommon0 libxkbcommon-x11-0 libxss1 libasound2t64
+      - run: bun install --frozen-lockfile
+      - name: Cache client downloads
+        uses: actions/cache@v6
+        with:
+          path: .dev/minecraft
+          key: minecraft-${{ hashFiles('examples/lobby-network/matrix.e2e.ts') }}
+          restore-keys: minecraft-
+      - name: Start the dev network
+        run: |
+          mkdir -p "$RUNNER_TEMP/logs"
+          # Velocity owns the console and stops on its end; keep its stdin open.
+          (tail -f /dev/null | bun tools/minekube-cli/cli.ts server --network --accept-eula > "$RUNNER_TEMP/logs/network.log" 2>&1 &)
+          for port in 25577 25580 25581; do
+            timeout 600 bash -c "until (echo > /dev/tcp/127.0.0.1/$port) 2>/dev/null; do sleep 2; done" \
+              || { tail -n 200 "$RUNNER_TEMP/logs/network.log"; exit 1; }
+          done
+      - name: Play every version
+        env:
+          MINEKUBE_CLIENT_VERSIONS: ${{ inputs.versions }}
+        run: |
+          if [ -z "$MINEKUBE_CLIENT_VERSIONS" ]; then unset MINEKUBE_CLIENT_VERSIONS; fi
+          xvfb-run -a -s "-screen 0 1280x720x24" bun run test:matrix
+      - name: Keep the logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: matrix-logs
+          path: |
+            ${{ runner.temp }}/logs
+            .dev/network/*/logs
+            .dev/clients/*/logs
+          if-no-files-found: ignore
