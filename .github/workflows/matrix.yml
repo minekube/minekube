@@ -46,6 +46,11 @@ jobs:
           path: .dev/minecraft
           key: minecraft-${{ hashFiles('examples/lobby-network/matrix.e2e.ts') }}
           restore-keys: minecraft-
+      - run: rustup toolchain install 1.96.1 --profile minimal && rustup default 1.96.1
+      # The network starts a relay and runtimes with the connector, both release builds of the Rust workspace. Built
+      # here, so the next step only waits for the servers and a build failure shows in its own step.
+      - name: Build the relay and the connector
+        run: cargo build --release --locked -p relay -p connector
       - name: Start the dev network
         run: |
           mkdir -p "$RUNNER_TEMP/logs"
