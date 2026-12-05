@@ -1,11 +1,12 @@
 import * as LabelSelector from "@minekube/network/LabelSelector";
 import { TrustRule } from "@minekube/network/Registry";
 import { BadRequest, Forbidden, NotFound, type Refusal, RegistryApi, Unauthorized } from "@minekube/network/RegistryApi";
-import { Config, Console, Data, Effect, FileSystem, Option, Path, Schedule, Schema, Stream } from "effect";
+import { Config, Console, Data, Effect, FileSystem, Option, Path, Redacted, Schedule, Schema, Stream } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { accountApi, session } from "./account.ts";
 import { checkout, home } from "./installation.ts";
 import * as Operator from "./operator.ts";
 
@@ -13,13 +14,17 @@ import * as Operator from "./operator.ts";
 export const defaultRegistry = "http://localhost:4776";
 
 /**
- * An admin token for `registry`: MINEKUBE_REGISTRY_TOKEN, short-lived from the registry's issuer (for staging
- * `kubectl create token mk-admin -n minekube-staging --audience <registry>`), or else one `mk` makes, which only
- * the local registry trusts.
+ * The token `mk` manages networks at `registry` with: MINEKUBE_REGISTRY_TOKEN, an admin's, short-lived from the
+ * registry's issuer (for staging `kubectl create token mk-admin -n minekube-staging --audience <registry>`); for a
+ * registry on this machine one `mk` makes, as its admin; else the session of `mk login`, which manages the networks
+ * the account owns.
  */
-const adminToken = (registry: string) =>
-  Effect.flatMap(Config.option(Config.Redacted("MINEKUBE_REGISTRY_TOKEN")), (configured) =>
-    configured._tag === "Some" ? Effect.succeed(configured.value) : Operator.token("admin", registry));
+const managerToken = Effect.fn("managerToken")(function* (registry: string) {
+  const configured = yield* Config.option(Config.Redacted("MINEKUBE_REGISTRY_TOKEN"));
+  if (Option.isSome(configured)) return configured.value;
+  if (["localhost", "127.0.0.1"].includes(new URL(registry).hostname)) return yield* Operator.token("admin", registry);
+  return Redacted.make((yield* session(registry)).access);
+});
 
 class RegistryRefused extends Data.TaggedError("RegistryRefused")<{ readonly status: number; readonly reason: string }> {
   override get message() {
@@ -35,9 +40,9 @@ export const registryFlag = Flag.String("registry").pipe(
 
 const networkFlag = Flag.String("network").pipe(Flag.withDescription("The network's name, as in <network>.minekube.net."));
 
-/** The registry's API at `registry`, as an admin. */
+/** The registry's API at `registry`, as an admin or the owner of networks. */
 const api = (registry: string) =>
-  Effect.flatMap(adminToken(registry), (token) =>
+  Effect.flatMap(managerToken(registry), (token) =>
     HttpApiClient.make(RegistryApi, {
       baseUrl: registry,
       transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(token)),
@@ -64,7 +69,7 @@ export const claimCommand = Command.make("claim", {
     const claimed = yield* refused(Effect.flatMap(api(registry), (registry) => registry.admin.claim({ payload: { code: code.toUpperCase(), network } })));
     yield* Console.log(`${claimed.id} is in ${claimed.network} now`);
   })
-).pipe(Command.withDescription("Add a new instance to a network with the code it logs. With MINEKUBE_REGISTRY_TOKEN, an admin token of the registry's issuer; for the local registry mk makes one."));
+).pipe(Command.withDescription("Add a new instance to a network with the code it logs. As the owner of the network (mk login), or an admin: MINEKUBE_REGISTRY_TOKEN, a token of the registry's issuer; at the local registry mk is the admin."));
 
 export const instancesCommand = Command.make("instances", {
   network: networkFlag,
@@ -85,7 +90,7 @@ export const instancesCommand = Command.make("instances", {
       yield* Console.log(`${instance.id.slice(0, 12)}  ${instance.online ? "online " : "offline"}  ${load.padEnd(7)}  ${labels}`);
     }
   })
-).pipe(Command.withDescription("List a network's instances, with their labels, players and whether they are online. With MINEKUBE_REGISTRY_TOKEN, an admin token of the registry's issuer; for the local registry mk makes one."));
+).pipe(Command.withDescription("List a network's instances, with their labels, players and whether they are online. As the owner of the network (mk login), or an admin: MINEKUBE_REGISTRY_TOKEN, a token of the registry's issuer; at the local registry mk is the admin."));
 
 const issuerFlag = Flag.String("issuer").pipe(Flag.withDescription("The token issuer, exactly as its tokens' iss claim says."));
 const subjectFlag = Flag.String("subject").pipe(Flag.withDescription("The subject the rule covers (sub claim)."));
@@ -130,7 +135,7 @@ const removeTrust = Command.make("remove", { network: networkFlag, issuer: issue
 ).pipe(Command.withDescription("Stop trusting a token issuer for a subject. Servers already in the network stay."));
 
 export const trustCommand = Command.make("trust").pipe(
-  Command.withDescription("Which token issuers let servers join a network (OpenID Connect federation). With MINEKUBE_REGISTRY_TOKEN, an admin token of the registry's issuer; for the local registry mk makes one."),
+  Command.withDescription("Which token issuers let servers join a network (OpenID Connect federation). As the owner of the network (mk login), or an admin: MINEKUBE_REGISTRY_TOKEN, a token of the registry's issuer; at the local registry mk is the admin."),
   Command.withSubcommands([addTrust, listTrust, removeTrust]),
 );
 
@@ -215,3 +220,25 @@ export const registryCommand = Command.make("registry", {}, () =>
     return yield* Effect.never;
   }).pipe(Effect.scoped)
 ).pipe(Command.withDescription(`Run the registry locally in workerd on ${defaultRegistry}; it trusts tokens of this machine's key (<home>/operator.json), which mk makes for its relay and itself.`));
+
+const createNetwork = Command.make("create", {
+  name: Argument.String("name").pipe(Argument.withDescription("The network's name: players join it at <name>.<domain>.")),
+  registry: registryFlag,
+}, ({ name, registry }) =>
+  Effect.gen(function* () {
+    const created = yield* refused(Effect.flatMap(accountApi(registry), (api) => api.account.create({ payload: { network: name } })));
+    yield* Console.log(`${created.owner.name} owns ${created.network} now. Add servers with mk claim or mk trust add --network ${created.network}`);
+  })
+).pipe(Command.withDescription("Make a network your account owns (mk login first). The name must be free."));
+
+const listNetworks = Command.make("list", { registry: registryFlag }, ({ registry }) =>
+  Effect.gen(function* () {
+    const owned = yield* refused(Effect.flatMap(accountApi(registry), (api) => api.account.networks()));
+    yield* Console.log(owned.length === 0 ? "You own no network yet: mk network create <name>" : owned.join("\n"));
+  })
+).pipe(Command.withDescription("The networks your account owns."));
+
+export const networkCommand = Command.make("network").pipe(
+  Command.withSubcommands([createNetwork, listNetworks]),
+  Command.withDescription("Networks your Minecraft account owns."),
+);

@@ -21,7 +21,9 @@ import {
   LoginCode,
   MemberKeys,
   NetworkName,
+  NetworkRequest,
   OpenIdConfiguration,
+  OwnedNetwork,
   Peers,
   Player,
   proofHeaders,
@@ -99,8 +101,16 @@ export class RelayToken extends HttpApiMiddleware.Service<RelayToken>()("RelayTo
   error: UnauthorizedText,
 }) {}
 
-/** `mk` and whoever runs the registry: a token an `Operator` with the role `admin` covers. */
-export class AdminToken extends HttpApiMiddleware.Service<AdminToken>()("AdminToken", {
+/**
+ * Who manages a network: an admin (a token an `Operator` with the role `admin` covers), who manages every network,
+ * or a signed-in account, which manages the networks it owns.
+ */
+export class Manager extends Context.Service<Manager, { readonly _tag: "Admin" } | { readonly _tag: "Owner"; readonly player: Player }>()(
+  "@minekube/network/RegistryApi/Manager",
+) {}
+
+/** `mk` as an admin or as a network's owner: 401 without either, 403 for a network the account does not own. */
+export class AdminToken extends HttpApiMiddleware.Service<AdminToken, { provides: Manager }>()("AdminToken", {
   security: { bearer: HttpApiSecurity.bearer },
   error: UnauthorizedText,
 }) {}
@@ -155,21 +165,21 @@ export class RelayApi extends HttpApiGroup.make("relay")
 
 const network = { network: NetworkName };
 
-/** For `mk`. */
+/** For `mk`, as an admin or as the network's owner. */
 export class AdminApi extends HttpApiGroup.make("admin")
   /** Puts the instance waiting with `code` into `network`. */
-  .add(HttpApiEndpoint.post("claim", "/v1/claims", { payload: ClaimRequest, success: Claimed, error: NotFoundText }))
+  .add(HttpApiEndpoint.post("claim", "/v1/claims", { payload: ClaimRequest, success: Claimed, error: [NotFoundText, ForbiddenText] }))
   /** Puts a key into a network without a code (`mk server --network`). */
-  .add(HttpApiEndpoint.post("admit", "/v1/admissions", { payload: Admission, success: Claimed }))
+  .add(HttpApiEndpoint.post("admit", "/v1/admissions", { payload: Admission, success: Claimed, error: ForbiddenText }))
   /** Every instance of a network, online or not. */
-  .add(HttpApiEndpoint.get("instances", "/v1/instances", { query: { ...network, ...selector }, success: Instances }))
+  .add(HttpApiEndpoint.get("instances", "/v1/instances", { query: { ...network, ...selector }, success: Instances, error: ForbiddenText }))
   /** Adds a trust rule, replacing the one for the same issuer and subject. */
-  .add(HttpApiEndpoint.post("trust", "/v1/trust", { payload: TrustRequest, success: HttpApiSchema.NoContent }))
-  .add(HttpApiEndpoint.get("rules", "/v1/trust", { query: network, success: TrustRules }))
+  .add(HttpApiEndpoint.post("trust", "/v1/trust", { payload: TrustRequest, success: HttpApiSchema.NoContent, error: ForbiddenText }))
+  .add(HttpApiEndpoint.get("rules", "/v1/trust", { query: network, success: TrustRules, error: ForbiddenText }))
   .add(HttpApiEndpoint.delete("distrust", "/v1/trust", {
     query: { ...network, issuer: Schema.String, subject: Schema.String },
     success: HttpApiSchema.NoContent,
-    error: NotFoundText,
+    error: [NotFoundText, ForbiddenText],
   }))
   .middleware(AdminToken) {}
 
@@ -188,6 +198,10 @@ export class SessionApi extends HttpApiGroup.make("session")
 /** For a signed-in account. */
 export class AccountApi extends HttpApiGroup.make("account")
   .add(HttpApiEndpoint.get("me", "/v1/account", { success: Player }))
+  /** Makes a network the account owns. 403 for a name someone has or Minekube keeps. */
+  .add(HttpApiEndpoint.post("create", "/v1/networks", { payload: NetworkRequest, success: OwnedNetwork, error: ForbiddenText }))
+  /** The networks the account owns. */
+  .add(HttpApiEndpoint.get("networks", "/v1/networks", { success: Schema.Array(NetworkName) }))
   /** Ends the session of the request's token (`mk logout`). */
   .add(HttpApiEndpoint.delete("logout", "/v1/sessions/current", { success: HttpApiSchema.NoContent }))
   .middleware(AccountToken) {}

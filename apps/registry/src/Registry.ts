@@ -9,6 +9,7 @@ import {
   Operators,
   type Player,
   RelayInfo,
+  reservedNetworks,
   type Route,
   type Session,
   type TrustRule,
@@ -20,6 +21,7 @@ import {
   BadRequest,
   Forbidden,
   LoginToken,
+  Manager,
   Member,
   NetworkMember,
   NotFound,
@@ -247,6 +249,22 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         /** Removes the rule for `issuer` and `subject`; whether there was one. */
         distrust: (issuer: string, subject: string) => storage.delete(`trust:${issuer} ${subject}`),
 
+        /** The account that owns the network, if one does; networks from before accounts have none. */
+        owner: () => storage.get<Player>("owner"),
+
+        /**
+         * Makes `player` the owner of a network nobody has: no owner, no instance and no rule yet. Taken otherwise,
+         * also by the same player, so a typo never silently picks up an old network.
+         */
+        create: (player: Player) =>
+          Effect.gen(function* () {
+            const owner = yield* storage.get<Player>("owner");
+            const used = (yield* storage.list({ prefix: "instance:", limit: 1 })).size + (yield* storage.list({ prefix: "trust:", limit: 1 })).size;
+            if (owner !== undefined || used > 0) return false;
+            yield* storage.put("owner", player);
+            return true;
+          }),
+
         /** The ids of the network's instances, which may open streams to each other. */
         members: () => Effect.map(storage.list({ prefix: "instance:" }), (stored) => [...stored.keys()].map((key) => key.slice("instance:".length))),
 
@@ -388,6 +406,13 @@ export class AccountStore extends Cloudflare.DurableObject<AccountStore>()(
 
         logout: (id: string) => revoke(id),
 
+        /** Notes that `player` owns `network`, for `mk network list`. */
+        own: (player: string, network: string) => storage.put(`owns:${player}:${network}`, true),
+
+        /** The networks `player` owns. */
+        owned: (player: string) =>
+          Effect.map(storage.list({ prefix: `owns:${player}:` }), (owned) => [...owned.keys()].map((key) => key.slice(`owns:${player}:`.length))),
+
         /** Forgets the codes and sessions that ran out, and wakes again for the next. */
         alarm: () =>
           Effect.gen(function* () {
@@ -516,7 +541,17 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
           }),
       }),
       Layer.succeed(RelayToken, { bearer: operator("relay", "Relays only") }),
-      Layer.succeed(AdminToken, { bearer: operator("admin", "Admins only") }),
+      Layer.succeed(AdminToken, {
+        // An account's access token says what it is by its prefix; anything else must be an admin's token.
+        bearer: (httpEffect, { credential }) =>
+          Redacted.value(credential).startsWith("mka_")
+            ? Effect.gen(function* () {
+              const account = yield* inRuntime(accounts().authenticate(Redacted.value(credential)));
+              if (account === undefined) return yield* new Unauthorized({ reason: "Not signed in, or the access token ran out. Run mk login" });
+              return yield* Effect.provideService(httpEffect, Manager, { _tag: "Owner", player: account.player });
+            })
+            : operator("admin", "Admins only")(Effect.provideService(httpEffect, Manager, { _tag: "Admin" }), { credential }),
+      }),
       Layer.succeed(LoginToken, { bearer: operator("login", "Login servers only") }),
       Layer.succeed(AccountToken, {
         bearer: (httpEffect, { credential }) =>
@@ -580,10 +615,23 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
           }))
         .handle("announce", ({ payload }) => directory().announceRelay(payload)));
 
+    /**
+     * Lets the request's manager at `network`: an admin anywhere, an account at the networks it owns. Networks from
+     * before accounts have no owner, so only admins manage them.
+     */
+    const manage = Effect.fn(function* (network: string) {
+      const manager = yield* Manager;
+      if (manager._tag === "Admin") return manager;
+      const owner = yield* networks.getByName(network).owner();
+      if (owner?.id !== manager.player.id) return yield* new Forbidden({ reason: `${manager.player.name} does not own ${network}` });
+      return manager;
+    });
+
     const admin = HttpApiBuilder.group(RegistryApi, "admin", (handlers) =>
       handlers
         .handle("claim", ({ payload }) =>
           Effect.gen(function* () {
+            yield* manage(payload.network);
             const result = yield* directory().claim(payload.code, payload.network);
             if (result._tag === "UnknownCode") return yield* new NotFound({ reason: "No instance waits with this code; it may have expired" });
             yield* moved(result);
@@ -591,15 +639,24 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
           }))
         .handle("admit", ({ payload }) =>
           Effect.gen(function* () {
+            const manager = yield* manage(payload.network);
+            // An owner adds keys nobody else has: one in another network moves only with its own code (`claim`).
+            if (manager._tag === "Owner") {
+              const { network } = yield* directory().lookup(payload.id);
+              if (network !== undefined && network !== payload.network) {
+                return yield* new Forbidden({ reason: "This key belongs to another network; claim it with the code its instance logs" });
+              }
+            }
             const result = yield* directory().admit(payload.id, payload.network);
             yield* moved(result);
             return { id: result.id, network: result.network };
           }))
-        .handle("instances", ({ query }) => networks.getByName(query.network).instances(query.selector ?? {}))
-        .handle("trust", ({ payload }) => networks.getByName(payload.network).trust(payload.rule))
-        .handle("rules", ({ query }) => networks.getByName(query.network).rules())
+        .handle("instances", ({ query }) => Effect.andThen(manage(query.network), networks.getByName(query.network).instances(query.selector ?? {})))
+        .handle("trust", ({ payload }) => Effect.andThen(manage(payload.network), networks.getByName(payload.network).trust(payload.rule)))
+        .handle("rules", ({ query }) => Effect.andThen(manage(query.network), networks.getByName(query.network).rules()))
         .handle("distrust", ({ query }) =>
           Effect.gen(function* () {
+            yield* manage(query.network);
             const removed = yield* networks.getByName(query.network).distrust(query.issuer, query.subject);
             if (!removed) return yield* new NotFound({ reason: "No such rule" });
           })));
@@ -626,6 +683,17 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
     const account = HttpApiBuilder.group(RegistryApi, "account", (handlers) =>
       handlers
         .handle("me", () => Effect.map(Account, ({ player }) => player))
+        .handle("create", ({ payload }) =>
+          Effect.gen(function* () {
+            const { player } = yield* Account;
+            if (reservedNetworks.has(payload.network)) return yield* new Forbidden({ reason: ` is kept for Minekube; choose another name` });
+            if (!(yield* networks.getByName(payload.network).create(player))) {
+              return yield* new Forbidden({ reason: ` is taken; choose another name` });
+            }
+            yield* accounts().own(player.id, payload.network);
+            return { network: payload.network, owner: player };
+          }))
+        .handle("networks", () => Effect.flatMap(Account, ({ player }) => accounts().owned(player.id)))
         .handle("logout", () => Effect.flatMap(Account, ({ session }) => accounts().logout(session))));
 
     /** An instance's control channel: to its network, or to the directory while it belongs to none. */

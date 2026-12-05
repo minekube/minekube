@@ -229,3 +229,19 @@ export const Session = Schema.Struct({
   expiresAt: Schema.Finite,
 }).annotate({ identifier: "Session" });
 export type Session = typeof Session.Type;
+
+/** `POST /v1/networks` (a signed-in account): makes a network the account owns, if nobody has it. */
+export const NetworkRequest = Schema.Struct({ network: NetworkName }).annotate({ identifier: "NetworkRequest" });
+export type NetworkRequest = typeof NetworkRequest.Type;
+
+/** A network and the account that owns it. */
+export const OwnedNetwork = Schema.Struct({ network: NetworkName, owner: Player }).annotate({ identifier: "OwnedNetwork" });
+export type OwnedNetwork = typeof OwnedNetwork.Type;
+
+/**
+ * Names an account cannot take: Minekube's own hosts under the network domain (`registry`, `relay`), its hub
+ * (`play`), and names that would mislead. An admin can still use them.
+ */
+export const reservedNetworks: ReadonlySet<string> = new Set([
+  "play", "hub", "registry", "relay", "relays", "www", "api", "app", "login", "auth", "admin", "minekube", "status", "docs", "mail", "default",
+]);
