@@ -1,4 +1,4 @@
-import { Effect, FiberSet, type Scope } from "effect";
+import { Effect, FiberSet, Result, type Scope } from "effect";
 import * as Assets from "./Assets.ts";
 import * as Clock from "./Clock.ts";
 import type * as Png from "./Png.ts";
@@ -50,6 +50,23 @@ interface Sample {
 interface Model {
   readonly parts: ReadonlyArray<{ readonly parent: number; readonly pose: ReadonlyArray<number>; readonly faces: Float32Array }>;
 }
+
+/** Bytes of a face: normal, then four corners of position and UV, as float32. */
+const faceBytes = 23 * 4;
+
+/** `model` ready for posing, or undefined when it does not hold together: parents come before their children. */
+const prepare = (model: World.Model): Model | undefined =>
+  model.parts.every((part, index) => part.parent >= -1 && part.parent < index && part.pose.length === 9 && part.faces.byteLength % faceBytes === 0)
+    ? { parts: model.parts.map((part) => ({ parent: part.parent, pose: part.pose, faces: new Float32Array(part.faces.slice().buffer) })) }
+    : undefined;
+
+/** Whether `submit` names a model and render type this stream defined, and only parts its model has. */
+const known = (models: ReadonlyArray<Model | undefined>, renderTypes: ReadonlyArray<World.RenderType>, submit: World.Submit) => {
+  const model = models[submit.model];
+  if (model === undefined || renderTypes[submit.renderType] === undefined) return false;
+  const part = (index: number | undefined) => index !== undefined && Number.isInteger(index) && index >= 0 && index < model.parts.length;
+  return submit.pose.length === 16 && submit.normal.length === 9 && submit.poses.every((pose) => pose.length === 10 && part(pose[0])) && submit.hidden.every(part) && submit.skipped.every(part);
+};
 
 const lerp = (from: number, to: number, t: number) => from + (to - from) * t;
 
@@ -121,7 +138,7 @@ const poses = (model: Model, submit: World.Submit) => {
 };
 
 /** `entity` between two samples of it, `t` of the way, when its submits are the same models. */
-const interpolate = (models: ReadonlyArray<Model>, from: World.Entity, to: World.Entity, t: number): World.Entity => {
+const interpolate = (models: ReadonlyArray<Model | undefined>, from: World.Entity, to: World.Entity, t: number): World.Entity => {
   if (t >= 1) return to;
   const same = from.submits.length === to.submits.length && from.submits.every((submit, index) => submit.model === to.submits[index]!.model);
   if (!same) return t < 0.5 ? from : to;
@@ -223,7 +240,8 @@ class Writer {
 
 export const make = Effect.fn("Entities.make")(function* (assets: Assets.Assets, clock: Clock.Clock = Clock.make()) {
   const run = yield* FiberSet.makeRuntime<never, unknown, unknown>();
-  let models: Array<Model> = [];
+  /** By number; undefined for a model that did not hold together, so the numbers stay right. */
+  let models: Array<Model | undefined> = [];
   let renderTypes: Array<World.RenderType> = [];
   const history = new Map<string, Array<Sample>>();
   /** Textures by name: the image, or undefined while it is read or when the JAR has none. */
@@ -251,13 +269,9 @@ export const make = Effect.fn("Entities.make")(function* (assets: Assets.Assets,
         return;
       case "Models":
         for (const model of frame.models) {
-          models.push({
-            parts: model.parts.map((part) => ({
-              parent: part.parent,
-              pose: part.pose,
-              faces: new Float32Array(part.faces.slice().buffer),
-            })),
-          });
+          const prepared = prepare(model);
+          if (prepared === undefined) console.warn(`Entities: model ${models.length} does not hold together; entities using it are not drawn`);
+          models.push(prepared);
         }
         renderTypes.push(...frame.renderTypes);
         for (const renderType of frame.renderTypes) if (renderType.texture !== null && !renderType.texture.includes("/atlas/")) texture(renderType.texture);
@@ -271,10 +285,16 @@ export const make = Effect.fn("Entities.make")(function* (assets: Assets.Assets,
           samples.push({ time: frame.time, entity });
           while (samples.length > 2 && samples[1]!.time < frame.time - Clock.kept) samples.shift();
         };
+        let dropped = 0;
         for (const entity of frame.entities) {
-          add(entity.id, entity);
-          for (const submit of entity.submits) if (submit.sprite !== undefined) texture(submit.sprite);
+          // Submits of models or render types this stream did not define (a publisher that went on
+          // from an older state, say) are left out rather than drawn wrong.
+          const submits = entity.submits.filter((submit) => known(models, renderTypes, submit));
+          dropped += entity.submits.length - submits.length;
+          add(entity.id, submits.length === entity.submits.length ? entity : { ...entity, submits });
+          for (const submit of submits) if (submit.sprite !== undefined) texture(submit.sprite);
         }
+        if (dropped > 0) console.warn(`Entities: left out ${dropped} submits of unknown models or render types`);
         for (const id of frame.removed) add(id, undefined);
         return;
       }
@@ -321,7 +341,12 @@ export const make = Effect.fn("Entities.make")(function* (assets: Assets.Assets,
         let group = groups.get(key);
         if (group === undefined) groups.set(key, (group = { renderType, texture: name, image, writer: new Writer(), distance }));
         group.distance = Math.min(group.distance, distance);
-        compile(model, submit, offset, group.writer);
+        // Whatever the stream held, one entity cannot stop the drawing: it is forgotten instead.
+        const written = group.writer.vertices;
+        if (Result.isFailure(Result.try(() => compile(model, submit, offset, group.writer)))) {
+          group.writer.vertices = written;
+          history.delete(entity.id);
+        }
       }
     }
     return [...groups.values()].map(({ renderType, texture, image, writer, distance }) => ({

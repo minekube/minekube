@@ -1,3 +1,4 @@
+import { Result } from "effect";
 import type * as Assets from "./Assets.ts";
 import type * as Atlas from "./Atlas.ts";
 import * as BlockState from "./BlockState.ts";
@@ -98,12 +99,17 @@ export const make = (assets: Assets.Assets, atlas: Atlas.Atlas, options: { reado
         return;
       case "States":
         for (const facts of frame.states) {
-          const parsed = BlockState.parse(facts.state);
-          const definition = parsed === undefined ? undefined : assets.blockstates.get(parsed.name);
-          const parts = definition === undefined ? [] : BlockState.parts(definition, parsed?.properties ?? {});
-          const fixed = parts.every((part) => part.length === 1) ? parts.map((part) => part[0]!) : undefined;
-          const culled = parts.every((part) => part.every((variant) => bake(variant).quads.every((quad) => quad.cullface !== undefined)));
-          states.push({ facts, definition, parts, multipart: definition?.variants === undefined, fixed, culled });
+          // A state whose models do not bake draws nothing, and keeps its number.
+          const state = Result.try((): State => {
+            const parsed = BlockState.parse(facts.state);
+            const definition = parsed === undefined ? undefined : assets.blockstates.get(parsed.name);
+            const parts = definition === undefined ? [] : BlockState.parts(definition, parsed?.properties ?? {});
+            const fixed = parts.every((part) => part.length === 1) ? parts.map((part) => part[0]!) : undefined;
+            const culled = parts.every((part) => part.every((variant) => bake(variant).quads.every((quad) => quad.cullface !== undefined)));
+            return { facts, definition, parts, multipart: definition?.variants === undefined, fixed, culled };
+          });
+          if (Result.isFailure(state)) console.warn(`Terrain: ${facts.state} does not bake, it is not drawn`, state.failure);
+          states.push(Result.isSuccess(state) ? state.success : { facts, definition: undefined, parts: [], multipart: false, fixed: [], culled: true });
         }
         return;
       case "Section":
@@ -201,7 +207,10 @@ export const make = (assets: Assets.Assets, atlas: Atlas.Atlas, options: { reado
     for (const [k, [x, y, z]] of queue) {
       if (performance.now() - started >= budget) break;
       dirty.delete(k);
-      const built = build(x, y, z);
+      // A section that does not mesh stays empty rather than stopping every other one.
+      const result = Result.try(() => build(x, y, z));
+      if (Result.isFailure(result)) console.warn(`Terrain: section ${x} ${y} ${z} does not mesh`, result.failure);
+      const built = Result.isSuccess(result) ? result.success : undefined;
       if (built === undefined || built.layers.SOLID.quads + built.layers.CUTOUT.quads + built.layers.TRANSLUCENT.quads === 0) placed.delete(k);
       else placed.set(k, built);
     }

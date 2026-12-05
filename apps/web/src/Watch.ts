@@ -63,9 +63,13 @@ const ShowWorld = Mount.makeStream("ShowWorld", { args: { source: Source, fly: S
       yield* say(Status.Loading({ step: `Waiting for the world of ${client}` }));
       const frames = yield* Queue.unbounded<World.Frame, unknown>();
       const decode = Schema.decodeUnknownEffect(World.FrameJson);
+      // A line this page cannot read (from a newer client, say) is skipped, not the end of the stream.
       yield* lines(source).pipe(
-        Stream.mapEffect((line) => decode(line)),
-        Stream.runForEach((frame) => Queue.offer(frames, frame)),
+        Stream.runForEach((line) =>
+          decode(line).pipe(
+            Effect.flatMap((frame) => Queue.offer(frames, frame)),
+            Effect.catch((error) => Effect.logWarning(`Skipped a line of the world stream: ${error.message}`, line.slice(0, 200))),
+          )),
         Effect.catchCause((cause) => Queue.failCause(frames, cause)),
         Effect.forkScoped,
       );
@@ -84,12 +88,14 @@ const ShowWorld = Mount.makeStream("ShowWorld", { args: { source: Source, fly: S
       entities.apply(hello);
       // The client ticks 20 times a second; a quiet stream means it is not in a world.
       let heard = performance.now();
+      // A frame that cannot be applied is skipped: one bad frame does not stop the page.
       yield* Queue.take(frames).pipe(
-        Effect.map((frame) => {
-          heard = performance.now();
-          terrain.apply(frame);
-          entities.apply(frame, heard);
-        }),
+        Effect.flatMap((frame) =>
+          Effect.try(() => {
+            heard = performance.now();
+            terrain.apply(frame);
+            entities.apply(frame, heard);
+          }).pipe(Effect.catch((error) => Effect.logWarning(`Skipped a ${frame._tag} frame`, error)))),
         Effect.forever,
         Effect.forkScoped,
       );
