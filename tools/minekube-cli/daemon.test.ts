@@ -1,6 +1,6 @@
 import { BunHttpServer, BunServices } from "@effect/platform-bun";
 import { describe, expect, test } from "bun:test";
-import { Deferred, Effect, FileSystem, Layer, Stream } from "effect";
+import { Deferred, Effect, FileSystem, Layer, Schedule, Stream } from "effect";
 import { HttpRouter } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import { Api } from "./api.ts";
@@ -41,7 +41,7 @@ describe("Minekube daemon", () => {
         const created = yield* api.clients.create({ payload: { name: "Tester", server: "localhost:25569" } });
         expect(created.state).toBe("starting");
         const listed = yield* api.clients.list().pipe(
-          Effect.repeat({ until: (clients) => clients[0]?.state === "running", times: 50 }),
+          Effect.repeat({ until: (clients) => clients[0]?.state === "running", schedule: Schedule.spaced("10 millis"), times: 500 }),
         );
         expect(listed.map((client) => [client.name, client.state])).toEqual([["Tester", "running"]]);
         const again = yield* api.clients.create({ payload: { name: "Tester", server: "localhost:25569" } }).pipe(Effect.flip);
