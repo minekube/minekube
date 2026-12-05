@@ -221,9 +221,14 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
   };
 
   /** The texture a render type draws with (`Sampler0`), by name. */
+  const textureNames = new Map<unknown, string>();
   const textureName = (type: $net.minecraft.client.renderer.rendertype.RenderType) => {
+    let name = textureNames.get(type);
+    if (name !== undefined) return name;
     const binding = (setupTextures.get(renderSetup.get(type)) as $java.util.Map<string, unknown>).get("Sampler0");
-    return binding === null || binding === undefined ? "" : String(field(classOf(binding), "location").get(binding));
+    name = binding === null || binding === undefined ? "" : String(field(classOf(binding), "location").get(binding));
+    textureNames.set(type, name);
+    return name;
   };
 
   const renderType = (type: $net.minecraft.client.renderer.rendertype.RenderType): number => {
@@ -347,34 +352,36 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
     device.createCommandEncoder().copyTextureToBuffer(texture, buffer, 0, () => Effect.runSync(copied), 0, x, y, width, height);
   };
 
+  /** A `Font.GlyphVisitor` handing each renderable to `accept`. */
+  let accept = (_renderable: $net.minecraft.client.gui.font.TextRenderable) => {};
+  const Visitor = Java.extend(GlyphVisitor, { acceptRenderable: (renderable: $net.minecraft.client.gui.font.TextRenderable) => accept(renderable) });
+  const visitor = new Visitor();
+
   /** `TextFeatureRenderer.buildGroup` for one submit, as a mesh: the glyphs, with their colors, in text space. */
   const text = (submit: $net.minecraft.client.renderer.feature.TextFeatureRenderer$Submit) => {
     const font = minecraft.font;
     const groups = new Map<string, { renderType: number; sprite: string; tintIndex: number; emission: number; color: number; faces: Array<number> }>();
     let mode = submit.displayMode();
-    const Visitor = Java.extend(GlyphVisitor, {
-      acceptRenderable: (renderable: $net.minecraft.client.gui.font.TextRenderable) => {
-        const type = renderable.renderType(mode);
-        const number = renderType(type);
-        const page = renderTypes.get(type) === undefined ? "" : textureName(type);
-        const texture = renderable.textureView().texture();
-        const width = texture.getWidth(0), height = texture.getHeight(0);
-        const vertices = recorder.record(() => renderable.render(recorder.matrix, recorder.consumer, submit.lightCoords(), false));
-        for (let at = 0; at + 4 <= vertices.length; at += 4) {
-          const quad = vertices.slice(at, at + 4);
-          const group = { renderType: number, sprite: page, tintIndex: -1, emission: 0, color: quad[0]!.color };
-          const key = JSON.stringify(group);
-          let found = groups.get(key);
-          if (found === undefined) groups.set(key, (found = { ...group, faces: [] }));
-          found.faces.push(0, 0, 0);
-          for (const { x, y, z, u, v } of quad) found.faces.push(x, y, z, u, v);
-          const us = quad.map((vertex) => vertex.u * width), vs = quad.map((vertex) => vertex.v * height);
-          const x0 = Math.max(0, Math.floor(Math.min(...us))), y0 = Math.max(0, Math.floor(Math.min(...vs)));
-          readBack(page, texture, x0, y0, Math.min(width, Math.ceil(Math.max(...us))) - x0, Math.min(height, Math.ceil(Math.max(...vs))) - y0);
-        }
-      },
-    });
-    const visitor = new Visitor();
+    accept = (renderable: $net.minecraft.client.gui.font.TextRenderable) => {
+      const type = renderable.renderType(mode);
+      const number = renderType(type);
+      const page = textureName(type);
+      const texture = renderable.textureView().texture();
+      const width = texture.getWidth(0), height = texture.getHeight(0);
+      const vertices = recorder.record(() => renderable.render(recorder.matrix, recorder.consumer, submit.lightCoords(), false));
+      for (let at = 0; at + 4 <= vertices.length; at += 4) {
+        const quad = vertices.slice(at, at + 4);
+        const group = { renderType: number, sprite: page, tintIndex: -1, emission: 0, color: quad[0]!.color };
+        const key = JSON.stringify(group);
+        let found = groups.get(key);
+        if (found === undefined) groups.set(key, (found = { ...group, faces: [] }));
+        found.faces.push(0, 0, 0);
+        for (const { x, y, z, u, v } of quad) found.faces.push(x, y, z, u, v);
+        const us = quad.map((vertex) => vertex.u * width), vs = quad.map((vertex) => vertex.v * height);
+        const x0 = Math.max(0, Math.floor(Math.min(...us))), y0 = Math.max(0, Math.floor(Math.min(...vs)));
+        readBack(page, texture, x0, y0, Math.min(width, Math.ceil(Math.max(...us))) - x0, Math.min(height, Math.ceil(Math.max(...vs))) - y0);
+      }
+    };
     const content = submit.content();
     if (content instanceof TextContent) {
       const line = content as $net.minecraft.client.renderer.feature.TextFeatureRenderer$Content$Text;
