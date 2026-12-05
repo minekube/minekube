@@ -2,11 +2,11 @@ import { BunServices } from "@effect/platform-bun";
 import type { Operator, TrustRule } from "@minekube/network/Registry";
 import { Config, Effect, Schema } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { homedir } from "node:os";
-import { join } from "node:path";
 
 /** The minekube-prod cluster: `~/.kube/minekube-prod`, or MINEKUBE_KUBECONFIG. */
-export const kubeconfig = Config.String("MINEKUBE_KUBECONFIG").pipe(Config.withDefault(join(homedir(), ".kube", "minekube-prod")));
+export const kubeconfig = Config.String("MINEKUBE_KUBECONFIG").pipe(
+  Config.orElse(() => Config.String("HOME").pipe(Config.map((home) => `${home}/.kube/minekube-prod`))),
+);
 
 const Discovery = Schema.Struct({ issuer: Schema.String });
 const KeySet = Schema.Struct({ keys: Schema.Array(Schema.Record(Schema.String, Schema.Json)) });

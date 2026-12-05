@@ -5,17 +5,12 @@ import type { TrustRule } from "@minekube/network/Registry";
 import { RegistryApi } from "@minekube/network/RegistryApi";
 import * as Alchemy from "alchemy";
 import * as Output from "alchemy/Output";
-import { Data, Effect } from "effect";
+import { Data, Effect, Hash, Path } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
-import { createHash } from "node:crypto";
-import { fileURLToPath } from "node:url";
 import * as Cluster from "./Cluster.ts";
 import { kubeconfig } from "./Cluster.ts";
 import * as Image from "./Image.ts";
-
-/** The hub's game, `apps/hub`: an Effect bundle like anyone's. */
-const hubProject = fileURLToPath(new URL("../../apps/hub", import.meta.url));
 
 /** Where the projected service account token lies, which the connector shows the registry to join. */
 const tokenDirectory = "/var/run/secrets/minekube/registry";
@@ -65,7 +60,11 @@ export const Hub = Effect.fn(function* (options: {
 }) {
   const cluster = Kubernetes.KubeConfig({ path: yield* kubeconfig, architecture: "arm64" });
   const image = yield* Image.pinned("minekube/minekube-paper", "main").pipe(Effect.orDie);
-  const game = yield* buildGame(hubProject).pipe(Effect.provide(BunServices.layer), Effect.orDie);
+  // The hub's game, `apps/hub`: an Effect bundle like anyone's.
+  const game = yield* Effect.gen(function* () {
+    const path = yield* Path.Path;
+    return yield* buildGame(yield* path.fromFileUrl(new URL("../../apps/hub", import.meta.url)));
+  }).pipe(Effect.provide(BunServices.layer), Effect.orDie);
   const namespace = options.namespace;
   const labels = { "app.kubernetes.io/name": "minekube-hub" };
 
@@ -128,7 +127,7 @@ export const Hub = Effect.fn(function* (options: {
     manifest: { apiVersion: "v1", kind: "ConfigMap", metadata: { name: "hub-config", namespace, labels }, data: config },
   });
   // The config is mounted by subPath, which the kubelet never updates: a change to it restarts the server.
-  const revision = createHash("sha256").update(JSON.stringify(config)).digest("hex").slice(0, 16);
+  const revision = (Hash.string(JSON.stringify(config)) >>> 0).toString(16);
   yield* Kubernetes.Manifest("HubGames", {
     cluster,
     manifest: { apiVersion: "v1", kind: "ConfigMap", metadata: { name: "hub-games", namespace, labels }, data: { "hub.js": game } },
