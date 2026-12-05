@@ -106,6 +106,41 @@ describe("Paper runtime", () => {
       );
     }).pipe(Effect.scoped)));
 
+  test("fetch carries a game's HTTP calls through Effect's FetchHttpClient, answered on the server thread", () =>
+    run(Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const tokenFile = `${yield* fs.makeTempDirectoryScoped()}/token`;
+      yield* fs.writeFileString(tokenFile, "secret-token\n");
+      let hangAborted = false;
+      const api = Bun.serve({
+        port: 0,
+        hostname: "127.0.0.1",
+        routes: {
+          "/hello": (request) => Response.json({ player: new URL(request.url).searchParams.get("player") }),
+          "/echo": async (request) => {
+            const body = (await request.json()) as { readonly player: string };
+            return Response.json({ player: body.player, authorization: request.headers.get("authorization") });
+          },
+          // Never answers: the probe gives up, and its abort must close the connection.
+          "/hang": (request) =>
+            new Promise<Response>((resolve) =>
+              request.signal.addEventListener("abort", () => {
+                hangAborted = true;
+                resolve(new Response(null, { status: 499 }));
+              })),
+        },
+      });
+      yield* Effect.addFinalizer(() => Effect.promise(() => api.stop(true)));
+      yield* send(`probe-fetch http://127.0.0.1:${api.port} ${tokenFile}`);
+      expect(yield* send("probe-fetch-result", (reply) => reply !== "fetch=none")).toBe(
+        "fetch=get:Alex:Server thread post:Sam:Bearer secret-token:Server thread hang:abandoned",
+      );
+      yield* Effect.sync(() => hangAborted).pipe(
+        Effect.filterOrFail((aborted) => aborted, () => new Unexpected({ message: "the abandoned request still held its connection" })),
+        Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 50 }),
+      );
+    }).pipe(Effect.scoped)));
+
   test("a slow call is reported with the usual time of its kind, not as warming up", () =>
     run(Effect.gen(function* () {
       const before = (yield* log).length;

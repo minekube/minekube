@@ -1,16 +1,17 @@
 /**
  * Web globals for a bundle in a Minekube runtime's JS context, evaluated before any other module.
  * Timers run on the platform's main thread through the host's scheduler (50 ms per tick);
- * `setImmediate` and `queueMicrotask` run before control returns to the platform. `WebSocket` is the
- * JDK's, its events on the main thread too. `URL` and `URLSearchParams` follow the URL Standard,
- * `AbortController` and `EventTarget` the DOM Standard.
+ * `setImmediate` and `queueMicrotask` run before control returns to the platform. `WebSocket` and `fetch`
+ * are the JDK's, their events and results on the main thread too. `URL` and `URLSearchParams` follow the
+ * URL Standard, `AbortController` and `EventTarget` the DOM Standard.
  */
 import { AbortController, AbortSignal, DOMException, Event, EventTarget } from "./abort.ts";
 import { currentHost, type Subscription } from "./host.ts";
 import { URL, URLSearchParams } from "./url.ts";
 import { decode, encode } from "./utf8.ts";
-// `WebSocket`, backed by the JDK.
+// `WebSocket` and `fetch`, backed by the JDK.
 import "./webSocket.ts";
+import "./fetch.ts";
 
 for (const [name, value] of Object.entries({ AbortController, AbortSignal, DOMException, Event, EventTarget, URL, URLSearchParams })) {
   if (!(name in globalThis)) Object.assign(globalThis, { [name]: value });

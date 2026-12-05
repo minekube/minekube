@@ -66,7 +66,31 @@ If a Java type you want in a message has no Schema, report it to Minekube.
 
 ## Other globals
 
-Available: the timers above, `performance.now()`, `console` (goes to the server log), `TextEncoder`/`TextDecoder` (UTF-8), `WebSocket` (the JDK's, its events on the server thread, at the next tick at the latest; use it through Effect's `Socket.makeWebSocket` with `Socket.layerWebSocketConstructorGlobal` from `effect/socket`), and the JDK (for example `java.nio.file.Files` with `plugin.getDataFolder().toPath()`). Not available: `fetch`, `crypto`. If your game needs one, report it to Minekube as a missing capability.
+Available: the timers above, `performance.now()`, `console` (goes to the server log), `TextEncoder`/`TextDecoder` (UTF-8), `URL` and `URLSearchParams` (the URL Standard), `AbortController`, `AbortSignal`, `Event`, `EventTarget`, `DOMException`, and the JDK (for example `java.nio.file.Files` with `plugin.getDataFolder().toPath()`). Two are backed by the JDK's `java.net.http`, their results on the server thread, at the next tick at the latest:
+
+- `WebSocket`: use it through Effect's `Socket.makeWebSocket` with `Socket.layerWebSocketConstructorGlobal` from `effect/socket`.
+- `fetch`, with `Headers`, `Request` and `Response`: use it through Effect's `HttpClient` with `FetchHttpClient.layer` from `effect/http`. As in Node: no CORS, cookies or cache, and redirects are followed unless `redirect` says otherwise. Bodies are whole byte arrays, so `response.body` is null: read with `text`, `json` or `arrayBuffer` (Effect's `response.json`), not a stream, and send strings, bytes or `URLSearchParams`, not `FormData` or a stream. Interrupting the Effect aborts the request and closes its connection.
+
+```ts
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+
+const Files = Java.type("java.nio.file.Files");
+const Path = Java.type("java.nio.file.Path");
+
+const login = Effect.gen(function* () {
+  const token = (yield* Jvm.attempt(Files, (files) => files.readString(Path.of("/var/run/secrets/token")))).trim();
+  const client = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
+  const response = yield* client.execute(
+    HttpClientRequest.post("https://registry.example/v1/logins").pipe(
+      HttpClientRequest.bearerToken(token),
+      HttpClientRequest.bodyJsonUnsafe({ player: "Alex" }),
+    ),
+  );
+  return yield* response.json;
+}).pipe(Effect.provide(FetchHttpClient.layer));
+```
+
+Not available: `crypto`, `Blob`, `FormData`, `ReadableStream`. If your game needs one, report it to Minekube as a missing capability.
 
 ## What the runtime adds
 

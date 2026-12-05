@@ -1,11 +1,12 @@
 import { fromJava, Game, Jvm, Minecraft, Paper, toJava } from "@minekube/games";
 import { Cause, Effect, Exit, Layer, Schema } from "effect";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { Command, Component, UiSchema, View } from "effect/ui";
 import { CompletableFuture, Thread } from "./jdk.ts";
 
 // A game that reports what the runtime does for it: which revision answers, on which thread (its own
 // handlers, and JS functions Paper or a future calls from other threads), whether a JS number reached a
-// `float` parameter, and how Java exceptions and resources reach Effect.
+// `float` parameter, how Java exceptions and resources reach Effect, and what the Web globals do.
 // Used by runtime.e2e.ts, never by players.
 const Bukkit = Java.type("org.bukkit.Bukkit");
 const Color = Java.type("org.bukkit.Color");
@@ -112,9 +113,38 @@ export default Game.make(Effect.gen(function* () {
     });
   };
 
-  yield* Game.on("org.bukkit.event.server.RemoteServerCommandEvent", (event) =>
-    Effect.sync(() => {
-      const command = event.getCommand();
+  // HTTP through Effect's FetchHttpClient on the prelude's fetch, as a game calls an API: a GET with query
+  // parameters, a POST of JSON with a bearer token read from a file, and a request that takes too long and
+  // is abandoned. What came back, with the thread each answer arrived on.
+  let fetched = "none";
+  // The requests outlive the command that starts them, and end with the revision.
+  const scope = yield* Effect.scope;
+  const httpCalls = (base: string, tokenFile: string) =>
+    Effect.gen(function* () {
+      const client = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
+      const token = (yield* Jvm.attempt(Files, (files) => files.readString(Paths.get(tokenFile)))).trim();
+      const hello = (yield* (yield* client.get(`${base}/hello`, { urlParams: { player: "Alex" } })).json) as { readonly player: string };
+      const got = `get:${hello.player}:${thread()}`;
+      const echoed = yield* client.execute(
+        HttpClientRequest.post(`${base}/echo`).pipe(HttpClientRequest.bearerToken(token), HttpClientRequest.bodyJsonUnsafe({ player: "Sam" })),
+      );
+      const echo = (yield* echoed.json) as { readonly player: string; readonly authorization: string };
+      const posted = `post:${echo.player}:${echo.authorization}:${thread()}`;
+      const abandoned = yield* client.get(`${base}/hang`).pipe(
+        Effect.as("answered"),
+        Effect.timeoutOrElse({ duration: "500 millis", orElse: () => Effect.succeed("abandoned") }),
+      );
+      fetched = `${got} ${posted} hang:${abandoned}`;
+    }).pipe(
+      Effect.provide(FetchHttpClient.layer),
+      Effect.catchCause((cause) => Effect.sync(() => (fetched = `failed:${Cause.pretty(cause)}`))),
+    );
+
+  yield* Game.on("org.bukkit.event.server.RemoteServerCommandEvent", (event) => {
+    const command = event.getCommand();
+    const [base = "", tokenFile = ""] = command.startsWith("probe-fetch ") ? command.slice("probe-fetch ".length).split(" ") : [];
+    const calls = base === "" ? Effect.void : Effect.asVoid(Effect.forkIn(httpCalls(base, tokenFile), scope));
+    return Effect.andThen(calls, Effect.sync(() => {
       if (!command.startsWith("probe")) return;
       event.setCancelled(true);
       if (command.startsWith("probe-websocket ")) echo(command.slice("probe-websocket ".length));
@@ -126,9 +156,11 @@ export default Game.make(Effect.gen(function* () {
         }, 0);
       }
       event.getSender().sendMessage(
-        command === "probe-mounted" ? `mounted=${mounted}` : command.startsWith("probe-websocket") ? `websocket=${webSocket}` : report(),
+        command === "probe-mounted" ? `mounted=${mounted}` : command.startsWith("probe-websocket") ? `websocket=${webSocket}`
+          : command.startsWith("probe-fetch") ? `fetch=${fetched}` : report(),
       );
     }));
+  });
   yield* Effect.forkScoped(Game.mount(ProbeCounter, {}).pipe(Effect.provide(counterCommands)));
 
   // Paper pings on a network thread; the runtime must still run this on the server thread.

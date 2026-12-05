@@ -24,12 +24,41 @@ interface AutoCloseableClass {
   [Symbol.hasInstance](value: unknown): value is { close(): void };
 }
 
-/** The JDK classes behind the prelude's `WebSocket`; `java.net.http` is in no generated package. */
+/** The JDK classes behind the prelude's `WebSocket` and `fetch`; `java.net.http` is in no generated package. */
 interface HttpClientClass {
   newHttpClient(): {
     newWebSocketBuilder(): WebSocketBuilder;
     shutdownNow(): void;
   };
+  newBuilder(): { followRedirects(policy: unknown): { build(): JavaHttpClient } };
+}
+/** A `java.util.Map` or `List` as GraalJS gives it, iterated with a JS function. */
+interface JavaMap<K, V> {
+  forEach(action: (key: K, value: V) => void): void;
+}
+interface JavaList<T> {
+  forEach(action: (value: T) => void): void;
+}
+export interface JavaHttpResponse {
+  statusCode(): number;
+  headers(): { map(): JavaMap<string, JavaList<string>> };
+  /** A `byte[]`: signed bytes. */
+  body(): ArrayLike<number>;
+}
+export interface JavaHttpClient {
+  sendAsync(
+    request: unknown,
+    handler: unknown,
+  ): {
+    whenComplete(action: (response: JavaHttpResponse | null, failure: unknown) => void): unknown;
+    cancel(mayInterruptIfRunning: boolean): boolean;
+  };
+}
+interface HttpRequestBuilder {
+  version(version: unknown): HttpRequestBuilder;
+  header(name: string, value: string): HttpRequestBuilder;
+  method(method: string, body: unknown): HttpRequestBuilder;
+  build(): unknown;
 }
 export interface WebSocketBuilder {
   subprotocols(first: string, ...rest: ReadonlyArray<string>): WebSocketBuilder;
@@ -38,6 +67,11 @@ export interface WebSocketBuilder {
 
 declare const Java: {
   type(className: "java.net.http.HttpClient"): HttpClientClass;
+  type(className: "java.net.http.HttpClient$Redirect"): { readonly NEVER: unknown };
+  type(className: "java.net.http.HttpClient$Version"): { readonly HTTP_1_1: unknown };
+  type(className: "java.net.http.HttpRequest"): { newBuilder(uri: unknown): HttpRequestBuilder };
+  type(className: "java.net.http.HttpRequest$BodyPublishers"): { noBody(): unknown; ofByteArray(bytes: unknown): unknown };
+  type(className: "java.net.http.HttpResponse$BodyHandlers"): { ofByteArray(): unknown };
   type(className: "java.net.URI"): { create(uri: string): unknown };
   type(className: "java.nio.ByteBuffer"): { wrap(bytes: unknown): unknown };
   to(values: ReadonlyArray<number>, className: "byte[]"): unknown;
