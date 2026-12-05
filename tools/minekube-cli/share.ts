@@ -8,8 +8,10 @@ import { Api, defaultDaemon } from "./api.ts";
 
 /**
  * Sends the world stream of a client in the daemon to a relay (`infra`, a Cloudflare Worker), where
- * anyone with the link watches it. Each connection starts with what a late viewer needs
- * (`Snapshot`), and so does every request of the relay to send it again; then lines as they come.
+ * anyone with the link watches it. Only while someone watches: the relay says `watched`, and this
+ * sends what a late viewer needs (`Snapshot`, kept here all along), then lines as they come, until
+ * it says `unwatched`. Meanwhile a `ping` every 30 seconds keeps the connection, which Cloudflare
+ * answers without waking the relay.
  */
 const share = Effect.fn("share")(function* (name: string, relay: string, key: Redacted.Redacted<string>, daemon: string) {
   const api = yield* HttpApiClient.make(Api, { baseUrl: daemon });
@@ -22,13 +24,15 @@ const share = Effect.fn("share")(function* (name: string, relay: string, key: Re
     });
     const writer = yield* socket.writer;
     const reader = yield* socket.reader;
-    const resend = Effect.suspend(() => Effect.forEach(Snapshot.messages(snapshot.lines()), (message) => writer.write(message), { discard: true }));
-    yield* resend;
-    send = (message) => writer.write(message);
+    const watched = Effect.suspend(() => Effect.forEach(Snapshot.messages(snapshot.lines()), (message) => writer.write(message), { discard: true })).pipe(
+      Effect.andThen(Effect.sync(() => (send = (message) => writer.write(message)))),
+      Effect.andThen(Console.log(`${name}: watched`)),
+    );
+    const unwatched = Effect.sync(() => (send = () => Effect.void)).pipe(Effect.andThen(Console.log(`${name}: nobody watches, sending nothing`)));
     yield* Console.log(`Sharing ${name}: ${relay}/watch?stream=${encodeURIComponent(name)}`);
-    // The relay asks for everything again when it lost it.
+    yield* writer.write("ping").pipe(Effect.repeat(Schedule.spaced("30 seconds")), Effect.forkScoped);
     return yield* reader.pull.pipe(
-      Effect.flatMap((messages) => messages.some((message) => message === "resend") ? resend : Effect.void),
+      Effect.flatMap((messages) => Effect.forEach(messages, (message) => message === "watched" ? watched : message === "unwatched" ? unwatched : Effect.void, { discard: true })),
       Effect.forever,
     );
   }).pipe(

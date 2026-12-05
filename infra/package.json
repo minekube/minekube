@@ -14,5 +14,8 @@
     "plan": "alchemy plan --stage prod",
     "deploy": "bun run --cwd ../apps/web build && alchemy deploy --stage prod",
     "destroy": "alchemy destroy --stage prod"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261129.1"
   }
 }
