@@ -1,4 +1,4 @@
-import { Console, Data, Effect, FileSystem, Path, Schema } from "effect";
+import { Console, Data, Effect, FileSystem, Option, Path, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
 import { Digest } from "effect/crypto";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
@@ -6,6 +6,8 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { gradleProperties } from "./properties.ts";
 import { defaultNetwork, defaultServer } from "./dev.ts";
 import { devtools } from "./devtools.ts";
+import { admit, instanceId, localRegistry, spawnLogged } from "./registry.ts";
+import { buildRelay, irohRelay, relayCommandLine } from "./relay.ts";
 
 class ServerSetupFailed extends Data.TaggedError("ServerSetupFailed")<{ readonly message: string }> {}
 
@@ -26,10 +28,13 @@ interface PaperOptions {
   readonly motd: string;
   /** The Velocity forwarding secret, for a backend that accepts players only through the network's proxy. */
   readonly forwardingSecret?: string;
+  /** The only address it listens on, if not every one. */
+  readonly host?: string;
 }
 
 const properties = (options: PaperOptions, rconPassword: string) => [
   `server-port=${options.port}`,
+  `server-ip=${options.host ?? ""}`,
   "online-mode=false",
   "gamemode=creative",
   "level-type=minecraft\\:flat",
@@ -161,6 +166,7 @@ const preparePaper = Effect.fn("preparePaper")(function* (directory: string, opt
   yield* acceptEula(directory, eula);
   const propertiesFile = path.join(directory, "server.properties");
   if (!(yield* fs.exists(propertiesFile))) yield* fs.writeFileString(propertiesFile, properties(options, crypto.randomUUID()));
+  else yield* fs.writeFileString(propertiesFile, setLine(yield* fs.readFileString(propertiesFile), "server-ip=", options.host ?? ""));
   if (options.forwardingSecret !== undefined) {
     // Paper fills in every other setting; this one makes it accept players only through the proxy.
     const paperGlobal = path.join(directory, "config/paper-global.yml");
@@ -174,19 +180,36 @@ const preparePaper = Effect.fn("preparePaper")(function* (directory: string, opt
   return path.join(jars, yield* download(yield* pinnedPaper, jars));
 });
 
-/** The local network `mk server --network` runs: Velocity in front of two Paper servers, each with its runtime. */
+/** Sets the line starting with `prefix` (a key and its separator) to `value`, or adds it. */
+const setLine = (text: string, prefix: string, value: string) => {
+  const lines = text.split("\n");
+  const index = lines.findIndex((line) => line.startsWith(prefix));
+  if (index === -1) lines.splice(lines.at(-1) === "" ? -1 : lines.length, 0, prefix + value);
+  else lines[index] = prefix + value;
+  return lines.join("\n");
+};
+
+/**
+ * The local network `mk server --network` runs: a relay where players join, in front of Velocity and two
+ * Paper servers, each with its runtime and a connector, each listening on loopback only. Velocity finds the
+ * servers by their labels through the registry.
+ */
 export const network = {
-  proxy: { name: "velocity", port: 25577 },
+  name: "dev",
+  /** `port` is where players join the proxy: the relay. Velocity itself listens on `bind`, on loopback. */
+  proxy: { name: "velocity", port: 25577, bind: 25578 },
   servers: [
-    { name: "lobby", port: 25580, rconPort: 25590 },
-    { name: "arena", port: 25581, rconPort: 25591 },
+    { name: "lobby", port: 25580, rconPort: 25590, labels: { stage: "lobby" } },
+    { name: "arena", port: 25581, rconPort: 25591, labels: { game: "arena" } },
   ],
 } as const;
+
+const selectorOf = (labels: Record<string, string>) => Object.entries(labels).map(([key, value]) => `${key}=${value}`).join(",");
 
 const velocityConfig = (secretFile: string) => [
   "# Written by `mk server --network` for local development.",
   `config-version = "2.9"`,
-  `bind = "0.0.0.0:${network.proxy.port}"`,
+  `bind = "127.0.0.1:${network.proxy.bind}"`,
   `motd = "Minekube network dev proxy"`,
   "online-mode = false",
   "force-key-authentication = false",
@@ -194,12 +217,16 @@ const velocityConfig = (secretFile: string) => [
   `forwarding-secret-file = "${secretFile}"`,
   "",
   "[servers]",
+  "# The connector registers each again at the port it picks the server by label at (connector.json).",
   ...network.servers.map(({ name, port }) => `${name} = "127.0.0.1:${port}"`),
   `try = ["${network.servers[0].name}"]`,
   "",
   "[forced-hosts]",
   "",
 ].join("\n");
+
+/** The connector calls its Rust library through FFM; without this, the JVM warns on the first call. */
+const nativeAccess = "--enable-native-access=ALL-UNNAMED";
 
 const runNetwork = Effect.fn("runNetwork")(function* (java: string, eula: boolean) {
   const fs = yield* FileSystem.FileSystem;
@@ -213,6 +240,27 @@ const runNetwork = Effect.fn("runNetwork")(function* (java: string, eula: boolea
   const secret = (yield* fs.readFileString(secretFile)).trim();
   const configFile = path.join(proxy, "velocity.toml");
   if (!(yield* fs.exists(configFile))) yield* fs.writeFileString(configFile, velocityConfig("forwarding.secret"));
+  else yield* fs.writeFileString(configFile, setLine(yield* fs.readFileString(configFile), "bind = ", `"127.0.0.1:${network.proxy.bind}"`));
+
+  // The registry, then the relay, which announces itself there; then each instance's key, put into the network.
+  const registry = yield* localRegistry(path.join(root, "registry.log"));
+  const relayBinary = yield* buildRelay;
+  const relayDirectory = path.join(root, "relay");
+  yield* fs.makeDirectory(relayDirectory, { recursive: true });
+  const relay = yield* relayCommandLine({ listen: `127.0.0.1:${network.proxy.port}`, registry, defaultNetwork: Option.some(network.name) });
+  yield* Console.log(`Starting the relay on 127.0.0.1:${network.proxy.port}; log in ${path.join(relayDirectory, "relay.log")}`);
+  yield* spawnLogged("The relay", ChildProcess.make(relayBinary, relay.args, { cwd: relayDirectory, env: relay.env, extendEnv: true }), path.join(relayDirectory, "relay.log"));
+  const connect = Effect.fn("connect")(function* (plugin: string, config: { readonly labels: Record<string, string>; readonly servers?: Record<string, string> }) {
+    yield* fs.makeDirectory(plugin, { recursive: true });
+    yield* admit(registry, yield* instanceId(path.join(plugin, "instance.key")), network.name);
+    const json = { relays: [irohRelay.url], directory: { registry }, ...config };
+    yield* fs.writeFileString(path.join(plugin, "connector.json"), `${JSON.stringify(json, null, 2)}\n`);
+  });
+  yield* connect(path.join(proxy, "plugins/minekube-network"), {
+    labels: { "minekube.com/entry": "true" },
+    servers: Object.fromEntries(network.servers.map(({ name, labels }) => [name, selectorOf(labels)])),
+  });
+  for (const server of network.servers) yield* connect(path.join(root, server.name, "plugins/MinekubeGames"), { labels: server.labels });
 
   const paperRuntime = yield* buildRuntime("paper-runtime", "minekube-paper-runtime.jar");
   const velocityRuntime = yield* buildRuntime("velocity-runtime", "minekube-velocity-runtime.jar");
@@ -222,10 +270,10 @@ const runNetwork = Effect.fn("runNetwork")(function* (java: string, eula: boolea
 
   for (const server of network.servers) {
     const directory = path.join(root, server.name);
-    const jar = yield* preparePaper(directory, { ...server, motd: `Minekube network ${server.name}`, forwardingSecret: secret }, paperRuntime, eula, root);
+    const jar = yield* preparePaper(directory, { ...server, motd: `Minekube network ${server.name}`, forwardingSecret: secret, host: "127.0.0.1" }, paperRuntime, eula, root);
     for (const plugin of plugins) yield* fs.copyFile(plugin, path.join(directory, "plugins", path.basename(plugin)));
     yield* Console.log(`Starting ${server.name} (Paper) in ${directory} on 127.0.0.1:${server.port}, RCON ${server.rconPort}; log in logs/latest.log`);
-    yield* Effect.forkScoped(spawner.exitCode(ChildProcess.make(java, ["-Xms256M", "-Xmx512M", "-jar", jar, "--nogui"], {
+    yield* Effect.forkScoped(spawner.exitCode(ChildProcess.make(java, ["-Xms256M", "-Xmx512M", nativeAccess, "-jar", jar, "--nogui"], {
       cwd: directory, stdin: "ignore", stdout: "ignore", stderr: "ignore",
     })).pipe(Effect.tap((code) => Console.error(`${server.name} exited with code ${code}`))));
   }
@@ -234,9 +282,9 @@ const runNetwork = Effect.fn("runNetwork")(function* (java: string, eula: boolea
     { label: "velocity", root: path.join(proxy, "plugins/minekube-network/recordings") },
     ...network.servers.map(({ name }) => ({ label: name, root: path.join(root, name, "plugins/MinekubeGames/recordings") })),
   ]));
-  yield* Console.log(`Starting Velocity in ${proxy} on port ${network.proxy.port}; join localhost:${network.proxy.port}`);
+  yield* Console.log(`Starting Velocity in ${proxy} on 127.0.0.1:${network.proxy.bind}; join localhost:${network.proxy.port} (the relay)`);
   // The proxy owns the console; stopping it (`end`) stops the network.
-  yield* spawner.exitCode(ChildProcess.make(java, ["-Xms128M", "-Xmx512M", "-jar", velocityJar], {
+  yield* spawner.exitCode(ChildProcess.make(java, ["-Xms128M", "-Xmx512M", nativeAccess, "-jar", velocityJar], {
     cwd: proxy, stdin: "inherit", stdout: "inherit", stderr: "inherit",
   }));
 });
@@ -246,8 +294,9 @@ export const serverCommand = Command.make("server", {
   java: Flag.String("java").pipe(Flag.withDefault("java"), Flag.withDescription("Java executable. GraalVM JDKs JIT-compile game code.")),
   eula: Flag.Boolean("accept-eula").pipe(Flag.withDefault(false), Flag.withDescription("Accept the Minecraft EULA (https://aka.ms/MinecraftEULA) for a new server.")),
   network: Flag.Boolean("network").pipe(Flag.withDefault(false), Flag.withDescription(
-    `Run the dev network in .dev/network instead: Velocity on port ${network.proxy.port} with the Minekube network runtime, in front of ` +
-      `${network.servers.map(({ name, port }) => `${name} (${port})`).join(" and ")}, Paper servers that only accept players through it (modern forwarding).`,
+    `Run the dev network in .dev/network instead: players join the relay on port ${network.proxy.port}, which passes them over iroh to Velocity ` +
+      `with the Minekube network runtime, in front of ${network.servers.map(({ name, port }) => `${name} (${port})`).join(" and ")}, Paper servers ` +
+      "that only accept players through it (modern forwarding). Everything listens on loopback only; the registry runs in workerd (`mk registry`).",
   )),
 }, ({ server, java, eula, network }) =>
   Effect.gen(function* () {

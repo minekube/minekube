@@ -6,7 +6,7 @@ A network bundle is the proxy's behavior: where players land, `/lobby`, what hap
 
 | Command | Does |
 |---|---|
-| `mk server --network [--accept-eula]` | Runs Velocity in the foreground on port 25577 (offline mode, modern forwarding) in front of two Paper servers, `lobby` (25580, RCON 25590) and `arena` (25581, RCON 25591). Players enter through the proxy only. The Effect UI devtools run on 4774. Stopping Velocity (`end`, Ctrl-C) stops the Paper servers. |
+| `mk server --network [--accept-eula]` | Runs a Minekube relay on port 25577 and, behind it, Velocity in the foreground (offline mode, modern forwarding) in front of two Paper servers, `lobby` (RCON 25590) and `arena` (RCON 25591), all listening on 127.0.0.1 only and reachable through the relay. Velocity finds the servers by their labels (`stage=lobby`, `game=arena`). Players enter through the proxy only. The Effect UI devtools run on 4774. Stopping Velocity (`end`, Ctrl-C) stops the Paper servers. |
 | `mk dev .` | Bundles `network/velocity.ts` into the proxy's `plugins/minekube-network/bundles/<folder name>.js` and reinstalls it on every save; `src/game.ts` goes to the dev server (25569) when the project has one. |
 
 - It runs beside `mk server`, on its own ports. Check whether 25577 is listening before starting one.

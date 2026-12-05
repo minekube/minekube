@@ -66,6 +66,10 @@ export type ClaimRequest = typeof ClaimRequest.Type;
 export const Claimed = Schema.Struct({ id: InstanceId, network: NetworkName }).annotate({ identifier: "Claimed" });
 export type Claimed = typeof Claimed.Type;
 
+/** Puts a key into a network without a code, for whoever holds the dev token (`mk server --network`). */
+export const Admission = Schema.Struct({ id: InstanceId, network: NetworkName }).annotate({ identifier: "Admission" });
+export type Admission = typeof Admission.Type;
+
 // The control channel: a WebSocket from the connector to `GET /v1/connect`. The connector proves its key on
 // every request (`proofHeaders`); select and peers are plain signed requests (`GET /v1/select`, `/v1/peers`).
 

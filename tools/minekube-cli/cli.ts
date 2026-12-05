@@ -9,7 +9,8 @@ import { clientCommand } from "./client.ts";
 import { daemonCommand } from "./daemon.ts";
 import { devCommand } from "./dev.ts";
 import { serverCommand } from "./server.ts";
-import { claimCommand, instancesCommand } from "./registry.ts";
+import { claimCommand, instancesCommand, registryCommand } from "./registry.ts";
+import { relayCommand } from "./relay.ts";
 import { shareCommand } from "./share.ts";
 
 type Part = "game" | "network";
@@ -145,7 +146,7 @@ const check = Command.make("check", {
 
 const command = Command.make("minekube").pipe(
   Command.withDescription("Minekube project tools."),
-  Command.withSubcommands([init, check, devCommand, serverCommand, daemonCommand, clientCommand, shareCommand, claimCommand, instancesCommand]),
+  Command.withSubcommands([init, check, devCommand, serverCommand, daemonCommand, clientCommand, shareCommand, registryCommand, relayCommand, claimCommand, instancesCommand]),
 );
 
 Command.run(command, { version: "0.1.0" }).pipe(

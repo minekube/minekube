@@ -34,9 +34,9 @@ export const view = (stored: Stored, connected: boolean, now: number, relays: Re
     id: stored.id,
     labels: {
       ...own(stored.labels),
-      [`${systemPrefix}platform`]: stored.platform,
-      [`${systemPrefix}version`]: stored.version,
-      ...(region === undefined ? {} : { [`${systemPrefix}region`]: region }),
+      ...known("platform", stored.platform),
+      ...known("version", stored.version),
+      ...known("region", region),
     },
     online: connected && now - stored.seenAt < offlineAfter,
     load: stored.load,
@@ -44,6 +44,9 @@ export const view = (stored: Stored, connected: boolean, now: number, relays: Re
     addrs: stored.addrs,
   };
 };
+
+/** A system label, unless its value is unknown. */
+const known = (name: string, value: string | undefined) => (value === undefined || value === "" ? {} : { [`${systemPrefix}${name}`]: value });
 
 // iroh writes relay URLs with a trailing slash; the relay may announce itself without.
 const sameRelay = (a: string, b: string | undefined) => b !== undefined && a.replace(/\/$/, "") === b.replace(/\/$/, "");

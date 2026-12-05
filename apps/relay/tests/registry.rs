@@ -2,8 +2,8 @@
 //! wait to be claimed, the relay routes by host through the registry, and an instance admits only
 //! Minekube relays and instances of its own network.
 //!
-//! Needs a running registry: `MINEKUBE_REGISTRY=http://localhost:4776` with `MINEKUBE_RELAY_TOKEN` and
-//! `MINEKUBE_DEV_TOKEN` as the registry has them (`bun run registry` in `infra`). Skipped without.
+//! Needs a running registry: `mk registry`, then `MINEKUBE_REGISTRY=http://localhost:4776 cargo test -p relay
+//! --test registry` (the tokens default to the local registry's, as in `mk`). Skipped without.
 
 mod common;
 
@@ -36,8 +36,8 @@ impl Registry {
         let url = std::env::var("MINEKUBE_REGISTRY").ok()?;
         Some(Self {
             url,
-            relay_token: std::env::var("MINEKUBE_RELAY_TOKEN").expect("MINEKUBE_RELAY_TOKEN"),
-            dev_token: std::env::var("MINEKUBE_DEV_TOKEN").expect("MINEKUBE_DEV_TOKEN"),
+            relay_token: std::env::var("MINEKUBE_RELAY_TOKEN").unwrap_or_else(|_| "dev-relay-token".into()),
+            dev_token: std::env::var("MINEKUBE_DEV_TOKEN").unwrap_or_else(|_| "dev-token".into()),
             http: minekube_connector::registry::http(),
         })
     }
@@ -222,6 +222,19 @@ async fn admits_relays_and_its_network_only() {
     assert!(!dial(&unknown, &server, &alpha).await, "an unknown key got in");
     // The sibling of the same network gets in the same way.
     assert!(dial(proxy.endpoint(), &server, &alpha).await, "the proxy of the same network was refused");
+
+    // The server restarts under a new key: once claimed, the proxy reaches it by the same selector, unchanged.
+    server.stop().await;
+    let (restarted, _) = instance(&dir, "restarted", &registry, &relay, &lobby, &[]).await;
+    claim(&registry, &restarted, &alpha).await;
+    let selected = eventually("the old server offline", async || {
+        let route = client.route(&host).await.ok().flatten()?;
+        (route.instances.len() == 1).then_some(route.instances[0].id.to_string())
+    })
+    .await;
+    assert_eq!(selected, restarted.id().to_string());
+    let echoed = play(TcpStream::connect(("127.0.0.1", port)).await.unwrap(), "lobby").await;
+    assert_eq!(echoed.as_deref(), Some(&b"hello through"[..]), "the proxy after the server's restart");
 
     // Relays need the token, instances their signature, and an unclaimed instance gets nothing.
     let route_url = format!("{}/v1/route?host={host}", registry.url);

@@ -1,0 +1,73 @@
+import { Config, Console, Data, Effect, FileSystem, Option, Path, Redacted } from "effect";
+import { Command, Flag } from "effect/cli";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { defaultRegistry, relayToken } from "./registry.ts";
+
+class RelayBuildFailed extends Data.TaggedError("RelayBuildFailed")<{ readonly exitCode: number }> {
+  override get message() {
+    return `Building the relay failed (cargo exited with ${this.exitCode}).`;
+  }
+}
+
+/** Where the iroh relay server inside the relay listens, and the URL connectors use for it. */
+export const irohRelay = { listen: "127.0.0.1:3340", url: "http://127.0.0.1:3340" } as const;
+
+export interface RelayOptions {
+  /** Where Java players connect. */
+  readonly listen: string;
+  readonly registry: string;
+  /** Development: hosts that name no network (`localhost`, IPs) go to this network's entry. */
+  readonly defaultNetwork: Option.Option<string>;
+}
+
+/** Builds `minekube-relay` (`apps/relay`) in release mode and returns the binary. */
+export const buildRelay = Effect.gen(function* () {
+  const path = yield* Path.Path;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const root = path.resolve(import.meta.dirname, "../..");
+  yield* Console.log("Building minekube-relay");
+  const exitCode = yield* spawner.exitCode(ChildProcess.make("cargo", ["build", "--release", "--quiet", "-p", "relay"], {
+    cwd: root, stdin: "ignore", stdout: "inherit", stderr: "inherit",
+  }));
+  if (exitCode !== 0) return yield* new RelayBuildFailed({ exitCode });
+  return path.join(root, "target/release/minekube-relay");
+});
+
+/** The relay's arguments and environment (the relay token); it keeps its key in its working directory. */
+export const relayCommandLine = Effect.fn("relayCommandLine")(function* (options: RelayOptions) {
+  const token = yield* relayToken;
+  const args = [
+    "--listen", options.listen,
+    "--relay-listen", irohRelay.listen,
+    "--relay-url", irohRelay.url,
+    "--key", "relay.key",
+    "--registry", options.registry,
+    ...Option.match(options.defaultNetwork, { onNone: () => [], onSome: (network) => ["--default-network", network] }),
+  ];
+  return { args, env: { MINEKUBE_RELAY_TOKEN: Redacted.value(token) } };
+});
+
+export const relayCommand = Command.make("relay", {
+  listen: Flag.String("listen").pipe(Flag.withDefault("127.0.0.1:25565"), Flag.withDescription("Where Java players connect.")),
+  registry: Flag.String("registry").pipe(
+    Flag.withFallbackConfig(Config.String("MINEKUBE_REGISTRY")),
+    Flag.withDefault(defaultRegistry),
+    Flag.withDescription("The registry's URL; or MINEKUBE_REGISTRY. Start the local one with `mk registry`."),
+  ),
+  defaultNetwork: Flag.String("default-network").pipe(
+    Flag.optional,
+    Flag.withDescription("Development: players who type a host that names no network (localhost, an IP) join this network."),
+  ),
+}, ({ listen, registry, defaultNetwork }) =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const directory = path.resolve(import.meta.dirname, "../../.dev/relay");
+    const binary = yield* buildRelay;
+    const { args, env } = yield* relayCommandLine({ listen, registry, defaultNetwork });
+    yield* (yield* FileSystem.FileSystem).makeDirectory(directory, { recursive: true });
+    yield* spawner.exitCode(ChildProcess.make(binary, args, { cwd: directory, env, extendEnv: true, stdin: "inherit", stdout: "inherit", stderr: "inherit" }));
+  })
+).pipe(Command.withDescription(
+  "Run a Minekube relay locally: Java players connect to it, and it passes them to the instances the registry names over iroh. Uses MINEKUBE_RELAY_TOKEN, by default the local registry's.",
+));

@@ -22,6 +22,7 @@
     "./dev": "./dev.ts",
     "./properties": "./properties.ts",
     "./registry": "./registry.ts",
+    "./relay": "./relay.ts",
     "./rcon": "./rcon.ts",
     "./server": "./server.ts",
     "./status": "./status.ts",

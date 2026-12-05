@@ -30,6 +30,11 @@ describe("view", () => {
     expect(labels["minekube.com/entry"]).toBe("true");
   });
 
+  test("leaves out what the instance does not know", () => {
+    const { relay: _, ...unhomed } = stored({ platform: "", version: "" });
+    expect(Instances.view(unhomed, true, 2_000, relays).labels).toEqual({ stage: "lobby" });
+  });
+
   test("online while connected and heard from recently", () => {
     expect(Instances.view(stored(), true, 2_000, relays).online).toBe(true);
     expect(Instances.view(stored(), false, 2_000, relays).online).toBe(false);

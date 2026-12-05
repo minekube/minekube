@@ -195,6 +195,8 @@ pub struct Connector {
     endpoint: Endpoint,
     runtime: tokio::runtime::Handle,
     servers: Vec<(String, u16)>,
+    /// What runs for the connector's lifetime (accepting, the control channel, forwarded ports), ended by [`Connector::stop`].
+    tasks: Mutex<Vec<tokio::task::AbortHandle>>,
 }
 
 impl Connector {
@@ -245,20 +247,21 @@ impl Connector {
             peers: Mutex::default(),
             pool: dial::Pool::new(endpoint.clone()),
         });
-        tokio::spawn(sessions::accept(endpoint.clone(), shared.clone()));
+        let mut tasks = vec![tokio::spawn(sessions::accept(endpoint.clone(), shared.clone())).abort_handle()];
         if let Some(url) = registry_url {
             let about = control::About {
                 labels: config.labels.clone().into_iter().collect::<std::collections::HashMap<_, _>>().into(),
                 platform: config.platform.clone(),
                 version: config.version.clone(),
             };
-            tokio::spawn(control::run(url, endpoint.secret_key().clone(), endpoint.clone(), shared.clone(), about));
+            tasks.push(tokio::spawn(control::run(url, endpoint.secret_key().clone(), endpoint.clone(), shared.clone(), about)).abort_handle());
         }
         let mut connector = Self {
             shared,
             endpoint,
             runtime: tokio::runtime::Handle::current(),
             servers: Vec::new(),
+            tasks: Mutex::new(tasks),
         };
         for (name, selector) in &config.servers {
             let port = connector.forward(selector)?;
@@ -337,7 +340,7 @@ impl Connector {
         let shared = self.shared.clone();
         let selector = selector.to_string();
         info!(%selector, port, "forwarding");
-        self.runtime.spawn(async move {
+        let task = self.runtime.spawn(async move {
             loop {
                 match listener.accept().await {
                     Ok((stream, peer)) => {
@@ -353,6 +356,7 @@ impl Connector {
                 }
             }
         });
+        self.tasks.lock().expect("tasks lock").push(task.abort_handle());
         Ok(port)
     }
 
@@ -361,7 +365,11 @@ impl Connector {
         self.endpoint.network_change().await
     }
 
+    /// Stops taking players and leaves the registry: the instance goes offline at once.
     pub async fn stop(&self) {
+        for task in self.tasks.lock().expect("tasks lock").drain(..) {
+            task.abort();
+        }
         self.endpoint.close().await
     }
 }

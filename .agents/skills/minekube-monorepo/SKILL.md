@@ -44,7 +44,7 @@ Why the platform works this way: [docs/runtime.md](../../../docs/runtime.md). Pr
 |---|---|
 | `mise exec -- mk server` | The one dev server in `.dev/server`: builds and installs the runtime, runs Paper on 25569, RCON on 25575 (password in `server.properties`), devtools on 4774. |
 | `mk dev examples/<game>` | Installs and watches a game and the SDK sources; a project's `network/velocity.ts` goes to the dev proxy. |
-| `mise exec -- mk server --network` | The dev network in `.dev/network`: Velocity on 25577 with the network runtime, in front of `lobby` (25580, RCON 25590) and `arena` (25581, RCON 25591), Paper with modern forwarding and ViaVersion/ViaBackwards. Runs next to the dev server. |
+| `mise exec -- mk server --network` | The dev network in `.dev/network`: the registry in `workerd` (4776), the relay on 25577 where players join, Velocity on 127.0.0.1:25578 with the network runtime, in front of `lobby` (127.0.0.1:25580, RCON 25590) and `arena` (127.0.0.1:25581, RCON 25591), Paper with modern forwarding and ViaVersion/ViaBackwards, each reachable only through its connector ([docs/connector.md](../../../docs/connector.md)). Runs next to the dev server. |
 | `./gradlew jar generateTypes` in `apps/paper-runtime` | Builds the plugin and regenerates `packages/paper`. Use the `mise` Java (GraalVM). |
 | `./gradlew jar generateTypes` in `apps/velocity-runtime` | Builds the proxy plugin and regenerates `packages/velocity`. |
 | `./gradlew build generateTypes` in `apps/fabric-runtime` | Builds the client mod and regenerates `packages/minecraft`. |
@@ -80,7 +80,7 @@ Before starting a server, check whether 25569 is listening. Restart only for a n
 
 What a network developer sees is the public skill's [`references/network.md`](../../../tools/minekube-cli/template/.agents/skills/minekube-games/references/network.md); keep it true. Behind it:
 
-- `mk server --network` runs `.dev/network`: Velocity on 25577 (`velocity/`, its log in `velocity/logs/latest.log`), `lobby` on 25580 (RCON 25590) and `arena` on 25581 (RCON 25591), Paper with modern forwarding and the games runtime, small heaps. Stop it with Ctrl-C or `end`, or SIGINT to the `mk` process; the Paper servers stop with Velocity.
+- `mk server --network` runs `.dev/network`: the registry (log in `registry.log`), the relay on 25577 (`relay/relay.log`), Velocity on 127.0.0.1:25578 (`velocity/`, its log in `velocity/logs/latest.log`), `lobby` on 25580 (RCON 25590) and `arena` on 25581 (RCON 25591), Paper with modern forwarding and the games runtime, small heaps. Stop it with Ctrl-C or `end`, or SIGINT to the `mk` process; the Paper servers stop with Velocity.
 - `mk dev <project>` builds `network/velocity.ts` with the `@minekube/network` prelude into `velocity/plugins/minekube-network/bundles/<folder>.js`. The runtime polls that folder every 250 ms and swaps by content revision, so a save shows up within about half a second while players stay connected; a bundle that fails to evaluate is rejected and the old revision keeps running.
 - `Network.event(..., { result })` sets the event's result while Velocity waits for the handler (the host listens through `EventTask.withContinuation`), only for events that became a message. `Network.command` builds a Brigadier literal and registers it through `NetworkHost.register`, owned by the revision.
 - Two bundles on one proxy that register the same command or decide the same event fight over it: keep one network project installed (`examples/lobby-network` is one).

@@ -1,6 +1,7 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as LabelSelector from "@minekube/network/LabelSelector";
 import {
+  Admission,
   ClaimRequest,
   FromConnector,
   FromRegistry,
@@ -65,6 +66,18 @@ export class Directory extends Cloudflare.DurableObject<Directory>()(
         if (pending !== null) yield* storage.delete(`code:${pending.code}`);
       });
 
+      /** Records the key's network and sends a waiting instance there. */
+      const admit = Effect.fn(function* (id: string, network: string) {
+        yield* storage.put(`key:${id}`, network);
+        for (const socket of yield* state.getWebSockets(id)) {
+          yield* forget(socket);
+          socket.serializeAttachment(null);
+          yield* send(socket, { _tag: "Joined", network });
+          yield* socket.close(4001, "Joined a network");
+        }
+        return { _tag: "Claimed" as const, id, network };
+      });
+
       return {
         /** The network `id` belongs to, if any, and the relays every instance must accept. */
         lookup: (id: string) =>
@@ -83,15 +96,11 @@ export class Directory extends Cloudflare.DurableObject<Directory>()(
           Effect.gen(function* () {
             const pending = yield* storage.get<Pending>(`code:${code.toUpperCase()}`);
             if (pending === undefined || pending.expiresAt < Date.now()) return { _tag: "UnknownCode" as const };
-            yield* storage.delete(`code:${pending.code}`);
-            yield* storage.put(`key:${pending.id}`, network);
-            for (const socket of yield* state.getWebSockets(pending.id)) {
-              socket.serializeAttachment(null);
-              yield* send(socket, { _tag: "Joined", network });
-              yield* socket.close(4001, "Joined a network");
-            }
-            return { _tag: "Claimed" as const, id: pending.id, network };
+            return yield* admit(pending.id, network);
           }),
+
+        /** Puts the key `id` into `network`, whether or not its instance waits now. */
+        admit: (id: string, network: string) => admit(id, network),
 
         /** The control channel of an instance without a network (its id checked by the Worker). */
         fetch: Effect.gen(function* () {
@@ -242,7 +251,7 @@ const selectorOf = (url: URL) => LabelSelector.parse(url.searchParams.get("selec
  * - `GET /v1/connect`: an instance's control channel (WebSocket).
  * - `GET /v1/select?selector=…`, `GET /v1/peers`: for instances, within their own network.
  * - `GET /v1/route?host=…[&default=…]`, `POST /v1/relays`: for relays.
- * - `POST /v1/claims`, `GET /v1/instances?network=…[&selector=…]`: for `mk`.
+ * - `POST /v1/claims`, `POST /v1/admissions`, `GET /v1/instances?network=…[&selector=…]`: for `mk`.
  */
 export default class Registry extends Cloudflare.Worker<Registry>()(
   "Registry",
@@ -323,6 +332,14 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
           if (claim._tag === "Failure") return text(400, String(claim.failure));
           const result = yield* directory().claim(claim.success.code, claim.success.network);
           if (result._tag === "UnknownCode") return text(404, "No instance waits with this code; it may have expired");
+          return HttpServerResponse.jsonUnsafe({ id: result.id, network: result.network });
+        }
+
+        if (route === "POST /v1/admissions") {
+          if (!bearer(request, devToken)) return text(401, "Needs the dev token");
+          const admission = yield* Effect.result(HttpServerRequest.schemaBodyJson(Admission));
+          if (admission._tag === "Failure") return text(400, String(admission.failure));
+          const result = yield* directory().admit(admission.success.id, admission.success.network);
           return HttpServerResponse.jsonUnsafe({ id: result.id, network: result.network });
         }
 

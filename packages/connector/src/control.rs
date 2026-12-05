@@ -78,9 +78,15 @@ async fn session(base: &Url, key: &SecretKey, endpoint: &Endpoint, shared: &Shar
     socket.send(report(endpoint, shared, Some(about))?).await?;
     let mut ticks = tokio::time::interval(REPORT_EVERY);
     ticks.tick().await;
+    // Right after start the home relay is not known yet; report it as soon as it is.
+    let mut homed = endpoint.addr().relay_urls().next().is_some();
     loop {
         tokio::select! {
             _ = ticks.tick() => socket.send(report(endpoint, shared, None)?).await?,
+            _ = endpoint.online(), if !homed => {
+                homed = true;
+                socket.send(report(endpoint, shared, None)?).await?;
+            }
             message = socket.next() => match message {
                 Some(Ok(Message::Text(text))) => match serde_json::from_str::<FromRegistry>(&text) {
                     Ok(message) => heard(shared, message),
@@ -103,7 +109,7 @@ async fn session(base: &Url, key: &SecretKey, endpoint: &Endpoint, shared: &Shar
 fn heard(shared: &Shared, message: FromRegistry) {
     match message {
         FromRegistry::Unclaimed { code, expires_at } => {
-            let minutes = (expires_at - now_ms()).max(0) / 60_000;
+            let minutes = ((expires_at - now_ms()).max(0) + 59_999) / 60_000;
             info!("This instance belongs to no network yet. Claim it within {minutes} min: mk claim {code} --network <network>");
             *shared.claim.lock().expect("claim lock") = Some(code);
         }
