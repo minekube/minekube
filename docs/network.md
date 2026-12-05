@@ -273,11 +273,23 @@ Wer wen wohin routen darf, legen wir nicht fest. Jedes Netzwerk baut seine Regel
 1. **Identität.** Jede Instanz hat einen Schlüssel, und die Registry sagt verbindlich, zu welchem Netzwerk er gehört. Labels geben keine Rechte.
 2. **Die Netzwerkgrenze.** Ein Connector nimmt Streams nur von Minekube-Relays und von Instanzen seines eigenen Netzwerks an. Das ist die einzige feste Regel; ohne sie wäre keine andere sicher. Ein `Transfer` an einen öffentlichen Hostnamen geht immer, wie ein Link; ob das Ziel den Spieler nimmt, entscheidet das Ziel.
 3. **Geprüfte Fakten in der Frage.** Die Routing-Frage trägt nur, was stimmt: UUID und Name nach der Mojang-Prüfung, Client-IP aus der Präambel des Relays, den getippten Hostnamen und die Herkunft.
-4. **Herkunft, die man nicht fälschen kann.** Schickt eine Instanz einen Spieler per `Transfer` weiter, legt sie ein Cookie ab, das sie mit ihrem Schlüssel signiert. Das Ziel prüft die Signatur über die Registry und bekommt `from` als Netzwerk und Instanz. Ohne gültige Signatur ist `from` leer, nie geraten. Kein zentraler Dienst stellt dafür Tickets aus.
+4. **Herkunft, die man nicht fälschen kann.** Schickt eine Instanz einen Spieler per `Transfer` weiter, legt sie ein Cookie ab: ein Token, das sie mit ihrem Schlüssel signiert ([Instanz-Tokens](#jedes-netzwerk-ist-ein-oidc-issuer)). Das Ziel prüft es über die JWKS des Absender-Netzwerks und bekommt `from` als Netzwerk und Instanz. Ohne gültige Signatur ist `from` leer, nie geraten. Kein zentraler Dienst stellt dafür Tickets aus.
 5. **Ablehnen.** `Route.Kick(message)`, an jeder Stelle, an der die Frage gestellt wird.
 6. **Eigener Zustand.** Listen, Bans und Einladungen liegen im Durable Object des Netzwerks, das sein Routing ohnehin nutzt.
 
 Die Probe, ob die Primitive reichen: Whitelist, Bans, „nur Spieler aus dem Hub“, ein Partner-Netzwerk, das Spieler direkt schicken darf, und ein ganz offener Server sind jeweils ein paar Zeilen Routing ohne eine neue Funktion von uns. Freigaben zum direkten Anwählen fremder Instanzen, Rollen im Workspace über „Besitzer“ hinaus und globale Bans bauen wir erst, wenn jemand sie braucht; die Relays haben nur eine Notbremse gegen Angriffe auf das ganze System.
+
+### Jedes Netzwerk ist ein OIDC-Issuer
+
+*Festgelegt am 5. Dezember 2026.* Die Identität aus Punkt 1 soll auch außerhalb von Minekube prüfbar sein, mit Standardwerkzeugen und ohne dass jemand bei uns anfragt. Dafür ist jedes Netzwerk ein OpenID-Connect-Issuer, den die Registry hostet:
+
+- **Issuer und Schlüssel.** Der Issuer ist `https://<registry>/n/<netzwerk>`. Darunter liegen `/.well-known/openid-configuration` und die JWKS, beide aus dem Durable Object des Netzwerks. Die JWKS enthält den Schlüssel jeder Instanz des Netzwerks (Ed25519, `alg: EdDSA`, `kid` gleich der Instanz-ID) und einen eigenen Schlüssel des Netzwerks (ES256, aktiv und auslaufend rotiert) für Aussagen, die das Netzwerk selbst macht.
+- **Instanz-Tokens.** Eine Instanz signiert ihre Tokens selbst mit ihrem iroh-Schlüssel: `iss` ist das Netzwerk, `sub` die Instanz, `aud` der Empfänger, gültig wenige Minuten. Dafür braucht es keine Anfrage und kein Secret. Ein Token gilt, solange der Schlüssel in der JWKS steht. Verlässt die Instanz das Netzwerk oder zieht sie um, gilt es nach Ablauf des JWKS-Caches nicht mehr. Der Cookie beim `Transfer` ist ein solches Token. Eigene Dienste eines Netzwerks prüfen damit, welche Instanz sie aufruft.
+- **Federation nach innen.** Statt eines statischen Beitritts-Tokens kann ein Server das Token zeigen, das seine Umgebung ihm ohnehin gibt: das Service-Account-Token eines Kubernetes-Pods oder das OIDC-Token einer GitHub Action. Das Netzwerk hält dafür Vertrauensregeln: Issuer, Audience, Subject (genau oder als Präfix) und die Labels, die eine so beigetretene Instanz bekommt. Die Instanz schickt das fremde Token in einer Anfrage, die sie mit ihrem Schlüssel signiert. Die Registry prüft das Token über die JWKS des fremden Issuers. Trifft eine Regel, wird der Schlüssel Mitglied. Auf dem Server liegt kein Secret von uns. `mk claim` mit Einmal-Code bleibt der Weg ohne Issuer.
+- **Spieler-Tokens, später.** Nach der Anmeldung per Join stellt das Netzwerk mit seinem eigenen Schlüssel Tokens mit der Minecraft-UUID als `sub` aus. So bekommt die Website, der Shop oder das Forum eines Netzwerks „Mit unserem Server anmelden“, mit demselben Ablauf wie `mk login`.
+- **Gebaut mit** `effect/jose`: `Jwt` und `Jws` zum Signieren und Prüfen, `Jwks.makeRemote` für fremde Issuer, mit Cache und ohne Anfrage pro unbekannter `kid`.
+
+Die Rechte bleiben dabei Primitive. Labels in einer Vertrauensregel sagen, wie eine Instanz gefunden wird, nicht was sie darf. Was ein Netzwerk mit einem geprüften Token anfängt, entscheidet sein Routing.
 
 ## Spieler erreichen den Server
 
