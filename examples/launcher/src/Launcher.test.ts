@@ -79,7 +79,7 @@ describe("recorded sessions replay through today's rules", () => {
         },
       },
     });
-    const replay = Story.fromLog(Changed, await frames(recordings[0]!));
+    const replay = Story.fromLog(Changed, await frames(recordings[0]));
     expect(replay.divergence?.message).toMatchObject({ _tag: "ClickedSign" });
   });
 });

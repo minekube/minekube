@@ -8,7 +8,7 @@ const Position = Schema.Struct({ x: Schema.Int, y: Schema.Int, z: Schema.Int });
 export const BotMessage = UiSchema.TaggedEnum({
   FoundSign: { sign: Position },
   Arrived: {},
-  Launched: { rise: Schema.Number },
+  Launched: { rise: Schema.Finite },
 });
 
 /** Waits until the player is in a world, then finds the nearest sign. */
@@ -22,7 +22,7 @@ export class ClickSign extends Command.Service<ClickSign>()("launcher-bot/ClickS
 
 export const LauncherBot = Component.define({
   name: "LauncherBot",
-  model: Schema.Struct({ sign: Schema.NullOr(Position), rise: Schema.NullOr(Schema.Number) }),
+  model: Schema.Struct({ sign: Schema.NullOr(Position), rise: Schema.NullOr(Schema.Finite) }),
   message: BotMessage,
 }).logic({
   init: ($) => $.set({ sign: null, rise: null }).run(FindSign.make()),

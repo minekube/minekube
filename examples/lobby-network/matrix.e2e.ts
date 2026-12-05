@@ -62,7 +62,8 @@ const plays = (version: string) =>
     const root = yield* defaultNetwork;
     const proxyLog = path.join(proxy, "logs/latest.log");
     const read = (file: string) => fs.readFileString(file).pipe(Effect.orElseSucceed(() => ""));
-    const arena = network.servers.find((server) => server.name === "arena")!;
+    const arena = network.servers.find((server) => server.name === "arena");
+    if (arena === undefined) return yield* Effect.die(new Error("The dev network has no arena"));
     const arenaRcon = { host: "127.0.0.1", port: arena.rconPort, password: (yield* readProperties(path.join(root, arena.name))).get("rcon.password") ?? "" };
     const player = `V${version.replaceAll(".", "_")}`;
     const offset = (yield* read(proxyLog)).length;
@@ -125,5 +126,5 @@ afterAll(() =>
 for (const version of versions) {
   const known = broken[version];
   (known === undefined ? test : test.failing)(`a ${version} client lands in the lobby, gets /lobby's answer and survives a kick${known === undefined ? "" : ` (known broken: ${known})`}`, () =>
-    Effect.runPromise(plays(version).pipe(Effect.provide(daemon), Effect.provide(BunServices.layer))), 900_000);
+    Effect.runPromise(plays(version).pipe(Effect.provide(daemon.pipe(Layer.provideMerge(BunServices.layer))))), 900_000);
 }

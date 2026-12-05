@@ -25,12 +25,12 @@ const Commands = Layer.mergeAll(
           Effect.orDie,
         );
         yield* Effect.sleep("1 second"); // let the server place the sign and send the chunks
-        const around = player!.blockPosition();
+        const around = player.blockPosition();
         for (let dx = -8; dx <= 8; dx++) {
           for (let dz = -8; dz <= 8; dz++) {
             for (let dy = -2; dy <= 2; dy++) {
               const pos = new BlockPos(around.getX() + dx, around.getY() + dy, around.getZ() + dz);
-              if (level!.getBlockState(pos).is(BlockTags.ALL_SIGNS)) {
+              if (level.getBlockState(pos).is(BlockTags.ALL_SIGNS)) {
                 return BotMessage.FoundSign({ sign: { x: pos.getX(), y: pos.getY(), z: pos.getZ() } });
               }
             }
@@ -43,7 +43,7 @@ const Commands = Layer.mergeAll(
     const { minecraft } = yield* Client;
     return ({ sign }) =>
       Effect.gen(function* () {
-        const player = minecraft.player!;
+        const player = minecraft.player;
         const target = Vec3.atCenterOf(new BlockPos(sign.x, sign.y, sign.z));
         while (player.position().distanceTo(target) > 3) {
           player.lookAt(EntityAnchor.EYES, target);
@@ -59,11 +59,11 @@ const Commands = Layer.mergeAll(
     const { minecraft } = yield* Client;
     return ({ sign }) =>
       Effect.gen(function* () {
-        const player = minecraft.player!;
+        const player = minecraft.player;
         const pos = new BlockPos(sign.x, sign.y, sign.z);
         yield* tick;
         const start = player.getY();
-        minecraft.gameMode!.useItemOn(player, InteractionHand.MAIN_HAND, new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false));
+        minecraft.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false));
         let top = start;
         for (let i = 0; i < 40; i++) {
           yield* tick;

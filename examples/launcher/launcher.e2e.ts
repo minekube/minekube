@@ -15,17 +15,17 @@ import { HttpApiClient } from "effect/http-api";
 
 const Entry = Schema.Struct({
   _tag: Schema.String,
-  at: Schema.optional(Schema.Number),
+  at: Schema.optional(Schema.Finite),
   message: Schema.optional(Schema.Struct({
     _tag: Schema.String,
     name: Schema.optional(Schema.String),
-    rise: Schema.optional(Schema.Number),
+    rise: Schema.optional(Schema.Finite),
   })),
   commands: Schema.optional(Schema.Array(Schema.Struct({ name: Schema.optional(Schema.String) }))),
 });
 const decodeEntry = Schema.decodeUnknownOption(Schema.fromJsonString(Entry));
 
-const Launched = Schema.Struct({ _tag: Schema.Literal("Launched"), rise: Schema.Number });
+const Launched = Schema.TaggedStruct("Launched", { rise: Schema.Finite });
 const decodeLaunched = Schema.decodeUnknownOption(Launched);
 
 /** The Updates the server recorded in `directory` since `since`. */
@@ -82,4 +82,4 @@ const launched = Effect.gen(function* () {
 });
 
 test("a player who right-clicks the sign is launched", () =>
-  Effect.runPromise(launched.pipe(Effect.provide(daemon), Effect.provide(BunServices.layer))), 300_000);
+  Effect.runPromise(launched.pipe(Effect.provide(daemon.pipe(Layer.provideMerge(BunServices.layer))))), 300_000);

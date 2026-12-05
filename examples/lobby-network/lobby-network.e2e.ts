@@ -94,7 +94,7 @@ const plays = (version: string) =>
     // A backend kicks the player; the network catches it and sends them back to the lobby.
     yield* type("server arena");
     yield* on("arena");
-    yield* rcon(servers.arena!, `kick ${player} Closing the arena`);
+    yield* rcon(servers.arena, `kick ${player} Closing the arena`);
     yield* chat("arena kicked you (Closing the arena). You are back in the lobby.");
     yield* on("lobby");
     // Only the network's own word on it: Velocity adds none of its own.
@@ -151,5 +151,5 @@ const { minecraftVersion: pinned } = await Effect.runPromise(gradleProperties("f
 
 for (const version of [pinned]) {
   test(`a ${version} client keeps its connection through /lobby, a hot swap and a kick`, () =>
-    Effect.runPromise(plays(version).pipe(Effect.provide(daemon), Effect.provide(BunServices.layer))), 600_000);
+    Effect.runPromise(plays(version).pipe(Effect.provide(daemon.pipe(Layer.provideMerge(BunServices.layer))))), 600_000);
 }
