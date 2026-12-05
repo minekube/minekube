@@ -46,6 +46,8 @@ jobs:
           path: .dev/minecraft
           key: minecraft-${{ hashFiles('examples/lobby-network/matrix.e2e.ts') }}
           restore-keys: minecraft-
+      # The platforms' types are generated from their jars, never committed; the network bundle builds against them.
+      - run: bun run types
       - run: rustup toolchain install 1.96.1 --profile minimal && rustup default 1.96.1
       # The network starts a relay and runtimes with the connector, both release builds of the Rust workspace. Built
       # here, so the next step only waits for the servers and a build failure shows in its own step.
