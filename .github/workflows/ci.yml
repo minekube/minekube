@@ -42,3 +42,65 @@ jobs:
       - run: bun packages/network/scripts/registry-schema.ts
       - run: git diff --exit-code packages/connect-wire/registry.schema.json packages/paper packages/minecraft packages/velocity apps/paper-runtime/src/main/resources apps/fabric-runtime/src/main/resources apps/velocity-runtime/src/main/resources
       - run: bun run build
+
+  # The connector's native library for every platform the plugin jars support (docs/connector.md, step 6).
+  # Linux against glibc 2.17 with cargo-zigbuild, so old distributions load it; macOS and Windows on their own runners.
+  natives:
+    strategy:
+      matrix:
+        include:
+          - { platform: linux-x86_64, runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, zig: true, file: libminekube_connector.so }
+          - { platform: linux-aarch64, runner: ubuntu-latest, target: aarch64-unknown-linux-gnu, zig: true, file: libminekube_connector.so }
+          - { platform: macos-aarch64, runner: macos-latest, target: aarch64-apple-darwin, file: libminekube_connector.dylib }
+          - { platform: macos-x86_64, runner: macos-latest, target: x86_64-apple-darwin, file: libminekube_connector.dylib }
+          - { platform: windows-x86_64, runner: windows-latest, target: x86_64-pc-windows-msvc, file: minekube_connector.dll }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install 1.96.1 --profile minimal --target ${{ matrix.target }} && rustup default 1.96.1
+      - if: matrix.zig
+        uses: astral-sh/setup-uv@v10
+      - if: matrix.zig
+        run: uvx cargo-zigbuild zigbuild --profile dist --locked -p connector --lib --target ${{ matrix.target }}.2.17
+      - if: ${{ !matrix.zig }}
+        run: cargo build --profile dist --locked -p connector --lib --target ${{ matrix.target }}
+      - shell: bash
+        run: mkdir -p "natives/${{ matrix.platform }}" && cp "target/${{ matrix.target }}/dist/${{ matrix.file }}" "natives/${{ matrix.platform }}/"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: natives-${{ matrix.platform }}
+          path: natives
+
+  # The plugin jars with every platform's connector.
+  runtimes:
+    needs: natives
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: natives-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/natives
+      - uses: actions/setup-java@v5
+        with:
+          distribution: graalvm
+          java-version: "25"
+      - run: ./gradlew jar -PconnectorNatives="$RUNNER_TEMP/natives"
+        working-directory: apps/paper-runtime
+      - run: ./gradlew jar -PconnectorNatives="$RUNNER_TEMP/natives"
+        working-directory: apps/velocity-runtime
+      - name: Every platform is in both jars
+        run: |
+          for jar in apps/paper-runtime/build/libs/minekube-paper-runtime.jar apps/velocity-runtime/build/libs/minekube-velocity-runtime.jar; do
+            for native in linux-x86_64/libminekube_connector.so linux-aarch64/libminekube_connector.so macos-aarch64/libminekube_connector.dylib \
+              macos-x86_64/libminekube_connector.dylib windows-x86_64/minekube_connector.dll; do
+              unzip -l "$jar" "natives/$native" > /dev/null || { echo "$jar lacks natives/$native"; exit 1; }
+            done
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: runtimes
+          path: |
+            apps/paper-runtime/build/libs/minekube-paper-runtime.jar
+            apps/velocity-runtime/build/libs/minekube-velocity-runtime.jar
