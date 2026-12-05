@@ -154,12 +154,17 @@ export type RenderType = typeof RenderType.Type;
  */
 export const QuadGroup = Schema.Struct({
   renderType: Schema.Number,
-  /** The atlas sprite, `minecraft:item/apple` or `minecraft:block/stone`. */
+  /**
+   * The atlas sprite, `minecraft:item/apple` or `minecraft:block/stone`; for text the texture of the
+   * client's font page, `minecraft:default/0`, sent as a `Texture`.
+   */
   sprite: Schema.String,
   /** Which of the submit's tint layers colors these quads, -1 for none. */
   tintIndex: Schema.Number,
   /** Block and sky light the quads give themselves (0 to 15). */
   emission: Schema.Number,
+  /** The quads' own color (0xAARRGGBB), times the submit's: a glyph's, its shadow's, a text background's. */
+  color: Schema.optionalKey(Schema.Number),
   /**
    * 32-bit floats, little-endian, per quad: the normal of its direction, then four corners of x, y,
    * z (in blocks) and u, v (as a fraction of the sprite).
@@ -168,18 +173,39 @@ export const QuadGroup = Schema.Struct({
 });
 export type QuadGroup = typeof QuadGroup.Type;
 
-/** The quads of an item (`ItemFeatureRenderer.Submit`) or block model (`BlockModelFeatureRenderer.Submit`), sent once. */
+/**
+ * The quads of an item (`ItemFeatureRenderer.Submit`), a block model (`BlockModelFeatureRenderer.Submit`)
+ * or a text (`TextFeatureRenderer.Submit`), sent once.
+ */
 export const Mesh = Schema.Struct({ groups: Schema.Array(QuadGroup) });
 export type Mesh = typeof Mesh.Type;
 
 /**
+ * A texture the client made at runtime rather than read from its JAR: a player's skin or cape
+ * downloaded from Mojang, as the client processed it (a `DynamicTexture`), or the glyphs of a font
+ * page as the client stitched them (`FontTexture`).
+ */
+export const Texture = Schema.Struct({
+  /** As render types name it: `minecraft:skins/0ee174b1...`. */
+  name: Schema.String,
+  width: Schema.Number,
+  height: Schema.Number,
+  /** Only this part changed (x, y, width, height); the pixels are of it, the rest stays. */
+  region: Schema.optionalKey(Schema.Tuple([Schema.Number, Schema.Number, Schema.Number, Schema.Number])),
+  /** One 0xAARRGGBB per pixel, row by row, 32-bit little-endian. */
+  pixels: Schema.Uint8ArrayFromBase64,
+});
+export type Texture = typeof Texture.Type;
+
+/**
  * New entity models, render types and item or block meshes, each numbered in order of appearance
- * from 0, like `States`.
+ * from 0, like `States`, and the runtime textures new render types use.
  */
 export const Models = Schema.TaggedStruct("Models", {
   models: Schema.Array(Model),
   renderTypes: Schema.Array(RenderType),
   meshes: Schema.optionalKey(Schema.Array(Mesh)),
+  textures: Schema.optionalKey(Schema.Array(Texture)),
 });
 
 /**
@@ -229,7 +255,7 @@ export const Entity = Schema.Struct({
   id: Schema.String,
   position: Schema.Tuple([Schema.Number, Schema.Number, Schema.Number]),
   submits: Schema.Array(Submit),
-  /** Items and blocks it draws: held, carried, on the ground, in a frame. */
+  /** Items, blocks and text it draws: held, carried, on the ground, in a frame, a name tag. */
   meshes: Schema.optionalKey(Schema.Array(MeshSubmit)),
 });
 export type Entity = typeof Entity.Type;
