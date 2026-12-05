@@ -168,6 +168,20 @@ const check = Command.make("check", {
   }),
 ).pipe(Command.withDescription("Run the project's Bun check script."));
 
+/** A failure `mk` expects, such as a refusal from the registry, already told as one line. */
+class Told extends Data.TaggedError("Told")<{}> {
+  readonly [Runtime.errorReported] = false;
+}
+
+/**
+ * Tells an expected failure by its message alone: the reason is what the user needs, not where in `mk` it
+ * surfaced. The command line's own errors keep their usage text, and defects keep their stack trace.
+ */
+const tell = (error: unknown): Effect.Effect<never, Told | CliError.CliError> =>
+  CliError.isCliError(error)
+    ? Effect.fail(error)
+    : Console.error(error instanceof Error ? error.message : String(error)).pipe(Effect.andThen(Effect.fail(new Told())));
+
 const command = Command.make("minekube").pipe(
   Command.withDescription("Minekube project tools."),
   Command.withSubcommands([init, check, devCommand, serverCommand, daemonCommand, clientCommand, shareCommand, registryCommand, relayCommand, claimCommand, instancesCommand, trustCommand]),
@@ -177,6 +191,7 @@ installation.pipe(
   Effect.flatMap((current) =>
     Command.run(command, { version: current._tag === "Release" ? `${current.manifest.version} (build ${current.manifest.build})` : "0.1.0 (checkout)" })
   ),
+  Effect.catch(tell),
   Effect.provide([Digest.layerWebCrypto, FetchHttpClient.layer]),
   Effect.provide(BunServices.layer),
   BunRuntime.runMain,
