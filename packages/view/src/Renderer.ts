@@ -106,7 +106,8 @@ fn linearFog(distance: f32, start: f32, end: f32) -> f32 {
  * below an alpha of 0.1, without light or fog when seen through walls. With `shadow` it is
  * `rendertype_entity_shadow` (texture at clamped coordinates times color), with `plain`
  * `rendertype_leash` (color times lightmap, no texture). With `glint` the enchantment glint of
- * `GLINT` is added, at texture coordinates the texture matrix already moved.
+ * `GLINT` is added, at texture coordinates the texture matrix already moved. With `block` it is
+ * `block.vsh` and `block.fsh`, which draw moving blocks: texture times color times lightmap, cutout.
  */
 const entityShader = prepareShader(/* wgsl */ `
 struct Globals {
@@ -144,6 +145,7 @@ override seeThrough: bool = false;
 override shadow: bool = false;
 override plain: bool = false;
 override glint: bool = false;
+override block: bool = false;
 
 struct VertexOut {
   @builtin(position) position: vec4f,
@@ -172,7 +174,7 @@ fn mixLight(light: vec2f, color: vec4f) -> vec4f {
   out.sphericalDistance = length(position);
   out.cylindricalDistance = max(length(position.xz), abs(position.y));
   let lit = vec2f(dot(globals.light0, normal.xyz), dot(globals.light1, normal.xyz));
-  if (text || shadow || plain) {
+  if (text || shadow || plain || block) {
     out.back = color;
     out.front = color;
   } else if (perFaceLighting) {
@@ -213,6 +215,11 @@ fn linearFog(distance: f32, start: f32, end: f32) -> f32 {
     if (seeThrough) { return color; }
     return vec4f(mix(color.rgb, globals.fogColor.rgb, fog * globals.fogColor.a), color.a);
   }
+  if (block) {
+    color *= in.front * in.light;
+    if (color.a < cutout) { discard; }
+    return vec4f(mix(color.rgb, globals.fogColor.rgb, fog * globals.fogColor.a), select(1.0, color.a, blended));
+  }
   if (shadow || plain) {
     color = select(color * in.front, in.front * in.light, plain);
     return vec4f(mix(color.rgb, globals.fogColor.rgb, fog * globals.fogColor.a), select(1.0, color.a, blended));
@@ -231,7 +238,7 @@ fn linearFog(distance: f32, start: f32, end: f32) -> f32 {
 `, "entity.wgsl");
 
 /** The client shaders the entity shader ports; render types with others are not drawn yet. */
-const ported = new Set(["minecraft:core/entity", "minecraft:core/item", "minecraft:core/text", "minecraft:core/rendertype_entity_shadow", "minecraft:core/rendertype_leash"]);
+const ported = new Set(["minecraft:core/entity", "minecraft:core/item", "minecraft:core/text", "minecraft:core/rendertype_entity_shadow", "minecraft:core/rendertype_leash", "minecraft:core/block"]);
 const unported = new Set<string>();
 const drawable = (type: World.RenderType) => {
   if (ported.has(type.shader)) return true;
@@ -498,6 +505,7 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
         shadow: type.shader === "minecraft:core/rendertype_entity_shadow",
         plain: type.shader === "minecraft:core/rendertype_leash",
         glint: type.flags.includes("GLINT") && batch.glint !== undefined,
+        block: type.shader === "minecraft:core/block",
       },
       ...(blend === undefined ? {} : { blend }),
       // Without a glint the glint binding holds the texture: it is not sampled.
