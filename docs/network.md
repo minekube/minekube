@@ -1,6 +1,6 @@
 # Netzwerke: jeder Endpunkt erreichbar, jede Plattform programmierbar
 
-*Architektur, festgelegt am 5. Dezember 2026; gebaut sind davon die Paper-Runtime und die Velocity-Runtime (Schritt 1, `mk server --network`, Beispiel `examples/lobby-network`). Ersetzt den Edge-Teil von [Connect: der gemeinsame, schlanke Edge](minekube-games.md#connect-der-gemeinsame-schlanke-edge); die Messungen dort bleiben die Grundlage. Bezug: [Game-Runtime](runtime.md), [Live-Ansicht](live-view.md). Der erste Entwurf („ein Proxy beim Server“) wurde am selben Tag gegen Primärquellen geprüft; was davon bleibt, steht unter [Der Minekube-Proxy](#der-minekube-proxy-optional-später).*
+*Architektur, festgelegt am 5. Dezember 2026; gebaut sind davon die Paper-Runtime und die Velocity-Runtime (Schritt 1, `mk server --network`, Beispiel `examples/lobby-network`). Ersetzt den Edge-Teil von [Connect: der gemeinsame, schlanke Edge](minekube-games.md#connect-der-gemeinsame-schlanke-edge); die Messungen dort bleiben die Grundlage. Bezug: [Game-Runtime](runtime.md), [Live-Ansicht](live-view.md). Der erste Entwurf („ein Proxy beim Server“) wurde am selben Tag gegen Primärquellen geprüft; was davon bleibt, steht unter [Der Minekube-Proxy](#der-minekube-proxy-ein-programm-zwei-betriebsarten).*
 
 Ein Netzwerk soll sich so entwickeln lassen wie heute ein Game auf Paper: Effect-Code gegen die echte, generierte API, `mk dev`, speichern, und die Änderung wirkt, während die Spieler verbunden bleiben. Dazu gehören Befehle wie `/lobby`, Routing zwischen Servern, Warteschlangen, Partys und was nach einem Kick passiert. Jeder Server und jeder Proxy soll für Spieler erreichbar sein, auch zu Hause hinter NAT, ohne dass Minekube pro Server etwas betreibt.
 
@@ -10,8 +10,8 @@ Drei Fragen, die der erste Entwurf vermischt hat, haben drei verschiedene Antwor
 
 | Frage | Wer sie löst | Für wen |
 |---|---|---|
-| **Wie kommt ein Spieler hin?** | Der **Connector**, in jedem Endpunkt gleich, im Prozess der Plattform | Velocity, Paper, BungeeCord, später Gate, Minestom und der Minekube-Proxy |
-| **Wer hält die Sitzung, wenn ein Server wegfällt?** | Wer Proxy ist: Velocity, Gate oder der Minekube-Proxy. Ohne Proxy der **Wartesaal** im Relay | Wer einen Proxy hat oder will |
+| **Wie kommt ein Spieler hin?** | Der **Connector**, in jedem Endpunkt gleich, im Prozess der Plattform | Velocity, Paper, BungeeCord, später Minestom und der Minekube-Proxy |
+| **Wer hält die Sitzung, wenn ein Server wegfällt?** | Wer Proxy ist: der Minekube-Proxy, wo er unabhängig von Paper lebt, oder Velocity. Ohne Proxy der **Wartesaal** im Relay | Wer einen Proxy hat oder will |
 | **Wo läuft programmierbarer Code?** | Die **Runtime der jeweiligen Plattform**, mit Typen aus deren echter API | Paper (gibt es), Velocity (gibt es), Fabric-Client (gibt es), später der Minekube-Proxy |
 
 Ein Velocity-Netzwerk ist damit genauso erreichbar wie ein einzelner Paper-Server; der Unterschied ist nur, welcher Endpunkt der Einstieg ist. Minekube betreibt Relays in einigen Regionen und Cloudflare, nichts pro Server, und beim Betreiber läuft kein zweiter Prozess.
@@ -19,7 +19,7 @@ Ein Velocity-Netzwerk ist damit genauso erreichbar wie ein einzelner Paper-Serve
 ## Grundsätze
 
 1. **Erreichbarkeit gehört jedem Endpunkt.** Ein Endpunkt ist alles, was die Serverseite des Minecraft-Protokolls spricht. Jeder bekommt denselben Connector und ist auf demselben Weg erreichbar; kein Endpunkt-Typ ist Voraussetzung für einen anderen.
-2. **Kein zweiter Prozess beim Betreiber.** Der Connector läuft im Prozess der Plattform. Hosting-Panels mit einem Container pro Server (Pterodactyl, Pelican und die meisten Hoster) beenden beim Ende von Java alle Prozesse im Container ([pid_namespaces(7)](https://www.man7.org/linux/man-pages/man7/pid_namespaces.7.html)); ein Begleitprozess würde dort nichts überleben, sondern nur RAM kosten.
+2. **Kein zweiter Prozess, wo er nicht überlebt.** Der Connector läuft immer im Prozess der Plattform; den Minekube-Proxy als eigenen Prozess gibt es nur, wo er unabhängig von Paper lebt. Hosting-Panels mit einem Container pro Server (Pterodactyl, Pelican und die meisten Hoster) beenden beim Ende von Java alle Prozesse im Container ([pid_namespaces(7)](https://www.man7.org/linux/man-pages/man7/pid_namespaces.7.html)); ein Begleitprozess würde dort nichts überleben, sondern nur RAM kosten.
 3. **Die echte API ist der Vertrag, pro Plattform.** Paper-Code bekommt Paper-Typen, Velocity-Code Velocity-Typen, beide aus den JARs generiert. Keine gemeinsame Schicht über Plattformen, wie in der [Game-Runtime](runtime.md).
 4. **Kein Feature-Code in nativen Schichten.** Connector, Runtimes, Relay und Wartesaal sind Mechanik. `/lobby`, Warteschlangen und Kick-Verhalten sind Code des Netzwerks.
 5. **Relays sind dumme Leitungen.** Sie lesen den Hostnamen, reichen Bytes weiter und führen keinen Kundencode aus. Wer eines betreibt, sieht trotzdem Spieler-IPs und könnte Clients einen falschen Server zeigen; wer Relays für fremde Netzwerke betreiben darf, ist eine Vertrauensfrage (siehe [Community-Relays](#community-relays)).
@@ -42,7 +42,7 @@ flowchart TB
     end
     subgraph Endpunkt["Endpunkt beim Betreiber (jeder Typ gleich)"]
         Connector["Connector<br/>Rust + iroh, im Prozess"]
-        Platform["Velocity · Paper · BungeeCord · Gate · Minekube-Proxy"]
+        Platform["Velocity · Paper · BungeeCord · Minekube-Proxy"]
         Runtime["Runtime<br/>Effect-Bundles, Typen aus der echten API, Hot Reload"]
         Connector -->|"lokale Netty-Verbindung"| Platform
         Platform --- Runtime
@@ -59,8 +59,8 @@ flowchart TB
 
 | Teil | Läuft wo | Aufgabe |
 |---|---|---|
-| **Connector** | Im Prozess jedes Endpunkts: per FFM als native Bibliothek in der JVM (Paper, Velocity, BungeeCord), per cgo in Gate, direkt im Minekube-Proxy | Hält eine iroh-Verbindung zu den Relays, nimmt Spieler-Streams an und reicht sie als lokale Netty-Verbindung in die Plattform, mit der echten Client-IP. Wählt andere Endpunkte des Netzwerks per Schlüssel an. Antwortet auf Bedrock-Signalisierung. Die Netty-Injektion gibt es schon in [`connect-java`](../vendor/connect-java) für Paper, Velocity und BungeeCord; neu ist der Transport (iroh statt `jvm-libp2p`) und dass es eine Implementierung für alle Sprachen ist |
-| **Relay** | Minekube-VPS in einigen Regionen, oder beim Betreiber für sein eigenes Netzwerk | Nimmt Java-TCP an, liest den Hostnamen aus dem Handshake, wählt einen gesunden Einstiegs-Endpunkt und reicht die Bytes per iroh weiter. Beantwortet Server-Listen-Pings aus Snapshots. Betreibt den [Wartesaal](#der-wartesaal) und einen iroh-Relay-Dienst für Endpunkte ohne ausgehendes UDP. Hostname-Routing ohne Login macht [Gate Lite](../vendor/gate/.web/docs/guide/lite.md) heute schon |
+| **Connector** | Im Prozess jedes Endpunkts: per FFM als native Bibliothek in der JVM (Paper, Velocity, BungeeCord), direkt im Minekube-Proxy | Hält eine iroh-Verbindung zu den Relays, nimmt Spieler-Streams an und reicht sie als lokale Netty-Verbindung in die Plattform, mit der echten Client-IP. Wählt andere Endpunkte des Netzwerks per Schlüssel an. Antwortet auf Bedrock-Signalisierung. Die Netty-Injektion gibt es schon in [`connect-java`](../vendor/connect-java) für Paper, Velocity und BungeeCord; neu ist der Transport (iroh statt `jvm-libp2p`) und dass es eine Implementierung für alle Sprachen ist |
+| **Relay** | Minekube-VPS in einigen Regionen, oder beim Betreiber für sein eigenes Netzwerk | Nimmt Java-TCP an, liest den Hostnamen aus dem Handshake, wählt einen gesunden Einstiegs-Endpunkt und reicht die Bytes per iroh weiter. Beantwortet Server-Listen-Pings aus Snapshots. Betreibt den [Wartesaal](#der-wartesaal) und einen iroh-Relay-Dienst für Endpunkte ohne ausgehendes UDP. |
 | **Runtime** | In jeder programmierbaren Plattform | Lädt Effect-Bundles, tauscht sie beim Speichern, räumt Listener und Befehle am Ende einer Revision ab. `apps/runtime-core` ist der gemeinsame Kern, `apps/paper-runtime`, `apps/velocity-runtime` und `apps/fabric-runtime` gibt es |
 | **Cloudflare** | Workers, Durable Objects, DNS | Siehe [Was auf Cloudflare liegt](#was-auf-cloudflare-liegt) |
 
@@ -92,7 +92,7 @@ sequenceDiagram
 6. **Minekube-Client:** verbindet sich per iroh direkt mit dem Connector, meist ohne Umweg über das Relay, und überlebt Netzwechsel.
 7. **Browser (später):** spricht das Protokoll per WebSocket mit einem Worker, der per TCP-`connect()` zum Relay verbindet. Für das Relay ist das ein Java-Client wie jeder andere.
 
-## Zwei Formen von Netzwerken
+## Formen von Netzwerken
 
 ```mermaid
 flowchart LR
@@ -111,6 +111,20 @@ flowchart LR
 
 - **Mit Velocity** bleibt Velocity der Proxy. Neu ist, dass Velocity seine Backends über den Connector per Schlüssel erreicht: Paper-Server dürfen auf anderen Hosts hinter NAT stehen, ohne VPN und ohne offene Ports. Stürzt ein Backend ab, hält Velocity die Spieler, und der Netzwerk-Code schickt sie weiter.
 - **Ohne Proxy** ist jeder Paper-Server ein eigener Einstieg mit eigenem Hostnamen. Gewechselt wird per `Transfer` (ab 1.20.5) über das Relay. Stürzt ein Server ab, fliegen seine Spieler; neue Joins landen im Wartesaal.
+
+**Welche Form?** Velocity ist kein Muss. Wenn dieselbe Revision auf alle Game-Server ausgerollt wird, sind „globale“ Befehle wie `/lobby` einfach Teil jeder Revision, und was mehrere Server teilen (Partys, Warteschlangen, Chat über Server hinweg), liegt in Durable Objects.
+
+| | Nur Paper, Zustand auf Cloudflare | Mit Minekube-Proxy beim Server | Mit Velocity |
+|---|---|---|---|
+| Für wen | **Standard für neue Netzwerke**, auch auf Panels | Wo der Proxy unabhängig von Paper lebt: VM, Kubernetes, Akua-Hosting, der Hub | Bestehende Netzwerke; wer Velocitys API und Plugins will |
+| Backend stürzt ab | Spieler fliegen, neue Joins landen im Wartesaal | Fallback-Raum im Proxy hält sie | Velocity hält sie |
+| Wechsel zwischen Servern | `Transfer` über das Relay, mit Mojang-Prüfung (Dauer misst Versuch 3) | Auf demselben Host ohne neuen Login, sonst `Transfer` | Ohne neuen Login |
+| Clients vor 1.20.5 | Kein Wechsel | Proxy zu Proxy per iroh | Geht |
+| Single Point of Failure | Keiner | Pro Host | Velocity |
+| Kosten | Nichts extra | Einige zehn MB (Ziel, zu messen) | Eine JVM; unsere Dev-Velocity belegte über 2 GB RSS bei 1 GB Heap |
+| Chat-Signaturen | Bleiben intakt | Bleiben intakt (Durchreichen nach dem Login) | Machen bei Proxys oft Ärger |
+
+**Globale Netzwerke** gehen in jeder Form: mehrere Velocities, je eine pro Region, mit denselben Bundles; oder nur Paper-Server in allen Regionen mit Workers und Durable Objects, die ohnehin global sind und den Zustand eines Spielers nahe bei ihm halten. Abwägen muss jeder Betreiber selbst; der öffentliche Skill und `mk init` fragen nach Größe, Hosting und Clients und empfehlen eine Form.
 
 ## Was passiert, wenn …
 
@@ -282,13 +296,24 @@ Außerdem bestätigt Passage, dass Halten in der Konfigurationsphase in der Prax
 - Netzwerk-Code läuft beim Betreiber und hat dessen Rechte. Relays führen keinen Kundencode aus.
 
 
-## Der Minekube-Proxy (optional, später)
+## Der Minekube-Proxy: ein Programm, zwei Betriebsarten
 
-Ein eigener Endpunkt-Typ für Netzwerke, die ohne Velocity Sitzungen halten, einzelne Pakete abfangen oder Bedrock und alte Versionen ohne Java-Plugins bedienen wollen. Er ist kein Pflichtteil: Erreichbarkeit, Wartesaal und Netzwerk-Code funktionieren ohne ihn. Er ist auf demselben Weg erreichbar wie jeder Endpunkt, mit dem Connector direkt in Rust.
+Ein Programm in Rust mit zwei Betriebsarten, aus denselben Crates wie Connector und Relay:
 
-Ein eigener Proxy-Prozess überlebt einen Absturz von Paper nur, wo seine Lebensdauer unabhängig ist: auf einer VM mit systemd, als Sidecar in Kubernetes, lokal. In Panels mit einem Container pro Server stirbt er mit (siehe [Grundsatz 2](#grundsätze)). Vor einem neuen Rust-Programm wird [Gate gemessen](#gate-zuerst-messen), das die Mechanik schon hat.
+- **Connector** (Standard, überall): im Prozess der Plattform, nur Erreichbarkeit.
+- **Connector plus schlanker Proxy**, wo er unabhängig von Paper leben kann: auf einer VM mit systemd, als Sidecar in Kubernetes, bei Akua-Hosting, im Hub, lokal. In Panels mit einem Container pro Server stirbt er mit Java (siehe [Grundsatz 2](#grundsätze)); dort bleibt es beim Connector.
 
-Was der erste Entwurf dafür vorsah und was davon nach der Prüfung bleibt: Netzwerk-Code läuft im Proxy, getippt gegen Pakete aus Mojangs JAR. Skizze, die Namen sind nicht festgelegt:
+Der Proxy macht den Login, reicht den Spielverkehr danach nur durch (entschlüsseln und verschlüsseln, sonst nichts) und kennt nur Login, Konfigurationsphase, Kick und Disconnect:
+
+- **Fallback-Raum:** Fällt Paper weg (Absturz, Neustart, Update), holt er den Client in die Konfigurationsphase, hält ihn mit Keepalives und bringt ihn zurück, sobald Paper wieder da ist. Der Spieler verliert die Verbindung nicht. Wohin er geht, wenn Paper nicht zurückkommt, entscheidet dasselbe Bundle auf Cloudflare wie beim Wartesaal.
+- **Wechsel ohne neuen Login** zwischen Servern auf demselben Host über die Konfigurationsphase; auf einen anderen Host per `Transfer`, für alte Clients Proxy zu Proxy per iroh.
+- **Wenig RAM und CPU:** nur was nötig ist, kein JVM-Proxy davor. Das Ziel sind einige zehn MB pro Host; gemessen wird es in Schritt 2.
+- **Versionswissen als Daten, nicht als Code.** Paket-IDs und Felder der wenigen Pakete, die der Proxy versteht, generieren wir aus Mojangs JAR und liefern sie als signierte Tabelle über die Kontrollebene aus, wie Regeln. Eine neue Minecraft-Version braucht damit kein neues Binary; das braucht nur eine Änderung der Mechanik (Grundsatz 8).
+
+Mit dem Minekube-Proxy ist Velocity für neue Netzwerke überflüssig. Netzwerk-Code bleibt in den Runtimes von Paper und Velocity; im Proxy steckt nur Mechanik.
+
+**Später, wenn Bedarf da ist: Netzwerk-Code im Proxy.** Für Netzwerke, die einzelne Pakete abfangen oder Bedrock und alte Versionen ohne Java-Plugins bedienen wollen, kann der Proxy Bundles in `workerd` hosten. Was der erste Entwurf dafür vorsah und was davon nach der Prüfung bleibt; Skizze, die Namen sind nicht festgelegt:
+
 
 
 ```ts
@@ -350,11 +375,9 @@ Speicher und Startzeit von `workerd` sind ein Versuch (siehe unten); die rund 35
 
 ## Festgelegt nach der Prüfung
 
-### Gate zuerst messen
+### Kein Gate
 
-Der erste Entwurf nannte Gate nicht. Gate ([`vendor/gate`](../vendor/gate)) ist Minekubes eigener Proxy und hat schon, was hier Mechanik heißt: Login, Velocity-Forwarding, Serverwechsel über die Konfigurationsphase, `TransferToHost`, Cookies, Kick-Ereignisse, Lite-Modus als Hostname-Relay, ViaLite und GeyserLite. Die früheren Fly-Messungen (78 bis 167 MiB Go-RSS) gelten für Moxy mit vielen Mandanten, nicht für einen Gate pro Server.
-
-**Festgelegt:** Gate classic als Basis für den Minekube-Proxy messen, Gate Lite als Basis für das Relay. Ein neues Rust-Programm lohnt sich, wenn der Unterschied in RAM pro Host und der NetherNet-Teil es tragen; dann mit Gate als Referenz für das Verhalten.
+Gate ([`vendor/gate`](../vendor/gate)) hat einen Großteil der Mechanik schon (Login, Konfigurationsphase, `TransferToHost`, Cookies, Lite-Modus, ViaLite, GeyserLite). **Festgelegt:** Wir bauen trotzdem nicht darauf. Connector, Relay und Proxy sind ein schlankes Rust-Programm, das nur kann, was nötig ist, mit wenig RAM und CPU und einer Implementierung für alle Betriebsarten. Gate bleibt eine Referenz zum Nachlesen, wie sich etwas verhalten soll, nicht zum Betreiben.
 
 ### Bestehende Netzwerke und kleine Hoster
 
@@ -376,6 +399,20 @@ Ohne Anycast hängt die Ausfallsicherheit an DNS, und das kann der Java-Client n
 
 **Festgelegt:** Zwei Minekube-Relays pro Region hinter einer Health-Prüfung mit 60-s-TTL als Start. Anycast (eigene Adressen oder Spectrum) als bezahlte Stufe für Netzwerke, denen ein paar Minuten Ausfall zu viel sind. Die Spectrum-Variante als eigener Kostenversuch.
 
+
+## Updates ausrollen
+
+Vier Dinge ändern sich, auf vier Wegen. Nichts davon ist gebaut; `mk dev` tauscht heute nur lokal.
+
+| Was | Wer veröffentlicht | Wie es ankommt |
+|---|---|---|
+| **Code des Betreibers** (Games, Netzwerk-Bundles) | Der Betreiber mit `mk publish` | Eine Revision: gebaute Bundles, inhaltsadressiert auf Cloudflare (R2), Zuweisung pro Netzwerk und Rolle in einem Durable Object. Jede Runtime erfährt über den Connector von neuen Revisionen, lädt sie und tauscht sie wie in `mk dev`. Wann: sofort, beim nächsten leeren Server, am Ende einer Runde (das Bundle sagt, wann es sicher ist), oder stufenweise mit automatischem Zurückrollen, wenn Joins oder Fehlermeldungen der Runtime auffällig werden |
+| **Unsere Bundles in der Runtime des Betreibers** (`/browser`, Rückweg nach einem Kick) | Wir, als versioniertes Paket | Wie eine Abhängigkeit im Projekt des Betreibers: Sie kommt mit seinem nächsten `mk publish`. Optional ein Kanal, den der Betreiber einschaltet: signiert, stufenweise, mit Zurückrollen |
+| **Unsere Bundles auf Cloudflare** (Wartesaal-Regeln, Hub, Browser) | Wir, wie `infra/` heute | Deploy über Alchemy, schrittweise; beim Betreiber ändert sich nichts |
+| **Versionsdaten** (Paket-Tabellen für Proxy und Wartesaal) | Wir, generiert aus Mojangs JAR | Signierte Daten über die Kontrollebene, automatisch |
+| **Native Teile** (Connector, Runtime-JARs, Proxy) | Wir, selten | Signierte Releases. Der Connector handelt beim Verbinden Version und Fähigkeiten aus, alte Kerne funktionieren lange weiter, das Dashboard und `mk` warnen. Der Proxy kann sich auf Wunsch selbst aktualisieren, weil er seinen Prozess ohnehin selbst führt |
+
+Was oft wechselt, ist damit Code im Bundle oder Daten; was beim Betreiber als Binary liegt, wechselt selten.
 
 ## Betrieb und Kosten
 
@@ -402,7 +439,7 @@ Ohne Anycast hängt die Ausfallsicherheit an DNS, und das kann der Java-Client n
 | Rust-Edge mit Anycast, Connector im Server | Rust-Proxy als zweiter Prozess auf jedem Host | Connector im Prozess jedes Endpunkts, dumme Relays, kein Prozess pro Server bei Minekube oder beim Betreiber |
 | Festes Event-Set (`player.joined`, `server.kicked`) | Pakete aus Mojangs JAR | Die echte API jeder Plattform: Velocity, Paper; Pakete erst im Minekube-Proxy |
 | Kundencode nur auf Cloudflare | Kundencode in `workerd` im Proxy | Kundencode in den Runtimes von Velocity und Paper, geteilter Zustand auf Cloudflare |
-| Sitzungen im Edge | Sitzungen im Proxy beim Server | Velocity hält Sitzungen, wo es ihn gibt; sonst Wartesaal im Relay |
+| Sitzungen im Edge | Sitzungen im Proxy beim Server | Der Minekube-Proxy hält Sitzungen, wo er unabhängig von Paper lebt, oder Velocity; sonst Wartesaal im Relay |
 | GeyserLite als eigene Maschine | Bedrock im Proxy jedes Servers | Bedrock am Einstieg: Signalisierung auf dem Worker, WebRTC über TURN oder direkt, Geyser als Plugin, später Geyserite |
 | ViaLite auf jedem Edge | ViaLite im Proxy | ViaVersion auf dem Einstieg, ViaLite nur im Minekube-Proxy |
 | Watch auf Durable Objects | Kein Watch im Join-Pfad | Kein Watch im Join-Pfad |
@@ -410,9 +447,9 @@ Ohne Anycast hängt die Ausfallsicherheit an DNS, und das kann der Java-Client n
 ## Reihenfolge und Versuche
 
 1. **Velocity-Runtime** (gebaut: Velocity 4.3.1, `lobby-network.e2e.ts`; die Versionsmatrix fehlt noch, der Test nimmt die Client-Version schon als Parameter). `apps/runtime-core` in einem Velocity-Plugin, Typen aus der Velocity-API-JAR mit dem Generator von Paper, `mk dev` mit Velocity vor Paper und Hot Reload. Beweis: `/lobby` und Kick-Behandlung als Bundle, beim Speichern getauscht, während ein echter 26.3-Client verbunden bleibt. Die e2e-Tests laufen von hier an über eine Versionsmatrix mit dem offiziellen Client (siehe [Von Passage gelernt](#von-passage-gelernt)).
-2. **Connector mit iroh im Prozess.** Rust-Bibliothek per FFM in der JVM, Netty-Injektion aus `connect-java`. Beweis: Velocity ohne offenen Port ist für einen echten Client über ein Relay erreichbar, und ein Paper-Backend auf einem anderen Host hinter NAT hängt per Schlüssel dran. Gemessen: Latenz, Speicher im Prozess, wie oft ausgehendes UDP gesperrt ist, IP-Wechsel des Endpunkts während des Spiels, Gate Lite als Vergleich für das Relay.
+2. **Ein Programm, zwei Betriebsarten: zuerst der Connector mit iroh im Prozess.** Rust-Bibliothek per FFM in der JVM, Netty-Injektion aus `connect-java`. Beweis: Velocity ohne offenen Port ist für einen echten Client über ein Relay erreichbar, und ein Paper-Backend auf einem anderen Host hinter NAT hängt per Schlüssel dran. Gemessen: Latenz, Speicher im Prozess, wie oft ausgehendes UDP gesperrt ist, IP-Wechsel des Endpunkts während des Spiels. Danach im selben Programm die Proxy-Betriebsart: Fallback-Raum über einen Paper-Absturz auf einer VM, Wechsel ohne neuen Login, Paket-Tabellen als Daten, RAM pro Host.
 3. **Wartesaal im Relay.** Geplanter Neustart, Aufwecken und Warteschlange; `Transfer` mit signiertem Cookie und Mojang-Prüfung. Wie lange dauert der Wechsel, und wie viel davon ist die Prüfung?
 4. **Bedrock.** Ein Client ab 26.60 verbindet sich per WebRTC mit einem Connector, signalisiert über einen Worker auf Port 443. Matrix: öffentliche IP, Portweiterleitung, typischer Heimrouter, CGNAT, Host ohne UDP mit TURN über TLS. Transfer zwischen zwei Endpunkten mit geteiltem Identitätsschlüssel ohne Nachfrage. Netzwechsel des Bedrock-Spielers.
 5. **iroh im Minekube-Client.** Direkte Verbindung zum Connector, Wechsel von WLAN ins Mobilnetz ohne Disconnect.
 6. **DNS.** Wie lange dauert es bei einem Relay-Ausfall mit 60-s-TTL, bis neue Java-Joins wieder gehen, über verbreitete Resolver?
-7. **Minekube-Proxy, wenn Bedarf da ist.** Gate classic messen; dann der Versuch aus [Der Minekube-Proxy](#der-minekube-proxy-optional-später): Bundle in `workerd`, RSS, Zeit zum Tauschen, Speicher nach 500 Speichervorgängen, AES-CFB8 nativ gegen Wasm, ein Neustart von Paper auf einer VM ohne Disconnect.
+7. **Netzwerk-Code im Proxy, wenn Bedarf da ist.** Der Versuch aus [Der Minekube-Proxy](#der-minekube-proxy-ein-programm-zwei-betriebsarten): Bundle in `workerd`, RSS, Zeit zum Tauschen, Speicher nach 500 Speichervorgängen, AES-CFB8 nativ gegen Wasm.
