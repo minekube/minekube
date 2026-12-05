@@ -1,4 +1,4 @@
-//! The network boundary, against the real registry (`infra/src/Registry.ts` in workerd): new instances
+//! The network boundary, against the real registry (`apps/registry` in workerd): new instances
 //! wait to be claimed, the relay routes by host through the registry, and an instance admits only
 //! Minekube relays and instances of its own network.
 //!
@@ -318,7 +318,10 @@ async fn a_key_moved_to_another_network_leaves_the_old_one() {
         .await
         .unwrap();
     assert_eq!(admitted.status(), reqwest::StatusCode::OK);
-    eventually("joining the new network", async || (mover.network().as_deref() == Some(beta.as_str())).then_some(())).await;
+    eventually("joining the new network", async || {
+        (mover.network().as_deref() == Some(beta.as_str())).then_some(())
+    })
+    .await;
     assert_eq!(peers().await, vec![server.id().to_string()], "still a peer of the old network");
     assert!(!listed(&alpha).await.contains(&mover_id), "still listed in the old network");
     assert!(listed(&beta).await.contains(&mover_id));

@@ -6,7 +6,7 @@
     "@alchemy.run/cloudflare": "catalog:",
     "@effect/platform-bun": "catalog:",
     "@effect/platform-node": "catalog:",
-    "@minekube/network": "workspace:*",
+    "@minekube/registry": "workspace:*",
     "@minekube/view": "workspace:*",
     "alchemy": "catalog:",
     "effect": "catalog:"
@@ -15,7 +15,8 @@
     "plan": "alchemy plan --stage prod",
     "deploy": "bun run --cwd ../apps/web build && alchemy deploy --stage prod",
     "destroy": "alchemy destroy --stage prod",
-    "registry": "DO_NOT_TRACK=1 alchemy dev network.run.ts --stage dev --no-input"
+    "network:plan": "alchemy plan network.run.ts --stage prod",
+    "network:deploy": "alchemy deploy network.run.ts --stage prod"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261129.1"

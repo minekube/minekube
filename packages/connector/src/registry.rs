@@ -1,4 +1,4 @@
-//! Asking the registry (`infra/src/Registry.ts`) over HTTP. Instances sign each request with their key;
+//! Asking the registry (`apps/registry`) over HTTP. Instances sign each request with their key;
 //! relays show the relay token. The types come from `connect_wire::registry`.
 
 use std::{

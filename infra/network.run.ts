@@ -1,16 +1,16 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Alchemy from "alchemy";
 import { Effect } from "effect";
-import Registry from "./src/Registry.ts";
+import Registry from "@minekube/registry/Registry";
 
 /**
- * Minekube networks on Cloudflare: the registry (docs/connector.md). Local only so far, with
- * `bun run registry` (`alchemy dev`, workerd on http://localhost:4776) and local state; deploying it waits
- * for a decision on its domain and a Cloudflare state store.
+ * Minekube networks on Cloudflare: the registry from `apps/registry` (docs/connector.md). `bun run
+ * network:plan`, then `bun run network:deploy`; not deployed yet, as its domain is still open. Locally it
+ * runs from `apps/registry` alone.
  */
 export default Alchemy.Stack(
   "minekube-network",
-  { providers: Cloudflare.providers(), state: Alchemy.localState() },
+  { providers: Cloudflare.providers(), state: Cloudflare.state() },
   Effect.gen(function* () {
     const registry = yield* Registry;
     return { url: registry.url };

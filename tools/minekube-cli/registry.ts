@@ -4,7 +4,7 @@ import { Argument, Command, Flag } from "effect/cli";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-/** The registry `bun run registry` in `infra` runs locally (`mk registry`). */
+/** Where the registry from `apps/registry` runs locally (`mk registry`). */
 export const defaultRegistry = "http://localhost:4776";
 
 /**
@@ -123,7 +123,7 @@ const reachable = (registry: string) =>
 
 /**
  * The local registry: the one already listening on `defaultRegistry`, or one started here in workerd
- * (`bun run registry` in `infra`), until the scope closes. Its output goes to `log`.
+ * (`bun run dev` in `apps/registry`), until the scope closes. Its output goes to `log`.
  */
 export const localRegistry = Effect.fn("localRegistry")(function* (log: string) {
   if (yield* reachable(defaultRegistry)) {
@@ -133,7 +133,7 @@ export const localRegistry = Effect.fn("localRegistry")(function* (log: string) 
   const path = yield* Path.Path;
   yield* Console.log(`Starting the registry in workerd on ${defaultRegistry}; log in ${log}`);
   const env = { MINEKUBE_RELAY_TOKEN: Redacted.value(yield* relayToken), MINEKUBE_DEV_TOKEN: Redacted.value(yield* devToken) };
-  yield* spawnLogged("registry", ChildProcess.make("bun", ["run", "registry"], { cwd: path.resolve(import.meta.dirname, "../../infra"), env, extendEnv: true }), log);
+  yield* spawnLogged("registry", ChildProcess.make("bun", ["run", "dev"], { cwd: path.resolve(import.meta.dirname, "../../apps/registry"), env, extendEnv: true }), log);
   yield* reachable(defaultRegistry).pipe(
     Effect.filterOrFail((up) => up, () => new RegistryRefused({ status: 0, reason: "not up yet" })),
     Effect.retry(Schedule.spaced("500 millis").pipe(Schedule.upTo({ duration: "60 seconds" }))),

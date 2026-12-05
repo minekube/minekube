@@ -32,7 +32,7 @@ apps/runtime-core/            Kotlin: FFM-Bindung, LocalChannel-Server, Adresse 
 apps/paper-runtime/           Kotlin: Injektor für Paper, Connector beim Start
 apps/velocity-runtime/        Kotlin: Injektor für Velocity, Backends per Selektor
 packages/network/src/         TS: LabelSelector (Schema, Textform, matches), Registry-Schema
-infra/src/Registry.ts         Worker + Durable Object pro Netzwerk
+apps/registry/                TS: Registry, Worker + Durable Objects (lokal), infra/network.run.ts deployt sie
 tools/minekube-cli/           mk relay, mk claim, mk server --network mit Connector
 ```
 
@@ -98,9 +98,9 @@ Ein dummes Relay soll einige zehn MB RAM brauchen. Keine Allokation pro Byte, Pu
 - **Stoppen mit Spielern:** Jeder native Aufruf hält eine Lese-Sperre und prüft den Handle; `close()` nimmt ihn unter der Schreib-Sperre weg, bevor `mk_stop` ihn freigibt, wartet die Meldungen der Last ab und schließt die lokalen Kanäle erst danach. `ConnectorTest` in `apps/velocity-runtime` (`./gradlew test`, auch in CI) stoppt dreimal mit 50 Spielern, die über ein echtes Relay senden; vorher stürzte die JVM dabei in `mk_write` ab.
 - **Kein Feature-Code auf der JVM.** Connector und Injektion sind Mechanik. Welche Labels eine Instanz hat, steht in der Konfiguration; wohin Spieler gehen, entscheidet später Routing in TS.
 
-### Registry (`infra/src/Registry.ts`)
+### Registry (`apps/registry`)
 
-Ein Worker und zwei Durable Objects, in Effect wie der Rest von `infra`, als eigener Alchemy-Stack (`infra/network.run.ts`, lokaler State). `bun run registry` in `infra` startet ihn in `workerd` auf Port 4776 (`MINEKUBE_RELAY_TOKEN`, `MINEKUBE_DEV_TOKEN` aus der Umgebung). Nach den Regeln aus akua: der Worker ohne Zustand, die Objekte transaktional, vom Worker genau ein Hop zu einem Objekt, nie Objekt zu Objekt im Pfad eines Spielers, Fehler als getaggte Werte.
+Ein Worker und zwei Durable Objects in Effect, als eigene App mit eigenem Alchemy-Stack für die Entwicklung (`apps/registry/registry.run.ts`, lokaler State, ohne Cloudflare-Konto). `bun run dev` dort (oder `mk registry`) startet ihn in `workerd` auf Port 4776 (`MINEKUBE_RELAY_TOKEN`, `MINEKUBE_DEV_TOKEN` aus der Umgebung). Nach den Regeln aus akua: der Worker ohne Zustand, die Objekte transaktional, vom Worker genau ein Hop zu einem Objekt, nie Objekt zu Objekt im Pfad eines Spielers, Fehler als getaggte Werte.
 
 - **`Directory`** (eines): Schlüssel zu Netzwerk, offene Codes, Relays. Hält die Kanäle der Instanzen ohne Netzwerk, bis sie bestätigt sind; dann `Joined` und Schließen mit 4001, der Connector verbindet sofort neu und landet im Netzwerk. Zieht ein Schlüssel in ein anderes Netzwerk um, lässt der Worker das alte ihn danach los (`leave`): Er ist dort kein Mitglied mehr, sein Kanal schließt mit 4001.
 - **`Network`** (eines pro Netzwerk): Instanzen mit Labels, Last, Heim-Relay, Adressen, zuletzt gesehen; ihre Kanäle mit Hibernation.

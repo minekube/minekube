@@ -1,5 +1,5 @@
 /**
- * What runs between the registry (`infra/src/Registry.ts`, on Cloudflare) and the connectors and relays
+ * What runs between the registry (`apps/registry`, on Cloudflare) and the connectors and relays
  * (Rust). Written once here; `bun packages/network/scripts/registry-schema.ts` writes the JSON Schema that
  * `connect-wire` turns into Rust types with typify. See docs/connector.md.
  */
