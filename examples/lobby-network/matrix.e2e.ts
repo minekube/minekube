@@ -30,7 +30,7 @@ const versions = process.env.MINEKUBE_CLIENT_VERSIONS?.split(",").map((version) 
  * Versions known not to play, with why. The test expects them to fail, so it turns red once they play and
  * the entry can go. 1.21.2 (protocol 768): the lobby kicks the client for an "Invalid move player packet"
  * a second after it joins, with ViaVersion 5.12.3 and 5.12.4-SNAPSHOT alike; 1.21 and 1.21.4, on either
- * side of it, play. ViaVersion on the proxy instead, tried once, turned it away with "Outdated client! Please use 26.3".
+ * side of it, play. Reported upstream as https://github.com/ViaVersion/ViaBackwards/issues/1392 (open). ViaVersion on the proxy instead, tried once, turned it away with "Outdated client! Please use 26.3".
  */
 const broken: Readonly<Record<string, string>> = { "1.21.2": "ViaVersion: invalid move player packet" };
 
