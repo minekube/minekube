@@ -7,14 +7,17 @@ import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.lang.reflect.Proxy
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
 import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Keeps every JS function or object that Java receives as an interface implementation (a `Runnable`
  * for an async task, a `BiConsumer` for a future, a Brigadier `Command`) on the bundle thread, since a
  * JS context runs on one thread at a time. A call on the bundle thread runs right away. A call from
- * another thread without a result is queued onto the bundle thread and returns at once; a call with a
- * result runs there and waits for it, up to a second. The interfaces are the ones `generateTypes`
+ * another thread without a result is queued onto the bundle thread and returns at once, and so does one
+ * whose result is a future, with a future of what the JS returns; any other call with a result runs there
+ * and waits for it, up to a second. The interfaces are the ones `generateTypes`
  * listed for the platform's API in `minekube/interfaces.txt`.
  */
 internal class Callbacks(loader: ClassLoader) {
@@ -84,7 +87,38 @@ private class Implementation(private val type: Class<*>, private val value: Valu
         return when {
             host.isBundleThread() -> call()
             method.returnType == Void.TYPE -> host.queue(label) { call() }.let { null }
+            returnsFuture(method) -> later(label, call)
             else -> host.call(label, call)
         }
     }
+
+    /**
+     * Queues [call] like a call without a result and returns a future of its result at once: a method whose
+     * result is a future promises nothing sooner, so its caller (a `WebSocket.Listener`'s connection, say)
+     * goes on instead of waiting for the bundle thread. A future the JS returns completes it in turn.
+     */
+    private fun later(label: String, call: () -> Any?): CompletableFuture<Any?> {
+        val result = CompletableFuture<Any?>()
+        host.later {
+            if (!host.active) result.cancel(false)
+            else host.queue(label) {
+                try {
+                    when (val value = call()) {
+                        is CompletionStage<*> -> value.whenComplete { done, failure ->
+                            if (failure == null) result.complete(done) else result.completeExceptionally(failure)
+                        }
+                        else -> result.complete(value)
+                    }
+                } catch (failure: Throwable) {
+                    result.completeExceptionally(failure)
+                    throw failure
+                }
+            }
+        }
+        return result
+    }
+
+    /** `CompletionStage`, `Future` and `CompletableFuture`: results a `CompletableFuture` can stand for. */
+    private fun returnsFuture(method: Method) =
+        method.returnType != Any::class.java && method.returnType.isAssignableFrom(CompletableFuture::class.java)
 }

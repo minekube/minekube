@@ -373,6 +373,7 @@ io.papermc.paper.world.damagesource.CombatTracker
 io.papermc.paper.world.flag.FeatureDependant
 io.papermc.paper.world.flag.FeatureFlagSetHolder
 java.lang.Runnable
+java.net.http.WebSocket$Listener
 java.util.Comparator
 java.util.concurrent.Callable
 java.util.function.BiConsumer

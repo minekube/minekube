@@ -25,7 +25,7 @@ A network bundle is the proxy's behavior: where players land, `/lobby`, what hap
 
 ## Threads
 
-Velocity has no main thread; the runtime gives bundles one, `Minekube Network`. Your handlers, commands and the JS functions you hand to Velocity (a `buildTask` runnable, a `thenAccept` callback, a Brigadier node) all run there. Without a result they are queued; with one, Velocity's thread waits up to a second. JS never runs in parallel, so keep handlers short.
+Velocity has no main thread; the runtime gives bundles one, `Minekube Network`. Your handlers, commands and the JS functions you hand to Velocity (a `buildTask` runnable, a `thenAccept` callback, a Brigadier node) all run there. Without a result they are queued, and so are those whose result is a future (`CompletionStage`); with any other result, Velocity's thread waits up to a second. JS never runs in parallel, so keep handlers short.
 
 Where a method has overloads for several interfaces, such as `Scheduler.buildTask(plugin, Runnable)` and `(plugin, Consumer)`, name the overload: `scheduler["buildTask(java.lang.Object,java.lang.Runnable)"](plugin, () => ...)`.
 

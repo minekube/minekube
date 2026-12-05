@@ -59,14 +59,14 @@ If a Java type you want in a message has no Schema, report it to Minekube.
 ## Threads and time
 
 - Game code runs only on the server thread. Events Paper fires on another thread (the status ping, async chat, pre-login) wait for the server thread and are skipped, with a warning, if it does not answer within a second.
-- The same holds for any JS function you hand to Java: a `runTaskAsynchronously` task, a `CompletableFuture` callback, a Brigadier command. The runtime runs it on the server thread. Without a result it is queued; with one, the calling thread waits up to a second, then the call fails. So an async task is no way to move work off the tick: JS never runs in parallel.
+- The same holds for any JS function you hand to Java: a `runTaskAsynchronously` task, a `CompletableFuture` callback, a Brigadier command. The runtime runs it on the server thread. Without a result it is queued, and so is one whose result is a future (`CompletionStage`), which gets a future of what your function returns; with any other result, the calling thread waits up to a second, then the call fails. So an async task is no way to move work off the tick: JS never runs in parallel.
 - Where a method has overloads for several interfaces (`runTaskAsynchronously(plugin, Runnable)` and `(plugin, Consumer)`), GraalJS cannot tell which one a JS function means. Name the overload: `scheduler["runTaskAsynchronously(org.bukkit.plugin.Plugin,java.lang.Runnable)"](plugin, () => ...)`.
 - `setTimeout` and `setInterval` run on server ticks (50 ms resolution). `setImmediate` and `queueMicrotask` run before control returns to Paper. Effect's `Schedule` and `Effect.sleep` use these.
 - Every handler, Command start, and task the runtime calls is timed; above 10 ms the server logs `<game> <label> took N ms`, with the label's usual time and whether it was a cold first call. Keep work per tick small, and move heavy work out of the tick.
 
 ## Other globals
 
-Available: the timers above, `performance.now()`, `console` (goes to the server log), `TextEncoder`/`TextDecoder` (UTF-8), and the JDK (for example `java.nio.file.Files` with `plugin.getDataFolder().toPath()`). Not available: `fetch`, `WebSocket`, `crypto`. If your game needs one, report it to Minekube as a missing capability.
+Available: the timers above, `performance.now()`, `console` (goes to the server log), `TextEncoder`/`TextDecoder` (UTF-8), `WebSocket` (the JDK's, its events on the server thread, at the next tick at the latest; use it through Effect's `Socket.makeWebSocket` with `Socket.layerWebSocketConstructorGlobal` from `effect/socket`), and the JDK (for example `java.nio.file.Files` with `plugin.getDataFolder().toPath()`). Not available: `fetch`, `crypto`. If your game needs one, report it to Minekube as a missing capability.
 
 ## What the runtime adds
 

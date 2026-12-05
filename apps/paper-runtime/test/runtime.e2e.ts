@@ -88,6 +88,24 @@ describe("Paper runtime", () => {
       expect(yield* status).toBe(expected(next));
     })));
 
+  test("a WebSocket connects, sends and receives text and binary, and closes, its events on the server thread", () =>
+    run(Effect.gen(function* () {
+      const echo = Bun.serve({
+        port: 0,
+        fetch: (request, server) => (server.upgrade(request) ? undefined : new Response("upgrade", { status: 426 })),
+        websocket: {
+          message: (socket, message) => {
+            socket.send(message);
+          },
+        },
+      });
+      yield* Effect.addFinalizer(() => Effect.promise(() => echo.stop(true)));
+      yield* send(`probe-websocket ws://127.0.0.1:${echo.port}`);
+      expect(yield* send("probe-websocket-result", (reply) => reply.includes("close:"))).toBe(
+        "websocket=open:Server thread text:ping binary:1,255 close:1000:Server thread",
+      );
+    }).pipe(Effect.scoped)));
+
   test("a slow call is reported with the usual time of its kind, not as warming up", () =>
     run(Effect.gen(function* () {
       const before = (yield* log).length;

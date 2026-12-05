@@ -92,11 +92,32 @@ export default Game.make(Effect.gen(function* () {
   const roundTrip = toJava("org.bukkit.Sound", sound) === Sound.ENTITY_PLAYER_LEVELUP;
   const report = () => `probe ${host.getRevision()} primary=${Bukkit.isPrimaryThread()} dust=${dust} sound=${sound} ${roundTrip ? "same" : "different"} ${jvm} ${threads}`;
 
+  // A WebSocket round trip to `url`: what the socket saw, in order, with the thread of its events.
+  let webSocket = "none";
+  const echo = (url: string) => {
+    const socket = new WebSocket(url);
+    const seen: Array<string> = [];
+    socket.addEventListener("open", () => {
+      seen.push(`open:${thread()}`);
+      socket.send("ping");
+      socket.send(new Uint8Array([1, 255]));
+    });
+    socket.addEventListener("message", (event) => {
+      seen.push(typeof event.data === "string" ? `text:${event.data}` : `binary:${new Uint8Array(event.data).join(",")}`);
+      if (seen.length === 3) socket.close(1000, "done");
+    });
+    socket.addEventListener("close", (event) => {
+      seen.push(`close:${event.code}:${thread()}`);
+      webSocket = seen.join(" ");
+    });
+  };
+
   yield* Game.on("org.bukkit.event.server.RemoteServerCommandEvent", (event) =>
     Effect.sync(() => {
       const command = event.getCommand();
       if (!command.startsWith("probe")) return;
       event.setCancelled(true);
+      if (command.startsWith("probe-websocket ")) echo(command.slice("probe-websocket ".length));
       // A timer that holds the server thread for 15 ms, to show how the runtime reports a slow call.
       if (command === "probe-slow") {
         setTimeout(() => {
@@ -104,7 +125,9 @@ export default Game.make(Effect.gen(function* () {
           while (Date.now() < end) {}
         }, 0);
       }
-      event.getSender().sendMessage(command === "probe-mounted" ? `mounted=${mounted}` : report());
+      event.getSender().sendMessage(
+        command === "probe-mounted" ? `mounted=${mounted}` : command.startsWith("probe-websocket") ? `websocket=${webSocket}` : report(),
+      );
     }));
   yield* Effect.forkScoped(Game.mount(ProbeCounter, {}).pipe(Effect.provide(counterCommands)));
 

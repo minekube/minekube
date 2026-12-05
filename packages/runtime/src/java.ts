@@ -24,7 +24,23 @@ interface AutoCloseableClass {
   [Symbol.hasInstance](value: unknown): value is { close(): void };
 }
 
+/** The JDK classes behind the prelude's `WebSocket`; `java.net.http` is in no generated package. */
+interface HttpClientClass {
+  newHttpClient(): {
+    newWebSocketBuilder(): WebSocketBuilder;
+    shutdownNow(): void;
+  };
+}
+export interface WebSocketBuilder {
+  subprotocols(first: string, ...rest: ReadonlyArray<string>): WebSocketBuilder;
+  buildAsync(uri: unknown, listener: object): { whenComplete(callback: (socket: unknown, failure: unknown) => void): unknown };
+}
+
 declare const Java: {
+  type(className: "java.net.http.HttpClient"): HttpClientClass;
+  type(className: "java.net.URI"): { create(uri: string): unknown };
+  type(className: "java.nio.ByteBuffer"): { wrap(bytes: unknown): unknown };
+  to(values: ReadonlyArray<number>, className: "byte[]"): unknown;
   type(className: "java.lang.Enum"): EnumClass;
   type(className: "java.lang.AutoCloseable"): AutoCloseableClass;
   type(className: "net.kyori.adventure.key.Key"): { key(value: string): unknown };

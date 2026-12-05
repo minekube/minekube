@@ -59,8 +59,11 @@ fun generate(names: List<String>, loader: ClassLoader, declarations: Path): List
     return implementableInterfaces(classes, loader)
 }
 
-/** Callback interfaces of the JDK the platform APIs hand out work through, such as `CompletableFuture`'s. */
-private val jdkCallbacks = listOf("java.lang.Runnable", "java.util.concurrent.Callable", "java.util.Comparator")
+/**
+ * Callback interfaces of the JDK the platform APIs hand out work through, such as `CompletableFuture`'s, and
+ * the listener of `java.net.http.WebSocket`, which the runtime's `WebSocket` global implements.
+ */
+private val jdkCallbacks = listOf("java.lang.Runnable", "java.util.concurrent.Callable", "java.util.Comparator", "java.net.http.WebSocket\$Listener")
 
 /**
  * The interfaces a bundle can implement by passing a JS function or object where Java takes one: every public

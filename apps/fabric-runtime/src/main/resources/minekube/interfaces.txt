@@ -78,6 +78,7 @@ com.mojang.renderpearl.backend.vulkan.checkpoints.CheckpointExtension$Checkpoint
 com.mojang.renderpearl.backend.vulkan.init.FeatureSet$Condition
 com.mojang.renderpearl.util.UncheckedAutoCloseable
 java.lang.Runnable
+java.net.http.WebSocket$Listener
 java.util.Comparator
 java.util.concurrent.Callable
 java.util.function.BiConsumer

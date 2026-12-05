@@ -1,9 +1,12 @@
 /**
  * Web globals for a bundle in a Minekube runtime's JS context, evaluated before any other module.
  * Timers run on the platform's main thread through the host's scheduler (50 ms per tick);
- * `setImmediate` and `queueMicrotask` run before control returns to the platform.
+ * `setImmediate` and `queueMicrotask` run before control returns to the platform. `WebSocket` is the
+ * JDK's, its events on the main thread too.
  */
 import { currentHost, type Subscription } from "./host.ts";
+// `WebSocket`, backed by the JDK.
+import "./webSocket.ts";
 
 const host = currentHost();
 const timers = new Map<number, Subscription>();

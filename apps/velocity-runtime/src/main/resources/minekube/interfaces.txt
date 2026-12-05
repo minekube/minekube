@@ -67,6 +67,7 @@ com.velocitypowered.api.scheduler.Scheduler
 com.velocitypowered.api.scheduler.Scheduler$TaskBuilder
 com.velocitypowered.api.util.Ordered
 java.lang.Runnable
+java.net.http.WebSocket$Listener
 java.util.Comparator
 java.util.concurrent.Callable
 java.util.function.BiConsumer
