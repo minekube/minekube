@@ -1,23 +1,32 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as LabelSelector from "@minekube/network/LabelSelector";
 import {
-  Admission,
-  ClaimRequest,
   FromConnector,
   FromRegistry,
-  type Instance,
-  JoinRequest,
-  NetworkName,
-  type Peers,
   proof,
   proofHeaders,
   RelayInfo,
   type Route,
   type TrustRule,
-  TrustRequest,
 } from "@minekube/network/Registry";
-import { Config, Effect, Redacted, Schema } from "effect";
-import { HttpServerRequest, HttpServerResponse } from "effect/http";
+import {
+  BadRequest,
+  DevToken,
+  Forbidden,
+  Member,
+  NetworkMember,
+  NotFound,
+  Refusals,
+  RegistryApi,
+  RelayToken,
+  SignedByInstance,
+  Signer,
+  Unauthorized,
+} from "@minekube/network/RegistryApi";
+import { RuntimeContext } from "alchemy/RuntimeContext";
+import { Config, Effect, Layer, Option, Path, Redacted, Schema } from "effect";
+import { Etag, HttpPlatform, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import { HttpApiBuilder, HttpApiMiddleware } from "effect/http-api";
 import * as Identity from "./Identity.ts";
 import * as Instances from "./Instances.ts";
 
@@ -270,38 +279,54 @@ const instanceOf = Effect.fn(function* (request: HttpServerRequest.HttpServerReq
   return valid ? id : undefined;
 });
 
-const bearer = (request: HttpServerRequest.HttpServerRequest, token: Redacted.Redacted<string>) =>
-  request.headers.authorization === `Bearer ${Redacted.value(token)}`;
+const unsigned = "Sign the request with the instance key";
+
+/** The id of the instance that signed the current request, or the 401 that refuses it. */
+const signer = Effect.flatMap(HttpServerRequest.HttpServerRequest, instanceOf).pipe(
+  Effect.flatMap((id) => (id === undefined ? Effect.fail(new Unauthorized({ reason: unsigned })) : Effect.succeed(id))),
+);
+
+/**
+ * A Durable Object call from middleware. Middleware runs in the request, where the Worker's
+ * `RuntimeContext` is, but its type may only ask for what the router provides.
+ */
+const inRuntime = <A, E>(effect: Effect.Effect<A, E, RuntimeContext>) =>
+  Effect.flatMap(
+    Effect.serviceOption(RuntimeContext),
+    Option.match({
+      onNone: () => Effect.die("A Durable Object called outside a request"),
+      onSome: (context) => Effect.provideService(effect, RuntimeContext, context),
+    }),
+  );
 
 const text = (status: number, body: string) => HttpServerResponse.text(body, { status });
 
-/** `/n/<network>/<rest>`: a network's OpenID issuer. */
-const issuerPath = /^\/n\/([^/]+)\/(\.well-known\/openid-configuration|jwks)$/u;
-const isNetworkName = Schema.is(NetworkName);
-
-const selectorOf = (url: URL) => LabelSelector.parse(url.searchParams.get("selector") ?? "");
+/** The Worker serves no files; `HttpApiBuilder` asks for a platform all the same. */
+const platform = Layer.succeed(HttpPlatform.HttpPlatform, {
+  platform: "web",
+  compression: { algorithms: new Set<HttpPlatform.CompressionAlgorithm>(), compressResponse: (response) => Effect.succeed(response) },
+  fileResponse: () => Effect.die("The registry serves no files"),
+  fileWebResponse: () => Effect.die("The registry serves no files"),
+});
 
 /**
- * The registry's API. Instances sign their requests with their key (`proofHeaders`); relays and `mk`
- * use bearer tokens (`MINEKUBE_RELAY_TOKEN`, and for now `MINEKUBE_DEV_TOKEN` in place of a login).
- *
- * - `GET /v1/connect`: an instance's control channel (WebSocket).
- * - `GET /v1/select?selector=…`, `GET /v1/peers`: for instances, within their own network.
- * - `GET /v1/route?host=…[&default=…]`, `POST /v1/relays`: for relays.
- * - `POST /v1/claims`, `POST /v1/admissions`, `GET /v1/instances?network=…[&selector=…]`: for `mk`.
- * - `POST /v1/joins`: an instance shows a token another issuer gave it, and a trust rule lets its key in.
- * - `POST`, `GET`, `DELETE /v1/trust`: a network's trust rules, for `mk trust`.
- * - `GET /n/<network>/.well-known/openid-configuration`, `GET /n/<network>/jwks`: the network as an
- *   OpenID issuer, for anyone: its key set holds its instances' keys.
+ * The registry: `RegistryApi` (`packages/network/src/RegistryApi.ts`) and, next to it, `GET /v1/connect`, an
+ * instance's control channel, a WebSocket the Worker hands to the instance's `Network` (or, without one,
+ * the `Directory`).
  */
 export default class Registry extends Cloudflare.Worker<Registry>()(
   "Registry",
-  {
-    main: import.meta.url,
-    // Not deployed yet: no domain and no workers.dev. Locally on a fixed port for `mk`, the relay and connectors.
-    workersDev: false,
-    dev: { port: 4776, strictPort: true },
-  },
+  Effect.gen(function* () {
+    // Locally on a fixed port for `mk`, the relay and connectors, without a domain and workers.dev.
+    // `infra/network.run.ts` deploys it at registry.<domain> per stage.
+    const domain = yield* Config.option(Config.String("MINEKUBE_REGISTRY_DOMAIN"));
+    return {
+      main: import.meta.url,
+      workersDev: false,
+      dev: { port: 4776, strictPort: true },
+      ...(Option.isSome(domain) ? { domain: domain.value } : {}),
+    };
+  }),
   Effect.gen(function* () {
     const directories = yield* Directory;
     // One directory for everything; a stub per request, as the namespace exists only at runtime.
@@ -315,134 +340,144 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
     const moved = (result: { readonly id: string; readonly previous: string | undefined }) =>
       result.previous === undefined ? Effect.void : networks.getByName(result.previous).leave(result.id);
 
-    /** The network of a request signed by an instance, or the response that refuses it. */
-    const member = Effect.fn(function* (request: HttpServerRequest.HttpServerRequest) {
-      const id = yield* instanceOf(request);
-      if (id === undefined) return { refused: text(401, "Sign the request with the instance key") } as const;
-      const { network, relays } = yield* directory().lookup(id);
-      if (network === undefined) return { refused: text(403, "This instance belongs to no network yet") } as const;
-      return { id, network, relays } as const;
-    });
+    const bearer = (token: Redacted.Redacted<string>, reason: string) =>
+    <A, E, R>(httpEffect: Effect.Effect<A, E, R>, { credential }: { readonly credential: Redacted.Redacted<string> }) =>
+      Redacted.value(credential) === Redacted.value(token) ? httpEffect : Effect.fail(new Unauthorized({ reason }));
+
+    const middleware = Layer.mergeAll(
+      Layer.succeed(SignedByInstance, {
+        proof: (httpEffect) => Effect.flatMap(signer, (id) => Effect.provideService(httpEffect, Signer, { id })),
+      }),
+      Layer.succeed(NetworkMember, {
+        proof: (httpEffect) =>
+          Effect.gen(function* () {
+            const id = yield* signer;
+            const { network, relays } = yield* inRuntime(directory().lookup(id));
+            if (network === undefined) return yield* new Forbidden({ reason: "This instance belongs to no network yet" });
+            return yield* Effect.provideService(httpEffect, Member, { id, network, relays });
+          }),
+      }),
+      Layer.succeed(RelayToken, { bearer: bearer(relayToken, "Relays only") }),
+      Layer.succeed(DevToken, { bearer: bearer(devToken, "Needs the dev token") }),
+      HttpApiMiddleware.layerSchemaErrorTransform(Refusals, (error) => {
+        switch (error.kind) {
+          // A path that names no network is a path the registry does not serve.
+          case "Params":
+            return Effect.fail(new NotFound({ reason: "Not found" }));
+          case "Query":
+          case "Headers":
+          case "Payload":
+            return Effect.fail(new BadRequest({ reason: error.cause.message }));
+          default:
+            return Effect.fail(error);
+        }
+      }),
+    );
+
+    const instance = HttpApiBuilder.group(RegistryApi, "instance", (handlers) =>
+      handlers
+        .handle("select", ({ query }) =>
+          Effect.gen(function* () {
+            const caller = yield* Member;
+            return yield* networks.getByName(caller.network).select(query.selector ?? {});
+          }))
+        .handle("peers", () =>
+          Effect.gen(function* () {
+            const caller = yield* Member;
+            const instances = yield* networks.getByName(caller.network).members();
+            return { relays: caller.relays.map((relay) => relay.id), instances };
+          })));
+
+    const join = HttpApiBuilder.group(RegistryApi, "join", (handlers) =>
+      handlers.handle("join", ({ payload }) =>
+        Effect.gen(function* () {
+          const { id } = yield* Signer;
+          const rules = yield* networks.getByName(payload.network).rules();
+          yield* Identity.trusted(payload.token, rules).pipe(
+            Effect.mapError((untrusted) => new Forbidden({ reason: `Not let into ${payload.network}: ${untrusted.reason}` })),
+          );
+          const result = yield* directory().admit(id, payload.network);
+          yield* moved(result);
+          return { id: result.id, network: result.network };
+        })));
+
+    const relay = HttpApiBuilder.group(RegistryApi, "relay", (handlers) =>
+      handlers
+        .handle("route", ({ query }) =>
+          Effect.gen(function* () {
+            const host = query.host.toLowerCase();
+            const network = Instances.networkOf(host, domain, query.default);
+            const answer = network === undefined ? undefined : yield* networks.getByName(network).route();
+            if (answer === undefined) return yield* new NotFound({ reason: `No network for ${host}` });
+            return answer;
+          }))
+        .handle("announce", ({ payload }) => directory().announceRelay(payload)));
+
+    const dev = HttpApiBuilder.group(RegistryApi, "dev", (handlers) =>
+      handlers
+        .handle("claim", ({ payload }) =>
+          Effect.gen(function* () {
+            const result = yield* directory().claim(payload.code, payload.network);
+            if (result._tag === "UnknownCode") return yield* new NotFound({ reason: "No instance waits with this code; it may have expired" });
+            yield* moved(result);
+            return { id: result.id, network: result.network };
+          }))
+        .handle("admit", ({ payload }) =>
+          Effect.gen(function* () {
+            const result = yield* directory().admit(payload.id, payload.network);
+            yield* moved(result);
+            return { id: result.id, network: result.network };
+          }))
+        .handle("instances", ({ query }) => networks.getByName(query.network).instances(query.selector ?? {}))
+        .handle("trust", ({ payload }) => networks.getByName(payload.network).trust(payload.rule))
+        .handle("rules", ({ query }) => networks.getByName(query.network).rules())
+        .handle("distrust", ({ query }) =>
+          Effect.gen(function* () {
+            const removed = yield* networks.getByName(query.network).distrust(query.issuer, query.subject);
+            if (!removed) return yield* new NotFound({ reason: "No such rule" });
+          })));
+
+    const issuer = HttpApiBuilder.group(RegistryApi, "issuer", (handlers) =>
+      handlers
+        // The issuer is the origin the caller reached the registry at.
+        .handle("discovery", ({ request, params }) =>
+          Effect.succeed(Identity.discovery(Identity.issuerOf(new URL(request.originalUrl).origin, params.network))))
+        .handle("jwks", ({ params }) =>
+          Effect.map(networks.getByName(params.network).members(), (members) => ({ keys: members.map(Identity.memberKey) }))));
+
+    /** An instance's control channel: to its network, or to the directory while it belongs to none. */
+    const connect = HttpRouter.add("GET", "/v1/connect", (request) =>
+      Effect.gen(function* () {
+        if (request.headers.upgrade?.toLowerCase() !== "websocket") return text(426, "Expected a WebSocket");
+        const id = yield* instanceOf(request);
+        if (id === undefined) return text(401, unsigned);
+        const { network, relays } = yield* directory().lookup(id);
+        if (network === undefined) return yield* directory().fetch(request);
+        const headers = { ...request.headers, [networkHeader]: network, [relaysHeader]: JSON.stringify(relays) };
+        return yield* networks.getByName(network).fetch(request.modify({ headers }));
+      }));
+
+    const routes = yield* HttpApiBuilder.layer(RegistryApi).pipe(
+      Layer.merge(connect),
+      Layer.provide([instance, join, relay, dev, issuer]),
+      Layer.provide(middleware),
+      Layer.provide([Etag.layer, platform, Path.layer]),
+      HttpRouter.toHttpEffect,
+    );
 
     return {
-      fetch: Effect.gen(function* () {
-        const request = yield* HttpServerRequest.HttpServerRequest;
-        const url = new URL(request.url, "http://registry");
-        const route = `${request.method} ${url.pathname}`;
-
-        const issued = request.method === "GET" ? issuerPath.exec(url.pathname) : null;
-        if (issued !== null) {
-          const network = issued[1]!;
-          if (!isNetworkName(network)) return text(404, "Not found");
-          if (issued[2] === "jwks") {
-            const members = yield* networks.getByName(network).members();
-            return HttpServerResponse.jsonUnsafe({ keys: members.map(Identity.memberKey) }, { headers: { "cache-control": "max-age=60" } });
-          }
-          return HttpServerResponse.jsonUnsafe(Identity.discovery(Identity.issuerOf(new URL(request.originalUrl).origin, network)), { headers: { "cache-control": "max-age=3600" } });
-        }
-
-        if (route === "GET /v1/connect") {
-          if (request.headers.upgrade?.toLowerCase() !== "websocket") return text(426, "Expected a WebSocket");
-          const id = yield* instanceOf(request);
-          if (id === undefined) return text(401, "Sign the request with the instance key");
-          const { network, relays } = yield* directory().lookup(id);
-          if (network === undefined) return yield* directory().fetch(request);
-          const headers = { ...request.headers, [networkHeader]: network, [relaysHeader]: JSON.stringify(relays) };
-          return yield* networks.getByName(network).fetch(request.modify({ headers }));
-        }
-
-        if (route === "GET /v1/select") {
-          const caller = yield* member(request);
-          if ("refused" in caller) return caller.refused;
-          const selector = yield* Effect.result(selectorOf(url));
-          if (selector._tag === "Failure") return text(400, selector.failure.message);
-          return HttpServerResponse.jsonUnsafe(yield* networks.getByName(caller.network).select(selector.success));
-        }
-
-        if (route === "GET /v1/peers") {
-          const caller = yield* member(request);
-          if ("refused" in caller) return caller.refused;
-          const instances = yield* networks.getByName(caller.network).members();
-          return HttpServerResponse.jsonUnsafe({ relays: caller.relays.map((relay) => relay.id), instances } satisfies Peers);
-        }
-
-        if (route === "GET /v1/route") {
-          if (!bearer(request, relayToken)) return text(401, "Relays only");
-          const host = (url.searchParams.get("host") ?? "").toLowerCase();
-          const network = Instances.networkOf(host, domain, url.searchParams.get("default") ?? undefined);
-          const answer = network === undefined ? undefined : yield* networks.getByName(network).route();
-          return answer === undefined ? text(404, `No network for ${host}`) : HttpServerResponse.jsonUnsafe(answer);
-        }
-
-        if (route === "POST /v1/relays") {
-          if (!bearer(request, relayToken)) return text(401, "Relays only");
-          const relay = yield* Effect.result(HttpServerRequest.schemaBodyJson(RelayInfo));
-          if (relay._tag === "Failure") return text(400, String(relay.failure));
-          yield* directory().announceRelay(relay.success);
-          return HttpServerResponse.empty({ status: 204 });
-        }
-
-        if (route === "POST /v1/claims") {
-          if (!bearer(request, devToken)) return text(401, "Needs the dev token");
-          const claim = yield* Effect.result(HttpServerRequest.schemaBodyJson(ClaimRequest));
-          if (claim._tag === "Failure") return text(400, String(claim.failure));
-          const result = yield* directory().claim(claim.success.code, claim.success.network);
-          if (result._tag === "UnknownCode") return text(404, "No instance waits with this code; it may have expired");
-          yield* moved(result);
-          return HttpServerResponse.jsonUnsafe({ id: result.id, network: result.network });
-        }
-
-        if (route === "POST /v1/admissions") {
-          if (!bearer(request, devToken)) return text(401, "Needs the dev token");
-          const admission = yield* Effect.result(HttpServerRequest.schemaBodyJson(Admission));
-          if (admission._tag === "Failure") return text(400, String(admission.failure));
-          const result = yield* directory().admit(admission.success.id, admission.success.network);
-          yield* moved(result);
-          return HttpServerResponse.jsonUnsafe({ id: result.id, network: result.network });
-        }
-
-        if (route === "POST /v1/joins") {
-          const id = yield* instanceOf(request);
-          if (id === undefined) return text(401, "Sign the request with the instance key");
-          const join = yield* Effect.result(HttpServerRequest.schemaBodyJson(JoinRequest));
-          if (join._tag === "Failure") return text(400, String(join.failure));
-          const rules = yield* networks.getByName(join.success.network).rules();
-          const trusted = yield* Effect.result(Identity.trusted(join.success.token, rules));
-          if (trusted._tag === "Failure") return text(403, `Not let into ${join.success.network}: ${trusted.failure.reason}`);
-          const result = yield* directory().admit(id, join.success.network);
-          yield* moved(result);
-          return HttpServerResponse.jsonUnsafe({ id: result.id, network: result.network });
-        }
-
-        if (url.pathname === "/v1/trust") {
-          if (!bearer(request, devToken)) return text(401, "Needs the dev token");
-          if (request.method === "POST") {
-            const trust = yield* Effect.result(HttpServerRequest.schemaBodyJson(TrustRequest));
-            if (trust._tag === "Failure") return text(400, String(trust.failure));
-            yield* networks.getByName(trust.success.network).trust(trust.success.rule);
-            return HttpServerResponse.empty({ status: 204 });
-          }
-          const network = url.searchParams.get("network") ?? "";
-          if (!isNetworkName(network)) return text(400, "Name a network");
-          if (request.method === "GET") return HttpServerResponse.jsonUnsafe(yield* networks.getByName(network).rules());
-          if (request.method === "DELETE") {
-            const removed = yield* networks.getByName(network).distrust(url.searchParams.get("issuer") ?? "", url.searchParams.get("subject") ?? "");
-            return removed ? HttpServerResponse.empty({ status: 204 }) : text(404, "No such rule");
-          }
-          return text(405, "Use POST, GET or DELETE");
-        }
-
-        if (route === "GET /v1/instances") {
-          if (!bearer(request, devToken)) return text(401, "Needs the dev token");
-          const network = url.searchParams.get("network") ?? "";
-          const selector = yield* Effect.result(selectorOf(url));
-          if (selector._tag === "Failure") return text(400, selector.failure.message);
-          const instances: ReadonlyArray<Instance> = yield* networks.getByName(network).instances(selector.success);
-          return HttpServerResponse.jsonUnsafe(instances);
-        }
-
-        return text(404, "Not found");
-      }),
+      fetch: routes.pipe(
+        // Plain text for paths the registry does not serve, as for every other refusal.
+        Effect.catchIf(
+          (error) => error.reason._tag === "RouteNotFound",
+          (error) =>
+            Effect.succeed(
+              new URL(error.request.url, "http://registry").pathname === "/v1/trust"
+                ? text(405, "Use POST, GET or DELETE")
+                : text(404, "Not found"),
+            ),
+        ),
+      ),
     };
   }),
 ) {}

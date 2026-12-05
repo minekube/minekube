@@ -6,7 +6,7 @@
  * every requirement must hold; `!=` and `notin` also match instances without the key; an empty selector
  * matches everything.
  */
-import { Data, Effect, Schema } from "effect";
+import { Data, Effect, Schema, SchemaIssue, SchemaTransformation } from "effect";
 
 export const Labels = Schema.Record(Schema.String, Schema.String).annotate({ identifier: "Labels" });
 export type Labels = typeof Labels.Type;
@@ -151,6 +151,17 @@ export const format = (selector: LabelSelector): string =>
 
 /** The value of label `key`: only the object's own keys, not `toString` and the rest every object has. */
 const label = (labels: Labels, key: string): string | undefined => (Object.hasOwn(labels, key) ? labels[key] : undefined);
+
+/** A selector in its text form, as `?selector=…` carries it: `parse` decodes it, `format` encodes it. */
+export const FromString = Schema.String.pipe(
+  Schema.decodeTo(
+    Schema.toType(LabelSelector),
+    SchemaTransformation.transformEffect({
+      decode: (text) => Effect.mapError(parse(text), (error) => new SchemaIssue.InvalidValue({ message: error.message })),
+      encode: (selector) => Effect.succeed(format(selector)),
+    }),
+  ),
+).annotate({ identifier: "LabelSelectorText" });
 
 /** Whether `labels` satisfy every requirement of `selector`. */
 export const matches =

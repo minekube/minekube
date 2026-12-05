@@ -10,7 +10,8 @@
     "./prelude": "./src/prelude.ts",
     "./testing": "./src/testing.ts",
     "./LabelSelector": "./src/LabelSelector.ts",
-    "./Registry": "./src/Registry.ts"
+    "./Registry": "./src/Registry.ts",
+    "./RegistryApi": "./src/RegistryApi.ts"
   },
   "dependencies": {
     "@minekube/runtime": "workspace:*",

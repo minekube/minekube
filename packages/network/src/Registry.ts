@@ -87,6 +87,9 @@ export const TrustRule = Schema.Struct({
 }).annotate({ identifier: "TrustRule" });
 export type TrustRule = typeof TrustRule.Type;
 
+/** `GET /v1/trust?network=…` (with a dev token): a network's rules. */
+export const TrustRules = Schema.Array(TrustRule).annotate({ identifier: "TrustRules" });
+
 /** `POST /v1/trust` (with a dev token, for now in place of a login): adds or replaces a rule of `network`. */
 export const TrustRequest = Schema.Struct({ network: NetworkName, rule: TrustRule }).annotate({ identifier: "TrustRequest" });
 export type TrustRequest = typeof TrustRequest.Type;
@@ -94,6 +97,34 @@ export type TrustRequest = typeof TrustRequest.Type;
 /** `POST /v1/joins`, signed by the instance key: puts that key into `network` if a rule trusts `token`. */
 export const JoinRequest = Schema.Struct({ network: NetworkName, token: Schema.String }).annotate({ identifier: "JoinRequest" });
 export type JoinRequest = typeof JoinRequest.Type;
+
+// Every network is an OpenID Connect issuer at `<registry>/n/<network>`, for anyone: its key set holds its
+// instances' keys, which sign their own tokens.
+
+/** `GET /n/<network>/.well-known/openid-configuration`: tokens only, no sign-in, like a Kubernetes cluster's issuer. */
+export const OpenIdConfiguration = Schema.Struct({
+  issuer: Schema.String,
+  jwks_uri: Schema.String,
+  response_types_supported: Schema.Array(Schema.String),
+  subject_types_supported: Schema.Array(Schema.String),
+  id_token_signing_alg_values_supported: Schema.Array(Schema.String),
+}).annotate({ identifier: "OpenIdConfiguration" });
+export type OpenIdConfiguration = typeof OpenIdConfiguration.Type;
+
+/** An instance's key in its network's key set: the id is the Ed25519 public key (`x`), and also the `kid`. */
+export const MemberKey = Schema.Struct({
+  kty: Schema.Literal("OKP"),
+  crv: Schema.Literal("Ed25519"),
+  x: Schema.String,
+  kid: InstanceId,
+  alg: Schema.Literal("EdDSA"),
+  use: Schema.Literal("sig"),
+}).annotate({ identifier: "MemberKey" });
+export type MemberKey = typeof MemberKey.Type;
+
+/** `GET /n/<network>/jwks`: the keys of the network's instances. */
+export const MemberKeys = Schema.Struct({ keys: Schema.Array(MemberKey) }).annotate({ identifier: "MemberKeys" });
+export type MemberKeys = typeof MemberKeys.Type;
 
 // The control channel: a WebSocket from the connector to `GET /v1/connect`. The connector proves its key on
 // every request (`proofHeaders`); select and peers are plain signed requests (`GET /v1/select`, `/v1/peers`).

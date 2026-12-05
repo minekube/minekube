@@ -1,7 +1,10 @@
-import { Claimed, Instances, TrustRule } from "@minekube/network/Registry";
-import { Config, Console, Data, Effect, FileSystem, Path, Redacted, Schedule, Schema, Stream } from "effect";
+import * as LabelSelector from "@minekube/network/LabelSelector";
+import { TrustRule } from "@minekube/network/Registry";
+import { BadRequest, Forbidden, NotFound, type Refusal, RegistryApi, Unauthorized } from "@minekube/network/RegistryApi";
+import { Config, Console, Data, Effect, FileSystem, Option, Path, Redacted, Schedule, Schema, Stream } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientRequest } from "effect/http";
+import { HttpApiClient } from "effect/http-api";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { checkout, home } from "./installation.ts";
 
@@ -29,14 +32,25 @@ const registryFlag = Flag.String("registry").pipe(
 
 const networkFlag = Flag.String("network").pipe(Flag.withDescription("The network's name, as in <network>.minekube.net."));
 
-/** Sends `request` with the dev token; the body as `decode` reads it, or why the registry refused. */
-const send = <A>(request: HttpClientRequest.HttpClientRequest, decode: (response: HttpClientResponse.HttpClientResponse) => Effect.Effect<A, unknown>) =>
-  Effect.gen(function* () {
-    const token = yield* devToken;
-    const response = yield* (yield* HttpClient.HttpClient).execute(HttpClientRequest.bearerToken(request, Redacted.value(token)));
-    if (response.status >= 300) return yield* new RegistryRefused({ status: response.status, reason: yield* response.text });
-    return yield* decode(response);
-  });
+/** The registry's API at `registry`, with the dev token. */
+const api = (registry: string) =>
+  Effect.flatMap(devToken, (token) =>
+    HttpApiClient.make(RegistryApi, {
+      baseUrl: registry,
+      transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(token)),
+    }));
+
+const isRefusal = (error: unknown): error is Refusal =>
+  error instanceof BadRequest || error instanceof Unauthorized || error instanceof Forbidden || error instanceof NotFound;
+const statuses = { BadRequest: 400, Unauthorized: 401, Forbidden: 403, NotFound: 404 } as const;
+
+/** Why the registry refused, with its status. */
+const refused = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.mapError(effect, (error) => (isRefusal(error) ? new RegistryRefused({ status: statuses[error._tag], reason: error.reason }) : error));
+
+/** A selector given on the command line, read here so a typo fails before the registry is asked. */
+const selectorOf = (selector: Option.Option<string>) =>
+  Option.match(selector, { onNone: () => Effect.succeed({}), onSome: (text) => Effect.map(LabelSelector.parse(text), (parsed) => ({ selector: parsed })) });
 
 export const claimCommand = Command.make("claim", {
   code: Argument.String("code").pipe(Argument.withDescription("The code the instance logs while it belongs to no network.")),
@@ -44,8 +58,7 @@ export const claimCommand = Command.make("claim", {
   registry: registryFlag,
 }, ({ code, network, registry }) =>
   Effect.gen(function* () {
-    const request = HttpClientRequest.post(`${registry}/v1/claims`).pipe(HttpClientRequest.bodyJsonUnsafe({ code: code.toUpperCase(), network }));
-    const claimed = yield* send(request, HttpClientResponse.schemaBodyJson(Claimed));
+    const claimed = yield* refused(Effect.flatMap(api(registry), (registry) => registry.dev.claim({ payload: { code: code.toUpperCase(), network } })));
     yield* Console.log(`${claimed.id} is in ${claimed.network} now`);
   })
 ).pipe(Command.withDescription("Add a new instance to a network with the code it logs. With MINEKUBE_DEV_TOKEN, by default the local registry's."));
@@ -60,10 +73,8 @@ export const instancesCommand = Command.make("instances", {
   registry: registryFlag,
 }, ({ network, selector, registry }) =>
   Effect.gen(function* () {
-    const request = HttpClientRequest.get(`${registry}/v1/instances`).pipe(
-      HttpClientRequest.setUrlParams({ network, ...(selector._tag === "Some" ? { selector: selector.value } : {}) }),
-    );
-    const instances = yield* send(request, HttpClientResponse.schemaBodyJson(Instances));
+    const query = { network, ...(yield* selectorOf(selector)) };
+    const instances = yield* refused(Effect.flatMap(api(registry), (registry) => registry.dev.instances({ query })));
     if (instances.length === 0) return yield* Console.log(`No instances in ${network}${selector._tag === "Some" ? ` match ${selector.value}` : ""}`);
     for (const instance of instances) {
       const load = `${instance.load.players}/${instance.load.maxPlayers === 0 ? "-" : instance.load.maxPlayers}`;
@@ -92,15 +103,14 @@ const addTrust = Command.make("add", {
     const fs = yield* FileSystem.FileSystem;
     const keys = jwks._tag === "Some" ? { jwks: yield* Schema.decodeUnknownEffect(Schema.fromJsonString(TrustRule.fields.jwks))(yield* fs.readFileString(jwks.value)) } : {};
     const rule = { issuer, audience, subject, match: prefix ? "prefix" : "exact", ...keys } satisfies TrustRule;
-    yield* send(HttpClientRequest.post(`${registry}/v1/trust`).pipe(HttpClientRequest.bodyJsonUnsafe({ network, rule })), () => Effect.void);
+    yield* refused(Effect.flatMap(api(registry), (registry) => registry.dev.trust({ payload: { network, rule } })));
     yield* Console.log(`${network} lets in servers with a token of ${issuer} for ${audience} whose subject ${prefix ? "starts with" : "is"} ${subject}`);
   })
 ).pipe(Command.withDescription("Let servers join a network with a token their environment gives them (a cluster's service account, a CI job), instead of a claim code."));
 
 const listTrust = Command.make("list", { network: networkFlag, registry: registryFlag }, ({ network, registry }) =>
   Effect.gen(function* () {
-    const request = HttpClientRequest.get(`${registry}/v1/trust`).pipe(HttpClientRequest.setUrlParams({ network }));
-    const rules = yield* send(request, HttpClientResponse.schemaBodyJson(Schema.Array(TrustRule)));
+    const rules = yield* refused(Effect.flatMap(api(registry), (registry) => registry.dev.rules({ query: { network } })));
     if (rules.length === 0) return yield* Console.log(`${network} trusts no token issuer`);
     for (const rule of rules) {
       const keys = rule.jwks === undefined ? "keys by discovery" : `${rule.jwks.keys.length === 1 ? "1 key" : `${rule.jwks.keys.length} keys`} given`;
@@ -111,8 +121,7 @@ const listTrust = Command.make("list", { network: networkFlag, registry: registr
 
 const removeTrust = Command.make("remove", { network: networkFlag, issuer: issuerFlag, subject: subjectFlag, registry: registryFlag }, ({ network, issuer, subject, registry }) =>
   Effect.gen(function* () {
-    const request = HttpClientRequest.delete(`${registry}/v1/trust`).pipe(HttpClientRequest.setUrlParams({ network, issuer, subject }));
-    yield* send(request, () => Effect.void);
+    yield* refused(Effect.flatMap(api(registry), (registry) => registry.dev.distrust({ query: { network, issuer, subject } })));
     yield* Console.log(`${network} no longer trusts ${issuer} for ${subject}`);
   })
 ).pipe(Command.withDescription("Stop trusting a token issuer for a subject. Servers already in the network stay."));
@@ -124,8 +133,8 @@ export const trustCommand = Command.make("trust").pipe(
 
 /** Puts the key `id` into `network` without a code, as only the holder of the dev token may. */
 export const admit = Effect.fn("admit")(function* (registry: string, id: string, network: string) {
-  const request = HttpClientRequest.post(`${registry}/v1/admissions`).pipe(HttpClientRequest.bodyJsonUnsafe({ id, network }));
-  return yield* send(request, HttpClientResponse.schemaBodyJson(Claimed));
+  const client = yield* api(registry);
+  return yield* refused(client.dev.admit({ payload: { id, network } }));
 });
 
 const hex = (bytes: Uint8Array) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");

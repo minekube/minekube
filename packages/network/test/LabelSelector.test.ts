@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Result } from "effect";
+import { Effect, Result, Schema } from "effect";
 import * as LabelSelector from "../src/LabelSelector.ts";
 
 const parse = (text: string) => Effect.runSync(LabelSelector.parse(text));
@@ -95,4 +95,11 @@ test("keys that name what every object has are labels like any other", () => {
   const proto = LabelSelector.matches({ matchLabels: JSON.parse('{"__proto__": "a"}') });
   expect(proto({})).toBe(false);
   expect(proto(JSON.parse('{"__proto__": "a"}'))).toBe(true);
+});
+
+test("the text form as a schema, as `?selector=…` carries it", () => {
+  const decode = Schema.decodeUnknownSync(LabelSelector.FromString);
+  expect(decode("stage=lobby,game in (a,b)")).toEqual(parse("stage=lobby,game in (a,b)"));
+  expect(() => decode("a in")).toThrow('expected "(" after "in"');
+  expect(Schema.encodeSync(LabelSelector.FromString)(parse("stage=lobby,!draining"))).toBe("stage=lobby,!draining");
 });

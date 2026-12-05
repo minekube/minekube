@@ -1,4 +1,4 @@
-import type { TrustRule } from "@minekube/network/Registry";
+import type { MemberKey, OpenIdConfiguration, TrustRule } from "@minekube/network/Registry";
 import { Data, Effect, Layer, Schema } from "effect";
 import { SecureRandom, Signature } from "effect/crypto";
 import { Base64Url } from "effect/encoding";
@@ -13,7 +13,7 @@ import { JoseError, Jwks, Jwt } from "effect/jose";
 export const issuerOf = (origin: string, network: string) => `${origin}/n/${network}`;
 
 /** The discovery document of a network's issuer: tokens only, no sign-in, like a Kubernetes cluster's issuer. */
-export const discovery = (issuer: string) => ({
+export const discovery = (issuer: string): OpenIdConfiguration => ({
   issuer,
   jwks_uri: `${issuer}/jwks`,
   response_types_supported: ["id_token"],
@@ -24,7 +24,7 @@ export const discovery = (issuer: string) => ({
 const bytes = (hex: string) => Uint8Array.from(hex.match(/../g) ?? [], (pair) => Number.parseInt(pair, 16));
 
 /** An instance's key in its network's key set: the id is the Ed25519 public key, and also the `kid`. */
-export const memberKey = (id: string) => ({ kty: "OKP", crv: "Ed25519", x: Base64Url.encode(bytes(id)), kid: id, alg: "EdDSA", use: "sig" });
+export const memberKey = (id: string): MemberKey => ({ kty: "OKP", crv: "Ed25519", x: Base64Url.encode(bytes(id)), kid: id, alg: "EdDSA", use: "sig" });
 
 /** Whether `rule` covers a token's subject. */
 export const covers = (rule: TrustRule, subject: string) =>
@@ -65,7 +65,8 @@ const why = (error: JoseError.JoseError | Schema.SchemaError) => {
   }
 };
 
-const OpenIdConfiguration = Schema.Struct({ issuer: Schema.String, jwks_uri: Schema.String });
+// What the registry needs of a foreign issuer's discovery document.
+const ForeignConfiguration = Schema.Struct({ issuer: Schema.String, jwks_uri: Schema.String });
 
 /** The issuer's key set through its discovery document. The issuer comes from a trust rule, never from the token alone. */
 const remoteKeys = (issuer: string) =>
@@ -74,7 +75,7 @@ const remoteKeys = (issuer: string) =>
       if (!issuer.startsWith("https://")) return yield* new Untrusted({ reason: `the issuer ${issuer} is not HTTPS; give the rule its key set` });
       const client = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
       const found = yield* client.get(`${issuer.replace(/\/$/, "")}/.well-known/openid-configuration`).pipe(
-        Effect.flatMap(HttpClientResponse.schemaBodyJson(OpenIdConfiguration)),
+        Effect.flatMap(HttpClientResponse.schemaBodyJson(ForeignConfiguration)),
         Effect.mapError(() => new Untrusted({ reason: `the issuer ${issuer} has no readable OpenID configuration` })),
       );
       if (found.issuer !== issuer) return yield* new Untrusted({ reason: `the issuer ${issuer} names itself ${found.issuer}` });
