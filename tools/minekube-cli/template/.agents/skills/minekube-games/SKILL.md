@@ -1,6 +1,6 @@
 ---
 name: minekube-games
-description: Build, test, and debug a Minekube game, Minecraft gameplay written in TypeScript with Effect UI against the Paper server's own API, hot-reloaded on a running server, recorded, and replayable. Use when creating or changing the game's rules, its Paper events and Commands, its tests or recordings, or when finding out why the game behaves as it does on the dev server.
+description: Build, test, and debug a Minekube game or network, Minecraft gameplay and proxy behavior written in TypeScript with Effect UI against the Paper server's or the Velocity proxy's own API, hot-reloaded while players stay connected, recorded, and replayable. Use when creating or changing the game's or the network's rules, its Paper or Velocity events and Commands, its tests or recordings, or when finding out why it behaves as it does on the dev server or dev network.
 ---
 
 # Minekube games
@@ -23,7 +23,9 @@ Your game is TypeScript and Effect UI that runs inside a Paper server. The Minek
 | `src/game.ts` | the server half: Paper events to messages, Command implementations, `export default Game.make(...)` |
 | `src/<Name>.test.ts` | Stories and recording replays |
 | `recordings/*.ndjson` | real sessions from the server, replayed by the tests |
-| `vendor/` | the Minekube SDK packages (`@minekube/games`, `@minekube/paper`); don't edit |
+| `network/<Name>.ts`, `network/velocity.ts`, `network/<Name>.test.ts` | a network bundle for the Velocity proxy, built the same way ([developing a network](references/network.md)) |
+| `recordings/network/*.ndjson` | real sessions from the proxy, replayed by the network's tests |
+| `vendor/` | the Minekube SDK packages (`@minekube/games` and `@minekube/paper` for a game, `@minekube/network` and `@minekube/velocity` for a network); don't edit |
 
 ## Workflow
 
@@ -40,3 +42,4 @@ Your game is TypeScript and Effect UI that runs inside a Paper server. The Minek
 - [references/paper-api.md](references/paper-api.md): calling Paper from TypeScript: classes, events, null, numbers, collections, exceptions and resources (`Jvm`), generated Schemas, threads, timers, available globals.
 - [references/testing.md](references/testing.md): Stories, `explore`, recordings and replays, devtools and MCP.
 - [references/dev-loop.md](references/dev-loop.md): the commands, the server log, and what each runtime message means.
+- [references/network.md](references/network.md): developing a network: the dev network (`mk server --network`) and its ports, how a save swaps the bundle, `Network.command`, `Network.event` and its `result`, threads.
