@@ -474,7 +474,7 @@ Speicher und Startzeit von `workerd` sind ein Versuch (siehe unten); die rund 35
 > **Simpel:** `mk publish` an das ganze Netzwerk, Soll-Zustand im Durable Object.
 > **Ideal:** Selektoren, Canary, automatisches Zurückrollen, Tauschzeitpunkt aus dem Bundle.
 
-Alles außer nativen Releases ist eine [Revision an einen Selektor](#revision-alles-was-ausgerollt-wird). Nichts davon ist gebaut; `mk dev` tauscht heute nur lokal.
+Alles außer nativen Releases ist eine [Revision an einen Selektor](#revision-alles-was-ausgerollt-wird). Gebaut ist der einfache Weg: `mk publish -l …` lädt die Bundles eines Projekts als Revision hoch (in R2, pro Netzwerk unter ihrem SHA-256), das `Network`-Objekt hält die Zuweisungen von Selektor zu Revision und sagt jeder Instanz über den Kontrollkanal, welche Bundles sie laufen lässt (`Bundles`, bei jedem `Hello` und jeder Zuweisung). Ihr Connector holt fehlende Bundles signiert von der Registry, prüft den Hash und legt sie in den Ordner der Runtime, die tauscht wie bei `mk dev`. Zurückrollen ist `mk publish --revision`. Offen: eine Zuweisung entfernen, Canary mit Anteil und automatischem Stopp, der Tauschzeitpunkt aus dem Bundle, `mk dev` gegen einen Server im Netzwerk.
 
 | Was | Wer | Wie |
 |---|---|---|

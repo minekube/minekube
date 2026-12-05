@@ -87,6 +87,7 @@ async fn start_connector(bridge: Arc<Bridge>, scratch: &std::path::Path, name: &
         // Unused: the connector shares the relay's in-memory directory.
         directory: DirectoryConfig::File(scratch.join("unused.json")),
         servers: Default::default(),
+        bundles: None,
         platform: "test".into(),
         version: "0".into(),
     };

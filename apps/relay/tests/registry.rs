@@ -107,8 +107,10 @@ async fn joining(
         labels: pairs(labels),
         directory: DirectoryConfig::Registry(registry.url.clone()),
         servers: pairs(servers),
-        platform: "test".into(),
+        // As a Paper server, so the network's game bundles are its own.
+        platform: "paper".into(),
         version: "1".into(),
+        bundles: Some(dir.join(format!("{name}-bundles"))),
     };
     let connector = Arc::new(Connector::start(config, bridge.clone()).await.unwrap());
     bridge.connector.set(connector.clone()).map_err(|_| ()).unwrap();
@@ -216,7 +218,7 @@ async fn admits_relays_and_its_network_only() {
     .await;
     let entry: &Instance = &route.instances[0];
     assert_eq!((route.instances.len(), entry.id.as_str()), (1, server.id().to_string().as_str()));
-    assert_eq!(entry.labels.get("minekube.com/platform").map(String::as_str), Some("test"));
+    assert_eq!(entry.labels.get("minekube.com/platform").map(String::as_str), Some("paper"));
     assert_eq!(entry.labels.get("minekube.com/region").map(String::as_str), Some("test"));
 
     // A player through the relay reaches the server, which trusts the relay's word on the address.
@@ -554,4 +556,89 @@ async fn joins_with_a_token_a_trust_rule_covers() {
     let (late, _) = joining(&dir, "late", &registry, &relay, &[], &[], join("late", "repo:acme/game", "minekube")).await;
     eventually("a claim code", async || late.claim_code()).await;
     assert_eq!(late.network(), None);
+}
+
+/// A relay that only announces itself, for tests that need no players.
+async fn quiet_relay(dir: &std::path::Path, registry: &Registry) -> Relay {
+    let client = Arc::new(registry::RelayClient::new(registry.url.parse().unwrap(), registry.relay_token.clone(), None));
+    let relay_listen = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    Relay::start(relay::Config {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        relay_listen,
+        relay_url: None,
+        key: dir.join("relay.key"),
+        directory: client,
+        domain: "localhost".into(),
+        default_network: None,
+        tls: None,
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn instances_run_the_bundles_their_network_publishes() {
+    let Some(registry) = Registry::from_env() else {
+        eprintln!("skipped: no MINEKUBE_REGISTRY");
+        return;
+    };
+    let dir = scratch("registry-publish");
+    let network = format!("publish-{}", std::process::id());
+    let relay = quiet_relay(&dir, &registry).await;
+    let ((stable, _), (canary, _)) = tokio::join!(
+        instance(&dir, "stable", &registry, &relay, &[], &[]),
+        instance(&dir, "canary", &registry, &relay, &[("channel", "canary")], &[]),
+    );
+    claim(&registry, &stable, &network).await;
+    claim(&registry, &canary, &network).await;
+
+    let publish = async |selector: &str, body: serde_json::Value| -> serde_json::Value {
+        let mut request = serde_json::json!({ "network": network, "selector": selector });
+        request.as_object_mut().unwrap().extend(body.as_object().unwrap().clone());
+        let response = registry
+            .http
+            .post(format!("{}/v1/revisions", registry.url))
+            .bearer_auth(registry.admin())
+            .json(&request)
+            .send()
+            .await
+            .unwrap();
+        assert!(response.status().is_success(), "{}", response.text().await.unwrap());
+        response.json().await.unwrap()
+    };
+    let bundle = |source: &str| {
+        serde_json::json!({ "bundles": [
+        { "name": "game", "platform": "paper", "source": source },
+        { "name": "lobby", "platform": "velocity", "source": "proxy only" },
+    ] })
+    };
+    let installed = |instance: &str| std::fs::read_to_string(dir.join(format!("{instance}-bundles/game.js"))).ok();
+    let waits_for = async |instance: &str, source: &str| {
+        eventually(&format!("{instance} running {source}"), async || {
+            (installed(instance).as_deref() == Some(source)).then_some(())
+        })
+        .await;
+    };
+
+    // Everyone, then a newer one for the canary only; a Paper server takes no Velocity bundle.
+    let first = publish("", bundle("export default 1")).await;
+    waits_for("stable", "export default 1").await;
+    waits_for("canary", "export default 1").await;
+    assert!(!dir.join("stable-bundles/lobby.js").exists());
+    publish("channel=canary", bundle("export default 2")).await;
+    waits_for("canary", "export default 2").await;
+    assert_eq!(installed("stable").as_deref(), Some("export default 1"));
+
+    // Rolling back: the canary runs the first revision again.
+    publish("channel=canary", serde_json::json!({ "revision": first["id"] })).await;
+    waits_for("canary", "export default 1").await;
+
+    // A member reads only its own network's bundles.
+    let digest = first["bundles"][0]["digest"].as_str().unwrap().to_owned();
+    let outsider = key::load_or_create(&dir.join("outsider.key")).unwrap();
+    let mut request = registry.http.get(format!("{}/v1/bundles/{digest}", registry.url));
+    for (name, value) in registry::proof(&outsider) {
+        request = request.header(name, value);
+    }
+    assert_eq!(registry.status(request).await, 403);
 }

@@ -156,6 +156,9 @@ fn heard(shared: &Shared, message: FromRegistry) {
             *shared.claim.lock().expect("claim lock") = Some(code);
         }
         FromRegistry::Joined { network } => info!(network = %*network, "claimed into network"),
+        FromRegistry::Bundles { bundles } => {
+            shared.bundles.send_replace(Some(bundles));
+        }
         FromRegistry::Welcome { network } => {
             info!(network = %*network, "in network");
             shared.claim.lock().expect("claim lock").take();

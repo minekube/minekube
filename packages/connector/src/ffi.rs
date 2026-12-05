@@ -164,6 +164,11 @@ pub unsafe extern "C" fn mk_start(
         let mut config = config.within(std::path::Path::new(directory));
         config.platform = text(platform, platform_len, "platform")?;
         config.version = text(version, version_len, "version")?;
+        let bundles = config
+            .bundles
+            .take()
+            .unwrap_or_else(|| (if config.platform == "paper" { "games" } else { "bundles" }).into());
+        config.bundles = Some(std::path::Path::new(directory).join(bundles));
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .thread_name("minekube-connector")

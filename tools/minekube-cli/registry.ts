@@ -38,10 +38,10 @@ export const registryFlag = Flag.String("registry").pipe(
   Flag.withDescription("The registry's URL; or MINEKUBE_REGISTRY."),
 );
 
-const networkFlag = Flag.String("network").pipe(Flag.withDescription("The network's name, as in <network>.minekube.net."));
+export const networkFlag = Flag.String("network").pipe(Flag.withDescription("The network's name, as in <network>.minekube.net."));
 
 /** The registry's API at `registry`, as an admin or the owner of networks. */
-const api = (registry: string) =>
+export const api = (registry: string) =>
   Effect.flatMap(managerToken(registry), (token) =>
     HttpApiClient.make(RegistryApi, {
       baseUrl: registry,
@@ -57,7 +57,7 @@ export const refused = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.mapError(effect, (error) => (isRefusal(error) ? new RegistryRefused({ status: statuses[error._tag], reason: error.reason }) : error));
 
 /** A selector given on the command line, read here so a typo fails before the registry is asked. */
-const selectorOf = (selector: Option.Option<string>) =>
+export const selectorOf = (selector: Option.Option<string>) =>
   Option.match(selector, { onNone: () => Effect.succeed({}), onSome: (text) => Effect.map(LabelSelector.parse(text), (parsed) => ({ selector: parsed })) });
 
 export const claimCommand = Command.make("claim", {

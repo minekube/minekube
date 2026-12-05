@@ -17,11 +17,11 @@ Die User Stories der ersten Version stehen in [docs/minekube-games.md](docs/mine
 2. **`mk` außerhalb des Monorepos.** Erledigt bis auf das Dev-Netzwerk: `mk server --network`, `relay` und `registry` brauchen das Relay-Programm je Plattform und die Registry (workerd) in der Verteilung.
 3. **Production.** Staging läuft. Offen: die Domain für Netzwerke in Prod (`*.minekube.net` zeigt heute auf Fly.io, also auf Connect), dann die Stage `prod`.
 4. **Konten per Minecraft-Join.** Gebaut und auf Staging: eigene Lösung in Effect (`docs/network.md`, „Konten“), Codes vom Login-Server, `mk login`, `logout`, `whoami`, Netzwerke mit Besitzern (`mk network create`, `list`; `claim`, `trust`, `instances` als Besitzer). Offen: der Hub gibt Spielern den Code (braucht HTTP aus Games, siehe unten), Tokens für CI per GitHub-OIDC statt fester Schlüssel, Anmeldung im Web.
-5. **Ein lokaler Dev-Server mit öffentlicher Adresse** über das Relay, ohne offenen Port. Braucht A4.
+5. **Ein lokaler Dev-Server mit öffentlicher Adresse** über das Relay, ohne offenen Port: `mk server --join <netzwerk>`. Gebaut; ein Join mit echtem Client steht aus.
 
 ### B. Von lokal nach Production (Story 3)
 
-6. **Revisionen über die Registry.** Bundle mit Hash in R2, Zuweisung an einen Selektor im Durable Object, Auslieferung über den Kontrollkanal des Connectors, Installation wie bei `mk dev`. Daraus werden zwei Befehle: `mk dev` gegen einen Server im Netzwerk (Entwicklungs-Revisionen bei jedem Speichern) und `mk publish -l …` (feste Revision, Rollback durch erneutes Zuweisen).
+6. **Revisionen über die Registry.** Gebaut: `mk publish [-l selektor]`, `mk revisions`, Rollback mit `--revision`; Bundles in R2, Zuweisungen im `Network`-Objekt, Auslieferung über den Kontrollkanal, der Connector installiert wie `mk dev`. Offen: Zuweisung entfernen, Canary mit Anteil, `mk dev` gegen einen Server im Netzwerk (Entwicklungs-Revisionen bei jedem Speichern).
 7. **Server, die selbst beitreten.** Gebaut und auf Staging im Einsatz (der Hub). Offen: Labels aus Regel und Umgebung (`game=parkour` für `mk publish`), Rechte für `mk trust` (kommt mit A4), Instanz-Tokens im SDK signieren, Schlüssel des Netzwerks.
 8. **Akua-Paket mit der Minekube-Runtime.** `akua-paper-server/` im Skill (`references/production.md`) nutzt noch das Connect-Plugin und `<endpoint>.play.minekube.net`. Umstellen auf das Image `ghcr.io/minekube/minekube-paper`, Beitritt per Token und Labels; `infra/src/Hub.ts` zeigt, wie ein Server damit läuft. Das Hosting-Kapitel der Docs zeigt es.
 

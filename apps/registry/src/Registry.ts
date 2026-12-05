@@ -1,6 +1,9 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as LabelSelector from "@minekube/network/LabelSelector";
 import {
+  type Assignment,
+  type Bundle,
+  type BundleSource,
   FromConnector,
   FromRegistry,
   proof,
@@ -10,6 +13,7 @@ import {
   type Player,
   RelayInfo,
   reservedNetworks,
+  type Revision,
   type Route,
   type Session,
   type TrustRule,
@@ -40,6 +44,7 @@ import { HttpApiBuilder, HttpApiMiddleware } from "effect/http-api";
 import * as Accounts from "./Accounts.ts";
 import * as Identity from "./Identity.ts";
 import * as Instances from "./Instances.ts";
+import * as Revisions from "./Revisions.ts";
 
 // The registry: which instance belongs to which network, and how to reach the instances of a network.
 // See docs/connector.md. The Worker holds no state and checks who is asking; each Durable Object owns its
@@ -48,6 +53,18 @@ import * as Instances from "./Instances.ts";
 const encodeMessage = Schema.encodeSync(Schema.fromJsonString(FromRegistry));
 const decodeMessage = Schema.decodeUnknownEffect(Schema.fromJsonString(FromConnector));
 const send = (socket: Cloudflare.WebSocket, message: FromRegistry) => socket.send(encodeMessage(message));
+
+/**
+ * The bundles of every network's revisions, content-addressed per network (`bundleKey`): an instance reads only its
+ * own network's, and a bundle uploaded again is stored once.
+ */
+export const BundleBucket = Cloudflare.R2.Bucket("Bundles");
+
+/** Where a bundle of `network` with `digest` lies in `BundleBucket`. */
+const bundleKey = (network: string, digest: string) => `networks/${network}/bundles/${digest}`;
+
+/** The largest bundle `mk publish` uploads. */
+const maxBundleBytes = 25 * 1024 * 1024;
 
 /** How long a claim code is good for; a new one follows. */
 const codeLifetime = 15 * 60_000;
@@ -199,6 +216,27 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         return [...stored.values()].map((instance) => Instances.view(instance, connected.has(instance.id), now, relays));
       });
 
+      /** Which revision runs where, and those revisions. */
+      const assigned = Effect.gen(function* () {
+        const assignments = [...(yield* storage.list<Assignment>({ prefix: "assignment:" })).values()];
+        const revisions = new Map<string, Revision>();
+        for (const { revision } of assignments) {
+          const stored = revisions.has(revision) ? undefined : yield* storage.get<Revision>(`revision:${revision}`);
+          if (stored !== undefined) revisions.set(revision, stored);
+        }
+        return { assignments, revisions };
+      });
+
+      /** Tells the instance on `socket` which bundles it runs, by the labels it said hello with. */
+      const offer = Effect.fn(function* (socket: Cloudflare.WebSocket, current: Effect.Success<typeof assigned>) {
+        const id = socket.deserializeAttachment<string>();
+        const stored = id === null ? undefined : yield* storage.get<Instances.Stored>(`instance:${id}`);
+        if (stored === undefined) return;
+        const relays = (yield* storage.get<ReadonlyArray<RelayInfo>>("relays")) ?? [];
+        const { labels } = Instances.view(stored, true, Date.now(), relays);
+        yield* send(socket, { _tag: "Bundles", bundles: Revisions.desired(current.assignments, current.revisions, labels, stored.platform) });
+      });
+
       const received = Effect.fn(function* (socket: Cloudflare.WebSocket, text: string) {
         const id = socket.deserializeAttachment<string>();
         if (id === null) return;
@@ -208,6 +246,8 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         const seen = { load: message.load, addrs: message.addrs, seenAt: Date.now(), ...(message.relay === undefined ? {} : { relay: message.relay }) };
         if (message._tag === "Hello") {
           yield* storage.put(key, { id, labels: message.labels, platform: message.platform, version: message.version, ...seen } satisfies Instances.Stored);
+          // Hello says the labels and platform its bundles depend on.
+          yield* offer(socket, yield* assigned);
         } else if (earlier !== undefined) {
           const { relay: _, ...kept } = earlier;
           yield* storage.put(key, { ...kept, ...seen } satisfies Instances.Stored);
@@ -263,6 +303,36 @@ export class Network extends Cloudflare.DurableObject<Network>()(
             if (owner !== undefined || used > 0) return false;
             yield* storage.put("owner", player);
             return true;
+          }),
+
+        /**
+         * Assigns `revision` to `selector` (normalized), in place of the selector's previous one, and tells every
+         * connected instance what it runs now. A revision stored before keeps when it was made and by whom.
+         */
+        publish: (revision: Revision, selector: string, by: string) =>
+          Effect.gen(function* () {
+            const kept = (yield* storage.get<Revision>(`revision:${revision.id}`)) ?? revision;
+            yield* storage.put({
+              [`revision:${revision.id}`]: kept,
+              [`assignment:${selector}`]: { selector, revision: revision.id, at: Date.now(), by } satisfies Assignment,
+            });
+            const current = yield* assigned;
+            for (const socket of yield* state.getWebSockets()) yield* offer(socket, current);
+            return kept;
+          }),
+
+        /** A revision of the network, to assign again. */
+        revision: (id: string) => storage.get<Revision>(`revision:${id}`),
+
+        /** What runs where, and the latest revisions, newest first. */
+        revisions: () =>
+          Effect.gen(function* () {
+            const { assignments } = yield* assigned;
+            const revisions = [...(yield* storage.list<Revision>({ prefix: "revision:" })).values()];
+            return {
+              assignments: assignments.sort((a, b) => b.at - a.at),
+              revisions: revisions.sort((a, b) => b.createdAt - a.createdAt).slice(0, 50),
+            };
           }),
 
         /** The ids of the network's instances, which may open streams to each other. */
@@ -506,6 +576,7 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
     // One directory for everything; a stub per request, as the namespace exists only at runtime.
     const directory = () => directories.getByName("directory");
     const networks = yield* Network;
+    const bundles = yield* Cloudflare.R2.ReadWriteBucket(BundleBucket);
     const accountStores = yield* AccountStore;
     const accounts = () => accountStores.getByName("accounts");
     // Who runs relays and manages networks: issuers of short-lived tokens, never a static one. Without any, only
@@ -588,6 +659,13 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
             const caller = yield* Member;
             const instances = yield* networks.getByName(caller.network).members();
             return { relays: caller.relays.map((relay) => relay.id), instances };
+          }))
+        .handle("bundle", ({ params }) =>
+          Effect.gen(function* () {
+            const caller = yield* Member;
+            const object = yield* bundles.get(bundleKey(caller.network, params.digest)).pipe(Effect.orDie);
+            if (object === null) return yield* new NotFound({ reason: `No bundle ${params.digest} in ${caller.network}` });
+            return yield* object.text().pipe(Effect.orDie);
           })));
 
     const join = HttpApiBuilder.group(RegistryApi, "join", (handlers) =>
@@ -627,6 +705,23 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
       return manager;
     });
 
+    /** Stores new bundles of `network` (each once) and returns their revision, not yet assigned. */
+    const upload = Effect.fn(function* (network: string, sources: ReadonlyArray<BundleSource>, by: string) {
+      if (sources.length === 0) return yield* new BadRequest({ reason: "No bundles to publish" });
+      const names = new Set(sources.map(({ name, platform }) => `${platform} ${name}`));
+      if (names.size !== sources.length) return yield* new BadRequest({ reason: "Two bundles of one platform have the same name" });
+      const stored = yield* Effect.forEach(sources, ({ name, platform, source }) =>
+        Effect.gen(function* () {
+          const bytes = new TextEncoder().encode(source);
+          if (bytes.length > maxBundleBytes) return yield* new BadRequest({ reason: `${name} is larger than ${maxBundleBytes / 1024 / 1024} MB` });
+          const digest = yield* Revisions.digest(bytes);
+          const key = bundleKey(network, digest);
+          if ((yield* bundles.head(key).pipe(Effect.orDie)) === null) yield* bundles.put(key, bytes).pipe(Effect.orDie);
+          return { name, platform, digest } satisfies Bundle;
+        }));
+      return { id: yield* Revisions.id(stored), bundles: Revisions.sorted(stored), createdAt: Date.now(), by } satisfies Revision;
+    }, Effect.provide(webCrypto));
+
     const admin = HttpApiBuilder.group(RegistryApi, "admin", (handlers) =>
       handlers
         .handle("claim", ({ payload }) =>
@@ -659,7 +754,26 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
             yield* manage(query.network);
             const removed = yield* networks.getByName(query.network).distrust(query.issuer, query.subject);
             if (!removed) return yield* new NotFound({ reason: "No such rule" });
-          })));
+          }))
+        .handle("publish", ({ payload }) =>
+          Effect.gen(function* () {
+            const manager = yield* manage(payload.network);
+            const by = manager._tag === "Admin" ? "admin" : manager.player.name;
+            const selector = yield* Schema.decodeEffect(LabelSelector.FromString)(payload.selector).pipe(
+              Effect.mapError((error) => new BadRequest({ reason: `Invalid selector: ${error.message}` })),
+            );
+            const network = networks.getByName(payload.network);
+            const revision = yield* (payload.revision === undefined
+              ? upload(payload.network, payload.bundles ?? [], by)
+              : network.revision(payload.revision).pipe(
+                Effect.filterOrFail(
+                  (revision): revision is Revision => revision !== undefined,
+                  () => new NotFound({ reason: `${payload.network} has no revision ${payload.revision}` }),
+                ),
+              ));
+            return yield* network.publish(revision, LabelSelector.format(selector), by);
+          }))
+        .handle("revisions", ({ query }) => Effect.andThen(manage(query.network), networks.getByName(query.network).revisions())));
 
     const issuer = HttpApiBuilder.group(RegistryApi, "issuer", (handlers) =>
       handlers
@@ -728,5 +842,5 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
           )),
       ),
     };
-  }),
+  }).pipe(Effect.provide(Cloudflare.R2.ReadWriteBucketBinding)),
 ) {}

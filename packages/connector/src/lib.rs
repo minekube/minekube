@@ -7,6 +7,7 @@
 //!
 //! The JVM uses it through the C ABI in [`ffi`].
 
+pub mod bundles;
 mod control;
 pub mod dial;
 pub mod directory;
@@ -81,6 +82,11 @@ pub struct Config {
     /// backend. Each gets a loopback port ([`Connector::servers`]).
     #[serde(default)]
     pub servers: BTreeMap<String, String>,
+    /// Where the platform's runtime loads bundles from, relative to the data directory; the connector writes
+    /// the bundles the network assigns this instance there (`mk publish`). Set by the platform's side of the C
+    /// ABI unless the config gives it: `games` on Paper, `bundles` elsewhere. Without it, none are written.
+    #[serde(default)]
+    pub bundles: Option<PathBuf>,
 }
 
 fn default_key() -> PathBuf {
@@ -178,6 +184,8 @@ pub(crate) struct Shared {
     load: Mutex<Option<Load>>,
     peers: Mutex<KnownPeers>,
     pub pool: dial::Pool,
+    /// The bundles the network last assigned this instance (`Bundles`), for [`bundles::run`].
+    pub bundles: tokio::sync::watch::Sender<Option<Vec<connect_wire::registry::Bundle>>>,
 }
 
 impl Shared {
@@ -277,6 +285,7 @@ impl Connector {
             load: Mutex::default(),
             peers: Mutex::default(),
             pool: dial::Pool::new(endpoint.clone()),
+            bundles: tokio::sync::watch::Sender::new(None),
         });
         let mut tasks = vec![tokio::spawn(sessions::accept(endpoint.clone(), shared.clone())).abort_handle()];
         if let Some(url) = registry_url {
@@ -285,8 +294,20 @@ impl Connector {
                 platform: config.platform.clone(),
                 version: config.version.clone(),
             };
-            let control = control::run(url, endpoint.secret_key().clone(), endpoint.clone(), shared.clone(), about, config.join.clone());
+            let control = control::run(
+                url.clone(),
+                endpoint.secret_key().clone(),
+                endpoint.clone(),
+                shared.clone(),
+                about,
+                config.join.clone(),
+            );
             tasks.push(tokio::spawn(control).abort_handle());
+            if let Some(directory) = &config.bundles {
+                let registry = registry::InstanceClient::new(url.clone(), endpoint.secret_key().clone());
+                let installing = bundles::run(registry, directory.clone(), shared.bundles.subscribe());
+                tasks.push(tokio::spawn(installing).abort_handle());
+            }
         }
         let mut connector = Self {
             shared,

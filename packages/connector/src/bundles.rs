@@ -1,0 +1,181 @@
+//! Bundles the registry assigns this instance (`Bundles` on the control channel, from `mk publish`): fetched from
+//! the registry by digest, checked against it, and written into the folder the platform's runtime loads bundles
+//! from, which swaps each one in as it does for `mk dev`. The connector removes only bundles it wrote itself.
+
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+use anyhow::{Context, Result, bail};
+use connect_wire::registry::Bundle;
+use tokio::sync::watch;
+use tracing::{info, warn};
+
+use crate::registry::InstanceClient;
+
+/// The file that lists the bundles the connector wrote, by name.
+const PUBLISHED: &str = ".minekube-published.json";
+
+/// The SHA-256 of `bytes`, hex, as the registry addresses bundles.
+pub fn digest(bytes: &[u8]) -> String {
+    ring::digest::digest(&ring::digest::SHA256, bytes)
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// Keeps `directory` at the latest bundles `wanted` holds, for as long as the connector runs. A failed attempt
+/// is tried again with backoff, unless newer bundles come first.
+pub async fn run(registry: InstanceClient, directory: PathBuf, mut wanted: watch::Receiver<Option<Vec<Bundle>>>) {
+    while wanted.changed().await.is_ok() {
+        let mut backoff = Duration::from_secs(1);
+        loop {
+            let Some(bundles) = wanted.borrow_and_update().clone() else { break };
+            match sync(&registry, &directory, &bundles).await {
+                Ok(()) => break,
+                Err(error) => warn!("installing the network's bundles failed, again in {}s: {error:#}", backoff.as_secs()),
+            }
+            tokio::select! {
+                _ = tokio::time::sleep(backoff) => backoff = (backoff * 2).min(Duration::from_secs(60)),
+                changed = wanted.changed() => if changed.is_err() { return },
+            }
+        }
+    }
+}
+
+/// Writes each bundle that is missing or different, and removes those written before that are no longer wanted.
+pub async fn sync(registry: &InstanceClient, directory: &Path, bundles: &[Bundle]) -> Result<()> {
+    tokio::fs::create_dir_all(directory)
+        .await
+        .with_context(|| format!("creating {}", directory.display()))?;
+    let published = directory.join(PUBLISHED);
+    let before: BTreeSet<String> = match tokio::fs::read(&published).await {
+        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
+        Err(_) => BTreeSet::new(),
+    };
+    for bundle in bundles {
+        let name: &str = &bundle.name;
+        let wanted: &str = &bundle.digest;
+        let file = directory.join(format!("{name}.js"));
+        if tokio::fs::read(&file).await.is_ok_and(|bytes| digest(&bytes) == wanted) {
+            continue;
+        }
+        let bytes = registry.bundle(wanted).await?;
+        if digest(&bytes) != wanted {
+            bail!("the registry sent {name} with another digest than {wanted}");
+        }
+        write(directory, &format!("{name}.js"), &bytes).await?;
+        info!(bundle = name, revision = &wanted[..12], "installed the network's bundle");
+    }
+    let now: BTreeSet<String> = bundles.iter().map(|bundle| bundle.name.to_string()).collect();
+    for name in before.difference(&now) {
+        match tokio::fs::remove_file(directory.join(format!("{name}.js"))).await {
+            Ok(()) => info!(bundle = %name, "removed a bundle the network no longer assigns"),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error).with_context(|| format!("removing {name}.js")),
+        }
+    }
+    if now != before {
+        write(directory, PUBLISHED, &serde_json::to_vec(&now)?).await?;
+    }
+    Ok(())
+}
+
+/// Writes next to the final name, then renames, so the runtime never reads half a file.
+async fn write(directory: &Path, name: &str, bytes: &[u8]) -> Result<()> {
+    let temporary = directory.join(format!(".{name}.tmp"));
+    tokio::fs::write(&temporary, bytes)
+        .await
+        .with_context(|| format!("writing {}", temporary.display()))?;
+    tokio::fs::rename(&temporary, directory.join(name))
+        .await
+        .with_context(|| format!("installing {name}"))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    use iroh::SecretKey;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
+    use super::*;
+
+    /// A registry that answers every request with `body`, counting them.
+    async fn registry(body: &'static [u8]) -> (InstanceClient, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/", listener.local_addr().unwrap()).parse().unwrap();
+        let requests = Arc::new(AtomicUsize::new(0));
+        let counted = requests.clone();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                counted.fetch_add(1, Ordering::SeqCst);
+                let mut request = Vec::new();
+                let mut buffer = [0; 1024];
+                while !request.ends_with(b"\r\n\r\n") {
+                    let read = stream.read(&mut buffer).await.unwrap();
+                    if read == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buffer[..read]);
+                }
+                let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len());
+                stream.write_all(head.as_bytes()).await.unwrap();
+                stream.write_all(body).await.unwrap();
+            }
+        });
+        (InstanceClient::new(base, SecretKey::from_bytes(&[7; 32])), requests)
+    }
+
+    fn bundle(name: &str, digest: &str) -> Bundle {
+        serde_json::from_value(serde_json::json!({ "name": name, "platform": "paper", "digest": digest })).unwrap()
+    }
+
+    fn folder(name: &str) -> PathBuf {
+        let directory = std::env::temp_dir().join(format!("minekube-bundles-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        directory
+    }
+
+    #[tokio::test]
+    async fn installs_once_and_removes_only_what_it_wrote() {
+        const SOURCE: &[u8] = b"export default 1";
+        let (registry, requests) = registry(SOURCE).await;
+        let directory = folder("sync");
+        std::fs::write(directory.join("own.js"), "mine").unwrap();
+        let wanted = [bundle("bedwars", &digest(SOURCE))];
+
+        sync(&registry, &directory, &wanted).await.unwrap();
+        assert_eq!(std::fs::read(directory.join("bedwars.js")).unwrap(), SOURCE);
+        sync(&registry, &directory, &wanted).await.unwrap();
+        assert_eq!(requests.load(Ordering::SeqCst), 1, "an installed bundle is not fetched again");
+
+        sync(&registry, &directory, &[]).await.unwrap();
+        assert!(!directory.join("bedwars.js").exists());
+        assert_eq!(std::fs::read_to_string(directory.join("own.js")).unwrap(), "mine");
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[tokio::test]
+    async fn refuses_a_bundle_that_is_not_what_was_assigned() {
+        let (registry, _) = registry(b"something else").await;
+        let directory = folder("refuse");
+        let error = sync(&registry, &directory, &[bundle("bedwars", &digest(b"export default 1"))])
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("another digest"), "{error:#}");
+        assert!(!directory.join("bedwars.js").exists());
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+}

@@ -552,6 +552,7 @@ dependencies = [
  "futures-util",
  "iroh",
  "reqwest",
+ "ring",
  "rustls",
  "rustls-platform-verifier",
  "serde",

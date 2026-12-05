@@ -176,7 +176,27 @@ export const Joined = Schema.TaggedStruct("Joined", { network: NetworkName }).an
 /** The instance is in `network`. */
 export const Welcome = Schema.TaggedStruct("Welcome", { network: NetworkName }).annotate({ identifier: "Welcome" });
 
-export const FromRegistry = Schema.Union([Unclaimed, Joined, Welcome], { mode: "oneOf" }).annotate({ identifier: "FromRegistry" });
+// Revisions (docs/network.md, "Revision: alles, was ausgerollt wird"): `mk publish` uploads a project's bundles as
+// an immutable revision and assigns it to a label selector of its network. Every instance the selector picks gets
+// the revision's bundles for its platform, through its connector, which writes them where the runtime swaps them in.
+
+/** The SHA-256 of a bundle's bytes, hex: its address in the registry. */
+export const BundleDigest = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u)).annotate({ identifier: "BundleDigest" });
+
+/** A bundle's name: its file name without `.js` (a game's id, as `mk dev` installs it). */
+export const BundleName = Schema.String.check(Schema.isPattern(/^[a-z0-9]([-_a-z0-9]{0,62}[a-z0-9])?$/u)).annotate({ identifier: "BundleName" });
+
+/** Which runtime runs a bundle: `paper` (a game) or `velocity` (a network bundle). */
+export const BundlePlatform = Schema.Literals(["paper", "velocity"]).annotate({ identifier: "BundlePlatform" });
+
+/** A bundle of a revision. */
+export const Bundle = Schema.Struct({ name: BundleName, platform: BundlePlatform, digest: BundleDigest }).annotate({ identifier: "Bundle" });
+export type Bundle = typeof Bundle.Type;
+
+/** The bundles an instance should run, all of them: the connector removes those it wrote before and no longer gets. */
+export const Bundles = Schema.TaggedStruct("Bundles", { bundles: Schema.Array(Bundle) }).annotate({ identifier: "Bundles" });
+
+export const FromRegistry = Schema.Union([Unclaimed, Joined, Welcome, Bundles], { mode: "oneOf" }).annotate({ identifier: "FromRegistry" });
 export type FromRegistry = typeof FromRegistry.Type;
 
 /** `GET /v1/select?selector=…`: the online instances of the caller's network the selector picks. */
@@ -245,3 +265,45 @@ export type OwnedNetwork = typeof OwnedNetwork.Type;
 export const reservedNetworks: ReadonlySet<string> = new Set([
   "play", "hub", "registry", "relay", "relays", "www", "api", "app", "login", "auth", "admin", "minekube", "status", "docs", "mail", "default",
 ]);
+
+/** A bundle as `mk publish` uploads it. */
+export const BundleSource = Schema.Struct({ name: BundleName, platform: BundlePlatform, source: Schema.String }).annotate({ identifier: "BundleSource" });
+export type BundleSource = typeof BundleSource.Type;
+
+/**
+ * `POST /v1/revisions`: new bundles, or an earlier revision again (rolling back), for the instances of `network` the
+ * selector picks. The selector's previous revision gives way; other selectors keep theirs.
+ */
+export const PublishRequest = Schema.Struct({
+  network: NetworkName,
+  /** A label selector; empty for every instance. */
+  selector: Schema.String,
+  bundles: Schema.optionalKey(Schema.Array(BundleSource)),
+  revision: Schema.optionalKey(BundleDigest),
+}).annotate({ identifier: "PublishRequest" });
+export type PublishRequest = typeof PublishRequest.Type;
+
+/** Immutable bundles, addressed by the digest of their list. */
+export const Revision = Schema.Struct({
+  id: BundleDigest,
+  bundles: Schema.Array(Bundle),
+  /** Unix time in milliseconds of the first upload. */
+  createdAt: Schema.Int,
+  /** Who uploaded it: an account's name, or `admin`. */
+  by: Schema.String,
+}).annotate({ identifier: "Revision" });
+export type Revision = typeof Revision.Type;
+
+/** A revision a selector of the network runs. */
+export const Assignment = Schema.Struct({
+  selector: Schema.String,
+  revision: BundleDigest,
+  /** Unix time in milliseconds. */
+  at: Schema.Int,
+  by: Schema.String,
+}).annotate({ identifier: "Assignment" });
+export type Assignment = typeof Assignment.Type;
+
+/** `GET /v1/revisions?network=…`: what runs where, and the revisions there were, newest first. */
+export const Revisions = Schema.Struct({ assignments: Schema.Array(Assignment), revisions: Schema.Array(Revision) }).annotate({ identifier: "Revisions" });
+export type Revisions = typeof Revisions.Type;

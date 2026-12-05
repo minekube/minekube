@@ -116,6 +116,23 @@ impl InstanceClient {
         }
         read(request, path).await?.with_context(|| format!("the registry has no {path}"))
     }
+
+    /// A bundle of a revision assigned in this instance's network, by its digest (`GET /v1/bundles/:digest`).
+    pub async fn bundle(&self, digest: &str) -> Result<Vec<u8>> {
+        let mut request = self.http.get(url(&self.base, &format!("v1/bundles/{digest}"), &[])?);
+        for (name, value) in proof(&self.key) {
+            request = request.header(name, value);
+        }
+        let response = request.send().await.context("asking the registry for a bundle")?;
+        if !response.status().is_success() {
+            bail!(
+                "the registry refused bundle {digest}: {} {}",
+                response.status(),
+                response.text().await.unwrap_or_default()
+            );
+        }
+        Ok(response.bytes().await.context("reading a bundle")?.to_vec())
+    }
 }
 
 impl Directory for InstanceClient {

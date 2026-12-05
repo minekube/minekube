@@ -14,6 +14,7 @@ import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchem
 import * as LabelSelector from "./LabelSelector.ts";
 import {
   Admission,
+  BundleDigest,
   ClaimRequest,
   Claimed,
   Instances,
@@ -27,9 +28,12 @@ import {
   Peers,
   Player,
   proofHeaders,
+  PublishRequest,
   type RelayInfo,
   RelayInfo as RelayInfoSchema,
   RefreshRequest,
+  Revision,
+  Revisions,
   Route,
   Session,
   SessionRequest,
@@ -144,6 +148,12 @@ export class InstanceApi extends HttpApiGroup.make("instance")
   .add(HttpApiEndpoint.get("select", "/v1/select", { query: selector, success: Instances }))
   /** Who may open player streams to the caller. */
   .add(HttpApiEndpoint.get("peers", "/v1/peers", { success: Peers }))
+  /** A bundle of a revision assigned in the caller's network, by its digest (`Bundles` on the control channel). */
+  .add(HttpApiEndpoint.get("bundle", "/v1/bundles/:digest", {
+    params: { digest: BundleDigest },
+    success: Schema.String.pipe(HttpApiSchema.asText({ contentType: "text/javascript" })),
+    error: NotFoundText,
+  }))
   .middleware(NetworkMember) {}
 
 /** An instance shows a token another issuer gave it, and a trust rule of the network lets its key in. */
@@ -181,6 +191,9 @@ export class AdminApi extends HttpApiGroup.make("admin")
     success: HttpApiSchema.NoContent,
     error: [NotFoundText, ForbiddenText],
   }))
+  /** Assigns new bundles, or an earlier revision, to a selector of the network (`mk publish`). */
+  .add(HttpApiEndpoint.post("publish", "/v1/revisions", { payload: PublishRequest, success: Revision, error: [BadRequestText, NotFoundText, ForbiddenText] }))
+  .add(HttpApiEndpoint.get("revisions", "/v1/revisions", { query: network, success: Revisions, error: ForbiddenText }))
   .middleware(AdminToken) {}
 
 /** For Minekube's login servers: a one-time code for a player Mojang just authenticated there. */

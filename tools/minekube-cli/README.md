@@ -15,8 +15,6 @@ The CLI runs from a Minekube checkout or as a release. A release is the package 
 | SDK packages of `mk init` | packed into the project's `vendor/` | the distribution's tarball URLs |
 | `server --network`, `relay`, `registry` | built from the checkout | not yet |
 
-`server --join <network>` makes the dev server public in a network you own (`mk login`, `mk network create`): `mk` puts its key into the network, writes its `connector.json` with the registry and relay of `--registry` (`relay.<domain>` for `registry.<domain>`), and turns on online mode; players join `<network>.<domain>` without an open port. `server` without it makes it private again.
-
 `MINEKUBE_HOME` moves the home in both; `MINEKUBE_DIST` names the distribution (a release built with `--dist <url>` has it as its default). `--java` overrides the Java of `server` and `daemon`.
 
 ## Develop a game live
@@ -57,6 +55,20 @@ mk login --registry https://registry.staging.minekube.net   # or MINEKUBE_REGIST
 ```
 
 A Minecraft account is a Minekube account. Join the hub (`play.<domain>` for `registry.<domain>`) with Minecraft: Java Edition, click [Log in] in the chat, and give `login` the code it copies (or `--code`, for an agent). The code works once, for five minutes. The session lives in the home's `sessions.json` (mode 0600), one per registry: an access token for an hour, which `mk` refreshes as it needs, until 30 days without use or 90 days after the login. `whoami` shows the account, `logout` ends the session at the registry. See `docs/network.md`, "Konten".
+
+## Publish to a network
+
+```sh
+mk network create my-network                 # once, as your account
+mk server --join my-network                  # the dev server, public at my-network.<domain>
+mk publish --network my-network              # this project, to every instance
+mk publish --network my-network -l channel=canary
+mk revisions --network my-network            # what runs where; roll back with --revision <id>
+```
+
+`server --join <network>` makes the local dev server public in a network you own: `mk` puts its key into the network, writes its `connector.json` with the registry and its relay (`relay.<domain>` for `registry.<domain>`), and turns on online mode, as anyone can reach it then. Players join `<network>.<domain>` without an open port. `server` without it makes it private again.
+
+`publish` builds the project as `mk dev` does and uploads its bundles as a revision, which the selector's instances run from then on, each the bundles of its platform: the connector of each instance fetches them from the registry, checks them against their SHA-256, and writes them where its runtime swaps them in, players connected. A selector's next `publish` replaces its revision; where two selectors pick an instance, the later one wins for a bundle of the same name. A bundle the connector wrote that is no longer assigned is removed; bundles placed by hand stay. See `docs/network.md`, "Revision".
 
 ## Projects and checks
 
