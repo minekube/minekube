@@ -1,47 +1,110 @@
-# Minekube Games
+<div align="center">
 
-Build Minecraft games in TypeScript and Effect against the server's real API, and change them while you play. Start with the [runtime decision](docs/runtime.md) and the [Games vision](docs/minekube-games.md).
+# Minekube
 
-## In this repo
+**Program Minecraft servers and networks in TypeScript, against their real API, while players stay connected.**
 
-| Component | Purpose |
-|---|---|
-| [`apps/paper-runtime`](apps/paper-runtime) | Paper plugin that hosts game bundles in GraalJS and swaps them live. Also writes the types of the server it runs on. |
-| [`packages/paper`](packages/paper) | `@minekube/paper`: TypeScript declarations for the Paper API, generated from its jars (`bun run types`), not committed. |
-| [`packages/games`](packages/games) | `@minekube/games`: `Game.make`, `Game.on`, and the `Paper` service for Effect games. |
-| [`examples`](examples) | Example games. Each folder is one installable game. |
-| [`tools/minekube-cli`](tools/minekube-cli) | `minekube` (`mk`): dev server, live install, project scaffold, strict checks. |
-| [`apps/web`](apps/web) | Local Effect UI web app. |
+[![CI](https://github.com/minekube/minekube/actions/workflows/ci.yml/badge.svg)](https://github.com/minekube/minekube/actions/workflows/ci.yml)
+[![Client versions](https://github.com/minekube/minekube/actions/workflows/matrix.yml/badge.svg)](https://github.com/minekube/minekube/actions/workflows/matrix.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-35efd0.svg)](LICENSE)
 
-[Minekube Website](https://github.com/minekube/website) remains the public entry point and Connect dashboard. Connect, its Java connector, Gate, Bedrock translation, Hub, and Status stay in their own repositories.
+</div>
 
-## Play with a game locally
+Minekube runs your [Effect](https://effect.website) code inside Paper and Velocity, typed from the server's own jars. You save a file, and the running server swaps the code within a tick: no restart, no reconnect. Through Minekube's relays every server and proxy gets a hostname, `<network>.minekube.net`, even at home behind NAT and without opening a port.
 
-Needs Bun 1.4.4 and [mise](https://mise.jdx.dev) for the pinned GraalVM JDK.
+```ts
+// A network's rule: /lobby and every kick send a player back to the lobby.
+// Plain Effect, no Java in sight, so it is tested and replayed in Bun.
+update: {
+  AskedForLobby: ($, { player, from }) =>
+    from === $.model.lobby
+      ? $.run(Tell.make({ player, text: "You are already in the lobby." }))
+      : $.run(Tell.make({ player, text: "Sending you to the lobby." }), Connect.make({ player, server: $.model.lobby })),
+}
+```
+
+From [`examples/lobby-network`](examples/lobby-network/network/Lobby.ts). The proxy half binds `Tell` and `Connect` to Velocity's API, which the runtime types from the Velocity jar it runs on.
+
+## What is in here
+
+- **Games on Paper:** `@minekube/games` and the Paper runtime host game bundles in GraalJS and swap them live. Every class of the Paper API is typed from its jar, with no wrapper in between.
+- **Networks on Velocity:** `@minekube/network` and the Velocity runtime do the same for proxies: routing, `/lobby`, queues, what happens after a kick. The client version matrix plays every official client from 1.20.6 to 26.3 against it, every night.
+- **Reach without open ports:** a connector inside each server dials out to Minekube's relays over [iroh](https://iroh.computer). A player types `<network>.minekube.net` and the relay passes the connection through.
+- **Identity, not shared secrets:** every network is an OpenID Connect issuer. Servers join a network with a token from their own platform, such as a Kubernetes service account, by trust rules the network sets. Nothing in Minekube holds a lasting token.
+- **Clients and bots:** a Fabric client runtime and `@minekube/client` drive real Minecraft clients, for tests, recordings and players that are programs.
+- **Agents:** the Effect UI devtools show a game's messages and state, live or from a recording, to people and to agents over MCP.
+
+## How it fits together
+
+```mermaid
+flowchart LR
+  player([Minecraft client]) -- "mynetwork.minekube.net" --> relay[Relay]
+  relay -- iroh --> velocity["Velocity + connector<br/>runtime: your network code"]
+  velocity -- iroh --> paper["Paper + connector<br/>runtime: your game code"]
+  relay -. routes .-> registry[("Registry<br/>Cloudflare Worker")]
+  velocity -. joins .-> registry
+  paper -. joins .-> registry
+```
+
+The **registry** knows which servers belong to which network and lets them in by a code you claim or a token a trust rule covers. The **relay** reads the host a player typed and forwards the connection to that network's entry server; the connector inside the server takes it, so nothing runs next to the server. The **runtime** in Paper and Velocity runs your bundle and swaps it on save.
+
+## Try it
+
+Needs [Bun](https://bun.sh) 1.4.4, [mise](https://mise.jdx.dev) for the pinned GraalVM JDK, Rust 1.96 for the relay and connector, and a Minecraft 26.3 client.
 
 ```sh
 bun install --frozen-lockfile
-mise exec -- bun run types                                         # the Paper, Velocity and Minecraft types, generated from their jars
-mise exec -- bun tools/minekube-cli/cli.ts server --accept-eula   # Paper on localhost:25569, keep it running
-bun tools/minekube-cli/cli.ts dev examples/launcher                # builds and reinstalls on every save
+mise exec -- bun run types                                         # Paper, Velocity and Minecraft types, from their jars
+mise exec -- bun tools/minekube-cli/cli.ts server --accept-eula   # Paper on localhost:25569; keep it running
+bun tools/minekube-cli/cli.ts dev examples/launcher                # rebuilds and swaps the game on every save
 ```
 
-Join `localhost:25569` with a Minecraft 26.3 client and right-click the sign next to spawn. Edit [`examples/launcher/src/game.ts`](examples/launcher/src/game.ts) and save: the server swaps the game without a restart. Open `http://127.0.0.1:4774` to watch the game's messages and state in the Effect UI devtools; agents read the same through MCP (`.mcp.json`).
+Join `localhost:25569`, right-click the sign next to spawn, then edit [`examples/launcher/src/game.ts`](examples/launcher/src/game.ts) and save. Open `http://127.0.0.1:4774` for the devtools.
 
-## Checks
+A whole network, with the local registry and relay in front of Velocity and two Paper servers:
 
 ```sh
-bun run check
-bun run test       # game rules and recorded sessions
-bun run test:e2e   # runtime guarantees, against the running dev server
-bun run build
-mise exec -- bun run types   # after a generator or pin change
-mise exec -- bun run dist    # the distribution: the CLI, SDK packages and runtime jars, in dist/<build>/
-bun run test:release         # the CLI from that distribution, outside the repo (stop mk server first)
+mise exec -- bun tools/minekube-cli/cli.ts server --network --accept-eula
+bun tools/minekube-cli/cli.ts dev examples/lobby-network
 ```
 
-The [Java protocol codegen prototype](tools/java-protocol-codegen) is a standalone research tool. It generates Rust packet IDs and selected codecs from an official Minecraft server JAR.
+Join `localhost:25577` and type `/lobby`. `mk init` and `mk init --network` start a project of your own; the [CLI's README](tools/minekube-cli/README.md) covers every command. A release of `mk` that installs without this repository comes with the first GitHub release.
+
+## Status
+
+Games and networks run locally today, end to end: `mk server --network` starts the registry, a relay, Velocity and two Paper servers, and the client matrix plays them nightly. Staging runs the registry at `registry.staging.minekube.net` and the first public relay at `relay.staging.minekube.net`. Next there is the hub, itself a network on the same SDK as everyone else's. Production and the first release of `mk` come next. [`tasks.md`](tasks.md) has the plan.
+
+## Repository
+
+| Path | What it is |
+|---|---|
+| [`apps/paper-runtime`](apps/paper-runtime), [`apps/velocity-runtime`](apps/velocity-runtime), [`apps/fabric-runtime`](apps/fabric-runtime) | The runtimes inside Paper, Velocity and the Fabric client (Kotlin, GraalJS), on [`apps/runtime-core`](apps/runtime-core) |
+| [`apps/registry`](apps/registry) | The registry, a Cloudflare Worker with Durable Objects, in Effect |
+| [`apps/relay`](apps/relay) | The relay (Rust): Minecraft in, iroh out, with its own Let's Encrypt certificate |
+| [`apps/web`](apps/web) | The web app with the live view of a world |
+| [`packages/games`](packages/games), [`packages/network`](packages/network), [`packages/client`](packages/client) | The SDKs: `@minekube/games`, `@minekube/network`, `@minekube/client` |
+| [`packages/connector`](packages/connector), [`packages/connect-wire`](packages/connect-wire) | The connector (Rust) inside every server, and the wire it shares with the relay and registry |
+| [`packages/view`](packages/view) | Renders a Minecraft world in the browser, from recordings or live |
+| [`tools/minekube-cli`](tools/minekube-cli) | `mk`: dev servers, live install, projects, the local registry and relay |
+| [`examples`](examples) | A game and a network, each a complete project |
+| [`infra`](infra) | Every deployment, declared with [Alchemy](https://alchemy.run): staging and prod |
+
+The design documents in [`docs`](docs) are in German: start with the [vision](docs/minekube-games.md), the [networks](docs/network.md) and the [runtime](docs/runtime.md).
+
+## Develop
+
+```sh
+bun run check      # types and lint
+bun run test       # unit tests, game rules, recorded sessions, and the Rust workspace
+bun run test:e2e   # runtime guarantees, against the running dev server
+```
+
+`cargo clippy --workspace --all-targets -- -D warnings` holds the Rust side to the same bar. [`AGENTS.md`](AGENTS.md) has the conventions, for people and coding agents alike.
+
+## Related
+
+[Gate](https://github.com/minekube/gate), the Minecraft proxy in Go, and [Connect](https://github.com/minekube/connect) live in their own repositories.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The Paper, Velocity and Minecraft types are not part of this repository: they are generated from those projects' jars on each machine.
+MIT, see [LICENSE](LICENSE). The Paper, Velocity and Minecraft types are not part of this repository: each machine generates them from those projects' jars.
