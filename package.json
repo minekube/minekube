@@ -14,6 +14,7 @@
     ],
     "catalog": {
       "@alchemy.run/cloudflare": "2.0.0-beta.87",
+      "@alchemy.run/kubernetes": "2.0.0-beta.87",
       "@effect/platform-bun": "4.2.0",
       "@effect/platform-node": "4.2.0",
       "alchemy": "2.0.0-beta.87",
@@ -34,7 +35,10 @@
     "test:release": "bun test ./tools/minekube-cli/release.e2e.ts"
   },
   "devDependencies": {
+    "@effect/tsgo": "0.73.2",
     "@types/bun": "1.4.5",
+    "oxlint": "1.94.0",
+    "tsrs": "7.1.0-beta.tsrs3",
     "typescript": "7.0.2"
   }
 }

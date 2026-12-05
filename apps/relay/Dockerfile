@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 # minekube-relay as an image. Built from the repository root (`docker build -f apps/relay/Dockerfile .`), which
-# `apps/relay/.dockerignore` narrows to the Rust workspace; `infra` builds and pushes it with Alchemy.
+# `apps/relay/Dockerfile.dockerignore` narrows to the Rust workspace. CI publishes it (`.github/workflows/relay-image.yml`).
 FROM rust:1.96.1-slim-trixie AS build
 WORKDIR /src
 COPY . .

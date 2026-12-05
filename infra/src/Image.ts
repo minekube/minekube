@@ -1,0 +1,40 @@
+import { Data, Effect, Schema } from "effect";
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+
+/** What a registry answers for an anonymous pull token. */
+const PullToken = Schema.Struct({ token: Schema.String });
+
+/** Every kind of manifest a tag may name, a multi-platform index first. */
+const manifests = [
+  "application/vnd.oci.image.index.v1+json",
+  "application/vnd.docker.distribution.manifest.list.v2+json",
+  "application/vnd.oci.image.manifest.v1+json",
+  "application/vnd.docker.distribution.manifest.v2+json",
+].join(", ");
+
+class NoDigest extends Data.TaggedError("NoDigest")<{ readonly image: string }> {
+  override get message() {
+    return `${this.image} answered without a digest`;
+  }
+}
+
+/**
+ * The image `ghcr.io/<repository>:<tag>` points at now, by digest (`ghcr.io/<repository>@sha256:…`), read anonymously
+ * from the public registry. Deploying the digest rather than the tag makes a new image replace the pods, and only a
+ * new one.
+ */
+export const pinned = Effect.fn("Image.pinned")(function* (repository: string, tag: string) {
+  const http = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
+  const { token } = yield* http
+    .get(`https://ghcr.io/token?scope=repository:${repository}:pull`)
+    .pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(PullToken)));
+  const response = yield* http.execute(
+    HttpClientRequest.head(`https://ghcr.io/v2/${repository}/manifests/${tag}`).pipe(
+      HttpClientRequest.bearerToken(token),
+      HttpClientRequest.setHeader("accept", manifests),
+    ),
+  );
+  const digest = response.headers["docker-content-digest"];
+  if (digest === undefined) return yield* new NoDigest({ image: `ghcr.io/${repository}:${tag}` });
+  return `ghcr.io/${repository}@${digest}`;
+}, Effect.provide(FetchHttpClient.layer));
