@@ -8,6 +8,7 @@ import * as Output from "alchemy/Output";
 import { Data, Effect } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import * as Cluster from "./Cluster.ts";
 import { kubeconfig } from "./Cluster.ts";
@@ -101,33 +102,33 @@ export const Hub = Effect.fn(function* (options: {
     join: { network: options.network, token: `${tokenDirectory}/token` },
     labels: { "minekube.com/entry": "true" },
   };
+  const config = {
+    "server.properties": [
+      "motd=Minekube hub",
+      // Players come through the connector, inside the process; the port only answers the pod itself.
+      "server-ip=127.0.0.1",
+      "online-mode=true",
+      // New Paper servers turn the allowlist on; the hub is open to everyone.
+      "white-list=false",
+      "max-players=200",
+      "level-type=minecraft\\:flat",
+      `generator-settings=${JSON.stringify({
+        layers: [{ block: "minecraft:bedrock", height: 1 }, { block: "minecraft:stone", height: 2 }, { block: "minecraft:grass_block", height: 1 }],
+        biome: "minecraft:plains",
+      })}`,
+      "generate-structures=false",
+      "view-distance=8",
+      "simulation-distance=6",
+      "",
+    ].join("\n"),
+    "connector.json": `${JSON.stringify(connector, null, 2)}\n`,
+  };
   yield* Kubernetes.Manifest("HubConfig", {
     cluster,
-    manifest: {
-      apiVersion: "v1",
-      kind: "ConfigMap",
-      metadata: { name: "hub-config", namespace, labels },
-      data: {
-        "server.properties": [
-          "motd=Minekube hub",
-          // Players come through the connector, inside the process; the port only answers the pod itself.
-          "server-ip=127.0.0.1",
-          "online-mode=true",
-          "max-players=200",
-          "level-type=minecraft\\:flat",
-          `generator-settings=${JSON.stringify({
-            layers: [{ block: "minecraft:bedrock", height: 1 }, { block: "minecraft:stone", height: 2 }, { block: "minecraft:grass_block", height: 1 }],
-            biome: "minecraft:plains",
-          })}`,
-          "generate-structures=false",
-          "view-distance=8",
-          "simulation-distance=6",
-          "",
-        ].join("\n"),
-        "connector.json": `${JSON.stringify(connector, null, 2)}\n`,
-      },
-    },
+    manifest: { apiVersion: "v1", kind: "ConfigMap", metadata: { name: "hub-config", namespace, labels }, data: config },
   });
+  // The config is mounted by subPath, which the kubelet never updates: a change to it restarts the server.
+  const revision = createHash("sha256").update(JSON.stringify(config)).digest("hex").slice(0, 16);
   yield* Kubernetes.Manifest("HubGames", {
     cluster,
     manifest: { apiVersion: "v1", kind: "ConfigMap", metadata: { name: "hub-games", namespace, labels }, data: { "hub.js": game } },
@@ -146,7 +147,7 @@ export const Hub = Effect.fn(function* (options: {
         strategy: { type: "Recreate" },
         selector: { matchLabels: labels },
         template: {
-          metadata: { labels },
+          metadata: { labels, annotations: { "minekube.com/config": revision } },
           spec: {
             serviceAccountName: "hub",
             automountServiceAccountToken: false,
