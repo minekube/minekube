@@ -21,6 +21,11 @@ permissions:
   contents: read
   packages: write
 
+# A newer push to the same branch makes an older run pointless.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   IMAGE: ghcr.io/minekube/minekube-relay
 
