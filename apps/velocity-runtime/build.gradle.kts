@@ -51,14 +51,17 @@ kotlin {
 
 // Types come from the jars a network bundle can call: the Velocity API and the libraries it exposes.
 val typesOutput = rootProject.file("../../packages/velocity/velocity.d.ts")
+// Interfaces bundles implement with JS functions, read by the runtime (runtime-core's Callbacks).
+val interfacesOutput = file("src/main/resources/minekube/interfaces.txt")
 tasks.register<JavaExec>("generateTypes") {
     val classpath = typegen.runtimeClasspath
     this.classpath = classpath
     mainClass.set("com.minekube.typegen.TypeGenKt")
     val scanned = Regex("^(velocity-api|velocity-brigadier|adventure-[a-z-]+|examination-api)-.*\\.jar$")
     argumentProviders.add(CommandLineArgumentProvider {
-        listOf(typesOutput.absolutePath) + classpath.files.filter { scanned.matches(it.name) }.map { it.absolutePath }
+        listOf(typesOutput.absolutePath, interfacesOutput.absolutePath) + classpath.files.filter { scanned.matches(it.name) }.map { it.absolutePath }
     })
     inputs.files(classpath)
     outputs.file(typesOutput)
+    outputs.file(interfacesOutput)
 }

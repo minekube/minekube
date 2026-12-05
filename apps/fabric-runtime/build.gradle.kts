@@ -60,14 +60,17 @@ typegen.runtimeClasspath += sourceSets.main.get().compileClasspath
 dependencies { "typegenImplementation"("org.ow2.asm:asm:9.9") }
 
 val typesOutput = rootProject.file("../../packages/minecraft/minecraft.d.ts")
+// Interfaces bundles implement with JS functions, read by the runtime (runtime-core's Callbacks).
+val interfacesOutput = file("src/main/resources/minekube/interfaces.txt")
 tasks.register<JavaExec>("generateTypes") {
     val classpath = typegen.runtimeClasspath
     this.classpath = classpath
     mainClass.set("com.minekube.typegen.TypeGenKt")
     val scanned = Regex("^(minecraft-merged-.*|brigadier-.*|joml-.*)\\.jar$")
     argumentProviders.add(CommandLineArgumentProvider {
-        listOf(typesOutput.absolutePath) + classpath.files.filter { scanned.matches(it.name) }.map { it.absolutePath }
+        listOf(typesOutput.absolutePath, interfacesOutput.absolutePath) + classpath.files.filter { scanned.matches(it.name) }.map { it.absolutePath }
     })
     inputs.files(classpath)
     outputs.file(typesOutput)
+    outputs.file(interfacesOutput)
 }
