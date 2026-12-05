@@ -55,7 +55,7 @@ class Utf8Encoder {
   encode(input = ""): Uint8Array {
     const bytes: Array<number> = [];
     for (const char of input) {
-      let code = char.codePointAt(0)!;
+      let code = char.codePointAt(0) ?? 0xfffd;
       if (code >= 0xd800 && code <= 0xdfff) code = 0xfffd;
       if (code < 0x80) bytes.push(code);
       else if (code < 0x800) bytes.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f));
@@ -76,7 +76,7 @@ class Utf8Decoder {
     let out = "";
     let i = 0;
     while (i < bytes.length) {
-      const first = bytes[i++]!;
+      const first = bytes[i++];
       if (first < 0x80) {
         out += String.fromCharCode(first);
         continue;
@@ -85,7 +85,7 @@ class Utf8Decoder {
       let code = first & (0x3f >> extra);
       let valid = extra > 0 && i + extra <= bytes.length;
       for (let k = 0; valid && k < extra; k++) {
-        const next = bytes[i + k]!;
+        const next = bytes[i + k];
         valid = (next & 0xc0) === 0x80;
         code = (code << 6) | (next & 0x3f);
       }

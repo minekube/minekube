@@ -18,8 +18,11 @@ export interface NetworkHost extends Host {
   getPlugin(): unknown;
   /** `plugins/minekube-network` on the proxy. */
   getDataDirectory(): java.nio.file.Path;
-  /** The event waits for `handler` without holding Velocity's thread, so the handler can change its result. */
-  listen(eventClass: string, order: PostOrder, handler: (event: unknown) => void): Subscription;
+  /**
+   * Calls `handler` with each event of `eventClass`, an instance of that class. The event waits for `handler`
+   * without holding Velocity's thread, so the handler can change its result.
+   */
+  listen<K extends keyof JavaEvents>(eventClass: K, order: PostOrder, handler: (event: JavaEvents[K]) => void): Subscription;
   /** Registers a command for this plugin; a command written in JS runs on the runtime's thread. */
   register(meta: com.velocitypowered.api.command.CommandMeta, command: com.velocitypowered.api.command.Command): Subscription;
   /** Registers a plugin message channel; `PluginMessageEvent` delivers its messages. */

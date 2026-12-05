@@ -4,6 +4,7 @@
  * a plain call; inside an Effect, what it throws is a defect, as any bug.
  */
 import { Effect, type Scope } from "effect";
+import { java } from "./java.ts";
 
 // The marks as `@minekube/paper` and `@minekube/minecraft` declare them; types only, the values are the Java objects.
 interface Throwing<A, E> {
@@ -16,21 +17,22 @@ interface Guarded {
   readonly "~minekube/guarded": true;
 }
 
-interface HostClass {
-  [Symbol.hasInstance](value: unknown): boolean;
-}
-const hostClass = (name: string): HostClass =>
-  (globalThis as unknown as { readonly Java: { type(name: string): HostClass } }).Java.type(name);
-
 /** A Java exception the compiler would make a caller handle: a Throwable that is no RuntimeException or Error. */
 const isChecked = (thrown: unknown): boolean =>
-  thrown instanceof hostClass("java.lang.Throwable") &&
-  !(thrown instanceof hostClass("java.lang.RuntimeException")) &&
-  !(thrown instanceof hostClass("java.lang.Error"));
+  thrown instanceof java().type("java.lang.Throwable") &&
+  !(thrown instanceof java().type("java.lang.RuntimeException")) &&
+  !(thrown instanceof java().type("java.lang.Error"));
 
-const call = <A, E>(run: () => unknown): Effect.Effect<A, E> =>
-  Effect.try({ try: () => run() as A, catch: (thrown) => thrown }).pipe(
-    Effect.catch((thrown) => isChecked(thrown) ? Effect.fail(thrown as E) : Effect.die(thrown)),
+// The marks are types only. At runtime the receiver is the object as given, a marked call returns the Java
+// value itself, and a checked exception it throws is one the method declares, which `E` lists.
+const guarded = <T>(receiver: T): T & Guarded =>
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Guarded is a type-only mark: the receiver is the object as given.
+  receiver as T & Guarded;
+const call = <A, E>(run: () => Throwing<A, E> | Owned<A> | Throwing<Owned<A>, E>): Effect.Effect<A, E> =>
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Throws and Resource are type-only marks: the call returns the Java value itself.
+  Effect.sync(() => run() as A).pipe(
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a checked exception is one the method declares, which `E` lists.
+    Effect.catchDefect((thrown) => isChecked(thrown) ? Effect.fail(thrown as E) : Effect.die(thrown)),
   );
 
 /**
@@ -43,7 +45,7 @@ const call = <A, E>(run: () => unknown): Effect.Effect<A, E> =>
  * ```
  */
 export const attempt = <T, A, E>(receiver: T, run: (guarded: T & Guarded) => Throwing<A, E>): Effect.Effect<A, E> =>
-  call(() => run(receiver as T & Guarded));
+  call(() => run(guarded(receiver)));
 
 /**
  * Opens a Java resource the caller owns, on `receiver` as for `attempt`, and closes it when the Scope
@@ -56,10 +58,12 @@ export const attempt = <T, A, E>(receiver: T, run: (guarded: T & Guarded) => Thr
  */
 export function acquire<T, A, E>(receiver: T, open: (guarded: T & Guarded) => Throwing<Owned<A>, E>): Effect.Effect<A, E, Scope.Scope>;
 export function acquire<T, A>(receiver: T, open: (guarded: T & Guarded) => Owned<A>): Effect.Effect<A, never, Scope.Scope>;
-export function acquire<T, A, E>(receiver: T, open: (guarded: T & Guarded) => unknown): Effect.Effect<A, E, Scope.Scope> {
+export function acquire<T, A, E>(receiver: T, open: (guarded: T & Guarded) => Throwing<Owned<A>, E> | Owned<A>): Effect.Effect<A, E, Scope.Scope> {
   return Effect.acquireRelease(
-    call<A, E>(() => open(receiver as T & Guarded)),
+    call<A, E>(() => open(guarded(receiver))),
     // A failing close is a defect: the resource is gone either way, and the failure is reported.
-    (resource) => Effect.sync(() => (resource as { close?: () => void } | null)?.close?.()),
+    (resource) => Effect.sync(() => {
+      if (resource instanceof java().type("java.lang.AutoCloseable")) resource.close();
+    }),
   );
 }

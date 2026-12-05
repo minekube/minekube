@@ -9,5 +9,6 @@ export type EventPriority = "LOWEST" | "LOW" | "NORMAL" | "HIGH" | "HIGHEST" | "
 export interface GameHost extends Host {
   getPlugin(): org.bukkit.plugin.Plugin;
   getServer(): org.bukkit.Server;
-  listen(eventClass: string, priority: EventPriority, ignoreCancelled: boolean, handler: (event: unknown) => void): Subscription;
+  /** Calls `handler` with each event of `eventClass`, an instance of that class. */
+  listen<K extends keyof JavaEvents>(eventClass: K, priority: EventPriority, ignoreCancelled: boolean, handler: (event: JavaEvents[K]) => void): Subscription;
 }

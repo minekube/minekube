@@ -1,7 +1,7 @@
 /// <reference types="@minekube/paper" />
 import { Bundle, Mount } from "@minekube/runtime";
 import { Context, Effect, type Scope } from "effect";
-import { type Component, type Renderer, Subscription } from "effect/ui";
+import { type Component, Subscription } from "effect/ui";
 import type { EventPriority, GameHost } from "./host.ts";
 import * as Minecraft from "./Minecraft.ts";
 import { Paper } from "./Paper.ts";
@@ -29,7 +29,7 @@ export const on = <K extends EventName, E, R>(
     yield* Effect.acquireRelease(
       Effect.sync(() =>
         host.listen(event, options.priority ?? "NORMAL", options.ignoreCancelled ?? false, (value) => {
-          run(handler(value as JavaEvents[K]).pipe(Effect.orDie));
+          run(handler(value).pipe(Effect.orDie));
         })
       ),
       (subscription) => Effect.sync(() => subscription.close()),
@@ -64,15 +64,17 @@ export const event = <K extends EventName, Msg>(
         eventClass,
         options.priority ?? "NORMAL",
         options.ignoreCancelled ?? false,
-        (value) =>
+        (event) =>
           controls.enter((latest) => {
-            const event = value as JavaEvents[K];
             const message = latest(event);
             if (message === undefined) return;
             controls.emit(
               message,
               options.cancel === true
-                ? () => (event as unknown as org.bukkit.event.Cancellable).setCancelled(true)
+                ? () => {
+                  if (!(event instanceof Java.type("org.bukkit.event.Cancellable"))) throw new Error(`${eventClass} cannot be cancelled`);
+                  event.setCancelled(true);
+                }
                 : undefined,
             );
           }),
@@ -89,7 +91,7 @@ export const event = <K extends EventName, Msg>(
 export const mount = <Props, Events, R>(
   game: Component.Mountable<Props, Events, R>,
   props: Props,
-): Effect.Effect<never, never, Exclude<R, Renderer.Renderer> | Paper> =>
+): Effect.Effect<never, never, Mount.Requires<R> | Paper> =>
   Effect.gen(function* () {
     const { host, plugin } = yield* Paper;
     return yield* Mount.mount({

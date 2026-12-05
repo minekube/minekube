@@ -1,5 +1,5 @@
-import { Effect, Layer } from "effect";
-import { type Component, Renderer, type View } from "effect/ui";
+import { Effect, Layer, type Scope } from "effect";
+import { type Command, type Component, Renderer, type View } from "effect/ui";
 import type { Host } from "./host.ts";
 import * as Recording from "./Recording.ts";
 import * as Supervisor from "./Supervisor.ts";
@@ -18,13 +18,19 @@ export interface Options<E extends View.Elements, Props, Events, R> {
 }
 
 /**
+ * What a component that requires `R` still requires once mounted: `mount` provides the framework's
+ * services, the Scope, the Renderer and the Supervisor's restart reports.
+ */
+export type Requires<R> = Exclude<Exclude<Exclude<R, Command.FrameworkService>, Scope.Scope>, Renderer.Renderer | Supervisor.ReportRestart>;
+
+/**
  * Mounts a bundle's component under the `Supervisor`, with its message log recorded (see
  * `Recording`). Runs until the revision stops; then the component unmounts and the recording ends.
  * The platform packages (`Game.mount`, `Client.mount`) fill in the options.
  */
 export const mount = <E extends View.Elements, Props, Events, R>(
   options: Options<E, Props, Events, R>,
-): Effect.Effect<never, never, Exclude<R, Renderer.Renderer>> =>
+): Effect.Effect<never, never, Requires<R> | Renderer.HostOf<E>> =>
   Effect.scoped(Effect.andThen(
     Renderer.mount(Supervisor.around(options.define, options.component, options.props), {}, Tree.container()),
     Effect.never,
@@ -34,4 +40,4 @@ export const mount = <E extends View.Elements, Props, Events, R>(
       Recording.layer({ host: options.host, directory: options.recordings, wireHost: options.wireHost }),
       Supervisor.reportRestart(options.host),
     )),
-  ) as never;
+  );

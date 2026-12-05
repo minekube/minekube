@@ -6,7 +6,7 @@ import { JsonSchema, Schema, SchemaRepresentation } from "effect";
 import * as Registry from "../src/Registry.ts";
 
 const [first, ...rest] = Registry.wire.map((schema) => Schema.toCodecJson(schema).ast);
-const document = SchemaRepresentation.toJsonSchemaMultiDocument(SchemaRepresentation.toRepresentations([first!, ...rest]));
+const document = SchemaRepresentation.toJsonSchemaMultiDocument(SchemaRepresentation.toRepresentations([first, ...rest]));
 const definitions: Record<string, JsonSchema.JsonSchema> = {
   ...JsonSchema.toDocumentDraft07({ dialect: "draft-2020-12", schema: {}, definitions: document.definitions }).definitions,
 };
@@ -14,26 +14,29 @@ const definitions: Record<string, JsonSchema.JsonSchema> = {
 // `additionalProperties: true` is the default anyway; typify only finds a union's tag without it.
 const open = (schema: unknown): void => {
   if (typeof schema !== "object" || schema === null) return;
-  const object = schema as { additionalProperties?: unknown };
-  if (object.additionalProperties === true) delete object.additionalProperties;
+  if ("additionalProperties" in schema && schema.additionalProperties === true) Reflect.deleteProperty(schema, "additionalProperties");
   Object.values(schema).forEach(open);
 };
 open(definitions);
 
 // A union of tagged structs goes inline as `oneOf` (the tags make its members exclusive, even where Effect
 // says `anyOf`), so typify makes one enum tagged by `_tag` instead of a struct per member.
-const taggedName = (member: JsonSchema.JsonSchema): string | undefined => {
-  const name = typeof member.$ref === "string" ? member.$ref.replace("#/definitions/", "") : undefined;
+const taggedName = (member: unknown): string | undefined => {
+  const name = typeof member === "object" && member !== null && "$ref" in member && typeof member.$ref === "string"
+    ? member.$ref.replace("#/definitions/", "")
+    : undefined;
   const required = name === undefined ? undefined : definitions[name]?.required;
   return Array.isArray(required) && required.includes("_tag") ? name : undefined;
 };
 for (const schema of Object.values(definitions)) {
-  const members = (schema.oneOf ?? schema.anyOf) as Array<JsonSchema.JsonSchema> | undefined;
-  const names = members?.map(taggedName);
-  if (names === undefined || names.some((name) => name === undefined)) continue;
+  const members: unknown = schema.oneOf ?? schema.anyOf;
+  if (!Array.isArray(members)) continue;
+  const names = members.map(taggedName);
+  const tagged = names.filter((name) => name !== undefined);
+  if (tagged.length !== names.length) continue;
   delete schema.anyOf;
-  schema.oneOf = names.map((name) => definitions[name!]!);
-  for (const name of names) delete definitions[name!];
+  schema.oneOf = tagged.map((name) => definitions[name]);
+  for (const name of tagged) delete definitions[name];
 }
 
 await Bun.write(

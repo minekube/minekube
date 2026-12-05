@@ -20,7 +20,7 @@ export const make = <H extends Host, R, E>(
   return {
     start() {
       const host = currentHost<H>();
-      const scope = Effect.runSync(Scope.make());
+      const scope = Scope.makeUnsafe();
       const fiber = Effect.runFork(program.pipe(
         Scope.provide(scope),
         Effect.provideContext(services(host)),

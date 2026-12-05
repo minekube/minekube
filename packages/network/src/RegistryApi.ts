@@ -39,16 +39,16 @@ const asText = <Self extends { readonly reason: string }>(error: Schema.Codec<Se
     HttpApiSchema.asText(),
   );
 
-export class BadRequest extends Schema.TaggedError<BadRequest>()("BadRequest", { reason: Schema.String }, { httpApiStatus: 400 }) {
+export class BadRequest extends Schema.TaggedError<BadRequest, { readonly brand: unique symbol }>()("BadRequest", { reason: Schema.String }, { httpApiStatus: 400 }) {
   readonly [ErrorReporter.ignore] = true;
 }
-export class Unauthorized extends Schema.TaggedError<Unauthorized>()("Unauthorized", { reason: Schema.String }, { httpApiStatus: 401 }) {
+export class Unauthorized extends Schema.TaggedError<Unauthorized, { readonly brand: unique symbol }>()("Unauthorized", { reason: Schema.String }, { httpApiStatus: 401 }) {
   readonly [ErrorReporter.ignore] = true;
 }
-export class Forbidden extends Schema.TaggedError<Forbidden>()("Forbidden", { reason: Schema.String }, { httpApiStatus: 403 }) {
+export class Forbidden extends Schema.TaggedError<Forbidden, { readonly brand: unique symbol }>()("Forbidden", { reason: Schema.String }, { httpApiStatus: 403 }) {
   readonly [ErrorReporter.ignore] = true;
 }
-export class NotFound extends Schema.TaggedError<NotFound>()("NotFound", { reason: Schema.String }, { httpApiStatus: 404 }) {
+export class NotFound extends Schema.TaggedError<NotFound, { readonly brand: unique symbol }>()("NotFound", { reason: Schema.String }, { httpApiStatus: 404 }) {
   readonly [ErrorReporter.ignore] = true;
 }
 

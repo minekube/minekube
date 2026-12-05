@@ -4,6 +4,8 @@
  * differs per class is the generated `Conversions` table, never code here. Each platform package passes its
  * table, and how to reach a registry when its platform has them.
  */
+import { Schema } from "effect";
+import { java } from "./java.ts";
 
 /** How a class's values become data, as the generator writes it. */
 export type Conversion =
@@ -11,56 +13,60 @@ export type Conversion =
   | { readonly _tag: "Constant" }
   | { readonly _tag: "Registry"; readonly field: string };
 
-/** A platform registry, as far as conversion uses it. */
+/** A platform registry, as far as conversion uses it: values of the class its field names, and their keys. */
 export interface Registry {
-  getKeyOrThrow(value: never): { asString(): string };
-  getOrThrow(key: never): unknown;
+  getKeyOrThrow(value: unknown): { asString(): string };
+  getOrThrow(key: unknown): unknown;
 }
-
-interface HostClass {
-  fromString(value: string): unknown;
-  valueOf(value: string): unknown;
-}
-const java = () => (globalThis as unknown as { readonly Java: { type(name: string): unknown } }).Java;
 
 /**
- * `fromJava` and `toJava` for a generated table: `Values` maps class names to Java values, `Data` to their
- * data forms. `registry` returns the registry a `RegistryKey` field names; platforms without registries omit it.
+ * `fromJava` and `toJava` for a generated table: `Values` maps class names to Java values, `schemas` to the
+ * Schemas of their data forms. `registry` returns the registry a `RegistryKey` field names; platforms without
+ * registries omit it.
  */
-export const make = <Values, Data extends Record<keyof Values, unknown>>(
+export const make = <Values, S extends { readonly [K in keyof Values]: Schema.ConstraintDecoder<string> }>(
   conversions: { readonly [K in keyof Values]: Conversion },
+  schemas: S,
   registry?: (field: string) => Registry,
 ) => {
   const registryOf = (field: string) => {
     if (registry === undefined) throw new Error(`this platform has no registries (${field})`);
     return registry(field);
   };
+  const isInstance = <K extends keyof Values & string>(className: K, value: unknown): value is Values[K] =>
+    value instanceof java().type(className);
   return {
     /** The data form of `value`, for a message. */
-    fromJava: <K extends keyof Values & string>(className: K, value: Values[K]): Data[K] => {
+    fromJava: <K extends keyof Values & string>(className: K, value: Values[K]): S[K]["Type"] => {
       const conversion = conversions[className];
-      switch (conversion._tag) {
-        case "String":
-          return String(value) as Data[K];
-        case "Constant":
-          return (value as unknown as { name(): string }).name() as Data[K];
-        case "Registry":
-          return registryOf(conversion.field).getKeyOrThrow(value as never).asString() as Data[K];
-      }
+      const data = (() => {
+        switch (conversion._tag) {
+          case "String":
+            return String(value);
+          case "Constant":
+            if (!(value instanceof java().type("java.lang.Enum"))) throw new Error(`${className} has no constants`);
+            return value.name();
+          case "Registry":
+            return registryOf(conversion.field).getKeyOrThrow(value).asString();
+        }
+      })();
+      return Schema.decodeSync(schemas[className])(data);
     },
     /** The Java value `data` stands for, for a Command. */
-    toJava: <K extends keyof Values & string>(className: K, data: Data[K]): Values[K] => {
+    toJava: <K extends keyof Values & string>(className: K, data: S[K]["Type"]): Values[K] => {
       const conversion = conversions[className];
-      switch (conversion._tag) {
-        case "String":
-          return (java().type(className) as HostClass).fromString(data as string) as Values[K];
-        case "Constant":
-          return (java().type(className) as HostClass).valueOf(data as string) as Values[K];
-        case "Registry": {
-          const key = (java().type("net.kyori.adventure.key.Key") as { key(value: string): never }).key(data as string);
-          return registryOf(conversion.field).getOrThrow(key) as Values[K];
+      const value = (() => {
+        switch (conversion._tag) {
+          case "String":
+            return java().type(className).fromString(data);
+          case "Constant":
+            return java().type(className).valueOf(data);
+          case "Registry":
+            return registryOf(conversion.field).getOrThrow(java().type("net.kyori.adventure.key.Key").key(data));
         }
-      }
+      })();
+      if (!isInstance(className, value)) throw new Error(`${data} is no ${className}`);
+      return value;
     },
   };
 };

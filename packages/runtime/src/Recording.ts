@@ -60,22 +60,20 @@ export const layer = ({ host, directory: recordings, wireHost }: Options): Layer
       const encoder = MessageLog.makeEncoder({ onWarning: (message) => host.log(`recording: ${message}`) });
       let pending: Array<string> = [];
       let failed = false;
-      // Runs from the tick task and the final close, outside any fiber.
-      const flush = () => {
-        if (failed || pending.length === 0) return;
+      const flush = Effect.suspend(() => {
+        if (failed || pending.length === 0) return Effect.void;
         const lines = pending.join("\n") + "\n";
         pending = [];
-        Effect.runSync(append(lines).pipe(Effect.catch((error) => {
+        return append(lines).pipe(Effect.catch((error) => {
           failed = true;
           return off(error);
-        })));
-      };
+        }));
+      });
+      // The tick task runs outside any fiber.
+      const run = Effect.runSyncWith(yield* Effect.context<never>());
       yield* Effect.acquireRelease(
-        Effect.sync(() => host.schedule(1, 1, flush)),
-        (task) => Effect.sync(() => {
-          task.close();
-          flush();
-        }),
+        Effect.sync(() => host.schedule(1, 1, () => run(flush))),
+        (task) => Effect.andThen(Effect.sync(() => task.close()), flush),
       );
 
       return {

@@ -1,6 +1,7 @@
 import { fromJava, Game, Jvm, Minecraft, Paper, toJava } from "@minekube/games";
 import { Cause, Effect, Exit, Layer, Schema } from "effect";
 import { Command, Component, UiSchema, View } from "effect/ui";
+import { CompletableFuture, Thread } from "./jdk.ts";
 
 // A game that reports what the runtime does for it: which revision answers, on which thread (its own
 // handlers, and JS functions Paper or a future calls from other threads), whether a JS number reached a
@@ -14,11 +15,6 @@ const FileAlreadyExistsException = Java.type("java.nio.file.FileAlreadyExistsExc
 const Files = Java.type("java.nio.file.Files");
 const Paths = Java.type("java.nio.file.Paths");
 const Sound = Java.type("org.bukkit.Sound");
-// The generated types leave out most of `java.lang` and `java.util.concurrent`.
-const Thread = (Java.type as (name: string) => { currentThread(): { getName(): string } })("java.lang.Thread");
-const CompletableFuture = (Java.type as (name: string) => {
-  supplyAsync<A>(supplier: () => A): { thenAccept(consumer: (value: A) => void): unknown };
-})("java.util.concurrent.CompletableFuture");
 
 const thread = () => Thread.currentThread().getName();
 
@@ -69,19 +65,20 @@ export default Game.make(Effect.gen(function* () {
     Effect.match({ onFailure: (error) => error instanceof FileAlreadyExistsException ? "FileAlreadyExistsException" : String(error), onSuccess: () => "none" }),
   );
   // An unchecked one is a defect.
-  const unchecked = yield* Jvm.attempt(Files, (files) => files.size(null as never)).pipe(
+  const unchecked = yield* Jvm.attempt(Files, (files) => files.size(Paths.get("\u0000"))).pipe(
     Effect.exit,
     Effect.map((exit) => Exit.isFailure(exit) && Cause.hasDies(exit.cause) ? "defect" : "failure"),
   );
   // A resource is closed with its Scope: reading afterwards fails.
   const reader = yield* Effect.scoped(Jvm.acquire(Files, (files) => files.newBufferedReader(file)));
   const closed = yield* Jvm.attempt(reader, (open) => open.ready()).pipe(
-    Effect.match({ onFailure: () => true, onSuccess: () => false }),
+    Effect.isFailure,
   );
   const jvm = `checked=${checked} unchecked=${unchecked} closed=${closed}`;
   // JS functions Java calls from other threads: an async task without a result, a supplier with one on
   // the common pool, and the callback the pool completes the future with.
   // `runTaskAsynchronously` takes a `Runnable` or a `Consumer`; GraalJS needs the overload named for a JS function.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- GraalJS names an overload by its Java signature, a member the generated types do not have.
   const scheduler = Bukkit.getScheduler() as unknown as Record<string, (plugin: unknown, task: () => void) => unknown>;
   const asyncTask = yield* Effect.callback<string>((resume) => {
     scheduler["runTaskAsynchronously(org.bukkit.plugin.Plugin,java.lang.Runnable)"](plugin, () => resume(Effect.succeed(thread())));

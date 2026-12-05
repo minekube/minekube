@@ -12,7 +12,7 @@ import type { Host } from "./host.ts";
 export const restartsPerMinute = 3;
 
 export const SupervisorMessage = UiSchema.TaggedEnum({
-  FailedGame: { at: Schema.Number },
+  FailedGame: { at: Schema.Finite },
 });
 
 /** Tells developers that the game restarted, or that it stopped. */
@@ -24,7 +24,7 @@ export const Supervisor = Component.define({
   name: "Minekube",
   model: Schema.Struct({
     restarts: Schema.Int,
-    recent: Schema.Array(Schema.Number),
+    recent: Schema.Array(Schema.Finite),
     stopped: Schema.Boolean,
   }),
   message: SupervisorMessage,

@@ -48,7 +48,7 @@ const tokenize = (input: string): Array<Token> | string => {
   const tokens: Array<Token> = [];
   let at = 0;
   while (at < input.length) {
-    const char = input[at]!;
+    const char = input[at];
     if (/\s/.test(char)) at++;
     else if (input.startsWith("==", at) || input.startsWith("!=", at)) {
       tokens.push({ kind: "op", text: input.slice(at, at + 2) });
@@ -60,7 +60,7 @@ const tokenize = (input: string): Array<Token> | string => {
       tokens.push({ kind: char, text: char });
       at++;
     } else {
-      const word = /^[^\s=!(),]+/.exec(input.slice(at))![0];
+      const [word] = /^[^\s=!(),]+/.exec(input.slice(at)) ?? [char];
       tokens.push({ kind: "word", text: word });
       at += word.length;
     }
@@ -98,7 +98,7 @@ export const parse = (input: string): Effect.Effect<LabelSelector, InvalidSelect
         matchExpressions.push({ key: key.text, operator: "Exists" });
       } else if (after.kind === "op") {
         at++;
-        const value = peek()?.kind === "word" ? next()!.text : "";
+        const value = peek()?.kind === "word" ? next().text : "";
         const invalid = valueProblem(value);
         if (invalid !== undefined) return fail(invalid);
         if (after.text === "!=") matchExpressions.push({ key: key.text, operator: "NotIn", values: [value] });
@@ -109,7 +109,7 @@ export const parse = (input: string): Effect.Effect<LabelSelector, InvalidSelect
         if (next()?.kind !== "(") return fail(`expected "(" after "${after.text}"`);
         const values: Array<string> = [];
         for (;;) {
-          const value = peek()?.kind === "word" ? next()!.text : "";
+          const value = peek()?.kind === "word" ? next().text : "";
           const invalid = valueProblem(value);
           if (invalid !== undefined) return fail(invalid);
           values.push(value);

@@ -1,7 +1,7 @@
 /// <reference types="@minekube/velocity" />
 import { Bundle, Mount } from "@minekube/runtime";
 import { Context, Effect, type Scope } from "effect";
-import { Component, type Renderer, Subscription, type View } from "effect/ui";
+import { Component, Subscription, type View } from "effect/ui";
 import type { NetworkHost, PostOrder } from "./host.ts";
 import { Velocity } from "./Velocity.ts";
 
@@ -32,7 +32,7 @@ export const on = <K extends EventName, E, R>(
     const { host } = yield* Velocity;
     const run = Effect.runSyncWith(yield* Effect.context<R>());
     yield* Effect.acquireRelease(
-      Effect.sync(() => host.listen(event, options.order ?? "NORMAL", (value) => run(handler(value as JavaEvents[K]).pipe(Effect.orDie)))),
+      Effect.sync(() => host.listen(event, options.order ?? "NORMAL", (value) => run(handler(value).pipe(Effect.orDie)))),
       (subscription) => Effect.sync(() => subscription.close()),
     );
   });
@@ -64,15 +64,18 @@ export const event = <K extends EventName, Msg>(
     { toMessage, result: options.result },
     (context, controls) => {
       const velocity = Context.get(context, Velocity);
-      const subscription = velocity.host.listen(eventClass, options.order ?? "NORMAL", (value) =>
+      const subscription = velocity.host.listen(eventClass, options.order ?? "NORMAL", (event) =>
         controls.enter((latest) => {
-          const event = value as JavaEvents[K];
           const message = latest.toMessage(event);
           if (message === undefined) return;
           const result = latest.result;
           controls.emit(
             message,
-            result === undefined ? undefined : () => (event as unknown as { setResult(result: unknown): void }).setResult(result(event, velocity)),
+            result === undefined ? undefined : () => {
+              if (!(event instanceof Java.type("com.velocitypowered.api.event.ResultedEvent"))) throw new Error(`${eventClass} has no result`);
+              const resulted: com.velocitypowered.api.event.ResultedEvent = event;
+              resulted.setResult(result(event, velocity));
+            },
           );
         }));
       return () => subscription.close();
@@ -138,7 +141,8 @@ export const channel = (
 
 /** The part of `CompletableFuture` `future` uses: the generated types leave `java.util.concurrent` opaque. */
 interface Completable<A> {
-  whenComplete(callback: (result: A | null, failure: java.lang.Throwable | null) => void): unknown;
+  /** `result` is the future's value when `failure` is null. */
+  whenComplete(callback: (result: A, failure: java.lang.Throwable | null) => void): unknown;
 }
 
 /**
@@ -148,8 +152,9 @@ interface Completable<A> {
  */
 export const future = <A>(value: java.util.concurrent.CompletableFuture<A>): Effect.Effect<A, java.lang.Throwable> =>
   Effect.callback<A, java.lang.Throwable>((resume) => {
-    (value as unknown as Completable<A>).whenComplete((result, failure) =>
-      resume(failure === null || failure === undefined ? Effect.succeed(result as A) : Effect.fail(failure as java.lang.Throwable)));
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the generated types leave java.util.concurrent opaque; this is its CompletableFuture.
+    const completable = value as unknown as Completable<A>;
+    completable.whenComplete((result, failure) => resume(failure === null || failure === undefined ? Effect.succeed(result) : Effect.fail(failure)));
   });
 
 /**
@@ -174,7 +179,7 @@ export const component: Component.Define<Elements> = Component.withElements(voca
 export const mount = <Props, Events, R>(
   root: Component.Mountable<Props, Events, R>,
   props: Props,
-): Effect.Effect<never, never, Exclude<R, Renderer.Renderer> | Velocity> =>
+): Effect.Effect<never, never, Mount.Requires<R> | Velocity> =>
   Effect.gen(function* () {
     const { host } = yield* Velocity;
     return yield* Mount.mount({

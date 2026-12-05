@@ -1,7 +1,7 @@
 /// <reference types="@minekube/minecraft" />
 import { Bundle, type Host, Mount, type Subscription } from "@minekube/runtime";
 import { Context, Effect, type Scope } from "effect";
-import { Component, type Renderer, type View } from "effect/ui";
+import { Component, type View } from "effect/ui";
 
 /** `com.minekube.client.runtime.ClientHost`: what the client runtime adds next to the client's own API. */
 export interface ClientHost extends Host {
@@ -45,7 +45,7 @@ export const component: Component.Define<Elements> = Component.withElements(voca
 export const mount = <Props, Events, R>(
   root: Component.Mountable<Props, Events, R>,
   props: Props,
-): Effect.Effect<never, never, Exclude<R, Renderer.Renderer> | Client> =>
+): Effect.Effect<never, never, Mount.Requires<R> | Client> =>
   Effect.gen(function* () {
     const { host, minecraft } = yield* Client;
     return yield* Mount.mount({
