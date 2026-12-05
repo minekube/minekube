@@ -266,6 +266,19 @@ Im Code stehen Selektoren; der Schlüssel ist die Identität darunter (siehe [La
 
 Labels allein geben keine Rechte: Der Schlüssel muss zum Netzwerk gehören. Hostnamen direkt unter `play.minekube.net` sind global eindeutig und gehen an das Netzwerk, das sie zuerst beansprucht; Hostnamen unter dem Netzwerk (`bedwars.meinnetz.play.minekube.net`) kennen keine Konflikte. Umbenennen lässt den alten Hostnamen eine Weile als Alias stehen.
 
+## Rechte: Primitive statt Regeln
+
+Wer wen wohin routen darf, legen wir nicht fest. Jedes Netzwerk baut seine Regeln selbst, als Routing-Bundle; wir liefern nur Primitive, die stimmen müssen, weil sich niemand sie selbst bauen kann:
+
+1. **Identität.** Jede Instanz hat einen Schlüssel, und die Registry sagt verbindlich, zu welchem Netzwerk er gehört. Labels geben keine Rechte.
+2. **Die Netzwerkgrenze.** Ein Connector nimmt Streams nur von Minekube-Relays und von Instanzen seines eigenen Netzwerks an. Das ist die einzige feste Regel; ohne sie wäre keine andere sicher. Ein `Transfer` an einen öffentlichen Hostnamen geht immer, wie ein Link; ob das Ziel den Spieler nimmt, entscheidet das Ziel.
+3. **Geprüfte Fakten in der Frage.** Die Routing-Frage trägt nur, was stimmt: UUID und Name nach der Mojang-Prüfung, Client-IP aus der Präambel des Relays, den getippten Hostnamen und die Herkunft.
+4. **Herkunft, die man nicht fälschen kann.** Schickt eine Instanz einen Spieler per `Transfer` weiter, legt sie ein Cookie ab, das sie mit ihrem Schlüssel signiert. Das Ziel prüft die Signatur über die Registry und bekommt `from` als Netzwerk und Instanz. Ohne gültige Signatur ist `from` leer, nie geraten. Kein zentraler Dienst stellt dafür Tickets aus.
+5. **Ablehnen.** `Route.Kick(message)`, an jeder Stelle, an der die Frage gestellt wird.
+6. **Eigener Zustand.** Listen, Bans und Einladungen liegen im Durable Object des Netzwerks, das sein Routing ohnehin nutzt.
+
+Die Probe, ob die Primitive reichen: Whitelist, Bans, „nur Spieler aus dem Hub“, ein Partner-Netzwerk, das Spieler direkt schicken darf, und ein ganz offener Server sind jeweils ein paar Zeilen Routing ohne eine neue Funktion von uns. Freigaben zum direkten Anwählen fremder Instanzen, Rollen im Workspace über „Besitzer“ hinaus und globale Bans bauen wir erst, wenn jemand sie braucht; die Relays haben nur eine Notbremse gegen Angriffe auf das ganze System.
+
 ## Spieler erreichen den Server
 
 > **Simpel:** Java über das Relay; Bedrock mit Geyser als Plugin am Einstieg und Signalisierung auf einem Worker.

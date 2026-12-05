@@ -116,7 +116,7 @@ Jeder Punkt endet mit grünen Tests und einem Commit.
 
 1. **Rust allein.** `connect-wire`, Relay und Connector mit einem Fake-Minecraft-Server in Rust. Integrationstest: Handshake, Status-Ping, Login-Bytes kommen unverändert an; 200 parallele Streams; Relay neu gestartet, Connector verbindet wieder.
 2. **In die JVM.** FFM-Bindung, Injektion in Paper, echter Client über das Relay mit einer statischen Registry-Datei. Dann Velocity.
-3. **Registry.** Schema in TS, JSON Schema, Rust-Typen, Worker und Durable Object lokal, Kontrollkanal, Bestätigung, Relay fragt die Registry.
+3. **Registry.** Schema in TS, JSON Schema, Rust-Typen, Worker und Durable Object lokal, Kontrollkanal, Bestätigung, Relay fragt die Registry. Test für die Netzwerkgrenze: Eine Instanz eines anderen Netzwerks und ein unbekannter Schlüssel werden abgewiesen, ein Relay mit gültigem Token nicht (siehe [Rechte](network.md#rechte-primitive-statt-regeln)).
 4. **Backends per Selektor.** Velocity zu Paper über iroh; `lobby-network.e2e.ts` über das Relay; zwei Versionen der Matrix (1.20.6, 26.3) über das Relay.
 5. **Messen und Netzwechsel.** Die Zahlen aus „Beweis am Ende“, eingetragen in `network.md` unter dem Stand.
 6. **Native Bibliotheken für alle Plattformen** in CI, wenn 1 bis 5 stehen.
