@@ -22,6 +22,8 @@ export class Stream extends Cloudflare.DurableObject<Stream>()(
   Effect.gen(function* () {
     const state = yield* Cloudflare.DurableObjectState;
 
+    // Alchemy's two phases: the class sets up once, then returns the Effect each instance runs.
+    // oxlint-disable-next-line effecttsgo/return-effect-in-gen -- the Durable Object API takes an Effect of an Effect.
     return Effect.gen(function* () {
       const snapshot = Snapshot.make();
       let live = false;

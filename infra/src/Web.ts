@@ -34,7 +34,7 @@ export default class Web extends Cloudflare.Worker<Web>()(
         if (match[2] !== undefined && request.headers.authorization !== `Bearer ${Redacted.value(key)}`) {
           return HttpServerResponse.text("Unauthorized", { status: 401 });
         }
-        return yield* streams.getByName(match[1]!).fetch(request);
+        return yield* streams.getByName(match[1]).fetch(request);
       }),
     };
   }),
