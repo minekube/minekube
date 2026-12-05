@@ -325,7 +325,11 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
       main: import.meta.url,
       workersDev: false,
       dev: { port: 4776, strictPort: true },
-      ...(Option.isSome(domain) ? { domain: domain.value } : {}),
+      // Deployed, it answers relays, instances and everyone on the internet; the account makes Workers private
+      // to the team by default, so Access lets everyone through here. The registry checks every caller itself.
+      ...(Option.isSome(domain)
+        ? { domain: domain.value, access: { policies: [{ decision: "bypass", include: ["everyone"] }] } }
+        : {}),
     };
   }),
   Effect.gen(function* () {
