@@ -1,0 +1,120 @@
+/**
+ * What runs between the registry (`infra/src/Registry.ts`, on Cloudflare) and the connectors and relays
+ * (Rust). Written once here; `bun packages/network/scripts/registry-schema.ts` writes the JSON Schema that
+ * `connect-wire` turns into Rust types with typify. See docs/connector.md.
+ */
+import { Schema } from "effect";
+import { Labels } from "./LabelSelector.ts";
+
+/** An instance's id: its public key (ed25519), 64 hex digits. */
+export const InstanceId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u)).annotate({ identifier: "InstanceId" });
+
+export const NetworkName = Schema.String.check(Schema.isPattern(/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/u)).annotate({ identifier: "NetworkName" });
+
+/** What an instance reports about itself. */
+export const Load = Schema.Struct({
+  /** Started and taking players. */
+  ready: Schema.Boolean,
+  players: Schema.Int,
+  /** 0 when the platform has no limit. */
+  maxPlayers: Schema.Int,
+}).annotate({ identifier: "Load" });
+export type Load = typeof Load.Type;
+
+/** An instance as the registry knows it. */
+export const Instance = Schema.Struct({
+  id: InstanceId,
+  /** Its own labels and the system labels the registry sets (`minekube.com/platform`, `/version`, `/region`). */
+  labels: Labels,
+  /** Its control channel is open, and spoke within the last 30 s. */
+  online: Schema.Boolean,
+  load: Load,
+  /** Its home relay, as an iroh relay URL. */
+  relay: Schema.optionalKey(Schema.String),
+  /** Its direct addresses (`ip:port`). */
+  addrs: Schema.Array(Schema.String),
+}).annotate({ identifier: "Instance" });
+export type Instance = typeof Instance.Type;
+
+/** The registry's answer to `GET /v1/route?host=…` (relays only). */
+export const Route = Schema.Struct({
+  network: NetworkName,
+  instances: Schema.Array(Instance),
+}).annotate({ identifier: "Route" });
+export type Route = typeof Route.Type;
+
+/** Who may open player streams to an instance: Minekube's relays and the instances of its network. */
+export const Peers = Schema.Struct({
+  relays: Schema.Array(InstanceId),
+  instances: Schema.Array(InstanceId),
+}).annotate({ identifier: "Peers" });
+export type Peers = typeof Peers.Type;
+
+/** A relay announcing itself (`POST /v1/relays`, with the relay token). */
+export const RelayInfo = Schema.Struct({
+  id: InstanceId,
+  /** Its iroh relay URL. */
+  url: Schema.String,
+  region: Schema.String,
+}).annotate({ identifier: "RelayInfo" });
+export type RelayInfo = typeof RelayInfo.Type;
+
+/** `POST /v1/claims` (with a dev token): puts the instance waiting with `code` into `network`. */
+export const ClaimRequest = Schema.Struct({ code: Schema.String, network: NetworkName }).annotate({ identifier: "ClaimRequest" });
+export type ClaimRequest = typeof ClaimRequest.Type;
+
+export const Claimed = Schema.Struct({ id: InstanceId, network: NetworkName }).annotate({ identifier: "Claimed" });
+export type Claimed = typeof Claimed.Type;
+
+// The control channel: a WebSocket from the connector to `GET /v1/connect`. The connector proves its key on
+// every request (`proofHeaders`); select and peers are plain signed requests (`GET /v1/select`, `/v1/peers`).
+
+/** First message: who the instance is and how to reach it. */
+export const Hello = Schema.TaggedStruct("Hello", {
+  labels: Labels,
+  /** `paper`, `velocity`; becomes `minekube.com/platform`. */
+  platform: Schema.String,
+  /** The platform's version; becomes `minekube.com/version`. */
+  version: Schema.String,
+  load: Load,
+  relay: Schema.optionalKey(Schema.String),
+  addrs: Schema.Array(Schema.String),
+}).annotate({ identifier: "Hello" });
+
+/** Every 10 s, and when something changed. Silence for 30 s means offline. */
+export const Report = Schema.TaggedStruct("Report", {
+  load: Load,
+  relay: Schema.optionalKey(Schema.String),
+  addrs: Schema.Array(Schema.String),
+}).annotate({ identifier: "Report" });
+
+export const FromConnector = Schema.Union([Hello, Report], { mode: "oneOf" }).annotate({ identifier: "FromConnector" });
+export type FromConnector = typeof FromConnector.Type;
+
+/** The instance belongs to no network yet: `mk claim <code> --network <name>` puts it into one. */
+export const Unclaimed = Schema.TaggedStruct("Unclaimed", {
+  code: Schema.String,
+  /** Unix time in milliseconds; a new code follows. */
+  expiresAt: Schema.Int,
+}).annotate({ identifier: "Unclaimed" });
+
+/** The instance was just claimed; the registry closes the channel and the connector connects again. */
+export const Joined = Schema.TaggedStruct("Joined", { network: NetworkName }).annotate({ identifier: "Joined" });
+
+/** The instance is in `network`. */
+export const Welcome = Schema.TaggedStruct("Welcome", { network: NetworkName }).annotate({ identifier: "Welcome" });
+
+export const FromRegistry = Schema.Union([Unclaimed, Joined, Welcome], { mode: "oneOf" }).annotate({ identifier: "FromRegistry" });
+export type FromRegistry = typeof FromRegistry.Type;
+
+/** `GET /v1/select?selector=…`: the online instances of the caller's network the selector picks. */
+export const Instances = Schema.Array(Instance).annotate({ identifier: "Instances" });
+
+/** Everything Rust reads or writes, as roots of one JSON Schema document. */
+export const wire = [Route, Peers, Instances, RelayInfo, ClaimRequest, Claimed, FromConnector, FromRegistry] as const;
+
+/** An instance proves its key with these headers: its id, the time, and its signature of [`proof`]. */
+export const proofHeaders = { id: "x-minekube-instance", at: "x-minekube-at", signature: "x-minekube-signature" } as const;
+
+/** What an instance signs, at most a minute old when the registry checks it. */
+export const proof = (id: string, at: number) => `minekube-registry/v1 ${id} ${at}`;

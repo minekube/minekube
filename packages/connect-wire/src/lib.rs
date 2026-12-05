@@ -6,6 +6,7 @@
 
 pub mod handshake;
 pub mod preamble;
+pub mod registry;
 pub mod reply;
 pub mod varint;
 

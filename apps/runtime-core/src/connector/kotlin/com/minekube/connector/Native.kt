@@ -21,7 +21,7 @@ import java.nio.file.StandardCopyOption
  * process; the callbacks are static and go to [Connector]'s companion.
  */
 internal class Native private constructor(symbols: SymbolLookup) {
-    private val start = downcall(symbols, "mk_start", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG))
+    private val start = downcall(symbols, "mk_start", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG))
     private val id = downcall(symbols, "mk_id", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG))
     private val servers = downcall(symbols, "mk_servers", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG))
     // Short and called for every packet: critical, which also lets it read a heap buffer in place.
@@ -30,15 +30,20 @@ internal class Native private constructor(symbols: SymbolLookup) {
     private val resume = downcall(symbols, "mk_resume", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG))
     private val close = downcall(symbols, "mk_close", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG))
     private val stop = downcall(symbols, "mk_stop", FunctionDescriptor.ofVoid(ADDRESS))
+    private val report = downcall(symbols, "mk_report", FunctionDescriptor.ofVoid(ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT))
 
     /** Starts the connector with `config` (JSON), its paths relative to `directory`; fails with the connector's message. */
-    fun start(config: String, directory: Path): MemorySegment = Arena.ofConfined().use { arena ->
+    fun start(config: String, directory: Path, platform: String, version: String): MemorySegment = Arena.ofConfined().use { arena ->
         val configBytes = config.toByteArray()
         val directoryBytes = directory.toString().toByteArray()
+        val platformBytes = platform.toByteArray()
+        val versionBytes = version.toByteArray()
         val error = arena.allocate(1024)
         val handle = start.invokeExact(
             arena.allocateFrom(JAVA_BYTE, *configBytes), configBytes.size.toLong(),
             arena.allocateFrom(JAVA_BYTE, *directoryBytes), directoryBytes.size.toLong(),
+            arena.allocateFrom(JAVA_BYTE, *platformBytes), platformBytes.size.toLong(),
+            arena.allocateFrom(JAVA_BYTE, *versionBytes), versionBytes.size.toLong(),
             upcall("onSession", FunctionDescriptor.ofVoid(JAVA_LONG, ADDRESS, JAVA_LONG, JAVA_SHORT, ADDRESS, JAVA_LONG)),
             upcall("onData", FunctionDescriptor.ofVoid(JAVA_LONG, ADDRESS, JAVA_LONG)),
             upcall("onWritable", FunctionDescriptor.ofVoid(JAVA_LONG)),
@@ -68,6 +73,11 @@ internal class Native private constructor(symbols: SymbolLookup) {
 
     fun stop(handle: MemorySegment) {
         stop.invokeExact(handle) as Unit
+    }
+
+    /** The platform's own count of players and slots (0: no limit), and whether it takes players. */
+    fun report(handle: MemorySegment, ready: Boolean, players: Int, maxPlayers: Int) {
+        report.invokeExact(handle, if (ready) 1 else 0, players, maxPlayers) as Unit
     }
 
     private fun text(call: MethodHandle, handle: MemorySegment): String = Arena.ofConfined().use { arena ->

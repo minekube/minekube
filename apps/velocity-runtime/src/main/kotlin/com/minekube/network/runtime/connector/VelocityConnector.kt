@@ -1,6 +1,8 @@
 package com.minekube.network.runtime.connector
 
 import com.minekube.connector.Connector
+import com.minekube.connector.Load
+import com.minekube.connector.Platform
 import com.minekube.connector.PlayerServerChannel
 import com.velocitypowered.api.proxy.ProxyServer
 import com.velocitypowered.api.proxy.server.ServerInfo
@@ -70,7 +72,8 @@ class VelocityConnector(proxy: ProxyServer, directory: Path, config: Path) : Aut
             .syncUninterruptibly()
             .channel()
         connector = try {
-            Connector.start(directory, Files.readString(config), serverChannel.localAddress(), sessions, logger)
+            val platform = Platform("velocity", proxy.version.version) { Load(true, proxy.playerCount, proxy.configuration.showMaxPlayers) }
+            Connector.start(directory, Files.readString(config), platform, serverChannel.localAddress(), sessions, logger)
         } catch (failure: Exception) {
             shutdown()
             throw failure

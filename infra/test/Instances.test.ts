@@ -1,0 +1,71 @@
+import { describe, expect, test } from "bun:test";
+import * as Instances from "../src/Instances.ts";
+
+const stored = (overrides: Partial<Instances.Stored> = {}): Instances.Stored => ({
+  id: "a".repeat(64),
+  labels: { stage: "lobby" },
+  platform: "paper",
+  version: "26.3",
+  load: { ready: true, players: 2, maxPlayers: 20 },
+  relay: "http://127.0.0.1:3340/",
+  addrs: ["127.0.0.1:50000"],
+  seenAt: 1_000,
+  ...overrides,
+});
+const relays = [{ id: "b".repeat(64), url: "http://127.0.0.1:3340", region: "eu" }];
+
+describe("view", () => {
+  test("adds platform, version and the home relay's region", () => {
+    expect(Instances.view(stored(), true, 2_000, relays).labels).toEqual({
+      stage: "lobby",
+      "minekube.com/platform": "paper",
+      "minekube.com/version": "26.3",
+      "minekube.com/region": "eu",
+    });
+  });
+
+  test("an instance cannot set system labels, except the entry label", () => {
+    const labels = Instances.view(stored({ labels: { "minekube.com/region": "us", "minekube.com/entry": "true" } }), true, 2_000, []).labels;
+    expect(labels["minekube.com/region"]).toBeUndefined();
+    expect(labels["minekube.com/entry"]).toBe("true");
+  });
+
+  test("online while connected and heard from recently", () => {
+    expect(Instances.view(stored(), true, 2_000, relays).online).toBe(true);
+    expect(Instances.view(stored(), false, 2_000, relays).online).toBe(false);
+    expect(Instances.view(stored(), true, 1_000 + Instances.offlineAfter, relays).online).toBe(false);
+  });
+});
+
+describe("entries and select", () => {
+  const view = (labels: Record<string, string>, connected = true) => Instances.view(stored({ labels, id: JSON.stringify(labels) }), connected, 2_000, relays);
+  const proxy = view({ "minekube.com/entry": "true" });
+  const lobby = view({ stage: "lobby" });
+  const offline = view({ "minekube.com/entry": "true", stage: "lobby" }, false);
+
+  test("players who type the address go to online entries", () => {
+    expect(Instances.entries([proxy, lobby, offline])).toEqual([proxy]);
+  });
+
+  test("a selector picks online instances, system labels included", () => {
+    expect(Instances.select([proxy, lobby, offline], { matchLabels: { stage: "lobby" } })).toEqual([lobby]);
+    expect(Instances.select([proxy, lobby], { matchLabels: { "minekube.com/region": "eu" } })).toEqual([proxy, lobby]);
+  });
+});
+
+describe("networkOf", () => {
+  test("the subdomain under the network domain", () => {
+    expect(Instances.networkOf("alpha.minekube.net", "minekube.net", undefined)).toBe("alpha");
+  });
+
+  test("anything else goes to the fallback", () => {
+    expect(Instances.networkOf("localhost", "minekube.net", "dev")).toBe("dev");
+    expect(Instances.networkOf("a.b.minekube.net", "minekube.net", undefined)).toBeUndefined();
+    expect(Instances.networkOf("-bad.minekube.net", "minekube.net", undefined)).toBeUndefined();
+    expect(Instances.networkOf("evilminekube.net", "minekube.net", undefined)).toBeUndefined();
+  });
+});
+
+test("claim codes avoid look-alike characters", () => {
+  for (let n = 0; n < 200; n++) expect(Instances.newCode()).toMatch(/^[A-HJKMNP-Z2-9]{8}$/);
+});

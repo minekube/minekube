@@ -7,22 +7,24 @@
 //!
 //! The JVM uses it through the C ABI in [`ffi`].
 
+mod control;
 pub mod dial;
 pub mod directory;
 pub mod ffi;
 pub mod key;
+pub mod registry;
 mod sessions;
 
 use std::{
     collections::{BTreeMap, HashSet},
     path::PathBuf,
     str::FromStr,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, RwLock},
     time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result};
-use connect_wire::{ALPN_PLAY, preamble::Preamble};
+use connect_wire::{ALPN_PLAY, preamble::Preamble, registry::InstanceId};
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl,
     endpoint::{QuicTransportConfig, presets},
@@ -31,7 +33,8 @@ use serde::Deserialize;
 use tokio::net::TcpListener;
 use tracing::{debug, info, warn};
 
-pub use directory::{Directory, Instance, Route, Status};
+pub use connect_wire;
+pub use directory::{Directory, Instance, InstanceExt, Load, Route};
 
 /// Player streams one peer (a relay, a proxy) may have open to this instance at once.
 const MAX_PLAYERS_PER_PEER: u32 = 10_000;
@@ -43,13 +46,20 @@ pub struct Config {
     /// The instance key file, made on first start; relative to the data directory.
     #[serde(default = "default_key")]
     pub key: PathBuf,
-    /// The network this instance belongs to.
-    pub network: String,
+    /// The network this instance belongs to, with a `file` directory. The registry knows it otherwise.
+    #[serde(default)]
+    pub network: Option<String>,
     /// Relays to pick the home relay from (iroh measures and takes the nearest).
     pub relays: Vec<String>,
     #[serde(default)]
     pub labels: BTreeMap<String, String>,
     pub directory: DirectoryConfig,
+    /// The platform (`paper`, `velocity`) and its version, which the registry turns into labels. Set by the
+    /// platform's side of the C ABI.
+    #[serde(default)]
+    pub platform: String,
+    #[serde(default)]
+    pub version: String,
     /// For a proxy: the names it knows its backends by, each with the label selector that picks the
     /// backend. Each gets a loopback port ([`Connector::servers`]).
     #[serde(default)]
@@ -66,6 +76,7 @@ impl Config {
         self.key = directory.join(&self.key);
         match &mut self.directory {
             DirectoryConfig::File(path) => *path = directory.join(&*path),
+            DirectoryConfig::Registry(_) => {}
         }
         self
     }
@@ -74,16 +85,10 @@ impl Config {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DirectoryConfig {
-    /// A [`directory::Recorded`] JSON file.
+    /// A [`directory::Recorded`] JSON file, for tests and offline development.
     File(PathBuf),
-}
-
-impl DirectoryConfig {
-    pub fn open(&self) -> directory::Shared {
-        match self {
-            Self::File(path) => Arc::new(directory::File(path.clone())),
-        }
-    }
+    /// The registry's URL: the instance keeps a control channel to it and asks it.
+    Registry(String),
 }
 
 /// What the connector tells the platform. Called from the connector's threads; each call should do
@@ -128,19 +133,33 @@ impl KnownPeers {
     }
 }
 
-fn ids(ids: &[String]) -> HashSet<EndpointId> {
+fn ids(ids: &[InstanceId]) -> HashSet<EndpointId> {
     ids.iter().filter_map(|id| EndpointId::from_str(id).ok()).collect()
 }
+
 pub(crate) struct Shared {
     pub events: Arc<dyn Events>,
     pub sessions: sessions::Table,
     pub directory: directory::Shared,
-    pub network: String,
+    /// The network, from the config or the registry's `Welcome`; `None` until claimed.
+    pub network: RwLock<Option<String>>,
+    /// The code to claim this instance with, while it belongs to no network.
+    pub claim: Mutex<Option<String>>,
+    /// What the platform last reported ([`Connector::report`]).
+    load: Mutex<Option<Load>>,
     peers: Mutex<KnownPeers>,
     pub pool: dial::Pool,
 }
 
 impl Shared {
+    fn load(&self) -> Load {
+        self.load
+            .lock()
+            .expect("load lock")
+            .clone()
+            .unwrap_or_else(|| control::default_load(self.sessions.len()))
+    }
+
     /// What `peer` is, if it may open player streams here: a relay or an instance of this network.
     async fn peer(&self, peer: EndpointId) -> Option<Peer> {
         let fresh = |at: Option<Instant>, max: Duration| at.is_some_and(|at| at.elapsed() < max);
@@ -181,6 +200,11 @@ pub struct Connector {
 impl Connector {
     /// Starts the connector on the current Tokio runtime.
     pub async fn start(config: Config, events: Arc<dyn Events>) -> Result<Self> {
+        Self::start_with(config, None, events).await
+    }
+
+    /// Starts the connector with `directory` in place of the one the config names, for tests.
+    pub async fn start_with(config: Config, directory: Option<directory::Shared>, events: Arc<dyn Events>) -> Result<Self> {
         let key = key::load_or_create(&config.key)?;
         let relays = config
             .relays
@@ -196,16 +220,40 @@ impl Connector {
             .bind()
             .await
             .context("binding the iroh endpoint")?;
-        info!(id = %endpoint.id(), network = %config.network, "connector started");
+        info!(id = %endpoint.id(), "connector started");
+        // With the registry, the instance keeps a control channel to it and learns its network there.
+        let registry_url = match (&directory, &config.directory) {
+            (None, DirectoryConfig::Registry(url)) => Some(reqwest::Url::parse(url).with_context(|| format!("registry {url}"))?),
+            _ => None,
+        };
+        let directory: directory::Shared = match (directory, &registry_url, &config.directory) {
+            (_, Some(url), _) => Arc::new(registry::InstanceClient::new(url.clone(), endpoint.secret_key().clone())),
+            (Some(directory), None, _) => directory,
+            (None, None, DirectoryConfig::File(path)) => Arc::new(directory::File(path.clone())),
+            (None, None, DirectoryConfig::Registry(_)) => unreachable!("a registry URL is parsed above"),
+        };
+        if registry_url.is_none() {
+            config.network.as_ref().context("without the registry, the config names the network")?;
+        }
         let shared = Arc::new(Shared {
             events,
             sessions: Default::default(),
-            directory: config.directory.open(),
-            network: config.network.clone(),
+            directory,
+            network: RwLock::new(config.network.clone()),
+            claim: Mutex::default(),
+            load: Mutex::default(),
             peers: Mutex::default(),
             pool: dial::Pool::new(endpoint.clone()),
         });
         tokio::spawn(sessions::accept(endpoint.clone(), shared.clone()));
+        if let Some(url) = registry_url {
+            let about = control::About {
+                labels: config.labels.clone().into_iter().collect::<std::collections::HashMap<_, _>>().into(),
+                platform: config.platform.clone(),
+                version: config.version.clone(),
+            };
+            tokio::spawn(control::run(url, endpoint.secret_key().clone(), endpoint.clone(), shared.clone(), about));
+        }
         let mut connector = Self {
             shared,
             endpoint,
@@ -262,6 +310,21 @@ impl Connector {
         self.shared.sessions.len()
     }
 
+    /// The network this instance is in, once known.
+    pub fn network(&self) -> Option<String> {
+        self.shared.network.read().expect("network lock").clone()
+    }
+
+    /// The code to claim this instance with (`mk claim`), while it belongs to no network.
+    pub fn claim_code(&self) -> Option<String> {
+        self.shared.claim.lock().expect("claim lock").clone()
+    }
+
+    /// The platform's own count of players and slots, reported to the registry from now on.
+    pub fn report(&self, load: Load) {
+        *self.shared.load.lock().expect("load lock") = Some(load);
+    }
+
     /// Opens a loopback port; each connection to it becomes a stream to an instance `selector` picks.
     pub fn forward(&self, selector: &str) -> Result<u16> {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").context("binding a loopback port")?;
@@ -306,14 +369,20 @@ impl Connector {
 async fn forward(shared: &Shared, selector: &str, mut stream: tokio::net::TcpStream, peer: std::net::SocketAddr) -> Result<()> {
     let instances = shared.directory.select(selector).await?;
     let instance = directory::pick(&instances).with_context(|| format!("no instance matches {selector}"))?;
+    let network = shared
+        .network
+        .read()
+        .expect("network lock")
+        .clone()
+        .context("this instance belongs to no network yet")?;
     let preamble = Preamble {
         client: peer,
         host: String::new(),
-        network: shared.network.clone(),
+        network,
         handshake: Default::default(),
     };
     let (send, recv) = shared.pool.open(&instance.endpoint_addr()?, &preamble).await?;
-    debug!(%selector, instance = %instance.id, "forwarded stream open");
+    debug!(%selector, instance = %*instance.id, "forwarded stream open");
     let mut remote = tokio::io::join(recv, send);
     stream.set_nodelay(true)?;
     tokio::io::copy_bidirectional(&mut stream, &mut remote).await?;

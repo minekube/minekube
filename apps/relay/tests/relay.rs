@@ -3,111 +3,33 @@
 //! and only the relay and the network's own instances get in.
 
 use std::{
-    collections::HashMap,
     net::SocketAddr,
     path::PathBuf,
-    sync::{Arc, Mutex, OnceLock, RwLock},
+    sync::{Arc, RwLock},
     time::{Duration, Instant},
 };
 
+mod common;
+
 use bytes::Bytes;
+use common::{Bridge, fake_server, scratch};
 use connect_wire::{
     ALPN_PLAY,
     handshake::{self, Intent},
     preamble::Preamble,
-    reply, varint,
+    varint,
 };
 use iroh::{Endpoint, RelayMode, endpoint::presets};
 use minekube_connector::{
-    Config, Connector, DirectoryConfig, Events,
-    directory::{Instance, Recorded, Route, Status},
+    Config, Connector, DirectoryConfig,
+    directory::{Instance, Load, Recorded, Route},
 };
 use relay::Relay;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, TcpStream},
+    net::TcpStream,
     sync::mpsc,
 };
-
-fn scratch(name: &str) -> PathBuf {
-    let directory = std::env::temp_dir().join(format!("minekube-relay-test-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&directory);
-    std::fs::create_dir_all(&directory).unwrap();
-    directory
-}
-
-/// A fake Minecraft server: answers server list pings, echoes everything after a login handshake, and
-/// reports each handshake it saw.
-async fn fake_server() -> (SocketAddr, mpsc::UnboundedReceiver<Bytes>) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let (seen, handshakes) = mpsc::unbounded_channel();
-    tokio::spawn(async move {
-        loop {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let seen = seen.clone();
-            tokio::spawn(async move {
-                let Ok(handshake) = handshake::read(&mut stream).await else { return };
-                let _ = seen.send(handshake.raw.clone());
-                if handshake.intent == Intent::Status {
-                    let _ = reply::answer_status(&mut stream, reply::offline_status(handshake.protocol, "fake server")).await;
-                } else {
-                    let (mut read, mut write) = stream.split();
-                    let _ = tokio::io::copy(&mut read, &mut write).await;
-                }
-            });
-        }
-    });
-    (addr, handshakes)
-}
-
-/// Stands in for the platform: each session becomes a TCP connection to the fake server, as the JVM
-/// side turns each into a local Netty channel.
-#[derive(Default)]
-struct Bridge {
-    server: OnceLock<SocketAddr>,
-    connector: OnceLock<Arc<Connector>>,
-    sessions: Mutex<HashMap<u64, mpsc::UnboundedSender<Bytes>>>,
-    clients: Mutex<Vec<SocketAddr>>,
-}
-
-impl Events for Bridge {
-    fn session(&self, id: u64, preamble: &Preamble) {
-        self.clients.lock().unwrap().push(preamble.client);
-        let (to_server, mut from_player) = mpsc::unbounded_channel::<Bytes>();
-        self.sessions.lock().unwrap().insert(id, to_server);
-        let server = *self.server.get().unwrap();
-        let connector = self.connector.get().unwrap().clone();
-        tokio::spawn(async move {
-            let mut stream = TcpStream::connect(server).await.unwrap();
-            let mut buffer = vec![0; 16 << 10];
-            loop {
-                tokio::select! {
-                    bytes = from_player.recv() => match bytes {
-                        Some(bytes) => stream.write_all(&bytes).await.unwrap(),
-                        None => return,
-                    },
-                    read = stream.read(&mut buffer) => match read {
-                        Ok(0) | Err(_) => return connector.close(id),
-                        Ok(n) => { connector.write(id, &buffer[..n]); }
-                    },
-                }
-            }
-        });
-    }
-
-    fn data(&self, id: u64, bytes: &[u8]) {
-        if let Some(session) = self.sessions.lock().unwrap().get(&id) {
-            let _ = session.send(Bytes::copy_from_slice(bytes));
-        }
-    }
-
-    fn writable(&self, _: u64) {}
-
-    fn closed(&self, id: u64, _: &str) {
-        self.sessions.lock().unwrap().remove(&id);
-    }
-}
 
 struct Setup {
     directory: Arc<RwLock<Recorded>>,
@@ -123,10 +45,14 @@ struct Setup {
 fn instance(connector: &Connector, labels: &[(&str, &str)]) -> Instance {
     let addr = connector.addr();
     Instance {
-        id: connector.id().to_string(),
-        labels: labels.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
-        status: Status {
-            online: true,
+        id: connector.id().to_string().parse().unwrap(),
+        labels: labels
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect::<std::collections::HashMap<_, _>>()
+            .into(),
+        online: true,
+        load: Load {
             ready: true,
             players: 0,
             max_players: 0,
@@ -150,29 +76,21 @@ async fn start_relay(directory: Arc<RwLock<Recorded>>, relay_listen: SocketAddr,
 }
 
 async fn start_connector(bridge: Arc<Bridge>, scratch: &std::path::Path, name: &str, relay: &Relay, directory: &Arc<RwLock<Recorded>>) -> Arc<Connector> {
-    let file = scratch.join(format!("{name}-directory.json"));
-    std::fs::write(&file, "{}").unwrap();
     let config = Config {
         key: scratch.join(format!("{name}.key")),
-        network: "dev".into(),
+        network: Some("dev".into()),
         relays: vec![relay.relay_url.to_string()],
         labels: Default::default(),
-        directory: DirectoryConfig::File(file.clone()),
+        // Unused: the connector shares the relay's in-memory directory.
+        directory: DirectoryConfig::File(scratch.join("unused.json")),
         servers: Default::default(),
+        platform: "test".into(),
+        version: "0".into(),
     };
-    let connector = Arc::new(Connector::start(config, bridge).await.unwrap());
+    let connector = Arc::new(Connector::start_with(config, Some(directory.clone()), bridge).await.unwrap());
     tokio::time::timeout(Duration::from_secs(10), connector.online())
         .await
         .expect("connector online");
-    // Connectors read the file; keep it in step with the in-memory directory the relay reads.
-    let directory = directory.clone();
-    tokio::spawn(async move {
-        loop {
-            let recorded = directory.read().unwrap().clone();
-            let _ = std::fs::write(&file, serde_json::to_string(&recorded).unwrap());
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    });
     connector
 }
 
@@ -196,11 +114,11 @@ async fn setup(name: &str) -> Setup {
         recorded.routes.insert(
             "dev".into(),
             Route {
-                network: "dev".into(),
+                network: "dev".parse().unwrap(),
                 instances: vec![instance(&connector, &[("stage", "lobby")])],
             },
         );
-        recorded.peers.relays.push(relay.id.to_string());
+        recorded.peers.relays.push(relay.id.to_string().parse().unwrap());
     }
     Setup {
         directory,
@@ -348,7 +266,7 @@ async fn reaches_the_connector_after_a_relay_restart() {
 async fn refuses_joins_it_cannot_place() {
     let setup = setup("refuse").await;
     let relay = setup.relay.as_ref().unwrap().listen;
-    setup.directory.write().unwrap().routes.get_mut("dev").unwrap().instances[0].status.ready = false;
+    setup.directory.write().unwrap().routes.get_mut("dev").unwrap().instances[0].load.ready = false;
     // Wait out the relay's route cache.
     tokio::time::sleep(Duration::from_millis(5200)).await;
     let refused = |intent| async move {
@@ -409,7 +327,7 @@ async fn admits_only_relays_and_its_own_network() {
     assert!(!matches!(try_session(unknown).await, Ok(Some(_))), "an unknown key got a session");
     // A key of the same network is admitted, but its preamble's client address is not trusted.
     let sibling = stranger("sibling").await;
-    setup.directory.write().unwrap().peers.instances.push(sibling.id().to_string());
+    setup.directory.write().unwrap().peers.instances.push(sibling.id().to_string().parse().unwrap());
     tokio::time::sleep(Duration::from_millis(1200)).await;
     assert_eq!(try_session(sibling).await.unwrap(), Some(*b"ping!"));
     let clients = setup.bridge.clients.lock().unwrap().clone();
@@ -428,7 +346,7 @@ async fn forwards_a_loopback_port_to_a_selected_instance() {
         recorded
             .selections
             .insert("stage=lobby".into(), vec![instance(&setup.connector, &[("stage", "lobby")])]);
-        recorded.peers.instances.push(proxy.id().to_string());
+        recorded.peers.instances.push(proxy.id().to_string().parse().unwrap());
     }
     tokio::time::sleep(Duration::from_millis(200)).await;
     let port = proxy.forward("stage=lobby").unwrap();

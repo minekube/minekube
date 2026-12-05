@@ -12,6 +12,7 @@
     "effect": "catalog:",
     "@effect/ui-devtools": "catalog:",
     "@effect/platform-node": "catalog:",
+    "@minekube/network": "workspace:*",
     "@minekube/view": "workspace:*"
   },
   "exports": {
@@ -20,6 +21,7 @@
     "./daemon": "./daemon.ts",
     "./dev": "./dev.ts",
     "./properties": "./properties.ts",
+    "./registry": "./registry.ts",
     "./rcon": "./rcon.ts",
     "./server": "./server.ts",
     "./status": "./status.ts",

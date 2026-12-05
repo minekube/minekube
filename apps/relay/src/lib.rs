@@ -26,7 +26,7 @@ use iroh::{Endpoint, EndpointId, RelayMode, RelayUrl, endpoint::presets};
 use iroh_relay::server::{self as relay_server, RelayUrls};
 use minekube_connector::{
     dial::Pool,
-    directory::{self, Route},
+    directory::{self, InstanceExt, Route},
 };
 use tokio::{
     io::AsyncWriteExt,
@@ -219,14 +219,14 @@ async fn player(shared: Arc<Shared>, mut stream: TcpStream, client: SocketAddr) 
     let preamble = Preamble {
         client,
         host: handshake.host.clone(),
-        network: route.network.clone(),
+        network: route.network.to_string(),
         handshake: handshake.raw.clone(),
     };
     for instance in candidates {
         let Ok(addr) = instance.endpoint_addr() else { continue };
         match tokio::time::timeout(OPEN_TIMEOUT, shared.pool.open(&addr, &preamble)).await {
             Ok(Ok((send, recv))) => {
-                debug!(%client, host = %handshake.host, instance = %instance.id, "stream open");
+                debug!(%client, host = %handshake.host, instance = %*instance.id, "stream open");
                 shared.streams.fetch_add(1, Ordering::Relaxed);
                 let mut remote = tokio::io::join(recv, send);
                 let copied = tokio::io::copy_bidirectional(&mut stream, &mut remote).await;
@@ -234,14 +234,14 @@ async fn player(shared: Arc<Shared>, mut stream: TcpStream, client: SocketAddr) 
                 copied?;
                 return Ok(());
             }
-            Ok(Err(error)) => warn!(instance = %instance.id, "opening a stream failed: {error:#}"),
-            Err(_) => warn!(instance = %instance.id, "opening a stream took longer than {OPEN_TIMEOUT:?}"),
+            Ok(Err(error)) => warn!(instance = %*instance.id, "opening a stream failed: {error:#}"),
+            Err(_) => warn!(instance = %*instance.id, "opening a stream took longer than {OPEN_TIMEOUT:?}"),
         }
     }
     refuse(
         stream,
         &handshake,
-        &format!("No server of {} is reachable right now. Try again in a moment.", route.network),
+        &format!("No server of {} is reachable right now. Try again in a moment.", *route.network),
     )
     .await
 }

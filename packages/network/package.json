@@ -7,7 +7,9 @@
   "exports": {
     ".": "./src/index.ts",
     "./prelude": "./src/prelude.ts",
-    "./testing": "./src/testing.ts"
+    "./testing": "./src/testing.ts",
+    "./LabelSelector": "./src/LabelSelector.ts",
+    "./Registry": "./src/Registry.ts"
   },
   "dependencies": {
     "@minekube/runtime": "workspace:*",

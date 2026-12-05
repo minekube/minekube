@@ -8,54 +8,33 @@ use anyhow::{Context, Result};
 use iroh::{EndpointAddr, EndpointId, RelayUrl};
 use serde::{Deserialize, Serialize};
 
-/// What an instance reports about itself.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct Status {
-    /// Its control channel is connected (set by the registry).
-    pub online: bool,
-    /// The platform has started and takes players.
-    pub ready: bool,
-    pub players: u32,
-    /// The most players it takes; `0` for no limit.
-    pub max_players: u32,
+pub use connect_wire::registry::{Instance, Load, Peers, Route};
+
+/// What the registry's answers mean for picking and dialing an instance.
+pub trait InstanceExt {
+    /// Whether a new player can go here: online, ready, and not full.
+    fn takes_players(&self) -> bool;
+    /// Free slots, with no limit counting as the most.
+    fn free(&self) -> i64;
+    /// How to reach it: its key, home relay and direct addresses.
+    fn endpoint_addr(&self) -> Result<EndpointAddr>;
 }
 
-/// A running endpoint, identified by its connector's key.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Instance {
-    /// The connector's public key (its iroh endpoint id).
-    pub id: String,
-    #[serde(default)]
-    pub labels: BTreeMap<String, String>,
-    #[serde(default)]
-    pub status: Status,
-    /// The home relay the connector is reachable through.
-    #[serde(default)]
-    pub relay: Option<String>,
-    /// Direct addresses the connector reported.
-    #[serde(default)]
-    pub addrs: Vec<String>,
-}
-
-impl Instance {
-    /// Whether a new player can go here.
-    pub fn takes_players(&self) -> bool {
-        self.status.online && self.status.ready && (self.status.max_players == 0 || self.status.players < self.status.max_players)
+impl InstanceExt for Instance {
+    fn takes_players(&self) -> bool {
+        self.online && self.load.ready && (self.load.max_players == 0 || self.load.players < self.load.max_players)
     }
 
-    /// Free slots, with no limit counting as the most.
-    pub fn free(&self) -> u32 {
-        if self.status.max_players == 0 {
-            u32::MAX
+    fn free(&self) -> i64 {
+        if self.load.max_players == 0 {
+            i64::MAX
         } else {
-            self.status.max_players.saturating_sub(self.status.players)
+            (self.load.max_players - self.load.players).max(0)
         }
     }
 
-    pub fn endpoint_addr(&self) -> Result<EndpointAddr> {
-        let id = EndpointId::from_str(&self.id).with_context(|| format!("instance id {}", self.id))?;
+    fn endpoint_addr(&self) -> Result<EndpointAddr> {
+        let id = EndpointId::from_str(&self.id).with_context(|| format!("instance id {}", *self.id))?;
         let mut addr = EndpointAddr::new(id);
         if let Some(relay) = &self.relay {
             addr = addr.with_relay_url(RelayUrl::from_str(relay).with_context(|| format!("relay {relay}"))?);
@@ -77,22 +56,11 @@ pub fn pick(instances: &[Instance]) -> Option<&Instance> {
         .max_by_key(|instance| instance.free())
 }
 
-/// The answer for a host: its network and the instances that serve it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Route {
-    pub network: String,
-    pub instances: Vec<Instance>,
-}
-
-/// Who may open player streams to an instance. Only relays vouch for the client address in a preamble.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Peers {
-    /// Minekube relays.
-    pub relays: Vec<String>,
-    /// Instances of the same network.
-    pub instances: Vec<String>,
+fn no_peers() -> Peers {
+    Peers {
+        relays: Vec::new(),
+        instances: Vec::new(),
+    }
 }
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -108,14 +76,26 @@ pub trait Directory: Send + Sync + 'static {
 }
 
 /// A directory read from a JSON file on every lookup, for tests and offline development.
-#[derive(Debug, Default, Clone, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Recorded {
     /// Host to route; `*` answers every host not listed.
+    #[serde(default)]
     pub routes: BTreeMap<String, Route>,
     /// Selector text to instances, as the registry would answer.
+    #[serde(default)]
     pub selections: BTreeMap<String, Vec<Instance>>,
+    #[serde(default = "no_peers")]
     pub peers: Peers,
+}
+
+impl Default for Recorded {
+    fn default() -> Self {
+        Self {
+            routes: BTreeMap::new(),
+            selections: BTreeMap::new(),
+            peers: no_peers(),
+        }
+    }
 }
 
 impl Recorded {
@@ -175,16 +155,12 @@ pub type Shared = Arc<dyn Directory>;
 mod tests {
     use super::*;
 
-    fn instance(id: &str, ready: bool, players: u32, max_players: u32) -> Instance {
+    fn instance(id: &str, ready: bool, players: i64, max_players: i64) -> Instance {
         Instance {
-            id: id.into(),
-            labels: BTreeMap::new(),
-            status: Status {
-                online: true,
-                ready,
-                players,
-                max_players,
-            },
+            id: id.repeat(64).parse().unwrap(),
+            labels: std::collections::HashMap::new().into(),
+            online: true,
+            load: Load { ready, players, max_players },
             relay: None,
             addrs: vec![],
         }
@@ -198,12 +174,9 @@ mod tests {
             instance("c", true, 2, 10),
             instance("d", true, 10, 10),
         ];
-        assert_eq!(pick(&instances).map(|i| i.id.as_str()), Some("c"));
-        assert_eq!(pick(&instances[..2]).map(|i| i.id.as_str()), Some("a"));
+        assert_eq!(pick(&instances).map(|i| &i.id[..1]), Some("c"));
+        assert_eq!(pick(&instances[..2]).map(|i| &i.id[..1]), Some("a"));
         assert_eq!(pick(&instances[1..2]), None);
-        assert_eq!(
-            pick(&[instance("x", true, 50, 0), instance("y", true, 0, 100)]).map(|i| i.id.as_str()),
-            Some("x")
-        );
+        assert_eq!(pick(&[instance("e", true, 50, 0), instance("f", true, 0, 100)]).map(|i| &i.id[..1]), Some("e"));
     }
 }

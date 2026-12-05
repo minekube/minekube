@@ -15,6 +15,8 @@ import java.net.InetSocketAddress
 import java.net.SocketAddress
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.logging.Level
 import java.util.logging.Logger
 
@@ -44,9 +46,13 @@ class Connector private constructor(
 
     val sessionCount: Int get() = sessions.size
 
+    // Reports the platform's players to the connector, which tells the registry.
+    private val reports = Executors.newSingleThreadScheduledExecutor { task -> Thread(task, "Minekube Connector Report").apply { isDaemon = true } }
+
     @Synchronized
     override fun close() {
         if (current !== this) return
+        reports.shutdownNow()
         lib.stop(handle)
         current = null
         sessions.values.toList().forEach(Session::close)
@@ -183,18 +189,26 @@ class Connector private constructor(
          */
         @JvmStatic
         @Synchronized
-        fun start(directory: Path, config: String, target: SocketAddress, group: EventLoopGroup, log: Logger): Connector {
+        fun start(directory: Path, config: String, platform: Platform, target: SocketAddress, group: EventLoopGroup, log: Logger): Connector {
             check(current == null) { "A connector already runs in this process" }
             logger = log
             val lib = Native.load(directory)
             val connector = Connector(lib, target, group)
             current = connector
             try {
-                connector.handle = lib.start(config, directory)
+                connector.handle = lib.start(config, directory, platform.name, platform.version)
             } catch (failure: RuntimeException) {
                 current = null
                 throw failure
             }
+            connector.reports.scheduleWithFixedDelay({
+                try {
+                    val load = platform.load()
+                    lib.report(connector.handle, load.ready, load.players, load.maxPlayers)
+                } catch (failure: Exception) {
+                    logger.log(Level.FINE, "Reading the platform's players failed", failure)
+                }
+            }, 0, 5, TimeUnit.SECONDS)
             return connector
         }
 
@@ -259,3 +273,9 @@ class Connector private constructor(
         }
     }
 }
+
+/** The platform the connector runs in: its name (`paper`, `velocity`), version, and current load. */
+class Platform(val name: String, val version: String, val load: () -> Load)
+
+/** Players now, the most it takes (0 for no limit), and whether it takes players at all. */
+data class Load(val ready: Boolean, val players: Int, val maxPlayers: Int)

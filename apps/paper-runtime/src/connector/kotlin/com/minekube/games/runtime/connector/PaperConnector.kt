@@ -1,6 +1,8 @@
 package com.minekube.games.runtime.connector
 
 import com.minekube.connector.Connector
+import com.minekube.connector.Load
+import com.minekube.connector.Platform
 import com.minekube.connector.PlayerServerChannel
 import io.netty.bootstrap.ServerBootstrap
 import io.netty.channel.Channel
@@ -41,7 +43,9 @@ class PaperConnector(plugin: Plugin, config: Path) : AutoCloseable {
             .syncUninterruptibly()
             .channel()
         connector = try {
-            Connector.start(plugin.dataFolder.toPath(), Files.readString(config), serverChannel.localAddress(), group, plugin.logger)
+            // Read off the server thread: a size and a setting, which a report may see a moment late.
+            val platform = Platform("paper", plugin.server.minecraftVersion) { Load(true, plugin.server.onlinePlayers.size, plugin.server.maxPlayers) }
+            Connector.start(plugin.dataFolder.toPath(), Files.readString(config), platform, serverChannel.localAddress(), group, plugin.logger)
         } catch (failure: Exception) {
             serverChannel.close()
             group.shutdownGracefully()

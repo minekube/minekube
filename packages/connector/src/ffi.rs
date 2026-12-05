@@ -124,13 +124,13 @@ unsafe fn handle<'a>(handle: *mut c_void) -> Option<&'a Handle> {
     unsafe { (handle as *const Handle).as_ref() }
 }
 
-/// Starts a connector from its JSON [`Config`]. Returns a handle, or null with the error written to
+/// Starts a connector from its JSON [`Config`] on `platform` (`paper`, `velocity`) at `version`. Returns a handle, or null with the error written to
 /// `error`. Log lines go to `on_log` (filtered by `MINEKUBE_CONNECTOR_LOG`, default `info` for the
 /// connector, `warn` for iroh).
 ///
 /// # Safety
 /// `config` must point to `config_len` readable bytes, `directory` (the data folder, UTF-8) to
-/// `directory_len`, and `error` to `error_capacity` writable ones.
+/// `directory_len`, `platform` and `version` (UTF-8) to theirs, and `error` to `error_capacity` writable ones.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn mk_start(
@@ -138,6 +138,10 @@ pub unsafe extern "C" fn mk_start(
     config_len: usize,
     directory: *const u8,
     directory_len: usize,
+    platform: *const u8,
+    platform_len: usize,
+    version: *const u8,
+    version_len: usize,
     on_session: OnSession,
     on_data: OnData,
     on_writable: OnWritable,
@@ -151,7 +155,14 @@ pub unsafe extern "C" fn mk_start(
         let _ = tracing_subscriber::registry().with(LogLayer(on_log).with_filter(filter)).try_init();
         let config: Config = serde_json::from_slice(unsafe { slice(config, config_len) }).map_err(|error| format!("invalid config: {error}"))?;
         let directory = std::str::from_utf8(unsafe { slice(directory, directory_len) }).map_err(|_| "the directory is not UTF-8".to_string())?;
-        let config = config.within(std::path::Path::new(directory));
+        let text = |bytes, len, what| {
+            std::str::from_utf8(unsafe { slice(bytes, len) })
+                .map(str::to_string)
+                .map_err(|_| format!("the {what} is not UTF-8"))
+        };
+        let mut config = config.within(std::path::Path::new(directory));
+        config.platform = text(platform, platform_len, "platform")?;
+        config.version = text(version, version_len, "version")?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .thread_name("minekube-connector")
@@ -295,5 +306,23 @@ pub unsafe extern "C" fn mk_servers(handle: *mut c_void, buffer: *mut u8, capaci
         }
         unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), buffer, text.len()) };
         text.len() as i64
+    })
+}
+
+/// The platform's own count of players and slots (`max_players` 0 for no limit), and whether it takes
+/// players. The connector reports it to the registry; until the first call it reports its sessions.
+///
+/// # Safety
+/// `handle` must come from `mk_start`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mk_report(handle: *mut c_void, ready: i32, players: i32, max_players: i32) {
+    guarded((), || {
+        if let Some(handle) = unsafe { self::handle(handle) } {
+            handle.connector.report(crate::Load {
+                ready: ready != 0,
+                players: players.into(),
+                max_players: max_players.into(),
+            })
+        }
     })
 }

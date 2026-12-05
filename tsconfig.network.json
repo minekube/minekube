@@ -2,6 +2,8 @@
   "extends": "./tsconfig.json",
   "include": [
     "packages/network/src/**/*.ts",
+    "packages/network/test/**/*.ts",
+    "packages/network/scripts/**/*.ts",
     "examples/*/network/**/*.ts",
     "apps/*/test/*/network/**/*.ts",
     "examples/*/test/*/network/**/*.ts"

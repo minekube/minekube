@@ -1,0 +1,150 @@
+//! Asking the registry (`infra/src/Registry.ts`) over HTTP. Instances sign each request with their key;
+//! relays show the relay token. The types come from `connect_wire::registry`.
+
+use std::{
+    sync::OnceLock,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use anyhow::{Context, Result, bail};
+use connect_wire::registry::{Instance, Peers, RelayInfo, Route};
+use iroh::SecretKey;
+use reqwest::{RequestBuilder, StatusCode, Url};
+use serde::de::DeserializeOwned;
+
+use crate::directory::{BoxFuture, Directory};
+
+/// The headers an instance proves its key with (see `proofHeaders` in `packages/network/src/Registry.ts`).
+pub const ID_HEADER: &str = "x-minekube-instance";
+pub const AT_HEADER: &str = "x-minekube-at";
+pub const SIGNATURE_HEADER: &str = "x-minekube-signature";
+
+/// The HTTP client for the registry. reqwest comes without TLS crypto here, so it gets iroh's (ring).
+/// Installing it first matters only for HTTPS; a second install by anyone else is a no-op.
+pub fn http() -> reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            let _ = std::sync::Arc::unwrap_or_clone(iroh::tls::default_provider()).install_default();
+            reqwest::Client::new()
+        })
+        .clone()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The proof headers for a request now: the instance id, the time, and the key's signature of both.
+pub fn proof(key: &SecretKey) -> [(&'static str, String); 3] {
+    let id = key.public().to_string();
+    let at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
+    let signature = key.sign(format!("minekube-registry/v1 {id} {at}").as_bytes());
+    [(ID_HEADER, id), (AT_HEADER, at.to_string()), (SIGNATURE_HEADER, hex(&signature.to_bytes()))]
+}
+
+async fn read<T: DeserializeOwned>(request: RequestBuilder, what: &str) -> Result<Option<T>> {
+    let response = request.send().await.with_context(|| format!("asking the registry for {what}"))?;
+    match response.status() {
+        StatusCode::NOT_FOUND => Ok(None),
+        status if status.is_success() => Ok(Some(response.json().await.with_context(|| format!("reading the registry's {what}"))?)),
+        status => bail!("the registry refused {what}: {status} {}", response.text().await.unwrap_or_default()),
+    }
+}
+
+fn url(base: &Url, path: &str, query: &[(&str, &str)]) -> Result<Url> {
+    let mut url = base.join(path).with_context(|| format!("registry URL {base}"))?;
+    if !query.is_empty() {
+        url.query_pairs_mut().extend_pairs(query);
+    }
+    Ok(url)
+}
+
+/// The registry as an instance sees it: the instances of its own network.
+pub struct InstanceClient {
+    base: Url,
+    key: SecretKey,
+    http: reqwest::Client,
+}
+
+impl InstanceClient {
+    pub fn new(base: Url, key: SecretKey) -> Self {
+        Self { base, key, http: http() }
+    }
+
+    async fn get<T: DeserializeOwned>(&self, path: &str, query: &[(&str, &str)]) -> Result<T> {
+        let mut request = self.http.get(url(&self.base, path, query)?);
+        for (name, value) in proof(&self.key) {
+            request = request.header(name, value);
+        }
+        read(request, path).await?.with_context(|| format!("the registry has no {path}"))
+    }
+}
+
+impl Directory for InstanceClient {
+    fn route<'a>(&'a self, _host: &'a str) -> BoxFuture<'a, Result<Option<Route>>> {
+        Box::pin(async { bail!("only relays route hosts") })
+    }
+
+    fn select<'a>(&'a self, selector: &'a str) -> BoxFuture<'a, Result<Vec<Instance>>> {
+        Box::pin(async move { self.get("v1/select", &[("selector", selector)]).await })
+    }
+
+    fn peers(&self) -> BoxFuture<'_, Result<Peers>> {
+        Box::pin(self.get("v1/peers", &[]))
+    }
+}
+
+/// The registry as a relay sees it: routes for every network, with the relay token.
+pub struct RelayClient {
+    base: Url,
+    token: String,
+    /// The network for hosts that name none (`localhost`, IPs), in development.
+    default_network: Option<String>,
+    http: reqwest::Client,
+}
+
+impl RelayClient {
+    pub fn new(base: Url, token: String, default_network: Option<String>) -> Self {
+        Self {
+            base,
+            token,
+            default_network,
+            http: http(),
+        }
+    }
+
+    /// Tells the registry this relay exists, so instances accept its streams.
+    pub async fn announce(&self, relay: &RelayInfo) -> Result<()> {
+        let request = self.http.post(url(&self.base, "v1/relays", &[])?).bearer_auth(&self.token).json(relay);
+        let response = request.send().await.context("announcing the relay")?;
+        if !response.status().is_success() {
+            bail!(
+                "the registry refused the relay: {} {}",
+                response.status(),
+                response.text().await.unwrap_or_default()
+            );
+        }
+        Ok(())
+    }
+}
+
+impl Directory for RelayClient {
+    fn route<'a>(&'a self, host: &'a str) -> BoxFuture<'a, Result<Option<Route>>> {
+        Box::pin(async move {
+            let mut query = vec![("host", host)];
+            if let Some(network) = &self.default_network {
+                query.push(("default", network));
+            }
+            read(self.http.get(url(&self.base, "v1/route", &query)?).bearer_auth(&self.token), "a route").await
+        })
+    }
+
+    fn select<'a>(&'a self, _selector: &'a str) -> BoxFuture<'a, Result<Vec<Instance>>> {
+        Box::pin(async { bail!("relays do not select") })
+    }
+
+    fn peers(&self) -> BoxFuture<'_, Result<Peers>> {
+        Box::pin(async { bail!("relays take no streams") })
+    }
+}

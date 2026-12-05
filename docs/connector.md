@@ -40,7 +40,7 @@ Die Namen sind ein Vorschlag; wer beim Bauen eine klarere Aufteilung findet, nim
 
 ### Eine Quelle für Typen
 
-Was zwischen Cloudflare und Rust läuft (Registrierung, Status, Route-Antwort der Registry), ist einmal als Effect Schema in `packages/network` beschrieben. `JSONSchema.make` erzeugt daraus JSON Schema, `typify` daraus die Rust-Typen in `connect-wire` (generiert, nicht von Hand ändern; CI prüft auf Drift wie bei den Velocity-Typen). Die Präambel zwischen Relay und Connector ist Rust zu Rust und bleibt ein kleines Binärformat in `connect-wire`.
+Was zwischen Cloudflare und Rust läuft (Kontrollkanal, Route-Antwort, Peers, Bestätigung), ist einmal als Effect Schema in `packages/network/src/Registry.ts` beschrieben. `bun packages/network/scripts/registry-schema.ts` schreibt daraus `packages/connect-wire/registry.schema.json` (Draft 07, über `SchemaRepresentation` und `JsonSchema.toDocumentDraft07` aus Effect 4), `typify::import_types!` macht daraus beim Bauen die Rust-Typen in `connect_wire::registry`. Das Skript glättet zwei Dinge für typify: `additionalProperties: true` fällt weg, und Unions mit `_tag` werden als Objekte inline in `oneOf` geschrieben, sonst erkennt typify die getaggten Enums nicht. Muster (Instanz-ID, Netzwerkname) brauchen das `u`-Flag, damit Effect sie ausgibt. CI erzeugt die Datei neu und prüft auf Drift. Die Präambel zwischen Relay und Connector ist Rust zu Rust und bleibt ein kleines Binärformat in `connect-wire`.
 
 ### `connect-wire`
 
@@ -64,41 +64,55 @@ Ein dummes Relay soll einige zehn MB RAM brauchen. Keine Allokation pro Byte, Pu
 
 - **Schlüssel** in `<plugin-ordner>/instance.key`, Rechte 0600, beim ersten Start erzeugt. Er ist die Identität der Instanz.
 - **iroh-Endpunkt** mit der Relay-Liste aus der Registry (lokal: das Dev-Relay). iroh misst selbst, welches Relay am nächsten ist, und nimmt es als Heim-Relay; der Connector meldet es der Registry.
-- **Kontrollkanal:** eine WebSocket-Verbindung zur Registry (Durable Object mit Hibernation, kostet im Leerlauf fast nichts). Darüber: Anmelden mit Signatur des Schlüssels, Labels, Status alle 10 s (Spieler, Plätze, bereit), Heim-Relay. Fällt sie weg, verbindet er mit Backoff neu; Spieler sind davon nicht betroffen.
-- **Streams annehmen:** nur von Relays und Instanzen, die die Registry für dieses Netzwerk nennt. Jeden Stream als Sitzung an Java reichen.
-- **Ausgehend wählen** (für Velocity zu seinen Backends): Selektor an die Registry, Instanz wählen, Stream öffnen.
+- **Kontrollkanal:** eine WebSocket-Verbindung zur Registry (Durable Object mit Hibernation, kostet im Leerlauf fast nichts), angemeldet mit der Signatur des Schlüssels über Instanz-ID und Zeit in drei Headern (`x-minekube-instance`, `-at`, `-signature`, Ed25519, 60 s Fenster). Darüber geht nur, was die Registry vom Connector wissen muss und umgekehrt: `Hello` (Labels, Plattform, Version, Last, Heim-Relay, Adressen), alle 10 s `Report`; zurück `Unclaimed` (Code), `Joined`, `Welcome` (Netzwerk). Fällt er weg, verbindet er mit Backoff (1 s bis 30 s) neu; Spieler sind davon nicht betroffen.
+- **Fragen an die Registry** (`GET /v1/select`, `GET /v1/peers`) sind signierte HTTP-Aufrufe, keine Nachrichten auf dem Kanal: So bleibt der Kanal einseitig einfach, und jede Antwort kommt mit einem Hop vom Worker zum Durable Object.
+- **Streams annehmen:** nur von Relays (die Registry kennt sie, weil jedes Relay sich mit dem Relay-Token anmeldet) und Instanzen des eigenen Netzwerks (`Peers { relays, instances }`, 1 s gecacht). Die Client-Adresse aus der Präambel gilt nur von einem Relay; von einer Instanz setzt der Connector `0.0.0.0:0`, bis signierte Herkunfts-Cookies kommen. Jeden Stream als Sitzung an die Plattform reichen.
+- **Ausgehend** (für Velocity zu seinen Backends): Für jeden Eintrag in `servers` (Name zu Selektor) öffnet der Connector einen Port auf Loopback; jede Verbindung dort fragt die Registry nach dem Selektor, wählt eine bereite Instanz mit freien Plätzen und öffnet einen Stream.
+- **Ohne Registry** liest der Connector eine statische Datei (`{"file": …}` statt `{"registry": …}`) und braucht dann das Netzwerk in der Konfiguration. Das nutzen Schritt 2 und die Rust-Tests.
 
 **Die FFM-Grenze**, so schmal wie möglich, ohne Threads pro Spieler:
 
 | Richtung | Aufruf | Verhalten |
 |---|---|---|
-| Java zu Rust | `mk_start(config_json, callbacks) -> handle` | Startet eine eigene Tokio-Runtime mit zwei Worker-Threads |
+| Java zu Rust | `mk_start(config_json, directory, platform, version, callbacks) -> handle` | Startet eine eigene Tokio-Runtime mit zwei Worker-Threads; Pfade in der Konfiguration gelten relativ zum Plugin-Ordner |
 | Rust zu Java (Upcall) | `on_session(session, preamble_ptr, len)` | Neue Sitzung; Java öffnet einen LocalChannel |
 | Rust zu Java (Upcall) | `on_data(session, ptr, len)` | Bytes vom Spieler; Java kopiert in einen `ByteBuf` und schreibt in den LocalChannel (Netty erlaubt Schreiben von jedem Thread) |
 | Java zu Rust | `mk_write(session, ptr, len) -> accepted` | Nimmt die Bytes in eine begrenzte Queue; voll heißt: Java schaltet `autoRead` ab, bis `on_writable(session)` kommt |
-| Java zu Rust | `mk_pause(session)`, `mk_resume(session)` | Gegendruck in die andere Richtung, an die Schreibbarkeit des LocalChannels gekoppelt |
+| Java zu Rust | `mk_pause(session)`, `mk_resume(session)` | Gegendruck in die andere Richtung, an die Schreibbarkeit des LocalChannels gekoppelt. QUIC erlaubt bis zu 10 000 Streams pro Verbindung (iroh: 100), sonst wartet der 101. Spieler |
 | beide | `mk_close(session)`, `on_closed(session, reason)` | Ende |
-| Java zu Rust | `mk_dial(selector_json) -> session`, `mk_status(json)`, `mk_stop(handle)` | Ausgehend, Status, Herunterfahren |
+| Java zu Rust | `mk_servers(handle) -> json` | Name zu Loopback-Port für jeden Eintrag in `servers`; Velocity registriert sie |
+| Java zu Rust | `mk_report(handle, ready, players, max_players)` | Last der Plattform, alle 5 s; der Connector schickt sie mit dem nächsten `Report` |
+| Java zu Rust | `mk_id`, `mk_stop(handle)` | Instanz-ID, Herunterfahren |
 
 `catch_unwind` an jeder Grenze, Fehler als Code plus Text, nie ein Panic über die Grenze. Upcalls kommen von Rust-Threads; Java tut darin nur das Nötigste und kehrt zurück.
 
-### Java-Seite
+### JVM-Seite (Kotlin)
 
-- **FFM-Bindung** in `runtime-core`, gegen Java 25. Ohne `--enable-native-access` warnt die JVM nur; `mk server` setzt das Flag, die Doku nennt es.
+- **Kotlin**, wie der Rest der Runtimes; Java nur, wo Kotlin noch nicht geladen ist (`MinekubeNetworkPlugin`, das `VelocityConnector` per Reflection lädt).
+- **FFM-Bindung** in `runtime-core` (`Native.kt`, `Connector.kt`, `PlayerChannels.kt`), kompiliert mit `-Xjdk-release=22`: FFM ist seit Java 22 final, Paper 1.21 läuft auf 21 und lädt den Connector dort nicht (er ist ein eigenes Source-Set, nur auf 22+ aktiv). Ohne `--enable-native-access` warnt die JVM nur; `mk server` setzt das Flag, die Doku nennt es.
 - **Native Bibliotheken** im Plugin-JAR unter `natives/<os>-<arch>/`, beim Start in den Plugin-Ordner entpackt. In diesem Schritt nur für den Rechner, auf dem gebaut wird; die Matrix (Linux x64 und arm64, macOS arm64 und x64, Windows x64) mit `cargo zigbuild` ist ein eigener Punkt am Ende.
 - **Injektion:** aus `vendor/connect-java` übernehmen, was nötig ist, und nicht mehr: einen `LocalServerChannel` in die Server-Pipeline von Paper (`SpigotInjector`) und Velocity (`VelocityInjector`) hängen, die echte Adresse über einen Wrapper wie `ChannelWrapper` setzen. Alles zu libp2p, Bedrock-Identität und Add-ons bleibt weg. Die Tests von dort (`SpigotInjectorTest`, `VelocityInjectorLateBindingTest`) zeigen, worauf es ankommt.
-- **Velocity-Backends per Selektor:** Die Velocity-Runtime liest `[minekube.servers]` (Name zu Selektor) und registriert jeden Server über `ProxyServer.registerServer` mit einer Loopback-Adresse, hinter der der Connector per `mk_dial` zum gewählten Backend wählt. Modern Forwarding trägt die echte IP weiter. Ideal wäre ausgehend auch ein LocalChannel statt eines Loopback-Ports; erst messen, ob der Port etwas kostet.
+- **Velocity-Backends per Selektor:** `connector.json` nennt `servers` (Name zu Selektor); die Velocity-Runtime registriert jeden über `ProxyServer.registerServer` mit dem Loopback-Port aus `mk_servers`, hinter dem der Connector zum gewählten Backend wählt. Modern Forwarding trägt die echte IP weiter. Ideal wäre ausgehend auch ein LocalChannel statt eines Loopback-Ports; erst messen, ob der Port etwas kostet.
 - **Kein Feature-Code auf der JVM.** Connector und Injektion sind Mechanik. Welche Labels eine Instanz hat, steht in der Konfiguration; wohin Spieler gehen, entscheidet später Routing in TS.
 
 ### Registry (`infra/src/Registry.ts`)
 
-Ein Worker und ein Durable Object pro Netzwerk, in Effect wie der Rest von `infra`:
+Ein Worker und zwei Durable Objects, in Effect wie der Rest von `infra`, als eigener Alchemy-Stack (`infra/network.run.ts`, lokaler State). `bun run registry` in `infra` startet ihn in `workerd` auf Port 4776 (`MINEKUBE_RELAY_TOKEN`, `MINEKUBE_DEV_TOKEN` aus der Umgebung). Nach den Regeln aus akua: der Worker ohne Zustand, die Objekte transaktional, vom Worker genau ein Hop zu einem Objekt, nie Objekt zu Objekt im Pfad eines Spielers, Fehler als getaggte Werte.
+
+- **`Directory`** (eines): Schlüssel zu Netzwerk, offene Codes, Relays. Hält die Kanäle der Instanzen ohne Netzwerk, bis sie bestätigt sind; dann `Joined` und Schließen mit 4001, der Connector verbindet sofort neu und landet im Netzwerk.
+- **`Network`** (eines pro Netzwerk): Instanzen mit Labels, Last, Heim-Relay, Adressen, zuletzt gesehen; ihre Kanäle mit Hibernation.
+
+Effect Cluster (`Entity`) und Workflows passen hier noch nicht: Eine Entity braucht `Sharding` mit einem Runner, den es auf Cloudflare nicht gibt, und ein Durable Object ist schon eine Entity mit Adresse und Zustand. Eine Workflow-Engine für die Bestätigung hätte ein weiteres Objekt und einen Hop gebracht für etwas, das in einer Transaktion des `Directory` passiert.
+
+Was es speichert und beantwortet:
+
 
 - **Instanzen:** Schlüssel, Labels, Status, Heim-Relay, zuletzt gesehen. Offline, sobald der Kontrollkanal 30 s schweigt.
 - **Hostnamen:** Hostname zu Selektor. `<netz>.<domain>` zeigt standardmäßig auf alle Instanzen mit `minekube.com/entry=true` (Velocity setzt das von selbst, ein einzelnes Paper auch).
-- **`GET /v1/route?host=…`** für Relays: Netzwerk und passende Instanzen mit Status. Relays weisen sich mit einem Token aus.
-- **`GET /v1/select?selector=…`** für Connectoren beim Wählen, nur im eigenen Netzwerk.
-- **Bestätigung:** Ein unbekannter Schlüssel bekommt einen Code mit 8 Zeichen, 15 min gültig. `mk claim <code> --network <netz>` mit einem Dev-Token ordnet ihn zu.
+- **`GET /v1/route?host=…[&default=…]`** und **`POST /v1/relays`** für Relays, mit dem Relay-Token: Netzwerk und Einstiegs-Instanzen; das Relay meldet sich mit ID, URL und Region an.
+- **`GET /v1/select?selector=…`**, **`GET /v1/peers`**, **`GET /v1/connect`** (WebSocket) für Instanzen, signiert; `select` und `peers` nur im eigenen Netzwerk, eine Instanz ohne Netzwerk bekommt 403.
+- **`POST /v1/claims`**, **`GET /v1/instances?network=…&selector=…`** für `mk`, mit dem Dev-Token.
+- **Bestätigung:** Ein unbekannter Schlüssel bekommt einen Code mit 8 Zeichen (ohne 0/O, 1/I/L), 15 min gültig, danach ein neuer. `mk claim <code> --network <netz>` ordnet ihn zu.
 - **System-Labels** setzt die Registry, nicht der Connector: `minekube.com/platform`, `minekube.com/version`, `minekube.com/region` (aus dem Heim-Relay).
 
 `LabelSelector` liegt in `packages/network`: Effect Schema für `matchLabels` und `matchExpressions`, Parser für die Textform (`a=b,c in (d,e),!f`), `matches(labels)`. Getestet gegen die Beispiele aus der Kubernetes-Doku. Dieselbe Implementierung nutzt die CLI (`mk instances -l …`).
@@ -107,7 +121,7 @@ Ein Worker und ein Durable Object pro Netzwerk, in Effect wie der Rest von `infr
 
 - `mk relay` startet das Relay lokal (Dev-Modus, ohne TLS, Port 25565).
 - `mk server --network` startet Velocity und Paper mit Connector, alle an Loopback gebunden, und nennt den Hostnamen, über den man joint.
-- `mk claim <code>`, `mk instances [-l selector]`.
+- `mk claim <code> --network <netz>`, `mk instances --network <netz> [-l selector]` gegen `MINEKUBE_REGISTRY` (Standard: die lokale Registry) mit `MINEKUBE_DEV_TOKEN`.
 - Ohne DNS lokal: Das Relay nimmt im Dev-Modus `--default-network <netz>` für Hostnamen, die es nicht kennt (`localhost`, IPs). Das Routing nach Hostnamen testen Rust-Tests mit echten Handshakes.
 
 ## Reihenfolge
@@ -127,7 +141,7 @@ iroh 1.0 testet den Wechsel des Uplinks in `tests/patchbay/switch-uplink.rs`. Lo
 
 ## Regeln beim Bauen
 
-- Rust: so wenig Abhängigkeiten wie nötig, `cargo clippy -D warnings`, `cargo test` im normalen `bun run test`.
+- Rust: so wenig Abhängigkeiten wie nötig, `cargo clippy -D warnings`, `cargo test` im normalen `bun run test`. Der Test der Netzwerkgrenze (`apps/relay/tests/registry.rs`) läuft gegen die lokale Registry und nur mit `MINEKUBE_REGISTRY`; ohne wird er übersprungen.
 - TS mit Effect; `bun`, nie `npm` oder `npx`.
 - Ein e2e zur Zeit, danach Server und Clients stoppen. Der Rechner hat wenig Speicher übrig (`top -l1 | grep PhysMem`, Kompressor unter 15 GB halten).
 - Nichts nach außen: kein Deploy, kein DNS, keine VPS ohne Rückfrage.
