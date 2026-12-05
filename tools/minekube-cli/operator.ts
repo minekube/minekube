@@ -31,7 +31,7 @@ const pair = Effect.gen(function* () {
 /** The local registry's operators, for `MINEKUBE_OPERATORS`: this machine's key, for the registry at `audience`. */
 export const operators = (audience: string) =>
   Effect.map(pair, ({ publicKey }): ReadonlyArray<Operator> =>
-    (["relay", "admin"] as const).map((role) => ({ role, issuer, audience, subject: role, match: "exact", jwks: { keys: [publicKey] } })));
+    (["relay", "admin", "login"] as const).map((role) => ({ role, issuer, audience, subject: role, match: "exact", jwks: { keys: [publicKey] } })));
 
 const Claims = Schema.Struct({ iss: Schema.String, sub: Schema.String, aud: Schema.String, iat: Schema.Finite, exp: Schema.Finite });
 

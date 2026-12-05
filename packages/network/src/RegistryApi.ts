@@ -5,7 +5,8 @@
  * `HttpApi` does not declare; the registry routes it next to this API.
  *
  * Who may call what is middleware: instances sign their requests with their key (`proofHeaders`), relays
- * and `mk` show short-lived tokens of an issuer the registry's operators name (`Operator`), never a static one.
+ * and `mk` show short-lived tokens of an issuer the registry's operators name (`Operator`), never a static one, and a
+ * signed-in account shows its session's access token, which runs out within the hour.
  * A refusal is its status and the reason in plain text, which the connector and relay print as they get it.
  */
 import { Context, ErrorReporter, Schema, SchemaTransformation } from "effect";
@@ -17,14 +18,19 @@ import {
   Claimed,
   Instances,
   JoinRequest,
+  LoginCode,
   MemberKeys,
   NetworkName,
   OpenIdConfiguration,
   Peers,
+  Player,
   proofHeaders,
   type RelayInfo,
   RelayInfo as RelayInfoSchema,
+  RefreshRequest,
   Route,
+  Session,
+  SessionRequest,
   TrustRequest,
   TrustRules,
 } from "./Registry.ts";
@@ -99,6 +105,21 @@ export class AdminToken extends HttpApiMiddleware.Service<AdminToken>()("AdminTo
   error: UnauthorizedText,
 }) {}
 
+/** Minekube's login servers: a token an `Operator` with the role `login` covers. */
+export class LoginToken extends HttpApiMiddleware.Service<LoginToken>()("LoginToken", {
+  security: { bearer: HttpApiSecurity.bearer },
+  error: UnauthorizedText,
+}) {}
+
+/** The signed-in account of a request, and its session. */
+export class Account extends Context.Service<Account, { readonly player: Player; readonly session: string }>()("@minekube/network/RegistryApi/Account") {}
+
+/** A session's access token (`mk login`). Refused with 401. */
+export class AccountToken extends HttpApiMiddleware.Service<AccountToken, { provides: Account }>()("AccountToken", {
+  security: { bearer: HttpApiSecurity.bearer },
+  error: UnauthorizedText,
+}) {}
+
 /**
  * Requests the schemas refuse: a malformed query or body is a 400 with the reason, a path naming no
  * network a 404, as for any path the registry does not serve.
@@ -152,6 +173,25 @@ export class AdminApi extends HttpApiGroup.make("admin")
   }))
   .middleware(AdminToken) {}
 
+/** For Minekube's login servers: a one-time code for a player Mojang just authenticated there. */
+export class LoginApi extends HttpApiGroup.make("login")
+  .add(HttpApiEndpoint.post("login", "/v1/logins", { payload: Player, success: LoginCode }))
+  .middleware(LoginToken) {}
+
+/** For anyone with a login code or a refresh token. */
+export class SessionApi extends HttpApiGroup.make("session")
+  /** Redeems a login code, once. */
+  .add(HttpApiEndpoint.post("start", "/v1/sessions", { payload: SessionRequest, success: Session, error: UnauthorizedText }))
+  /** The next token pair; a refresh token used twice ends its session. */
+  .add(HttpApiEndpoint.post("refresh", "/v1/sessions/refresh", { payload: RefreshRequest, success: Session, error: UnauthorizedText })) {}
+
+/** For a signed-in account. */
+export class AccountApi extends HttpApiGroup.make("account")
+  .add(HttpApiEndpoint.get("me", "/v1/account", { success: Player }))
+  /** Ends the session of the request's token (`mk logout`). */
+  .add(HttpApiEndpoint.delete("logout", "/v1/sessions/current", { success: HttpApiSchema.NoContent }))
+  .middleware(AccountToken) {}
+
 /** Caches for `seconds`, in the `cache-control` header. */
 const cachedFor = (seconds: number) => ({
   headers: { "cache-control": Schema.optionalKey(Schema.String) },
@@ -173,5 +213,5 @@ export class IssuerApi extends HttpApiGroup.make("issuer")
   .add(HttpApiEndpoint.get("jwks", "/n/:network/jwks", { params: network, success: Jwks })) {}
 
 export class RegistryApi extends HttpApi.make("registry")
-  .add(InstanceApi, JoinApi, RelayApi, AdminApi, IssuerApi)
+  .add(InstanceApi, JoinApi, RelayApi, AdminApi, IssuerApi, LoginApi, SessionApi, AccountApi)
   .middleware(Refusals) {}

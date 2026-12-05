@@ -293,6 +293,19 @@ Die Probe, ob die Primitive reichen: Whitelist, Bans, „nur Spieler aus dem Hub
 
 Die Rechte bleiben dabei Primitive. Labels in einer Vertrauensregel sagen, wie eine Instanz gefunden wird, nicht was sie darf. Was ein Netzwerk mit einem geprüften Token anfängt, entscheidet sein Routing.
 
+### Konten
+
+*Festgelegt am 5. Dezember 2026.* Ein Minecraft-Konto ist ein Minekube-Konto. Eine eigene Lösung in Effect auf Workers, ohne Auth-Framework: Die Identität kommt von Mojang, nicht von E-Mail oder Passwort.
+
+1. Der Spieler joint einen Login-Server von Minekube, heute den Hub, im Online-Modus. Mojang prüft dabei das Konto.
+2. Der Server fragt die Registry nach einem Einmal-Code für diesen Spieler (`POST /v1/logins`). Das dürfen nur Login-Server: Operatoren mit der Rolle `login`, deren Token aus ihrer Umgebung kommt, wie bei `relay` und `admin`.
+3. Der Spieler bekommt den Code im Chat zum Kopieren und gibt ihn selbst `mk login` oder seinem Agenten. Weil der Code im Spiel beim Spieler entsteht, kann ihm niemand eine fremde Anmeldung unterschieben.
+4. `mk login` löst den Code einmal ein (`POST /v1/sessions`) und bekommt eine Sitzung: einen Access-Token für eine Stunde und einen Refresh-Token, der einmal funktioniert (`POST /v1/sessions/refresh`). Die Sitzung endet nach 30 Tagen ohne Refresh, spätestens nach 90 Tagen; dann wieder über den Hub.
+
+**Gebaut so:** Ein Durable Object `Accounts` hält Konten, Codes und Sitzungen (`apps/registry/src/Accounts.ts`). Codes und Tokens liegen nur als SHA-256 im Speicher, eine Kopie davon meldet niemanden an. Alle Tokens sind zufällig (`mka_…`, `mkr_…`, das Präfix lässt Secret-Scanner sie erkennen) und werden bei jeder Anfrage nachgeschlagen: Eine beendete Sitzung gilt sofort nicht mehr, und die Registry braucht keinen Signierschlüssel. Ein Refresh-Token, der ein zweites Mal kommt, beendet seine Sitzung, denn dann hat ihn jemand anderes. Gelernt von [Yielded Auth](https://github.com/yielded-dev/auth): nur Digests speichern, rotieren mit genau einem Gewinner (im Durable Object ist das jede Anfrage), kurze Codes mit kurzer Laufzeit.
+
+**Noch nicht:** Besitzer von Netzwerken (wer `mk trust`, `mk claim` und `mk instances` für ein Netzwerk aufrufen darf), Tokens für CI per GitHub-OIDC, Anmeldung im Web.
+
 ## Spieler erreichen den Server
 
 > **Simpel:** Java über das Relay; Bedrock mit Geyser als Plugin am Einstieg und Signalisierung auf einem Worker.

@@ -5,15 +5,21 @@ import {
   FromRegistry,
   proof,
   proofHeaders,
+  type Operator,
   Operators,
+  type Player,
   RelayInfo,
   type Route,
+  type Session,
   type TrustRule,
 } from "@minekube/network/Registry";
 import {
+  Account,
+  AccountToken,
   AdminToken,
   BadRequest,
   Forbidden,
+  LoginToken,
   Member,
   NetworkMember,
   NotFound,
@@ -26,8 +32,10 @@ import {
 } from "@minekube/network/RegistryApi";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { Config, Effect, Layer, Option, Path, Redacted, Schema } from "effect";
+import { Digest, SecureRandom } from "effect/crypto";
 import { Etag, HttpPlatform, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { HttpApiBuilder, HttpApiMiddleware } from "effect/http-api";
+import * as Accounts from "./Accounts.ts";
 import * as Identity from "./Identity.ts";
 import * as Instances from "./Instances.ts";
 
@@ -272,6 +280,135 @@ export class Network extends Cloudflare.DurableObject<Network>()(
   }),
 ) {}
 
+/** Codes and tokens are random and stored as digests; both on Web Crypto. */
+const webCrypto = Layer.mergeAll(SecureRandom.layerWebCrypto, Digest.layerWebCrypto);
+
+/** Why a session request is refused, in words for the player. */
+type Refused = { readonly _tag: "Refused"; readonly reason: string };
+const refused = (reason: string): Refused => ({ _tag: "Refused", reason });
+
+/**
+ * Accounts and their sessions (`Accounts.ts` has the rules). One object for everything: logins are rare, and each
+ * request a signed-in account makes is one read here. Wakes when codes and sessions run out, to forget them.
+ */
+export class AccountStore extends Cloudflare.DurableObject<AccountStore>()(
+  "Accounts",
+  Effect.gen(function* () {
+    const state = yield* Cloudflare.DurableObjectState;
+
+    // oxlint-disable-next-line effecttsgo/return-effect-in-gen -- the Durable Object API takes an Effect of an Effect.
+    return Effect.sync(() => {
+      const storage = state.storage;
+
+      /** Wakes the object by `at`, unless it wakes sooner already. */
+      const wakeBy = Effect.fn(function* (at: number) {
+        const alarm = yield* storage.getAlarm();
+        if (alarm === null || alarm > at) yield* storage.setAlarm(at);
+      });
+
+      /** Stores a session and the indexes from its tokens' digests to it. */
+      const keep = Effect.fn(function* (session: Accounts.Stored) {
+        yield* storage.put(`session:${session.id}`, session);
+        yield* storage.put(`access:${session.access}`, session.id);
+        yield* storage.put(`refresh:${session.refresh}`, session.id);
+        yield* wakeBy(session.refreshExpiresAt);
+      });
+
+      /** Ends a session: it and every token of it stop working. */
+      const revoke = Effect.fn(function* (id: string) {
+        const session = yield* storage.get<Accounts.Stored>(`session:${id}`);
+        if (session === undefined) return;
+        yield* storage.delete(`session:${id}`);
+        yield* storage.delete(`access:${session.access}`);
+        yield* storage.delete(`refresh:${session.refresh}`);
+        for (const used of session.rotated) yield* storage.delete(`rotated:${used}`);
+      });
+
+      return {
+        /** A one-time code for a player a login server vouches for; their name is updated with it. */
+        login: (player: Player) =>
+          Effect.gen(function* () {
+            const code = yield* Accounts.newCode;
+            const expiresAt = Date.now() + Accounts.codeLifetime;
+            yield* storage.put(`code:${yield* Accounts.digest(Accounts.normalizeCode(code))}`, { account: player, expiresAt });
+            const known = yield* storage.get<{ readonly createdAt: number }>(`account:${player.id}`);
+            yield* storage.put(`account:${player.id}`, { ...player, createdAt: known?.createdAt ?? Date.now() });
+            yield* wakeBy(expiresAt);
+            return { code, expiresAt };
+          }).pipe(Effect.provide(webCrypto)),
+
+        /** Redeems a code, once, for a session on `device`. */
+        start: (code: string, device: string) =>
+          Effect.gen(function* () {
+            const key = `code:${yield* Accounts.digest(Accounts.normalizeCode(code))}`;
+            const pending = yield* storage.get<{ readonly account: Player; readonly expiresAt: number }>(key);
+            if (pending === undefined || pending.expiresAt < Date.now()) {
+              return refused("This login code is unknown or ran out. Join the hub again for a new one");
+            }
+            yield* storage.delete(key);
+            const { stored, given } = yield* Accounts.start(pending.account, device, Date.now());
+            yield* keep(stored);
+            return { _tag: "Started" as const, session: given };
+          }).pipe(Effect.provide(webCrypto)),
+
+        /** The next token pair. A refresh token used a second time ends its session: someone else has it. */
+        refresh: (token: string) =>
+          Effect.gen(function* () {
+            const digest = yield* Accounts.digest(token);
+            const id = yield* storage.get<string>(`refresh:${digest}`);
+            if (id === undefined) {
+              const reused = yield* storage.get<string>(`rotated:${digest}`);
+              if (reused === undefined) return refused("Not a refresh token of a current session. Log in again");
+              yield* revoke(reused);
+              return refused("This refresh token was used before, so its session ended. Log in again");
+            }
+            const session = yield* storage.get<Accounts.Stored>(`session:${id}`);
+            const now = Date.now();
+            if (session === undefined || !Accounts.refreshable(session, now)) {
+              yield* revoke(id);
+              return refused("The session ran out. Log in again");
+            }
+            const { stored, given } = yield* Accounts.rotate(session, now);
+            yield* storage.delete(`access:${session.access}`);
+            yield* storage.delete(`refresh:${session.refresh}`);
+            yield* storage.put(`rotated:${session.refresh}`, id);
+            for (const forgotten of session.rotated.filter((used) => !stored.rotated.includes(used))) yield* storage.delete(`rotated:${forgotten}`);
+            yield* keep(stored);
+            return { _tag: "Started" as const, session: given };
+          }).pipe(Effect.provide(webCrypto)),
+
+        /** The account and session of an access token that still works. */
+        authenticate: (token: string) =>
+          Effect.gen(function* () {
+            const id = yield* storage.get<string>(`access:${yield* Accounts.digest(token)}`);
+            const session = id === undefined ? undefined : yield* storage.get<Accounts.Stored>(`session:${id}`);
+            if (session === undefined || !Accounts.accessible(session, Date.now())) return undefined;
+            return { player: session.account, session: session.id };
+          }).pipe(Effect.provide(webCrypto)),
+
+        logout: (id: string) => revoke(id),
+
+        /** Forgets the codes and sessions that ran out, and wakes again for the next. */
+        alarm: () =>
+          Effect.gen(function* () {
+            const now = Date.now();
+            const later: Array<number> = [];
+            for (const [key, code] of yield* storage.list<{ readonly expiresAt: number }>({ prefix: "code:" })) {
+              if (code.expiresAt <= now) yield* storage.delete(key);
+              else later.push(code.expiresAt);
+            }
+            for (const session of (yield* storage.list<Accounts.Stored>({ prefix: "session:" })).values()) {
+              if (!Accounts.refreshable(session, now)) yield* revoke(session.id);
+              else later.push(session.refreshExpiresAt);
+            }
+            const next = Accounts.nextExpiry(later);
+            if (next !== undefined) yield* storage.setAlarm(next);
+          }),
+      };
+    });
+  }),
+) {}
+
 const hex = (text: string) => Uint8Array.from(text.match(/../g) ?? [], (pair) => Number.parseInt(pair, 16));
 
 /** The instance id of a request whose proof headers check out: a fresh signature by that key. */
@@ -344,6 +481,8 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
     // One directory for everything; a stub per request, as the namespace exists only at runtime.
     const directory = () => directories.getByName("directory");
     const networks = yield* Network;
+    const accountStores = yield* AccountStore;
+    const accounts = () => accountStores.getByName("accounts");
     // Who runs relays and manages networks: issuers of short-lived tokens, never a static one. Without any, only
     // instances and the issuer routes answer.
     const operators = yield* Config.schema(Schema.fromJsonString(Operators), "MINEKUBE_OPERATORS").pipe(Config.withDefault([]));
@@ -354,7 +493,7 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
       result.previous === undefined ? Effect.void : networks.getByName(result.previous).leave(result.id);
 
     /** Lets a request through if an operator with `role` covers its bearer token. */
-    const operator = (role: "relay" | "admin", refusal: string) => {
+    const operator = (role: Operator["role"], refusal: string) => {
       const rules = operators.filter((operator) => operator.role === role);
       return <A, E, R>(httpEffect: Effect.Effect<A, E, R>, { credential }: { readonly credential: Redacted.Redacted<string> }) =>
         Identity.trusted(Redacted.value(credential), rules).pipe(
@@ -378,6 +517,15 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
       }),
       Layer.succeed(RelayToken, { bearer: operator("relay", "Relays only") }),
       Layer.succeed(AdminToken, { bearer: operator("admin", "Admins only") }),
+      Layer.succeed(LoginToken, { bearer: operator("login", "Login servers only") }),
+      Layer.succeed(AccountToken, {
+        bearer: (httpEffect, { credential }) =>
+          Effect.gen(function* () {
+            const account = yield* inRuntime(accounts().authenticate(Redacted.value(credential)));
+            if (account === undefined) return yield* new Unauthorized({ reason: "Not signed in, or the access token ran out. Run mk login" });
+            return yield* Effect.provideService(httpEffect, Account, account);
+          }),
+      }),
       HttpApiMiddleware.layerSchemaErrorTransform(Refusals, (error) => {
         switch (error.kind) {
           // A path that names no network is a path the registry does not serve.
@@ -464,6 +612,22 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
         .handle("jwks", ({ params }) =>
           Effect.map(networks.getByName(params.network).members(), (members) => ({ keys: members.map(Identity.memberKey) }))));
 
+    const login = HttpApiBuilder.group(RegistryApi, "login", (handlers) => handlers.handle("login", ({ payload }) => accounts().login(payload)));
+
+    /** A started session, or the reason it was refused. */
+    const started = (result: { readonly _tag: "Started"; readonly session: Session } | { readonly _tag: "Refused"; readonly reason: string }) =>
+      result._tag === "Started" ? Effect.succeed(result.session) : Effect.fail(new Unauthorized({ reason: result.reason }));
+
+    const session = HttpApiBuilder.group(RegistryApi, "session", (handlers) =>
+      handlers
+        .handle("start", ({ payload }) => Effect.flatMap(accounts().start(payload.code, payload.device), started))
+        .handle("refresh", ({ payload }) => Effect.flatMap(accounts().refresh(payload.refresh), started)));
+
+    const account = HttpApiBuilder.group(RegistryApi, "account", (handlers) =>
+      handlers
+        .handle("me", () => Effect.map(Account, ({ player }) => player))
+        .handle("logout", () => Effect.flatMap(Account, ({ session }) => accounts().logout(session))));
+
     /** An instance's control channel: to its network, or to the directory while it belongs to none. */
     const connect = HttpRouter.add("GET", "/v1/connect", (request) =>
       Effect.gen(function* () {
@@ -478,7 +642,7 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
 
     const routes = yield* HttpApiBuilder.layer(RegistryApi).pipe(
       Layer.merge(connect),
-      Layer.provide([instance, join, relay, admin, issuer]),
+      Layer.provide([instance, join, relay, admin, issuer, login, session, account]),
       Layer.provide(middleware),
       Layer.provide([Etag.layer, platform, Path.layer]),
       HttpRouter.toHttpEffect,

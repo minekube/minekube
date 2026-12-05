@@ -88,11 +88,12 @@ export const TrustRule = Schema.Struct({
 export type TrustRule = typeof TrustRule.Type;
 
 /**
- * Who may run the registry's relays (`relay`) and manage its networks (`admin`): tokens of an issuer, as a trust
+ * Who may run the registry's relays (`relay`), manage its networks (`admin`) and vouch for a Minecraft player at
+ * login (`login`, Minekube's login servers): tokens of an issuer, as a trust
  * rule lets servers into a network. A deployed registry gets them from its stage, e.g. the service accounts of the
  * cluster its relay runs in; locally `mk` is the issuer. No static token is ever one of them.
  */
-export const Operator = Schema.Struct({ role: Schema.Literals(["relay", "admin"]), ...TrustRule.fields }).annotate({ identifier: "Operator" });
+export const Operator = Schema.Struct({ role: Schema.Literals(["relay", "admin", "login"]), ...TrustRule.fields }).annotate({ identifier: "Operator" });
 export type Operator = typeof Operator.Type;
 
 /** `MINEKUBE_OPERATORS`, the registry's operators as JSON. */
@@ -189,3 +190,42 @@ export const proofHeaders = { id: "x-minekube-instance", at: "x-minekube-at", si
 
 /** What an instance signs, at most a minute old when the registry checks it. */
 export const proof = (id: string, at: number) => `minekube-registry/v1 ${id} ${at}`;
+
+// Accounts (docs/network.md, "Konten"): a Minecraft account is a Minekube account. A player proves it by joining
+// a Minekube login server in online mode, which Mojang checks; the server asks the registry for a one-time code
+// for them, and whatever the player gives the code to (`mk login`) redeems it for a session.
+
+/** A Minecraft: Java Edition account as Mojang authenticated it: its UUID and current name. */
+export const Player = Schema.Struct({
+  id: Schema.String.check(Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u)),
+  name: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_]{1,16}$/u)),
+}).annotate({ identifier: "Player" });
+export type Player = typeof Player.Type;
+
+/** `POST /v1/logins` (a login server): a one-time code for a player who just joined; it runs out at `expiresAt`. */
+export const LoginCode = Schema.Struct({ code: Schema.String, expiresAt: Schema.Finite }).annotate({ identifier: "LoginCode" });
+export type LoginCode = typeof LoginCode.Type;
+
+/** `POST /v1/sessions`: redeems a login code; `device` names the session, e.g. `mk on robins-mac`. */
+export const SessionRequest = Schema.Struct({
+  code: Schema.String.check(Schema.isMaxLength(32)),
+  device: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100)),
+}).annotate({ identifier: "SessionRequest" });
+export type SessionRequest = typeof SessionRequest.Type;
+
+/** `POST /v1/sessions/refresh`: a session's refresh token, which works once. */
+export const RefreshRequest = Schema.Struct({ refresh: Schema.String.check(Schema.isMaxLength(100)) }).annotate({ identifier: "RefreshRequest" });
+export type RefreshRequest = typeof RefreshRequest.Type;
+
+/**
+ * A session: `access` for every request until `accessExpiresAt`, `refresh` once for the next pair. The session ends
+ * at `expiresAt`, or sooner when no refresh came for 30 days; then the player logs in again.
+ */
+export const Session = Schema.Struct({
+  account: Player,
+  access: Schema.String,
+  accessExpiresAt: Schema.Finite,
+  refresh: Schema.String,
+  expiresAt: Schema.Finite,
+}).annotate({ identifier: "Session" });
+export type Session = typeof Session.Type;
