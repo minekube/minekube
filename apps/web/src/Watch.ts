@@ -1,7 +1,7 @@
 import { Animation, Assets, Atlas, Clock, Clouds, Entities, Gallery, Particles, Renderer, Sky, Terrain, Weather, World } from "@minekube/view";
 import { Cause, Effect, Queue, Schedule, Schema, Stream } from "effect";
 import { Socket } from "effect/socket";
-import { FetchHttpClient, HttpClient } from "effect/http";
+import { FetchHttpClient, HttpClient, type HttpClientError } from "effect/http";
 import { Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
@@ -12,7 +12,7 @@ import { Html } from "effect/ui/html";
 
 const Status = UiSchema.TaggedEnum({
   Loading: { step: Schema.String },
-  Watching: { client: Schema.String, version: Schema.String, sections: Schema.Number, meshes: Schema.Number, waiting: Schema.Number, entities: Schema.Number, quiet: Schema.Number },
+  Watching: { client: Schema.String, version: Schema.String, sections: Schema.Finite, meshes: Schema.Finite, waiting: Schema.Finite, entities: Schema.Finite, quiet: Schema.Finite },
   Failed: { message: Schema.String },
 });
 type Status = typeof Status.Type;
@@ -23,7 +23,7 @@ const budget = 6;
 /** The client's view, with its field of view but this canvas's shape. */
 const fit = (view: Renderer.View, canvas: HTMLCanvasElement): Renderer.View => {
   const projection = Array.from(view.projection);
-  projection[0] = projection[5]! / (canvas.width / Math.max(1, canvas.height));
+  projection[0] = projection[5] / (canvas.width / Math.max(1, canvas.height));
   return { ...view, projection };
 };
 
@@ -35,7 +35,10 @@ const Source = Schema.Union([
 type Source = typeof Source.Type;
 
 /** The lines of the world stream from `source`. */
-const lines = (source: Source): Stream.Stream<string, unknown, HttpClient.HttpClient> =>
+/** Errors that end the world stream. */
+type LinesError = HttpClientError.HttpClientError | Socket.SocketError;
+
+const lines = (source: Source): Stream.Stream<string, LinesError, HttpClient.HttpClient> =>
   source._tag === "Daemon"
     ? Stream.unwrap(Effect.gen(function* () {
       const http = yield* HttpClient.HttpClient;
@@ -61,7 +64,7 @@ const ShowWorld = Mount.makeStream("ShowWorld", { args: { source: Source, fly: S
     return Effect.gen(function* () {
       const client = source._tag === "Daemon" ? source.client : source.stream;
       yield* say(Status.Loading({ step: `Waiting for the world of ${client}` }));
-      const frames = yield* Queue.unbounded<World.Frame, unknown>();
+      const frames = yield* Queue.unbounded<World.Frame, LinesError>();
       const decode = Schema.decodeUnknownEffect(World.FrameJson);
       // A line this page cannot read (from a newer client, say) is skipped, not the end of the stream.
       yield* lines(source).pipe(
@@ -102,14 +105,14 @@ const ShowWorld = Mount.makeStream("ShowWorld", { args: { source: Source, fly: S
       // A frame that cannot be applied is skipped: one bad frame does not stop the page.
       yield* Queue.take(frames).pipe(
         Effect.flatMap((frame) =>
-          Effect.try(() => {
+          Effect.sync(() => {
             heard = performance.now();
             terrain.apply(frame);
             if (frame._tag === "Tick") tick = frame;
             entities.apply(frame, heard);
             animation.apply(frame);
             particles.apply(frame);
-          }).pipe(Effect.catch((error) => Effect.logWarning(`Skipped a ${frame._tag} frame`, error)))),
+          }).pipe(Effect.catchDefect((error) => Effect.logWarning(`Skipped a ${frame._tag} frame`, error)))),
         Effect.forever,
         Effect.forkScoped,
       );

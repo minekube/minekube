@@ -10,7 +10,7 @@ const crypto = Signature.layerWebCrypto.pipe(Layer.provideMerge(SecureRandom.lay
 const run = <A, E>(effect: Effect.Effect<A, E, Signature.Signature | SecureRandom.SecureRandom>) =>
   Effect.runPromise(effect.pipe(Effect.provide(crypto)));
 
-const Claims = Schema.Struct({ iss: Schema.String, sub: Schema.String, aud: Schema.String, exp: Schema.Number });
+const Claims = Schema.Struct({ iss: Schema.String, sub: Schema.String, aud: Schema.String, exp: Schema.Finite });
 const now = () => Math.floor(Date.now() / 1000);
 const issuer = "https://cluster.example/issuer";
 
@@ -22,7 +22,7 @@ const cluster = Effect.gen(function* () {
     Jwt.sign(Claims, { iss: issuer, sub: "system:serviceaccount:games:paper", aud: "minekube", exp: now() + 300, ...claims }, key).pipe(
       Effect.map(Redacted.value),
     );
-  return { jwks: { keys: [pair.publicKey as unknown as Record<string, Schema.Json>] }, token };
+  return { jwks: { keys: [pair.publicKey] }, token };
 });
 
 const rule = (jwks: TrustRule["jwks"], overrides: Partial<TrustRule> = {}): TrustRule => ({
@@ -34,7 +34,7 @@ const rule = (jwks: TrustRule["jwks"], overrides: Partial<TrustRule> = {}): Trus
   ...overrides,
 });
 
-const reason = (effect: Effect.Effect<unknown, Identity.Untrusted, never>) =>
+const reason = <A>(effect: Effect.Effect<A, Identity.Untrusted, never>) =>
   Effect.runPromise(effect.pipe(Effect.flip, Effect.map((error) => error.reason)));
 
 describe("trusted", () => {
@@ -75,7 +75,8 @@ describe("a network's key set", () => {
   it("verifies a token an instance signed with its own key", async () => {
     // An instance id is its Ed25519 public key in hex, as iroh writes it.
     const pair = await run(Jwk.generateKeyPair({ algorithm: "EdDSA" }));
-    const raw = Base64Url.decode((pair.publicKey as { readonly x: string }).x);
+    if (pair.publicKey.kty !== "OKP") throw new Error("not an Ed25519 key");
+    const raw = Base64Url.decode(pair.publicKey.x);
     if (raw._tag !== "Success") throw new Error("not base64url");
     const id = [...raw.success].map((byte) => byte.toString(16).padStart(2, "0")).join("");
     const key = await run(Jwk.importPrivate(pair.privateKey, "EdDSA"));
@@ -84,8 +85,9 @@ describe("a network's key set", () => {
 
     const verified = await Effect.runPromise(
       Jwt.verifyWithKeySet(Claims, token, { issuer: networkIssuer, audience: "my-api", algorithms: ["EdDSA"] }).pipe(
-        Effect.provide(Jwks.layerLocal(await Effect.runPromise(Schema.decodeUnknownEffect(Jwks.KeySet)({ keys: [Identity.memberKey(id)] })))),
-        Effect.provide(crypto),
+        Effect.provide(Jwks.layerLocal(await Effect.runPromise(Schema.decodeEffect(Jwks.KeySet)({ keys: [Identity.memberKey(id)] }))).pipe(
+          Layer.provideMerge(crypto),
+        )),
       ),
     );
     expect(verified.claims.sub).toBe(id);

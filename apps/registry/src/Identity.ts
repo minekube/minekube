@@ -112,13 +112,16 @@ export const trusted = Effect.fn("Identity.trusted")(function* (token: string, r
     clockTolerance: "30 seconds",
     requiredClaims: ["exp", "sub", "aud"],
   }).pipe(
-    Effect.provide(jwks === undefined ? remoteKeys(issuer) : localKeys(jwks)),
-    Effect.provide(Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto))),
+    Effect.provide((jwks === undefined ? remoteKeys(issuer) : localKeys(jwks)).pipe(
+      Layer.provideMerge(Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto))),
+    )),
     Effect.mapError((error) => (error instanceof Untrusted ? error : new Untrusted({ reason: why(error) }))),
   );
   const { sub, aud } = verified.registeredClaims;
   const audiences = typeof aud === "string" ? [aud] : (aud ?? []);
-  const rule = candidates.find((rule) => audiences.includes(rule.audience) && sub !== undefined && covers(rule, sub));
-  if (rule === undefined) return yield* new Untrusted({ reason: "no rule covers the token's subject" });
-  return { rule, subject: sub! };
+  const uncovered = new Untrusted({ reason: "no rule covers the token's subject" });
+  if (sub === undefined) return yield* uncovered;
+  const rule = candidates.find((rule) => audiences.includes(rule.audience) && covers(rule, sub));
+  if (rule === undefined) return yield* uncovered;
+  return { rule, subject: sub };
 });

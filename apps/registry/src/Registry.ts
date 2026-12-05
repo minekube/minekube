@@ -44,6 +44,8 @@ const codeLifetime = 15 * 60_000;
 
 /** The header the Worker passes a checked instance id in, and the network's relays to `Network`. */
 const relaysHeader = "x-minekube-relays";
+/** The relays the Worker passes a network's control channel, as `JSON.stringify` writes them. */
+const RelaysJson = Schema.fromJsonString(Schema.Array(RelayInfo));
 const networkHeader = "x-minekube-network";
 
 interface Pending {
@@ -63,7 +65,9 @@ export class Directory extends Cloudflare.DurableObject<Directory>()(
   Effect.gen(function* () {
     const state = yield* Cloudflare.DurableObjectState;
 
-    return Effect.gen(function* () {
+    // Alchemy's two phases: the class sets up once, then returns the Effect each instance runs.
+    // oxlint-disable-next-line effecttsgo/return-effect-in-gen -- the Durable Object API takes an Effect of an Effect.
+    return Effect.sync(() => {
       const storage = state.storage;
 
       /** Gives a waiting instance a fresh code and wakes the object when it runs out. */
@@ -124,7 +128,7 @@ export class Directory extends Cloudflare.DurableObject<Directory>()(
         /** The control channel of an instance without a network (its id checked by the Worker). */
         fetch: Effect.gen(function* () {
           const request = yield* HttpServerRequest.HttpServerRequest;
-          const id = request.headers[proofHeaders.id]!;
+          const id = request.headers[proofHeaders.id];
           for (const earlier of yield* state.getWebSockets(id)) {
             yield* forget(earlier);
             yield* earlier.close(4000, "Replaced by a newer connection");
@@ -172,7 +176,9 @@ export class Network extends Cloudflare.DurableObject<Network>()(
   Effect.gen(function* () {
     const state = yield* Cloudflare.DurableObjectState;
 
-    return Effect.gen(function* () {
+    // Alchemy's two phases: the class sets up once, then returns the Effect each instance runs.
+    // oxlint-disable-next-line effecttsgo/return-effect-in-gen -- the Durable Object API takes an Effect of an Effect.
+    return Effect.sync(() => {
       const storage = state.storage;
 
       const all = Effect.gen(function* () {
@@ -239,9 +245,10 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         /** A control channel (its id checked by the Worker, which also passes the relays). */
         fetch: Effect.gen(function* () {
           const request = yield* HttpServerRequest.HttpServerRequest;
-          const id = request.headers[proofHeaders.id]!;
-          const network = request.headers[networkHeader]!;
-          yield* storage.put({ name: network, relays: JSON.parse(request.headers[relaysHeader] ?? "[]") as ReadonlyArray<RelayInfo> });
+          const id = request.headers[proofHeaders.id];
+          const network = request.headers[networkHeader];
+          const relays = yield* Schema.decodeEffect(RelaysJson)(request.headers[relaysHeader] ?? "[]").pipe(Effect.orDie);
+          yield* storage.put({ name: network, relays });
           for (const earlier of yield* state.getWebSockets(id)) yield* earlier.close(4000, "Replaced by a newer connection");
           const [response, socket] = yield* Cloudflare.upgrade({ tags: [id] });
           socket.serializeAttachment(id);
@@ -284,7 +291,7 @@ const unsigned = "Sign the request with the instance key";
 
 /** The id of the instance that signed the current request, or the 401 that refuses it. */
 const signer = Effect.flatMap(HttpServerRequest.HttpServerRequest, instanceOf).pipe(
-  Effect.flatMap((id) => (id === undefined ? Effect.fail(new Unauthorized({ reason: unsigned })) : Effect.succeed(id))),
+  Effect.filterOrFail((id) => id !== undefined, () => new Unauthorized({ reason: unsigned })),
 );
 
 /**
@@ -478,17 +485,15 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
     );
 
     return {
+      // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- Alchemy's MainRpc index signature types every member's error as `any`; this one fails with HttpServerError.
       fetch: routes.pipe(
         // Plain text for paths the registry does not serve, as for every other refusal.
-        Effect.catchIf(
-          (error) => error.reason._tag === "RouteNotFound",
-          (error) =>
-            Effect.succeed(
-              new URL(error.request.url, "http://registry").pathname === "/v1/trust"
-                ? text(405, "Use POST, GET or DELETE")
-                : text(404, "Not found"),
-            ),
-        ),
+        Effect.catchReason("HttpServerError", "RouteNotFound", (_, error) =>
+          Effect.succeed(
+            new URL(error.request.url, "http://registry").pathname === "/v1/trust"
+              ? text(405, "Use POST, GET or DELETE")
+              : text(404, "Not found"),
+          )),
       ),
     };
   }),

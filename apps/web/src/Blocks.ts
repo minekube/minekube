@@ -9,7 +9,7 @@ import { Html } from "effect/ui/html";
 
 const Status = UiSchema.TaggedEnum({
   Loading: { step: Schema.String },
-  Ready: { version: Schema.String, blocks: Schema.Number, quads: Schema.Number, seconds: Schema.Number },
+  Ready: { version: Schema.String, blocks: Schema.Finite, quads: Schema.Finite, seconds: Schema.Finite },
   Failed: { message: Schema.String },
 });
 type Status = typeof Status.Type;
