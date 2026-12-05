@@ -686,9 +686,9 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
         .handle("create", ({ payload }) =>
           Effect.gen(function* () {
             const { player } = yield* Account;
-            if (reservedNetworks.has(payload.network)) return yield* new Forbidden({ reason: ` is kept for Minekube; choose another name` });
+            if (reservedNetworks.has(payload.network)) return yield* new Forbidden({ reason: `${payload.network} is kept for Minekube; choose another name` });
             if (!(yield* networks.getByName(payload.network).create(player))) {
-              return yield* new Forbidden({ reason: ` is taken; choose another name` });
+              return yield* new Forbidden({ reason: `${payload.network} is taken; choose another name` });
             }
             yield* accounts().own(player.id, payload.network);
             return { network: payload.network, owner: player };
