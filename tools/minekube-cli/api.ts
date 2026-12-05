@@ -33,6 +33,12 @@ export const CreateClient = Schema.Struct({
   name: ClientName,
   server: Schema.String,
   showWindow: Schema.optional(Schema.Boolean),
+  /**
+   * A Minecraft version to run as Mojang ships it, without Fabric and the client runtime (which is built
+   * for one version), such as a protocol version a proxy must still serve. Omitted, the client is the
+   * pinned version with the runtime, and runs bundles.
+   */
+  minecraft: Schema.optional(Schema.String),
   /** Bundles to run, by id, replacing the ones the client had. Omitted, it keeps them. */
   bundles: Schema.optional(Schema.Record(BundleId, Schema.String)),
 });

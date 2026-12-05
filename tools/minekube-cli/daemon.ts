@@ -91,6 +91,7 @@ const clientsLayer = Layer.effect(Clients, Effect.gen(function* () {
       name: request.name,
       server: request.server,
       showWindow: request.showWindow ?? false,
+      ...(request.minecraft === undefined ? {} : { minecraft: request.minecraft }),
       ...(request.bundles === undefined ? {} : { bundles: request.bundles }),
     })).pipe(
       Effect.tap(() => SubscriptionRef.set(state, { state: "running", exitCode: null, message: null })),

@@ -9,8 +9,9 @@ import { gradleProperties } from "./properties.ts";
 
 /**
  * Provisions and runs a Minecraft client with Fabric and the Minekube client runtime, for testing
- * games from a player's view. Everything comes from Mojang's and Fabric's own metadata, verified by
- * checksum and cached in `.dev/minecraft`; each client gets its own game directory in `.dev/clients`.
+ * games from a player's view, or any other Minecraft version as Mojang ships it, the way a launcher
+ * installs it. Everything comes from Mojang's and Fabric's own metadata, verified by checksum and
+ * cached in `.dev/minecraft`; each client gets its own game directory in `.dev/clients`.
  */
 
 class ClientSetupFailed extends Data.TaggedError("ClientSetupFailed")<{ readonly message: string }> {}
@@ -29,6 +30,7 @@ const Manifest = Schema.Struct({ versions: Schema.Array(Schema.Struct({ id: Sche
 const Version = Schema.Struct({
   id: Schema.String,
   type: Schema.String,
+  mainClass: Schema.String,
   downloads: Schema.Struct({ client: Download }),
   libraries: Schema.Array(Schema.Struct({
     name: Schema.String,
@@ -131,7 +133,8 @@ const json = <S extends Schema.Top>(schema: S, url: string) =>
 export interface ClientOptions {
   readonly name: string;
   readonly minecraft: string;
-  readonly fabricLoader: string;
+  /** The Fabric Loader to run the client with; without one it is vanilla Minecraft. */
+  readonly fabricLoader?: string;
   readonly server: string;
   readonly mods: ReadonlyArray<string>;
 }
@@ -147,9 +150,11 @@ export const prepareClient = Effect.fn("prepareClient")(function* (root: string,
   const entry = manifest.versions.find((version) => version.id === options.minecraft);
   if (entry === undefined) return yield* new ClientSetupFailed({ message: `Mojang has no Minecraft ${options.minecraft}` });
   const version = yield* json(Version, entry.url);
-  const fabric = yield* json(FabricProfile, `https://meta.fabricmc.net/v2/versions/loader/${options.minecraft}/${options.fabricLoader}/profile/json`);
+  const fabric = options.fabricLoader === undefined
+    ? { mainClass: version.mainClass, arguments: { game: [], jvm: [] }, libraries: [] }
+    : yield* json(FabricProfile, `https://meta.fabricmc.net/v2/versions/loader/${options.minecraft}/${options.fabricLoader}/profile/json`);
 
-  yield* Console.log(`Preparing Minecraft ${version.id} with Fabric Loader ${options.fabricLoader} for ${options.name}`);
+  yield* Console.log(`Preparing Minecraft ${version.id}${options.fabricLoader === undefined ? "" : ` with Fabric Loader ${options.fabricLoader}`} for ${options.name}`);
   const libraries = new Map<string, { readonly url: string; readonly file: string; readonly sha1: string | undefined }>();
   for (const library of version.libraries) {
     if (!allowed(library.rules) || library.downloads.artifact === undefined) continue;
@@ -180,6 +185,8 @@ export const prepareClient = Effect.fn("prepareClient")(function* (root: string,
     auth_uuid: offlineUuid(options.name),
     auth_access_token: "0",
     auth_xuid: "0",
+    // An offline session; versions before 25w31a ask for its type.
+    user_type: "legacy",
     clientid: "0",
     version_name: version.id,
     version_type: version.type,
@@ -223,6 +230,11 @@ export interface LaunchOptions {
   readonly showWindow?: boolean;
   readonly java?: string;
   /**
+   * A Minecraft version to run as Mojang ships it, without Fabric and the client runtime, which is built
+   * for the pinned version only. Such a client runs no bundles, and its window shows.
+   */
+  readonly minecraft?: string;
+  /**
    * Bundles to run, by id. When given, they replace the client's installed bundles before it starts;
    * when omitted, the client keeps what is in its bundle directory.
    */
@@ -231,7 +243,8 @@ export interface LaunchOptions {
 
 /**
  * Builds the client runtime, provisions the pinned Minecraft and Fabric versions, and starts a client
- * that joins `server`. The client runs until the Scope closes, which stops it.
+ * that joins `server`; or provisions vanilla Minecraft `minecraft`. The client runs until the Scope
+ * closes, which stops it.
  */
 export const launchClient = Effect.fn("launchClient")(function* (options: LaunchOptions) {
   const fs = yield* FileSystem.FileSystem;
@@ -239,10 +252,10 @@ export const launchClient = Effect.fn("launchClient")(function* (options: Launch
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const root = yield* checkout;
   const versions = yield* gradleProperties("fabric-runtime", ["minecraftVersion", "fabricLoaderVersion"]);
-  const mod = yield* buildClientRuntime(root);
-  const client = yield* prepareClient(root, {
-    name: options.name, server: options.server, minecraft: versions.minecraftVersion, fabricLoader: versions.fabricLoaderVersion, mods: [mod],
-  });
+  const minecraft = options.minecraft ?? versions.minecraftVersion;
+  const client = yield* prepareClient(root, options.minecraft === undefined
+    ? { name: options.name, server: options.server, minecraft, fabricLoader: versions.fabricLoaderVersion, mods: [yield* buildClientRuntime(root)] }
+    : { name: options.name, server: options.server, minecraft, mods: [] });
   const bundles = path.join(client.gameDir, "minekube/bundles");
   if (options.bundles !== undefined) {
     yield* fs.remove(bundles, { recursive: true, force: true });
@@ -252,7 +265,7 @@ export const launchClient = Effect.fn("launchClient")(function* (options: Launch
   // The log a caller reads is this run's: the client would archive the previous one only a few seconds into its start.
   const log = path.join(client.gameDir, "logs/latest.log");
   yield* fs.remove(log, { force: true });
-  yield* Console.log(`Starting ${options.name} (Minecraft ${versions.minecraftVersion}), joining ${options.server}. Bundles: ${bundles}`);
+  yield* Console.log(`Starting ${options.name} (Minecraft ${minecraft}), joining ${options.server}.${options.minecraft === undefined ? ` Bundles: ${bundles}` : ""}`);
   const handle = yield* spawner.spawn(ChildProcess.make(options.java ?? "java", ["-Xmx2G", ...client.args], {
     cwd: client.gameDir, stdin: "ignore", stdout: "inherit", stderr: "inherit",
     env: options.showWindow ? {} : { MINEKUBE_HIDE_WINDOW: "1" }, extendEnv: true,
@@ -272,11 +285,12 @@ export const clientCommand = Command.make("client", {
   name: Flag.String("name").pipe(Flag.withDefault("Bot"), Flag.withDescription("Offline player name; also the client's directory in .dev/clients.")),
   server: Flag.String("server").pipe(Flag.withDefault("localhost:25569"), Flag.withDescription("Server to join on start.")),
   showWindow: Flag.Boolean("show-window").pipe(Flag.withDefault(false), Flag.withDescription("Show the client's window. Hidden by default; the client plays the same.")),
+  minecraft: Flag.String("minecraft").pipe(Flag.optional, Flag.withDescription("Run this Minecraft version as Mojang ships it instead: no Fabric, no client runtime, no bundles, its window shown.")),
   daemon: Flag.String("daemon").pipe(Flag.withDefault(defaultDaemon), Flag.withDescription("The Minekube daemon (`mk daemon`) that runs the client.")),
-}, ({ name, server, showWindow, daemon }) =>
+}, ({ name, server, showWindow, minecraft, daemon }) =>
   Effect.gen(function* () {
     const api = yield* HttpApiClient.make(Api, { baseUrl: daemon });
-    yield* api.clients.create({ payload: { name, server, showWindow } }).pipe(
+    yield* api.clients.create({ payload: { name, server, showWindow, ...(minecraft._tag === "Some" ? { minecraft: minecraft.value } : {}) } }).pipe(
       Effect.catchTag("HttpClientError", () => Effect.fail(new ClientSetupFailed({ message: `No daemon at ${daemon}. Start it with \`mk daemon\`.` }))),
     );
     // The client runs as long as this command: stopping it stops the client.
