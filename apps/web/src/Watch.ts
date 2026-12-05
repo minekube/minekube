@@ -1,4 +1,4 @@
-import { Assets, Atlas, Gallery, Renderer, Terrain, World } from "@minekube/view";
+import { Assets, Atlas, Clock, Entities, Gallery, Renderer, Terrain, World } from "@minekube/view";
 import { Cause, Effect, Queue, Schedule, Schema, Stream } from "effect";
 import { Socket } from "effect/socket";
 import { FetchHttpClient, HttpClient } from "effect/http";
@@ -12,7 +12,7 @@ import { Html } from "effect/ui/html";
 
 const Status = UiSchema.TaggedEnum({
   Loading: { step: Schema.String },
-  Watching: { client: Schema.String, version: Schema.String, sections: Schema.Number, meshes: Schema.Number, waiting: Schema.Number, quiet: Schema.Number },
+  Watching: { client: Schema.String, version: Schema.String, sections: Schema.Number, meshes: Schema.Number, waiting: Schema.Number, entities: Schema.Number, quiet: Schema.Number },
   Failed: { message: Schema.String },
 });
 type Status = typeof Status.Type;
@@ -76,21 +76,26 @@ const ShowWorld = Mount.makeStream("ShowWorld", { args: { source: Source, fly: S
       const assets = yield* Assets.load(hello.version);
       yield* say(Status.Loading({ step: "Preparing textures" }));
       const atlas = Atlas.stitch(yield* Gallery.sprites(assets));
-      const terrain = Terrain.make(assets, atlas);
+      // Eye and entities move on the same clock.
+      const clock = Clock.make();
+      const terrain = Terrain.make(assets, atlas, { clock });
+      const entities = yield* Entities.make(assets, clock);
       terrain.apply(hello);
+      entities.apply(hello);
       // The client ticks 20 times a second; a quiet stream means it is not in a world.
       let heard = performance.now();
       yield* Queue.take(frames).pipe(
         Effect.map((frame) => {
           heard = performance.now();
           terrain.apply(frame);
+          entities.apply(frame, heard);
         }),
         Effect.forever,
         Effect.forkScoped,
       );
       yield* Effect.sync(() => {
         const { sections, meshes, waiting } = terrain.stats();
-        return Status.Watching({ client, version: hello.version, sections, meshes, waiting, quiet: Math.floor((performance.now() - heard) / 1000) });
+        return Status.Watching({ client, version: hello.version, sections, meshes, waiting, entities: entities.stats().entities, quiet: Math.floor((performance.now() - heard) / 1000) });
       }).pipe(Effect.flatMap(say), Effect.repeat(Schedule.spaced("1 second")), Effect.forkScoped);
 
       const camera = { x: 0, y: 100, z: 0, yaw: 0, pitch: 30 };
@@ -111,6 +116,7 @@ const ShowWorld = Mount.makeStream("ShowWorld", { args: { source: Source, fly: S
           terrain.mesh(fly ? [camera.x, camera.y, camera.z] : follow().position, budget);
           return terrain.meshes();
         },
+        entities: (eye) => entities.batches(eye),
         environment: terrain.environment,
         eye: fly ? camera : follow,
       });
@@ -141,7 +147,7 @@ export const Watch = Html.component({
       })),
       h.div.class("status").children(
         status._tag === "Loading" ? `${status.step}…`
-          : status._tag === "Watching" ? `${status.client} on Minecraft ${status.version}: ${status.sections} sections, ${status.meshes} drawn${status.waiting > 0 ? `, ${status.waiting} to mesh` : ""}.${status.quiet >= 3 ? ` Nothing from the client for ${status.quiet} s: it is not in a world.` : ""}`
+          : status._tag === "Watching" ? `${status.client} on Minecraft ${status.version}: ${status.sections} sections, ${status.meshes} drawn${status.waiting > 0 ? `, ${status.waiting} to mesh` : ""}, ${status.entities} entities.${status.quiet >= 3 ? ` Nothing from the client for ${status.quiet} s: it is not in a world.` : ""}`
           : status.message,
       ),
     );
