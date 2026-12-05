@@ -642,3 +642,62 @@ async fn instances_run_the_bundles_their_network_publishes() {
     }
     assert_eq!(registry.status(request).await, 403);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn joins_with_an_invite_once() {
+    let Some(registry) = Registry::from_env() else {
+        eprintln!("skipped: no MINEKUBE_REGISTRY");
+        return;
+    };
+    let dir = scratch("registry-invite");
+    let network = format!("invite-{}", std::process::id());
+    let relay = quiet_relay(&dir, &registry).await;
+    let invite = async |network: &str| -> String {
+        let response = registry
+            .http
+            .post(format!("{}/v1/invites", registry.url))
+            .bearer_auth(registry.admin())
+            .json(&serde_json::json!({ "network": network }))
+            .send()
+            .await
+            .unwrap();
+        assert!(response.status().is_success());
+        let invite: serde_json::Value = response.json().await.unwrap();
+        invite["token"].as_str().unwrap().to_owned()
+    };
+    let join = |name: &str, token: &str| {
+        let file = dir.join(format!("{name}.invite"));
+        std::fs::write(&file, token).unwrap();
+        Some(JoinConfig {
+            network: network.clone(),
+            token: file,
+        })
+    };
+
+    let token = invite(&network).await;
+    assert!(token.starts_with("mki_"));
+    let (server, _) = joining(&dir, "server", &registry, &relay, &[], &[], join("server", &token)).await;
+    eventually("joining with the invite", async || {
+        (server.network().as_deref() == Some(network.as_str())).then_some(())
+    })
+    .await;
+
+    // Used once: another server with the same invite waits to be claimed.
+    let (copy, _) = joining(&dir, "copy", &registry, &relay, &[], &[], join("copy", &token)).await;
+    eventually("a claim code for the copy", async || copy.claim_code()).await;
+    assert_eq!(copy.network(), None);
+
+    // An invite to another network lets no one into this one.
+    let elsewhere = invite(&format!("{network}-other")).await;
+    let (stray, _) = joining(&dir, "stray", &registry, &relay, &[], &[], join("stray", &elsewhere)).await;
+    eventually("a claim code for the stray", async || stray.claim_code()).await;
+    assert_eq!(stray.network(), None);
+
+    // The server restarts and shows the used invite again: its key is in the network, so it stays.
+    drop(server);
+    let (again, _) = joining(&dir, "server", &registry, &relay, &[], &[], join("server", &token)).await;
+    eventually("the server back in its network", async || {
+        (again.network().as_deref() == Some(network.as_str())).then_some(())
+    })
+    .await;
+}

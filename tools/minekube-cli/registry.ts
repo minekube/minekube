@@ -238,7 +238,26 @@ const listNetworks = Command.make("list", { registry: registryFlag }, ({ registr
   })
 ).pipe(Command.withDescription("The networks your account owns."));
 
+const inviteToNetwork = Command.make("invite", {
+  name: Argument.String("name").pipe(Argument.withDescription("The network.")),
+  hours: Flag.Int("hours").pipe(Flag.withDefault(1), Flag.withDescription("How long the invite works, 1 to 168 hours.")),
+  registry: registryFlag,
+}, ({ name, hours, registry }) =>
+  Effect.gen(function* () {
+    const client = yield* api(registry);
+    const invite = yield* refused(client.admin.invite({ payload: { network: name, lifetime: Math.min(Math.max(hours, 1), 168) * 3600 } }));
+    yield* Console.log(invite.token);
+    yield* Console.error(
+      `Lets one server into ${invite.network}, once, until ${new Date(invite.expiresAt).toLocaleString()}. Keep it secret until then: ` +
+        `put it in a file the server's connector.json names as join.token, with join.network ${invite.network}.`,
+    );
+  })
+).pipe(Command.withDescription(
+  "Make a one-time invite for a server whose environment issues no token a trust rule covers (a cluster without a public issuer, a plain VPS). " +
+    "The server shows it once to join; from then on its key is its identity. As the owner of the network, or an admin.",
+));
+
 export const networkCommand = Command.make("network").pipe(
-  Command.withSubcommands([createNetwork, listNetworks]),
+  Command.withSubcommands([createNetwork, listNetworks, inviteToNetwork]),
   Command.withDescription("Networks your Minecraft account owns."),
 );

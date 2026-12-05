@@ -106,7 +106,33 @@ export const TrustRules = Schema.Array(TrustRule).annotate({ identifier: "TrustR
 export const TrustRequest = Schema.Struct({ network: NetworkName, rule: TrustRule }).annotate({ identifier: "TrustRequest" });
 export type TrustRequest = typeof TrustRequest.Type;
 
-/** `POST /v1/joins`, signed by the instance key: puts that key into `network` if a rule trusts `token`. */
+/**
+ * An invite to a network (`mk network invite`): a token for a server whose environment issues none a trust rule
+ * could cover, like a cluster without a public issuer. It lets one key in, once, before it runs out; from then on
+ * the key is the server's identity. The server shows it like any token (`join` in `connector.json`).
+ */
+export const invitePrefix = "mki_";
+
+/** `POST /v1/invites` (as the network's owner or an admin). */
+export const InviteRequest = Schema.Struct({
+  network: NetworkName,
+  /** How long it works, in seconds: an hour without, a week at most. */
+  lifetime: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 60, maximum: 7 * 24 * 3600 }))),
+}).annotate({ identifier: "InviteRequest" });
+export type InviteRequest = typeof InviteRequest.Type;
+
+export const Invite = Schema.Struct({
+  network: NetworkName,
+  token: Schema.String,
+  /** Unix time in milliseconds. */
+  expiresAt: Schema.Int,
+}).annotate({ identifier: "Invite" });
+export type Invite = typeof Invite.Type;
+
+/**
+ * `POST /v1/joins`, signed by the instance key: puts that key into `network` if a rule trusts `token`, or `token`
+ * is an unused invite to it. A key already in `network` stays, whatever the token, so a restarting server joins again.
+ */
 export const JoinRequest = Schema.Struct({ network: NetworkName, token: Schema.String }).annotate({ identifier: "JoinRequest" });
 export type JoinRequest = typeof JoinRequest.Type;
 

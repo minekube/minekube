@@ -38,7 +38,7 @@ export const normalizeCode = (code: string) => code.toUpperCase().replace(/[\s-]
  * A token: a prefix that says what it is (so secret scanners and people recognize a leaked one) and 32 random
  * bytes.
  */
-const newToken = (prefix: "mka" | "mkr") =>
+export const newToken = (prefix: "mka" | "mkr" | "mki") =>
   Effect.map(Effect.flatMap(SecureRandom.SecureRandom, (random) => random.randomBytes(32)), (bytes) => `${prefix}_${Base64Url.encode(bytes)}`);
 
 /** What the store keeps of a code or token. */

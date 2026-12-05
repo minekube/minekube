@@ -56,6 +56,8 @@ mk login --registry https://registry.staging.minekube.net   # or MINEKUBE_REGIST
 
 A Minecraft account is a Minekube account. Join the hub (`play.<domain>` for `registry.<domain>`) with Minecraft: Java Edition, click [Log in] in the chat (or type `/login`), and give `login` the code it copies (or `--code`, for an agent). The code works once, for five minutes. The session lives in the home's `sessions.json` (mode 0600), one per registry: an access token for an hour, which `mk` refreshes as it needs, until 30 days without use or 90 days after the login. `whoami` shows the account, `logout` ends the session at the registry. See `docs/network.md`, "Konten".
 
+`network invite <network>` prints a one-time invite for a server whose environment issues no token a trust rule covers (a cluster without a public issuer, a plain VPS): put it in a file its `connector.json` names as `join.token`, with `join.network`. It lets one key in, once, within the hour (`--hours`, up to a week); from then on the key is the server's identity.
+
 ## Publish to a network
 
 ```sh

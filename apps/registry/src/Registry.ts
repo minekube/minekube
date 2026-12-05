@@ -6,6 +6,7 @@ import {
   type BundleSource,
   FromConnector,
   FromRegistry,
+  invitePrefix,
   proof,
   proofHeaders,
   type Operator,
@@ -74,6 +75,15 @@ const relaysHeader = "x-minekube-relays";
 /** The relays the Worker passes a network's control channel, as `JSON.stringify` writes them. */
 const RelaysJson = Schema.fromJsonString(Schema.Array(RelayInfo));
 const networkHeader = "x-minekube-network";
+
+/** An invite to a network as the directory keeps it, under the digest of its token. */
+interface StoredInvite {
+  readonly network: string;
+  readonly expiresAt: number;
+}
+
+/** How long an invite works when `mk network invite` names no time. */
+const inviteLifetime = 3600_000;
 
 interface Pending {
   readonly id: string;
@@ -147,6 +157,25 @@ export class Directory extends Cloudflare.DurableObject<Directory>()(
             const pending = yield* storage.get<Pending>(`code:${code.toUpperCase()}`);
             if (pending === undefined || pending.expiresAt < Date.now()) return { _tag: "UnknownCode" as const };
             return yield* admit(pending.id, network);
+          }),
+
+        /** Keeps an invite to `network` by its token's digest, and forgets those that ran out. */
+        invite: (digest: string, network: string, expiresAt: number) =>
+          Effect.gen(function* () {
+            const now = Date.now();
+            for (const [key, invite] of yield* storage.list<StoredInvite>({ prefix: "invite:" })) {
+              if (invite.expiresAt <= now) yield* storage.delete(key);
+            }
+            yield* storage.put(`invite:${digest}`, { network, expiresAt } satisfies StoredInvite);
+          }),
+
+        /** Puts `id` into `network` with the invite whose token has `digest`, which is gone then. */
+        redeem: (digest: string, id: string, network: string) =>
+          Effect.gen(function* () {
+            const invite = yield* storage.get<StoredInvite>(`invite:${digest}`);
+            if (invite === undefined || invite.network !== network || invite.expiresAt <= Date.now()) return { _tag: "UnknownInvite" as const };
+            yield* storage.delete(`invite:${digest}`);
+            return yield* admit(id, network);
           }),
 
         /** Puts the key `id` into `network`, whether or not its instance waits now. */
@@ -672,6 +701,15 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
       handlers.handle("join", ({ payload }) =>
         Effect.gen(function* () {
           const { id } = yield* Signer;
+          if ((yield* directory().lookup(id)).network === payload.network) return { id, network: payload.network };
+          if (payload.token.startsWith(invitePrefix)) {
+            const result = yield* directory().redeem(yield* Accounts.digest(payload.token).pipe(Effect.provide(webCrypto)), id, payload.network);
+            if (result._tag === "UnknownInvite") {
+              return yield* new Forbidden({ reason: `Not let into ${payload.network}: the invite is unknown, used or ran out` });
+            }
+            yield* moved(result);
+            return { id: result.id, network: result.network };
+          }
           const rules = yield* networks.getByName(payload.network).rules();
           yield* Identity.trusted(payload.token, rules).pipe(
             Effect.mapError((untrusted) => new Forbidden({ reason: `Not let into ${payload.network}: ${untrusted.reason}` })),
@@ -773,6 +811,14 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
               ));
             return yield* network.publish(revision, LabelSelector.format(selector), by);
           }))
+        .handle("invite", ({ payload }) =>
+          Effect.gen(function* () {
+            yield* manage(payload.network);
+            const token = yield* Accounts.newToken("mki");
+            const expiresAt = Date.now() + (payload.lifetime === undefined ? inviteLifetime : payload.lifetime * 1000);
+            yield* directory().invite(yield* Accounts.digest(token), payload.network, expiresAt);
+            return { network: payload.network, token, expiresAt };
+          }).pipe(Effect.provide(webCrypto)))
         .handle("revisions", ({ query }) => Effect.andThen(manage(query.network), networks.getByName(query.network).revisions())));
 
     const issuer = HttpApiBuilder.group(RegistryApi, "issuer", (handlers) =>

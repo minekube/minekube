@@ -18,6 +18,8 @@ import {
   ClaimRequest,
   Claimed,
   Instances,
+  Invite,
+  InviteRequest,
   JoinRequest,
   LoginCode,
   MemberKeys,
@@ -194,6 +196,8 @@ export class AdminApi extends HttpApiGroup.make("admin")
   /** Assigns new bundles, or an earlier revision, to a selector of the network (`mk publish`). */
   .add(HttpApiEndpoint.post("publish", "/v1/revisions", { payload: PublishRequest, success: Revision, error: [BadRequestText, NotFoundText, ForbiddenText] }))
   .add(HttpApiEndpoint.get("revisions", "/v1/revisions", { query: network, success: Revisions, error: ForbiddenText }))
+  /** A one-time token that lets one server into the network (`mk network invite`). */
+  .add(HttpApiEndpoint.post("invite", "/v1/invites", { payload: InviteRequest, success: Invite, error: ForbiddenText }))
   .middleware(AdminToken) {}
 
 /** For Minekube's login servers: a one-time code for a player Mojang just authenticated there. */
