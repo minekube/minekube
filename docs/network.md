@@ -1,6 +1,6 @@
 # Netzwerke: jeder Endpunkt erreichbar, jede Plattform programmierbar
 
-*Architektur, festgelegt am 5. Dezember 2026; gebaut ist davon noch nichts außer der Paper-Runtime. Ersetzt den Edge-Teil von [Connect: der gemeinsame, schlanke Edge](minekube-games.md#connect-der-gemeinsame-schlanke-edge); die Messungen dort bleiben die Grundlage. Bezug: [Game-Runtime](runtime.md), [Live-Ansicht](live-view.md). Der erste Entwurf („ein Proxy beim Server“) wurde am selben Tag gegen Primärquellen geprüft; was davon bleibt, steht unter [Der Minekube-Proxy](#der-minekube-proxy-optional-später).*
+*Architektur, festgelegt am 5. Dezember 2026; gebaut sind davon die Paper-Runtime und die Velocity-Runtime (Schritt 1, `mk server --network`, Beispiel `examples/lobby-network`). Ersetzt den Edge-Teil von [Connect: der gemeinsame, schlanke Edge](minekube-games.md#connect-der-gemeinsame-schlanke-edge); die Messungen dort bleiben die Grundlage. Bezug: [Game-Runtime](runtime.md), [Live-Ansicht](live-view.md). Der erste Entwurf („ein Proxy beim Server“) wurde am selben Tag gegen Primärquellen geprüft; was davon bleibt, steht unter [Der Minekube-Proxy](#der-minekube-proxy-optional-später).*
 
 Ein Netzwerk soll sich so entwickeln lassen wie heute ein Game auf Paper: Effect-Code gegen die echte, generierte API, `mk dev`, speichern, und die Änderung wirkt, während die Spieler verbunden bleiben. Dazu gehören Befehle wie `/lobby`, Routing zwischen Servern, Warteschlangen, Partys und was nach einem Kick passiert. Jeder Server und jeder Proxy soll für Spieler erreichbar sein, auch zu Hause hinter NAT, ohne dass Minekube pro Server etwas betreibt.
 
@@ -12,7 +12,7 @@ Drei Fragen, die der erste Entwurf vermischt hat, haben drei verschiedene Antwor
 |---|---|---|
 | **Wie kommt ein Spieler hin?** | Der **Connector**, in jedem Endpunkt gleich, im Prozess der Plattform | Velocity, Paper, BungeeCord, später Gate, Minestom und der Minekube-Proxy |
 | **Wer hält die Sitzung, wenn ein Server wegfällt?** | Wer Proxy ist: Velocity, Gate oder der Minekube-Proxy. Ohne Proxy der **Wartesaal** im Relay | Wer einen Proxy hat oder will |
-| **Wo läuft programmierbarer Code?** | Die **Runtime der jeweiligen Plattform**, mit Typen aus deren echter API | Paper (gibt es), Velocity (als Nächstes), Fabric-Client (gibt es), später der Minekube-Proxy |
+| **Wo läuft programmierbarer Code?** | Die **Runtime der jeweiligen Plattform**, mit Typen aus deren echter API | Paper (gibt es), Velocity (gibt es), Fabric-Client (gibt es), später der Minekube-Proxy |
 
 Ein Velocity-Netzwerk ist damit genauso erreichbar wie ein einzelner Paper-Server; der Unterschied ist nur, welcher Endpunkt der Einstieg ist. Minekube betreibt Relays in einigen Regionen und Cloudflare, nichts pro Server, und beim Betreiber läuft kein zweiter Prozess.
 
@@ -61,7 +61,7 @@ flowchart TB
 |---|---|---|
 | **Connector** | Im Prozess jedes Endpunkts: per FFM als native Bibliothek in der JVM (Paper, Velocity, BungeeCord), per cgo in Gate, direkt im Minekube-Proxy | Hält eine iroh-Verbindung zu den Relays, nimmt Spieler-Streams an und reicht sie als lokale Netty-Verbindung in die Plattform, mit der echten Client-IP. Wählt andere Endpunkte des Netzwerks per Schlüssel an. Antwortet auf Bedrock-Signalisierung. Die Netty-Injektion gibt es schon in [`connect-java`](../vendor/connect-java) für Paper, Velocity und BungeeCord; neu ist der Transport (iroh statt `jvm-libp2p`) und dass es eine Implementierung für alle Sprachen ist |
 | **Relay** | Minekube-VPS in einigen Regionen, oder beim Betreiber für sein eigenes Netzwerk | Nimmt Java-TCP an, liest den Hostnamen aus dem Handshake, wählt einen gesunden Einstiegs-Endpunkt und reicht die Bytes per iroh weiter. Beantwortet Server-Listen-Pings aus Snapshots. Betreibt den [Wartesaal](#der-wartesaal) und einen iroh-Relay-Dienst für Endpunkte ohne ausgehendes UDP. Hostname-Routing ohne Login macht [Gate Lite](../vendor/gate/.web/docs/guide/lite.md) heute schon |
-| **Runtime** | In jeder programmierbaren Plattform | Lädt Effect-Bundles, tauscht sie beim Speichern, räumt Listener und Befehle am Ende einer Revision ab. `apps/runtime-core` ist der gemeinsame Kern, `apps/paper-runtime` und `apps/fabric-runtime` gibt es, die Velocity-Runtime ist der nächste Schritt |
+| **Runtime** | In jeder programmierbaren Plattform | Lädt Effect-Bundles, tauscht sie beim Speichern, räumt Listener und Befehle am Ende einer Revision ab. `apps/runtime-core` ist der gemeinsame Kern, `apps/paper-runtime`, `apps/velocity-runtime` und `apps/fabric-runtime` gibt es |
 | **Cloudflare** | Workers, Durable Objects, DNS | Siehe [Was auf Cloudflare liegt](#was-auf-cloudflare-liegt) |
 
 ## Ein Join
@@ -359,7 +359,7 @@ Ohne Anycast hängt die Ausfallsicherheit an DNS, und das kann der Java-Client n
 
 ## Reihenfolge und Versuche
 
-1. **Velocity-Runtime.** `apps/runtime-core` in einem Velocity-Plugin, Typen aus der Velocity-API-JAR mit dem Generator von Paper, `mk dev` mit Velocity vor Paper und Hot Reload. Beweis: `/lobby` und Kick-Behandlung als Bundle, beim Speichern getauscht, während ein echter 26.3-Client verbunden bleibt. Die e2e-Tests laufen von hier an über eine Versionsmatrix mit dem offiziellen Client (siehe [Von Passage gelernt](#von-passage-gelernt)).
+1. **Velocity-Runtime** (gebaut: Velocity 4.3.1, `lobby-network.e2e.ts`; die Versionsmatrix fehlt noch, der Test nimmt die Client-Version schon als Parameter). `apps/runtime-core` in einem Velocity-Plugin, Typen aus der Velocity-API-JAR mit dem Generator von Paper, `mk dev` mit Velocity vor Paper und Hot Reload. Beweis: `/lobby` und Kick-Behandlung als Bundle, beim Speichern getauscht, während ein echter 26.3-Client verbunden bleibt. Die e2e-Tests laufen von hier an über eine Versionsmatrix mit dem offiziellen Client (siehe [Von Passage gelernt](#von-passage-gelernt)).
 2. **Connector mit iroh im Prozess.** Rust-Bibliothek per FFM in der JVM, Netty-Injektion aus `connect-java`. Beweis: Velocity ohne offenen Port ist für einen echten Client über ein Relay erreichbar, und ein Paper-Backend auf einem anderen Host hinter NAT hängt per Schlüssel dran. Gemessen: Latenz, Speicher im Prozess, wie oft ausgehendes UDP gesperrt ist, IP-Wechsel des Endpunkts während des Spiels, Gate Lite als Vergleich für das Relay.
 3. **Wartesaal im Relay.** Geplanter Neustart, Aufwecken und Warteschlange; `Transfer` mit signiertem Cookie und Mojang-Prüfung. Wie lange dauert der Wechsel, und wie viel davon ist die Prüfung?
 4. **Bedrock.** Ein Client ab 26.60 verbindet sich per WebRTC mit einem Connector, signalisiert über einen Worker auf Port 443. Matrix: öffentliche IP, Portweiterleitung, typischer Heimrouter, CGNAT, Host ohne UDP mit TURN über TLS. Transfer zwischen zwei Endpunkten mit geteiltem Identitätsschlüssel ohne Nachfrage. Netzwechsel des Bedrock-Spielers.

@@ -18,18 +18,20 @@ Why the platform works this way: [docs/runtime.md](../../../docs/runtime.md). Pr
 
 | Path | Is | Owns |
 |---|---|---|
-| `apps/runtime-core` | Kotlin shared by both runtimes (a source directory of each) and the generator (`src/typegen`) | bundle load and swap by content revision, `Host` (ownership, timing, reports); the generator from jars to `.d.ts`, Schemas and `index.d.ts` |
+| `apps/runtime-core` | Kotlin shared by the three runtimes (a source directory of each) and the generator (`src/typegen`) | bundle load and swap by content revision, `Host` (ownership, timing, reports); the generator from jars to `.d.ts`, Schemas and `index.d.ts` |
 | `apps/paper-runtime` | Paper plugin | `GameHost`: Paper listeners, scheduler, the server thread; `generateTypes` into `packages/paper` |
+| `apps/velocity-runtime` | Velocity plugin (`minekube-network`) | `NetworkHost`: listeners, commands (any kind, Brigadier trees copied onto the runtime's thread), channels, futures and tasks per revision, the one runtime thread; a Java bootstrap that loads the shipped libraries; `generateTypes` into `packages/velocity` |
 | `apps/fabric-runtime` | Fabric client mod | `ClientHost`: the client, tick-based scheduler; `generateTypes` into `packages/minecraft` |
-| `packages/paper`, `packages/minecraft` | generated, never edited | types (`paper.d.ts`, `minecraft.d.ts`), the `Java` global (`index.d.ts`), `schemas.ts` (data only) |
+| `packages/paper`, `packages/velocity`, `packages/minecraft` | generated, never edited | types (`paper.d.ts`, `velocity.d.ts`, `minecraft.d.ts`), the `Java` global (`index.d.ts`), `schemas.ts` (data only) |
 | `packages/runtime` | what every runtime gives a bundle | `Host`, `Bundle.make` (the lifecycle), `Jvm`, `Mount.mount` (a component under the `Supervisor`, which restarts it on failure, recorded by `Recording`, on the `Tree` host), `testing` (`decodeRecording`), the `prelude` (Web globals) |
 | `packages/games` | the SDK games import | `Game` (`Game.mount` is `Mount.mount` with the server's vocabulary and recordings), `Minecraft`, `Paper`, `fromJava`/`toJava` (generic, driven by `Conversions`), `testing` |
+| `packages/network` | the SDK network bundles import | `Network` (`make`, `mount`, `component`, `event` and `command` subscriptions, scoped `on`, `register`, `channel`, `future`), the `Velocity` service, `fromJava`/`toJava` |
 | `packages/client` | the SDK client bundles import | `Client` (the Minecraft client as a service), `make`, `component` and `mount` (recorded to `<game dir>/minekube/recordings`) |
 | `packages/view` | Minecraft in the browser | `Mojang` (version metadata), `Mojang.download` (the whole client JAR, checked by SHA-1, kept in the browser's Cache Storage), `Zip` (files out of a JAR in memory), `Assets` (blockstates, models, block atlas sprites, colormaps, read from the client JAR), `BlockState` (variants, multipart), `Model` (baking, as the client does); `test/models.e2e.ts` with the oracle bundle `test/oracle/blocks.ts` |
 | `infra` | Cloudflare deployment with Alchemy | Worker `Web` on `games.minekube.com` (web app assets plus `/streams/*`), Durable Object `Stream` relaying one world stream to many viewers; `mk share <client>` publishes a daemon client there; `bun run plan` / `bun run deploy` |
 | `tools/minekube-cli` | `mk` | `server`, `dev`, `daemon` (its API in `api.ts`), `client`, `init`, `check`; devtools relay, RCON, status ping; `template/` for new projects, including the public skill |
-| `examples/*` | reference games | each one is a complete, tested game with recordings |
-| `apps/paper-runtime/test` | runtime contract tests | the probe game and `runtime.e2e.ts` |
+| `examples/*` | reference games and networks | each one is a complete, tested game or network (`lobby-network`) with recordings |
+| `apps/paper-runtime/test`, `apps/velocity-runtime/test` | runtime contract tests | the probe game or network bundle and `runtime.e2e.ts` |
 | `examples/*/client`, `examples/*/*.e2e.ts` | player-view tests | a client bundle that plays the game, and the test that runs it in a real client |
 | `docs/` | decisions and proposals | `runtime.md`, `craftless.md`, `live-view.md` |
 | `vendor/` | pinned upstream checkouts (Gate, Geyserite, Connect) | read only; not part of our checks |
@@ -41,14 +43,16 @@ Why the platform works this way: [docs/runtime.md](../../../docs/runtime.md). Pr
 | Command | Does |
 |---|---|
 | `mise exec -- mk server` | The one dev server in `.dev/server`: builds and installs the runtime, runs Paper on 25569, RCON on 25575 (password in `server.properties`), devtools on 4774. |
-| `mk dev examples/<game>` | Installs and watches a game and the SDK sources. |
+| `mk dev examples/<game>` | Installs and watches a game and the SDK sources; a project's `network/velocity.ts` goes to the dev proxy. |
+| `mise exec -- mk server --network` | The dev network in `.dev/network`: Velocity on 25577 with the network runtime, in front of `lobby` (25580, RCON 25590) and `arena` (25581, RCON 25591), Paper with modern forwarding. Runs next to the dev server. |
 | `./gradlew jar generateTypes` in `apps/paper-runtime` | Builds the plugin and regenerates `packages/paper`. Use the `mise` Java (GraalVM). |
+| `./gradlew jar generateTypes` in `apps/velocity-runtime` | Builds the proxy plugin and regenerates `packages/velocity`. |
 | `./gradlew build generateTypes` in `apps/fabric-runtime` | Builds the client mod and regenerates `packages/minecraft`. |
 | `mk daemon` | The Minekube daemon on 127.0.0.1:4775: an `HttpApi` (`tools/minekube-cli/api.ts`) that starts clients, installs their bundles and streams their state, log and recordings as SSE. OpenAPI at `/openapi.json`, reference at `/docs`. |
 | `mk client [--name Bot] [--show-window]` | A client in the daemon: Fabric and the client runtime, joining the dev server as an offline player, window hidden by default. Prints its events; stopping the command stops the client. Bundles go in `.dev/clients/<name>/minekube/bundles`. |
-| `bun run check` | Typecheck: the server program, then client bundles (`tsconfig.client.json`; the two `Java` globals can't share a program). |
+| `bun run check` | Typecheck: the server program, then client bundles (`tsconfig.client.json`) and network bundles (`tsconfig.network.json`); the `Java` globals can't share a program. |
 | `bun run test` | Stories and recording replays of `examples` and `packages`, and the daemon's API against a fake client. Runs in CI, with a project fresh from `mk init`. |
-| `bun run test:e2e` | Against the running dev server: the runtime contract tests (RCON, status ping), then the player-view tests, which start a real client (needs `mk dev examples/launcher`). Local only, CI has no server. |
+| `bun run test:e2e` | Against the running dev server and dev network: the runtime contract tests (RCON, status ping), then the player-view tests, which start a real client (needs `mk dev examples/launcher` and `mk server --network`). Local only, CI has no server. |
 | `bun run build` | The web app. |
 
 Before starting a server, check whether 25569 is listening. Restart only for a new plugin jar or a `server.properties` change, and say so first.
@@ -58,6 +62,8 @@ Before starting a server, check whether 25569 is listening. Restart only for a n
 **Runtime (`apps/paper-runtime`).** Mechanism only (see its `AGENTS.md`). One jar for Paper 1.21 and newer: it compiles against the oldest supported API to Java 21 bytecode, so API that only newer servers have fails the build. A change is a guarantee for every game: add a case to `test/runtime.e2e.ts` that shows it, with the probe game as the only game. After a new jar, restart the dev server and run `bun run test:e2e`.
 
 **Generator (`apps/runtime-core/src/typegen`).** Change the generator, never `packages/paper` or `packages/minecraft`. Its output must be byte-identical across runs (CI diffs it): sort anything reflection returns. It marks obligations as types: `this: Guarded` plus `Throws<A, E>` for declared checked exceptions, `Resource<A>` where ownership of an `AutoCloseable` is certain (constructors, `new…`/`open…`/`create…`, IO factories). Mark only what is certain: a false `Resource` invites closing a shared object. `Jvm` in `packages/runtime` is the only way through, and the probe proves it on the server. It generates from the build pinned in `gradle.properties` (the dev server's too); `@minekube/paper` is the only version-specific package, and `@minekube/games` takes it as a peer dependency. Changing the pin: edit `gradle.properties`, regenerate, typecheck, restart the dev server (`mk server` downloads the pinned build), `bun run test:e2e`. Regenerate and commit both files; CI fails on drift. Value types get Schemas by kind: `UUID`, enums (constant names), registry types (their key, found through the `RegistryKey` fields; converted with the server's registry). The generator emits data only: Schemas and a `Conversions` table. The conversion code is generic TypeScript in `packages/games/src/Values.ts`; never write TypeScript logic into the generator's output. A missing Schema belongs here, generated for every type of its kind; `runtime.e2e.ts` checks the conversions on the server. Never add a handwritten Schema for a Paper type to the SDK or a game.
+
+**Velocity runtime (`apps/velocity-runtime`).** Mechanism only, like the Paper runtime (see its `AGENTS.md`). `/lobby`, kick handling and routing are bundles, Minekube's own included. Velocity has no main thread: whatever Velocity calls into JS goes through the host onto the runtime's thread, so a new kind of callback is a host gap, closed for every bundle. A change is a case in `test/runtime.e2e.ts` (status pings to the probe); behavior a player sees is `examples/lobby-network/lobby-network.e2e.ts`, a real client through the proxy. Memory is tight with both dev setups and a client running: stop the network when done.
 
 **Client runtime (`apps/fabric-runtime`).** Mechanism only, like the Paper runtime (see its `AGENTS.md`). A bot action is a bundle calling the client API, never Kotlin. Prove client-side behavior with a player-view test.
 
@@ -82,7 +88,7 @@ Before starting a server, check whether 25569 is listening. Restart only for a n
 1. `bun run check`, `bun run test`.
 2. Runtime or SDK changed: `bun run test:e2e` on the dev server.
 3. Behavior a player sees: `mk dev examples/<game>`, then a player-view test (`examples/launcher/launcher.e2e.ts` is the pattern: a client bundle plays, the test drives the client through the daemon API and reads both recordings), or `mk daemon` and `mk client` with a bundle by hand. Read both sessions in the devtools or over MCP (`.mcp.json`).
-4. Generator changed: `git diff --stat packages/paper packages/minecraft` shows only what you meant.
+4. Generator changed: `git diff --stat packages/paper packages/velocity packages/minecraft` shows only what you meant.
 
 ## Known gaps
 
@@ -90,4 +96,6 @@ Before starting a server, check whether 25569 is listening. Restart only for a n
 - `mk` runs from a checkout, and `mk server` / `mk dev` use its `.dev/server`.
 - The first handler calls after a reload exceed 10 ms while the JIT warms up. Warm-up is marked per call label, so a cold path inside an already warm label (a client bundle's first big scan in a "scheduled task") is reported without the warm-up note.
 - `packages/minecraft/minecraft.d.ts` is 12 MB; a Minecraft version bump rewrites it.
+- `mk init` makes game projects only; network projects and `@minekube/network` are not in the template or the public skill yet.
+- A JS function handed to a Velocity future's own callbacks (`thenAccept`) would run on Velocity's thread; `Network.future` is the way, and nothing stops the other yet.
 - Client bundles are not recorded yet; the player-view test reads the client's log.

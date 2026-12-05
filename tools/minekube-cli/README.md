@@ -11,6 +11,15 @@ bun tools/minekube-cli/cli.ts dev examples/launcher                # build, inst
 
 `server` downloads the Paper build pinned in `apps/paper-runtime/gradle.properties` (checksum verified), builds `apps/paper-runtime`, installs it, and runs the server in the foreground on port 25569. `dev` bundles `src/game.ts` with the `@minekube/games` prelude, writes it atomically to `plugins/MinekubeGames/games/<folder name>.js`, and watches the game and the SDK sources. The runtime swaps the game on the next tick.
 
+## Develop a network live
+
+```sh
+mise exec -- bun tools/minekube-cli/cli.ts server --network --accept-eula   # Velocity in front of two Paper servers, in .dev/network
+bun tools/minekube-cli/cli.ts dev examples/lobby-network                      # build, install on the proxy, reinstall on save
+```
+
+`server --network` downloads the Velocity build pinned in `apps/velocity-runtime/gradle.properties`, builds both runtimes, and runs Velocity in the foreground on port 25577 (offline mode, modern forwarding) in front of `lobby` (25580, RCON 25590) and `arena` (25581, RCON 25591), Paper servers with the games runtime that accept players only through the proxy and log to their own `logs/latest.log`. Stopping Velocity (`end`, Ctrl-C) stops them. It runs next to `server` without touching it. `dev` bundles a project's `network/velocity.ts` with the `@minekube/network` prelude into `plugins/minekube-network/bundles/<folder name>.js` on the proxy (`--proxy` names another), next to `src/game.ts` on the dev server when the project has both. Both commands send recordings to one Effect UI devtools: whichever starts first serves it on 4774, the other feeds it.
+
 ## Play from a client
 
 ```sh
