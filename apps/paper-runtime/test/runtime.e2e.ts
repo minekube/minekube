@@ -19,7 +19,7 @@ const setup = Effect.runSync(Effect.cached(Effect.gen(function* () {
   const properties = yield* readProperties(server);
   const target = { host: "127.0.0.1", port: Number(properties.get("rcon.port")), password: properties.get("rcon.password") ?? "" };
   const probe = yield* buildGame(`${import.meta.dir}/probe`);
-  return { server, port: Number(properties.get("server-port")), motd: properties.get("motd"), target, probe, next: `${probe}\n// next revision\n` };
+  return { server, port: Number(properties.get("server-port")), motd: properties.get("motd") ?? "", target, probe, next: `${probe}\n// next revision\n` };
 })));
 
 const run = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>) =>
