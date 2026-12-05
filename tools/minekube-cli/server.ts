@@ -6,7 +6,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { defaultNetwork, defaultServer } from "./dev.ts";
 import { checkout, javaExecutable, runtimeJar, versions } from "./installation.ts";
 import { devtools } from "./devtools.ts";
-import { admit, instanceId, localRegistry, spawnLogged } from "./registry.ts";
+import { admit, instanceId, localRegistry, registryFlag, spawnLogged } from "./registry.ts";
 import { buildRelay, irohRelay, relayCommandLine } from "./relay.ts";
 
 class ServerSetupFailed extends Data.TaggedError("ServerSetupFailed")<{ readonly message: string }> {}
@@ -275,6 +275,42 @@ const runNetwork = Effect.fn("runNetwork")(function* (javaFlag: Option.Option<st
   }));
 });
 
+/** The domain networks of `registry` are reached under: `<domain>` for `registry.<domain>`. */
+const domainOf = (registry: string) => {
+  const host = new URL(registry).hostname;
+  return host.startsWith("registry.") ? host.slice("registry.".length) : undefined;
+};
+
+/**
+ * Makes the dev server in `directory` public in `network`, or private again without one. Public: its key is put into
+ * the network (as its owner, `mk login`), its connector dials out to the relay, and it runs in online mode, as anyone
+ * can reach it. Private: no connector, offline mode, `localhost` only. Returns the address players join at.
+ */
+const publish = Effect.fn("publish")(function* (directory: string, network: Option.Option<string>, registry: string, relay: Option.Option<string>) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const plugin = path.join(directory, "plugins/MinekubeGames");
+  const connectorFile = path.join(plugin, "connector.json");
+  const propertiesFile = path.join(directory, "server.properties");
+  const online = (on: boolean) =>
+    Effect.flatMap(fs.readFileString(propertiesFile), (text) => fs.writeFileString(propertiesFile, setLine(text, "online-mode=", String(on))));
+  if (Option.isNone(network)) {
+    if (yield* fs.exists(connectorFile)) {
+      yield* fs.remove(connectorFile);
+      yield* Console.log("The dev server is private again: no connector, offline mode");
+    }
+    yield* online(false);
+    return undefined;
+  }
+  const domain = domainOf(registry);
+  const relayUrl = Option.isSome(relay) ? relay.value : domain === undefined ? irohRelay.url : `https://relay.${domain}/`;
+  yield* admit(registry, yield* instanceId(path.join(plugin, "instance.key")), network.value);
+  const connector = { relays: [relayUrl], directory: { registry }, labels: { "minekube.com/entry": "true" } };
+  yield* fs.writeFileString(connectorFile, `${JSON.stringify(connector, null, 2)}\n`);
+  yield* online(true);
+  return domain === undefined ? `${network.value} (through the relay at ${relayUrl})` : `${network.value}.${domain}`;
+});
+
 export const serverCommand = Command.make("server", {
   server: Flag.String("server").pipe(Flag.optional, Flag.withDescription(
     "Server directory. Defaults to `server` in the Minekube home: ~/.minekube (MINEKUBE_HOME), or .dev in a Minekube checkout.",
@@ -288,7 +324,13 @@ export const serverCommand = Command.make("server", {
       `with the Minekube network runtime, in front of ${network.servers.map(({ name, port }) => `${name} (${port})`).join(" and ")}, Paper servers ` +
       "that only accept players through it (modern forwarding). Everything listens on loopback only; the registry runs in workerd (`mk registry`).",
   )),
-}, ({ server, java: javaFlag, eula, network }) =>
+  join: Flag.String("join").pipe(Flag.optional, Flag.withDescription(
+    "Make the dev server public in a network you own (mk login, mk network create): players join <network>.<domain> through Minekube's relay, without an open port. " +
+      "It runs in online mode then, as anyone can reach it. Without it the server is private again.",
+  )),
+  registry: registryFlag,
+  relay: Flag.String("relay").pipe(Flag.optional, Flag.withDescription("The relay's iroh URL for --join. Defaults to https://relay.<domain>/ for the registry registry.<domain>.")),
+}, ({ server, java: javaFlag, eula, network, join, registry, relay }) =>
   Effect.gen(function* () {
     if (network) return yield* runNetwork(javaFlag, eula);
     const path = yield* Path.Path;
@@ -297,13 +339,14 @@ export const serverCommand = Command.make("server", {
     const java = yield* javaExecutable(javaFlag);
     const runtime = yield* runtimeJar("paper-runtime");
     const jar = yield* preparePaper(directory, { port: 25569, rconPort: 25575, motd: "Minekube Games dev server" }, runtime, eula);
+    const address = yield* publish(directory, join, registry, relay);
 
     yield* Effect.forkScoped(devtools(
       [{ label: "server", root: path.join(directory, "plugins/MinekubeGames/recordings") }],
       path.join(directory, "../clients"),
     ));
-    yield* Console.log(`Starting ${path.basename(jar)} in ${directory} on port 25569`);
-    yield* spawner.exitCode(ChildProcess.make(java, ["-Xms512M", "-Xmx2G", "-jar", jar, "--nogui"], {
+    yield* Console.log(`Starting ${path.basename(jar)} in ${directory} on port 25569${address === undefined ? "" : `; players join ${address}`}`);
+    yield* spawner.exitCode(ChildProcess.make(java, ["-Xms512M", "-Xmx2G", nativeAccess, "-jar", jar, "--nogui"], {
       cwd: directory, stdin: "inherit", stdout: "inherit", stderr: "inherit",
     }));
   }).pipe(Effect.scoped),

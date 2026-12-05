@@ -15,6 +15,8 @@ The CLI runs from a Minekube checkout or as a release. A release is the package 
 | SDK packages of `mk init` | packed into the project's `vendor/` | the distribution's tarball URLs |
 | `server --network`, `relay`, `registry` | built from the checkout | not yet |
 
+`server --join <network>` makes the dev server public in a network you own (`mk login`, `mk network create`): `mk` puts its key into the network, writes its `connector.json` with the registry and relay of `--registry` (`relay.<domain>` for `registry.<domain>`), and turns on online mode; players join `<network>.<domain>` without an open port. `server` without it makes it private again.
+
 `MINEKUBE_HOME` moves the home in both; `MINEKUBE_DIST` names the distribution (a release built with `--dist <url>` has it as its default). `--java` overrides the Java of `server` and `daemon`.
 
 ## Develop a game live
