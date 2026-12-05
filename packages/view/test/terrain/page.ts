@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect";
 import { FetchHttpClient } from "effect/http";
+import * as Animation from "../../src/Animation.ts";
 import * as Assets from "../../src/Assets.ts";
 import * as Atlas from "../../src/Atlas.ts";
 import * as Entities from "../../src/Entities.ts";
@@ -35,9 +36,12 @@ const draw = Effect.gen(function* () {
   const atlas = Atlas.stitch(yield* Gallery.sprites(assets));
   const terrain = Terrain.make(assets, atlas);
   // Entities as they were when the client took its screenshot.
-  const entities = yield* Entities.make(assets, { note: () => {}, at: () => scene.time });
+  // Animated textures where they were then.
+  const animation = Animation.make();
+  const entities = yield* Entities.make(assets, { note: () => {}, at: () => scene.time }, animation);
   for (const frame of frames) {
     terrain.apply(frame);
+    if (frame._tag !== "Animate" || frame.time <= scene.time) animation.apply(frame);
     // The stream goes on after the screenshot; entities keep only the last seconds of it.
     if (frame._tag !== "Entities" || frame.time <= scene.time) entities.apply(frame);
   }
@@ -54,6 +58,7 @@ const draw = Effect.gen(function* () {
     meshes: () => (parts.terrain ? terrain.meshes() : []),
     entities: (eye) => (parts.entities ? entities.batches(eye) : []),
     environment: () => scene,
+    animations: () => (sprite) => animation.at(sprite, scene.time),
     eye: () => scene.camera,
     transparent: true,
     dpr: 1,

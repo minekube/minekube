@@ -1,7 +1,9 @@
 import { Effect, FiberSet, Result, type Scope } from "effect";
+import type * as Animation from "./Animation.ts";
 import * as Assets from "./Assets.ts";
 import * as Clock from "./Clock.ts";
 import type * as Png from "./Png.ts";
+import type * as Sprite from "./Sprite.ts";
 import type * as World from "./World.ts";
 
 /**
@@ -360,7 +362,7 @@ class Writer {
   }
 }
 
-export const make = Effect.fn("Entities.make")(function* (assets: Assets.Assets, clock: Clock.Clock = Clock.make()) {
+export const make = Effect.fn("Entities.make")(function* (assets: Assets.Assets, clock: Clock.Clock = Clock.make(), animation?: Animation.Animation) {
   const run = yield* FiberSet.makeRuntime<never, unknown, unknown>();
   /** By number; undefined for a model that did not hold together, so the numbers stay right. */
   let models: Array<Model | undefined> = [];
@@ -371,14 +373,35 @@ export const make = Effect.fn("Entities.make")(function* (assets: Assets.Assets,
   const textures = new Map<string, Png.Image | undefined>();
   let loading = 0;
   textures.set(white, { width: 1, height: 1, pixels: new Uint32Array([0xffffffff]) });
+  /** Animated sprites, and their frames as images when shown. */
+  const animated = new Map<string, Sprite.Contents>();
+  const frames = new Map<string, Png.Image>();
+  /** The texture `name` shows at client time `time`, and a name for that frame. */
+  const frameOf = (name: string, time: number | undefined) => {
+    const image = texture(name);
+    const sprite = animated.get(name);
+    const phase = sprite === undefined || time === undefined ? undefined : animation?.at(sprite, time);
+    if (image === undefined || sprite === undefined || phase === undefined) return image === undefined ? undefined : { image, name };
+    const key = `${name}#${phase.frame}`;
+    let found = frames.get(key);
+    if (found === undefined) frames.set(key, (found = Assets.frame(sprite, phase.frame)));
+    return { image: found, name: key };
+  };
 
   const texture = (name: string) => {
     if (textures.has(name)) return textures.get(name);
     textures.set(name, undefined);
     loading++;
-    run(Assets.texture(assets, name).pipe(
+    run(Assets.sprite(assets, name).pipe(
       // Pixels the stream sent in the meantime win over a texture the JAR does not have.
-      Effect.tap((image) => Effect.sync(() => image !== undefined && textures.set(name, image))),
+      Effect.tap((found) => Effect.sync(() => {
+        if (found === undefined) return;
+        if (found.animated === undefined) textures.set(name, found.image);
+        else {
+          animated.set(name, found.animated);
+          textures.set(name, Assets.frame(found.animated, found.animated.animation!.frames[0]!.index));
+        }
+      })),
       Effect.ignore,
       Effect.ensuring(Effect.sync(() => loading--)),
     ));
@@ -477,16 +500,19 @@ export const make = Effect.fn("Entities.make")(function* (assets: Assets.Assets,
   const batches = (eye: readonly [number, number, number], now = performance.now()): ReadonlyArray<Batch> => {
     const groups = new Map<string, { renderType: World.RenderType; texture: string; image: Png.Image; glint?: Png.Image; writer: Writer; distance: number }>();
     /** The group of faces drawn with `renderType` and texture `name`; undefined while a texture is read. */
+    const time = clock.at(now);
     const groupOf = (key: string, renderType: World.RenderType, name: string, distance: number) => {
-      const image = texture(name);
+      const frame = frameOf(name, time);
       const glint = renderType.glint === undefined ? undefined : texture(renderType.glint);
-      if (image === undefined || (renderType.glint !== undefined && glint === undefined)) return undefined;
+      if (frame === undefined || (renderType.glint !== undefined && glint === undefined)) return undefined;
+      // An animated sprite's frames are textures of their own.
+      key = `${key} ${frame.name}`;
       let group = groups.get(key);
-      if (group === undefined) groups.set(key, (group = { renderType, texture: name, image, ...(glint === undefined ? {} : { glint }), writer: new Writer(), distance }));
+      if (group === undefined) groups.set(key, (group = { renderType, texture: frame.name, image: frame.image, ...(glint === undefined ? {} : { glint }), writer: new Writer(), distance }));
       group.distance = Math.min(group.distance, distance);
       return group;
     };
-    for (const entity of shown(clock.at(now))) {
+    for (const entity of shown(time)) {
       const offset = [entity.position[0] - eye[0], entity.position[1] - eye[1], entity.position[2] - eye[2]] as const;
       for (const submit of entity.submits) {
         const renderType = renderTypes[submit.renderType], model = models[submit.model];

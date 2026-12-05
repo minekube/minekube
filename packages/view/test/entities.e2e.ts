@@ -1,7 +1,7 @@
 // The browser draws entities like the client: a real client runs the camera bundle
 // (`camera/camera.ts`) and the screenshot oracle (`oracle/scene.ts`) on the dev server and looks at
 // a pig, a zombie in armor with a sword (both enchanted, with the glint), an armor stand, a villager, a chest, items on the ground, an
-// item frame, a named furnace minecart, a mannequin with a skin, a charged creeper, a falling block, a sign and a pig on a leash, all
+// item frame, a named furnace minecart, a mannequin with a skin, a charged creeper, a falling block, a row of animated blocks, a sign and a pig on a leash, all
 // with their shadows on the launcher world's grass in
 // daylight. The server's ticks are frozen while it takes the screenshot, so the client draws every
 // entity at the end of a tick, as the camera streams them. Headless Chrome builds the same frame
@@ -29,6 +29,12 @@ const lying = "Tags:[\"view_test\"],PickupDelay:32767s,Age:-32768s,Motion:[0d,0d
 
 /** South of the camera, on the grass (y -61) east of spawn. */
 const scene = [
+  // Animated textures, stopped with the ticks: some mix two frames (magma, prismarine), some change every tick (the saw).
+  "setblock 48 -60 59 minecraft:magma_block",
+  "setblock 50 -60 59 minecraft:sea_lantern",
+  "setblock 54 -60 59 minecraft:prismarine",
+  "setblock 56 -60 59 minecraft:stonecutter",
+  "setblock 58 -60 59 minecraft:lantern",
   // On a leash, tied to a fence.
   "setblock 49 -60 51 minecraft:oak_fence",
   `summon minecraft:pig 50.5 -60 52.5 {${still},leash:[I;49,-60,51]}`,
@@ -78,6 +84,7 @@ test.skipIf(!hasChrome)("the browser draws the client's entities from its stream
       yield* send("setblock 56 -60 56 minecraft:air");
       yield* send("setblock 48 -60 53 minecraft:air");
       yield* send("setblock 49 -60 51 minecraft:air");
+      yield* send("fill 47 -60 59 59 -60 59 minecraft:air");
       // What the killed frame and minecart dropped.
       yield* send("kill @e[type=minecraft:item,x=54,y=-60,z=52,distance=..12]");
     });

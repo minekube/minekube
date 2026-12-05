@@ -2,6 +2,7 @@ import { Client, Jvm, make } from "@minekube/client";
 import { Effect, Schedule, Schema } from "effect";
 import * as Environment from "../src/Environment.ts";
 import * as World from "../src/World.ts";
+import * as Animations from "./animations.ts";
 import * as Entities from "./entities.ts";
 
 // The camera: writes what this client sees as the world stream (`src/World.ts`) to
@@ -54,6 +55,7 @@ export default make(Effect.gen(function* () {
   let tinted = new Map<unknown, number>();
   let pending: Array<World.StateFacts> = [];
   const entities = yield* Effect.acquireRelease(Effect.sync(() => Entities.make(minecraft)), (made) => Effect.sync(() => made.close()));
+  const animations = Animations.make(minecraft);
   const colors = minecraft.getBlockColors();
   const number = (state: $net.minecraft.world.level.block.state.BlockState, level: $net.minecraft.client.multiplayer.ClientLevel, pos: $net.minecraft.core.BlockPos) => {
     let known = numbers.get(state);
@@ -191,6 +193,7 @@ export default make(Effect.gen(function* () {
       tinted = new Map();
       pending = [];
       entities.clear();
+      animations.clear();
       write(World.Hello.make({ version: String(SharedConstants.getCurrentVersion().name()), dimension: String(level.dimension().identifier()), minY: level.getMinY(), height: level.getHeight() }));
     }
 
@@ -297,6 +300,7 @@ export default make(Effect.gen(function* () {
     }
     wanted = wanted.filter(([x, y, z]) => !sent.has(key(x, y, z)));
     for (const frame of entities.tick(level, camera, Date.now())) write(frame);
+    for (const frame of animations.tick(Date.now())) write(frame);
     if (ticks++ % 20 === 0) write(World.Tick.make({ gameTime: level.getGameTime(), dayTime: level.getOverworldClockTime() }));
   };
   // Every tick: what changed, then the lines to the file.

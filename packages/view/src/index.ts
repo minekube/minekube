@@ -1,3 +1,4 @@
+export * as Animation from "./Animation.ts";
 export * as Assets from "./Assets.ts";
 export * as Atlas from "./Atlas.ts";
 export * as BlockState from "./BlockState.ts";

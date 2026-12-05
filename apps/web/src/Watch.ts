@@ -1,4 +1,4 @@
-import { Assets, Atlas, Clock, Entities, Gallery, Renderer, Terrain, World } from "@minekube/view";
+import { Animation, Assets, Atlas, Clock, Entities, Gallery, Renderer, Terrain, World } from "@minekube/view";
 import { Cause, Effect, Queue, Schedule, Schema, Stream } from "effect";
 import { Socket } from "effect/socket";
 import { FetchHttpClient, HttpClient } from "effect/http";
@@ -83,7 +83,8 @@ const ShowWorld = Mount.makeStream("ShowWorld", { args: { source: Source, fly: S
       // Eye and entities move on the same clock.
       const clock = Clock.make();
       const terrain = Terrain.make(assets, atlas, { clock });
-      const entities = yield* Entities.make(assets, clock);
+      const animation = Animation.make();
+      const entities = yield* Entities.make(assets, clock, animation);
       terrain.apply(hello);
       entities.apply(hello);
       // The client ticks 20 times a second; a quiet stream means it is not in a world.
@@ -95,6 +96,7 @@ const ShowWorld = Mount.makeStream("ShowWorld", { args: { source: Source, fly: S
             heard = performance.now();
             terrain.apply(frame);
             entities.apply(frame, heard);
+            animation.apply(frame);
           }).pipe(Effect.catch((error) => Effect.logWarning(`Skipped a ${frame._tag} frame`, error)))),
         Effect.forever,
         Effect.forkScoped,
@@ -124,6 +126,11 @@ const ShowWorld = Mount.makeStream("ShowWorld", { args: { source: Source, fly: S
         },
         entities: (eye) => entities.batches(eye),
         environment: terrain.environment,
+        // Animated textures on the clock of the view and the entities.
+        animations: () => {
+          const time = clock.at(performance.now());
+          return (sprite) => (time === undefined ? undefined : animation.at(sprite, time));
+        },
         eye: fly ? camera : follow,
       });
     }).pipe(

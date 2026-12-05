@@ -104,12 +104,8 @@ export const read = Effect.fn("Assets.read")(function* (archive: Zip.Archive, ve
   } satisfies Assets;
 });
 
-/**
- * A texture as the client names it: a file (`minecraft:textures/entity/pig/pig_temperate.png`) or a
- * sprite of an atlas (`minecraft:entity/chest/normal`). Undefined when the JAR has no such file,
- * like a player's skin downloaded at runtime.
- */
-export const texture = Effect.fn("Assets.texture")(function* (assets: Assets, id: string) {
+/** The texture `id` as its file holds it, and how it animates when it is an animated sprite. */
+export const sprite = Effect.fn("Assets.sprite")(function* (assets: Assets, id: string) {
   const [namespace, path] = id.includes(":") ? (id.split(":", 2) as [string, string]) : ["minecraft", id];
   const file = path.endsWith(".png") ? `assets/${namespace}/${path}` : namespace === "minecraft" ? assets.atlasFiles.get(path) : undefined;
   if (file === undefined) return undefined;
@@ -118,14 +114,27 @@ export const texture = Effect.fn("Assets.texture")(function* (assets: Assets, id
   if (png === undefined) return undefined;
   const image = yield* Png.decode(png);
   const meta = files.get(`${file}.mcmeta`);
-  if (meta === undefined) return image;
-  // An animated sprite: its first frame, as the client's atlas holds it until the animation ticks.
-  const sprite = SpriteContents.contents(id, image, JSON.parse(new TextDecoder().decode(meta)) as SpriteContents.Mcmeta);
-  if (sprite.animation === undefined) return image;
-  const [x0, y0] = SpriteContents.frameOrigin(sprite, sprite.animation.frames[0]!.index);
+  const contents = meta === undefined ? undefined : SpriteContents.contents(id, image, JSON.parse(new TextDecoder().decode(meta)) as SpriteContents.Mcmeta);
+  return { image, animated: contents?.animation === undefined ? undefined : contents };
+});
+
+/** Frame `index` of an animated sprite. */
+export const frame = (sprite: SpriteContents.Contents, index: number): Png.Image => {
+  const [x0, y0] = SpriteContents.frameOrigin(sprite, index);
   const pixels = new Uint32Array(sprite.width * sprite.height);
-  for (let y = 0; y < sprite.height; y++) pixels.set(image.pixels.subarray((y0 + y) * image.width + x0, (y0 + y) * image.width + x0 + sprite.width), y * sprite.width);
+  for (let y = 0; y < sprite.height; y++) pixels.set(sprite.image.pixels.subarray((y0 + y) * sprite.image.width + x0, (y0 + y) * sprite.image.width + x0 + sprite.width), y * sprite.width);
   return { width: sprite.width, height: sprite.height, pixels };
+};
+
+/**
+ * A texture as the client names it: a file (`minecraft:textures/entity/pig/pig_temperate.png`) or a
+ * sprite of an atlas (`minecraft:entity/chest/normal`). Undefined when the JAR has no such file,
+ * like a player's skin downloaded at runtime.
+ */
+export const texture = Effect.fn("Assets.texture")(function* (assets: Assets, id: string) {
+  const found = yield* sprite(assets, id);
+  // An animated sprite: its first frame, as the client's atlas holds it until the animation ticks.
+  return found?.animated === undefined ? found?.image : frame(found.animated, found.animated.animation!.frames[0]!.index);
 });
 
 /** The assets of a Minecraft version (the latest release when omitted), from Mojang's client JAR. */

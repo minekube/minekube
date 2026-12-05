@@ -1,11 +1,13 @@
 import { prepareShader } from "@vgpu/wgsl/prepare";
 import { Data, Effect, type Scope } from "effect";
 import { type Draw, draw, frameLoop, type Gpu, init, sampler, surface, texture, uniforms } from "vgpu";
+import type * as Animation from "./Animation.ts";
 import type * as Atlas from "./Atlas.ts";
 import * as Entities from "./Entities.ts";
 import * as Environment from "./Environment.ts";
 import * as Mesh from "./Mesh.ts";
 import type * as Png from "./Png.ts";
+import * as Sprite from "./Sprite.ts";
 import type * as World from "./World.ts";
 
 /**
@@ -374,6 +376,8 @@ export interface Scene {
   readonly eye: Camera | (() => View);
   /** The entities to draw, relative to the eye at `eye`. */
   readonly entities?: (eye: readonly [number, number, number]) => ReadonlyArray<Entities.Batch>;
+  /** Where the atlas's animated sprites are this frame; without it, each shows its first frame. */
+  readonly animations?: () => ((sprite: Sprite.Contents) => Animation.Phase | undefined);
   /** Clear to transparent instead of the fog color, to compare only the blocks. */
   readonly transparent?: boolean;
   /** Pixels per CSS pixel; defaults to the screen's, at most 2. */
@@ -408,6 +412,49 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
     const width = Math.max(1, atlas.width >> level), height = Math.max(1, atlas.height >> level);
     gpu.gpu.queue.writeTexture({ texture: atlasTexture.gpu, mipLevel: level }, pixels as Uint8Array<ArrayBuffer>, { bytesPerRow: width * 4 }, [width, height]);
   });
+  // Animated sprites, as `SpriteContents.AnimationState.drawToAtlas` draws them into every mip level:
+  // the frame, or two mixed for interpolating ones, with the border `Atlas.stitch` draws.
+  const mipLevels = atlas.levels.length - 1;
+  const animated = [...atlas.sprites.values()].filter((sprite) => sprite.animation !== undefined);
+  const chains = new Map<Sprite.Contents, ReadonlyArray<Png.Image>>();
+  const showing = new Map<Sprite.Contents, string>();
+  const animate = (sprite: Sprite.Contents, phase: Animation.Phase) => {
+    const key = `${phase.frame} ${phase.next} ${phase.progress}`;
+    if (showing.get(sprite) === key) return;
+    showing.set(sprite, key);
+    const region = atlas.regions.get(sprite.id)!;
+    let chain = chains.get(sprite);
+    if (chain === undefined) chains.set(sprite, (chain = Sprite.mipmaps(sprite, mipLevels)));
+    const [currentX, currentY] = Sprite.frameOrigin(sprite, phase.frame), [nextX, nextY] = Sprite.frameOrigin(sprite, phase.next);
+    chain.forEach((image, level) => {
+      const w = sprite.width >> level, h = sprite.height >> level, b = (1 << mipLevels) >> level;
+      if (w === 0 || h === 0) return;
+      const out = new Uint8Array((w + 2 * b) * (h + 2 * b) * 4);
+      for (let row = -b; row < h + b; row++) {
+        for (let column = -b; column < w + b; column++) {
+          const sy = Math.min(h - 1, Math.max(0, row)), sx = Math.min(w - 1, Math.max(0, column));
+          const a = image.pixels[((currentY >> level) + sy) * image.width + (currentX >> level) + sx]!;
+          const c = image.pixels[((nextY >> level) + sy) * image.width + (nextX >> level) + sx]!;
+          const at = ((row + b) * (w + 2 * b) + column + b) * 4;
+          // `mix` in the shader, written to an 8-bit texture: rounded to the nearest step.
+          const channel = (shift: number) => {
+            const from = (a >>> shift) & 0xff, to = (c >>> shift) & 0xff;
+            return phase.progress === 0 ? from : Math.round(from + (to - from) * phase.progress);
+          };
+          out[at] = channel(16);
+          out[at + 1] = channel(8);
+          out[at + 2] = channel(0);
+          out[at + 3] = channel(24);
+        }
+      }
+      gpu.gpu.queue.writeTexture(
+        { texture: atlasTexture.gpu, mipLevel: level, origin: [(region.x >> level) - b, (region.y >> level) - b] },
+        out,
+        { bytesPerRow: (w + 2 * b) * 4 },
+        [w + 2 * b, h + 2 * b],
+      );
+    });
+  };
   // The client's chunk layer sampler: linear, linear between mip levels, clamped.
   const atlasSampler = sampler(gpu, { magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
   const lightmapTexture = texture(gpu, { kind: "2d", size: [16, 16], format: "rgba8unorm", usage: ["texture_binding", "copy_dst"] });
@@ -607,6 +654,14 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
     fly?.step(Math.min(0.1, (now - last) / 1000));
     last = now;
     const view = typeof eye === "function" ? eye() : cameraView(eye, canvas.width / Math.max(1, canvas.height));
+
+    const phases = scene.animations?.();
+    if (phases !== undefined) {
+      for (const sprite of animated) {
+        const phase = phases(sprite);
+        if (phase !== undefined) animate(sprite, phase);
+      }
+    }
 
     const current = scene.environment();
     if (current !== environment) {

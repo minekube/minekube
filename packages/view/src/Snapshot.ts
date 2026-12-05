@@ -25,6 +25,8 @@ export const make = (): Snapshot => {
   let look: Record<string, Group> = {};
   let view: string | undefined;
   let tick: string | undefined;
+  let animations: string | undefined;
+  let animate: string | undefined;
 
   const add = (line: string) => {
     const frame = JSON.parse(line) as {
@@ -47,6 +49,8 @@ export const make = (): Snapshot => {
         look = {};
         view = undefined;
         tick = undefined;
+        animations = undefined;
+        animate = undefined;
         return;
       case "States":
         states.push(line);
@@ -74,6 +78,12 @@ export const make = (): Snapshot => {
       case "Tick":
         tick = line;
         return;
+      case "Animations":
+        animations = line;
+        return;
+      case "Animate":
+        animate = line;
+        return;
     }
   };
 
@@ -87,6 +97,8 @@ export const make = (): Snapshot => {
       ...(view === undefined ? [] : [view]),
       ...(entities.size === 0 ? [] : [JSON.stringify({ _tag: "Entities", time: entitiesTime, entities: [...entities.values()], removed: [] })]),
       ...(tick === undefined ? [] : [tick]),
+      ...(animations === undefined ? [] : [animations]),
+      ...(animate === undefined ? [] : [animate]),
     ];
 
   return { add, lines };

@@ -281,6 +281,24 @@ export const Geometry = Schema.Struct({
 });
 export type Geometry = typeof Geometry.Type;
 
+/**
+ * Where the client's animated sprites are (`SpriteContents.AnimationState`): name, frame (an index
+ * into the frames of its `.mcmeta`) and ticks into that frame, when the texture tick count was `tick`.
+ */
+export const Animations = Schema.TaggedStruct("Animations", {
+  tick: Schema.Number,
+  sprites: Schema.Array(Schema.Tuple([Schema.String, Schema.Number, Schema.Number])),
+});
+export type Animations = typeof Animations.Type;
+
+/**
+ * The client's count of texture ticks at its time `time`, going on at `rate` ticks a millisecond
+ * (the client ticks textures once in each frame it draws, at most 20 times a second; 0 while ticks
+ * are frozen or the game is paused). Sent only when the count strays from that.
+ */
+export const Animate = Schema.TaggedStruct("Animate", { tick: Schema.Number, time: Schema.Number, rate: Schema.Number });
+export type Animate = typeof Animate.Type;
+
 /** An entity or block entity as the client would draw it this tick. */
 export const Entity = Schema.Struct({
   /** `e<entity id>`, or `b<x>,<y>,<z>` for a block entity. */
@@ -301,7 +319,7 @@ export type Entity = typeof Entity.Type;
 export const Entities = Schema.TaggedStruct("Entities", { time: Schema.Number, entities: Schema.Array(Entity), removed: Schema.Array(Schema.String) });
 export type Entities = typeof Entities.Type;
 
-export const Frame = Schema.Union([Hello, States, Section, Unload, View, Look, Tick, Models, Entities]);
+export const Frame = Schema.Union([Hello, States, Section, Unload, View, Look, Tick, Models, Entities, Animations, Animate]);
 export type Frame = typeof Frame.Type;
 
 /** One frame as a line of the stream. */
