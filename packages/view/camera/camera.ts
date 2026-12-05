@@ -53,7 +53,7 @@ export default make(Effect.gen(function* () {
   let numbers = new Map<unknown, number>();
   let tinted = new Map<unknown, number>();
   let pending: Array<World.StateFacts> = [];
-  const entities = Entities.make(minecraft);
+  const entities = yield* Effect.acquireRelease(Effect.sync(() => Entities.make(minecraft)), (made) => Effect.sync(() => made.close()));
   const colors = minecraft.getBlockColors();
   const number = (state: $net.minecraft.world.level.block.state.BlockState, level: $net.minecraft.client.multiplayer.ClientLevel, pos: $net.minecraft.core.BlockPos) => {
     let known = numbers.get(state);

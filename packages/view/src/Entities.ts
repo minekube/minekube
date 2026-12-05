@@ -174,6 +174,8 @@ const interpolate = (models: ReadonlyArray<Model | undefined>, from: World.Entit
   if (!same) return t < 0.5 ? from : to;
   return {
     id: to.id,
+    // Written anew each tick, relative to the entity: it moves with it, as it was at the later tick.
+    ...(to.geometry === undefined ? {} : { geometry: to.geometry }),
     meshes: toMeshes.map((submit, index) => ({
       ...submit,
       pose: between(fromMeshes[index]!.pose, submit.pose, t, 4),
@@ -266,6 +268,24 @@ const compileQuads = (group: Mesh["groups"][number], submit: World.MeshSubmit, o
   }
 };
 
+/** Bytes of a vertex of `World.Geometry`. */
+const geometryStride = 44;
+
+/** Writes the vertices of `geometry` of an entity at `offset` (relative to the eye) into `out`. */
+const compileGeometry = (geometry: World.Geometry, offset: readonly [number, number, number], out: Writer) => {
+  const bytes = new DataView(geometry.vertices.buffer, geometry.vertices.byteOffset, geometry.vertices.byteLength);
+  const count = Math.floor(bytes.byteLength / geometryStride / 4) * 4;
+  for (let index = 0; index < count; index++) {
+    const at = index * geometryStride;
+    const float = (offset: number) => bytes.getFloat32(at + offset, true);
+    const word = (offset: number) => bytes.getUint32(at + offset, true);
+    out.vertex(float(0) + offset[0], float(4) + offset[1], float(8) + offset[2], float(12), float(16), word(20), word(24), word(28), float(32), float(36), float(40));
+  }
+};
+
+/** The texture of render types that draw without one (a leash): white. */
+export const white = "minecraft:view/white";
+
 class Writer {
   private buffer = new ArrayBuffer(stride * 4 * 256);
   private floats = new Float32Array(this.buffer);
@@ -313,6 +333,7 @@ export const make = Effect.fn("Entities.make")(function* (assets: Assets.Assets,
   /** Textures by name: the image, or undefined while it is read or when the JAR has none. */
   const textures = new Map<string, Png.Image | undefined>();
   let loading = 0;
+  textures.set(white, { width: 1, height: 1, pixels: new Uint32Array([0xffffffff]) });
 
   const texture = (name: string) => {
     if (textures.has(name)) return textures.get(name);
@@ -438,6 +459,19 @@ export const make = Effect.fn("Entities.make")(function* (assets: Assets.Assets,
           group.writer.vertices = written;
           history.delete(entity.id);
         }
+      }
+      for (const geometry of entity.geometry ?? []) {
+        const renderType = renderTypes[geometry.renderType];
+        if (renderType === undefined || geometry.vertices.byteLength % geometryStride !== 0) continue;
+        const name = geometry.sprite ?? renderType.texture ?? white;
+        const image = texture(name);
+        if (image === undefined) continue;
+        const distance = offset[0] ** 2 + offset[1] ** 2 + offset[2] ** 2;
+        const key = renderType.blend === null ? `${geometry.renderType} ${name}` : `${geometry.renderType} ${name} ${entity.id} ${groups.size}`;
+        let group = groups.get(key);
+        if (group === undefined) groups.set(key, (group = { renderType, texture: name, image, writer: new Writer(), distance }));
+        group.distance = Math.min(group.distance, distance);
+        compileGeometry(geometry, offset, group.writer);
       }
       for (const submit of entity.meshes ?? []) {
         const mesh = meshes[submit.mesh];

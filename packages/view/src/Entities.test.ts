@@ -55,6 +55,23 @@ describe.skipIf(!hasJar)("Entities", () => {
     expect(batches.map((batch) => [batch.texture, batch.quads])).toEqual([["minecraft:item/apple", 2]]);
   });
 
+  test("draws what other features wrote, and leaves out geometry it cannot read", async () => {
+    const vertices = (count: number) => new Uint8Array(count * 44);
+    const batches = await play([
+      hello,
+      World.Models.make({ models: [], renderTypes: [renderType] }),
+      World.Entities.make({
+        time: 0,
+        entities: [{
+          ...entity("e1", 0, []),
+          geometry: [{ renderType: 0, vertices: vertices(8) }, { renderType: 2, vertices: vertices(4) }, { renderType: 0, vertices: new Uint8Array(50) }],
+        }],
+        removed: [],
+      }),
+    ], 0);
+    expect(batches.map((batch) => batch.quads)).toEqual([2]);
+  });
+
   test("leaves out a model whose parts come before their parents, keeping the numbers of the rest", async () => {
     const batches = await play([
       hello,

@@ -40,7 +40,7 @@ export default make(Effect.gen(function* () {
   options.bobView().set(false as never);
   options.fov().set(70 as never);
   options.cloudStatus().set(CloudStatus.OFF);
-  options.entityShadows().set(false as never);
+  options.entityShadows().set(true as never);
 
   const asked = yield* Effect.gen(function* () {
     if (!Files.exists(request)) return yield* Effect.fail("no request yet");

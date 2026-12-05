@@ -1,7 +1,8 @@
 // The browser draws entities like the client: a real client runs the camera bundle
 // (`camera/camera.ts`) and the screenshot oracle (`oracle/scene.ts`) on the dev server and looks at
 // a pig, a zombie in armor with a sword, an armor stand, a villager, a chest, items on the ground, an
-// item frame, a named furnace minecart, a mannequin with a skin and a sign on the launcher world's grass in
+// item frame, a named furnace minecart, a mannequin with a skin, a sign and a pig on a leash, all
+// with their shadows on the launcher world's grass in
 // daylight. The server's ticks are frozen while it takes the screenshot, so the client draws every
 // entity at the end of a tick, as the camera streams them. Headless Chrome builds the same frame
 // from the stream with `@minekube/view` and draws it twice: whole, and without the entities. Pixels
@@ -28,7 +29,9 @@ const lying = "Tags:[\"view_test\"],PickupDelay:32767s,Age:-32768s,Motion:[0d,0d
 
 /** South of the camera, on the grass (y -61) east of spawn. */
 const scene = [
-  `summon minecraft:pig 50.5 -60 52.5 {${still}}`,
+  // On a leash, tied to a fence.
+  "setblock 49 -60 51 minecraft:oak_fence",
+  `summon minecraft:pig 50.5 -60 52.5 {${still},leash:[I;49,-60,51]}`,
   `summon minecraft:zombie 52.5 -60 52.5 {${still},equipment:{mainhand:{id:"minecraft:iron_sword",count:1},${[
     armor("head", "iron_helmet"),
     armor("chest", "diamond_chestplate"),
@@ -70,6 +73,7 @@ test.skipIf(!hasChrome)("the browser draws the client's entities from its stream
       yield* send("setblock 58 -60 52 minecraft:air");
       yield* send("setblock 56 -60 56 minecraft:air");
       yield* send("setblock 48 -60 53 minecraft:air");
+      yield* send("setblock 49 -60 51 minecraft:air");
       // What the killed frame and minecart dropped.
       yield* send("kill @e[type=minecraft:item,x=54,y=-60,z=52,distance=..12]");
     });

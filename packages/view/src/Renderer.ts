@@ -43,9 +43,6 @@ struct Globals {
 @group(0) @binding(4) var lightmapSampler: sampler;
 override cutout: f32 = 0.0;
 override blended: bool = false;
-override text: bool = false;
-override grayscale: bool = false;
-override seeThrough: bool = false;
 
 struct VertexOut {
   @builtin(position) position: vec4f,
@@ -106,7 +103,9 @@ fn linearFog(distance: f32, start: f32, end: f32) -> f32 {
  * overlay color mixed in (red when hurt), the lightmap at the vertex's light, cutout, fog. The
  * render type's layering transform scales the model-view matrix, as the client's does. With `text`
  * it is the client's `text.vsh` and `text.fsh` instead: glyph times color times lightmap, cut out
- * below an alpha of 0.1, without light or fog when seen through walls.
+ * below an alpha of 0.1, without light or fog when seen through walls. With `shadow` it is
+ * `rendertype_entity_shadow` (texture at clamped coordinates times color), with `plain`
+ * `rendertype_leash` (color times lightmap, no texture).
  */
 const entityShader = prepareShader(/* wgsl */ `
 struct Globals {
@@ -138,6 +137,8 @@ override blended: bool = false;
 override text: bool = false;
 override grayscale: bool = false;
 override seeThrough: bool = false;
+override shadow: bool = false;
+override plain: bool = false;
 
 struct VertexOut {
   @builtin(position) position: vec4f,
@@ -165,7 +166,7 @@ fn mixLight(light: vec2f, color: vec4f) -> vec4f {
   out.sphericalDistance = length(position);
   out.cylindricalDistance = max(length(position.xz), abs(position.y));
   let lit = vec2f(dot(globals.light0, normal.xyz), dot(globals.light1, normal.xyz));
-  if (text) {
+  if (text || shadow || plain) {
     out.back = color;
     out.front = color;
   } else if (perFaceLighting) {
@@ -192,7 +193,7 @@ fn linearFog(distance: f32, start: f32, end: f32) -> f32 {
 }
 
 @fragment fn fs_main(in: VertexOut, @builtin(front_facing) facing: bool) -> @location(0) vec4f {
-  var color = textureSample(image, imageSampler, in.uv);
+  var color = textureSample(image, imageSampler, select(in.uv, clamp(in.uv, vec2f(0.0), vec2f(1.0)), shadow));
   let fog = max(
     linearFog(in.sphericalDistance, globals.fogEnvironmentalStart, globals.fogEnvironmentalEnd),
     linearFog(in.cylindricalDistance, globals.fogRenderDistanceStart, globals.fogRenderDistanceEnd),
@@ -205,6 +206,10 @@ fn linearFog(distance: f32, start: f32, end: f32) -> f32 {
     if (seeThrough) { return color; }
     return vec4f(mix(color.rgb, globals.fogColor.rgb, fog * globals.fogColor.a), color.a);
   }
+  if (shadow || plain) {
+    color = select(color * in.front, in.front * in.light, plain);
+    return vec4f(mix(color.rgb, globals.fogColor.rgb, fog * globals.fogColor.a), select(1.0, color.a, blended));
+  }
   if (color.a < cutout) { discard; }
   color *= select(in.back, in.front, facing);
   if (useOverlay) { color = vec4f(mix(in.overlay.rgb, color.rgb, in.overlay.a), color.a); }
@@ -212,6 +217,18 @@ fn linearFog(distance: f32, start: f32, end: f32) -> f32 {
   return vec4f(mix(color.rgb, globals.fogColor.rgb, fog * globals.fogColor.a), select(1.0, color.a, blended));
 }
 `, "entity.wgsl");
+
+/** The client shaders the entity shader ports; render types with others are not drawn yet. */
+const ported = new Set(["minecraft:core/entity", "minecraft:core/item", "minecraft:core/text", "minecraft:core/rendertype_entity_shadow", "minecraft:core/rendertype_leash"]);
+const unported = new Set<string>();
+const drawable = (type: World.RenderType) => {
+  if (ported.has(type.shader)) return true;
+  if (!unported.has(type.shader)) {
+    unported.add(type.shader);
+    console.warn(`Renderer: ${type.name} uses ${type.shader}, which is not ported yet; it is not drawn`);
+  }
+  return false;
+};
 
 /** WebGPU's name of a client `BlendFactor`, `BlendOp` or `CompareOp`. */
 const blendFactor = (name: string) => (name === "SRC_ALPHA_SATURATE" ? "src-alpha-saturated" : name.toLowerCase().replaceAll("_", "-").replace("constant-color", "constant")) as GPUBlendFactor;
@@ -462,6 +479,8 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
         text: type.shader === "minecraft:core/text",
         grayscale: type.flags.includes("IS_GRAYSCALE"),
         seeThrough: type.flags.includes("IS_SEE_THROUGH"),
+        shadow: type.shader === "minecraft:core/rendertype_entity_shadow",
+        plain: type.shader === "minecraft:core/rendertype_leash",
       },
       ...(blend === undefined ? {} : { blend }),
       set: { globals: entityGlobals, layer, image: image(batch.image), imageSampler, lightmap: lightmapTexture, lightmapSampler },
@@ -592,7 +611,7 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
       fogRenderDistanceStart: fog.renderDistanceStart,
       fogRenderDistanceEnd: fog.renderDistanceEnd,
     });
-    const batches = scene.entities?.(view.position).filter((batch) => batch.quads > 0) ?? [];
+    const batches = scene.entities?.(view.position).filter((batch) => batch.quads > 0 && drawable(batch.renderType)) ?? [];
     const starts = uploadEntities(batches);
     const entityPass = batches.map((batch, index) => ({ batch, draw: entityDraw(batch), start: starts[index]! }));
     // Blended entities after everything else, the farthest first, as the client sorts them.

@@ -25,6 +25,15 @@ const TextSubmit = Java.type("net.minecraft.client.renderer.feature.TextFeatureR
 const TextContent = Java.type("net.minecraft.client.renderer.feature.TextFeatureRenderer$Content$Text");
 const GlyphVisitor = Java.type("net.minecraft.client.gui.Font$GlyphVisitor");
 const DisplayMode = Java.type("net.minecraft.client.gui.Font$DisplayMode");
+const StagedVertexBuffer = Java.type("net.minecraft.client.renderer.StagedVertexBuffer");
+const StagedDraw = Java.type("net.minecraft.client.renderer.StagedVertexBuffer$Draw");
+const FeatureFrameContext = Java.type("net.minecraft.client.renderer.feature.FeatureFrameContext");
+const FeatureRenderDispatcher = Java.type("net.minecraft.client.renderer.feature.FeatureRenderDispatcher");
+const RenderTypeFeatureRenderer = Java.type("net.minecraft.client.renderer.feature.RenderTypeFeatureRenderer");
+const TextureAtlas = Java.type("net.minecraft.client.renderer.texture.TextureAtlas");
+const PrimitiveTopology = Java.type("com.mojang.renderpearl.api.pipeline.PrimitiveTopology");
+const JavaList = Java.type("java.util.List");
+const Identifier = Java.type("net.minecraft.resources.Identifier");
 const TextureAtlasSprite = Java.type("net.minecraft.client.renderer.texture.TextureAtlasSprite");
 const LocalPlayer = Java.type("net.minecraft.client.player.LocalPlayer");
 const Matrix4f = Java.type("org.joml.Matrix4f");
@@ -42,6 +51,8 @@ const CardinalLightingType = Java.type("net.minecraft.world.level.CardinalLighti
  */
 interface Reflected {
   getDeclaredField(name: string): { setAccessible(on: boolean): void; get(target: unknown): unknown; set(target: unknown, value: unknown): void };
+  getDeclaredMethod(name: string): { setAccessible(on: boolean): void; invoke(target: unknown): unknown };
+  getDeclaredConstructor(): { setAccessible(on: boolean): void; newInstance(): unknown };
 }
 const field = (type: { readonly class: unknown }, name: string) => {
   const found = (type.class as Reflected).getDeclaredField(name);
@@ -49,6 +60,65 @@ const field = (type: { readonly class: unknown }, name: string) => {
   return found;
 };
 const classOf = (value: unknown) => ({ class: (value as { getClass(): unknown }).getClass() });
+const method = (type: { readonly class: unknown }, name: string) => {
+  const found = (type.class as Reflected).getDeclaredMethod(name);
+  found.setAccessible(true);
+  return found;
+};
+
+/** The JDK's `ByteBuffer`, which the generated types leave opaque. */
+interface Bytes {
+  get(index: number): number;
+  getFloat(index: number): number;
+  getShort(index: number): number;
+  limit(): number;
+}
+
+/**
+ * A vertex as the client wrote it into a buffer: position, texture coordinates, color, overlay and
+ * light coordinates, normal. What a format lacks stays at its default.
+ */
+interface Written {
+  x: number;
+  y: number;
+  z: number;
+  u: number;
+  v: number;
+  color: number;
+  overlay: number;
+  light: number;
+  nx: number;
+  ny: number;
+  nz: number;
+}
+
+/** The vertices in `bytes`, laid out as `format` says (`DefaultVertexFormat`: attributes by name). */
+const decode = (bytes: Bytes, format: $com.mojang.renderpearl.api.vertex.VertexFormat): Array<Written> => {
+  const size = format.getVertexSize();
+  const at = (name: string) => format.getElement(name)?.offset() ?? -1;
+  const position = at("Position"), color = at("Color"), uv0 = at("UV0"), uv1 = at("UV1"), uv2 = at("UV2"), normal = at("Normal");
+  const out: Array<Written> = [];
+  for (let start = 0; start + size <= bytes.limit(); start += size) {
+    const byte = (offset: number) => bytes.get(start + offset) & 0xff;
+    const signed = (offset: number) => (bytes.get(start + offset) << 24) >> 24;
+    const short = (offset: number) => bytes.getShort(start + offset) & 0xffff;
+    out.push({
+      x: bytes.getFloat(start + position),
+      y: bytes.getFloat(start + position + 4),
+      z: bytes.getFloat(start + position + 8),
+      u: uv0 < 0 ? 0 : bytes.getFloat(start + uv0),
+      v: uv0 < 0 ? 0 : bytes.getFloat(start + uv0 + 4),
+      // RGBA8 in memory.
+      color: color < 0 ? -1 : ((byte(color + 3) << 24) | (byte(color) << 16) | (byte(color + 1) << 8) | byte(color + 2)),
+      overlay: uv1 < 0 ? -1 : short(uv1) | (short(uv1 + 2) << 16),
+      light: uv2 < 0 ? 0xf000f0 : short(uv2) | (short(uv2 + 2) << 16),
+      nx: normal < 0 ? 0 : signed(normal) / 127,
+      ny: normal < 0 ? 1 : signed(normal + 1) / 127,
+      nz: normal < 0 ? 0 : signed(normal + 2) / 127,
+    });
+  }
+  return out;
+};
 
 const renderSetup = field(RenderType, "state");
 const setupTextures = field(RenderSetup, "textures");
@@ -164,6 +234,8 @@ export interface Entities {
   readonly unload: (key: string) => void;
   /** Starts over: a new world, so the browser forgot every model too. */
   readonly clear: () => void;
+  /** Frees what it holds outside the JavaScript heap. */
+  readonly close: () => void;
 }
 
 export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
@@ -414,10 +486,153 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
   /** The overlay color at packed overlay coordinates. */
   const overlayColor = (coords: number) => overlayPixels.getPixel(coords & 0xffff, coords >>> 16) >>> 0;
 
+  /**
+   * Every other feature (shadows, flames, leashes, falling blocks, custom geometry) is drawn by a
+   * fresh instance of the client's own feature renderer into a vertex buffer of our own, as
+   * `FeatureRenderDispatcher.prepareFrame` does, and read back as the client wrote it. The buffer
+   * notes which render type each draw is for; nothing is uploaded.
+   */
+  let preparing: unknown;
+  const currentGroup = field(RenderTypeFeatureRenderer, "currentGroup");
+  const groupsOf = field(RenderTypeFeatureRenderer, "groups");
+  const drawFormat = field(StagedDraw, "format");
+  const drawTopology = field(StagedDraw, "primitiveTopology");
+  const drawSlices = field(StagedDraw, "vertexBufferSlices");
+  const freeDraw = method(StagedDraw, "freeVertexData");
+  const finishLast = method(StagedVertexBuffer, "finishLastVertexBuilder");
+  const drawTypes = new Map<unknown, $net.minecraft.client.renderer.rendertype.RenderType>();
+  let lastRenderType: ReturnType<typeof field> | undefined;
+  let staged: $net.minecraft.client.renderer.StagedVertexBuffer;
+  const Staged = Java.extend(StagedVertexBuffer, {
+    getVertexBuilder: (draw: unknown) => {
+      const group = currentGroup.get(preparing);
+      lastRenderType ??= field(classOf(group), "lastRenderType");
+      drawTypes.set(draw, lastRenderType.get(group) as $net.minecraft.client.renderer.rendertype.RenderType);
+      return (Java as unknown as { super(of: unknown): $net.minecraft.client.renderer.StagedVertexBuffer }).super(staged).getVertexBuilder(draw as $net.minecraft.client.renderer.StagedVertexBuffer$Draw);
+    },
+    requestIndexCount: () => {},
+  });
+  staged = new Staged(() => "view-camera features", 4096);
+  // Made when used: block models load after the bundle starts, and again on each resource reload.
+  const frameContext = () => new FeatureFrameContext(
+    minecraft.gameRenderer.gameRenderState().optionsRenderState,
+    minecraft.font,
+    minecraft.getModelManager().getBlockStateModelSet(),
+    minecraft.getBlockColors(),
+    minecraft.getTextureManager(),
+    minecraft.getAtlasManager(),
+    minecraft.gameRenderer.lightmap(),
+    staged,
+  );
+  const liveRenderers = field(FeatureRenderDispatcher, "featureRenderers");
+  const renderers = new Map<unknown, unknown>();
+  const rendererFor = (type: unknown) => {
+    if (renderers.has(type)) return renderers.get(type);
+    const live = liveRenderers.get(minecraft.gameRenderer.featureRenderDispatcher()) as $net.minecraft.client.renderer.feature.FeatureRendererMap;
+    const found = live.get(type as $net.minecraft.client.renderer.feature.FeatureRendererType<any>);
+    let fresh: unknown;
+    if (found instanceof RenderTypeFeatureRenderer) {
+      const constructor = (classOf(found).class as Reflected).getDeclaredConstructor();
+      constructor.setAccessible(true);
+      fresh = constructor.newInstance();
+    }
+    renderers.set(type, fresh);
+    return fresh;
+  };
+
+  /** Where each sprite of an atlas is, to find the sprite a texture coordinate falls in. */
+  const atlases = new Map<string, ReadonlyArray<readonly [number, number, number, number, string]>>();
+  const spriteAt = (atlas: string, u: number, v: number) => {
+    let sprites = atlases.get(atlas);
+    if (sprites === undefined) {
+      const texture = minecraft.getTextureManager().getTexture(Identifier.parse(atlas));
+      const byName = texture instanceof TextureAtlas ? (field(TextureAtlas, "texturesByName").get(texture) as $java.util.Map<unknown, $net.minecraft.client.renderer.texture.TextureAtlasSprite>) : null;
+      sprites = byName === null ? [] : [...byName.values()].map((sprite) => [sprite.getU0(), sprite.getV0(), sprite.getU1(), sprite.getV1(), String(sprite.contents().name())] as const);
+      atlases.set(atlas, sprites);
+    }
+    return sprites.find(([u0, v0, u1, v1]) => u >= u0 && u <= u1 && v >= v0 && v <= v1);
+  };
+
+  /** What the client's feature renderer writes for `node`, as quads by render type and sprite. */
+  const feature = (node: $net.minecraft.client.renderer.feature.submit.SubmitNode): Array<World.Geometry> => {
+    const renderer = rendererFor(node.featureType()) as $net.minecraft.client.renderer.feature.RenderTypeFeatureRenderer<any> | undefined;
+    if (renderer === undefined) return [];
+    preparing = renderer;
+    drawTypes.clear();
+    const context = frameContext();
+    renderer.prepareGroup(context, JavaList.of(node), true);
+    finishLast.invoke(staged);
+    const out = new Map<string, { renderType: number; sprite?: string; vertices: Array<Written> }>();
+    for (const group of groupsOf.get(renderer) as $java.util.List<unknown>) {
+      for (const draw of field(classOf(group), "draws").get(group) as $java.util.List<unknown>) {
+        const type = drawTypes.get(draw);
+        const format = drawFormat.get(draw) as $com.mojang.renderpearl.api.vertex.VertexFormat;
+        const topology = drawTopology.get(draw);
+        if (type === undefined || type.isOutline()) continue;
+        const written: Array<Written> = [];
+        for (const slice of drawSlices.get(draw) as $java.util.List<$com.mojang.blaze3d.vertex.ByteBufferBuilder$Result>) {
+          written.push(...decode(slice.byteBuffer() as unknown as Bytes, format));
+        }
+        // Triangles become quads whose last corners are one; a strip's every other one turns around.
+        const quads: Array<Written> = [];
+        if (topology === PrimitiveTopology.QUADS) quads.push(...written);
+        else if (topology === PrimitiveTopology.TRIANGLES) for (let at = 0; at + 3 <= written.length; at += 3) quads.push(written[at]!, written[at + 1]!, written[at + 2]!, written[at + 2]!);
+        else if (topology === PrimitiveTopology.TRIANGLE_STRIP) {
+          for (let at = 0; at + 3 <= written.length; at++) {
+            const [a, b, c] = [written[at]!, written[at + 1]!, written[at + 2]!];
+            // As OpenGL draws a strip: the last corner gives the triangle its flat color.
+            const flat = (vertex: Written) => ({ ...vertex, color: c.color, light: c.light });
+            quads.push(...(at % 2 === 0 ? [a, b, c, c] : [b, a, c, c]).map(flat));
+          }
+        } else continue;
+        const number = renderType(type);
+        const texture = textureName(type);
+        const atlas = texture.includes("textures/atlas/");
+        for (let at = 0; at + 4 <= quads.length; at += 4) {
+          let corners = quads.slice(at, at + 4);
+          let sprite: string | undefined;
+          if (atlas) {
+            const found = spriteAt(texture, corners.reduce((sum, vertex) => sum + vertex.u, 0) / 4, corners.reduce((sum, vertex) => sum + vertex.v, 0) / 4);
+            if (found === undefined) continue;
+            const [u0, v0, u1, v1, name] = found;
+            sprite = name;
+            corners = corners.map((vertex) => ({ ...vertex, u: (vertex.u - u0) / (u1 - u0), v: (vertex.v - v0) / (v1 - v0) }));
+          }
+          const key = `${number} ${sprite ?? ""}`;
+          let group = out.get(key);
+          if (group === undefined) out.set(key, (group = { renderType: number, ...(sprite === undefined ? {} : { sprite }), vertices: [] }));
+          group.vertices.push(...corners);
+        }
+        freeDraw.invoke(draw);
+      }
+    }
+    renderer.finishExecute(context);
+    staged.endDraw();
+    return [...out.values()].map(({ vertices, ...group }) => {
+      const bytes = new DataView(new ArrayBuffer(vertices.length * 44));
+      vertices.forEach((vertex, index) => {
+        const at = index * 44;
+        bytes.setFloat32(at, vertex.x, true);
+        bytes.setFloat32(at + 4, vertex.y, true);
+        bytes.setFloat32(at + 8, vertex.z, true);
+        bytes.setFloat32(at + 12, vertex.u, true);
+        bytes.setFloat32(at + 16, vertex.v, true);
+        bytes.setUint32(at + 20, vertex.color >>> 0, true);
+        bytes.setUint32(at + 24, vertex.overlay === -1 ? 0xffffffff : overlayColor(vertex.overlay), true);
+        bytes.setUint32(at + 28, vertex.light >>> 0, true);
+        bytes.setFloat32(at + 32, vertex.nx, true);
+        bytes.setFloat32(at + 36, vertex.ny, true);
+        bytes.setFloat32(at + 40, vertex.nz, true);
+      });
+      return { ...group, vertices: new Uint8Array(bytes.buffer) };
+    });
+  };
+
   /** Everything the client's renderers left in the storage since the last call, as submits. */
   const drain = () => {
     const out: Array<World.Submit> = [];
     const meshSubmits: Array<World.MeshSubmit> = [];
+    const geometry: Array<World.Geometry> = [];
     storage.drainPhases((phase: $net.minecraft.client.renderer.feature.phase.FeatureRenderPhase<any>) =>
       phase.sortInto((node: unknown) => {
         if (node instanceof ItemSubmit) {
@@ -467,7 +682,10 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
           });
           return;
         }
-        if (!(node instanceof ModelSubmit)) return;
+        if (!(node instanceof ModelSubmit)) {
+          geometry.push(...feature(node as $net.minecraft.client.renderer.feature.submit.SubmitNode));
+          return;
+        }
         const submit = node as $net.minecraft.client.renderer.feature.ModelFeatureRenderer$Submit<any>;
         const type = submit.renderType();
         if (type.isOutline() || submit.sheetedDecalPose() !== null) return;
@@ -497,7 +715,7 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
           skipped,
         });
       }));
-    return { submits: out, meshes: meshSubmits };
+    return { submits: out, meshes: meshSubmits, geometry };
   };
 
   const tick = (level: $net.minecraft.client.multiplayer.ClientLevel, camera: $net.minecraft.client.renderer.state.level.CameraRenderState, time: number) => {
@@ -512,8 +730,10 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
       if (entity === followed ? !detached : entity instanceof LocalPlayer) continue;
       const state = dispatcher.extractEntity(entity, 1);
       dispatcher.submit(state, camera, 0, 0, 0, new PoseStack(), storage);
-      const { submits, meshes } = drain();
-      if (submits.length + meshes.length > 0) seen.set(`e${entity.getId()}`, { id: `e${entity.getId()}`, position: [state.x, state.y, state.z], submits, ...(meshes.length > 0 ? { meshes } : {}) });
+      const { submits, meshes, geometry } = drain();
+      if (submits.length + meshes.length + geometry.length > 0) {
+        seen.set(`e${entity.getId()}`, { id: `e${entity.getId()}`, position: [state.x, state.y, state.z], submits, ...(meshes.length > 0 ? { meshes } : {}), ...(geometry.length > 0 ? { geometry } : {}) });
+      }
     }
     for (const list of blockEntities.values()) {
       for (const blockEntity of list) {
@@ -521,10 +741,12 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
         const state = blockDispatcher.tryExtractRenderState(blockEntity, 1, null, false);
         if (state === null) continue;
         blockDispatcher.submit(state, new PoseStack(), storage, camera);
-        const { submits, meshes } = drain();
+        const { submits, meshes, geometry } = drain();
         const pos = blockEntity.getBlockPos();
         const id = `b${pos.getX()},${pos.getY()},${pos.getZ()}`;
-        if (submits.length + meshes.length > 0) seen.set(id, { id, position: [pos.getX(), pos.getY(), pos.getZ()], submits, ...(meshes.length > 0 ? { meshes } : {}) });
+        if (submits.length + meshes.length + geometry.length > 0) {
+          seen.set(id, { id, position: [pos.getX(), pos.getY(), pos.getZ()], submits, ...(meshes.length > 0 ? { meshes } : {}), ...(geometry.length > 0 ? { geometry } : {}) });
+        }
       }
     }
     const changed: Array<World.Entity> = [];
@@ -570,10 +792,12 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
       newTextures = [];
       read.clear();
       cleared++;
+      atlases.clear();
       quads = new Map();
       shown = new Map();
       blockEntities.clear();
     },
+    close: () => staged.close(),
   };
 };
 

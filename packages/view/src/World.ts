@@ -249,6 +249,22 @@ export const MeshSubmit = Schema.Struct({
 });
 export type MeshSubmit = typeof MeshSubmit.Type;
 
+/**
+ * Quads a feature renderer of the client wrote this tick, as it wrote them: a shadow, flames, a
+ * leash, a falling block, a beam. Triangles come as quads whose last two corners are one.
+ */
+export const Geometry = Schema.Struct({
+  renderType: Schema.Number,
+  /** The atlas sprite the texture coordinates are a fraction of, when the render type draws from an atlas. */
+  sprite: Schema.optionalKey(Schema.String),
+  /**
+   * Per vertex, 32-bit little-endian: x, y, z relative to the entity (float), u, v (float), color,
+   * overlay color (0xAARRGGBB), light coordinates, then the normal (float x, y, z): 44 bytes.
+   */
+  vertices: Schema.Uint8ArrayFromBase64,
+});
+export type Geometry = typeof Geometry.Type;
+
 /** An entity or block entity as the client would draw it this tick. */
 export const Entity = Schema.Struct({
   /** `e<entity id>`, or `b<x>,<y>,<z>` for a block entity. */
@@ -257,6 +273,8 @@ export const Entity = Schema.Struct({
   submits: Schema.Array(Submit),
   /** Items, blocks and text it draws: held, carried, on the ground, in a frame, a name tag. */
   meshes: Schema.optionalKey(Schema.Array(MeshSubmit)),
+  /** What else its renderer submitted, as vertices. */
+  geometry: Schema.optionalKey(Schema.Array(Geometry)),
 });
 export type Entity = typeof Entity.Type;
 
