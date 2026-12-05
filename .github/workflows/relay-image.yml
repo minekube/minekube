@@ -1,7 +1,8 @@
 name: Relay image
 
 # minekube-relay as a container image, ghcr.io/minekube/minekube-relay, for linux/arm64 and linux/amd64, each built
-# natively on its own runner. Pushed with the workflow's own short-lived token, so no lasting registry credential
+# natively on its own runner with Cargo, whose cache outlives the run there (in a Docker build it would not), and
+# copied into the image. Pushed with the workflow's own short-lived token, so no lasting registry credential
 # exists anywhere; `infra/` deploys the digest `:main` points at. Only when the relay or what it is built from changes.
 
 on:
@@ -33,6 +34,12 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
+      - run: rustup toolchain install 1.96.1 --profile minimal && rustup default 1.96.1
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: relay-${{ matrix.arch }}
+      # Ubuntu 24.04's glibc (2.39) is older than the image's (Debian 13, 2.41), so the binary runs there.
+      - run: cargo build --release --locked -p relay && mkdir -p "$RUNNER_TEMP/image" && cp target/release/minekube-relay "$RUNNER_TEMP/image/"
       - uses: docker/setup-buildx-action@v4.4.1
       - uses: docker/login-action@v4.8.0
         with:
@@ -43,7 +50,7 @@ jobs:
       - id: build
         uses: docker/build-push-action@v7.4.0
         with:
-          context: .
+          context: ${{ runner.temp }}/image
           file: apps/relay/Dockerfile
           platforms: ${{ matrix.platform }}
           labels: |
@@ -51,8 +58,6 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.licenses=MIT
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
-          cache-from: type=gha,scope=relay-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=relay-${{ matrix.arch }}
       - run: mkdir -p "$RUNNER_TEMP/digests" && touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
