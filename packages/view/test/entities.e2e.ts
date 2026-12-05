@@ -1,6 +1,7 @@
 // The browser draws entities like the client: a real client runs the camera bundle
 // (`camera/camera.ts`) and the screenshot oracle (`oracle/scene.ts`) on the dev server and looks at
-// a pig, a zombie in armor, an armor stand, a villager and a chest on the launcher world's grass in
+// a pig, a zombie in armor with a sword, an armor stand, a villager, a chest, items on the ground, an
+// item frame and a furnace minecart on the launcher world's grass in
 // daylight. The server's ticks are frozen while it takes the screenshot, so the client draws every
 // entity at the end of a tick, as the camera streams them. Headless Chrome builds the same frame
 // from the stream with `@minekube/view` and draws it twice: whole, and without the entities. Pixels
@@ -21,10 +22,14 @@ import { browserFrame, compare, encode, hasChrome } from "./frames.ts";
 const still = "Tags:[\"view_test\"],NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,Rotation:[180f,0f]";
 const armor = (slot: string, item: string, extra = "") => `${slot}:{id:"minecraft:${item}",count:1${extra}}`;
 
+const item = (id: string, count = 1) => `Item:{id:"minecraft:${id}",count:${count}}`;
+/** On the ground, never picked up or gone, not moving. */
+const lying = "Tags:[\"view_test\"],PickupDelay:32767s,Age:-32768s,Motion:[0d,0d,0d]";
+
 /** South of the camera, on the grass (y -61) east of spawn. */
 const scene = [
   `summon minecraft:pig 50.5 -60 52.5 {${still}}`,
-  `summon minecraft:zombie 52.5 -60 52.5 {${still},equipment:{${[
+  `summon minecraft:zombie 52.5 -60 52.5 {${still},equipment:{mainhand:{id:"minecraft:iron_sword",count:1},${[
     armor("head", "iron_helmet"),
     armor("chest", "diamond_chestplate"),
     armor("legs", "leather_leggings", `,components:{"minecraft:dyed_color":11546150}`),
@@ -33,6 +38,14 @@ const scene = [
   `summon minecraft:armor_stand 54.5 -60 52.5 {${still},ShowArms:1b}`,
   `summon minecraft:villager 56.5 -60 52.5 {${still},VillagerData:{type:"minecraft:plains",profession:"minecraft:farmer",level:2}}`,
   "setblock 58 -60 52 minecraft:chest[facing=north]",
+  `summon minecraft:item 52.5 -60 50.5 {${lying},${item("apple")}}`,
+  `summon minecraft:item 55.5 -60 50.5 {${lying},${item("stone", 5)}}`,
+  "setblock 56 -60 56 minecraft:oak_planks",
+  `summon minecraft:item_frame 56 -60 55 {Tags:["view_test"],Facing:2b,Fixed:1b,${item("diamond")}}`,
+  // Tinted by the item: grass by its color map, leather by its dye.
+  `summon minecraft:item 50.5 -60 50.5 {${lying},${item("grass_block")}}`,
+  `summon minecraft:item 57.5 -60 50.5 {${lying},Item:{id:"minecraft:leather_helmet",count:1,components:{"minecraft:dyed_color":3949738}}}`,
+  `summon minecraft:furnace_minecart 59.5 -60 55.5 {Tags:["view_test"],Rotation:[90f,0f]}`,
 ];
 
 test.skipIf(!hasChrome)("the browser draws the client's entities from its stream", () =>
@@ -51,6 +64,9 @@ test.skipIf(!hasChrome)("the browser draws the client's entities from its stream
     const clear = Effect.gen(function* () {
       yield* send("kill @e[tag=view_test]");
       yield* send("setblock 58 -60 52 minecraft:air");
+      yield* send("setblock 56 -60 56 minecraft:air");
+      // What the killed frame and minecart dropped.
+      yield* send("kill @e[type=minecraft:item,x=54,y=-60,z=52,distance=..12]");
     });
     yield* Effect.addFinalizer(() => Effect.ignore(clear));
     // A zombie needs a difficulty other than peaceful.
@@ -63,7 +79,7 @@ test.skipIf(!hasChrome)("the browser draws the client's entities from its stream
     yield* clear;
     for (const line of scene) {
       const reply = yield* send(line);
-      if (!/Summoned|Changed/.test(reply)) return yield* Effect.die(new Error(`${line}: ${reply}`));
+      if (!/Summoned|Changed|Placed/.test(reply)) return yield* Effect.die(new Error(`${line}: ${reply}`));
     }
     yield* send("tp Entities 54.5 -58.2 47.5 0 15");
     yield* Effect.sleep("3 seconds");
@@ -73,7 +89,7 @@ test.skipIf(!hasChrome)("the browser draws the client's entities from its stream
     // browser draws neither yet. Into the void with the slimes, which removes them without
     // splitting them here, and a moment for their particles to fade.
     yield* send("tp @e[type=minecraft:slime,x=54,y=-60,z=52,distance=..64] 54 -300 52");
-    yield* send("kill @e[type=minecraft:item,x=54,y=-60,z=52,distance=..64]");
+    yield* send("kill @e[type=minecraft:item,tag=!view_test,x=54,y=-60,z=52,distance=..64]");
     yield* Effect.sleep("1500 millis");
     yield* send("tick freeze");
     yield* Effect.sleep("1 second");

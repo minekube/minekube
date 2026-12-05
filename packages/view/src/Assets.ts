@@ -1,7 +1,7 @@
 import { Effect, Schema } from "effect";
 import type { BlockStateJson } from "./BlockState.ts";
 import type { ModelJson } from "./Model.ts";
-import type { Mcmeta } from "./Sprite.ts";
+import * as SpriteContents from "./Sprite.ts";
 import * as Mojang from "./Mojang.ts";
 import * as Png from "./Png.ts";
 import * as Zip from "./Zip.ts";
@@ -18,7 +18,7 @@ const root = "assets/minecraft/";
 export interface Sprite {
   readonly png: Uint8Array;
   /** Its `.mcmeta`: animation and mipmap settings. */
-  readonly mcmeta: Mcmeta | undefined;
+  readonly mcmeta: SpriteContents.Mcmeta | undefined;
 }
 
 export interface Assets {
@@ -93,7 +93,7 @@ export const read = Effect.fn("Assets.read")(function* (archive: Zip.Archive, ve
     sprites: new Map([...sprites].flatMap(([id, file]) => {
       const png = second.get(file);
       const meta = second.get(`${file}.mcmeta`);
-      return png === undefined ? [] : [[id, { png, mcmeta: meta === undefined ? undefined : (json(meta) as Mcmeta) }] as const];
+      return png === undefined ? [] : [[id, { png, mcmeta: meta === undefined ? undefined : (json(meta) as SpriteContents.Mcmeta) }] as const];
     })),
     colormaps: new Map(colormaps.flatMap((file) => {
       const png = second.get(file);
@@ -113,8 +113,19 @@ export const texture = Effect.fn("Assets.texture")(function* (assets: Assets, id
   const [namespace, path] = id.includes(":") ? (id.split(":", 2) as [string, string]) : ["minecraft", id];
   const file = path.endsWith(".png") ? `assets/${namespace}/${path}` : namespace === "minecraft" ? assets.atlasFiles.get(path) : undefined;
   if (file === undefined) return undefined;
-  const png = (yield* Zip.read(assets.archive, [file])).get(file);
-  return png === undefined ? undefined : yield* Png.decode(png);
+  const files = yield* Zip.read(assets.archive, [file, `${file}.mcmeta`]);
+  const png = files.get(file);
+  if (png === undefined) return undefined;
+  const image = yield* Png.decode(png);
+  const meta = files.get(`${file}.mcmeta`);
+  if (meta === undefined) return image;
+  // An animated sprite: its first frame, as the client's atlas holds it until the animation ticks.
+  const sprite = SpriteContents.contents(id, image, JSON.parse(new TextDecoder().decode(meta)) as SpriteContents.Mcmeta);
+  if (sprite.animation === undefined) return image;
+  const [x0, y0] = SpriteContents.frameOrigin(sprite, sprite.animation.frames[0]!.index);
+  const pixels = new Uint32Array(sprite.width * sprite.height);
+  for (let y = 0; y < sprite.height; y++) pixels.set(image.pixels.subarray((y0 + y) * image.width + x0, (y0 + y) * image.width + x0 + sprite.width), y * sprite.width);
+  return { width: sprite.width, height: sprite.height, pixels };
 });
 
 /** The assets of a Minecraft version (the latest release when omitted), from Mojang's client JAR. */

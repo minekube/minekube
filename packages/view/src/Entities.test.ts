@@ -43,6 +43,18 @@ describe.skipIf(!hasJar)("Entities", () => {
     expect(batches.map((batch) => batch.quads)).toEqual([2]);
   });
 
+  test("draws items and block models from their meshes, and leaves out meshes it never got", async () => {
+    const quads = new Uint8Array(new Float32Array(Array.from({ length: 2 * 23 }, () => 0.5)).buffer);
+    const mesh: World.Mesh = { groups: [{ renderType: 0, sprite: "minecraft:item/apple", tintIndex: -1, emission: 0, faces: quads }] };
+    const meshSubmit = (number: number): World.MeshSubmit => ({ mesh: number, pose: identity4, normal: identity3, light: 0xf000f0, overlay: -1, tint: -1, tints: [] });
+    const batches = await play([
+      hello,
+      World.Models.make({ models: [], renderTypes: [renderType], meshes: [mesh] }),
+      World.Entities.make({ time: 0, entities: [{ ...entity("e1", 0, []), meshes: [meshSubmit(0), meshSubmit(4)] }], removed: [] }),
+    ], 0);
+    expect(batches.map((batch) => [batch.texture, batch.quads])).toEqual([["minecraft:item/apple", 2]]);
+  });
+
   test("leaves out a model whose parts come before their parents, keeping the numbers of the rest", async () => {
     const batches = await play([
       hello,

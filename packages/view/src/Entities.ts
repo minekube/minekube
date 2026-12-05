@@ -54,6 +54,32 @@ interface Model {
 /** Bytes of a face: normal, then four corners of position and UV, as float32. */
 const faceBytes = 23 * 4;
 
+/** An item's or block model's quads, by render type and sprite. */
+interface Mesh {
+  readonly groups: ReadonlyArray<{ readonly renderType: number; readonly sprite: string; readonly tintIndex: number; readonly emission: number; readonly faces: Float32Array }>;
+}
+
+/** `mesh` ready to draw, or undefined when its quads name a render type this stream did not define. */
+const prepareMesh = (mesh: World.Mesh, renderTypes: ReadonlyArray<World.RenderType>): Mesh | undefined =>
+  mesh.groups.every((group) => renderTypes[group.renderType] !== undefined && group.faces.byteLength % faceBytes === 0)
+    ? { groups: mesh.groups.map((group) => ({ ...group, faces: new Float32Array(group.faces.slice().buffer) })) }
+    : undefined;
+
+/** `ARGB.multiply`. */
+const multiply = (a: number, b: number) => {
+  if (a === -1 || a >>> 0 === 0xffffffff) return b;
+  if (b === -1 || b >>> 0 === 0xffffffff) return a;
+  const channel = (shift: number) => Math.floor((((a >>> shift) & 0xff) * ((b >>> shift) & 0xff)) / 255) << shift;
+  return (channel(24) | channel(16) | channel(8) | channel(0)) >>> 0;
+};
+
+/** `LightCoordsUtil.lightCoordsWithEmission`: block and sky light at least `emission`. */
+const withEmission = (light: number, emission: number) => {
+  if (emission === 0) return light;
+  const block = Math.max((light >>> 4) & 0xf, emission), sky = Math.max((light >>> 20) & 0xf, emission);
+  return (block << 4) | (sky << 20);
+};
+
 /** `model` ready for posing, or undefined when it does not hold together: parents come before their children. */
 const prepare = (model: World.Model): Model | undefined =>
   model.parts.every((part, index) => part.parent >= -1 && part.parent < index && part.pose.length === 9 && part.faces.byteLength % faceBytes === 0)
@@ -67,6 +93,8 @@ const known = (models: ReadonlyArray<Model | undefined>, renderTypes: ReadonlyAr
   const part = (index: number | undefined) => index !== undefined && Number.isInteger(index) && index >= 0 && index < model.parts.length;
   return submit.pose.length === 16 && submit.normal.length === 9 && submit.poses.every((pose) => pose.length === 10 && part(pose[0])) && submit.hidden.every(part) && submit.skipped.every(part);
 };
+const knownMesh = (meshes: ReadonlyArray<Mesh | undefined>, submit: World.MeshSubmit) =>
+  meshes[submit.mesh] !== undefined && submit.pose.length === 16 && submit.normal.length === 9;
 
 const lerp = (from: number, to: number, t: number) => from + (to - from) * t;
 
@@ -140,10 +168,17 @@ const poses = (model: Model, submit: World.Submit) => {
 /** `entity` between two samples of it, `t` of the way, when its submits are the same models. */
 const interpolate = (models: ReadonlyArray<Model | undefined>, from: World.Entity, to: World.Entity, t: number): World.Entity => {
   if (t >= 1) return to;
-  const same = from.submits.length === to.submits.length && from.submits.every((submit, index) => submit.model === to.submits[index]!.model);
+  const fromMeshes = from.meshes ?? [], toMeshes = to.meshes ?? [];
+  const same = from.submits.length === to.submits.length && from.submits.every((submit, index) => submit.model === to.submits[index]!.model)
+    && fromMeshes.length === toMeshes.length && fromMeshes.every((submit, index) => submit.mesh === toMeshes[index]!.mesh);
   if (!same) return t < 0.5 ? from : to;
   return {
     id: to.id,
+    meshes: toMeshes.map((submit, index) => ({
+      ...submit,
+      pose: between(fromMeshes[index]!.pose, submit.pose, t, 4),
+      normal: between(fromMeshes[index]!.normal, submit.normal, t, 3),
+    })),
     position: [lerp(from.position[0], to.position[0], t), lerp(from.position[1], to.position[1], t), lerp(from.position[2], to.position[2], t)],
     submits: to.submits.map((submit, index) => {
       const before = from.submits[index]!;
@@ -201,6 +236,35 @@ const compile = (model: Model, submit: World.Submit, offset: readonly [number, n
   });
 };
 
+/** Writes the quads of a mesh submit's `group` of an entity at `offset` (relative to the eye) into `out`, as `putBakedQuad` does. */
+const compileQuads = (group: Mesh["groups"][number], submit: World.MeshSubmit, offset: readonly [number, number, number], out: Writer) => {
+  const matrix = submit.pose, normal = submit.normal;
+  const index = group.tintIndex;
+  const color = (index >= 0 && index < submit.tints.length ? multiply(submit.tint, submit.tints[index]!) : submit.tint) >>> 0;
+  const light = withEmission(submit.light, group.emission);
+  const faces = group.faces;
+  for (let at = 0; at < faces.length; at += 23) {
+    const fx = faces[at]!, fy = faces[at + 1]!, fz = faces[at + 2]!;
+    let nx = normal[0]! * fx + normal[3]! * fy + normal[6]! * fz;
+    let ny = normal[1]! * fx + normal[4]! * fy + normal[7]! * fz;
+    let nz = normal[2]! * fx + normal[5]! * fy + normal[8]! * fz;
+    const length = Math.hypot(nx, ny, nz) || 1;
+    nx /= length;
+    ny /= length;
+    nz /= length;
+    for (let corner = 0; corner < 4; corner++) {
+      const v = at + 3 + corner * 5;
+      const x = faces[v]!, y = faces[v + 1]!, z = faces[v + 2]!;
+      out.vertex(
+        matrix[0]! * x + matrix[4]! * y + matrix[8]! * z + matrix[12]! + offset[0],
+        matrix[1]! * x + matrix[5]! * y + matrix[9]! * z + matrix[13]! + offset[1],
+        matrix[2]! * x + matrix[6]! * y + matrix[10]! * z + matrix[14]! + offset[2],
+        faces[v + 3]!, faces[v + 4]!, color, submit.overlay >>> 0, light, nx, ny, nz,
+      );
+    }
+  }
+};
+
 class Writer {
   private buffer = new ArrayBuffer(stride * 4 * 256);
   private floats = new Float32Array(this.buffer);
@@ -243,6 +307,7 @@ export const make = Effect.fn("Entities.make")(function* (assets: Assets.Assets,
   /** By number; undefined for a model that did not hold together, so the numbers stay right. */
   let models: Array<Model | undefined> = [];
   let renderTypes: Array<World.RenderType> = [];
+  let meshes: Array<Mesh | undefined> = [];
   const history = new Map<string, Array<Sample>>();
   /** Textures by name: the image, or undefined while it is read or when the JAR has none. */
   const textures = new Map<string, Png.Image | undefined>();
@@ -265,6 +330,7 @@ export const make = Effect.fn("Entities.make")(function* (assets: Assets.Assets,
       case "Hello":
         models = [];
         renderTypes = [];
+        meshes = [];
         history.clear();
         return;
       case "Models":
@@ -275,6 +341,12 @@ export const make = Effect.fn("Entities.make")(function* (assets: Assets.Assets,
         }
         renderTypes.push(...frame.renderTypes);
         for (const renderType of frame.renderTypes) if (renderType.texture !== null && !renderType.texture.includes("/atlas/")) texture(renderType.texture);
+        for (const mesh of frame.meshes ?? []) {
+          const prepared = prepareMesh(mesh, renderTypes);
+          if (prepared === undefined) console.warn(`Entities: mesh ${meshes.length} names unknown render types; it is not drawn`);
+          meshes.push(prepared);
+          for (const group of prepared?.groups ?? []) texture(group.sprite);
+        }
         return;
       case "Entities": {
         clock.note(frame.time, arrived);
@@ -290,8 +362,10 @@ export const make = Effect.fn("Entities.make")(function* (assets: Assets.Assets,
           // Submits of models or render types this stream did not define (a publisher that went on
           // from an older state, say) are left out rather than drawn wrong.
           const submits = entity.submits.filter((submit) => known(models, renderTypes, submit));
-          dropped += entity.submits.length - submits.length;
-          add(entity.id, submits.length === entity.submits.length ? entity : { ...entity, submits });
+          const meshSubmits = entity.meshes?.filter((submit) => knownMesh(meshes, submit));
+          const left = entity.submits.length - submits.length + (entity.meshes?.length ?? 0) - (meshSubmits?.length ?? 0);
+          dropped += left;
+          add(entity.id, left === 0 ? entity : { ...entity, submits, ...(meshSubmits === undefined ? {} : { meshes: meshSubmits }) });
           for (const submit of submits) if (submit.sprite !== undefined) texture(submit.sprite);
         }
         if (dropped > 0) console.warn(`Entities: left out ${dropped} submits of unknown models or render types`);
@@ -346,6 +420,21 @@ export const make = Effect.fn("Entities.make")(function* (assets: Assets.Assets,
         if (Result.isFailure(Result.try(() => compile(model, submit, offset, group.writer)))) {
           group.writer.vertices = written;
           history.delete(entity.id);
+        }
+      }
+      for (const submit of entity.meshes ?? []) {
+        const mesh = meshes[submit.mesh];
+        if (mesh === undefined) continue;
+        const distance = (offset[0] + submit.pose[12]!) ** 2 + (offset[1] + submit.pose[13]!) ** 2 + (offset[2] + submit.pose[14]!) ** 2;
+        for (const quads of mesh.groups) {
+          const renderType = renderTypes[quads.renderType]!;
+          const image = texture(quads.sprite);
+          if (image === undefined) continue;
+          const key = renderType.blend === null ? `${quads.renderType} ${quads.sprite}` : `${quads.renderType} ${quads.sprite} ${entity.id} ${groups.size}`;
+          let group = groups.get(key);
+          if (group === undefined) groups.set(key, (group = { renderType, texture: quads.sprite, image, writer: new Writer(), distance }));
+          group.distance = Math.min(group.distance, distance);
+          compileQuads(quads, submit, offset, group.writer);
         }
       }
     }
