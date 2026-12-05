@@ -72,7 +72,8 @@ class VelocityConnector(proxy: ProxyServer, directory: Path, config: Path) : Aut
             .syncUninterruptibly()
             .channel()
         connector = try {
-            val platform = Platform("velocity", proxy.version.version) { Load(true, proxy.playerCount, proxy.configuration.showMaxPlayers) }
+            // No limit: Velocity's `show-max-players` is only the number the server list shows.
+            val platform = Platform("velocity", proxy.version.version) { Load(true, proxy.playerCount, 0) }
             Connector.start(directory, Files.readString(config), platform, serverChannel.localAddress(), sessions, logger)
         } catch (failure: Exception) {
             shutdown()
