@@ -187,7 +187,7 @@ export const devCommand = Command.make("dev", {
         yield* Console.log(`${id} ${part.label}: installed ${(bundle.length / 1024).toFixed(0)} KB in ${Date.now() - started} ms (${installed})`);
       }).pipe(
         Effect.catchTag("BuildFailed", ({ message }) => Console.error(`${id} ${part.label}: build failed\n${message}`)),
-        Effect.catch((error) => Console.error(`${id} ${part.label}: install failed: ${error}`)),
+        Effect.catch((error) => Console.error(`${id} ${part.label}: install failed: ${String(error)}`)),
       ), { discard: true });
 
     yield* deploy;

@@ -12,7 +12,7 @@ import { buildRelay, irohRelay, relayCommandLine } from "./relay.ts";
 class ServerSetupFailed extends Data.TaggedError("ServerSetupFailed")<{ readonly message: string }> {}
 
 const Build = Schema.Struct({
-  id: Schema.Number,
+  id: Schema.Finite,
   downloads: Schema.Struct({
     "server:default": Schema.Struct({
       name: Schema.String,

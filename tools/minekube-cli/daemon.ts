@@ -1,5 +1,5 @@
 import { BunHttpServer } from "@effect/platform-bun";
-import { Cause, Console, Context, Effect, FiberMap, FileSystem, Layer, Option, Path, Schema, Scope, Semaphore, Stream, SubscriptionRef } from "effect";
+import { Cause, Console, Context, Effect, FiberMap, FileSystem, Layer, Option, Path, PlatformError, Schema, Scope, Semaphore, Stream, SubscriptionRef } from "effect";
 import { Command, Flag } from "effect/cli";
 import { HttpRouter } from "effect/http";
 import { HttpApiBuilder, HttpApiScalar } from "effect/http-api";
@@ -37,7 +37,9 @@ export class Clients extends Context.Service<Clients, {
 export class Launcher extends Context.Service<Launcher, {
   /** The client's game directory, with its logs, recordings and bundles. */
   readonly directory: (name: string) => Effect.Effect<string>;
-  readonly launch: (options: LaunchOptions) => Effect.Effect<{ readonly exitCode: Effect.Effect<number, unknown> }, unknown, Scope.Scope>;
+  readonly launch: (
+    options: LaunchOptions,
+  ) => Effect.Effect<{ readonly exitCode: Effect.Effect<number, PlatformError.PlatformError> }, Effect.Error<ReturnType<typeof launchClient>>, Scope.Scope>;
 }>()("@minekube/cli/daemon/Launcher") {}
 
 export interface DaemonOptions {

@@ -55,7 +55,7 @@ const init = Command.make("init", {
     const path = yield* Path.Path;
     const destination = path.resolve(directory);
     const existing = yield* fs.lstat(destination).pipe(
-      Effect.catchIf(({ reason }) => reason._tag === "NotFound", () => Effect.succeed(undefined)),
+      Effect.catchIf(({ reason }) => reason._tag === "NotFound", () => Effect.undefined),
     );
     if (existing) {
       return yield* new CliError.UserError({
@@ -83,7 +83,7 @@ const init = Command.make("init", {
     const manifestFile = path.join(staged, "package.json");
     // The template depends on every part's SDK and types; the project keeps those of its parts.
     let manifest = yield* fs.readFileString(manifestFile);
-    const { dependencies } = yield* Schema.decodeUnknownEffect(TemplateManifest)(manifest);
+    const { dependencies } = yield* Schema.decodeEffect(TemplateManifest)(manifest);
     const unused = (["game", "network"] as const).filter((part) => !parts.includes(part));
     const unusedNames = new Set([
       ...sdkPackages.filter((sdk) => sdk.part !== undefined && unused.includes(sdk.part)).map((sdk) => sdk.name),

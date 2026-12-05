@@ -1,6 +1,7 @@
 import { Effect, FileSystem, Schema } from "effect";
 import { Digest } from "effect/crypto";
 import { HttpClient, HttpClientResponse } from "effect/http";
+import { CodegenFailed } from "./failure";
 
 const manifestUrl = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 const HttpsUrl = Schema.String.check(Schema.isPattern(/^https:\/\/[^/\s]+\/\S+$/));
@@ -32,25 +33,25 @@ export const downloadServer = Effect.fn(function* (manifest: typeof Manifest.Typ
   const digest = yield* Digest.Digest;
   const entry = manifest.versions.find(({ id }) => id === version);
   if (!entry) {
-    return yield* Effect.fail(new Error(`Unknown Minecraft Java version: ${version}`));
+    return yield* new CodegenFailed({ message: `Unknown Minecraft Java version: ${version}` });
   }
 
   const metadataResponse = yield* get(entry.url);
   const metadata = yield* HttpClientResponse.schemaBodyJson(VersionMetadata)(metadataResponse);
   const server = metadata.downloads?.server;
   if (!server) {
-    return yield* Effect.fail(new Error(`Mojang does not provide a server JAR for ${version}`));
+    return yield* new CodegenFailed({ message: `Mojang does not provide a server JAR for ${version}` });
   }
 
   yield* Effect.log(`Downloading the Minecraft Java ${version} server JAR from Mojang`);
   const response = yield* get(server.url);
   const bytes = new Uint8Array(yield* response.arrayBuffer);
   if (bytes.byteLength !== server.size) {
-    return yield* Effect.fail(new Error(`Minecraft ${version} server JAR size does not match Mojang's metadata`));
+    return yield* new CodegenFailed({ message: `Minecraft ${version} server JAR size does not match Mojang's metadata` });
   }
   const sha1 = yield* digest.digestHex(Digest.sha1, bytes);
   if (sha1 !== server.sha1) {
-    return yield* Effect.fail(new Error(`Minecraft ${version} server JAR SHA-1 does not match Mojang's metadata`));
+    return yield* new CodegenFailed({ message: `Minecraft ${version} server JAR SHA-1 does not match Mojang's metadata` });
   }
   yield* fs.writeFile(destination, bytes);
 });

@@ -25,7 +25,7 @@ export const Versions = Schema.Struct({
 });
 export type Versions = typeof Versions.Type;
 
-const Download = Schema.Struct({ url: Schema.String, sha256: Schema.String, size: Schema.Number });
+const Download = Schema.Struct({ url: Schema.String, sha256: Schema.String, size: Schema.Finite });
 
 export const Manifest = Schema.Struct({
   /** The build, `<commit>` or `<commit>-dirty`: the folder of its files in the distribution. */
@@ -37,7 +37,7 @@ export const Manifest = Schema.Struct({
   /** GraalVM by platform (`macos-aarch64`, `linux-x86_64`, …), with the vendor's SHA-256. */
   graalvm: Schema.Record(Schema.String, Download),
   /** The distribution's files by name, in `<dist>/<build>/`. */
-  files: Schema.Record(Schema.String, Schema.Struct({ sha256: Schema.String, size: Schema.Number })),
+  files: Schema.Record(Schema.String, Schema.Struct({ sha256: Schema.String, size: Schema.Finite })),
 });
 export type Manifest = typeof Manifest.Type;
 const ManifestJson = Schema.fromJsonString(Manifest);
@@ -51,7 +51,7 @@ export const installation: Effect.Effect<Installation, never, FileSystem.FileSys
   const path = yield* Path.Path;
   const file = path.join(import.meta.dirname, "manifest.json");
   if (!(yield* fs.exists(file))) return { _tag: "Checkout", root: path.resolve(import.meta.dirname, "../..") } as const;
-  return { _tag: "Release", manifest: yield* Schema.decodeUnknownEffect(ManifestJson)(yield* fs.readFileString(file)) } as const;
+  return { _tag: "Release", manifest: yield* Schema.decodeEffect(ManifestJson)(yield* fs.readFileString(file)) } as const;
 }).pipe(Effect.orDie);
 
 export class NeedsCheckout extends Data.TaggedError("NeedsCheckout")<{ readonly what: string; readonly build: string }> {
@@ -135,7 +135,7 @@ export const fetchVerified = Effect.fn("fetchVerified")(function* (what: string,
   yield* Effect.gen(function* () {
     yield* client.get(url).pipe(
       Effect.flatMap((response) => response.stream.pipe(Stream.tap((chunk) => Effect.sync(() => hasher.update(chunk))), Stream.run(fs.sink(partial)))),
-      Effect.mapError((cause) => new DownloadFailed({ what, reason: `${url}: ${cause}` })),
+      Effect.mapError((cause) => new DownloadFailed({ what, reason: `${url}: ${String(cause)}` })),
     );
     const actual = hasher.digest("hex");
     if (actual !== sha256) return yield* new DownloadFailed({ what, reason: `${url} has SHA-256 ${actual}, expected ${sha256}` });
@@ -183,6 +183,7 @@ export const runtimes = {
   "fabric-runtime": { jar: "minekube-fabric-runtime.jar", task: "build" },
 } as const;
 export type Runtime = keyof typeof runtimes;
+export const isRuntime = (name: string): name is Runtime => Object.hasOwn(runtimes, name);
 
 /** Builds a runtime with Gradle in the checkout (`apps/<runtime>`) and returns its jar. */
 export const buildRuntime = Effect.fn("buildRuntime")(function* (root: string, runtime: Runtime, args: ReadonlyArray<string> = []) {

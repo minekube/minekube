@@ -70,7 +70,7 @@ const expand = (args: ReadonlyArray<typeof Argument.Type>, values: Record<string
 /** `group:artifact:version[:classifier]` as a Maven repository path. */
 const mavenPath = (name: string) => {
   const [group, artifact, version, classifier] = name.split(":");
-  return `${group!.replaceAll(".", "/")}/${artifact}/${version}/${artifact}-${version}${classifier ? `-${classifier}` : ""}.jar`;
+  return `${group.replaceAll(".", "/")}/${artifact}/${version}/${artifact}-${version}${classifier ? `-${classifier}` : ""}.jar`;
 };
 /** The coordinates without the version, so a Fabric library replaces Mojang's copy of the same one. */
 const libraryKey = (name: string) => {
@@ -81,8 +81,8 @@ const libraryKey = (name: string) => {
 /** The UUID offline-mode servers give a name, so the client and server agree on the player. */
 const offlineUuid = (name: string) => {
   const hash = new Bun.CryptoHasher("md5").update(`OfflinePlayer:${name}`).digest();
-  hash[6] = (hash[6]! & 0x0f) | 0x30;
-  hash[8] = (hash[8]! & 0x3f) | 0x80;
+  hash[6] = (hash[6] & 0x0f) | 0x30;
+  hash[8] = (hash[8] & 0x3f) | 0x80;
   const hex = hash.toString("hex");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 };
@@ -169,7 +169,7 @@ export const prepareClient = Effect.fn("prepareClient")(function* (options: Clie
   const clientJar = yield* cached(version.downloads.client.url, path.join(cache, "versions", version.id, `${version.id}.jar`), version.downloads.client.sha1);
   // Assets without sounds and other languages: about 17 of 490 MB, and all a client needs to play muted in English.
   const index = yield* cached(version.assetIndex.url, path.join(cache, "assets/indexes", `${version.assetIndex.id}.json`), version.assetIndex.sha1);
-  const { objects } = Schema.decodeUnknownSync(AssetIndex)(JSON.parse(yield* fs.readFileString(index)));
+  const { objects } = yield* Schema.decodeEffect(Schema.fromJsonString(AssetIndex))(yield* fs.readFileString(index)).pipe(Effect.orDie);
   const needed = Object.entries(objects).filter(([name]) => !name.endsWith(".ogg") && (!name.includes("/lang/") || name.endsWith("/en_us.json")));
   yield* Effect.forEach(needed, ([, { hash }]) => {
     const object = `${hash.slice(0, 2)}/${hash}`;

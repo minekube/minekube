@@ -7,11 +7,11 @@
  * Hosting `<out>` at a public URL (MINEKUBE_DIST) is separate.
  */
 import { BunRuntime, BunServices } from "@effect/platform-bun";
-import { Console, Data, Effect, FileSystem, Option, Path, Schema } from "effect";
+import { Console, Data, Effect, FileSystem, Layer, Option, Path, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { buildRuntime, checkoutVersions, Manifest, runtimes, sdkPackages } from "./installation.ts";
+import { buildRuntime, checkoutVersions, isRuntime, Manifest, runtimes, sdkPackages } from "./installation.ts";
 
 class ReleaseFailed extends Data.TaggedError("ReleaseFailed")<{ readonly message: string }> {}
 
@@ -71,7 +71,7 @@ const release = Command.make("release", {
     });
 
     const nativesArgs = Option.match(natives, { onNone: () => [], onSome: (dir) => [`-PconnectorNatives=${path.resolve(dir)}`] });
-    for (const runtime of Object.keys(runtimes) as Array<keyof typeof runtimes>) {
+    for (const runtime of Object.keys(runtimes).filter(isRuntime)) {
       const jar = yield* buildRuntime(root, runtime, runtime === "fabric-runtime" ? [] : nativesArgs);
       yield* fs.copyFile(jar, path.join(directory, runtimes[runtime].jar));
       yield* add(runtimes[runtime].jar);
@@ -137,7 +137,6 @@ const release = Command.make("release", {
 ).pipe(Command.withDescription("Build the Minekube distribution (CLI, SDK packages, runtime jars, manifest) from this checkout."));
 
 Command.run(release, { version: "0.1.0" }).pipe(
-  Effect.provide(FetchHttpClient.layer),
-  Effect.provide(BunServices.layer),
+  Effect.provide(Layer.merge(FetchHttpClient.layer, BunServices.layer)),
   BunRuntime.runMain,
 );

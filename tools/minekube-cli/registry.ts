@@ -104,7 +104,7 @@ const addTrust = Command.make("add", {
 }, ({ network, issuer, audience, subject, prefix, jwks, registry }) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const keys = jwks._tag === "Some" ? { jwks: yield* Schema.decodeUnknownEffect(Schema.fromJsonString(TrustRule.fields.jwks))(yield* fs.readFileString(jwks.value)) } : {};
+    const keys = jwks._tag === "Some" ? { jwks: yield* Schema.decodeEffect(Schema.fromJsonString(TrustRule.fields.jwks))(yield* fs.readFileString(jwks.value)) } : {};
     const rule = { issuer, audience, subject, match: prefix ? "prefix" : "exact", ...keys } satisfies TrustRule;
     yield* refused(Effect.flatMap(api(registry), (registry) => registry.admin.trust({ payload: { network, rule } })));
     yield* Console.log(`${network} lets in servers with a token of ${issuer} for ${audience} whose subject ${prefix ? "starts with" : "is"} ${subject}`);
@@ -158,11 +158,12 @@ export const instanceId = Effect.fn("instanceId")(function* (file: string) {
     yield* fs.writeFileString(file, hex(pkcs8.slice(-32)), { mode: 0o600 });
   }
   const seed = (yield* fs.readFileString(file)).trim();
-  const pkcs8 = Uint8Array.from((pkcs8Prefix + seed).match(/../g)!, (pair) => Number.parseInt(pair, 16));
+  const pkcs8 = Uint8Array.from((pkcs8Prefix + seed).match(/../g) ?? [], (pair) => Number.parseInt(pair, 16));
   const jwk = yield* Effect.promise(async () =>
     crypto.subtle.exportKey("jwk", await crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, true, ["sign"]))
   );
-  return hex(Uint8Array.from(atob(jwk.x!.replace(/-/g, "+").replace(/_/g, "/")), (char) => char.charCodeAt(0)));
+  if (jwk.x === undefined) return yield* Effect.die(new Error("An Ed25519 key without its public half"));
+  return hex(Uint8Array.from(atob(jwk.x.replace(/-/g, "+").replace(/_/g, "/")), (char) => char.charCodeAt(0)));
 });
 
 /** Runs `command` until the scope closes, its output (both streams) written to `log`. */

@@ -16,23 +16,29 @@ class Failed extends Data.TaggedError("Failed")<{ readonly message: string }> {}
 const root = `${import.meta.dir}/../..`;
 
 const listening = (port: number) =>
-  Effect.promise(() => Bun.connect({ hostname: "127.0.0.1", port, socket: { data() {} } }).then((socket) => (socket.end(), true), () => false));
+  Effect.tryPromise(() => Bun.connect({ hostname: "127.0.0.1", port, socket: { data() {} } })).pipe(
+    Effect.map((socket) => {
+      socket.end();
+      return true;
+    }),
+    Effect.orElseSucceed(() => false),
+  );
 
 /** Runs `args` in `cwd` with `env` to its end, its output passed through; fails unless it exits with 0. */
-const run = Effect.fn("run")(function* (label: string, args: ReadonlyArray<string>, cwd: string, env: Record<string, string>) {
+const run = Effect.fn("run")(function* (label: string, args: ReadonlyArray<string>, cwd: string, env: Record<string, string | undefined>) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const started = Date.now();
   const [command, ...rest] = args;
-  const code = yield* spawner.exitCode(ChildProcess.make(command!, rest, { cwd, env, extendEnv: false, stdin: "ignore", stdout: "inherit", stderr: "inherit" }));
+  const code = yield* spawner.exitCode(ChildProcess.make(command, rest, { cwd, env, extendEnv: false, stdin: "ignore", stdout: "inherit", stderr: "inherit" }));
   if (code !== 0) return yield* new Failed({ message: `${label} exited with ${code}` });
   yield* Console.log(`[release] ${label}: ${((Date.now() - started) / 1000).toFixed(1)} s`);
 });
 
 /** Starts `args` until the scope closes, its output passed through and kept, to wait for a line. */
-const start = Effect.fn("start")(function* (label: string, args: ReadonlyArray<string>, cwd: string, env: Record<string, string>) {
+const start = Effect.fn("start")(function* (label: string, args: ReadonlyArray<string>, cwd: string, env: Record<string, string | undefined>) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const [command, ...rest] = args;
-  const handle = yield* spawner.spawn(ChildProcess.make(command!, rest, { cwd, env, extendEnv: false, stdin: "pipe" }));
+  const handle = yield* spawner.spawn(ChildProcess.make(command, rest, { cwd, env, extendEnv: false, stdin: "pipe" }));
   const output = yield* Ref.make("");
   yield* Effect.forkScoped(handle.all.pipe(
     Stream.decodeText(),
@@ -44,7 +50,7 @@ const start = Effect.fn("start")(function* (label: string, args: ReadonlyArray<s
       Effect.filterOrFail((match) => match !== null, () => new Failed({ message: `${label} printed no ${pattern} yet` })),
       Effect.retry(Schedule.spaced("500 millis")),
       Effect.timeoutOrElse({ duration: timeout, orElse: () => Effect.fail(new Failed({ message: `${label} printed no ${pattern} in time` })) }),
-      Effect.map((match: RegExpExecArray | null) => match![0]),
+      Effect.map((match) => match[0]),
     );
   return { handle, waitFor, output: Ref.get(output) };
 });
@@ -58,13 +64,13 @@ test("a released mk creates a game, runs the dev server and installs the game, o
     }
     const temporary = yield* fs.makeTempDirectoryScoped({ prefix: "minekube-release-" });
     const dist = path.join(temporary, "dist");
-    yield* run("bun run dist", [process.execPath, "tools/minekube-cli/release.ts", dist], root, { ...process.env } as Record<string, string>);
+    yield* run("bun run dist", [process.execPath, "tools/minekube-cli/release.ts", dist], root, { ...process.env });
     const [build] = yield* fs.readDirectory(dist);
 
     const server = yield* Effect.acquireRelease(
-      Effect.sync(() => Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (request) => {
+      Effect.sync(() => Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async (request) => {
         const file = Bun.file(path.join(dist, decodeURIComponent(new URL(request.url).pathname)));
-        return file.exists().then((exists) => exists ? new Response(file) : new Response("Not found", { status: 404 }));
+        return (await file.exists()) ? new Response(file) : new Response("Not found", { status: 404 });
       } })),
       (served) => Effect.promise(() => served.stop(true)),
     );

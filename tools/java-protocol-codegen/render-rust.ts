@@ -1,8 +1,9 @@
 import { Effect } from "effect";
 import type { ProtocolLayout, PayloadLayout } from "./protocol-layout";
+import { CodegenFailed } from "./failure";
 
 function renderPacket({ javaClass, fields }: typeof PayloadLayout.Type) {
-  const name = javaClass.split(".").at(-1)!;
+  const name = javaClass.split(".").at(-1) ?? javaClass;
   const rustFields = fields.map(({ name, wireType }) => ({
     name: `r#${name.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)}`,
     type: wireType === "varint" ? "i32" : wireType,
@@ -93,9 +94,9 @@ export const renderRustVersions = Effect.fn(function* (layouts: readonly (typeof
     } else if (prior.source === source) {
       prior.versions.push(layout.minecraftVersion);
     } else {
-      return yield* Effect.fail(new Error(
-        `Minecraft ${prior.versions.join(", ")} and ${layout.minecraftVersion} share protocol ${layout.protocolVersion} but have different generated layouts`,
-      ));
+      return yield* new CodegenFailed({
+        message: `Minecraft ${prior.versions.join(", ")} and ${layout.minecraftVersion} share protocol ${layout.protocolVersion} but have different generated layouts`,
+      });
     }
   }
 

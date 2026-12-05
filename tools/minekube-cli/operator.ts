@@ -33,7 +33,7 @@ export const operators = (audience: string) =>
   Effect.map(pair, ({ publicKey }): ReadonlyArray<Operator> =>
     (["relay", "admin"] as const).map((role) => ({ role, issuer, audience, subject: role, match: "exact", jwks: { keys: [publicKey] } })));
 
-const Claims = Schema.Struct({ iss: Schema.String, sub: Schema.String, aud: Schema.String, iat: Schema.Number, exp: Schema.Number });
+const Claims = Schema.Struct({ iss: Schema.String, sub: Schema.String, aud: Schema.String, iat: Schema.Finite, exp: Schema.Finite });
 
 /** A token for `role` at the registry at `audience`, good for `lifetime`. */
 export const token = (role: Operator["role"], audience: string, lifetime: Duration.Input = "10 minutes") =>

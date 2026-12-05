@@ -8,6 +8,7 @@ import { downloadServer, fetchManifest } from "./download-server";
 import { directions, phases, ProtocolLayout, ProtocolLayoutJson, ProtocolLayoutsJson } from "./protocol-layout";
 import type { PayloadField } from "./protocol-layout";
 import { renderRust, renderRustVersions } from "./render-rust";
+import { CodegenFailed } from "./failure";
 
 const Version = Schema.Struct({ id: Schema.String, protocol_version: Schema.Int });
 const Packets = Schema.Record(Schema.String, Schema.Struct({ protocol_id: Schema.Int }));
@@ -33,6 +34,7 @@ const primitives = {
   Float: { descriptor: "F", wireType: "f32" },
   VarInt: { descriptor: "I", wireType: "varint" },
 } as const;
+const isPrimitive = (name: string): name is keyof typeof primitives => Object.hasOwn(primitives, name);
 
 const runCommand = Effect.fn(function* (executable: string, args: string[], cwd?: string) {
   const child = yield* ChildProcess.make(executable, args, { cwd });
@@ -43,7 +45,7 @@ const runCommand = Effect.fn(function* (executable: string, args: string[], cwd?
   }, { concurrency: "unbounded" });
   if (exitCode !== 0) {
     const output = [stdout, stderr].join("\n").trim();
-    return yield* Effect.fail(new Error(`${executable} exited with code ${exitCode}\n${output}`));
+    return yield* new CodegenFailed({ message: `${executable} exited with code ${exitCode}\n${output}` });
   }
   return stdout;
 }, Effect.scoped);
@@ -54,7 +56,7 @@ const instructions = Effect.fn(function* (disassembly: string, method: string) {
   const body = lines.slice(start + 1);
   const code = body.indexOf("    Code:");
   if (start < 0 || code !== 2) {
-    return yield* Effect.fail(new Error(`Missing bytecode for ${method}`));
+    return yield* new CodegenFailed({ message: `Missing bytecode for ${method}` });
   }
   const result = [];
   for (const line of body.slice(code + 2)) {
@@ -82,7 +84,7 @@ const extractFields = Effect.fn(function* (disassembly: string, className: strin
         "putstatic Field STREAM_CODEC:Lnet/minecraft/network/codec/StreamCodec;",
         "return",
       ].join("\n")) {
-    return yield* Effect.fail(new Error(`Unsupported STREAM_CODEC initializer in ${className}`));
+    return yield* new CodegenFailed({ message: `Unsupported STREAM_CODEC initializer in ${className}` });
   }
 
   const writer = yield* instructions(disassembly, `private void write(${buffer});`);
@@ -93,13 +95,13 @@ const extractFields = Effect.fn(function* (disassembly: string, className: strin
     const [loadBuffer, loadSelf, fieldRead, method, pop] = writer.slice(offset, offset + 5);
     const field = fieldRead?.match(/^getfield Field ([a-z][A-Za-z0-9]*):([JIF])$/);
     const codec = method?.match(/^invokevirtual Method net\/minecraft\/network\/FriendlyByteBuf\.write(Long|Int|Float|VarInt):\(([JIF])\)Lnet\/minecraft\/network\/FriendlyByteBuf;$/);
-    if (loadBuffer !== "aload_1" || loadSelf !== "aload_0" || pop !== "pop" || !field || !codec) {
-      return yield* Effect.fail(new Error(`Unsupported writer in ${className} at instruction ${offset}`));
+    const primitive = codec?.[1];
+    if (loadBuffer !== "aload_1" || loadSelf !== "aload_0" || pop !== "pop" || !field || !codec || primitive === undefined || !isPrimitive(primitive)) {
+      return yield* new CodegenFailed({ message: `Unsupported writer in ${className} at instruction ${offset}` });
     }
-    const primitive = codec[1] as keyof typeof primitives;
     const [, javaName, type] = field;
     if (type !== primitives[primitive].descriptor || type !== codec[2]) {
-      return yield* Effect.fail(new Error(`Invalid field mapping for ${className}.${javaName}`));
+      return yield* new CodegenFailed({ message: `Invalid field mapping for ${className}.${javaName}` });
     }
     fields.push({ name: javaName, wireType: primitives[primitive].wireType });
     expectedReader.push("aload_0", "aload_1",
@@ -109,7 +111,7 @@ const extractFields = Effect.fn(function* (disassembly: string, className: strin
 
   expectedReader.push("return");
   if (fields.length === 0 || writer.at(-1) !== "return" || reader.join("\n") !== expectedReader.join("\n")) {
-    return yield* Effect.fail(new Error(`Reader and writer do not match in ${className}`));
+    return yield* new CodegenFailed({ message: `Reader and writer do not match in ${className}` });
   }
   return fields;
 });
@@ -117,9 +119,9 @@ const extractFields = Effect.fn(function* (disassembly: string, className: strin
 const extractLayout = Effect.fn(function* (jar: string, packetsFile: string) {
   const fs = yield* FileSystem.FileSystem;
   const versionJson = yield* runCommand("unzip", ["-p", jar, "version.json"]);
-  const version = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Version))(versionJson);
+  const version = yield* Schema.decodeEffect(Schema.fromJsonString(Version))(versionJson);
   const reportJson = yield* fs.readFileString(packetsFile);
-  const report = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Report))(reportJson);
+  const report = yield* Schema.decodeEffect(Schema.fromJsonString(Report))(reportJson);
   const packets = phases.flatMap((phase) => directions.flatMap((direction) =>
     Object.entries(report[phase][direction] ?? {})
       .sort(([, left], [, right]) => left.protocol_id - right.protocol_id)
@@ -130,7 +132,7 @@ const extractLayout = Effect.fn(function* (jar: string, packetsFile: string) {
     const fields = yield* extractFields(disassembly, javaClass);
     return { name, direction: "clientbound" as const, javaClass, fields };
   }));
-  return yield* Schema.decodeUnknownEffect(ProtocolLayout)({
+  return yield* Schema.decodeEffect(ProtocolLayout)({
     minecraftVersion: version.id,
     protocolVersion: version.protocol_version,
     packets,
@@ -143,7 +145,7 @@ const extractBundleLayout = Effect.fn(function* (bundle: string, scratch: string
   const versions = yield* runCommand("unzip", ["-p", bundle, "META-INF/versions.list"]);
   const serverPath = versions.trim().match(/^[a-f0-9]{64}\t[\w.-]+\t([\w.-]+\/server-[\w.-]+\.jar)$/)?.[1];
   if (!serverPath) {
-    return yield* Effect.fail(new Error("Expected one server JAR in the Mojang bundle's versions.list"));
+    return yield* new CodegenFailed({ message: "Expected one server JAR in the Mojang bundle's versions.list" });
   }
   yield* runCommand("java", [
     "-DbundlerMainClass=net.minecraft.data.Main", "-jar", bundle, "--reports", "--output", "output",
@@ -162,7 +164,7 @@ const extractVersion = Effect.fn(function* (manifest: Effect.Success<ReturnType<
   yield* downloadServer(manifest, version, bundle);
   const layout = yield* extractBundleLayout(bundle, scratch);
   if (layout.minecraftVersion !== version) {
-    return yield* Effect.fail(new Error(`Requested Minecraft ${version}, but the server JAR contains ${layout.minecraftVersion}`));
+    return yield* new CodegenFailed({ message: `Requested Minecraft ${version}, but the server JAR contains ${layout.minecraftVersion}` });
   }
   return layout;
 }, Effect.scoped);
@@ -175,7 +177,7 @@ const resolveOutputs = Effect.fn(function* ({ output, schemaOutput }: OutputOpti
   const layoutFile = Option.map(schemaOutput, (file) => path.resolve(file));
   if (rustFile === localBundle || Option.contains(layoutFile, rustFile) ||
       (localBundle !== undefined && Option.contains(layoutFile, localBundle))) {
-    return yield* Effect.fail(new Error("The server JAR, Rust output, and JSON layout must use distinct paths"));
+    return yield* new CodegenFailed({ message: "The server JAR, Rust output, and JSON layout must use distinct paths" });
   }
   return { rustFile, layoutFile };
 });
@@ -195,7 +197,7 @@ const generate = Effect.fn(function* ({ input, ...options }: OutputOptions & { i
   } else {
     const info = yield* fs.stat(bundle);
     if (info.type !== "File") {
-      return yield* Effect.fail(new Error(`Expected a server JAR file: ${bundle}`));
+      return yield* new CodegenFailed({ message: `Expected a server JAR file: ${bundle}` });
     }
     const scratch = yield* fs.makeTempDirectoryScoped({ prefix: "minekube-java-codegen-" });
     layout = yield* extractBundleLayout(bundle, scratch);
@@ -232,7 +234,7 @@ const multi = Command.make("multi", {
   schemaOutput,
 }, ({ versions, ...options }) => Effect.gen(function* () {
   if (new Set(versions).size !== versions.length) {
-    return yield* Effect.fail(new Error("Specify each Minecraft version only once."));
+    return yield* new CodegenFailed({ message: "Specify each Minecraft version only once." });
   }
   const fs = yield* FileSystem.FileSystem;
   const { rustFile, layoutFile } = yield* resolveOutputs(options);

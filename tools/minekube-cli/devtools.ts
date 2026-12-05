@@ -1,5 +1,5 @@
 import { DevToolsServer } from "@effect/ui-devtools/node";
-import { Console, Effect, FileSystem, Layer, Path, Schedule, Stream } from "effect";
+import { Cause, Console, Effect, FileSystem, Layer, Path, Schedule, Stream } from "effect";
 import { recordings } from "./tail.ts";
 
 /** A directory of recordings (`<root>/<bundle>/<start>-<revision>.ndjson`) and what the devtools call it. */
@@ -24,12 +24,14 @@ const relay = (fixed: ReadonlyArray<Recordings>, clients: string | undefined, en
 
     /** Recording roots by label: the platforms', then each client's, including clients created later. */
     const followed = new Set<string>();
-    const clientNames = clients === undefined ? Effect.succeed([]) : fs.readDirectory(clients).pipe(Effect.orElseSucceed(() => []));
+    const clientRoots = clients === undefined
+      ? Effect.succeed([])
+      : fs.readDirectory(clients).pipe(
+        Effect.orElseSucceed((): ReadonlyArray<string> => []),
+        Effect.map((names) => names.map((name) => ({ label: name, root: path.join(clients, name, "minekube/recordings") }))),
+      );
     const roots = Stream.fromEffectSchedule(
-      Effect.map(clientNames, (names) => [
-        ...fixed,
-        ...names.map((name) => ({ label: name, root: path.join(clients!, name, "minekube/recordings") })),
-      ]),
+      Effect.map(clientRoots, (found) => [...fixed, ...found]),
       Schedule.spaced("1 second"),
     ).pipe(
       Stream.flattenIterable,
@@ -39,6 +41,7 @@ const relay = (fixed: ReadonlyArray<Recordings>, clients: string | undefined, en
     const open = (file: string) =>
       Effect.tryPromise(() =>
         new Promise<WebSocket>((resolve, reject) => {
+          // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the DOM lib in this program hides Bun's WebSocket constructor, which takes headers.
           const socket = new WebSocket(endpoint, { headers: { origin: "http://127.0.0.1" } } as never);
           socket.addEventListener("open", () => resolve(socket), { once: true });
           socket.addEventListener("error", () => reject(new Error(`devtools refused ${file}`)), { once: true });
@@ -56,7 +59,7 @@ const relay = (fixed: ReadonlyArray<Recordings>, clients: string | undefined, en
             yield* Console.log(`devtools: following ${label} ${bundle}/${path.basename(file)}`);
           }
           socket.send(line);
-        }).pipe(Effect.catchCause((cause) => Console.error(`devtools relay: ${cause}`)))
+        }).pipe(Effect.catchCause((cause) => Console.error(`devtools relay: ${Cause.pretty(cause)}`)))
       ),
     );
   });
@@ -68,8 +71,10 @@ const relay = (fixed: ReadonlyArray<Recordings>, clients: string | undefined, en
  */
 export const devtools = (roots: ReadonlyArray<Recordings>, clients?: string) =>
   Effect.gen(function* () {
+    // oxlint-disable-next-line effecttsgo/experimental-api-usage -- the devtools server ships only as experimental, and it is what this command runs.
     const url = DevToolsServer.url();
-    const started = yield* Layer.build(DevToolsServer.layer()).pipe(Effect.as(true), Effect.catch(() => Effect.succeed(false)));
+    // oxlint-disable-next-line effecttsgo/experimental-api-usage -- the devtools server ships only as experimental, and it is what this command runs.
+    const started = yield* Layer.build(DevToolsServer.layer()).pipe(Effect.as(true), Effect.orElseSucceed(() => false));
     yield* Console.log(started
       ? `Effect UI devtools: ${url} (read-only), MCP for agents: ${url}/mcp`
       : `Effect UI devtools already run at ${url}; sending ${roots.map(({ label }) => label).join(", ")} there`);
