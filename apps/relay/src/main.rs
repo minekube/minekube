@@ -17,8 +17,9 @@ Options:
   --key <file>               the relay's key, made on first start (default relay.key)
   --registry <url>           the registry; the relay token comes from MINEKUBE_RELAY_TOKEN
   --region <name>            where this relay runs, a label on the instances homed here (default local)
+  --domain <domain>          networks are reached at <network>.<domain>; other hosts are refused (default localhost)
   --directory-file <file>    answer lookups from a JSON file instead of the registry
-  --default-network <name>   development: unknown hosts (localhost, IPs) go to this network's entry
+  --default-network <name>   development: hosts outside the domain (localhost, IPs) go to this network's entry
 ";
 
 fn main() -> Result<()> {
@@ -36,6 +37,7 @@ fn main() -> Result<()> {
     let mut directory_file = None;
     let mut registry = None;
     let mut region = "local".to_string();
+    let mut domain = "localhost".to_string();
     let mut default_network = None;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
@@ -48,6 +50,7 @@ fn main() -> Result<()> {
             "--directory-file" => directory_file = Some(PathBuf::from(value()?)),
             "--registry" => registry = Some(value()?),
             "--region" => region = value()?,
+            "--domain" => domain = value()?,
             "--default-network" => default_network = Some(value()?),
             "-h" | "--help" => {
                 print!("{USAGE}");
@@ -74,6 +77,7 @@ fn main() -> Result<()> {
         relay_url,
         key,
         directory,
+        domain,
         default_network,
     };
     tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(async {

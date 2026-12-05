@@ -41,6 +41,11 @@ const ROUTE_FRESH: Duration = Duration::from_secs(1);
 const EMPTY_ROUTE_FRESH: Duration = Duration::from_millis(250);
 /// How long opening a stream to an instance may take before the next one is tried.
 const OPEN_TIMEOUT: Duration = Duration::from_secs(3);
+/// The most hosts the route cache holds. When it is full, routes nobody used for [`ROUTE_IDLE`] and
+/// stale answers that placed nobody make room; a host that still finds none is looked up uncached.
+const MAX_ROUTES: usize = 10_000;
+/// How long a route nobody asks for stays cached, serving players while the directory is unreachable.
+const ROUTE_IDLE: Duration = Duration::from_secs(600);
 
 pub struct Config {
     /// Where players connect (Java TCP).
@@ -52,51 +57,105 @@ pub struct Config {
     /// The relay's key file, made on first start; its public key is how connectors recognize it.
     pub key: PathBuf,
     pub directory: directory::Shared,
-    /// The network whose entry answers hosts the directory does not know (`localhost`, IPs). Development only.
+    /// The domain networks are addressed under: players reach network `n` at `n.<domain>`. The relay
+    /// asks the directory about no other host.
+    pub domain: String,
+    /// The network whose entry answers every host outside the domain (`localhost`, IPs). Development only.
     pub default_network: Option<String>,
 }
 
-/// Routes by host, renewed in the background once stale, kept when the directory is unreachable.
+/// Routes by host, renewed in the background once stale, kept when the directory is unreachable, and
+/// never more than [`MAX_ROUTES`].
 #[derive(Default)]
 struct Routes {
-    entries: Mutex<HashMap<String, (Instant, Option<Route>)>>,
+    entries: Mutex<HashMap<String, Cached>>,
     renewing: Mutex<std::collections::HashSet<String>>,
+}
+
+struct Cached {
+    /// When the directory gave this answer.
+    at: Instant,
+    /// When a player last asked for it.
+    used: Instant,
+    route: Option<Route>,
+}
+
+fn places(route: &Option<Route>) -> bool {
+    route.as_ref().is_some_and(|route| route.instances.iter().any(|i| i.takes_players()))
+}
+
+impl Routes {
+    /// The cached answer for `host` and when it was given.
+    fn get(&self, host: &str) -> Option<(Instant, Option<Route>)> {
+        let mut entries = self.entries.lock().expect("routes lock");
+        let cached = entries.get_mut(host)?;
+        cached.used = Instant::now();
+        Some((cached.at, cached.route.clone()))
+    }
+
+    fn put(&self, host: &str, route: Option<Route>, now: Instant) {
+        let mut entries = self.entries.lock().expect("routes lock");
+        if entries.len() >= MAX_ROUTES && !entries.contains_key(host) {
+            entries.retain(|_, cached| {
+                if places(&cached.route) {
+                    now.duration_since(cached.used) < ROUTE_IDLE
+                } else {
+                    now.duration_since(cached.at) < EMPTY_ROUTE_FRESH
+                }
+            });
+            if entries.len() >= MAX_ROUTES {
+                return;
+            }
+        }
+        let used = entries.get(host).map_or(now, |cached| cached.used);
+        entries.insert(host.to_string(), Cached { at: now, used, route });
+    }
+
+    fn forget(&self, host: &str) {
+        self.entries.lock().expect("routes lock").remove(host);
+    }
 }
 
 struct Shared {
     directory: directory::Shared,
+    domain: String,
     default_network: Option<String>,
     routes: Routes,
     pool: Pool,
     streams: AtomicUsize,
 }
 
-impl Shared {
-    async fn lookup(&self, host: &str) -> Result<Option<Route>> {
-        let route = self.directory.route(host).await?;
-        match (route, &self.default_network) {
-            (None, Some(network)) => self.directory.route(network).await,
-            (route, _) => Ok(route),
-        }
-    }
+/// A DNS label, as network names are.
+fn is_label(text: &str) -> bool {
+    (1..=63).contains(&text.len())
+        && text.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        && !text.starts_with('-')
+        && !text.ends_with('-')
+}
 
+/// What to ask the directory for a typed host: the host itself when it names a network under
+/// `domain`, the default network for any other host in development, and nothing otherwise.
+fn target<'a>(domain: &str, default_network: Option<&'a str>, host: &'a str) -> Option<&'a str> {
+    match host.strip_suffix(domain).and_then(|rest| rest.strip_suffix('.')) {
+        Some(network) if is_label(network) => Some(host),
+        _ => default_network,
+    }
+}
+
+impl Shared {
     /// The route for `host`: from the cache while fresh, the stale answer while a renewal runs, and the
     /// directory for a host seen for the first time. A route that places nobody is asked again after
     /// 250 ms, before answering: the player waits for the instance that is just coming back, not a second.
     async fn route(self: &Arc<Self>, host: &str) -> Result<Option<Route>> {
-        let cached = self.routes.entries.lock().expect("routes lock").get(host).cloned();
-        let places = |route: &Option<Route>| route.as_ref().is_some_and(|route| route.instances.iter().any(|i| i.takes_players()));
-        match cached {
+        match self.routes.get(host) {
             Some((at, route)) if at.elapsed() < if places(&route) { ROUTE_FRESH } else { EMPTY_ROUTE_FRESH } => Ok(route),
             Some((_, route)) if places(&route) => {
                 if self.routes.renewing.lock().expect("renewing lock").insert(host.to_string()) {
                     let shared = self.clone();
                     let host = host.to_string();
                     tokio::spawn(async move {
-                        match shared.lookup(&host).await {
-                            Ok(route) => {
-                                shared.routes.entries.lock().expect("routes lock").insert(host.clone(), (Instant::now(), route));
-                            }
+                        match shared.directory.route(&host).await {
+                            Ok(route) => shared.routes.put(&host, route, Instant::now()),
                             Err(error) => warn!(%host, "renewing the route failed, keeping the last one: {error:#}"),
                         }
                         shared.routes.renewing.lock().expect("renewing lock").remove(&host);
@@ -105,12 +164,8 @@ impl Shared {
                 Ok(route)
             }
             _ => {
-                let route = self.lookup(host).await?;
-                self.routes
-                    .entries
-                    .lock()
-                    .expect("routes lock")
-                    .insert(host.to_string(), (Instant::now(), route.clone()));
+                let route = self.directory.route(host).await?;
+                self.routes.put(host, route.clone(), Instant::now());
                 Ok(route)
             }
         }
@@ -156,6 +211,7 @@ impl Relay {
         let listen = listener.local_addr()?;
         let shared = Arc::new(Shared {
             directory: config.directory,
+            domain: config.domain,
             default_network: config.default_network,
             routes: Routes::default(),
             pool: Pool::new(endpoint.clone()),
@@ -215,7 +271,11 @@ async fn player(shared: Arc<Shared>, mut stream: TcpStream, client: SocketAddr) 
     let handshake: Handshake = tokio::time::timeout(handshake::TIMEOUT, handshake::read(&mut stream))
         .await
         .context("no handshake in time")??;
-    let route = match shared.route(&handshake.host).await {
+    let nowhere = "This address does not lead to a Minekube network.";
+    let Some(target) = target(&shared.domain, shared.default_network.as_deref(), &handshake.host) else {
+        return refuse(stream, &handshake, nowhere).await;
+    };
+    let route = match shared.route(target).await {
         Ok(route) => route,
         Err(error) => {
             warn!(host = %handshake.host, "looking up the route failed: {error:#}");
@@ -223,7 +283,7 @@ async fn player(shared: Arc<Shared>, mut stream: TcpStream, client: SocketAddr) 
         }
     };
     let Some(route) = route else {
-        return refuse(stream, &handshake, "This address does not lead to a Minekube network.").await;
+        return refuse(stream, &handshake, nowhere).await;
     };
     let mut candidates: Vec<_> = route.instances.iter().filter(|instance| instance.takes_players()).collect();
     candidates.sort_by_key(|instance| std::cmp::Reverse(instance.free()));
@@ -250,7 +310,7 @@ async fn player(shared: Arc<Shared>, mut stream: TcpStream, client: SocketAddr) 
         }
     }
     // The route may name an instance that is gone: the next player asks the registry again.
-    shared.routes.entries.lock().expect("routes lock").remove(&handshake.host);
+    shared.routes.forget(target);
     refuse(
         stream,
         &handshake,
@@ -273,4 +333,68 @@ async fn refuse(mut stream: TcpStream, handshake: &Handshake, message: &str) -> 
     };
     tokio::time::timeout(handshake::TIMEOUT, answer).await.context("no status request in time")??;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn route(ready: bool) -> Option<Route> {
+        serde_json::from_value(serde_json::json!({
+            "network": "dev",
+            "instances": [{
+                "id": "ab".repeat(32),
+                "labels": {},
+                "online": true,
+                "load": { "ready": ready, "players": 0, "maxPlayers": 0 },
+                "addrs": [],
+            }],
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn misses_make_room_once_stale() {
+        let routes = Routes::default();
+        let start = Instant::now();
+        for n in 0..MAX_ROUTES {
+            routes.put(&format!("n{n}.localhost"), None, start);
+        }
+        routes.put("full.localhost", None, start);
+        assert!(routes.get("full.localhost").is_none(), "cached past the limit");
+        routes.put("later.localhost", route(true), start + EMPTY_ROUTE_FRESH);
+        assert_eq!(routes.entries.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn routes_in_use_stay_and_idle_ones_go() {
+        let routes = Routes::default();
+        let start = Instant::now();
+        for n in 0..MAX_ROUTES {
+            routes.put(&format!("n{n}.localhost"), route(true), start);
+        }
+        routes.put("new.localhost", route(true), start + ROUTE_IDLE / 2);
+        assert!(routes.get("new.localhost").is_none(), "pushed out a route in use");
+        assert_eq!(routes.entries.lock().unwrap().len(), MAX_ROUTES);
+        routes.put("new.localhost", route(true), start + ROUTE_IDLE);
+        assert_eq!(routes.entries.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn asks_only_about_hosts_under_its_domain() {
+        let domain = "play.example";
+        assert_eq!(target(domain, None, "lobby.play.example"), Some("lobby.play.example"));
+        assert_eq!(target(domain, Some("dev"), "lobby.play.example"), Some("lobby.play.example"));
+        for host in [
+            "random.example.com",
+            "127.0.0.1",
+            "a.b.play.example",
+            "play.example",
+            "-x.play.example",
+            "xplay.example",
+        ] {
+            assert_eq!(target(domain, None, host), None, "{host}");
+            assert_eq!(target(domain, Some("dev"), host), Some("dev"), "{host}");
+        }
+    }
 }

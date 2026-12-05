@@ -153,6 +153,7 @@ async fn admits_relays_and_its_network_only() {
         relay_url: None,
         key: dir.join("relay.key"),
         directory: client.clone(),
+        domain: "localhost".into(),
         default_network: None,
     })
     .await
