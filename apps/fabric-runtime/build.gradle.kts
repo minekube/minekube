@@ -58,7 +58,7 @@ val typegen: SourceSet = sourceSets.create("typegen")
 typegen.kotlin.srcDir("../runtime-core/src/typegen/kotlin")
 typegen.compileClasspath += sourceSets.main.get().compileClasspath
 typegen.runtimeClasspath += sourceSets.main.get().compileClasspath
-dependencies { "typegenImplementation"("org.ow2.asm:asm:9.9") }
+dependencies { "typegenImplementation"("org.ow2.asm:asm:9.11.1") }
 
 val typesOutput = rootProject.file("../../packages/minecraft-types/minecraft.d.ts")
 // Interfaces bundles implement with JS functions, read by the runtime (runtime-core's Callbacks).

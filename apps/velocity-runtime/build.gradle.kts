@@ -39,10 +39,10 @@ dependencies {
     bundled("org.graalvm.js:js-language:$graalVersion")
     bundled("org.graalvm.truffle:truffle-runtime:$graalVersion")
     // The generator reads nullability from bytecode.
-    compileOnly("org.ow2.asm:asm:9.9")
-    bundled("org.ow2.asm:asm:9.9")
+    compileOnly("org.ow2.asm:asm:9.11.1")
+    bundled("org.ow2.asm:asm:9.11.1")
     typegen(velocityApi)
-    typegen("org.ow2.asm:asm:9.9")
+    typegen("org.ow2.asm:asm:9.11.1")
 }
 
 tasks.jar {

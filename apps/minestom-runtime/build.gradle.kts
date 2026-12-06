@@ -10,7 +10,7 @@ val minestomVersion = providers.gradleProperty("minestomVersion").get()
 val minestom = "net.minestom:minestom:$minestomVersion"
 val graalVersion = "25.0.5"
 val kotlinVersion = "2.4.10"
-val asmVersion = "9.9"
+val asmVersion = "9.11.1"
 val nettyVersion = "4.2.16.Final"
 
 // Bundle hosting, the connector's JVM side and the generator, shared with the Paper and Velocity runtimes.

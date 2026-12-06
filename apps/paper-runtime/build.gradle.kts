@@ -15,7 +15,7 @@ val paperApi = "io.papermc.paper:paper-api:$paperVersion.build.$paperBuild-stabl
 val oldestPaperApi = "io.papermc.paper:paper-api:1.21.11-R0.1-SNAPSHOT"
 val graalVersion = "25.0.5"
 val kotlinVersion = "2.4.10"
-val asmVersion = "9.9"
+val asmVersion = "9.11.1"
 
 // Bundle hosting shared with the Fabric client runtime, and the generator: the runtime writes the types of
 // the server it runs on (`PlatformTypes`), the build those of the pinned build into packages/paper-types.
