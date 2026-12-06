@@ -1,5 +1,6 @@
 // The wall's browser half against a real Kitesurf, without Minecraft: two viewers open the test page in their own
-// browser contexts, one clicks and the other scrolls, and each sees only their own change. Needs the Kitesurf
+// browser contexts, one clicks and the other scrolls, and each sees only their own change; then one goes to
+// another page and back through the history the toolbar shows. Needs the Kitesurf
 // container on 127.0.0.1:8787 (`docker run -d --name minekube-kitesurf --restart unless-stopped -p 127.0.0.1:8787:8787 ghcr.io/cloudflare/kitesurf:2026.12.2`).
 // Local only.
 import { expect, test } from "bun:test";
@@ -17,8 +18,12 @@ const viewer = (name: string) =>
     const target = yield* pageUrl(home, name);
     const page = yield* Browser.open(endpoint, target, width, height);
     const latest = yield* Ref.make({ png: "", count: 0 });
-    yield* page.frames.pipe(
-      Stream.runForEach((frame) => Effect.andThen(Ref.update(latest, ({ count }) => ({ png: frame.png, count: count + 1 })), frame.ack)),
+    yield* page.updates.pipe(
+      Stream.runForEach((update) =>
+        update._tag === "Frame"
+          ? Effect.andThen(Ref.update(latest, ({ count }) => ({ png: update.png, count: count + 1 })), update.ack)
+          : Effect.void
+      ),
       Effect.forkScoped,
     );
     return { page, latest };
@@ -53,4 +58,16 @@ test("two viewers drive their own pages", () =>
     const samScrolled = yield* settled(sam.latest);
     expect(samScrolled.png).not.toBe(samFirst.png);
     expect((yield* settled(alex.latest)).png).toBe(alexClicked.png);
+
+    // Sam goes to another page and back: the history says where Sam is, and whether there is a way back.
+    const first = yield* sam.page.history;
+    expect(first).toEqual({ url: first.url, title: "Home", back: false, forward: false });
+    yield* sam.page.navigate("data:text/html,<title>Second</title>second page");
+    yield* settled(sam.latest);
+    const second = yield* sam.page.history;
+    expect(second).toEqual({ url: "data:text/html,<title>Second</title>second page", title: "Second", back: true, forward: false });
+    yield* sam.page.go("back");
+    yield* settled(sam.latest);
+    const backAgain = yield* sam.page.history;
+    expect(backAgain).toEqual({ ...first, forward: true });
   }).pipe(Effect.scoped, Effect.provide(Socket.layerWebSocketConstructorGlobal), Effect.runPromise), 60_000);

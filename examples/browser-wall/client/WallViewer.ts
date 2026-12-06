@@ -4,7 +4,9 @@ import { Pixel } from "../src/BrowserWall.ts";
 
 // Players for the wall's end-to-end test, as rules with no client in sight. A viewer finds the wall and reports
 // every change of the maps its client received; an action, a bundle installed while the viewer runs, aims at a
-// page pixel and clicks or scrolls once, as a player does with the mouse. `viewer.ts` and `act.ts` play them.
+// wall pixel and clicks or scrolls once, as a player does with the mouse; a typist fills in the address dialog and
+// opens it; a screenshot saves what the player sees. Each records what it did, which is what the test waits for.
+// `viewer.ts`, `act.ts`, `open.ts` and `screenshot.ts` play them.
 const Tiles = Schema.Array(Schema.String);
 
 export const ViewerMessage = UiSchema.TaggedEnum({
@@ -50,5 +52,47 @@ export const WallAction = Component.define({
   init: ($) => $.set({ done: false }).run(Act.make($.props)),
   update: {
     Acted: ($) => $.set({ done: true }),
+  },
+});
+
+export const TypistMessage = UiSchema.TaggedEnum({
+  /** The address dialog showed, and the player typed `address` into it and pressed Open. */
+  Opened: { address: Schema.String },
+});
+
+/** Waits for the address dialog, types `address` and presses Open. */
+export class TypeAddress extends Command.Service<TypeAddress>()("wall-typist/TypeAddress", {
+  args: { address: Schema.String },
+  success: TypistMessage,
+}) {}
+
+export const Typist = Component.define({
+  name: "Typist",
+  props: Schema.Struct({ address: Schema.String }),
+  model: Schema.Struct({ done: Schema.Boolean }),
+  message: TypistMessage,
+}).logic({
+  init: ($) => $.set({ done: false }).run(TypeAddress.make($.props)),
+  update: {
+    Opened: ($) => $.set({ done: true }),
+  },
+});
+
+export const ScreenshotMessage = UiSchema.TaggedEnum({
+  /** What the player saw is saved. */
+  Saved: {},
+});
+
+/** Saves what the player sees once the client drew a frame. */
+export class Grab extends Command.Service<Grab>()("wall-screenshot/Grab", { success: ScreenshotMessage }) {}
+
+export const Screenshot = Component.define({
+  name: "Screenshot",
+  model: Schema.Struct({ saved: Schema.Boolean }),
+  message: ScreenshotMessage,
+}).logic({
+  init: ($) => $.set({ saved: false }).run(Grab.make()),
+  update: {
+    Saved: ($) => $.set({ saved: true }),
   },
 });

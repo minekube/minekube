@@ -1,8 +1,9 @@
 import { Game, Jvm, Paper } from "@minekube/games";
 import { Array, Context, Deferred, Effect, Hash, Layer, type Scope } from "effect";
-import { cornerOf, grid, height, pagePixelsPerTile, type Pixel, pixelOnWall, type Placement, rightOf, tileBlock, tileSize, width } from "./BrowserWall.ts";
+import { cornerOf, grid, height, pagePixelsPerTile, type Pixel, pixelOnWall, type Placement, rightOf, tileBlock, tileSize, toolbar, width } from "./BrowserWall.ts";
 import { Arrays, Base64, BufferedImage, ByteArrayInputStream, Color, type IntArray, ImageIO } from "./jdk.ts";
 import type { BufferedImage as Image } from "./jdk.ts";
+import * as Toolbar from "./Toolbar.ts";
 
 // The wall on the server: glow item frames holding one map per tile, and a map renderer that draws each player's own
 // tiles on their own canvas (`MapRenderer(true)`), sent to that player alone with `Player.sendMap`, only the tiles
@@ -20,6 +21,8 @@ const NamespacedKey = Java.type("org.bukkit.NamespacedKey");
 const PersistentDataType = Java.type("org.bukkit.persistence.PersistentDataType");
 
 const tiles = grid.columns * grid.rows;
+/** The first map of the page, below the toolbar's. */
+const firstPageTile = toolbar.rows * grid.columns;
 /**
  * Milliseconds of a tick spent on frames, after which the rest wait for the next tick. A frame of the 1024 by 576
  * page takes about 10 ms when one row of maps changed, such as the test page's button, and 15 to 30 ms when all
@@ -48,7 +51,7 @@ const mapOf = (frame: org.bukkit.entity.ItemFrame): org.bukkit.map.MapView | nul
 /** Whether `entity` is a frame of the wall. */
 export const isWallFrame = (entity: org.bukkit.entity.Entity): boolean => tileOf(entity) !== undefined;
 
-/** The page pixel `player` aims at on the wall at `placement`, unless something else is in the way. */
+/** The wall pixel `player` aims at on the wall at `placement`, unless something else is in the way. */
 export const aim = (player: org.bukkit.entity.Player, placement: Placement): Pixel | undefined => {
   const eye = player.getEyeLocation();
   const hit = player.getWorld().rayTrace(eye, eye.getDirection(), reach, FluidCollisionMode.NEVER, true, 0, isWallFrame);
@@ -90,8 +93,10 @@ export class Screen extends Context.Service<Screen, {
   readonly build: Effect.Effect<Placement>;
   /** Shows `player` their test colours until the Scope closes, then forgets their tiles. */
   readonly attach: (player: org.bukkit.entity.Player) => Effect.Effect<void, never, Scope.Scope>;
-  /** Draws a PNG frame for `player`: done once it is on their wall, or replaced by a newer one. */
+  /** Draws a PNG frame of the page for `player`: done once it is on their wall, or replaced by a newer one. */
   readonly draw: (player: org.bukkit.entity.Player, png: string) => Effect.Effect<void>;
+  /** Draws `player`'s toolbar as `state` says. */
+  readonly toolbar: (player: org.bukkit.entity.Player, state: Toolbar.State) => Effect.Effect<void>;
   /** Shows `player` that their page is gone. */
   readonly lost: (player: org.bukkit.entity.Player) => Effect.Effect<void>;
 }>()("@minekube/example-browser-wall/Screen") {
@@ -233,6 +238,15 @@ export class Screen extends Context.Service<Screen, {
         Effect.orElseSucceed(() => null),
       );
 
+    /** Puts `tile` on map `index` of `viewer`'s wall unless it shows that already, by `pixels`; whether it changed. */
+    const update = (viewer: Viewer, index: number, pixels: IntArray, tile: () => Image) => {
+      const before = viewer.pixels[index];
+      if (before !== undefined && Arrays.equals(before, pixels)) return false;
+      viewer.images[index] = tile();
+      viewer.pixels[index] = pixels;
+      return true;
+    };
+
     const drawNow = (player: org.bukkit.entity.Player, png: string) =>
       Effect.gen(function* () {
         const viewer = viewers.get(player.getUniqueId().toString());
@@ -240,21 +254,20 @@ export class Screen extends Context.Service<Screen, {
         const image = yield* decode(png);
         if (image === null) return;
         const changed: number[] = [];
-        for (let index = 0; index < tiles; index++) {
+        for (let index = firstPageTile; index < tiles; index++) {
           const x = (index % grid.columns) * pagePixelsPerTile;
-          const y = Math.floor(index / grid.columns) * pagePixelsPerTile;
+          const y = Math.floor(index / grid.columns - toolbar.rows) * pagePixelsPerTile;
           const part = image.getSubimage(x, y, pagePixelsPerTile, pagePixelsPerTile);
           const pixels = part.getRGB(0, 0, pagePixelsPerTile, pagePixelsPerTile, null, 0, pagePixelsPerTile);
-          const before = viewer.pixels[index];
-          if (before !== undefined && Arrays.equals(before, pixels)) continue;
           // Only a map that changed is scaled up, each page pixel to a square of map pixels.
-          const tile = new BufferedImage(tileSize, tileSize, BufferedImage.TYPE_INT_RGB);
-          const graphics = tile.createGraphics();
-          graphics.drawImage(part, 0, 0, tileSize, tileSize, null);
-          graphics.dispose();
-          viewer.images[index] = tile;
-          viewer.pixels[index] = pixels;
-          changed.push(index);
+          const changes = update(viewer, index, pixels, () => {
+            const tile = new BufferedImage(tileSize, tileSize, BufferedImage.TYPE_INT_RGB);
+            const graphics = tile.createGraphics();
+            graphics.drawImage(part, 0, 0, tileSize, tileSize, null);
+            graphics.dispose();
+            return tile;
+          });
+          if (changes) changed.push(index);
         }
         send(player, changed);
       });
@@ -304,6 +317,17 @@ export class Screen extends Context.Service<Screen, {
           if (older !== undefined) yield* Deferred.succeed(older.done, undefined);
           pending.set(id, { player, png, done });
           yield* Deferred.await(done);
+        }),
+      toolbar: (player, state) =>
+        Effect.sync(() => {
+          const viewer = viewers.get(player.getUniqueId().toString());
+          if (viewer === undefined) return;
+          const image = Toolbar.draw(state);
+          const changed = Array.filter(Array.range(0, firstPageTile - 1), (index) => {
+            const tile = image.getSubimage((index % grid.columns) * tileSize, Math.floor(index / grid.columns) * tileSize, tileSize, tileSize);
+            return update(viewer, index, tile.getRGB(0, 0, tileSize, tileSize, null, 0, tileSize), () => tile);
+          });
+          send(player, changed);
         }),
       lost: (player) => Effect.sync(() => show(player, Array.replicate(lostColour, tiles))),
     });

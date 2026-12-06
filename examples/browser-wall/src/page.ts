@@ -16,7 +16,7 @@ export const button = { x: width / 2, y: header + (top - header) / 2 };
 // coloured rows to scroll. Header, button and list each have rows of maps of their own, so a click and a scroll
 // change different maps. Every viewer has their own copy, so their count and scroll position are theirs alone.
 const html = (viewerLiteral: string) => `<!doctype html>
-<html><head><meta charset="utf-8"><style>
+<html><head><meta charset="utf-8"><title>Home</title><style>
 html,body{margin:0;width:${width}px;height:${height}px;overflow:hidden;background:#0f172a;color:#e2e8f0;font:22px sans-serif}
 header{height:${header}px;box-sizing:border-box;display:flex;align-items:center;padding:0 16px;background:#1e293b;font-weight:bold;font-size:28px}
 .hint{margin-left:auto;font-size:18px;font-weight:normal;color:#94a3b8}

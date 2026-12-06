@@ -3,8 +3,8 @@ import { Array, Record, Schema, String } from "effect";
 import { Command, Component, UiSchema } from "effect/ui";
 
 // The rules of the browser wall, with no server in sight: this module imports no Java, so Stories and replays
-// run in Bun. A wall of maps in item frames shows a web page; every player looking at it sees and drives a page
-// of their own. Players are what Paper identifies them by, `Player.getUniqueId()`, in its generated data form.
+// run in Bun. A wall of maps in item frames shows a browser: a toolbar with back, forward, reload and the address
+// on the top row of maps, the page below. Every player looking at it sees and drives a browser of their own. Players are what Paper identifies them by, `Player.getUniqueId()`, in its generated data form.
 const PlayerId = Schemas["java.util.UUID"];
 
 /** One map is 128 by 128 pixels. */
@@ -17,10 +17,29 @@ export const tileSize = 128;
 export const scale = 2;
 /** Page pixels per map, across and down. */
 export const pagePixelsPerTile = tileSize / scale;
-/** The wall is `columns` by `rows` maps, 16 by 9 blocks like a cinema screen; the page 1024 by 576 pixels. */
+/** The wall is `columns` by `rows` maps, 16 by 9 blocks like a cinema screen. */
 export const grid = { columns: 16, rows: 9 } as const;
-export const width = grid.columns * pagePixelsPerTile;
-export const height = grid.rows * pagePixelsPerTile;
+/** The wall in page pixels, toolbar and page: 1024 by 576. A pixel on the wall is one of these. */
+export const wall = { width: grid.columns * pagePixelsPerTile, height: grid.rows * pagePixelsPerTile } as const;
+
+/**
+ * The toolbar fills the top row of maps, in wall pixels: a tab with the page's title above the address bar, which
+ * holds the back, forward and reload buttons and the address field.
+ */
+export const toolbar = {
+  rows: 1,
+  height: pagePixelsPerTile,
+  /** The tab strip's height: the address bar is below it. */
+  tabs: 22,
+  back: { x: 6, width: 30 },
+  forward: { x: 38, width: 30 },
+  reload: { x: 70, width: 30 },
+  address: { x: 108, width: wall.width - 108 - 8 },
+} as const;
+
+/** The page, below the toolbar: 1024 by 512 pixels. */
+export const width = wall.width;
+export const height = wall.height - toolbar.height;
 
 /** Pixels the page scrolls for one hotbar slot. */
 export const scrollStep = 64;
@@ -57,17 +76,37 @@ export const rightOf: Record.ReadonlyRecord<Facing, { readonly x: number; readon
 };
 
 /**
- * The page pixel at `hit`, a point on the wall's surface, for a wall facing `facing` whose top left corner, as a
+ * The wall pixel at `hit`, a point on the wall's surface, for a wall facing `facing` whose top left corner, as a
  * viewer sees it, is `corner`. Undefined off the wall.
  */
 export const pixelOnWall = (facing: Facing, corner: Point, hit: Point): Pixel | undefined => {
   const right = rightOf[facing];
   const x = Math.floor(((hit.x - corner.x) * right.x + (hit.z - corner.z) * right.z) * pagePixelsPerTile);
   const y = Math.floor((corner.y - hit.y) * pagePixelsPerTile);
-  return x >= 0 && x < width && y >= 0 && y < height ? { x, y } : undefined;
+  return x >= 0 && x < wall.width && y >= 0 && y < wall.height ? { x, y } : undefined;
 };
 
-/** The point at the middle of `pixel` on the wall, `depth` blocks in front of the wall's top left corner `corner`. */
+/** What a wall pixel is: a control of the toolbar, a pixel of the page, or nothing to press. */
+export type Target =
+  | { readonly _tag: "Back" | "Forward" | "Reload" | "Address" | "Nothing" }
+  | { readonly _tag: "Page"; readonly at: Pixel };
+
+const within = (x: number, area: { readonly x: number; readonly width: number }) => x >= area.x && x < area.x + area.width;
+
+export const targetOf = (at: Pixel): Target => {
+  if (at.y >= toolbar.height) return { _tag: "Page", at: { x: at.x, y: at.y - toolbar.height } };
+  if (at.y < toolbar.tabs) return { _tag: "Nothing" };
+  if (within(at.x, toolbar.back)) return { _tag: "Back" };
+  if (within(at.x, toolbar.forward)) return { _tag: "Forward" };
+  if (within(at.x, toolbar.reload)) return { _tag: "Reload" };
+  if (within(at.x, toolbar.address)) return { _tag: "Address" };
+  return { _tag: "Nothing" };
+};
+
+/** The wall pixel of page pixel `at`. */
+export const onWall = (at: Pixel): Pixel => ({ x: at.x, y: at.y + toolbar.height });
+
+/** The point at the middle of wall pixel `pixel`, `depth` blocks in front of the wall's top left corner `corner`. */
 export const pointOnWall = (facing: Facing, corner: Point, pixel: Pixel, depth: number): Point => {
   const right = rightOf[facing];
   const along = (pixel.x + 0.5) / pagePixelsPerTile;
@@ -102,7 +141,7 @@ export const scrollSteps = (from: number, to: number): number => {
 };
 
 /** What a player is told when they join, when their page is gone, and when they ask for something that is no page. */
-export const help = "Look at the wall: left-click to click, change your hotbar slot to scroll, /browse <url> to open a page.";
+export const help = "Look at the wall: left-click to click, change your hotbar slot to scroll, click the address bar or /browse <url> to open a page.";
 export const lostText = (reason: string) => `The page went away (${reason}). Left-click the wall to open it again.`;
 export const notAPage = (url: string) => `Not a page: ${url}. Try /browse https://example.com or /browse home.`;
 
@@ -112,6 +151,20 @@ export const browsed = (args: ReadonlyArray<string>): string => (args.length ===
 /** What `/browse` suggests while `args` are typed, the last one partly: a start for its one argument. */
 export const browseSuggestions = (args: ReadonlyArray<string>): ReadonlyArray<string> =>
   args.length > 1 ? [] : Array.filter([home, "https://"], String.startsWith(args[0] ?? ""));
+
+/**
+ * The page an address typed into the address bar asks for, as a browser reads it: the wall's page when it is empty
+ * or `home`, a host such as `example.com` over HTTPS, anything else as typed.
+ */
+export const addressed = (typed: string): string => {
+  const address = String.trim(typed);
+  if (address === "" || address === home) return home;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(address)) return address;
+  return /^[^\s/]+\.[^\s/]+(\/\S*)?$/.test(address) ? `https://${address}` : address;
+};
+
+/** The address the toolbar shows for `url`: `home` for the wall's own page, which is a `data:` URL. */
+export const shownAddress = (url: string): string => (String.startsWith("data:")(url) ? home : url);
 
 /** Whether a player may open `url`: the wall's page, or a web page over HTTP(S). */
 export const isPageUrl = (url: string): boolean => url === home || /^https?:\/\/[^\s]+$/.test(url);
@@ -134,7 +187,7 @@ export const WallMessage = UiSchema.TaggedEnum({
   Pressed: { player: PlayerId, at: Pixel },
   /** A player moved their hotbar selection while aiming at `at` on the wall. */
   ChangedSlot: { player: PlayerId, from: Schema.Int, to: Schema.Int, at: Pixel },
-  /** A player asked for another page. */
+  /** A player asked for another page: with `/browse`, or in the address field. */
   Browsed: { player: PlayerId, url: Schema.String },
   /** A player's page broke off, such as when the browser went away. */
   LostPage: { player: PlayerId, reason: Schema.String },
@@ -166,6 +219,25 @@ export class Scroll extends Command.Service<Scroll>()("browser-wall/Scroll", {
   args: { player: PlayerId, at: Pixel, deltaY: Schema.Int },
   group: ["player"],
   mode: "queue",
+}) {}
+
+/** Opens `url` in a player's page, as typing it into the address bar does: the page before stays in its history. */
+export class Navigate extends Command.Service<Navigate>()("browser-wall/Navigate", {
+  args: { player: PlayerId, name: Schema.String, url: Schema.String },
+  group: ["player"],
+  mode: "queue",
+}) {}
+
+/** Goes back or forward in a player's page's history, or loads the page again. */
+export class Go extends Command.Service<Go>()("browser-wall/Go", {
+  args: { player: PlayerId, to: Schema.Literals(["back", "forward", "reload"]) },
+  group: ["player"],
+  mode: "queue",
+}) {}
+
+/** Asks a player for an address, their page's own to start with: what they enter comes back as `Browsed`. */
+export class AskAddress extends Command.Service<AskAddress>()("browser-wall/AskAddress", {
+  args: { player: PlayerId },
 }) {}
 
 /** Tells a player something in chat. */
@@ -210,19 +282,36 @@ export const BrowserWall = Component.define({
         const reopened = { ...viewer, page: "showing" as const };
         return $.evolve({ viewers: (viewers) => ({ ...viewers, [player]: reopened }) }).run(show(player, reopened));
       }
-      return $.run(Click.make({ player, at }));
+      const target = targetOf(at);
+      switch (target._tag) {
+        case "Page":
+          return $.run(Click.make({ player, at: target.at }));
+        case "Back":
+          return $.run(Go.make({ player, to: "back" }));
+        case "Forward":
+          return $.run(Go.make({ player, to: "forward" }));
+        case "Reload":
+          return $.run(Go.make({ player, to: "reload" }));
+        case "Address":
+          return $.run(AskAddress.make({ player }));
+        case "Nothing":
+          return $.model;
+      }
     },
     ChangedSlot: ($, { player, from, to, at }) => {
       const steps = scrollSteps(from, to);
-      if ($.model.viewers[player]?.page !== "showing" || steps === 0) return $.model;
-      return $.run(Scroll.make({ player, at, deltaY: steps * scrollStep }));
+      const target = targetOf(at);
+      if ($.model.viewers[player]?.page !== "showing" || steps === 0 || target._tag !== "Page") return $.model;
+      return $.run(Scroll.make({ player, at: target.at, deltaY: steps * scrollStep }));
     },
     Browsed: ($, { player, url }) => {
       const viewer = $.model.viewers[player];
       if (viewer === undefined) return $.model;
       if (!isPageUrl(url)) return $.run(Tell.make({ player, text: notAPage(url) }));
       const browsing = { ...viewer, page: "showing" as const, url };
-      return $.evolve({ viewers: (viewers) => ({ ...viewers, [player]: browsing }) }).run(show(player, browsing));
+      const updated = $.evolve({ viewers: (viewers) => ({ ...viewers, [player]: browsing }) });
+      // A page that shows goes there, keeping its history; a lost one opens anew.
+      return viewer.page === "showing" ? updated.run(Navigate.make({ player, name: viewer.name, url })) : updated.run(show(player, browsing));
     },
     LostPage: ($, { player, reason }) => {
       const viewer = $.model.viewers[player];

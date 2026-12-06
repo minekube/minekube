@@ -8,6 +8,10 @@ import { Act, ActionMessage, WallAction } from "./WallViewer.ts";
 
 // An action's client half: aim like a player turning their head, then press the attack key or move the hotbar.
 const KeyMapping = Java.type("net.minecraft.client.KeyMapping");
+const RotationPacket = Java.type("net.minecraft.network.protocol.game.ServerboundMovePlayerPacket$Rot");
+
+/** How long a player holds still between aiming and clicking: a few server ticks. */
+const aimPause = "250 millis";
 
 const Commands = Act.toLayer(Effect.gen(function* () {
   const { minecraft } = yield* Client;
@@ -15,7 +19,14 @@ const Commands = Act.toLayer(Effect.gen(function* () {
     Effect.gen(function* () {
       const seen = yield* wall(minecraft);
       Wall.lookAt(minecraft, seen, at);
-      yield* Effect.sleep("200 millis"); // the new rotation reaches the server with the next movement packets
+      // The new rotation goes to the server at once, ahead of the swing. The server still takes up to a tick to
+      // aim with it (a swing in the same tick may see the old one), so the player holds still a moment before
+      // clicking, as a person does; the test checks on the server's recording what each press hit.
+      const player = minecraft.player;
+      if (player !== null) {
+        minecraft.getConnection()?.send(new RotationPacket(player.getYRot(), player.getXRot(), player.onGround(), player.horizontalCollision));
+      }
+      yield* Effect.sleep(aimPause);
       const inventory = minecraft.player?.getInventory();
       if (action === "click") KeyMapping.click(minecraft.options.keyAttack.getDefaultKey());
       else inventory?.setSelectedSlot((inventory.getSelectedSlot() + 1) % 9);

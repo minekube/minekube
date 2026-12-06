@@ -1,14 +1,30 @@
-import { Client, make } from "@minekube/client";
+import { Client, component, make, mount } from "@minekube/client";
 import { Effect } from "effect";
+import { View } from "effect/ui";
+import { Grab, Screenshot, ScreenshotMessage } from "./WallViewer.ts";
 
 // Saves what the player sees as `screenshots/<bundle id>.png` in the client's game directory, for a person to
 // look at what the test checked.
-const Screenshot = Java.type("net.minecraft.client.Screenshot");
+const ScreenshotApi = Java.type("net.minecraft.client.Screenshot");
 
-export default make(Effect.gen(function* () {
-  const { minecraft, host } = yield* Client;
-  yield* Effect.sleep("500 millis"); // a few frames with the latest maps
-  yield* Effect.callback<void>((resume) => {
-    Screenshot.grab(minecraft.gameDirectory, `${host.getId()}.png`, minecraft.gameRenderer.mainRenderTarget(), 1, () => resume(Effect.void));
+/** Runs once the client went once round its loop, which draws a frame: tasks run at the start of each round. */
+export const nextFrame = (minecraft: net.minecraft.client.Minecraft) =>
+  Effect.callback<void>((resume) => {
+    minecraft.execute(() => minecraft.execute(() => resume(Effect.void)));
   });
+
+const Commands = Grab.toLayer(Effect.gen(function* () {
+  const { minecraft, host } = yield* Client;
+  return () =>
+    nextFrame(minecraft).pipe(
+      // The frame drawn with the maps the viewer reported, not one from before they arrived.
+      Effect.andThen(Effect.callback<void>((resume) => {
+        ScreenshotApi.grab(minecraft.gameDirectory, `${host.getId()}.png`, minecraft.gameRenderer.mainRenderTarget(), 1, () => resume(Effect.void));
+      })),
+      Effect.as(ScreenshotMessage.Saved()),
+    );
 }));
+
+const Shot = component(Screenshot).make({ view: () => View.text("") });
+
+export default make(mount(Shot, {}).pipe(Effect.provide(Commands)));

@@ -1,8 +1,8 @@
-import { Deferred, Effect, Queue, Schema, Stream } from "effect";
+import { Deferred, Effect, Option, Queue, Result, Schema, Stream } from "effect";
 import { Socket } from "effect/socket";
 
 // A page in a browser that speaks the Chrome DevTools Protocol (CDP), such as Kitesurf, for one viewer: its own
-// connection and browser context, a screencast of PNG frames, and mouse input. No Java here: on the server the
+// connection and browser context, a screencast of PNG frames, its history, and mouse input. No Java here: on the server the
 // runtime's `WebSocket` carries it, in Bun the test's, both through Effect's `Socket`.
 
 export class BrowserError extends Schema.TaggedError<BrowserError, { readonly brand: unique symbol }>()("BrowserError", {
@@ -107,19 +107,48 @@ const TargetCreated = Schema.Struct({ targetId: Schema.String });
 const Attached = Schema.Struct({ sessionId: Schema.String });
 const ScreencastFrame = Schema.Struct({ data: Schema.String, sessionId: Schema.Int });
 const decodeFrame = Schema.decodeUnknownResult(ScreencastFrame);
+const FrameNavigated = Schema.Struct({ frame: Schema.Struct({ parentId: Schema.optional(Schema.String) }) });
+const decodeFrameNavigated = Schema.decodeUnknownOption(FrameNavigated);
+const NavigationHistory = Schema.Struct({
+  currentIndex: Schema.Int,
+  entries: Schema.Array(Schema.Struct({ id: Schema.Int, url: Schema.String, title: Schema.String })),
+});
 
-/** A frame of the page: a PNG, base64-encoded, and how to tell the browser it was taken, which asks for the next. */
-export interface Frame {
-  readonly png: string;
-  readonly ack: Effect.Effect<void>;
+/** What the page sends: a frame it drew, or word that it went somewhere, so its history may have changed. */
+export type Update =
+  | {
+    readonly _tag: "Frame";
+    /** A PNG, base64-encoded, a whole image of the page's size. */
+    readonly png: string;
+    /** Tells the browser the frame was taken, which asks for the next. */
+    readonly ack: Effect.Effect<void>;
+  }
+  | { readonly _tag: "Navigated" };
+
+/** Where the page is, as a browser's toolbar shows it. */
+export interface History {
+  readonly url: string;
+  readonly title: string;
+  readonly back: boolean;
+  readonly forward: boolean;
 }
 
 export interface Page {
-  /** Every frame the page draws, each a whole image of `width` by `height`. Fails when the connection breaks. */
-  readonly frames: Stream.Stream<Frame, BrowserError>;
+  /** The page's frames and navigations. Fails when the connection breaks. */
+  readonly updates: Stream.Stream<Update, BrowserError>;
+  readonly history: Effect.Effect<History, BrowserError>;
+  /** Opens `url` as typing it into the address bar does: the page before stays in the history. */
+  readonly navigate: (url: string) => Effect.Effect<void, BrowserError>;
+  /** Goes back or forward in the history, or loads the page again; back on the first page does nothing. */
+  readonly go: (to: "back" | "forward" | "reload") => Effect.Effect<void, BrowserError>;
   readonly click: (x: number, y: number) => Effect.Effect<void, BrowserError>;
   readonly scroll: (x: number, y: number, deltaY: number) => Effect.Effect<void, BrowserError>;
 }
+
+/** Events that may change where the page is or its title. */
+const navigated = (method: string, params: unknown) =>
+  method === "Page.navigatedWithinDocument" || method === "Page.loadEventFired" ||
+  (method === "Page.frameNavigated" && Option.exists(decodeFrameNavigated(params), ({ frame }) => frame.parentId === undefined));
 
 /**
  * Opens `url` in a browser context of its own on the CDP `endpoint`, `width` by `height` pixels, and starts its
@@ -129,30 +158,50 @@ export const open = Effect.fn("Browser.open")(function* (endpoint: string, url: 
   const cdp = yield* connect(endpoint);
   const { browserContextId } = yield* cdp.send(ContextCreated, "Target.createBrowserContext");
   yield* Effect.addFinalizer(() => cdp.notify("Target.disposeBrowserContext", { browserContextId }));
+  // Kitesurf opens a target on a blank page whatever `url` it is given, and keeps that page in the history.
   const { targetId } = yield* cdp.send(TargetCreated, "Target.createTarget", { url: "about:blank", browserContextId });
   const { sessionId } = yield* cdp.send(Attached, "Target.attachToTarget", { targetId, flatten: true });
-  yield* cdp.send(Ignored, "Page.enable", {}, sessionId);
-  yield* cdp.send(Ignored, "Page.navigate", { url }, sessionId);
+  const command = (method: string, params: object = {}) => cdp.send(Ignored, method, params, sessionId).pipe(Effect.asVoid);
+  yield* command("Page.enable");
+  const all = cdp.send(NavigationHistory, "Page.getNavigationHistory", {}, sessionId);
+  // The history from `url` on: the blank page before it is no page to go back to.
+  const blank = (yield* all).entries.length;
+  const entries = Effect.map(all, ({ currentIndex, entries }) => ({ currentIndex: currentIndex - blank, entries: entries.slice(blank) }));
+  yield* command("Page.navigate", { url });
   // The size goes with the screencast: started without it, the stream sets the viewport back to 1280 by 720.
-  yield* cdp.send(Ignored, "Page.startScreencast", { format: "png", maxWidth: width, maxHeight: height }, sessionId);
-
-  const mouse = (params: object) => cdp.send(Ignored, "Input.dispatchMouseEvent", params, sessionId).pipe(Effect.asVoid);
+  yield* command("Page.startScreencast", { format: "png", maxWidth: width, maxHeight: height });
   const page: Page = {
-    frames: cdp.events.pipe(
-      Stream.filter((event) => event.sessionId === sessionId && event.method === "Page.screencastFrame"),
-      Stream.map((event) => event.params),
-      Stream.filterMap(decodeFrame),
-      Stream.map(({ data, sessionId: frame }) => ({
-        png: data,
-        ack: cdp.notify("Page.screencastFrameAck", { sessionId: frame }, sessionId),
-      })),
+    updates: cdp.events.pipe(
+      Stream.filter((event) => event.sessionId === sessionId),
+      Stream.filterMap(({ method, params }): Result.Result<Update, unknown> => {
+        if (method === "Page.screencastFrame") {
+          return Result.map(decodeFrame(params), ({ data, sessionId: frame }) => ({
+            _tag: "Frame",
+            png: data,
+            ack: cdp.notify("Page.screencastFrameAck", { sessionId: frame }, sessionId),
+          }));
+        }
+        return navigated(method, params) ? Result.succeed({ _tag: "Navigated" }) : Result.fail(method);
+      }),
     ),
+    history: Effect.map(entries, ({ currentIndex, entries }) => ({
+      url: entries[currentIndex]?.url ?? "",
+      title: entries[currentIndex]?.title ?? "",
+      back: currentIndex > 0,
+      forward: currentIndex < entries.length - 1,
+    })),
+    navigate: (url) => command("Page.navigate", { url }),
+    go: (to) =>
+      to === "reload" ? command("Page.reload") : Effect.flatMap(entries, ({ currentIndex, entries }) => {
+        const entry = entries[currentIndex + (to === "back" ? -1 : 1)];
+        return entry === undefined ? Effect.void : command("Page.navigateToHistoryEntry", { entryId: entry.id });
+      }),
     click: (x, y) =>
       Effect.andThen(
-        mouse({ type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 }),
-        mouse({ type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1 }),
+        command("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 }),
+        command("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1 }),
       ),
-    scroll: (x, y, deltaY) => mouse({ type: "mouseWheel", x, y, deltaX: 0, deltaY }),
+    scroll: (x, y, deltaY) => command("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY }),
   };
   return page;
 });

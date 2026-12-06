@@ -3,7 +3,24 @@ import { Array, Context, Effect, Layer, Stream } from "effect";
 import { Socket } from "effect/socket";
 import { View } from "effect/ui";
 import * as Browser from "./Browser.ts";
-import { browsed, browseSuggestions, BrowserWall, BuildWall, Click, height, Scroll, ShowPage, Tell, WallMessage, width } from "./BrowserWall.ts";
+import {
+  addressed,
+  AskAddress,
+  browsed,
+  browseSuggestions,
+  BrowserWall,
+  BuildWall,
+  Click,
+  Go,
+  height,
+  Navigate,
+  Scroll,
+  ShowPage,
+  shownAddress,
+  Tell,
+  WallMessage,
+  width,
+} from "./BrowserWall.ts";
 import { pageUrl } from "./page.ts";
 import { aim, Screen } from "./Screen.ts";
 
@@ -12,11 +29,38 @@ const Component = Java.type("net.kyori.adventure.text.Component");
 const EquipmentSlot = Java.type("org.bukkit.inventory.EquipmentSlot");
 const NamedTextColor = Java.type("net.kyori.adventure.text.format.NamedTextColor");
 const Player = Java.type("org.bukkit.entity.Player");
+const PlayerGameConnection = Java.type("io.papermc.paper.connection.PlayerGameConnection");
+const Key = Java.type("net.kyori.adventure.key.Key");
+const JavaList = Java.type("java.util.List");
+const Dialog = Java.type("io.papermc.paper.dialog.Dialog");
+const DialogBase = Java.type("io.papermc.paper.registry.data.dialog.DialogBase");
+const DialogInput = Java.type("io.papermc.paper.registry.data.dialog.input.DialogInput");
+const DialogType = Java.type("io.papermc.paper.registry.data.dialog.type.DialogType");
+const ActionButton = Java.type("io.papermc.paper.registry.data.dialog.ActionButton");
+const DialogAction = Java.type("io.papermc.paper.registry.data.dialog.action.DialogAction");
 
 /** Kitesurf's CDP endpoint: `docker run -d --name minekube-kitesurf --restart unless-stopped -p 127.0.0.1:8787:8787 ghcr.io/cloudflare/kitesurf:2026.12.2`. */
 const endpoint = "ws://127.0.0.1:8787/devtools/browser";
 
 const PlayerId = (player: org.bukkit.entity.Player) => fromJava("java.util.UUID", player.getUniqueId());
+
+/** What the address dialog's Open button sends back, with the address field's text as `url`. */
+const openAddress = Key.key("browser_wall", "open");
+
+/** Paper's dialog for typing an address, `address` in its field to start with. */
+const addressDialog = (address: string) =>
+  Dialog.create((factory) =>
+    factory.empty()
+      .base(
+        DialogBase.builder(Component.text("Open a page"))
+          .inputs(JavaList.of(DialogInput.text("url", Component.text("Address")).initial(address).maxLength(2048).width(400).build()))
+          .build(),
+      )
+      .type(DialogType.confirmation(
+        ActionButton.create(Component.text("Open"), null, 100, DialogAction.customClick(openAddress, null)),
+        ActionButton.create(Component.text("Cancel"), null, 100, null),
+      ))
+  );
 
 const WallGame = Minecraft.component(BrowserWall).make({
   subscriptions: ($) => {
@@ -35,6 +79,12 @@ const WallGame = Minecraft.component(BrowserWall).make({
         if (at === undefined) return undefined;
         return WallMessage.ChangedSlot({ player: PlayerId(event.getPlayer()), from: event.getPreviousSlot(), to: event.getNewSlot(), at });
       }),
+      Game.event("io.papermc.paper.event.player.PlayerCustomClickEvent", (event) => {
+        const connection = event.getCommonConnection();
+        const typed = event.getDialogResponseView()?.getText("url");
+        if (event.getIdentifier().asString() !== openAddress.asString() || !(connection instanceof PlayerGameConnection) || typed == null) return undefined;
+        return WallMessage.Browsed({ player: PlayerId(connection.getPlayer()), url: addressed(typed) });
+      }),
       Game.command("browse", (sender, args) =>
         sender instanceof Player ? WallMessage.Browsed({ player: PlayerId(sender), url: browsed(args) }) : undefined, {
         description: "Opens a web page on the wall, for you alone",
@@ -46,7 +96,7 @@ const WallGame = Minecraft.component(BrowserWall).make({
   view: () => View.text(""),
 });
 
-/** The open page of each viewer, by player id, for their clicks and scrolls. */
+/** The open page of each viewer, by player id, for their clicks, scrolls and navigations. */
 class Pages extends Context.Service<Pages, Map<string, Browser.Page>>()("@minekube/example-browser-wall/game/Pages") {
   static readonly layer = Layer.sync(Pages, () => new Map());
 }
@@ -79,7 +129,13 @@ const Commands = Layer.mergeAll(
         const target = yield* pageUrl(url, name);
         const page = yield* Browser.open(endpoint, target, width, height);
         yield* Effect.acquireRelease(Effect.sync(() => pages.set(id, page)), () => Effect.sync(() => pages.delete(id)));
-        yield* page.frames.pipe(Stream.runForEach((frame) => Effect.andThen(screen.draw(player, frame.png), frame.ack)));
+        // The toolbar follows the page wherever it goes, by a link, the address bar or the history.
+        const toolbar = Effect.flatMap(page.history, ({ url, title, back, forward }) =>
+          screen.toolbar(player, { title, address: shownAddress(url), back, forward }));
+        yield* toolbar;
+        yield* page.updates.pipe(Stream.runForEach((update) =>
+          update._tag === "Frame" ? Effect.andThen(screen.draw(player, update.png), update.ack) : toolbar
+        ));
         return WallMessage.LostPage({ player: id, reason: "the page closed" });
       }).pipe(
         Effect.scoped,
@@ -96,6 +152,29 @@ const Commands = Layer.mergeAll(
   Scroll.toLayer(Effect.gen(function* () {
     const pages = yield* Pages;
     return ({ player, at, deltaY }) => pages.get(player)?.scroll(at.x, at.y, deltaY).pipe(Effect.ignore) ?? Effect.void;
+  })),
+  Navigate.toLayer(Effect.gen(function* () {
+    const pages = yield* Pages;
+    return ({ player, name, url }) =>
+      Effect.flatMap(pageUrl(url, name), (target) => pages.get(player)?.navigate(target).pipe(Effect.ignore) ?? Effect.void);
+  })),
+  Go.toLayer(Effect.gen(function* () {
+    const pages = yield* Pages;
+    return ({ player, to }) => pages.get(player)?.go(to).pipe(Effect.ignore) ?? Effect.void;
+  })),
+  AskAddress.toLayer(Effect.gen(function* () {
+    const { server } = yield* Paper;
+    const pages = yield* Pages;
+    return ({ player: id }) => {
+      const player = online(server, id);
+      const page = pages.get(id);
+      if (player === undefined || page === undefined) return Effect.void;
+      return page.history.pipe(
+        Effect.map(({ url }) => shownAddress(url)),
+        Effect.orElseSucceed(() => ""),
+        Effect.flatMap((address) => Effect.sync(() => player.showDialog(addressDialog(address)))),
+      );
+    };
   })),
   Tell.toLayer(Effect.gen(function* () {
     const { server } = yield* Paper;
