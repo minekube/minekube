@@ -112,10 +112,19 @@ struct Routes {
 }
 
 struct Cached {
-    /// When the directory gave this answer.
-    at: Instant,
+    /// When the relay asked the directory for this answer: what orders answers, so a later question's stays.
+    asked: Instant,
+    /// When the directory gave this answer: what it is fresh from.
+    answered: Instant,
     /// When a player last asked for it.
     used: Instant,
+    route: Option<Route>,
+}
+
+/// A cached answer, as [`Routes::get`] gives it.
+struct Answer {
+    asked: Instant,
+    answered: Instant,
     route: Option<Route>,
 }
 
@@ -124,22 +133,31 @@ fn places(route: &Option<Route>) -> bool {
 }
 
 impl Routes {
-    /// The cached answer for `host` and when it was given.
-    fn get(&self, host: &str) -> Option<(Instant, Option<Route>)> {
+    /// The cached answer for `host`, when the relay asked for it and when it came.
+    fn get(&self, host: &str) -> Option<Answer> {
         let mut entries = self.entries.lock().expect("routes lock");
         let cached = entries.get_mut(host)?;
         cached.used = Instant::now();
-        Some((cached.at, cached.route.clone()))
+        Some(Answer {
+            asked: cached.asked,
+            answered: cached.answered,
+            route: cached.route.clone(),
+        })
     }
 
-    fn put(&self, host: &str, route: Option<Route>, now: Instant) {
+    /// Keeps the answer to a question the relay asked at `asked`, given at `now`, unless the cache has the answer to a
+    /// later question.
+    fn put(&self, host: &str, route: Option<Route>, asked: Instant, now: Instant) {
         let mut entries = self.entries.lock().expect("routes lock");
+        if entries.get(host).is_some_and(|cached| cached.asked > asked) {
+            return;
+        }
         if entries.len() >= MAX_ROUTES && !entries.contains_key(host) {
             entries.retain(|_, cached| {
                 if places(&cached.route) {
                     now.duration_since(cached.used) < ROUTE_IDLE
                 } else {
-                    now.duration_since(cached.at) < EMPTY_ROUTE_FRESH
+                    now.duration_since(cached.answered) < EMPTY_ROUTE_FRESH
                 }
             });
             if entries.len() >= MAX_ROUTES {
@@ -147,11 +165,23 @@ impl Routes {
             }
         }
         let used = entries.get(host).map_or(now, |cached| cached.used);
-        entries.insert(host.to_string(), Cached { at: now, used, route });
+        entries.insert(
+            host.to_string(),
+            Cached {
+                asked,
+                answered: now,
+                used,
+                route,
+            },
+        );
     }
 
-    fn forget(&self, host: &str) {
-        self.entries.lock().expect("routes lock").remove(host);
+    /// Forgets the answer for `host` the relay asked for at `asked`, but not a later one.
+    fn forget(&self, host: &str, asked: Instant) {
+        let mut entries = self.entries.lock().expect("routes lock");
+        if entries.get(host).is_some_and(|cached| cached.asked == asked) {
+            entries.remove(host);
+        }
     }
 }
 
@@ -177,6 +207,9 @@ struct Shared {
     /// One turn per host to ask the directory to wake an instance, with the last answer and when it came: logins
     /// that find the host asleep at once wait for the one that asks, and take its answer.
     waking: Mutex<HashMap<String, Arc<Waking>>>,
+    /// One turn per host to ask the directory again for logins whose stale route led nowhere, with the last answer
+    /// and when it came: logins that need it at once share one question.
+    refreshing: Mutex<HashMap<String, Arc<Refreshing>>>,
 }
 
 /// A DNS label, as network names are.
@@ -201,16 +234,22 @@ impl Shared {
     /// The route for `host`: from the cache while fresh, the stale answer while a renewal runs, and the
     /// directory for a host seen for the first time. A route that places nobody is asked again after
     /// 250 ms, before answering: the player waits for the instance that is just coming back, not a second.
-    async fn route(self: &Arc<Self>, host: &str) -> Result<Option<Route>> {
+    async fn route(self: &Arc<Self>, host: &str) -> Result<Routed> {
         match self.routes.get(host) {
-            Some((at, route)) if at.elapsed() < if places(&route) { ROUTE_FRESH } else { EMPTY_ROUTE_FRESH } => Ok(route),
-            Some((_, route)) if places(&route) => {
+            Some(Answer { asked, answered, route }) if answered.elapsed() < if places(&route) { ROUTE_FRESH } else { EMPTY_ROUTE_FRESH } => Ok(Routed {
+                route,
+                stale: false,
+                at: asked,
+            }),
+            Some(Answer { asked, route, .. }) if places(&route) => {
                 if self.routes.renewing.lock().expect("renewing lock").insert(host.to_string()) {
                     let shared = self.clone();
                     let host = host.to_string();
                     tokio::spawn(async move {
+                        // An answer that comes after a later one, as a wake's, does not replace it.
+                        let asked = Instant::now();
                         match shared.directory.route(&host, false).await {
-                            Ok(route) => shared.routes.put(&host, route, Instant::now()),
+                            Ok(route) => shared.routes.put(&host, route, asked, Instant::now()),
                             Err(error) => {
                                 if let Some(held) = shared.warnings.allow("renew", Instant::now()) {
                                     warn!(%host, "renewing the route failed, keeping the last one: {error:#}{}", silence::held_back(held));
@@ -220,18 +259,41 @@ impl Shared {
                         shared.routes.renewing.lock().expect("renewing lock").remove(&host);
                     });
                 }
-                Ok(route)
+                Ok(Routed { route, stale: true, at: asked })
             }
-            _ => {
-                let _turn = tokio::time::timeout(LOOKUP_WAIT, self.lookups.acquire())
-                    .await
-                    .context("too many lookups at once")?
-                    .context("the relay is stopping")?;
-                let route = self.directory.route(host, false).await?;
-                self.routes.put(host, route.clone(), Instant::now());
-                Ok(route)
-            }
+            _ => self.look_up(host).await,
         }
+    }
+
+    /// The route for `host` from the directory, past the cache, which it replaces.
+    async fn look_up(self: &Arc<Self>, host: &str) -> Result<Routed> {
+        let _turn = tokio::time::timeout(LOOKUP_WAIT, self.lookups.acquire())
+            .await
+            .context("too many lookups at once")?
+            .context("the relay is stopping")?;
+        let at = Instant::now();
+        let route = self.directory.route(host, false).await?;
+        self.routes.put(host, route.clone(), at, Instant::now());
+        Ok(Routed { route, stale: false, at })
+    }
+
+    /// The route for `host` from the directory, past the cache, for a login whose stale route led nowhere. One login
+    /// per host asks at a time; one that waited for it takes the answer it got, whatever that says, so logins that
+    /// find the same instances gone ask once. It waits at most [`WAKE_WAIT`].
+    async fn refresh(self: &Arc<Self>, host: &str) -> Result<Routed> {
+        let asked = Instant::now();
+        let turn = Turn::take(&self.refreshing, host);
+        let mut last = tokio::time::timeout(WAKE_WAIT, turn.state.last.lock())
+            .await
+            .context("another login's lookup did not end in time")?;
+        if let Some((at, answer)) = last.as_ref()
+            && *at > asked
+        {
+            return answer.clone().map_err(|error| anyhow::anyhow!("{error}"));
+        }
+        let answer = self.look_up(host).await;
+        *last = Some((Instant::now(), answer.as_ref().map(Routed::clone).map_err(|error| format!("{error:#}"))));
+        answer
     }
 
     /// The route for `host` for a login that found no instance to go to, on a route that says an instance
@@ -241,8 +303,8 @@ impl Shared {
     /// answer replaces the cached route.
     async fn wake(self: &Arc<Self>, host: &str) -> Result<Option<Route>> {
         let asked = Instant::now();
-        let turn = WakeTurn::take(self, host);
-        let mut last = tokio::time::timeout(WAKE_WAIT, turn.waking.last.lock())
+        let turn = Turn::take(&self.waking, host);
+        let mut last = tokio::time::timeout(WAKE_WAIT, turn.state.last.lock())
             .await
             .context("another login's wake did not end in time")?;
         if let Some((at, route)) = last.as_ref()
@@ -254,12 +316,22 @@ impl Shared {
             .await
             .context("too many lookups at once")?
             .context("the relay is stopping")?;
+        let at = Instant::now();
         let route = self.directory.route(host, true).await?;
-        let now = Instant::now();
-        self.routes.put(host, route.clone(), now);
-        *last = Some((now, route.clone()));
+        self.routes.put(host, route.clone(), at, Instant::now());
+        *last = Some((Instant::now(), route.clone()));
         Ok(route)
     }
+}
+
+/// A route as [`Shared::route`] gives it: `stale` when it came from the cache past [`ROUTE_FRESH`], served while a
+/// renewal runs, so the instances it names may be gone, as one that went to sleep since; `at` when the relay asked
+/// for it.
+#[derive(Clone)]
+struct Routed {
+    route: Option<Route>,
+    stale: bool,
+    at: Instant,
 }
 
 /// A host's turn to wake an instance: the last answer, and when it came.
@@ -268,27 +340,34 @@ struct Waking {
     last: tokio::sync::Mutex<Option<(Instant, Option<Route>)>>,
 }
 
-/// A login's share of the turn to wake a host's instance ([`Shared::wake`]). The last share to go, however its
-/// login ended, takes the host's turn out of the map: only hosts being woken hold one.
-struct WakeTurn<'a> {
-    shared: &'a Shared,
-    host: &'a str,
-    waking: Arc<Waking>,
+/// A host's turn to look up its route again after a stale one led nowhere: the last answer, and when it came.
+#[derive(Default)]
+struct Refreshing {
+    last: tokio::sync::Mutex<Option<(Instant, std::result::Result<Routed, String>)>>,
 }
 
-impl<'a> WakeTurn<'a> {
-    fn take(shared: &'a Shared, host: &'a str) -> Self {
-        let waking = shared.waking.lock().expect("waking lock").entry(host.to_string()).or_default().clone();
-        Self { shared, host, waking }
+/// A login's share of a host's turn in `turns`, to wake its instance ([`Shared::wake`]) or look up its route again
+/// ([`Shared::refresh`]). The last share to go, however its login ended, takes the host's turn out of the map: only
+/// hosts some login waits on hold one.
+struct Turn<'a, T> {
+    turns: &'a Mutex<HashMap<String, Arc<T>>>,
+    host: &'a str,
+    state: Arc<T>,
+}
+
+impl<'a, T: Default> Turn<'a, T> {
+    fn take(turns: &'a Mutex<HashMap<String, Arc<T>>>, host: &'a str) -> Self {
+        let state = turns.lock().expect("turns lock").entry(host.to_string()).or_default().clone();
+        Self { turns, host, state }
     }
 }
 
-impl Drop for WakeTurn<'_> {
+impl<T> Drop for Turn<'_, T> {
     fn drop(&mut self) {
-        let mut waking = self.shared.waking.lock().expect("waking lock");
+        let mut turns = self.turns.lock().expect("turns lock");
         // This share and the map's: nobody else waits.
-        if Arc::strong_count(&self.waking) == 2 {
-            waking.remove(self.host);
+        if Arc::strong_count(&self.state) == 2 {
+            turns.remove(self.host);
         }
     }
 }
@@ -371,6 +450,7 @@ impl Relay {
             lookups: tokio::sync::Semaphore::new(MAX_LOOKUPS),
             holds: Arc::new(Holds::new(holding)),
             waking: Mutex::default(),
+            refreshing: Mutex::default(),
         });
         let accept = tokio::spawn(accept(listener, shared.clone()));
         let summary = tokio::spawn(summarize(shared.clone()));
@@ -447,18 +527,74 @@ async fn player(shared: Arc<Shared>, mut stream: TcpStream, client: SocketAddr) 
         .await
         .context("no handshake in time")??;
     let Some(target) = target(&shared.domain, shared.default_network.as_deref(), &handshake.host) else {
-        return refuse(stream, &handshake, NOWHERE).await;
+        return refuse(&mut stream, &handshake, NOWHERE).await;
     };
-    let route = match shared.route(target).await {
-        Ok(Some(route)) => route,
-        Ok(None) => return refuse(stream, &handshake, NOWHERE).await,
+    let routed = match shared.route(target).await {
+        Ok(routed) => routed,
         Err(error) => {
             if let Some(held) = shared.warnings.allow("lookup", Instant::now()) {
                 warn!(host = %handshake.host, "looking up the route failed: {error:#}{}", silence::held_back(held));
             }
-            return refuse(stream, &handshake, LOOKUP_FAILED).await;
+            return refuse(&mut stream, &handshake, LOOKUP_FAILED).await;
         }
     };
+    let Some(route) = routed.route else {
+        return refuse(&mut stream, &handshake, NOWHERE).await;
+    };
+    let (network, skipped) = match join(&shared, &mut stream, &handshake, target, route.clone(), routed.stale, client).await? {
+        Joined::Done => return Ok(()),
+        Joined::Unreachable { network, skipped } => (network, skipped),
+    };
+    let unreachable = |network: &str| format!("No server of {network} is reachable right now. Try again in a moment.");
+    if !routed.stale {
+        // The route may name an instance that is gone: the next player asks the API again.
+        shared.routes.forget(target, routed.at);
+        return refuse(&mut stream, &handshake, &unreachable(&network)).await;
+    }
+    // A route from a stale cache may name instances gone since, as one that went to sleep: once all it names failed,
+    // the login asks the directory again, past the cache, as a first lookup does, and may wake and wait.
+    match shared.refresh(target).await {
+        Ok(Routed { route: None, .. }) => refuse(&mut stream, &handshake, NOWHERE).await,
+        Ok(Routed { route: Some(route), at, .. }) => match join(&shared, &mut stream, &handshake, target, route, false, client).await? {
+            Joined::Done => Ok(()),
+            Joined::Unreachable { network, .. } => {
+                shared.routes.forget(target, at);
+                refuse(&mut stream, &handshake, &unreachable(&network)).await
+            }
+        },
+        // The directory does not answer: the stale route is all the relay knows, and it stays. The instances it
+        // skipped as closed may be back, as a server restarted with its key: it dials them after all.
+        Err(error) => {
+            if let Some(held) = shared.warnings.allow("lookup", Instant::now()) {
+                warn!(host = %handshake.host, "looking up the route again failed: {error:#}{}", silence::held_back(held));
+            }
+            if skipped && let Joined::Done = join(&shared, &mut stream, &handshake, target, route, false, client).await? {
+                return Ok(());
+            }
+            refuse(&mut stream, &handshake, &unreachable(&network)).await
+        }
+    }
+}
+
+/// How a join along one route ended: done (joined, refused or left), or with none of its instances reachable, some
+/// of them `skipped` as closed without a try.
+enum Joined {
+    Done,
+    Unreachable { network: String, skipped: bool },
+}
+
+/// Joins the player along `route`: wakes an instance that sleeps and holds the login while one starts, then opens a
+/// stream to the first instance that takes it. Of a `stale` route it skips the instances whose connection is known
+/// to be closed, without waiting for them.
+async fn join(
+    shared: &Arc<Shared>,
+    stream: &mut TcpStream,
+    handshake: &Handshake,
+    target: &str,
+    route: Route,
+    stale: bool,
+    client: SocketAddr,
+) -> Result<Joined> {
     // A login that finds no instance, on a route that says one would wake, wakes it: the network's instances may
     // sleep until a player comes. Only logins wake, never a server list's ping; any other route stays as cached.
     let route =
@@ -480,13 +616,13 @@ async fn player(shared: Arc<Shared>, mut stream: TcpStream, client: SocketAddr) 
     let mut replay = bytes::Bytes::new();
     let route = if directory::candidates(&route.instances).is_empty() && route.starting == Some(true) {
         match handshake.intent {
-            Intent::Status => return refuse(stream, &handshake, STARTING).await,
-            Intent::Login | Intent::Transfer => match held(&shared, &mut stream, &handshake, target, route, client).await? {
+            Intent::Status => return refuse(stream, handshake, STARTING).await.map(|()| Joined::Done),
+            Intent::Login | Intent::Transfer => match held(shared, stream, handshake, target, route, client).await? {
                 Some((route, buffered)) => {
                     replay = buffered;
                     route
                 }
-                None => return Ok(()),
+                None => return Ok(Joined::Done),
             },
             Intent::Other(_) => route,
         }
@@ -499,8 +635,16 @@ async fn player(shared: Arc<Shared>, mut stream: TcpStream, client: SocketAddr) 
         network: route.network.to_string(),
         handshake: handshake.raw.clone(),
     };
+    let mut skipped = false;
     for instance in directory::candidates(&route.instances) {
         let Ok(addr) = instance.endpoint_addr() else { continue };
+        // An instance of a stale route whose connection closed may be gone, as a server that went to sleep: a fresh
+        // route says where to go, without a wait for it.
+        if stale && replay.is_empty() && shared.pool.closed(&addr.id) {
+            debug!(instance = %*instance.id, "skipping an instance of a stale route whose connection closed");
+            skipped = true;
+            continue;
+        }
         match tokio::time::timeout(OPEN_TIMEOUT, shared.pool.open(&addr, &preamble)).await {
             Ok(Ok((mut send, recv))) => {
                 if let Err(error) = send.write_all(&replay).await {
@@ -516,7 +660,7 @@ async fn player(shared: Arc<Shared>, mut stream: TcpStream, client: SocketAddr) 
                 let (spoke, mut spoken) = watch::channel(!replay.is_empty());
                 let (answered, answers) = watch::channel(false);
                 let failed = Arc::new(OnceLock::new());
-                let mut player = Noted::new(&mut stream, Side::Player, spoke, failed.clone());
+                let mut player = Noted::new(stream, Side::Player, spoke, failed.clone());
                 let mut remote = Noted::new(tokio::io::join(recv, send), Side::Instance, answered, failed.clone());
                 let copying = tokio::io::copy_bidirectional(&mut player, &mut remote);
                 tokio::pin!(copying);
@@ -545,9 +689,9 @@ async fn player(shared: Arc<Shared>, mut stream: TcpStream, client: SocketAddr) 
                     answered: *answers.borrow(),
                     failed: failed.get().copied(),
                 };
-                ended(&shared, &handshake, &instance.id, client, opened.elapsed(), join, &copied);
+                ended(shared, handshake, &instance.id, client, opened.elapsed(), join, &copied);
                 copied?;
-                return Ok(());
+                return Ok(Joined::Done);
             }
             Ok(Err(error)) => {
                 if let Some(held) = shared.warnings.allow(&format!("open {}", *instance.id), Instant::now()) {
@@ -561,14 +705,10 @@ async fn player(shared: Arc<Shared>, mut stream: TcpStream, client: SocketAddr) 
             }
         }
     }
-    // The route may name an instance that is gone: the next player asks the API again.
-    shared.routes.forget(target);
-    refuse(
-        stream,
-        &handshake,
-        &format!("No server of {} is reachable right now. Try again in a moment.", *route.network),
-    )
-    .await
+    Ok(Joined::Unreachable {
+        network: route.network.to_string(),
+        skipped,
+    })
 }
 
 /// Holds a join for `target` while an instance starts. Gives the route that places the player and what the client
@@ -624,7 +764,7 @@ async fn held(
             let shared = shared.clone();
             let target = target.clone();
             Box::pin(async move {
-                let route = shared.route(&target).await;
+                let route = shared.route(&target).await.map(|routed| routed.route);
                 if let Err(error) = &route
                     && let Some(held) = shared.warnings.allow("lookup", Instant::now())
                 {
@@ -794,18 +934,18 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Noted<S> {
 
 /// Answers without an instance: "offline" in the server list, a disconnect message for a join. A player
 /// gets as long for it as for the handshake, so a silent one holds nothing for good.
-async fn refuse(mut stream: TcpStream, handshake: &Handshake, message: &str) -> Result<()> {
+async fn refuse(stream: &mut TcpStream, handshake: &Handshake, message: &str) -> Result<()> {
     match handshake.intent {
         Intent::Status => {
             tokio::time::timeout(
                 handshake::TIMEOUT,
-                reply::answer_status(&mut stream, reply::offline_status(handshake.protocol, message)),
+                reply::answer_status(stream, reply::offline_status(handshake.protocol, message)),
             )
             .await
             .context("no status request in time")??;
             Ok(())
         }
-        _ => refuse_join(&mut stream, message).await,
+        _ => refuse_join(stream, message).await,
     }
 }
 
@@ -844,12 +984,42 @@ mod tests {
         let routes = Routes::default();
         let start = Instant::now();
         for n in 0..MAX_ROUTES {
-            routes.put(&format!("n{n}.localhost"), None, start);
+            routes.put(&format!("n{n}.localhost"), None, start, start);
         }
-        routes.put("full.localhost", None, start);
+        routes.put("full.localhost", None, start, start);
         assert!(routes.get("full.localhost").is_none(), "cached past the limit");
-        routes.put("later.localhost", route(true), start + EMPTY_ROUTE_FRESH);
+        routes.put("later.localhost", route(true), start + EMPTY_ROUTE_FRESH, start + EMPTY_ROUTE_FRESH);
         assert_eq!(routes.entries.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_later_answer_stays_and_is_forgotten_only_by_its_own_login() {
+        let routes = Routes::default();
+        let early = Instant::now();
+        let late = early + Duration::from_millis(10);
+        // A wake's answer to a later question, then a renewal's to an earlier one that came after it.
+        routes.put("dev.localhost", route(true), late, late);
+        routes.put("dev.localhost", route(false), early, late + Duration::from_millis(10));
+        assert_eq!(
+            routes.get("dev.localhost").map(|answer| (answer.asked, places(&answer.route))),
+            Some((late, true))
+        );
+        // A login that read the earlier answer does not forget the later one.
+        routes.forget("dev.localhost", early);
+        assert!(routes.get("dev.localhost").is_some());
+        routes.forget("dev.localhost", late);
+        assert!(routes.get("dev.localhost").is_none());
+    }
+
+    #[test]
+    fn an_answer_is_fresh_from_when_it_came() {
+        let routes = Routes::default();
+        // The directory took longer than an empty route stays fresh: the answer is fresh all the same once it came.
+        let asked = Instant::now() - EMPTY_ROUTE_FRESH * 2;
+        routes.put("dev.localhost", route(false), asked, Instant::now());
+        let answer = routes.get("dev.localhost").unwrap();
+        assert_eq!(answer.asked, asked);
+        assert!(answer.answered.elapsed() < EMPTY_ROUTE_FRESH);
     }
 
     #[test]
@@ -857,12 +1027,12 @@ mod tests {
         let routes = Routes::default();
         let start = Instant::now();
         for n in 0..MAX_ROUTES {
-            routes.put(&format!("n{n}.localhost"), route(true), start);
+            routes.put(&format!("n{n}.localhost"), route(true), start, start);
         }
-        routes.put("new.localhost", route(true), start + ROUTE_IDLE / 2);
+        routes.put("new.localhost", route(true), start + ROUTE_IDLE / 2, start + ROUTE_IDLE / 2);
         assert!(routes.get("new.localhost").is_none(), "pushed out a route in use");
         assert_eq!(routes.entries.lock().unwrap().len(), MAX_ROUTES);
-        routes.put("new.localhost", route(true), start + ROUTE_IDLE);
+        routes.put("new.localhost", route(true), start + ROUTE_IDLE, start + ROUTE_IDLE);
         assert_eq!(routes.entries.lock().unwrap().len(), 1);
     }
 

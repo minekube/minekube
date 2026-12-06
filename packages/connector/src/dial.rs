@@ -175,6 +175,15 @@ impl Pool {
         Err(last.expect("tried at least once"))
     }
 
+    /// Whether the last connection to `id` is known to be closed: the peer closed it, as a server that stops does,
+    /// or it broke. A peer the pool never reached, or one being dialed, is not known to be gone.
+    pub fn closed(&self, id: &EndpointId) -> bool {
+        let Some(slot) = self.peers.lock().expect("pool lock").get(id).cloned() else {
+            return false;
+        };
+        matches!(&*slot.lock().expect("slot lock"), State::Open { connection, .. } if connection.close_reason().is_some())
+    }
+
     /// Connections currently open, for status and measurements.
     pub fn open_connections(&self) -> usize {
         self.peers

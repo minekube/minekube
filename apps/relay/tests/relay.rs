@@ -66,6 +66,9 @@ async fn setup_with(name: &str, holding: Holding) -> Setup {
         recorded: directory.clone(),
         asleep: AtomicBool::new(false),
         wakes: AtomicUsize::new(0),
+        failing: AtomicBool::new(false),
+        lookups: AtomicUsize::new(0),
+        slow: AtomicBool::new(false),
     });
     let relay = start_relay_with(waking.clone(), relay_listen, relay_key.clone(), holding).await;
     let bridge = Arc::new(Bridge::default());
@@ -99,16 +102,30 @@ async fn setup_with(name: &str, holding: Holding) -> Setup {
 }
 
 /// The relay's directory: the recorded one, which also counts the lookups that ask to wake an instance and, while
-/// the network's instance is `asleep`, starts it on the first, as the API does, taking a moment to answer them.
+/// the network's instance is `asleep`, starts it on the first, as the API does, taking a moment to answer them. While
+/// `failing`, it answers no route, as an API that is down. It counts the other lookups too, and while `slow` takes a
+/// moment to answer them as well.
 struct Waking {
     recorded: Arc<RwLock<Recorded>>,
     asleep: AtomicBool,
     wakes: AtomicUsize,
+    failing: AtomicBool,
+    lookups: AtomicUsize,
+    slow: AtomicBool,
 }
 
 impl Directory for Waking {
     fn route<'a>(&'a self, host: &'a str, wake: bool) -> BoxFuture<'a, anyhow::Result<Option<Route>>> {
         Box::pin(async move {
+            if self.failing.load(Ordering::SeqCst) {
+                anyhow::bail!("the API is down");
+            }
+            if !wake {
+                self.lookups.fetch_add(1, Ordering::SeqCst);
+                if self.slow.load(Ordering::SeqCst) {
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                }
+            }
             if wake {
                 self.wakes.fetch_add(1, Ordering::SeqCst);
                 if self.asleep.swap(false, Ordering::SeqCst) {
@@ -706,6 +723,134 @@ async fn a_login_that_finds_no_instance_wakes_one_and_waits_for_it() {
     let (again, _, _) = join_held(relay, start.clone()).await;
     assert_eq!(again.raw.as_ref(), start.as_slice());
     assert_eq!(setup.waking.wakes.load(Ordering::SeqCst), 1);
+    setup.relay.take().unwrap().stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_login_after_the_instance_went_to_sleep_wakes_it_and_waits_for_it() {
+    let mut setup = setup("stale-wake").await;
+    let relay = setup.relay.as_ref().unwrap().listen;
+    // A player joins and leaves: the relay keeps the route, and a connection to the instance.
+    let start = login_start("Steve");
+    let (echo, _, _) = tokio::time::timeout(Duration::from_secs(15), join_held(relay, start.clone()))
+        .await
+        .expect("joined in time");
+    assert_eq!(echo.raw.as_ref(), start.as_slice());
+    let _ = setup.handshakes.recv().await;
+
+    // The instance goes to sleep: its server stops, and the API says a login would wake it. The relay's route, older
+    // than a second by the next login, still names the instance.
+    setup.connector.stop().await;
+    asleep(&setup);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+
+    // The next login is held while the instance wakes, rather than told it cannot reach it. The relay saw the
+    // instance's connection close, so it asks to wake it at once, rather than after a wait to reach it.
+    let player = tokio::spawn(join_held(relay, start.clone()));
+    let asked = Instant::now();
+    while setup.waking.wakes.load(Ordering::SeqCst) == 0 && asked.elapsed() < Duration::from_secs(2) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(setup.waking.wakes.load(Ordering::SeqCst), 1, "no wake within 2 s");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!player.is_finished(), "the login was answered rather than held while the instance woke");
+    assert_eq!(setup.waking.wakes.load(Ordering::SeqCst), 1);
+
+    // The instance starts again with its key, as a server on its volume does, and takes the held player.
+    let bridge = Arc::new(Bridge::default());
+    bridge.server.set(*setup.bridge.server.get().unwrap()).unwrap();
+    let connector = start_connector(bridge.clone(), &setup.scratch, "paper", setup.relay.as_ref().unwrap(), setup.directory.clone()).await;
+    bridge.connector.set(connector.clone()).map_err(|_| ()).unwrap();
+    {
+        let mut recorded = setup.directory.write().unwrap();
+        let route = recorded.routes.get_mut("dev").unwrap();
+        route.instances = vec![instance(&connector, &[("stage", "lobby")])];
+        route.starting = None;
+    }
+    let (echo, _, _) = tokio::time::timeout(Duration::from_secs(15), player).await.expect("joined in time").unwrap();
+    assert_eq!(echo.raw.as_ref(), start.as_slice());
+    connector.stop().await;
+    setup.relay.take().unwrap().stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn logins_at_once_after_the_instance_went_to_sleep_ask_the_api_again_once() {
+    let mut setup = setup("stale-many").await;
+    let relay = setup.relay.as_ref().unwrap().listen;
+    let start = login_start("Steve");
+    let (echo, _, _) = tokio::time::timeout(Duration::from_secs(15), join_held(relay, start.clone()))
+        .await
+        .expect("joined in time");
+    assert_eq!(echo.raw.as_ref(), start.as_slice());
+    let _ = setup.handshakes.recv().await;
+
+    // The instance goes to sleep, and the API takes a moment for every route, so the renewal of the relay's stale one
+    // is still out when the logins come.
+    setup.connector.stop().await;
+    asleep(&setup);
+    setup.waking.slow.store(true, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    setup.waking.lookups.store(0, Ordering::SeqCst);
+
+    // Five logins at once find the instance gone: one renewal and one fresh lookup for them all, then one wake.
+    let players: Vec<_> = (0..5).map(|_| tokio::spawn(join_held(relay, start.clone()))).collect();
+    let asked = Instant::now();
+    while setup.waking.wakes.load(Ordering::SeqCst) == 0 && asked.elapsed() < Duration::from_secs(3) {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(setup.waking.lookups.load(Ordering::SeqCst), 2, "lookups before the wake");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(setup.waking.wakes.load(Ordering::SeqCst), 1);
+
+    // The instance starts again with its key and takes them all.
+    let bridge = Arc::new(Bridge::default());
+    bridge.server.set(*setup.bridge.server.get().unwrap()).unwrap();
+    let connector = start_connector(bridge.clone(), &setup.scratch, "paper", setup.relay.as_ref().unwrap(), setup.directory.clone()).await;
+    bridge.connector.set(connector.clone()).map_err(|_| ()).unwrap();
+    {
+        let mut recorded = setup.directory.write().unwrap();
+        let route = recorded.routes.get_mut("dev").unwrap();
+        route.instances = vec![instance(&connector, &[("stage", "lobby")])];
+        route.starting = None;
+    }
+    for player in players {
+        let (echo, _, _) = tokio::time::timeout(Duration::from_secs(15), player).await.expect("joined in time").unwrap();
+        assert_eq!(echo.raw.as_ref(), start.as_slice());
+    }
+    connector.stop().await;
+    setup.relay.take().unwrap().stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_login_reaches_an_instance_that_restarted_with_its_key_while_the_api_is_down() {
+    let mut setup = setup("stale-outage").await;
+    let relay = setup.relay.as_ref().unwrap().listen;
+    let start = login_start("Steve");
+    let (echo, _, _) = tokio::time::timeout(Duration::from_secs(15), join_held(relay, start.clone()))
+        .await
+        .expect("joined in time");
+    assert_eq!(echo.raw.as_ref(), start.as_slice());
+    let _ = setup.handshakes.recv().await;
+
+    // The instance restarts with the same key, which closes the relay's connection to it, and the API goes down. The
+    // relay's route, older than a second by the next login, is all it knows.
+    setup.connector.stop().await;
+    let bridge = Arc::new(Bridge::default());
+    bridge.server.set(*setup.bridge.server.get().unwrap()).unwrap();
+    let connector = start_connector(bridge.clone(), &setup.scratch, "paper", setup.relay.as_ref().unwrap(), setup.directory.clone()).await;
+    bridge.connector.set(connector.clone()).map_err(|_| ()).unwrap();
+    assert_eq!(connector.id(), setup.connector.id());
+    setup.waking.failing.store(true, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+
+    // The next login gets in along the route it has, and the one after it too.
+    for _ in 0..2 {
+        let (echo, _, _) = tokio::time::timeout(Duration::from_secs(15), join_held(relay, start.clone()))
+            .await
+            .expect("joined in time");
+        assert_eq!(echo.raw.as_ref(), start.as_slice());
+    }
+    connector.stop().await;
     setup.relay.take().unwrap().stop().await;
 }
 
