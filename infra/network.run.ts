@@ -12,7 +12,8 @@ const zone = "minekube.net";
 
 /** Where a stage's networks are reached, `<network>.<domain>`. */
 const domainOf = (stage: string) => {
-  if (stage === "prod") return zone;
+  // *.minekube.net and *.play.minekube.net are Minekube Connect's; Minekube networks live under g.minekube.net.
+  if (stage === "prod") return `g.${zone}`;
   if (stage === "staging") return `staging.${zone}`;
   throw new Error(`No stage "${stage}": deploy staging or prod. Locally the registry runs from apps/registry.`);
 };
