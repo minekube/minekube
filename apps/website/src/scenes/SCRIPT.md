@@ -35,7 +35,7 @@ a player between servers by their labels without dropping them.
   it; the text after it names what changed.
 - Every line on screen is what the product prints, in the form it prints it:
   `mk dev`'s install line, `[games] Reloaded my-game (<revision>)`, `bun test`'s
-  report, `mk instances`' columns, the lobby bundle's chat lines.
+  report, `mk instances list`' columns, the lobby bundle's chat lines.
 - Honest about the edges: a new revision starts with a fresh Model, so the
   scores start over, and the scenes show it.
 
@@ -108,7 +108,7 @@ times.
 ### 4. Routed by labels (`RouteScene`, content `route.ts`)
 
 - Where: Labels and selectors.
-- On screen: a terminal with `mk instances --network dev` (the proxy, the lobby
+- On screen: a terminal with `mk instances list --network dev` (the proxy, the lobby
   with `stage=lobby`, the arena with `game=arena`) beside the dev network:
   Sam's connection comes in at the relay, through the proxy, to the arena.
   Sam types `/lobby`: `Sending you to the lobby.`, the `stage=lobby` selector

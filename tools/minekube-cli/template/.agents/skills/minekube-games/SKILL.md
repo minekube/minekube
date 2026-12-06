@@ -15,13 +15,13 @@ Your game is TypeScript and Effect UI that runs inside a Paper server. The Minek
 - **No plugin code.** If something cannot be done through the server's API from TypeScript, name the missing capability and report it to Minekube instead of working around it.
 - **One dev server.** Reuse the running one; your game reloads on save.
 - **Config, CLI or API, the same thing.** Whatever you do with `mk` is a call to the Minekube API, and what belongs to the project is declared in `vite.config.ts` (bundles, platform versions, targets, `api`, `dev.join`). Prefer the config for what should stay true; use `mk` or the API for one-off actions.
-- **Local first.** `mk dev` talks to no Minekube API, and every deploy command goes to the Minekube API on this machine (`mk api`) unless `api` in `vite.config.ts`, `MINEKUBE_API` or `--api` names another. Try a deploy against the local registry before pointing it at Minekube's.
+- **Local first.** `mk dev` talks to a Minekube API only for the fixed `instances` of `vite.config.ts` (the local one, unless `dev.join` names a network), and every deploy command goes to the Minekube API on this machine (`mk api`) unless `api` in `vite.config.ts`, `MINEKUBE_API` or `--api` names another. Try a deploy against the local registry before pointing it at Minekube's.
 
 ## Your project
 
 | Path | Holds |
 |---|---|
-| `vite.config.ts` | `minekube({ bundles, paper, velocity, targets })`: the bundles the project builds (name, platform, entry), the Paper and Velocity versions they are built for (`paper: { version: "26.3" }`), and where `mk deploy` sends them ([deploying](references/deploy.md)) |
+| `vite.config.ts` | `minekube({ bundles, paper, velocity, instances, targets })`: the bundles the project builds (name, platform, entry), the Paper and Velocity versions they are built for (`paper: { version: "26.3" }`), the network's fixed servers ([managed instances](references/instances.md)), and where `mk deploy` sends them ([deploying](references/deploy.md)) |
 | `src/<Name>.ts` | the rules: `Component.define(...).logic(...)` and the Command declarations |
 | `src/game.ts` | the server half: Paper events to messages, Command implementations, `export default Paper.make(...)` |
 | `src/<Name>.test.ts` | Stories and recording replays |
@@ -48,4 +48,5 @@ Your game is TypeScript and Effect UI that runs inside a Paper server. The Minek
 - [references/proxy-bundles.md](references/proxy-bundles.md): proxy bundles: the dev network (`mk server --network`) and its ports, how a save swaps the bundle, `Velocity.command`, `Velocity.event` and its `result`, threads.
 - [references/minestom.md](references/minestom.md): games on Minestom: the project, worlds as the game's own Instances, the SDK, threads, collections and constants, running it.
 - [references/deploy.md](references/deploy.md): `vite.config.ts`, `mk build`, and deploying to a network: `mk deploy`, versions, deployments, rollback, against the local Minekube API first.
+- [references/instances.md](references/instances.md): servers on demand: `Instance.define`, `Instances` (ensure, ready, watch, stop), fixed instances in `vite.config.ts`, refusals, `mk instances` and `mk hosts`.
 - [references/production.md](references/production.md): running the game on a real server: an Akua cluster, the `akua-paper-server/` Package as the starting point, making it yours, and where the game's bundle goes.

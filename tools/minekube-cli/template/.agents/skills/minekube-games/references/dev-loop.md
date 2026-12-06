@@ -4,7 +4,7 @@
 |---|---|
 | `mk types` | Generates `types/paper` and `types/velocity` for the versions `vite.config.ts` names (`paper.version`, `velocity.version`), from those builds' jars, without a server. Cached in `~/.minekube` per build. |
 | `mk server [--accept-eula]` | Runs the local Paper dev server, on the Paper version the project names when started in its folder, on port 25569 (flat creative world, offline mode) with the Minekube runtime and the Effect UI devtools on port 4774. `--accept-eula` accepts the Minecraft EULA when the server is created; ask the user before passing it. |
-| `mk dev .` (or `bun run dev`) | Runs `mk types`, then builds every bundle `vite.config.ts` names, installs each where its platform runs (a `paper` bundle on the dev server as `<name>.js`), and builds and installs again on every save of a file a bundle imports. Talks to no Minekube API. |
+| `mk dev .` (or `bun run dev`) | Runs `mk types`, then builds every bundle `vite.config.ts` names, installs each where its platform runs (a `paper` bundle on the dev server as `<name>.js`), and builds and installs again on every save of a file a bundle imports. Talks to a Minekube API only to ensure the fixed `instances` of `vite.config.ts`, and only warns when it cannot. |
 | `mk build .` (or `bun run build`, or `vite build`) | Builds the bundles into `dist/` with `dist/minekube.json`, which names each with its platform, platform version and SHA-256. `mk deploy` uploads that ([deploying](deploy.md)). |
 | `mk check` | Runs the project's `check` script. |
 

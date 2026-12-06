@@ -1,7 +1,7 @@
 ---
 title: Vite plugin and configuration
 type: reference
-description: A project declares its bundles, the Paper and Velocity versions they are built for, and its deploy targets in vite.config.ts with the minekube() plugin. One core serves vite and mk - vite build writes dist/ with minekube.json, vite dev installs on every save, and mk deploy uploads dist/.
+description: A project declares its bundles, the Paper and Velocity versions they are built for, its network's fixed instances and its deploy targets in vite.config.ts with the minekube() plugin. One core serves vite and mk - vite build writes dist/ with minekube.json, vite dev installs on every save, and mk deploy uploads dist/.
 ---
 
 A Minekube project is a Vite project, as a Cloudflare Workers project is with its Vite plugin. `vite.config.ts` says what the project builds and where it goes. `mk init` writes one for you.
@@ -38,6 +38,7 @@ export default defineConfig({
 | `paper` | With a `paper` bundle | The [Paper version](/games/concepts/platform-version) the project's games are built for: `{ version: "26.3" }`, the Minecraft version as PaperMC names it, and `build` to pin one build of it (`build: 273`); without it the newest stable build. `mk types` generates `types/paper` for it, `mk server` runs it, and `dist/minekube.json` records it. |
 | `paper.plugins`, `velocity.plugins` | No | The APIs of other plugins on the server the bundles call, typed with the platform: Maven artifacts, `"net.luckperms:api:5.5"` from Maven Central or `{ maven, repository }`. See [Other plugins' APIs](/games/write/paper-api#other-plugins-apis). |
 | `velocity` | With a `velocity` bundle | The Velocity version the proxy bundles are built for, the same way: `{ version: "4.3.1" }`. |
+| `instances` | No | The network's [fixed instances](#fixed-instances) by name, such as a lobby: servers the network runs for you, which `mk deploy` and `mk dev` ensure. |
 | `targets` | No | Where `mk deploy` goes, by name, like Wrangler's environments. With one target, `mk deploy` needs no argument. |
 | `targets.<name>.network` | Yes | The network's name, as `mk network create` made it. |
 | `targets.<name>.selector` | Yes | The servers the target runs on: `"*"` for every server of the network, or a [label selector](/networks/labels#selectors) such as `channel=canary`. |
@@ -55,6 +56,42 @@ export default defineConfig({
 minekube() in vite.config.ts: bundles.arena.platform: Expected "paper" | "velocity" | "client"
 targets.prod.selector: Missing key
 ```
+
+### Fixed instances
+
+A fixed instance is a server that is always there, like a lobby or an SMP world, which the network runs on a host it was granted. Rounds and matches are no fixed instances: code starts them, see [Start servers from code](/games/write/instances).
+
+```ts title="vite.config.ts"
+minekube({
+  bundles: { lobby: { platform: "paper", entry: "src/lobby.ts" } },
+  paper: { version: "26.3" },
+  instances: {
+    lobby: { platform: "paper", resources: { memoryMiB: 2048 }, labels: { "minekube.com/entry": "true", stage: "lobby" } },
+    smp: { platform: "paper", resources: { memoryMiB: 4096 }, volumes: { "/data": { name: "world", sizeMiB: 10240 } }, wake: "manual" },
+  },
+  targets: { prod: { network: "play", selector: "*" } },
+});
+```
+
+| Field | Required | What it is |
+| --- | --- | --- |
+| `instances.<name>` | | The instance's name, a DNS label: lowercase letters, digits and `-`, at most 63. Players reach it at `<name>.<network>.<domain>`. |
+| `platform` | Yes | `paper` or `minestom`. |
+| `version` | No | The platform version, by default the one the project names (`paper.version`, `minestom.version`). |
+| `resources.memoryMiB` | Yes | Memory in MiB, 256 to 65536: the server's limit, and what counts against the network's grant. |
+| `resources.cpuMilli` | No | CPU in thousandths of a core. |
+| `volumes` | No | Named volumes by mount path, at `/data` or under it, at most 4: `{ "/data": { name: "world", sizeMiB: 10240 } }`. They keep the world across stops and new specs. |
+| `class` | No | A class the network's host offers, like a storage class. |
+| `startWithin` | No | Seconds from a start until it is ready, else it failed. Default 300. |
+| `labels` | No | Its labels, which pick the bundles it runs. `minekube.com/entry: "true"` makes it where players land. |
+| `wake` | No | `onRoute` (default): a player's login starts it when it is stopped. `manual`: only `mk instances start` does. |
+
+- **`mk deploy` ensures them first,** in the target's network, before it uploads: a refusal leaves the deployment as it was. `mk dev` ensures them in the network `dev.join` names, at the API `mk server` joins it at (`MINEKUBE_API`, else `api`), else in the dev network on your machine, and only warns when it cannot.
+- **Each is created stopped.** The first player who joins starts it.
+- **A changed spec replaces it:** a new generation of the server, with the same volumes. While players are on it, that is refused with `Occupied`; `--replace-instances` replaces it anyway and disconnects them. Changed labels or `wake` apply in place.
+- **An instance you remove stays.** `mk deploy` names it; `mk instances delete <name>` deletes it.
+- **An instance that code made keeps its name.** If a game made an instance of the same name with `Instance.define`, `mk deploy` refuses to replace it. Rename the fixed instance, or delete the other one.
+- **The network needs a host.** Without one, `mk deploy` fails with `<network> has no host for instances yet`. An admin grants one with `mk hosts grant`; on your machine `mk` is that admin.
 
 ### Planned fields
 
@@ -82,7 +119,7 @@ mk dev .
 
 `mk dev` is `vite dev`, after `mk types`: it generates the Paper and Velocity types of the versions the project names into `types/`, then builds every bundle, and builds again on every save of a file a bundle imports. Each build goes where its platform runs on your machine: a Paper bundle onto the dev server (`mk server`), a Velocity bundle onto the dev network's proxy (`mk server --network`), a client bundle into the clients of the daemon (`mk daemon`). The runtimes swap it in while players stay connected. Dev builds go to `.minekube/dev`, so `dist/` keeps what the last `mk build` made. `vite dev` alone does not generate types, since that takes the Java `mk` manages; it says when `types/` or the dev server are not the version the project names.
 
-`mk dev` and `vite dev` talk to no Minekube API. Only `dev.join` opts in to a real network.
+`mk dev` talks to a Minekube API only to ensure the project's [fixed instances](#fixed-instances): in the network `dev.join` names, else in the dev network at the API on your machine. `vite dev` talks to none. Only `dev.join` opts in to a real network.
 
 ## Next to a Worker
 
@@ -117,7 +154,7 @@ The [friends example](https://github.com/minekube/minekube/tree/main/examples/fr
 | Command | Does | Like |
 | --- | --- | --- |
 | `mk types` | Generates `types/` for the platform versions the project names | `wrangler types` |
-| `mk deploy [target]` | Builds, uploads `dist/` as a version, deploys it to the target | `wrangler deploy` |
+| `mk deploy [target]` | Builds, ensures the fixed instances, uploads `dist/` as a version, deploys it to the target | `wrangler deploy` |
 | `mk versions upload` | Builds and uploads without deploying | `wrangler versions upload` |
 | `mk versions deploy <id> --target <name>` | Deploys an uploaded version | `wrangler versions deploy` |
 | `mk versions list` | The 50 newest versions, and where each runs | `wrangler versions list` |
@@ -135,3 +172,4 @@ Each command is a call to the Minekube API, the same on your machine as on Minek
 - [Change the platform version](/games/configuration/platform-version): move a project to another Paper or Velocity version.
 - [Controlled updates](/deployments/controlled-updates): waves, and games that hold an update until a round ends.
 - [Hostnames and custom domains](/deployments/hostnames): the planned `hostnames` and `domains` of a target.
+- [Start servers from code](/games/write/instances): rounds and matches as managed instances, with `Instance.define`.

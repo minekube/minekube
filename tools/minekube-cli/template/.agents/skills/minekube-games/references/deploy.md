@@ -29,6 +29,7 @@ export default defineConfig({
 | `bundles.<name>` | One bundle: `platform` is `paper`, `velocity` or `client`; `entry` is the module whose default export is the bundle. `<name>` is its file on a server (`<name>.js`): lowercase letters, digits, `-`, `_`; not `client` or `ssr`. |
 | `paper`, `velocity` | The platform version the project's bundles of that platform are built for, required when it has one: `{ version: "26.3" }` as PaperMC names it, optional `build: 273` to pin a build, optional `plugins: ["net.luckperms:api:5.5"]` to type other plugins' APIs ([Paper API](paper-api.md)). `mk types` generates `types/` for it, `mk server` runs it, `dist/minekube.json` records it. One per platform, not per bundle. |
 | `targets.<name>` | Where `mk deploy` goes: a `network` and a required `selector`, `"*"` for every server of it or a label selector like `channel=canary`. `strictVersions: true` refuses to deploy while a server it picks runs another platform version. |
+| `instances.<name>` | A fixed server the network runs, like a lobby: `platform`, `resources.memoryMiB`, optional `version`, `volumes`, `labels`, `wake`. `mk deploy` and `mk dev` ensure them, created stopped ([managed instances](instances.md)). |
 | `api` | The Minekube API's URL. Default: the local one, `http://localhost:4776` (`mk api`). `MINEKUBE_API` and `--api` go before it. |
 | `dev.join` | A network the dev server joins when `mk server` starts in this folder, as `mk server --join` does. Without it everything stays on this machine. |
 
@@ -39,7 +40,7 @@ export default defineConfig({
 | Command | Does |
 |---|---|
 | `mk build .` | `vite build`: `dist/<name>.js` per bundle and `dist/minekube.json` with each bundle's platform, platform version and SHA-256. |
-| `mk deploy [target]` | Builds, uploads what `dist/` holds as a version, and deploys it to the target (not needed with one target). Lists the target's servers that run another platform version than the bundles are built for, and deploys anyway; `--strict-versions` refuses instead. |
+| `mk deploy [target]` | Builds, ensures the fixed `instances` in the target's network (a changed one with players on is refused with `Occupied` unless `--replace-instances`), uploads what `dist/` holds as a version, and deploys it to the target (not needed with one target). Lists the target's servers that run another platform version than the bundles are built for, and deploys anyway; `--strict-versions` refuses instead. |
 | `mk versions upload` | Builds and uploads a version without deploying it. |
 | `mk versions list` | The 50 newest versions of the targets' networks and the selectors that run each; `--full` prints whole ids. |
 | `mk versions deploy <id> --target <name>` | Deploys an uploaded version; the 12-character id `mk` prints is enough. |

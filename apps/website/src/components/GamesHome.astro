@@ -23,7 +23,7 @@ const networkSteps: Line[] = [
   ['mk server', ' --network --accept-eula'],
   ['mk dev', ' .'],
   ['# instances by label, as kubectl -l'],
-  ['mk instances', ' --network dev -l stage=lobby'],
+  ['mk instances list', ' --network dev -l stage=lobby'],
 ]
 const [swap, types, replay, ...compact] = features.cards
 ---

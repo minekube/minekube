@@ -1,6 +1,6 @@
 // Routed by labels (SCRIPT.md, scene 4): the dev network of `mk server --network`, with the template's lobby
 // bundle. The chat lines are the lobby bundle's own (template proxy/Lobby.ts, checked by the lobby
-// example's end-to-end test), and `mk instances` prints its columns as tools/minekube-cli/minekube-api.ts does.
+// example's end-to-end test), and `mk instances` prints its columns as tools/minekube-cli/instances.ts does.
 
 export const route = {
   player: 'sam',
@@ -12,7 +12,7 @@ export const route = {
     {name: 'arena', selector: 'game=arena'},
   ],
   /** Paper instances only: their system labels are the platform and its Minecraft version. */
-  list: 'mk instances --network dev -l minekube.com/platform=paper',
+  list: 'mk instances list --network dev -l minekube.com/platform=paper',
   instances: (lobby: number, arena: number) => [
     `8b41e0c7a9f2  online   ${`${lobby}/20`.padEnd(7)}  minekube.com/platform=paper,minekube.com/version=26.3,stage=lobby`,
     `c07d5e93b1a8  online   ${`${arena}/20`.padEnd(7)}  game=arena,minekube.com/platform=paper,minekube.com/version=26.3`,

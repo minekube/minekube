@@ -1,7 +1,7 @@
 ---
 title: Labels and selectors
 type: concept
-description: How a Minekube network picks its servers - labels on every instance, Kubernetes-style label selectors in text and Schema form, system labels, how Velocity finds its backends by selector, and mk instances and mk claim.
+description: How a Minekube network picks its servers - labels on every instance, Kubernetes-style label selectors in text and Schema form, system labels, how Velocity finds its backends by selector, and mk instances list and mk claim.
 ---
 
 import RouteScene from '../../../components/scenes/RouteScene.astro'
@@ -96,12 +96,12 @@ and each Paper server's `plugins/Minekube/connector.json`, here the lobby's:
 
 ## List instances
 
-`mk instances` lists a network's instances with their labels, players and whether they are online. `-l` takes a selector, as `kubectl -l` does:
+`mk instances list` lists a network's instances with their labels, players and whether they are online. `-l` takes a selector, as `kubectl -l` does:
 
 ```sh
-mk instances --network dev
-mk instances --network dev -l stage=lobby
-mk instances --network dev -l 'minekube.com/platform=paper,game in (arena,duels)'
+mk instances list --network dev
+mk instances list --network dev -l stage=lobby
+mk instances list --network dev -l 'minekube.com/platform=paper,game in (arena,duels)'
 ```
 
 Each line shows the start of the instance's id, `online` or `offline`, players and slots, and its labels. Quote a selector with spaces or parentheses for your shell.

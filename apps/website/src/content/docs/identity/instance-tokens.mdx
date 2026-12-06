@@ -11,7 +11,7 @@ This page describes networks in the Minekube plugin, the next generation of Conn
 Code outside your servers, such as friends, parties, matchmaking or a shop, runs best as your own backend, for example a [Cloudflare Worker](https://developers.cloudflare.com/workers/) with Durable Objects. When a server calls it, the backend has to know who calls. Every server in a network has an [instance key](/identity/instances#the-key-is-the-identity), and every network is an [OpenID Connect issuer](/relays/connectivity#every-network-is-an-openid-connect-issuer) that publishes the keys of its members. So a bundle can show a token signed with its server's key, and your backend checks it with any JWT library:
 
 - **No secret in the bundle.** The key stays in the connector, in the server's process; the bundle only gets a token that expires in 5 minutes.
-- **Nothing to register.** The backend trusts the network's issuer, so a new server works as soon as it is in the network, and a server that left or that you removed (`mk instances remove`) stops working once the backend reads the key set again ([how soon](#when-a-server-leaves)).
+- **Nothing to register.** The backend trusts the network's issuer, so a new server works as soon as it is in the network, and a server that left or that you removed (`mk instances delete`) stops working once the backend reads the key set again ([how soon](#when-a-server-leaves)).
 - **The same locally.** Against your local Minekube API (`mk api`, `mk server --network`), the issuer is local too, and the backend verifies the same way.
 
 ## Before you start
@@ -85,7 +85,7 @@ Keep the issuer, the audience and the algorithm fixed in the backend's configura
 
 ## When a server leaves
 
-A server is out of the network's key set as soon as it moves to another network, you remove it (`mk instances remove <id> --network <network>`), or you remove the trust rule that let it in (`mk trust remove`). Your backend notices when it reads the key set again:
+A server is out of the network's key set as soon as it moves to another network, you remove it (`mk instances delete <id> --network <network>`), or you remove the trust rule that let it in (`mk trust remove`). Your backend notices when it reads the key set again:
 
 - **New tokens:** `createRemoteJWKSet` keeps the key set for `cacheMaxAge` (10 minutes unless you set it; a minute above) and reads it again earlier only for a key it does not know, such as a server that just joined. Until then the removed server's tokens still verify.
 - **Open connections:** a connection verified before stays open until you close it. Close it 5 minutes after the token was made at the latest (`iat` plus 5 minutes, or `exp` if that is earlier), and the server has to connect again with a new token.
@@ -110,7 +110,7 @@ Decide what a server may do by its instance ID, the `sub` the backend just verif
 
 ```ts
 // ADMINS: the instance IDs of the servers that may moderate, comma-separated. A server's ID is the `sub` of its
-// token, which the backend may log for you on its first connection; `mk instances` shows how each starts.
+// token, which the backend may log for you on its first connection; `mk instances list` shows how each starts.
 const admins = new Set(env.ADMINS.split(","));
 
 const mayModerate = (caller: { readonly instance: string }) => admins.has(caller.instance);

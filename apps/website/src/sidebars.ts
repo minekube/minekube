@@ -153,6 +153,7 @@ const games = [
       {label: 'Paper from TypeScript', link: '/games/write/paper-api'},
       {label: 'Games on Minestom', link: '/games/write/minestom', badge: preview},
       {label: 'Proxy bundles', link: '/games/write/proxy-bundles'},
+      {label: 'Start servers from code', link: '/games/write/instances', badge: preview},
     ],
   },
   {

@@ -25,6 +25,11 @@ Games on Paper. Import in `src/game.ts` and the files it uses.
 | | `fromJava`, `toJava` | Convert between Java values and their data form in messages. |
 | | `Jvm` | Java calls with checked exceptions as typed failures (`Jvm.attempt`), and Java resources closed with the scope (`Jvm.acquire`). |
 | | `Instance.token({ audience })` | A short-lived JWT signed with the server's instance key and issued by its network, for a backend to verify. Fails with `Instance.NoNetwork` on a server in no network, and with `Instance.TokenFailed` for a blank audience, one at the Minekube API itself, or `minekube`. See [Authenticate servers to your backend](/identity/instance-tokens). |
+| | `Instance.network` | The network the server is in now, read from its connector on each call. Fails with `Instance.NoNetwork` while it is in none. |
+| | `Instance.self` | Which managed instance the server is: `name`, `generation`, and the kind and input it was ensured with. Fails with `Instance.NotManaged` on a server that joined its network itself, and with `Instance.SelfUnknown` when its connector has not heard from the API within 10 seconds. |
+| | `Instance.define(definition, { input, spec, labels? })` | A kind of managed instance: `ensure(name, input, overrides?)` starts one with its input checked by the `input` schema, and `input` reads it back on that server, failing with `Instance.WrongDefinition` or `Instance.InvalidInput`. See [Start servers from code](/games/write/instances). |
+| | `Instance.apiRequest({ method, path, body? })` | A request for the network's instances at the Minekube API, signed by the connector with the server's key. Answers the status, the body and `retryAfter` when the API named one. Interrupting it ends the request. Fails with `Instance.NoNetwork`, `Instance.ApiRefused` for a path outside the server's network or more than 16 requests in flight (8 long-polls), and `Instance.ApiUnreachable`. `Instances` is built on it. |
+| | `Instances` | The network's instances as a service: `ensure`, `get`, `list`, `set` (compare-and-set with `ifRevision`), `delete`, `watch` (one instance by name, or a selector's list), `ready`. `Instances.layerSelf` reaches the API through the server's own connector, so a bundle needs no token. See [Start servers from code](/games/write/instances#watch-stop-and-delete). |
 | `@minekube/paper/prelude` | | Web globals for the bundle: timers on server ticks, `fetch`, `WebSocket`, `URL`, `AbortController`, `TextEncoder`, `console` and more. |
 | `@minekube/paper/testing` | `decodeRecording(text)` | Decodes a recording file into its entries, for replay in `bun test`. |
 
@@ -44,7 +49,7 @@ Games on Minestom. Import in `minestom/game.ts` and the files it uses; see [Game
 | | `Minestom.register(command)` | Registers any Minestom `Command` while the scope is open. |
 | | `Minestom.future(value)` | A Java `CompletableFuture` as an Effect. |
 | | `MinestomServer` | The service with `process` (Minestom's `ServerProcess`) and `host`. |
-| | `fromJava`, `toJava`, `Jvm`, `Instance` | As in `@minekube/paper`. |
+| | `fromJava`, `toJava`, `Jvm`, `Instance`, `Instances` | As in `@minekube/paper`. |
 | `@minekube/minestom/prelude`, `/testing` | | As in `@minekube/paper`. |
 
 Minestom's types come from `@minekube/minestom-types`, which the CLI generates.
@@ -70,13 +75,16 @@ The Velocity API's types come from `@minekube/velocity-types`, written by the de
 
 ## @minekube/network
 
-A network as the registry has it, and the Minekube API. The CLI, the Vite plugin and the API use it; a bundle rarely does.
+A network as the registry has it, and the Minekube API. The CLI, the Vite plugin and the API use it; a bundle uses `Instances`, which `@minekube/paper` and `@minekube/minestom` re-export.
 
 | Entry point | Export | What |
 | --- | --- | --- |
 | `@minekube/network/LabelSelector` | `parse`, `format`, `matches`, `FromString`, `Labels`, `LabelSelector`, `InvalidSelector` | Label selectors as in Kubernetes. See [Labels and selectors](/networks/labels). |
 | `@minekube/network/Registry` | | The messages between connectors, relays and the Minekube API, as Effect Schemas. |
 | `@minekube/network/MinekubeApi` | | The Minekube API, an Effect `HttpApi`. |
+| `@minekube/network/Instances` | `Spec`, `EnsureRequest`, `Change`, `Managed`, `InstanceRecord`, `InstanceList`, `Grant`, refusals (`NoHost`, `OverQuota`, `Occupied`, `Conflict`, `Unsupported`) | A network's managed instances as Effect Schemas, and the API's instances endpoints. |
+| `@minekube/network/InstancesClient` | `Instances`, `Instances.layer({ api, network })`, `Instances.layerSelf`, `bearer(token)`, `signed({ id, sign })`, `ApiError`, `Failed`, `Rejoined`, `Timeout` | The `Instances` service: over HTTP with a credential, for scripts and the CLI, or through a server's connector in a bundle. `watch` long-polls, and a `429` is waited out and asked again. |
+| `@minekube/network/Connector` | `Connector`, `NoNetwork`, `ApiRefused`, `ApiUnreachable` | The server's connector as a bundle reaches it. Every bundle has it, so `Instances.layerSelf` works without wiring; a test provides its own. |
 
 ## @minekube/client
 
@@ -103,5 +111,5 @@ The shared core under the platform packages. You rarely import it directly.
 | `Supervisor` | Restarts a failed game, and stops it after too many failures |
 | `Tree` | The tree a bundle's view renders into, in the shape `effect/ui/testing` locators read |
 | `Jvm`, `Values` | Java calls and value conversion |
-| `Instance` | Instance tokens (`Instance.token`), re-exported by each platform package |
+| `Instance` | The server's identity in its network: `token`, `network`, `self`, `define`, `apiRequest`, re-exported by each platform package |
 | `currentHost` | The platform host of the running bundle |

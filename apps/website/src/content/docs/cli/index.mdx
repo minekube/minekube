@@ -257,7 +257,7 @@ Show one instance: a managed one with its spec, phase, labels, host and server; 
 
 | Argument | Is |
 | --- | --- |
-| `<ref>` | A managed instance's name, or a joined instance's key id (or its first characters, as mk instances list shows them). |
+| `<ref>` | A managed instance's name, or a joined instance's key id (or at least its first 8 characters, as mk instances list shows them). |
 
 | Flag | Does |
 | --- | --- |
@@ -367,11 +367,11 @@ Give a managed instance a new spec, and new labels with --labels: a new generati
 minekube instances delete [flags] <ref>
 ```
 
-Delete a managed instance by its name: its host stops and removes it, its volumes stay. Or take a joined instance out of the network by its key id: out of the key set, its control channel closed, waiting for a network again; a trust rule that still covers it lets it in again with its next token.
+Delete a managed instance by its name: its host stops and removes it, its volumes stay. Or take a joined instance out of the network by its key id, or at least 8 of its first characters that start no other key id: out of the key set, its control channel closed, waiting for a network again; a trust rule that still covers it lets it in again with its next token. A managed instance's server is never taken out by its key.
 
 | Argument | Is |
 | --- | --- |
-| `<ref>` | A managed instance's name, or a joined instance's key id (or its first characters, as mk instances list shows them). |
+| `<ref>` | A managed instance's name, or a joined instance's key id (or at least its first 8 characters, as mk instances list shows them). |
 
 | Flag | Does |
 | --- | --- |
