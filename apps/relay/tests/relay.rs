@@ -544,8 +544,8 @@ fn started(setup: &Setup) {
 }
 
 /// A player who joins and answers each Login Plugin Request "not understood", as a vanilla client does, until a
-/// packet that is no query comes; returns that packet, when each query came, and the connection.
-async fn join_held(relay: SocketAddr, start: Vec<u8>) -> (login::Frame, Vec<Instant>, TcpStream) {
+/// packet that is no query comes; returns that packet, when each query came, and the connection with its reader.
+async fn join_held(relay: SocketAddr, start: Vec<u8>) -> (login::Frame, Vec<Instant>, (TcpStream, login::Reader)) {
     let mut stream = TcpStream::connect(relay).await.unwrap();
     stream.write_all(&handshake::encode(775, "localhost", 25565, Intent::Login)).await.unwrap();
     stream.write_all(&start).await.unwrap();
@@ -554,7 +554,7 @@ async fn join_held(relay: SocketAddr, start: Vec<u8>) -> (login::Frame, Vec<Inst
     loop {
         let frame = reader.frame(&mut stream).await.unwrap().expect("the relay closed the connection");
         if frame.id != 4 {
-            return (frame, queries, stream);
+            return (frame, queries, (stream, reader));
         }
         queries.push(Instant::now());
         let mut body = frame.body();
@@ -592,10 +592,12 @@ async fn holds_a_join_until_an_instance_has_started() {
     tokio::time::sleep(Duration::from_secs(25)).await;
     assert!(!player.is_finished(), "the player was answered while the instance was starting");
     started(&setup);
-    let (echo, queries, _stream) = tokio::time::timeout(Duration::from_secs(10), player).await.expect("joined in time").unwrap();
+    let (echo, queries, (mut stream, mut reader)) = tokio::time::timeout(Duration::from_secs(10), player).await.expect("joined in time").unwrap();
     let waited = joined.elapsed();
     // The instance saw the handshake and the Login Start, as if the player had just joined: none of the queries' answers.
     assert_eq!(echo.raw.as_ref(), start.as_slice());
+    let more = tokio::time::timeout(Duration::from_secs(1), reader.frame(&mut stream)).await;
+    assert!(more.is_err(), "the instance got more than the Login Start: {more:?}");
     assert_eq!(
         setup.handshakes.recv().await.unwrap(),
         handshake::encode(775, "localhost", 25565, Intent::Login)

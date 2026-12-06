@@ -27,7 +27,7 @@ use connect_wire::{
     preamble::Preamble,
     reply,
 };
-use hold::{Held, Holding, Holds};
+use hold::{Full, Held, Holding, Holds};
 use iroh::{Endpoint, EndpointId, RelayMode, RelayUrl, endpoint::presets};
 use iroh_relay::server::{self as relay_server, RelayUrls};
 use minekube_connector::{
@@ -500,13 +500,40 @@ async fn held(
     client: SocketAddr,
 ) -> Result<Option<(Route, bytes::Bytes)>> {
     let network = route.network.to_string();
-    let Some(_turn) = shared.holds.enter(&network) else {
-        if let Some(held) = shared.warnings.allow(&format!("holds {network}"), Instant::now()) {
-            warn!(%network, "{} players wait for an instance to start, turning more away{}", shared.holds.config.per_network, silence::held_back(held));
-        }
-        let message = format!("Too many players are waiting for {network} to start. Try again in a moment.");
-        refuse_join(stream, &message).await?;
+    // Only a client that says who it is gets counted among the held.
+    let Some(login) = hold::login_start(stream).await? else {
+        debug!(%client, host = %handshake.host, "no Login Start in time to hold the join");
         return Ok(None);
+    };
+    let config = &shared.holds.config;
+    let _turn = match shared.holds.enter(&network, client.ip()) {
+        Ok(turn) => turn,
+        Err(full) => {
+            let message = match full {
+                Full::Network => {
+                    if let Some(held) = shared.warnings.allow(&format!("holds {network}"), Instant::now()) {
+                        warn!(%network, "{} players wait for an instance to start, turning more away{}", config.per_network, silence::held_back(held));
+                    }
+                    format!("Too many players are waiting for {network} to start. Try again in a moment.")
+                }
+                Full::Client => {
+                    debug!(%client, %network, "{} joins from this address wait already", config.per_client);
+                    "Too many joins from your address are waiting. Try again in a moment.".to_string()
+                }
+                Full::Relay => {
+                    if let Some(held) = shared.warnings.allow("holds", Instant::now()) {
+                        warn!(
+                            "{} players wait for instances to start, turning more away{}",
+                            config.total,
+                            silence::held_back(held)
+                        );
+                    }
+                    "Too many players are waiting right now. Try again in a moment.".to_string()
+                }
+            };
+            refuse_join(stream, &message).await?;
+            return Ok(None);
+        }
     };
     let lookup: hold::Lookup = {
         let shared = shared.clone();
@@ -528,7 +555,7 @@ async fn held(
     let routes = shared.holds.watch(target, &route, lookup);
     debug!(%client, host = %handshake.host, %network, "holding a join while an instance starts");
     let started = Instant::now();
-    let message = match hold::hold(stream, handshake.protocol, routes, &shared.holds.config).await? {
+    let message = match hold::hold(stream, login, handshake.protocol, routes, config).await? {
         Held::Ready { route, replay } => {
             debug!(%client, host = %handshake.host, %network, "held a join for {:?}", started.elapsed());
             return Ok(Some((route, replay)));
@@ -539,12 +566,17 @@ async fn held(
         }
         Held::Deadline => {
             if let Some(held) = shared.warnings.allow(&format!("deadline {network}"), Instant::now()) {
-                warn!(%network, "no instance took a held player within {:?}{}", shared.holds.config.deadline, silence::held_back(held));
+                warn!(%network, "no instance took a held player within {:?}{}", config.deadline, silence::held_back(held));
             }
             format!("{network} did not start in time. Try again in a moment.")
         }
         Held::Stopped(Some(_)) => format!("No server of {network} is reachable right now. Try again in a moment."),
         Held::Stopped(None) => NOWHERE.to_string(),
+        Held::Unanswered => {
+            debug!(%client, host = %handshake.host, %network, "a held client stopped answering after {:?}", started.elapsed());
+            format!("Your game stopped answering while {network} was starting. Join again.")
+        }
+        Held::Failed => LOOKUP_FAILED.to_string(),
     };
     refuse_join(stream, &message).await?;
     Ok(None)

@@ -90,6 +90,12 @@ impl Reader {
         }
     }
 
+    /// Takes frames of at most `max` bytes from now on, counting what is read and not taken yet, so a caller that keeps
+    /// frames bounds them and what follows together.
+    pub fn limit(&mut self, max: usize) {
+        self.max = max;
+    }
+
     /// What was read but is no whole frame yet, to pass on with the rest of the connection.
     pub fn into_remaining(self) -> Bytes {
         self.buf.freeze()
