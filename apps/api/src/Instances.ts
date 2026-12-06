@@ -14,6 +14,8 @@ export interface Stored {
   readonly addrs: ReadonlyArray<string>;
   /** Unix ms of the last message. */
   readonly seenAt: number;
+  /** The digests of the bundles it runs, from its last `Report` that said. */
+  readonly bundles?: ReadonlyArray<string>;
 }
 
 /** Labels the registry sets; an instance's own labels under this prefix are dropped. */

@@ -133,6 +133,15 @@ describe("usage", () => {
     expect(Managed.usage([running, stopped], [], "a").running).toBe(0);
   });
 
+  test("counts only what the host said of the current generation", () => {
+    const running = observed(created("a", { spec }), "Running");
+    const replaced = { ...running, generation: 2, desired: "Stopped" as const };
+    // The host saw generation 1 run, and nothing of generation 2 yet: generation 2 takes nothing.
+    expect(Managed.idle(replaced)).toBe(true);
+    expect(Managed.idle({ ...running, desired: "Stopped" })).toBe(false);
+    expect(Managed.idle(observed(replaced, "Stopped"))).toBe(true);
+  });
+
   test("counts an instance that stops or is deleted until its host saw nothing run", () => {
     const stopping = { ...observed(created("a", { spec: { ...spec, resources: { memoryMiB: 2048 } } }), "Running"), desired: "Stopped" as const };
     const terminating = { ...observed(created("b", { spec }), "Running"), desired: "Gone" as const };
@@ -300,6 +309,22 @@ describe("enrollment", () => {
     expect(rekeyed.retired).toEqual({ id: key("a"), epoch: 3, generation: 1, volumeless: true });
   });
 
+  test("a re-key starts the instance over: not Ready with the new key yet, and startWithin from now", () => {
+    const ready = Managed.markReady(bound(created("round", { spec }, 1_000)), { phase: "Ready" }, at(2_000));
+    if (ready === undefined) throw new Error("not marked ready");
+    const later = 1_000 + 10 * 60_000;
+    const rekeyed = Managed.enroll(ready, 1, host, "d1", at(later, 50));
+    if (rekeyed._tag !== "Token") throw new Error(rekeyed._tag);
+    expect([rekeyed.slot.readyAt, rekeyed.slot.since]).toEqual([undefined, later]);
+    const seen = { member: undefined, bundles: undefined, desired: [], host: undefined };
+    expect(Managed.phase(rekeyed.slot, seen, later + 1_000).phase).toBe("Pending");
+    // Without a member to re-key, a new token changes nothing of the kind.
+    const free = Managed.left(ready, key("a"), 1, at(later, 51));
+    if (free === undefined) throw new Error("still bound");
+    const plain = Managed.enroll(free, 1, host, "d2", at(later, 52));
+    expect(plain._tag === "Token" ? [plain.slot.readyAt, plain.slot.since] : []).toEqual([2_000, 1_000]);
+  });
+
   test("a token lets one key in, once, for its generation, labeled with the instance", () => {
     const enrolled = Managed.enroll(created("round", { spec, labels: { game: "bedwars" } }), 1, host, "d1", at(2_000));
     if (enrolled._tag !== "Token") throw new Error(enrolled._tag);
@@ -463,8 +488,8 @@ describe("phase", () => {
   test("Stopping until the host saw it stopped and its member is offline, then Stopped", () => {
     const stopping: Managed.Slot = { ...observed(running, "Running"), desired: "Stopped" };
     expect(Managed.phase(stopping, seen(), 2_000)).toEqual({ phase: "Stopping" });
-    // What runs of an earlier generation still has to stop.
-    expect(Managed.phase({ ...stopping, generation: 2 }, seen(), 2_000)).toEqual({ phase: "Stopping" });
+    // Only what the host said of the current generation counts: of generation 2 it said nothing yet.
+    expect(Managed.phase({ ...stopping, generation: 2 }, seen(), 2_000)).toEqual({ phase: "Stopped" });
     expect(Managed.phase(observed(stopping, "Stopped"), seen({ member: member() }), 2_000)).toEqual({ phase: "Stopping" });
     expect(Managed.phase(observed(stopping, "Stopped"), seen({ member: member({ online: false }) }), 2_000)).toEqual({ phase: "Stopped" });
     // A stopped instance never fails for not joining.
@@ -581,6 +606,42 @@ describe("routeWake", () => {
     const shown = Instances.view(stored, true, 1_000, [], round.labels, round.name);
     expect(shown.labels["minekube.com/instance"]).toBe("round");
     expect(Managed.routeWake([{ slot: round, phase: "Starting" }], [shown], byName)).toEqual({ coming: false, wake: undefined });
+  });
+});
+
+describe("routed", () => {
+  const entry = { matchLabels: { "minekube.com/entry": "true" } };
+  const lobby = bound(created("lobby", { spec, labels: { "minekube.com/entry": "true" } }));
+  const stored: Instances.Stored = { id: key("a"), labels: {}, platform: "paper", version: "26.3", load: { ready: true, players: 0, maxPlayers: 20 }, addrs: [], seenAt: 1_000 };
+  const shown = Instances.view(stored, true, 1_000, [], lobby.labels, lobby.name);
+
+  test("takes a managed instance's member only once the instance is Ready, and holds the player until then", () => {
+    for (const phase of ["Joined", "Starting"] as const) {
+      expect(Managed.routed([{ instance: shown, managed: "lobby" }], [{ slot: lobby, phase }], entry)).toEqual({ instances: [], coming: true, wake: undefined });
+    }
+    expect(Managed.routed([{ instance: shown, managed: "lobby" }], [{ slot: lobby, phase: "Ready" }], entry)).toEqual({ instances: [shown], coming: false, wake: undefined });
+  });
+
+  test("takes a joined member as it is, and wakes nothing while one is online", () => {
+    const hub = member({ id: key("b"), labels: { "minekube.com/entry": "true" } });
+    const sleeping = created("main", { spec, labels: { "minekube.com/entry": "true" }, initially: "Stopped" });
+    expect(Managed.routed([{ instance: hub }], [{ slot: sleeping, phase: "Stopped" }], entry)).toEqual({ instances: [hub], coming: false, wake: undefined });
+    expect(Managed.routed([{ instance: { ...hub, online: false } }], [{ slot: sleeping, phase: "Stopped" }], entry).wake?.name).toBe("main");
+  });
+
+  test("finds an instance by its own hostname's name", () => {
+    const byName = { matchLabels: { "minekube.com/instance": "lobby" } };
+    expect(Managed.routed([{ instance: shown, managed: "lobby" }], [{ slot: lobby, phase: "Ready" }], byName).instances).toEqual([shown]);
+    expect(Managed.routed([{ instance: shown, managed: "lobby" }], [{ slot: lobby, phase: "Ready" }], { matchLabels: { "minekube.com/instance": "other" } }).instances).toEqual([]);
+  });
+});
+
+describe("hostingOf", () => {
+  test("the first granted host by id, with what it said it serves", () => {
+    expect(Managed.hostingOf([])).toBeUndefined();
+    const second: Managed.HostRecord = { grant: { ...grant, maxRunning: 1 } };
+    expect(Managed.hostingOf([["b", second], ["a", { grant, capabilities }]])).toEqual({ host: "a", grant, capabilities });
+    expect(Managed.hostingOf([["b", second]])).toEqual({ host: "b", grant: second.grant, capabilities: undefined });
   });
 });
 

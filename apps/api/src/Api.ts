@@ -1,11 +1,15 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import type * as Workers from "@cloudflare/workers-types";
 import * as LabelSelector from "@minekube/network/LabelSelector";
+import * as Wire from "@minekube/network/Instances";
 import {
   type Assignment,
   type Bundle,
   type BundleSource,
   FromConnector,
   FromRegistry,
+  type Instance,
+  instanceLabel,
   invitePrefix,
   issuerOf,
   proof,
@@ -40,7 +44,7 @@ import {
 } from "@minekube/network/MinekubeApi";
 import { renamedFrom } from "alchemy/Rename";
 import { RuntimeContext } from "alchemy/RuntimeContext";
-import { Array, Clock, Config, Effect, Layer, Option, Path, Redacted, Schema, String } from "effect";
+import { Array, Clock, Config, Deferred, Effect, Layer, Option, Path, Record, Redacted, Schema, String } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import { Etag, HttpPlatform, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { HttpApiBuilder, HttpApiMiddleware } from "effect/http-api";
@@ -49,6 +53,7 @@ import * as Identity from "./Identity.ts";
 import * as Instances from "./Instances.ts";
 import { type Grant } from "./Joins.ts";
 import * as Joins from "./Joins.ts";
+import * as Managed from "./Managed.ts";
 import * as Membership from "./Membership.ts";
 import * as Migrate from "./Migrate.ts";
 import * as Revisions from "./Revisions.ts";
@@ -365,7 +370,6 @@ const admitting = 425;
 /** A trust rule's key in its network: the issuer and the subject it covers. */
 const ruleKey = (issuer: string, subject: string) => `${issuer} ${subject}`;
 
-
 /** How a member that never connected looks: no labels of its own, nothing reported, offline. */
 const unreported = (id: string): Instances.Stored => ({
   id,
@@ -377,10 +381,67 @@ const unreported = (id: string): Instances.Stored => ({
   seenAt: 0,
 });
 
+/**
+ * The header the Worker names a host in, once an operator with the role `host` covered its token: its socket is the
+ * host's, not an instance's control channel. The Worker sets it only on the host route and drops it everywhere else.
+ */
+const hostHeader = "x-minekube-host";
+
+/** The tag of a host's socket in its network. Members' sockets are tagged with their 64-hex id, so never the same. */
+const hostTag = (host: string) => `host:${host}`;
+
+/** A host socket's attachment until the host said what it serves (`Capabilities`); then its tag (`hostTag`). */
+const hostPending = (host: string) => `host-pending:${host}`;
+
+/** The host whose socket has `attachment`; `undefined` for an instance's control channel, or a socket let go. */
+const hostOf = (attachment: string | null) => {
+  if (attachment === null) return undefined;
+  for (const prefix of ["host:", "host-pending:"]) if (String.startsWith(attachment, prefix)) return String.slice(attachment, prefix.length);
+  return undefined;
+};
+
+/** workerd's global, which the Workers types declare only for a Worker's own entry: a ping and the answer the runtime gives itself. */
+declare const WebSocketRequestResponsePair: typeof Workers.WebSocketRequestResponsePair;
+
+/** The socket closes with this when the network no longer grants its host. */
+const revoked = 4003;
+
+const encodeToHost = Schema.encodeEffect(Schema.fromJsonString(Wire.ToHost));
+const decodeCapabilities = Schema.decodeUnknownEffect(Schema.fromJsonString(Wire.Capabilities));
+// What the API sends a host is its own Schema's type, so encoding it cannot fail.
+const tellHostSocket = (socket: Cloudflare.WebSocket, message: Wire.ToHost) =>
+  Effect.flatMap(Effect.orDie(encodeToHost(message)), (text) => socket.send(text));
+
+/** Where players typing a network's address go, without a name: the instances labeled `minekube.com/entry=true`. */
+const entrySelector: LabelSelector.LabelSelector = { matchLabels: { [Instances.entryLabel]: "true" } };
+
+/** The longest a long-poll (`get` with `after`) waits, in seconds. */
+const longestWait = 25;
+
+const isKeyId = (ref: string) => /^[0-9a-f]{64}$/u.test(ref);
+
+/** A member as the network sees it: its membership, how it looks to relays, what it reported. */
+interface Seen {
+  readonly id: string;
+  readonly membership: Membership.Membership;
+  readonly instance: Instance;
+  readonly stored: Instances.Stored;
+}
+
+/** What a change of a managed instance answers the Worker: the key it unbound, which the directory lets go. */
+interface Unbound {
+  readonly id: string;
+  readonly epoch: number;
+}
+
+const unboundOf = (retired: Managed.Retired | undefined): { readonly retired?: Unbound } =>
+  retired === undefined ? {} : { retired: { id: retired.id, epoch: retired.epoch } };
 
 /**
  * One network: its members, the trust rules that let keys in, what its instances last reported, and their control
- * channels. Hibernates between reports. An instance is online while its channel is open and spoke within 30 s.
+ * channels; its managed instances (`managed:<name>`, `Managed.ts`), their volumes (`volume:<name>`), the hosts it
+ * granted (`host:<id>`) and their sockets, which get the managed instances' desired state. Hibernates between reports.
+ * An instance is online while its channel is open and spoke within 30 s.
  *
  * A key is a member while its `membership:` record exists, and everything follows from it: the key set (`members`),
  * routes, and whether a control channel is taken at all. Each membership is by one admission, the epoch the
@@ -388,6 +449,10 @@ const unreported = (id: string): Instances.Stored => ({
  * or one older than the member's never admits the key again, whichever call comes first (`Membership.Seat`). So a
  * server that was let go can connect again as fast as it likes; it is refused. `left:` records stay after the key is
  * gone, one small record per key the network ever let go, for an admission's late step.
+ *
+ * A managed instance is a fenced seat over that membership: at most one key per name and generation, bound in the
+ * transaction that admits it, and let go in the one that unbinds it (a new generation, a delete). Every change of a
+ * managed instance stamps the network's counter `rv` as its `resourceVersion`, and wakes the long-polls.
  */
 export class Network extends Cloudflare.DurableObject<Network>()(
   "Network",
@@ -399,22 +464,64 @@ export class Network extends Cloudflare.DurableObject<Network>()(
     return Migrate.network(stored(state.storage)).pipe(Effect.andThen(Effect.sync(() => {
       const storage = state.storage;
 
-      /** Every member, reported or not, as relays and `mk instances` see it. */
-      const all = Effect.gen(function* () {
-        const stored = yield* storage.list<Instances.Stored>({ prefix: "instance:" });
-        const relays = (yield* storage.get<ReadonlyArray<RelayInfo>>("relays")) ?? [];
-        const sockets = yield* state.getWebSockets();
-        const connected = new Set(Array.flatMap(sockets, (socket) => {
+      /** Completes on the next change of a managed instance, for the long-polls waiting for one. */
+      const changes = { next: Deferred.makeUnsafe<void>() };
+      const changed = Effect.sync(() => {
+        const done = changes.next;
+        changes.next = Deferred.makeUnsafe<void>();
+        Deferred.doneUnsafe(done, Effect.void);
+      });
+
+      /** When a change happens now: the time, and the network's next `resourceVersion`, which the change stamps. */
+      const at = Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        const version = ((yield* storage.get<number>("rv")) ?? 0) + 1;
+        return { now, version } satisfies Managed.At;
+      });
+
+      /** Stores `records`, stamped with `version`, in one write, and wakes the long-polls. */
+      const commit = Effect.fn(function* (version: number, records: { readonly [key: string]: unknown }) {
+        yield* storage.put({ ...records, rv: version });
+        yield* changed;
+      });
+
+      const relaysOf = Effect.map(storage.get<ReadonlyArray<RelayInfo>>("relays"), (relays) => relays ?? []);
+
+      /** The ids whose control channel is open. */
+      const connectedIds = Effect.map(state.getWebSockets(), (sockets) =>
+        new Set(Array.flatMap(sockets, (socket) => {
           const id = socket.deserializeAttachment<string>();
-          return id === null ? [] : [id];
-        }));
+          return id === null || !isKeyId(id) ? [] : [id];
+        })));
+
+      /** Every member, reported or not, with its membership and how relays and `mk instances` see it. */
+      const seen = Effect.gen(function* () {
+        const reports = yield* storage.list<Instances.Stored>({ prefix: "instance:" });
+        const relays = yield* relaysOf;
+        const connected = yield* connectedIds;
         const now = yield* Clock.currentTimeMillis;
         const members = yield* storage.list<Membership.Membership>({ prefix: "membership:" });
-        return Array.map([...members], ([key, member]) => {
+        return Array.map([...members], ([key, membership]): Seen => {
           const id = String.slice(key, "membership:".length);
-          return Instances.view(stored.get(`instance:${id}`) ?? unreported(id), connected.has(id), now, relays, member.labels);
+          const report = reports.get(`instance:${id}`) ?? unreported(id);
+          return { id, membership, stored: report, instance: Instances.view(report, connected.has(id), now, relays, membership.labels, membership.instance?.name) };
         });
       });
+
+      /** One member, as `seen` has it; `undefined` for a key that is no member. */
+      const seenOne = Effect.fn(function* (id: string) {
+        const membership = yield* storage.get<Membership.Membership>(`membership:${id}`);
+        if (membership === undefined) return undefined;
+        const report = (yield* storage.get<Instances.Stored>(`instance:${id}`)) ?? unreported(id);
+        const relays = yield* relaysOf;
+        const sockets = yield* state.getWebSockets(id);
+        const connected = Array.some(sockets, (socket) => socket.deserializeAttachment<string>() === id);
+        const now = yield* Clock.currentTimeMillis;
+        return { id, membership, stored: report, instance: Instances.view(report, connected, now, relays, membership.labels, membership.instance?.name) } satisfies Seen;
+      });
+
+      /** Every member, as relays and `mk instances` see it. */
+      const all = Effect.map(seen, (members) => Array.map(members, (member) => member.instance));
 
       /** Which revision runs where, and those revisions. */
       const assigned = Effect.gen(function* () {
@@ -427,15 +534,171 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         return { assignments, revisions };
       });
 
+      /** The bundles an instance that looks like `instance` and runs `platform` should run, by the assignments. */
+      const bundlesFor = (current: Effect.Success<typeof assigned>, instance: Instance, platform: string) =>
+        Revisions.desired(current.assignments, current.revisions, instance.labels, platform);
+
+      const hostRecords = Effect.map(storage.list<Managed.HostRecord>({ prefix: "host:" }), (records) =>
+        Array.map([...records], ([key, record]) => [String.slice(key, "host:".length), record] as const));
+
+      const slots = Effect.map(storage.list<Managed.Stored>({ prefix: "managed:" }), (stored) => [...stored.values()]);
+      const liveSlots = Effect.map(slots, Array.filter(Managed.live));
+
+      const volumes = Effect.map(storage.list<Managed.VolumeRecord>({ prefix: "volume:" }), (records) =>
+        Array.map([...records], ([key, record]) => [String.slice(key, "volume:".length), record] as const));
+
+      /** What a change of the instance `name` that may start it or add volumes is checked against. */
+      const conditions = Effect.fn(function* (name: string) {
+        const time = yield* at;
+        const hosts = yield* hostRecords;
+        const stored = yield* slots;
+        const kept = yield* volumes;
+        const hosting = Managed.hostingOf(hosts);
+        const usage = Managed.usage(stored, kept, name);
+        return { ...time, hosting, usage } satisfies Managed.Conditions;
+      });
+
+      const volumeRecords = (created: Managed.NewVolumes) => Record.fromEntries(Array.map(created, ([name, volume]) => [`volume:${name}`, volume] as const));
+
+      /** The phase of a slot, as its member, the bundles it should run and its host's socket say. */
+      const phaseWith = (current: Effect.Success<typeof assigned>, hosts: ReadonlyMap<string, Managed.HostRecord>, now: number) =>
+        (slot: Managed.Slot, member: Seen | undefined) =>
+          Managed.phase(slot, {
+            member: member?.instance,
+            bundles: member?.stored.bundles,
+            desired: member === undefined ? [] : Array.map(bundlesFor(current, member.instance, member.stored.platform), (bundle) => bundle.digest),
+            host: slot.host === undefined ? undefined : hosts.get(slot.host)?.socket,
+          }, now);
+
+      /** `phaseWith` the assignments, the hosts and the time as they are now. */
+      const phasing = Effect.gen(function* () {
+        const current = yield* assigned;
+        const hosts = yield* hostRecords;
+        const now = yield* Clock.currentTimeMillis;
+        return phaseWith(current, new Map(hosts), now);
+      });
+
+      /** What phases are derived with: the members by id, the assignments, the hosts, and the time. */
+      const phases = Effect.gen(function* () {
+        const members = yield* seen;
+        const byId = new Map(Array.map(members, (member) => [member.id, member] as const));
+        const phaseOf = yield* phasing;
+        const memberOf = (slot: Managed.Slot) => (slot.member === undefined ? undefined : byId.get(slot.member.id));
+        return { members, memberOf, phase: (slot: Managed.Slot) => phaseOf(slot, memberOf(slot)) };
+      });
+
+      /**
+       * Stores the slots that are `Ready` for the first time since their start (`Managed.markReady`), in one change, and
+       * answers every slot as it is now.
+       */
+      const markReady = Effect.fn(function* (phased: ReadonlyArray<{ readonly slot: Managed.Slot; readonly phased: Managed.Phased }>) {
+        if (!Array.some(phased, ({ slot, phased }) => phased.phase === "Ready" && slot.readyAt === undefined)) return phased;
+        const time = yield* at;
+        const marked = Array.map(phased, ({ slot, phased }) => ({ slot, phased, ready: Managed.markReady(slot, phased, time) }));
+        yield* commit(time.version, Record.fromEntries(Array.flatMap(marked, ({ ready }) => (ready === undefined ? [] : [[`managed:${ready.name}`, ready] as const]))));
+        return Array.map(marked, ({ slot, phased, ready }) => ({ slot: ready ?? slot, phased }));
+      });
+
+      /** A managed instance as the API shows it, with what its member runs. */
+      const managedRecord = (slot: Managed.Slot, phased: Managed.Phased, member: Seen | undefined): Wire.Managed => ({
+        ...Managed.view(slot, phased, member?.instance),
+        ...(member?.stored.bundles === undefined ? {} : { bundles: member.stored.bundles }),
+      });
+
+      const joinedRecord = (member: Seen): Wire.Joined => ({
+        _tag: "Joined",
+        member: member.instance,
+        ...(member.stored.bundles === undefined ? {} : { bundles: member.stored.bundles }),
+      });
+
+      /** The managed instance as the API shows it now, `Ready` stored once it is. */
+      const recordFor = Effect.fn(function* (slot: Managed.Slot) {
+        const derived = yield* phases;
+        const [marked] = yield* markReady([{ slot, phased: derived.phase(slot) }]);
+        const current = marked ?? { slot, phased: derived.phase(slot) };
+        return managedRecord(current.slot, current.phased, derived.memberOf(current.slot));
+      });
+
+      /** The instance `ref` names: a managed one by its name, a member by its key id, as the API shows it. */
+      const recordOf = Effect.fn(function* (ref: string) {
+        if (!isKeyId(ref)) {
+          const stored = yield* storage.get<Managed.Stored>(`managed:${ref}`);
+          return Managed.live(stored) ? yield* recordFor(stored) : undefined;
+        }
+        const member = yield* seenOne(ref);
+        if (member === undefined) return undefined;
+        const name = member.membership.instance?.name;
+        const slot = name === undefined ? undefined : yield* storage.get<Managed.Stored>(`managed:${name}`);
+        return Managed.live(slot) && slot.member?.id === ref ? yield* recordFor(slot) : joinedRecord(member);
+      });
+
+      /** What `ref` names: a managed instance, the key bound to one, a joined member, or nothing. */
+      const resolve = Effect.fn(function* (ref: string) {
+        if (!isKeyId(ref)) {
+          const stored = yield* storage.get<Managed.Stored>(`managed:${ref}`);
+          return Managed.live(stored) ? { _tag: "Managed" as const, slot: stored } : { _tag: "None" as const };
+        }
+        const membership = yield* storage.get<Membership.Membership>(`membership:${ref}`);
+        if (membership === undefined) return { _tag: "None" as const };
+        const name = membership.instance?.name;
+        const slot = name === undefined ? undefined : yield* storage.get<Managed.Stored>(`managed:${name}`);
+        if (Managed.live(slot) && slot.member?.id === ref) return { _tag: "Bound" as const, name: slot.name };
+        return { _tag: "Joined" as const, membership };
+      });
+
+      /** Tells the host of `slot`, once it said what it serves, how the instance is to be now. */
+      const tellHost = Effect.fn(function* (slot: Managed.Slot) {
+        if (slot.host === undefined) return;
+        for (const socket of yield* state.getWebSockets(hostTag(slot.host))) {
+          if (socket.deserializeAttachment<string>() !== hostTag(slot.host)) continue;
+          yield* tellHostSocket(socket, { _tag: "Changed", resourceVersion: slot.resourceVersion, instance: Managed.assigned(slot) });
+        }
+      });
+
+      /** What a managed instance's member hears after `Welcome`: which instance it is, if it still is one. */
+      const selfOf = Effect.fn(function* (id: string, membership: Membership.Membership) {
+        const name = membership.instance?.name;
+        const slot = name === undefined ? undefined : yield* storage.get<Managed.Stored>(`managed:${name}`);
+        if (!Managed.live(slot) || slot.member?.id !== id) return undefined;
+        const { definition, input } = slot.spec;
+        return {
+          _tag: "Self",
+          name: slot.name,
+          generation: slot.generation,
+          ...(definition === undefined ? {} : { definition }),
+          ...(input === undefined ? {} : { input }),
+        } satisfies FromRegistry;
+      });
+
+      /**
+       * Welcomes the member `id` on `socket` with its labels, and a managed instance's member with `Self` right after,
+       * before any `Bundles`: the connector decides it is no managed instance when `Bundles` come first.
+       */
+      const welcome = Effect.fn(function* (socket: Cloudflare.WebSocket, id: string, network: string, membership: Membership.Membership) {
+        yield* send(socket, { _tag: "Welcome", network, labels: membership.labels });
+        const self = yield* selfOf(id, membership);
+        if (self !== undefined) yield* send(socket, self);
+      });
+
       /**
        * Lets the key `id` go by its admission `epoch`: no member, out of the key set, its channel closed with
-       * `reason`, and that admission never admits it again.
+       * `reason`, that admission never admits it again, and the managed instance it was bound to, if any, free for a
+       * new key (`Managed.left`), in the same write.
        */
       const remove = Effect.fn(function* (id: string, epoch: number, reason: string) {
         const current = yield* seat(id);
         const next = Membership.leave(current, epoch);
+        const name = current.member?.instance?.name;
+        const slot = name === undefined ? undefined : yield* storage.get<Managed.Stored>(`managed:${name}`);
+        const time = yield* at;
+        const unbound = Managed.live(slot) ? Managed.left(slot, id, epoch, time) : undefined;
         yield* storage.delete([`membership:${id}`, `instance:${id}`]);
-        yield* storage.put(`left:${id}`, Membership.gone(next));
+        if (unbound === undefined) {
+          yield* storage.put(`left:${id}`, Membership.gone(next));
+        } else {
+          yield* commit(time.version, { [`left:${id}`]: Membership.gone(next), [`managed:${unbound.name}`]: unbound });
+          yield* tellHost(unbound);
+        }
         for (const socket of yield* state.getWebSockets(id)) {
           // One let go already, by a removal at the same time, is closing.
           if (socket.deserializeAttachment<string>() === null) continue;
@@ -454,14 +717,32 @@ export class Network extends Cloudflare.DurableObject<Network>()(
       /** Tells the instance on `socket` which bundles it runs, by the labels it said hello with. */
       const offer = Effect.fn(function* (socket: Cloudflare.WebSocket, current: Effect.Success<typeof assigned>) {
         const id = socket.deserializeAttachment<string>();
-        const stored = id === null ? undefined : yield* storage.get<Instances.Stored>(`instance:${id}`);
-        if (stored === undefined) return;
-        const member = yield* storage.get<Membership.Membership>(`membership:${stored.id}`);
-        if (member === undefined) return;
-        const relays = (yield* storage.get<ReadonlyArray<RelayInfo>>("relays")) ?? [];
+        if (id === null || !isKeyId(id)) return;
+        const stored = yield* storage.get<Instances.Stored>(`instance:${id}`);
+        const membership = yield* storage.get<Membership.Membership>(`membership:${id}`);
+        if (stored === undefined || membership === undefined) return;
+        const relays = yield* relaysOf;
         const now = yield* Clock.currentTimeMillis;
-        const { labels } = Instances.view(stored, true, now, relays, member.labels);
-        yield* send(socket, { _tag: "Bundles", bundles: Revisions.desired(current.assignments, current.revisions, labels, stored.platform) });
+        const instance = Instances.view(stored, true, now, relays, membership.labels, membership.instance?.name);
+        yield* send(socket, { _tag: "Bundles", bundles: bundlesFor(current, instance, stored.platform) });
+      });
+
+      /**
+       * The member `id` of a managed instance gets the instance's labels: its membership says them, and it hears them
+       * (`Welcome`, then `Self`), and the bundles they give it.
+       */
+      const relabel = Effect.fn(function* (id: string, slot: Managed.Slot) {
+        const membership = yield* storage.get<Membership.Membership>(`membership:${id}`);
+        if (membership === undefined) return;
+        const relabeled = { ...membership, labels: slot.labels } satisfies Membership.Membership;
+        yield* storage.put(`membership:${id}`, relabeled);
+        const network = yield* storage.get<string>("name");
+        const current = yield* assigned;
+        for (const socket of yield* state.getWebSockets(id)) {
+          if (socket.deserializeAttachment<string>() !== id) continue;
+          if (network !== undefined) yield* welcome(socket, id, network, relabeled);
+          yield* offer(socket, current);
+        }
       });
 
       /**
@@ -484,10 +765,21 @@ export class Network extends Cloudflare.DurableObject<Network>()(
       /** The revision whose id is or starts with `ref`: the keys are sorted, so two of them say whether it is the only one. */
       const find = (ref: string) => Effect.map(storage.list<Revision>({ prefix: `revision:${ref}`, limit: 2 }), (matching) => Revisions.lookup([...matching.values()]));
 
+      /** Stores that the managed instance `name` is `Ready`, the first time since its start that it is. */
+      const readyCheck = Effect.fn(function* (name: string) {
+        const slot = yield* storage.get<Managed.Stored>(`managed:${name}`);
+        if (!Managed.live(slot) || slot.member === undefined || slot.readyAt !== undefined) return;
+        const member = yield* seenOne(slot.member.id);
+        const phaseOf = yield* phasing;
+        const phased = phaseOf(slot, member);
+        yield* markReady([{ slot, phased }]);
+      });
+
       const received = Effect.fn(function* (socket: Cloudflare.WebSocket, text: string) {
         const id = socket.deserializeAttachment<string>();
         // A key let go while its channel was open says nothing more here.
-        if (id === null || (yield* storage.get<Membership.Membership>(`membership:${id}`)) === undefined) return;
+        const membership = id === null ? undefined : yield* storage.get<Membership.Membership>(`membership:${id}`);
+        if (id === null || membership === undefined) return;
         const message = yield* decodeMessage(text);
         const key = `instance:${id}`;
         const earlier = yield* storage.get<Instances.Stored>(key);
@@ -499,9 +791,37 @@ export class Network extends Cloudflare.DurableObject<Network>()(
           const current = yield* assigned;
           yield* offer(socket, current);
         } else if (earlier !== undefined) {
-          const { relay: _, ...kept } = earlier;
-          yield* storage.put(key, { ...kept, ...seen } satisfies Instances.Stored);
+          const { relay: _, bundles: before, ...kept } = earlier;
+          // A report that names no bundles keeps what the one before said.
+          const bundles = message.bundles ?? before;
+          yield* storage.put(key, { ...kept, ...seen, ...(bundles === undefined ? {} : { bundles }) } satisfies Instances.Stored);
         }
+        if (membership.instance !== undefined) yield* readyCheck(membership.instance.name);
+      });
+
+      /** A host's socket said what the host serves: kept for `ensure`, and the host gets every instance it runs. */
+      const hostSaid = Effect.fn(function* (socket: Cloudflare.WebSocket, host: string, text: string) {
+        const capabilities = yield* decodeCapabilities(text);
+        const record = yield* storage.get<Managed.HostRecord>(`host:${host}`);
+        if (record === undefined) return yield* socket.close(revoked, "The network no longer grants this host");
+        yield* storage.put(`host:${host}`, { ...record, capabilities } satisfies Managed.HostRecord);
+        socket.serializeAttachment(hostTag(host));
+        const network = (yield* storage.get<string>("name")) ?? "";
+        const resourceVersion = (yield* storage.get<number>("rv")) ?? 0;
+        const live = yield* liveSlots;
+        const assignedHere = Array.filter(live, (slot) => slot.host === host);
+        yield* tellHostSocket(socket, { _tag: "Snapshot", network, resourceVersion, instances: Array.map(assignedHere, Managed.assigned) });
+      });
+
+      /** The managed instance `name` wakes (`set` to `Running`) for a login; whether it does, within the grant. */
+      const wakeUp = Effect.fn(function* (slot: Managed.Slot) {
+        const member = slot.member === undefined ? undefined : yield* seenOne(slot.member.id);
+        const time = yield* conditions(slot.name);
+        const woken = Managed.set(slot, { desired: "Running" }, member?.instance, time);
+        if (woken._tag !== "Set" || !woken.changed) return false;
+        yield* commit(time.version, { [`managed:${slot.name}`]: woken.slot, ...volumeRecords(woken.volumes) });
+        yield* tellHost(woken.slot);
+        return true;
       });
 
       return {
@@ -514,6 +834,28 @@ export class Network extends Cloudflare.DurableObject<Network>()(
             return { network, instances: Instances.entries(instances) } satisfies Route;
           }),
 
+        /**
+         * Where players typing an address of `network` go: its entry (`minekube.com/entry=true`), or the managed
+         * instance `instance` for its own hostname. A managed instance's member is among them only once the instance
+         * is `Ready`. With `wake`, for a login that found no instance to go to, the first stopped matching instance
+         * that wakes on route wakes, within the grant, and the route says `starting` while one is on its way, until it
+         * is `Ready`. `undefined` for a network without members or managed instances. New: the Worker calls it one
+         * deploy later (`apps/api/AGENTS.md`).
+         */
+        routeFor: (network: string, wake: boolean, instance?: string) =>
+          Effect.gen(function* () {
+            const derived = yield* phases;
+            const live = yield* liveSlots;
+            if (derived.members.length === 0 && live.length === 0) return undefined;
+            const phased = Array.map(live, (slot) => ({ slot, phase: derived.phase(slot).phase }));
+            const managedBy = new Map(Array.flatMap(live, (slot) => (slot.member === undefined ? [] : [[slot.member.id, slot.name] as const])));
+            const members = Array.map(derived.members, (member) => ({ instance: member.instance, managed: managedBy.get(member.id) }));
+            const selector = instance === undefined ? entrySelector : { matchLabels: { [instanceLabel]: instance } };
+            const decided = Managed.routed(members, phased, selector);
+            const starting = decided.coming || (wake && decided.wake !== undefined && (yield* wakeUp(decided.wake)));
+            return { network, instances: decided.instances, ...(starting ? { starting: true } : {}) } satisfies Route;
+          }),
+
         select: (selector: LabelSelector.LabelSelector) => Effect.map(all, (instances) => Instances.select(instances, selector)),
 
         /** Every instance, online or not, for `mk instances`. */
@@ -521,30 +863,190 @@ export class Network extends Cloudflare.DurableObject<Network>()(
           Effect.map(all, (instances) => Array.filter(instances, (instance) => LabelSelector.matches(selector)(instance.labels))),
 
         /**
+         * Creates the managed instance `name` of `network`, or answers it as it is if it has this spec (`Managed.ensure`),
+         * and tells its host. New: the Worker calls it one deploy later (`apps/api/AGENTS.md`).
+         */
+        ensure: (network: string, name: string, request: Wire.EnsureRequest) =>
+          Effect.gen(function* () {
+            const before = yield* storage.get<Managed.Stored>(`managed:${name}`);
+            const time = yield* conditions(name);
+            const ensured = Managed.ensure(before, name, request, time);
+            switch (ensured._tag) {
+              case "Created": {
+                yield* commit(time.version, { name: network, [`managed:${name}`]: ensured.slot, ...volumeRecords(ensured.volumes) });
+                yield* tellHost(ensured.slot);
+                return { _tag: "Created" as const, record: yield* recordFor(ensured.slot) };
+              }
+              case "Unchanged":
+                return { _tag: "Unchanged" as const, record: yield* recordFor(ensured.slot) };
+              default:
+                return { _tag: ensured._tag, reason: ensured.reason };
+            }
+          }),
+
+        /**
+         * The instance `ref` names (a managed one by name, a member by key id) as the API shows it. With `after`, once
+         * the managed instance's `resourceVersion` is past it, or after `wait` seconds (at most 25). New: the Worker
+         * calls it one deploy later (`apps/api/AGENTS.md`).
+         */
+        get: (ref: string, after?: number, wait?: number) =>
+          Effect.gen(function* () {
+            const until = (yield* Clock.currentTimeMillis) + Math.min(Math.max(wait ?? longestWait, 0), longestWait) * 1000;
+            while (true) {
+              // Taken before the read, so a change between the read and the wait still wakes it.
+              const next = changes.next;
+              const record = yield* recordOf(ref);
+              if (record === undefined) return { _tag: "NotFound" as const };
+              if (after === undefined || record._tag !== "Managed" || record.resourceVersion > after) return { _tag: "Found" as const, record };
+              const left = until - (yield* Clock.currentTimeMillis);
+              if (left <= 0) return { _tag: "Found" as const, record };
+              yield* Effect.timeoutOption(Deferred.await(next), left);
+            }
+          }),
+
+        /**
+         * The network's instances `selector` picks, both kinds: the managed ones by their labels and name, and the
+         * members that are no managed instance's. New: the Worker calls it one deploy later (`apps/api/AGENTS.md`).
+         */
+        list: (selector: LabelSelector.LabelSelector) =>
+          Effect.gen(function* () {
+            const derived = yield* phases;
+            const live = yield* liveSlots;
+            const marked = yield* markReady(Array.map(live, (slot) => ({ slot, phased: derived.phase(slot) })));
+            const picks = LabelSelector.matches(selector);
+            const bound = new Set(Array.flatMap(live, (slot) => (slot.member === undefined ? [] : [slot.member.id])));
+            const managed = Array.map(
+              Array.filter(marked, ({ slot }) => picks(Managed.labelsOf(slot))),
+              ({ slot, phased }): Wire.InstanceRecord => managedRecord(slot, phased, derived.memberOf(slot)),
+            );
+            const joined = Array.map(Array.filter(derived.members, (member) => !bound.has(member.id) && picks(member.instance.labels)), joinedRecord);
+            return [...managed, ...joined];
+          }),
+
+        /**
+         * Changes the managed instance `ref` names (`Managed.set`): a new generation lets its key go, which the Worker
+         * then has the directory let go (`retired`); new labels reach its member at once. A key id is refused: a joined
+         * instance has nothing to set, and a managed one is changed by its name. New: the Worker calls it one deploy
+         * later (`apps/api/AGENTS.md`).
+         */
+        set: (ref: string, change: Wire.Change) =>
+          Effect.gen(function* () {
+            const target = yield* resolve(ref);
+            switch (target._tag) {
+              case "None":
+                return { _tag: "NotFound" as const, reason: `No instance ${ref}` };
+              case "Bound":
+                return { _tag: "Conflict" as const, reason: `${ref} is the key of the managed instance ${target.name}: change it by its name` };
+              case "Joined":
+                return { _tag: "Conflict" as const, reason: `${ref} joined by itself: it has no desired state or spec to set` };
+            }
+            const slot = target.slot;
+            const member = slot.member === undefined ? undefined : yield* seenOne(slot.member.id);
+            const time = yield* conditions(slot.name);
+            const updated = Managed.set(slot, change, member?.instance, time);
+            if (updated._tag !== "Set") return { _tag: updated._tag, reason: updated.reason };
+            if (updated.changed) {
+              yield* commit(time.version, { [`managed:${slot.name}`]: updated.slot, ...volumeRecords(updated.volumes) });
+              if (updated.retired !== undefined) yield* remove(updated.retired.id, updated.retired.epoch, "The instance was replaced by a new generation");
+              if (updated.relabel !== undefined) yield* relabel(updated.relabel.id, updated.slot);
+              yield* tellHost(updated.slot);
+            }
+            return { _tag: "Set" as const, record: yield* recordFor(updated.slot), ...unboundOf(updated.retired) };
+          }),
+
+        /**
+         * Deletes the managed instance `ref` names (only at generation `ifGeneration`, if given): its key goes at once,
+         * which the Worker then has the directory let go (`retired`), and its host gets it `Gone`. A joined member's key
+         * id takes it out of the network, as `remove` does; the key of a managed instance is refused, as that instance
+         * is deleted by its name. New: the Worker calls it one deploy later (`apps/api/AGENTS.md`).
+         */
+        destroy: (ref: string, ifGeneration?: number) =>
+          Effect.gen(function* () {
+            const target = yield* resolve(ref);
+            switch (target._tag) {
+              case "None":
+                return { _tag: "NotFound" as const, reason: `No instance ${ref}` };
+              case "Bound":
+                return { _tag: "Conflict" as const, reason: `${ref} is the key of the managed instance ${target.name}: delete or replace it by its name` };
+              case "Joined": {
+                yield* remove(ref, target.membership.epoch, "Removed from the network");
+                const rule = target.membership.rule === undefined ? undefined : yield* storage.get<TrustRule>(`trust:${target.membership.rule}`);
+                return { _tag: "Removed" as const, retired: { id: ref, epoch: target.membership.epoch }, ...(rule === undefined ? {} : { rule }) };
+              }
+            }
+            const time = yield* at;
+            const removed = Managed.remove(target.slot, ifGeneration, time);
+            if (removed._tag !== "Removed") return { _tag: removed._tag, reason: removed.reason };
+            if (removed.changed) {
+              yield* commit(time.version, { [`managed:${removed.slot.name}`]: removed.slot });
+              if (removed.retired !== undefined) yield* remove(removed.retired.id, removed.retired.epoch, "The instance was deleted");
+              yield* tellHost(removed.slot);
+            }
+            return { _tag: "Deleted" as const, ...unboundOf(removed.retired) };
+          }),
+
+        /**
+         * Lets the host `host` run instances for the network within `grant`, in place of an earlier grant to it. New:
+         * the Worker calls it one deploy later (`apps/api/AGENTS.md`).
+         */
+        grant: (host: string, grant: Wire.Grant) =>
+          Effect.gen(function* () {
+            const record = yield* storage.get<Managed.HostRecord>(`host:${host}`);
+            yield* storage.put(`host:${host}`, { ...record, grant } satisfies Managed.HostRecord);
+          }),
+
+        /**
+         * Takes the grant of `host` away and closes its socket; whether there was one. Its instances stay assigned to
+         * it, and nothing new starts until a host is granted again. New: the Worker calls it one deploy later.
+         */
+        revoke: (host: string) =>
+          Effect.gen(function* () {
+            if (!(yield* storage.delete(`host:${host}`))) return false;
+            for (const socket of yield* state.getWebSockets(hostTag(host))) {
+              socket.serializeAttachment(null);
+              yield* socket.close(revoked, "The network no longer grants this host");
+            }
+            return true;
+          }),
+
+        /**
          * Admits the key `id` by the admission `epoch`, in place of an older one: a member from now on, its channel
          * welcomed and told its bundles. `Stale`, with the latest admission the network knows, for one it let go
          * already or older than the member's. With a trust rule, only while the rule is there (`NoRule`), so a rule
          * removed while a key joined by it lets nobody in. With an invite, not the one of a membership it let go
-         * (`Spent`), so a server taken out stays out however its join's steps interleaved with the removal.
+         * (`Spent`), so a server taken out stays out however its join's steps interleaved with the removal. As a
+         * managed instance (`grant.instance`), only for its current generation and as its one key (`Fenced`,
+         * `Membership.fits`); the same write binds the key to the instance and spends its token (`Managed.bind`).
          */
         admit: (id: string, grant: Grant, epoch: number) =>
           Effect.gen(function* () {
             const current = yield* seat(id);
             const rule = grant.rule === undefined ? undefined : ruleKey(grant.rule.issuer, grant.rule.subject);
             const ruleGone = rule !== undefined && (yield* storage.get<TrustRule>(`trust:${rule}`)) === undefined;
-            const admission = Membership.admission(current, { epoch, invite: grant.invite, ruleGone });
+            const slot = grant.instance === undefined ? undefined : yield* storage.get<Managed.Stored>(`managed:${grant.instance.name}`);
+            const instance = grant.instance === undefined ? undefined : Managed.place(slot, grant.instance, id, current.member?.instance?.name);
+            const admission = Membership.admission(current, { epoch, invite: grant.invite, ruleGone, instance });
             if (admission._tag !== "Admitted") return admission;
-            yield* storage.put(`membership:${id}`, {
+            const membership = {
               epoch,
               labels: grant.labels,
               ...(rule === undefined ? {} : { rule }),
               ...(grant.invite === undefined ? {} : { invite: grant.invite }),
-            } satisfies Membership.Membership);
+              ...(grant.instance === undefined ? {} : { instance: { name: grant.instance.name, generation: grant.instance.generation } }),
+            } satisfies Membership.Membership;
+            if (grant.instance !== undefined && Managed.live(slot)) {
+              const time = yield* at;
+              const bound = Managed.bind(slot, id, epoch, time);
+              yield* commit(time.version, { [`membership:${id}`]: membership, [`managed:${slot.name}`]: bound });
+              yield* tellHost(bound);
+            } else {
+              yield* storage.put(`membership:${id}`, membership);
+            }
             const assignments = yield* assigned;
             const network = yield* storage.get<string>("name");
             for (const socket of yield* state.getWebSockets(id)) {
-              if (socket.deserializeAttachment<string>() === null) continue;
-              if (network !== undefined) yield* send(socket, { _tag: "Welcome", network, labels: grant.labels });
+              if (socket.deserializeAttachment<string>() !== id) continue;
+              if (network !== undefined) yield* welcome(socket, id, network, membership);
               yield* offer(socket, assignments);
             }
             return admission;
@@ -704,9 +1206,29 @@ export class Network extends Cloudflare.DurableObject<Network>()(
          * A control channel (its id checked by the Worker, which also passes the relays and the admission the
          * directory points the key here by), for members by that admission only. A key the network let go gets
          * `notMember`, one whose admission is yet to admit it `admitting`; the Worker sends either to the directory.
+         *
+         * Or a host's socket (`hostHeader`, the host the Worker checked), while the network grants that host: once the
+         * host said what it serves (`Capabilities`), it gets every instance it runs (`Snapshot`), then each change
+         * (`Changed`). Pings are answered without waking the object.
          */
         fetch: Effect.gen(function* () {
           const request = yield* HttpServerRequest.HttpServerRequest;
+          const network = request.headers[networkHeader];
+          const host = request.headers[hostHeader];
+          if (host !== undefined) {
+            const record = yield* storage.get<Managed.HostRecord>(`host:${host}`);
+            if (record === undefined) return HttpServerResponse.text(`${network ?? "This network"} grants this host nothing`, { status: 403 });
+            for (const earlier of yield* state.getWebSockets(hostTag(host))) {
+              earlier.serializeAttachment(null);
+              yield* earlier.close(4000, "Replaced by a newer connection");
+            }
+            const [response, socket] = yield* Cloudflare.upgrade({ tags: [hostTag(host)] });
+            socket.serializeAttachment(hostPending(host));
+            yield* state.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+            const now = yield* Clock.currentTimeMillis;
+            yield* storage.put({ name: network, [`host:${host}`]: { ...record, socket: { connected: true, since: now } } satisfies Managed.HostRecord });
+            return response;
+          }
           const id = request.headers[proofHeaders.id] ?? "";
           const epoch = Number(request.headers[epochHeader] ?? "0");
           const current = yield* seat(id);
@@ -714,24 +1236,31 @@ export class Network extends Cloudflare.DurableObject<Network>()(
           if (standing === "pending") return HttpServerResponse.text("The network has yet to admit this key", { status: admitting });
           if (standing === "gone" || current.member === undefined) return HttpServerResponse.text("Not a member of this network", { status: notMember });
           const member = current.member;
-          const network = request.headers[networkHeader];
           const relays = yield* Schema.decodeEffect(RelaysJson)(request.headers[relaysHeader] ?? "[]").pipe(Effect.orDie);
           yield* storage.put({ name: network, relays });
           for (const earlier of yield* state.getWebSockets(id)) yield* earlier.close(4000, "Replaced by a newer connection");
           const [response, socket] = yield* Cloudflare.upgrade({ tags: [id] });
           socket.serializeAttachment(id);
-          yield* send(socket, { _tag: "Welcome", network, labels: member.labels });
+          yield* welcome(socket, id, network ?? "", member);
           return response;
         }),
 
         webSocketMessage: Effect.fn(function* (socket: Cloudflare.WebSocket, message: string | Uint8Array) {
           const text = typeof message === "string" ? message : new TextDecoder().decode(message);
-          yield* received(socket, text).pipe(
-            Effect.catch((error) => Effect.logWarning(`A control message was not understood: ${error.message}`)),
+          const host = hostOf(socket.deserializeAttachment<string>());
+          yield* (host === undefined ? received(socket, text) : hostSaid(socket, host, text)).pipe(
+            Effect.catch((error) => Effect.logWarning(`A ${host === undefined ? "control" : "host"} message was not understood: ${error.message}`)),
           );
         }),
 
         webSocketClose: Effect.fn(function* (socket: Cloudflare.WebSocket, code: number, reason: string) {
+          const host = hostOf(socket.deserializeAttachment<string>());
+          // A host whose socket closed, not one replaced by a newer one (let go), may be lost (`Managed.phase`).
+          if (host !== undefined) {
+            const record = yield* storage.get<Managed.HostRecord>(`host:${host}`);
+            const now = yield* Clock.currentTimeMillis;
+            if (record !== undefined) yield* storage.put(`host:${host}`, { ...record, socket: { connected: false, since: now } } satisfies Managed.HostRecord);
+          }
           socket.serializeAttachment(null);
           yield* socket.close(code === 1005 ? 1000 : code, reason);
         }),
@@ -1344,14 +1873,16 @@ export default class Api extends Cloudflare.Worker<Api>()(
         if (upgrade === undefined || String.toLowerCase(upgrade) !== "websocket") return text(426, "Expected a WebSocket");
         const id = yield* instanceOf(request);
         if (id === undefined) return text(401, unsigned);
+        // Only the Worker names a host to a network (`hostHeader`), on the host route: never a caller here.
+        const { [hostHeader]: _, ...headersIn } = request.headers;
         const located = yield* directory().locate(id);
         const { network, epoch, leaving, relays } = located;
         yield* settled(id, leaving);
         // The directory holds the channel only while the pointer is as located here (`Membership.waits`).
-        const waiting = request.modify({ headers: { ...request.headers, [epochHeader]: `${epoch}` } });
+        const waiting = request.modify({ headers: { ...headersIn, [epochHeader]: `${epoch}` } });
         if (network === undefined) return yield* directory().fetch(waiting);
         const relaysJson = yield* Schema.encodeEffect(RelaysJson)(relays).pipe(Effect.orDie);
-        const headers = { ...request.headers, [networkHeader]: network, [relaysHeader]: relaysJson, [epochHeader]: `${epoch}` };
+        const headers = { ...headersIn, [networkHeader]: network, [relaysHeader]: relaysJson, [epochHeader]: `${epoch}` };
         const response = yield* networks.getByName(network).fetch(request.modify({ headers }));
         // Its admission is yet to admit it: it waits in the directory, which sends it on once the network did.
         if (response.status === admitting) return yield* directory().fetch(waiting);

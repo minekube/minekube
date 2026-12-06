@@ -86,6 +86,25 @@ export interface Hosting {
   readonly capabilities?: Capabilities | undefined;
 }
 
+/**
+ * A host as the network keeps it (`host:<id>`): the network's grant to it, what it serves once it said so on its
+ * socket, and whether that socket is open, since when (`phase` says `HostLost` once it was closed long enough).
+ */
+export interface HostRecord {
+  readonly grant: Grant;
+  readonly capabilities?: Capabilities;
+  readonly socket?: { readonly connected: boolean; readonly since: number };
+}
+
+/**
+ * The host the network runs new instances on, among the hosts it granted (by id): the first by id. v0 has one host per
+ * network, and quotas count across all of them.
+ */
+export const hostingOf = (hosts: Iterable<readonly [string, HostRecord]>): Hosting | undefined => {
+  const first = Array.head(Array.sort(Array.fromIterable(hosts), Order.mapInput(Order.String, ([id]: readonly [string, HostRecord]) => id)));
+  return first._tag === "None" ? undefined : { host: first.value[0], grant: first.value[1].grant, capabilities: first.value[1].capabilities };
+};
+
 /** What the network's other instances take from its grant, and who uses its volumes. */
 export interface Usage {
   readonly running: number;
@@ -126,10 +145,14 @@ const sameLabels = (a: LabelSelector.Labels, b: LabelSelector.Labels) =>
 export const labelsOf = (slot: Slot): LabelSelector.Labels => ({ ...slot.labels, [instanceLabel]: slot.name });
 
 /**
- * Whether nothing of the instance runs, as far as its host said: it saw it stopped or gone, or never saw it at all
- * (any generation). An instance that stops or is deleted holds its share of the grant until then.
+ * Whether nothing of the instance's current generation runs, as far as its host said: it saw it stopped or gone, or
+ * has said nothing of this generation yet. An instance that stops or is deleted holds its share of the grant until
+ * then; what the host said of an earlier generation never counts for this one.
  */
-export const idle = (slot: Slot) => slot.observed === undefined || slot.observed.state === "Stopped" || slot.observed.state === "Gone";
+export const idle = (slot: Slot) => {
+  const observed = slot.observed?.generation === slot.generation ? slot.observed : undefined;
+  return observed === undefined || observed.state === "Stopped" || observed.state === "Gone";
+};
 
 /**
  * What the network's instances other than `except` take, by their slots and the network's volumes: every instance
@@ -395,7 +418,10 @@ export const enroll: {
   const expiresAt = at.now + enrollFor;
   return {
     _tag: "Token",
-    slot: { ...unbound(stored), enroll: { digest, generation, expiresAt }, ...(retired === undefined ? {} : { resourceVersion: at.version }) },
+    // A re-key starts the instance over with a new key: it was not Ready with that one yet, and has `startWithin`.
+    slot: retired === undefined
+      ? { ...unbound(stored), enroll: { digest, generation, expiresAt } }
+      : { ...withoutReady(unbound(stored)), enroll: { digest, generation, expiresAt }, resourceVersion: at.version, since: at.now },
     expiresAt,
     ...(retired === undefined ? {} : { retired }),
   };
@@ -648,3 +674,37 @@ export const base32 = (bytes: Uint8Array) => {
 
 /** A new enrollment token: `mke_` and 32 random bytes. The network keeps only its digest. */
 export const newToken = Effect.map(Effect.flatMap(SecureRandom.SecureRandom, (random) => random.randomBytes(32)), (bytes) => `${tokenPrefix}${base32(bytes)}`);
+
+/** A member as a route sees it: how it looks to relays, and the name of the managed instance it is the key of, if any. */
+export interface RouteMember {
+  readonly instance: Instance;
+  readonly managed?: string | undefined;
+}
+
+/** Where a login routed by `selector` goes (`routed`): the instances to try, and what it wakes or waits for. */
+export interface Routed {
+  readonly instances: ReadonlyArray<Instance>;
+  readonly coming: boolean;
+  readonly wake: Slot | undefined;
+}
+
+/**
+ * Where a login routed by `selector` goes: the online members it picks, of which a managed instance's member counts
+ * only once its instance is `Ready` (it runs the bundles it should, and takes players), so a player never lands on one
+ * that is still starting; and, among the managed instances (with their phases), whether one is on its way or which one
+ * to wake (`routeWake`).
+ */
+export const routed: {
+  (slots: ReadonlyArray<{ readonly slot: Slot; readonly phase: Phase }>, selector: LabelSelector.LabelSelector): (members: ReadonlyArray<RouteMember>) => Routed;
+  (members: ReadonlyArray<RouteMember>, slots: ReadonlyArray<{ readonly slot: Slot; readonly phase: Phase }>, selector: LabelSelector.LabelSelector): Routed;
+} = dual(3, (
+  members: ReadonlyArray<RouteMember>,
+  slots: ReadonlyArray<{ readonly slot: Slot; readonly phase: Phase }>,
+  selector: LabelSelector.LabelSelector,
+): Routed => {
+  const ready = new Set(Array.flatMap(slots, ({ slot, phase }) => (phase === "Ready" ? [slot.name] : [])));
+  const eligible = Array.flatMap(members, ({ instance, managed }) => (managed === undefined || ready.has(managed) ? [instance] : []));
+  const picks = LabelSelector.matches(selector);
+  const { coming, wake } = routeWake(slots, eligible, selector);
+  return { instances: Array.filter(eligible, (instance) => instance.online && picks(instance.labels)), coming, wake };
+});

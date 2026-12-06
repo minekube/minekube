@@ -9,7 +9,7 @@ import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api";
 import { asText, ForbiddenText, NotFoundText } from "./Errors.ts";
 import * as LabelSelector from "./LabelSelector.ts";
 import { Labels } from "./LabelSelector.ts";
-import { GrantableLabels, Instance, InstanceId, NetworkName, PlatformVersion } from "./Registry.ts";
+import { BundleDigest, GrantableLabels, Instance, InstanceId, NetworkName, PlatformVersion } from "./Registry.ts";
 
 /** A managed instance's name: a DNS label, at most 63 characters, so never a 64-hex `InstanceId`. */
 export const InstanceName = Schema.String.check(Schema.isPattern(/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/u)).annotate({ identifier: "InstanceName" });
@@ -124,11 +124,17 @@ export const Managed = Schema.TaggedStruct("Managed", {
   host: Schema.optionalKey(Schema.String),
   /** The member key and how it looks to relays, while one is bound. */
   member: Schema.optionalKey(Instance),
+  /** The digests of the bundles its member runs, as it last reported them. */
+  bundles: Schema.optionalKey(Schema.Array(BundleDigest)),
 }).annotate({ identifier: "Managed" });
 export type Managed = typeof Managed.Type;
 
 /** A server that joined the network by itself. */
-export const Joined = Schema.TaggedStruct("Joined", { member: Instance }).annotate({ identifier: "Joined" });
+export const Joined = Schema.TaggedStruct("Joined", {
+  member: Instance,
+  /** The digests of the bundles it runs, as it last reported them. */
+  bundles: Schema.optionalKey(Schema.Array(BundleDigest)),
+}).annotate({ identifier: "Joined" });
 export type Joined = typeof Joined.Type;
 
 /** Either kind of instance, as `GET /v1/networks/:network/instances` lists them. */
