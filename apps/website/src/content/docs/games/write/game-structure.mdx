@@ -170,7 +170,7 @@ export default Game.make(Game.mount(LauncherGame, {}).pipe(Effect.provide(Comman
 
 - `Game.make(program)` runs the program once per revision, until the revision stops. `Game.mount` keeps a component mounted until then.
 - On a reload, the old revision's component unmounts, its Subscriptions, Commands and Layers close, its recording ends, and only then does the new revision start, with a fresh Model from `init`.
-- World changes (blocks, entities) persist across revisions, so make `init` idempotent. The launcher places its sign only if it isn't there.
+- World changes (blocks, entities) persist across revisions, so make `init` idempotent. The launcher places its sign only if it is not there yet.
 - A Command that runs over time, like the particle trail with `Effect.repeat`, is interrupted when the revision stops.
 - Things you create in the world, such as entities, boss bars or teams, are not closed for you. Pair them with their removal in `Effect.acquireRelease`, so a reload does not leave them behind.
 

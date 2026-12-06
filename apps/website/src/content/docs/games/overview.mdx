@@ -17,13 +17,13 @@ Minekube Games lets you write Minecraft games in TypeScript and Effect against t
 
 ## How it works
 
-- **A runtime on the server.** The Minekube plugin on Paper hosts your game in GraalJS. It loads each new bundle in a fresh context, and swaps only once it has loaded, so a broken bundle never replaces a working one.
+- **A plugin on the server.** The Minekube plugin on Paper hosts your game in GraalJS. It loads each new bundle in a fresh context, and swaps only once it has loaded, so a broken bundle never replaces a working one.
 - **Paper's API as it is.** Your game calls Paper's own classes, typed from the server's jars with their real names, overloads and nullability. There is no wrapper and no projection in between.
 - **Effect for the game's logic.** Listeners, timers, fibers and commands belong to the scope of one revision of your game. When it is replaced, the scope closes and everything is cleaned up.
 - **Rules apart from the server.** A game is an Effect UI component: rules that import no Java, and a server half that turns Paper events into messages and implements Commands with Paper calls. The rules run in Bun, so you test them without a server.
 - **Every session recorded.** Each revision writes its messages, Model changes and Commands to a recording. Copy one into your project, and `bun test` replays it through your current rules.
 
-## What's in a project
+## <a id="whats-in-a-project"></a>What is in a project
 
 Install the Minekube CLI once from the Minekube distribution:
 
@@ -49,7 +49,7 @@ Then `mk init` creates a project with everything above. Its SDK packages, `@mine
 - **Paper's API as it is.** Use its classes, names and overloads directly. Don't wrap or rename them.
 - **Rules without the server.** The rules module imports no Java, so it runs in Bun under Stories and replays. Paper appears only in `src/game.ts`.
 - **Messages are data.** Use the generated Schemas from `@minekube/paper/schemas` for Java values such as player UUIDs and enums.
-- **No plugin code.** If something cannot be done through the server's API from TypeScript, it is a missing capability of the runtime. Report it to Minekube instead of working around it.
+- **No plugin code.** If something cannot be done through the server's API from TypeScript, it is a missing capability of the Minekube plugin. Report it to Minekube instead of working around it.
 - **One dev server.** Reuse the running one; your game reloads on save.
 
 ## Networks
@@ -58,14 +58,19 @@ The proxy in front of your servers is code too. A [network bundle](/games/write/
 
 ## <a id="games"></a><a id="get-started"></a><a id="choose-how-far-your-game-goes"></a>Run it for players
 
-You develop on your own machine. [Publish to a network](/games/versions-and-deployments/) rolls your game out to servers anywhere, which players join at your network's address. To run servers for players, [host them on a Kubernetes cluster](/cloud/) with Akua, from a free trial server to your own cluster, [package and share](/cloud/packaging) them, and let players join at your network's address through [Minekube's relays](/guide/networks/connectivity), with no open port.
+Games is one of three Minekube products, and the other two take your game to players. The [platform overview](/overview) shows how they fit together.
+
+- **[Connect](/guide/networks/)** groups your servers into a network that players join at one address, through relays, with no open port. [Publish a revision](/games/versions-and-deployments/publish) rolls your game out to the servers a label selector picks.
+- **[Minekube Cloud](/cloud/)** runs the servers on the Akua platform, on your machines or ours, from a free trial server to your own Kubernetes cluster.
 
 ## Where to go next
 
+- [Why Minekube Games](/games/why): what the platform is for, and what it will not do.
 - [Quick start](/games/quick-start): a running game in a few minutes, changed while you play.
+- [Build your first game](/games/get-started/first-game): a game from an empty project to a test, step by step.
 - [Game structure](/games/write/game-structure): the two halves of a game, Commands, events, reloads and failures.
 - [Paper from TypeScript](/games/write/paper-api): the rules at the Java boundary.
-- [Testing and recordings](/games/testing/): Stories, `Story.explore` and replays.
-- [Devtools and agents](/games/testing/devtools): the devtools, MCP and the skill.
-- [How it works](/games/platform/architecture): how Minekube Games is built and why, down to the [decisions](/games/platform/decisions).
+- [Testing](/games/testing/): Stories, `Story.explore`, replays and bot clients.
+- [Devtools and message logs](/games/testing/devtools): the devtools, MCP and the skill.
+- [Platform](/games/platform/): how Minekube Games is built and why, down to the [decisions](/games/platform/decisions).
 - [CLI reference](/games/reference/cli): every `mk` command.

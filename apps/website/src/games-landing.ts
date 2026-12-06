@@ -12,7 +12,7 @@ export const hero = {
   title: 'Change your game while you play',
   lede: "Write Minecraft games and networks in TypeScript and Effect, typed from the server's own jars. Save, and the running server swaps in your change while everyone stays connected. You or your coding agent see why each thing happened, and every session you play becomes a test.",
   primary: {text: 'Get started', link: '/games/quick-start'},
-  secondary: {text: 'Read the overview', link: '/games/overview'},
+  secondary: {text: 'Why Minekube Games', link: '/games/why'},
 }
 
 // the first three commands, under the hero (the quick start's steps)
@@ -32,7 +32,7 @@ export const features = {
   title: 'What you get',
   text: 'The server, the language and the tools you already know, with a loop that never makes you reconnect.',
   cards: [
-    {key: 'swap', title: 'Swapped on save', text: 'The runtime loads each new revision in a fresh context and swaps on the next tick. Nobody disconnects.', link: '/games/quick-start#change-it-while-you-play'},
+    {key: 'swap', title: 'Swapped on save', text: 'The Minekube plugin loads each new revision in a fresh context and swaps on the next tick. Nobody disconnects.', link: '/games/quick-start#change-it-while-you-play'},
     {key: 'types', title: "Paper's real API, typed", text: "Call Paper's classes directly, typed from the server's own jars with their names, overloads and nullability.", link: '/games/write/paper-api'},
     {key: 'replay', title: 'Sessions become tests', text: 'Every revision records its messages. Copy a session into your project and `bun test` replays it.', link: '/games/testing/'},
     {key: 'devtools', icon: 'monitor', title: 'Devtools and MCP', text: 'Messages, cause chains and state, live in the browser and for agents.', link: '/games/testing/devtools'},
@@ -48,7 +48,7 @@ export const how = {
   text: 'Your friend asks for a change while you both play. This is what saving does.',
   steps: [
     {title: 'Save your code', text: '`mk dev .` bundles `src/game.ts` and installs it on the dev server on every save.'},
-    {title: 'Keep playing', text: 'The runtime swaps the game on the next tick. You stay connected, and the world keeps its blocks.'},
+    {title: 'Keep playing', text: 'The Minekube plugin swaps the game on the next tick. You stay connected, and the world keeps its blocks.'},
     {title: 'See why it happened', text: 'The devtools show each message, the Commands it issued and the Model it changed. Agents ask the same through MCP.'},
   ],
 }
@@ -57,7 +57,7 @@ export const tests = {
   id: 'tests',
   title: 'Every session is a test',
   text: "The rules import no Java, so they run in Bun in milliseconds. `Story` checks each step, `Story.explore` tries every order of your messages, and every session you play on the server can be replayed through today's rules.",
-  link: {text: 'Testing and recordings', href: '/games/testing/'},
+  link: {text: 'Testing', href: '/games/testing/'},
 }
 
 export const networks = {
@@ -69,8 +69,8 @@ export const networks = {
 }
 
 export const pair = [
-  {id: 'agents', icon: 'terminal', title: 'Built for coding agents', text: 'Your agent works the same loop you do: types generated from the server, the Minekube Games skill and one strict check, the devtools through MCP, and real Minecraft clients it starts with `mk client` to play what it built.', link: {text: 'Devtools and agents', href: '/games/testing/devtools'}},
-  {id: 'hosting', icon: 'server', title: 'Run it for players', text: "Host your servers on a Kubernetes cluster with Akua, from a free trial server to your own cluster, and let players join at your network's address through Minekube's relays, with no open port.", link: {text: 'Minekube Cloud', href: '/cloud/'}},
+  {id: 'agents', icon: 'terminal', title: 'Built for coding agents', text: 'Your agent works the same loop you do: types generated from the server, the Minekube Games skill and one strict check, the devtools through MCP, and real Minecraft clients it starts with `mk client` to play what it built.', link: {text: 'Devtools and message logs', href: '/games/testing/devtools'}},
+  {id: 'hosting', icon: 'server', title: 'Run it for players', text: "Publish to a Connect network that players join at one address, with no open port, and run the servers on Minekube Cloud, on your machines or ours.", link: {text: 'Minekube Cloud', href: '/cloud/'}},
 ]
 
 export const closing = {title: 'Build your first game in a few minutes', text: 'Create a project, start the dev server and change the game while you play.'}

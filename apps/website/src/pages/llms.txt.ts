@@ -49,6 +49,8 @@ Minekube Games: the Minekube plugin on Paper (and on Velocity for networks) host
 - Requirements: Bun 1.4.4 or newer, Java 25 and Minecraft: Java Edition 26.3
 - Overview: ${site}/games/overview.md, CLI reference: ${site}/games/reference/cli.md
 
+Minekube is one platform with three products: Connect (servers reachable without an open port, and networks in the Minekube plugin, in preview: ${site}/guide/networks.md), Games, and Minekube Cloud (servers on the Akua platform: ${site}/cloud.md). How they fit together: ${site}/overview.md
+
 Every docs page as Markdown: append \`.md\` to its URL. All docs in one file: ${site}/llms-full.txt
 `
   return new Response(`${intro}\n${body}\n`, {headers: {'content-type': 'text/plain; charset=utf-8'}})
