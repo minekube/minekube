@@ -259,7 +259,7 @@ describe("set", () => {
   });
 
   test("a new spec is a new generation: the key is unbound for its network to take out, the token voided", () => {
-    const enrolled = Managed.enroll(bound(created("main", { spec: withWorld })), 1, host, "digest", at(1_500));
+    const enrolled = Managed.enroll(bound(created("main", { spec: withWorld })), 1, host, "digest", at(1_500), key("a"));
     if (enrolled._tag !== "Token") throw new Error(enrolled._tag);
     const slot = bound(enrolled.slot, key("b"), 4);
     const world = Managed.usage([slot], [["world", { host, sizeMiB: 5120, keyBound: true }]], "main");
@@ -314,32 +314,46 @@ describe("remove", () => {
 describe("enrollment", () => {
   test("a host gets a token for the current generation of an instance it runs", () => {
     const slot = created("round", { spec });
-    expect(Managed.enroll(slot, 1, "another host", "d1", at(2_000))._tag).toBe("NotAssigned");
-    expect(Managed.enroll(undefined, 1, host, "d1", at(2_000))._tag).toBe("NotAssigned");
-    expect(Managed.enroll(slot, 2, host, "d1", at(2_000))._tag).toBe("Fenced");
+    expect(Managed.enroll(slot, 1, "another host", "d1", at(2_000), undefined)._tag).toBe("NotAssigned");
+    expect(Managed.enroll(undefined, 1, host, "d1", at(2_000), undefined)._tag).toBe("NotAssigned");
+    expect(Managed.enroll(slot, 2, host, "d1", at(2_000), undefined)._tag).toBe("Fenced");
     const removed = Managed.remove(slot, undefined, at(2_000));
-    expect(removed._tag === "Removed" ? Managed.enroll(removed.slot, 1, host, "d1", at(2_000))._tag : "").toBe("NotAssigned");
-    const enrolled = Managed.enroll(slot, 1, host, "d1", at(2_000));
+    expect(removed._tag === "Removed" ? Managed.enroll(removed.slot, 1, host, "d1", at(2_000), undefined)._tag : "").toBe("NotAssigned");
+    const enrolled = Managed.enroll(slot, 1, host, "d1", at(2_000), undefined);
     expect(enrolled).toEqual({ _tag: "Token", slot: { ...slot, enroll: { digest: "d1", generation: 1, expiresAt: 2_000 + Managed.enrollFor } }, expiresAt: 2_000 + Managed.enrollFor });
+    expect([Managed.tokenOf(slot), enrolled._tag === "Token" ? Managed.tokenOf(enrolled.slot) : undefined]).toEqual([undefined, "d1"]);
+    // A key named to re-key, where none is bound, is no matter: the slot gets its token.
+    expect(Managed.enroll(slot, 1, host, "d1", at(2_000), key("z"))).toEqual(enrolled);
   });
 
-  test("a new token voids the one before; with a key bound, it re-keys: the key is unbound", () => {
-    const first = Managed.enroll(created("round", { spec }), 1, host, "d1", at(2_000));
+  test("a new token voids the one before; with a key bound, only a re-key of that key gets one, and unbinds it", () => {
+    const first = Managed.enroll(created("round", { spec }), 1, host, "d1", at(2_000), undefined);
     if (first._tag !== "Token") throw new Error(first._tag);
-    const second = Managed.enroll(first.slot, 1, host, "d2", at(3_000));
+    const second = Managed.enroll(first.slot, 1, host, "d2", at(3_000), undefined);
     if (second._tag !== "Token") throw new Error(second._tag);
-    expect(Managed.enrollment(second.slot, "d1", key("a"), 3_000)._tag).toBe("Unknown");
-    const rekeyed = Managed.enroll(bound(second.slot, key("a"), 3), 1, host, "d3", at(4_000, 44));
+    expect(Managed.enrollment(second.slot, "d1", 3_000, undefined)._tag).toBe("Unknown");
+    const held = bound(second.slot, key("a"), 3);
+    // Without naming the key, or naming another: the slot keeps it, and the answer names it.
+    expect(Managed.enroll(held, 1, host, "d3", at(4_000, 44), undefined)).toEqual({ _tag: "Bound", member: key("a") });
+    expect(Managed.enroll(held, 1, host, "d3", at(4_000, 44), key("b"))).toEqual({ _tag: "Bound", member: key("a") });
+    const rekeyed = Managed.enroll(held, 1, host, "d3", at(4_000, 44), key("a"));
     if (rekeyed._tag !== "Token") throw new Error(rekeyed._tag);
-    expect([rekeyed.slot.member, rekeyed.slot.resourceVersion]).toEqual([undefined, 44]);
+    expect([rekeyed.slot.member, rekeyed.slot.resourceVersion, Managed.tokenOf(rekeyed.slot)]).toEqual([undefined, 44, "d3"]);
     expect(rekeyed.retired).toEqual({ id: key("a"), epoch: 3, generation: 1, volumeless: true });
+  });
+
+  test("a host that loses its grant loses the tokens of its instances", () => {
+    const enrolled = Managed.enroll(created("round", { spec }), 1, host, "d1", at(2_000), undefined);
+    if (enrolled._tag !== "Token") throw new Error(enrolled._tag);
+    const voided = Managed.voided(enrolled.slot);
+    expect([Managed.tokenOf(voided), Managed.enrollment(voided, "d1", 2_000, undefined)._tag]).toEqual([undefined, "Unknown"]);
   });
 
   test("a re-key starts the instance over: not Ready with the new key yet, and startWithin from now", () => {
     const ready = Managed.shown(bound(created("round", { spec }, 1_000)), { phase: "Ready" }, 1, at(2_000));
     if (ready === undefined) throw new Error("not marked ready");
     const later = 1_000 + 10 * 60_000;
-    const rekeyed = Managed.enroll(ready, 1, host, "d1", at(later, 50));
+    const rekeyed = Managed.enroll(ready, 1, host, "d1", at(later, 50), key("a"));
     if (rekeyed._tag !== "Token") throw new Error(rekeyed._tag);
     expect([rekeyed.slot.readyAt, rekeyed.slot.since]).toEqual([undefined, later]);
     const seen = { member: undefined, bundles: undefined, desired: [], host: undefined };
@@ -347,34 +361,37 @@ describe("enrollment", () => {
     // Without a member to re-key, a new token changes nothing of the kind.
     const free = Managed.left(ready, key("a"), 1, at(later, 51));
     if (free === undefined) throw new Error("still bound");
-    const plain = Managed.enroll(free, 1, host, "d2", at(later, 52));
+    const plain = Managed.enroll(free, 1, host, "d2", at(later, 52), undefined);
     expect(plain._tag === "Token" ? [plain.slot.readyAt, plain.slot.since] : []).toEqual([2_000, 1_000]);
   });
 
-  test("a token lets one key in, once, for its generation, labeled with the instance", () => {
-    const enrolled = Managed.enroll(created("round", { spec, labels: { game: "bedwars" } }), 1, host, "d1", at(2_000));
+  test("a token lets a key in for its generation until it runs out, labeled with the instance, unless the key holds another instance", () => {
+    const enrolled = Managed.enroll(created("round", { spec, labels: { game: "bedwars" } }), 1, host, "d1", at(2_000), undefined);
     if (enrolled._tag !== "Token") throw new Error(enrolled._tag);
-    expect(Managed.enrollment(enrolled.slot, "other", key("a"), 2_000)._tag).toBe("Unknown");
-    expect(Managed.enrollment(enrolled.slot, "d1", key("a"), enrolled.expiresAt)._tag).toBe("Unknown");
-    const shown = Managed.enrollment(enrolled.slot, "d1", key("a"), 3_000);
+    expect(Managed.enrollment(enrolled.slot, "other", 2_000, undefined)._tag).toBe("Unknown");
+    expect(Managed.enrollment(enrolled.slot, "d1", enrolled.expiresAt, undefined)._tag).toBe("Unknown");
+    const shown = Managed.enrollment(enrolled.slot, "d1", 3_000, undefined);
     if (shown._tag !== "Enrolled") throw new Error(shown._tag);
     // The instance's name is no granted label: the registry shows it from the membership (`Instances.view`).
     expect(shown.grant).toEqual({ labels: { game: "bedwars" }, instance: { name: "round", generation: 1, token: "d1" } });
-    expect(shown.slot.enroll?.usedBy).toBe(key("a"));
-    // The same key may show it again, as a join that failed is asked again; another may not.
-    expect(Managed.enrollment(shown.slot, "d1", key("a"), 3_000)._tag).toBe("Enrolled");
-    expect(Managed.enrollment(shown.slot, "d1", key("b"), 3_000)._tag).toBe("Unknown");
+    // Showing it holds nothing: any key may show it until one is admitted with it (`bind` spends it).
+    expect(Managed.enrollment(enrolled.slot, "d1", 3_000, undefined)._tag).toBe("Enrolled");
+    expect(Managed.enrollment(Managed.bind(enrolled.slot, key("a"), 1, at(3_000)), "d1", 3_000, undefined)._tag).toBe("Unknown");
+    // A key bound to another instance never gets this one's grant.
+    expect(Managed.enrollment(enrolled.slot, "d1", 3_000, "lobby")._tag).toBe("Unknown");
     // A new generation voids it.
-    const replaced = Managed.set(shown.slot, { spec: kind }, undefined, conditions(4_000));
-    expect(replaced._tag === "Set" ? Managed.enrollment(replaced.slot, "d1", key("a"), 4_000)._tag : "").toBe("Unknown");
+    const replaced = Managed.set(enrolled.slot, { spec: kind }, undefined, conditions(4_000));
+    expect(replaced._tag === "Set" ? Managed.enrollment(replaced.slot, "d1", 4_000, undefined)._tag : "").toBe("Unknown");
   });
 
   test("the network admits a key only as the current generation's one key (place, fits)", () => {
-    const enrolled = Managed.enroll(created("round", { spec }), 1, host, "d1", at(2_000));
+    const enrolled = Managed.enroll(created("round", { spec }), 1, host, "d1", at(2_000), undefined);
     if (enrolled._tag !== "Token") throw new Error(enrolled._tag);
-    const asked = (stored: Managed.Stored | undefined, id: string, instance: Managed.InstanceGrant = { name: "round", generation: 1, token: "d1" }, bound?: string) =>
-      Membership.fits(Managed.place(stored, instance, id, bound));
+    const asked = (stored: Managed.Stored | undefined, id: string, instance: Managed.InstanceGrant = { name: "round", generation: 1, token: "d1" }, bound?: string, now = 3_000) =>
+      Membership.fits(Managed.place(stored, instance, id, bound, now));
     expect(asked(enrolled.slot, key("a"))).toBe(true);
+    // A token that ran out between showing it and the admission.
+    expect(asked(enrolled.slot, key("a"), undefined, undefined, enrolled.expiresAt)).toBe(false);
     // A token the slot replaced, or of an earlier generation.
     expect(asked(enrolled.slot, key("a"), { name: "round", generation: 1, token: "d0" })).toBe(false);
     expect(asked(enrolled.slot, key("a"), { name: "round", generation: 0, token: "d1" })).toBe(false);
@@ -394,11 +411,11 @@ describe("enrollment", () => {
 
   test("Membership answers Fenced before anything else for a key that does not fit", () => {
     const seat: Membership.Seat = { left: 0 };
-    const place = Managed.place(undefined, { name: "round", generation: 1, token: "d1" }, key("a"), undefined);
+    const place = Managed.place(undefined, { name: "round", generation: 1, token: "d1" }, key("a"), undefined, 2_000);
     expect(Membership.admission(seat, { epoch: 1, ruleGone: false, instance: place })).toEqual({ _tag: "Fenced" });
-    const enrolled = Managed.enroll(created("round", { spec }), 1, host, "d1", at(2_000));
+    const enrolled = Managed.enroll(created("round", { spec }), 1, host, "d1", at(2_000), undefined);
     if (enrolled._tag !== "Token") throw new Error(enrolled._tag);
-    const fits = Managed.place(enrolled.slot, { name: "round", generation: 1, token: "d1" }, key("a"), undefined);
+    const fits = Managed.place(enrolled.slot, { name: "round", generation: 1, token: "d1" }, key("a"), undefined, 2_000);
     expect(Membership.admission(seat, { epoch: 1, ruleGone: false, instance: fits })).toEqual({ _tag: "Admitted" });
     expect(Membership.admission({ left: 3 }, { epoch: 2, ruleGone: false, instance: fits })).toEqual({ _tag: "Stale", floor: 3 });
   });

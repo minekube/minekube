@@ -347,6 +347,22 @@ export class Directory extends Cloudflare.DurableObject<Directory>()(
           }),
 
         /**
+         * Forgets the pointer of `id`, as `network` may forget the key it retired by `epoch` (`Network.observe`), while
+         * the pointer is still at that admission (`Membership.forgets`), and answers how it stands now
+         * (`Membership.forgetting`), for `Network.forgotten`. New: the Worker calls it one deploy later
+         * (`apps/api/AGENTS.md`).
+         */
+        forget: (id: string, network: string, epoch: number) =>
+          // Read and deleted in one transaction: a join of the key meanwhile moves its pointer past `epoch`, and stays.
+          storage.transaction((txn) =>
+            Effect.gen(function* () {
+              const current = yield* txn.get<Membership.Pointer>(`pointer:${id}`);
+              if (current !== undefined && Membership.forgets(current, network, epoch)) yield* txn.delete(`pointer:${id}`);
+              return Membership.forgetting(current, network, epoch);
+            })
+          ).pipe(Effect.orDie),
+
+        /**
          * The control channel of an instance without a network (its id checked by the Worker), or whose network has
          * yet to admit it: it waits here, with a code, until a network admitted it (`admitted`). Only while the pointer
          * is still as the Worker located it (`Membership.waits`); otherwise it is closed at once, to connect again.
@@ -551,8 +567,35 @@ interface Unbound {
   readonly epoch: number;
 }
 
+/** A key the network retired from its managed instance `name`, which it may forget (`Network.forgotten`). */
+interface Retiree extends Unbound {
+  readonly name: string;
+}
+
 const unboundOf = (retired: Managed.Retired | undefined): { readonly retired?: Unbound } =>
   retired === undefined ? {} : { retired: { id: retired.id, epoch: retired.epoch } };
+
+/**
+ * What a change of the slot `name` from `before` to `after` writes to the token index, in the same commit:
+ * `enroll:<digest>` names the instance whose token it is, for as long as the slot holds that token, so a join finds the
+ * instance by the token's digest alone (`Network.enrollment`).
+ */
+const tokenIndex = (name: string, before: Managed.Stored | undefined, after: Managed.Stored | undefined): { readonly records: { readonly [key: string]: string }; readonly removed: ReadonlyArray<string> } => {
+  const was = Managed.tokenOf(before);
+  const now = Managed.tokenOf(after);
+  if (was === now) return { records: {}, removed: [] };
+  return { records: now === undefined ? {} : { [`enroll:${now}`]: name }, removed: was === undefined ? [] : [`enroll:${was}`] };
+};
+
+/** The retired keys `observe` answers at most at a time, each a call of the directory for the Worker. */
+const forgetAtOnce = 64;
+
+/**
+ * The record of a key a change of the managed instance `name` retired, kept while the network may forget it later
+ * (`Managed.forgettable`): only for an instance without volumes, whose key lived and died with it.
+ */
+const retiredRecord = (name: string, retired: Managed.Retired | undefined) =>
+  retired === undefined || !retired.volumeless ? {} : { [`retired:${name}:${retired.id}`]: retired };
 
 /**
  * One network: its members, the trust rules that let keys in, what its instances last reported, and their control
@@ -938,12 +981,51 @@ export class Network extends Cloudflare.DurableObject<Network>()(
           return unbound;
         }));
         if (unbound !== undefined) yield* tellHost(unbound);
+        yield* closeKey(id, reason);
+      });
+
+      /**
+       * The keys the network retired from its managed instances that it may forget now (`Managed.forgettable`): gone
+       * with their generation, and not let in again; at most `forgetAtOnce`. Of every instance, so one the directory
+       * answered `Pending` for is asked again with any later observation. Read alone: `forgotten` checks again.
+       */
+      const forgettable = Effect.gen(function* () {
+        const forget: Array<Retiree> = [];
+        for (const [key, retired] of yield* storage.list<Managed.Retired>({ prefix: "retired:" })) {
+          if (forget.length >= forgetAtOnce) break;
+          // `retired:<name>:<id>`: the name is what lies between.
+          const name = String.slice(key, "retired:".length, key.length - retired.id.length - 1);
+          const stored = yield* storage.get<Managed.Stored>(`managed:${name}`);
+          if (!Managed.forgettable(stored, retired)) continue;
+          if ((yield* storage.get(`membership:${retired.id}`)) !== undefined) continue;
+          forget.push({ name, id: retired.id, epoch: retired.epoch });
+        }
+        return forget;
+      });
+
+      /** Closes the channel of the key `id`, which the network let go, with `reason`. */
+      const closeKey = Effect.fn(function* (id: string, reason: string) {
         for (const socket of yield* state.getWebSockets(id)) {
           // One let go already, by a removal at the same time, is closing.
           if (socket.deserializeAttachment<string>() === null) continue;
           socket.serializeAttachment(null);
           yield* socket.close(4001, reason);
         }
+      });
+
+      /**
+       * What lets go the key that a change of its managed instance unbound (`retired`), for the commit of that change,
+       * so the instance and its key never part in two steps that a crash could split: out of the network by its
+       * admission, as `remove` does, and its channel closed once the change is in (`closeKey`). A later admission of
+       * the key stays. As its instance's member it was in no list of members that joined by themselves.
+       */
+      const retiring = Effect.fn(function* (retired: Managed.Retired | undefined) {
+        const none: { readonly records: { readonly [key: string]: unknown }; readonly removed: ReadonlyArray<string> } = { records: {}, removed: [] };
+        if (retired === undefined) return none;
+        const current = yield* seat(retired.id);
+        const next = Membership.leave(current, retired.epoch);
+        if (next.member !== undefined) return none;
+        return { records: { [`left:${retired.id}`]: Membership.gone(next) }, removed: [`membership:${retired.id}`, `instance:${retired.id}`, `shown:${retired.id}`] };
       });
 
       /** The key's seat: its membership, if any, and what the network kept of it once it let it go. */
@@ -1335,8 +1417,14 @@ export class Network extends Cloudflare.DurableObject<Network>()(
               // New labels, or a spec of another platform or version, may move it out of what a list long-poll selects.
               const before = Managed.labelsOf(slot);
               const moved = Managed.sameLabels(before, Managed.labelsOf(updated.slot)) ? undefined : yield* removal(time.version, before);
-              yield* commit(time.version, { ...stored.records, ...volumeRecords(updated.volumes), ...moved?.records }, [...stored.removed, ...(moved?.removed ?? [])]);
-              if (updated.retired !== undefined) yield* remove(updated.retired.id, updated.retired.epoch, "The instance was replaced by a new generation");
+              const retire = yield* retiring(updated.retired);
+              const index = tokenIndex(slot.name, slot, updated.slot);
+              yield* commit(
+                time.version,
+                { ...stored.records, ...volumeRecords(updated.volumes), ...moved?.records, ...retiredRecord(slot.name, updated.retired), ...retire.records, ...index.records },
+                [...stored.removed, ...(moved?.removed ?? []), ...retire.removed, ...index.removed],
+              );
+              if (updated.retired !== undefined) yield* closeKey(updated.retired.id, "The instance was replaced by a new generation");
               if (updated.relabel !== undefined) yield* relabel(updated.relabel.id, result);
               yield* tellHost(result);
             }
@@ -1368,8 +1456,10 @@ export class Network extends Cloudflare.DurableObject<Network>()(
             if (removed._tag !== "Removed") return { _tag: removed._tag, reason: removed.reason };
             if (removed.changed) {
               const shown = yield* presented(removed.slot);
-              yield* commit(time.version, slotRecord(shown));
-              if (removed.retired !== undefined) yield* remove(removed.retired.id, removed.retired.epoch, "The instance was deleted");
+              const retire = yield* retiring(removed.retired);
+              const index = tokenIndex(shown.name, target.slot, shown);
+              yield* commit(time.version, { ...slotRecord(shown), ...retiredRecord(shown.name, removed.retired), ...retire.records, ...index.records }, [...retire.removed, ...index.removed]);
+              if (removed.retired !== undefined) yield* closeKey(removed.retired.id, "The instance was deleted");
               yield* tellHost(removed.slot);
             }
             return { _tag: "Deleted" as const, ...unboundOf(removed.retired) };
@@ -1390,7 +1480,8 @@ export class Network extends Cloudflare.DurableObject<Network>()(
 
         /**
          * Takes the grant of `host` away and closes its socket; whether there was one. Its instances stay assigned to
-         * it, and nothing new starts until a host is granted again.
+         * it, and nothing new starts until a host is granted again; the tokens it was given for them go in the same
+         * write, so none lets a key in any more.
          */
         revoke: (host: string) =>
           Effect.gen(function* () {
@@ -1398,7 +1489,12 @@ export class Network extends Cloudflare.DurableObject<Network>()(
             const granted = yield* atomically(Effect.gen(function* () {
               const time = yield* at;
               if ((yield* storage.get<Managed.HostRecord>(`host:${host}`)) === undefined) return false;
-              yield* commit(time.version, {}, [`host:${host}`]);
+              const live = yield* liveSlots;
+              const holding = Array.filter(live, (slot) => slot.host === host && Managed.tokenOf(slot) !== undefined);
+              const none: { readonly [key: string]: unknown } = {};
+              const records = Array.reduce(holding, none, (written, slot) => ({ ...written, ...slotRecord(Managed.voided(slot)) }));
+              const index = Array.flatMap(holding, (slot) => tokenIndex(slot.name, slot, Managed.voided(slot)).removed);
+              yield* commit(time.version, records, [`host:${host}`, ...index]);
               return true;
             }));
             if (!granted) return false;
@@ -1407,6 +1503,130 @@ export class Network extends Cloudflare.DurableObject<Network>()(
               yield* socket.close(revoked, "The network no longer grants this host");
             }
             return true;
+          }),
+
+        /**
+         * A token for the generation `generation` of the managed instance `name`, which the host `host` runs, as only
+         * its digest (`digest`; the Worker makes the token and keeps it out of here): good for `Managed.enrollFor`, in
+         * place of any earlier one of the instance (`Managed.enroll`), indexed by its digest (`tokenIndex`). A slot
+         * with a key gets one only as a re-key of that key (`rekey`), as after its instance lost it: the same write
+         * lets the key go in the network (`retiring`), and the Worker has the directory let it go (`retired`).
+         * `Bound`, with the key, without `rekey` or for another key; `Fenced` for another generation; `NotAssigned` for
+         * an instance this host does not run, or a host the network no longer grants. New: the Worker calls it one
+         * deploy later (`apps/api/AGENTS.md`).
+         */
+        enroll: (name: string, generation: number, host: string, digest: string, rekey?: string) =>
+          Effect.gen(function* () {
+            const enrolled = yield* atomically(Effect.gen(function* () {
+              const time = yield* at;
+              if ((yield* storage.get<Managed.HostRecord>(`host:${host}`)) === undefined) return { _tag: "NotAssigned" as const };
+              const stored = yield* storage.get<Managed.Stored>(`managed:${name}`);
+              const result = Managed.enroll(stored, generation, host, digest, time, rekey);
+              if (result._tag !== "Token") return result;
+              // A re-key changes what the instance shows (its member, its phase); a first token changes nothing shown.
+              const slot = result.retired === undefined ? result.slot : yield* presented(result.slot);
+              const retire = yield* retiring(result.retired);
+              const index = tokenIndex(name, stored, slot);
+              yield* commit(time.version, { ...slotRecord(slot), ...retiredRecord(name, result.retired), ...retire.records, ...index.records }, [...retire.removed, ...index.removed]);
+              return { ...result, slot };
+            }));
+            if (enrolled._tag !== "Token") return enrolled;
+            if (enrolled.retired !== undefined) {
+              yield* closeKey(enrolled.retired.id, "The instance was given a new key");
+              yield* tellHost(enrolled.slot);
+            }
+            return { _tag: "Token" as const, expiresAt: enrolled.expiresAt, ...unboundOf(enrolled.retired) };
+          }),
+
+        /**
+         * The key `id` shows the enrollment token whose digest is `digest` (`Managed.enrollment`), found by its digest
+         * (`enroll:<digest>`): the grant it joins with, as that managed instance's generation, which `admit` fences
+         * again and spends. `Unknown` for a token of no instance, replaced, run out or spent, and for a key bound to
+         * another of the network's instances. Writes nothing. New: the Worker calls it one deploy later
+         * (`apps/api/AGENTS.md`).
+         */
+        enrollment: (digest: string, id: string) =>
+          Effect.gen(function* () {
+            const name = yield* storage.get<string>(`enroll:${digest}`);
+            if (name === undefined) return { _tag: "Unknown" as const };
+            const stored = yield* storage.get<Managed.Stored>(`managed:${name}`);
+            const membership = yield* storage.get<Membership.Membership>(`membership:${id}`);
+            const now = yield* Clock.currentTimeMillis;
+            return Managed.enrollment(stored, digest, now, membership?.instance?.name);
+          }),
+
+        /**
+         * What the host `host` saw of its instances (`Managed.observe`), each instance in one change: only its own
+         * host's word counts, and only for the instance's current generation. A deleted instance its host saw gone
+         * becomes a tombstone for good: its input goes, and the list's long-polls hear it leave (`removed:<rv>`). The
+         * keys of instances without volumes it retired (`retired:<name>:<id>`) that are gone with their generation
+         * (`Managed.forgettable`) and not let in again it answers, of every instance, on every observation
+         * (`forgettable`), for the Worker to have the directory forget them (`forget`) and then the network
+         * (`forgotten`), so a Worker that stops between the two, or a directory not done with one yet, finds them
+         * again with the host's next observation. `NotGranted` for a host the network neither grants
+         * nor runs an instance on. New: the Worker calls it one deploy later (`apps/api/AGENTS.md`).
+         */
+        observe: (host: string, observations: ReadonlyArray<Wire.Observed>) =>
+          Effect.gen(function* () {
+            const granted = (yield* storage.get<Managed.HostRecord>(`host:${host}`)) !== undefined;
+            const live = yield* liveSlots;
+            if (!granted && !Array.some(live, (slot) => slot.host === host)) return { _tag: "NotGranted" as const };
+            for (const name of Array.dedupe(Array.map(observations, (observed) => observed.name))) {
+              yield* atomically(Effect.gen(function* () {
+                const time = yield* at;
+                const before = yield* storage.get<Managed.Stored>(`managed:${name}`);
+                // In the order the host saw them: the last word on the current generation counts.
+                const next = Array.reduce(Array.filter(observations, (observed) => observed.name === name), before, (stored, observed) => {
+                  const result = Managed.observe(stored, host, observed, time);
+                  return result._tag === "Observed" ? result.stored : stored;
+                });
+                if (next === undefined || next === before) return;
+                // Gone for good: the next instance by its name starts at a later generation, with an input of its own.
+                const leaving = !Managed.live(next) && Managed.live(before) ? yield* removal(time.version, Managed.labelsOf(before)) : undefined;
+                const shown = Managed.live(next) ? yield* presented(next) : undefined;
+                const index = tokenIndex(name, before, next);
+                const records = shown === undefined ? { [`managed:${name}`]: next, ...leaving?.records } : slotRecord(shown);
+                const deleted = shown !== undefined ? [] : [`input:${name}`, ...(leaving?.removed ?? [])];
+                yield* commit(time.version, { ...records, ...index.records }, [...deleted, ...index.removed]);
+              }));
+            }
+            return { _tag: "Observed" as const, forget: yield* forgettable };
+          }),
+
+        /**
+         * The retired keys the Worker asked the directory to forget, after `observe` answered them, with what it answered
+         * (`directory`, `Membership.forgetting`): the network forgets them too, unless it let one in again meanwhile.
+         * `Forgotten`: the key and what it kept of it (`left:<id>`) go. `Elsewhere`: the key goes, `left:<id>` stays, so
+         * the pointer the directory kept at a later admission still finds the key gone here and its next join or
+         * connection lets it go. `Pending`: it stays, for a later observation to ask again. New: the Worker calls it
+         * one deploy later (`apps/api/AGENTS.md`).
+         */
+        forgotten: (retired: ReadonlyArray<Retiree & { readonly directory: Membership.Forgetting }>) =>
+          atomically(Effect.gen(function* () {
+            const time = yield* at;
+            const removed: Array<string> = [];
+            for (const { name, id, epoch, directory } of retired) {
+              if (directory === "Pending") continue;
+              const stored = yield* storage.get<Managed.Stored>(`managed:${name}`);
+              const kept = yield* storage.get<Managed.Retired>(`retired:${name}:${id}`);
+              if (kept === undefined || kept.epoch !== epoch || !Managed.forgettable(stored, kept)) continue;
+              if ((yield* storage.get(`membership:${id}`)) !== undefined) continue;
+              removed.push(`retired:${name}:${id}`);
+              const gone = yield* storage.get<Membership.Gone>(`left:${id}`);
+              if (directory === "Forgotten" && gone?.epoch === epoch) removed.push(`left:${id}`);
+            }
+            if (removed.length > 0) yield* commit(time.version, {}, removed);
+          })),
+
+        /**
+         * How the key `id` stands by the admission `epoch` (`Membership.standing`), and whether it is a member as a
+         * managed instance's key (`bound`), which joins by its instance's token only and belongs to this network.
+         * New: the Worker calls it one deploy later (`apps/api/AGENTS.md`).
+         */
+        held: (id: string, epoch: number) =>
+          Effect.map(seat(id), (current) => {
+            const standing = Membership.standing(current, epoch);
+            return { standing, bound: standing === "member" && current.member?.instance !== undefined };
           }),
 
         /**
@@ -1425,7 +1645,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
             const rule = grant.rule === undefined ? undefined : ruleKey(grant.rule.issuer, grant.rule.subject);
             const ruleGone = rule !== undefined && (yield* storage.get<TrustRule>(`trust:${rule}`)) === undefined;
             const slot = grant.instance === undefined ? undefined : yield* storage.get<Managed.Stored>(`managed:${grant.instance.name}`);
-            const instance = grant.instance === undefined ? undefined : Managed.place(slot, grant.instance, id, current.member?.instance?.name);
+            const instance = grant.instance === undefined ? undefined : Managed.place(slot, grant.instance, id, current.member?.instance?.name, time.now);
             const admission = Membership.admission(current, { epoch, invite: grant.invite, ruleGone, instance });
             if (admission._tag !== "Admitted") return admission;
             const instanceSlot = grant.instance !== undefined && Managed.live(slot) ? slot : undefined;
@@ -1438,7 +1658,8 @@ export class Network extends Cloudflare.DurableObject<Network>()(
               ...(grant.instance === undefined ? {} : { instance: { name: grant.instance.name, generation: grant.instance.generation } }),
             } satisfies Membership.Membership;
             const bound = instanceSlot === undefined ? undefined : Managed.bind(instanceSlot, id, epoch, time);
-            yield* commit(time.version, { [`membership:${id}`]: membership, ...(bound === undefined ? {} : slotRecord(bound)) });
+            const index = bound === undefined ? undefined : tokenIndex(bound.name, instanceSlot, bound);
+            yield* commit(time.version, { [`membership:${id}`]: membership, ...(bound === undefined ? {} : slotRecord(bound)) }, index?.removed);
             if (bound !== undefined) yield* tellHost(bound);
             const assignments = yield* assigned;
             const network = yield* storage.get<string>("name");

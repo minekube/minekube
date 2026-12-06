@@ -56,6 +56,10 @@ const world = (seed: number) => {
   const parked = new Set<string>();
   /** Managed instances by `<network> <name>`. */
   const slots = new Map<string, Managed.Stored>();
+  /** Keys a change of a managed instance without volumes retired, by `<network> <name>` (`retired:<name>:<id>`). */
+  const retiredKeys = new Map<string, Array<Managed.Retired>>();
+  /** Keys the network and the directory forgot (`Network.observe`, `Directory.forget`). */
+  const forgotten = new Set<string>();
   /** The managed instance each key was last admitted as, and for which generation. */
   const boundAs = new Map<string, { readonly network: string; readonly name: string; readonly generation: number }>();
   const violations: Array<string> = [];
@@ -80,6 +84,9 @@ const world = (seed: number) => {
   const members = (id: string) => Array.map(Array.filter([...seats], ([at, seat]) => String.endsWith(at, ` ${id}`) && seat.member !== undefined), ([at]) => String.split(at, " ")[0] ?? "");
   const check = (where: string) => {
     for (const id of keys) if (members(id).length > 1) violations.push(`${where}: ${id} a member of ${Array.join(members(id), " and ")}`);
+    for (const id of forgotten) {
+      for (const network of members(id)) if (seatOf(network, id).member?.instance !== undefined) violations.push(`${where}: ${id} forgotten, but in ${network} as an instance again`);
+    }
     for (const [at, slot] of slots) {
       if (!Managed.live(slot)) continue;
       const [network, name = ""] = String.split(at, " ");
@@ -146,7 +153,7 @@ const world = (seed: number) => {
         const invite = grant.invite;
         const slotAt = grant.instance === undefined ? undefined : `${name} ${grant.instance.name}`;
         const slot = slotAt === undefined ? undefined : slots.get(slotAt);
-        const instance = grant.instance === undefined ? undefined : Managed.place(slot, grant.instance, id, seat.member?.instance?.name);
+        const instance = grant.instance === undefined ? undefined : Managed.place(slot, grant.instance, id, seat.member?.instance?.name, 0);
         const admission = Membership.admission(seat, { epoch, invite, ruleGone: rule !== undefined && !rules.has(`${name} ${rule}`), instance });
         if (admission._tag !== "Admitted") return admission;
         if (seat.member === undefined && invite !== undefined) {
@@ -200,7 +207,7 @@ const world = (seed: number) => {
     outAt.set(`${name} ${id}`, ++clock);
   };
 
-  /** The owner removes the key from `name`, as `mk instances remove`. */
+  /** The owner removes the key from `name`, as `mk instances delete <id>`. */
   const remove = (name: string, id = "server") =>
     Effect.gen(function* () {
       const member = yield* step(`remove ${name}`, () => {
@@ -274,9 +281,14 @@ const world = (seed: number) => {
     if (ensured._tag === "Created") slots.set(`${network} ${name}`, ensured.slot);
   };
 
-  /** Takes out a key a change of a managed instance unbound, in the network's step that changed it. */
-  const retireIn = (network: string, retired: Managed.Retired | undefined) => {
-    if (retired !== undefined) letGo(network, retired.id, retired.epoch);
+  /**
+   * Takes out a key a change of the managed instance `name` unbound, in the network's step that changed it, and
+   * remembers it, as its instance has no volume.
+   */
+  const retireIn = (network: string, name: string, retired: Managed.Retired | undefined) => {
+    if (retired === undefined) return retired;
+    letGo(network, retired.id, retired.epoch);
+    if (retired.volumeless) retiredKeys.set(`${network} ${name}`, [...(retiredKeys.get(`${network} ${name}`) ?? []), retired]);
     return retired;
   };
 
@@ -284,18 +296,23 @@ const world = (seed: number) => {
   const released = (network: string, retired: Managed.Retired | undefined) => (retired === undefined ? Effect.void : joins.release(retired.id, network, retired.epoch));
 
   /**
-   * The host asks for a token for the instance's current generation (`Network.enroll`), which re-keys a slot with a
-   * member: the network takes the old key out, then the Worker has the directory let it go. Answers the token.
+   * The host asks for a token for the instance's current generation (`Network.enroll`), naming the key it saw bound,
+   * if any, to re-key it: the network takes that key out in the same step, then the Worker has the directory let it
+   * go. A key bound meanwhile keeps the slot (`Bound`), and the token answered lets nobody in. Answers the token.
    */
   const enroll = (network: string, name: string) =>
     Effect.gen(function* () {
       const token = `token-${++clock}`;
+      const seen = yield* step(`get ${name}`, () => {
+        const slot = slots.get(`${network} ${name}`);
+        return Managed.live(slot) ? slot.member?.id : undefined;
+      });
       const retired = yield* step(`enroll ${name}`, () => {
         const slot = slots.get(`${network} ${name}`);
-        const enrolled = Managed.enroll(slot, Managed.live(slot) ? slot.generation : 0, host, token, { now: clock, version: ++clock });
+        const enrolled = Managed.enroll(slot, Managed.live(slot) ? slot.generation : 0, host, token, { now: clock, version: ++clock }, seen);
         if (enrolled._tag !== "Token") return undefined;
         slots.set(`${network} ${name}`, enrolled.slot);
-        return retireIn(network, enrolled.retired);
+        return retireIn(network, name, enrolled.retired);
       });
       yield* released(network, retired);
       return token;
@@ -315,7 +332,7 @@ const world = (seed: number) => {
         });
         if (set._tag !== "Set") return undefined;
         slots.set(`${network} ${name}`, set.slot);
-        return retireIn(network, set.retired);
+        return retireIn(network, name, set.retired);
       });
       yield* released(network, retired);
     });
@@ -327,24 +344,67 @@ const world = (seed: number) => {
         const removed = Managed.remove(slots.get(`${network} ${name}`), undefined, { now: ++clock, version: clock });
         if (removed._tag !== "Removed") return undefined;
         slots.set(`${network} ${name}`, removed.slot);
-        return retireIn(network, removed.retired);
+        return retireIn(network, name, removed.retired);
       });
       yield* released(network, retired);
     });
 
   /**
-   * A join with an enrollment token, as the Worker's join route does for `mke_` tokens: where the key is first, then
-   * the token (`Network.enrollment`), then `enter` with the grant it gives.
+   * The host saw the instance's current generation gone (`Network.observe`): a deleted one becomes a tombstone, and
+   * the network answers the keys it retired from any of its instances that are gone with their generation
+   * (`Managed.forgettable`) and not let in again, on every observation. The Worker has the directory forget each
+   * (`Directory.forget`, `Membership.forgetting`), then the network (`Network.forgotten`), which checks again, keeps
+   * a key the directory is not done with (`Pending`), and keeps `left:` of one it points elsewhere; a step that fails
+   * leaves the rest to the next observation.
    */
-  const joinWithToken = (network: string, name: string, token: string, id: string) =>
+  const observeGone = (network: string, name: string) =>
+    Effect.gen(function* () {
+      yield* step(`observe ${name}`, () => {
+        const before = slots.get(`${network} ${name}`);
+        if (!Managed.live(before)) return;
+        const observed = Managed.observe(before, host, { name, generation: before.generation, state: "Gone" }, { now: ++clock, version: clock });
+        if (observed._tag === "Observed") slots.set(`${network} ${name}`, observed.stored);
+      });
+      /** The network's retired keys, by the instance they were retired from. */
+      const retiredOf = () => Array.filter([...retiredKeys], ([at]) => String.startsWith(at, `${network} `));
+      const forget = yield* step("forgettable", () =>
+        Array.flatMap(retiredOf(), ([at, retired]) =>
+          Array.filter(retired, (one) => Managed.forgettable(slots.get(at), one) && seatOf(network, one.id).member === undefined)));
+      const answers = new Map<string, Membership.Forgetting>();
+      for (const { id, epoch } of forget) {
+        const answer = yield* step(`forget ${id}`, () => {
+          const current = pointers.get(id);
+          if (current !== undefined && Membership.forgets(current, network, epoch)) {
+            pointers.delete(id);
+            forgotten.add(id);
+          }
+          return Membership.forgetting(current, network, epoch);
+        });
+        answers.set(`${id} ${epoch}`, answer);
+      }
+      yield* step("forgotten", () => {
+        for (const [at, retired] of retiredOf()) {
+          const kept: Array<Managed.Retired> = [];
+          for (const one of retired) {
+            const seat = seatOf(network, one.id);
+            const answer = answers.get(`${one.id} ${one.epoch}`);
+            if (answer === undefined || answer === "Pending" || !Managed.forgettable(slots.get(at), one) || seat.member !== undefined) kept.push(one);
+            else if (answer === "Forgotten" && seat.left === one.epoch) seats.delete(`${network} ${one.id}`);
+          }
+          retiredKeys.set(at, kept);
+        }
+      });
+    });
+
+  /**
+   * A join with an enrollment token, as the Worker's join route does for `mke_` tokens: where the key is first, then
+   * the token (`Network.enrollment`, at `now`), then `enter` with the grant it gives.
+   */
+  const joinWithToken = (network: string, name: string, token: string, id: string, now = 0) =>
     Effect.gen(function* () {
       keys.add(id);
       const { quiet } = yield* joins.ahead(id, network);
-      const enrolled = yield* step(`enrollment ${name}`, () => {
-        const shown = Managed.enrollment(slots.get(`${network} ${name}`), token, id, 0);
-        if (shown._tag === "Enrolled") slots.set(`${network} ${name}`, shown.slot);
-        return shown;
-      });
+      const enrolled = yield* step(`enrollment ${name}`, () => Managed.enrollment(slots.get(`${network} ${name}`), token, now, seatOf(network, id).member?.instance?.name));
       if (enrolled._tag === "Unknown") return quiet ? { _tag: "Entered" as const } : { _tag: "Refused" as const };
       return yield* joins.enter(id, network, enrolled.grant);
     });
@@ -361,12 +421,16 @@ const world = (seed: number) => {
     enroll,
     replace,
     destroy,
+    observeGone,
     joinWithToken,
     joins,
     rules,
     invites,
     seats,
+    pointers,
     slots,
+    retiredKeys,
+    forgotten,
     state,
     /** Steps fail this often from now on, in percent. */
     crashing: (percent: number) => void (crashes = percent),
@@ -581,7 +645,9 @@ describe("enrollments", () => {
         w.ensure("alpha", "round");
         const token = yield* w.enroll("alpha", "round");
         const joined = yield* Effect.all([w.joinWithToken("alpha", "round", token, "k1"), w.joinWithToken("alpha", "round", token, "k2")], { concurrency: "unbounded" });
-        expect(`${seed}: ${Array.join(Array.sort(Array.map(joined, (result) => result._tag), Order.String), " ")}`).toBe(`${seed}: Entered Refused`);
+        // The other is refused as it shows the token spent already, or at its admission, as both showed it first.
+        const outcome = Array.join(Array.sort(Array.map(joined, (result) => result._tag), Order.String), " ");
+        expect(`${seed}: ${outcome === "Entered Refused" || outcome === "Entered Fenced"}`).toBe(`${seed}: true`);
         const inside = Array.filter(["k1", "k2"], (id) => memberOf(w, "alpha", id));
         expect(`${seed}: ${inside.length} ${slot(w)?.member?.id === inside[0]}`).toBe(`${seed}: 1 true`);
         for (const id of ["k1", "k2"]) {
@@ -591,7 +657,7 @@ describe("enrollments", () => {
       }
     })));
 
-  it("let only the key with the new token in once the host re-keyed the instance", () =>
+  it("let only the key with the new token in once the host re-keyed the instance, unless another key was bound before the re-key", () =>
     run(Effect.gen(function* () {
       for (const seed of seeds) {
         const w = world(seed);
@@ -601,9 +667,11 @@ describe("enrollments", () => {
           w.joinWithToken("alpha", "round", first, "k1"),
           Effect.flatMap(w.enroll("alpha", "round"), (token) => w.joinWithToken("alpha", "round", token, "k2")),
         ], { concurrency: "unbounded" });
-        expect(`${seed}: ${second._tag}`).toBe(`${seed}: Entered`);
         for (const id of ["k1", "k2"]) yield* repaired(w, id);
-        expect(`${seed}: ${memberOf(w, "alpha", "k1")} ${memberOf(w, "alpha", "k2")} ${slot(w)?.member?.id}`).toBe(`${seed}: false true k2`);
+        // The host re-keys the key it saw bound, if any: k1, bound after the host looked, keeps the slot (`Bound`), and
+        // the token the host got lets nobody in; else k2 holds it, and k1 is out.
+        const holder = second._tag === "Entered" ? "k2" : "k1";
+        expect(`${seed}: ${memberOf(w, "alpha", "k1")} ${memberOf(w, "alpha", "k2")} ${slot(w)?.member?.id}`).toBe(`${seed}: ${holder === "k1"} ${holder === "k2"} ${holder}`);
         consistent(w, seed, "k1");
         consistent(w, seed, "k2");
       }
@@ -615,9 +683,8 @@ describe("enrollments", () => {
       w.ensure("alpha", "round");
       const token = yield* w.enroll("alpha", "round");
       // The key showed its token, then the instance was replaced before the network admitted it.
-      const shown = Managed.enrollment(w.slots.get("alpha round"), token, "k1", 0);
+      const shown = Managed.enrollment(w.slots.get("alpha round"), token, 0, undefined);
       if (shown._tag !== "Enrolled") throw new Error(shown._tag);
-      w.slots.set("alpha round", shown.slot);
       yield* w.replace("alpha", "round");
       const entered = yield* w.joins.enter("k1", "alpha", shown.grant);
       expect(entered._tag).toBe("Fenced");
@@ -710,18 +777,207 @@ describe("enrollments", () => {
       const entered = yield* w.joinWithToken("alpha", "round", token, "k1");
       expect(entered._tag).toBe("Entered");
       const second = yield* w.enroll("alpha", "other");
+      const before = w.state("k1").pointer;
       const refused = yield* w.joinWithToken("alpha", "other", second, "k1");
-      // Fenced, and the key stays in as it was: still bound to round, and other still waits for its own key.
-      expect(refused._tag).toBe("Fenced");
+      // Refused before it moves anything, quietly as it is a member: still bound to round, its admission as it was,
+      // and other's token still good for other's own key.
+      expect(refused._tag).toBe("Entered");
+      expect(w.state("k1").pointer).toEqual(before);
       const round = w.slots.get("alpha round");
       const other = w.slots.get("alpha other");
       expect(Managed.live(round) ? round.member?.id : undefined).toBe("k1");
       expect(Managed.live(other) ? other.member : "gone").toBeUndefined();
       expect(memberOf(w, "alpha", "k1")).toBe(true);
+      // Asked past that check, as the join read the key before round bound it, admission refuses it.
+      const grant = { labels: {}, instance: { name: "other", generation: 1, token: second } };
+      expect((yield* w.joins.enter("k1", "alpha", grant))._tag).toBe("Fenced");
+      const own = yield* w.joinWithToken("alpha", "other", second, "k2");
+      expect(own._tag).toBe("Entered");
+      expect(Managed.live(w.slots.get("alpha other")) ? w.slots.get("alpha other") : undefined).toMatchObject({ member: { id: "k2" } });
+      expect(w.state("k2").pointer.leaving).toEqual([]);
       // Out of round, the key may be another's.
       yield* w.remove("alpha", "k1");
       expect(Managed.live(w.slots.get("alpha round")) && slot(w)?.member === undefined).toBe(true);
       consistent(w, 1, "k1");
+    })));
+
+  it("leave a token good for the next key when a key's join with it stopped before its admission", () =>
+    run(Effect.gen(function* () {
+      const w = world(1);
+      w.ensure("alpha", "round");
+      const token = yield* w.enroll("alpha", "round");
+      // k1 shows the token, and its join stops there, or at its admission, which every step of it fails.
+      const shown = Managed.enrollment(w.slots.get("alpha round"), token, 0, undefined);
+      expect(shown._tag).toBe("Enrolled");
+      w.crashing(100);
+      const cut = yield* Effect.exit(w.joinWithToken("alpha", "round", token, "k1"));
+      w.crashing(0);
+      expect(cut._tag).toBe("Failure");
+      // The host's replacement shows the same token: it is in.
+      expect((yield* w.joinWithToken("alpha", "round", token, "k2"))._tag).toBe("Entered");
+      expect(slot(w)?.member?.id).toBe("k2");
+      // Spent now: k1 stays out, and nothing of its join is left in the directory.
+      expect((yield* w.joinWithToken("alpha", "round", token, "k1"))._tag).toBe("Refused");
+      yield* repaired(w, "k1");
+      expect([memberOf(w, "alpha", "k1"), w.state("k1").pointer.network, w.state("k1").pointer.leaving]).toEqual([false, undefined, []]);
+      consistent(w, 1, "k1");
+      consistent(w, 1, "k2");
+    })));
+
+  it("forget a retired key once its directory is done with it, asked again by any later observation", () =>
+    run(Effect.gen(function* () {
+      const w = world(1);
+      w.ensure("alpha", "round");
+      const token = yield* w.enroll("alpha", "round");
+      yield* w.joinWithToken("alpha", "round", token, "k1");
+      const epoch = w.state("k1").pointer.epoch;
+      yield* w.destroy("alpha", "round");
+      // The release stopped after the directory dropped the key and before it heard the network let it go, and the
+      // key still has beta to leave.
+      w.pointers.set("k1", { epoch, leaving: [{ network: "beta", epoch: 1 }, { network: "alpha", epoch }] });
+      yield* w.observeGone("alpha", "round");
+      // Pending: the network keeps it to ask again, the directory keeps its pointer.
+      expect([w.forgotten.has("k1"), w.retiredKeys.get("alpha round")?.length, w.seats.has("alpha k1")]).toEqual([false, 1, true]);
+      // Only alpha by that admission is left: alpha let it go already, so the directory forgets it with the next
+      // observation, of any instance.
+      w.pointers.set("k1", { epoch, leaving: [{ network: "alpha", epoch }] });
+      w.ensure("alpha", "lobby");
+      yield* w.observeGone("alpha", "lobby");
+      expect([w.forgotten.has("k1"), w.retiredKeys.get("alpha round")?.length, w.seats.has("alpha k1"), w.state("k1").pointer]).toEqual([true, 0, false, Membership.nowhere]);
+    })));
+
+  it("forget a retired key however its release and the observations interleave or fail, once all of them ran", () =>
+    run(Effect.gen(function* () {
+      for (const seed of seeds) {
+        const w = world(seed);
+        w.ensure("alpha", "round");
+        const token = yield* w.enroll("alpha", "round");
+        expect((yield* w.joinWithToken("alpha", "round", token, "k1"))._tag).toBe("Entered");
+        w.crashing(seed % 3 === 0 ? 0 : 15);
+        yield* together([w.destroy("alpha", "round"), w.observeGone("alpha", "round"), w.observeGone("alpha", "round"), w.connect("k1")]);
+        w.crashing(0);
+        // Each of them once more, without failures, finishes what failed: the directory and the network forgot the key.
+        yield* w.destroy("alpha", "round");
+        yield* repaired(w, "k1");
+        yield* w.observeGone("alpha", "round");
+        expect(`${seed}: ${w.forgotten.has("k1")} ${w.retiredKeys.get("alpha round")?.length}`).toBe(`${seed}: true 0`);
+        expect(w.state("k1").pointer).toEqual(Membership.nowhere);
+        // A release still under way as the key was forgotten may fence it again (`left:`), never more.
+        const fence = w.seats.get("alpha k1");
+        expect(`${seed}: ${fence === undefined || (fence.member === undefined && fence.left > 0)}`).toBe(`${seed}: true`);
+        consistent(w, seed, "k1");
+      }
+    })));
+
+  it("keep a restarted member in when it shows its spent token again, whatever interleaves or fails", () =>
+    run(Effect.gen(function* () {
+      for (const seed of seeds) {
+        const w = world(seed);
+        w.ensure("alpha", "round");
+        const token = yield* w.enroll("alpha", "round");
+        expect((yield* w.joinWithToken("alpha", "round", token, "k1"))._tag).toBe("Entered");
+        // The instance restarts with its key on its volume, more than once at a time, and its channel connects again.
+        w.crashing(seed % 3 === 0 ? 0 : 20);
+        yield* together([w.joinWithToken("alpha", "round", token, "k1"), w.joinWithToken("alpha", "round", token, "k1"), w.connect("k1"), w.connect("k1")]);
+        w.crashing(0);
+        expect(`${seed}: ${yield* repaired(w, "k1")} ${slot(w)?.member?.id}`).toBe(`${seed}: alpha k1`);
+        consistent(w, seed, "k1");
+      }
+    })));
+
+  it("refuse a token once it ran out, and let the key in with the host's next one", () =>
+    run(Effect.gen(function* () {
+      const w = world(1);
+      w.ensure("alpha", "round");
+      const token = yield* w.enroll("alpha", "round");
+      const expiresAt = slot(w)?.enroll?.expiresAt ?? 0;
+      expect(expiresAt).toBeGreaterThan(Managed.enrollFor);
+      expect((yield* w.joinWithToken("alpha", "round", token, "k1", expiresAt))._tag).toBe("Refused");
+      expect(memberOf(w, "alpha", "k1")).toBe(false);
+      const next = yield* w.enroll("alpha", "round");
+      expect((yield* w.joinWithToken("alpha", "round", next, "k1", expiresAt))._tag).toBe("Entered");
+      expect(slot(w)?.member?.id).toBe("k1");
+      consistent(w, 1, "k1");
+    })));
+
+  it("refuse a token once its instance is deleted, also as the next instance by its name", () =>
+    run(Effect.gen(function* () {
+      const w = world(1);
+      w.ensure("alpha", "round");
+      const token = yield* w.enroll("alpha", "round");
+      yield* w.destroy("alpha", "round");
+      expect((yield* w.joinWithToken("alpha", "round", token, "k1"))._tag).toBe("Refused");
+      // Gone for good once its host saw it gone: the name starts over at a later generation, with tokens of its own.
+      yield* w.observeGone("alpha", "round");
+      expect(w.slots.get("alpha round")).toEqual({ name: "round", gone: true, generation: 1, resourceVersion: expect.any(Number) });
+      w.ensure("alpha", "round");
+      expect(slot(w)?.generation).toBe(2);
+      expect((yield* w.joinWithToken("alpha", "round", token, "k1"))._tag).toBe("Refused");
+      const next = yield* w.enroll("alpha", "round");
+      expect((yield* w.joinWithToken("alpha", "round", next, "k1"))._tag).toBe("Entered");
+      expect([slot(w)?.member?.id, memberOf(w, "alpha", "k1")]).toEqual(["k1", true]);
+      consistent(w, 1, "k1");
+    })));
+
+  it("refuse a managed instance's key that joins again by an invite or a trust rule, and keep it bound", () =>
+    run(Effect.gen(function* () {
+      const w = world(1);
+      w.ensure("alpha", "round");
+      const token = yield* w.enroll("alpha", "round");
+      expect((yield* w.joinWithToken("alpha", "round", token, "k1"))._tag).toBe("Entered");
+      w.invite("alpha", "hub");
+      expect((yield* w.joinWithInvite("alpha", "hub", "k1"))._tag).toBe("Fenced");
+      w.rules.add("alpha issuer k1");
+      expect((yield* w.joins.enter("k1", "alpha", { labels: { stage: "lobby" }, rule: { issuer: "issuer", subject: "k1" } }))._tag).toBe("Fenced");
+      // Still the instance's one key, as the instance it was admitted as.
+      expect([slot(w)?.member?.id, w.seats.get("alpha k1")?.member?.instance]).toEqual(["k1", { name: "round", generation: 1 }]);
+      const where = yield* repaired(w, "k1");
+      expect(where).toBe("alpha");
+      consistent(w, 1, "k1");
+    })));
+
+  it("forget a key retired from an instance without volume only once that generation is gone, and never let it in as that instance again, whatever interleaves or fails", () =>
+    run(Effect.gen(function* () {
+      for (const seed of seeds) {
+        const w = world(seed);
+        w.ensure("alpha", "round");
+        const token = yield* w.enroll("alpha", "round");
+        expect((yield* w.joinWithToken("alpha", "round", token, "k1"))._tag).toBe("Entered");
+        const grant = { labels: {}, instance: { name: "round", generation: 1, token } };
+        w.crashing(seed % 3 === 0 ? 0 : 15);
+        yield* together([
+          seed % 2 === 0 ? w.replace("alpha", "round") : w.destroy("alpha", "round"),
+          w.observeGone("alpha", "round"),
+          w.observeGone("alpha", "round"),
+          w.joinWithToken("alpha", "round", token, "k1"),
+          w.joins.enter("k1", "alpha", grant),
+          w.connect("k1"),
+        ]);
+        w.crashing(0);
+        yield* w.destroy("alpha", "round");
+        yield* w.observeGone("alpha", "round");
+        yield* repaired(w, "k1");
+        consistent(w, seed, "k1");
+        // Gone with its instance. A join of it still under way when it was forgotten may leave records of its own
+        // admission behind (a pointer, `left:`), never a membership.
+        expect(`${seed}: ${memberOf(w, "alpha", "k1")}`).toBe(`${seed}: false`);
+        // An observation without failures finishes what one that failed between its steps left.
+        expect(`${seed}: ${w.retiredKeys.get("alpha round")?.length ?? 0}`).toBe(`${seed}: 0`);
+        // The token it was enrolled with never lets it in again.
+        expect(`${seed}: ${(yield* w.joins.enter("k1", "alpha", grant))._tag}`).toBe(`${seed}: Fenced`);
+        expect(`${seed}: ${(yield* w.joinWithToken("alpha", "round", token, "k1"))._tag}`).toBe(`${seed}: Refused`);
+        yield* repaired(w, "k1");
+        consistent(w, seed, "k1");
+      }
+      // Without failures, every run forgets it.
+      const w = world(3);
+      w.ensure("alpha", "round");
+      const token = yield* w.enroll("alpha", "round");
+      yield* w.joinWithToken("alpha", "round", token, "k1");
+      yield* w.destroy("alpha", "round");
+      expect(w.forgotten.has("k1")).toBe(false);
+      yield* w.observeGone("alpha", "round");
+      expect([w.forgotten.has("k1"), w.seats.has("alpha k1"), w.state("k1").pointer]).toEqual([true, false, Membership.nowhere]);
     })));
 
   it("unbind the instance when its network lets the key go, so its host can enroll a new one", () =>

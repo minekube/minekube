@@ -33,14 +33,25 @@ export interface Retired extends Bound {
   readonly volumeless: boolean;
 }
 
-/** An enrollment token as the network keeps it: its digest, for which generation, until when, and the key that showed it. */
+/**
+ * An enrollment token as the network keeps it: its digest, for which generation, and until when. Any key may show it
+ * until one is admitted with it: that admission binds the key and spends the token in one write (`bind`), so it
+ * admits one key at most, and a join that stopped before its admission leaves it to the next key that shows it.
+ */
 export interface Token {
   readonly digest: string;
   readonly generation: number;
   readonly expiresAt: number;
-  /** The key that showed it: only that key may show it again, as a join that failed before its admission is asked again. */
-  readonly usedBy?: string;
 }
+
+/** The digest of the token `stored` holds, if it holds one; the network indexes it (`enroll:<digest>`). */
+export const tokenOf = (stored: Stored | undefined) => (live(stored) ? stored.enroll?.digest : undefined);
+
+/** The slot without its token, as its host lost the grant to run it (`Network.revoke`). */
+export const voided = (slot: Slot): Slot => {
+  const { enroll: _, ...rest } = slot;
+  return rest;
+};
 
 /** A managed instance as the network keeps it (`managed:<name>`). */
 export interface Slot {
@@ -457,19 +468,23 @@ export const remove: {
 export type Enrolled =
   | { readonly _tag: "Token"; readonly slot: Slot; readonly expiresAt: number; readonly retired?: Retired }
   | { readonly _tag: "Fenced" }
+  | { readonly _tag: "Bound"; readonly member: string }
   | { readonly _tag: "NotAssigned" };
 
 /**
  * The host `host` asks for a token for `generation` of the instance; `digest` is the new token's. It replaces any
- * earlier token of the slot. A slot with a member is re-keyed, as after its instance lost its key: the member is
- * unbound (`retired`). `Fenced` for another generation, `NotAssigned` for an instance this host does not run.
+ * earlier token of the slot. A slot with a member gets one only as a re-key (`rekey`, the member's key id, compared
+ * and set): the member is unbound (`retired`), as after its instance lost its key; `Bound`, with the member, without
+ * `rekey` or for another key. A slot without one gets a token either way. `Fenced` for another generation,
+ * `NotAssigned` for an instance this host does not run.
  */
 export const enroll: {
-  (generation: number, host: string, digest: string, at: At): (stored: Stored | undefined) => Enrolled;
-  (stored: Stored | undefined, generation: number, host: string, digest: string, at: At): Enrolled;
-} = dual(5, (stored: Stored | undefined, generation: number, host: string, digest: string, at: At): Enrolled => {
+  (generation: number, host: string, digest: string, at: At, rekey: string | undefined): (stored: Stored | undefined) => Enrolled;
+  (stored: Stored | undefined, generation: number, host: string, digest: string, at: At, rekey: string | undefined): Enrolled;
+} = dual(6, (stored: Stored | undefined, generation: number, host: string, digest: string, at: At, rekey: string | undefined): Enrolled => {
   if (!present(stored) || stored.host !== host) return { _tag: "NotAssigned" };
   if (stored.generation !== generation) return { _tag: "Fenced" };
+  if (stored.member !== undefined && stored.member.id !== rekey) return { _tag: "Bound", member: stored.member.id };
   const retired = retire(stored);
   const expiresAt = at.now + enrollFor;
   return {
@@ -491,37 +506,35 @@ export interface InstanceGrant {
 }
 
 export type Enrollment =
-  | { readonly _tag: "Enrolled"; readonly slot: Slot; readonly grant: { readonly labels: LabelSelector.Labels; readonly instance: InstanceGrant } }
+  | { readonly _tag: "Enrolled"; readonly grant: { readonly labels: LabelSelector.Labels; readonly instance: InstanceGrant } }
   | { readonly _tag: "Unknown" };
 
 /**
- * The key `id` shows the token whose digest is `digest`: the grant it joins with, and the slot, which remembers who
- * showed it, so only that key may show it again. `Unknown` for a token of another instance or generation, an
- * expired or replaced one, or one another key showed.
+ * A key shows the token whose digest is `digest` at `now`: the grant it joins with, which `Network.admit` fences
+ * again. `Unknown` for a token of another instance or generation, an expired, replaced or spent one, and for a key
+ * bound to another instance now (`bound`, its membership's `instance`): a key holds one instance, so its join stops
+ * here, before it moves anything. Changes nothing.
  */
 export const enrollment: {
-  (digest: string, id: string, now: number): (stored: Stored | undefined) => Enrollment;
-  (stored: Stored | undefined, digest: string, id: string, now: number): Enrollment;
-} = dual(4, (stored: Stored | undefined, digest: string, id: string, now: number): Enrollment => {
+  (digest: string, now: number, bound: string | undefined): (stored: Stored | undefined) => Enrollment;
+  (stored: Stored | undefined, digest: string, now: number, bound: string | undefined): Enrollment;
+} = dual(4, (stored: Stored | undefined, digest: string, now: number, bound: string | undefined): Enrollment => {
   if (!present(stored)) return { _tag: "Unknown" };
   const token = stored.enroll;
   if (token === undefined || token.digest !== digest || token.generation !== stored.generation || token.expiresAt <= now) return { _tag: "Unknown" };
-  if (token.usedBy !== undefined && token.usedBy !== id) return { _tag: "Unknown" };
-  return {
-    _tag: "Enrolled",
-    slot: { ...stored, enroll: { ...token, usedBy: id } },
-    grant: { labels: stored.labels, instance: { name: stored.name, generation: stored.generation, token: digest } },
-  };
+  if (bound !== undefined && bound !== stored.name) return { _tag: "Unknown" };
+  return { _tag: "Enrolled", grant: { labels: stored.labels, instance: { name: stored.name, generation: stored.generation, token: digest } } };
 });
 
 /**
- * What `Membership.admission` fences the key `id` by, joining as `instance`: the slot as the network has it now, and
- * the instance the key is bound to now (`bound`, its membership's `instance`), if any.
+ * What `Membership.admission` fences the key `id` by, joining as `instance` at `now`: the slot as the network has it
+ * then, with its token only until it runs out, and the instance the key is bound to now (`bound`, its membership's
+ * `instance`), if any.
  */
 export const place: {
-  (instance: InstanceGrant, id: string, bound: string | undefined): (stored: Stored | undefined) => Place;
-  (stored: Stored | undefined, instance: InstanceGrant, id: string, bound: string | undefined): Place;
-} = dual(4, (stored: Stored | undefined, instance: InstanceGrant, id: string, bound: string | undefined): Place => ({
+  (instance: InstanceGrant, id: string, bound: string | undefined, now: number): (stored: Stored | undefined) => Place;
+  (stored: Stored | undefined, instance: InstanceGrant, id: string, bound: string | undefined, now: number): Place;
+} = dual(5, (stored: Stored | undefined, instance: InstanceGrant, id: string, bound: string | undefined, now: number): Place => ({
   id,
   name: instance.name,
   ...(bound === undefined ? {} : { bound }),
@@ -531,7 +544,7 @@ export const place: {
     ? {
       generation: stored.generation,
       ...(stored.member === undefined ? {} : { member: stored.member.id }),
-      ...(stored.enroll === undefined ? {} : { token: stored.enroll.digest }),
+      ...(stored.enroll === undefined || stored.enroll.expiresAt <= now ? {} : { token: stored.enroll.digest }),
     }
     : undefined,
 }));

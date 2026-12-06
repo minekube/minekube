@@ -87,6 +87,8 @@ Es gibt keine Vorlagen in der Konfiguration, kein `allocate`, kein `warm`, kein 
   - Gebunden an Network, Name und Generation; einmalig, 15 Minuten gültig, in der Registry nur als SHA-256.
   - Der Host legt es als Datei ab, nie als Umgebungsvariable. Der Connector zeigt es über den bestehenden Beitritt (`join` in `connector.json`, `POST /v1/joins`), ohne Änderung am Connector.
   - Liegt der Schlüssel auf dem Volume, bleibt eine geweckte Instanz Mitglied und braucht kein neues Token.
+  - Der Schlüssel einer verwalteten Instanz tritt nur mit ihrem Token bei: mit einer Einladung, einer Vertrauensregel oder einem Code wird er abgelehnt, so verliert seine Mitgliedschaft die Instanz nie.
+  - Hat der Host eine Generation einer Instanz ohne Volume als weg gemeldet, vergessen Network und Directory die Schlüssel, die ein Ersetzen, Löschen oder neues Token dieser Instanz zurückgezogen hat (`left:` und den Zeiger), denn ihr einziger Ausweis war ein verbrauchtes Token. Erst vergisst das `Directory` den Zeiger, dann das Network (`forgotten`) seine Notiz `retired:`; was ein Ausfall dazwischen liegen lässt, nennt die nächste Meldung wieder.
 - **Hosts sind keine Mitglieder.**
   - Ein Schlüssel ist in höchstens einem Network, ein Host bedient mehrere.
   - In v0 ist ein Host ein Operator mit der Rolle `host`, der ein projiziertes Service-Account-Token zeigt wie die Relays; später gibt es Schlüssel von Hosts, die einem Konto gehören.
@@ -262,7 +264,7 @@ Jeder Schritt ist einzeln mergebar und getestet.
    - `@minekube/host` mit dem Prozess-Host und dem ganzen Ablauf von Anfang bis Ende lokal;
    - der Kubernetes-Host auf Staging [R], parallel `sleepWhenEmpty` und die Vorlage von `mk init`;
    - messen, dann Produktion für freigegebene Networks.
-4. **Bevor Runden öffnen:** Aufräumen der Schlüssel aus Runden und Aufteilen des `Directory` [2D] [R].
+4. **Bevor Runden öffnen:** Aufräumen alter Grabsteine und Aufteilen des `Directory` [2D] [R]; die Schlüssel aus Runden räumt schon auf, was der Host meldet (`observe`): Meldet er eine Generation weg, vergessen Network und `Directory` ihre Schlüssel.
    - Jeder Rundenstart kostet etwa vier Aufrufe des einen globalen `Directory`.
    - Die Regel: Ist eine Generation beim Host weg, vergessen Network und `Directory` den Schlüssel, der nur mit dem Token dieser Generation beitrat und kein Volume hatte.
 5. **Vor dem öffentlichen Start [R]:**

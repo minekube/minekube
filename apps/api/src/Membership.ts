@@ -99,6 +99,39 @@ export const drop: {
 } = dual(3, (pointer: Pointer, network: string, epoch: number): Changed | undefined =>
   names(pointer, network, epoch) ? { pointer: { epoch, leaving: [...pointer.leaving, { network, epoch }] }, usedUp: inviteOf(pointer) } : undefined);
 
+/**
+ * Whether the directory may forget the key's pointer, as its network forgot the key it retired by `epoch` (a managed
+ * instance's key whose token is spent and whose instance is gone, `Managed.forgettable`): only while the pointer is
+ * still at that admission, in that network or let go from it, with nothing left to leave but that network by that
+ * admission, which let the key go already (its `left:`, written as it retired the key), and no invite of its own. Any
+ * later admission of the key keeps it.
+ */
+export const forgets: {
+  (network: string, epoch: number): (pointer: Pointer) => boolean;
+  (pointer: Pointer, network: string, epoch: number): boolean;
+} = dual(3, (pointer: Pointer, network: string, epoch: number): boolean =>
+  pointer.epoch === epoch &&
+  (pointer.network === undefined || pointer.network === network) &&
+  Array.every(pointer.leaving, (entry) => entry.network === network && entry.epoch === epoch) &&
+  pointer.invite === undefined);
+
+/**
+ * What the directory answers a network that may forget the key it retired by `epoch` (`forgets`): `Forgotten` when it
+ * forgets the pointer now, or knows no admission of the key from that one on (no pointer, or one from before, as after
+ * it forgot that one), `Pending` while the pointer is at that admission but has more to do (another network to leave,
+ * an invite), so the network asks again later, `Elsewhere` once a later admission moved it on.
+ */
+export type Forgetting = "Forgotten" | "Pending" | "Elsewhere";
+
+/** `forgets`, for a pointer the directory may not have (`undefined`): what it answers (`Forgetting`). */
+export const forgetting: {
+  (network: string, epoch: number): (pointer: Pointer | undefined) => Forgetting;
+  (pointer: Pointer | undefined, network: string, epoch: number): Forgetting;
+} = dual(3, (pointer: Pointer | undefined, network: string, epoch: number): Forgetting => {
+  if (pointer === undefined || pointer.epoch < epoch || forgets(pointer, network, epoch)) return "Forgotten";
+  return pointer.epoch === epoch ? "Pending" : "Elsewhere";
+});
+
 /** `network` let the key go by `epoch`: off its leaving list. */
 export const left: {
   (network: string, epoch: number): (pointer: Pointer) => Pointer;
@@ -218,16 +251,17 @@ export interface Asked {
 }
 
 /**
- * What a network answers an admission of the key: `Fenced` when it is to be a managed instance it does not `fit`,
- * `Stale` for one it let go or older than its member's, `Spent` for the invite of a membership it let go, unless the
- * key is a member still (a server that restarts shows its invite again), `NoRule` when the trust rule that let it in
- * is gone, else `Admitted`.
+ * What a network answers an admission of the key: `Fenced` when it is to be a managed instance it does not `fit`, or
+ * when it is a managed instance's key and asks without its token (an invite, a trust rule, a code), so its membership
+ * never loses the instance it is bound to; `Stale` for one it let go or older than its member's, `Spent` for the
+ * invite of a membership it let go, unless the key is a member still (a server that restarts shows its invite again),
+ * `NoRule` when the trust rule that let it in is gone, else `Admitted`.
  */
 export const admission: {
   (asked: Asked): (seat: Seat) => Admission;
   (seat: Seat, asked: Asked): Admission;
 } = dual(2, (seat: Seat, { epoch, invite, ruleGone, instance }: Asked): Admission => {
-  if (instance !== undefined && !fits(instance)) return { _tag: "Fenced" };
+  if (instance === undefined ? seat.member?.instance !== undefined : !fits(instance)) return { _tag: "Fenced" };
   if (!admits(seat, epoch)) return { _tag: "Stale", floor: floor(seat) };
   if (seat.member === undefined && invite !== undefined && invite === seat.spent) return { _tag: "Spent" };
   return ruleGone ? { _tag: "NoRule" } : { _tag: "Admitted" };
