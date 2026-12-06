@@ -1,9 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { Array, Effect, Option, Record } from "effect";
+import { Array, ConfigProvider, Effect, Option, Record } from "effect";
 import {
   type Config,
   decodeConfig,
-  defaultRegistry,
   describeRelease,
   environmentName,
   registryOf,
@@ -155,10 +154,14 @@ describe("what is planned", () => {
 describe("the registry", () => {
   const config = (registry?: string): Config => ({ bundles: { arena }, paper, ...(registry === undefined ? {} : { registry }) });
 
+  const registry = (config: Config, override: Option.Option<string>, env: { readonly [name: string]: string } = {}) =>
+    Effect.runSync(registryOf(config, override).pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env }))));
+
   it("is the local one unless the project, MINEKUBE_REGISTRY or --registry names another", () => {
-    expect(registryOf(config(), Option.none())).toBe(defaultRegistry);
-    expect(registryOf(config("https://registry.example.com"), Option.none())).toBe("https://registry.example.com");
-    expect(registryOf(config("https://registry.example.com"), Option.some("http://localhost:4800"))).toBe("http://localhost:4800");
+    expect(registry(config(), Option.none())).toBe("http://localhost:4776");
+    expect(registry(config(), Option.none(), { MINEKUBE_DEV_SLOT: "2" })).toBe("http://localhost:4976");
+    expect(registry(config("https://registry.example.com"), Option.none())).toBe("https://registry.example.com");
+    expect(registry(config("https://registry.example.com"), Option.some("http://localhost:4800"))).toBe("http://localhost:4800");
   });
 });
 

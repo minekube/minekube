@@ -7,6 +7,7 @@ import { Array, Effect, Layer, Option, Path, FileSystem, Ref, String } from "eff
 import { CliOutput, Command, type HelpDoc } from "effect/cli";
 import { Digest, SecureRandom, Signature } from "effect/crypto";
 import { FetchHttpClient } from "effect/http";
+import { defaults, slots } from "@minekube/vite/DevSlot";
 import { command } from "./commands.ts";
 
 interface Documented {
@@ -80,20 +81,23 @@ const section = ({ path, doc }: Documented) => [
 ];
 
 /** Facts no command's help holds: where the CLI listens, and what it reads from the environment. */
+const { server, devtools, daemon, registry, relay, irohRelay, network } = defaults;
 const ports = [
-  ["25569", "The dev server (`mk server`), RCON on 25575"],
-  ["4774", "The Effect UI devtools and their MCP server at `/mcp`"],
-  ["4775", "The Minekube daemon (`mk daemon`)"],
-  ["4776", "The local registry (`mk registry`, `--port` for another): the registry every command and project uses unless `--registry`, `MINEKUBE_REGISTRY` or `registry` in vite.config.ts names another"],
-  ["25577", "The dev network's relay, where players join (`mk server --network`)"],
-  ["25578", "The dev network's Velocity"],
-  ["25580, 25581", "The dev network's `lobby` and `arena`, RCON on 25590 and 25591"],
+  [`${server.port}`, `The dev server (\`mk server\`), RCON on ${server.rconPort}`],
+  [`${devtools}`, "The Effect UI devtools and their MCP server at `/mcp`"],
+  [`${daemon}`, "The Minekube daemon (`mk daemon`)"],
+  [`${registry}`, "The local registry (`mk registry`, `--port` for another): the registry every command and project uses unless `--registry`, `MINEKUBE_REGISTRY` or `registry` in vite.config.ts names another"],
+  [`${relay}`, "The local relay (`mk relay`), where its players join"],
+  [`${irohRelay}`, "The iroh relay server inside the local relay, which connectors reach it through"],
+  [`${network.relay}`, "The dev network's relay, where players join (`mk server --network`)"],
+  [`${network.velocity}`, "The dev network's Velocity"],
+  [`${network.lobby.port}, ${network.arena.port}`, `The dev network's \`lobby\` and \`arena\`, RCON on ${network.lobby.rconPort} and ${network.arena.rconPort}`],
 ] as const;
 
 const environment = [
   ["MINEKUBE_HOME", "Where the CLI keeps the dev servers, Java, its sessions and downloads. Default `~/.minekube`."],
-  ["MINEKUBE_PORT_OFFSET", "Moves the ports of the dev server, the dev network (with its registry and relay) and the devtools by this much, for a second dev setup on this machine next to its own `MINEKUBE_HOME`. Default 0."],
-  ["MINEKUBE_REGISTRY", "The registry's URL, instead of `--registry`; it goes before `registry` in vite.config.ts. Default `http://localhost:4776`, the local registry."],
+  ["MINEKUBE_DEV_SLOT", `Which dev setup on this machine this is, 0 to ${slots - 1}: slot N moves every port above by N×100 (the dev server, the dev network, the devtools, the daemon, the local registry and relay), for a second setup next to the first with its own \`MINEKUBE_HOME\`. Each registry port keeps its own state. Default 0.`],
+  ["MINEKUBE_REGISTRY", `The registry's URL, instead of \`--registry\`; it goes before \`registry\` in vite.config.ts. Default \`http://localhost:${registry}\`, the local registry.`],
   ["MINEKUBE_REGISTRY_TOKEN", "A token of the registry's issuer, to act as its admin instead of as your account (`mk login`). Unneeded at the local registry, where `mk` is the admin."],
   ["MINEKUBE_DIST", "Where a release of the CLI downloads its runtimes and SDK packages, instead of the release it came from."],
   ["MINEKUBE_RELAY", "The relay's URL for `mk share`, instead of `--relay`."],

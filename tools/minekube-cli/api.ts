@@ -98,6 +98,3 @@ export class Bundles extends HttpApiGroup.make("bundles")
   .add(HttpApiEndpoint.delete("uninstall", "/clients/:name/bundles/:bundle", { params: { ...name, bundle: BundleId }, error: ClientNotFound })) {}
 
 export class Api extends HttpApi.make("minekube").add(Clients, Bundles) {}
-
-/** Where `mk daemon` listens by default. Loopback only. */
-export const defaultDaemon = "http://127.0.0.1:4775";

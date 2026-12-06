@@ -8,6 +8,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./Config": "./src/Config.ts",
+    "./DevSlot": "./src/DevSlot.ts",
     "./Manifest": "./src/Manifest.ts",
     "./Install": "./src/Install.ts",
     "./core": "./src/core.ts"

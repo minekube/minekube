@@ -9,7 +9,8 @@
   },
   "dependencies": {
     "effect": "catalog:",
-    "@minekube/view": "workspace:*"
+    "@minekube/view": "workspace:*",
+    "@minekube/vite": "workspace:*"
   },
   "devDependencies": {
     "vite": "catalog:"

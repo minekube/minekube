@@ -340,7 +340,7 @@ export const develop = Effect.fn("develop")(function* (options: DevOptions) {
   const config = yield* configIn(options.root, builder.config.plugins);
   yield* supportedForDev(config);
   yield* checkReleases(options.root, config, options.servers);
-  if (config.dev?.join !== undefined) yield* Console.log(`The dev server joins ${config.dev.join} at ${registryOf(config, Option.none())} when mk server starts it here (dev.join).`);
+  if (config.dev?.join !== undefined) yield* Console.log(`The dev server joins ${config.dev.join} at ${yield* registryOf(config, Option.none())} when mk server starts it here (dev.join).`);
   const builds = Stream.mergeAll(Array.map(Record.toEntries(config.bundles), ([name, { platform }]) => watch(builder, options.root, name, platform)), { concurrency: "unbounded" });
   yield* Console.log(`Building ${Array.join(Record.keys(config.bundles), ", ")} again on every save of a file they import.`);
   yield* Stream.runForEach(builds, installBuilt(options.servers));

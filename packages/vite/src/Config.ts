@@ -6,8 +6,9 @@
  */
 import * as LabelSelector from "@minekube/network/LabelSelector";
 import { BundleName, NetworkName, PlatformVersion } from "@minekube/network/Registry";
-import { Array, Effect, Option, Record, Schema, SchemaIssue, String } from "effect";
+import { Array, Config as EffectConfig, Effect, Option, Record, Schema, SchemaIssue, String } from "effect";
 import { dual } from "effect/Function";
+import { localRegistry } from "./DevSlot.ts";
 
 /**
  * Which runtime runs a bundle: `paper` (a game on a Paper server), `velocity` (a proxy bundle on a Velocity proxy)
@@ -116,12 +117,6 @@ const Bundles = Schema.Record(Schema.String, Bundle).check(Schema.makeFilter((bu
   }
   return true;
 }));
-
-/**
- * The registry on this machine (`mk registry`), where `mk` goes unless the project, MINEKUBE_REGISTRY or
- * `--registry` names another: local is the default, Minekube's registry or one of your own is opt-in by URL.
- */
-export const defaultRegistry = "http://localhost:4776";
 
 const RegistryUrl = Schema.String.check(Schema.makeFilter((url) => {
   const parsed = URL.parse(url);
@@ -284,11 +279,19 @@ export const supportedForDeploy = (config: Config) => refusePlanned("deploy", [[
 /** Refuses what the configuration has that is planned for developing: the dev instance's name. */
 export const supportedForDev = (config: Config) => refusePlanned("develop", [["dev.name", config.dev?.name === undefined ? 0 : 1]]);
 
-/** The registry the project deploys to: `override` (`--registry` or MINEKUBE_REGISTRY), its own, or the local one. */
+/**
+ * The registry the project deploys to: `override` (`--registry` or MINEKUBE_REGISTRY), its own, or the one on this
+ * machine (`mk registry`, in the dev slot MINEKUBE_DEV_SLOT names): local is the default, Minekube's registry or one of
+ * your own is opt-in by URL.
+ */
 export const registryOf: {
-  (override: Option.Option<string>): (config: Config) => string;
-  (config: Config, override: Option.Option<string>): string;
-} = dual(2, (config: Config, override: Option.Option<string>) => Option.getOrElse(override, () => config.registry ?? defaultRegistry));
+  (override: Option.Option<string>): (config: Config) => Effect.Effect<string, EffectConfig.ConfigError>;
+  (config: Config, override: Option.Option<string>): Effect.Effect<string, EffectConfig.ConfigError>;
+} = dual(2, (config: Config, override: Option.Option<string>) =>
+  Option.match(Option.orElse(override, () => Option.fromUndefinedOr(config.registry)), {
+    onNone: () => localRegistry,
+    onSome: Effect.succeed,
+  }));
 
 export class UnknownTarget extends Schema.TaggedError<UnknownTarget, { readonly brand: unique symbol }>()("UnknownTarget", { reason: Schema.String }) {
   override get message() {

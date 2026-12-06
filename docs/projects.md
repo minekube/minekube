@@ -81,7 +81,7 @@ Echtes HMR über den Module Runner von Vite in GraalJS ist ein späterer Schritt
 
 ### Mehrere Dev-Instanzen: Namen statt Ports
 
-*Entschieden am 6. Dezember, gebaut nach dem Vite-Plugin.* Heute haben Dev-Server (25569), Registry (4776), Relay (25577) und Devtools (4774) feste Ports. Zwei Checkouts oder Worktrees kommen sich in die Quere, und Tests setzen Ports voraus. Stattdessen:
+*Entschieden am 6. Dezember, gebaut nach dem Vite-Plugin.* Heute haben Dev-Server (25569), Registry (4776), Relay (25577) und Devtools (4774) feste Ports; bis dahin verschiebt `MINEKUBE_DEV_SLOT=N` sie alle um N×100, an einer Stelle (`packages/vite/src/DevSlot.ts`), die dieser Plan ersetzt. Zwei Checkouts oder Worktrees kommen sich in die Quere, und Tests setzen Ports voraus. Stattdessen:
 
 - **Jeder Checkout ist eine Dev-Instanz mit Namen,** `dev.name` in der Konfiguration, Standard ist der Name des Ordners.
 - **Projekt und Instanz liegen getrennt.** Das Projekt liegt, wo der Entwickler es hinlegt, wie jedes Git-Repo. Was die Instanz zur Laufzeit hat (Server mit Welt, Clients, lokale Registry und Relay), liegt im Minekube-Home unter `instances/<name>/`: `~/.minekube` (oder `MINEKUBE_HOME`), in einem Minekube-Checkout `.dev`. Java, Downloads und Sitzungen teilen sich alle Instanzen. Die CLI listet die Instanzen und setzt eine zurück; die Befehlsnamen stehen noch aus (`mk instances` ist schon die Liste der Server eines Netzwerks).

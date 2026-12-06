@@ -7,6 +7,7 @@ import { BunHttpServer, BunServices } from "@effect/platform-bun";
 import { Api } from "@minekube/cli/api";
 import * as Daemon from "@minekube/cli/daemon";
 import { buildBundle, defaultServer } from "@minekube/cli/dev";
+import { devAddresses } from "@minekube/vite/DevSlot";
 import { expect, test } from "bun:test";
 import { Array, Clock, Effect, FileSystem, Layer, Path, Schema, Stream, String } from "effect";
 import { Digest } from "effect/crypto";
@@ -54,7 +55,8 @@ const launched = Effect.gen(function* () {
   const project = import.meta.dir;
   const bot = yield* buildBundle(project, path.join(project, "client/bot.ts"), "@minekube/client/prelude");
   const api = yield* HttpApiClient.make(Api);
-  yield* api.clients.create({ payload: { name: "Bot", server: "localhost:25569", bundles: { "launcher-bot": bot } } });
+  const dev = yield* devAddresses;
+  yield* api.clients.create({ payload: { name: "Bot", server: `localhost:${dev.server.port}`, bundles: { "launcher-bot": bot } } });
 
   // The bot's own recording in the client says how high it flew.
   const events = yield* api.clients.events({ params: { name: "Bot" } });

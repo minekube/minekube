@@ -4,8 +4,9 @@ import { Digest } from "effect/crypto";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { Api, type ClientEvent, defaultDaemon } from "./api.ts";
-import { home, javaExecutable, runtimeJar, versions } from "./installation.ts";
+import { defaults } from "@minekube/vite/DevSlot";
+import { Api, type ClientEvent } from "./api.ts";
+import { home, javaExecutable, runtimeJar, slotDefault, versions } from "./installation.ts";
 
 /**
  * Provisions and runs a Minecraft client with Fabric and the Minekube client runtime, for testing
@@ -301,12 +302,21 @@ const describeEvent = (event: ClientEvent): Effect.Effect<string, Schema.SchemaE
     : Effect.succeed(`[${bundle}] ${frame._tag}`);
 };
 
+/** The daemon a command's client runs in: this dev slot's (`mk daemon`) unless `--daemon` names another. */
+export const daemonFlag = Flag.String("daemon").pipe(
+  Flag.withDefault(slotDefault(({ daemon }) => `http://127.0.0.1:${daemon}`)),
+  Flag.withDescription(`The Minekube daemon (\`mk daemon\`) that runs the client. Defaults to http://127.0.0.1:${defaults.daemon}, moved by MINEKUBE_DEV_SLOT.`),
+);
+
 export const clientCommand = Command.make("client", {
   name: Flag.String("name").pipe(Flag.withDefault("Bot"), Flag.withDescription("Offline player name; also the client's directory in `clients` in the Minekube home.")),
-  server: Flag.String("server").pipe(Flag.withDefault("localhost:25569"), Flag.withDescription("Server to join on start.")),
+  server: Flag.String("server").pipe(
+    Flag.withDefault(slotDefault(({ server }) => `localhost:${server.port}`)),
+    Flag.withDescription(`Server to join on start. Defaults to the dev server, localhost:${defaults.server.port}, moved by MINEKUBE_DEV_SLOT.`),
+  ),
   showWindow: Flag.Boolean("show-window").pipe(Flag.withDefault(false), Flag.withDescription("Show the client's window. Hidden by default; the client plays the same.")),
   minecraft: Flag.String("minecraft").pipe(Flag.optional, Flag.withDescription("Run this Minecraft version as Mojang ships it instead: no Fabric, no client runtime, no bundles, its window shown.")),
-  daemon: Flag.String("daemon").pipe(Flag.withDefault(defaultDaemon), Flag.withDescription("The Minekube daemon (`mk daemon`) that runs the client.")),
+  daemon: daemonFlag,
 }, ({ name, server, showWindow, minecraft, daemon }) =>
   Effect.gen(function* () {
     const api = yield* HttpApiClient.make(Api, { baseUrl: daemon });

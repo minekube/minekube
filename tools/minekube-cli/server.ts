@@ -1,16 +1,17 @@
 import { registryOf, supportedForDev } from "@minekube/vite/Config";
 import { writeRelease } from "@minekube/vite/Install";
+import { type DevAddresses, defaults as defaultAddresses, devAddresses, localRegistry as slotRegistry } from "@minekube/vite/DevSlot";
 import { Array, Config, Console, Effect, FileSystem, Option, Path, Record, Schema, String } from "effect";
 import { Command, Flag } from "effect/cli";
 import { Digest, SecureRandom } from "effect/crypto";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { defaultNetwork, defaultServer } from "./dev.ts";
-import { checkout, javaExecutable, portOffset, runtimeJar, versions } from "./installation.ts";
+import { checkout, javaExecutable, runtimeJar, versions } from "./installation.ts";
 import { download, type Pinned, resolve } from "./platforms.ts";
 import { devtools } from "./devtools.ts";
 import * as Project from "./project.ts";
-import { admit, api, defaultRegistry, instanceId, localRegistry, refused, spawnLogged } from "./registry.ts";
+import { admit, api, instanceId, localRegistry, refused, spawnLogged } from "./registry.ts";
 import { buildRelay, irohRelayOf, relayCommandLine } from "./relay.ts";
 import { updateVelocityConfig, velocityConfig } from "./velocity.ts";
 
@@ -170,21 +171,21 @@ const setLine = (text: string, prefix: string, value: string) => {
  * Paper servers, each with its runtime and a connector, each listening on loopback only. Velocity finds the
  * servers by their labels through the registry.
  */
-const networkAt = (offset: number) => ({
+const networkOf = (addresses: DevAddresses) => ({
   name: "dev",
   /** `port` is where players join the proxy: the relay. Velocity itself listens on `bind`, on loopback. */
-  proxy: { name: "velocity", port: 25577 + offset, bind: 25578 + offset },
+  proxy: { name: "velocity", port: addresses.network.relay, bind: addresses.network.velocity },
   servers: [
-    { name: "lobby", port: 25580 + offset, rconPort: 25590 + offset, labels: { stage: "lobby" } },
-    { name: "arena", port: 25581 + offset, rconPort: 25591 + offset, labels: { game: "arena" } },
+    { name: "lobby", ...addresses.network.lobby, labels: { stage: "lobby" } },
+    { name: "arena", ...addresses.network.arena, labels: { game: "arena" } },
   ],
   /** The local registry it uses, and the devtools its recordings go to. */
-  registryPort: 4776 + offset,
-  devtoolsPort: 4774 + offset,
+  registryPort: addresses.registry,
+  devtoolsPort: addresses.devtools,
 } as const);
 
-/** The dev network on this machine, its ports moved by MINEKUBE_PORT_OFFSET. */
-export const devNetwork = Effect.map(portOffset, networkAt);
+/** The dev network on this machine, in the dev slot MINEKUBE_DEV_SLOT names. */
+export const devNetwork = Effect.map(devAddresses, networkOf);
 
 const selectorOf = (labels: Labels) => Array.join(Array.map(Record.toEntries(labels), ([key, value]) => `${key}=${value}`), ",");
 
@@ -196,10 +197,10 @@ const runNetwork = Effect.fn("runNetwork")(function* (javaFlag: Option.Option<st
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   // The relay and the registry are built from the checkout; a release does not carry them yet.
+  const network = yield* devNetwork;
   yield* checkout("The dev network (`mk server --network`)");
   const java = yield* javaExecutable(javaFlag);
   const root = yield* defaultNetwork;
-  const network = yield* devNetwork;
   const proxy = path.join(root, network.proxy.name);
   yield* fs.makeDirectory(path.join(proxy, "plugins"), { recursive: true });
   const secretFile = path.join(proxy, "forwarding.secret");
@@ -319,8 +320,8 @@ const publish = Effect.fn("publish")(function* (directory: string, network: Opti
   return domain === undefined ? `${network.value} (through the relay at ${relayUrl})` : `${network.value}.${domain}`;
 });
 
-/** The ports without MINEKUBE_PORT_OFFSET, for the help. */
-const defaults = networkAt(0);
+/** The first dev slot's ports, for the help. */
+const defaults = networkOf(defaultAddresses);
 
 export const serverCommand = Command.make("server", {
   server: Flag.String("server").pipe(Flag.optional, Flag.withDescription(
@@ -333,7 +334,7 @@ export const serverCommand = Command.make("server", {
   network: Flag.Boolean("network").pipe(Flag.withDefault(false), Flag.withDescription(
     `Run the dev network in the Minekube home's network directory instead (from a Minekube checkout only, for now): players join the relay on port ${defaults.proxy.port}, which passes them over iroh to Velocity ` +
       `with the Minekube plugin, in front of ${Array.join(Array.map(defaults.servers, ({ name, port }) => `${name} (${port})`), " and ")}, Paper servers ` +
-      "that only accept players through it (modern forwarding). Everything listens on loopback only; the registry runs in workerd (`mk registry`). MINEKUBE_PORT_OFFSET moves every port.",
+      "that only accept players through it (modern forwarding). Everything listens on loopback only; the registry runs in workerd (`mk registry`). MINEKUBE_DEV_SLOT moves every port.",
   )),
   join: Flag.String("join").pipe(Flag.optional, Flag.withDescription(
     "Make the dev server public in a network you own (mk login, mk network create): players join <network>.<domain> through the network's relay, without an open port. " +
@@ -353,18 +354,21 @@ export const serverCommand = Command.make("server", {
     const project = yield* Project.configIfAny(path.resolve("."));
     if (Option.isSome(project)) yield* supportedForDev(project.value);
     const join = Option.orElse(joinFlag, () => Option.flatMapNullishOr(project, (config) => config.dev?.join));
-    const registry = Option.match(project, { onNone: () => Option.getOrElse(registryFlag, () => defaultRegistry), onSome: registryOf(registryFlag) });
+    const registry = yield* Option.match(project, {
+      onNone: () => Option.match(registryFlag, { onNone: () => slotRegistry, onSome: Effect.succeed }),
+      onSome: registryOf(registryFlag),
+    });
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const directory = server._tag === "Some" ? path.resolve(server.value) : yield* defaultServer;
     const java = yield* javaExecutable(javaFlag);
     const runtime = yield* runtimeJar("paper-runtime");
-    const offset = yield* portOffset;
-    const port = 25569 + offset;
-    const jar = yield* preparePaper(directory, { port, rconPort: 25575 + offset, motd: "Minekube Games dev server" }, runtime, eula);
+    const addresses = yield* devAddresses;
+    const { port } = addresses.server;
+    const jar = yield* preparePaper(directory, { ...addresses.server, motd: "Minekube Games dev server" }, runtime, eula);
     const address = yield* publish(directory, join, registry, relay);
 
     yield* Effect.forkScoped(devtools(
-      4774 + offset,
+      addresses.devtools,
       [{ label: "server", root: path.join(directory, "plugins/Minekube/recordings") }],
       path.join(directory, "../clients"),
     ));

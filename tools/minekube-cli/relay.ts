@@ -1,9 +1,10 @@
-import { Config, Console, Effect, FileSystem, Option, Path, Schema } from "effect";
+import { defaults, devAddresses } from "@minekube/vite/DevSlot";
+import { Console, Effect, FileSystem, Option, Path, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { checkout, home, portOffset } from "./installation.ts";
+import { checkout, home, slotDefault } from "./installation.ts";
 import { relayTokenFile } from "./operator.ts";
-import { defaultRegistry } from "./registry.ts";
+import { registryFlag } from "./registry.ts";
 
 class RelayBuildFailed extends Schema.TaggedError<RelayBuildFailed, { readonly brand: unique symbol }>()("RelayBuildFailed", { exitCode: Schema.Int }) {
   override get message() {
@@ -11,9 +12,9 @@ class RelayBuildFailed extends Schema.TaggedError<RelayBuildFailed, { readonly b
   }
 }
 
-/** Where the iroh relay server inside the local relay listens, and the URL connectors use for it; MINEKUBE_PORT_OFFSET moves it. */
-export const irohRelayOf = Effect.map(portOffset, (offset) => {
-  const listen = `127.0.0.1:${3340 + offset}`;
+/** Where the iroh relay server inside the local relay listens, and the URL connectors use for it, in this dev slot. */
+export const irohRelayOf = Effect.map(devAddresses, ({ irohRelay }) => {
+  const listen = `127.0.0.1:${irohRelay}`;
   return { listen, url: `http://${listen}` } as const;
 });
 
@@ -59,12 +60,11 @@ export const relayCommandLine = Effect.fn("relayCommandLine")(function* (options
 });
 
 export const relayCommand = Command.make("relay", {
-  listen: Flag.String("listen").pipe(Flag.withDefault("127.0.0.1:25565"), Flag.withDescription("Where Java players connect.")),
-  registry: Flag.String("registry").pipe(
-    Flag.withFallbackConfig(Config.String("MINEKUBE_REGISTRY")),
-    Flag.withDefault(defaultRegistry),
-    Flag.withDescription("The registry's URL; or MINEKUBE_REGISTRY. Start the local one with `mk registry`."),
+  listen: Flag.String("listen").pipe(
+    Flag.withDefault(slotDefault(({ relay }) => `127.0.0.1:${relay}`)),
+    Flag.withDescription(`Where Java players connect. Defaults to 127.0.0.1:${defaults.relay}, moved by MINEKUBE_DEV_SLOT.`),
   ),
+  registry: registryFlag.pipe(Flag.withDescription("The registry's URL; or MINEKUBE_REGISTRY. Start the local one with `mk registry`.")),
   defaultNetwork: Flag.String("default-network").pipe(
     Flag.optional,
     Flag.withDescription("Development: players who type a host that names no network (localhost, an IP) join this network."),

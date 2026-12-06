@@ -1,11 +1,13 @@
 import { BunHttpServer } from "@effect/platform-bun";
+import { defaults } from "@minekube/vite/DevSlot";
 import { Array, Cause, Clock, Console, Context, Effect, FiberMap, FileSystem, Layer, Option, Path, PlatformError, Order, Schema, Scope, Semaphore, Stream, String, SubscriptionRef } from "effect";
 import { Command, Flag } from "effect/cli";
 import { HttpRouter } from "effect/http";
 import { HttpApiBuilder, HttpApiScalar } from "effect/http-api";
 import { MessageLog } from "effect/ui";
-import { Api, type Client, ClientEvent, ClientExists, ClientNotFound, type CreateClient, defaultDaemon } from "./api.ts";
+import { Api, type Client, ClientEvent, ClientExists, ClientNotFound, type CreateClient } from "./api.ts";
 import { clientDirectory, launchClient, type LaunchOptions } from "./client.ts";
+import { slotDefault } from "./installation.ts";
 import { lines, recordings } from "./tail.ts";
 
 type State = Pick<Client, "state" | "exitCode" | "message">;
@@ -208,7 +210,10 @@ export const routes = Layer.mergeAll(HttpApiBuilder.layer(Api, { openapiPath: "/
 export const layer = (options: DaemonOptions = {}) => routes.pipe(Layer.provide(minecraft(options)));
 
 export const daemonCommand = Command.make("daemon", {
-  port: Flag.Int("port").pipe(Flag.withDefault(Number(new URL(defaultDaemon).port)), Flag.withDescription("Port on 127.0.0.1.")),
+  port: Flag.Int("port").pipe(
+    Flag.withDefault(slotDefault(({ daemon }) => daemon)),
+    Flag.withDescription(`Port on 127.0.0.1. Defaults to ${defaults.daemon}, moved by MINEKUBE_DEV_SLOT.`),
+  ),
   java: Flag.String("java").pipe(Flag.optional, Flag.withDescription(
     "Java executable for the clients (Java 25 for Minecraft 26). Defaults to the pinned GraalVM, as for `mk server`.",
   )),

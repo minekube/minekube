@@ -26,7 +26,7 @@ It keeps the dev servers, the Java it runs them on, your sessions and its downlo
 | [`daemon`](#mk-daemon) | Run the Minekube daemon: an HTTP API that starts Minecraft clients, installs their bundles and streams what happens in them. |
 | [`client`](#mk-client) | Run a Minecraft client with Fabric and the Minekube client runtime in the daemon (`mk daemon`); it joins the dev server as an offline player and its log and recordings stream here. |
 | [`share`](#mk-share) | Share a client's world stream on the relay, so a browser anywhere can watch it. Needs MINEKUBE_PUBLISH_KEY, the key the relay was deployed with. |
-| [`registry`](#mk-registry) | Run the registry locally in workerd on http://localhost:4776; it trusts tokens of this machine's key (&lt;home&gt;/operator.json), which mk makes for its relay and itself. |
+| [`registry`](#mk-registry) | Run the registry locally in workerd on http://localhost:4776 (MINEKUBE_DEV_SLOT moves it); it trusts tokens of this machine's key (&lt;home&gt;/operator.json), which mk makes for its relay and itself. |
 | [`relay`](#mk-relay) | Run a Minekube relay locally: Java players connect to it, and it passes them to the instances the registry names over iroh. Against the local registry, whose relay tokens mk makes. |
 | [`claim`](#mk-claim) | Add a new instance to a network with the code it logs. As the owner of the network (mk login), or an admin: MINEKUBE_REGISTRY_TOKEN, a token of the registry's issuer; at the local registry mk is the admin. |
 | [`instances`](#mk-instances) | List a network's instances, with their labels, players and whether they are online. As the owner of the network (mk login), or an admin: MINEKUBE_REGISTRY_TOKEN, a token of the registry's issuer; at the local registry mk is the admin. |
@@ -126,7 +126,7 @@ Set up and run the single local Paper dev server (or with --network, the dev net
 | `--server <string>` | Server directory. Defaults to `server` in the Minekube home: ~/.minekube (MINEKUBE_HOME), or .dev in a Minekube checkout. |
 | `--java <string>` | Java executable. Defaults to the pinned Oracle GraalVM, downloaded once into the Minekube home (in a checkout: java from the PATH); GraalVM JIT-compiles game code. |
 | `--accept-eula` | Accept the Minecraft EULA (https://aka.ms/MinecraftEULA) for a new server. |
-| `--network` | Run the dev network in the Minekube home's network directory instead (from a Minekube checkout only, for now): players join the relay on port 25577, which passes them over iroh to Velocity with the Minekube plugin, in front of lobby (25580) and arena (25581), Paper servers that only accept players through it (modern forwarding). Everything listens on loopback only; the registry runs in workerd (`mk registry`). MINEKUBE_PORT_OFFSET moves every port. |
+| `--network` | Run the dev network in the Minekube home's network directory instead (from a Minekube checkout only, for now): players join the relay on port 25577, which passes them over iroh to Velocity with the Minekube plugin, in front of lobby (25580) and arena (25581), Paper servers that only accept players through it (modern forwarding). Everything listens on loopback only; the registry runs in workerd (`mk registry`). MINEKUBE_DEV_SLOT moves every port. |
 | `--join <string>` | Make the dev server public in a network you own (mk login, mk network create): players join &lt;network&gt;.&lt;domain&gt; through the network's relay, without an open port. It runs in online mode then, as anyone can reach it. Defaults to dev.join in the vite.config.ts of the current directory; without either the server is private again. |
 | `--registry <string>` | The registry's URL for --join; or MINEKUBE_REGISTRY. Defaults to the registry the current directory's vite.config.ts names, else the local one. |
 | `--relay <string>` | The relay's iroh URL for --join. Defaults to https://relay.&lt;domain&gt;/ for the registry registry.&lt;domain&gt;. |
@@ -141,7 +141,7 @@ Run the Minekube daemon: an HTTP API that starts Minecraft clients, installs the
 
 | Flag | Does |
 | --- | --- |
-| `--port <integer>` | Port on 127.0.0.1. |
+| `--port <integer>` | Port on 127.0.0.1. Defaults to 4775, moved by MINEKUBE_DEV_SLOT. |
 | `--java <string>` | Java executable for the clients (Java 25 for Minecraft 26). Defaults to the pinned GraalVM, as for `mk server`. |
 
 ## `mk client`
@@ -155,10 +155,10 @@ Run a Minecraft client with Fabric and the Minekube client runtime in the daemon
 | Flag | Does |
 | --- | --- |
 | `--name <string>` | Offline player name; also the client's directory in `clients` in the Minekube home. |
-| `--server <string>` | Server to join on start. |
+| `--server <string>` | Server to join on start. Defaults to the dev server, localhost:25569, moved by MINEKUBE_DEV_SLOT. |
 | `--show-window` | Show the client's window. Hidden by default; the client plays the same. |
 | `--minecraft <string>` | Run this Minecraft version as Mojang ships it instead: no Fabric, no client runtime, no bundles, its window shown. |
-| `--daemon <string>` | The Minekube daemon (`mk daemon`) that runs the client. |
+| `--daemon <string>` | The Minekube daemon (`mk daemon`) that runs the client. Defaults to http://127.0.0.1:4775, moved by MINEKUBE_DEV_SLOT. |
 
 ## `mk share`
 
@@ -175,7 +175,7 @@ Share a client's world stream on the relay, so a browser anywhere can watch it. 
 | Flag | Does |
 | --- | --- |
 | `--relay <string>` | The relay's URL (`bun run deploy` in infra prints it); or MINEKUBE_RELAY. Required. |
-| `--daemon <string>` | The Minekube daemon (`mk daemon`) that runs the client. |
+| `--daemon <string>` | The Minekube daemon (`mk daemon`) that runs the client. Defaults to http://127.0.0.1:4775, moved by MINEKUBE_DEV_SLOT. |
 
 ## `mk registry`
 
@@ -183,11 +183,11 @@ Share a client's world stream on the relay, so a browser anywhere can watch it. 
 minekube registry [flags]
 ```
 
-Run the registry locally in workerd on http://localhost:4776; it trusts tokens of this machine's key (&lt;home&gt;/operator.json), which mk makes for its relay and itself.
+Run the registry locally in workerd on http://localhost:4776 (MINEKUBE_DEV_SLOT moves it); it trusts tokens of this machine's key (&lt;home&gt;/operator.json), which mk makes for its relay and itself.
 
 | Flag | Does |
 | --- | --- |
-| `--port <integer>` | The port; another than 4776 for a second registry on this machine, which mk then reaches with --registry and that port. |
+| `--port <integer>` | The port, 4776 by default, moved by MINEKUBE_DEV_SLOT; another for a second registry on this machine, which mk then reaches with --registry and that port. Each slot's port keeps its own state; others share a throwaway one. |
 
 ## `mk relay`
 
@@ -199,7 +199,7 @@ Run a Minekube relay locally: Java players connect to it, and it passes them to 
 
 | Flag | Does |
 | --- | --- |
-| `--listen <string>` | Where Java players connect. |
+| `--listen <string>` | Where Java players connect. Defaults to 127.0.0.1:25565, moved by MINEKUBE_DEV_SLOT. |
 | `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. Start the local one with `mk registry`. |
 | `--default-network <string>` | Development: players who type a host that names no network (localhost, an IP) join this network. |
 
@@ -218,7 +218,7 @@ Add a new instance to a network with the code it logs. As the owner of the netwo
 | Flag | Does |
 | --- | --- |
 | `--network <string>` | The network's name: players join it at &lt;network&gt;.&lt;domain&gt;, as &lt;network&gt;.g.minekube.net. Required. |
-| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. |
+| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. Defaults to the local one (mk registry), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
 
 ## `mk instances`
 
@@ -232,7 +232,7 @@ List a network's instances, with their labels, players and whether they are onli
 | --- | --- |
 | `--network <string>` | The network's name: players join it at &lt;network&gt;.&lt;domain&gt;, as &lt;network&gt;.g.minekube.net. Required. |
 | `--selector <string>`, `-l` | A label selector, as kubectl's -l: stage=lobby,region in (eu,us). |
-| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. |
+| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. Defaults to the local one (mk registry), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
 
 ## `mk trust`
 
@@ -259,7 +259,7 @@ Let servers join a network with a token their environment gives them (a cluster'
 | `--prefix` | Cover every subject that starts with --subject, like system:serviceaccount:games:. |
 | `--jwks <file>` | The issuer's public key set as a file, for an issuer the registry cannot reach. Otherwise it reads it through the issuer's OpenID discovery. |
 | `--labels <string>` | Labels the registry gives each server this lets in, over its own: game=parkour,mode=solo. For the selectors of targets in vite.config.ts. |
-| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. |
+| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. Defaults to the local one (mk registry), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
 
 ### `mk trust list`
 
@@ -272,7 +272,7 @@ List the token issuers a network trusts.
 | Flag | Does |
 | --- | --- |
 | `--network <string>` | The network's name: players join it at &lt;network&gt;.&lt;domain&gt;, as &lt;network&gt;.g.minekube.net. Required. |
-| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. |
+| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. Defaults to the local one (mk registry), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
 
 ### `mk trust remove`
 
@@ -287,7 +287,7 @@ Stop trusting a token issuer for a subject. Servers already in the network stay.
 | `--network <string>` | The network's name: players join it at &lt;network&gt;.&lt;domain&gt;, as &lt;network&gt;.g.minekube.net. Required. |
 | `--issuer <string>` | The token issuer, exactly as its tokens' iss claim says. Required. |
 | `--subject <string>` | The subject the rule covers (sub claim). Required. |
-| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. |
+| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. Defaults to the local one (mk registry), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
 
 ## `mk login`
 
@@ -301,7 +301,7 @@ Log in with your Minecraft account: join the Minekube hub, click [Log in] in the
 | --- | --- |
 | `--code <string>` | The login code the hub gave you. Without it, mk asks for it. |
 | `--device <string>` | A name for this session, e.g. the machine. |
-| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. |
+| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. Defaults to the local one (mk registry), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
 
 ## `mk logout`
 
@@ -313,7 +313,7 @@ End this machine's session at the registry.
 
 | Flag | Does |
 | --- | --- |
-| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. |
+| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. Defaults to the local one (mk registry), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
 
 ## `mk whoami`
 
@@ -325,7 +325,7 @@ Show the Minecraft account mk is logged in as.
 
 | Flag | Does |
 | --- | --- |
-| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. |
+| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. Defaults to the local one (mk registry), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
 
 ## `mk network`
 
@@ -349,7 +349,7 @@ Make a network your account owns (mk login first). The name must be free.
 
 | Flag | Does |
 | --- | --- |
-| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. |
+| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. Defaults to the local one (mk registry), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
 
 ### `mk network list`
 
@@ -361,7 +361,7 @@ The networks your account owns.
 
 | Flag | Does |
 | --- | --- |
-| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. |
+| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. Defaults to the local one (mk registry), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
 
 ### `mk network invite`
 
@@ -379,7 +379,7 @@ Make a one-time invite for a server whose environment issues no token a trust ru
 | --- | --- |
 | `--hours <integer>` | How long the invite works, 1 to 168 hours. |
 | `--labels <string>` | Labels the registry gives each server this lets in, over its own: game=parkour,mode=solo. For the selectors of targets in vite.config.ts. |
-| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. |
+| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. Defaults to the local one (mk registry), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
 
 ## `mk deploy`
 
@@ -398,7 +398,7 @@ Build the project as mk build does, upload what dist/ holds as a version of the 
 | `--root <string>` | The project: the directory with its vite.config.ts. The current one by default. |
 | `--message <string>` | Describes the version, up to 100 characters. Defaults to the subject of the project's last git commit. |
 | `--tag <string>` | Tags the version, up to 25 characters. Defaults to the project's git commit: 12 characters of its hash, and -dirty with uncommitted changes. |
-| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. Defaults to the registry vite.config.ts names, else the local one (mk registry). |
+| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. Defaults to the registry vite.config.ts names, else the local one (mk registry, in the dev slot MINEKUBE_DEV_SLOT names). |
 | `--strict-versions` | Refuse to deploy while a server the target picks runs another version of a bundle's platform than the bundle was built for (paper.version, velocity.version); without it mk only warns. Or strictVersions: true on the target. |
 
 ## `mk versions`
@@ -423,7 +423,7 @@ Build the project and upload what dist/ holds as a version of the target's netwo
 | `--root <string>` | The project: the directory with its vite.config.ts. The current one by default. |
 | `--message <string>` | Describes the version, up to 100 characters. Defaults to the subject of the project's last git commit. |
 | `--tag <string>` | Tags the version, up to 25 characters. Defaults to the project's git commit: 12 characters of its hash, and -dirty with uncommitted changes. |
-| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. Defaults to the registry vite.config.ts names, else the local one (mk registry). |
+| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. Defaults to the registry vite.config.ts names, else the local one (mk registry, in the dev slot MINEKUBE_DEV_SLOT names). |
 
 ### `mk versions list`
 
@@ -437,7 +437,7 @@ The 50 newest versions of the targets' networks, with the selectors that run the
 | --- | --- |
 | `--target <string>`, `-t` | The target in vite.config.ts; not needed when there is only one. |
 | `--root <string>` | The project: the directory with its vite.config.ts. The current one by default. |
-| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. Defaults to the registry vite.config.ts names, else the local one (mk registry). |
+| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. Defaults to the registry vite.config.ts names, else the local one (mk registry, in the dev slot MINEKUBE_DEV_SLOT names). |
 | `--full` | Shows each version's whole id rather than its first 12 characters, for a version that shares them with another. |
 
 ### `mk versions deploy`
@@ -456,7 +456,7 @@ Deploy a version uploaded before to a target: every server its selector picks sw
 | --- | --- |
 | `--target <string>`, `-t` | The target in vite.config.ts; not needed when there is only one. |
 | `--root <string>` | The project: the directory with its vite.config.ts. The current one by default. |
-| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. Defaults to the registry vite.config.ts names, else the local one (mk registry). |
+| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. Defaults to the registry vite.config.ts names, else the local one (mk registry, in the dev slot MINEKUBE_DEV_SLOT names). |
 | `--strict-versions` | Refuse to deploy while a server the target picks runs another version of a bundle's platform than the bundle was built for (paper.version, velocity.version); without it mk only warns. Or strictVersions: true on the target. |
 
 ## `mk deployments`
@@ -479,7 +479,7 @@ What runs where in the targets' networks: each selector and the version it point
 | --- | --- |
 | `--target <string>`, `-t` | The target in vite.config.ts; not needed when there is only one. |
 | `--root <string>` | The project: the directory with its vite.config.ts. The current one by default. |
-| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. Defaults to the registry vite.config.ts names, else the local one (mk registry). |
+| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. Defaults to the registry vite.config.ts names, else the local one (mk registry, in the dev slot MINEKUBE_DEV_SLOT names). |
 
 ## `mk rollback`
 
@@ -497,7 +497,7 @@ Point a target back at an earlier version: the one it ran before, or the one nam
 | --- | --- |
 | `--target <string>`, `-t` | The target in vite.config.ts; not needed when there is only one. |
 | `--root <string>` | The project: the directory with its vite.config.ts. The current one by default. |
-| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. Defaults to the registry vite.config.ts names, else the local one (mk registry). |
+| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. Defaults to the registry vite.config.ts names, else the local one (mk registry, in the dev slot MINEKUBE_DEV_SLOT names). |
 | `--strict-versions` | Refuse to deploy while a server the target picks runs another version of a bundle's platform than the bundle was built for (paper.version, velocity.version); without it mk only warns. Or strictVersions: true on the target. |
 
 ## `mk undeploy`
@@ -515,7 +515,7 @@ End a target's deployment: the servers its selector picks stop its bundles, play
 | Flag | Does |
 | --- | --- |
 | `--root <string>` | The project: the directory with its vite.config.ts. The current one by default. |
-| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. Defaults to the registry vite.config.ts names, else the local one (mk registry). |
+| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. Defaults to the registry vite.config.ts names, else the local one (mk registry, in the dev slot MINEKUBE_DEV_SLOT names). |
 
 ## Global flags
 
@@ -535,6 +535,8 @@ End a target's deployment: the servers its selector picks stop its bundles, play
 | 4774 | The Effect UI devtools and their MCP server at `/mcp` |
 | 4775 | The Minekube daemon (`mk daemon`) |
 | 4776 | The local registry (`mk registry`, `--port` for another): the registry every command and project uses unless `--registry`, `MINEKUBE_REGISTRY` or `registry` in vite.config.ts names another |
+| 25565 | The local relay (`mk relay`), where its players join |
+| 3340 | The iroh relay server inside the local relay, which connectors reach it through |
 | 25577 | The dev network's relay, where players join (`mk server --network`) |
 | 25578 | The dev network's Velocity |
 | 25580, 25581 | The dev network's `lobby` and `arena`, RCON on 25590 and 25591 |
@@ -544,7 +546,7 @@ End a target's deployment: the servers its selector picks stop its bundles, play
 | Variable | What |
 | --- | --- |
 | `MINEKUBE_HOME` | Where the CLI keeps the dev servers, Java, its sessions and downloads. Default `~/.minekube`. |
-| `MINEKUBE_PORT_OFFSET` | Moves the ports of the dev server, the dev network (with its registry and relay) and the devtools by this much, for a second dev setup on this machine next to its own `MINEKUBE_HOME`. Default 0. |
+| `MINEKUBE_DEV_SLOT` | Which dev setup on this machine this is, 0 to 99: slot N moves every port above by N×100 (the dev server, the dev network, the devtools, the daemon, the local registry and relay), for a second setup next to the first with its own `MINEKUBE_HOME`. Each registry port keeps its own state. Default 0. |
 | `MINEKUBE_REGISTRY` | The registry's URL, instead of `--registry`; it goes before `registry` in vite.config.ts. Default `http://localhost:4776`, the local registry. |
 | `MINEKUBE_REGISTRY_TOKEN` | A token of the registry's issuer, to act as its admin instead of as your account (`mk login`). Unneeded at the local registry, where `mk` is the admin. |
 | `MINEKUBE_DIST` | Where a release of the CLI downloads its runtimes and SDK packages, instead of the release it came from. |

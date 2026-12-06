@@ -8,6 +8,7 @@
 // what the game made of each press. Run with `bun run test:e2e`. Local only.
 import { BunServices } from "@effect/platform-bun";
 import { defaultServer } from "@minekube/cli/dev";
+import { devAddresses } from "@minekube/vite/DevSlot";
 import { expect, test } from "bun:test";
 import { Array, Clock, Effect, Layer, Option, Path } from "effect";
 import { changed, daemon, page, players, recordedSince, toolbarOf } from "./players.ts";
@@ -21,7 +22,8 @@ const list = Array.makeBy(grid.columns * (grid.rows - toolbar.rows - rows.list),
 const played = Effect.gen(function* () {
   const path = yield* Path.Path;
   const started = yield* Clock.currentTimeMillis;
-  const { api, bundle, join, settled, changedFrom, run, act, look } = yield* players("localhost:25569");
+  const dev = yield* devAddresses;
+  const { api, bundle, join, settled, changedFrom, run, act, look } = yield* players(`localhost:${dev.server.port}`);
   const [click, scroll, browse, back, forward, address, open] = [
     yield* bundle("click.ts"),
     yield* bundle("scroll.ts"),

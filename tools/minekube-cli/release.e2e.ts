@@ -4,10 +4,11 @@
 // `mk server --accept-eula` until Paper is done, `mk dev .` until the game is installed, and the project's check
 // with those types. Nothing comes from the checkout but the distribution: GraalVM, Paper and the runtime are
 // downloaded and verified as for any user.
-// Local only, `bun run test:release`: it runs the dev server's ports (25569, RCON 25575), so stop `mk server`
-// first. Downloads about 1 GB into a fresh temporary HOME: GraalVM (338 MB), Paper and its libraries, and
-// the project's npm packages.
+// Local only, `bun run test:release`: it runs the dev server's ports (25569, RCON 25575, or as MINEKUBE_DEV_SLOT
+// moves them, which the released mk reads too), so stop `mk server` of that slot first. Downloads about 1 GB into a
+// fresh temporary HOME: GraalVM (338 MB), Paper and its libraries, and the project's npm packages.
 import { BunServices } from "@effect/platform-bun";
+import { devAddresses } from "@minekube/vite/DevSlot";
 import { expect, test } from "bun:test";
 import { Clock, Console, type Duration, Effect, FileSystem, Path, Ref, Schedule, Schema, Stream, String } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -67,7 +68,8 @@ test("a released mk creates a game, runs the dev server and installs the game, o
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    for (const port of [25569, 25575]) {
+    const { server: ports } = yield* devAddresses;
+    for (const port of [ports.port, ports.rconPort]) {
       if (yield* listening(port)) return yield* Failed.make({ message: `Port ${port} is taken: stop the dev server (mk server) first.` });
     }
     const temporary = yield* fs.makeTempDirectoryScoped({ prefix: "minekube-release-" });

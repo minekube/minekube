@@ -2,6 +2,7 @@ import { BunHttpServer } from "@effect/platform-bun";
 import { Api } from "@minekube/cli/api";
 import * as Daemon from "@minekube/cli/daemon";
 import { buildBundle } from "@minekube/cli/dev";
+import { devAddresses } from "@minekube/vite/DevSlot";
 import { type Duration, Effect, FileSystem, Layer, Path, Schedule } from "effect";
 import { Digest } from "effect/crypto";
 import { FetchHttpClient, HttpRouter } from "effect/http";
@@ -26,8 +27,9 @@ export const client = Effect.fn("client")(function* (name: string, entries: stri
     bundles[`view-${path.basename(entry, ".ts")}`] = yield* buildBundle(project, path.join(project, entry), "@minekube/client/prelude");
   }
   const api = yield* HttpApiClient.make(Api);
+  const { server } = yield* devAddresses;
   const created = yield* Effect.acquireRelease(
-    api.clients.create({ payload: { name, server: "localhost:25569", bundles } }),
+    api.clients.create({ payload: { name, server: `localhost:${server.port}`, bundles } }),
     () => Effect.ignore(api.clients.remove({ params: { name } })),
   );
   const oracle = path.join(created.directory, "minekube/oracle");

@@ -3,7 +3,8 @@ import { Config, Console, Effect, Redacted, Schedule, Stream, String } from "eff
 import { Argument, Command, Flag } from "effect/cli";
 import { HttpApiClient } from "effect/http-api";
 import { Socket } from "effect/socket";
-import { Api, defaultDaemon } from "./api.ts";
+import { Api } from "./api.ts";
+import { daemonFlag } from "./client.ts";
 
 /**
  * Sends the world stream of a client in the daemon to a relay (`infra`, a Cloudflare Worker), where
@@ -63,7 +64,7 @@ export const shareCommand = Command.make("share", {
     Flag.withFallbackConfig(Config.String("MINEKUBE_RELAY")),
     Flag.withDescription("The relay's URL (`bun run deploy` in infra prints it); or MINEKUBE_RELAY."),
   ),
-  daemon: Flag.String("daemon").pipe(Flag.withDefault(defaultDaemon), Flag.withDescription("The Minekube daemon (`mk daemon`) that runs the client.")),
+  daemon: daemonFlag,
 }, ({ name, relay, daemon }) =>
   Effect.gen(function* () {
     const key = yield* Config.Redacted("MINEKUBE_PUBLISH_KEY");

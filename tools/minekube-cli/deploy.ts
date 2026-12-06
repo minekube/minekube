@@ -61,7 +61,7 @@ const tagFlag = Flag.String("tag").pipe(
 const registryFlag = Flag.String("registry").pipe(
   Flag.withFallbackConfig(EffectConfig.String("MINEKUBE_REGISTRY")),
   Flag.optional,
-  Flag.withDescription("The registry's URL; or MINEKUBE_REGISTRY. Defaults to the registry vite.config.ts names, else the local one (mk registry)."),
+  Flag.withDescription("The registry's URL; or MINEKUBE_REGISTRY. Defaults to the registry vite.config.ts names, else the local one (mk registry, in the dev slot MINEKUBE_DEV_SLOT names)."),
 );
 
 /**
@@ -71,7 +71,7 @@ const registryFlag = Flag.String("registry").pipe(
 const projectAt = Effect.fn("projectAt")(function* (root: string, registry: Option.Option<string>) {
   const config = yield* Project.config(root);
   yield* supportedForDeploy(config);
-  return { config, registry: registryOf(config, registry) };
+  return { config, registry: yield* registryOf(config, registry) };
 });
 
 /** Where a target's deployment goes, as `mk` prints it: `prod (every server of play)`. */
@@ -282,7 +282,8 @@ const listing = Effect.fn("listing")(function* (root: string, name: Option.Optio
   const project = yield* Project.config(root);
   const all = yield* networks(project.targets, name);
   if (all.length === 0) yield* findTarget(project.targets, name);
-  const client = yield* api(registryOf(project, registry));
+  const at = yield* registryOf(project, registry);
+  const client = yield* api(at);
   return yield* Effect.forEach(all, (network) =>
     Effect.map(refused(client.admin.revisions({ query: { network } })), (revisions): readonly [string, Revisions] => [network, revisions]), { concurrency: 1 })
     .pipe(Effect.map((listed) => ({ targets: project.targets, listed })));

@@ -20,6 +20,7 @@
     "@minekube/cli": "workspace:*",
     "@minekube/client": "workspace:*",
     "@minekube/minecraft-types": "workspace:*",
+    "@minekube/vite": "workspace:*",
     "@webgpu/types": "0.1.74",
     "playwright-core": "1.65.2"
   }
