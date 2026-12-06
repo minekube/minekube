@@ -29,7 +29,7 @@
     "types": "apps/paper-runtime/gradlew -q -p apps/paper-runtime generateTypes && apps/velocity-runtime/gradlew -q -p apps/velocity-runtime generateTypes && apps/fabric-runtime/gradlew -q -p apps/fabric-runtime generateTypes && bun run --cwd apps/website sync",
     "build": "bun run --cwd apps/web build && bun run --cwd apps/website build",
     "dist": "bun tools/minekube-cli/release.ts dist",
-    "test": "cargo test --workspace --quiet && bun test ./examples ./packages ./apps/registry ./apps/hub ./apps/website ./tools/minekube-cli/daemon.test.ts ./tools/minekube-cli/account.test.ts",
+    "test": "cargo test --workspace --quiet && bun test ./examples ./packages ./apps/registry ./apps/hub ./apps/website ./tools/minekube-cli/daemon.test.ts ./tools/minekube-cli/account.test.ts ./tools/minekube-cli/deploy.test.ts",
     "test:e2e": "bun test ./apps/paper-runtime/test/runtime.e2e.ts ./examples/launcher/launcher.e2e.ts ./examples/browser-wall/browser.e2e.ts ./examples/browser-wall/browser-wall.e2e.ts ./apps/velocity-runtime/test/runtime.e2e.ts ./examples/lobby-network/lobby-network.e2e.ts ./packages/view/test/models.e2e.ts ./packages/view/test/scene.e2e.ts ./packages/view/test/world.e2e.ts ./packages/view/test/terrain.e2e.ts ./packages/view/test/entities.e2e.ts",
     "test:matrix": "bun test ./examples/lobby-network/matrix.e2e.ts",
     "test:release": "bun test ./tools/minekube-cli/release.e2e.ts"

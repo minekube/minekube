@@ -14,11 +14,14 @@ Your game is TypeScript and Effect UI that runs inside a Paper server. The Minek
 - **Messages are data.** Use the generated Schemas from `@minekube/paper/schemas` for Java values such as player UUIDs and enums. Never write your own Schema for a Paper type.
 - **No plugin code.** If something cannot be done through the server's API from TypeScript, name the missing capability and report it to Minekube instead of working around it.
 - **One dev server.** Reuse the running one; your game reloads on save.
+- **Config, CLI or API, the same thing.** Whatever you do with `mk` is a call to the registry's HTTP API, and what belongs to the project is declared in `vite.config.ts` (bundles, targets, `registry`, `dev.join`). Prefer the config for what should stay true; use `mk` or the API for one-off actions.
+- **Local first.** `mk dev` talks to no Minekube API, and every deploy command goes to the registry on this machine (`mk registry`) unless `registry` in `vite.config.ts`, `MINEKUBE_REGISTRY` or `--registry` names another. Try a deploy against the local registry before pointing it at Minekube's.
 
 ## Your project
 
 | Path | Holds |
 |---|---|
+| `vite.config.ts` | `minekube({ bundles, targets })`: the bundles the project builds (name, platform, entry) and where `mk deploy` sends them ([deploying](references/deploy.md)) |
 | `src/<Name>.ts` | the rules: `Component.define(...).logic(...)` and the Command declarations |
 | `src/game.ts` | the server half: Paper events to messages, Command implementations, `export default Game.make(...)` |
 | `src/<Name>.test.ts` | Stories and recording replays |
@@ -43,4 +46,5 @@ Your game is TypeScript and Effect UI that runs inside a Paper server. The Minek
 - [references/testing.md](references/testing.md): Stories, `explore`, recordings and replays, devtools and MCP.
 - [references/dev-loop.md](references/dev-loop.md): the commands, the server log, and what each runtime message means.
 - [references/network.md](references/network.md): developing a network: the dev network (`mk server --network`) and its ports, how a save swaps the bundle, `Network.command`, `Network.event` and its `result`, threads.
+- [references/deploy.md](references/deploy.md): `vite.config.ts`, `mk build`, and deploying to a network: `mk deploy`, versions, deployments, rollback, against the local registry first.
 - [references/production.md](references/production.md): running the game on a real server: an Akua cluster, the `akua-paper-server/` Package as the starting point, making it yours, and where the game's bundle goes.

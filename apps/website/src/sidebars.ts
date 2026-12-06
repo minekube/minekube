@@ -116,10 +116,10 @@ export const gamesSidebar = [
     label: 'Versions and deployments',
     items: [
       {label: 'Overview', link: '/games/versions-and-deployments/'},
-      {label: 'Publish a revision', link: '/games/versions-and-deployments/publish', badge: preview},
-      {label: 'Roll back and unpublish', link: '/games/versions-and-deployments/rollback', badge: preview},
+      {label: 'Vite plugin and configuration', link: '/games/versions-and-deployments/vite-plugin', badge: preview},
+      {label: 'Deploy a version', link: '/games/versions-and-deployments/deploy', badge: preview},
+      {label: 'Roll back and undeploy', link: '/games/versions-and-deployments/rollback', badge: preview},
       {label: 'How servers get their bundles', link: '/games/versions-and-deployments/bundle-delivery'},
-      {label: 'Vite plugin and configuration', link: '/games/versions-and-deployments/vite-plugin', badge: planned},
       {label: 'Controlled updates', link: '/games/versions-and-deployments/controlled-updates', badge: planned},
       {label: 'Hostnames and custom domains', link: '/games/versions-and-deployments/hostnames', badge: planned},
       {label: 'Platform updates', link: '/games/versions-and-deployments/platform-updates', badge: planned},

@@ -1,7 +1,7 @@
 ---
 title: Networks by design
 type: concept
-description: "How Minekube networks are designed: three questions with three answers, labels and selectors as in Kubernetes, one routing question with data for answers, revisions assigned to selectors, and primitives instead of policy: identity, the network boundary and verified facts."
+description: "How Minekube networks are designed: three questions with three answers, labels and selectors as in Kubernetes, one routing question with data for answers, versions deployed to selectors, and primitives instead of policy: identity, the network boundary and verified facts."
 ---
 
 
@@ -36,7 +36,7 @@ Every instance has **labels**, which say what it is, and a **status**, which say
 
 You select with a `LabelSelector` as in Kubernetes: `matchLabels` and `matchExpressions` with `In`, `NotIn`, `Exists` and `DoesNotExist`, and the same text form for the CLI (`game=bedwars,mode in (solo,duo),!beta`). Among the matches, status decides, for example the instance with the most free slots. There is deliberately no shorthand without `matchLabels`, because a free label key could collide with it, and no annotations: what changes is status.
 
-The same selectors pick everywhere: where a player goes, where a revision goes, what a list shows. Velocity keeps its server names; each name resolves through a selector. This part is built: see [Labels and selectors](/guide/networks/labels).
+The same selectors pick everywhere: where a player goes, where a version goes, what a list shows. Velocity keeps its server names; each name resolves through a selector. This part is built: see [Labels and selectors](/guide/networks/labels).
 
 ## One routing question, answers as data
 
@@ -50,9 +50,9 @@ Wherever the network does not know where a player should go (a join, a server go
 
 Because answers are data, a proxy can cache the answers a routing bundle gives for when it cannot reach it, and no separate rule language is needed. Today, network bundles in Velocity handle `/lobby` and kicks with Velocity's own events; see [Network bundles](/games/write/network-bundles).
 
-## Revisions, assigned to selectors
+## Versions, deployed to selectors
 
-A **revision** is immutable, content-addressed code assigned to a selector. Every matching instance converges to it, as desired state rather than a push, and an instance started later gets the current revision of its selector by itself. Rolling back is assigning the previous revision; unpublishing ends an assignment. Built: `mk publish`, `mk revisions`, `--revision` and `mk unpublish`, see [Publish to a network](/games/versions-and-deployments/). A canary is `channel=canary` first, then a share, then everyone; shares, waves and updates a game holds until its round ends are planned. Our own features reach operators the same way: an opt-in channel is just a label.
+A **version** is immutable, content-addressed code, and a **deployment** points a selector at it. Every matching instance converges to it, as desired state rather than a push, and an instance started later gets the current version of its selector by itself. Rolling back is deploying the previous version; undeploying ends a deployment. Built: `mk deploy`, `mk versions`, `mk deployments`, `mk rollback` and `mk undeploy`, see [Versions and deployments](/games/versions-and-deployments/). A canary is `channel=canary` first, then a share, then everyone; shares, waves and updates a game holds until its round ends are planned. Our own features reach operators the same way: an opt-in channel is just a label.
 
 ## Primitives, not policy
 
@@ -72,7 +72,7 @@ The test of whether these are enough: a whitelist, bans, "only players from the 
 
 Minekube's own network features, such as routing into the waiting room, the way back after a kick, waking a sleeping server and queues, are planned as Effect bundles against the same public SDKs and runtimes every network gets. They are open, can be changed or replaced, and there is no private path for us. If we miss something, that is a gap in the platform, closed for everyone.
 
-What we roll out ourselves stays off operators' servers. An operator runs a small, stable core (the connector and the runtime) that negotiates capabilities, so old versions keep working for a long time. Code in an operator's process changes only when they publish, or opt in to a channel with signed revisions.
+What we roll out ourselves stays off operators' servers. An operator runs a small, stable core (the connector and the runtime) that negotiates capabilities, so old versions keep working for a long time. Code in an operator's process changes only when they deploy, or opt in to a channel with signed revisions.
 
 ## Network shapes
 
@@ -83,4 +83,4 @@ What we roll out ourselves stays off operators' servers. An operator runs a smal
 | Moving between servers | A transfer (clients from 1.20.5 on) through Minekube hostnames | Inside the session, no new login |
 | Cost | Nothing extra | One more JVM ([measured](/games/platform/performance#networking)) |
 
-Velocity is not a requirement. When the same revision goes to every game server, global commands like `/lobby` are simply part of every revision, and what servers share lives in Durable Objects. A third shape, a slim Minekube proxy in Rust next to servers that outlive it (a VM or Kubernetes, not a hosting panel), is planned: it would hold players through a server restart without disconnecting them.
+Velocity is not a requirement. When the same version goes to every game server, global commands like `/lobby` are simply part of every version, and what servers share lives in Durable Objects. A third shape, a slim Minekube proxy in Rust next to servers that outlive it (a VM or Kubernetes, not a hosting panel), is planned: it would hold players through a server restart without disconnecting them.

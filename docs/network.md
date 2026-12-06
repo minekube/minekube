@@ -18,7 +18,7 @@ Ein Velocity-Netzwerk ist damit genauso erreichbar wie ein einzelner Paper-Serve
 
 ## Simpel und Ideal
 
-Mit dem Simplen allein läuft ein komplettes Netzwerk: Plugin auf zwei Paper-Servern hinter NAT, Labels gesetzt, Spieler joinen `netz.g.minekube.net`, das Relay tunnelt zum Connector, `/lobby` und Kick-Behandlung sind ein Bundle, `mk publish` rollt es aus, Wechsel laufen per `Transfer` über Minekube-Hostnamen, und fällt ein Ziel aus, hält der Wartesaal. Minekube betreibt dafür ein paar VPS und Cloudflare.
+Mit dem Simplen allein läuft ein komplettes Netzwerk: Plugin auf zwei Paper-Servern hinter NAT, Labels gesetzt, Spieler joinen `netz.g.minekube.net`, das Relay tunnelt zum Connector, `/lobby` und Kick-Behandlung sind ein Bundle, `mk deploy` rollt es aus, Wechsel laufen per `Transfer` über Minekube-Hostnamen, und fällt ein Ziel aus, hält der Wartesaal. Minekube betreibt dafür ein paar VPS und Cloudflare.
 
 | Bereich | Simpel | Ideal | Stand |
 |---|---|---|---|
@@ -28,7 +28,7 @@ Mit dem Simplen allein läuft ein komplettes Netzwerk: Plugin auf zwei Paper-Ser
 | Netzwerkform | Nur Paper, Zustand in Durable Objects; Velocity, wo vorhanden | Dazu der Minekube-Proxy, wo er unabhängig von Paper lebt | Velocity gebaut |
 | Halten | `Route.Hold` im Wartesaal des Relays | Im Fallback-Raum des Proxys, ohne Verbindungsabbruch, auch bei Abstürzen | offen |
 | Routing | `Routing.make` auf Cloudflare mit `Route.To`, `Hold`, `Kick` | Offline-Antworten im Proxy, Paket-Abfangen in `workerd` | offen |
-| Ausrollen | `mk publish` an das ganze Netzwerk, Soll-Zustand | Selektoren, Canary, automatisches Zurückrollen, Tauschzeitpunkt aus dem Bundle | offen |
+| Ausrollen | `mk deploy` an das ganze Netzwerk, Soll-Zustand | Selektoren, Canary, automatisches Zurückrollen, Tauschzeitpunkt aus dem Bundle | offen |
 | Versionen | ViaVersion auf Paper, Matrix lokal | Matrix nachts in CI unter `xvfb`, Paket-Tabellen als signierte Daten | Matrix gebaut, läuft nachts in CI |
 | Bedrock | Geyser als Plugin am Einstieg, Signalisierung auf einem Worker | WebRTC über Cloudflare TURN oder direkt, Geyserite | offen |
 | Hub | `play.g.minekube.net` als Netzwerk aus Paper-Servern mit Browser-Bundle | Live-Vorschau, `/browser` als Standard, Hub-Knopf im Minekube-Client | Live-Ansicht gebaut |
@@ -306,7 +306,7 @@ Die Rechte bleiben dabei Primitive. Labels in einer Vertrauensregel sagen, wie e
 
 **Gebaut so:** Ein Durable Object `Accounts` hält Konten, Codes und Sitzungen (`apps/registry/src/Accounts.ts`). Codes und Tokens liegen nur als SHA-256 im Speicher, eine Kopie davon meldet niemanden an. Alle Tokens sind zufällig (`mka_…`, `mkr_…`, das Präfix lässt Secret-Scanner sie erkennen) und werden bei jeder Anfrage nachgeschlagen: Eine beendete Sitzung gilt sofort nicht mehr, und die Registry braucht keinen Signierschlüssel. Ein Refresh-Token, der ein zweites Mal kommt, beendet seine Sitzung, denn dann hat ihn jemand anderes. Gelernt von [Yielded Auth](https://github.com/yielded-dev/auth): nur Digests speichern, rotieren mit genau einem Gewinner (im Durable Object ist das jede Anfrage), kurze Codes mit kurzer Laufzeit.
 
-**Besitzer:** `mk network create` macht ein Netzwerk, das dem Konto gehört; als Besitzer ruft es `mk claim`, `trust`, `instances`, `publish`, `revisions` und `network invite` für dieses Netzwerk auf, Admins für alle. Einen Server nimmt ein Besitzer nur mit etwas auf, das allein dessen Betreiber hat: dem Code, den er loggt (`mk claim`), einer Einladung oder einem Token, das eine Regel abdeckt. Ein Schlüssel allein ist öffentlich, und wer einen Server ins Netzwerk holt, führt per `mk publish` Code auf ihm aus; nur Admins nehmen einen Schlüssel direkt auf (`POST /v1/admissions`). Netzwerke von vor den Konten haben keinen Besitzer. Ein Netzwerk ohne Besitzer, von dem noch etwas gespeichert ist oder in das ein Admin Server aufgenommen hat, kann kein Konto übernehmen.
+**Besitzer:** `mk network create` macht ein Netzwerk, das dem Konto gehört; als Besitzer ruft es `mk claim`, `trust`, `instances`, `deploy`, `versions`, `deployments`, `rollback`, `undeploy` und `network invite` für dieses Netzwerk auf, Admins für alle. Einen Server nimmt ein Besitzer nur mit etwas auf, das allein dessen Betreiber hat: dem Code, den er loggt (`mk claim`), einer Einladung oder einem Token, das eine Regel abdeckt. Ein Schlüssel allein ist öffentlich, und wer einen Server ins Netzwerk holt, führt per `mk publish` Code auf ihm aus; nur Admins nehmen einen Schlüssel direkt auf (`POST /v1/admissions`). Netzwerke von vor den Konten haben keinen Besitzer. Ein Netzwerk ohne Besitzer, von dem noch etwas gespeichert ist oder in das ein Admin Server aufgenommen hat, kann kein Konto übernehmen.
 
 **Noch nicht:** Tokens für CI per GitHub-OIDC, Anmeldung im Web.
 
@@ -383,7 +383,7 @@ mein-netz/
 - **Velocity-Code** sieht Velocitys echte API: `KickedFromServerEvent`, `ServerPreConnectEvent`, `PlayerChooseInitialServerEvent`, `createConnectionRequest`, Befehle über den `CommandManager`. Ein Bundle hat dieselbe Form wie ein Game: Effect-UI-Komponente mit Zustand und Nachrichten, Abos auf Events, Commands als Layer.
 - **Ohne Velocity** liegt Netzwerk-Code in der Paper-Runtime: `PlayerCommonConnection.transfer`, `storeCookie` und `retrieveCookie`, `PlayerKickEvent`, Events der Konfigurationsphase; alles schon in `@minekube/paper`.
 - **Typen zwischen den Teilen:** Ein gemeinsames Modul beschreibt Nachrichten als Effect Schema oder RPC-Gruppe (etwa „Spieler X zur Lobby“, „Match beendet“). Der Transport ist ein Layer: im selben Prozess, über einen Plugin-Kanal auf der Minecraft-Verbindung zwischen Velocity und Paper, oder per RPC zum Durable Object. Kein Projekt schreibt eigene Kanäle mit Hand-Serialisierung.
-- **`mk publish`** erzeugt eine Revision; jede Plattform im Netzwerk bekommt ihren Teil über die Kontrollebene und schaltet zum gewünschten Zeitpunkt um.
+- **`mk deploy`** erzeugt eine Revision (in `mk` eine Version); jede Plattform im Netzwerk bekommt ihren Teil über die Kontrollebene und schaltet zum gewünschten Zeitpunkt um.
 
 ## Der Minekube-Proxy: ein Programm, zwei Betriebsarten
 
@@ -475,15 +475,15 @@ Speicher und Startzeit von `workerd` sind ein Versuch (siehe unten); die rund 35
 
 ## Updates ausrollen
 
-> **Simpel:** `mk publish` an das ganze Netzwerk, Soll-Zustand im Durable Object.
+> **Simpel:** `mk deploy` an das ganze Netzwerk, Soll-Zustand im Durable Object.
 > **Ideal:** Selektoren, Canary, automatisches Zurückrollen, Tauschzeitpunkt aus dem Bundle.
 
-Alles außer nativen Releases ist eine [Revision an einen Selektor](#revision-alles-was-ausgerollt-wird). Gebaut ist der einfache Weg: `mk publish -l …` lädt die Bundles eines Projekts als Revision hoch (in R2, pro Netzwerk unter ihrem SHA-256), das `Network`-Objekt hält die Zuweisungen von Selektor zu Revision und sagt jeder Instanz über den Kontrollkanal, welche Bundles sie laufen lässt (`Bundles`, bei jedem `Hello` und jeder Zuweisung). Ihr Connector holt fehlende Bundles signiert von der Registry, prüft den Hash und legt sie in den Ordner der Runtime, die tauscht wie bei `mk dev`. Zurückrollen ist `mk publish --revision`, eine Zuweisung entfernen `mk unpublish`. Wie es weitergeht, mit Konfiguration in `vite.config.ts`, Versionen und Deployments nach dem Vorbild von Cloudflare Workers, kontrollierten Updates für laufende Runden, Wellen, Hostnamen und den Updates der Plattform, steht in [projects.md](projects.md). Offen außerdem: `mk dev` gegen einen Server im Netzwerk.
+Alles außer nativen Releases ist eine [Revision an einen Selektor](#revision-alles-was-ausgerollt-wird). Gebaut ist der einfache Weg: `mk deploy <ziel>` baut das Projekt nach seiner `vite.config.ts` und lädt die Bundles aus `dist/` als Revision hoch (in R2, pro Netzwerk unter ihrem SHA-256), das `Network`-Objekt hält die Zuweisungen von Selektor zu Revision und sagt jeder Instanz über den Kontrollkanal, welche Bundles sie laufen lässt (`Bundles`, bei jedem `Hello` und jeder Zuweisung). Ihr Connector holt fehlende Bundles signiert von der Registry, prüft den Hash und legt sie in den Ordner der Runtime, die tauscht wie bei `mk dev`. Zurückrollen ist `mk rollback`, eine Zuweisung entfernen `mk undeploy`, beides mit Konfiguration in `vite.config.ts`, Versionen und Deployments nach dem Vorbild von Cloudflare Workers. Wie es weitergeht, mit kontrollierten Updates für laufende Runden, Wellen, Hostnamen und den Updates der Plattform, steht in [projects.md](projects.md). Offen außerdem: `mk dev` gegen einen Server im Netzwerk.
 
 | Was | Wer | Wie |
 |---|---|---|
-| **Code des Betreibers** (Games, Netzwerk-Bundles, Routing) | Der Betreiber, `mk publish -l …` | Revision, inhaltsadressiert auf Cloudflare (R2), Zuweisungen versioniert in einem Durable Object pro Netzwerk. Runtimes erfahren über den Connector davon und tauschen wie in `mk dev`, sofort, wenn leer, am Rundenende (das Bundle sagt, wann es sicher ist) oder stufenweise |
-| **Unsere Bundles beim Betreiber** (`/browser`, Rückweg nach einem Kick) | Wir | Als Abhängigkeit mit seinem nächsten `mk publish`, oder als Revision an Instanzen mit `kanal=minekube` |
+| **Code des Betreibers** (Games, Netzwerk-Bundles, Routing) | Der Betreiber, `mk deploy` | Revision, inhaltsadressiert auf Cloudflare (R2), Zuweisungen versioniert in einem Durable Object pro Netzwerk. Runtimes erfahren über den Connector davon und tauschen wie in `mk dev`, sofort, wenn leer, am Rundenende (das Bundle sagt, wann es sicher ist) oder stufenweise |
+| **Unsere Bundles beim Betreiber** (`/browser`, Rückweg nach einem Kick) | Wir | Als Abhängigkeit mit seinem nächsten `mk deploy`, oder als Revision an Instanzen mit `kanal=minekube` |
 | **Paket-Tabellen** für Proxy und Wartesaal | Wir, aus Mojangs JAR generiert | Revision an alle Proxys, signiert |
 | **Unsere Bundles auf Cloudflare** (Routing-Standard, Hub, Browser) | Wir, wie `infra/` heute | Deploy über Alchemy; beim Betreiber ändert sich nichts |
 | **Native Teile** (Connector, Runtime-JARs, Proxy) | Wir, selten | Signierte Releases. Der Connector handelt beim Verbinden Version und Fähigkeiten aus, alte Kerne funktionieren lange weiter, Dashboard und `mk` warnen. Der Proxy kann sich auf Wunsch selbst aktualisieren |
@@ -635,7 +635,7 @@ Außerdem bestätigt Passage, dass Halten in der Konfigurationsphase in der Prax
 
 1. **Velocity-Runtime.** Gebaut: Velocity 4.3.1, `mk server --network`, `examples/lobby-network`, `mk init --network`, Thread-Sicherheit für JS-Callbacks in `runtime-core`, Versionsmatrix (`bun run test:matrix`).
 2. **Connector, Relay und Registry.** Gebaut, lokal; siehe [Stand](#stand-schritt-2). Bauplan: [connector.md](connector.md). Rust mit iroh, Connector per FFM in der JVM mit der Netty-Injektion aus `connect-java`, Relay liest den Hostnamen und öffnet den Stream, Registry mit Labels und Selektoren auf Cloudflare, Anmeldung per Bestätigungslink. Beweis: Velocity und ein Paper ohne offenen Port sind für einen echten Client über ein lokales Relay erreichbar; ein Backend auf einem anderen Host hängt per Selektor dran; die IP des Endpunkts wechselt während des Spiels ohne Disconnect. Gemessen: Latenz, Speicher im Prozess, wie oft ausgehendes UDP gesperrt ist. Die Schema-Quelle für `Route`, `LabelSelector` und `Sessions` entsteht hier.
-3. **`mk publish`.** Revisionen an Selektoren, Soll-Zustand im Durable Object, Tausch wie in `mk dev`.
+3. **`mk deploy`.** Revisionen an Selektoren, Soll-Zustand im Durable Object, Tausch wie in `mk dev`.
 4. **Route und Wartesaal.** `Routing.make` auf Cloudflare, `Route.Hold` im Relay für Neustart, Aufwecken und Warteschlange, `Transfer` über Minekube-Hostnamen mit Mojang-Prüfung. Gemessen: Dauer eines Wechsels und wie viel davon die Prüfung ist.
 5. **Hub** `play.g.minekube.net` als erstes eigenes Netzwerk, mit Browser-Bundle.
 

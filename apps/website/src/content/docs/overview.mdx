@@ -18,14 +18,14 @@ The Minekube plugin is the one piece that runs on your servers, on Paper and on 
 
 1. **You build a game with Games** on a dev server on your own machine. `mk dev` swaps every save into the running server.
 2. **Connect makes servers members of a network.** Each server joins with its own key and gets labels, such as `stage=lobby`. Players reach the network's address through relays, so no server needs an open port.
-3. **You publish the game to the network.** `mk publish` assigns a revision to a label selector, and every server whose labels match swaps it in. See [Publish a revision](/games/versions-and-deployments/publish).
-4. **Minekube Cloud runs the servers**, if you do not run them yourself. A server you run there with the Minekube plugin joins your network and runs your published bundles like any other.
+3. **You deploy the game to the network.** `mk deploy` uploads a version and points a label selector at it, and every server whose labels match swaps it in. See [Deploy a version](/games/versions-and-deployments/deploy).
+4. **Minekube Cloud runs the servers**, if you do not run them yourself. A server you run there with the Minekube plugin joins your network and runs your deployed bundles like any other.
 
 ```text
    your machine                     your network
- ┌──────────────┐  mk publish   ┌──────────────────────────────┐
+ ┌──────────────┐  mk deploy    ┌──────────────────────────────┐
  │  game code   │ ────────────▶ │ registry: keys, labels,      │
- │  mk dev      │               │ revisions per selector       │
+ │  mk dev      │               │ versions per selector        │
  └──────────────┘               └──────────────┬───────────────┘
                                                │ bundles
  players ──▶ relay ──▶ servers with the Minekube plugin
@@ -37,6 +37,6 @@ The Minekube plugin is the one piece that runs on your servers, on Paper and on 
 - **Only Connect:** put any server online with the Connect plugin, or build a network of servers with the Minekube plugin. You write no code.
 - **Only Games:** develop on your own machine, and run the game on any Paper server with the Minekube plugin. The plugin runs every bundle in its `games` folder.
 - **Only Minekube Cloud:** run a ready server or your own Package, with the Connect plugin for a public address.
-- **All three:** build with Games, publish to a Connect network, and run the servers on Minekube Cloud.
+- **All three:** build with Games, deploy to a Connect network, and run the servers on Minekube Cloud.
 
 The platform is open source under the MIT license. See [Open source](/games/platform/open-source).

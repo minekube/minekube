@@ -7,7 +7,7 @@
 import { BunHttpServer, BunServices } from "@effect/platform-bun";
 import { Api } from "@minekube/cli/api";
 import * as Daemon from "@minekube/cli/daemon";
-import { buildBundle, buildNetwork, defaultNetwork, installNetwork } from "@minekube/cli/dev";
+import { buildBundle, defaultNetwork, installNetwork, projectBundle } from "@minekube/cli/dev";
 import { gradleProperties } from "@minekube/cli/properties";
 import { rcon } from "@minekube/cli/rcon";
 import { network, readProperties } from "@minekube/cli/server";
@@ -72,7 +72,7 @@ const plays = (version: string) =>
 
     // Revision one, installed as `mk dev` does.
     const project = import.meta.dir;
-    const first = yield* buildNetwork(project);
+    const first = yield* projectBundle(project, id);
     const revision = (bundle: string) => String.slice(new Bun.CryptoHasher("sha256").update(bundle).digest("hex"), 0, 8);
     const proxyLogStart = yield* Effect.map(read(proxyLog), String.length);
     yield* installNetwork(proxy, id, first);

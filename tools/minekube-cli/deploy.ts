@@ -1,0 +1,317 @@
+/**
+ * Versions and deployments (docs/projects.md, "Versionen und Deployments"), named as in Wrangler: a version is the
+ * bundles of one build, its id the hash of their contents; a deployment points a target's selector at a version, and
+ * every server of the target's network the selector picks runs it. The commands read the targets from the project's
+ * `vite.config.ts` and upload exactly what its build left in `dist/`, each bundle checked against `minekube.json`.
+ */
+import * as LabelSelector from "@minekube/network/LabelSelector";
+import type { Assignment, BundleSource, Revision, Revisions } from "@minekube/network/Registry";
+import {
+  type Config,
+  deployable,
+  registryOf,
+  registrySelector,
+  supportedForDeploy,
+  supportedTarget as supported,
+  target as findTarget,
+  UnknownTarget,
+} from "@minekube/vite/Config";
+import { read, summary } from "@minekube/vite/Manifest";
+import { Array, Config as EffectConfig, Console, Effect, Option, Path, Record, Schema, String } from "effect";
+import { Argument, Command, Flag } from "effect/cli";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as Project from "./project.ts";
+import { api, localTime, refused } from "./registry.ts";
+
+class NoVersion extends Schema.TaggedError<NoVersion, { readonly brand: unique symbol }>()("NoVersion", { reason: Schema.String }) {
+  override get message() {
+    return this.reason;
+  }
+}
+
+/** A version id, shortened as `mk` prints it. */
+const short = (id: string) => String.slice(id, 0, 12);
+
+const rootFlag = Flag.String("root").pipe(
+  Flag.withDefault("."),
+  Flag.withDescription("The project: the directory with its vite.config.ts. The current one by default."),
+);
+
+const targetFlag = Flag.String("target").pipe(
+  Flag.withAlias("t"),
+  Flag.optional,
+  Flag.withDescription("The target in vite.config.ts; not needed when there is only one."),
+);
+
+const targetArgument = Argument.String("target").pipe(
+  Argument.optional,
+  Argument.withDescription("The target in vite.config.ts; not needed when there is only one."),
+);
+
+const messageFlag = Flag.String("message").pipe(
+  Flag.optional,
+  Flag.withDescription("Describes the version, up to 100 characters. Defaults to the subject of the project's last git commit."),
+);
+
+const tagFlag = Flag.String("tag").pipe(
+  Flag.optional,
+  Flag.withDescription("Tags the version, up to 25 characters. Defaults to the project's git commit, as git describe --always --dirty names it."),
+);
+
+const registryFlag = Flag.String("registry").pipe(
+  Flag.withFallbackConfig(EffectConfig.String("MINEKUBE_REGISTRY")),
+  Flag.optional,
+  Flag.withDescription("The registry's URL; or MINEKUBE_REGISTRY. Defaults to the registry vite.config.ts names, else the local one (mk registry)."),
+);
+
+/**
+ * The project in `root` as the commands deploy it: its configuration, refused if it has what is planned for
+ * deploying, and the registry it deploys to.
+ */
+const projectAt = Effect.fn("projectAt")(function* (root: string, registry: Option.Option<string>) {
+  const config = yield* Project.config(root);
+  yield* supportedForDeploy(config);
+  return { config, registry: registryOf(config, registry) };
+});
+
+/** Where a target's deployment goes, as `mk` prints it: `prod (every server of play)`. */
+const where = (target: { readonly name: string; readonly network: string; readonly selector: string }) =>
+  `${target.name} (${target.selector === "*" ? "every server" : `the servers ${target.selector} picks`} in ${target.network})`;
+
+/** A target's selector as the registry keeps it, normalized, to find its deployment. */
+const assignedSelector = (selector: string) =>
+  Effect.map(LabelSelector.parse(registrySelector(selector)), LabelSelector.format);
+
+
+/** The networks `targets` deploy to: the named target's, or every one's. */
+const networks = (targets: Config["targets"], name: Option.Option<string>) =>
+  Option.isSome(name)
+    ? Effect.map(findTarget(targets, name), ({ network }) => [network])
+    : Effect.succeed(Array.dedupe(Array.map(Record.values(targets ?? {}), ({ network }) => network)));
+
+/** The one network `targets` upload to: the named target's, or the network all of them share. */
+const network = (targets: Config["targets"], name: Option.Option<string>) =>
+  Effect.flatMap(networks(targets, name), (all) => {
+    const [only, ...others] = all;
+    if (only === undefined) return Effect.map(findTarget(targets, name), ({ network }) => network);
+    if (others.length > 0) return Effect.fail(UnknownTarget.make({ reason: `The targets of vite.config.ts deploy to ${Array.join(all, ", ")}: name one with --target` }));
+    return Effect.succeed(only);
+  });
+
+/** The output of `git` in `root`, trimmed, if it is a git repository there. */
+const git = (root: string, args: ReadonlyArray<string>) =>
+  Effect.flatMap(ChildProcessSpawner.ChildProcessSpawner, (spawner) => spawner.string(ChildProcess.make("git", ["-C", root, ...args], { stdin: "ignore", stderr: "ignore" }))).pipe(
+    Effect.map(String.trim),
+    Effect.map((output) => (output === "" ? Option.none() : Option.some(output))),
+    Effect.orElseSucceed(() => Option.none<string>()),
+  );
+
+/** `text` cut to `max` characters, with an ellipsis where it was longer. */
+const fit = (text: string, max: number) => (text.length <= max ? text : `${String.slice(text, 0, max - 1)}…`);
+
+/** The message and tag of a new version: as given, else the project's last commit. */
+const description = Effect.fn("description")(function* (root: string, message: Option.Option<string>, tag: Option.Option<string>) {
+  const subject = yield* git(root, ["log", "-1", "--format=%s"]);
+  const commit = yield* git(root, ["describe", "--always", "--dirty", "--abbrev=12"]);
+  const given = {
+    message: Option.isSome(message) ? message : Option.map(subject, (text) => fit(text, 100)),
+    tag: Option.isSome(tag) ? tag : commit,
+  };
+  return {
+    ...Option.match(given.message, { onNone: () => ({}), onSome: (text) => ({ message: text }) }),
+    ...Option.match(given.tag, { onNone: () => ({}), onSome: (text) => ({ tag: text }) }),
+  };
+});
+
+/**
+ * Builds the project in `root` as `mk build` does and reads back what the build left in `dist/`: the targets, and the
+ * bundles a network runs, each checked against its SHA-256 in `minekube.json`. Client bundles stay on this machine.
+ */
+const built = Effect.fn("built")(function* (root: string) {
+  const { outDir } = yield* Project.build(root);
+  const path = yield* Path.Path;
+  const { manifest, sources } = yield* read(outDir);
+  const server = Array.filter(sources, (bundle) => deployable(bundle.platform));
+  const client = Array.filter(sources, (bundle) => !deployable(bundle.platform));
+  yield* Console.log(`Built ${summary(sources)} into ${path.relative(process.cwd(), outDir) || "."}`);
+  if (client.length > 0) yield* Console.log(`Not uploaded: ${summary(client)}, which runs in clients, not on a network's servers`);
+  if (server.length === 0) return yield* NoVersion.make({ reason: "No bundle to upload: vite.config.ts names only client bundles" });
+  const bundles = Array.flatMap(server, ({ name, platform, source }) => (deployable(platform) ? [{ name, platform, source } satisfies BundleSource] : []));
+  return { manifest, bundles, uploaded: summary(server) };
+});
+
+const versionOf = (revision: Revision) => `${short(revision.id)}: ${Array.join(Array.map(revision.bundles, ({ name, platform }) => `${name} (${platform})`), ", ")}`;
+
+/** Points `target`'s selector at the version `id`, whole or as `mk` prints it. */
+const assign = Effect.fn("assign")(function* (registry: string, target: { readonly network: string; readonly selector: string }, id: string) {
+  const client = yield* api(registry);
+  return yield* refused(client.admin.publish({ payload: { network: target.network, selector: registrySelector(target.selector), revision: id } }));
+});
+
+export const deployCommand = Command.make("deploy", {
+  target: targetArgument,
+  root: rootFlag,
+  message: messageFlag,
+  tag: tagFlag,
+  registry: registryFlag,
+}, ({ target: name, root, message, tag, registry }) =>
+  Effect.gen(function* () {
+    const { config: project, registry: at } = yield* projectAt(root, registry);
+    const target = yield* Effect.flatMap(findTarget(project.targets, name), supported);
+    const path = yield* Path.Path;
+    const { bundles, uploaded } = yield* built(root);
+    const described = yield* description(path.resolve(root), message, tag);
+    const client = yield* api(at);
+    const version = yield* refused(client.admin.publish({
+      payload: { network: target.network, selector: registrySelector(target.selector), bundles, ...described },
+    }));
+    yield* Console.log(`Deployed version ${short(version.id)} to ${where(target)}: ${uploaded}`);
+  })
+).pipe(Command.withDescription(
+  "Build the project as mk build does, upload what dist/ holds as a version of the target's network, and deploy it to the target: every server its selector picks " +
+    "gets the bundles of its platform from the registry and swaps them in, players connected. As the owner of the network (mk login), or an admin.",
+));
+
+const upload = Command.make("upload", { target: targetFlag, root: rootFlag, message: messageFlag, tag: tagFlag, registry: registryFlag }, ({ target: name, root, message, tag, registry }) =>
+  Effect.gen(function* () {
+    const { config: project, registry: at } = yield* projectAt(root, registry);
+    const into = yield* network(project.targets, name);
+    const path = yield* Path.Path;
+    const { bundles, uploaded } = yield* built(root);
+    const described = yield* description(path.resolve(root), message, tag);
+    const client = yield* api(at);
+    const version = yield* refused(client.admin.publish({ payload: { network: into, bundles, ...described } }));
+    yield* Console.log(`Uploaded version ${short(version.id)} to ${into}: ${uploaded}. No server runs it until mk versions deploy ${short(version.id)}.`);
+  })
+).pipe(Command.withDescription("Build the project and upload what dist/ holds as a version of the target's network, without deploying it."));
+
+/** `(target prod)` for a deployment one of `targets` makes, as `mk` lists it. */
+const targetsAt = Effect.fn("targetsAt")(function* (targets: Config["targets"], network: string, selector: string) {
+  const names: string[] = [];
+  for (const [name, target] of Record.toEntries(targets ?? {})) {
+    if (target.network !== network) continue;
+    const normalized = yield* Effect.option(assignedSelector(target.selector));
+    if (Option.contains(normalized, selector)) names.push(name);
+  }
+  return names.length === 0 ? "" : `  (target ${Array.join(names, ", ")})`;
+});
+
+const shownSelector = (selector: string) => (selector === "" ? "*" : selector);
+
+const describeVersion = (revision: Revision) =>
+  Array.join([
+    Array.join(Array.map(revision.bundles, ({ name, platform }) => `${name} (${platform})`), ", "),
+    ...(revision.message === undefined ? [] : [`"${revision.message}"`]),
+    ...(revision.tag === undefined ? [] : [revision.tag]),
+  ], "  ");
+
+/** What runs where in each of `targets`' networks, and its versions. */
+const listing = Effect.fn("listing")(function* (root: string, name: Option.Option<string>, registry: Option.Option<string>) {
+  const project = yield* Project.config(root);
+  const all = yield* networks(project.targets, name);
+  if (all.length === 0) yield* findTarget(project.targets, name);
+  const client = yield* api(registryOf(project, registry));
+  return yield* Effect.forEach(all, (network) =>
+    Effect.map(refused(client.admin.revisions({ query: { network } })), (revisions): readonly [string, Revisions] => [network, revisions]), { concurrency: 1 })
+    .pipe(Effect.map((listed) => ({ targets: project.targets, listed })));
+});
+
+const deploymentLine = Effect.fn("deploymentLine")(function* (targets: Config["targets"], network: string, deployment: Assignment) {
+  const previous = deployment.previous === undefined ? "" : `, before ${short(deployment.previous)}`;
+  return `  ${String.padEnd(shownSelector(deployment.selector), 24)}  ${short(deployment.revision)}  since ${localTime(deployment.at)} by ${deployment.by}${previous}${yield* targetsAt(targets, network, deployment.selector)}`;
+});
+
+const listVersions = Command.make("list", { target: targetFlag, root: rootFlag, registry: registryFlag }, ({ target, root, registry }) =>
+  Effect.gen(function* () {
+    const { listed } = yield* listing(root, target, registry);
+    for (const [network, { assignments, revisions }] of listed) {
+      if (revisions.length === 0) {
+        yield* Console.log(`${network} has no versions yet: mk deploy uploads one`);
+        continue;
+      }
+      yield* Console.log(`Versions in ${network}, newest first:`);
+      for (const revision of revisions) {
+        const running = Array.filter(assignments, (assignment) => assignment.revision === revision.id);
+        const at = running.length === 0 ? "" : `  <- ${Array.join(Array.map(running, ({ selector }) => shownSelector(selector)), ", ")}`;
+        yield* Console.log(`  ${short(revision.id)}  ${localTime(revision.createdAt)} by ${revision.by}  ${describeVersion(revision)}${at}`);
+      }
+    }
+  })
+).pipe(Command.withDescription("The versions of the targets' networks, newest first, with the selectors that run them. As the owner of the network (mk login), or an admin."));
+
+const deployVersion = Command.make("deploy", {
+  version: Argument.String("version").pipe(Argument.withDescription("The version, as mk versions list shows it.")),
+  target: targetFlag,
+  root: rootFlag,
+  registry: registryFlag,
+}, ({ version, target: name, root, registry }) =>
+  Effect.gen(function* () {
+    const { config: project, registry: at } = yield* projectAt(root, registry);
+    const target = yield* Effect.flatMap(findTarget(project.targets, name), supported);
+    const deployed = yield* assign(at, target, version);
+    yield* Console.log(`Deployed version ${versionOf(deployed)} to ${where(target)}`);
+  })
+).pipe(Command.withDescription("Deploy a version uploaded before to a target: every server its selector picks swaps it in, players connected."));
+
+export const versionsCommand = Command.make("versions").pipe(
+  Command.withDescription("The versions of a project in its targets' networks: the bundles of one build each, named by the hash of their contents."),
+  Command.withSubcommands([upload, listVersions, deployVersion]),
+);
+
+const listDeployments = Command.make("list", { target: targetFlag, root: rootFlag, registry: registryFlag }, ({ target, root, registry }) =>
+  Effect.gen(function* () {
+    const { targets, listed } = yield* listing(root, target, registry);
+    for (const [network, { assignments }] of listed) {
+      if (assignments.length === 0) {
+        yield* Console.log(`${network} runs nothing: mk deploy deploys a version`);
+        continue;
+      }
+      yield* Console.log(`Deployments in ${network}, newest first: selector, version, since, by`);
+      for (const deployment of assignments) {
+        const line = yield* deploymentLine(targets, network, deployment);
+        yield* Console.log(line);
+      }
+    }
+  })
+).pipe(Command.withDescription(
+  "What runs where in the targets' networks: each selector and the version it points at. A server runs the bundles of every deployment whose selector picks it; for bundles of the same name the newer wins.",
+));
+
+export const deploymentsCommand = Command.make("deployments").pipe(
+  Command.withDescription("The deployments of the targets' networks."),
+  Command.withSubcommands([listDeployments]),
+);
+
+export const rollbackCommand = Command.make("rollback", {
+  version: Argument.String("version").pipe(Argument.optional, Argument.withDescription("The version to go back to; the one the target ran before by default.")),
+  target: targetFlag,
+  root: rootFlag,
+  registry: registryFlag,
+}, ({ version, target: name, root, registry }) =>
+  Effect.gen(function* () {
+    const { config: project, registry: at } = yield* projectAt(root, registry);
+    const target = yield* Effect.flatMap(findTarget(project.targets, name), supported);
+    const client = yield* api(at);
+    const deployed = yield* refused(client.admin.rollback({
+      payload: { network: target.network, selector: registrySelector(target.selector), ...(Option.isSome(version) ? { revision: version.value } : {}) },
+    }));
+    yield* Console.log(`Rolled ${where(target)} back to version ${versionOf(deployed)}`);
+  })
+).pipe(Command.withDescription(
+  "Point a target back at an earlier version: the one it ran before, or the one named. Every server its selector picks swaps it in, players connected. " +
+    "Rolling back twice goes forward again.",
+));
+
+export const undeployCommand = Command.make("undeploy", { target: targetArgument, root: rootFlag, registry: registryFlag }, ({ target: name, root, registry }) =>
+  Effect.gen(function* () {
+    const { config: project, registry: at } = yield* projectAt(root, registry);
+    const target = yield* findTarget(project.targets, name);
+    const client = yield* api(at);
+    const ended = yield* refused(client.admin.unpublish({ query: { network: target.network, selector: registrySelector(target.selector) } }));
+    yield* Console.log(
+      `${where(target)} no longer runs version ${short(ended.revision)}; each server keeps what other deployments give it. The version stays: mk versions deploy ${short(ended.revision)}`,
+    );
+  })
+).pipe(Command.withDescription(
+  "End a target's deployment: the servers its selector picks stop its bundles, players connected, and keep what other deployments give them. The version stays, to deploy again.",
+));

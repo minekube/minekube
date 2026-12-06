@@ -20,3 +20,6 @@ build/
 !/packages/velocity/package.json
 /packages/minecraft/*
 !/packages/minecraft/package.json
+
+# Projects tools/minekube-cli/deploy.test.ts makes, should a run end before it removes them.
+tools/minekube-cli/.deploy-test-*/

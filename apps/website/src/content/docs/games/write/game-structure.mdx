@@ -4,7 +4,7 @@ type: concept
 description: How a Minekube game is built - rules that run without a server, a server half that talks to Paper, Commands, events in the same tick, and what happens on a reload or a failure.
 ---
 
-A game is a project folder; its name is the game's id on the server. Inside, the game has two halves, the same split Effect UI uses for `Html.component(logic)`:
+A game is a project folder with a `vite.config.ts` that names its bundle; the bundle's name is the game's id on the server. Inside, the game has two halves, the same split Effect UI uses for `Html.component(logic)`:
 
 | File | Holds | Imports Java | Runs in |
 | --- | --- | --- | --- |
@@ -12,6 +12,7 @@ A game is a project folder; its name is the game's id on the server. Inside, the
 | `src/game.ts` | The server half: Paper events to messages, Command implementations, `export default Game.make(...)` | Yes | The server |
 | `src/<Name>.test.ts` | Stories and replays | No | Bun |
 | `recordings/*.ndjson` | Real sessions from the server | | Replayed by the tests |
+| `vite.config.ts` | The bundles the project builds, and where `mk deploy` sends them | | Vite ([Vite plugin and configuration](/games/versions-and-deployments/vite-plugin)) |
 
 A project made with `mk init` also has `AGENTS.md`, the `minekube-games` skill in `.agents/skills/` and `.mcp.json` for your coding agent, and `types/paper`, the Paper types your dev server wrote from its own jars, which `mk dev .` copies in. Don't edit them.
 

@@ -11,6 +11,7 @@
     "@minekube/cli": "workspace:*",
     "@minekube/games": "workspace:*",
     "@minekube/paper": "workspace:*",
+    "@minekube/vite": "workspace:*",
     "effect": "catalog:"
   }
 }

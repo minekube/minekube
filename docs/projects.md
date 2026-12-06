@@ -2,7 +2,7 @@
 
 Wie ein Minekube-Projekt beschreibt, was es baut und wohin es geht, wie es lokal läuft, wie Updates kontrolliert auf Server kommen und wie sich die Plattform selbst aktualisiert. Vorbild ist Cloudflare Workers: eine Konfiguration, ein Vite-Plugin und eine CLI auf einem gemeinsamen Kern, Versionen und Deployments. Viele Begriffe passen eins zu eins; wo Minekube anders ist, steht es dabei.
 
-Stand 6. Dezember 2026: gebaut sind `mk dev`, `mk publish`, `mk revisions`, Rollback mit `--revision` und `mk unpublish`, Bundles in R2, Zuweisungen im Durable Object des Netzwerks, Auslieferung über den Connector und das Laden von Bundles außerhalb des Main-Threads. Alles andere hier ist geplant; die [Reihenfolge](#reihenfolge) steht am Ende. Für Legacy gilt: Minekube ist nicht gestartet, die neue Form ersetzt die alte ganz, ohne Rückfall-Konventionen.
+Stand 6. Dezember 2026: gebaut sind die Konfiguration in `vite.config.ts` mit dem Vite-Plugin `@minekube/vite` (`bundles`, `targets`, `registry`, `dev.join`), `vite build` und `mk build` mit `dist/minekube.json`, `vite dev` und `mk dev` auf einem gemeinsamen Kern, `mk deploy`, `mk versions upload|list|deploy`, `mk deployments list`, `mk rollback` und `mk undeploy` mit `--message` und `--tag`, Bundles in R2, Zuweisungen im Durable Object des Netzwerks, Auslieferung über den Connector und das Laden von Bundles außerhalb des Main-Threads. `hostnames`, `domains`, `dev.name` und `network.routes` stehen schon im Schema und werden mit „not yet supported“ abgelehnt, statt still ignoriert. Alles andere hier ist geplant; die [Reihenfolge](#reihenfolge) steht am Ende. Für Legacy gilt: Minekube ist nicht gestartet, die neue Form ersetzt die alte ganz, ohne Rückfall-Konventionen.
 
 ## Die Konfiguration: `vite.config.ts`
 
@@ -52,13 +52,14 @@ Der Server sagt, was er ist (`channel=canary`); das Projekt sagt, welche Server 
 
 Wie `@cloudflare/vite-plugin` und Wrangler teilen sich das Vite-Plugin und `mk` einen Kern: Konfiguration lesen und prüfen, Prelude einbinden, bauen, den Dev-Server starten, installieren und hochladen. `mk dev`, `mk build` und `mk deploy` rufen dieselben Funktionen wie `vite dev` und `vite build`.
 
-- **Vite 8 mit Rolldown** baut die Bundles, heute macht das `Bun.build`. Es baut IIFE-Bundles für GraalJS; die e2e-Tests der Runtimes laufen auf echten Bundles und sichern, dass GraalJS die Ausgabe genauso ausführt.
+- **Vite 8 mit Rolldown** baut die Bundles (gebaut am 6. Dezember, vorher `Bun.build`): IIFE-Bundles für GraalJS, jedes Bundle in einer eigenen Umgebung der Environment API, weil Rolldown IIFE nur für einen Einstieg schreibt, so wie jeder Worker im Cloudflare-Plugin seine eigene Umgebung hat. Der Einstieg ist ein virtuelles Modul: Prelude der Plattform, dann der Default-Export des Einstiegs als `globalThis.minekubeBundle`. Der Launcher wird so 670 kB groß statt 769 kB mit `Bun.build` (Vite lässt die JSDoc-Kommentare der Quellen weg, und `vite build` nimmt die `production`-Exporte), in rund 60 ms. `vite build` nimmt die `production`-Exporte der Pakete, `vite dev` und `mk dev` die `development`-Exporte, nach dem Modus von Vite statt nach `NODE_ENV`, damit beide Wege dasselbe Bundle bauen. Die e2e-Tests der Runtimes laufen auf echten Bundles und sichern, dass GraalJS die Ausgabe genauso ausführt.
+- **`mk` lädt den Kern aus dem Projekt** (`@minekube/vite/core`), so baut immer das Vite des Projekts. Die CLI selbst bündelt kein Vite; sie ruft den Kern über Promises auf und prüft, was zurückkommt, mit Schemas.
 - **Bun bleibt** Runtime, Paketmanager und Testläufer. Vite läuft unter Bun (`bun --bun vite`; `apps/web` baut so in 0,26 s, Vite meldet Bun als Runtime).
 - **Später Vite+:** Lint und Tests in derselben Datei, sobald `vp lint` die `effecttsgo`-Regeln lädt. Die Lint-Konfiguration bleibt bis dahin die eine `.oxlintrc.json`, die `mk init` jedem Projekt mitgibt.
 
 ## Lokal entwickeln
 
-`mk dev` und `vite dev` machen dasselbe. Paper und Velocity sind eigene Umgebungen der Environment API von Vite, so wie Cloudflare `workerd` einbindet. Das Plugin startet den Dev-Server, baut bei jeder Änderung neu und tauscht das Bundle im laufenden Server; Spieler bleiben verbunden. Seit dem 6. Dezember wertet die Runtime ein neues Bundle in einem eigenen Thread aus und nur das Starten läuft auf dem Main-Thread: Ein Tausch des 1-MB-Hub-Bundles hält den Main-Thread lokal höchstens 39 ms an (vorher 1,8 s, auf dem Hub mit 250m CPU rund 20 s).
+`mk dev` und `vite dev` machen dasselbe (gebaut am 6. Dezember): Jedes Bundle baut in seiner Umgebung im Watch-Modus von Vite nach `.minekube/dev`, damit `dist/` behält, was `vite build` gemacht hat, und jeder Build wird installiert, wo seine Plattform läuft: Paper-Bundles auf dem Dev-Server, Velocity-Bundles auf dem Proxy des Dev-Netzwerks, Client-Bundles in die Clients des Daemons. Die Runtime tauscht das Bundle im laufenden Server; Spieler bleiben verbunden. Ein Build dauert beim Launcher rund 50 ms. Den Dev-Server startet weiter `mk server`; ein Fehler im Build lässt den letzten guten Stand auf dem Server. Seit dem 6. Dezember wertet die Runtime ein neues Bundle in einem eigenen Thread aus und nur das Starten läuft auf dem Main-Thread: Ein Tausch des 1-MB-Hub-Bundles hält den Main-Thread lokal höchstens 39 ms an (vorher 1,8 s, auf dem Hub mit 250m CPU rund 20 s).
 
 Echtes HMR über den Module Runner von Vite in GraalJS ist ein späterer Schritt; der Aufbau verbaut ihn nicht.
 
@@ -98,7 +99,7 @@ Das Modell ist das von Cloudflare Workers, mit Selektoren statt Prozent des Traf
 | Versions-URLs | später `<version>.<netz>.g.minekube.net` zu einem Server, der genau diese Version läuft |
 | 100 Versionen, sonst 30 Tage | die letzten 100 Versionen und alles, was zugewiesen ist; die Registry räumt ältere Bundles aus R2 |
 
-Heute heißen die Befehle `mk publish` (bauen, hochladen, zuweisen, mit `--network` und `-l`), `mk publish --revision` (zurückrollen), `mk unpublish` (Zuweisung entfernen) und `mk revisions` (Versionen und Zuweisungen). Mit der Konfiguration werden sie zu den Befehlen oben; die Flags für Netzwerk und Selektor entfallen, das Ziel steht in der Konfiguration. Ein Rollback bleibt ein Befehl, weil er einen Moment zurücksetzt und nicht in die Konfiguration gehört.
+Gebaut am 6. Dezember sind `mk deploy`, `mk versions upload|list|deploy`, `mk deployments list`, `mk rollback` und `mk undeploy`, mit `--message` und `--tag` (ohne Angabe Betreff und `git describe` des letzten Commits). Die Flags für Netzwerk und Selektor sind entfallen, das Ziel steht in der Konfiguration. Jeder Befehl ist ein Aufruf der `RegistryApi`, die CLI liest nur Konfiguration und `dist/minekube.json`: `mk versions upload` schickt die Bundles ohne Selektor (das Durable Object speichert sie mit `store`, ohne zuzuweisen), `mk versions deploy` und `mk rollback` nennen eine Version mit ihren ersten 12 Zeichen, die Registry löst sie auf. Ein Rollback (`POST /v1/rollbacks`) geht ohne Angabe auf die Version zurück, die der Selektor vorher lief: Jede Zuweisung merkt sich ihre Vorgängerin, zweimal zurück ist wieder vorwärts, wie bei Wrangler. Ein Rollback bleibt ein Befehl, weil er einen Moment zurücksetzt und nicht in die Konfiguration gehört. Noch geplant: `--batch`, die Aufbewahrung der letzten 100 Versionen und Versions-URLs.
 
 Eine Grenze: Eine Version gehört heute als Ganzes zu einem Selektor. Sollen Bundles eines Projekts an verschiedene Server gehen, sind das zwei Projekte, bis ein Projekt Zuweisungen pro Bundle wirklich braucht.
 
@@ -188,11 +189,11 @@ Native Teile (CLI, Runtime-JARs, Connector) wechseln selten und kommen aus signi
 
 ## Reihenfolge
 
-1. **`mk unpublish`:** gebaut am 6. Dezember, mit Integrationstest gegen die lokale Registry. Der Endpoint geht in einem zweiten Deploy live, weil Durable Objects bis zu 5 Minuten alten Code behalten.
-2. **Konfiguration, Vite-Plugin und gemeinsamer Kern;** `mk build`, `mk deploy`, `mk versions`, `mk deployments`, `mk rollback`, `mk undeploy` ersetzen die heutigen Befehle. Template, Beispiele, `apps/hub` und Docs im selben Umbau.
+1. **Eine Zuweisung entfernen** (heute `mk undeploy`): gebaut am 6. Dezember, mit Integrationstest gegen die lokale Registry. Der Endpoint geht in einem zweiten Deploy live, weil Durable Objects bis zu 5 Minuten alten Code behalten.
+2. **Konfiguration, Vite-Plugin und gemeinsamer Kern;** `mk build`, `mk deploy`, `mk versions`, `mk deployments`, `mk rollback`, `mk undeploy` ersetzen die alten Befehle. Template, Beispiele, `apps/hub` und Docs im selben Umbau. Gebaut am 6. Dezember, dazu `registry` und `dev.join` in der Konfiguration und `--message` und `--tag` aus Schritt 5.
 3. **`Game.holdUpdates` und `Game.updatePending`** in Runtime und SDK, `--deadline`.
 4. **Stand vom Connector an die Registry,** das Label `minekube.com/update`, Fortschritt in `mk deployments list`.
-5. **Wellen** mit `--batch` und Anhalten bei Fehlern; `--message`, `--tag`; Aufbewahrung der letzten 100 Versionen.
+5. **Wellen** mit `--batch` und Anhalten bei Fehlern; Aufbewahrung der letzten 100 Versionen. (`--message` und `--tag` kamen mit Schritt 2.)
 6. **Routen:** der Eingang als Selektor, Hostnamen unter dem Netzwerk, dann **eigene Domains** mit Prüfung.
 6a. **Dev-Instanzen mit Namen** (portless, lokales Relay auf 25565, keine festen Ports).
 7. **`mk update`** und **`/minekube update`**.

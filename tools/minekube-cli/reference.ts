@@ -84,7 +84,7 @@ const ports = [
   ["25569", "The dev server (`mk server`), RCON on 25575"],
   ["4774", "The Effect UI devtools and their MCP server at `/mcp`"],
   ["4775", "The Minekube daemon (`mk daemon`)"],
-  ["4776", "The local registry (`mk registry`), the default `--registry`"],
+  ["4776", "The local registry (`mk registry`, `--port` for another): the registry every command and project uses unless `--registry`, `MINEKUBE_REGISTRY` or `registry` in vite.config.ts names another"],
   ["25577", "The dev network's relay, where players join (`mk server --network`)"],
   ["25578", "The dev network's Velocity"],
   ["25580, 25581", "The dev network's `lobby` and `arena`, RCON on 25590 and 25591"],
@@ -92,7 +92,7 @@ const ports = [
 
 const environment = [
   ["MINEKUBE_HOME", "Where the CLI keeps the dev servers, Java, its sessions and downloads. Default `~/.minekube`."],
-  ["MINEKUBE_REGISTRY", "The registry's URL, instead of `--registry`. Default `http://localhost:4776`, the local registry."],
+  ["MINEKUBE_REGISTRY", "The registry's URL, instead of `--registry`; it goes before `registry` in vite.config.ts. Default `http://localhost:4776`, the local registry."],
   ["MINEKUBE_REGISTRY_TOKEN", "A token of the registry's issuer, to act as its admin instead of as your account (`mk login`). Unneeded at the local registry, where `mk` is the admin."],
   ["MINEKUBE_DIST", "Where a release of the CLI downloads its runtimes and SDK packages, instead of the release it came from."],
   ["MINEKUBE_RELAY", "The relay's URL for `mk share`, instead of `--relay`."],

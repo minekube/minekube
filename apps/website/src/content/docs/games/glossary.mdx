@@ -4,17 +4,13 @@ type: reference
 description: The terms used across the Minekube Games, Connect and Minekube Cloud docs, each in one or two sentences with a link to the page that explains it.
 ---
 
-## Assignment
-
-A label selector pointed at a revision in a network. Every server whose labels match runs the revision. See [Versions and deployments](/games/versions-and-deployments/).
-
 ## Bot client
 
 A real Minecraft client that runs a client bundle, so a test plays the game as a player would. See [Test with bot clients](/games/testing/bots).
 
 ## Bundle
 
-The built JavaScript of a game, a network or a client, one file that the Minekube plugin loads. `mk dev` installs it on the dev server, and `mk publish` uploads it.
+The built JavaScript of a game, a network or a client, one file that the Minekube plugin loads. `vite.config.ts` names each bundle; `mk dev` installs it on the dev server, and `mk deploy` uploads it.
 
 ## Command
 
@@ -27,6 +23,10 @@ A game's rules as an Effect UI component: a Model, the messages it handles, and 
 ## Connector
 
 The part of the Minekube plugin that connects a server to its network through relays, with no open port. It starts when `connector.json` exists. See [Connector, relay and registry](/guide/networks/connectivity).
+
+## Deployment
+
+A label selector of a network pointed at a version. Every server whose labels match runs the version. `mk deploy` makes one for a target. See [Versions and deployments](/games/versions-and-deployments/).
 
 ## Dev network
 
@@ -70,7 +70,7 @@ The message log of one revision's session: every message, Model change and Comma
 
 ## Registry
 
-The service that knows which key belongs to which network, each server's labels, and the revisions each network runs. See [Connector, relay and registry](/guide/networks/connectivity).
+The service that knows which key belongs to which network, each server's labels, and the versions each network runs. `mk registry` runs one on your machine. See [Connector, relay and registry](/guide/networks/connectivity).
 
 ## Relay
 
@@ -78,8 +78,16 @@ The service players connect to. It reads the hostname a player typed and passes 
 
 ## Revision
 
-The bundles of one build, named by the hash of their content. On the dev server, every save is a new revision. See [Versions and deployments](/games/versions-and-deployments/).
+A bundle as the Minekube plugin runs it, named by the first 8 hex digits of its SHA-256 in the server log. On the dev server, every save is a new revision. See [Live swap](/games/local-development/live-swap).
 
 ## Story
 
 A test of a component's rules from `effect/ui/testing`: send messages, expect Commands, resolve them, and check the Model. See [Test rules with Stories](/games/testing/rules).
+
+## Target
+
+A network and a label selector in `vite.config.ts`: where `mk deploy` sends a project's bundles. See [Vite plugin and configuration](/games/versions-and-deployments/vite-plugin).
+
+## Version
+
+The bundles of one build of a project, uploaded to a network and named by the hash of their content. A version runs where a deployment points it. See [Versions and deployments](/games/versions-and-deployments/).

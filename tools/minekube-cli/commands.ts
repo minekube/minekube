@@ -4,10 +4,11 @@ import { Digest } from "effect/crypto";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { clientCommand } from "./client.ts";
 import { daemonCommand } from "./daemon.ts";
-import { copyTypes, defaultNetwork, defaultServer, devCommand, platformTypes } from "./dev.ts";
+import { copyTypes, platformTypes } from "@minekube/vite/Install";
+import { buildCommand, defaultNetwork, defaultServer, devCommand } from "./dev.ts";
+import { deployCommand, deploymentsCommand, rollbackCommand, undeployCommand, versionsCommand } from "./deploy.ts";
 import { distribution, installation, sdkPackages } from "./installation.ts";
 import { serverCommand } from "./server.ts";
-import { publishCommand, revisionsCommand, unpublishCommand } from "./publish.ts";
 import { loginCommand, logoutCommand, whoamiCommand } from "./login.ts";
 import { claimCommand, instancesCommand, networkCommand, registryCommand, trustCommand } from "./registry.ts";
 import { relayCommand } from "./relay.ts";
@@ -33,6 +34,45 @@ const templateFiles: { readonly [P in Part | "project"]: ReadonlyArray<string> }
 const partTypes: { readonly [P in Part]: { readonly name: string; readonly types: typeof platformTypes[number]["name"] } } = {
   game: { name: "@minekube/paper", types: "paper" },
   network: { name: "@minekube/velocity", types: "velocity" },
+};
+
+/** A bundle name from the project's directory: lowercase letters, digits and -, so it names a network too. */
+const bundleName = (directory: string) => {
+  const name = String.replace(String.replaceAll(String.toLowerCase(directory), /[^a-z0-9-]+/g, "-"), /^-+|-+$/g, "");
+  return name === "" ? "game" : String.slice(name, 0, 48);
+};
+
+/**
+ * The project's `vite.config.ts`: its parts' bundles, named after the project, and a target to fill in. The name
+ * holds no quote, so it goes into the source as it is.
+ */
+const viteConfig = (directory: string, parts: ReadonlyArray<Part>) => {
+  const name = bundleName(directory);
+  const bundles = Array.map(parts, (part) =>
+    part === "game"
+      ? `        "${name}": { platform: "paper", entry: "src/game.ts" },`
+      : `        "${parts.length > 1 ? `${name}-network` : name}": { platform: "velocity", entry: "network/velocity.ts" },`);
+  return Array.join([
+    "import { minekube } from \"@minekube/vite\";",
+    "import { defineConfig } from \"vite\";",
+    "",
+    "export default defineConfig({",
+    "  plugins: [",
+    "    minekube({",
+    "      // What the project builds: each bundle's platform and the module whose default export it is.",
+    "      bundles: {",
+    ...bundles,
+    "      },",
+    "      // Where `mk deploy` rolls the bundles out: a network (mk network create) and the servers a selector picks",
+    "      // there, \"*\" for every one. The registry is the local one (mk registry) unless `registry` names another.",
+    "      // targets: {",
+    `      //   prod: { network: "${name}", selector: "*" },`,
+    "      // },",
+    "    }),",
+    "  ],",
+    "});",
+    "",
+  ], "\n");
 };
 
 const TemplateManifest = Schema.fromJsonString(Schema.Struct({ dependencies: Schema.Record(Schema.String, Schema.String) }));
@@ -99,8 +139,9 @@ const init = Command.make("init", {
     const packageJson = yield* Schema.decodeEffect(PackageJson)(manifest);
     manifest = `${yield* Schema.encodeEffect(PackageJson)({ ...packageJson, dependencies: kept })}\n`;
     const current = yield* installation;
+    // Every SDK package, those of the other part too: `@minekube/vite` reads `@minekube/network`, which `overrides`
+    // points at its tarball.
     for (const sdk of sdkPackages) {
-      if (unusedNames.has(sdk.name)) continue;
       let specifier: string;
       if (current._tag === "Release") specifier = `${yield* distribution(current.manifest)}/${sdk.tarball}`;
       else {
@@ -117,6 +158,7 @@ const init = Command.make("init", {
       manifest = String.replaceAll(manifest, `file:./vendor/${sdk.tarball}`, specifier);
     }
     yield* fs.writeFileString(manifestFile, manifest);
+    yield* fs.writeFileString(path.join(staged, "vite.config.ts"), viteConfig(path.basename(destination), parts));
     // The dev servers' types if they ran already; from a checkout, else the ones `bun run types` generated.
     const server = yield* defaultServer;
     const proxy = yield* defaultNetwork;
@@ -187,6 +229,9 @@ const check = Command.make("check", {
 /** The `mk` command and all its subcommands: `cli.ts` runs it, `reference.ts` documents it. */
 export const command = Command.make("minekube").pipe(
   Command.withDescription("Minekube project tools."),
-  Command.withSubcommands([init, check, devCommand, serverCommand, daemonCommand, clientCommand, shareCommand, registryCommand, relayCommand, claimCommand, instancesCommand, trustCommand, loginCommand, logoutCommand, whoamiCommand, networkCommand, publishCommand, unpublishCommand, revisionsCommand]),
+  Command.withSubcommands([
+    init, check, devCommand, buildCommand, serverCommand, daemonCommand, clientCommand, shareCommand, registryCommand, relayCommand, claimCommand, instancesCommand,
+    trustCommand, loginCommand, logoutCommand, whoamiCommand, networkCommand, deployCommand, versionsCommand, deploymentsCommand, rollbackCommand, undeployCommand,
+  ]),
 );
 

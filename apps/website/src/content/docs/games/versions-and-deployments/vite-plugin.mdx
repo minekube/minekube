@@ -1,14 +1,10 @@
 ---
 title: Vite plugin and configuration
-type: concept
-description: "Planned: a project declares its bundles and its targets in vite.config.ts, one core serves the Vite plugin and the mk CLI, and commands named as in Wrangler replace mk publish."
+type: reference
+description: A project declares its bundles and its deploy targets in vite.config.ts with the minekube() plugin. One core serves vite and mk - vite build writes dist/ with minekube.json, vite dev installs on every save, and mk deploy uploads dist/.
 ---
 
-:::caution[Planned]
-This page describes a design that is not built yet. Today you publish with `mk publish`, `mk revisions` and `mk unpublish`; see [Publish a revision](/games/versions-and-deployments/publish).
-:::
-
-Today, `mk dev` and `mk publish` find a game by convention: `src/game.ts` and `network/velocity.ts`. The plan is one configuration that says what a project builds and where it goes, like a Cloudflare Workers project with its Vite plugin and Wrangler.
+A Minekube project is a Vite project, as a Cloudflare Workers project is with its Vite plugin. `vite.config.ts` says what the project builds and where it goes. `mk init` writes one for you.
 
 ## The configuration
 
@@ -25,44 +21,80 @@ export default defineConfig({
       },
       targets: {
         canary: { network: "play", selector: "channel=canary" },
-        prod: {
-          network: "play",
-          selector: "*",
-          hostnames: ["arena"],
-          domains: ["arena.example.com"],
-        },
+        prod: { network: "play", selector: "*" },
       },
     }),
   ],
 });
 ```
 
-- **`bundles` is required.** Nothing is built by convention. Name, platform and entry are explicit, and a project can have several bundles per platform.
-- **`targets` are where `mk deploy` goes**, like Wrangler's environments. With one target, `mk deploy` needs no argument.
+| Field | Required | What it is |
+| --- | --- | --- |
+| `bundles` | Yes | The bundles the project builds, by name. Nothing is built by convention. |
+| `bundles.<name>.platform` | Yes | Where the bundle runs: `paper` (a game on a Paper server), `velocity` (a network bundle on the Velocity proxy) or `client` (a bundle in a Minecraft client, which never goes to a network). |
+| `bundles.<name>.entry` | Yes | The module whose default export is the bundle (`Game.make`, `Network.make`, `Client.make`), from the project folder. |
+| `targets` | No | Where `mk deploy` goes, by name, like Wrangler's environments. With one target, `mk deploy` needs no argument. |
+| `targets.<name>.network` | Yes | The network's name, as `mk network create` made it. |
+| `targets.<name>.selector` | Yes | The servers the target runs on: `"*"` for every server of the network, or a [label selector](/guide/networks/labels#selectors) such as `channel=canary`. |
+| `registry` | No | The registry `mk deploy` and `dev.join` talk to. By default the one on your machine (`mk registry`, `http://localhost:4776`). `MINEKUBE_REGISTRY` and `--registry` go before it. |
+| `dev.join` | No | A network the dev server joins when `mk server` starts in the project folder, as `mk server --join` does: players reach your local game through the network, and every save swaps it live. Without it the dev server stays on your machine. |
+
+- **A bundle's name is its file on the server,** `<name>.js`: lowercase letters, digits, `-` and `_`. `client` and `ssr` are Vite's own and can't be used.
 - **`selector` is required.** All servers of a network are `"*"`, written out, so a forgotten selector never rolls out to everyone.
 - **There are no build commands.** The build is Vite itself. An extra step is a Vite plugin or a script in `package.json`.
-- **The plugin checks the configuration** with an Effect Schema and names the field that is wrong.
+- **The plugin checks the configuration** when Vite loads it, and names every field that is wrong:
 
-## One core for the plugin and the CLI
+```txt
+minekube() in vite.config.ts: bundles.arena.platform: Expected "paper" | "velocity" | "client"
+targets.prod.selector: Missing key
+```
 
-The Vite plugin and `mk` share one core: read and check the configuration, build, run the dev server, install and upload. `mk dev`, `mk build` and `mk deploy` call the same functions as `vite dev` and `vite build`. Paper and Velocity become environments of Vite's Environment API, as Cloudflare's plugin runs `workerd`. Bun stays the runtime, package manager and test runner.
+### Planned fields
 
-`vite build` writes `dist/` with the bundles and a `minekube.json` that names each bundle with its platform and SHA-256. What you tested is what you upload.
+These fields are part of the configuration already, so nothing changes shape later, but they are not built. A command that would use one stops with `not yet supported` instead of ignoring it.
+
+| Field | Planned |
+| --- | --- |
+| `targets.<name>.hostnames`, `targets.<name>.domains` | Names under the network and your own domains. See [Hostnames and custom domains](/games/versions-and-deployments/hostnames). |
+| `dev.name` | The name of a dev instance, so several checkouts run side by side without fixed ports. |
+| `network.routes` | Where a player who types an address of the network lands, by hostname, each a selector. `""` is the network's own address. Without it, players enter on the servers labelled `minekube.com/entry=true`. |
+
+## Build
+
+```sh
+mk build .
+```
+
+`mk build` is `vite build` (`bun --bun vite build` runs Vite on Bun). Each bundle becomes one file in `dist/`, with every dependency inside, for the JavaScript engine of the Minekube plugin. Next to them, `dist/minekube.json` names each bundle with its platform, file and SHA-256, and the project's targets. `mk deploy` uploads exactly what `dist/` holds, each file checked against that hash: what you built and tested is what goes up.
+
+## Develop
+
+```sh
+mk dev .
+```
+
+`mk dev` is `vite dev`. It copies the dev servers' Paper and Velocity types into `types/`, builds every bundle, and builds again on every save of a file a bundle imports. Each build goes where its platform runs on your machine: a Paper bundle onto the dev server (`mk server`), a Velocity bundle onto the dev network's proxy (`mk server --network`), a client bundle into the clients of the daemon (`mk daemon`). The runtimes swap it in while players stay connected. Dev builds go to `.minekube/dev`, so `dist/` keeps what the last `mk build` made.
+
+`mk dev` and `vite dev` talk to no Minekube API. Only `dev.join` opts in to a real network.
 
 ## Commands
 
-| Today | Planned | Like |
+| Command | Does | Like |
 | --- | --- | --- |
-| `mk publish` | `mk deploy [target]`: build, upload, assign | `wrangler deploy` |
-| | `mk versions upload`: upload without assigning | `wrangler versions upload` |
-| | `mk versions deploy <id> [--batch 20%]` | `wrangler versions deploy` |
-| `mk revisions` | `mk versions list`, `mk deployments list` | `wrangler versions list`, `deployments list` |
-| `mk publish --revision` | `mk rollback [id]` | `wrangler rollback` |
-| `mk unpublish` | `mk undeploy [target]` | |
+| `mk deploy [target]` | Builds, uploads `dist/` as a version, deploys it to the target | `wrangler deploy` |
+| `mk versions upload` | Builds and uploads without deploying | `wrangler versions upload` |
+| `mk versions deploy <id> --target <name>` | Deploys an uploaded version | `wrangler versions deploy` |
+| `mk versions list` | The versions, newest first, and where each runs | `wrangler versions list` |
+| `mk deployments list` | What runs where, since when, by whom | `wrangler deployments list` |
+| `mk rollback [id] --target <name>` | Back to the version before, or the one named | `wrangler rollback` |
+| `mk undeploy [target]` | Ends the target's deployment; the version stays | |
 
-`--message` and `--tag` describe a version. Without them, `mk deploy` takes the commit message and hash from git. The network keeps the last 100 versions and every version that is assigned.
+`--message` and `--tag` describe a version. Without them, `mk` takes the subject of the project's last git commit and its `git describe` name. `--root` names the project folder when you run a command from elsewhere.
+
+Each command is a call to the registry's HTTP API, the same on your machine as on Minekube's. Rolling out in waves (`--batch`) and a limit on the versions a network keeps are planned.
 
 ## Related
 
+- [Deploy a version](/games/versions-and-deployments/deploy): the first deploy, step by step.
 - [Controlled updates](/games/versions-and-deployments/controlled-updates): waves, and games that hold an update until a round ends.
-- [Hostnames and custom domains](/games/versions-and-deployments/hostnames): the `hostnames` and `domains` of a target.
+- [Hostnames and custom domains](/games/versions-and-deployments/hostnames): the planned `hostnames` and `domains` of a target.

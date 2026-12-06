@@ -1,7 +1,7 @@
 ---
 title: Versions and deployments
 type: overview
-description: How a Minekube game goes from your machine to players - revisions named by their content, assigned to label selectors in a Connect network, rolled back in one command, and swapped in while players stay connected.
+description: How a Minekube game goes from your machine to players - versions named by their content, deployed to the servers a label selector picks in a Connect network, rolled back in one command, and swapped in while players stay connected.
 ---
 
 import DirectoryListing from '../../../../components/DirectoryListing.astro'
@@ -9,38 +9,43 @@ import DirectoryListing from '../../../../components/DirectoryListing.astro'
 On your machine, `mk dev` installs your game on the dev server. For players, the same bundles go to the servers of a [Connect network](/guide/networks/), wherever those servers run. Each server swaps the new code in while players stay connected, as the dev server does.
 
 :::note[Preview]
-Publishing works on staging today, with `mk publish`, `mk revisions` and `mk unpublish`. The configuration in `vite.config.ts`, controlled updates, hostnames and platform updates are planned; their pages say so.
+`vite.config.ts`, `mk deploy`, `mk versions`, `mk deployments`, `mk rollback` and `mk undeploy` work today, against the registry on your machine (`mk registry`) and against staging. Hostnames, custom domains, controlled updates and platform updates are planned; their pages say so.
 :::
 
-## Revisions and assignments
+## Versions and deployments
 
 The model follows [Cloudflare Workers versions and deployments](https://developers.cloudflare.com/workers/configuration/versions-and-deployments/), with label selectors instead of shares of traffic:
 
 | Cloudflare Workers | Minekube Games |
 | --- | --- |
-| A **version** is a fixed state of code and settings. | A **revision** is the bundles of one build. Its id is the hash of its bundles, so the same bundles are the same revision. |
-| A **deployment** says which versions get traffic, at most two with a share each. | An **assignment** points a [label selector](/guide/networks/labels#selectors) at a revision. A network can have any number of them side by side. |
-| A version key keeps a user on one version. | A server runs exactly one revision per bundle, so all players on a server see the same game. |
-| `wrangler rollback` | `mk publish --revision <id>` assigns an earlier revision again. |
+| A **version** is a fixed state of code and settings. | A **version** is the bundles of one build. Its id is the hash of its bundles, so the same bundles are the same version. |
+| A **deployment** says which versions get traffic, at most two with a share each. | A **deployment** points a [label selector](/guide/networks/labels#selectors) at a version. A network can have any number of them side by side. |
+| A version key keeps a user on one version. | A server runs exactly one version per bundle, so all players on a server see the same game. |
+| `wrangler deploy`, `wrangler rollback` | `mk deploy`, `mk rollback` |
 
-A server runs the bundles of every assignment whose selector matches its labels. Where two assignments have a bundle of the same name, the newer one wins. Each server takes the bundles for its own platform: a Paper server the game, a Velocity proxy the network bundle.
+A server runs the bundles of every deployment whose selector matches its labels. Where two deployments have a bundle of the same name, the newer one wins. Each server takes the bundles for its own platform: a Paper server the game, a Velocity proxy the network bundle.
 
 ## Who decides what
 
 | Where | What |
 | --- | --- |
-| The project | The bundles, and the selector they go to |
+| The project, in [`vite.config.ts`](/games/versions-and-deployments/vite-plugin) | The bundles, and the targets they go to: a network and a selector each |
 | The server, in [`connector.json`](/guide/networks/connector-json) | Its labels, such as `channel=canary`, its key and the network it joins |
 | The network, with `mk network` and `mk trust` | Its owner, invites and trust rules |
 
 The server says what it is. The project says which servers it targets.
 
+## Local first
+
+Every command talks to a registry over its HTTP API. By default that is the registry on your machine, `mk registry` on `http://localhost:4776`, which runs the same code as Minekube's. Point a project at another registry with `registry` in `vite.config.ts`, the `MINEKUBE_REGISTRY` environment variable or `--registry`: Minekube's, staging, or one you host yourself.
+
 ## Steps
 
 - <a id="log-in"></a><a id="create-a-network"></a>**Create a network** and log in: [Create a network](/guide/networks/create-a-network), in Connect.
 - <a id="let-servers-in"></a><a id="your-dev-server"></a><a id="with-an-invite"></a><a id="with-a-trust-rule"></a>**Let servers in** with an invite, a trust rule, or your dev server: [Let servers in](/guide/networks/let-servers-in), in Connect.
-- <a id="publish"></a>**Publish a revision** to the servers a selector picks: [Publish a revision](/games/versions-and-deployments/publish).
-- <a id="roll-back-and-unpublish"></a>**Roll back and unpublish**: [Roll back and unpublish](/games/versions-and-deployments/rollback).
+- <a id="configure"></a>**Name your bundles and targets** in `vite.config.ts`: [Vite plugin and configuration](/games/versions-and-deployments/vite-plugin).
+- <a id="deploy"></a>**Deploy a version** to the servers a target's selector picks: [Deploy a version](/games/versions-and-deployments/deploy).
+- <a id="roll-back-and-undeploy"></a>**Roll back and undeploy**: [Roll back and undeploy](/games/versions-and-deployments/rollback).
 - <a id="how-a-server-gets-its-bundles"></a>**How a server gets its bundles**: [How servers get their bundles](/games/versions-and-deployments/bundle-delivery).
 - <a id="what-comes-next"></a>**What comes next**: the planned pages below.
 

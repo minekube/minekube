@@ -11,7 +11,8 @@
 import { BunHttpServer, BunServices } from "@effect/platform-bun";
 import { Api } from "@minekube/cli/api";
 import * as Daemon from "@minekube/cli/daemon";
-import { buildNetwork, defaultNetwork, installNetwork } from "@minekube/cli/dev";
+import { buildBundle, defaultNetwork, installNetwork, projectBundle } from "@minekube/cli/dev";
+import { preludes } from "@minekube/vite/Config";
 import { rcon } from "@minekube/cli/rcon";
 import { network, readProperties } from "@minekube/cli/server";
 import { afterAll, expect, test } from "bun:test";
@@ -54,9 +55,9 @@ const setup = Effect.runSync(Effect.cached(Effect.gen(function* () {
   const path = yield* Path.Path;
   const root = yield* defaultNetwork;
   const proxy = path.join(root, network.proxy.name);
-  const lobby = yield* buildNetwork(import.meta.dir);
+  const lobby = yield* projectBundle(import.meta.dir, "lobby-network");
   yield* installNetwork(proxy, "lobby-network", lobby);
-  const driver = yield* buildNetwork(path.join(import.meta.dir, "test/driver"));
+  const driver = yield* buildBundle(path.join(import.meta.dir, "test/driver"), "network/velocity.ts", preludes.velocity);
   yield* installNetwork(proxy, "matrix-driver", driver);
   return proxy;
 })));

@@ -5,7 +5,7 @@ description: "Planned: mk update installs the newest CLI after checking its hash
 ---
 
 :::caution[Planned]
-This page describes a design that is not built yet. Today you publish with `mk publish`, `mk revisions` and `mk unpublish`; see [Publish a revision](/games/versions-and-deployments/publish).
+This page describes a design that is not built yet. Today you deploy with `mk deploy`, `mk versions` and `mk rollback`; see [Deploy a version](/games/versions-and-deployments/deploy).
 :::
 
 The native parts of Minekube, the CLI and the Minekube plugin with its connector, change rarely. Every build of `main` that passes CI is a GitHub release with a `manifest.json` that names every file with its SHA-256. Two planned commands install them.

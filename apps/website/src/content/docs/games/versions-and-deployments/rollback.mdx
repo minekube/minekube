@@ -1,36 +1,42 @@
 ---
-title: Roll back and unpublish
+title: Roll back and undeploy
 type: how-to
-description: List the revisions of a network, assign an earlier revision again to roll back, and end an assignment with mk unpublish.
+description: Point a target back at the version it ran before, or at any earlier version, with mk rollback, and end a target's deployment with mk undeploy.
 ---
 
-Every revision you publish stays in the network. Rolling back is assigning an earlier one again. Unpublishing ends an assignment, and the revision stays to assign later.
+Every version you upload stays in the network. Rolling back is deploying an earlier one again. Undeploying ends a deployment, and the version stays to deploy later.
 
-## List revisions
+## List versions
 
 ```sh
-mk revisions --network my-network
+mk versions list
 ```
 
-It shows what runs where, since when and by whom, and the network's revisions, newest first.
+It shows the versions of your targets' networks, newest first, with the selectors that run each. `mk deployments list` shows each deployment with the version it ran before.
 
 ## Roll back
 
 ```sh
-mk publish --network my-network --revision 5d2e7b18f0a1
+mk rollback --target prod
 ```
 
-`--revision` assigns an earlier revision again, to the same selectors as a publish. The id as `mk revisions` prints it is enough. The servers swap back while players stay connected.
-
-## Unpublish
+`mk rollback` points the target back at the version it ran before. Rolling back twice goes forward again. To go back further, name the version:
 
 ```sh
-mk unpublish --network my-network -l channel=canary
+mk rollback 5d2e7b18f0a1 --target prod
 ```
 
-`mk unpublish` ends the assignment of a selector. The servers it picked stop those bundles and keep what other assignments give them. The revision stays in the network.
+The id as `mk versions list` prints it is enough. The servers swap back while players stay connected. With only one target, `--target` is not needed.
+
+## Undeploy
+
+```sh
+mk undeploy canary
+```
+
+`mk undeploy` ends the target's deployment. The servers its selector picked stop those bundles and keep what other deployments give them. The version stays in the network, to deploy again with `mk versions deploy`.
 
 ## Related
 
-- [Publish a revision](/games/versions-and-deployments/publish)
-- [CLI reference](/games/reference/cli#mk-unpublish)
+- [Deploy a version](/games/versions-and-deployments/deploy)
+- [CLI reference](/games/reference/cli#mk-rollback)

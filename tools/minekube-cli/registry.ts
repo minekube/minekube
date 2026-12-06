@@ -1,5 +1,6 @@
 import * as LabelSelector from "@minekube/network/LabelSelector";
 import { Operators, TrustRule } from "@minekube/network/Registry";
+import * as Config_ from "@minekube/vite/Config";
 import { BadRequest, Forbidden, NotFound, RegistryApi, Unauthorized } from "@minekube/network/RegistryApi";
 import { Array, Config, Console, DateTime, Effect, FileSystem, Option, Order, Path, Record, Redacted, Schedule, Schema, Stream, String } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
@@ -12,7 +13,7 @@ import { checkout, home } from "./installation.ts";
 import * as Operator from "./operator.ts";
 
 /** Where the registry from `apps/registry` runs locally (`mk registry`). */
-export const defaultRegistry = "http://localhost:4776";
+export const defaultRegistry = Config_.defaultRegistry;
 
 /**
  * The token `mk` manages networks at `registry` with: MINEKUBE_REGISTRY_TOKEN, an admin's, short-lived from the
@@ -108,7 +109,7 @@ type Labels = { readonly [key: string]: string };
 /** Labels the registry gives the servers a rule or an invite lets in. */
 const labelsFlag = Flag.String("labels").pipe(
   Flag.optional,
-  Flag.withDescription("Labels the registry gives each server this lets in, over its own: game=parkour,mode=solo. For selectors, as in mk publish -l."),
+  Flag.withDescription("Labels the registry gives each server this lets in, over its own: game=parkour,mode=solo. For the selectors of targets in vite.config.ts."),
 );
 
 /** `--labels` as given, read here so a typo fails before the registry is asked. */
@@ -228,35 +229,41 @@ const reachable = (registry: string) =>
     Effect.orElseSucceed(() => false),
   );
 
+/** The default port of the local registry, in `defaultRegistry`. */
+const defaultPort = Number(new URL(defaultRegistry).port);
+
 /**
- * The local registry: the one already listening on `defaultRegistry`, or one started here in workerd
- * (`bun run dev` in `apps/registry`), until the scope closes. Its output goes to `log`.
+ * The local registry: the one already listening on `port` (`defaultRegistry`'s by default), or one started here in
+ * workerd (`bun run dev` in `apps/registry`), until the scope closes. Its output goes to `log`.
  */
-export const localRegistry = Effect.fn("localRegistry")(function* (log: string) {
-  if (yield* reachable(defaultRegistry)) {
-    yield* Console.log(`Using the registry at ${defaultRegistry}`);
-    return defaultRegistry;
+export const localRegistry = Effect.fn("localRegistry")(function* (log: string, port = defaultPort) {
+  const url = `http://localhost:${port}`;
+  if (yield* reachable(url)) {
+    yield* Console.log(`Using the registry at ${url}`);
+    return url;
   }
   const path = yield* Path.Path;
   const root = yield* checkout("The local registry");
-  yield* Console.log(`Starting the registry in workerd on ${defaultRegistry}; log in ${log}`);
+  yield* Console.log(`Starting the registry in workerd on ${url}; log in ${log}`);
   // Its operators are this machine's key: mk makes the relay's and its own tokens with it.
-  const operators = yield* Operator.operators(defaultRegistry);
-  const env = { MINEKUBE_OPERATORS: yield* Schema.encodeEffect(Schema.fromJsonString(Operators))(operators) };
+  const operators = yield* Operator.operators(url);
+  const env = { MINEKUBE_OPERATORS: yield* Schema.encodeEffect(Schema.fromJsonString(Operators))(operators), MINEKUBE_REGISTRY_PORT: `${port}` };
   yield* spawnLogged("registry", ChildProcess.make("bun", ["run", "dev"], { cwd: path.join(root, "apps/registry"), env, extendEnv: true }), log);
-  yield* reachable(defaultRegistry).pipe(
+  yield* reachable(url).pipe(
     Effect.filterOrFail((up) => up, () => RegistryRefused.make({ status: 0, reason: "not up yet" })),
     Effect.retry(Schedule.spaced("500 millis").pipe(Schedule.upTo({ duration: "60 seconds" }))),
     Effect.mapError(() => RegistryRefused.make({ status: 0, reason: `not reachable after 60 s, see ${log}` })),
   );
-  return defaultRegistry;
+  return url;
 });
 
-export const registryCommand = Command.make("registry", {}, () =>
+export const registryCommand = Command.make("registry", {
+  port: Flag.Int("port").pipe(Flag.withDefault(defaultPort), Flag.withDescription("The port; another than 4776 for a second registry on this machine, which mk then reaches with --registry and that port.")),
+}, ({ port }) =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
     const minekubeHome = yield* home;
-    yield* localRegistry(path.join(minekubeHome, "registry.log"));
+    yield* localRegistry(path.join(minekubeHome, "registry.log"), port);
     yield* Console.log("The registry runs; stop it with Ctrl-C.");
     return yield* Effect.never;
   }).pipe(Effect.scoped)

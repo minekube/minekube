@@ -21,13 +21,12 @@ Die User Stories der ersten Version stehen in [docs/minekube-games.md](docs/mine
 
 ### B. Von lokal nach Production (Story 3)
 
-6. **Revisionen über die Registry.** Gebaut: `mk publish [-l selektor]`, `mk revisions`, Rollback mit `--revision`, `mk unpublish` (6. Dezember; der Endpoint geht im zweiten Deploy live); Bundles in R2, Zuweisungen im `Network`-Objekt, Auslieferung über den Kontrollkanal, der Connector installiert wie `mk dev`. Als Nächstes, in dieser Reihenfolge ([docs/projects.md](docs/projects.md#reihenfolge)):
-   1. Konfiguration in `vite.config.ts` mit `bundles` und `targets`, Vite-Plugin `@minekube/vite` und gemeinsamer Kern mit `mk`; Bauen mit Vite und Rolldown unter Bun. Die Befehle nach Wrangler: `mk build`, `mk deploy`, `mk versions upload|list|deploy`, `mk deployments list`, `mk rollback`, `mk undeploy`; sie ersetzen `publish`, `revisions` und `unpublish` ganz.
-   2. Kontrollierte Updates: `Game.holdUpdates`, `Game.updatePending`, `--deadline`.
-   3. Stand vom Connector an die Registry, Label `minekube.com/update`, Fortschritt in `mk deployments list`.
-   4. Wellen (`--batch`), `--message` und `--tag` aus git, Aufbewahrung der letzten 100 Versionen.
-   5. Hostnamen unter dem Netzwerk, dann eigene Domains mit Prüfung.
-   6. `mk dev` gegen einen Server im Netzwerk (Entwicklungs-Versionen bei jedem Speichern).
+6. **Versionen über die Registry.** Gebaut: Konfiguration in `vite.config.ts` (`bundles`, `targets`, `registry`, `dev.join`), Vite-Plugin `@minekube/vite` mit gemeinsamem Kern für `vite` und `mk`, Bauen mit Vite und Rolldown unter Bun nach `dist/` mit `minekube.json`; die Befehle nach Wrangler `mk build`, `mk deploy`, `mk versions upload|list|deploy`, `mk deployments list`, `mk rollback`, `mk undeploy` mit `--message` und `--tag` aus git (6. Dezember; `mk versions upload`, das Hochladen ohne Zuweisung, geht im zweiten Deploy live); Bundles in R2, Deployments im `Network`-Objekt, Auslieferung über den Kontrollkanal, der Connector installiert wie `mk dev`. Als Nächstes, in dieser Reihenfolge ([docs/projects.md](docs/projects.md#reihenfolge)):
+   1. Kontrollierte Updates: `Game.holdUpdates`, `Game.updatePending`, `--deadline`.
+   2. Stand vom Connector an die Registry, Label `minekube.com/update`, Fortschritt in `mk deployments list`.
+   3. Wellen (`--batch`), Aufbewahrung der letzten 100 Versionen.
+   4. Hostnamen unter dem Netzwerk, dann eigene Domains mit Prüfung.
+   5. `mk dev` gegen einen Server im Netzwerk (Entwicklungs-Versionen bei jedem Speichern).
 7. **Server, die selbst beitreten.** Gebaut und auf Staging im Einsatz (der Hub). Labels aus Regel und Einladung sind gebaut (`--labels`). Offen: Instanz-Tokens im SDK signieren, Schlüssel des Netzwerks.
 8. **Akua-Paket mit der Minekube-Runtime.** `akua-paper-server/` im Skill (`references/production.md`) nutzt noch das Connect-Plugin und `<endpoint>.play.minekube.net`. Umstellen auf das Image `ghcr.io/minekube/minekube-paper`, Beitritt per Einladung (`mk network invite`, gebaut: Akua-Cluster haben keinen öffentlichen Issuer) und Labels; `infra/src/Hub.ts` zeigt, wie ein Server damit läuft. Das Hosting-Kapitel der Docs zeigt es.
 

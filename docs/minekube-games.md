@@ -442,7 +442,7 @@ Der Einmal-Code entsteht im Spiel bei mir, und ich gebe ihn selbst meinem Agente
 1. Der Skill zeigt meinem Agenten den Weg zu einem eigenen Server mit Akua: Trial-Server, eigener Linux-Server oder eigener Cluster.
 2. Startpunkt ist ein Akua-Paket im Skill, das der Agent wie den Spielcode anpasst.
 3. Der Server tritt per Token meinem Netzwerk bei, mit Labels wie `game=parkour`.
-4. `mk publish -l game=parkour` bringt genau die Revision dorthin, die ich lokal gespielt habe.
+4. `mk deploy` mit einem Ziel `{ network: "mein-netz", selector: "game=parkour" }` in `vite.config.ts` bringt genau die Version dorthin, die ich lokal gespielt habe.
 
 **Story 4: Das Netzwerk wächst.** Lobby, Arenen, `/lobby` und das Zurückfallen nach einem Kick sind ein Network-Bundle. Server finden sich per Selektor. Ein schlafender Match-Server wird beim Join geweckt, der Spieler wartet so lange.
 
@@ -452,7 +452,7 @@ Der Einmal-Code entsteht im Spiel bei mir, und ich gebe ihn selbst meinem Agente
 - **Konten:** Login per Minecraft-Join, Kontenspeicher in Better Auth auf Workers.
 - **Production:** Relay und Registry.
 - **Verteilung:** Pakete ohne npm und `mk` außerhalb des Monorepos.
-- **Revisionen über die Registry:** Sie sind zugleich `mk dev` gegen einen entfernten Server und `mk publish`, ein Mechanismus für zwei Features.
+- **Revisionen über die Registry:** Sie sind zugleich `mk dev` gegen einen entfernten Server und `mk deploy`, ein Mechanismus für zwei Features.
 - **Runtime für Production:** Server, die per Token beitreten, und das Akua-Paket mit der Runtime.
 - **Hub:** `/create` und der Server-Pool.
 - **Wartesaal:** `Route.Hold`.

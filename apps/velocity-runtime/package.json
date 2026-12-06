@@ -11,6 +11,7 @@
     "@minekube/cli": "workspace:*",
     "@minekube/network": "workspace:*",
     "@minekube/velocity": "workspace:*",
+    "@minekube/vite": "workspace:*",
     "effect": "catalog:"
   }
 }

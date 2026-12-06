@@ -1,0 +1,57 @@
+# Building and deploying
+
+## `vite.config.ts`
+
+A project is a Vite project. `minekube()` from `@minekube/vite` names what it builds and where it goes; nothing is found by convention:
+
+```ts
+import { minekube } from "@minekube/vite";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  plugins: [
+    minekube({
+      bundles: {
+        arena: { platform: "paper", entry: "src/game.ts" },
+        lobby: { platform: "velocity", entry: "network/velocity.ts" },
+      },
+      targets: {
+        canary: { network: "play", selector: "channel=canary" },
+        prod: { network: "play", selector: "*" },
+      },
+    }),
+  ],
+});
+```
+
+| Field | Means |
+|---|---|
+| `bundles.<name>` | One bundle: `platform` is `paper`, `velocity` or `client`; `entry` is the module whose default export is the bundle. `<name>` is its file on a server (`<name>.js`): lowercase letters, digits, `-`, `_`; not `client` or `ssr`. |
+| `targets.<name>` | Where `mk deploy` goes: a `network` and a required `selector`, `"*"` for every server of it or a label selector like `channel=canary`. |
+| `registry` | The registry's URL. Default: the local one, `http://localhost:4776` (`mk registry`). `MINEKUBE_REGISTRY` and `--registry` go before it. |
+| `dev.join` | A network the dev server joins when `mk server` starts in this folder, as `mk server --join` does. Without it everything stays on this machine. |
+
+`targets.<name>.hostnames`, `targets.<name>.domains`, `dev.name` and `network.routes` are accepted but not built: a command that would use one stops with `not yet supported`. Remove them rather than work around it.
+
+## Commands
+
+| Command | Does |
+|---|---|
+| `mk build .` | `vite build`: `dist/<name>.js` per bundle and `dist/minekube.json` with each bundle's platform and SHA-256. |
+| `mk deploy [target]` | Builds, uploads what `dist/` holds as a version, and deploys it to the target (not needed with one target). |
+| `mk versions upload` | Builds and uploads a version without deploying it. |
+| `mk versions list` | The versions of the targets' networks, newest first, and the selectors that run each. |
+| `mk versions deploy <id> --target <name>` | Deploys an uploaded version; the 12-character id `mk` prints is enough. |
+| `mk deployments list` | What runs where, since when, by whom, and the version each ran before. |
+| `mk rollback [id] --target <name>` | Back to the version the target ran before (twice goes forward again), or to the one named. |
+| `mk undeploy [target]` | Ends the target's deployment; its servers keep what other deployments give them, the version stays. |
+
+- `--message` and `--tag` describe a version (100 and 25 characters); by default the last git commit's subject and its `git describe` name.
+- A version is named by the hash of its bundles: the same build is the same version. Client bundles are never uploaded.
+- Every server whose labels match a deployment's selector runs its bundles and swaps them in with players connected, as the dev server does. For two deployments with a bundle of the same name, the newer wins.
+- Deploying needs a network you own (`mk login`, `mk network create`) and servers in it. Against the local registry, `mk` is its admin and needs no login.
+
+## Rules
+
+- **Local first.** Run `mk registry` and deploy there before pointing `registry` at Minekube's or another one. Every command works the same against both.
+- **Ask before you deploy for real.** Deploying to a network other people play on is the user's decision. Show the target and the version, and wait for a yes.

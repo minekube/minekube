@@ -16,7 +16,7 @@
 
 - Wartesaal, `Route.Hold`, `Routing.make` (Schritt 4). Ist kein Endpunkt erreichbar, trennt das Relay mit einer klaren Nachricht.
 - Server-Listen-Pings aus Snapshots: Das Relay reicht den Ping an den Endpunkt durch; ohne Endpunkt antwortet es selbst mit einem schlichten „offline“.
-- `mk publish`, Revisionen (Schritt 3).
+- `mk deploy`, Versionen und Deployments (Schritt 3).
 - Proxy-Betriebsart, Paket-Generator, Bedrock, iroh im Minekube-Client, Anycast.
 - Produktion: Kein Relay auf einer VPS, kein DNS-Eintrag, kein Deploy der Registry ohne ausdrückliche Zustimmung. Der heutige Connect-Dienst unter `*.play.minekube.net` bleibt unberührt.
 - Login im Browser für die Bestätigung. In diesem Schritt bestätigt `mk claim <code>` als Admin der Registry (siehe Operatoren).

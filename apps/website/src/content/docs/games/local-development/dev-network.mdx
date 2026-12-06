@@ -37,7 +37,7 @@ In the project:
 mk dev .
 ```
 
-`mk dev` bundles `network/velocity.ts` into the proxy's `plugins/minekube/bundles/<folder name>.js` and reinstalls it on every save. A project with `src/game.ts` also gets its game installed on the dev server.
+`mk dev` builds the project's `velocity` bundle (`network/velocity.ts` in a project from `mk init`) into the proxy's `plugins/minekube/bundles/<name>.js` and reinstalls it on every save. A project with a `paper` bundle also gets its game installed on the dev server.
 
 ## Join the network
 

@@ -5,10 +5,12 @@ description: "Planned: a target names hostnames under its network, such as arena
 ---
 
 :::caution[Planned]
-This page describes a design that is not built yet. Today you publish with `mk publish`, `mk revisions` and `mk unpublish`; see [Publish a revision](/games/versions-and-deployments/publish).
+This page describes a design that is not built yet. Today you deploy with `mk deploy`, `mk versions` and `mk rollback`; see [Deploy a version](/games/versions-and-deployments/deploy).
 :::
 
 Players reach a network at `<network>.g.minekube.net`. The plan adds names for parts of a network, and your own domains, as Cloudflare attaches routes and custom domains to a Worker.
+
+`vite.config.ts` already takes `hostnames` and `domains` in a target, so your configuration keeps its shape. Until they are built, `mk deploy`, `mk versions deploy` and `mk rollback` stop with `not yet supported` for a target that has them, instead of ignoring them.
 
 ## Hostnames under the network
 

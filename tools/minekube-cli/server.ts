@@ -1,4 +1,5 @@
-import { Array, Console, Effect, FileSystem, Option, Path, Record, Schema, String } from "effect";
+import { registryOf, supportedForDev } from "@minekube/vite/Config";
+import { Array, Config, Console, Effect, FileSystem, Option, Path, Record, Schema, String } from "effect";
 import { Command, Flag } from "effect/cli";
 import { Digest, SecureRandom } from "effect/crypto";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
@@ -6,7 +7,8 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { defaultNetwork, defaultServer } from "./dev.ts";
 import { checkout, javaExecutable, runtimeJar, versions } from "./installation.ts";
 import { devtools } from "./devtools.ts";
-import { admit, api, instanceId, localRegistry, refused, registryFlag, spawnLogged } from "./registry.ts";
+import * as Project from "./project.ts";
+import { admit, api, defaultRegistry, instanceId, localRegistry, refused, spawnLogged } from "./registry.ts";
 import { buildRelay, irohRelay, relayCommandLine } from "./relay.ts";
 
 class ServerSetupFailed extends Schema.TaggedError<ServerSetupFailed, { readonly brand: unique symbol }>()("ServerSetupFailed", { message: Schema.String }) {}
@@ -366,15 +368,24 @@ export const serverCommand = Command.make("server", {
       "that only accept players through it (modern forwarding). Everything listens on loopback only; the registry runs in workerd (`mk registry`).",
   )),
   join: Flag.String("join").pipe(Flag.optional, Flag.withDescription(
-    "Make the dev server public in a network you own (mk login, mk network create): players join <network>.<domain> through Minekube's relay, without an open port. " +
-      "It runs in online mode then, as anyone can reach it. Without it the server is private again.",
+    "Make the dev server public in a network you own (mk login, mk network create): players join <network>.<domain> through the network's relay, without an open port. " +
+      "It runs in online mode then, as anyone can reach it. Defaults to dev.join in the vite.config.ts of the current directory; without either the server is private again.",
   )),
-  registry: registryFlag,
+  registry: Flag.String("registry").pipe(
+    Flag.withFallbackConfig(Config.String("MINEKUBE_REGISTRY")),
+    Flag.optional,
+    Flag.withDescription("The registry's URL for --join; or MINEKUBE_REGISTRY. Defaults to the registry the current directory's vite.config.ts names, else the local one."),
+  ),
   relay: Flag.String("relay").pipe(Flag.optional, Flag.withDescription("The relay's iroh URL for --join. Defaults to https://relay.<domain>/ for the registry registry.<domain>.")),
-}, ({ server, java: javaFlag, eula, network, join, registry, relay }) =>
+}, ({ server, java: javaFlag, eula, network, join: joinFlag, registry: registryFlag, relay }) =>
   Effect.gen(function* () {
     if (network) return yield* runNetwork(javaFlag, eula);
     const path = yield* Path.Path;
+    // A project here says where its dev server is public (dev.join) and at which registry, as --join and --registry do.
+    const project = yield* Project.configIfAny(path.resolve("."));
+    if (Option.isSome(project)) yield* supportedForDev(project.value);
+    const join = Option.orElse(joinFlag, () => Option.flatMapNullishOr(project, (config) => config.dev?.join));
+    const registry = Option.match(project, { onNone: () => Option.getOrElse(registryFlag, () => defaultRegistry), onSome: registryOf(registryFlag) });
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const directory = server._tag === "Some" ? path.resolve(server.value) : yield* defaultServer;
     const java = yield* javaExecutable(javaFlag);

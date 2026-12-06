@@ -14,19 +14,26 @@
     "@effect/ui-devtools": "catalog:",
     "@effect/platform-node": "catalog:",
     "@minekube/network": "workspace:*",
-    "@minekube/view": "workspace:*"
+    "@minekube/view": "workspace:*",
+    "@minekube/vite": "workspace:*"
   },
   "exports": {
     "./api": "./api.ts",
     "./client": "./client.ts",
     "./daemon": "./daemon.ts",
+    "./deploy": "./deploy.ts",
     "./dev": "./dev.ts",
+    "./project": "./project.ts",
     "./properties": "./properties.ts",
+    "./rcon": "./rcon.ts",
     "./registry": "./registry.ts",
     "./relay": "./relay.ts",
-    "./rcon": "./rcon.ts",
     "./server": "./server.ts",
-    "./status": "./status.ts",
-    "./share": "./share.ts"
+    "./share": "./share.ts",
+    "./status": "./status.ts"
+  },
+  "devDependencies": {
+    "@minekube/client": "workspace:*",
+    "vite": "catalog:"
   }
 }

@@ -2,7 +2,8 @@
 // (`mk server --network`) through status pings. Run with `bun run test:e2e` from the repo root.
 // No network feature is tested here.
 import { BunServices } from "@effect/platform-bun";
-import { buildNetwork, defaultProxy, installNetwork } from "@minekube/cli/dev";
+import { buildBundle, defaultProxy, installNetwork } from "@minekube/cli/dev";
+import { preludes } from "@minekube/vite/Config";
 import { network } from "@minekube/cli/server";
 import { motd } from "@minekube/cli/status";
 import { describe, expect, test } from "bun:test";
@@ -19,7 +20,7 @@ const description = "Minekube network dev proxy";
 /** The dev proxy and the probe bundle, built once for all tests. */
 const setup = Effect.runSync(Effect.cached(Effect.gen(function* () {
   const proxy = yield* defaultProxy;
-  const probe = yield* buildNetwork(`${import.meta.dir}/probe`);
+  const probe = yield* buildBundle(`${import.meta.dir}/probe`, "network/velocity.ts", preludes.velocity);
   return { proxy, probe, next: `${probe}\n// next revision\n` };
 })));
 

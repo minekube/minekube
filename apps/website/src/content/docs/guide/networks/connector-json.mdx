@@ -30,7 +30,7 @@ The connector starts only when `connector.json` exists in the plugin's folder: `
 | `network` | string | No | The network this instance belongs to, with a `file` directory. With a registry, the registry knows it. |
 | `key` | path | No | The instance's key file, made on first start. Default `instance.key`. |
 | `servers` | object of selectors | No | On a proxy: the names it knows its backends by, each with the label selector that picks the backend. Each name gets a loopback port. |
-| `bundles` | path | No | Where the connector writes the bundles the network assigns this instance (`mk publish`). The plugin sets it unless the file does. |
+| `bundles` | path | No | Where the connector writes the bundles the network's deployments give this instance (`mk deploy`). The plugin sets it unless the file does. |
 
 The platform and its version are not fields you set. The plugin reports them, and the registry turns them into the system labels `minekube.com/platform` and `minekube.com/version`.
 

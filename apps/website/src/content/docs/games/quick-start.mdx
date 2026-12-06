@@ -22,7 +22,7 @@ mk init my-game
 cd my-game
 ```
 
-`my-game` holds a small game (each block you place scores a point), its tests, an `AGENTS.md` and the `minekube-games` skill for your coding agent. The folder name is the game's id on the server. [Game structure](/games/write/game-structure) explains every file.
+`my-game` holds a small game (each block you place scores a point), its tests, an `AGENTS.md` and the `minekube-games` skill for your coding agent. Its `vite.config.ts` names the game's bundle after the folder: `my-game` is the game's id on the server. [Game structure](/games/write/game-structure) explains every file.
 
 ## Start the dev server
 
@@ -42,7 +42,7 @@ In a second terminal, in `my-game`:
 mk dev .
 ```
 
-`mk dev` first copies the Paper types the dev server wrote from its own jars into `types/paper`; until then `bun run check` cannot find them. Then it bundles `src/game.ts`, installs it on the dev server and reinstalls it on every save. The server log says `Installed my-game` with the revision, the first 8 hex digits of the bundle's SHA-256.
+`mk dev` first copies the Paper types the dev server wrote from its own jars into `types/paper`; until then `bun run check` cannot find them. Then it builds the bundle `vite.config.ts` names, `src/game.ts`, with Vite, installs it on the dev server and reinstalls it on every save. The server log says `Installed my-game` with the revision, the first 8 hex digits of the bundle's SHA-256.
 
 ## Join and play
 

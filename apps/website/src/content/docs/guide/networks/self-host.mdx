@@ -12,9 +12,9 @@ Minekube runs a registry and relays for every network. You can also run your own
 
 ## The registry
 
-The registry is an Effect Cloudflare Worker in `apps/registry`. It keeps its state in Durable Objects: `Directory` maps every key to its network, `Network` holds one network's instances, labels and revisions, and `Accounts` holds accounts and their sessions. Published bundles go to the R2 bucket `Bundles`.
+The registry is an Effect Cloudflare Worker in `apps/registry`. It keeps its state in Durable Objects: `Directory` maps every key to its network, `Network` holds one network's instances, labels, versions and deployments, and `Accounts` holds accounts and their sessions. Deployed bundles go to the R2 bucket `Bundles`.
 
-**Locally:** in a checkout, `mk registry` runs it in workerd on `http://localhost:4776`, with local state and no Cloudflare account. `mk server --network` starts it for the dev network.
+**Locally:** in a checkout, `mk registry` runs it in workerd on `http://localhost:4776` (`--port` for another), with local state and no Cloudflare account. It is the registry every `mk` command and every project uses unless `--registry`, `MINEKUBE_REGISTRY` or `registry` in `vite.config.ts` names another. `mk server --network` starts it for the dev network.
 
 **On Cloudflare:** `infra/network.run.ts` deploys it with [Alchemy](https://alchemy.run), with DNS for `registry.<domain>` and `*.<domain>`. The Worker reads three values:
 

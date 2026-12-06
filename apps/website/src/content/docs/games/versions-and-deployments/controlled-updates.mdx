@@ -5,7 +5,7 @@ description: "Planned: a game holds an update while a round runs, servers report
 ---
 
 :::caution[Planned]
-This page describes a design that is not built yet. Today you publish with `mk publish`, `mk revisions` and `mk unpublish`; see [Publish a revision](/games/versions-and-deployments/publish).
+This page describes a design that is not built yet. Today you deploy with `mk deploy`, `mk versions` and `mk rollback`; see [Deploy a version](/games/versions-and-deployments/deploy).
 :::
 
 Today the Minekube plugin swaps a game as soon as a new revision arrives, so a running round starts over in the middle. Three planned primitives make updates controlled. When to swap and where new players go stays the decision of the network's own code.
@@ -29,7 +29,7 @@ The connector tells the registry which revision runs and whether one waits. The 
 
 ## Rollouts in waves
 
-`mk versions deploy <id> --batch 20%` assigns a revision to a part of the matching servers first. The next wave starts when those servers report that the new revision runs. If it fails to start on one, the rollout stops, and `mk rollback` goes back. Waves split by servers, not by requests: a server runs one revision.
+`mk versions deploy <id> --batch 20%` deploys a version to a part of the matching servers first. The next wave starts when those servers report that the new revision runs. If it fails to start on one, the rollout stops, and `mk rollback` goes back. Waves split by servers, not by requests: a server runs one revision.
 
 A restart for a plugin update waits for the same holds.
 

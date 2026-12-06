@@ -18,7 +18,7 @@ You will:
 
 ## 1. Create the project
 
-Create a project named `launcher`. The folder name becomes the game's id on the server.
+Create a project named `launcher`. `mk init` names the game's bundle after the folder, in `vite.config.ts`: `launcher` is the game's id on the server.
 
 ```sh
 mk init launcher
@@ -39,7 +39,7 @@ The project starts with a small game in `src/Round.ts` and `src/game.ts`. You re
 rm src/Round.ts src/Round.test.ts
 ```
 
-Until you finish step 4, `mk dev` prints `launcher game: build failed`, because `src/game.ts` still imports the rules you deleted. That is expected.
+Until you finish step 4, `mk dev` prints `launcher: build failed`, because `src/game.ts` still imports the rules you deleted. That is expected.
 
 ## 2. Write the rules
 

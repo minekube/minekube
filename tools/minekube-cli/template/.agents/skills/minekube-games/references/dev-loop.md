@@ -3,13 +3,16 @@
 | Command | Does |
 |---|---|
 | `mk server [--accept-eula]` | Runs the local Paper dev server in the foreground on port 25569 (flat creative world, offline mode) with the Minekube runtime and the Effect UI devtools on port 4774. `--accept-eula` accepts the Minecraft EULA when the server is created; ask the user before passing it. |
-| `mk dev .` (or `bun run dev`) | Bundles `src/game.ts`, installs it on the dev server under the project folder's name, and reinstalls on every save. |
+| `mk dev .` (or `bun run dev`, or `vite dev`) | Builds every bundle `vite.config.ts` names, installs each where its platform runs (a `paper` bundle on the dev server as `<name>.js`), and builds and installs again on every save of a file a bundle imports. Talks to no Minekube API. |
+| `mk build .` (or `bun run build`, or `vite build`) | Builds the bundles into `dist/` with `dist/minekube.json`, which names each with its platform and SHA-256. `mk deploy` uploads that ([deploying](deploy.md)). |
 | `mk check` | Runs the project's `check` script. |
 
 `mk` is also called `minekube`; `mk <command> --help` lists the options.
 
 - Use one dev server. Before starting one, check whether port 25569 is already listening.
 - Stopping `mk dev` leaves the game installed. Reinstalling replaces it.
+- A bundle is installed under its name in `vite.config.ts` (`mk init` takes it from the project folder). That name is the `<id>` in the runtime messages below.
+- A mistake in `vite.config.ts` stops `mk dev` and `mk build` with one line per wrong field, such as `targets.prod.selector: Missing key`.
 - Join with a Minecraft client of the server's version at `localhost:25569`. Operators see the runtime's messages in chat, prefixed `[games]`.
 - The server log is the `mk server` terminal, or `logs/latest.log` in the server directory.
 - The dev server lives in `~/.minekube/server` (`MINEKUBE_HOME` moves the whole folder). Its first start downloads Java (GraalVM), Paper, Minecraft's server and the Minekube runtime matching the CLI, about 500 MB.

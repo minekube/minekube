@@ -2,7 +2,8 @@
 // server in the directory `MINEKUBE_SERVER` names, such as a dev network's lobby (`.dev/network/lobby`).
 // Run with `bun run test:e2e` from the repo root. No game feature is tested here.
 import { BunServices } from "@effect/platform-bun";
-import { buildGame, defaultServer, installGame } from "@minekube/cli/dev";
+import { buildBundle, defaultServer, installGame } from "@minekube/cli/dev";
+import { preludes } from "@minekube/vite/Config";
 import { rcon } from "@minekube/cli/rcon";
 import { readProperties } from "@minekube/cli/server";
 import { motd } from "@minekube/cli/status";
@@ -29,7 +30,7 @@ const setup = Effect.runSync(Effect.cached(Effect.gen(function* () {
   const server = configured === "" ? yield* defaultServer : path.resolve(configured);
   const properties = yield* readProperties(server);
   const target = { host: "127.0.0.1", port: Number(properties.get("rcon.port")), password: properties.get("rcon.password") ?? "" };
-  const probe = yield* buildGame(`${import.meta.dir}/probe`);
+  const probe = yield* buildBundle(`${import.meta.dir}/probe`, "src/game.ts", preludes.paper);
   return { server, port: Number(properties.get("server-port")), motd: properties.get("motd") ?? "", target, probe, next: `${probe}\n// next revision\n` };
 })));
 

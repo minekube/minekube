@@ -1,4 +1,4 @@
-//! Bundles the registry assigns this instance (`Bundles` on the control channel, from `mk publish`): fetched from
+//! Bundles the registry assigns this instance (`Bundles` on the control channel, from `mk deploy`): fetched from
 //! the registry by digest, checked against it, and written into the folder the platform's runtime loads bundles
 //! from, which swaps each one in as it does for `mk dev`. The connector removes only bundles it wrote itself.
 

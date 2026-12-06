@@ -179,6 +179,7 @@ export const sdkPackages: ReadonlyArray<{ readonly name: string; readonly direct
   { name: "@minekube/runtime", directory: "packages/runtime", tarball: "minekube-runtime.tgz" },
   { name: "@minekube/games", directory: "packages/games", tarball: "minekube-games.tgz", part: "game" },
   { name: "@minekube/network", directory: "packages/network", tarball: "minekube-network.tgz", part: "network" },
+  { name: "@minekube/vite", directory: "packages/vite", tarball: "minekube-vite.tgz" },
 ];
 
 /** The Minekube runtimes: the Gradle project in a checkout, the jar in a release. */

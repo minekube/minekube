@@ -12,6 +12,7 @@
     "@minekube/network": "workspace:*",
     "@minekube/registry": "workspace:*",
     "@minekube/view": "workspace:*",
+    "@minekube/vite": "workspace:*",
     "@minekube/website": "workspace:*",
     "alchemy": "catalog:",
     "effect": "catalog:"
