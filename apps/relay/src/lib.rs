@@ -11,7 +11,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -25,13 +25,14 @@ use connect_wire::{
 use iroh::{Endpoint, EndpointId, RelayMode, RelayUrl, endpoint::presets};
 use iroh_relay::server::{self as relay_server, RelayUrls};
 use minekube_connector::{
-    ANSWER_WARNING,
     dial::{OPEN_TIMEOUT, Pool},
     directory::{self, InstanceExt, Route},
+    silence::{self, ANSWER_WARNING, Limiter},
 };
 use tokio::{
-    io::{AsyncRead, AsyncWriteExt, ReadBuf},
+    io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf},
     net::{TcpListener, TcpStream},
+    sync::watch,
 };
 use tracing::{debug, info, warn};
 
@@ -45,6 +46,13 @@ const EMPTY_ROUTE_FRESH: Duration = Duration::from_millis(250);
 const MAX_ROUTES: usize = 10_000;
 /// How long a route nobody asks for stays cached, serving players while the directory is unreachable.
 const ROUTE_IDLE: Duration = Duration::from_secs(600);
+/// How often the relay says how many players left normally: one line for all of them, not one each.
+const SUMMARY: Duration = Duration::from_secs(60);
+
+/// What a player hears for a host that names no network.
+const NOWHERE: &str = "This address does not lead to a Minekube network.";
+/// What a player hears while the registry does not answer for a host the cache does not know.
+const LOOKUP_FAILED: &str = "Minekube cannot look up this address right now. Try again in a moment.";
 
 pub struct Config {
     /// Where players connect (Java TCP).
@@ -139,6 +147,12 @@ struct Shared {
     routes: Routes,
     pool: Pool,
     streams: AtomicUsize,
+    /// Joins that ended normally since the last summary; abnormal ends get a line each.
+    left: AtomicU64,
+    /// Warnings about instances that leave a player unanswered, per instance.
+    silences: Limiter,
+    /// Lines about joins that ended abnormally, per instance.
+    endings: Limiter,
 }
 
 /// A DNS label, as network names are.
@@ -197,6 +211,7 @@ pub struct Relay {
     endpoint: Endpoint,
     server: relay_server::Server,
     accept: tokio::task::JoinHandle<()>,
+    summary: tokio::task::JoinHandle<()>,
 }
 
 impl Relay {
@@ -253,8 +268,12 @@ impl Relay {
             routes: Routes::default(),
             pool: Pool::new(endpoint.clone()),
             streams: AtomicUsize::new(0),
+            left: AtomicU64::new(0),
+            silences: Limiter::default(),
+            endings: Limiter::default(),
         });
         let accept = tokio::spawn(accept(listener, shared.clone()));
+        let summary = tokio::spawn(summarize(shared.clone()));
         info!(%listen, relay = %relay_url, id = %endpoint.id(), "relay started");
         Ok(Self {
             listen,
@@ -264,6 +283,7 @@ impl Relay {
             endpoint,
             server,
             accept,
+            summary,
         })
     }
 
@@ -279,8 +299,26 @@ impl Relay {
 
     pub async fn stop(self) {
         self.accept.abort();
+        self.summary.abort();
         self.endpoint.close().await;
         let _ = self.server.shutdown().await;
+    }
+}
+
+/// Says every [`SUMMARY`] how many players left normally, if any did.
+async fn summarize(shared: Arc<Shared>) {
+    let mut ticks = tokio::time::interval(SUMMARY);
+    ticks.tick().await;
+    loop {
+        ticks.tick().await;
+        let left = shared.left.swap(0, Ordering::Relaxed);
+        if left > 0 {
+            info!(
+                left,
+                streams = shared.streams.load(Ordering::Relaxed),
+                "players left normally in the last {SUMMARY:?}"
+            );
+        }
     }
 }
 
@@ -308,65 +346,56 @@ async fn player(shared: Arc<Shared>, mut stream: TcpStream, client: SocketAddr) 
     let handshake: Handshake = tokio::time::timeout(handshake::TIMEOUT, handshake::read(&mut stream))
         .await
         .context("no handshake in time")??;
-    let nowhere = "This address does not lead to a Minekube network.";
     let Some(target) = target(&shared.domain, shared.default_network.as_deref(), &handshake.host) else {
-        return refuse(stream, &handshake, nowhere).await;
+        return refuse(stream, &handshake, NOWHERE).await;
     };
     let route = match shared.route(target).await {
-        Ok(route) => route,
+        Ok(Some(route)) => route,
+        Ok(None) => return refuse(stream, &handshake, NOWHERE).await,
         Err(error) => {
             warn!(host = %handshake.host, "looking up the route failed: {error:#}");
-            None
+            return refuse(stream, &handshake, LOOKUP_FAILED).await;
         }
     };
-    let Some(route) = route else {
-        return refuse(stream, &handshake, nowhere).await;
-    };
-    let mut candidates: Vec<_> = route.instances.iter().filter(|instance| instance.takes_players()).collect();
-    candidates.sort_by_key(|instance| std::cmp::Reverse(instance.free()));
     let preamble = Preamble {
         client,
         host: handshake.host.clone(),
         network: route.network.to_string(),
         handshake: handshake.raw.clone(),
     };
-    for instance in candidates {
+    for instance in directory::candidates(&route.instances) {
         let Ok(addr) = instance.endpoint_addr() else { continue };
         match tokio::time::timeout(OPEN_TIMEOUT, shared.pool.open(&addr, &preamble)).await {
             Ok(Ok((send, recv))) => {
                 debug!(%client, host = %handshake.host, instance = %*instance.id, "stream open");
                 let opened = Instant::now();
                 shared.streams.fetch_add(1, Ordering::Relaxed);
-                let answered = Arc::new(AtomicBool::new(false));
-                let mut remote = tokio::io::join(
-                    Answered {
-                        inner: recv,
-                        answered: answered.clone(),
-                    },
-                    send,
-                );
-                let copying = tokio::io::copy_bidirectional(&mut stream, &mut remote);
+                let (spoke, mut spoken) = watch::channel(false);
+                let (answered, answers) = watch::channel(false);
+                let mut player = Noted::new(&mut stream, spoke);
+                let mut remote = Noted::new(tokio::io::join(recv, send), answered);
+                let copying = tokio::io::copy_bidirectional(&mut player, &mut remote);
                 tokio::pin!(copying);
+                // A server answers nothing to a bare handshake, so the wait starts once the player has said more.
+                let unanswered = async {
+                    if spoken.wait_for(|spoke| *spoke).await.is_err() {
+                        std::future::pending::<()>().await;
+                    }
+                    tokio::time::sleep(ANSWER_WARNING).await;
+                };
                 let copied = tokio::select! {
                     copied = &mut copying => copied,
-                    () = tokio::time::sleep(ANSWER_WARNING) => {
-                        if !answered.load(Ordering::Relaxed) {
-                            warn!(%client, host = %handshake.host, instance = %*instance.id, "the instance has not answered the player within {ANSWER_WARNING:?}");
+                    () = unanswered => {
+                        if !*answers.borrow()
+                            && let Some(held) = shared.silences.allow(&instance.id, Instant::now())
+                        {
+                            warn!(host = %handshake.host, instance = %*instance.id, "the instance has not answered a player within {ANSWER_WARNING:?}{}", silence::held_back(held));
                         }
                         copying.await
                     }
                 };
                 shared.streams.fetch_sub(1, Ordering::Relaxed);
-                // Every join ends here, also one the instance turns away at once without a word in its own log.
-                if handshake.intent != Intent::Status {
-                    let after = opened.elapsed();
-                    match &copied {
-                        Ok((from_player, to_player)) => {
-                            info!(%client, host = %handshake.host, instance = %*instance.id, from_player, to_player, "a player left after {after:?}")
-                        }
-                        Err(error) => info!(%client, host = %handshake.host, instance = %*instance.id, "a player left after {after:?}: {error}"),
-                    }
-                }
+                ended(&shared, &handshake, &instance.id, client, opened.elapsed(), &copied);
                 copied?;
                 return Ok(());
             }
@@ -384,20 +413,90 @@ async fn player(shared: Arc<Shared>, mut stream: TcpStream, client: SocketAddr) 
     .await
 }
 
-/// The instance's side of a player stream, noting when its first bytes come.
-struct Answered<R> {
-    inner: R,
-    answered: Arc<AtomicBool>,
+/// Notes how a join ended. One the instance cut short (an error, or no byte back to a player who sent some) gets a
+/// line, even when the instance's own log has none, at most one per instance and [`silence::WARNING_INTERVAL`]; one
+/// the instance answered and that ended normally is counted for the next summary. The player's address goes into
+/// debug lines only.
+fn ended(shared: &Shared, handshake: &Handshake, instance: &str, client: SocketAddr, after: Duration, copied: &std::io::Result<(u64, u64)>) {
+    let abnormal = match copied {
+        Ok((from_player, to_player)) => *from_player > 0 && *to_player == 0,
+        Err(_) => true,
+    };
+    let host = &handshake.host;
+    match (handshake.intent, copied) {
+        // Server list pings come and go by the thousand.
+        (Intent::Status, _) => {}
+        (Intent::Login | Intent::Transfer, _) if abnormal => {
+            if let Some(held) = shared.endings.allow(instance, Instant::now()) {
+                let held = silence::held_back(held);
+                match copied {
+                    Ok((from_player, to_player)) => {
+                        info!(%host, instance, from_player, to_player, "a player left after {after:?} without an answer{held}")
+                    }
+                    Err(error) => info!(%host, instance, "a player left after {after:?}: {error}{held}"),
+                }
+            }
+        }
+        // A player the instance answered; a bare handshake (a scanner) is no player.
+        (Intent::Login | Intent::Transfer, Ok((from_player, to_player))) if *to_player > 0 => {
+            shared.left.fetch_add(1, Ordering::Relaxed);
+            debug!(%client, %host, instance, from_player, to_player, "a player left after {after:?}");
+        }
+        (_, Ok((from_player, to_player))) => {
+            debug!(%client, %host, instance, from_player, to_player, ?handshake.intent, "a connection ended after {after:?}")
+        }
+        (_, Err(error)) => debug!(%client, %host, instance, ?handshake.intent, "a connection ended after {after:?}: {error}"),
+    }
 }
 
-impl<R: AsyncRead + Unpin> AsyncRead for Answered<R> {
+/// One side of a player's connection, which says when its first bytes come.
+struct Noted<S> {
+    inner: S,
+    first: watch::Sender<bool>,
+    seen: bool,
+}
+
+impl<S> Noted<S> {
+    fn new(inner: S, first: watch::Sender<bool>) -> Self {
+        Self { inner, first, seen: false }
+    }
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for Noted<S> {
     fn poll_read(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>, buf: &mut ReadBuf<'_>) -> std::task::Poll<std::io::Result<()>> {
         let before = buf.filled().len();
         let polled = std::pin::Pin::new(&mut self.inner).poll_read(cx, buf);
-        if buf.filled().len() > before {
-            self.answered.store(true, Ordering::Relaxed);
+        if !self.seen && buf.filled().len() > before {
+            self.seen = true;
+            self.first.send_replace(true);
         }
         polled
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for Noted<S> {
+    fn poll_write(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>, buf: &[u8]) -> std::task::Poll<std::io::Result<usize>> {
+        std::pin::Pin::new(&mut self.inner).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+
+    fn poll_write_vectored(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        bufs: &[std::io::IoSlice<'_>],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::pin::Pin::new(&mut self.inner).poll_write_vectored(cx, bufs)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.inner.is_write_vectored()
     }
 }
 

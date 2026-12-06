@@ -6,7 +6,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use bytes::Bytes;
@@ -18,7 +18,7 @@ use iroh::{
 use tokio::sync::{Notify, mpsc, watch};
 use tracing::{debug, info, warn};
 
-use crate::{Peer, Shared};
+use crate::{Peer, Shared, silence};
 
 /// Bytes queued for a player above which [`crate::Connector::write`] asks the platform to stop reading.
 const HIGH_WATER: usize = 1 << 20;
@@ -145,7 +145,9 @@ async fn session(shared: Arc<Shared>, kind: Peer, send: SendStream, mut recv: Re
     if !preamble.handshake.is_empty() {
         events.data(id, &preamble.handshake);
     }
-    tokio::spawn(write(id, preamble.client, send, queue, queued, full, events.clone()));
+    // Whether the player has sent anything past the handshake, which the platform then answers.
+    let (spoke, spoken) = watch::channel(false);
+    tokio::spawn(write(id, preamble.host.clone(), spoken, send, queue, queued, full, shared.clone()));
 
     let reason = loop {
         if resumed.wait_for(|paused| !paused).await.is_err() {
@@ -153,7 +155,12 @@ async fn session(shared: Arc<Shared>, kind: Peer, send: SendStream, mut recv: Re
         }
         tokio::select! {
             read = recv.read_chunk(CHUNK) => match read {
-                Ok(Some(bytes)) => events.data(id, &bytes),
+                Ok(Some(bytes)) => {
+                    if !*spoke.borrow() {
+                        spoke.send_replace(true);
+                    }
+                    events.data(id, &bytes)
+                }
                 Ok(None) => break Some("closed".to_string()),
                 Err(error) => break Some(error.to_string()),
             },
@@ -168,21 +175,32 @@ async fn session(shared: Arc<Shared>, kind: Peer, send: SendStream, mut recv: Re
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn write(
     id: u64,
-    client: std::net::SocketAddr,
+    host: String,
+    mut spoken: watch::Receiver<bool>,
     mut send: SendStream,
     mut queue: mpsc::UnboundedReceiver<Bytes>,
     queued: Arc<AtomicUsize>,
     full: Arc<AtomicBool>,
-    events: Arc<dyn crate::Events>,
+    shared: Arc<Shared>,
 ) {
-    // The platform answers a login or a ping at once; a session it stays silent on is a join that hangs on its side.
-    let mut next = match tokio::time::timeout(crate::ANSWER_WARNING, queue.recv()).await {
-        Ok(next) => next,
-        Err(_) => {
-            warn!(id, %client, "the platform has not answered the player within {:?}", crate::ANSWER_WARNING);
-            queue.recv().await
+    let events = shared.events.clone();
+    // A bare handshake gets no answer from any server; once the player has said more, a platform that stays silent
+    // for long is a join that hangs on its side.
+    let mut next = tokio::select! {
+        next = queue.recv() => next,
+        spoke = async { spoken.wait_for(|spoke| *spoke).await.is_ok() } => {
+            match tokio::time::timeout(silence::ANSWER_WARNING, queue.recv()).await {
+                Ok(next) => next,
+                Err(_) => {
+                    if spoke && let Some(held) = shared.silences.allow("platform", Instant::now()) {
+                        warn!(id, %host, "the platform has not answered a player within {:?}{}", silence::ANSWER_WARNING, silence::held_back(held));
+                    }
+                    queue.recv().await
+                }
+            }
         }
     };
     while let Some(bytes) = next {

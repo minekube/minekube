@@ -1,10 +1,16 @@
-//! What the relay tests share: a fake Minecraft server and a stand-in for the platform.
+//! What the relay tests share: a fake Minecraft server, a stand-in for the platform, and starting a relay and
+//! connectors. Each test binary uses part of it.
+#![allow(dead_code)]
 
 use std::{
     collections::HashMap,
     net::SocketAddr,
     path::PathBuf,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        Arc, Mutex, OnceLock, RwLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
 };
 
 use bytes::Bytes;
@@ -13,7 +19,11 @@ use connect_wire::{
     preamble::Preamble,
     reply,
 };
-use minekube_connector::{Connector, Events};
+use minekube_connector::{
+    Config, Connector, DirectoryConfig, Events,
+    directory::{self, BoxFuture, Directory, Instance, Load, Peers, Recorded, Route},
+};
+use relay::Relay;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -56,6 +66,8 @@ pub async fn fake_server() -> (SocketAddr, mpsc::UnboundedReceiver<Bytes>) {
 /// side turns each into a local Netty channel.
 #[derive(Default)]
 pub struct Bridge {
+    /// Takes players and never answers them, as a server that hangs.
+    pub mute: AtomicBool,
     pub server: OnceLock<SocketAddr>,
     pub connector: OnceLock<Arc<Connector>>,
     pub sessions: Mutex<HashMap<u64, mpsc::UnboundedSender<Bytes>>>,
@@ -65,6 +77,10 @@ pub struct Bridge {
 impl Events for Bridge {
     fn session(&self, id: u64, preamble: &Preamble) {
         self.clients.lock().unwrap().push(preamble.client);
+        if self.mute.load(Ordering::Relaxed) {
+            self.sessions.lock().unwrap().insert(id, mpsc::unbounded_channel().0);
+            return;
+        }
         let (to_server, mut from_player) = mpsc::unbounded_channel::<Bytes>();
         self.sessions.lock().unwrap().insert(id, to_server);
         let server = *self.server.get().unwrap();
@@ -97,5 +113,100 @@ impl Events for Bridge {
 
     fn closed(&self, id: u64, _: &str) {
         self.sessions.lock().unwrap().remove(&id);
+    }
+}
+
+pub fn instance(connector: &Connector, labels: &[(&str, &str)]) -> Instance {
+    let addr = connector.addr();
+    Instance {
+        id: connector.id().to_string().parse().unwrap(),
+        labels: labels
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect::<std::collections::HashMap<_, _>>()
+            .into(),
+        online: true,
+        load: Load {
+            ready: true,
+            players: 0,
+            max_players: 0,
+        },
+        relay: addr.relay_urls().next().map(|url| url.to_string()),
+        addrs: addr.ip_addrs().map(|ip| ip.to_string()).collect(),
+    }
+}
+
+pub async fn start_relay(directory: directory::Shared, relay_listen: SocketAddr, key: PathBuf) -> Relay {
+    Relay::start(relay::Config {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        relay_listen,
+        relay_url: None,
+        key,
+        directory,
+        domain: "localhost".into(),
+        default_network: Some("dev".into()),
+        tls: None,
+    })
+    .await
+    .unwrap()
+}
+
+pub async fn start_connector(bridge: Arc<Bridge>, scratch: &std::path::Path, name: &str, relay: &Relay, directory: directory::Shared) -> Arc<Connector> {
+    let config = Config {
+        key: scratch.join(format!("{name}.key")),
+        network: Some("dev".into()),
+        join: None,
+        relays: vec![relay.relay_url.to_string()],
+        labels: Default::default(),
+        // Unused: the connector shares the relay's in-memory directory.
+        directory: DirectoryConfig::File(scratch.join("unused.json")),
+        servers: Default::default(),
+        bundles: None,
+        platform: "test".into(),
+        version: "0".into(),
+    };
+    let connector = Arc::new(Connector::start_with(config, Some(directory), bridge).await.unwrap());
+    tokio::time::timeout(Duration::from_secs(10), connector.online())
+        .await
+        .expect("connector online");
+    connector
+}
+
+/// A directory that answers from `recorded`, or fails every lookup while `failing`, as a registry that is down.
+#[derive(Default)]
+pub struct Flaky {
+    pub recorded: RwLock<Recorded>,
+    pub failing: AtomicBool,
+}
+
+impl Flaky {
+    fn check(&self) -> anyhow::Result<()> {
+        if self.failing.load(Ordering::Relaxed) {
+            anyhow::bail!("the registry is down");
+        }
+        Ok(())
+    }
+}
+
+impl Directory for Flaky {
+    fn route<'a>(&'a self, host: &'a str) -> BoxFuture<'a, anyhow::Result<Option<Route>>> {
+        Box::pin(async move {
+            self.check()?;
+            self.recorded.route(host).await
+        })
+    }
+
+    fn select<'a>(&'a self, selector: &'a str) -> BoxFuture<'a, anyhow::Result<Vec<Instance>>> {
+        Box::pin(async move {
+            self.check()?;
+            self.recorded.select(selector).await
+        })
+    }
+
+    fn peers(&self) -> BoxFuture<'_, anyhow::Result<Peers>> {
+        Box::pin(async move {
+            self.check()?;
+            self.recorded.peers().await
+        })
     }
 }

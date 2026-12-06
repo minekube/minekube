@@ -15,6 +15,7 @@ pub mod ffi;
 pub mod key;
 pub mod registry;
 mod sessions;
+pub mod silence;
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -39,10 +40,6 @@ pub use directory::{Directory, Instance, InstanceExt, Load, Route};
 
 /// Player streams one peer (a relay, a proxy) may have open to this instance at once.
 const MAX_PLAYERS_PER_PEER: u32 = 10_000;
-
-/// How long a server may take to first answer a player before the side waiting on it warns: a Minecraft server
-/// answers a login or a ping at once, so a longer silence is a join that hangs.
-pub const ANSWER_WARNING: Duration = Duration::from_secs(10);
 
 /// QUIC settings for every Minekube endpoint (connectors and relays). One stream per player on one
 /// connection per peer: QUIC's default of 100 open streams is too few. A peer that went away without
@@ -188,6 +185,10 @@ pub(crate) struct Shared {
     load: Mutex<Option<Load>>,
     peers: Mutex<KnownPeers>,
     pub pool: dial::Pool,
+    /// The last answer for each selector a forwarded port asks about, used while the registry does not answer.
+    selections: Mutex<std::collections::HashMap<String, Vec<Instance>>>,
+    /// Warnings about the platform leaving players unanswered ([`silence`]).
+    pub silences: silence::Limiter,
     /// The bundles the network last assigned this instance (`Bundles`), for [`bundles::run`].
     pub bundles: tokio::sync::watch::Sender<Option<Vec<connect_wire::registry::Bundle>>>,
 }
@@ -289,6 +290,8 @@ impl Connector {
             load: Mutex::default(),
             peers: Mutex::default(),
             pool: dial::Pool::new(endpoint.clone()),
+            selections: Mutex::default(),
+            silences: silence::Limiter::default(),
             bundles: tokio::sync::watch::Sender::new(None),
         });
         let mut tasks = vec![tokio::spawn(sessions::accept(endpoint.clone(), shared.clone())).abort_handle()];
@@ -431,9 +434,34 @@ impl Connector {
     }
 }
 
+impl Shared {
+    /// The instances `selector` picks: the registry's answer, or while it does not answer, the last one it gave.
+    async fn select(&self, selector: &str) -> Result<Vec<Instance>> {
+        match self.directory.select(selector).await {
+            Ok(instances) => {
+                let mut selections = self.selections.lock().expect("selections lock");
+                selections.insert(selector.to_owned(), instances.clone());
+                Ok(instances)
+            }
+            Err(error) => match self.selections.lock().expect("selections lock").get(selector) {
+                Some(last) => {
+                    warn!(%selector, "selecting instances failed, using the last answer: {error:#}");
+                    Ok(last.clone())
+                }
+                None => Err(error),
+            },
+        }
+    }
+}
+
+/// Passes one connection to a forwarded port to an instance `selector` picks: the one with the most free slots
+/// that opens a stream within [`dial::OPEN_TIMEOUT`], the next one otherwise, as the relay does for players.
 async fn forward(shared: &Shared, selector: &str, mut stream: tokio::net::TcpStream, peer: std::net::SocketAddr) -> Result<()> {
-    let instances = shared.directory.select(selector).await?;
-    let instance = directory::pick(&instances).with_context(|| format!("no instance matches {selector}"))?;
+    let instances = shared.select(selector).await?;
+    let candidates = directory::candidates(&instances);
+    if candidates.is_empty() {
+        anyhow::bail!("no instance matches {selector}");
+    }
     let network = shared
         .network
         .read()
@@ -446,12 +474,19 @@ async fn forward(shared: &Shared, selector: &str, mut stream: tokio::net::TcpStr
         network,
         handshake: Default::default(),
     };
-    let (send, recv) = tokio::time::timeout(dial::OPEN_TIMEOUT, shared.pool.open(&instance.endpoint_addr()?, &preamble))
-        .await
-        .with_context(|| format!("opening a stream to {} took longer than {:?}", *instance.id, dial::OPEN_TIMEOUT))??;
-    debug!(%selector, instance = %*instance.id, "forwarded stream open");
-    let mut remote = tokio::io::join(recv, send);
-    stream.set_nodelay(true)?;
-    tokio::io::copy_bidirectional(&mut stream, &mut remote).await?;
-    Ok(())
+    for instance in candidates {
+        let Ok(addr) = instance.endpoint_addr() else { continue };
+        match tokio::time::timeout(dial::OPEN_TIMEOUT, shared.pool.open(&addr, &preamble)).await {
+            Ok(Ok((send, recv))) => {
+                debug!(%selector, instance = %*instance.id, "forwarded stream open");
+                let mut remote = tokio::io::join(recv, send);
+                stream.set_nodelay(true)?;
+                tokio::io::copy_bidirectional(&mut stream, &mut remote).await?;
+                return Ok(());
+            }
+            Ok(Err(error)) => warn!(%selector, instance = %*instance.id, "opening a stream failed: {error:#}"),
+            Err(_) => warn!(%selector, instance = %*instance.id, "opening a stream took longer than {:?}", dial::OPEN_TIMEOUT),
+        }
+    }
+    anyhow::bail!("no instance {selector} picks opened a stream")
 }

@@ -5,14 +5,14 @@
 use std::{
     net::SocketAddr,
     path::PathBuf,
-    sync::{Arc, RwLock},
+    sync::{Arc, RwLock, atomic::Ordering},
     time::{Duration, Instant},
 };
 
 mod common;
 
 use bytes::Bytes;
-use common::{Bridge, fake_server, scratch};
+use common::{Bridge, Flaky, fake_server, instance, scratch, start_connector, start_relay};
 use connect_wire::{
     ALPN_PLAY,
     handshake::{self, Intent},
@@ -21,8 +21,8 @@ use connect_wire::{
 };
 use iroh::{Endpoint, RelayMode, endpoint::presets};
 use minekube_connector::{
-    Config, Connector, DirectoryConfig,
-    directory::{Instance, Load, Recorded, Route},
+    Connector,
+    directory::{Instance, Recorded, Route},
 };
 use relay::Relay;
 use tokio::{
@@ -42,62 +42,6 @@ struct Setup {
     scratch: PathBuf,
 }
 
-fn instance(connector: &Connector, labels: &[(&str, &str)]) -> Instance {
-    let addr = connector.addr();
-    Instance {
-        id: connector.id().to_string().parse().unwrap(),
-        labels: labels
-            .iter()
-            .map(|(k, v)| (k.to_string(), v.to_string()))
-            .collect::<std::collections::HashMap<_, _>>()
-            .into(),
-        online: true,
-        load: Load {
-            ready: true,
-            players: 0,
-            max_players: 0,
-        },
-        relay: addr.relay_urls().next().map(|url| url.to_string()),
-        addrs: addr.ip_addrs().map(|ip| ip.to_string()).collect(),
-    }
-}
-
-async fn start_relay(directory: Arc<RwLock<Recorded>>, relay_listen: SocketAddr, key: PathBuf) -> Relay {
-    Relay::start(relay::Config {
-        listen: "127.0.0.1:0".parse().unwrap(),
-        relay_listen,
-        relay_url: None,
-        key,
-        directory,
-        domain: "localhost".into(),
-        default_network: Some("dev".into()),
-        tls: None,
-    })
-    .await
-    .unwrap()
-}
-
-async fn start_connector(bridge: Arc<Bridge>, scratch: &std::path::Path, name: &str, relay: &Relay, directory: &Arc<RwLock<Recorded>>) -> Arc<Connector> {
-    let config = Config {
-        key: scratch.join(format!("{name}.key")),
-        network: Some("dev".into()),
-        join: None,
-        relays: vec![relay.relay_url.to_string()],
-        labels: Default::default(),
-        // Unused: the connector shares the relay's in-memory directory.
-        directory: DirectoryConfig::File(scratch.join("unused.json")),
-        servers: Default::default(),
-        bundles: None,
-        platform: "test".into(),
-        version: "0".into(),
-    };
-    let connector = Arc::new(Connector::start_with(config, Some(directory.clone()), bridge).await.unwrap());
-    tokio::time::timeout(Duration::from_secs(10), connector.online())
-        .await
-        .expect("connector online");
-    connector
-}
-
 async fn setup(name: &str) -> Setup {
     let _ = tracing_subscriber::fmt()
         .with_test_writer()
@@ -111,7 +55,7 @@ async fn setup(name: &str) -> Setup {
     let relay = start_relay(directory.clone(), relay_listen, relay_key.clone()).await;
     let bridge = Arc::new(Bridge::default());
     bridge.server.set(server).unwrap();
-    let connector = start_connector(bridge.clone(), &scratch, "paper", &relay, &directory).await;
+    let connector = start_connector(bridge.clone(), &scratch, "paper", &relay, directory.clone()).await;
     bridge.connector.set(connector.clone()).map_err(|_| ()).unwrap();
     {
         let mut recorded = directory.write().unwrap();
@@ -303,6 +247,81 @@ async fn refuses_joins_it_cannot_place() {
     assert!(refused(Intent::Status).await.contains(r#""name":"offline""#));
 }
 
+/// What the relay answers a join for `host`: the reason of its login disconnect.
+async fn refusal(relay: SocketAddr, host: &str) -> String {
+    let mut stream = TcpStream::connect(relay).await.unwrap();
+    stream.write_all(&handshake::encode(775, host, 25565, Intent::Login)).await.unwrap();
+    String::from_utf8_lossy(&read_packet(&mut stream).await).to_string()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn tells_players_to_try_again_while_the_registry_does_not_answer() {
+    let scratch = scratch("lookup");
+    let directory = Arc::new(Flaky::default());
+    let relay_listen = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let relay = start_relay(directory.clone(), relay_listen, scratch.join("relay.key")).await;
+    // The registry knows no such network: the address leads nowhere.
+    let missing = refusal(relay.listen, "nowhere.localhost").await;
+    assert!(missing.contains("does not lead to a Minekube network"), "{missing}");
+    // The registry does not answer about a host the relay has not cached: nothing says the address is wrong.
+    directory.failing.store(true, Ordering::Relaxed);
+    let failed = refusal(relay.listen, "unknown.localhost").await;
+    assert!(failed.contains("Try again in a moment"), "{failed}");
+    assert!(!failed.contains("does not lead"), "{failed}");
+    relay.stop().await;
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn forwards_past_an_instance_that_does_not_answer_and_while_the_registry_does_not() {
+    let setup = setup("forward-next").await;
+    let directory = Arc::new(Flaky::default());
+    let proxy = start_connector(
+        Arc::new(Bridge::default()),
+        &setup.scratch,
+        "velocity",
+        setup.relay.as_ref().unwrap(),
+        directory.clone(),
+    )
+    .await;
+    // First in line, with the most room: an instance that went away, which the relay it named no longer knows.
+    let gone = Instance {
+        id: minekube_connector::key::load_or_create(&setup.scratch.join("gone.key"))
+            .unwrap()
+            .public()
+            .to_string()
+            .parse()
+            .unwrap(),
+        addrs: Vec::new(),
+        ..instance(&setup.connector, &[("stage", "lobby")])
+    };
+    let mut lobby = instance(&setup.connector, &[("stage", "lobby")]);
+    lobby.load.max_players = 100;
+    {
+        let mut recorded = directory.recorded.write().unwrap();
+        recorded.selections.insert("stage=lobby".into(), vec![gone, lobby]);
+        recorded.peers = setup.directory.read().unwrap().peers.clone();
+    }
+    setup.directory.write().unwrap().peers.instances.push(proxy.id().to_string().parse().unwrap());
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    let port = proxy.forward("stage=lobby").unwrap();
+    let echo = |message: &'static [u8]| async move {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        stream.write_all(&handshake::encode(775, "127.0.0.1", 25580, Intent::Login)).await.unwrap();
+        stream.write_all(message).await.unwrap();
+        let mut echoed = vec![0; message.len()];
+        tokio::time::timeout(Duration::from_secs(10), stream.read_exact(&mut echoed))
+            .await
+            .expect("echo in time")
+            .unwrap();
+        assert_eq!(echoed, message);
+    };
+    echo(b"past the gone one").await;
+    // The registry stops answering: the proxy keeps forwarding with what it last heard.
+    directory.failing.store(true, Ordering::Relaxed);
+    echo(b"while the registry is down").await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn drops_a_refused_player_that_stays_silent() {
     let setup = setup("silent").await;
@@ -375,7 +394,7 @@ async fn forwards_a_loopback_port_to_a_selected_instance() {
     let mut setup = setup("forward").await;
     // A second instance of the network, a proxy, reaches the first through a selector.
     let proxy_bridge = Arc::new(Bridge::default());
-    let proxy = start_connector(proxy_bridge, &setup.scratch, "velocity", setup.relay.as_ref().unwrap(), &setup.directory).await;
+    let proxy = start_connector(proxy_bridge, &setup.scratch, "velocity", setup.relay.as_ref().unwrap(), setup.directory.clone()).await;
     {
         let mut recorded = setup.directory.write().unwrap();
         recorded

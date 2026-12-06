@@ -48,12 +48,12 @@ impl InstanceExt for Instance {
     }
 }
 
-/// Picks the instance a new player goes to: one that takes players, the one with the most free slots.
-pub fn pick(instances: &[Instance]) -> Option<&Instance> {
-    instances
-        .iter()
-        .filter(|instance| instance.takes_players())
-        .max_by_key(|instance| instance.free())
+/// The instances a new player may go to, in the order they are tried: those that take players, the one with the
+/// most free slots first.
+pub fn candidates(instances: &[Instance]) -> Vec<&Instance> {
+    let mut candidates: Vec<_> = instances.iter().filter(|instance| instance.takes_players()).collect();
+    candidates.sort_by_key(|instance| std::cmp::Reverse(instance.free()));
+    candidates
 }
 
 fn no_peers() -> Peers {
@@ -167,16 +167,17 @@ mod tests {
     }
 
     #[test]
-    fn picks_the_one_with_most_room() {
+    fn tries_the_one_with_most_room_first() {
+        let first = |instances: &[Instance]| candidates(instances).iter().map(|i| i.id[..1].to_string()).collect::<Vec<_>>();
         let instances = [
             instance("a", true, 9, 10),
             instance("b", false, 0, 10),
             instance("c", true, 2, 10),
             instance("d", true, 10, 10),
         ];
-        assert_eq!(pick(&instances).map(|i| &i.id[..1]), Some("c"));
-        assert_eq!(pick(&instances[..2]).map(|i| &i.id[..1]), Some("a"));
-        assert_eq!(pick(&instances[1..2]), None);
-        assert_eq!(pick(&[instance("e", true, 50, 0), instance("f", true, 0, 100)]).map(|i| &i.id[..1]), Some("e"));
+        assert_eq!(first(&instances), ["c", "a"]);
+        assert_eq!(first(&instances[..2]), ["a"]);
+        assert!(first(&instances[1..2]).is_empty());
+        assert_eq!(first(&[instance("e", true, 50, 0), instance("f", true, 0, 100)]), ["e", "f"]);
     }
 }

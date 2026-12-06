@@ -42,6 +42,13 @@ pub fn tls() -> Arc<rustls::ClientConfig> {
 /// fails with this, and the caller's warning names it, instead of holding the player for good.
 pub const TIMEOUT: Duration = Duration::from_secs(5);
 
+/// How long a whole request to the registry may take, answer included: one that trickles its answer a byte at a
+/// time, each within [`TIMEOUT`], fails with this instead.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long downloading a bundle may take, which can be megabytes over a slow link. No player waits on it.
+const BUNDLE_TIMEOUT: Duration = Duration::from_secs(300);
+
 /// The HTTP client for the registry.
 pub fn http() -> reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
@@ -51,6 +58,7 @@ pub fn http() -> reqwest::Client {
                 .tls_backend_preconfigured(Arc::unwrap_or_clone(tls()))
                 .connect_timeout(TIMEOUT)
                 .read_timeout(TIMEOUT)
+                .timeout(REQUEST_TIMEOUT)
                 .build()
                 .expect("the registry's HTTP client")
         })
@@ -126,7 +134,7 @@ impl InstanceClient {
 
     /// A bundle of a revision assigned in this instance's network, by its digest (`GET /v1/bundles/:digest`).
     pub async fn bundle(&self, digest: &str) -> Result<Vec<u8>> {
-        let mut request = self.http.get(url(&self.base, &format!("v1/bundles/{digest}"), &[])?);
+        let mut request = self.http.get(url(&self.base, &format!("v1/bundles/{digest}"), &[])?).timeout(BUNDLE_TIMEOUT);
         for (name, value) in proof(&self.key) {
             request = request.header(name, value);
         }
@@ -247,6 +255,30 @@ mod tests {
         // Takes the request and says nothing, as a registry that hangs.
         let (_stream, _) = listener.accept().await.unwrap();
         let failed = tokio::time::timeout(super::TIMEOUT + Duration::from_secs(2), asking).await;
+        assert!(failed.expect("still waiting on the registry").unwrap().is_err());
+    }
+
+    #[tokio::test]
+    async fn gives_up_on_a_registry_that_trickles_its_answer() {
+        use tokio::io::AsyncWriteExt;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1/route", listener.local_addr().unwrap());
+        let asking = tokio::spawn(async move { super::read::<serde_json::Value>(super::http().get(url), "a route").await.map(|_| ()) });
+        let (mut stream, _) = listener.accept().await.unwrap();
+        // Answers, but a byte a second: each read is well within TIMEOUT, the whole never ends.
+        let trickling = tokio::spawn(async move {
+            let mut request = vec![0; 1024];
+            let _ = stream.read(&mut request).await;
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 100000\r\n\r\n[")
+                .await
+                .unwrap();
+            while stream.write_all(b" ").await.is_ok() {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        });
+        let failed = tokio::time::timeout(super::REQUEST_TIMEOUT + Duration::from_secs(2), asking).await;
+        trickling.abort();
         assert!(failed.expect("still waiting on the registry").unwrap().is_err());
     }
 }
