@@ -14,11 +14,15 @@ import { defaultServer } from "@minekube/cli/dev";
 import { rcon } from "@minekube/cli/rcon";
 import { readProperties } from "@minekube/cli/server";
 import { expect, test } from "bun:test";
-import { Console, Effect, FileSystem, Layer, Path, Schedule, Schema } from "effect";
+import { Array, Console, Effect, FileSystem, Layer, Path, Schedule, Schema, String } from "effect";
 import * as Png from "../src/Png.ts";
 import * as World from "../src/World.ts";
 import { client, daemon } from "./client.ts";
 import { browserFrame, compare, encode, hasChrome } from "./frames.ts";
+import { Report } from "./scene/report.ts";
+
+const json = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const decodeReport = Schema.decodeEffect(Schema.fromJsonString(Report));
 
 /** Still, silent, unhurt and facing the camera (north): the same picture every time. */
 const still = "Tags:[\"view_test\"],NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,Rotation:[180f,0f]";
@@ -39,12 +43,12 @@ const scene = [
   // On a leash, tied to a fence.
   "setblock 49 -60 51 minecraft:oak_fence",
   `summon minecraft:pig 50.5 -60 52.5 {${still},leash:[I;49,-60,51]}`,
-  `summon minecraft:zombie 52.5 -60 52.5 {${still},equipment:{mainhand:{id:"minecraft:iron_sword",count:1,components:{"minecraft:enchantment_glint_override":true}},${[
+  `summon minecraft:zombie 52.5 -60 52.5 {${still},equipment:{mainhand:{id:"minecraft:iron_sword",count:1,components:{"minecraft:enchantment_glint_override":true}},${Array.join([
     armor("head", "iron_helmet"),
     armor("chest", "diamond_chestplate", `,components:{"minecraft:enchantment_glint_override":true}`),
     armor("legs", "leather_leggings", `,components:{"minecraft:dyed_color":11546150}`),
     armor("feet", "golden_boots"),
-  ].join(",")}}}`,
+  ], ",")}}}`,
   `summon minecraft:armor_stand 54.5 -60 52.5 {${still},ShowArms:1b}`,
   `summon minecraft:villager 56.5 -60 52.5 {${still},VillagerData:{type:"minecraft:plains",profession:"minecraft:farmer",level:2}}`,
   "setblock 58 -60 52 minecraft:chest[facing=north]",
@@ -76,8 +80,9 @@ test.skipIf(!hasChrome)("the browser draws the client's entities from its stream
     const { directory, oracle, ready } = yield* client("Entities", ["camera/camera.ts", "test/oracle/scene.ts"]);
     yield* fs.remove(path.join(oracle, "scene.json"), { force: true });
     yield* fs.remove(path.join(oracle, "scene-request.json"), { force: true });
-    yield* send("list").pipe(Effect.filterOrFail((list) => list.includes("Entities")), Effect.retry({ times: 240, schedule: Schedule.spaced("1 second") }));
-    const time = Number(/is at (\d+)/.exec(yield* send("time query day"))?.[1] ?? "1000");
+    yield* send("list").pipe(Effect.filterOrFail((list) => String.includes(list, "Entities")), Effect.retry({ times: 240, schedule: Schedule.spaced("1 second") }));
+    const day = yield* send("time query day");
+    const time = Number(/is at (\d+)/.exec(day)?.[1] ?? "1000");
     yield* Effect.addFinalizer(() => Effect.ignore(send(`time set ${time}`)));
     const clear = Effect.gen(function* () {
       yield* send("kill @e[tag=view_test]");
@@ -91,7 +96,9 @@ test.skipIf(!hasChrome)("the browser draws the client's entities from its stream
     });
     yield* Effect.addFinalizer(() => Effect.ignore(clear));
     // A zombie needs a difficulty other than peaceful.
-    const difficulty = /The difficulty is (\w+)/.exec(yield* send("difficulty"))?.[1]?.toLowerCase() ?? "easy";
+    const was = yield* send("difficulty");
+    const named = /The difficulty is (\w+)/.exec(was)?.[1];
+    const difficulty = named === undefined ? "easy" : String.toLowerCase(named);
     yield* Effect.addFinalizer(() => Effect.ignore(send(`difficulty ${difficulty}`)));
     if (difficulty === "peaceful") yield* send("difficulty easy");
     yield* send("gamemode spectator Entities");
@@ -114,15 +121,18 @@ test.skipIf(!hasChrome)("the browser draws the client's entities from its stream
     yield* Effect.sleep("1500 millis");
     yield* send("tick freeze");
     yield* Effect.sleep("1 second");
-    yield* fs.writeFileString(path.join(oracle, "scene-request.json"), JSON.stringify({ blocks: [] }));
+    const request = yield* json({ blocks: [] });
+    yield* fs.writeFileString(path.join(oracle, "scene-request.json"), request);
     yield* ready("scene.json", "2 minutes");
     yield* send("tick unfreeze");
-    const report = JSON.parse(yield* fs.readFileString(path.join(oracle, "scene.json")));
-    const screenshot = yield* Png.decode(yield* fs.readFile(path.join(directory, "screenshots/scene.png")));
+    const reported = yield* fs.readFileString(path.join(oracle, "scene.json"));
+    const report = yield* decodeReport(reported);
+    const png = yield* fs.readFile(path.join(directory, "screenshots/scene.png"));
+    const screenshot = yield* Png.decode(png);
 
     // The stream, once the camera sent every section in view: no new section for three seconds.
     const file = path.join(directory, "minekube/world/stream.ndjson");
-    const sections = Effect.map(fs.readFileString(file), (text) => text.split("\n").filter((line) => line.startsWith(`{"_tag":"Section"`)).length);
+    const sections = Effect.map(fs.readFileString(file), (text) => Array.filter(String.split(text, "\n"), (line) => String.startsWith(line, `{"_tag":"Section"`)).length);
     let last = -1;
     yield* Effect.gen(function* () {
       const now = yield* sections;
@@ -131,19 +141,21 @@ test.skipIf(!hasChrome)("the browser draws the client's entities from its stream
       if (!settled) return yield* Effect.fail("still sending");
     }).pipe(Effect.retry(Schedule.spaced("3 seconds")), Effect.timeout("2 minutes"));
     const stream = yield* fs.readFileString(file);
-    const lines = stream.split("\n");
+    const lines = String.split(stream, "\n");
     const decodeModels = Schema.decodeEffect(Schema.fromJsonString(World.Models));
-    const models = yield* Effect.forEach(lines.filter((line) => line.startsWith(`{"_tag":"Models"`)), (line) => decodeModels(line));
-    yield* Console.log(`stream: ${(stream.length / 1e6).toFixed(1)} MB, ${models.reduce((sum, frame) => sum + frame.models.length, 0)} models, render types ${models.flatMap((frame) => frame.renderTypes.map((type) => `${type.name} ${type.texture}`)).join(", ")}`);
+    const models = yield* Effect.forEach(Array.filter(lines, (line) => String.startsWith(line, `{"_tag":"Models"`)), (line) => decodeModels(line), { concurrency: 1 });
+    const count = Array.reduce(models, 0, (sum, frame) => sum + frame.models.length);
+    const renderTypes = Array.flatMap(models, (frame) => Array.map(frame.renderTypes, (type) => `${type.name} ${type.texture}`));
+    yield* Console.log(`stream: ${(stream.length / 1e6).toFixed(1)} MB, ${count} models, render types ${Array.join(renderTypes, ", ")}`);
 
     const out = `${import.meta.dir}/../../../.dev/view`;
     yield* fs.makeDirectory(`${out}/entities`, { recursive: true });
-    yield* fs.writeFileString(`${out}/entities/scene.json`, JSON.stringify(report));
+    yield* fs.writeFileString(`${out}/entities/scene.json`, reported);
     yield* fs.writeFileString(`${out}/entities/stream.ndjson`, stream);
     yield* fs.copyFile(path.join(directory, "screenshots/scene.png"), `${out}/entities/client.png`);
     const frame = (draw: { readonly terrain: boolean; readonly entities: boolean }) =>
       browserFrame(`${import.meta.dir}/terrain/page.ts`, report.window, {
-        "/scene.json": () => Response.json(report),
+        "/scene.json": () => new Response(reported, { headers: { "content-type": "application/json" } }),
         "/stream.ndjson": () => new Response(stream),
         "/draw.json": () => Response.json(draw),
       });

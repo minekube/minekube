@@ -1,5 +1,5 @@
 import { Client, Jvm, make } from "@minekube/client";
-import { Effect, Schedule, Schema } from "effect";
+import { Array, Clock, Effect, Schedule, Schema } from "effect";
 import { lights } from "../../camera/entities.ts";
 import { clouds, sky } from "../../camera/sky.ts";
 
@@ -47,7 +47,8 @@ export default make(Effect.gen(function* () {
 
   const asked = yield* Effect.gen(function* () {
     if (!Files.exists(request)) return yield* Effect.fail("no request yet");
-    return yield* Schema.decodeEffect(Request)(String(yield* Jvm.attempt(Files, (files) => files.readString(request))));
+    const text = yield* Jvm.attempt(Files, (files) => files.readString(request));
+    return yield* Schema.decodeEffect(Request)(globalThis.String(text));
   }).pipe(Effect.retry(Schedule.spaced("500 millis")), Effect.orDie);
   options.cloudStatus().set(CloudStatus.valueOf(asked.clouds ?? "OFF"));
 
@@ -67,25 +68,22 @@ export default make(Effect.gen(function* () {
   const lighting = level.cardinalLighting();
   const window = minecraft.getWindow();
   const colors = minecraft.getBlockColors();
-  const blocks = asked.blocks.map(({ x, y, z }) => {
+  const blocks = Array.map(asked.blocks, ({ x, y, z }) => {
     const pos = new BlockPos(x, y, z);
     const blockState = level.getBlockState(pos);
     const tints = colors.getTintSources(blockState);
     const light: Record<string, number> = { self: LightCoordsUtil.getLightCoords(level, pos) };
     for (const direction of Direction.values()) {
       const packed = LightCoordsUtil.getLightCoords(level, pos.relative(direction));
-      light[String(direction.getSerializedName())] = packed;
+      light[globalThis.String(direction.getSerializedName())] = packed;
     }
-    return {
-      x, y, z,
-      state: String(blockState),
-      tints: Array.from({ length: tints.size() }, (_, index) => tints.get(index).colorInWorld(blockState, level, pos)),
-      light,
-    };
+    const colored: Array<number> = [];
+    for (let index = 0; index < tints.size(); index++) colored.push(tints.get(index).colorInWorld(blockState, level, pos));
+    return { x, y, z, state: globalThis.String(blockState), tints: colored, light };
   });
 
   // The client's clock when it drew the screenshot, to pose entities from the stream as they were.
-  const time = Date.now();
+  const time = yield* Clock.currentTimeMillis;
   yield* Effect.callback<void>((resume) => {
     Screenshot.grab(minecraft.gameDirectory, "scene.png", minecraft.gameRenderer.mainRenderTarget(), 1, () => resume(Effect.void));
   });
@@ -129,7 +127,8 @@ export default make(Effect.gen(function* () {
     blocks,
   };
   const temporary = directory.resolve("scene.json.tmp");
-  yield* Jvm.attempt(Files, (files) => files.writeString(temporary, JSON.stringify(scene)));
+  const json = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(scene).pipe(Effect.orDie);
+  yield* Jvm.attempt(Files, (files) => files.writeString(temporary, json));
   yield* Jvm.attempt(Files, (files) => files.deleteIfExists(directory.resolve("scene.json")));
   yield* Jvm.attempt(Files, (files) => files.move(temporary, directory.resolve("scene.json")));
 }));

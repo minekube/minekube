@@ -5,7 +5,7 @@
 // dev server and Java 25.
 import { BunServices } from "@effect/platform-bun";
 import { expect, test } from "bun:test";
-import { Effect, FileSystem, Layer, Path, Schema } from "effect";
+import { Array, Effect, Equal, FileSystem, Layer, Path, pipe, Record, Schema, String } from "effect";
 import * as BlockState from "../src/BlockState.ts";
 import * as Png from "../src/Png.ts";
 import * as Sprite from "../src/Sprite.ts";
@@ -51,7 +51,8 @@ const oracle = Effect.scoped(Effect.gen(function* () {
   yield* ready("blocks.ndjson");
   const lines = <A>(name: string, schema: Schema.Codec<A, unknown>) => {
     const decode = Schema.decodeEffect(Schema.fromJsonString(schema));
-    return fs.readFileString(path.join(oracle, name)).pipe(Effect.flatMap((text) => Effect.forEach(text.split("\n").filter((line) => line !== ""), (line) => decode(line))));
+    return fs.readFileString(path.join(oracle, name)).pipe(Effect.flatMap((text) =>
+      Effect.forEach(Array.filter(String.split(text, "\n"), (line) => line !== ""), (line) => decode(line), { concurrency: 1 })));
   };
   return { states: yield* lines("blocks.ndjson", OracleState), sprites: yield* lines("sprites.ndjson", OracleSprite) };
 }));
@@ -64,10 +65,12 @@ const checksum = (image: Png.Image) => {
 };
 
 const close = (a: ReadonlyArray<number>, b: ArrayLike<number>, tolerance: number) =>
-  a.length === b.length && a.every((value, index) => Math.abs(value - b[index]) <= tolerance);
+  a.length === b.length && Array.every(a, (value, index) => Math.abs(value - b[index]) <= tolerance);
+
+const json = (value: unknown) => Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(value).pipe(Effect.orDie);
 
 /** Why `ours` differs from the client's quads of one side, or undefined when they match. */
-const differs = (theirs: ReadonlyArray<OracleQuad>, ours: ReadonlyArray<Model.Quad>, sprites: ReadonlyMap<string, Sprite.Contents>): string | undefined => {
+const differs = (theirs: ReadonlyArray<OracleQuad>, ours: ReadonlyArray<Model.Quad>, sprites: ReadonlyMap<string, Sprite.Contents>) => Effect.gen(function* () {
   if (theirs.length !== ours.length) return `${ours.length} quads, the client has ${theirs.length}`;
   for (let index = 0; index < theirs.length; index++) {
     const t = theirs[index], o = ours[index];
@@ -83,13 +86,15 @@ const differs = (theirs: ReadonlyArray<OracleQuad>, ours: ReadonlyArray<Model.Qu
       ["lightEmission", t.lightEmission === o.lightEmission],
       ["layer", sprite === undefined || t.layer === Sprite.layer(sprite, o.uvRect, o.material.forceTranslucent)],
     ];
-    const failed = checks.filter(([, ok]) => !ok).map(([name]) => name);
+    const failed = Array.map(Array.filter(checks, ([, ok]) => !ok), ([name]) => name);
     if (failed.length > 0) {
-      return `quad ${index} differs in ${failed.join(", ")}: client ${JSON.stringify(t)}, ours ${JSON.stringify({ ...o, positions: [...o.positions], uvs: [...o.uvs] })}`;
+      const client = yield* json(t);
+      const mine = yield* json({ ...o, positions: [...o.positions], uvs: [...o.uvs] });
+      return `quad ${index} differs in ${Array.join(failed, ", ")}: client ${client}, ours ${mine}`;
     }
   }
   return undefined;
-};
+});
 
 test("every block texture and every block state come out as in the client", () =>
   Effect.runPromise(Effect.gen(function* () {
@@ -98,7 +103,10 @@ test("every block texture and every block state come out as in the client", () =
 
     // Sprites: decoded pixels, frame size, transparency, animation frames and every mip level.
     const sprites = new Map<string, Sprite.Contents>();
-    for (const [id, sprite] of assets.sprites) sprites.set(id, Sprite.contents(id, yield* Png.decode(sprite.png), sprite.mcmeta));
+    for (const [id, sprite] of assets.sprites) {
+      const image = yield* Png.decode(sprite.png);
+      sprites.set(id, Sprite.contents(id, image, sprite.mcmeta));
+    }
     const spriteMismatches: Array<string> = [];
     for (const theirs of theirSprites) {
       const ours = sprites.get(theirs.sprite);
@@ -106,19 +114,19 @@ test("every block texture and every block state come out as in the client", () =
         spriteMismatches.push(`${theirs.sprite}: missing`);
         continue;
       }
-      const ourFrames = ours.animation === undefined ? undefined : [...new Set(ours.animation.frames.map((frame) => frame.index))];
+      const ourFrames = ours.animation === undefined ? undefined : [...new Set(Array.map(ours.animation.frames, (frame) => frame.index))];
       const checks: Array<[string, boolean]> = [
         ["pixels", checksum(ours.image) === theirs.original],
         ["size", ours.width === theirs.width && ours.height === theirs.height],
         ["transparency", ours.transparency.transparent === theirs.transparent && ours.transparency.translucent === theirs.translucent],
-        ["frames", ourFrames === undefined || JSON.stringify(ourFrames) === JSON.stringify(theirs.frames)],
-        ...Sprite.mipmaps(ours, 4).map((level, index): [string, boolean] => [`mip ${index}`, checksum(level) === theirs.mips[index]]),
+        ["frames", ourFrames === undefined || Equal.equals(ourFrames, theirs.frames)],
+        ...Array.map(Sprite.mipmaps(ours, 4), (level, index): [string, boolean] => [`mip ${index}`, checksum(level) === theirs.mips[index]]),
       ];
-      const failed = checks.filter(([, ok]) => !ok).map(([name]) => name);
-      if (failed.length > 0) spriteMismatches.push(`${theirs.sprite} (${ours.mipmapStrategy}, ${ours.image.width}x${ours.image.height}): ${failed.join(", ")}`);
+      const failed = Array.map(Array.filter(checks, ([, ok]) => !ok), ([name]) => name);
+      if (failed.length > 0) spriteMismatches.push(`${theirs.sprite} (${ours.mipmapStrategy}, ${ours.image.width}x${ours.image.height}): ${Array.join(failed, ", ")}`);
     }
-    console.log(`compared ${theirSprites.length} block textures with the client, ${spriteMismatches.length} differ`);
-    for (const mismatch of spriteMismatches.slice(0, 15)) console.log(`  ${mismatch}`);
+    yield* Effect.log(`compared ${theirSprites.length} block textures with the client, ${spriteMismatches.length} differ`);
+    for (const mismatch of spriteMismatches.slice(0, 15)) yield* Effect.log(`  ${mismatch}`);
     const cache = new Map<string, Model.BakedModel>();
     const bake = (variant: BlockState.Variant) => {
       const key = `${variant.model} ${variant.x} ${variant.y} ${variant.z} ${variant.uvlock}`;
@@ -132,34 +140,41 @@ test("every block texture and every block state come out as in the client", () =
       const definition = assets.blockstates.get(state.block);
       if (definition === undefined) continue; // drawn by code (air, chests, signs' text): no block model
       compared++;
-      const label = `${state.block}[${Object.entries(state.properties).map(([k, v]) => `${k}=${v}`).join(",")}]`;
+      const label = `${state.block}[${Array.join(Array.map(Record.toEntries(state.properties), ([k, v]) => `${k}=${v}`), ",")}]`;
       const parts = BlockState.parts(definition, state.properties);
       if (parts.length !== state.parts.length) {
         mismatches.push(`${label}: ${parts.length} parts, the client has ${state.parts.length}`);
         continue;
       }
-      parts.forEach((part, index) => {
-        const theirs = state.parts[index];
+      for (let index = 0; index < parts.length; index++) {
+        const part = parts[index], theirs = state.parts[index];
         // A weighted part: the client picked one variant; one of ours must match it.
-        const reasons = part.map((variant) => {
+        const reasons: Array<string | undefined> = [];
+        for (const variant of part) {
           const baked = bake(variant);
-          if (baked.ambientOcclusion !== theirs.ambientOcclusion) return "ambient occlusion differs";
-          for (const side of ["none", ...Model.directions]) {
-            const reason = differs(theirs.faces[side] ?? [], baked.quads.filter((quad) => (quad.cullface ?? "none") === side), sprites);
-            if (reason !== undefined) return `${side}: ${reason}`;
+          let reason: string | undefined;
+          if (baked.ambientOcclusion !== theirs.ambientOcclusion) reason = "ambient occlusion differs";
+          else {
+            for (const side of ["none", ...Model.directions]) {
+              const why = yield* differs(theirs.faces[side] ?? [], Array.filter(baked.quads, (quad) => (quad.cullface ?? "none") === side), sprites);
+              if (why !== undefined) {
+                reason = `${side}: ${why}`;
+                break;
+              }
+            }
           }
-          return undefined;
-        });
-        if (!reasons.includes(undefined)) mismatches.push(`${label} part ${index} (${part.map((v) => v.model).join(" | ")}): ${reasons[0]}`);
-      });
+          reasons.push(reason);
+        }
+        if (!reasons.includes(undefined)) mismatches.push(`${label} part ${index} (${Array.join(Array.map(part, (v) => v.model), " | ")}): ${reasons[0]}`);
+      }
     }
-    console.log(`compared ${compared} of ${states.length} block states with the client, ${mismatches.length} differ`);
+    yield* Effect.log(`compared ${compared} of ${states.length} block states with the client, ${mismatches.length} differ`);
     const kinds = new Map<string, number>();
     for (const mismatch of mismatches) {
-      const kind = mismatch.replace(/^[a-z_]+\[[^\]]*\] /, "").replace(/: client .*$/, "").replace(/\(.*?\)/, "");
+      const kind = pipe(mismatch, String.replace(/^[a-z_]+\[[^\]]*\] /, ""), String.replace(/: client .*$/, ""), String.replace(/\(.*?\)/, ""));
       kinds.set(kind, (kinds.get(kind) ?? 0) + 1);
     }
-    for (const [kind, count] of [...kinds].sort((a, b) => b[1] - a[1]).slice(0, 15)) console.log(`${count}x ${kind}`);
+    for (const [kind, count] of [...kinds].sort((a, b) => b[1] - a[1]).slice(0, 15)) yield* Effect.log(`${count}x ${kind}`);
     expect(spriteMismatches.slice(0, 20)).toEqual([]);
     expect(mismatches.slice(0, 20)).toEqual([]);
     expect(theirSprites.length).toBeGreaterThan(1000);

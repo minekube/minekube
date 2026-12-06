@@ -8,7 +8,7 @@ import { defaultServer } from "@minekube/cli/dev";
 import { rcon } from "@minekube/cli/rcon";
 import { readProperties } from "@minekube/cli/server";
 import { expect, test } from "bun:test";
-import { Effect, Layer, Queue, Schedule, Schema, Stream } from "effect";
+import { Array, Effect, Layer, Option, Queue, Schedule, Schema, Stream, String } from "effect";
 import * as World from "../src/World.ts";
 import { client, daemon } from "./client.ts";
 
@@ -25,14 +25,14 @@ test("the world stream shows the client's blocks, faces, light and tints, and fo
     const properties = yield* readProperties(server);
     const send = (line: string) => rcon({ host: "127.0.0.1", port: Number(properties.get("rcon.port")), password: properties.get("rcon.password") ?? "" }, line);
     const { api } = yield* client("Stream", "camera/camera.ts");
-    yield* send("list").pipe(Effect.filterOrFail((list) => list.includes("Stream")), Effect.retry({ times: 240, schedule: Schedule.spaced("1 second") }));
+    yield* send("list").pipe(Effect.filterOrFail((list) => String.includes(list, "Stream")), Effect.retry({ times: 240, schedule: Schedule.spaced("1 second") }));
     yield* send("gamemode spectator Stream");
     yield* send(`tp Stream 4.5 ${y + 2} ${z - 4}.5 0 20`);
     const place = (x: number, at: number, block: string) =>
       Effect.gen(function* () {
         yield* Effect.addFinalizer(() => Effect.ignore(send(`setblock ${x} ${at} ${z} minecraft:air`)));
         const reply = yield* send(`setblock ${x} ${at} ${z} minecraft:${block}`);
-        if (!reply.includes("Changed")) return yield* Effect.die(new Error(`${block}: ${reply}`));
+        if (!String.includes(reply, "Changed")) return yield* Effect.die(new Error(`${block}: ${reply}`));
       });
     for (const [x, block] of blocks) yield* place(x, y, block);
 
@@ -62,7 +62,7 @@ test("the world stream shows the client's blocks, faces, light and tints, and fo
         }
       }).pipe(Effect.timeout("3 minutes"));
     const name = (section: World.Section, at: number) => states[World.at(section.blocks, at, 2)]?.state ?? "";
-    const placed = (section: World.Section) => blocks.every(([x, block]) => name(section, index(x)).startsWith(`Block{minecraft:${block}}`));
+    const placed = (section: World.Section) => Array.every(blocks, ([x, block]) => String.startsWith(name(section, index(x)), `Block{minecraft:${block}}`));
 
     // The client places the blocks, then works out their light: wait for both.
     const lit = (section: World.Section) => (World.at(section.light, index(9)) & 15) === 14;
@@ -76,10 +76,10 @@ test("the world stream shows the client's blocks, faces, light and tints, and fo
     // Full sky light above the blocks; glowstone gives block light 15 next to itself.
     expect(World.at(first.light, index(0, y + 1)) >> 4).toBe(15);
     expect(World.at(first.light, index(9)) & 15).toBe(14);
-    const glowstone = states.find((facts) => facts.state === "Block{minecraft:glowstone}");
+    const glowstone = Option.getOrUndefined(Array.findFirst(states, (facts) => facts.state === "Block{minecraft:glowstone}"));
     expect(glowstone?.lightEmission).toBe(15);
     // Grass takes its color from the biome, as the client works it out.
-    const tint = first.tints.find(([at]) => at === index(6));
+    const tint = Option.getOrUndefined(Array.findFirst(first.tints, ([at]) => at === index(6)));
     expect(tint?.length).toBeGreaterThan(1);
 
     // A block placed on the stone: the stream sends the section again, without the stone's top face.

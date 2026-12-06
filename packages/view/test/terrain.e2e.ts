@@ -10,10 +10,14 @@ import { defaultServer } from "@minekube/cli/dev";
 import { rcon } from "@minekube/cli/rcon";
 import { readProperties } from "@minekube/cli/server";
 import { expect, test } from "bun:test";
-import { Console, Effect, FileSystem, Layer, Path, Schedule } from "effect";
+import { Array, Console, Effect, FileSystem, Layer, Path, Schedule, Schema, String } from "effect";
 import * as Png from "../src/Png.ts";
 import { client, daemon } from "./client.ts";
 import { browserFrame, compare, encode, hasChrome } from "./frames.ts";
+import { Report } from "./scene/report.ts";
+
+const json = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const decodeReport = Schema.decodeEffect(Schema.fromJsonString(Report));
 
 /**
  * On the grass (y -61) south of spawn: a wall with an overhang, stairs, glass, light, a log, leaves;
@@ -48,14 +52,17 @@ test.skipIf(!hasChrome)("the browser draws the client's world from its stream", 
     const { directory, oracle, ready } = yield* client("Terrain", ["camera/camera.ts", "test/oracle/scene.ts"]);
     yield* fs.remove(path.join(oracle, "scene.json"), { force: true });
     yield* fs.remove(path.join(oracle, "scene-request.json"), { force: true });
-    yield* send("list").pipe(Effect.filterOrFail((list) => list.includes("Terrain")), Effect.retry({ times: 240, schedule: Schedule.spaced("1 second") }));
-    const time = Number(/is at (\d+)/.exec(yield* send("time query day"))?.[1] ?? "1000");
+    yield* send("list").pipe(Effect.filterOrFail((list) => String.includes(list, "Terrain")), Effect.retry({ times: 240, schedule: Schedule.spaced("1 second") }));
+    const day = yield* send("time query day");
+    const time = Number(/is at (\d+)/.exec(day)?.[1] ?? "1000");
     yield* Effect.addFinalizer(() => Effect.ignore(send(`time set ${time}`)));
     yield* Effect.addFinalizer(() => Effect.ignore(send("fill 17 -60 22 28 -58 31 minecraft:air")));
     yield* Effect.addFinalizer(() => Effect.ignore(send("fill 24 -61 23 27 -61 24 minecraft:grass_block")));
     yield* Effect.addFinalizer(() => Effect.ignore(send("tick unfreeze")));
     // No monsters in the picture: the browser draws no entities yet.
-    const difficulty = /The difficulty is (\w+)/.exec(yield* send("difficulty"))?.[1]?.toLowerCase() ?? "easy";
+    const was = yield* send("difficulty");
+    const named = /The difficulty is (\w+)/.exec(was)?.[1];
+    const difficulty = named === undefined ? "easy" : String.toLowerCase(named);
     yield* Effect.addFinalizer(() => Effect.ignore(send(`difficulty ${difficulty}`)));
     yield* send("difficulty peaceful");
     yield* send("gamemode spectator Terrain");
@@ -70,15 +77,18 @@ test.skipIf(!hasChrome)("the browser draws the client's world from its stream", 
     yield* Effect.sleep("3 seconds");
     yield* send("tick freeze");
     yield* Effect.sleep("1 second");
-    yield* fs.writeFileString(path.join(oracle, "scene-request.json"), JSON.stringify({ blocks: [] }));
+    const request = yield* json({ blocks: [] });
+    yield* fs.writeFileString(path.join(oracle, "scene-request.json"), request);
     yield* ready("scene.json", "2 minutes");
     yield* send("tick unfreeze");
-    const report = JSON.parse(yield* fs.readFileString(path.join(oracle, "scene.json")));
-    const screenshot = yield* Png.decode(yield* fs.readFile(path.join(directory, "screenshots/scene.png")));
+    const reported = yield* fs.readFileString(path.join(oracle, "scene.json"));
+    const report = yield* decodeReport(reported);
+    const png = yield* fs.readFile(path.join(directory, "screenshots/scene.png"));
+    const screenshot = yield* Png.decode(png);
 
     // The stream, once the camera sent every section in view: no new section for three seconds.
     const file = path.join(directory, "minekube/world/stream.ndjson");
-    const sections = Effect.map(fs.readFileString(file), (text) => text.split("\n").filter((line) => line.startsWith(`{"_tag":"Section"`)).length);
+    const sections = Effect.map(fs.readFileString(file), (text) => Array.filter(String.split(text, "\n"), (line) => String.startsWith(line, `{"_tag":"Section"`)).length);
     let last = -1;
     yield* Effect.gen(function* () {
       const now = yield* sections;
@@ -92,11 +102,11 @@ test.skipIf(!hasChrome)("the browser draws the client's world from its stream", 
     // What the browser draws from, to look at again without a client.
     const out = `${import.meta.dir}/../../../.dev/view`;
     yield* fs.makeDirectory(`${out}/terrain`, { recursive: true });
-    yield* fs.writeFileString(`${out}/terrain/scene.json`, JSON.stringify(report));
+    yield* fs.writeFileString(`${out}/terrain/scene.json`, reported);
     yield* fs.writeFileString(`${out}/terrain/stream.ndjson`, stream);
     yield* fs.copyFile(path.join(directory, "screenshots/scene.png"), `${out}/terrain/client.png`);
     const ours = yield* browserFrame(`${import.meta.dir}/terrain/page.ts`, report.window, {
-      "/scene.json": () => Response.json(report),
+      "/scene.json": () => new Response(reported, { headers: { "content-type": "application/json" } }),
       "/stream.ndjson": () => new Response(stream),
     });
     expect([ours.width, ours.height]).toEqual([screenshot.width, screenshot.height]);

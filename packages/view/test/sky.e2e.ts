@@ -11,10 +11,14 @@ import { defaultServer } from "@minekube/cli/dev";
 import { rcon } from "@minekube/cli/rcon";
 import { readProperties } from "@minekube/cli/server";
 import { expect, test } from "bun:test";
-import { Console, type Duration, Effect, FileSystem, Layer, Path, Schedule } from "effect";
+import { Array, Console, type Duration, Effect, FileSystem, Layer, Path, Schedule, Schema, String } from "effect";
 import * as Png from "../src/Png.ts";
 import { client, daemon } from "./client.ts";
 import { browserFrame, compare, encode, hasChrome } from "./frames.ts";
+import { Report } from "./scene/report.ts";
+
+const json = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const decodeReport = Schema.decodeEffect(Schema.fromJsonString(Report));
 
 interface Shot {
   readonly name: string;
@@ -52,18 +56,19 @@ const shoot = ({ name, time, place, clouds = "OFF", weather = "clear", setup = [
     yield* send("list").pipe(Effect.filterOrFail((list) => /\bSky\b/.test(list)), Effect.retry({ times: 240, schedule: Schedule.spaced("1 second") }));
     // The clock of the dimension: the End has its own, which places its flashes.
     const clock = (line: string) => `execute in ${dimension} run time ${line}`;
-    const before = /is at (\d+)/.exec(yield* send(clock("query time")))?.[1];
+    const now = yield* send(clock("query time"));
+    const before = /is at (\d+)/.exec(now)?.[1];
     if (before !== undefined) yield* Effect.addFinalizer(() => Effect.ignore(send(clock(`set ${before}`))));
     yield* Effect.addFinalizer(() => Effect.ignore(send("tick unfreeze")));
     yield* Effect.addFinalizer(() => Effect.ignore(send("weather clear")));
     // In the order given, before the ticks run again.
-    yield* Effect.addFinalizer(() => Effect.forEach(undo, (line) => Effect.ignore(send(line)), { discard: true }));
+    yield* Effect.addFinalizer(() => Effect.forEach(undo, (line) => Effect.ignore(send(line)), { concurrency: 1, discard: true }));
     for (const line of setup) yield* send(line);
     yield* send("gamemode spectator Sky");
     yield* send(`weather ${weather}`);
     yield* send(clock(`set ${time}`));
     const moved = yield* send(`execute in ${dimension} run tp Sky ${place}`);
-    if (!moved.startsWith("Teleported")) return yield* Effect.die(new Error(`tp Sky ${place} in ${dimension}: ${moved}`));
+    if (!String.startsWith(moved, "Teleported")) return yield* Effect.die(new Error(`tp Sky ${place} in ${dimension}: ${moved}`));
     // Rain sets in over five seconds.
     yield* Effect.sleep(settle ?? (weather === "clear" ? "3 seconds" : "8 seconds"));
     for (const line of moment) yield* send(line);
@@ -71,14 +76,17 @@ const shoot = ({ name, time, place, clouds = "OFF", weather = "clear", setup = [
     if (moment.length > 0) yield* Effect.sleep("250 millis");
     yield* send("tick freeze");
     yield* Effect.sleep("1 second");
-    yield* fs.writeFileString(path.join(oracle, "scene-request.json"), JSON.stringify({ blocks: [], clouds }));
+    const request = yield* json({ blocks: [], clouds });
+    yield* fs.writeFileString(path.join(oracle, "scene-request.json"), request);
     yield* ready("scene.json", "2 minutes");
-    const report = JSON.parse(yield* fs.readFileString(path.join(oracle, "scene.json")));
-    const screenshot = yield* Png.decode(yield* fs.readFile(path.join(directory, "screenshots/scene.png")));
+    const reported = yield* fs.readFileString(path.join(oracle, "scene.json"));
+    const report = yield* decodeReport(reported);
+    const png = yield* fs.readFile(path.join(directory, "screenshots/scene.png"));
+    const screenshot = yield* Png.decode(png);
 
     // The stream, once the camera sent every section in view: no new section for three seconds.
     const file = path.join(directory, "minekube/world/stream.ndjson");
-    const sections = Effect.map(fs.readFileString(file), (text) => text.split("\n").filter((line) => line.startsWith(`{"_tag":"Section"`)).length);
+    const sections = Effect.map(fs.readFileString(file), (text) => Array.filter(String.split(text, "\n"), (line) => String.startsWith(line, `{"_tag":"Section"`)).length);
     let last = -1;
     yield* Effect.gen(function* () {
       const now = yield* sections;
@@ -87,19 +95,21 @@ const shoot = ({ name, time, place, clouds = "OFF", weather = "clear", setup = [
       if (!settled) return yield* Effect.fail("still sending");
     }).pipe(Effect.retry(Schedule.spaced("3 seconds")), Effect.timeout("2 minutes"));
     const stream = yield* fs.readFileString(file);
-    yield* Console.log(`${name}: sky ${JSON.stringify(report.sky)}, clouds ${JSON.stringify(report.clouds)}`);
+    const skyJson = yield* json(report.sky);
+    const cloudsJson = yield* json(report.clouds);
+    yield* Console.log(`${name}: sky ${skyJson}, clouds ${cloudsJson}`);
     for (const tag of ["Weather", "Particles"]) {
-      const lines = stream.split("\n").filter((line) => line.startsWith(`{"_tag":"${tag}"`));
-      yield* Console.log(`${name}: ${lines.length} ${tag} frames, ${lines.reduce((sum, line) => sum + line.length, 0)} characters`);
+      const lines = Array.filter(String.split(stream, "\n"), (line) => String.startsWith(line, `{"_tag":"${tag}"`));
+      yield* Console.log(`${name}: ${lines.length} ${tag} frames, ${Array.reduce(lines, 0, (sum, line) => sum + line.length)} characters`);
     }
 
     const out = `${import.meta.dir}/../../../.dev/view`;
     yield* fs.makeDirectory(`${out}/${name}`, { recursive: true });
-    yield* fs.writeFileString(`${out}/${name}/scene.json`, JSON.stringify(report));
+    yield* fs.writeFileString(`${out}/${name}/scene.json`, reported);
     yield* fs.writeFileString(`${out}/${name}/stream.ndjson`, stream);
     yield* fs.writeFile(`${out}/${name}/client.png`, encode(screenshot));
     const ours = yield* browserFrame(`${import.meta.dir}/terrain/page.ts`, report.window, {
-      "/scene.json": () => Response.json(report),
+      "/scene.json": () => new Response(reported, { headers: { "content-type": "application/json" } }),
       "/stream.ndjson": () => new Response(stream),
     });
     expect([ours.width, ours.height]).toEqual([screenshot.width, screenshot.height]);
@@ -107,6 +117,7 @@ const shoot = ({ name, time, place, clouds = "OFF", weather = "clear", setup = [
     yield* fs.writeFile(`${out}/${name}-diff.png`, encode(comparison.sideBySide));
     yield* Console.log(`${name}: compared ${comparison.covered} pixels with the client: ${comparison.off} differ by more than 8 of 255, mean difference ${comparison.mean.toFixed(2)}`);
     return { report, ...comparison };
+    // oxlint-disable-next-line effecttsgo/strict-effect-provide -- each shot is a run of its own, with a client and daemon of its own: its entry point
   }).pipe(Effect.scoped, Effect.provide(daemon.pipe(Layer.provideMerge(BunServices.layer))));
 
 test.skipIf(!hasChrome)("the browser draws the client's sky at dusk from its stream", () =>

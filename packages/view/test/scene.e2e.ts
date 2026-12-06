@@ -10,11 +10,15 @@ import { defaultServer } from "@minekube/cli/dev";
 import { rcon } from "@minekube/cli/rcon";
 import { readProperties } from "@minekube/cli/server";
 import { expect, test } from "bun:test";
-import { Console, Effect, FileSystem, Layer, Path, Schedule } from "effect";
+import { Array, Console, Effect, FileSystem, Layer, Path, Record, Schedule, Schema, String } from "effect";
 import type * as BlockState from "../src/BlockState.ts";
 import * as Png from "../src/Png.ts";
 import { client, daemon } from "./client.ts";
 import { browserFrame, compare, encode, hasChrome } from "./frames.ts";
+import { Report } from "./scene/report.ts";
+
+const json = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const decodeReport = Schema.decodeEffect(Schema.fromJsonString(Report));
 
 interface Placed {
   readonly x: number;
@@ -25,7 +29,7 @@ interface Placed {
 }
 
 /** High above the launcher world, clear of everything, one block apart. */
-const placed: ReadonlyArray<Placed> = ([
+const placed: ReadonlyArray<Placed> = Array.map([
   ["stone", {}],
   ["oak_planks", {}],
   ["oak_leaves", { persistent: "true" }],
@@ -34,10 +38,10 @@ const placed: ReadonlyArray<Placed> = ([
   ["glowstone", {}],
   ["oak_log", { axis: "x" }],
   ["torch", {}],
-] as ReadonlyArray<readonly [string, BlockState.Properties]>).map(([name, properties], index) => ({ x: index * 2 - 7, y: 300, z: 6, name, properties }));
+] as ReadonlyArray<readonly [string, BlockState.Properties]>, ([name, properties], index) => ({ x: index * 2 - 7, y: 300, z: 6, name, properties }));
 
 const command = (block: Placed) => {
-  const properties = Object.entries(block.properties).map(([key, value]) => `${key}=${value}`).join(",");
+  const properties = Array.join(Array.map(Record.toEntries(block.properties), ([key, value]) => `${key}=${value}`), ",");
   return `setblock ${block.x} ${block.y} ${block.z} minecraft:${block.name}${properties === "" ? "" : `[${properties}]`}`;
 };
 
@@ -52,8 +56,9 @@ const clientFrame = Effect.scoped(Effect.gen(function* () {
   const { directory, oracle, ready } = yield* client("Scene", "test/oracle/scene.ts");
   yield* fs.remove(path.join(oracle, "scene.json"), { force: true });
   yield* fs.remove(path.join(oracle, "scene-request.json"), { force: true });
-  yield* send("list").pipe(Effect.filterOrFail((list) => list.includes("Scene")), Effect.retry({ times: 240, schedule: Schedule.spaced("1 second") }));
-  const time = Number(/is at (\d+)/.exec(yield* send("time query day"))?.[1] ?? "1000");
+  yield* send("list").pipe(Effect.filterOrFail((list) => String.includes(list, "Scene")), Effect.retry({ times: 240, schedule: Schedule.spaced("1 second") }));
+  const day = yield* send("time query day");
+  const time = Number(/is at (\d+)/.exec(day)?.[1] ?? "1000");
   yield* Effect.addFinalizer(() => Effect.ignore(send(`time set ${time}`)));
   yield* send("gamemode spectator Scene");
   yield* send("tp Scene 0.5 299.4 0.5 0 12");
@@ -63,21 +68,25 @@ const clientFrame = Effect.scoped(Effect.gen(function* () {
   for (const block of placed) {
     yield* Effect.addFinalizer(() => Effect.ignore(send(`setblock ${block.x} ${block.y} ${block.z} minecraft:air`)));
     const reply = yield* send(command(block));
-    if (!reply.includes("Changed")) return yield* Effect.die(new Error(`${command(block)}: ${reply}`));
+    if (!String.includes(reply, "Changed")) return yield* Effect.die(new Error(`${command(block)}: ${reply}`));
   }
-  yield* fs.writeFileString(path.join(oracle, "scene-request.json"), JSON.stringify({ blocks: placed.map(({ x, y, z }) => ({ x, y, z })) }));
+  const request = yield* json({ blocks: Array.map(placed, ({ x, y, z }) => ({ x, y, z })) });
+  yield* fs.writeFileString(path.join(oracle, "scene-request.json"), request);
   yield* ready("scene.json", "2 minutes");
-  const report = JSON.parse(yield* fs.readFileString(path.join(oracle, "scene.json")));
-  const screenshot = yield* Png.decode(yield* fs.readFile(path.join(directory, "screenshots/scene.png")));
-  return { report, screenshot };
+  const reported = yield* fs.readFileString(path.join(oracle, "scene.json"));
+  const report = yield* decodeReport(reported);
+  const png = yield* fs.readFile(path.join(directory, "screenshots/scene.png"));
+  const screenshot = yield* Png.decode(png);
+  return { reported, report, screenshot };
 }));
 
 test.skipIf(!hasChrome)("the browser draws the client's frame of blocks in daylight", () =>
   Effect.runPromise(Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const { report, screenshot } = yield* clientFrame;
-    yield* Console.log(`client environment: ${JSON.stringify({ lightmap: report.lightmap, fog: report.fog, shades: report.shades })}`);
-    const ours = yield* browserFrame(`${import.meta.dir}/scene/page.ts`, report.window, { "/scene.json": () => Response.json(report) });
+    const { reported, report, screenshot } = yield* clientFrame;
+    const environment = yield* json({ lightmap: report.lightmap, fog: report.fog, shades: report.shades });
+    yield* Console.log(`client environment: ${environment}`);
+    const ours = yield* browserFrame(`${import.meta.dir}/scene/page.ts`, report.window, { "/scene.json": () => new Response(reported, { headers: { "content-type": "application/json" } }) });
     expect([ours.width, ours.height]).toEqual([screenshot.width, screenshot.height]);
 
     const { covered, off, mean, outline, outlineOff, sideBySide } = compare(screenshot, ours);

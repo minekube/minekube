@@ -1,5 +1,5 @@
 import { Client, Jvm, make } from "@minekube/client";
-import { Effect, Schedule } from "effect";
+import { Array, Effect, Record, Schedule, Schema, String } from "effect";
 import { elements, instance, number } from "../../camera/jdk.ts";
 
 // The oracle for `@minekube/view`, in `<game directory>/minekube/oracle`: `blocks.ndjson` has the
@@ -33,6 +33,7 @@ const checksum = (image: $com.mojang.blaze3d.platform.NativeImage) => {
 };
 
 const round = (value: number) => Math.round(value * 1e5) / 1e5;
+const json = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 export default make(Effect.gen(function* () {
   const { minecraft } = yield* Client;
@@ -47,10 +48,10 @@ export default make(Effect.gen(function* () {
   yield* Jvm.attempt(Files, (files) => files.createDirectories(directory));
   const atlas = minecraft.getAtlasManager().getAtlasOrThrow(AtlasIds.BLOCKS);
   const sprites: Array<string> = [];
-  const textures = minecraft.getResourceManager().listResources("textures/block", (id: $net.minecraft.resources.Identifier) => id.getPath().endsWith(".png")).entrySet().iterator();
+  const textures = minecraft.getResourceManager().listResources("textures/block", (id: $net.minecraft.resources.Identifier) => String.endsWith(id.getPath(), ".png")).entrySet().iterator();
   while (textures.hasNext()) {
     const entry = textures.next();
-    const name = String(entry.getKey().getPath()).slice("textures/".length, -".png".length);
+    const name = String.slice(globalThis.String(entry.getKey().getPath()), "textures/".length, -".png".length);
     const contents = atlas.getSprite(Identifier.withDefaultNamespace(name)).contents();
     const section = (yield* Jvm.attempt(entry.getValue(), (resource) => resource.metadata())).getSection(TextureMetadataSection.TYPE);
     const texture = section.isPresent() ? section.get() : undefined;
@@ -64,17 +65,18 @@ export default make(Effect.gen(function* () {
         Identifier.withDefaultNamespace(name), Java.to([image], "com.mojang.blaze3d.platform.NativeImage[]"), 4,
         texture?.mipmapStrategy() ?? MipmapStrategy.AUTO, texture?.alphaCutoffBias() ?? 0, transparency,
       ));
-      sprites.push(JSON.stringify({
+      const line = yield* json({
         sprite: name,
         width: contents.width(),
         height: contents.height(),
         transparent: transparency.hasTransparent(),
         translucent: transparency.hasTranslucent(),
         // fastutil's IntList has no generated members.
-        frames: elements(contents.getUniqueFrames(), "SpriteContents.getUniqueFrames").map((frame) => number(frame, "a frame")),
+        frames: Array.map(elements(contents.getUniqueFrames(), "SpriteContents.getUniqueFrames"), (frame) => number(frame, "a frame")),
         original,
-        mips: mips.map(checksum),
-      }));
+        mips: Array.map(mips, (mip) => checksum(mip)),
+      }).pipe(Effect.orDie);
+      sprites.push(line);
       // Level 0 is the image itself, closed with the scope.
       for (const level of mips.slice(1)) level.close();
     }));
@@ -86,11 +88,13 @@ export default make(Effect.gen(function* () {
     const block = blocks.next();
     const name = BuiltInRegistries.BLOCK.getKey(block).getPath();
     // Guava's ImmutableList has no generated members.
-    const states = elements(block.getStateDefinition().getPossibleStates(), "StateDefinition.getPossibleStates").map((state) => instance(BlockState, state, "a block state"));
+    const states = Array.map(elements(block.getStateDefinition().getPossibleStates(), "StateDefinition.getPossibleStates"), (state) => instance(BlockState, state, "a block state"));
     for (const state of states) {
-      const properties = Object.fromEntries(
-        (/\[(.*)\]$/.exec(String(state.toString()))?.[1] ?? "").split(",").filter((pair) => pair !== "").map((pair) => pair.split("=", 2)),
-      );
+      const pairs = Array.filter(String.split(/\[(.*)\]$/.exec(globalThis.String(state.toString()))?.[1] ?? "", ","), (pair) => pair !== "");
+      const properties = Record.fromEntries(Array.map(pairs, (pair) => {
+        const [key, value] = String.split(pair, "=");
+        return [key, value] as const;
+      }));
       const parts = new (Java.type("java.util.ArrayList"))();
       models.get(state).collectParts(RandomSource.create(0), parts);
       const baked = [];
@@ -119,26 +123,27 @@ export default make(Effect.gen(function* () {
               positions,
               uvs,
               direction: quad.direction().getSerializedName(),
-              sprite: String(sprite.contents().name().getPath()),
+              sprite: globalThis.String(sprite.contents().name().getPath()),
               tintIndex: info.tintIndex(),
               shade: info.shadeDirectionOverride()?.getSerializedName() ?? null,
               lightEmission: info.lightEmission(),
-              layer: String(info.layer().name()),
+              layer: globalThis.String(info.layer().name()),
             });
           }
           if (list.length > 0) faces[side === null ? "none" : side.getSerializedName()] = list;
         }
         baked.push({ ambientOcclusion: part.useAmbientOcclusion(), faces });
       }
-      lines.push(JSON.stringify({ block: name, properties, parts: baked }));
+      const line = yield* json({ block: name, properties, parts: baked }).pipe(Effect.orDie);
+      lines.push(line);
     }
   }
-  yield* Jvm.attempt(Files, (files) => files.writeString(directory.resolve("sprites.ndjson"), `${sprites.join("\n")}\n`));
+  yield* Jvm.attempt(Files, (files) => files.writeString(directory.resolve("sprites.ndjson"), `${Array.join(sprites, "\n")}\n`));
   // Written aside and moved last, so the test never reads half a file.
   const written = directory.resolve("blocks.ndjson");
   const temporary = directory.resolve("blocks.ndjson.tmp");
   yield* Jvm.attempt(Files, (files) => files.deleteIfExists(written));
-  yield* Jvm.attempt(Files, (files) => files.writeString(temporary, `${lines.join("\n")}\n`));
+  yield* Jvm.attempt(Files, (files) => files.writeString(temporary, `${Array.join(lines, "\n")}\n`));
   yield* Jvm.attempt(Files, (files) => files.move(temporary, written));
   yield* Effect.log(`oracle: ${lines.length} block states and ${sprites.length} sprites written`);
 }));

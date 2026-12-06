@@ -1,4 +1,4 @@
-import { Cause, Effect, Schema } from "effect";
+import { Array, Cause, Effect, Schema, String } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import * as Animation from "../../src/Animation.ts";
 import * as Assets from "../../src/Assets.ts";
@@ -38,10 +38,12 @@ const draw = Effect.gen(function* () {
   const parts = { terrain: true, entities: true, sky: true, ...asked };
   const decode = Schema.decodeEffect(World.FrameJson);
   const stream = yield* HttpClient.get("/stream.ndjson").pipe(Effect.flatMap((response) => response.text));
-  const frames = yield* Effect.forEach(stream.split("\n").filter((line) => line !== ""), (line) => decode(line));
-  const jar = new Uint8Array(yield* HttpClient.get("/26.3.jar").pipe(Effect.flatMap((response) => response.arrayBuffer)));
-  const assets = yield* Assets.read(yield* Zip.open(jar), "26.3");
-  const atlas = Atlas.stitch(yield* Gallery.sprites(assets));
+  const frames = yield* Effect.forEach(Array.filter(String.split(stream, "\n"), (line) => line !== ""), (line) => decode(line), { concurrency: 1 });
+  const bytes = yield* HttpClient.get("/26.3.jar").pipe(Effect.flatMap((response) => response.arrayBuffer));
+  const zip = yield* Zip.open(new Uint8Array(bytes));
+  const assets = yield* Assets.read(zip, "26.3");
+  const sprites = yield* Gallery.sprites(assets);
+  const atlas = Atlas.stitch(sprites);
   const terrain = yield* Effect.acquireRelease(
     Effect.sync(() => Terrain.make(assets, atlas, { worker: () => new Worker(import.meta.url, { type: "module" }) })),
     (terrain) => Effect.sync(terrain.close),
@@ -77,7 +79,7 @@ const draw = Effect.gen(function* () {
   const cloudTexture = parts.sky ? yield* Clouds.texture(assets) : undefined;
   const weatherTextures = parts.sky ? yield* Weather.textures(assets) : undefined;
   if (parts.sky && (cloudTexture === undefined || weatherTextures === undefined)) return yield* Effect.die(new Error("The JAR has no cloud or weather textures"));
-  setTimeout(() => (document.title = "drawn"), 1000);
+  yield* Effect.forkScoped(Effect.sleep("1 second").pipe(Effect.andThen(Effect.sync(() => (document.title = "drawn")))));
   return yield* Renderer.run(canvas, {
     atlas,
     meshes: () => (parts.terrain ? terrain.meshes() : []),
@@ -97,6 +99,7 @@ const draw = Effect.gen(function* () {
 if (typeof document === "undefined") Mesher.serve();
 else Effect.runFork(draw.pipe(
   Effect.scoped,
+  // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the page's entry point, with the HTTP client it fetches the scene and the JAR with
   Effect.provide(FetchHttpClient.layer),
   Effect.catchCause((cause) => Effect.sync(() => (document.title = `failed: ${Cause.pretty(cause)}`))),
 ));

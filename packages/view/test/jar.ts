@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 import { FetchHttpClient } from "effect/http";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- whether tests skip is known when the module loads, before any Effect runs, and FileSystem.exists is asynchronous
 import { existsSync } from "node:fs";
 import * as Assets from "../src/Assets.ts";
 import * as Mojang from "../src/Mojang.ts";
@@ -28,9 +29,12 @@ const serve = () => {
 /** The assets of the local JAR, downloaded and read the way the browser reads Mojang's, with the requests and their headers. */
 export const loadAssets = Effect.gen(function* () {
   const server = serve();
-  const sha1 = new Bun.CryptoHasher("sha1").update(yield* Effect.promise(() => Bun.file(jar).bytes())).digest("hex");
+  const contents = yield* Effect.promise(() => Bun.file(jar).bytes());
+  const sha1 = new Bun.CryptoHasher("sha1").update(contents).digest("hex");
   const bytes = yield* Mojang.download({ version: "26.3", url: server.url, sha1, size: server.size });
-  const assets = yield* Assets.read(yield* Zip.open(bytes), "26.3");
+  const zip = yield* Zip.open(bytes);
+  const assets = yield* Assets.read(zip, "26.3");
   yield* Effect.promise(server.stop);
   return { assets, requests: server.requests(), headers: server.headers };
+  // oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test runs these assets on their own, as its entry point, with the HTTP client the browser downloads with
 }).pipe(Effect.provide(FetchHttpClient.layer));

@@ -1,4 +1,6 @@
-import { Effect } from "effect";
+import { Array, Effect } from "effect";
+import { dual } from "effect/Function";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- whether tests skip is known when the module loads, before any Effect runs, and FileSystem.exists is asynchronous
 import { existsSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 import { chromium } from "playwright-core";
@@ -57,7 +59,10 @@ export interface Comparison {
 }
 
 /** Compares the browser's frame (transparent where it drew nothing) with the client's screenshot. */
-export const compare = (client: Image, browser: Image): Comparison => {
+export const compare: {
+  (browser: Image): (client: Image) => Comparison;
+  (client: Image, browser: Image): Comparison;
+} = dual(2, (client: Image, browser: Image): Comparison => {
   const { width, height } = browser;
   const drawn = (x: number, y: number) => x >= 0 && y >= 0 && x < width && y < height && browser.pixels[y * width + x] >>> 24 === 0xff;
   const side = new Uint32Array(width * 3 * height);
@@ -68,7 +73,11 @@ export const compare = (client: Image, browser: Image): Comparison => {
       side[y * width * 3 + x] = theirs;
       side[y * width * 3 + width + x] = mine;
       if (!drawn(x, y)) continue;
-      const difference = Math.max(...[16, 8, 0].map((shift) => Math.abs(((theirs >>> shift) & 0xff) - ((mine >>> shift) & 0xff))));
+      const difference = Math.max(
+        Math.abs(((theirs >>> 16) & 0xff) - ((mine >>> 16) & 0xff)),
+        Math.abs(((theirs >>> 8) & 0xff) - ((mine >>> 8) & 0xff)),
+        Math.abs((theirs & 0xff) - (mine & 0xff)),
+      );
       side[y * width * 3 + width * 2 + x] = (0xff000000 | (Math.min(255, difference * 8) << 16)) >>> 0;
       if (!drawn(x - 1, y) || !drawn(x + 1, y) || !drawn(x, y - 1) || !drawn(x, y + 1)) {
         outline++;
@@ -81,17 +90,25 @@ export const compare = (client: Image, browser: Image): Comparison => {
     }
   }
   return { covered, off, mean: total / Math.max(1, covered), outline, outlineOff, sideBySide: { width: width * 3, height, pixels: side } };
-};
+});
 
 /**
  * The frame the browser page `entry` draws in headless Chrome at `window` size, on a transparent
  * background. The page is served with the local JAR (`/26.3.jar`) and `routes`; it
  * sets its title to "drawn" once its frame is on screen, or to the error.
  */
-export const browserFrame = (entry: string, window: { readonly width: number; readonly height: number }, routes: Readonly<Record<string, () => Response>>) =>
+export interface Window {
+  readonly width: number;
+  readonly height: number;
+}
+
+export const browserFrame: {
+  (window: Window, routes: Readonly<Record<string, () => Response>>): (entry: string) => Effect.Effect<Image, Png.PngError>;
+  (entry: string, window: Window, routes: Readonly<Record<string, () => Response>>): Effect.Effect<Image, Png.PngError>;
+} = dual(3, (entry: string, window: Window, routes: Readonly<Record<string, () => Response>>): Effect.Effect<Image, Png.PngError> =>
   Effect.gen(function* () {
     const build = yield* Effect.promise(() => Bun.build({ entrypoints: [entry], target: "browser", format: "esm" }));
-    if (!build.success) return yield* Effect.die(new Error(build.logs.map((log) => log.message).join("\n")));
+    if (!build.success) return yield* Effect.die(new Error(Array.join(Array.map(build.logs, (log) => log.message), "\n")));
     const script = yield* Effect.promise(() => build.outputs[0].text());
     const file = Bun.file(jar);
     const server = yield* Effect.acquireRelease(
@@ -118,5 +135,6 @@ export const browserFrame = (entry: string, window: { readonly width: number; re
     yield* Effect.promise(() => page.waitForFunction(() => document.title !== "", undefined, { timeout: 120_000 }));
     const title = yield* Effect.promise(() => page.title());
     if (title !== "drawn") return yield* Effect.die(new Error(title));
-    return yield* Png.decode(new Uint8Array(yield* Effect.promise(() => page.screenshot({ omitBackground: true }))));
-  }).pipe(Effect.scoped);
+    const screenshot = yield* Effect.promise(() => page.screenshot({ omitBackground: true }));
+    return yield* Png.decode(new Uint8Array(screenshot));
+  }).pipe(Effect.scoped));
