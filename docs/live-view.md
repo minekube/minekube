@@ -58,12 +58,46 @@ Drei Wege, ein Spiel im Browser spielbar zu machen:
 | Echten Client als Video streamen (Cloud-Gaming) | exakt | GPU und Video-Encoder | komprimiertes Video, Latenz bei jeder Bewegung |
 | **Echter Client ohne Bild, unser Renderer im Browser** | exakt: das echte Spiel spricht das Protokoll, simuliert Bewegung und Inventar | ein Client-Prozess ohne GPU | scharf, in Bildschirmauflösung, lokal gezeichnet |
 
-Wir nehmen den dritten Weg. Er ist derselbe Datenweg wie das Zuschauen: Zuschauen ist Spielen ohne Eingaben.
+Für Zuschauer und für Spieler ohne eigenes Minecraft nehmen wir den dritten Weg. Er ist derselbe Datenweg wie das Zuschauen: Zuschauen ist Spielen ohne Eingaben. Den zweiten Weg bauen wir daneben, als zweite Säule (entschieden am 6. Dezember 2026, siehe [Den echten Client streamen](#den-echten-client-streamen)): Er zeigt das ganze Spiel ohne Nachbau, und die Agent-Schleife sieht und steuert damit genau, was ein Spieler sieht.
 
 - Der Daemon startet pro Spieler einen Client der Fabric-Runtime, der nicht rendert (generische Mechanik in der Runtime) und den Weltstrom aus seiner Sicht erzeugt.
 - Der Browser zeichnet den Strom und schickt Eingaben zurück: Tasten, Blickrichtung, Klicks, Hotbar, Chat. Die Blickrichtung wirkt sofort lokal; Bewegung kommt zunächst vom Client zurück (Latenz Browser zu Client), später mit lokaler Vorhersage und Abgleich.
 - Hotbar, Leben, Chat, Inventar und Container sind Effect-UI-Komponenten aus dem Zustand des Clients, mit den echten Item-Texturen.
 - Der Client verbindet sich mit jeder Adresse, auch mit lokalen Servern über einen Connect-Tunnel. Für Server im Online-Modus meldet sich der Spieler im Browser bei Microsoft an; das Token nutzt nur sein Client.
+
+## Den echten Client streamen
+
+*Entschieden am 6. Dezember 2026, noch nicht gebaut.* Neben dem Weltstrom streamt ein echter Client sein Bild als Video in den Browser, und der Browser steuert ihn. Das ist das echte Spiel, pixelgenau: Shader, Resource Packs, Inventar, Dialoge, alles, was der Client zeichnet, ohne dass der Browser es nachbaut.
+
+| | Weltstrom und eigener Renderer | Gestreamter Client |
+|---|---|---|
+| Bild | scharf in Bildschirmauflösung, nur was portiert ist | exakt das Spiel, als Video |
+| Kosten pro Zuschauer | fast keine: der Browser zeichnet selbst | ein Client mit GPU und Hardware-Encoder pro Strom |
+| Bandbreite | 10 bis 20 KB/s | einige Mbit/s |
+| Wofür | viele Zuschauer, freie Kamera, Karten, Einbetten, die Kamera von games.minekube.com | im Browser spielen, Bug zeigen, Agenten und Bots, Trailer |
+
+Kein Screenshot-Strom: Das Bild wird dort abgegriffen, wo der Client den fertigen Frame anzeigt, und verlässt die GPU nicht, bis es kodiert ist.
+
+1. **Abgreifen am Frame-Ende.** Ein generischer Baustein der Fabric-Runtime (Kotlin) hängt sich direkt vor den Buffer-Swap. Der fertige Frame liegt dort als Textur auf der GPU.
+2. **Ohne Kopie zum Encoder.** Auf macOS landet der Frame in einer IOSurface, die VideoToolbox direkt liest. Auf Linux mit NVIDIA nimmt NVENC die Textur über GPU-Interop. Rendert der Client mit Vulkan, geht dasselbe über den Speicher-Export von Vulkan. Wo das nicht geht, liest die Runtime asynchron über mehrere Puffer zurück, ohne dass der Render-Thread auf die GPU wartet.
+3. **Farbraum auf der GPU.** Ein Shader wandelt RGB in das Eingabeformat des Encoders (NV12), die CPU fasst kein Pixel an.
+4. **Encoder auf Latenz.** Hardware-Encoder (H.264, HEVC oder AV1), keine B-Frames, Ratecontrol für niedrige Latenz, Intra-Refresh statt großer Keyframes, jeder Frame geht raus, sobald er kodiert ist, unveränderte Frames werden übersprungen.
+5. **WebRTC.** Video und Ton über UDP mit Staukontrolle, NACK und FEC; der Browser dekodiert in Hardware. Encoder und Transport sind Rust über FFM, wie der Connector.
+6. **Eingaben zurück.** Über einen DataChannel: Mausbewegung unzuverlässig und sofort, Tasten und Klicks zuverlässig. Ein zweiter generischer Baustein der Fabric-Runtime speist sie in das Eingabesystem des Clients ein. Derselbe Baustein fängt im Headless-Modus nie die Maus des Rechners ein.
+7. **Ton.** Wird ebenso direkt abgegriffen und im selben Strom geschickt.
+
+Ziele, gemessen und auf der Performance-Seite eingetragen: unter 1 ms pro Frame auf dem Render-Thread, im LAN unter 30 bis 50 ms vom Rendern bis zum Bild im Browser, so viele Frames pro Sekunde, wie der Client rendert.
+
+**In der Agent-Schleife.** Ein Agent sieht über MCP denselben Strom wie ein Mensch: einzelne Frames auf Anfrage, an die Zeitleiste der Aufnahme gebunden, und steuert den Client über dieselben Eingaben, die der Browser schickt. Bots und Menschen benutzen damit dieselben Bausteine, und ein Mensch kann einen Bot mitten im Test übernehmen.
+
+Ein Client, der für jemanden spielt, braucht dessen Minecraft-Account: Im Browser spielen heißt mit dem eigenen Account. Anonyme Zuschauer bekommen den Weltstrom.
+
+Schritte:
+
+1. Lokal: `mk client --stream` zeigt das Bild eines Bots in den Devtools, nur ansehen; gemessen.
+2. Steuern aus dem Browser: Maus und Tastatur, ein Mensch übernimmt einen Bot.
+3. Agenten: Frames und Eingaben über MCP, an Aufnahmen gebunden.
+4. Im Browser spielen für Spieler, auf Servern mit GPU, betrieben über Minekube Cloud.
 
 ## Weltstrom
 
