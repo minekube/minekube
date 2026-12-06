@@ -17,6 +17,16 @@ export const encode = (input: string): Uint8Array => {
   return Uint8Array.from(bytes);
 };
 
+/** How many bytes `encode` makes of `input`, without making them. */
+export const byteLength = (input: string): number => {
+  let length = 0;
+  for (const char of input) {
+    const code = char.codePointAt(0) ?? 0xfffd;
+    length += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+  }
+  return length;
+};
+
 /** The UTF-8 decoder of the Encoding Standard, without BOM handling. */
 export const decode = (bytes: ArrayLike<number>): string => {
   const out: Array<number> = [];

@@ -16,6 +16,12 @@ const stringLiteral = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 
 const id = "runtime-probe";
 
+/** A line of a recording, as far as the tests read it. */
+const RecordedEntry = Schema.Struct({
+  seq: Schema.optional(Schema.Int),
+  message: Schema.optional(Schema.Struct({ _tag: Schema.String, words: Schema.optional(Schema.Array(Schema.String)) })),
+});
+
 /** The dev server, its RCON access, and the probe game, built once for all tests. */
 const setup = Effect.runSync(Effect.cached(Effect.gen(function* () {
   const configured = yield* Config.String("MINEKUBE_SERVER").pipe(Config.withDefault(""));
@@ -192,6 +198,39 @@ describe("Paper runtime", () => {
       yield* send(`${id}:tell-probe again`);
       const again = yield* send("probe-heard", String.includes(":again:"));
       expect(again).toBe("heard=Rcon:again:Server thread");
+    })));
+
+  test("a recording that cannot be written stops, and resumes with what was logged meanwhile once it can", () =>
+    run(Effect.gen(function* () {
+      const { server } = yield* setup;
+      const fs = yield* FileSystem.FileSystem;
+      const directory = `${server}/plugins/Minekube/recordings/${id}`;
+      // Names start with the ISO start time: the last is the running revision's.
+      const names = yield* fs.readDirectory(directory);
+      const file = `${directory}/${Option.getOrElse(Array.last(Array.sort(names, String.Order)), () => "")}`;
+      const before = yield* Effect.map(log, String.length);
+      // Each told word is an entry; telling changes no count the other tests read.
+      const tell = (word: string) =>
+        Effect.andThen(send(`tell-probe ${word}`), send("probe-heard", String.includes(`:${word}:`)));
+      // A file the server may not write fails every write, as a full disk does.
+      yield* Effect.ensuring(
+        Effect.gen(function* () {
+          yield* fs.chmod(file, 0o444);
+          yield* tell("unwritten");
+          yield* logged(before, `${id}: recording stopped`);
+          yield* tell("held");
+        }),
+        fs.chmod(file, 0o644).pipe(Effect.orDie),
+      );
+      yield* logged(before, `${id}: recording resumed`);
+      const text = yield* fs.readFileString(file);
+      // Every line whole, every entry once and in order, both told words among them.
+      const entries = yield* Schema.decodeEffect(Schema.Array(Schema.fromJsonString(RecordedEntry)))(String.split(String.trim(text), "\n"));
+      const seqs = Array.flatMap(entries, (entry) => (entry.seq === undefined ? [] : [entry.seq]));
+      const first = seqs[0] ?? 0;
+      expect(seqs).toEqual(Array.range(first, first + seqs.length - 1));
+      const told = Array.flatMap(entries, (entry) => (entry.message?._tag === "Told" ? entry.message.words ?? [] : []));
+      expect(told).toEqual(expect.arrayContaining(["unwritten", "held"]));
     })));
 
   test("a defect in a Command is reported and restarts the game instead of ending it", () =>
