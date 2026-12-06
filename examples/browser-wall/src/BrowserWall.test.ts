@@ -41,7 +41,7 @@ import {
 } from "./BrowserWall.ts";
 
 const PlayerId = Schemas["java.util.UUID"];
-const alex = { player: PlayerId.make("b2fd8387-c4d5-3f70-bdad-86ce5faea46a"), name: "Alex" };
+const alex = { player: PlayerId.make("36532b5e-c442-3dbb-a24c-c7e55d0f979a"), name: "Alex" };
 const sam = { player: PlayerId.make("77bfcc1c-1831-3a3c-84d6-63015aaf34af"), name: "Sam" };
 const wall: Placement = { facing: "SOUTH", topLeft: { x: -1, y: -58, z: -4 } };
 /** A pixel of the page, and where it is on the wall: below the toolbar. */

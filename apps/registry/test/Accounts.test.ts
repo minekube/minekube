@@ -6,7 +6,7 @@ import * as Accounts from "../src/Accounts.ts";
 const run = <A, E>(effect: Effect.Effect<A, E, SecureRandom.SecureRandom | Digest.Digest>) =>
   Effect.runPromise(effect.pipe(Effect.provide([SecureRandom.layerWebCrypto, Digest.layerWebCrypto])));
 
-const alex = { id: "b2fd8387-c4d5-3f70-bdad-86ce5faea46a", name: "Alex" };
+const alex = { id: "36532b5e-c442-3dbb-a24c-c7e55d0f979a", name: "Alex" };
 const now = Date.UTC(2026, 11, 5);
 
 describe("login codes", () => {

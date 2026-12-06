@@ -8,7 +8,7 @@ import { Story } from "effect/ui/testing";
 import { Greet, Launch, Launcher, LauncherMessage, PlaceSign } from "./Launcher.ts";
 
 const PlayerId = Schemas["java.util.UUID"];
-const alex = { player: PlayerId.make("b2fd8387-c4d5-3f70-bdad-86ce5faea46a"), name: "Alex" };
+const alex = { player: PlayerId.make("36532b5e-c442-3dbb-a24c-c7e55d0f979a"), name: "Alex" };
 const sam = { player: PlayerId.make("77bfcc1c-1831-3a3c-84d6-63015aaf34af"), name: "Sam" };
 
 /** A Story past `init`, whose sign placement is done. */

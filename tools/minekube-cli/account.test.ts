@@ -5,7 +5,7 @@ import { Clock, ConfigProvider, Effect, FileSystem, Layer, Ref } from "effect";
 import { FetchHttpClient, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { readSessions, save, session } from "./account.ts";
 
-const alex = { id: "b2fd8387-c4d5-3f70-bdad-86ce5faea46a", name: "Alex" };
+const alex = { id: "36532b5e-c442-3dbb-a24c-c7e55d0f979a", name: "Alex" };
 
 /** A registry that refreshes slowly and, like the real one, ends the session when a refresh token comes twice. */
 const refreshing = (refreshes: Ref.Ref<number>, used: Ref.Ref<ReadonlySet<string>>) =>
