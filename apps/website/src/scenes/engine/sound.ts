@@ -61,7 +61,7 @@ class SceneSound {
   start(): void {
     if (!this.on) return
     const context = this.#graph()
-    if (context && context.state !== 'running') context.resume().catch(() => undefined)
+    if (context !== null && context.state !== 'running') context.resume().catch(() => undefined)
   }
 
   /**
@@ -84,7 +84,7 @@ class SceneSound {
     saveChoice(on)
     if (on) this.start()
     const context = this.#context
-    if (context && this.#master) this.#master.gain.setTargetAtTime(on ? MASTER : 0, context.currentTime, 0.02)
+    if (context !== null && this.#master !== null) this.#master.gain.setTargetAtTime(on ? MASTER : 0, context.currentTime, 0.02)
     for (const listener of this.#listeners) listener(on)
   }
 
@@ -92,7 +92,7 @@ class SceneSound {
   cue(kind: CueKind, side: Side = 'centre', level = 1): void {
     const context = this.#context
     const bus = this.#cues
-    if (!this.on || !context || !bus || context.state !== 'running') return
+    if (!this.on || context === null || bus === null || context.state !== 'running') return
     const now = context.currentTime
     const out = context.createStereoPanner()
     out.pan.value = PAN[side]
@@ -161,7 +161,7 @@ class SceneSound {
 
   /** The audio system, built on first use; `null` where the browser has none, and the scenes play silent. */
   #graph(): AudioContext | null {
-    if (this.#context) return this.#context
+    if (this.#context !== null) return this.#context
     let context: AudioContext
     try { context = new AudioContext() } catch { return null }
     const master = context.createGain()
@@ -202,7 +202,7 @@ class SceneSound {
   /** A short band of noise with a fast attack and an exponential decay. */
   #burst(into: AudioNode, at: number, shape: Burst): void {
     const context = this.#context
-    if (!context || !this.#noise) return
+    if (context === null || this.#noise === null) return
     const source = context.createBufferSource()
     source.buffer = this.#noise
     const band = context.createBiquadFilter()
@@ -220,7 +220,7 @@ class SceneSound {
   /** A sine that rings and decays; `drop` bends it down like a knock. */
   #tone(into: AudioNode, at: number, shape: Tone): void {
     const context = this.#context
-    if (!context) return
+    if (context === null) return
     const voice = context.createOscillator()
     voice.type = shape.wave ?? 'sine'
     voice.frequency.setValueAtTime(shape.frequency, at)

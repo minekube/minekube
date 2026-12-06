@@ -5,6 +5,12 @@ changelog, with Astro Starlight. It is deployed as a Cloudflare Worker with Stat
 from `infra/` with Alchemy, staging first; see Deployment in [README.md](README.md).
 
 - Docs change in the same commit as the code they describe.
+- Code under our control is Effect TypeScript and lint-clean under the root
+  `.oxlintrc.json` (`bun run check` at the repository root): the Worker (`worker/`), the
+  scripts, the build's plugins (`src/plugins/`), the routes in `src/pages/` and
+  `src/routeData.ts`. Code that runs in visitors' browsers (scenes, component scripts,
+  Vue islands) keeps Effect out of the page bundles; its exceptions are the root
+  config's overrides.
 
 ## Scope
 
@@ -84,6 +90,9 @@ cd apps/website
 bun run check   # check:docs, build, check:links, check:crawler-records, check:changelog-layout
 bun run test    # the Worker's routing and the scenes' timelines
 ```
+
+The repository root's `bun run check` type-checks the site against Astro's content types
+(`bun run sync`, or any build, writes them).
 
 ## LLM Routes
 

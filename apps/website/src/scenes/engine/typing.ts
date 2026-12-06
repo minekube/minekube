@@ -24,7 +24,7 @@ function seeded(text: string): () => number {
 export function cadence(text: string, start: number, pace: number): ReadonlyArray<number> {
   const random = seeded(text)
   let at = start
-  return [...text].map((_, index) => {
+  return text.split('').map((_, index) => {
     const previous = text[index - 1] ?? ''
     at += stepDelay(random(), random()) * pace
     if (previous === ' ') at += 0.04 * pace

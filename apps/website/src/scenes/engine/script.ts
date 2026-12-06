@@ -102,8 +102,8 @@ export class Script {
 /** Whether a `data-at` range ("a", "a..b", "..b") holds at `time`. */
 export function holds(plan: Plan, range: string, time: number): boolean {
   const [from, until] = range.includes('..') ? range.split('..') : [range, undefined]
-  const start = from ? plan.at[from] : -Infinity
-  const stop = until ? plan.at[until] : Infinity
+  const start = from !== undefined && from !== '' ? plan.at[from] : -Infinity
+  const stop = until !== undefined && until !== '' ? plan.at[until] : Infinity
   if (start === undefined || stop === undefined) throw new Error(`no moment in ${range}`)
   return time >= start && time < stop
 }

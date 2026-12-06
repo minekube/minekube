@@ -41,16 +41,19 @@ export const depth = (x: number, y: number, z: number) => (x + y) * 10 + z
 const KEYWORDS = new Set(['const', 'return', 'function', 'yield', 'export', 'default', 'import', 'from', 'new'])
 
 /** One line of TypeScript as tokens with a class each: k keyword, s string, f function call, n name, p punctuation. */
+/** A regular expression group that matched something. */
+const filled = (group: string | undefined): group is string => group !== undefined && group !== ''
+
 export function highlight(line: string): ReadonlyArray<{readonly text: string; readonly kind: string}> {
   const tokens: Array<{text: string; kind: string}> = []
   const pattern = /(`[^`]*`|"[^"]*")|([A-Za-z_$][\w$]*)(\s*\()?|(\s+)|(.)/g
   for (const match of line.matchAll(pattern)) {
-    const [, string, word, call, space, other] = match
-    if (string) tokens.push({text: string, kind: 's'})
-    else if (word) {
-      tokens.push({text: word, kind: KEYWORDS.has(word) ? 'k' : call ? 'f' : /^[A-Z]/.test(word) ? 't' : 'n'})
-      if (call) tokens.push({text: call, kind: 'p'})
-    } else tokens.push({text: space ?? other ?? '', kind: space ? 'w' : 'p'})
+    const [, string, word, call, space, other]: ReadonlyArray<string | undefined> = match
+    if (filled(string)) tokens.push({text: string, kind: 's'})
+    else if (filled(word)) {
+      tokens.push({text: word, kind: KEYWORDS.has(word) ? 'k' : filled(call) ? 'f' : /^[A-Z]/.test(word) ? 't' : 'n'})
+      if (filled(call)) tokens.push({text: call, kind: 'p'})
+    } else tokens.push({text: space ?? other ?? '', kind: filled(space) ? 'w' : 'p'})
   }
   return tokens
 }

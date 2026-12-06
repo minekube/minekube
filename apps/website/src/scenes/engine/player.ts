@@ -21,7 +21,7 @@ import {typedAt} from './typing'
 const LONGEST_FRAME = 0.1
 
 export function mountScene(root: HTMLElement, plan: Plan): void {
-  const moment = (name: string | undefined, fallback: number) => (name ? (plan.at[name] ?? fallback) : fallback)
+  const moment = (name: string | undefined, fallback: number) => (name !== undefined && name !== '' ? (plan.at[name] ?? fallback) : fallback)
   const from = moment(root.dataset.from, 0)
   const until = moment(root.dataset.until, plan.end)
   const poster = Math.min(Math.max(plan.poster, from), until)
@@ -78,7 +78,7 @@ export function mountScene(root: HTMLElement, plan: Plan): void {
       }
     }
     for (const tail of tails) {
-      const bottom = Math.max(0, ...[...tail.el.children].map((child) => child instanceof HTMLElement && child.offsetParent ? child.offsetTop + child.offsetHeight : 0))
+      const bottom = Math.max(0, ...[...tail.el.children].map((child) => child instanceof HTMLElement && child.offsetParent !== null ? child.offsetTop + child.offsetHeight : 0))
       const room = tail.el.clientHeight - Number.parseFloat(getComputedStyle(tail.el).paddingBottom)
       const shift = Math.round(bottom - room)
       if (shift !== tail.last) {
@@ -87,7 +87,7 @@ export function mountScene(root: HTMLElement, plan: Plan): void {
       }
     }
     const focus = plan.focus.findLast((f) => time >= f.at)
-    if (!focus) return
+    if (focus === undefined) return
     root.dataset.focus = focus.on
     for (const win of windows) win.toggleAttribute('data-front', win.dataset.win === focus.on)
   }
@@ -117,9 +117,9 @@ export function mountScene(root: HTMLElement, plan: Plan): void {
     root.toggleAttribute('data-paused', started && paused)
     root.toggleAttribute('data-done', started && done())
     const toggle = root.querySelector<HTMLButtonElement>('[data-toggle]')
-    if (toggle) toggle.setAttribute('aria-label', done() ? 'Play again' : paused ? 'Resume' : 'Pause')
+    if (toggle !== null) toggle.setAttribute('aria-label', done() ? 'Play again' : paused ? 'Resume' : 'Pause')
     sceneSound.playing(run, running())
-    if (running() && visible && !frame) {
+    if (running() && visible && frame === 0) {
       previous = performance.now()
       frame = requestAnimationFrame(tick)
     }

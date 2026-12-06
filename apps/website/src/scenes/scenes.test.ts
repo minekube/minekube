@@ -1,7 +1,9 @@
 // The scenes' timelines, checked without a browser: every sound has its moment, the beats come in the order the
 // script tells them, and every moment the markup names exists. `bun test src/scenes`.
+import {BunServices} from '@effect/platform-bun'
 import {describe, expect, test} from 'bun:test'
-import {readFileSync} from 'node:fs'
+import {Array, Effect, FileSystem, Order, Record} from 'effect'
+import {matches} from '../text'
 import {agent} from './agent'
 import {agentPlan} from './agent-plan'
 import {holds, type Plan} from './engine/script'
@@ -12,7 +14,7 @@ import {routePlan} from './route-plan'
 import {swap} from './swap'
 import {swapPlan} from './swap-plan'
 
-const plans: Record<string, {plan: Plan; component: string; typed: Record<string, string>}> = {
+const plans: Record.ReadonlyRecord<string, {plan: Plan; component: string; typed: Record.ReadonlyRecord<string, string>}> = {
   swap: {plan: swapPlan, component: 'SwapScene', typed: {reply: swap.chat.reply.text, aqua: swap.change.to}},
   replay: {plan: replayPlan, component: 'ReplayScene', typed: {cp: replay.commands[0], test: replay.commands[1]}},
   agent: {plan: agentPlan, component: 'AgentScene', typed: {ask: agent.ask, joke: agent.joke}},
@@ -24,9 +26,10 @@ const at = (plan: Plan, name: string) => {
   if (time === undefined) throw new Error(`no moment ${name}`)
   return time
 }
-const cuesAt = (plan: Plan, time: number) => plan.cues.filter((cue) => Math.abs(cue.at - time) < 1e-9).map((cue) => cue.kind)
+const cuesAt = (plan: Plan, time: number) => Array.map(Array.filter(plan.cues, (cue) => Math.abs(cue.at - time) < 1e-9), (cue) => cue.kind)
+const ascending = (times: ReadonlyArray<number>) => Array.sort(times, Order.Number)
 
-for (const [name, {plan, component, typed}] of Object.entries(plans)) {
+for (const [name, {plan, component, typed}] of Record.toEntries(plans)) {
   describe(name, () => {
     test('every sound plays inside the scene, in order', () => {
       expect(plan.cues.length).toBeGreaterThan(0)
@@ -35,12 +38,12 @@ for (const [name, {plan, component, typed}] of Object.entries(plans)) {
         expect(cue.at).toBeLessThanOrEqual(plan.end)
         expect(cue.level).toBeGreaterThan(0)
       }
-      const times = plan.cues.map((cue) => cue.at)
-      expect(times).toEqual([...times].sort((a, b) => a - b))
+      const times = Array.map(plan.cues, (cue) => cue.at)
+      expect(times).toEqual(ascending(times))
     })
 
     test('every typed character has its key, in a human rhythm', () => {
-      for (const [id, text] of Object.entries(typed)) {
+      for (const [id, text] of Record.toEntries(typed)) {
         const keys = plan.keys[id] ?? []
         expect(keys).toHaveLength(text.length)
         for (const [i, key] of keys.entries()) {
@@ -57,12 +60,14 @@ for (const [name, {plan, component, typed}] of Object.entries(plans)) {
       expect(plan.poster).toBeLessThan(plan.end)
     })
 
-    test('every moment the markup names exists', () => {
-      const markup = readFileSync(new URL(`../components/scenes/${component}.astro`, import.meta.url), 'utf8')
-      const ranges = [...markup.matchAll(/(?:at\(plan, |at\(|lit\()['`]([^'`$]+)['`]/g)].map((m) => m[1] ?? '')
-      expect(ranges.length).toBeGreaterThan(0)
-      for (const range of ranges) expect(() => holds(plan, range, 0)).not.toThrow()
-    })
+    test('every moment the markup names exists', () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const markup = yield* fs.readFileString(`${import.meta.dir}/../components/scenes/${component}.astro`)
+        const ranges = Array.map(matches(/(?:at\(plan, |at\(|lit\()['`]([^'`$]+)['`]/g)(markup), (m) => m[1] ?? '')
+        expect(ranges.length).toBeGreaterThan(0)
+        for (const range of ranges) expect(() => holds(plan, range, 0)).not.toThrow()
+      }).pipe(Effect.provide(BunServices.layer), Effect.runPromise))
   })
 }
 
@@ -104,8 +109,8 @@ describe('the swap', () => {
 describe('the replay', () => {
   const p = replayPlan
   test('each replayed message ticks, faster and faster, then the run passes with a chime', () => {
-    const steps = replay.placed.map((_, i) => at(p, `r${i}`))
-    const gaps = steps.slice(1).map((time, i) => time - (steps[i] ?? 0))
+    const steps = Array.map(replay.placed, (_, i) => at(p, `r${i}`))
+    const gaps = Array.map(Array.drop(steps, 1), (time, i) => time - (steps[i] ?? 0))
     for (const [i, gap] of gaps.entries()) if (i > 0) expect(gap).toBeLessThan(gaps[i - 1] ?? Infinity)
     for (const step of steps) expect(cuesAt(p, step)).toContain('tick')
     expect(at(p, 't3')).toBeGreaterThan(steps.at(-1) ?? 0)
@@ -116,8 +121,8 @@ describe('the replay', () => {
 describe('the agent', () => {
   const p = agentPlan
   test('the agent calls its tools in turn, then answers, then says what it cannot do', () => {
-    const calls = agent.calls.map((call) => at(p, call.id))
-    expect(calls).toEqual([...calls].sort((a, b) => a - b))
+    const calls: ReadonlyArray<number> = Array.map(agent.calls, (call) => at(p, call.id))
+    expect(calls).toEqual(ascending(calls))
     expect(at(p, 'answer')).toBeGreaterThan(calls.at(-1) ?? 0)
     expect(at(p, 'honest')).toBeGreaterThan(at(p, 'joked'))
     for (const call of calls) expect(cuesAt(p, call)).toContain('tick')

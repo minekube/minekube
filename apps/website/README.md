@@ -92,6 +92,11 @@ entry-date boundaries, product filtering, and the rail-free mobile layout
 against the built site. `check:plugin-download` checks the live
 `developers.minekube.com/connect/download` redirect.
 
+The scripts and the build's plugins are Effect TypeScript, checked with the
+rest of the monorepo by `bun run check` at the repository root, which needs
+the content types from `bun run sync` (the build writes them too). CI runs the
+root check and tests, builds the site and runs the checks above.
+
 ### Deployment
 
 The site is a Cloudflare Worker with [Static
