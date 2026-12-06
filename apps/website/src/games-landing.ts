@@ -1,6 +1,7 @@
 // The Minekube Games landing page (/games/): its words in one place. The page (components/GamesHome.astro) renders
 // them, and its Markdown twin (/games.md, plugins/llms.ts) is written from the same text, so the two never drift.
 // Inline `code` in a line is shown as code on the page.
+import {Array, String} from 'effect'
 
 // the hero picture (components/GamesStage.astro): you save, the dev server swaps the game, every session is recorded
 export const heroFlowLabel =
@@ -76,19 +77,20 @@ export const closing = {title: 'Build your first game in a few minutes', text: '
 
 /** The landing as Markdown, for /games.md and llms-full.txt. */
 export function gamesLandingMarkdown(site: string) {
-  const abs = (href: string) => (href.startsWith('/') ? site + href : href)
+  const abs = (href: string) => (String.startsWith('/')(href) ? site + href : href)
+  const lines = <A>(items: readonly A[], line: (item: A, i: number) => string) => Array.join(Array.map(items, line), '\n')
   const section = (s: {title: string; text: string; link: {text: string; href: string}}) => `## ${s.title}\n\n${s.text}\n\n[${s.link.text}](${abs(s.link.href)})`
-  return [
+  return Array.join([
     `# ${hero.eyebrow}: ${hero.title}`,
     `> ${hero.lede}`,
     `[${hero.primary.text}](${abs(hero.primary.link)}) · [${hero.secondary.text}](${abs(hero.secondary.link)})`,
     `> Diagram: ${heroFlowLabel}`,
-    `## ${start.label}\n\n\`\`\`sh\n${start.install}   # Install the CLI once\n${start.steps.map((s) => `${s.cmd}   # ${s.text}`).join('\n')}\n\`\`\``,
-    `## ${features.title}\n\n${features.text}\n\n${features.cards.map((c) => `- **[${c.title}](${abs(c.link)}).** ${c.text}`).join('\n')}`,
-    `## ${how.title}\n\n${how.text}\n\n${how.steps.map((s, i) => `${i + 1}. **${s.title}.** ${s.text}`).join('\n')}`,
+    `## ${start.label}\n\n\`\`\`sh\n${start.install}   # Install the CLI once\n${lines(start.steps, (s) => `${s.cmd}   # ${s.text}`)}\n\`\`\``,
+    `## ${features.title}\n\n${features.text}\n\n${lines(features.cards, (c) => `- **[${c.title}](${abs(c.link)}).** ${c.text}`)}`,
+    `## ${how.title}\n\n${how.text}\n\n${lines(how.steps, (s, i) => `${i + 1}. **${s.title}.** ${s.text}`)}`,
     section(tests),
     `${section(networks)} · [${networks.more.text}](${abs(networks.more.href)})`,
-    ...pair.map(section),
+    ...Array.map(pair, section),
     `## ${closing.title}\n\n${closing.text}\n\n[${hero.primary.text}](${abs(hero.primary.link)})`,
-  ].join('\n\n') + '\n'
+  ], '\n\n') + '\n'
 }

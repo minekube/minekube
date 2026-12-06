@@ -3,27 +3,31 @@ import starlight from '@astrojs/starlight'
 import sidebarTopics from 'starlight-sidebar-topics'
 import vue from '@astrojs/vue'
 import tailwindcss from '@tailwindcss/vite'
-import {cloudflare} from '@cloudflare/vite-plugin'
-import {docsTarget, workerConfig} from './worker.config.mjs'
-import {remarkCompat} from './src/plugins/markdown.mjs'
-import {remarkConnectorMeta} from './src/plugins/connector-meta'
-import {rehypeInlineCode} from './src/plugins/inline-code.mjs'
-import {indexPages} from './src/plugins/index-pages.mjs'
+import {Array, Config, Effect, Schema, String} from 'effect'
+import {remarkCompat} from './src/plugins/markdown'
+import {connectorRelease, remarkConnectorMeta} from './src/plugins/connector-release'
+import {rehypeInlineCode} from './src/plugins/inline-code'
+import {indexPages} from './src/plugins/index-pages'
 import sitemap from '@astrojs/sitemap'
-import {readdirSync} from 'node:fs'
 
-// Directories that hold an index page are served with a trailing slash (/guide/, /blog/).
-const indexDirs = new Set(
-  readdirSync('./src/content/docs', {recursive: true})
-    .map(String).map((f) => f.split('\\').join('/'))
-    .filter((f) => /(^|\/)index\.mdx?$/.test(f) && f.includes('/'))
-    .map((f) => '/' + f.replace(/\/index\.mdx?$/, '')),
+// Directories that hold an index page are served with a trailing slash (/guide/, /blog/). Astro loads this file
+// synchronously from the project root, so Bun's synchronous glob reads the docs tree.
+const indexDirs: ReadonlySet<string> = new Set(
+  Array.map(
+    Array.fromIterable(new Bun.Glob('*/**/index.{md,mdx}').scanSync({cwd: 'src/content/docs'})),
+    (file) => '/' + String.replace(/\/index\.mdx?$/, '')(String.replaceAll('\\', '/')(file)),
+  ),
 )
 
 export const site = 'https://minekube.com'
-// PostHog only on the production site: `astro build` for the production target. Canary builds
-// and `astro dev` send nothing to Minekube's analytics. Astro sets NODE_ENV before loading this file.
-const analytics = process.env.NODE_ENV === 'production' && docsTarget() === 'production'
+// PostHog only on the production site: `astro build` for the prod stage (WEBSITE_STAGE, prod unless set; the deploy
+// scripts in infra/ set it). Staging builds and `astro dev` send nothing to Minekube's analytics. Astro sets NODE_ENV
+// before loading this file.
+const analytics = Effect.runSync(Effect.gen(function* () {
+  const mode = yield* Config.String('NODE_ENV').pipe(Config.withDefault('development'))
+  const stage = yield* Config.schema(Schema.Literals(['prod', 'staging']), 'WEBSITE_STAGE').pipe(Config.withDefault('prod'))
+  return mode === 'production' && stage === 'prod'
+}))
 const discordLink = 'https://minekube.com/discord'
 
 const connectSidebar = [
@@ -165,19 +169,18 @@ export default defineConfig({
     remarkPlugins: [remarkCompat, remarkConnectorMeta],
     rehypePlugins: [rehypeInlineCode],
   },
-  // The Cloudflare plugin bundles worker.mjs into dist/worker/ (kept out of the public assets by
-  // public/.assetsignore) and runs it in `astro dev`. Its config lives in worker.config.mjs;
-  // CONNECT_DOCS_TARGET=canary selects the canary Worker.
-  vite: {plugins: [tailwindcss(), cloudflare({viteEnvironment: {name: 'worker'}, config: workerConfig()})]},
+  vite: {plugins: [tailwindcss()]},
   integrations: [
+    // the latest Connect release for the download buttons, read once per build
+    connectorRelease(),
     // moves guide/connectors.html back to guide/connectors/index.html (the VitePress layout)
     indexPages(),
     // Own sitemap (Starlight skips its built-in one when this is present): no include
     // fragments or dated changelog partials, and index pages keep their trailing slash.
     sitemap({
-      filter: (page) => !/\/changelog\/20\d\d-/.test(page) && !page.endsWith('/404'),
+      filter: (page) => !/\/changelog\/20\d\d-/.test(page) && !String.endsWith('/404')(page),
       serialize: (item) => {
-        const path = new URL(item.url).pathname.replace(/\/$/, '')
+        const path = String.replace(/\/$/, '')(new URL(item.url).pathname)
         if (indexDirs.has(path)) item.url = site + path + '/'
         return item
       },
@@ -221,7 +224,7 @@ export default defineConfig({
         {tag: 'link', attrs: {rel: 'alternate', type: 'application/rss+xml', title: 'Minekube Changelog RSS Feed', href: `${site}/changelog.rss`}},
         {tag: 'meta', attrs: {name: 'theme-color', content: '#ff9800'}},
         ...(analytics ? [{
-          tag: 'script',
+          tag: 'script' as const,
           content: `!function(t,e){var o,n,p,r;e.__SV||(window.posthog=e,e._i=[],e.init=function(i,s,a){function g(t,e){var o=e.split(".");2==o.length&&(t=t[o[0]],e=o[1]),t[e]=function(){t.push([e].concat(Array.prototype.slice.call(arguments,0)))}}(p=t.createElement("script")).type="text/javascript",p.async=!0,p.src=s.api_host+"/static/array.js",(r=t.getElementsByTagName("script")[0]).parentNode.insertBefore(p,r);var u=e;for(void 0!==a?u=e[a]=[]:a="posthog",u.people=u.people||[],u.toString=function(t){var e="posthog";return"posthog"!==a&&(e+="."+a),t||(e+=" (stub)"),e},u.people.toString=function(){return u.toString(1)+".people (stub)"},o="capture identify alias people.set people.set_once set_config register register_once unregister opt_out_capturing has_opted_out_capturing opt_in_capturing reset isFeatureEnabled onFeatureFlags getFeatureFlag getFeatureFlagPayload reloadFeatureFlags group updateEarlyAccessFeatureEnrollment getEarlyAccessFeatures getActiveMatchingSurveys getSurveys onSessionId".split(" "),n=0;n<o.length;n++)g(u,o[n]);e._i.push([i,s,a])},e.__SV=1)}(document,window.posthog||[]);
 // a page Chrome prerenders on hover only counts once it is actually shown
 const mkPh=()=>posthog.init('phc_h17apkvCV2aUlSQA4BB7WP7AmZHaU14AKnAe9f3ij5S',{api_host:'https://ph.minekube.com'});const mkIdle=()=>setTimeout(()=>('requestIdleCallback' in window?requestIdleCallback(mkPh,{timeout:6000}):mkPh()),3500);const mkStart=()=>document.readyState==='complete'?mkIdle():addEventListener('load',mkIdle,{once:true});document.prerendering?document.addEventListener('prerenderingchange',mkStart,{once:true}):mkStart()`,

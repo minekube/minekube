@@ -1,6 +1,7 @@
 ---
 import Team from './Team.astro'
-import {fileMeta, platforms as connectors, releaseUrl, version} from '../connector'
+import {platforms as connectors, releaseUrl} from '../connector'
+import {fileMetaParts, version} from '../connector-release'
 import {discordLink} from '../shared'
 import {icon} from '../icons'
 // Partner logos are inlined as exported from each partner's site.
@@ -73,7 +74,7 @@ const trusted = [
 const dlIco = `<svg viewBox="0 0 24 24" aria-hidden="true">${icon('download')}</svg>`
 const extIco = `<svg viewBox="0 0 24 24" aria-hidden="true">${icon('external')}</svg>`
 const downloads = connectors.map((p) => p.file
-  ? {name: p.name, icon: p.icon, href: `${releaseUrl}/${p.file}`, hint: p.file, label: [`${p.name}: download ${p.file}`, fileMeta(p.file, ', ')].filter(Boolean).join(', '), file: true}
+  ? {name: p.name, icon: p.icon, href: `${releaseUrl}/${p.file}`, hint: p.file, label: [`${p.name}: download ${p.file}`, ...fileMetaParts(p.file)].join(', '), file: true}
   : {name: p.name, icon: p.icon, href: '/guide/connectors/gate', hint: 'Built in, no download', label: 'Gate: built in, no download. Open the Gate guide', file: false})
 ---
 

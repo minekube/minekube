@@ -1,8 +1,10 @@
 import type {APIRoute} from 'astro'
-import {llmsPages, mdPath, site, toMarkdown} from '../plugins/llms'
+import {Array, Effect} from 'effect'
+import {llmsPages, mdPath, runRoute, site, toMarkdown} from '../plugins/llms'
 
-export const GET: APIRoute = async () => {
-  const pages = await llmsPages()
-  const parts = pages.map((e) => `---\nurl: ${site}${mdPath(e.id)}\n---\n\n${toMarkdown(e)}`)
-  return new Response(parts.join('\n'), {headers: {'content-type': 'text/plain; charset=utf-8'}})
-}
+export const GET: APIRoute = () =>
+  runRoute(Effect.gen(function* () {
+    const pages = yield* llmsPages
+    const parts = yield* Effect.forEach(pages, (e) => Effect.map(toMarkdown(e), (markdown) => `---\nurl: ${site}${mdPath(e.id)}\n---\n\n${markdown}`), {concurrency: 'unbounded'})
+    return new Response(Array.join(parts, '\n'), {headers: {'content-type': 'text/plain; charset=utf-8'}})
+  }))

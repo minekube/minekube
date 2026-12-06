@@ -3,21 +3,24 @@
   "private": true,
   "author": "Minekube",
   "type": "module",
+  "exports": {
+    "./Website": "./worker/Website.ts",
+    "./Developers": "./worker/Developers.ts"
+  },
   "scripts": {
-    "dev": "astro dev",
-    "check:docs": "node scripts/check-docs.mjs",
-    "check:crawler-records": "bun scripts/check-crawler-records.mjs",
-    "check:changelog-layout": "bun run build && node scripts/check-changelog-layout.mjs",
-    "check:links": "bun run build && node scripts/check-links.mjs",
-    "check:llms": "node scripts/check-llms.mjs",
-    "check:plugin-download": "node scripts/check-plugin-download.mjs",
-    "build": "astro build && node scripts/check-llms.mjs",
-    "test:worker": "node --test scripts/workers-migration.test.mjs scripts/launch-redirects.test.mjs",
-    "test:scenes": "bun test src/scenes",
-    "deploy:worker": "bun run build && wrangler deploy",
-    "deploy:worker:canary": "CONNECT_DOCS_TARGET=canary bun run build && wrangler deploy",
-    "preview": "astro preview",
-    "serve": "astro preview"
+    "dev": "bun --bun astro dev",
+    "sync": "bun --bun astro sync",
+    "build": "bun --bun astro build && bun scripts/check-llms.ts",
+    "preview": "bun --bun astro preview",
+    "serve": "bun --bun astro preview",
+    "test": "bun test",
+    "check": "bun run check:docs && bun run build && bun run check:links && bun run check:crawler-records && bun run check:changelog-layout",
+    "check:docs": "bun scripts/check-docs.ts",
+    "check:llms": "bun scripts/check-llms.ts",
+    "check:links": "bun scripts/check-links.ts",
+    "check:crawler-records": "bun scripts/check-crawler-records.ts",
+    "check:changelog-layout": "bun scripts/check-changelog-layout.ts",
+    "check:plugin-download": "bun scripts/check-plugin-download.ts"
   },
   "dependencies": {
     "@astrojs/sitemap": "3.7.5",
@@ -33,24 +36,23 @@
     "@astrojs/starlight": "0.43.1",
     "@astrojs/starlight-tailwind": "5.0.0",
     "@astrojs/vue": "7.1.6",
-    "@cloudflare/vite-plugin": "1.70.2",
     "@docsearch/css": "3.9.0",
     "@docsearch/js": "3.9.0",
+    "@effect/platform-bun": "catalog:",
     "@fontsource-variable/geist-mono": "^5.3.0",
     "@tailwindcss/vite": "4.3.5",
+    "@types/hast": "3.0.5",
     "astro": "7.4.12",
+    "effect": "catalog:",
     "fast-xml-parser": "5.12.1",
     "feed": "^6.0.0",
     "github-slugger": "2.0.0",
-    "miniflare": "5.20261123.1-beta",
+    "hast-util-from-html": "2.1.0",
+    "hast-util-select": "6.0.5",
+    "hast-util-to-string": "3.0.1",
     "parse5": "8.1.1",
     "playwright-core": "^1.62.1",
     "tailwindcss": "4.3.5",
-    "vue": "^3.5.46",
-    "wrangler": "4.168.0"
-  },
-  "overrides": {
-    "tar": "^8.0.2",
-    "ws": "^8.23.0"
+    "vue": "^3.5.46"
   }
 }

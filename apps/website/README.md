@@ -5,8 +5,9 @@ a documentation framework on top of [Astro](https://astro.build/).
 
 ## Setup
 
-Use [Bun](https://bun.sh/) for dependencies and scripts, and Node.js 24 to run
-Astro (`bun run` starts the Astro CLI on Node; do not pass `--bun`):
+The website is the monorepo's `apps/website` (`@minekube/website`). [Bun](https://bun.sh/)
+installs its dependencies from the repository root and runs everything, Astro included
+(`bun --bun astro`, in the package scripts):
 
 ```sh
 $ bun install --frozen-lockfile
@@ -32,13 +33,21 @@ are reflected live without having to restart the server.
   (`MinekubeHome.astro` for `/`, `Home.astro` for `/connect/`, `GamesHome.astro`
   for `/games/`), changelog shell, blog list, team and the Vue components for
   plans, positions and the globe (`vue/`).
-- `src/plugins/markdown.mjs` - the markdown features kept from the VitePress
-  site: `<!--@include: ./file.md-->`, `:::code-group`, `:::details[Title]`,
-  `<Badge type="tip|note|caution|danger">` and VitePress-compatible heading ids.
+- `src/plugins/` - the build's own plugins, in Effect: `markdown.ts` (the
+  markdown features kept from the VitePress site: `<!--@include: ./file.md-->`,
+  `:::code-group`, `:::details[Title]`, `:::agent-prompt[Title]`,
+  `<Badge type="tip|note|caution|danger">` and VitePress-compatible heading ids),
+  `index-pages.ts` (the VitePress file layout), `inline-code.ts`,
+  `connector-release.ts` (the latest Connect release, read once per build, for
+  the download buttons) and `llms.ts` (the Markdown twins).
 - `src/pages/` - `feed.rss`, `changelog.rss`, `llms.txt`, `llms-full.txt`, the
   per-page `.md` routes.
+- `worker/` - the Cloudflare Worker in front of the site (`Website.ts`: every
+  redirect, the old host, canonical `.html` URLs, `.md` content types and the
+  branded 404) and the old developers site's redirect (`Developers.ts`).
+  `infra/` deploys them (see Deployment).
 - `public/` - static files served as-is (`_headers`, images). Redirects live in
-  `worker.mjs`.
+  `worker/Website.ts`.
 
 Search is [Algolia DocSearch](https://docsearch.algolia.com/) (index
 `connect-minekube`), opened from `src/components/Search.astro` or with Ctrl/⌘ K
@@ -50,7 +59,7 @@ with an optional title in brackets (`:::tip[Title]`).
 
 ### Docs structure
 
-The sidebar (`astro.config.mjs`) follows the order a reader needs things, the same split
+The sidebar (`astro.config.ts`) follows the order a reader needs things, the same split
 Cloudflare Docs and VitePress use:
 
 - **Get started** - overview, quick start, downloads, joining. Enough to go from zero to a
@@ -65,57 +74,55 @@ Cloudflare Docs and VitePress use:
 Page titles are short and in sentence case. URLs never change when a page moves group; if
 a page must be renamed, keep the old URL working.
 
-### Build
+### Build and check
 
 ```sh
-$ bun run check:docs
-$ bun run build
-$ bun run test:worker
-$ bun run check:changelog-layout
+$ bun run check   # check:docs, build, check:links, check:crawler-records, check:changelog-layout
+$ bun run test    # the Worker's routing and the scenes' timelines
 ```
 
 The build generates the site into `dist/` with `/llms.txt`, `/llms-full.txt`,
 and a Markdown `.md` route for every included documentation page. It then
-validates that the LLM index only links to generated files. The changelog
-layout check uses an installed Chrome browser to
-verify Cloudflare-style entry-by-entry rail continuity, exact rail/node/date
-geometry, sticky entry-date boundaries, product filtering, and the rail-free
-mobile layout against the built site.
+validates that the LLM index only links to generated files (`check:llms`).
+`check:links` routes every link, old VitePress path, redirect and sitemap entry
+through `worker/Website.ts` as production does. The changelog layout check uses
+an installed Chrome browser (or `CHROME_PATH`) to verify Cloudflare-style
+entry-by-entry rail continuity, exact rail/node/date geometry, sticky
+entry-date boundaries, product filtering, and the rail-free mobile layout
+against the built site. `check:plugin-download` checks the live
+`developers.minekube.com/connect/download` redirect.
 
 ### Deployment
 
-Our docs are deployed as [Cloudflare Workers Static
-Assets](https://developers.cloudflare.com/workers/static-assets/). There is no
-`wrangler.jsonc`: the Worker configuration lives in `worker.config.mjs`, and
-`astro.config.mjs` passes it to the [Cloudflare Vite
-plugin](https://developers.cloudflare.com/workers/vite-plugin/). `astro build`
-bundles `worker.mjs` into `dist/worker/` with a generated `wrangler.json`, and
-`wrangler deploy` deploys that build. `CONNECT_DOCS_TARGET=canary` at build
-time selects the canary Worker (`connect-docs-canary.minekube.com`) instead of
-production (`minekube.com`). Production also answers on the site's old host,
-`connect.minekube.com`, and redirects every path there to the same page on
-`minekube.com` (its `/` to the Connect landing, `/connect/`); only the Bedrock
-verifier metadata under `/.well-known/minekube-connect/` stays served there,
-because the Connect plugin pins that origin. The Worker runs first for every
-request, so it owns every redirect (there is no `public/_redirects`).
-`bun run dev` runs the Worker's own routes (redirects, canonical `.html`
-redirects, `.md` content type); to test the build exactly as Cloudflare serves
-it, including `public/_headers`, run `bunx wrangler dev` after `bun run build`.
-
-GitHub Actions deploys it (`.github/workflows/docs-deploy.yml`): a push to
-`main` that touches `.web/**` deploys production, and a push to the
-`docs-canary` branch deploys the canary. Validate a change on the canary first
-by pushing it to `docs-canary`, then merge it to `main`:
+The site is a Cloudflare Worker with [Static
+Assets](https://developers.cloudflare.com/workers/static-assets/), declared with
+Alchemy in `infra/` (`infra/website.run.ts`, the stack `minekube-website`;
+`infra/src/Website.ts`). `astro build` writes static files only; the Worker
+(`worker/Website.ts`) runs first for every request, so it owns every redirect
+(there is no `public/_redirects`), and Static Assets serve the files with
+`public/_headers`. From `infra/`:
 
 ```sh
-$ git push origin HEAD:docs-canary
-# validate https://connect-docs-canary.minekube.com
+$ bun run website:staging:plan     # builds the site, then shows what would change
+$ bun run website:staging:deploy   # https://website.staging.minekube.net
+$ bun run website:plan             # production
+$ bun run website:deploy           # production, only with the owner's go-ahead
 ```
 
-The workflow authenticates with the `CLOUDFLARE_API_TOKEN` secret (an account
-token with only Workers Scripts Edit) and the `CLOUDFLARE_ACCOUNT_ID` variable.
-`bun run deploy:worker:canary` and `bun run deploy:worker` do the same from a
-logged-in machine.
+Each script builds the site with `WEBSITE_STAGE` set to the stage; only the
+`prod` build sends analytics. Validate a change on staging first, then deploy
+production, and only with the owner's go-ahead. Production is the Worker
+`connect-minekube-worker` on `minekube.com`, which also answers on the old host
+`connect.minekube.com` and redirects every path there to the same page on
+`minekube.com` (its `/` to the Connect landing, `/connect/`); only the Bedrock
+verifier metadata under `/.well-known/minekube-connect/` stays served there,
+because the Connect plugin pins that origin. The first production deploy adopts
+the Workers Wrangler deployed before (`--adopt`). The same stack deploys the
+old developers site's redirect (`worker/Developers.ts`,
+`redirect-minekube-developers` on `developers.minekube.com`): the Connect
+plugin's older releases still download through
+`developers.minekube.com/connect/download`. Deploys authenticate with the
+Cloudflare profile Alchemy keeps in `~/.alchemy`; nothing here holds a token.
 
 Search results come from Algolia's crawler, which reads the live production
 site. Its configuration is kept in `algolia-crawler.config.js` and applied by

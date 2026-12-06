@@ -1,0 +1,205 @@
+import { Array, Context, Effect, Schema, String } from "effect";
+
+/**
+ * What minekube.com answers before its files: every request reaches the Worker first (`runWorkerFirst: true` in
+ * `infra/src/Website.ts`), so it owns every redirect of the site (there is no `public/_redirects`), redirects the old
+ * host connect.minekube.com, makes `.html` URLs canonical, gives the `.md` routes their content type and serves the
+ * branded 404. The headers are the ones Cloudflare Pages served, which the site was first deployed on.
+ */
+
+/** A redirect the Worker answers itself. */
+export interface Redirect {
+  readonly status: 301 | 302;
+  readonly destination: string;
+}
+
+const moved = (destination: string): Redirect => ({ status: 301, destination });
+const discord: Redirect = { status: 302, destination: "https://discord.com/invite/6vMDqWE" };
+
+/** Every redirect of the site, by path. A removed or renamed page gets a 301 here. */
+export const redirects: ReadonlyMap<string, Redirect> = new Map<string, Redirect>([
+  ["/discord", discord],
+  ["/discord/", discord],
+  ...Array.map(["/guide/games", "/guide/games/", "/guide/games.html", "/guide/games/index.html"], (path) => [path, moved("/games/")] as const),
+  ["/guide/games.md", moved("/games.md")],
+  // The Akua hosting guides moved under /games/hosting/ when the Games docs became the TypeScript runtime's.
+  ...Array.flatMap(["network", "kubernetes", "packaging", "share", "get-players", "paper-quickstart"], (page) => [
+    ...Array.map(["", "/", ".html", "/index.html"], (suffix) => [`/games/${page}${suffix}`, moved(`/games/hosting/${page}`)] as const),
+    [`/games/${page}.md`, moved(`/games/hosting/${page}.md`)] as const,
+  ]),
+  // Published URLs the build no longer emits.
+  ["/.well-known/llms.txt", moved("/llms.txt")],
+  ["/.well-known/llms-full.txt", moved("/llms-full.txt")],
+  ["/sitemap.xml", moved("/sitemap-index.xml")],
+  ["/plans.md", moved("/plans")],
+  ["/credits", moved("/blog/minekube-and-akua")],
+  ["/credits.md", moved("/blog/minekube-and-akua")],
+  ["/guide/changelog", moved("/changelog/")],
+  ["/guide/changelog/", moved("/changelog/")],
+  ["/guide/changelog.html", moved("/changelog/")],
+  // The shared include partials were public pages until they became _-prefixed.
+  ...Array.flatMap(["downloads", "joining"], (page) =>
+    Array.map(["", "/", ".html"], (suffix) => [`/guide/includes/${page}${suffix}`, moved(`/guide/${page}`)] as const)),
+]);
+
+// Interim until minekube/website#116 routes /browser to the directory. Remove then, together with its test.
+const browserRedirect: Redirect = { status: 302, destination: "/guide/advertising#browser-hub" };
+const isBrowserPath = (pathname: string) => pathname === "/browser" || String.startsWith("/browser/")(pathname);
+
+/**
+ * The site moved from connect.minekube.com to minekube.com. A request on the old host gets one redirect to the same
+ * page on minekube.com: a moved page straight to its new path, a .html path to its clean URL, and the old host's home
+ * page, the Connect landing, to /connect/. Off-site redirects (Discord) go straight there. The Bedrock verifier
+ * metadata stays on the old host: the Connect plugin pins it as its metadata origin.
+ */
+export const legacyHost = "connect.minekube.com";
+export const siteOrigin = "https://minekube.com";
+const legacyHomes: ReadonlySet<string> = new Set(["/", "/index.html", "/index"]);
+const verifierMetadata = "/.well-known/minekube-connect/";
+/** The Connect watch serves the verifier metadata; the Worker passes its answers through. */
+const watchOrigin = "https://watch-connect.minekube.net";
+
+/** Leading slashes collapse, so "//evil.example/x" can never become a protocol-relative off-site Location. */
+const collapseSlashes = String.replace(/^\/+/, "/");
+
+/** The clean URL of a .html path. */
+const canonicalPath = (rawPathname: string) => {
+  const pathname = collapseSlashes(rawPathname);
+  return String.endsWith("/index.html")(pathname)
+    ? String.slice(0, -"index.html".length)(pathname)
+    : String.slice(0, -".html".length)(pathname);
+};
+
+/** Where a path on the old host goes on minekube.com. */
+export const legacyRedirect = (pathname: string): Redirect => {
+  const own = isBrowserPath(pathname) ? browserRedirect : redirects.get(pathname);
+  if (own !== undefined && !String.startsWith("/")(own.destination)) return own;
+  const path = own?.destination
+    ?? (legacyHomes.has(pathname) ? "/connect/" : String.endsWith(".html")(pathname) ? canonicalPath(pathname) : collapseSlashes(pathname));
+  return { status: own?.status ?? 301, destination: siteOrigin + path };
+};
+
+const pagesHeaders = {
+  "access-control-allow-origin": "*",
+  "referrer-policy": "strict-origin-when-cross-origin",
+} as const;
+
+/** A redirect as Pages answered it: a short text body with its length, none for HEAD. */
+const redirectResponse = (request: Request, redirect: Redirect, search: string) => {
+  const location = `${redirect.destination}${search}`;
+  const headers = new Headers({
+    ...pagesHeaders,
+    "content-type": "text/plain;charset=UTF-8",
+    location,
+    "x-content-type-options": "nosniff",
+  });
+  if (request.method === "HEAD") return new Response(null, { status: redirect.status, headers });
+  const body = `Redirecting to ${location}`;
+  headers.set("content-length", `${new TextEncoder().encode(body).byteLength}`);
+  return new Response(body, { status: redirect.status, headers });
+};
+
+/** `/page.html` -> 308 `/page`, as Pages did, without a body. */
+const canonicalResponse = (request: Request, url: URL) => {
+  const headers = new Headers({ ...pagesHeaders, location: `${canonicalPath(url.pathname)}${url.search}` });
+  if (request.method !== "HEAD") headers.set("content-length", "0");
+  return new Response(null, { status: 308, headers });
+};
+
+const isTextType = (mediaType: string) =>
+  String.startsWith("text/")(mediaType) || mediaType === "application/javascript" || mediaType === "application/x-javascript";
+
+/** A text type without a charset is UTF-8, as Pages said. */
+const shouldAddUtf8Charset = (contentType: string | null): contentType is string => {
+  if (contentType === null || contentType === "" || String.includes("charset=")(String.toLowerCase(contentType))) return false;
+  const [mediaType] = String.split(contentType, ";");
+  return isTextType(String.toLowerCase(String.trim(mediaType)));
+};
+
+/** The response headers Pages added to every file it served. */
+export const normalizePagesResponse = (response: Response): Response => {
+  const headers = new Headers(response.headers);
+  headers.set("access-control-allow-origin", "*");
+  headers.set("x-content-type-options", "nosniff");
+  headers.set("referrer-policy", "strict-origin-when-cross-origin");
+  if (response.status === 404) headers.set("cache-control", "no-store");
+  const contentType = headers.get("content-type");
+  if ((contentType === null || contentType === "") && response.status >= 300 && response.status < 400 && headers.has("location")) {
+    headers.set("content-type", "text/plain;charset=UTF-8");
+  } else if (shouldAddUtf8Charset(contentType)) {
+    headers.set("content-type", `${contentType}; charset=utf-8`);
+  }
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+};
+
+/** A page's Markdown twin: one exact Markdown type, and the HTML page as its canonical copy, so it is not indexed. */
+const markdownResponse = (response: Response, url: URL) => {
+  const normalized = normalizePagesResponse(response);
+  const headers = new Headers(normalized.headers);
+  headers.set("content-type", "text/markdown; charset=utf-8");
+  headers.set("link", `<${url.origin}${String.replace(/\.md$/, "")(url.pathname)}>; rel="canonical"`);
+  return new Response(normalized.body, { status: normalized.status, statusText: normalized.statusText, headers });
+};
+
+/** An origin did not answer. */
+export class OriginError extends Schema.TaggedError<OriginError, { readonly brand: unique symbol }>()("OriginError", {
+  origin: Schema.Literals(["assets", "watch"]),
+  cause: Schema.Defect(),
+}) {}
+
+/** Where the Worker's responses come from besides itself. */
+export class Origins extends Context.Service<Origins, {
+  /** The site's files: Cloudflare's assets binding, with auto-trailing-slash HTML handling. */
+  readonly assets: (request: Request) => Effect.Effect<Response, OriginError>;
+  /** The Connect watch, for the Bedrock verifier metadata. */
+  readonly watch: (request: Request) => Effect.Effect<Response, OriginError>;
+}>()("@minekube/website/worker/Website/Origins") {}
+
+/**
+ * The verifier metadata is proxied to the Connect watch, so the connect-java plugin's pinned metadata origin
+ * (connect.minekube.com) resolves both the v1 identity keys and the v2 Bedrock principal key. The watch serves the
+ * canonical responses with Cache-Control and ETag; its answers, 404s included (when signing is not configured), pass
+ * through untouched, so plugin capability checks see what direct watch access sees.
+ */
+const verifierResponse = Effect.fn(function* (request: Request, url: URL) {
+  const origins = yield* Origins;
+  const upstream = yield* origins.watch(
+    new Request(`${watchOrigin}${url.pathname}${url.search}`, { method: request.method, headers: request.headers }),
+  );
+  const headers = new Headers(upstream.headers);
+  headers.set("access-control-allow-origin", "*");
+  return new Response(upstream.body, { status: upstream.status, statusText: upstream.statusText, headers });
+});
+
+/**
+ * The branded 404: the site's /404 page, fetched plainly (no conditional or range headers, which would turn it into a
+ * 304 or 206), with the 404 status and a body of known length.
+ */
+const notFoundResponse = Effect.fn(function* (request: Request) {
+  const origins = yield* Origins;
+  const page = yield* origins.assets(new Request(new URL("/404", request.url), { method: "GET" }));
+  const body = yield* Effect.tryPromise({ try: () => page.arrayBuffer(), catch: (cause) => OriginError.make({ origin: "assets", cause }) });
+  const headers = new Headers(page.headers);
+  headers.set("content-length", `${body.byteLength}`);
+  return normalizePagesResponse(new Response(body, { status: 404, headers }));
+});
+
+/** The answer to a request for minekube.com (or its old host). */
+export const respond = Effect.fn("Website.respond")(function* (request: Request) {
+  const url = new URL(request.url);
+  if (url.hostname === legacyHost && !String.startsWith(verifierMetadata)(url.pathname)) {
+    const redirect = legacyRedirect(url.pathname);
+    // a destination with its own #fragment keeps it last; the query would land inside the fragment
+    return redirectResponse(request, redirect, String.includes("#")(redirect.destination) ? "" : url.search);
+  }
+  if (isBrowserPath(url.pathname)) return redirectResponse(request, browserRedirect, "");
+  const redirect = redirects.get(url.pathname);
+  if (redirect !== undefined) return redirectResponse(request, redirect, url.search);
+  if (String.startsWith(verifierMetadata)(url.pathname)) return yield* verifierResponse(request, url);
+  if (String.endsWith(".html")(url.pathname)) return canonicalResponse(request, url);
+
+  const origins = yield* Origins;
+  const response = yield* origins.assets(request);
+  if (response.status === 404) return yield* notFoundResponse(request);
+  return String.endsWith(".md")(url.pathname) ? markdownResponse(response, url) : normalizePagesResponse(response);
+});

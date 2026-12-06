@@ -1,26 +1,35 @@
 import type {APIRoute} from 'astro'
-import {llmsPages, mdPath, site} from '../plugins/llms'
+import type {CollectionEntry} from 'astro:content'
+import {Array, Effect, String} from 'effect'
+import {llmsPages, mdPath, runRoute, site} from '../plugins/llms'
 import {plans} from '../components/vue/plans/settings'
 
 // llms.txt (https://llmstxt.org): what Minekube's two products are and the facts people ask about most, then every
 // page grouped the way the docs sidebar groups them, each linking to its Markdown twin.
-export const GET: APIRoute = async () => {
-  const pages = await llmsPages()
-  const line = (e: (typeof pages)[number]) =>
-    `- [${e.data.title}](${site}${mdPath(e.id)})${e.data.description ? `: ${e.data.description.replace(/\s+/g, ' ')}` : ''}`
-  const sections: [string, (id: string) => boolean][] = [
-    ['Minekube Connect', (id) => id === 'guide' || id.startsWith('guide/')],
-    ['Minekube Games', (id) => id === 'games' || id.startsWith('games/')],
-    ['Changelog', (id) => id === 'changelog' || id.startsWith('changelog/')],
-    ['Blog', (id) => id.startsWith('blog/')],
-    ['About', () => true],
-  ]
+const line = (e: CollectionEntry<'docs'>) =>
+  `- [${e.data.title}](${site}${mdPath(e.id)})${e.data.description !== undefined && e.data.description !== '' ? `: ${String.replace(/\s+/g, ' ')(e.data.description)}` : ''}`
+
+const sections: readonly (readonly [string, (id: string) => boolean])[] = [
+  ['Minekube Connect', (id) => id === 'guide' || String.startsWith('guide/')(id)],
+  ['Minekube Games', (id) => id === 'games' || String.startsWith('games/')(id)],
+  ['Changelog', (id) => id === 'changelog' || String.startsWith('changelog/')(id)],
+  ['Blog', (id) => String.startsWith('blog/')(id)],
+  ['About', () => true],
+]
+
+/** Each page under the first section it belongs to, sections without pages left out. */
+const sectionsOf = (pages: readonly CollectionEntry<'docs'>[]) => {
   const used = new Set<string>()
-  const body = sections.map(([name, test]) => {
-    const list = pages.filter((e) => !used.has(e.id) && test(e.id))
-    list.forEach((e) => used.add(e.id))
-    return list.length ? `## ${name}\n\n${list.map(line).join('\n')}` : ''
-  }).filter(Boolean).join('\n\n')
+  const parts = Array.map(sections, ([name, test]) => {
+    const list = Array.filter(pages, (e) => !used.has(e.id) && test(e.id))
+    for (const e of list) used.add(e.id)
+    return list.length > 0 ? `## ${name}\n\n${Array.join(Array.map(list, line), '\n')}` : ''
+  })
+  return Array.join(Array.filter(parts, (part) => part !== ''), '\n\n')
+}
+
+export const GET: APIRoute = () => runRoute(Effect.map(llmsPages, (pages) => {
+  const body = sectionsOf(pages)
   const intro = `# Minekube
 
 > Minekube has two products. Minekube Connect gives any Minecraft server or proxy a public address and DDoS protection without port forwarding. Minekube Games lets you write Minecraft games and networks in TypeScript and Effect against Paper's and Velocity's real API, and swaps them on save while players stay connected.
@@ -43,4 +52,4 @@ Minekube Games: a runtime plugin on Paper (and on Velocity for networks) hosts y
 Every docs page as Markdown: append \`.md\` to its URL. All docs in one file: ${site}/llms-full.txt
 `
   return new Response(`${intro}\n${body}\n`, {headers: {'content-type': 'text/plain; charset=utf-8'}})
-}
+}))

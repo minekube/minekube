@@ -12,6 +12,7 @@
     "@minekube/network": "workspace:*",
     "@minekube/registry": "workspace:*",
     "@minekube/view": "workspace:*",
+    "@minekube/website": "workspace:*",
     "alchemy": "catalog:",
     "effect": "catalog:"
   },
@@ -22,7 +23,11 @@
     "network:plan": "alchemy plan network.run.ts --stage prod",
     "network:deploy": "alchemy deploy network.run.ts --stage prod",
     "staging:plan": "alchemy plan network.run.ts --stage staging",
-    "staging:deploy": "alchemy deploy network.run.ts --stage staging"
+    "staging:deploy": "alchemy deploy network.run.ts --stage staging",
+    "website:staging:plan": "WEBSITE_STAGE=staging bun run --cwd ../apps/website build && alchemy plan website.run.ts --stage staging",
+    "website:staging:deploy": "WEBSITE_STAGE=staging bun run --cwd ../apps/website build && alchemy deploy website.run.ts --stage staging",
+    "website:plan": "WEBSITE_STAGE=prod bun run --cwd ../apps/website build && alchemy plan website.run.ts --stage prod",
+    "website:deploy": "WEBSITE_STAGE=prod bun run --cwd ../apps/website build && alchemy deploy website.run.ts --stage prod"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261129.1"

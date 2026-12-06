@@ -1,5 +1,6 @@
 // Icon drawings: the inner markup of a 24x24 icon. Each place wraps it in its own <svg viewBox="0 0 24 24"> and
-// styles it there; Markdown pages write <svg data-icon="name" ...></svg> and src/plugins/markdown.mjs fills it in.
+// styles it there; Markdown pages write <svg data-icon="name" ...></svg> and src/plugins/markdown.ts fills it in.
+import {Option, Record} from 'effect'
 
 const icons: Record<string, string> = {
   // outlines from Lucide (ISC licence, lucide.dev)
@@ -32,6 +33,5 @@ const icons: Record<string, string> = {
 
 /** The drawing of a named icon; an unknown name fails the build instead of rendering an empty icon. */
 export function icon(name: string): string {
-  if (!Object.hasOwn(icons, name)) throw new Error(`unknown icon: ${name}`)
-  return icons[name]
+  return Option.getOrThrowWith(Record.get(icons, name), () => new Error(`unknown icon: ${name}`))
 }

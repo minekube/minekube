@@ -1,0 +1,55 @@
+// Inline code in prose never breaks inside a token: `--accept-eula` must not wrap after `--`, nor `Score: 2`
+// after its colon. Short code stays on one line whole. Longer code (paths, messages, commands with flags) may
+// wrap only at its spaces and after a `/`, and each piece between them stays whole. A piece too long for a
+// phone's line keeps the browser's normal wrapping, so it never overflows the page.
+import {Array, Option, String} from 'effect'
+
+const SHORT = 24
+const LONGEST_PIECE = 40
+
+/** The parts of a hast node this plugin reads and writes. */
+interface HNode {
+  type: string
+  tagName?: string
+  value?: string
+  properties?: Record<string, unknown>
+  children?: HNode[]
+}
+
+const textOf = (node: HNode): string => Array.join(Array.map(node.children ?? [], (child) => (child.type === 'text' ? (child.value ?? '') : textOf(child))), '')
+const onlyText = (node: HNode) => Array.every(node.children ?? [], (child) => child.type === 'text')
+const text = (value: string): HNode => ({type: 'text', value})
+const whole = (value: string): HNode => ({type: 'element', tagName: 'span', properties: {className: ['mk-nowrap']}, children: [text(value)]})
+const wbr: HNode = {type: 'element', tagName: 'wbr', properties: {}, children: []}
+
+const classNames = (properties: Record<string, unknown> | undefined): unknown[] => {
+  const className = properties?.className
+  return Array.isArray(className) ? className : []
+}
+
+function wrapCode(code: HNode) {
+  const value = textOf(code)
+  if (value.length <= SHORT) {
+    code.properties = {...code.properties, className: [...classNames(code.properties), 'mk-nowrap']}
+    return
+  }
+  // pieces: runs of spaces, words ending in slashes ("plugins/"), and words ("rejected,"). The spaces stay outside
+  // the unbreakable pieces, where a line can wrap, and a <wbr> after each slash marks a wrap point there too.
+  const pieces = Option.match(String.match(/ +|[^ /]*\/+|[^ /]+/g)(value), {onNone: (): string[] => [], onSome: (m) => [...m]})
+  code.children = Array.flatMap(pieces, (piece) => {
+    if (String.startsWith(' ')(piece) || piece.length > LONGEST_PIECE) return [text(piece)]
+    return String.endsWith('/')(piece) ? [whole(piece), wbr] : [whole(piece)]
+  })
+}
+
+/** Marks inline code (`code` outside `pre`) so it wraps only between tokens; see global.css `.mk-nowrap`. */
+export function rehypeInlineCode() {
+  const visit = (node: HNode, parent: HNode | undefined) => {
+    if (node.type === 'element' && node.tagName === 'code' && parent?.tagName !== 'pre' && onlyText(node)) {
+      wrapCode(node)
+      return
+    }
+    for (const child of node.children ?? []) visit(child, node)
+  }
+  return (tree: HNode) => visit(tree, undefined)
+}
