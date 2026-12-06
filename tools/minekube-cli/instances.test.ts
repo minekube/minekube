@@ -9,7 +9,8 @@ import { type Spec, ToHost } from "@minekube/network/Instances";
 import { MinekubeApi } from "@minekube/network/MinekubeApi";
 import { proof, proofHeaders, Route } from "@minekube/network/Registry";
 import { describe, expect, test } from "bun:test";
-import { Array, Clock, ConfigProvider, Effect, Fiber, FileSystem, Layer, Option, Path, Random, Redacted, Schedule, Schema, Scope, String } from "effect";
+import * as net from "node:net";
+import { Array, Clock, ConfigProvider, Effect, Fiber, FileSystem, Layer, Option, Order, Path, Random, Redacted, Schedule, Schema, Scope, String } from "effect";
 import { SecureRandom, Signature } from "effect/crypto";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
@@ -63,7 +64,21 @@ const instance = (api: string) =>
           Effect.flatMap((response) => Effect.map(response.text, (body) => ({ status: response.status, retryAfter: response.headers["retry-after"], body }))),
           Effect.orDie,
         );
-    return { id, client, get };
+    /** Its control channel, open until the scope closes, after a `Hello` as Paper 26.3. */
+    const hello = Effect.flatMap(signed, (headers) =>
+      Effect.acquireRelease(
+        Effect.callback<WebSocket>((resume) => {
+          // Bun's WebSocket takes headers; the DOM's type, which wins here, knows only protocols.
+          const options: Bun.WebSocketOptions = { headers };
+          const socket: WebSocket = Reflect.construct(WebSocket, [`${String.replace(/^http/u, "ws")(api)}/v1/connect`, options]);
+          socket.addEventListener("open", () => {
+            socket.send(`{"_tag":"Hello","labels":{},"platform":"paper","version":"26.3","load":{"ready":true,"players":0,"maxPlayers":20},"addrs":[]}`);
+            resume(Effect.succeed(socket));
+          });
+        }),
+        (socket) => Effect.sync(() => socket.close()),
+      ));
+    return { id, client, get, hello };
   });
 
 /** What a host's socket heard, and the socket. */
@@ -127,11 +142,27 @@ const setup = Effect.gen(function* () {
       HttpClientRequest.setUrlParams({ host, ...(wake ? { wake: "true" } : {}) }),
       HttpClientRequest.bearerToken(relayToken),
     )).pipe(Effect.flatMap(HttpClientResponse.filterStatusOk), Effect.flatMap(HttpClientResponse.schemaBodyJson(Route)));
+  /** The status the API answers a request to open a host's socket to `network` with `token`, before any upgrade. */
+  // Over plain TCP: fetch sends no upgrade request.
+  const hostStatus = (network: string, token: string) =>
+    Effect.callback<number>((resume) => {
+      const url = new URL(api);
+      const socket = net.connect(Number(url.port), url.hostname, () =>
+        socket.write(
+          `GET /v1/networks/${network}/host HTTP/1.1\r\nhost: ${url.host}\r\nupgrade: websocket\r\nconnection: Upgrade\r\n` +
+            `sec-websocket-version: 13\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nauthorization: Bearer ${token}\r\n\r\n`,
+        ));
+      socket.once("data", (data) => {
+        socket.destroy();
+        resume(Effect.succeed(Number(String.split(data.toString(), " ")[1])));
+      });
+      return Effect.sync(() => socket.destroy());
+    });
   const invited = (member: Effect.Success<ReturnType<typeof instance>>, network: string) =>
     Effect.flatMap(admin.admin.invite({ payload: { network, lifetime: 3600 } }), (invite) => member.client.join.join({ payload: { network, token: invite.token } }));
   // The local API keeps its state between runs, so each test's networks are its own.
   const run = (yield* Random.nextIntBetween(0, 2 ** 40)).toString(36);
-  return { api, admin, hostToken, route, invited, alpha: `alpha-${run}`, beta: `beta-${run}` };
+  return { api, admin, hostToken, route, hostStatus, invited, alpha: `alpha-${run}`, beta: `beta-${run}` };
 });
 
 const run = <A, E>(effect: Effect.Effect<A, E, Scope.Scope | FileSystem.FileSystem | Path.Path | HttpClient.HttpClient | ChildProcessSpawner.ChildProcessSpawner | Signature.Signature>) =>
@@ -149,7 +180,7 @@ describe("managed instances", () => {
 
       // Without a host the network runs nothing.
       const unhosted = yield* Effect.flip(admin.instances.ensure({ ...at("main"), payload: { spec } }));
-      expect(unhosted._tag).toBe("OverQuota");
+      expect(unhosted._tag === "NoHost" ? unhosted.network : unhosted._tag).toBe(alpha);
       yield* admin.grant.grant({ params: { network: alpha, host: "host" }, payload: grant });
       const host = yield* hostSocket(api, alpha, hostToken);
       const snapshot = yield* eventually(Effect.sync(() => host.heard), (heard) => heard.length > 0, "no Snapshot");
@@ -200,9 +231,55 @@ describe("managed instances", () => {
       expect(missing._tag).toBe("NotFound");
     })), 120_000);
 
+  test("keep within the grant's count, store their input apart, and are picked by the system labels a joined server shows", () =>
+    run(Effect.gen(function* () {
+      const { api, admin, invited, alpha } = yield* setup;
+      const at = (ref: string) => ({ params: { network: alpha, ref } });
+      yield* admin.grant.grant({ params: { network: alpha, host: "host" }, payload: { ...grant, maxInstances: 2 } });
+      const round: Spec = { ...spec, definition: "bedwars", input: { map: "castle" } };
+      yield* admin.instances.ensure({ ...at("round"), payload: { spec: round, initially: "Stopped" } });
+      yield* admin.instances.ensure({ ...at("other"), payload: { spec, initially: "Stopped" } });
+      // Stopped ones count too.
+      const third = yield* Effect.flip(admin.instances.ensure({ ...at("third"), payload: { spec, initially: "Stopped" } }));
+      expect(third._tag).toBe("OverQuota");
+
+      // The list shows a spec without its input; the instance itself has it, and the same spec is the same instance.
+      const listed = yield* admin.instances.list({ params: { network: alpha }, query: { selector: { matchLabels: { "minekube.com/instance": "round" } } } });
+      expect(Array.map(listed, (record) => (record._tag === "Managed" ? record.spec : undefined))).toEqual([{ ...spec, definition: "bedwars" }]);
+      const got = yield* admin.instances.get({ ...at("round"), query: {} });
+      expect(got._tag === "Managed" ? got.spec.input : undefined).toEqual({ map: "castle" });
+      expect((yield* admin.instances.ensure({ ...at("round"), payload: { spec: round } })).generation).toBe(1);
+      const other = yield* Effect.flip(admin.instances.ensure({ ...at("round"), payload: { spec: { ...round, input: { map: "desert" } } } }));
+      expect(other._tag).toBe("Conflict");
+      // A new spec takes its input along, or none.
+      yield* admin.instances.set({ ...at("round"), payload: { spec: { ...round, input: { map: "desert" } } } });
+      const desert = yield* admin.instances.get({ ...at("round"), query: {} });
+      expect(desert._tag === "Managed" ? [desert.generation, desert.spec.input] : []).toEqual([2, { map: "desert" }]);
+      yield* admin.instances.set({ ...at("round"), payload: { spec } });
+      const plain = yield* admin.instances.get({ ...at("round"), query: {} });
+      expect(plain._tag === "Managed" ? [plain.generation, plain.spec.input] : []).toEqual([3, undefined]);
+
+      // A server that joined by itself, as Paper 26.3: a selector of system labels picks it and the managed ones alike.
+      const hub = yield* instance(api);
+      yield* invited(hub, alpha);
+      yield* hub.hello;
+      const names = (selector: string) =>
+        Effect.map(
+          eventually(admin.instances.list({ params: { network: alpha }, query: { selector: { matchLabels: { [selector]: selector === "minekube.com/platform" ? "paper" : "26.3" } } } }), (records) => records.length === 3, `${selector} picks too few`),
+          (records) => Array.sort(Array.map(records, (record) => (record._tag === "Managed" ? record.name : "joined")), Order.String),
+        );
+      const byPlatform = yield* names("minekube.com/platform");
+      const byVersion = yield* names("minekube.com/version");
+      expect([byPlatform, byVersion]).toEqual([["joined", "other", "round"], ["joined", "other", "round"]]);
+    })), 120_000);
+
   test("a host hears of nothing it was not granted, and its socket closes when the grant goes", () =>
     run(Effect.gen(function* () {
-      const { api, admin, hostToken, alpha } = yield* setup;
+      const { api, admin, hostToken, hostStatus, alpha } = yield* setup;
+      // Refused before any upgrade: 403 for a host the network does not grant, 401 without a host's token.
+      const ungranted = yield* hostStatus(alpha, hostToken);
+      const forgedStatus = yield* hostStatus(alpha, "not-a-token");
+      expect([ungranted, forgedStatus]).toEqual([403, 401]);
       const refused = yield* hostSocket(api, alpha, hostToken);
       yield* eventually(Effect.sync(() => refused.closed.code), (code) => code !== undefined, "an ungranted host's socket stays open");
       expect(refused.heard).toEqual([]);
@@ -229,9 +306,9 @@ describe("managed instances", () => {
       // No entry: players reach it by its own hostname only.
       yield* admin.instances.ensure({ params: { network: alpha, ref: "arena" }, payload: { spec, initially: "Stopped" } });
 
-      // A plain lookup wakes nothing.
+      // A plain lookup wakes nothing, but says one would wake for a login.
       const plain = yield* route(`${alpha}.localhost`);
-      expect([plain.network, plain.instances, plain.starting]).toEqual([alpha, [], undefined]);
+      expect([plain.network, plain.instances, plain.starting, plain.sleeping]).toEqual([alpha, [], undefined, true]);
       const asleep = yield* admin.instances.get({ params: { network: alpha, ref: "lobby" }, query: {} });
       expect(asleep._tag === "Managed" ? asleep.desired : undefined).toBe("Stopped");
 
@@ -244,7 +321,7 @@ describe("managed instances", () => {
       yield* eventually(Effect.sync(() => host.heard), (heard) => Array.some(heard, (message) => message._tag === "Changed" && message.instance.name === "lobby" && message.instance.desired === "Running"), "the host was not told");
       // Lookups after it say starting too, waking nothing more.
       const later = yield* route(`${alpha}.localhost`);
-      expect(later.starting).toBe(true);
+      expect([later.starting, later.sleeping]).toEqual([true, undefined]);
 
       // An instance's own hostname leads to it alone, and wakes it unless it wakes only when asked to.
       const own = yield* route(`arena.${alpha}.localhost`, true);
@@ -252,9 +329,9 @@ describe("managed instances", () => {
       const arena = yield* admin.instances.get({ params: { network: alpha, ref: "arena" }, query: {} });
       expect(arena._tag === "Managed" ? arena.desired : undefined).toBe("Running");
       const asked = yield* route(`manual.${alpha}.localhost`, true);
-      expect(asked.starting).toBeUndefined();
+      expect([asked.starting, asked.sleeping]).toEqual([undefined, undefined]);
       const unknown = yield* route(`nothing.${alpha}.localhost`, true);
-      expect([unknown.instances, unknown.starting]).toEqual([[], undefined]);
+      expect([unknown.instances, unknown.starting, unknown.sleeping]).toEqual([[], undefined, undefined]);
     })), 120_000);
 
   test("instances ask for their own network's instances only, and as often as their limit lets them", () =>

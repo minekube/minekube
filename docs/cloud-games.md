@@ -62,7 +62,7 @@ Es gibt keine Vorlagen in der Konfiguration, kein `allocate`, kein `warm`, kein 
 ### Bundles, Input, Bereitschaft
 - **Labels statt einer Liste von Bundles.**
   - Bundles kommen wie bei jedem Server über Deployments (Selektor auf Version) zur Instanz.
-  - Die Registry gibt jeder verwalteten Instanz `minekube.com/instance=<name>` und ihre Labels.
+  - Die Registry gibt jeder verwalteten Instanz `minekube.com/instance=<name>` und ihre Labels; ein Selektor trifft sie außerdem über `minekube.com/platform` und `minekube.com/version` ihrer Spec, wie einen selbst beigetretenen Server.
   - Ein neues Label per `set` tauscht Bundles live; so bekommt auch ein warmer Server sein Spiel.
 - **Der Input kommt über den Kontrollkanal,** vom Durable Object des Networks nach der Aufnahme, nie über den Host oder eine Umgebungsvariable.
 - **Bereit** heißt: Mitglied, Kontrollkanal online, `Load.ready`, und die Runtime läuft die Bundles, die sie bekommen hat. Dafür meldet der Connector die Hashes seiner Bundles.
@@ -100,7 +100,8 @@ Es gibt keine Vorlagen in der Konfiguration, kein `allocate`, kein `warm`, kein 
 - **Volumes sind eigene, benannte Ressourcen.**
   - Ihr Leben hängt nicht an einer Instanz: Ein Ersetzen behält die Welt, ein versehentliches Löschen der Instanz auch.
   - In v0 liegen sie bei dem Host, der sie hält.
-- **Kontingente pro Network aus der Freigabe** (laufende Instanzen, Speicher, Volumes), geprüft beim Anlegen und Wecken (`OverQuota`, 403).
+- **Kontingente pro Network aus der Freigabe** (laufende Instanzen, Speicher, Volumes, und mit `maxInstances` alle Instanzen, laufend oder nicht, höchstens 500), geprüft beim Anlegen und Wecken (`OverQuota`, 403). Ohne freigegebenen Host lehnen `ensure` und `set` mit `NoHost` ab (403, `{ "_tag": "NoHost", "network": …, "reason": … }`).
+- **Der Input liegt neben der Instanz,** nicht in ihr: Routen, Kontingente und `list` lesen ihn nie, `list` zeigt die Spec ohne ihn; `get` und `Self` haben ihn.
 - **Phasen werden abgeleitet, nie gespeichert:**
   - `Pending`, `Starting`, `Joined`, `Ready`, `Stopping`, `Stopped`, `Terminating`, `Failed`;
   - `Failed` mit Grund: `NeverJoined`, `Unschedulable`, `Unsupported`, `CrashLoop`, `HostLost`.
@@ -136,11 +137,11 @@ Die HTTP-API unter `/v1/networks/<netz>/instances`:
 - `PATCH …/:ref`: `set`;
 - `DELETE …/:ref`: löschen.
 
-Wer fragt: eine Instanz des Networks, signiert über ihren Connector (ein Bundle), oder `mk` als Besitzer des Networks oder Admin. Eine Instanz darf die verwalteten Instanzen ihres Networks ändern, aber keinen selbst beigetretenen Server hinausnehmen; das bleibt dem Besitzer. Ablehnungen kommen als JSON mit ihrem Tag (`{ "_tag": "OverQuota", "reason": "…" }`), weil sich Status teilen: `Forbidden` und `OverQuota` sind beide 403, wie Kubernetes ein überschrittenes ResourceQuota ablehnt. Ein Client unterscheidet sie am Tag, nie am Status allein. Jedes Mitglied und jedes Konto hat höchstens 100 Anfragen in 10 s (Cloudflares Rate Limiting, lokal ebenso), darüber `429 TooManyRequests` mit `Retry-After`.
+Wer fragt: eine Instanz des Networks, signiert über ihren Connector (ein Bundle), oder `mk` als Besitzer des Networks oder Admin. Eine Instanz darf die verwalteten Instanzen ihres Networks ändern, aber keinen selbst beigetretenen Server hinausnehmen; das bleibt dem Besitzer. Ablehnungen kommen als JSON mit ihrem Tag (`{ "_tag": "OverQuota", "reason": "…" }`), weil sich Status teilen: `Forbidden`, `OverQuota` und `NoHost` sind alle 403, wie Kubernetes ein überschrittenes ResourceQuota ablehnt. Ein Client unterscheidet sie am Tag, nie am Status allein. Jedes Mitglied und jedes Konto hat höchstens 100 Anfragen in 10 s (Cloudflares Rate Limiting, lokal ebenso), darüber `429 TooManyRequests` mit `Retry-After`.
 
 Für Hosts gibt es den WebSocket `GET /v1/networks/<netz>/host` (erst `Capabilities` vom Host, dann `Snapshot` und `Changed` von der API), `POST …/:ref/enrollments` und `POST /v1/networks/<netz>/observations`, für Admins die Freigaben unter `/v1/networks/<netz>/hosts/<host>`. Ein Host weist sich mit einem Token aus, das ein Operator mit der Rolle `host` abdeckt; sein Subject ist die Host-ID.
 
-Eine verwaltete Instanz ist auch unter ihrem eigenen Hostnamen erreichbar, `<name>.<netz>.<domain>`. Findet ein Login keine Instanz, fragt das Relay die Route einmal am Cache vorbei mit `wake=true`: Eine schlafende Instanz mit `wake: "onRoute"`, die die Route trifft, wacht, und die Route sagt `starting`, bis sie `Ready` ist. Mitglieder verwalteter Instanzen erscheinen in einer Route erst, wenn ihre Instanz `Ready` ist.
+Eine verwaltete Instanz ist auch unter ihrem eigenen Hostnamen erreichbar, `<name>.<netz>.<domain>`. Findet ein Login keine Instanz, fragt das Relay die Route einmal am Cache vorbei mit `wake=true`: Eine schlafende Instanz mit `wake: "onRoute"`, die die Route trifft, wacht, und die Route sagt `starting`, bis sie `Ready` ist. Eine Route ohne `wake` sagt `sleeping`, wenn sie eine solche Instanz wecken würde; nur dann fragt das Relay mit `wake`. Mitglieder verwalteter Instanzen erscheinen in einer Route und in `select` erst, wenn ihre Instanz `Ready` ist.
 
 `Instances` ist ein Effect-Service mit genau einer Implementierung, dem HTTP-Client. Was sich unterscheidet, ist nur, wer sich ausweist:
 - in einem Bundle die Instanz über ihren Connector;

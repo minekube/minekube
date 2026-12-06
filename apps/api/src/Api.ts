@@ -87,18 +87,19 @@ const bundleKey = (network: string, digest: string) => `networks/${network}/bund
 const maxBundleBytes = 25 * 1024 * 1024;
 
 /** How a network's object refuses a change to its instances: a tag and the reason. */
-type Turned = { readonly _tag: "Conflict" | "Occupied" | "OverQuota" | "Unsupported" | "NotFound"; readonly reason: string };
+type Turned = { readonly _tag: "Conflict" | "Occupied" | "OverQuota" | "NoHost" | "Unsupported" | "NotFound"; readonly reason: string };
 
 /** The API's refusal for each of the object's. */
 type RefusalOf<R extends Turned> = R extends { readonly _tag: "Conflict" } ? Wire.Conflict
   : R extends { readonly _tag: "Occupied" } ? Wire.Occupied
   : R extends { readonly _tag: "OverQuota" } ? Wire.OverQuota
+  : R extends { readonly _tag: "NoHost" } ? Wire.NoHost
   : R extends { readonly _tag: "Unsupported" } ? Wire.Unsupported
   : NotFound;
 
-/** The refusal a network's object answered, as the API sends it: the same tag, as JSON. */
-function refusal<R extends Turned>(refused: R): Effect.Effect<never, RefusalOf<R>>;
-function refusal(refused: Turned): Effect.Effect<never, Wire.Conflict | Wire.Occupied | Wire.OverQuota | Wire.Unsupported | NotFound> {
+/** The refusal the object of `network` answered, as the API sends it: the same tag, as JSON. */
+function refusal<R extends Turned>(refused: R, network: string): Effect.Effect<never, RefusalOf<R>>;
+function refusal(refused: Turned, network: string): Effect.Effect<never, Wire.Conflict | Wire.Occupied | Wire.OverQuota | Wire.NoHost | Wire.Unsupported | NotFound> {
   switch (refused._tag) {
     case "Conflict":
       return Effect.fail(Wire.Conflict.make({ reason: refused.reason }));
@@ -106,6 +107,8 @@ function refusal(refused: Turned): Effect.Effect<never, Wire.Conflict | Wire.Occ
       return Effect.fail(Wire.Occupied.make({ reason: refused.reason }));
     case "OverQuota":
       return Effect.fail(Wire.OverQuota.make({ reason: refused.reason }));
+    case "NoHost":
+      return Effect.fail(Wire.NoHost.make({ network, reason: refused.reason }));
     case "Unsupported":
       return Effect.fail(Wire.Unsupported.make({ reason: refused.reason }));
     case "NotFound":
@@ -452,8 +455,37 @@ const tellHostSocket = (socket: Cloudflare.WebSocket, message: Wire.ToHost) =>
 /** Where players typing a network's address go, without a name: the instances labeled `minekube.com/entry=true`. */
 const entrySelector: LabelSelector.LabelSelector = { matchLabels: { [Instances.entryLabel]: "true" } };
 
-/** The longest a long-poll (`get` with `after`) waits, in seconds. */
+/** The longest a long-poll (`get` or `watch` with `after`) waits, in seconds. */
 const longestWait = 25;
+
+/**
+ * How many of the network's changes back a list long-poll can tell what left the list (`removed:<rv>`): one whose
+ * `after` is older is answered at once, with the list as it is.
+ */
+const removalLog = 1000;
+
+/** The record of what left the list at the change `version`; versions sort as text with a fixed width. */
+const removedKey = (version: number) => `removed:${String.padStart(`${version}`, 15, "0")}`;
+
+/** What left the list: the labels a selector picked it by. */
+interface Removal {
+  readonly labels: LabelSelector.Labels;
+}
+
+/** A slot as the network stores it (`managed:<name>`): without its spec's input, which waits under `input:<name>`. */
+const bare = (slot: Managed.Slot): Managed.Slot => {
+  const { input: _, ...spec } = slot.spec;
+  return { ...slot, spec };
+};
+
+/** The record that stores `slot`, without its input. */
+const slotRecord = (slot: Managed.Slot) => ({ [`managed:${slot.name}`]: bare(slot) });
+
+/** The records that store `slot` and its input, and the keys to delete, for a change that may give it another spec. */
+const withInput = (slot: Managed.Slot) =>
+  slot.spec.input === undefined
+    ? { records: slotRecord(slot), removed: [`input:${slot.name}`] }
+    : { records: { ...slotRecord(slot), [`input:${slot.name}`]: slot.spec.input }, removed: [] };
 
 const isKeyId = (ref: string) => /^[0-9a-f]{64}$/u.test(ref);
 
@@ -516,11 +548,31 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         return { now, version } satisfies Managed.At;
       });
 
-      /** Stores `records`, stamped with `version`, in one write, and wakes the long-polls. */
-      const commit = Effect.fn(function* (version: number, records: { readonly [key: string]: unknown }) {
-        yield* storage.put({ ...records, rv: version });
+      /** Stores `records` and deletes `removed`, stamped with `version`, in one transaction, and wakes the long-polls. */
+      const commit = Effect.fn(function* (version: number, records: { readonly [key: string]: unknown }, removed: ReadonlyArray<string> = []) {
+        yield* storage.transaction((txn) =>
+          Effect.gen(function* () {
+            if (removed.length > 0) yield* txn.delete([...removed]);
+            yield* txn.put({ ...records, rv: version });
+          })
+        ).pipe(Effect.orDie);
         yield* changed;
       });
+
+      /** The slot `name` with its spec's input, which `managed:` stores without: for `ensure`, `set`, `get` and `Self`. */
+      const fullSlot = Effect.fn(function* (name: string) {
+        const stored = yield* storage.get<Managed.Stored>(`managed:${name}`);
+        if (!Managed.live(stored)) return stored;
+        const input = yield* storage.get<typeof Wire.Input.Type>(`input:${name}`);
+        return input === undefined ? stored : { ...stored, spec: { ...stored.spec, input } };
+      });
+
+      /** The hosts with a socket open now, as the runtime has them: they outlast a restart of the object. */
+      const openHosts = Effect.map(state.getWebSockets(), (sockets) =>
+        new Set(Array.flatMap(sockets, (socket) => {
+          const host = hostOf(socket.deserializeAttachment<string>());
+          return host === undefined ? [] : [host];
+        })));
 
       const relaysOf = Effect.map(storage.get<ReadonlyArray<RelayInfo>>("relays"), (relays) => relays ?? []);
 
@@ -556,9 +608,6 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         const now = yield* Clock.currentTimeMillis;
         return { id, membership, stored: report, instance: Instances.view(report, connected, now, relays, membership.labels, membership.instance?.name) } satisfies Seen;
       });
-
-      /** Every member, as relays and `mk instances` see it. */
-      const all = Effect.map(seen, (members) => Array.map(members, (member) => member.instance));
 
       /** Which revision runs where, and those revisions. */
       const assigned = Effect.gen(function* () {
@@ -598,21 +647,22 @@ export class Network extends Cloudflare.DurableObject<Network>()(
       const volumeRecords = (created: Managed.NewVolumes) => Record.fromEntries(Array.map(created, ([name, volume]) => [`volume:${name}`, volume] as const));
 
       /** The phase of a slot, as its member, the bundles it should run and its host's socket say. */
-      const phaseWith = (current: Effect.Success<typeof assigned>, hosts: ReadonlyMap<string, Managed.HostRecord>, now: number) =>
+      const phaseWith = (current: Effect.Success<typeof assigned>, hosts: ReadonlyMap<string, Managed.HostRecord>, open: ReadonlySet<string>, now: number) =>
         (slot: Managed.Slot, member: Seen | undefined) =>
           Managed.phase(slot, {
             member: member?.instance,
             bundles: member?.stored.bundles,
             desired: member === undefined ? [] : Array.map(bundlesFor(current, member.instance, member.stored.platform), (bundle) => bundle.digest),
-            host: slot.host === undefined ? undefined : hosts.get(slot.host)?.socket,
+            host: slot.host === undefined ? undefined : Managed.hostSeen(hosts.get(slot.host), open.has(slot.host), now),
           }, now);
 
       /** `phaseWith` the assignments, the hosts and the time as they are now. */
       const phasing = Effect.gen(function* () {
         const current = yield* assigned;
         const hosts = yield* hostRecords;
+        const open = yield* openHosts;
         const now = yield* Clock.currentTimeMillis;
-        return phaseWith(current, new Map(hosts), now);
+        return phaseWith(current, new Map(hosts), open, now);
       });
 
       /** What phases are derived with: the members by id, the assignments, the hosts, and the time. */
@@ -632,7 +682,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         if (!Array.some(phased, ({ slot, phased }) => phased.phase === "Ready" && slot.readyAt === undefined)) return phased;
         const time = yield* at;
         const marked = Array.map(phased, ({ slot, phased }) => ({ slot, phased, ready: Managed.markReady(slot, phased, time) }));
-        yield* commit(time.version, Record.fromEntries(Array.flatMap(marked, ({ ready }) => (ready === undefined ? [] : [[`managed:${ready.name}`, ready] as const]))));
+        yield* commit(time.version, Record.fromEntries(Array.flatMap(marked, ({ ready }) => (ready === undefined ? [] : [[`managed:${ready.name}`, bare(ready)] as const]))));
         return Array.map(marked, ({ slot, phased, ready }) => ({ slot: ready ?? slot, phased }));
       });
 
@@ -659,7 +709,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
       /** The instance `ref` names: a managed one by its name, a member by its key id, as the API shows it. */
       const recordOf = Effect.fn(function* (ref: string) {
         if (!isKeyId(ref)) {
-          const stored = yield* storage.get<Managed.Stored>(`managed:${ref}`);
+          const stored = yield* fullSlot(ref);
           return Managed.live(stored) ? yield* recordFor(stored) : undefined;
         }
         const member = yield* seenOne(ref);
@@ -672,7 +722,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
       /** What `ref` names: a managed instance, the key bound to one, a joined member, or nothing. */
       const resolve = Effect.fn(function* (ref: string) {
         if (!isKeyId(ref)) {
-          const stored = yield* storage.get<Managed.Stored>(`managed:${ref}`);
+          const stored = yield* fullSlot(ref);
           return Managed.live(stored) ? { _tag: "Managed" as const, slot: stored } : { _tag: "None" as const };
         }
         const membership = yield* storage.get<Membership.Membership>(`membership:${ref}`);
@@ -695,7 +745,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
       /** What a managed instance's member hears after `Welcome`: which instance it is, if it still is one. */
       const selfOf = Effect.fn(function* (id: string, membership: Membership.Membership) {
         const name = membership.instance?.name;
-        const slot = name === undefined ? undefined : yield* storage.get<Managed.Stored>(`managed:${name}`);
+        const slot = name === undefined ? undefined : yield* fullSlot(name);
         if (!Managed.live(slot) || slot.member?.id !== id) return undefined;
         const { definition, input } = slot.spec;
         return {
@@ -709,18 +759,20 @@ export class Network extends Cloudflare.DurableObject<Network>()(
 
       /**
        * Welcomes the member `id` on `socket` with its labels, and a managed instance's member with `Self` right after,
-       * before any `Bundles`: the connector decides it is no managed instance when `Bundles` come first.
+       * before any `Bundles`: the connector decides it is no managed instance when `Bundles` come first. `Self` is read
+       * first, so the two go out back to back, with no read in between.
        */
       const welcome = Effect.fn(function* (socket: Cloudflare.WebSocket, id: string, network: string, membership: Membership.Membership) {
-        yield* send(socket, { _tag: "Welcome", network, labels: membership.labels });
         const self = yield* selfOf(id, membership);
+        yield* send(socket, { _tag: "Welcome", network, labels: membership.labels });
         if (self !== undefined) yield* send(socket, self);
       });
 
       /**
        * Lets the key `id` go by its admission `epoch`: no member, out of the key set, its channel closed with
        * `reason`, that admission never admits it again, and the managed instance it was bound to, if any, free for a
-       * new key (`Managed.left`), in the same write.
+       * new key (`Managed.left`), in one transaction. A member that joined by itself leaves the list: the long-polls
+       * of the list hear it (`removed:<rv>`).
        */
       const remove = Effect.fn(function* (id: string, epoch: number, reason: string) {
         const current = yield* seat(id);
@@ -729,13 +781,18 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         const slot = name === undefined ? undefined : yield* storage.get<Managed.Stored>(`managed:${name}`);
         const time = yield* at;
         const unbound = Managed.live(slot) ? Managed.left(slot, id, epoch, time) : undefined;
-        yield* storage.delete([`membership:${id}`, `instance:${id}`]);
-        if (unbound === undefined) {
-          yield* storage.put(`left:${id}`, Membership.gone(next));
-        } else {
-          yield* commit(time.version, { [`left:${id}`]: Membership.gone(next), [`managed:${unbound.name}`]: unbound });
-          yield* tellHost(unbound);
-        }
+        const listed = Managed.live(slot) && slot.member?.id === id ? undefined : yield* seenOne(id);
+        const forgotten = yield* storage.list({ prefix: "removed:", end: removedKey(time.version - removalLog), limit: 50 });
+        yield* commit(
+          time.version,
+          {
+            [`left:${id}`]: Membership.gone(next),
+            ...(unbound === undefined ? {} : slotRecord(unbound)),
+            ...(listed === undefined ? {} : { [removedKey(time.version)]: { labels: listed.instance.labels } satisfies Removal }),
+          },
+          [`membership:${id}`, `instance:${id}`, ...forgotten.keys()],
+        );
+        if (unbound !== undefined) yield* tellHost(unbound);
         for (const socket of yield* state.getWebSockets(id)) {
           // One let go already, by a removal at the same time, is closing.
           if (socket.deserializeAttachment<string>() === null) continue;
@@ -771,7 +828,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
       const relabel = Effect.fn(function* (id: string, slot: Managed.Slot) {
         const membership = yield* storage.get<Membership.Membership>(`membership:${id}`);
         if (membership === undefined) return;
-        const relabeled = { ...membership, labels: slot.labels } satisfies Membership.Membership;
+        const relabeled = { ...membership, labels: slot.labels, resourceVersion: slot.resourceVersion } satisfies Membership.Membership;
         yield* storage.put(`membership:${id}`, relabeled);
         const network = yield* storage.get<string>("name");
         const current = yield* assigned;
@@ -856,9 +913,38 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         const time = yield* conditions(slot.name);
         const woken = Managed.set(slot, { desired: "Running" }, member?.instance, time);
         if (woken._tag !== "Set" || !woken.changed) return false;
-        yield* commit(time.version, { [`managed:${slot.name}`]: woken.slot, ...volumeRecords(woken.volumes) });
+        yield* commit(time.version, { ...slotRecord(woken.slot), ...volumeRecords(woken.volumes) });
         yield* tellHost(woken.slot);
         return true;
+      });
+
+      /**
+       * The network's instances `selector` picks, both kinds: the managed ones by their labels (`Managed.labelsOf`) and
+       * name, and the members that are no managed instance's. A managed instance comes without its spec's input, which
+       * `get` has. And whether any of them changed past `after`: a managed one stamped later, a member admitted or
+       * relabeled later.
+       */
+      const listing = Effect.fn(function* (selector: LabelSelector.LabelSelector, after: number | undefined) {
+        const derived = yield* phases;
+        const live = yield* liveSlots;
+        const marked = yield* markReady(Array.map(live, (slot) => ({ slot, phased: derived.phase(slot) })));
+        const picks = LabelSelector.matches(selector);
+        const bound = new Set(Array.flatMap(live, (slot) => (slot.member === undefined ? [] : [slot.member.id])));
+        const managed = Array.filter(marked, ({ slot }) => picks(Managed.labelsOf(slot)));
+        const joined = Array.filter(derived.members, (member) => !bound.has(member.id) && picks(member.instance.labels));
+        const later = (version: number | undefined) => after !== undefined && version !== undefined && version > after;
+        const instances: ReadonlyArray<Wire.InstanceRecord> = [
+          ...Array.map(managed, ({ slot, phased }) => managedRecord(slot, phased, derived.memberOf(slot))),
+          ...Array.map(joined, joinedRecord),
+        ];
+        const changedAfter = Array.some(managed, ({ slot }) => later(slot.resourceVersion)) || Array.some(joined, (member) => later(member.membership.resourceVersion));
+        return { instances, changedAfter };
+      });
+
+      /** Whether an instance `selector` picks left the list after the change `after`. */
+      const leftAfter = Effect.fn(function* (selector: LabelSelector.LabelSelector, after: number) {
+        const removals = yield* storage.list<Removal>({ prefix: "removed:", start: removedKey(after + 1) });
+        return Array.some([...removals.values()], (removal) => LabelSelector.matches(selector)(removal.labels));
       });
 
       return {
@@ -880,10 +966,24 @@ export class Network extends Cloudflare.DurableObject<Network>()(
             const selector = instance === undefined ? entrySelector : { matchLabels: { [instanceLabel]: instance } };
             const decided = Managed.routed(members, phased, selector);
             const starting = decided.coming || (wake && decided.wake !== undefined && (yield* wakeUp(decided.wake)));
-            return { network, instances: decided.instances, ...(starting ? { starting: true } : {}) } satisfies Route;
+            // Without `wake`, the route says when asking with it may help: a stopped instance would wake.
+            const sleeping = !starting && decided.wake !== undefined;
+            return { network, instances: decided.instances, ...(starting ? { starting: true } : {}), ...(sleeping ? { sleeping: true } : {}) } satisfies Route;
           }),
 
-        select: (selector: LabelSelector.LabelSelector) => Effect.map(all, (instances) => Instances.select(instances, selector)),
+        /**
+         * The members of the network `selector` picks that players may be sent to: a managed instance's member only
+         * while the instance is `Ready`, as for a route (`Managed.eligible`).
+         */
+        select: (selector: LabelSelector.LabelSelector) =>
+          Effect.gen(function* () {
+            const derived = yield* phases;
+            const live = yield* liveSlots;
+            const phased = Array.map(live, (slot) => ({ slot, phase: derived.phase(slot).phase }));
+            const managedBy = new Map(Array.flatMap(live, (slot) => (slot.member === undefined ? [] : [[slot.member.id, slot.name] as const])));
+            const members = Array.map(derived.members, (member) => ({ instance: member.instance, managed: managedBy.get(member.id) }));
+            return Instances.select(Managed.eligible(members, phased), selector);
+          }),
 
         /**
          * Creates the managed instance `name` of `network`, or answers it as it is if it has this spec (`Managed.ensure`),
@@ -891,12 +991,13 @@ export class Network extends Cloudflare.DurableObject<Network>()(
          */
         ensure: (network: string, name: string, request: Wire.EnsureRequest) =>
           Effect.gen(function* () {
-            const before = yield* storage.get<Managed.Stored>(`managed:${name}`);
+            const before = yield* fullSlot(name);
             const time = yield* conditions(name);
             const ensured = Managed.ensure(before, name, request, time);
             switch (ensured._tag) {
               case "Created": {
-                yield* commit(time.version, { name: network, [`managed:${name}`]: ensured.slot, ...volumeRecords(ensured.volumes) });
+                const stored = withInput(ensured.slot);
+                yield* commit(time.version, { name: network, ...stored.records, ...volumeRecords(ensured.volumes) }, stored.removed);
                 yield* tellHost(ensured.slot);
                 return { _tag: "Created" as const, record: yield* recordFor(ensured.slot) };
               }
@@ -930,19 +1031,28 @@ export class Network extends Cloudflare.DurableObject<Network>()(
          * The network's instances `selector` picks, both kinds: the managed ones by their labels and name, and the
          * members that are no managed instance's.
          */
-        list: (selector: LabelSelector.LabelSelector) =>
+        list: (selector: LabelSelector.LabelSelector) => Effect.map(listing(selector, undefined), ({ instances }) => instances),
+
+        /**
+         * The network's instances `selector` picks (`listing`), with the network's counter (`rv`) as their
+         * `resourceVersion`. With `after`, once one of them changed past it or one it picked left the list, or after
+         * `wait` seconds (at most 25); at once for an `after` older than the removals it remembers (`removalLog`).
+         */
+        watch: (selector: LabelSelector.LabelSelector, after?: number, wait?: number) =>
           Effect.gen(function* () {
-            const derived = yield* phases;
-            const live = yield* liveSlots;
-            const marked = yield* markReady(Array.map(live, (slot) => ({ slot, phased: derived.phase(slot) })));
-            const picks = LabelSelector.matches(selector);
-            const bound = new Set(Array.flatMap(live, (slot) => (slot.member === undefined ? [] : [slot.member.id])));
-            const managed = Array.map(
-              Array.filter(marked, ({ slot }) => picks(Managed.labelsOf(slot))),
-              ({ slot, phased }): Wire.InstanceRecord => managedRecord(slot, phased, derived.memberOf(slot)),
-            );
-            const joined = Array.map(Array.filter(derived.members, (member) => !bound.has(member.id) && picks(member.instance.labels)), joinedRecord);
-            return [...managed, ...joined];
+            const until = (yield* Clock.currentTimeMillis) + Math.min(Math.max(wait ?? longestWait, 0), longestWait) * 1000;
+            while (true) {
+              // Taken before the read, so a change between the read and the wait still wakes it.
+              const next = changes.next;
+              const resourceVersion = (yield* storage.get<number>("rv")) ?? 0;
+              const { instances, changedAfter } = yield* listing(selector, after);
+              const answer = { resourceVersion, instances };
+              if (after === undefined || changedAfter || resourceVersion - after > removalLog) return answer;
+              if (yield* leftAfter(selector, after)) return answer;
+              const left = until - (yield* Clock.currentTimeMillis);
+              if (left <= 0) return answer;
+              yield* Effect.timeoutOption(Deferred.await(next), left);
+            }
           }),
 
         /**
@@ -967,7 +1077,8 @@ export class Network extends Cloudflare.DurableObject<Network>()(
             const updated = Managed.set(slot, change, member?.instance, time);
             if (updated._tag !== "Set") return { _tag: updated._tag, reason: updated.reason };
             if (updated.changed) {
-              yield* commit(time.version, { [`managed:${slot.name}`]: updated.slot, ...volumeRecords(updated.volumes) });
+              const stored = withInput(updated.slot);
+              yield* commit(time.version, { ...stored.records, ...volumeRecords(updated.volumes) }, stored.removed);
               if (updated.retired !== undefined) yield* remove(updated.retired.id, updated.retired.epoch, "The instance was replaced by a new generation");
               if (updated.relabel !== undefined) yield* relabel(updated.relabel.id, updated.slot);
               yield* tellHost(updated.slot);
@@ -999,7 +1110,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
             const removed = Managed.remove(target.slot, ifGeneration, time);
             if (removed._tag !== "Removed") return { _tag: removed._tag, reason: removed.reason };
             if (removed.changed) {
-              yield* commit(time.version, { [`managed:${removed.slot.name}`]: removed.slot });
+              yield* commit(time.version, slotRecord(removed.slot));
               if (removed.retired !== undefined) yield* remove(removed.retired.id, removed.retired.epoch, "The instance was deleted");
               yield* tellHost(removed.slot);
             }
@@ -1019,6 +1130,14 @@ export class Network extends Cloudflare.DurableObject<Network>()(
          * Takes the grant of `host` away and closes its socket; whether there was one. Its instances stay assigned to
          * it, and nothing new starts until a host is granted again.
          */
+        /** The hosts the network grants, with their grants and whether a socket of theirs is open. */
+        hosts: () =>
+          Effect.gen(function* () {
+            const records = yield* hostRecords;
+            const open = yield* openHosts;
+            return Array.map(records, ([host, record]) => ({ host, grant: record.grant, connected: open.has(host) }));
+          }),
+
         revoke: (host: string) =>
           Effect.gen(function* () {
             if (!(yield* storage.delete(`host:${host}`))) return false;
@@ -1047,21 +1166,20 @@ export class Network extends Cloudflare.DurableObject<Network>()(
             const instance = grant.instance === undefined ? undefined : Managed.place(slot, grant.instance, id, current.member?.instance?.name);
             const admission = Membership.admission(current, { epoch, invite: grant.invite, ruleGone, instance });
             if (admission._tag !== "Admitted") return admission;
+            const time = yield* at;
+            const instanceSlot = grant.instance !== undefined && Managed.live(slot) ? slot : undefined;
             const membership = {
               epoch,
-              labels: grant.labels,
+              // An instance's labels are its slot's now, not what they were when its host asked for the token.
+              labels: instanceSlot?.labels ?? grant.labels,
               ...(rule === undefined ? {} : { rule }),
               ...(grant.invite === undefined ? {} : { invite: grant.invite }),
               ...(grant.instance === undefined ? {} : { instance: { name: grant.instance.name, generation: grant.instance.generation } }),
+              resourceVersion: time.version,
             } satisfies Membership.Membership;
-            if (grant.instance !== undefined && Managed.live(slot)) {
-              const time = yield* at;
-              const bound = Managed.bind(slot, id, epoch, time);
-              yield* commit(time.version, { [`membership:${id}`]: membership, [`managed:${slot.name}`]: bound });
-              yield* tellHost(bound);
-            } else {
-              yield* storage.put(`membership:${id}`, membership);
-            }
+            const bound = instanceSlot === undefined ? undefined : Managed.bind(instanceSlot, id, epoch, time);
+            yield* commit(time.version, { [`membership:${id}`]: membership, ...(bound === undefined ? {} : slotRecord(bound)) });
+            if (bound !== undefined) yield* tellHost(bound);
             const assignments = yield* assigned;
             const network = yield* storage.get<string>("name");
             for (const socket of yield* state.getWebSockets(id)) {
@@ -1231,8 +1349,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
             const [response, socket] = yield* Cloudflare.upgrade({ tags: [hostTag(host)] });
             socket.serializeAttachment(hostPending(host));
             yield* state.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
-            const now = yield* Clock.currentTimeMillis;
-            yield* storage.put({ name: network, [`host:${host}`]: { ...record, socket: { connected: true, since: now } } satisfies Managed.HostRecord });
+            yield* storage.put({ name: network });
             return response;
           }
           const id = request.headers[proofHeaders.id] ?? "";
@@ -1261,13 +1378,13 @@ export class Network extends Cloudflare.DurableObject<Network>()(
 
         webSocketClose: Effect.fn(function* (socket: Cloudflare.WebSocket, code: number, reason: string) {
           const host = hostOf(socket.deserializeAttachment<string>());
-          // A host whose socket closed, not one replaced by a newer one (let go), may be lost (`Managed.phase`).
-          if (host !== undefined) {
+          socket.serializeAttachment(null);
+          // A host whose last socket closed, not one replaced by a newer one (let go), may be lost (`Managed.phase`).
+          if (host !== undefined && !(yield* openHosts).has(host)) {
             const record = yield* storage.get<Managed.HostRecord>(`host:${host}`);
             const now = yield* Clock.currentTimeMillis;
-            if (record !== undefined) yield* storage.put(`host:${host}`, { ...record, socket: { connected: false, since: now } } satisfies Managed.HostRecord);
+            if (record !== undefined) yield* storage.put(`host:${host}`, { ...record, closedAt: now } satisfies Managed.HostRecord);
           }
-          socket.serializeAttachment(null);
           yield* socket.close(code === 1005 ? 1000 : code, reason);
         }),
       };
@@ -1892,7 +2009,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           Effect.gen(function* () {
             yield* allowed(params.network);
             const ensured = yield* networks.getByName(params.network).ensure(params.network, params.ref, payload);
-            return ensured._tag === "Created" || ensured._tag === "Unchanged" ? ensured.record : yield* refusal(ensured);
+            return ensured._tag === "Created" || ensured._tag === "Unchanged" ? ensured.record : yield* refusal(ensured, params.network);
           }))
         .handle("get", ({ params, query }) =>
           Effect.gen(function* () {
@@ -1906,7 +2023,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           Effect.gen(function* () {
             yield* allowed(params.network);
             const updated = yield* networks.getByName(params.network).set(params.ref, payload);
-            if (updated._tag !== "Set") return yield* refusal(updated);
+            if (updated._tag !== "Set") return yield* refusal(updated, params.network);
             // A new generation let the old key go: the directory follows, now or when the key next connects.
             if (updated.retired !== undefined) yield* release(updated.retired.id, params.network, updated.retired.epoch);
             return updated.record;
@@ -1919,7 +2036,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
               return yield* Forbidden.make({ reason: "Only the network's owner or an admin takes a server that joined by itself out" });
             }
             const removed = yield* networks.getByName(params.network).destroy(params.ref, query.ifGeneration);
-            if (removed._tag !== "Deleted" && removed._tag !== "Removed") return yield* refusal(removed);
+            if (removed._tag !== "Deleted" && removed._tag !== "Removed") return yield* refusal(removed, params.network);
             // The network let the key go; the directory follows, now or when the key next connects.
             if (removed.retired !== undefined) yield* release(removed.retired.id, params.network, removed.retired.epoch);
             return removed._tag === "Removed" && removed.rule !== undefined ? { rule: removed.rule } : {};

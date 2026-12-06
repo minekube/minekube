@@ -101,6 +101,7 @@ async fn blames_only_servers_that_leave_a_speaking_player_unanswered() {
             network: "dev".parse().unwrap(),
             instances: vec![instance(connector, &[])],
             starting: None,
+            sleeping: None,
         };
         recorded.routes.insert("dev".into(), route(&echo));
         recorded.routes.insert("hung.localhost".into(), route(&hung));

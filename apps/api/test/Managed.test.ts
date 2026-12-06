@@ -1,4 +1,4 @@
-import { Change as ChangeSchema } from "@minekube/network/Instances";
+import { Change as ChangeSchema, instanceCeiling } from "@minekube/network/Instances";
 import type { Capabilities, Change, EnsureRequest, Grant, Observed, Spec } from "@minekube/network/Instances";
 import type { Instance } from "@minekube/network/Registry";
 import { describe, expect, test } from "bun:test";
@@ -82,7 +82,8 @@ describe("ensure", () => {
   });
 
   test("refuses what no host of the network serves", () => {
-    expect(Managed.ensure(undefined, "main", { spec }, unhosted(1_000))._tag).toBe("OverQuota");
+    // No host at all: its own refusal, not a full grant.
+    expect(Managed.ensure(undefined, "main", { spec }, unhosted(1_000))._tag).toBe("NoHost");
     expect(Managed.ensure(undefined, "main", { spec: { ...spec, version: "1.21.8" } }, conditions(1_000))._tag).toBe("Unsupported");
     expect(Managed.ensure(undefined, "main", { spec: { ...spec, platform: "minestom" } }, conditions(1_000))._tag).toBe("Unsupported");
     expect(Managed.ensure(undefined, "main", { spec: { ...spec, class: "large" } }, conditions(1_000))._tag).toBe("Unsupported");
@@ -105,6 +106,24 @@ describe("ensure", () => {
     expect(Managed.ensure(undefined, "main", { spec: withWorld, initially: "Stopped" }, conditions(1_000, volumes))._tag).toBe("OverQuota");
     const ensured = Managed.ensure(undefined, "main", { spec: withWorld, initially: "Stopped" }, conditions(1_000));
     expect(ensured._tag === "Created" ? ensured.volumes : []).toEqual([["world", { host, sizeMiB: 5120, keyBound: false }]]);
+  });
+
+  test("keeps the instances of a network, running or not, within the grant's count and the ceiling", () => {
+    const three = Managed.usage(Array.map(["a", "b", "c"], (name) => created(name, { spec, initially: "Stopped" })), [], undefined);
+    const few: Managed.Conditions = { ...conditions(1_000, three), hosting: { ...hosting, grant: { ...grant, maxInstances: 3 } } };
+    expect(Managed.ensure(undefined, "d", { spec, initially: "Stopped" }, few)._tag).toBe("OverQuota");
+    // One being deleted still counts, until its host saw it gone.
+    const removed = Managed.remove(created("c", { spec, initially: "Stopped" }), undefined, at(2_000));
+    if (removed._tag !== "Removed") throw new Error(removed._tag);
+    const deleting = Managed.usage([created("a", { spec, initially: "Stopped" }), created("b", { spec, initially: "Stopped" }), removed.slot], [], undefined);
+    expect(Managed.ensure(undefined, "d", { spec, initially: "Stopped" }, { ...few, usage: deleting })._tag).toBe("OverQuota");
+    // Asking again for one it has is no new instance.
+    expect(Managed.ensure(created("a", { spec, initially: "Stopped" }), "a", { spec, initially: "Stopped" }, few)._tag).toBe("Unchanged");
+    // Without a count of its own, a grant allows the ceiling.
+    expect(Managed.maxInstances(grant)).toBe(instanceCeiling);
+    const full: Managed.Usage = { ...nothing, instances: instanceCeiling };
+    expect(Managed.ensure(undefined, "d", { spec, initially: "Stopped" }, conditions(1_000, full))._tag).toBe("OverQuota");
+    expect(Managed.ensure(undefined, "d", { spec, initially: "Stopped" }, conditions(1_000, { ...full, instances: instanceCeiling - 1 }))._tag).toBe("Created");
   });
 
   test("mounts a volume once, at its size, on the host that holds it", () => {
@@ -221,7 +240,7 @@ describe("set", () => {
     const slot = created("main", { spec, initially: "Stopped" }, 1_000);
     const others = Managed.usage([created("a", { spec }), created("b", { spec })], [], "main");
     expect(change(slot, { desired: "Running" }, undefined, others)._tag).toBe("OverQuota");
-    expect(Managed.set(slot, { desired: "Running" }, undefined, unhosted(2_000))._tag).toBe("OverQuota");
+    expect(Managed.set(slot, { desired: "Running" }, undefined, unhosted(2_000))._tag).toBe("NoHost");
     const started = change(slot, { desired: "Running" }, undefined, nothing, 9_000);
     expect(started._tag === "Set" ? [started.slot.desired, started.slot.since] : []).toEqual(["Running", 9_000]);
   });
@@ -629,6 +648,18 @@ describe("routed", () => {
     expect(Managed.routed([{ instance: { ...hub, online: false } }], [{ slot: sleeping, phase: "Stopped" }], entry).wake?.name).toBe("main");
   });
 
+  test("a selector picks a managed instance by the system labels its member shows: name, platform and version", () => {
+    expect(Managed.labelsOf(lobby)).toEqual({ "minekube.com/entry": "true", "minekube.com/instance": "lobby", "minekube.com/platform": "paper", "minekube.com/version": "26.3" });
+  });
+
+  test("lets players reach a managed instance's member only while the instance is Ready", () => {
+    const hub = member({ id: key("b") });
+    for (const phase of ["Pending", "Starting", "Joined", "Stopping", "Terminating", "Failed"] as const) {
+      expect(Managed.eligible([{ instance: shown, managed: "lobby" }, { instance: hub }], [{ slot: lobby, phase }])).toEqual([hub]);
+    }
+    expect(Managed.eligible([{ instance: shown, managed: "lobby" }, { instance: hub }], [{ slot: lobby, phase: "Ready" }])).toEqual([shown, hub]);
+  });
+
   test("finds an instance by its own hostname's name", () => {
     const byName = { matchLabels: { "minekube.com/instance": "lobby" } };
     expect(Managed.routed([{ instance: shown, managed: "lobby" }], [{ slot: lobby, phase: "Ready" }], byName).instances).toEqual([shown]);
@@ -642,6 +673,16 @@ describe("hostingOf", () => {
     const second: Managed.HostRecord = { grant: { ...grant, maxRunning: 1 } };
     expect(Managed.hostingOf([["b", second], ["a", { grant, capabilities }]])).toEqual({ host: "a", grant, capabilities });
     expect(Managed.hostingOf([["b", second]])).toEqual({ host: "b", grant: second.grant, capabilities: undefined });
+  });
+});
+
+describe("hostSeen", () => {
+  test("a host is connected while a socket of it is open, whatever its record says, and lost from when it last closed", () => {
+    expect(Managed.hostSeen({ grant, closedAt: 1_000 }, true, 5_000)).toEqual({ connected: true, since: 5_000 });
+    expect(Managed.hostSeen({ grant, closedAt: 1_000 }, false, 5_000)).toEqual({ connected: false, since: 1_000 });
+    // Never connected, or not granted: nothing to say, so nothing is lost for it.
+    expect(Managed.hostSeen({ grant }, false, 5_000)).toBeUndefined();
+    expect(Managed.hostSeen(undefined, false, 5_000)).toBeUndefined();
   });
 });
 

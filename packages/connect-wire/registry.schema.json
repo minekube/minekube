@@ -414,6 +414,9 @@
         },
         "starting": {
           "type": "boolean"
+        },
+        "sleeping": {
+          "type": "boolean"
         }
       },
       "required": [

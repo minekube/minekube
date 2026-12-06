@@ -80,6 +80,7 @@ async fn setup_with(name: &str, holding: Holding) -> Setup {
                 network: "dev".parse().unwrap(),
                 instances: vec![instance(&connector, &[("stage", "lobby")])],
                 starting: None,
+                sleeping: None,
             },
         );
         recorded.peers.relays.push(relay.id.to_string().parse().unwrap());

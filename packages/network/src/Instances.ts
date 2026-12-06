@@ -213,17 +213,25 @@ export type Observed = typeof Observed.Type;
 export const Enrollment = Schema.Struct({ token: Schema.String, expiresAt: Schema.Int }).annotate({ identifier: "Enrollment" });
 export type Enrollment = typeof Enrollment.Type;
 
+/**
+ * The most managed instances a network has, running or not, however its grant reads: each is a record its object
+ * reads for every route and list, so their number stays small.
+ */
+export const instanceCeiling = 500;
+
 /** What a network lets a host run for it. */
 export const Grant = Schema.Struct({
   maxRunning: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   maxMemoryMiB: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   maxVolumeMiB: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  /** The most managed instances the network has, running or not (and being deleted); `instanceCeiling` without it. */
+  maxInstances: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: instanceCeiling }))),
 }).annotate({ identifier: "Grant" });
 export type Grant = typeof Grant.Type;
 
-// Refusals, as JSON with their tag (`{ "_tag": "OverQuota", "reason": "…" }`), unlike the API's older endpoints: two
-// of them share a status (403 for `Forbidden` and `OverQuota`, as Kubernetes refuses past a ResourceQuota), so a client
-// tells them apart by the tag, never by the status alone.
+// Refusals, as JSON with their tag (`{ "_tag": "OverQuota", "reason": "…" }`), unlike the API's older endpoints: some
+// of them share a status (403 for `Forbidden`, `OverQuota` and `NoHost`; Kubernetes refuses past a ResourceQuota with
+// it), so a client tells them apart by the tag, never by the status alone.
 
 /** The instance is not as the request expects: another spec, another version, being deleted. */
 export class Conflict extends Schema.TaggedError<Conflict, { readonly brand: unique symbol }>()("Conflict", { reason: Schema.String }, { httpApiStatus: 409 }) {}
@@ -231,6 +239,8 @@ export class Conflict extends Schema.TaggedError<Conflict, { readonly brand: uni
 export class Occupied extends Schema.TaggedError<Occupied, { readonly brand: unique symbol }>()("Occupied", { reason: Schema.String }, { httpApiStatus: 423 }) {}
 /** Past what the network's grant allows. */
 export class OverQuota extends Schema.TaggedError<OverQuota, { readonly brand: unique symbol }>()("OverQuota", { reason: Schema.String }, { httpApiStatus: 403 }) {}
+/** The network granted no host, so nothing of it can start: an admin grants one (`PUT …/hosts/:host`). */
+export class NoHost extends Schema.TaggedError<NoHost, { readonly brand: unique symbol }>()("NoHost", { network: NetworkName, reason: Schema.String }, { httpApiStatus: 403 }) {}
 /** No host of the network serves this platform version or class. */
 export class Unsupported extends Schema.TaggedError<Unsupported, { readonly brand: unique symbol }>()("Unsupported", { reason: Schema.String }, { httpApiStatus: 422 }) {}
 
@@ -245,7 +255,7 @@ export class InstancesApi extends HttpApiGroup.make("instances")
     params: named,
     payload: EnsureRequest,
     success: Managed,
-    error: [Conflict, OverQuota, Unsupported, Forbidden],
+    error: [Conflict, OverQuota, NoHost, Unsupported, Forbidden],
   }))
   /** Long-poll: with `after`, answers once `resourceVersion` > `after`, or after `wait` seconds (at most 25). */
   .add(HttpApiEndpoint.get("get", "/v1/networks/:network/instances/:ref", {
@@ -264,7 +274,7 @@ export class InstancesApi extends HttpApiGroup.make("instances")
     params: at,
     payload: Change,
     success: Managed,
-    error: [Conflict, Occupied, OverQuota, Unsupported, NotFound, Forbidden],
+    error: [Conflict, Occupied, OverQuota, NoHost, Unsupported, NotFound, Forbidden],
   }))
   /**
    * A name destroys the managed instance; a key id takes a joined one out of the network, and answers the trust rule

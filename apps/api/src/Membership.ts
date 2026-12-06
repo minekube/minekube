@@ -130,6 +130,8 @@ export interface Membership {
   readonly invite?: string;
   /** The managed instance the key was admitted as, if it enrolled for one: the key is bound to it. */
   readonly instance?: { readonly name: string; readonly generation: number };
+  /** The network's counter (`rv`) when it was admitted or its labels last changed, for long-polls of the list. */
+  readonly resourceVersion?: number;
 }
 
 /**

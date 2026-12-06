@@ -81,6 +81,12 @@ export const Route = Schema.Struct({
    * login until one takes players, instead of refusing it.
    */
   starting: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Nothing takes players, but a stopped instance this host leads to would wake for a login: the relay asks again
+   * with `wake` for a login only then, so a login that finds no instance asks the API past its cache only when that
+   * may change something.
+   */
+  sleeping: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "Route" });
 export type Route = typeof Route.Type;
 

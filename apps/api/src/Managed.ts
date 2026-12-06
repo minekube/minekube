@@ -5,10 +5,10 @@
  * the membership of `Membership.ts`, not a second one: at most one key per name and generation, bound by
  * `Network.admit` in the transaction that admits it (`place`, `bind`).
  */
-import { defaultStartWithin, Spec as SpecSchema } from "@minekube/network/Instances";
+import { defaultStartWithin, instanceCeiling, Spec as SpecSchema } from "@minekube/network/Instances";
 import type { Assigned, Capabilities, Change, Desired, EnsureRequest, FailReason, Grant, Managed, Observed, Phase, Spec, Wake } from "@minekube/network/Instances";
 import * as LabelSelector from "@minekube/network/LabelSelector";
-import { instanceLabel, type Instance } from "@minekube/network/Registry";
+import { instanceLabel, type Instance, platformLabel, versionLabel } from "@minekube/network/Registry";
 import { Array, Effect, Order, Record, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { dual } from "effect/Function";
@@ -88,13 +88,22 @@ export interface Hosting {
 
 /**
  * A host as the network keeps it (`host:<id>`): the network's grant to it, what it serves once it said so on its
- * socket, and whether that socket is open, since when (`phase` says `HostLost` once it was closed long enough).
+ * socket, and when its socket last closed. Whether a socket is open now is never stored: the network asks the runtime
+ * for its sockets, which outlast a restart of the object, where a stored flag would say open after the socket went.
  */
 export interface HostRecord {
   readonly grant: Grant;
   readonly capabilities?: Capabilities;
-  readonly socket?: { readonly connected: boolean; readonly since: number };
+  /** Unix ms: when its socket last closed; `phase` says `HostLost` once it stayed closed long enough. */
+  readonly closedAt?: number;
 }
+
+/** How a host is for `phase`, by its record and whether a socket of it is open now (`open`). */
+export const hostSeen: {
+  (open: boolean, now: number): (record: HostRecord | undefined) => Seen["host"];
+  (record: HostRecord | undefined, open: boolean, now: number): Seen["host"];
+} = dual(3, (record: HostRecord | undefined, open: boolean, now: number): Seen["host"] =>
+  open ? { connected: true, since: now } : record?.closedAt === undefined ? undefined : { connected: false, since: record.closedAt });
 
 /**
  * The host the network runs new instances on, among the hosts it granted (by id): the first by id. v0 has one host per
@@ -107,6 +116,8 @@ export const hostingOf = (hosts: Iterable<readonly [string, HostRecord]>): Hosti
 
 /** What the network's other instances take from its grant, and who uses its volumes. */
 export interface Usage {
+  /** The other managed instances, running or not, and being deleted. */
+  readonly instances: number;
   readonly running: number;
   readonly memoryMiB: number;
   readonly volumeMiB: number;
@@ -139,10 +150,17 @@ const sameLabels = (a: LabelSelector.Labels, b: LabelSelector.Labels) =>
   Record.keys(a).length === Record.keys(b).length && Array.every(Record.toEntries(a), ([key, value]) => Record.has(b, key) && b[key] === value);
 
 /**
- * The labels a managed instance is selected by, as its member shows them: its own, and its name as
- * `minekube.com/instance`, which the registry adds to the member's view (`Instances.view`), never as a granted label.
+ * The labels a managed instance is selected by, as its member shows them: its own, its name as `minekube.com/instance`,
+ * which the registry adds to the member's view (`Instances.view`), never as a granted label, and the platform and
+ * version of its spec (`minekube.com/platform`, `minekube.com/version`), so a selector picks managed and joined
+ * instances alike, also before a member reported them.
  */
-export const labelsOf = (slot: Slot): LabelSelector.Labels => ({ ...slot.labels, [instanceLabel]: slot.name });
+export const labelsOf = (slot: Slot): LabelSelector.Labels => ({
+  ...slot.labels,
+  [platformLabel]: slot.spec.platform,
+  [versionLabel]: slot.spec.version,
+  [instanceLabel]: slot.name,
+});
 
 /**
  * Whether nothing of the instance's current generation runs, as far as its host said: it saw it stopped or gone, or
@@ -168,6 +186,7 @@ export const usage: {
   for (const slot of others) for (const volume of Record.values(slot.spec.volumes ?? {})) users.set(volume.name, slot.name);
   const records = Array.fromIterable(volumes);
   return {
+    instances: others.length,
     running: running.length,
     memoryMiB: Array.reduce(running, 0, (sum, slot) => sum + slot.spec.resources.memoryMiB),
     volumeMiB: Array.reduce(records, 0, (sum, [, volume]) => sum + volume.sizeMiB),
@@ -246,7 +265,14 @@ export type Ensured =
   | { readonly _tag: "Unchanged"; readonly slot: Slot }
   | (Refused<"Conflict"> & { readonly current?: Slot })
   | Refused<"OverQuota">
+  | Refused<"NoHost">
   | Refused<"Unsupported">;
+
+/** The most managed instances `grant` lets a network have: its own limit, never past `instanceCeiling`. */
+export const maxInstances = (grant: Grant) => Math.min(grant.maxInstances ?? instanceCeiling, instanceCeiling);
+
+/** Why nothing starts: the network granted no host. */
+const noHost = () => refuse("NoHost", "No host runs instances for this network: an admin grants one");
 
 /**
  * Creates the instance `name`, or answers it if it has this spec. `initially`, `labels` and `wake` apply only when it
@@ -262,7 +288,9 @@ export const ensure: {
     if (sameSpec(before.spec, request.spec)) return { _tag: "Unchanged", slot: before };
     return { ...refuse("Conflict", `The instance ${name} has another spec; set a new one to replace it`), current: before };
   }
-  if (hosting === undefined) return refuse("OverQuota", "No host runs instances for this network");
+  if (hosting === undefined) return noHost();
+  const most = maxInstances(hosting.grant);
+  if (usage.instances + 1 > most) return refuse("OverQuota", `This network may have ${most} instances, running or not; delete one first`);
   const unsupported = supported(request.spec, hosting.capabilities);
   if (unsupported !== undefined) return unsupported;
   const volumes = volumesFor(request.spec, name, hosting.host, usage);
@@ -313,6 +341,7 @@ export type Updated =
   | Refused<"Conflict">
   | Refused<"Occupied">
   | Refused<"OverQuota">
+  | Refused<"NoHost">
   | Refused<"Unsupported">
   | Refused<"NotFound">;
 
@@ -342,7 +371,7 @@ export const set: {
   if (spec === undefined && desired === slot.desired && sameLabels(labels, slot.labels) && wake === slot.wake) return { _tag: "Set", slot, changed: false, volumes: [] };
   let volumes: NewVolumes = [];
   if (spec !== undefined || starting) {
-    if (hosting === undefined || (slot.host !== undefined && slot.host !== hosting.host)) return refuse("OverQuota", "No host runs instances for this network");
+    if (hosting === undefined || (slot.host !== undefined && slot.host !== hosting.host)) return noHost();
     if (spec !== undefined) {
       const unsupported = supported(spec, hosting.capabilities);
       if (unsupported !== undefined) return unsupported;
@@ -689,6 +718,19 @@ export interface Routed {
 }
 
 /**
+ * The members a player may be sent to: every one that joined by itself, and a managed instance's member only once its
+ * instance is `Ready` (it runs the bundles it should, and takes players), so a player never lands on one that is still
+ * starting, stopping or being deleted. Routes and `select` both go by it.
+ */
+export const eligible: {
+  (slots: ReadonlyArray<{ readonly slot: Slot; readonly phase: Phase }>): (members: ReadonlyArray<RouteMember>) => ReadonlyArray<Instance>;
+  (members: ReadonlyArray<RouteMember>, slots: ReadonlyArray<{ readonly slot: Slot; readonly phase: Phase }>): ReadonlyArray<Instance>;
+} = dual(2, (members: ReadonlyArray<RouteMember>, slots: ReadonlyArray<{ readonly slot: Slot; readonly phase: Phase }>): ReadonlyArray<Instance> => {
+  const ready = new Set(Array.flatMap(slots, ({ slot, phase }) => (phase === "Ready" ? [slot.name] : [])));
+  return Array.flatMap(members, ({ instance, managed }) => (managed === undefined || ready.has(managed) ? [instance] : []));
+});
+
+/**
  * Where a login routed by `selector` goes: the online members it picks, of which a managed instance's member counts
  * only once its instance is `Ready` (it runs the bundles it should, and takes players), so a player never lands on one
  * that is still starting; and, among the managed instances (with their phases), whether one is on its way or which one
@@ -702,9 +744,8 @@ export const routed: {
   slots: ReadonlyArray<{ readonly slot: Slot; readonly phase: Phase }>,
   selector: LabelSelector.LabelSelector,
 ): Routed => {
-  const ready = new Set(Array.flatMap(slots, ({ slot, phase }) => (phase === "Ready" ? [slot.name] : [])));
-  const eligible = Array.flatMap(members, ({ instance, managed }) => (managed === undefined || ready.has(managed) ? [instance] : []));
+  const sendable = eligible(members, slots);
   const picks = LabelSelector.matches(selector);
-  const { coming, wake } = routeWake(slots, eligible, selector);
-  return { instances: Array.filter(eligible, (instance) => instance.online && picks(instance.labels)), coming, wake };
+  const { coming, wake } = routeWake(slots, sendable, selector);
+  return { instances: Array.filter(sendable, (instance) => instance.online && picks(instance.labels)), coming, wake };
 });
