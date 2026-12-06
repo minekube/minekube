@@ -59,6 +59,10 @@ Der Worker entscheidet, der Server oder Proxy führt mit seiner echten API aus: 
 
 Der Hub ist genau so ein Projekt: ein Game-Bundle in jeder Lobby (Freunde, Partys, `/login`, später Befehle für Akua-Cluster oder eine Agent-Shell im Spiel), dahinter unser Worker mit eigener API und Datenbank, auf denselben öffentlichen Primitiven. Das folgt Grundsatz 7 und 8 in [network.md](network.md#grundsätze): Wir bauen auf derselben Basis wie alle, und was wir selbst ausrollen, läuft auf Cloudflare statt auf dem Server des Betreibers.
 
+## Das Universe
+
+Das gemeinsame Freunde-, Party- und Auffindbarkeitssystem über alle Networks ([philosophy.md](philosophy.md#das-minekube-universe-ein-gemeingut)) ist genau so gebaut: eine Komponente, die der Betreiber nach seiner Entscheidung in seine Lobby einbaut (`@minekube/universe`), und ein gemeinsamer Worker, den wir für alle Networks im Universe betreiben. Dieselbe Software ist die Reference Architecture für ein eigenes Freundesystem; `examples/friends` wird ihr Anfang.
+
 ## Reihenfolge
 
 1. Instanz-Tokens: Connector-Endpunkt, Runtime, SDK, Docs, Test gegen die lokale Registry.

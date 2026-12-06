@@ -19,6 +19,17 @@ Man muss nichts mitbringen, aber man kann alles mitbringen. Die Plattform, so wi
 
 Die Ebenen sind unabhängig: Wer eigene Server und eigene Backends nutzt, kann trotzdem unsere Relays und unseren Hub nehmen. Wir hoffen, dass die meisten sich integrieren statt den Stack selbst aufzusetzen, und dass das Minekube-Network so das größte Network mit den meisten Spielern wird; jedes Network, das sich anschließt, bringt Spieler zu allen anderen. Die Möglichkeit, alles selbst zu betreiben, ist aber echt und kein Versprechen auf dem Papier, und genau sie macht das Mitmachen leicht: Niemand ist eingesperrt.
 
+## Das Minekube Universe: ein Gemeingut
+
+*Arbeitstitel „Universe“, entschieden am 6. Dezember.* Über allen Networks liegt eine gemeinsame Schicht: eine Identität für Spieler, Freunde und Partys über Networks hinweg, Auffindbarkeit und der Hub. Sie heißt bewusst nicht „Minekube Network“, weil ein Network bei uns Name, Grenze und Zuordnung in der Registry ist. Das Universe ist ein Gemeingut: Jedes Network, das mitmacht, macht es für alle größer, und alle verbessern es zusammen.
+
+- **Eine bewusste Wahl, weder still an noch versteckt aus.** `mk network create` fragt einmal und sagt in einem Satz, was es bringt; in der Konfiguration und im Dashboard ist es ein Schalter. Niemand ist dabei, ohne sich entschieden zu haben, und Austreten geht jederzeit ohne Nachteil.
+- **Kein Spieler verlässt ein Network ohne den Code des Networks.** Freunde, Partys und „nachjoinen“ sind Effect-Komponenten, die der Betreiber selbst in seine Lobby einbaut und anpasst (`@minekube/universe`); ob und wie ein Network Spieler zu anderen schickt, entscheidet es selbst.
+- **Es geht in beide Richtungen, und das ist sichtbar.** Wer mitmacht, bekommt über Auffindbarkeit und Freunde auch Spieler; der Betreiber sieht, wie viele über das Universe kamen und gingen.
+- **Keine Werbung, kein Verkauf von Daten.** Nur was der Betreiber freigibt, verlässt sein Network.
+- **Offen und ersetzbar.** Das Universe ist Bundle plus Worker, wie in [backends.md](backends.md). Wer nicht mitmachen will, betreibt dieselbe Software für sein eigenes Network.
+- **Wir verdienen an Minekube Cloud, nicht an den Spielern anderer.** Das Universe soll jedes Network größer machen, nie uns auf Kosten eines Networks.
+
 ## Grundsätze
 
 1. **Primitive statt Vorgaben.** Wir garantieren, was allein schwer ist und worauf sich alle verlassen müssen: Erreichbarkeit, Identität, die Grenze eines Networks, geprüfte Fakten. Die Regeln schreibt jedes Network selbst, in Code. Wo wir eine Vorgabe eingebaut haben (wie das Entry-Label), wird sie ein Standardwert, den man ersetzen kann.
