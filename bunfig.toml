@@ -1,0 +1,3 @@
+[test]
+# The template's tests run in a project mk init makes, against its packages (bun run test:release).
+pathIgnorePatterns = ["tools/minekube-cli/template/**"]
