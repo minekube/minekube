@@ -47,16 +47,23 @@ Die User Stories der ersten Version stehen in [docs/minekube-games.md](docs/mine
 
 - **Updates der Plattform** ([docs/projects.md](docs/projects.md#updates-der-plattform)): `mk update` nach dem Vorbild der Akua-CLI (neueste Version über `releases/latest`, SHA-256 aus dem Manifest, `bun add -g`), `/minekube update` für die Runtime auf jedem Setup über `plugins/update/` und einen Neustart, der auf die Holds der Spiele wartet.
 - **Vite+** für Lint und Tests in `vite.config.ts`, sobald `vp lint` die `effecttsgo`-Regeln lädt.
-- **Website ins Monorepo:** Die Docs und die Website aus dem Connect-Repo (Draft-PR [minekube/connect#216](https://github.com/minekube/connect/pull/216)) ziehen nach hier um; das Connect-Repo behält nur, was Connect gehört.
 - **Lokal mit portless:** Registry, Relay, Web und Daemon unter festen Namen statt Ports.
 - **`mk` startet `alchemy dev`** für die Stage `local`.
 - **Kleineres Paper-Image:** heute 1,6 GB mit dem vollen GraalVM-JDK.
 - **`scene.e2e`:** Die Browser-Ansicht zeichnet ein leeres Bild.
+- **GraalJS nur bei Bedarf:** Das Minekube-Plugin ist eins pro Plattform, modular. Ein Server nur mit Connect lädt weder die JS-Engine noch ihre Bibliotheken: Paper löst sie heute über `libraries` in `plugin.yml` bei jedem Start auf, künftig ein Plugin-Loader, der sie erst auflöst, wenn ein Bundle da ist (auf Velocity entsprechend). Vorher messen: Größe der Bibliotheken, Speicher einer leeren Engine.
+- **HTTP auf Netzwerk-Domains:** Wer `<netzwerk>.g.minekube.net` oder die Domain eines Spiels im Browser öffnet, landet auf der Seite des Netzwerks im Minekube-Browser (Effect UI). Das Relay antwortet selbst, weil `g.minekube.net` nicht über Cloudflares Proxy läuft: auf Port 80 ein Redirect, auf 443 mit einem Wildcard-Zertifikat per DNS-01. Ziel und Domains sind Konfiguration, damit Self-Hoster und Forks ihre eigenen setzen.
+- **Relay-Logs:** TLS-Scanner auf der nackten IP des Relays erscheinen als ERROR von iroh (falsches SNI, keine gemeinsame Cipher, `Parse(Method)`). Harmlos; gezielt leiser filtern, ohne echte Fehler zu verdecken.
+- **Client-Runtime (Fabric):** generische Bausteine `onTick` und „Screen geöffnet“, damit Bots auf Ereignisse warten statt alle 100 ms abzufragen; im Headless-Modus nie die Maus des Rechners einfangen (heute springt sie beim Start auf die Fenstermitte).
+- **Befehle mit Typen:** eine Befehls-API für Paper und Velocity, Argumente als Effect Schema mit Vorschlägen pro Argument; auf Velocity ein echter Brigadier-Baum, auf Paper parst dasselbe Schema den Text der CommandMap (Paper nimmt Brigadier-Befehle nur beim Start des Plugins an). `Network.command` bekommt Argumente und Vorschläge wie `Game.command`, `/login` im Hub wird ein `Game.command`. Die Runtime erklärt im Log, wenn eine `Java.extend`-Klasse an „Multi threaded access“ scheitert.
+- **Den echten Client streamen** ([docs/live-view.md](docs/live-view.md#den-echten-client-streamen)): Schritt 1, `mk client --stream` in die Devtools, nach dem Vite-Plugin.
 - **Browser-Wand:** `examples/browser-wall`, Kitesurf rendert Webseiten auf eine Kartenwand, je Zuschauer eine eigene Seite. Ungetestet: echte Web-URLs, stark animierte Seiten.
 
 ## Website
 
-- **minekube.com und Games-Docs:** Draft-PR [minekube/connect#216](https://github.com/minekube/connect/pull/216), Branch `docs/games`, Worktree `~/Developer/minekube/connect-games-docs`. Beim Deploy: Custom Domain `minekube.com` am Docs-Worker, die bestehende 302-Regel minekube.com → connect.minekube.com entfernen, `www` klären, Algolia auf minekube.com umstellen.
+- **minekube.com aus `apps/website`:** Staging läuft auf `website.staging.minekube.net` (`infra/website.run.ts`). Prod nur mit dem Go des Owners: `bun run website:deploy` mit `--adopt` übernimmt die Wrangler-Worker, `minekube.dev` und `www.minekube.dev` werden Aliasse, Algolia auf die neue Struktur prüfen.
+- **Connect-Repo aufräumen:** PR, der `.web` und `docs-deploy.yml` entfernt; [minekube/connect#216](https://github.com/minekube/connect/pull/216) mit Verweis aufs Monorepo schließen.
+- **Aufräumen auf Staging:** der alte Schlüssel des Hubs als Mitglied von `play`, der verwaiste Ordner `/data/plugins/MinekubeGames/` auf dem Volume des Hubs, das Test-Netzwerk `joinprobe`.
 - **Kamera-Bundle auf games.minekube.com:** Wetter, Partikel und Himmel (`packages/view/camera/`) sind gebaut, live läuft noch die alte Kamera.
   1. `mk server` und den Camera-Client starten.
   2. Das Bundle in den laufenden Client installieren.
