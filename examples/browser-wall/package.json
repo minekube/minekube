@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "bun ../../tools/minekube-cli/cli.ts dev .",
+    "build": "bun ../../tools/minekube-cli/cli.ts build .",
     "test": "bun test"
   },
   "dependencies": {
@@ -16,6 +17,8 @@
   },
   "devDependencies": {
     "@effect/platform-bun": "catalog:",
-    "@minekube/cli": "workspace:*"
+    "@minekube/cli": "workspace:*",
+    "@minekube/vite": "workspace:*",
+    "vite": "catalog:"
   }
 }
