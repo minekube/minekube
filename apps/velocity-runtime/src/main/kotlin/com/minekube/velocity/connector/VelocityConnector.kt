@@ -1,4 +1,4 @@
-package com.minekube.network.runtime.connector
+package com.minekube.velocity.connector
 
 import com.minekube.connector.Connector
 import com.minekube.connector.Load

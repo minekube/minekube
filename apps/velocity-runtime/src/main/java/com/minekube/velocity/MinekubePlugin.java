@@ -1,4 +1,4 @@
-package com.minekube.network.runtime;
+package com.minekube.velocity;
 
 import com.google.inject.Inject;
 import com.velocitypowered.api.event.Subscribe;
@@ -18,18 +18,18 @@ import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 
 /**
- * The Velocity plugin. Velocity loads a plugin from its one jar and has no library loading, so this class,
+ * The Minekube plugin on Velocity. Velocity loads a plugin from its one jar and has no library loading, so this class,
  * which needs nothing but Velocity, puts the libraries shipped in the jar (Kotlin, GraalJS) on the plugin's
- * class path before it loads the runtime, {@code MinekubeNetwork}. Java, because Kotlin is one of them.
+ * class path before it loads the runtime, {@code Minekube}. Java, because Kotlin is one of them.
  */
-public final class MinekubeNetworkPlugin {
+public final class MinekubePlugin {
   private final ProxyServer proxy;
   private final Path dataDirectory;
   private AutoCloseable runtime;
   private AutoCloseable connector;
 
   @Inject
-  public MinekubeNetworkPlugin(ProxyServer proxy, @DataDirectory Path dataDirectory) {
+  public MinekubePlugin(ProxyServer proxy, @DataDirectory Path dataDirectory) {
     this.proxy = proxy;
     this.dataDirectory = dataDirectory;
   }
@@ -37,13 +37,13 @@ public final class MinekubeNetworkPlugin {
   @Subscribe
   public void onInitialize(ProxyInitializeEvent event) throws Exception {
     for (Path library : extractLibraries()) proxy.getPluginManager().addToClasspath(this, library);
-    runtime = (AutoCloseable) Class.forName("com.minekube.network.runtime.MinekubeNetwork", true, getClass().getClassLoader())
+    runtime = (AutoCloseable) Class.forName("com.minekube.velocity.Minekube", true, getClass().getClassLoader())
         .getConstructor(Object.class, ProxyServer.class, Path.class)
         .newInstance(this, proxy, dataDirectory);
     // With a `connector.json`, players and backends go through Minekube's connector (see `VelocityConnector`).
     Path config = dataDirectory.resolve("connector.json");
     if (Files.exists(config)) {
-      connector = (AutoCloseable) Class.forName("com.minekube.network.runtime.connector.VelocityConnector", true, getClass().getClassLoader())
+      connector = (AutoCloseable) Class.forName("com.minekube.velocity.connector.VelocityConnector", true, getClass().getClassLoader())
           .getConstructor(ProxyServer.class, Path.class, Path.class)
           .newInstance(proxy, dataDirectory, config);
     }

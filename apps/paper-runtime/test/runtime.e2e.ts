@@ -225,7 +225,7 @@ describe("Paper runtime", () => {
     run(Effect.gen(function* () {
       const { server, motd } = yield* setup;
       const fs = yield* FileSystem.FileSystem;
-      yield* fs.remove(`${server}/plugins/MinekubeGames/games/${id}.js`);
+      yield* fs.remove(`${server}/plugins/Minekube/games/${id}.js`);
       const reply = yield* ask((answer) => !String.startsWith(answer, "probe"));
       expect(reply).not.toContain("probe ");
       // Its command went with it.

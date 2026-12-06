@@ -74,7 +74,7 @@ const launched = Effect.gen(function* () {
 
   // The server's recording of the game saw the same click from the same player and launched it.
   const serverDirectory = yield* defaultServer;
-  const server = path.join(serverDirectory, "plugins/MinekubeGames/recordings/launcher");
+  const server = path.join(serverDirectory, "plugins/Minekube/recordings/launcher");
   const recorded = yield* recordedSince(server, started);
   const clicks = Array.filter(recorded, (entry) => entry.message?._tag === "ClickedSign" && entry.message.name === "Bot");
   yield* Effect.sync(() => {

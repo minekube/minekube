@@ -134,7 +134,7 @@ const plays = (version: string) =>
 afterAll(() =>
   Effect.runPromise(Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    yield* fs.remove(`${yield* setup}/plugins/minekube-network/bundles/matrix-driver.js`, { force: true });
+    yield* fs.remove(`${yield* setup}/plugins/minekube/bundles/matrix-driver.js`, { force: true });
   }).pipe(Effect.provide(BunServices.layer))));
 
 for (const version of versions) {

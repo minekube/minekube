@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "license": "MIT",
   "private": true,
-  "description": "The Minekube Games SDK. Works with any Paper version; the game picks it through its @minekube/paper dependency.",
+  "description": "The Minekube Games SDK for Paper. Works with any Paper version; the game picks it through its @minekube/paper dependency.",
   "type": "module",
   "exports": {
     ".": "./src/index.ts",

@@ -1,4 +1,4 @@
-package com.minekube.network.runtime
+package com.minekube.velocity
 
 import com.minekube.runtime.Bundles
 import com.minekube.runtime.Platform
@@ -14,18 +14,19 @@ import java.util.concurrent.TimeUnit
 import java.util.logging.Logger
 
 /**
- * Hosts network bundles on Velocity. Each `bundles/<id>.js` in the plugin's data directory is one bundle
- * with its own JS context, swapped on change and removed on delete, like games on Paper.
+ * The Minekube plugin's runtime on Velocity, loaded by `MinekubePlugin`. It hosts network bundles: each
+ * `bundles/<id>.js` in the plugin's data directory is one bundle with its own JS context, swapped on change
+ * and removed on delete, like games on Paper.
  *
  * Velocity has no main thread: events, commands and futures arrive on its network and event threads.
  * Bundles run on one thread of their own, the runtime's, which is their main thread: everything that
  * calls into JS is handed to it, by the host and by the runtime core's `Callbacks`.
  */
-class MinekubeNetwork(internal val plugin: Any, internal val proxy: ProxyServer, internal val dataDirectory: Path) : Platform<NetworkHost>, AutoCloseable {
-    internal val logger: Logger = Logger.getLogger("MinekubeNetwork")
+class Minekube(internal val plugin: Any, internal val proxy: ProxyServer, internal val dataDirectory: Path) : Platform<NetworkHost>, AutoCloseable {
+    internal val logger: Logger = Logger.getLogger("Minekube")
     private lateinit var thread: Thread
     internal val executor = ScheduledThreadPoolExecutor(1) { task ->
-        Thread(task, "Minekube Network").also {
+        Thread(task, "Minekube Bundles").also {
             it.isDaemon = true
             thread = it
         }
@@ -80,7 +81,7 @@ class MinekubeNetwork(internal val plugin: Any, internal val proxy: ProxyServer,
         val text = Component.text("[network] ", NamedTextColor.DARK_AQUA)
             .append(Component.text(message, if (failure) NamedTextColor.RED else NamedTextColor.GREEN))
         // Velocity has no operators: without a permissions plugin that denies it, every player is a developer here.
-        proxy.allPlayers.filter { it.getPermissionValue("minekube.network.dev") != Tristate.FALSE }.forEach { it.sendMessage(text) }
+        proxy.allPlayers.filter { it.getPermissionValue("minekube.dev") != Tristate.FALSE }.forEach { it.sendMessage(text) }
     }
 
     override fun close() {

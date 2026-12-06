@@ -27,7 +27,7 @@ flowchart LR
         TYPES["packages/paper<br/>paper.d.ts aus der JAR"]
     end
     subgraph Server["Paper-Server"]
-        RT["apps/paper-runtime<br/>MinekubeGames-Plugin"]
+        RT["apps/paper-runtime<br/>Minekube-Plugin"]
         CTX["JS-Context pro Game<br/>GraalJS"]
         API["Paper-API<br/>Player, World, Events …"]
     end
@@ -41,7 +41,7 @@ flowchart LR
 | Teil | Ort | Aufgabe |
 |---|---|---|
 | Runtime-Kern | `apps/runtime-core` | Gemeinsam für Server und Client. Beobachtet ein Verzeichnis mit `*.js`, ein JS-Context pro Bundle, Tausch bei neuer Revision (Inhalts-Hash), Deinstallation beim Löschen. |
-| Runtime | `apps/paper-runtime` | Paper-Plugin auf dem Kern, für `plugins/MinekubeGames/games/*.js`. |
+| Runtime | `apps/paper-runtime` | Paper-Plugin auf dem Kern, für `plugins/Minekube/games/*.js`. |
 | Client-Runtime | `apps/fabric-runtime` | Fabric-Mod auf dem Kern, für `minekube/bundles/*.js` im Client. Typen in `packages/minecraft`. |
 | Typgenerator | `apps/runtime-core/src/typegen` | Liest alle öffentlichen Klassen aus `paper-api`, Adventure, Brigadier und JOML per Reflection, Nullability per ASM aus dem Bytecode. Schreibt `packages/paper/paper.d.ts` im Monorepo (`bun run types`) und läuft in der Runtime selbst, die beim Start die Typen ihres Servers schreibt. Die Typen stehen in keinem Paket und nicht in Git. |
 | Typen | `packages/paper` | `Java.type("org.bukkit.Particle$DustOptions")` ist typisiert, `JavaEvents` listet jedes registrierbare Event. |
@@ -102,7 +102,7 @@ Ein Game, das getestet und abgespielt werden soll, besteht aus zwei Hälften. Ef
 
 `bun run test` läuft in CI. `bun run test:e2e` braucht `mk server`.
 
-**Aufnahme.** Jede Revision schreibt ihr `MessageLog` als Wire-Frames nach `plugins/MinekubeGames/recordings/<game>/<start>-<revision>.ndjson`, kodiert über die Schemas der Komponente. Eine Runde wird zum Regressionstest, indem man die Datei nach `examples/<game>/recordings/` kopiert.
+**Aufnahme.** Jede Revision schreibt ihr `MessageLog` als Wire-Frames nach `plugins/Minekube/recordings/<game>/<start>-<revision>.ndjson`, kodiert über die Schemas der Komponente. Eine Runde wird zum Regressionstest, indem man die Datei nach `examples/<game>/recordings/` kopiert.
 
 **Devtools.** `mk server` startet die [Effect-UI-Devtools](https://github.com/Effect-TS/effect/tree/main/packages/ui/devtools) und streamt jede laufende Aufnahme als Session hinein. `http://127.0.0.1:4774` zeigt Timeline, Ursachenketten und Model-Diffs read-only. Agents nutzen dieselben Daten über MCP (`.mcp.json`, `list_sessions`, `get_state`, `get_chain`, `diff_state`). `dispatch` bleibt aus.
 

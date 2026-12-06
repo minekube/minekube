@@ -149,7 +149,7 @@ const plays = (version: string) =>
     });
 
     // The network's own recording saw both /lobby runs and the kick, across both revisions.
-    const recordings = path.join(proxy, "plugins/minekube-network/recordings", id);
+    const recordings = path.join(proxy, "plugins/minekube/recordings", id);
     const updates: string[] = [];
     const files = yield* fs.readDirectory(recordings);
     for (const name of Array.sort(files, Order.String)) {

@@ -96,7 +96,7 @@ Die Registry hält den Soll-Zustand; ein Server bekommt ihn bei jedem Verbinden 
 - **Inhalt:** in R2 unter `networks/<netz>/bundles/<sha256>`, lesbar nur für Server des Netzwerks.
 - **Versionen und Deployments:** im Durable Object des Netzwerks, `revision:<id>` (die Bundles mit ihren Hashes) und `assignment:<selektor>` (welche Version, seit wann, von wem).
 - **Beim Verbinden:** Der Connector öffnet den Kontrollkanal zum Durable Object. Das rechnet aus den Deployments und den Labels des Servers die Bundles aus und schickt die Liste mit Hashes (`Bundles`).
-- **Im Connector:** Er vergleicht die Hashes mit den Dateien in `plugins/MinekubeGames/games/`, lädt nur, was fehlt oder anders ist, prüft den Hash und schreibt atomar. Was er selbst geschrieben hat und nicht mehr in der Liste steht, löscht er; welche Dateien das sind, steht in `.minekube-published.json`. Eine gleichnamige Datei, die er nicht geschrieben hat (etwa von `mk dev`), lässt er stehen und warnt.
+- **Im Connector:** Er vergleicht die Hashes mit den Dateien in `plugins/Minekube/games/`, lädt nur, was fehlt oder anders ist, prüft den Hash und schreibt atomar. Was er selbst geschrieben hat und nicht mehr in der Liste steht, löscht er; welche Dateien das sind, steht in `.minekube-published.json`. Eine gleichnamige Datei, die er nicht geschrieben hat (etwa von `mk dev`), lässt er stehen und warnt.
 - **In der Runtime:** Sie sieht die geänderte Datei, wertet die neue Version im Hintergrund aus und tauscht.
 - **Im Betrieb:** Jede Änderung an einem Deployment geht sofort an alle verbundenen Server, und der Ablauf ist derselbe.
 - **Ohne Registry:** Die Bundles liegen auf der Platte des Servers; er startet mit dem letzten Stand.

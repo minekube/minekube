@@ -1,4 +1,4 @@
-package com.minekube.network.runtime.connector
+package com.minekube.velocity.connector
 
 import io.netty.channel.IoHandle
 import io.netty.channel.IoHandler

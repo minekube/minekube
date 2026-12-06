@@ -1,4 +1,4 @@
-package com.minekube.games.runtime
+package com.minekube.paper
 
 import com.minekube.runtime.Bundles
 import com.minekube.runtime.Platform
@@ -8,13 +8,13 @@ import net.kyori.adventure.text.format.NamedTextColor
 import org.bukkit.plugin.java.JavaPlugin
 
 /**
- * Hosts game bundles. Each `games/<id>.js` file is one installed game with its own JS context.
- * Changing the file swaps the game in place; deleting it uninstalls the game. No restart.
+ * The Minekube plugin on Paper. It hosts game bundles: each `games/<id>.js` file is one installed game with
+ * its own JS context. Changing the file swaps the game in place; deleting it uninstalls the game. No restart.
  *
  * With a `connector.json` in the plugin folder, the server is also reachable through Minekube's relays
  * (the connector, `PaperConnector`), once it listens.
  */
-class MinekubeGames : JavaPlugin(), Platform<GameHost> {
+class Minekube : JavaPlugin(), Platform<GameHost> {
     private lateinit var bundles: Bundles<GameHost>
     private var connector: AutoCloseable? = null
 
@@ -54,7 +54,7 @@ class MinekubeGames : JavaPlugin(), Platform<GameHost> {
             return
         }
         connector = try {
-            Class.forName("com.minekube.games.runtime.connector.PaperConnector", true, javaClass.classLoader)
+            Class.forName("com.minekube.paper.connector.PaperConnector", true, javaClass.classLoader)
                 .getConstructor(org.bukkit.plugin.Plugin::class.java, java.nio.file.Path::class.java)
                 .newInstance(this, config) as AutoCloseable
         } catch (failure: Exception) {
@@ -80,6 +80,6 @@ class MinekubeGames : JavaPlugin(), Platform<GameHost> {
         logger.info(message)
         val text = Component.text("[games] ", NamedTextColor.DARK_AQUA)
             .append(Component.text(message, if (failure) NamedTextColor.RED else NamedTextColor.GREEN))
-        server.onlinePlayers.filter { it.hasPermission("minekube.games.dev") }.forEach { it.sendMessage(text) }
+        server.onlinePlayers.filter { it.hasPermission("minekube.dev") }.forEach { it.sendMessage(text) }
     }
 }

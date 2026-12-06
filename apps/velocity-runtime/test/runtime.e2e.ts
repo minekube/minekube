@@ -27,7 +27,7 @@ const run = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path
   Effect.runPromise(effect.pipe(Effect.provide(BunServices.layer)));
 
 const revision = (bundle: string) => String.slice(new Bun.CryptoHasher("sha256").update(bundle).digest("hex"), 0, 8);
-const thread = "Minekube Network";
+const thread = "Minekube Bundles";
 const expected = (bundle: string) => {
   const current = revision(bundle);
   return `${description} | probe ${current} event=${thread} command=${thread} ran=true future=${thread} scheduled=${thread} supplied=${thread} callback=${thread} commands=probe-${current} channels=probe:${current}`;
@@ -93,7 +93,7 @@ describe("Velocity runtime", () => {
     run(Effect.gen(function* () {
       const { proxy } = yield* setup;
       const fs = yield* FileSystem.FileSystem;
-      yield* fs.remove(`${proxy}/plugins/minekube-network/bundles/${id}.js`);
+      yield* fs.remove(`${proxy}/plugins/minekube/bundles/${id}.js`);
       const reply = yield* ping((answer) => !String.includes(answer, "probe"));
       expect(reply).toBe(description);
     })));

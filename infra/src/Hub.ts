@@ -159,7 +159,7 @@ export const Hub = Effect.fn(function* (options: {
   const revision = (Hash.string(configJson) >>> 0).toString(16);
   yield* Release({ registry: options.deployed, namespace, network: options.network, audience: options.registry, bundle: game });
 
-  const plugin = "/data/plugins/MinekubeGames";
+  const plugin = "/data/plugins/Minekube";
   const deployment = yield* Kubernetes.Manifest("Hub", {
     cluster,
     manifest: {

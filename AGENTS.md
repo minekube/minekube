@@ -1,4 +1,4 @@
-# Minekube Games
+# Minekube
 
 Use the [`minekube-monorepo` skill](.agents/skills/minekube-monorepo/SKILL.md) for any work here: map, commands, how to change and verify each part. It links the public [`minekube-games` skill](tools/minekube-cli/template/.agents/skills/minekube-games/SKILL.md) that `mk init` ships to game developers. Read [the runtime decision](docs/runtime.md) for why, and [the Games vision](docs/minekube-games.md) for product direction.
 

@@ -74,12 +74,12 @@ const install = Effect.fn("install")(function* (directory: string, id: string, b
 
 /** Installs a game bundle on the Paper server in `server`. */
 export const installGame = Effect.fn("installGame")(function* (server: string, id: string, bundle: string) {
-  return yield* install(`${server}/plugins/MinekubeGames/games`, id, bundle);
+  return yield* install(`${server}/plugins/Minekube/games`, id, bundle);
 });
 
 /** Installs a network bundle on the Velocity proxy in `proxy`. */
 export const installNetwork = Effect.fn("installNetwork")(function* (proxy: string, id: string, bundle: string) {
-  return yield* install(`${proxy}/plugins/minekube-network/bundles`, id, bundle);
+  return yield* install(`${proxy}/plugins/minekube/bundles`, id, bundle);
 });
 
 /**
@@ -88,8 +88,8 @@ export const installNetwork = Effect.fn("installNetwork")(function* (proxy: stri
  * dependency of its own) to receive them. Nothing of Paper's or Velocity's API ships with Minekube.
  */
 export const platformTypes = [
-  { name: "paper", plugin: "plugins/MinekubeGames/types" },
-  { name: "velocity", plugin: "plugins/minekube-network/types" },
+  { name: "paper", plugin: "plugins/Minekube/types" },
+  { name: "velocity", plugin: "plugins/minekube/types" },
 ] as const;
 
 /** The files a runtime writes for a platform's types. */

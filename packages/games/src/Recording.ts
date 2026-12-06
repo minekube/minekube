@@ -1,7 +1,7 @@
 import { Recording } from "@minekube/runtime";
 
 /**
- * A game's recordings: `plugins/MinekubeGames/recordings/<game>/<start>-<revision>.ndjson` on the
+ * A game's recordings: `plugins/Minekube/recordings/<game>/<start>-<revision>.ndjson` on the
  * server, written by `Game.mount` (see `@minekube/runtime`'s `Recording`).
  */
 export const { kept } = Recording;

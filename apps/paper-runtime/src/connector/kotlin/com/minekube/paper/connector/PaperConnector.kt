@@ -1,4 +1,4 @@
-package com.minekube.games.runtime.connector
+package com.minekube.paper.connector
 
 import com.minekube.connector.Connector
 import com.minekube.connector.Load

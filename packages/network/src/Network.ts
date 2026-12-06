@@ -179,7 +179,7 @@ export const component: Component.Define<Elements> = Component.withElements(voca
 
 /**
  * Mounts an Effect UI component as the network bundle, with its message log recorded to
- * `plugins/minekube-network/recordings/<bundle>`. Runs until the revision stops. A bundle that fails
+ * `plugins/minekube/recordings/<bundle>`. Runs until the revision stops. A bundle that fails
  * starts over from `init` and the failure is reported, as games do.
  */
 // oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- mounts an effect/ui component with its props, as @minekube/games' mount does; the bundle's entry.

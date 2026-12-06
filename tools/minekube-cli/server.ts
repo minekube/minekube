@@ -270,11 +270,11 @@ const runNetwork = Effect.fn("runNetwork")(function* (javaFlag: Option.Option<st
     const json = yield* Schema.encodeEffect(PrettyJson)({ relays: [irohRelay.url], directory: { registry }, ...config });
     yield* fs.writeFileString(path.join(plugin, "connector.json"), `${json}\n`);
   });
-  yield* connect(path.join(proxy, "plugins/minekube-network"), {
+  yield* connect(path.join(proxy, "plugins/minekube"), {
     labels: { "minekube.com/entry": "true" },
     servers: Record.fromEntries(Array.map(network.servers, ({ name, labels }) => [name, selectorOf(labels)] as const)),
   });
-  for (const server of network.servers) yield* connect(path.join(root, server.name, "plugins/MinekubeGames"), { labels: server.labels });
+  for (const server of network.servers) yield* connect(path.join(root, server.name, "plugins/Minekube"), { labels: server.labels });
 
   const paperRuntime = yield* runtimeJar("paper-runtime");
   const velocityRuntime = yield* runtimeJar("velocity-runtime");
@@ -294,8 +294,8 @@ const runNetwork = Effect.fn("runNetwork")(function* (javaFlag: Option.Option<st
   }
 
   yield* Effect.forkScoped(devtools([
-    { label: "velocity", root: path.join(proxy, "plugins/minekube-network/recordings") },
-    ...Array.map(network.servers, ({ name }) => ({ label: name, root: path.join(root, name, "plugins/MinekubeGames/recordings") })),
+    { label: "velocity", root: path.join(proxy, "plugins/minekube/recordings") },
+    ...Array.map(network.servers, ({ name }) => ({ label: name, root: path.join(root, name, "plugins/Minekube/recordings") })),
   ]));
   yield* Console.log(`Starting Velocity in ${proxy} on 127.0.0.1:${network.proxy.bind}; join localhost:${network.proxy.port} (the relay)`);
   // The proxy owns the console; stopping it (`end`) stops the network.
@@ -318,7 +318,7 @@ const domainOf = (registry: string) => {
 const publish = Effect.fn("publish")(function* (directory: string, network: Option.Option<string>, registry: string, relay: Option.Option<string>) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const plugin = path.join(directory, "plugins/MinekubeGames");
+  const plugin = path.join(directory, "plugins/Minekube");
   const connectorFile = path.join(plugin, "connector.json");
   // The invite the connector joins with: used once, then the key is in the network.
   const inviteFile = path.resolve(plugin, "network-invite");
@@ -362,7 +362,7 @@ export const serverCommand = Command.make("server", {
   eula: Flag.Boolean("accept-eula").pipe(Flag.withDefault(false), Flag.withDescription("Accept the Minecraft EULA (https://aka.ms/MinecraftEULA) for a new server.")),
   network: Flag.Boolean("network").pipe(Flag.withDefault(false), Flag.withDescription(
     `Run the dev network in the Minekube home's network directory instead (from a Minekube checkout only, for now): players join the relay on port ${network.proxy.port}, which passes them over iroh to Velocity ` +
-      `with the Minekube network runtime, in front of ${Array.join(Array.map(network.servers, ({ name, port }) => `${name} (${port})`), " and ")}, Paper servers ` +
+      `with the Minekube plugin, in front of ${Array.join(Array.map(network.servers, ({ name, port }) => `${name} (${port})`), " and ")}, Paper servers ` +
       "that only accept players through it (modern forwarding). Everything listens on loopback only; the registry runs in workerd (`mk registry`).",
   )),
   join: Flag.String("join").pipe(Flag.optional, Flag.withDescription(
@@ -383,7 +383,7 @@ export const serverCommand = Command.make("server", {
     const address = yield* publish(directory, join, registry, relay);
 
     yield* Effect.forkScoped(devtools(
-      [{ label: "server", root: path.join(directory, "plugins/MinekubeGames/recordings") }],
+      [{ label: "server", root: path.join(directory, "plugins/Minekube/recordings") }],
       path.join(directory, "../clients"),
     ));
     yield* Console.log(`Starting ${path.basename(jar)} in ${directory} on port 25569${address === undefined ? "" : `; players join ${address}`}`);

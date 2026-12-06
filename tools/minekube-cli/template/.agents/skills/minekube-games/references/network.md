@@ -7,12 +7,12 @@ A network bundle is the proxy's behavior: where players land, `/lobby`, what hap
 | Command | Does |
 |---|---|
 | `mk server --network [--accept-eula]` | Runs a Minekube relay on port 25577 and, behind it, Velocity in the foreground (offline mode, modern forwarding) in front of two Paper servers, `lobby` (RCON 25590) and `arena` (RCON 25591), all listening on 127.0.0.1 only and reachable through the relay. Velocity finds the servers by their labels (`stage=lobby`, `game=arena`). Players enter through the proxy only. The Effect UI devtools run on 4774. Stopping Velocity (`end`, Ctrl-C) stops the Paper servers. |
-| `mk dev .` | Bundles `network/velocity.ts` into the proxy's `plugins/minekube-network/bundles/<folder name>.js` and reinstalls it on every save; `src/game.ts` goes to the dev server (25569) when the project has one. |
+| `mk dev .` | Bundles `network/velocity.ts` into the proxy's `plugins/minekube/bundles/<folder name>.js` and reinstalls it on every save; `src/game.ts` goes to the dev server (25569) when the project has one. |
 
 - It runs beside `mk server`, on its own ports. Check whether 25577 is listening before starting one.
 - Join at `localhost:25577` with a client of the servers' version. You land on `lobby`; Velocity's `/server arena` moves you.
 - Saving swaps the bundle within a fraction of a second while everyone stays connected. Players see `[network] Reloaded <id> (<revision>)` in chat; without a permissions plugin every player is a developer on the dev proxy. The messages are those of [the dev loop](dev-loop.md), from the proxy's log.
-- Recordings land in the proxy's `plugins/minekube-network/recordings/<bundle>/`. Copy one into `recordings/network/` to have `bun test` replay it.
+- Recordings land in the proxy's `plugins/minekube/recordings/<bundle>/`. Copy one into `recordings/network/` to have `bun test` replay it.
 
 ## The proxy half
 
@@ -25,7 +25,7 @@ A network bundle is the proxy's behavior: where players land, `/lobby`, what hap
 
 ## Threads
 
-Velocity has no main thread; the runtime gives bundles one, `Minekube Network`. Your handlers, commands and the JS functions you hand to Velocity (a `buildTask` runnable, a `thenAccept` callback, a Brigadier node) all run there. Without a result they are queued, and so are those whose result is a future (`CompletionStage`); with any other result, Velocity's thread waits up to a second. JS never runs in parallel, so keep handlers short.
+Velocity has no main thread; the runtime gives bundles one, `Minekube Bundles`. Your handlers, commands and the JS functions you hand to Velocity (a `buildTask` runnable, a `thenAccept` callback, a Brigadier node) all run there. Without a result they are queued, and so are those whose result is a future (`CompletionStage`); with any other result, Velocity's thread waits up to a second. JS never runs in parallel, so keep handlers short.
 
 Where a method has overloads for several interfaces, such as `Scheduler.buildTask(plugin, Runnable)` and `(plugin, Consumer)`, name the overload: `scheduler["buildTask(java.lang.Object,java.lang.Runnable)"](plugin, () => ...)`.
 

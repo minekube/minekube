@@ -1,4 +1,4 @@
-package com.minekube.network.runtime
+package com.minekube.velocity
 
 import com.minekube.runtime.Host
 import com.minekube.runtime.Subscription
@@ -18,11 +18,11 @@ import java.util.concurrent.TimeUnit
  * Velocity makes into JS runs on the runtime's thread: the host's own, and through the runtime core's
  * `Callbacks` every JS function or object Velocity was handed (commands, future callbacks, tasks).
  */
-class NetworkHost internal constructor(private val runtime: MinekubeNetwork, id: String) : Host(id, runtime, runtime.logger) {
+class NetworkHost internal constructor(private val runtime: Minekube, id: String) : Host(id, runtime, runtime.logger) {
     val proxy: ProxyServer get() = runtime.proxy
     /** The plugin instance, for Velocity calls that take one. */
     val plugin: Any get() = runtime.plugin
-    /** The plugin's data directory, `plugins/minekube-network`: bundles, recordings, a bundle's own files. */
+    /** The plugin's data directory, `plugins/minekube`: bundles, recordings, a bundle's own files. */
     val dataDirectory: java.nio.file.Path get() = runtime.dataDirectory
     /** A proxy has no world and no ticks. */
     override val gameTime: Long? get() = null

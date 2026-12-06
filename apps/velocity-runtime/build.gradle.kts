@@ -26,7 +26,7 @@ sourceSets.main {
 val typegen: Configuration = configurations.create("typegen")
 
 // Velocity loads a plugin from its one jar and has no library loading: these jars ship inside it, under
-// `libraries/`, and the plugin puts them on its class path before the runtime loads (see `MinekubeNetworkPlugin`).
+// `libraries/`, and the plugin puts them on its class path before the runtime loads (see `MinekubePlugin`).
 val bundled: Configuration = configurations.create("bundled")
 
 dependencies {

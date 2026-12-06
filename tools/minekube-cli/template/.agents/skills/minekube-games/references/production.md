@@ -31,7 +31,7 @@ A free trial server has 2 vCPU and 4 GB and pauses after 7 days. Your own Linux 
 
 ## Your game on it
 
-On a server, the Minekube runtime is a Paper plugin, and it loads a game the same way `mk dev` installs it: the bundle at `plugins/MinekubeGames/games/<id>.js`, where `<id>` is the game's folder name. So the Package needs two things: the runtime's jar among the server's plugins, and your game's bundle (`mk dev` builds it) at that path, for example rendered into a ConfigMap and mounted there in `package.k`. After the Install starts, the server log says `Installed <id> (<revision>)`.
+On a server, the Minekube plugin for Paper (`minekube-paper-runtime.jar`) loads a game the same way `mk dev` installs it: the bundle at `plugins/Minekube/games/<id>.js`, where `<id>` is the game's folder name. So the Package needs two things: the plugin's jar among the server's plugins, and your game's bundle (`mk dev` builds it) at that path, for example rendered into a ConfigMap and mounted there in `package.k`. After the Install starts, the server log says `Installed <id> (<revision>)`.
 
 Test the same revision you played locally: the revision in the log is the first 8 hex digits of the bundle's SHA-256, so equal revisions are equal bundles.
 
