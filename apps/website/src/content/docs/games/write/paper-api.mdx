@@ -79,9 +79,9 @@ If a Java type you want in a message has no Schema, report it to Minekube.
 
 ## Other globals
 
-Available: the timers above, `performance.now()`, `console` (goes to the server log), `TextEncoder` and `TextDecoder` (UTF-8), and the JDK, for example `java.nio.file.Files` with `plugin.getDataFolder().toPath()`.
+Available: the timers above, `performance.now()`, `console` (goes to the server log), `TextEncoder` and `TextDecoder` (UTF-8), `URL` and `URLSearchParams`, `AbortController`, `fetch` with `Headers`, `Request`, `Response` and `FormData`, and `WebSocket`, and the JDK, for example `java.nio.file.Files` with `plugin.getDataFolder().toPath()`. `fetch` and `WebSocket` are the JDK's HTTP client underneath, and their results and events arrive on the server thread.
 
-Not available: `fetch`, `WebSocket`, `crypto`. If your game needs one, report it to Minekube as a missing capability.
+Not available: `crypto`. If your game needs it, report it to Minekube as a missing capability.
 
 ## What the runtime adds
 
