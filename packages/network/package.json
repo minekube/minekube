@@ -7,6 +7,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./Instances": "./src/Instances.ts",
     "./LabelSelector": "./src/LabelSelector.ts",
     "./Registry": "./src/Registry.ts",
     "./MinekubeApi": "./src/MinekubeApi.ts"

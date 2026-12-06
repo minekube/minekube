@@ -1,0 +1,179 @@
+import { BunHttpPlatform, BunServices } from "@effect/platform-bun";
+import { describe, expect, test } from "bun:test";
+import { Effect, Exit, Schema, String } from "effect";
+import { Etag } from "effect/http";
+import { HttpApi, HttpApiBuilder, HttpApiTest } from "effect/http-api";
+import {
+  Assigned,
+  Capabilities,
+  Change,
+  Conflict,
+  EnsureRequest,
+  Grant,
+  InstanceName,
+  InstanceRecord,
+  InstanceRef,
+  InstancesApi,
+  maxInputBytes,
+  Observed,
+  Occupied,
+  OverQuota,
+  Spec,
+  ToHost,
+  Unsupported,
+} from "../src/Instances.ts";
+
+const spec: Spec = {
+  platform: "minestom",
+  version: "2026.10.07-26.2",
+  resources: { memoryMiB: 1024, cpuMilli: 500 },
+  volumes: { "/data": { name: "main", sizeMiB: 5120 } },
+  definition: "bedwars",
+  input: { map: "castle", mode: "solo", teams: [1, 2], ranked: false, seed: null },
+  startWithin: 60,
+};
+
+const member = {
+  id: String.repeat("a", 64),
+  labels: { "minekube.com/instance": "bedwars-1" },
+  online: true,
+  load: { ready: true, players: 3, maxPlayers: 16 },
+  addrs: ["10.0.0.1:25565"],
+};
+
+/** `value` through JSON and back, as it travels. */
+const roundTrip = <S extends Schema.Codec<unknown, unknown>>(schema: S, value: S["Type"]) => {
+  const codec = Schema.fromJsonString(schema);
+  return Effect.runSync(Effect.flatMap(Schema.encodeEffect(codec)(value), Schema.decodeUnknownEffect(codec)));
+};
+
+const decodes = <S extends Schema.Codec<unknown, unknown>>(schema: S, value: unknown) => Exit.isSuccess(Schema.decodeUnknownExit(schema)(value));
+
+describe("instance names and refs", () => {
+  test("a name is a DNS label of at most 63 characters, so never a key id", () => {
+    expect(decodes(InstanceName, "bedwars-1a2b3c")).toBe(true);
+    expect(decodes(InstanceName, String.repeat("a", 63))).toBe(true);
+    for (const bad of ["", "-a", "a-", "A", "a_b", "a.b", String.repeat("a", 64)]) expect(`${bad}: ${decodes(InstanceName, bad)}`).toBe(`${bad}: false`);
+  });
+
+  test("a ref is a name or a 64-hex key id", () => {
+    expect(decodes(InstanceRef, "main")).toBe(true);
+    expect(decodes(InstanceRef, String.repeat("f", 64))).toBe(true);
+    expect(decodes(InstanceRef, String.repeat("g", 64))).toBe(false);
+  });
+});
+
+describe("specs", () => {
+  test("travel as JSON unchanged, input included", () => {
+    expect(roundTrip(Spec, spec)).toEqual(spec);
+    const minimal: Spec = { platform: "paper", version: "26.3", resources: { memoryMiB: 2048 } };
+    expect(roundTrip(Spec, minimal)).toEqual(minimal);
+  });
+
+  test("refuse what no host could run", () => {
+    expect(decodes(Spec, { ...spec, platform: "velocity" })).toBe(false);
+    expect(decodes(Spec, { ...spec, version: "latest" })).toBe(false);
+    expect(decodes(Spec, { ...spec, resources: { memoryMiB: 128 } })).toBe(false);
+    expect(decodes(Spec, { ...spec, volumes: { "/data": { name: "main", sizeMiB: 10 } } })).toBe(false);
+    expect(decodes(Spec, { ...spec, startWithin: 5 })).toBe(false);
+  });
+
+  test("take input of at most 64 KiB as JSON", () => {
+    // Two quotes around the string.
+    expect(decodes(Spec, { ...spec, input: String.repeat("x", maxInputBytes - 2) })).toBe(true);
+    expect(decodes(Spec, { ...spec, input: String.repeat("x", maxInputBytes - 1) })).toBe(false);
+  });
+});
+
+describe("records", () => {
+  test("of both kinds travel as JSON unchanged", () => {
+    const managed: InstanceRecord = {
+      _tag: "Managed",
+      name: "bedwars-1",
+      generation: 2,
+      resourceVersion: 17,
+      spec,
+      labels: { game: "bedwars" },
+      desired: "Running",
+      wake: "onRoute",
+      phase: "Failed",
+      reason: "NeverJoined",
+      host: "system:serviceaccount:cloud-games-system:cloud-games-host",
+      member,
+    };
+    expect(roundTrip(InstanceRecord, managed)).toEqual(managed);
+    const joined: InstanceRecord = { _tag: "Joined", member };
+    expect(roundTrip(InstanceRecord, joined)).toEqual(joined);
+  });
+
+  test("requests travel as JSON unchanged", () => {
+    const ensure: EnsureRequest = { spec, labels: { "minekube.com/entry": "true" }, initially: "Stopped", wake: "manual" };
+    expect(roundTrip(EnsureRequest, ensure)).toEqual(ensure);
+    const change: Change = { desired: "Stopped", labels: {}, spec, wake: "onRoute", force: true, ifResourceVersion: 9 };
+    expect(roundTrip(Change, change)).toEqual(change);
+    expect(roundTrip(Change, {})).toEqual({});
+  });
+});
+
+describe("the host protocol", () => {
+  test("never gives a host an instance's input or kind", () => {
+    const sent: unknown = { name: "bedwars-1", generation: 1, spec, desired: "Running", enroll: true };
+    const decoded = Effect.runSync(Schema.decodeUnknownEffect(Assigned)(sent));
+    const { definition: _, input: __, ...hostSpec } = spec;
+    expect(decoded.spec).toEqual(hostSpec);
+  });
+
+  test("travels as JSON unchanged", () => {
+    const { definition: _, input: __, ...hostSpec } = spec;
+    const instance: Assigned = { name: "main", generation: 3, spec: hostSpec, desired: "Gone", enroll: false };
+    const snapshot: ToHost = { _tag: "Snapshot", network: "my-game", resourceVersion: 4, instances: [instance] };
+    expect(roundTrip(ToHost, snapshot)).toEqual(snapshot);
+    const changed: ToHost = { _tag: "Changed", resourceVersion: 5, instance: { ...instance, desired: "Running", enroll: true } };
+    expect(roundTrip(ToHost, changed)).toEqual(changed);
+    const capabilities: Capabilities = { _tag: "Capabilities", versions: { paper: ["26.3", "1.21.8"], minestom: [] }, classes: ["standard"], memorySnapshot: false };
+    expect(roundTrip(Capabilities, capabilities)).toEqual(capabilities);
+    const observed: Observed = { name: "main", generation: 3, state: "Failed", reason: "CrashLoop" };
+    expect(roundTrip(Observed, observed)).toEqual(observed);
+    const grant: Grant = { maxRunning: 4, maxMemoryMiB: 8192, maxVolumeMiB: 20_480 };
+    expect(roundTrip(Grant, grant)).toEqual(grant);
+    expect(decodes(Grant, { ...grant, maxRunning: -1 })).toBe(false);
+  });
+});
+
+describe("the instances API", () => {
+  const api = HttpApi.make("test").add(InstancesApi);
+  const handlers = HttpApiBuilder.group(api, "instances", (handlers) =>
+    handlers
+      .handle("ensure", ({ params }) =>
+        params.ref === "full"
+          ? Effect.fail(OverQuota.make({ reason: "full" }))
+          : params.ref === "old"
+          ? Effect.fail(Unsupported.make({ reason: "old" }))
+          : Effect.fail(Conflict.make({ reason: "another spec" })))
+      .handle("get", () => Effect.succeed({ _tag: "Joined" as const, member }))
+      .handle("list", () => Effect.succeed([]))
+      .handle("set", ({ params }) => Effect.fail(params.ref === "busy" ? Occupied.make({ reason: "players" }) : Conflict.make({ reason: "version" })))
+      .handle("delete", () => Effect.void));
+  const client = HttpApiTest.groups(api, ["instances"]).pipe(
+    // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the test's entry point.
+    Effect.provide([handlers, BunServices.layer, BunHttpPlatform.layer, Etag.layer]),
+  );
+  const refusal = <A, E>(effect: Effect.Effect<A, E>) => Effect.map(Effect.flip(effect), (error) => (typeof error === "object" && error !== null && "_tag" in error ? error._tag : "other"));
+
+  test("tells each refusal from the others, though all are plain text", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      const instances = (yield* client).instances;
+      const params = (ref: string) => ({ params: { network: "my-game", ref } });
+      const refusals = yield* Effect.all([
+        refusal(instances.set({ ...params("busy"), payload: { desired: "Stopped" } })),
+        refusal(instances.set({ ...params("main"), payload: { ifResourceVersion: 1 } })),
+        refusal(instances.ensure({ ...params("full"), payload: { spec } })),
+        refusal(instances.ensure({ ...params("old"), payload: { spec } })),
+        refusal(instances.ensure({ ...params("main"), payload: { spec } })),
+      ], { concurrency: 1 });
+      expect(refusals).toEqual(["Occupied", "Conflict", "OverQuota", "Unsupported", "Conflict"]);
+      const record = yield* instances.get({ ...params(String.repeat("a", 64)), query: { after: 3, wait: 25 } });
+      expect(record._tag).toBe("Joined");
+      yield* instances.delete({ ...params("main"), query: { ifGeneration: 2 } });
+    }))));
+});

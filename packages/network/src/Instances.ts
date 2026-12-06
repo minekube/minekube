@@ -1,0 +1,279 @@
+/**
+ * Instances on demand (`docs/cloud-games.md`): one resource, the instance, in two kinds. A *managed* instance has a
+ * name, a spec and a desired state, and a host runs it; a *joined* one is a server that joined by itself (an invite,
+ * a trust rule, a code) and has none of that. Both are listed under the network. Here are the wire records of both,
+ * the protocol between the API and the hosts that run managed instances, and the API's groups for them.
+ */
+import { Option, Schema } from "effect";
+import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api";
+import { asText, ForbiddenText, NotFoundText } from "./Errors.ts";
+import * as LabelSelector from "./LabelSelector.ts";
+import { Labels } from "./LabelSelector.ts";
+import { Instance, InstanceId, NetworkName, PlatformVersion } from "./Registry.ts";
+
+/** A managed instance's name: a DNS label, at most 63 characters, so never a 64-hex `InstanceId`. */
+export const InstanceName = Schema.String.check(Schema.isPattern(/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/u)).annotate({ identifier: "InstanceName" });
+export type InstanceName = typeof InstanceName.Type;
+
+/** Either kind in a path: a name (managed) or a key id (joined). */
+export const InstanceRef = Schema.Union([InstanceId, InstanceName]).annotate({ identifier: "InstanceRef" });
+export type InstanceRef = typeof InstanceRef.Type;
+
+/** Which server a managed instance runs; independent of `BundlePlatform`, which names what runs bundles. */
+export const InstancePlatform = Schema.Literals(["paper", "minestom"]).annotate({ identifier: "InstancePlatform" });
+export type InstancePlatform = typeof InstancePlatform.Type;
+
+/** What a managed instance is to be: running, or stopped with its volumes, key and membership kept. */
+export const Desired = Schema.Literals(["Running", "Stopped"]).annotate({ identifier: "Desired" });
+export type Desired = typeof Desired.Type;
+
+/** Whether a login routed to a stopped instance wakes it (`onRoute`), or only `set` does (`manual`). */
+export const Wake = Schema.Literals(["onRoute", "manual"]).annotate({ identifier: "Wake" });
+export type Wake = typeof Wake.Type;
+
+/** Where a managed instance is, derived from its desired state, what its host saw and its member; never stored. */
+export const Phase = Schema.Literals(["Pending", "Starting", "Joined", "Ready", "Stopping", "Stopped", "Terminating", "Failed"]).annotate({ identifier: "Phase" });
+export type Phase = typeof Phase.Type;
+
+/** Why a managed instance failed, or (`HostLost`, while `Pending`) why it waits. */
+export const FailReason = Schema.Literals(["NeverJoined", "Unschedulable", "Unsupported", "CrashLoop", "HostLost"]).annotate({ identifier: "FailReason" });
+export type FailReason = typeof FailReason.Type;
+
+/** A named volume, kept by its host until it is deleted on its own; the instances that mount it come and go. */
+export const Volume = Schema.Struct({
+  name: InstanceName,
+  sizeMiB: Schema.Int.check(Schema.isBetween({ minimum: 256, maximum: 1_048_576 })),
+}).annotate({ identifier: "Volume" });
+export type Volume = typeof Volume.Type;
+
+/** The most an instance's input may take, encoded as JSON. */
+export const maxInputBytes = 64 * 1024;
+
+const encodeJson = Schema.encodeOption(Schema.fromJsonString(Schema.Json));
+
+/** A whole number in a query. */
+const IntFromString = Schema.FiniteFromString.check(Schema.isInt());
+
+/** The bytes of `value` as JSON; a value that is no JSON (a cycle) never fits. */
+export const jsonBytes = (value: Schema.Json) =>
+  Option.match(encodeJson(value), { onNone: () => Number.POSITIVE_INFINITY, onSome: (json) => new TextEncoder().encode(json).length });
+
+/** A kind's input as JSON, at most `maxInputBytes`. */
+export const Input = Schema.Json.check(
+  Schema.makeFilter((value: Schema.Json) => jsonBytes(value) <= maxInputBytes, { description: `JSON of at most ${maxInputBytes} bytes` }),
+).annotate({ identifier: "Input" });
+
+/** What a managed instance runs. A different spec is a new generation: its host replaces the instance. */
+export const Spec = Schema.Struct({
+  platform: InstancePlatform,
+  version: PlatformVersion,
+  resources: Schema.Struct({
+    memoryMiB: Schema.Int.check(Schema.isBetween({ minimum: 256, maximum: 65_536 })),
+    cpuMilli: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 64_000 }))),
+  }),
+  /** A host-defined class (like a StorageClass), which the host announces in its `Capabilities`. */
+  class: Schema.optionalKey(Schema.String),
+  /** Mount path to volume, e.g. `{ "/data": { name: "main", sizeMiB: 5120 } }`. */
+  volumes: Schema.optionalKey(Schema.Record(Schema.String, Volume)),
+  /** The `Instance.define` kind, so a bundle refuses input meant for another kind. */
+  definition: Schema.optionalKey(Schema.String),
+  /** Encoded by the kind's schema. Sent to the instance over its control channel only, never to its host. */
+  input: Schema.optionalKey(Input),
+  /** Seconds from (re)start until Ready, else Failed with `NeverJoined`. Default `defaultStartWithin`. */
+  startWithin: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 10, maximum: 3600 }))),
+}).annotate({ identifier: "Spec" });
+export type Spec = typeof Spec.Type;
+
+/** Seconds a managed instance has from (re)start until it is Ready, unless its spec says otherwise. */
+export const defaultStartWithin = 300;
+
+/** A managed instance, as the API shows it. */
+export const Managed = Schema.TaggedStruct("Managed", {
+  name: InstanceName,
+  /** Grows with each new spec, and on a create after a delete. */
+  generation: Schema.Int,
+  /** The network's counter at the last change, for compare-and-set (`Change.ifResourceVersion`) and long-polls. */
+  resourceVersion: Schema.Int,
+  spec: Spec,
+  labels: Labels,
+  desired: Desired,
+  wake: Wake,
+  phase: Phase,
+  reason: Schema.optionalKey(FailReason),
+  host: Schema.optionalKey(Schema.String),
+  /** The member key and how it looks to relays, while one is bound. */
+  member: Schema.optionalKey(Instance),
+}).annotate({ identifier: "Managed" });
+export type Managed = typeof Managed.Type;
+
+/** A server that joined the network by itself. */
+export const Joined = Schema.TaggedStruct("Joined", { member: Instance }).annotate({ identifier: "Joined" });
+export type Joined = typeof Joined.Type;
+
+/** Either kind of instance, as `GET /v1/networks/:network/instances` lists them. */
+export const InstanceRecord = Schema.Union([Managed, Joined]).annotate({ identifier: "InstanceRecord" });
+export type InstanceRecord = typeof InstanceRecord.Type;
+
+/** `PUT /v1/networks/:network/instances/:name`: creates the instance, or answers it if it has this spec. */
+export const EnsureRequest = Schema.Struct({
+  spec: Spec,
+  /** Only when it creates; `set` changes them. */
+  labels: Schema.optionalKey(Labels),
+  /** Only when it creates. Default Running; `mk deploy` passes Stopped for fixed instances. */
+  initially: Schema.optionalKey(Desired),
+  /** Only when it creates. Default `onRoute`. */
+  wake: Schema.optionalKey(Wake),
+}).annotate({ identifier: "EnsureRequest" });
+export type EnsureRequest = typeof EnsureRequest.Type;
+
+/** `PATCH /v1/networks/:network/instances/:name`: what changes; the rest stays. */
+export const Change = Schema.Struct({
+  desired: Schema.optionalKey(Desired),
+  /** Replaces the labels, which changes the bundles the instance gets. */
+  labels: Schema.optionalKey(Labels),
+  /** A new spec is a new generation: the host replaces the instance; volumes stay. */
+  spec: Schema.optionalKey(Spec),
+  wake: Schema.optionalKey(Wake),
+  /** Stop or replace even with players online. */
+  force: Schema.optionalKey(Schema.Boolean),
+  /** Only if the instance is still at this `resourceVersion`, else `Conflict`. */
+  ifResourceVersion: Schema.optionalKey(Schema.Int),
+}).annotate({ identifier: "Change" });
+export type Change = typeof Change.Type;
+
+// The host protocol: the API sends desired state over the WebSocket `GET /v1/networks/:network/host`; the host
+// writes back over `HostApi`.
+
+/** A managed instance as its host gets it: never its input or kind. */
+export const Assigned = Schema.Struct({
+  name: InstanceName,
+  generation: Schema.Int,
+  spec: Spec.mapFields((fields) => {
+    const { definition: _, input: __, ...rest } = fields;
+    return rest;
+  }),
+  desired: Schema.Literals(["Running", "Stopped", "Gone"]),
+  /** No key is bound for this generation: ask `POST …/enrollments` before starting. */
+  enroll: Schema.Boolean,
+}).annotate({ identifier: "Assigned" });
+export type Assigned = typeof Assigned.Type;
+
+/** What the API sends a host: every assigned instance first, then each change. */
+export const ToHost = Schema.Union([
+  Schema.TaggedStruct("Snapshot", { network: NetworkName, resourceVersion: Schema.Int, instances: Schema.Array(Assigned) }),
+  Schema.TaggedStruct("Changed", { resourceVersion: Schema.Int, instance: Assigned }),
+], { mode: "oneOf" }).annotate({ identifier: "ToHost" });
+export type ToHost = typeof ToHost.Type;
+
+/** The host's first message on each socket: the platform versions and classes it serves. */
+export const Capabilities = Schema.TaggedStruct("Capabilities", {
+  versions: Schema.Record(InstancePlatform, Schema.Array(PlatformVersion)),
+  classes: Schema.Array(Schema.String),
+  memorySnapshot: Schema.Boolean,
+}).annotate({ identifier: "Capabilities" });
+export type Capabilities = typeof Capabilities.Type;
+
+/** What a host saw of a generation of an instance. */
+export const Observed = Schema.Struct({
+  name: InstanceName,
+  generation: Schema.Int,
+  state: Schema.Literals(["Starting", "Running", "Stopped", "Gone", "Failed"]),
+  reason: Schema.optionalKey(FailReason),
+}).annotate({ identifier: "Observed" });
+export type Observed = typeof Observed.Type;
+
+/** A one-time token (`mke_…`) that lets one key join as a generation of a managed instance. */
+export const Enrollment = Schema.Struct({ token: Schema.String, expiresAt: Schema.Int }).annotate({ identifier: "Enrollment" });
+export type Enrollment = typeof Enrollment.Type;
+
+/** What a network lets a host run for it. */
+export const Grant = Schema.Struct({
+  maxRunning: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  maxMemoryMiB: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  maxVolumeMiB: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+}).annotate({ identifier: "Grant" });
+export type Grant = typeof Grant.Type;
+
+// Refusals, in plain text like the API's others. Each has a status of its own: the client tells text refusals apart
+// only by their status.
+
+/** The instance is not as the request expects: another spec, another version, being deleted. */
+export class Conflict extends Schema.TaggedError<Conflict, { readonly brand: unique symbol }>()("Conflict", { reason: Schema.String }, { httpApiStatus: 409 }) {}
+/** Players are on the instance: stopping or replacing it needs `force`. */
+export class Occupied extends Schema.TaggedError<Occupied, { readonly brand: unique symbol }>()("Occupied", { reason: Schema.String }, { httpApiStatus: 423 }) {}
+/** Past what the network's grant allows. */
+export class OverQuota extends Schema.TaggedError<OverQuota, { readonly brand: unique symbol }>()("OverQuota", { reason: Schema.String }, { httpApiStatus: 429 }) {}
+/** No host of the network serves this platform version or class. */
+export class Unsupported extends Schema.TaggedError<Unsupported, { readonly brand: unique symbol }>()("Unsupported", { reason: Schema.String }, { httpApiStatus: 422 }) {}
+
+const ConflictText = asText(Conflict);
+const OccupiedText = asText(Occupied);
+const OverQuotaText = asText(OverQuota);
+const UnsupportedText = asText(Unsupported);
+
+const at = { network: NetworkName, ref: InstanceRef };
+const selector = { selector: Schema.optionalKey(LabelSelector.FromString) };
+
+/** For a network's owner or an admin anywhere, and for a member in its own network. */
+export class InstancesApi extends HttpApiGroup.make("instances")
+  .add(HttpApiEndpoint.put("ensure", "/v1/networks/:network/instances/:ref", {
+    params: at,
+    payload: EnsureRequest,
+    success: Managed,
+    error: [ConflictText, OverQuotaText, UnsupportedText, ForbiddenText],
+  }))
+  /** Long-poll: with `after`, answers once `resourceVersion` > `after`, or after `wait` seconds (at most 25). */
+  .add(HttpApiEndpoint.get("get", "/v1/networks/:network/instances/:ref", {
+    params: at,
+    query: { after: Schema.optionalKey(IntFromString), wait: Schema.optionalKey(IntFromString.check(Schema.isBetween({ minimum: 0, maximum: 25 }))) },
+    success: InstanceRecord,
+    error: [NotFoundText, ForbiddenText],
+  }))
+  .add(HttpApiEndpoint.get("list", "/v1/networks/:network/instances", {
+    params: { network: NetworkName },
+    query: selector,
+    success: Schema.Array(InstanceRecord),
+    error: ForbiddenText,
+  }))
+  .add(HttpApiEndpoint.patch("set", "/v1/networks/:network/instances/:ref", {
+    params: at,
+    payload: Change,
+    success: Managed,
+    error: [ConflictText, OccupiedText, OverQuotaText, UnsupportedText, NotFoundText, ForbiddenText],
+  }))
+  /** A name destroys the managed instance; a key id takes a joined one out of the network. */
+  .add(HttpApiEndpoint.delete("delete", "/v1/networks/:network/instances/:ref", {
+    params: at,
+    query: { ifGeneration: Schema.optionalKey(IntFromString) },
+    success: HttpApiSchema.NoContent,
+    error: [ConflictText, NotFoundText, ForbiddenText],
+  })) {}
+
+/** For hosts: an operator with the role `host`. */
+export class HostApi extends HttpApiGroup.make("host")
+  .add(HttpApiEndpoint.post("enroll", "/v1/networks/:network/instances/:ref/enrollments", {
+    params: at,
+    payload: Schema.Struct({ generation: Schema.Int }),
+    success: Enrollment,
+    error: [ConflictText, ForbiddenText],
+  }))
+  .add(HttpApiEndpoint.post("observe", "/v1/networks/:network/observations", {
+    params: { network: NetworkName },
+    payload: Schema.Array(Observed),
+    success: HttpApiSchema.NoContent,
+    error: ForbiddenText,
+  })) {}
+
+/** Admins only in v0: which host serves which network, with limits. */
+export class GrantApi extends HttpApiGroup.make("grant")
+  .add(HttpApiEndpoint.put("grant", "/v1/networks/:network/hosts/:host", {
+    params: { network: NetworkName, host: Schema.String },
+    payload: Grant,
+    success: HttpApiSchema.NoContent,
+    error: ForbiddenText,
+  }))
+  .add(HttpApiEndpoint.delete("revoke", "/v1/networks/:network/hosts/:host", {
+    params: { network: NetworkName, host: Schema.String },
+    success: HttpApiSchema.NoContent,
+    error: [NotFoundText, ForbiddenText],
+  })) {}

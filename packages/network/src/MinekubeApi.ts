@@ -10,8 +10,9 @@
  * signed-in account shows its session's access token, which runs out within the hour.
  * A refusal is its status and the reason in plain text, which the connector and relay print as they get it.
  */
-import { Context, ErrorReporter, Schema, SchemaTransformation } from "effect";
+import { Context, Schema } from "effect";
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchema, HttpApiSecurity } from "effect/http-api";
+import { BadRequestText, ForbiddenText, NotFoundText, UnauthorizedText } from "./Errors.ts";
 import * as LabelSelector from "./LabelSelector.ts";
 import {
   Admission,
@@ -50,36 +51,7 @@ import {
   TrustRules,
 } from "./Registry.ts";
 
-/** Sent as the reason alone, in plain text. */
-const asText = <Self extends { readonly reason: string }>(error: Schema.Codec<Self, unknown> & { readonly make: (props: { readonly reason: string }) => Self }) =>
-  Schema.String.pipe(
-    Schema.decodeTo(
-      Schema.toType(error),
-      SchemaTransformation.transform({ decode: (reason) => error.make({ reason }), encode: (refusal: Self) => refusal.reason }),
-    ),
-    HttpApiSchema.asText(),
-  );
-
-export class BadRequest extends Schema.TaggedError<BadRequest, { readonly brand: unique symbol }>()("BadRequest", { reason: Schema.String }, { httpApiStatus: 400 }) {
-  readonly [ErrorReporter.ignore] = true;
-}
-export class Unauthorized extends Schema.TaggedError<Unauthorized, { readonly brand: unique symbol }>()("Unauthorized", { reason: Schema.String }, { httpApiStatus: 401 }) {
-  readonly [ErrorReporter.ignore] = true;
-}
-export class Forbidden extends Schema.TaggedError<Forbidden, { readonly brand: unique symbol }>()("Forbidden", { reason: Schema.String }, { httpApiStatus: 403 }) {
-  readonly [ErrorReporter.ignore] = true;
-}
-export class NotFound extends Schema.TaggedError<NotFound, { readonly brand: unique symbol }>()("NotFound", { reason: Schema.String }, { httpApiStatus: 404 }) {
-  readonly [ErrorReporter.ignore] = true;
-}
-
-/** What the API answers with other than success. */
-export type Refusal = BadRequest | Unauthorized | Forbidden | NotFound;
-
-const BadRequestText = asText(BadRequest);
-const UnauthorizedText = asText(Unauthorized);
-const ForbiddenText = asText(Forbidden);
-const NotFoundText = asText(NotFound);
+export { asText, BadRequest, BadRequestText, Forbidden, ForbiddenText, NotFound, NotFoundText, type Refusal, Unauthorized, UnauthorizedText } from "./Errors.ts";
 
 /** The instance whose key signed the request. */
 export class Signer extends Context.Service<Signer, { readonly id: string }>()("@minekube/network/MinekubeApi/Signer") {}
