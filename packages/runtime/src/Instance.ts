@@ -4,6 +4,7 @@
  * which network calls, with no secret in the bundle. It signs the bundle's requests for its network's instances in
  * the Minekube API too, and knows which managed instance the server is.
  */
+import { NetworkName } from "@minekube/network/Registry";
 import { Clock, Duration, Effect, Schema, String } from "effect";
 import { currentHost } from "./host.ts";
 
@@ -121,6 +122,24 @@ export const self: Effect.Effect<Self, NotManaged | SelfUnknown> = Effect.gen(fu
     if ((yield* Clock.currentTimeMillis) >= deadline) return yield* SelfUnknown.make({});
     yield* Effect.sleep(selfEvery);
   }
+});
+
+const decodeNetwork = Schema.decodeUnknownEffect(NetworkName);
+
+/**
+ * The network this server is in now, as its connector knows it: the one its tokens are issued by and its
+ * `apiRequest`s go to. Fails with `NoNetwork` while it is in none. Asks the connector each time, since a server that
+ * leaves its network and joins another is in the other from then on.
+ *
+ * ```ts
+ * const network = yield* Instance.network;
+ * yield* Instance.apiRequest({ method: "GET", path: `/v1/networks/${network}/instances` });
+ * ```
+ */
+export const network: Effect.Effect<typeof NetworkName.Type, NoNetwork> = Effect.suspend(() => {
+  const name = currentHost().instanceNetwork();
+  // The connector names the network the API welcomed it into, a NetworkName: anything else is a defect.
+  return name === null ? Effect.fail(NoNetwork.make({})) : Effect.orDie(decodeNetwork(name));
 });
 
 /** The connector refused a request before sending it: a bundle may ask only for its own network's instances. */

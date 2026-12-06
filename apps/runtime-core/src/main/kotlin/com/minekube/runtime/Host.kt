@@ -55,6 +55,12 @@ abstract class Host(val id: String, private val platform: Platform<*>, private v
     fun instanceSelf(): String? = Instance.self()
 
     /**
+     * The network this instance is in now, as its connector knows it: the one its tokens and API requests are for. Null
+     * while it is in none, or its connector reads a file instead of an API. Read again on each call: a rejoin changes it.
+     */
+    fun instanceNetwork(): String? = Instance.network()
+
+    /**
      * Asks the Minekube API, through the connector, which signs it with the instance's key: `method` and `path` (with its
      * query) of the instances of this instance's own network, and a JSON `body` for `PUT` and `PATCH`. Null while the
      * instance belongs to no network. Throws with the connector's reason for any other request, which is never sent.

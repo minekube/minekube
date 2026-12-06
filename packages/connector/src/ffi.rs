@@ -363,6 +363,25 @@ pub unsafe extern "C" fn mk_self(handle: *mut c_void, buffer: *mut u8, capacity:
     })
 }
 
+/// Writes the network the instance is in now into `buffer` ([`Connector::bundle_network`]): the one its bundles' tokens
+/// and API requests are for. Returns its length; -2 while it belongs to no network (or has no API); -1 for a stopped
+/// connector; and -3 - n for n bytes that do not fit `capacity`, to ask again with room for them.
+///
+/// # Safety
+/// `handle` must come from `mk_start` and `buffer` must have `capacity` writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mk_network(handle: *mut c_void, buffer: *mut u8, capacity: usize) -> i64 {
+    guarded(-1, || {
+        let Some(handle) = (unsafe { self::handle(handle) }) else { return -1 };
+        let Some(network) = handle.connector.bundle_network() else { return -2 };
+        if network.len() > capacity {
+            return -3 - network.len() as i64;
+        }
+        unsafe { std::ptr::copy_nonoverlapping(network.as_ptr(), buffer, network.len()) };
+        network.len() as i64
+    })
+}
+
 /// Asks the API, signed with the instance's key, for what a bundle may ask: its own network's instances
 /// ([`crate::api::proxied`]). `method` and `target` (a path with its query) are UTF-8; `body` is JSON when
 /// `with_body` is 1. Returns 0 once the request is on its way, its answer to come through `on_answer` with

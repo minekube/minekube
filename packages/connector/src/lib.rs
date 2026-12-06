@@ -443,11 +443,18 @@ impl Connector {
         self.shared.claim.lock().expect("claim lock").clone()
     }
 
+    /// The network the bundles' tokens and API requests are for: the one this instance is in now, read again on
+    /// each call since a rejoin changes it. `None` while it belongs to no network, or without an API, where no issuer
+    /// lists its key and no API answers for it.
+    pub fn bundle_network(&self) -> Option<String> {
+        self.api.as_ref().and(self.network())
+    }
+
     /// A short-lived token for `audience`, signed with the instance's key and issued by its network
     /// ([`token`]). `None` while the instance belongs to no network, or without an API, where no
     /// issuer lists its key.
     pub fn token(&self, audience: &str) -> Result<Option<String>> {
-        let (Some(api), Some(network)) = (&self.api, self.network()) else {
+        let (Some(api), Some(network)) = (&self.api, self.bundle_network()) else {
             return Ok(None);
         };
         if token::names_api(api, audience) {
@@ -503,7 +510,7 @@ impl Connector {
     /// the instance's key, which stays here, and gives the API's status and body. `None` while the instance belongs to
     /// no network, or without an API. A refusal says why, and sends nothing.
     pub fn api_request(&self, method: &str, target: &str, body: Option<&[u8]>) -> Result<Option<Asking>> {
-        let (Some(api), Some(network)) = (&self.api, self.network()) else {
+        let (Some(api), Some(network)) = (&self.api, self.bundle_network()) else {
             return Ok(None);
         };
         let request = api::proxied(api, &network, method, target, body)?;
@@ -788,6 +795,7 @@ mod tests {
         assert_eq!(hello["_tag"], "Hello");
         // In no network yet: nothing to ask the API for, and not known yet whether it is managed.
         assert!(connector.api_request("GET", "/v1/networks/dev/instances", None).unwrap().is_none());
+        assert_eq!(connector.bundle_network(), None);
         assert_eq!(managed(&connector), serde_json::json!({ "_tag": "Unknown" }));
 
         say.send(serde_json::json!({ "_tag": "Welcome", "network": "dev" })).unwrap();
@@ -796,6 +804,7 @@ mod tests {
         )
         .unwrap();
         until("Self", || managed(&connector)["_tag"] == "Managed").await;
+        assert_eq!(connector.bundle_network().as_deref(), Some("dev"));
         let round = serde_json::json!({ "_tag": "Managed", "name": "round-7", "generation": 3, "definition": "bedwars", "input": { "map": "castle", "teams": [2, 2] } });
         assert_eq!(managed(&connector), round);
         // The bundles that follow Self leave it as it is.
@@ -834,13 +843,33 @@ mod tests {
         // In another network, what the API said in this one no longer holds.
         say.send(serde_json::json!({ "_tag": "Welcome", "network": "other" })).unwrap();
         until("Welcome", || connector.network().as_deref() == Some("other")).await;
+        assert_eq!(connector.bundle_network().as_deref(), Some("other"));
         assert_eq!(managed(&connector), serde_json::json!({ "_tag": "Unknown" }));
 
         // Waiting to be claimed again, it is in no network and no managed instance.
         say.send(serde_json::json!({ "_tag": "Unclaimed", "code": "ABCD-EFGH", "expiresAt": 0 }))
             .unwrap();
         until("Unclaimed", || managed(&connector)["_tag"] == "NotManaged").await;
+        assert_eq!(connector.bundle_network(), None);
         assert!(connector.api_request("GET", "/v1/networks/dev/instances", None).unwrap().is_none());
+        connector.stop().await;
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[tokio::test]
+    async fn names_no_network_to_its_bundles_without_an_api() {
+        let directory = std::env::temp_dir().join(format!("minekube-connector-file-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("directory.json"), "[]").unwrap();
+        let config: Config = serde_json::from_value(serde_json::json!({
+            "key": directory.join("instance.key"), "relays": [], "network": "dev", "directory": { "file": directory.join("directory.json") },
+        }))
+        .unwrap();
+        let connector = Connector::start(config, Arc::new(NoPlayers)).await.unwrap();
+        // Its network is a file's word: no API answers for it, so its bundles have none to ask.
+        assert_eq!(connector.network().as_deref(), Some("dev"));
+        assert_eq!(connector.bundle_network(), None);
         connector.stop().await;
         let _ = std::fs::remove_dir_all(&directory);
     }

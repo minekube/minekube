@@ -34,6 +34,7 @@ internal class Native private constructor(symbols: SymbolLookup) {
     private val token = downcall(symbols, "mk_token", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG))
     private val running = downcall(symbols, "mk_running", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG))
     private val self = downcall(symbols, "mk_self", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG))
+    private val network = downcall(symbols, "mk_network", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG))
     private val api = downcall(symbols, "mk_api", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG))
     // One stub for every answer, made once: each answer names its request.
     private val onAnswer = upcall("onAnswer", FunctionDescriptor.ofVoid(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG))
@@ -122,6 +123,20 @@ internal class Native private constructor(symbols: SymbolLookup) {
             len <= -2L && capacity < -2L - len -> self(handle, -2L - len)
             len == -1L -> throw IllegalStateException("The connector stopped")
             len < 0 -> throw IllegalStateException("the connector's answer did not fit")
+            else -> String(buffer.asSlice(0, len).toArray(JAVA_BYTE))
+        }
+    }
+
+    /** The network the instance is in now, which its bundles' tokens and API requests are for; null while it is in none. */
+    fun network(handle: MemorySegment, capacity: Long = 64): String? = Arena.ofConfined().use { arena ->
+        val buffer = arena.allocate(capacity)
+        val len = network.invokeExact(handle, buffer, buffer.byteSize()) as Long
+        when {
+            len == -2L -> null
+            len == -1L -> throw IllegalStateException("The connector stopped")
+            // A longer name than expected: once more, with room for it.
+            len <= -3L && capacity < -3L - len -> network(handle, -3L - len)
+            len < 0 -> throw IllegalStateException("the connector's network did not fit")
             else -> String(buffer.asSlice(0, len).toArray(JAVA_BYTE))
         }
     }

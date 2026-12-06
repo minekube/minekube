@@ -16,6 +16,7 @@ const host = (overrides: Partial<Host>): Host => {
     report: () => undefined,
     instanceToken: () => null,
     instanceSelf: () => null,
+    instanceNetwork: () => null,
     apiRequest: () => null,
   };
   const installed = { ...base, ...overrides };
@@ -137,6 +138,27 @@ describe("Instance.self", () => {
       const failure = yield* Fiber.join(waiting);
       expect(failure._tag).toBe("SelfUnknown");
     }).pipe(Effect.provide(TestClock.layer()))));
+});
+
+describe("Instance.network", () => {
+  test("is the network the connector is in now, asked again each time", () =>
+    Effect.runPromise(Effect.gen(function* () {
+      const networks = ["dev", "other"];
+      host({ instanceNetwork: () => networks.shift() ?? null });
+      const first = yield* Instance.network;
+      // A rejoin into another network: the next answer is that one.
+      const second = yield* Instance.network;
+      expect([first, second]).toEqual(["dev", "other"]);
+      const none = yield* Effect.flip(Instance.network);
+      expect(none._tag).toBe("NoNetwork");
+    })));
+
+  test("fails with NoNetwork without a connector", () =>
+    Effect.runPromise(Effect.gen(function* () {
+      host({});
+      const none = yield* Effect.flip(Instance.network);
+      expect(none._tag).toBe("NoNetwork");
+    })));
 });
 
 describe("Instance.apiRequest", () => {

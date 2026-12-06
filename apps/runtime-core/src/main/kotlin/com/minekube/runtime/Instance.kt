@@ -22,6 +22,12 @@ object Instance {
         fun self(): String?
 
         /**
+         * The network the instance is in now, which its tokens and API requests are for: null while it is in none, its
+         * connector reads a file instead of an API, or it stopped. A rejoin changes it.
+         */
+        fun network(): String?
+
+        /**
          * Asks the API for what a bundle may ask (its own network's instances), signed with the instance's key; null
          * while the instance belongs to no network. Throws [IllegalArgumentException] with the connector's reason for a
          * request a bundle may not make, which is never sent.
@@ -44,6 +50,9 @@ object Instance {
 
     /** Whether this is a managed instance and which, as JSON tagged by `_tag`; null without a connector. */
     fun self(): String? = link?.self()
+
+    /** The network this process is in now, or null when it is in none. */
+    fun network(): String? = link?.network()
 
     /** A request to the API through the connector, or null when this process belongs to no network. */
     fun api(method: String, path: String, body: String?): CompletableFuture<ApiAnswer>? = link?.api(method, path, body)

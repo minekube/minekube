@@ -60,6 +60,9 @@ class Connector private constructor(
     /** Whether this is a managed instance and which, as JSON tagged by `_tag`; null once stopped. */
     fun self(): String? = native(null) { lib.self(it) }
 
+    /** The network the instance is in now; null while it is in none, without an API, or once stopped. */
+    fun network(): String? = native(null) { lib.network(it) }
+
     /** Tells the connector the digests of the bundles that run; it reports them to the API when they changed. */
     fun running(digests: List<String>) {
         try {
@@ -285,6 +288,7 @@ class Connector private constructor(
             Instance.connect(object : Instance.Link {
                 override fun token(audience: String) = connector.token(audience)
                 override fun self() = connector.self()
+                override fun network() = connector.network()
                 override fun api(method: String, path: String, body: String?) = connector.api(method, path, body)
                 override fun running(digests: List<String>) = connector.running(digests)
             })

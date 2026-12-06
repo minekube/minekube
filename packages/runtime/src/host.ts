@@ -30,6 +30,11 @@ export interface Host {
    */
   instanceSelf(): string | null;
   /**
+   * The network the instance is in now, which its tokens and API requests are for: null while it is in none, or its
+   * connector reads a file instead of an API (`Instance.network`).
+   */
+  instanceNetwork(): string | null;
+  /**
    * A request to the Minekube API that the connector signs with the instance's key: only its own network's instances
    * (`Instance.apiRequest`). Null while it belongs to no network; throws the connector's reason for any other request.
    */
