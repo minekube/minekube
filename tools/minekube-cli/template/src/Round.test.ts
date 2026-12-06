@@ -43,7 +43,8 @@ describe("recorded sessions", () => {
   for (const recording of new Glob("recordings/*.ndjson").scanSync(root)) {
     test(recording, () =>
       Effect.runPromise(Effect.gen(function* () {
-        const frames = yield* decodeRecording(yield* Effect.promise(() => Bun.file(`${root}/${recording}`).text()));
+        const log = yield* Effect.promise(() => Bun.file(`${root}/${recording}`).text());
+        const frames = yield* decodeRecording(log);
         const replay = Story.fromLog(Round, frames);
         expect(replay.divergence).toBeUndefined();
       })));

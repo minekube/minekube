@@ -72,13 +72,15 @@ Available: the timers above, `performance.now()`, `console` (goes to the server 
 - `fetch`, with `Headers`, `Request` and `Response`: use it through Effect's `HttpClient` with `FetchHttpClient.layer` from `effect/http`. As in Node: no CORS, cookies or cache, and redirects are followed unless `redirect` says otherwise. Bodies are whole byte arrays, so `response.body` is null: read with `text`, `json`, `arrayBuffer` or `formData` (Effect's `response.json`), not a stream, and send strings, bytes, `URLSearchParams` or `FormData` (string entries only, as multipart/form-data), not a stream. Typed clients from `HttpApiClient.make` work the same way. Interrupting the Effect aborts the request and closes its connection.
 
 ```ts
+import { Effect, String } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 const Files = Java.type("java.nio.file.Files");
 const Path = Java.type("java.nio.file.Path");
 
 const login = Effect.gen(function* () {
-  const token = (yield* Jvm.attempt(Files, (files) => files.readString(Path.of("/var/run/secrets/token")))).trim();
+  const secret = yield* Jvm.attempt(Files, (files) => files.readString(Path.of("/var/run/secrets/token")));
+  const token = String.trim(secret);
   const client = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
   const response = yield* client.execute(
     HttpClientRequest.post("https://registry.example/v1/logins").pipe(

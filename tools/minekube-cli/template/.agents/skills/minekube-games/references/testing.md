@@ -41,7 +41,8 @@ import { decodeRecording } from "@minekube/games/testing";
 
 test(path, () =>
   Effect.runPromise(Effect.gen(function* () {
-    const frames = yield* decodeRecording(yield* Effect.promise(() => Bun.file(path).text()));
+    const log = yield* Effect.promise(() => Bun.file(path).text());
+    const frames = yield* decodeRecording(log);
     const replay = Story.fromLog(Launcher, frames);
     expect(replay.divergence).toBeUndefined();
     expect(replay.replayed).toBeGreaterThan(0);
