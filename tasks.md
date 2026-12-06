@@ -1,6 +1,6 @@
 # Offene Aufgaben
 
-Die User Stories der ersten Version stehen in [docs/minekube-games.md](docs/minekube-games.md#die-erste-version), die Netzwerk-Schritte in [docs/network.md](docs/network.md#reihenfolge-und-versuche), der Bauplan für Connector, Relay und Registry in [docs/connector.md](docs/connector.md). Die Infrastruktur ist in [infra/](infra/AGENTS.md) mit Alchemy beschrieben, Stages `local`, `staging` und `prod`.
+Die User Stories der ersten Version stehen in [docs/minekube-games.md](docs/minekube-games.md#die-erste-version), die Netzwerk-Schritte in [docs/network.md](docs/network.md#reihenfolge-und-versuche), der Bauplan für Connector, Relay und Registry in [docs/connector.md](docs/connector.md), Projekt-Konfiguration, Ausrollen und Updates in [docs/projects.md](docs/projects.md). Die Infrastruktur ist in [infra/](infra/AGENTS.md) mit Alchemy beschrieben, Stages `local`, `staging` und `prod`.
 
 ## Stand
 
@@ -15,13 +15,19 @@ Die User Stories der ersten Version stehen in [docs/minekube-games.md](docs/mine
 
 1. ~~**Pakete ohne npm.**~~ Erledigt: GitHub Releases aus CI (Job `release`).
 2. **`mk` außerhalb des Monorepos.** Erledigt bis auf das Dev-Netzwerk: `mk server --network`, `relay` und `registry` brauchen das Relay-Programm je Plattform und die Registry (workerd) in der Verteilung.
-3. **Production.** Staging läuft. Offen: die Domain für Netzwerke in Prod, dann die Stage `prod`. Beide naheliegenden Namen gehören heute Connect auf Fly.io: `*.minekube.net` und `<endpoint>.play.minekube.net` (die Endpoints, auch `play.minekube.net` selbst).
+3. **Production.** Staging läuft. Die Domain ist entschieden: Netzwerke unter `<netzwerk>.g.minekube.net`, der Hub auf `play.g.minekube.net`, die Registry auf `registry.g.minekube.net`; `*.minekube.net` und `*.play.minekube.net` bleiben bei Connect. Offen: die Stage `prod` mit dieser Domain.
 4. **Konten per Minecraft-Join.** Gebaut und auf Staging: eigene Lösung in Effect (`docs/network.md`, „Konten“), Codes vom Login-Server, `mk login`, `logout`, `whoami`, Netzwerke mit Besitzern (`mk network create`, `list`; `claim`, `trust`, `instances` als Besitzer). Der Hub gibt Spielern den Code (`/login`, [Log in]). Offen: Tokens für CI per GitHub-OIDC statt fester Schlüssel, Anmeldung im Web.
 5. **Ein lokaler Dev-Server mit öffentlicher Adresse** über das Relay, ohne offenen Port: `mk server --join <netzwerk>`. Gebaut und gegen Staging geprüft: Der Server tritt bei, `<netzwerk>.staging.minekube.net` beantwortet den Status-Ping über das Relay, und der Login verlangt Verschlüsselung (Online-Modus). Ein Join mit echtem Konto steht aus.
 
 ### B. Von lokal nach Production (Story 3)
 
-6. **Revisionen über die Registry.** Gebaut: `mk publish [-l selektor]`, `mk revisions`, Rollback mit `--revision`; Bundles in R2, Zuweisungen im `Network`-Objekt, Auslieferung über den Kontrollkanal, der Connector installiert wie `mk dev`. Offen: Zuweisung entfernen, Canary mit Anteil, `mk dev` gegen einen Server im Netzwerk (Entwicklungs-Revisionen bei jedem Speichern).
+6. **Revisionen über die Registry.** Gebaut: `mk publish [-l selektor]`, `mk revisions`, Rollback mit `--revision`, `mk unpublish` (6. Dezember; der Endpoint geht im zweiten Deploy live); Bundles in R2, Zuweisungen im `Network`-Objekt, Auslieferung über den Kontrollkanal, der Connector installiert wie `mk dev`. Als Nächstes, in dieser Reihenfolge ([docs/projects.md](docs/projects.md#reihenfolge)):
+   1. Konfiguration in `vite.config.ts` mit `bundles` und `targets`, Vite-Plugin `@minekube/vite` und gemeinsamer Kern mit `mk`; Bauen mit Vite und Rolldown unter Bun. Die Befehle nach Wrangler: `mk build`, `mk deploy`, `mk versions upload|list|deploy`, `mk deployments list`, `mk rollback`, `mk undeploy`; sie ersetzen `publish`, `revisions` und `unpublish` ganz.
+   2. Kontrollierte Updates: `Game.holdUpdates`, `Game.updatePending`, `--deadline`.
+   3. Stand vom Connector an die Registry, Label `minekube.com/update`, Fortschritt in `mk deployments list`.
+   4. Wellen (`--batch`), `--message` und `--tag` aus git, Aufbewahrung der letzten 100 Versionen.
+   5. Hostnamen unter dem Netzwerk, dann eigene Domains mit Prüfung.
+   6. `mk dev` gegen einen Server im Netzwerk (Entwicklungs-Versionen bei jedem Speichern).
 7. **Server, die selbst beitreten.** Gebaut und auf Staging im Einsatz (der Hub). Labels aus Regel und Einladung sind gebaut (`--labels`). Offen: Instanz-Tokens im SDK signieren, Schlüssel des Netzwerks.
 8. **Akua-Paket mit der Minekube-Runtime.** `akua-paper-server/` im Skill (`references/production.md`) nutzt noch das Connect-Plugin und `<endpoint>.play.minekube.net`. Umstellen auf das Image `ghcr.io/minekube/minekube-paper`, Beitritt per Einladung (`mk network invite`, gebaut: Akua-Cluster haben keinen öffentlichen Issuer) und Labels; `infra/src/Hub.ts` zeigt, wie ein Server damit läuft. Das Hosting-Kapitel der Docs zeigt es.
 
@@ -39,7 +45,9 @@ Die User Stories der ersten Version stehen in [docs/minekube-games.md](docs/mine
 
 ## Daneben
 
-- **Bundles außerhalb des Ticks laden:** Ein Tausch parst und startet das Bundle auf dem Main-Thread. Auf dem Hub (250m CPU) blockierte das erste Laden des 988-KB-Bundles den Tick etwa 20 s (Watchdog-Dump, ICU-Initialisierung von GraalJS darin); ein Live-Tausch friert Spieler genauso ein. Parsen und Auswerten in einem eigenen Thread, nur das Starten auf dem Main-Thread.
+- **Updates der Plattform** ([docs/projects.md](docs/projects.md#updates-der-plattform)): `mk update` nach dem Vorbild der Akua-CLI (neueste Version über `releases/latest`, SHA-256 aus dem Manifest, `bun add -g`), `/minekube update` für die Runtime auf jedem Setup über `plugins/update/` und einen Neustart, der auf die Holds der Spiele wartet.
+- **Vite+** für Lint und Tests in `vite.config.ts`, sobald `vp lint` die `effecttsgo`-Regeln lädt.
+- **Website ins Monorepo:** Die Docs und die Website aus dem Connect-Repo (Draft-PR [minekube/connect#216](https://github.com/minekube/connect/pull/216)) ziehen nach hier um; das Connect-Repo behält nur, was Connect gehört.
 - **Lokal mit portless:** Registry, Relay, Web und Daemon unter festen Namen statt Ports.
 - **`mk` startet `alchemy dev`** für die Stage `local`.
 - **Kleineres Paper-Image:** heute 1,6 GB mit dem vollen GraalVM-JDK.
@@ -57,6 +65,8 @@ Die User Stories der ersten Version stehen in [docs/minekube-games.md](docs/mine
 
 ## Ungetestet
 
+- Die e2e-Tests von Launcher und Browser-Wand nach dem Lint-Umbau (sie brauchen den Dev-Server auf 25569 mit diesen Games); die Paper-Runtime-e2e liefen auf einem eigenen Server durch.
+- Der Live-Tausch ohne Hänger auf dem Hub selbst (lokal gemessen: 138 ms bei der Installation, 39 ms beim Tausch statt 1,8 s).
 - Login im Hub (`/login`, [Log in]) mit echtem Konto bis `mk login`.
 - `mk server --join` mit echtem Client über das Staging-Relay.
 - Ein Join mit echtem Account auf `play.staging.minekube.net` bis zur Begrüßung.

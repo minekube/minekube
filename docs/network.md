@@ -18,7 +18,7 @@ Ein Velocity-Netzwerk ist damit genauso erreichbar wie ein einzelner Paper-Serve
 
 ## Simpel und Ideal
 
-Mit dem Simplen allein läuft ein komplettes Netzwerk: Plugin auf zwei Paper-Servern hinter NAT, Labels gesetzt, Spieler joinen `netz.play.minekube.net`, das Relay tunnelt zum Connector, `/lobby` und Kick-Behandlung sind ein Bundle, `mk publish` rollt es aus, Wechsel laufen per `Transfer` über Minekube-Hostnamen, und fällt ein Ziel aus, hält der Wartesaal. Minekube betreibt dafür ein paar VPS und Cloudflare.
+Mit dem Simplen allein läuft ein komplettes Netzwerk: Plugin auf zwei Paper-Servern hinter NAT, Labels gesetzt, Spieler joinen `netz.g.minekube.net`, das Relay tunnelt zum Connector, `/lobby` und Kick-Behandlung sind ein Bundle, `mk publish` rollt es aus, Wechsel laufen per `Transfer` über Minekube-Hostnamen, und fällt ein Ziel aus, hält der Wartesaal. Minekube betreibt dafür ein paar VPS und Cloudflare.
 
 | Bereich | Simpel | Ideal | Stand |
 |---|---|---|---|
@@ -31,7 +31,7 @@ Mit dem Simplen allein läuft ein komplettes Netzwerk: Plugin auf zwei Paper-Ser
 | Ausrollen | `mk publish` an das ganze Netzwerk, Soll-Zustand | Selektoren, Canary, automatisches Zurückrollen, Tauschzeitpunkt aus dem Bundle | offen |
 | Versionen | ViaVersion auf Paper, Matrix lokal | Matrix nachts in CI unter `xvfb`, Paket-Tabellen als signierte Daten | Matrix gebaut, läuft nachts in CI |
 | Bedrock | Geyser als Plugin am Einstieg, Signalisierung auf einem Worker | WebRTC über Cloudflare TURN oder direkt, Geyserite | offen |
-| Hub | `play.minekube.net` als Netzwerk aus Paper-Servern mit Browser-Bundle | Live-Vorschau, `/browser` als Standard, Hub-Knopf im Minekube-Client | Live-Ansicht gebaut |
+| Hub | `play.g.minekube.net` als Netzwerk aus Paper-Servern mit Browser-Bundle | Live-Vorschau, `/browser` als Standard, Hub-Knopf im Minekube-Client | Live-Ansicht gebaut |
 | Unsere Updates | Signierte Releases, Aushandlung der Fähigkeiten | Paket-Tabellen und unsere Bundles als Revisionen, Selbst-Update des Proxys | offen |
 
 ## Drei Begriffe: Labels, Route, Revision
@@ -51,7 +51,7 @@ Jede Instanz hat **Labels** und einen **Status**. Labels sagen, was eine Instanz
 
 Ausgewählt wird mit einem **`LabelSelector` wie in Kubernetes**: `matchLabels` und `matchExpressions` (`In`, `NotIn`, `Exists`, `DoesNotExist`), dazu dieselbe Textform (`game=bedwars,mode in (solo,duo),!beta`) für CLI und `Selector.parse`. Unter den Treffern entscheidet der Status, etwa die Instanz mit den meisten freien Plätzen. Label-Schlüssel sind frei; ein Netzwerk beschreibt seine einmal als Effect Schema, damit Tippfehler in Code und CLI auffallen. Eine Kurzform ohne `matchLabels` gibt es bewusst nicht, weil ein freier Schlüssel sonst mit ihr kollidieren könnte. Annotations übernehmen wir nicht; was sich ändert, ist Status.
 
-Dieselben Selektoren wählen überall: wohin ein Spieler geht, wohin eine Revision geht, was Dashboard und Browser zeigen, welche Instanzen eine Server-Liste beantworten. **Hostnamen** sind Einträge des Netzwerks von Hostname zu Selektor (`bedwars.meinnetz.play.minekube.net` zu `game=bedwars`); der Einstieg des Netzwerks zeigt auf einen Selektor oder fragt das Routing. Velocity behält seine Namen in `velocity.toml`; der Connector löst jeden über einen Selektor auf.
+Dieselben Selektoren wählen überall: wohin ein Spieler geht, wohin eine Revision geht, was Dashboard und Browser zeigen, welche Instanzen eine Server-Liste beantworten. **Hostnamen** sind Einträge des Netzwerks von Hostname zu Selektor (`bedwars.meinnetz.g.minekube.net` zu `game=bedwars`); der Einstieg des Netzwerks zeigt auf einen Selektor oder fragt das Routing. Velocity behält seine Namen in `velocity.toml`; der Connector löst jeden über einen Selektor auf.
 
 ### Route: eine Frage, drei Antworten
 
@@ -86,9 +86,9 @@ Eine **Revision** ist unveränderlicher, inhaltsadressierter Inhalt, der einem *
 Derselbe Weg trägt, was wir ausrollen: Paket-Tabellen für Proxy und Wartesaal sind eine Revision an alle Proxys, unser `/browser` ist eine Revision an Instanzen, deren Betreiber `kanal=minekube` gesetzt haben; der „Opt-in-Kanal“ ist damit nur ein Label. Native Releases (Connector, Runtime-JARs, Proxy) bleiben der einzige Sonderweg.
 
 ```
-mk publish                                  # ganzes Netzwerk
-mk publish -l game=bedwars                  # Selektor wie kubectl -l
-mk publish -l 'mode in (solo,duo)' --canary 10%
+mk deploy prod                              # Ziel aus vite.config.ts, etwa selector: "*"
+mk deploy bedwars                           # selector: "game=bedwars", wie kubectl -l
+mk versions deploy <id> --batch 20%         # in Wellen, siehe projects.md
 mk instances -l minekube.com/region=eu-central
 ```
 
@@ -168,7 +168,7 @@ sequenceDiagram
     E-->>C: im Spiel
 ```
 
-1. **Name:** `play.netz.de` ist ein CNAME auf `netz.minekube.net`; der zeigt auf Relays nahe am Netzwerk, später optional per Anycast. Mit öffentlicher IP und eigenem DNS geht es auch ganz ohne Relay.
+1. **Name:** `play.netz.de` ist ein CNAME auf `netz.g.minekube.net`; der zeigt auf Relays nahe am Netzwerk, später optional per Anycast. Mit öffentlicher IP und eigenem DNS geht es auch ganz ohne Relay.
 2. **Relay:** Hostname lesen, Einstiegs-Endpunkte des Netzwerks aus dem Cache, einen gesunden wählen, Stream öffnen. Ist keiner erreichbar, übernimmt der Wartesaal.
 3. **Connector:** reicht den Stream als lokale Verbindung in die Plattform. Den Login macht die Plattform selbst; Velocity mit Modern Forwarding zu seinen Backends, Paper allein im Online-Modus.
 4. **Netzwerk-Code:** entscheidet im Pre-Login, ob der Spieler darf und wohin er kommt, auf der Plattform, die der Einstieg ist.
@@ -191,7 +191,7 @@ flowchart LR
     end
     subgraph B["Netzwerk B: ohne Proxy"]
         RB["Relay"] --> PL["Paper lobby<br/>+ Runtime"]
-        PL -.->|"Transfer zu arena.b.minekube.net"| RB2["Relay"]
+        PL -.->|"Transfer zu arena.b.g.minekube.net"| RB2["Relay"]
         RB2 --> PA["Paper arena<br/>+ Runtime"]
     end
 ```
@@ -235,11 +235,11 @@ Ein Spieler tippt nie eine IP, sondern einen Namen, und DNS entscheidet, wohin e
 
 | Spieler tippt | DNS | Wer annimmt |
 |---|---|---|
-| `meinnetz.play.minekube.net` | IPs des Heim-Relays des Netzwerks | Relay, per iroh weiter zum Connector |
-| `play.meinnetz.de` als CNAME | `meinnetz.play.minekube.net` | dasselbe, mit eigener Domain |
+| `meinnetz.g.minekube.net` | IPs des Heim-Relays des Netzwerks | Relay, per iroh weiter zum Connector |
+| `play.meinnetz.de` als CNAME | `meinnetz.g.minekube.net` | dasselbe, mit eigener Domain |
 | `play.meinnetz.de` als A-Eintrag | IP des Netzwerks selbst | der Endpunkt direkt, ohne Minekube |
 
-- **Alle Netzwerke teilen die wenigen IPs unserer Relays.** Der Handshake trägt den getippten Namen, wie SNI bei HTTPS; das Relay schlägt nach, welcher Connector dazu gehört. Ein Netzwerk braucht weder eine öffentliche IP noch einen offenen Port. Das ist das heutige Connect mit `*.play.minekube.net`, mit neuem Transport und für jeden Endpunkt-Typ.
+- **Alle Netzwerke teilen die wenigen IPs unserer Relays.** Der Handshake trägt den getippten Namen, wie SNI bei HTTPS; das Relay schlägt nach, welcher Connector dazu gehört. Ein Netzwerk braucht weder eine öffentliche IP noch einen offenen Port. Das ist das heutige Connect mit `*.g.minekube.net`, mit neuem Transport und für jeden Endpunkt-Typ.
 - **Die ganze Sitzung läuft durch das Relay**, nicht nur der Einstieg. Anders als bei [Passage](#von-passage-gelernt) gibt es keinen Login am Einstieg und keinen `Transfer` an die IP eines Backends; das würde öffentliche IPs bei den Backends verlangen und das Sicherheitsnetz des Wartesaals aufgeben.
 - **Wählen per Schlüssel.** Das Relay öffnet den Stream zum Connector über dessen Schlüssel. Möglich ist das, weil der Connector vorher von innen eine Verbindung zu seinem Heim-Relay aufgebaut hat (der iroh-Relay-Dienst steckt in unserem Relay); darüber laufen die ersten Pakete, danach entsteht per Hole Punching der direkte Weg. Weil unser Relay eine öffentliche IP hat, gelingt der praktisch immer.
 - **Niedrige Latenz durch die Wahl des Relays, nicht durch Anycast.** Die Strecke Spieler zu Server ist fest; ein Relay nahe am Server liegt fast auf ihr und kostet wenige Millisekunden Umweg. Der Connector misst beim Start die Latenz zu allen Relays und nimmt das nächste als Heim-Relay; der DNS-Eintrag des Netzwerks zeigt auf genau dieses. Ein Server in Frankfurt wird über Falkenstein erreicht, auch von Spielern in den USA, deren Daten ohnehin nach Frankfurt müssen.
@@ -264,7 +264,7 @@ Im Code stehen Selektoren; der Schlüssel ist die Identität darunter (siehe [La
 2. Er gibt einen Link mit kurzem Code aus, wie bei einer Geräteanmeldung; wer ihn eingeloggt öffnet, ordnet die Instanz seinem Workspace und Netzwerk zu. Derselbe Ablauf gilt für `mk login` und den Minekube-Client; für CI gibt es Tokens.
 3. Die Instanz ist über Selektoren und die Hostnamen des Netzwerks erreichbar.
 
-Labels allein geben keine Rechte: Der Schlüssel muss zum Netzwerk gehören. Hostnamen direkt unter `play.minekube.net` sind global eindeutig und gehen an das Netzwerk, das sie zuerst beansprucht; Hostnamen unter dem Netzwerk (`bedwars.meinnetz.play.minekube.net`) kennen keine Konflikte. Umbenennen lässt den alten Hostnamen eine Weile als Alias stehen.
+Labels allein geben keine Rechte: Der Schlüssel muss zum Netzwerk gehören. Hostnamen direkt unter `g.minekube.net` sind global eindeutig und gehen an das Netzwerk, das sie zuerst beansprucht; Hostnamen unter dem Netzwerk (`bedwars.meinnetz.g.minekube.net`) kennen keine Konflikte. Umbenennen lässt den alten Hostnamen eine Weile als Alias stehen.
 
 ## Rechte: Primitive statt Regeln
 
@@ -477,7 +477,7 @@ Speicher und Startzeit von `workerd` sind ein Versuch (siehe unten); die rund 35
 > **Simpel:** `mk publish` an das ganze Netzwerk, Soll-Zustand im Durable Object.
 > **Ideal:** Selektoren, Canary, automatisches Zurückrollen, Tauschzeitpunkt aus dem Bundle.
 
-Alles außer nativen Releases ist eine [Revision an einen Selektor](#revision-alles-was-ausgerollt-wird). Gebaut ist der einfache Weg: `mk publish -l …` lädt die Bundles eines Projekts als Revision hoch (in R2, pro Netzwerk unter ihrem SHA-256), das `Network`-Objekt hält die Zuweisungen von Selektor zu Revision und sagt jeder Instanz über den Kontrollkanal, welche Bundles sie laufen lässt (`Bundles`, bei jedem `Hello` und jeder Zuweisung). Ihr Connector holt fehlende Bundles signiert von der Registry, prüft den Hash und legt sie in den Ordner der Runtime, die tauscht wie bei `mk dev`. Zurückrollen ist `mk publish --revision`. Offen: eine Zuweisung entfernen, Canary mit Anteil und automatischem Stopp, der Tauschzeitpunkt aus dem Bundle, `mk dev` gegen einen Server im Netzwerk.
+Alles außer nativen Releases ist eine [Revision an einen Selektor](#revision-alles-was-ausgerollt-wird). Gebaut ist der einfache Weg: `mk publish -l …` lädt die Bundles eines Projekts als Revision hoch (in R2, pro Netzwerk unter ihrem SHA-256), das `Network`-Objekt hält die Zuweisungen von Selektor zu Revision und sagt jeder Instanz über den Kontrollkanal, welche Bundles sie laufen lässt (`Bundles`, bei jedem `Hello` und jeder Zuweisung). Ihr Connector holt fehlende Bundles signiert von der Registry, prüft den Hash und legt sie in den Ordner der Runtime, die tauscht wie bei `mk dev`. Zurückrollen ist `mk publish --revision`, eine Zuweisung entfernen `mk unpublish`. Wie es weitergeht, mit Konfiguration in `vite.config.ts`, Versionen und Deployments nach dem Vorbild von Cloudflare Workers, kontrollierten Updates für laufende Runden, Wellen, Hostnamen und den Updates der Plattform, steht in [projects.md](projects.md). Offen außerdem: `mk dev` gegen einen Server im Netzwerk.
 
 | Was | Wer | Wie |
 |---|---|---|
@@ -491,22 +491,22 @@ Was oft wechselt, ist damit Code im Bundle oder Daten; was beim Betreiber als Bi
 
 ## Der Hub
 
-> **Simpel:** `play.minekube.net` als Netzwerk aus Paper-Servern mit Browser-Bundle.
+> **Simpel:** `play.g.minekube.net` als Netzwerk aus Paper-Servern mit Browser-Bundle.
 > **Ideal:** Live-Vorschau, `/browser` als Standard-Bundle, Hub-Knopf im Minekube-Client.
 
 Der Minekube-Hub im Spiel ist selbst ein Minekube-Netzwerk, auf unseren Servern und gebaut wie jedes andere: Velocity mit Runtime, Paper-Server mit dem Browser als Effect-Bundle gegen dasselbe SDK. Er ist unser wichtigstes Dogfooding (Grundsatz 7).
 
 ```mermaid
 flowchart LR
-    P["Spieler"] -->|"play.minekube.net"| R1["Relay"]
+    P["Spieler"] -->|"play.g.minekube.net"| R1["Relay"]
     R1 --> V["Minekube-Velocity"]
     V --> H1["Paper hub<br/>Browser-Bundle"]
     V --> H2["Paper hub-2"]
-    H1 -.->|"Transfer an netz.play.minekube.net"| R2["Relay"]
+    H1 -.->|"Transfer an netz.g.minekube.net"| R2["Relay"]
     R2 --> N["Connector des Netzwerks"]
 ```
 
-- **Hin:** Spieler joinen `play.minekube.net`, stöbern im Browser (Netzwerke, Games, Live-Vorschau aus der [Live-Ansicht](live-view.md)) und werden per `Transfer` an den Minekube-Namen des Ziels geschickt. Ist das Ziel nicht erreichbar, fängt das Relay den Spieler im Wartesaal auf.
+- **Hin:** Spieler joinen `play.g.minekube.net`, stöbern im Browser (Netzwerke, Games, Live-Vorschau aus der [Live-Ansicht](live-view.md)) und werden per `Transfer` an den Minekube-Namen des Ziels geschickt. Ist das Ziel nicht erreichbar, fängt das Relay den Spieler im Wartesaal auf.
 - **Zurück**, ohne Zwang, über drei Türen: `/browser` aus dem Standard-Bundle von Connect (Netzwerke lassen es an, weil der Hub ihnen Spieler bringt), „Zurück zum Hub“ im Wartesaal, und ein Hub-Knopf im Minekube-Client, unabhängig vom Server.
 - **Kosten:** die Hub-Server selbst, wachsend mit den Spielern im Hub. Das ist das Schaufenster des Produkts, kein Aufwand pro Netzwerk.
 
@@ -518,7 +518,7 @@ Minekube liefert, was allein schwer oder teuer ist:
 
 | Dienst | Warum ein Netzwerk ihn will |
 |---|---|
-| Erreichbarkeit hinter NAT: Relays, iroh-Discovery, `*.minekube.net` | Zu Hause oder ohne offene Ports geht es sonst nicht |
+| Erreichbarkeit hinter NAT: Relays, iroh-Discovery, `*.g.minekube.net` | Zu Hause oder ohne offene Ports geht es sonst nicht |
 | DDoS-Schutz, Anycast | Teuer und Betrieb |
 | Bedrock-Signalisierung und TURN | Ohne Port 443, Zertifikat und Relay-Adresse kein Bedrock hinter NAT |
 | Wartesaal, Aufwecken, Hosting über Akua | Schlafende Server, unsichtbare Neustarts |
@@ -529,7 +529,7 @@ Minekube liefert, was allein schwer oder teuer ist:
 
 | Kontrollpunkt | Was Minekube damit kann | Kosten |
 |---|---|---|
-| Namen (`*.play.minekube.net`, CNAMEs auf uns) | Netzwerk umleiten, sperren, Namen entziehen | DNS bei Cloudflare, praktisch null |
+| Namen (`*.g.minekube.net`, CNAMEs auf uns) | Netzwerk umleiten, sperren, Namen entziehen | DNS bei Cloudflare, praktisch null |
 | Anmeldung des Connectors (Schlüssel gehört zu einem Workspace) | Relays nehmen nur registrierte Schlüssel an; Schlüssel sperren heißt offline | Worker und Datenbank, Cent-Beträge |
 | Verzeichnis (Discovery, Minekube Browser) | Wer gelistet und auffindbar ist, wer Ziel von Transfers sein darf | Worker, Cent-Beträge |
 | Status-Snapshots (Relays beantworten Pings) | Spielerzahlen, Version, Online-Status | Ein paar Bytes pro Ping |
@@ -636,7 +636,7 @@ Außerdem bestätigt Passage, dass Halten in der Konfigurationsphase in der Prax
 2. **Connector, Relay und Registry.** Gebaut, lokal; siehe [Stand](#stand-schritt-2). Bauplan: [connector.md](connector.md). Rust mit iroh, Connector per FFM in der JVM mit der Netty-Injektion aus `connect-java`, Relay liest den Hostnamen und öffnet den Stream, Registry mit Labels und Selektoren auf Cloudflare, Anmeldung per Bestätigungslink. Beweis: Velocity und ein Paper ohne offenen Port sind für einen echten Client über ein lokales Relay erreichbar; ein Backend auf einem anderen Host hängt per Selektor dran; die IP des Endpunkts wechselt während des Spiels ohne Disconnect. Gemessen: Latenz, Speicher im Prozess, wie oft ausgehendes UDP gesperrt ist. Die Schema-Quelle für `Route`, `LabelSelector` und `Sessions` entsteht hier.
 3. **`mk publish`.** Revisionen an Selektoren, Soll-Zustand im Durable Object, Tausch wie in `mk dev`.
 4. **Route und Wartesaal.** `Routing.make` auf Cloudflare, `Route.Hold` im Relay für Neustart, Aufwecken und Warteschlange, `Transfer` über Minekube-Hostnamen mit Mojang-Prüfung. Gemessen: Dauer eines Wechsels und wie viel davon die Prüfung ist.
-5. **Hub** `play.minekube.net` als erstes eigenes Netzwerk, mit Browser-Bundle.
+5. **Hub** `play.g.minekube.net` als erstes eigenes Netzwerk, mit Browser-Bundle.
 
 **Ideal-Ausbau, wenn das Simple trägt:**
 

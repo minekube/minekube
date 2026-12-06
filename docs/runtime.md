@@ -72,7 +72,7 @@ Dasselbe gilt für jede JS-Funktion und jedes JS-Objekt, das Java als Interface 
 
 ### Hot Reload
 
-`mk dev` schreibt das Bundle atomar. Die Runtime sieht die neue Datei, evaluiert sie in einem neuen Context und tauscht erst dann. Ein Bundle, das nicht evaluiert, ersetzt die laufende Revision nicht. Beim Tausch schließt die alte Revision ihren Scope. `stop()` kann einen serialisierten Zustand zurückgeben, den die neue Revision als `previousState` bekommt.
+`mk dev` (oder der Connector für ein Deployment) schreibt das Bundle atomar. Die Runtime sieht die neue Datei und evaluiert sie in einem neuen Context auf einem eigenen Lade-Thread; ein Context darf nacheinander von mehreren Threads benutzt werden. Erst `start()` und der Tausch laufen auf dem Server-Thread, der so beim 1-MB-Hub-Bundle höchstens rund 40 ms steht statt Sekunden. Kommt während des Ladens eine neuere Datei, verwirft die Runtime die ältere. ICU, das GraalJS beim ersten formatierten Datum lädt, wärmt das Laden mit auf. Ein Bundle, das nicht evaluiert, ersetzt die laufende Revision nicht. Beim Tausch schließt die alte Revision ihren Scope. `stop()` kann einen serialisierten Zustand zurückgeben, den die neue Revision als `previousState` bekommt.
 
 ### Effect im Server
 

@@ -427,7 +427,7 @@ Vor einem Wechsel: Lizenz für Plattformcode und Regeln für Beiträge wählen; 
 Minecraft selbst ist der Einstieg, und lokal entwickeln und Production sind derselbe Weg mit einem anderen Ziel. Wer schreibt den Code? Der Coding-Agent des Nutzers. Die Docs und der Skill sind deshalb für Agenten genauso geschrieben wie für Menschen.
 
 **Story 1: Spieler zuerst, ohne Installation.**
-1. Ich joine `play.minekube.net`. Mit dem Join im Online-Modus bin ich angemeldet.
+1. Ich joine `play.g.minekube.net`. Mit dem Join im Online-Modus bin ich angemeldet.
 2. `/create` gibt mir einen eigenen, leeren Server, auf dem ich Sekunden später stehe.
 3. Im Chat steht „Gib das deinem Coding-Agent“ mit einem Knopf, der einen Prompt mit Einmal-Code kopiert (`copy_to_clipboard`).
 4. Mein Agent installiert damit das CLI, meldet sich an (`mk login --code …`), legt das Projekt an und baut, was ich ihm sage.

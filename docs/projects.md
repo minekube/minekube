@@ -1,0 +1,165 @@
+# Projekte: bauen, entwickeln, ausrollen, aktualisieren
+
+Wie ein Minekube-Projekt beschreibt, was es baut und wohin es geht, wie es lokal läuft, wie Updates kontrolliert auf Server kommen und wie sich die Plattform selbst aktualisiert. Vorbild ist Cloudflare Workers: eine Konfiguration, ein Vite-Plugin und eine CLI auf einem gemeinsamen Kern, Versionen und Deployments. Viele Begriffe passen eins zu eins; wo Minekube anders ist, steht es dabei.
+
+Stand 6. Dezember 2026: gebaut sind `mk dev`, `mk publish`, `mk revisions`, Rollback mit `--revision` und `mk unpublish`, Bundles in R2, Zuweisungen im Durable Object des Netzwerks, Auslieferung über den Connector und das Laden von Bundles außerhalb des Main-Threads. Alles andere hier ist geplant; die [Reihenfolge](#reihenfolge) steht am Ende. Für Legacy gilt: Minekube ist nicht gestartet, die neue Form ersetzt die alte ganz, ohne Rückfall-Konventionen.
+
+## Die Konfiguration: `vite.config.ts`
+
+Ein Projekt sagt in seiner `vite.config.ts`, welche Bundles es baut und wohin sie gehen. Das Plugin prüft die Angaben mit einem Effect-Schema und nennt bei einem Fehler das Feld.
+
+```ts
+import { minekube } from "@minekube/vite";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  plugins: [
+    minekube({
+      bundles: {
+        arena: { platform: "paper", entry: "src/game.ts" },
+        lobby: { platform: "velocity", entry: "network/velocity.ts" },
+      },
+      targets: {
+        canary: { network: "play", selector: "channel=canary" },
+        prod: {
+          network: "play",
+          selector: "*",
+          hostnames: ["arena"],           // arena.play.g.minekube.net
+          domains: ["arena.meinnetz.de"], // per CNAME, nach Prüfung
+        },
+      },
+    }),
+  ],
+});
+```
+
+- **`bundles`** ist Pflicht. Ohne Eintrag wird nichts gebaut; es gibt keine Konvention wie „`src/game.ts` ist das Game“. Name, Plattform und Einstieg stehen ausdrücklich da, und ein Projekt kann mehrere Bundles je Plattform haben.
+- **`targets`** sind die Ziele von `mk deploy`, wie die `env`-Blöcke von Wrangler. Gibt es nur eines, reicht `mk deploy`.
+- **`selector`** ist Pflicht. Alle Server des Netzwerks heißen ausdrücklich `"*"`, damit ein vergessener Selektor nicht still auf alle ausrollt.
+- **Build-Commands gibt es nicht.** Der Build ist Vite selbst; ein eigener Schritt ist ein Vite-Plugin oder ein Script in `package.json`.
+
+Was wohin gehört:
+
+| Wo | Was |
+|---|---|
+| Projekt (`vite.config.ts`) | Bundles, Ziele, Hostnamen, Domains |
+| Server (`connector.json`) | Labels, Schlüssel, Beitritt |
+| Netzwerk (`mk network`, `mk trust`) | Besitzer, Admins, Vertrauensregeln, Einladungen |
+
+Der Server sagt, was er ist (`channel=canary`); das Projekt sagt, welche Server es ansteuert.
+
+## Ein Kern für Plugin und CLI
+
+Wie `@cloudflare/vite-plugin` und Wrangler teilen sich das Vite-Plugin und `mk` einen Kern: Konfiguration lesen und prüfen, Prelude einbinden, bauen, den Dev-Server starten, installieren und hochladen. `mk dev`, `mk build` und `mk deploy` rufen dieselben Funktionen wie `vite dev` und `vite build`.
+
+- **Vite 8 mit Rolldown** baut die Bundles, heute macht das `Bun.build`. Es baut IIFE-Bundles für GraalJS; die e2e-Tests der Runtimes laufen auf echten Bundles und sichern, dass GraalJS die Ausgabe genauso ausführt.
+- **Bun bleibt** Runtime, Paketmanager und Testläufer. Vite läuft unter Bun (`bun --bun vite`; `apps/web` baut so in 0,26 s, Vite meldet Bun als Runtime).
+- **Später Vite+:** Lint und Tests in derselben Datei, sobald `vp lint` die `effecttsgo`-Regeln lädt. Die Lint-Konfiguration bleibt bis dahin die eine `.oxlintrc.json`, die `mk init` jedem Projekt mitgibt.
+
+## Lokal entwickeln
+
+`mk dev` und `vite dev` machen dasselbe. Paper und Velocity sind eigene Umgebungen der Environment API von Vite, so wie Cloudflare `workerd` einbindet. Das Plugin startet den Dev-Server, baut bei jeder Änderung neu und tauscht das Bundle im laufenden Server; Spieler bleiben verbunden. Seit dem 6. Dezember wertet die Runtime ein neues Bundle in einem eigenen Thread aus und nur das Starten läuft auf dem Main-Thread: Ein Tausch des 1-MB-Hub-Bundles hält den Main-Thread lokal höchstens 39 ms an (vorher 1,8 s, auf dem Hub mit 250m CPU rund 20 s).
+
+Echtes HMR über den Module Runner von Vite in GraalJS ist ein späterer Schritt; der Aufbau verbaut ihn nicht.
+
+## Bauen
+
+`vite build` (oder `mk build`) schreibt `dist/` mit den Bundles und einer `minekube.json`: jedes Bundle mit Name, Plattform und SHA-256, dazu die Ziele. Wie die `wrangler.json`, die das Cloudflare-Plugin in seine Ausgabe legt, ist das die Einheit, die hochgeladen wird: Was getestet wurde, geht auch hoch.
+
+## Versionen und Deployments
+
+Das Modell ist das von Cloudflare Workers, mit Selektoren statt Prozent des Traffics:
+
+| Cloudflare Workers | Minekube |
+|---|---|
+| **Version:** fester Stand aus Code und Einstellungen | **Version:** die Bundles eines Builds. Ihre ID ist der Hash der Bundles, dieselben Bundles sind dieselbe Version |
+| **Deployment:** welche Versionen Traffic bekommen, höchstens zwei mit Anteil | **Deployment:** Selektor zeigt auf Version, beliebig viele nebeneinander. Ein Server läuft die Bundles aller Deployments, deren Selektor auf seine Labels passt; bei gleichem Bundle-Namen gewinnt das neuere |
+| Version-Key für Affinität | Ein Server läuft immer genau eine Version je Bundle; Spieler auf einem Server sehen dieselbe |
+| `wrangler deploy` | `mk deploy [ziel]`: bauen, hochladen, zuweisen |
+| `wrangler versions upload` | `mk versions upload`: hochladen, ohne zuzuweisen |
+| `wrangler versions deploy` | `mk versions deploy <id> [--batch 20%]` |
+| `wrangler versions list`, `deployments list` | `mk versions list`, `mk deployments list` |
+| `wrangler rollback` | `mk rollback [id]` |
+| Kein Entfernen ohne den Worker zu löschen | `mk undeploy [ziel]`: Das Deployment endet, die Server behalten, was andere Deployments ihnen geben. Die Version bleibt |
+| `--message`, `--tag` | dasselbe; ohne Angabe nimmt `mk deploy` Commit-Nachricht und Hash aus git |
+| Versions-URLs | später `<version>.<netz>.g.minekube.net` zu einem Server, der genau diese Version läuft |
+| 100 Versionen, sonst 30 Tage | die letzten 100 Versionen und alles, was zugewiesen ist; die Registry räumt ältere Bundles aus R2 |
+
+Heute heißen die Befehle `mk publish` (bauen, hochladen, zuweisen, mit `--network` und `-l`), `mk publish --revision` (zurückrollen), `mk unpublish` (Zuweisung entfernen) und `mk revisions` (Versionen und Zuweisungen). Mit der Konfiguration werden sie zu den Befehlen oben; die Flags für Netzwerk und Selektor entfallen, das Ziel steht in der Konfiguration. Ein Rollback bleibt ein Befehl, weil er einen Moment zurücksetzt und nicht in die Konfiguration gehört.
+
+Eine Grenze: Eine Version gehört heute als Ganzes zu einem Selektor. Sollen Bundles eines Projekts an verschiedene Server gehen, sind das zwei Projekte, bis ein Projekt Zuweisungen pro Bundle wirklich braucht.
+
+## Wie ein Server zu seinen Bundles kommt
+
+Die Registry hält den Soll-Zustand; ein Server bekommt ihn bei jedem Verbinden und muss nichts nachholen.
+
+- **Inhalt:** in R2 unter `networks/<netz>/bundles/<sha256>`, lesbar nur für Server des Netzwerks.
+- **Versionen und Deployments:** im Durable Object des Netzwerks, `revision:<id>` (die Bundles mit ihren Hashes) und `assignment:<selektor>` (welche Version, seit wann, von wem).
+- **Beim Verbinden:** Der Connector öffnet den Kontrollkanal zum Durable Object. Das rechnet aus den Deployments und den Labels des Servers die Bundles aus und schickt die Liste mit Hashes (`Bundles`).
+- **Im Connector:** Er vergleicht die Hashes mit den Dateien in `plugins/MinekubeGames/games/`, lädt nur, was fehlt oder anders ist, prüft den Hash und schreibt atomar. Was er selbst geschrieben hat und nicht mehr in der Liste steht, löscht er; welche Dateien das sind, steht in `.minekube-published.json`. Eine gleichnamige Datei, die er nicht geschrieben hat (etwa von `mk dev`), lässt er stehen und warnt.
+- **In der Runtime:** Sie sieht die geänderte Datei, wertet die neue Version im Hintergrund aus und tauscht.
+- **Im Betrieb:** Jede Änderung an einem Deployment geht sofort an alle verbundenen Server, und der Ablauf ist derselbe.
+- **Ohne Registry:** Die Bundles liegen auf der Platte des Servers; er startet mit dem letzten Stand.
+
+## Kontrollierte Updates
+
+Heute tauscht die Runtime, sobald eine neue Version ankommt; eine laufende Runde startet mitten im Spiel neu. Drei Bausteine machen das kontrolliert. Sie sind Primitive: Wann getauscht wird und wohin neue Spieler gehen, entscheidet der Code des Netzwerks.
+
+**1. Das Spiel hält den Tausch auf.** Ein Scope in `@minekube/games`:
+
+```ts
+const round = Effect.gen(function* () {
+  yield* Game.holdUpdates // solange dieser Scope offen ist, wartet ein Update
+  // … die Runde …
+}).pipe(Effect.scoped);
+```
+
+- Die neue Version ist schon geladen und ausgewertet, während sie wartet. Ist der letzte Hold weg, tauscht die Runtime in Millisekunden.
+- `Game.updatePending` meldet dem Spiel ein wartendes Update, damit es keine neuen Runden mehr startet oder „Update nach dieser Runde“ zeigt.
+- `mk deploy --deadline 30m` setzt eine Obergrenze. Danach tauscht die Runtime auch, wenn ein Spiel hängt, so wie Cloudflare alte Durable Objects nach einer Frist ersetzt.
+
+**2. Der Server meldet seinen Stand.** Der Connector sagt der Registry, welche Version läuft und ob eine wartet. Die Registry setzt daraus ein Label wie `minekube.com/update=pending`. Das Routing eines Netzwerks kann damit neue Spieler auf andere Server schicken, während die Runden zu Ende gehen; `mk deployments list` zeigt, wie viele Server schon die neue Version laufen und wie viele warten.
+
+**3. In Wellen ausrollen.** `mk versions deploy <id> --batch 20%` weist die Version zuerst einem Teil der passenden Server zu. Die nächste Welle beginnt, wenn diese melden, dass die neue Version läuft. Läuft sie auf einem nicht an, hält die Welle an; zurück geht es mit `mk rollback`, später auch automatisch bei auffälligen Fehlern oder Joins. Aufgeteilt wird nach Servern, nicht nach Anfragen: Ein Server läuft eine Version, wie bei Cloudflares Version-Key.
+
+Ein Neustart für ein Runtime-Update wartet genauso auf die Holds.
+
+## Hostnamen und eigene Domains
+
+Wie `routes` und `custom_domain` bei Cloudflare gehören sie zu einem Ziel.
+
+- **Hostnamen unter dem Netzwerk:** `hostnames: ["arena"]` macht `arena.<netz>.g.minekube.net` zu einem Eintrag des Netzwerks, der auf den Selektor des Ziels zeigt. Ein Spieler, der ihn eintippt, landet auf diesen Servern. Beansprucht ein anderes Projekt im Netzwerk denselben Hostnamen, lehnt die Registry ab, statt still zu überschreiben.
+- **Eigene Domains:** Der Minecraft-Handshake trägt den getippten Hostnamen, also reicht ein CNAME auf unseren Hostnamen. Die Registry prüft vorher, dass die Domain dem Netzwerk gehört (per DNS-Eintrag, wie Cloudflare), und das Relay ordnet fremde Hostnamen über eine Tabelle zu; heute schneidet es nur das Suffix ab. `mk deploy` sagt, welchen Eintrag man setzen muss, und schaltet nach der Prüfung.
+
+Wie Namen, IPs und Relays zusammenhängen, steht in [network.md](network.md#namen-ips-und-relays).
+
+## Updates der Plattform
+
+Native Teile (CLI, Runtime-JARs, Connector) wechseln selten und kommen aus signierten Releases: Jeder Build von `main`, der CI besteht, ist ein GitHub Release mit `manifest.json`, das jede Datei mit SHA-256 nennt.
+
+**`mk update`** aktualisiert die CLI, wie es die Akua-CLI tut:
+
+- Die neueste Version kommt aus der Weiterleitung von `releases/latest` (ein HEAD-Request, die `Location` nennt den Build).
+- `mk` lädt `manifest.json` und `minekube-cli.tgz` dieses Builds, prüft den SHA-256 gegen das Manifest und installiert die geprüfte Datei mit `bun add -g`.
+- In einem Checkout des Monorepos lehnt `mk update` ab: Dort heißt es `git pull`.
+- Ein Hinweis auf eine neue Version erscheint höchstens alle 20 Stunden, mit Zeitbudget von einer Sekunde, abschaltbar per Umgebungsvariable und nie in CI.
+
+**Die Runtime auf einem Server** aktualisiert sich ohne Kubernetes, auf jedem Setup:
+
+- `/minekube update` in der Konsole oder im Spiel lädt das Runtime-JAR des neuesten Release, prüft es gegen das Manifest und legt es in `plugins/update/`. Den Ordner kennt jeder Bukkit-Server: Beim nächsten Start ersetzt er das Plugin damit.
+- `/minekube update --restart` startet danach neu, sobald die Holds der Spiele frei sind. Ein Supervisor startet den Server wieder: Docker mit Restart-Policy, systemd, Kubernetes oder `mk server`. Ohne Supervisor stoppt er, und der nächste Start nimmt das neue JAR.
+- Unser Image lädt die Runtime heute per `--add-plugin` aus `/opt/minekube`. Greift der Update-Ordner dafür nicht, kopiert der Einstieg die Runtime nach `plugins/`, und der Weg ist derselbe wie überall.
+- Ein Reload ohne Neustart ist nicht vorgesehen: Die Runtime bringt native Bibliotheken mit (Connector, Truffle), und eine JVM lädt eine native Bibliothek nur einmal pro Prozess.
+
+**Unser Hub** bekommt Game-Updates wie jedes Netzwerk über `mk deploy` (Dogfooding); ein neues Paper-Image deployt `infra/` wie bisher.
+
+## Reihenfolge
+
+1. **`mk unpublish`:** gebaut am 6. Dezember, mit Integrationstest gegen die lokale Registry. Der Endpoint geht in einem zweiten Deploy live, weil Durable Objects bis zu 5 Minuten alten Code behalten.
+2. **Konfiguration, Vite-Plugin und gemeinsamer Kern;** `mk build`, `mk deploy`, `mk versions`, `mk deployments`, `mk rollback`, `mk undeploy` ersetzen die heutigen Befehle. Template, Beispiele, `apps/hub` und Docs im selben Umbau.
+3. **`Game.holdUpdates` und `Game.updatePending`** in Runtime und SDK, `--deadline`.
+4. **Stand vom Connector an die Registry,** das Label `minekube.com/update`, Fortschritt in `mk deployments list`.
+5. **Wellen** mit `--batch` und Anhalten bei Fehlern; `--message`, `--tag`; Aufbewahrung der letzten 100 Versionen.
+6. **Hostnamen** unter dem Netzwerk, dann **eigene Domains** mit Prüfung.
+7. **`mk update`** und **`/minekube update`**.
+8. **Vite+** für Lint und Tests, **Versions-URLs**, **HMR** in GraalJS.
