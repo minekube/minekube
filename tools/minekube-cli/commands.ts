@@ -14,7 +14,7 @@ import { distribution, installation, sdkPackages } from "./installation.ts";
 import { newestStable, type PlatformUnavailable } from "./platforms.ts";
 import { serverCommand } from "./server.ts";
 import { loginCommand, logoutCommand, whoamiCommand } from "./login.ts";
-import { claimCommand, instancesCommand, networkCommand, registryCommand, trustCommand } from "./registry.ts";
+import { claimCommand, instancesCommand, networkCommand, apiCommand, trustCommand } from "./minekube-api.ts";
 import { relayCommand } from "./relay.ts";
 import { shareCommand } from "./share.ts";
 import { generateAll, typesCommand } from "./types.ts";
@@ -76,7 +76,7 @@ const viteConfig = (directory: string, parts: ReadonlyArray<Part>, versions: Par
     "      // and mk deploy warns about servers that run another. Change one on purpose, then let bun run check show what broke.",
     ...pinned,
     "      // Where `mk deploy` rolls the bundles out: a network (mk network create) and the servers a selector picks",
-    "      // there, \"*\" for every one. The registry is the local one (mk registry) unless `registry` names another.",
+    "      // there, \"*\" for every one. The API is the local one (mk api) unless `api` names another.",
     "      // targets: {",
     `      //   prod: { network: "${name}", selector: "*" },`,
     "      // },",
@@ -244,7 +244,7 @@ const check = Command.make("check", {
 export const command = Command.make("minekube").pipe(
   Command.withDescription("Minekube project tools."),
   Command.withSubcommands([
-    init, check, typesCommand, devCommand, buildCommand, serverCommand, daemonCommand, clientCommand, shareCommand, registryCommand, relayCommand, claimCommand, instancesCommand,
+    init, check, typesCommand, devCommand, buildCommand, serverCommand, daemonCommand, clientCommand, shareCommand, apiCommand, relayCommand, claimCommand, instancesCommand,
     trustCommand, loginCommand, logoutCommand, whoamiCommand, networkCommand, deployCommand, versionsCommand, deploymentsCommand, rollbackCommand, undeployCommand,
   ]),
 );

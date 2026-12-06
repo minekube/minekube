@@ -39,7 +39,7 @@ use tokio::{
 use tracing::{debug, info, warn};
 
 /// How long a route answer is used before it is renewed in the background: about as long as an
-/// instance that went away still gets players, until the registry pushes changes.
+/// instance that went away still gets players, until the API pushes changes.
 const ROUTE_FRESH: Duration = Duration::from_secs(1);
 /// How long a route that places nobody is trusted: a restarting instance is back within this long.
 const EMPTY_ROUTE_FRESH: Duration = Duration::from_millis(250);
@@ -49,7 +49,7 @@ const MAX_ROUTES: usize = 10_000;
 /// How long a route nobody asks for stays cached, serving players while the directory is unreachable.
 const ROUTE_IDLE: Duration = Duration::from_secs(600);
 /// The most lookups of hosts the cache does not know that run at once: players choose the host, so a flood of
-/// made-up ones must not become a flood of registry requests.
+/// made-up ones must not become a flood of API requests.
 pub const MAX_LOOKUPS: usize = 64;
 /// How long a player waits for a turn to look up a host before hearing to try again.
 const LOOKUP_WAIT: Duration = Duration::from_secs(2);
@@ -58,7 +58,7 @@ const SUMMARY: Duration = Duration::from_secs(60);
 
 /// What a player hears for a host that names no network.
 const NOWHERE: &str = "This address does not lead to a Minekube network.";
-/// What a player hears while the registry does not answer for a host the cache does not know.
+/// What a player hears while the API does not answer for a host the cache does not know.
 const LOOKUP_FAILED: &str = "Minekube cannot look up this address right now. Try again in a moment.";
 
 pub struct Config {
@@ -440,7 +440,7 @@ async fn player(shared: Arc<Shared>, mut stream: TcpStream, client: SocketAddr) 
             }
         }
     }
-    // The route may name an instance that is gone: the next player asks the registry again.
+    // The route may name an instance that is gone: the next player asks the API again.
     shared.routes.forget(target);
     refuse(
         stream,

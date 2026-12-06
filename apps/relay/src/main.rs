@@ -4,7 +4,7 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result};
 use clap::Parser;
-use minekube_connector::{connect_wire::registry::RelayInfo, directory, registry::RelayClient};
+use minekube_connector::{api::RelayClient, connect_wire::registry::RelayInfo, directory};
 use relay::{Config, Relay, Tls};
 use tracing_subscriber::EnvFilter;
 
@@ -12,7 +12,7 @@ use tracing_subscriber::EnvFilter;
 /// its environment variable.
 #[derive(Parser)]
 #[command(name = "minekube-relay", version)]
-#[command(group = clap::ArgGroup::new("directory").required(true).args(["registry", "directory_file"]))]
+#[command(group = clap::ArgGroup::new("directory").required(true).args(["api", "directory_file"]))]
 struct Args {
     /// Java players connect here.
     #[arg(long, env = "MINEKUBE_RELAY_LISTEN", default_value = "0.0.0.0:25565")]
@@ -26,14 +26,14 @@ struct Args {
     /// The relay's key, made on first start. Its public key is how connectors recognize the relay.
     #[arg(long, env = "MINEKUBE_RELAY_KEY", default_value = "relay.key")]
     key: PathBuf,
-    /// The registry to look up routes in and announce the relay to.
-    #[arg(long, env = "MINEKUBE_REGISTRY", requires = "registry_token_file")]
-    registry: Option<String>,
-    /// A file with a short-lived token of an issuer the registry trusts for relays, read before each request,
+    /// The API to look up routes in and announce the relay to.
+    #[arg(long, env = "MINEKUBE_API", requires = "api_token_file")]
+    api: Option<String>,
+    /// A file with a short-lived token of an issuer the API trusts for relays, read before each request,
     /// as its issuer renews it there: a Kubernetes projected service account token, or `mk`'s locally.
-    #[arg(long, env = "MINEKUBE_REGISTRY_TOKEN_FILE")]
-    registry_token_file: Option<PathBuf>,
-    /// Answer lookups from a JSON file instead of the registry.
+    #[arg(long, env = "MINEKUBE_API_TOKEN_FILE")]
+    api_token_file: Option<PathBuf>,
+    /// Answer lookups from a JSON file instead of the API.
     #[arg(long, env = "MINEKUBE_RELAY_DIRECTORY_FILE")]
     directory_file: Option<PathBuf>,
     /// Where this relay runs, a label on the instances homed here.
@@ -72,18 +72,14 @@ fn main() -> Result<()> {
         )
         .init();
     let args = Args::parse();
-    let client = match (args.registry, args.registry_token_file) {
-        (Some(url), Some(token)) => Some(Arc::new(RelayClient::new(
-            url.parse().context("--registry")?,
-            token,
-            args.default_network.clone(),
-        ))),
+    let client = match (args.api, args.api_token_file) {
+        (Some(url), Some(token)) => Some(Arc::new(RelayClient::new(url.parse().context("--api")?, token, args.default_network.clone()))),
         _ => None,
     };
     let directory: directory::Shared = match (&client, args.directory_file) {
         (Some(client), _) => client.clone(),
         (None, Some(file)) => Arc::new(directory::File(file)),
-        (None, None) => unreachable!("clap requires --registry or --directory-file"),
+        (None, None) => unreachable!("clap requires --api or --directory-file"),
     };
     let region = args.region;
     let config = Config {
@@ -128,17 +124,17 @@ fn main() -> Result<()> {
     })
 }
 
-/// Tells the registry about this relay now and every minute, so instances accept its streams.
+/// Tells the API about this relay now and every minute, so instances accept its streams.
 async fn announce(client: Arc<RelayClient>, relay: RelayInfo) {
     let mut announced = false;
     loop {
         match client.announce(&relay).await {
             Ok(()) if !announced => {
-                tracing::info!("announced to the registry");
+                tracing::info!("announced to the API");
                 announced = true;
             }
             Ok(()) => {}
-            Err(error) => tracing::warn!("announcing to the registry failed: {error:#}"),
+            Err(error) => tracing::warn!("announcing to the API failed: {error:#}"),
         }
         tokio::time::sleep(Duration::from_secs(if announced { 60 } else { 2 })).await;
     }

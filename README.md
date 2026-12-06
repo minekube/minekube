@@ -41,12 +41,12 @@ flowchart LR
   player([Minecraft client]) -- "mynetwork.minekube.net" --> relay[Relay]
   relay -- iroh --> velocity["Velocity + connector<br/>runtime: your proxy bundles"]
   velocity -- iroh --> paper["Paper + connector<br/>runtime: your game code"]
-  relay -. routes .-> registry[("Registry<br/>Cloudflare Worker")]
-  velocity -. joins .-> registry
-  paper -. joins .-> registry
+  relay -. routes .-> api[("Minekube API<br/>Cloudflare Worker")]
+  velocity -. joins .-> api
+  paper -. joins .-> api
 ```
 
-The **registry** knows which servers belong to which network and lets them in by a code you claim or a token a trust rule covers. The **relay** reads the host a player typed and forwards the connection to that network's entry server; the connector inside the server takes it, so nothing runs next to the server. The **runtime** in Paper and Velocity runs your bundle and swaps it on save.
+The **Minekube API** knows, in its registry, which servers belong to which network and lets them in by a code you claim or a token a trust rule covers. The **relay** reads the host a player typed and forwards the connection to that network's entry server; the connector inside the server takes it, so nothing runs next to the server. The **runtime** in Paper and Velocity runs your bundle and swaps it on save.
 
 ## Try it
 
@@ -61,7 +61,7 @@ bun tools/minekube-cli/cli.ts dev examples/launcher                # rebuilds an
 
 Join `localhost:25569`, right-click the sign next to spawn, then edit [`examples/launcher/src/game.ts`](examples/launcher/src/game.ts) and save. Open `http://127.0.0.1:4774` for the devtools.
 
-A whole network, with the local registry and relay in front of Velocity and two Paper servers:
+A whole network, with the local Minekube API and relay in front of Velocity and two Paper servers:
 
 ```sh
 mise exec -- bun tools/minekube-cli/cli.ts server --network --accept-eula
@@ -72,22 +72,22 @@ Join `localhost:25577` and type `/lobby`. `mk init` and `mk init --proxy` start 
 
 ## Status
 
-Games and networks run locally today, end to end: `mk server --network` starts the registry, a relay, Velocity and two Paper servers, and the client matrix plays them nightly. Staging runs the registry at `registry.staging.minekube.net`, the first public relay at `relay.staging.minekube.net`, and the hub at `play.staging.minekube.net`: a network like anyone's, a stock Paper server running [`apps/hub`](apps/hub) on the public SDK, joined by its Kubernetes service account. Production and the first release of `mk` come next. [`tasks.md`](tasks.md) has the plan.
+Games and networks run locally today, end to end: `mk server --network` starts the Minekube API, a relay, Velocity and two Paper servers, and the client matrix plays them nightly. Staging runs the Minekube API at `api.staging.minekube.com`, the first public relay at `relay.staging.minekube.net`, and the hub at `play.staging.minekube.net`: a network like anyone's, a stock Paper server running [`apps/hub`](apps/hub) on the public SDK, joined by its Kubernetes service account. Production and the first release of `mk` come next. [`tasks.md`](tasks.md) has the plan.
 
 ## Repository
 
 | Path | What it is |
 |---|---|
 | [`apps/paper-runtime`](apps/paper-runtime), [`apps/velocity-runtime`](apps/velocity-runtime), [`apps/fabric-runtime`](apps/fabric-runtime) | The runtimes inside Paper, Velocity and the Fabric client (Kotlin, GraalJS), on [`apps/runtime-core`](apps/runtime-core) |
-| [`apps/registry`](apps/registry) | The registry, a Cloudflare Worker with Durable Objects, in Effect |
+| [`apps/api`](apps/api) | The Minekube API, a Cloudflare Worker with Durable Objects (the registry of networks and instances among them), in Effect |
 | [`apps/relay`](apps/relay) | The relay (Rust): Minecraft in, iroh out, with its own Let's Encrypt certificate |
 | [`apps/hub`](apps/hub) | The Minekube hub, a game on the public SDK |
 | [`apps/web`](apps/web) | The web app with the live view of a world |
 | [`packages/paper`](packages/paper), [`packages/velocity`](packages/velocity), [`packages/client`](packages/client) | The SDKs, one per platform: `@minekube/paper`, `@minekube/velocity`, `@minekube/client` |
-| [`packages/network`](packages/network) | `@minekube/network`: the registry's messages and API, label selectors |
-| [`packages/connector`](packages/connector), [`packages/connect-wire`](packages/connect-wire) | The connector (Rust) inside every server, and the wire it shares with the relay and registry |
+| [`packages/network`](packages/network) | `@minekube/network`: the registry's messages, the Minekube API, label selectors |
+| [`packages/connector`](packages/connector), [`packages/connect-wire`](packages/connect-wire) | The connector (Rust) inside every server, and the wire it shares with the relay and the Minekube API |
 | [`packages/view`](packages/view) | Renders a Minecraft world in the browser, from recordings or live |
-| [`tools/minekube-cli`](tools/minekube-cli) | `mk`: dev servers, live install, projects, the local registry and relay |
+| [`tools/minekube-cli`](tools/minekube-cli) | `mk`: dev servers, live install, projects, the local Minekube API and relay |
 | [`examples`](examples) | Games and a proxy bundle, each a complete project |
 | [`infra`](infra) | Every deployment, declared with [Alchemy](https://alchemy.run): staging and prod |
 

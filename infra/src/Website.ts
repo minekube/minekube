@@ -20,7 +20,7 @@ const placement = (stage: string) => {
     // sends every path to the same page on minekube.com.
     return { name: "connect-minekube-worker", domain: { name: "minekube.com", aliases: ["connect.minekube.com", "minekube.dev", "www.minekube.dev"] } };
   }
-  if (stage === "staging") return { domain: "website.staging.minekube.net" };
+  if (stage === "staging") return { domain: "staging.minekube.com" };
   return undefined;
 };
 

@@ -1,9 +1,9 @@
-//! The registry's types: what connectors and relays exchange with the registry on Cloudflare. Generated at
+//! The registry's types: what connectors and relays exchange with the Minekube API on Cloudflare. Generated at
 //! build time from `registry.schema.json`, which `packages/network/scripts/registry-schema.ts` writes from
 //! the Effect Schemas in `packages/network/src/Registry.ts`. Change them there, never here.
 
 // A bundle's platform version is a plain string here: it only decides a warning (`other_version` in the connector),
-// so a version a later registry allows must never make the whole bundle list unreadable.
+// so a version a later API allows must never make the whole bundle list unreadable.
 typify::import_types!(schema = "registry.schema.json", derives = [PartialEq], replace = { PlatformVersion = String });
 
 #[cfg(test)]
@@ -36,7 +36,7 @@ mod tests {
 
     #[test]
     fn reads_bundles_whatever_version_they_name() {
-        // The registry may come to allow versions this connector's pattern would not: a version is for a warning,
+        // The API may come to allow versions this connector's pattern would not: a version is for a warning,
         // never a reason to refuse the network's bundles.
         let digest = "0".repeat(64);
         let bundles: FromRegistry = serde_json::from_value(serde_json::json!({

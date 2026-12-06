@@ -3,13 +3,13 @@
   "version": "0.1.0",
   "license": "MIT",
   "private": true,
-  "description": "A Minekube network as the registry has it: names, instances, members, routes and deployments, the registry's HTTP API, and label selectors. Read by the mk CLI, the Vite plugin, the registry, the hub and the infrastructure.",
+  "description": "A Minekube network as the registry has it: names, instances, members, routes and deployments, the Minekube API (its HttpApi), and label selectors. Read by the mk CLI, the Vite plugin, the API, the hub and the infrastructure.",
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
     "./LabelSelector": "./src/LabelSelector.ts",
     "./Registry": "./src/Registry.ts",
-    "./RegistryApi": "./src/RegistryApi.ts"
+    "./MinekubeApi": "./src/MinekubeApi.ts"
   },
   "dependencies": {
     "effect": "catalog:"

@@ -11,9 +11,9 @@ export const HubMessage = UiSchema.TaggedEnum({
   Joined: { player: PlayerId, name: Schema.String, returning: Schema.Boolean },
   /** A player asked for a login code: `/login`, or `[Log in]` in the chat. */
   LoginRequested: { player: PlayerId, name: Schema.String },
-  /** The registry gave the player a login code, good until `expiresAt` (Unix ms). */
+  /** The Minekube API gave the player a login code, good until `expiresAt` (Unix ms). */
   LoginIssued: { player: PlayerId, code: Schema.String, expiresAt: Schema.Finite },
-  /** The registry gave no code. */
+  /** The Minekube API gave no code. */
   LoginFailed: { player: PlayerId, reason: Schema.String },
 });
 
@@ -26,7 +26,7 @@ export class Welcome extends Command.Service<Welcome>()("hub/Welcome", {
 }) {}
 
 /**
- * Asks the registry for a one-time login code for the player, as Minekube's login server: Mojang authenticated
+ * Asks the Minekube API for a one-time login code for the player, as Minekube's login server: Mojang authenticated
  * them when they joined, in online mode. Answers `LoginIssued` or `LoginFailed`.
  */
 export class IssueLoginCode extends Command.Service<IssueLoginCode>()("hub/IssueLoginCode", {
@@ -49,7 +49,7 @@ export const Hub = Component.define({
   model: Schema.Struct({
     /** Players welcomed since the hub started. */
     welcomed: Schema.Int,
-    /** Players waiting for a login code; asking again meanwhile asks the registry once. */
+    /** Players waiting for a login code; asking again meanwhile asks the API once. */
     loggingIn: Schema.Array(PlayerId),
   }),
   message: HubMessage,

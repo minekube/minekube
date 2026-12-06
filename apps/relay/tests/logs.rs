@@ -148,7 +148,7 @@ async fn blames_only_servers_that_leave_a_speaking_player_unanswered() {
     for late in late {
         addresses.push(late.await.unwrap().local_addr().unwrap());
     }
-    // Three players for hosts the relay has not cached while the registry is down.
+    // Three players for hosts the relay has not cached while the API is down.
     directory.failing.store(true, Ordering::Relaxed);
     for host in ["one.localhost", "two.localhost", "three.localhost"] {
         let mut refused = player(relay.listen, host, false).await;
@@ -182,7 +182,7 @@ async fn blames_only_servers_that_leave_a_speaking_player_unanswered() {
     // The players who came after: one warning for both.
     let unopened = lines.matching(&["WARN", "opening a stream", &crash_id]);
     assert_eq!(unopened.len(), 1, "{unopened:?}");
-    // The registry being down: one warning for the three lookups.
+    // The API being down: one warning for the three lookups.
     let lookups = lines.matching(&["WARN", "looking up the route failed"]);
     assert_eq!(lookups.len(), 1, "{lookups:?}");
     for address in addresses {

@@ -5,7 +5,7 @@ import { BunServices } from "@effect/platform-bun";
 import { buildBundle, defaultServer, installGame } from "@minekube/cli/dev";
 import { preludes } from "@minekube/vite/Config";
 import { rcon } from "@minekube/cli/rcon";
-import { instanceId } from "@minekube/cli/registry";
+import { instanceId } from "@minekube/cli/minekube-api";
 import { readProperties } from "@minekube/cli/server";
 import { motd } from "@minekube/cli/status";
 import { describe, expect, test } from "bun:test";
@@ -19,8 +19,8 @@ const stringLiteral = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 
 const id = "runtime-probe";
 
-/** What the test reads of a server's `connector.json`: the registry its connector uses. */
-const ConnectorConfig = Schema.Struct({ directory: Schema.Struct({ registry: Schema.String }) });
+/** What the test reads of a server's `connector.json`: the Minekube API its connector uses. */
+const ConnectorConfig = Schema.Struct({ directory: Schema.Struct({ api: Schema.String }) });
 
 /** A line of a recording, as far as the tests read it. */
 const RecordedEntry = Schema.Struct({
@@ -277,11 +277,11 @@ describe("Paper runtime", () => {
       if (!(yield* fs.exists(connectorFile))) return expect(reply).toBe("token=NoNetwork");
       // A server with a connector must be in a network (claimed, or admitted as `mk server --network` does).
       expect(reply).not.toBe("token=NoNetwork");
-      // Then the token verifies against the network's issuer, at the registry its connector uses.
+      // Then the token verifies against the network's issuer, at the Minekube API its connector uses.
       const { directory } = yield* fs.readFileString(connectorFile).pipe(Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(ConnectorConfig))));
       const token = String.slice(reply, "token=".length);
       const issuer = String.match(decodeJwt(token).iss ?? "", /^(.*)\/n\/[a-z0-9-]+$/);
-      expect(Option.map(issuer, (match) => match[1])).toEqual(Option.some(new URL(directory.registry).origin));
+      expect(Option.map(issuer, (match) => match[1])).toEqual(Option.some(new URL(directory.api).origin));
       const iss = Option.getOrElse(Option.map(issuer, (match) => match[0]), () => "");
       const verified = yield* Effect.tryPromise({
         try: () => jwtVerify(token, createRemoteJWKSet(new URL(`${iss}/jwks`)), { issuer: iss, audience, algorithms: ["EdDSA"] }),
@@ -291,9 +291,9 @@ describe("Paper runtime", () => {
       expect(verified.payload.sub).toBe(id);
       expect(verified.protectedHeader.kid).toBe(id);
       expect(verified.payload.labels).toMatchObject({ "minekube.com/platform": "paper" });
-      // The connector gives no token for the registry itself: the bundle gets a typed TokenFailed, not a defect.
-      const forRegistry = yield* send(`probe-token ${new URL(directory.registry).origin}/n/other`, String.startsWith("token="));
-      expect(forRegistry).toBe("token=TokenFailed");
+      // The connector gives no token for the API itself: the bundle gets a typed TokenFailed, not a defect.
+      const forApi = yield* send(`probe-token ${new URL(directory.api).origin}/n/other`, String.startsWith("token="));
+      expect(forApi).toBe("token=TokenFailed");
     })));
 
   test("deleting the bundle uninstalls the game and its listeners", () =>

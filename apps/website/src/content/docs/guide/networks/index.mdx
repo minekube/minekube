@@ -30,9 +30,9 @@ The two do not mix on one server. A server with the Minekube plugin brings its o
 
 - **The connector** runs inside the Minekube plugin, in the server's own process. It keeps one outbound connection to a relay, so the server needs no open port.
 - **Relays** read the hostname a player typed, pick a server of that network and pass bytes. They understand nothing else.
-- **The registry** knows which key belongs to which network and what labels each server has. Every network is an OpenID Connect issuer.
+- **The Minekube API** knows, in its registry, which key belongs to which network and what labels each server has. It makes every network an OpenID Connect issuer.
 - **Networks** decide who is in them. A server joins with an invite, a trust rule or a claim code, never without its consent.
 
-[Connector, relay and registry](/guide/networks/connectivity) explains each part. The [platform overview](/overview) shows how Connect works with Games and Minekube Cloud.
+[Connector, relay and API](/guide/networks/connectivity) explains each part. The [platform overview](/overview) shows how Connect works with Games and Minekube Cloud.
 
 <DirectoryListing />

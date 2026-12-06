@@ -1,5 +1,5 @@
-//! Asking the registry (`apps/registry`) over HTTP. Instances sign each request with their key;
-//! relays show a short-lived token of an issuer the registry trusts for relays. The types come from `connect_wire::registry`.
+//! Asking the API (`apps/api`) over HTTP. Instances sign each request with their key;
+//! relays show a short-lived token of an issuer the API trusts for relays. The types come from `connect_wire::registry`.
 
 use std::{
     path::PathBuf,
@@ -20,7 +20,7 @@ pub const ID_HEADER: &str = "x-minekube-instance";
 pub const AT_HEADER: &str = "x-minekube-at";
 pub const SIGNATURE_HEADER: &str = "x-minekube-signature";
 
-/// TLS for the registry, over HTTP and the control channel alike: rustls with the ring provider iroh
+/// TLS for the API, over HTTP and the control channel alike: rustls with the ring provider iroh
 /// brings (no second one in the library) and the platform's certificate roots.
 pub fn tls() -> Arc<rustls::ClientConfig> {
     static CONFIG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
@@ -37,19 +37,19 @@ pub fn tls() -> Arc<rustls::ClientConfig> {
         .clone()
 }
 
-/// How long the registry may take to accept a connection, and then each read of its answer. Players wait on
+/// How long the API may take to accept a connection, and then each read of its answer. Players wait on
 /// some of its answers (a route, the peers of a new connection, a backend for a proxy): one that never comes
 /// fails with this, and the caller's warning names it, instead of holding the player for good.
 pub const TIMEOUT: Duration = Duration::from_secs(5);
 
-/// How long a whole request to the registry may take, answer included: one that trickles its answer a byte at a
+/// How long a whole request to the API may take, answer included: one that trickles its answer a byte at a
 /// time, each within [`TIMEOUT`], fails with this instead.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long downloading a bundle may take, which can be megabytes over a slow link. No player waits on it.
 const BUNDLE_TIMEOUT: Duration = Duration::from_secs(300);
 
-/// The HTTP client for the registry.
+/// The HTTP client for the API.
 pub fn http() -> reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT
@@ -60,7 +60,7 @@ pub fn http() -> reqwest::Client {
                 .read_timeout(TIMEOUT)
                 .timeout(REQUEST_TIMEOUT)
                 .build()
-                .expect("the registry's HTTP client")
+                .expect("the API's HTTP client")
         })
         .clone()
 }
@@ -77,7 +77,7 @@ pub fn proof(key: &SecretKey) -> [(&'static str, String); 3] {
     [(ID_HEADER, id), (AT_HEADER, at.to_string()), (SIGNATURE_HEADER, hex(&signature.to_bytes()))]
 }
 
-/// The registry answered with a status other than success: its answer, unlike an error on the way to it.
+/// The API answered with a status other than success: its answer, unlike an error on the way to it.
 #[derive(Debug)]
 pub struct Refused {
     pub what: String,
@@ -87,13 +87,13 @@ pub struct Refused {
 
 impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "the registry refused {}: {} {}", self.what, self.status, self.body)
+        write!(f, "the API refused {}: {} {}", self.what, self.status, self.body)
     }
 }
 
 impl std::error::Error for Refused {}
 
-/// Whether `error` says nothing about the answer: the registry was unreachable or slow, or failed itself (5xx,
+/// Whether `error` says nothing about the answer: the API was unreachable or slow, or failed itself (5xx,
 /// 429). A refusal (401, 403, 404) is its answer, and no earlier answer stands in for it.
 pub fn transient(error: &anyhow::Error) -> bool {
     !error.chain().any(|cause| {
@@ -104,10 +104,10 @@ pub fn transient(error: &anyhow::Error) -> bool {
 }
 
 async fn read<T: DeserializeOwned>(request: RequestBuilder, what: &str) -> Result<Option<T>> {
-    let response = request.send().await.with_context(|| format!("asking the registry for {what}"))?;
+    let response = request.send().await.with_context(|| format!("asking the API for {what}"))?;
     match response.status() {
         StatusCode::NOT_FOUND => Ok(None),
-        status if status.is_success() => Ok(Some(response.json().await.with_context(|| format!("reading the registry's {what}"))?)),
+        status if status.is_success() => Ok(Some(response.json().await.with_context(|| format!("reading the API's {what}"))?)),
         status => Err(Refused {
             what: what.to_owned(),
             status,
@@ -118,7 +118,7 @@ async fn read<T: DeserializeOwned>(request: RequestBuilder, what: &str) -> Resul
 }
 
 fn url(base: &Url, path: &str, query: &[(&str, &str)]) -> Result<Url> {
-    let mut url = base.join(path).with_context(|| format!("registry URL {base}"))?;
+    let mut url = base.join(path).with_context(|| format!("API URL {base}"))?;
     if !query.is_empty() {
         url.query_pairs_mut().extend_pairs(query);
     }
@@ -136,14 +136,14 @@ pub async fn join(base: &Url, key: &SecretKey, network: &str, token: &str) -> Re
     for (name, value) in proof(key) {
         request = request.header(name, value);
     }
-    let response = request.send().await.context("asking the registry to join")?;
+    let response = request.send().await.context("asking the API to join")?;
     if !response.status().is_success() {
         bail!("{} {}", response.status(), response.text().await.unwrap_or_default());
     }
     Ok(())
 }
 
-/// The registry as an instance sees it: the instances of its own network.
+/// The API as an instance sees it: the instances of its own network.
 pub struct InstanceClient {
     base: Url,
     key: SecretKey,
@@ -176,10 +176,10 @@ impl InstanceClient {
         for (name, value) in proof(&self.key) {
             request = request.header(name, value);
         }
-        let response = request.send().await.context("asking the registry for a bundle")?;
+        let response = request.send().await.context("asking the API for a bundle")?;
         if !response.status().is_success() {
             bail!(
-                "the registry refused bundle {digest}: {} {}",
+                "the API refused bundle {digest}: {} {}",
                 response.status(),
                 response.text().await.unwrap_or_default()
             );
@@ -202,7 +202,7 @@ impl Directory for InstanceClient {
     }
 }
 
-/// The registry as a relay sees it: routes for every network, with a relay token.
+/// The API as a relay sees it: routes for every network, with a relay token.
 pub struct RelayClient {
     base: Url,
     /// Holds the token, read before each request: the issuer renews it there (a Kubernetes projected
@@ -223,16 +223,12 @@ impl RelayClient {
         }
     }
 
-    /// Tells the registry this relay exists, so instances accept its streams.
+    /// Tells the API this relay exists, so instances accept its streams.
     pub async fn announce(&self, relay: &RelayInfo) -> Result<()> {
         let request = self.http.post(url(&self.base, "v1/relays", &[])?).bearer_auth(self.token().await?).json(relay);
         let response = request.send().await.context("announcing the relay")?;
         if !response.status().is_success() {
-            bail!(
-                "the registry refused the relay: {} {}",
-                response.status(),
-                response.text().await.unwrap_or_default()
-            );
+            bail!("the API refused the relay: {} {}", response.status(), response.text().await.unwrap_or_default());
         }
         Ok(())
     }
@@ -272,7 +268,7 @@ mod tests {
     use tokio::{io::AsyncReadExt, net::TcpListener};
 
     #[tokio::test]
-    async fn speaks_tls_to_an_https_registry() {
+    async fn speaks_tls_to_an_https_api() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("https://localhost:{}/v1/peers", listener.local_addr().unwrap().port());
         let asking = tokio::spawn(async move { super::http().get(url).send().await.map(|_| ()) });
@@ -286,18 +282,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn gives_up_on_a_registry_that_never_answers() {
+    async fn gives_up_on_an_api_that_never_answers() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/v1/route", listener.local_addr().unwrap());
         let asking = tokio::spawn(async move { super::http().get(url).send().await.map(|_| ()) });
-        // Takes the request and says nothing, as a registry that hangs.
+        // Takes the request and says nothing, as an API that hangs.
         let (_stream, _) = listener.accept().await.unwrap();
         let failed = tokio::time::timeout(super::TIMEOUT + Duration::from_secs(2), asking).await;
-        assert!(failed.expect("still waiting on the registry").unwrap().is_err());
+        assert!(failed.expect("still waiting on the API").unwrap().is_err());
     }
 
     #[tokio::test]
-    async fn gives_up_on_a_registry_that_trickles_its_answer() {
+    async fn gives_up_on_an_api_that_trickles_its_answer() {
         use tokio::io::AsyncWriteExt;
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/v1/route", listener.local_addr().unwrap());
@@ -317,6 +313,6 @@ mod tests {
         });
         let failed = tokio::time::timeout(super::REQUEST_TIMEOUT + Duration::from_secs(2), asking).await;
         trickling.abort();
-        assert!(failed.expect("still waiting on the registry").unwrap().is_err());
+        assert!(failed.expect("still waiting on the API").unwrap().is_err());
     }
 }

@@ -1,5 +1,5 @@
 import { fromJava, Jvm, Paper, PaperServer, toJava } from "@minekube/paper";
-import { RegistryApi } from "@minekube/network/RegistryApi";
+import { MinekubeApi } from "@minekube/network/MinekubeApi";
 import { Clock, Effect, Layer, String } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
@@ -7,7 +7,7 @@ import { View } from "effect/ui";
 import { Hub, HubMessage, IssueLoginCode, Prepare, ShowLoginCode, Tell, Welcome } from "./Hub.ts";
 import { System } from "./jdk.ts";
 
-// The hub's server half: Paper events become Hub messages, and the Hub's Commands call Paper and the registry. The
+// The hub's server half: Paper events become Hub messages, and the Hub's Commands call Paper and the Minekube API. The
 // hub is a Minekube network like any other, this bundle on a stock Paper server with the runtime (infra/src/Hub.ts).
 const ClickEvent = Java.type("net.kyori.adventure.text.event.ClickEvent");
 const Component = Java.type("net.kyori.adventure.text.Component");
@@ -23,13 +23,13 @@ const Title = Java.type("net.kyori.adventure.title.Title");
 const repository = "https://github.com/minekube/minekube";
 
 /**
- * Where this hub asks for login codes: the registry, and the file with its service account's token, which the
- * registry trusts as a login server (`infra/src/Hub.ts`). A hub without them, as on a dev server, gives no codes.
+ * Where this hub asks for login codes: the Minekube API, and the file with its service account's token, which the
+ * API trusts as a login server (`infra/src/Hub.ts`). A hub without them, as on a dev server, gives no codes.
  */
 const loginServer = () => {
-  const registry = System.getenv("MINEKUBE_REGISTRY");
+  const api = System.getenv("MINEKUBE_API");
   const token = System.getenv("MINEKUBE_LOGIN_TOKEN");
-  return registry === null || token === null ? undefined : { registry, token };
+  return api === null || token === null ? undefined : { api, token };
 };
 
 const HubGame = Paper.component(Hub).make({
@@ -107,16 +107,16 @@ const Commands = Layer.mergeAll(
     return Effect.gen(function* () {
       const file = yield* Jvm.attempt(Files, (files) => files.readString(JavaPath.of(login.token)));
       const token = String.trim(file);
-      const registry = yield* HttpApiClient.make(RegistryApi, {
-        baseUrl: login.registry,
+      const api = yield* HttpApiClient.make(MinekubeApi, {
+        baseUrl: login.api,
         transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(token)),
       });
-      const issued = yield* registry.login.login({ payload: { id: player, name } });
+      const issued = yield* api.login.login({ payload: { id: player, name } });
       return HubMessage.LoginIssued({ player, code: issued.code, expiresAt: issued.expiresAt });
     }).pipe(
       Effect.timeout("10 seconds"),
       Effect.catch((error) =>
-        Effect.as(Effect.logWarning(`No login code for ${name}`, error), HubMessage.LoginFailed({ player, reason: "the registry did not answer; try again" }))),
+        Effect.as(Effect.logWarning(`No login code for ${name}`, error), HubMessage.LoginFailed({ player, reason: "the Minekube API did not answer; try again" }))),
       Effect.provide(FetchHttpClient.layer),
     );
   })),

@@ -42,7 +42,7 @@ export default defineConfig({
 | `targets.<name>.network` | Yes | The network's name, as `mk network create` made it. |
 | `targets.<name>.selector` | Yes | The servers the target runs on: `"*"` for every server of the network, or a [label selector](/guide/networks/labels#selectors) such as `channel=canary`. |
 | `targets.<name>.strictVersions` | No | `true` refuses to deploy while a server the target picks runs another platform version than the bundles are built for, as `--strict-versions` does. Without it, `mk deploy` lists those servers and deploys. |
-| `registry` | No | The registry `mk deploy` and `dev.join` talk to. By default the one on your machine (`mk registry`, `http://localhost:4776`). `MINEKUBE_REGISTRY` and `--registry` go before it. |
+| `api` | No | The Minekube API `mk deploy` and `dev.join` talk to. By default the one on your machine (`mk api`, `http://localhost:4776`). `MINEKUBE_API` and `--api` go before it. |
 | `dev.join` | No | A network the dev server joins when `mk server` starts in the project folder, as `mk server --join` does: players reach your local game through the network, and every save swaps it live. Without it the dev server stays on your machine. |
 
 - **A bundle's name is its file on the server,** `<name>.js`: lowercase letters, digits, `-` and `_`. Each bundle builds in a Vite environment of its own, `minekube_<name>`, so no name clashes with Vite's own environments or those of another plugin.
@@ -95,7 +95,7 @@ import { defineConfig } from "vite";
 
 const project = {
   bundles: { lobby: { platform: "paper", entry: "src/game.ts" } },
-  registry: "https://registry.g.minekube.net",
+  api: "https://api.minekube.com",
 } satisfies Options;
 
 export default defineConfig(({ mode }) => ({
@@ -108,7 +108,7 @@ export default defineConfig(({ mode }) => ({
 
 - **`vite build` builds both:** the bundles into `dist/` with `minekube.json`, then the Worker into `dist/<worker>/` for `wrangler deploy`.
 - **`vite dev` runs both:** the Worker in `workerd`, as Cloudflare's plugin does, and the bundles installed on every save. Run it with Node (`bun run dev` with `"dev": "vite dev"` in `package.json`): Cloudflare's plugin cannot start `workerd` from Bun, so `mk dev` installs the bundles but leaves the Worker out.
-- **`issuer(options, { network, mode })`** is the issuer of the network's [instance tokens](/guide/networks/instance-tokens) at the registry the project uses: `MINEKUBE_REGISTRY`, else `registry`, else, in the `development` mode only, the one on your machine. A Worker that trusts it knows which server of the network calls it. It throws in any other mode without a registry, and for a registry over plain HTTP that is not on your machine. The issuer is the registry's origin and `/n/<network>`, so write the registry URL as the servers' `connector.json` does: `localhost` and `127.0.0.1` are two issuers.
+- **`issuer(options, { network, mode })`** is the issuer of the network's [instance tokens](/guide/networks/instance-tokens) at the Minekube API the project uses: `MINEKUBE_API`, else `api`, else, in the `development` mode only, the one on your machine. A Worker that trusts it knows which server of the network calls it. It throws in any other mode without a registry, and for a registry over plain HTTP that is not on your machine. The issuer is the registry's origin and `/n/<network>`, so write the Minekube API URL as the servers' `connector.json` does: `localhost` and `127.0.0.1` are two issuers.
 
 The [friends example](https://github.com/minekube/minekube/tree/main/examples/friends) is a complete project: a Worker with a Durable Object, and a lobby bundle that calls it with Effect RPC over a WebSocket.
 
@@ -127,7 +127,7 @@ The [friends example](https://github.com/minekube/minekube/tree/main/examples/fr
 
 `--message` and `--tag` describe a version. Without them, `mk` takes the subject of the project's last git commit and its hash, 12 characters with `-dirty` for uncommitted changes. `--root` names the project folder when you run a command from elsewhere. `mk deploy`, `mk versions deploy` and `mk rollback` list the servers of the target that run another platform version than the version they deploy was built for; `--strict-versions` refuses then.
 
-Each command is a call to the registry's HTTP API, the same on your machine as on Minekube's. Rolling out in waves (`--batch`) and a limit on the versions a network keeps are planned.
+Each command is a call to the Minekube API, the same on your machine as on Minekube's. Rolling out in waves (`--batch`) and a limit on the versions a network keeps are planned.
 
 ## Related
 

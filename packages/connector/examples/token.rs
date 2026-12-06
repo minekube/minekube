@@ -1,5 +1,5 @@
 //! A connector without a platform that prints an instance token once its instance is in a network, for testing
-//! tokens against a registry: `cargo run -p connector --example token -- <connector.json> <audience>`. Prints
+//! tokens against an API: `cargo run -p connector --example token -- <connector.json> <audience>`. Prints
 //! `instance <id>` at start, `token <jwt>` once it has one, and stops.
 
 use std::{path::PathBuf, sync::Arc, time::Duration};

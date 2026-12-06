@@ -4,7 +4,7 @@ import { Jwk, Jwt } from "effect/jose";
 import { home } from "./installation.ts";
 
 /**
- * `mk` as the local registry's issuer: the registry that `mk` runs trusts tokens of a key only this machine holds
+ * `mk` as the local API's issuer: the API that `mk` runs trusts tokens of a key only this machine holds
  * (`<home>/operator.json`), for its relay (`relay`) and for `mk` itself (`admin`). Each token lives minutes, so no
  * static token exists, locally as little as deployed, where the stage's issuer takes this place (`infra/`).
  */
@@ -30,14 +30,14 @@ const pair = Effect.gen(function* () {
   return generated;
 }).pipe(Effect.orDie);
 
-/** The local registry's operators, for `MINEKUBE_OPERATORS`: this machine's key, for the registry at `audience`. */
+/** The local API's operators, for `MINEKUBE_OPERATORS`: this machine's key, for the API at `audience`. */
 export const operators = (audience: string) =>
   Effect.map(pair, ({ publicKey }): ReadonlyArray<Operator> =>
     Array.map(["relay", "admin", "login"] as const, (role) => ({ role, issuer, audience, subject: role, match: "exact", jwks: { keys: [publicKey] } })));
 
 const Claims = Schema.Struct({ iss: Schema.String, sub: Schema.String, aud: Schema.String, iat: Schema.Finite, exp: Schema.Finite });
 
-/** A token for `role` at the registry at `audience`, good for `lifetime`. */
+/** A token for `role` at the API at `audience`, good for `lifetime`. */
 export const token = Effect.fn("token")(function* (role: Operator["role"], audience: string, lifetime: Duration.Input = "10 minutes") {
   const { privateKey } = yield* pair;
   const key = yield* Jwk.importPrivate(Redacted.make(privateKey), "EdDSA");
@@ -47,8 +47,8 @@ export const token = Effect.fn("token")(function* (role: Operator["role"], audie
 }, Effect.orDie);
 
 /**
- * Keeps a relay token for the registry at `audience` in `file` while the scope is open, renewed well before it
- * expires; the relay reads the file before each request (`--registry-token-file`).
+ * Keeps a relay token for the API at `audience` in `file` while the scope is open, renewed well before it
+ * expires; the relay reads the file before each request (`--api-token-file`).
  */
 export const relayTokenFile = Effect.fn("relayTokenFile")(function* (file: string, audience: string) {
   const fs = yield* FileSystem.FileSystem;

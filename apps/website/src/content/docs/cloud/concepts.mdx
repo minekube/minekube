@@ -39,7 +39,7 @@ The levels differ in whose machines run your servers and how much Akua does for 
 A server on Minekube Cloud reaches players through Connect, so it needs no open port. Which Connect depends on the plugin in its image:
 
 - **With the Connect plugin,** today's production Connect, the server gets its own `<endpoint>.play.minekube.net` address. Put the plugin on the proxy when several servers stand behind one.
-- **With the Minekube plugin,** in preview, the server joins a [Minekube network](/guide/networks/concepts/network) as a member. It shows an invite, or a token from its environment that a trust rule covers, such as a projected Kubernetes service account token on a cluster whose token issuer the registry can check. See [Joining with consent](/guide/networks/concepts/joining).
+- **With the Minekube plugin,** in preview, the server joins a [Minekube network](/guide/networks/concepts/network) as a member. It shows an invite, or a token from its environment that a trust rule covers, such as a projected Kubernetes service account token on a cluster whose token issuer the Minekube API can check. See [Joining with consent](/guide/networks/concepts/joining).
 
 A server uses one of the two, never both: the Minekube plugin brings its own connector.
 

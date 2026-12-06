@@ -58,7 +58,7 @@ What we chose, what we chose it over, and why. Where a decision is about somethi
 
 **Velocity as an option over a requirement.** When every game server gets the same revision, `/lobby` is part of every revision, and shared state lives in Durable Objects. Paper-only networks are planned as the default for new networks; Velocity stays for existing ones.
 
-**A Worker and Durable Objects over Effect Cluster for the registry.** An Effect `Entity` needs a sharding runner that Cloudflare does not have, and a Durable Object already is an entity with an address and state. A workflow engine for claim codes would have added an object and a hop for what one transaction does.
+**A Worker and Durable Objects over Effect Cluster for the Minekube API.** An Effect `Entity` needs a sharding runner that Cloudflare does not have, and a Durable Object already is an entity with an address and state. A workflow engine for claim codes would have added an object and a hop for what one transaction does.
 
 **`workerd` over embedding V8 ourselves, for the planned proxy.** The crate we would have embedded is archived. `workerd`, Cloudflare's open-source Workers runtime, loads code at runtime under a revision's name, so swapping on save works, and the same bundle runs next to the proxy and on Cloudflare.
 

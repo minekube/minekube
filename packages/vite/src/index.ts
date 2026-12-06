@@ -22,7 +22,7 @@ import { issuerOf } from "@minekube/network/Registry";
 import { Config, Effect, Fiber, Option, Schema } from "effect";
 import { dual } from "effect/Function";
 import type { Plugin } from "vite";
-import { decodeConfig, type Options, registryOf } from "./Config.ts";
+import { decodeConfig, type Options, apiOf } from "./Config.ts";
 import { type Api, buildApp, buildConfig, develop, entries, fork, modeOf, pluginName, projectRoot, run } from "./core.ts";
 import { devServers } from "./Install.ts";
 
@@ -67,7 +67,7 @@ export interface IssuerOptions {
 }
 
 /**
- * The issuer of `network`'s instance tokens at the registry the project uses: MINEKUBE_REGISTRY, else `registry` in
+ * The issuer of `network`'s instance tokens at the Minekube API the project uses: MINEKUBE_API, else `api` in
  * `options`, else, in development only, the local one, as `mk deploy` picks it. A backend of the project trusts it to
  * know which server calls (`Instance.token` in a bundle), such as a Worker in the same `vite.config.ts`:
  *
@@ -77,9 +77,9 @@ export interface IssuerOptions {
  * }));
  * ```
  *
- * Throws outside development when no registry is set, as a backend built to trust the local one would refuse every
- * server, and for a registry over plain HTTP but on this machine, whose keys anyone on the way could swap. The issuer
- * is the registry's origin and `/n/<network>`: a registry served under a path prefix, or reached as `localhost` here
+ * Throws outside development when no API is set, as a backend built to trust the local one would refuse every
+ * server, and for an API over plain HTTP not on this machine, whose keys anyone on the way could swap. The issuer
+ * is the API's origin and `/n/<network>`: an API served under a path prefix, or reached as `localhost` here
  * and `127.0.0.1` there, is another issuer.
  */
 export const issuer: {
@@ -88,16 +88,16 @@ export const issuer: {
 } = dual(2, (options: Options, { network, mode }: IssuerOptions) =>
   Effect.runSync(Effect.gen(function* () {
     const config = yield* decodeConfig(options);
-    const override = yield* Config.option(Config.String("MINEKUBE_REGISTRY"));
-    if (Option.isNone(override) && config.registry === undefined && mode !== "development") {
-      return yield* NoIssuer.make({ reason: `no registry for ${mode}; set registry in the options or MINEKUBE_REGISTRY, as for mk deploy` });
+    const override = yield* Config.option(Config.String("MINEKUBE_API"));
+    if (Option.isNone(override) && config.api === undefined && mode !== "development") {
+      return yield* NoIssuer.make({ reason: `no Minekube API for ${mode}; set api in the options or MINEKUBE_API, as for mk deploy` });
     }
-    const at = yield* registryOf(config, override);
-    const registry = new URL(at);
-    if (registry.protocol !== "https:" && !loopback.includes(registry.hostname)) {
-      return yield* NoIssuer.make({ reason: `${registry.origin} is not on this machine, so reach it over https` });
+    const at = yield* apiOf(config, override);
+    const api = new URL(at);
+    if (api.protocol !== "https:" && !loopback.includes(api.hostname)) {
+      return yield* NoIssuer.make({ reason: `${api.origin} is not on this machine, so reach it over https` });
     }
-    return issuerOf(registry.origin, network);
+    return issuerOf(api.origin, network);
   })));
 
 /** Hosts plain HTTP stays on this machine for. */

@@ -1,6 +1,6 @@
 /**
- * Instance tokens end to end: a connector in a network of a local registry (workerd, on a port of its own) signs a
- * token, and a service that knows only the registry verifies it the way any Worker would, with `jose` against the
+ * Instance tokens end to end: a connector in a network of a local API (workerd, on a port of its own) signs a
+ * token, and a service that knows only the API verifies it the way any Worker would, with `jose` against the
  * network's key set at `/n/<network>/jwks` and the issuer its discovery document names.
  */
 import { BunServices } from "@effect/platform-bun";
@@ -11,12 +11,12 @@ import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { createRemoteJWKSet, decodeProtectedHeader, jwtVerify } from "jose";
 import { checkout } from "./installation.ts";
-import { api, instanceId, localRegistry } from "./registry.ts";
+import { instanceId, localApi, managerClient } from "./minekube-api.ts";
 
 const network = "tokens";
 const audience = "https://friends.example";
 
-/** A port nothing listens on now, for the test's own registry. */
+/** A port nothing listens on now, for the test's own api. */
 const freePort = Effect.sync(() => {
   const listener = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data: () => undefined } });
   const { port } = listener;
@@ -48,20 +48,20 @@ describe("instance tokens", () => {
       const path = yield* Path.Path;
       const home = yield* fs.makeTempDirectoryScoped();
       const port = yield* freePort;
-      // mk is the local registry's admin, with a key of its own in this home.
+      // mk is the local API's admin, with a key of its own in this home.
       const asMk = Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({ MINEKUBE_HOME: home })));
-      const registry = yield* asMk(localRegistry(path.join(home, "registry.log"), port));
+      const api = yield* asMk(localApi(path.join(home, "api.log"), port));
 
       // A connector that joins with an invite giving it a label, as `mk network invite --labels game=parkour` makes one.
       const plugin = path.join(home, "plugin");
       const id = yield* instanceId(path.join(plugin, "instance.key"));
-      const invite = yield* asMk(Effect.flatMap(api(registry), (client) => client.admin.invite({ payload: { network, lifetime: 3600, labels: { game: "parkour" } } })));
+      const invite = yield* asMk(Effect.flatMap(managerClient(api), (client) => client.admin.invite({ payload: { network, lifetime: 3600, labels: { game: "parkour" } } })));
       yield* fs.writeFileString(path.join(plugin, "invite"), invite.token);
       const config = path.join(plugin, "connector.json");
       const json = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({
         relays: [],
         labels: { stage: "lobby", game: "mine" },
-        directory: { registry },
+        directory: { api },
         join: { network, token: "invite" },
       });
       yield* fs.writeFileString(config, json);
@@ -80,9 +80,9 @@ describe("instance tokens", () => {
 
       // The verifier's side: discovery, then the key set, until the instance said hello and is listed.
       const client = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
-      const discovery = yield* client.get(`${registry}/n/${network}/.well-known/openid-configuration`).pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(Discovery)));
-      expect(discovery.issuer).toBe(`${registry}/n/${network}`);
-      expect(discovery.jwks_uri).toBe(`${registry}/n/${network}/jwks`);
+      const discovery = yield* client.get(`${api}/n/${network}/.well-known/openid-configuration`).pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(Discovery)));
+      expect(discovery.issuer).toBe(`${api}/n/${network}`);
+      expect(discovery.jwks_uri).toBe(`${api}/n/${network}/jwks`);
       yield* client.get(discovery.jwks_uri).pipe(
         Effect.flatMap(HttpClientResponse.schemaBodyJson(KeySet)),
         Effect.filterOrFail((set) => Array.some(set.keys, (key) => key.kid === id), () => Unverified.make({ reason: "the instance is not in the key set yet" })),
@@ -91,7 +91,7 @@ describe("instance tokens", () => {
 
       const { payload, protectedHeader } = yield* verify(token, discovery.jwks_uri, { issuer: discovery.issuer, audience });
       expect(protectedHeader).toEqual({ alg: "EdDSA", typ: "JWT", kid: id });
-      expect(payload.iss).toBe(`${registry}/n/${network}`);
+      expect(payload.iss).toBe(`${api}/n/${network}`);
       expect(payload.sub).toBe(id);
       expect(payload.aud).toBe(audience);
       // Its own labels, the invite's over them, and its platform: the labels `mk instances` shows, but for the region.
@@ -102,9 +102,9 @@ describe("instance tokens", () => {
       // Made for someone else, or taken for another network's: refused. Another network's key set lacks the key.
       const otherAudience = yield* Effect.flip(verify(token, discovery.jwks_uri, { issuer: discovery.issuer, audience: "https://elsewhere.example" }));
       expect(otherAudience.reason).toContain("aud");
-      const otherIssuer = yield* Effect.flip(verify(token, discovery.jwks_uri, { issuer: `${registry}/n/elsewhere`, audience }));
+      const otherIssuer = yield* Effect.flip(verify(token, discovery.jwks_uri, { issuer: `${api}/n/elsewhere`, audience }));
       expect(otherIssuer.reason).toContain("iss");
-      const otherNetwork = yield* Effect.flip(verify(token, `${registry}/n/elsewhere/jwks`, { issuer: `${registry}/n/elsewhere`, audience }));
+      const otherNetwork = yield* Effect.flip(verify(token, `${api}/n/elsewhere/jwks`, { issuer: `${api}/n/elsewhere`, audience }));
       expect(otherNetwork.reason).toContain("no applicable key");
     }).pipe(
       Effect.scoped,

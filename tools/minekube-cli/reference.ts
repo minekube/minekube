@@ -81,12 +81,12 @@ const section = ({ path, doc }: Documented) => [
 ];
 
 /** Facts no command's help holds: where the CLI listens, and what it reads from the environment. */
-const { server, devtools, daemon, registry, relay, irohRelay, network } = defaults;
+const { server, devtools, daemon, api, relay, irohRelay, network } = defaults;
 const ports = [
   [`${server.port}`, `The dev server (\`mk server\`), RCON on ${server.rconPort}`],
   [`${devtools}`, "The Effect UI devtools and their MCP server at `/mcp`"],
   [`${daemon}`, "The Minekube daemon (`mk daemon`)"],
-  [`${registry}`, "The local registry (`mk registry`, `--port` for another): the registry every command and project uses unless `--registry`, `MINEKUBE_REGISTRY` or `registry` in vite.config.ts names another"],
+  [`${api}`, "The local Minekube API (`mk api`, `--port` for another): the API every command and project uses unless `--api`, `MINEKUBE_API` or `api` in vite.config.ts names another"],
   [`${relay}`, "The local relay (`mk relay`), where its players join"],
   [`${irohRelay}`, "The iroh relay server inside the local relay, which connectors reach it through"],
   [`${network.relay}`, "The dev network's relay, where players join (`mk server --network`)"],
@@ -96,9 +96,9 @@ const ports = [
 
 const environment = [
   ["MINEKUBE_HOME", "Where the CLI keeps the dev servers, Java, its sessions and downloads. Default `~/.minekube`."],
-  ["MINEKUBE_DEV_SLOT", `Which dev setup on this machine this is, 0 to ${slots - 1}: slot N moves every port above by N×100 (the dev server, the dev network, the devtools, the daemon, the local registry and relay), for a second setup next to the first. Its directories in the Minekube home end in \`-N\` (\`server-N\`, \`network-N\`, \`clients-N\`), and its registry keeps its own state. Default 0.`],
-  ["MINEKUBE_REGISTRY", `The registry's URL, instead of \`--registry\`; it goes before \`registry\` in vite.config.ts. Default \`http://localhost:${registry}\`, the local registry.`],
-  ["MINEKUBE_REGISTRY_TOKEN", "A token of the registry's issuer, to act as its admin instead of as your account (`mk login`). Unneeded at the local registry, where `mk` is the admin."],
+  ["MINEKUBE_DEV_SLOT", `Which dev setup on this machine this is, 0 to ${slots - 1}: slot N moves every port above by N×100 (the dev server, the dev network, the devtools, the daemon, the local API and relay), for a second setup next to the first. Its directories in the Minekube home end in \`-N\` (\`server-N\`, \`network-N\`, \`clients-N\`), and its API keeps its own state. Default 0.`],
+  ["MINEKUBE_API", `The Minekube API's URL, instead of \`--api\`; it goes before \`api\` in vite.config.ts. Default \`http://localhost:${api}\`, the local API.`],
+  ["MINEKUBE_API_TOKEN", "A token of the API's issuer, to act as its admin instead of as your account (`mk login`). Unneeded at the local API, where `mk` is the admin."],
   ["MINEKUBE_DIST", "Where a release of the CLI downloads its runtimes and SDK packages, instead of the release it came from."],
   ["MINEKUBE_RELAY", "The relay's URL for `mk share`, instead of `--relay`."],
   ["MINEKUBE_PUBLISH_KEY", "The key the relay was deployed with, for `mk share`."],

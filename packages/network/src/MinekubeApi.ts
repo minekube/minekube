@@ -1,11 +1,12 @@
 /**
- * The registry's HTTP API, declared once: `apps/registry` serves it with `HttpApiBuilder`, `mk` calls it
- * with `HttpApiClient`, and the Rust connector and relay speak the same wire by hand
- * (`packages/connector/src/registry.rs`). The control channel (`GET /v1/connect`) is a WebSocket, which
- * `HttpApi` does not declare; the registry routes it next to this API.
+ * The Minekube API, declared once: one HTTP API for every network (`api.minekube.com` as Minekube runs it, the
+ * local one `mk api` starts, or a self-hosted one). `apps/api` serves it with `HttpApiBuilder`, `mk` calls it with
+ * `HttpApiClient`, and the Rust connector and relay speak the same wire by hand (`packages/connector/src/api.rs`).
+ * The control channel (`GET /v1/connect`) is a WebSocket, which `HttpApi` does not declare; the API routes it next
+ * to this one.
  *
  * Who may call what is middleware: instances sign their requests with their key (`proofHeaders`), relays
- * and `mk` show short-lived tokens of an issuer the registry's operators name (`Operator`), never a static one, and a
+ * and `mk` show short-lived tokens of an issuer the API's operators name (`Operator`), never a static one, and a
  * signed-in account shows its session's access token, which runs out within the hour.
  * A refusal is its status and the reason in plain text, which the connector and relay print as they get it.
  */
@@ -24,6 +25,7 @@ import {
   InviteRequest,
   JoinRequest,
   LoginCode,
+  LoginHub,
   MemberKeys,
   NetworkName,
   NetworkRequest,
@@ -71,7 +73,7 @@ export class NotFound extends Schema.TaggedError<NotFound, { readonly brand: uni
   readonly [ErrorReporter.ignore] = true;
 }
 
-/** What the registry answers with other than success. */
+/** What the API answers with other than success. */
 export type Refusal = BadRequest | Unauthorized | Forbidden | NotFound;
 
 const BadRequestText = asText(BadRequest);
@@ -80,14 +82,14 @@ const ForbiddenText = asText(Forbidden);
 const NotFoundText = asText(NotFound);
 
 /** The instance whose key signed the request. */
-export class Signer extends Context.Service<Signer, { readonly id: string }>()("@minekube/network/RegistryApi/Signer") {}
+export class Signer extends Context.Service<Signer, { readonly id: string }>()("@minekube/network/MinekubeApi/Signer") {}
 
 /** The instance whose key signed the request, its network, and the relays every instance accepts. */
 export class Member extends Context.Service<Member, {
   readonly id: string;
   readonly network: string;
   readonly relays: ReadonlyArray<RelayInfo>;
-}>()("@minekube/network/RegistryApi/Member") {}
+}>()("@minekube/network/MinekubeApi/Member") {}
 
 /**
  * A fresh signature by an instance key: `proofHeaders.signature` is the credential, checked against the id
@@ -117,7 +119,7 @@ export class RelayToken extends HttpApiMiddleware.Service<RelayToken>()("RelayTo
  * or a signed-in account, which manages the networks it owns.
  */
 export class Manager extends Context.Service<Manager, { readonly _tag: "Admin" } | { readonly _tag: "Owner"; readonly player: Player }>()(
-  "@minekube/network/RegistryApi/Manager",
+  "@minekube/network/MinekubeApi/Manager",
 ) {}
 
 /** `mk` as an admin or as a network's owner: 401 without either, 403 for a network the account does not own. */
@@ -133,7 +135,7 @@ export class LoginToken extends HttpApiMiddleware.Service<LoginToken>()("LoginTo
 }) {}
 
 /** The signed-in account of a request, and its session. */
-export class Account extends Context.Service<Account, { readonly player: Player; readonly session: string }>()("@minekube/network/RegistryApi/Account") {}
+export class Account extends Context.Service<Account, { readonly player: Player; readonly session: string }>()("@minekube/network/MinekubeApi/Account") {}
 
 /** A session's access token (`mk login`). Refused with 401. */
 export class AccountToken extends HttpApiMiddleware.Service<AccountToken, { provides: Account }>()("AccountToken", {
@@ -143,7 +145,7 @@ export class AccountToken extends HttpApiMiddleware.Service<AccountToken, { prov
 
 /**
  * Requests the schemas refuse: a malformed query or body is a 400 with the reason, a path naming no
- * network a 404, as for any path the registry does not serve.
+ * network a 404, as for any path the API does not serve.
  */
 export class Refusals extends HttpApiMiddleware.Service<Refusals>()("Refusals", { error: [BadRequestText, NotFoundText] }) {}
 
@@ -241,7 +243,9 @@ export class SessionApi extends HttpApiGroup.make("session")
   /** Redeems a login code, once. */
   .add(HttpApiEndpoint.post("start", "/v1/sessions", { payload: SessionRequest, success: Session, error: UnauthorizedText }))
   /** The next token pair; a refresh token used twice ends its session. */
-  .add(HttpApiEndpoint.post("refresh", "/v1/sessions/refresh", { payload: RefreshRequest, success: Session, error: UnauthorizedText })) {}
+  .add(HttpApiEndpoint.post("refresh", "/v1/sessions/refresh", { payload: RefreshRequest, success: Session, error: UnauthorizedText }))
+  /** Where players get a login code, for `mk login` to say. */
+  .add(HttpApiEndpoint.get("hub", "/v1/sessions/hub", { success: LoginHub })) {}
 
 /** For a signed-in account. */
 export class AccountApi extends HttpApiGroup.make("account")
@@ -274,6 +278,6 @@ export class IssuerApi extends HttpApiGroup.make("issuer")
   }))
   .add(HttpApiEndpoint.get("jwks", "/n/:network/jwks", { params: network, success: Jwks })) {}
 
-export class RegistryApi extends HttpApi.make("registry")
+export class MinekubeApi extends HttpApi.make("minekube")
   .add(InstanceApi, JoinApi, RelayApi, AdminApi, IssuerApi, LoginApi, SessionApi, AccountApi)
   .middleware(Refusals) {}

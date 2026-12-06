@@ -99,7 +99,7 @@ const member = Effect.gen(function* () {
 });
 
 describe("trusted, for another Minekube network's tokens", () => {
-  const networkA = issuerOf("https://registry.example", "a");
+  const networkA = issuerOf("https://api.example", "a");
 
   it("refuses a member that signs as another member", () =>
     run(Effect.gen(function* () {
@@ -139,14 +139,14 @@ describe("trusted, for another Minekube network's tokens", () => {
       expect(trusted.subject).toBe("service-1");
     })));
 
-  it("keeps a network's rule only as its registry writes the issuer, and with its keys from there", () => {
+  it("keeps a network's rule only as its API writes the issuer, and with its keys from there", () => {
     const network = (issuer: string, extra: Partial<TrustRule> = {}): TrustRule => ({ kind: "network", issuer, audience: "beta", subject: "x", match: "exact", ...extra });
     expect(Identity.invalidRule(network(networkA))).toBeUndefined();
     expect(Identity.invalidRule(network("http://localhost:4776/n/dev"))).toBeUndefined();
-    for (const variant of [`${networkA}/`, "https://registry.example/N/a", "https://registry.example/n/%61", "https://registry.example/prefix/n/a", "https://registry.example//n/a", "https://REGISTRY.example/n/a", "https://registry.example:443/n/a", "http://registry.example/n/a", `${networkA}?x`]) {
+    for (const variant of [`${networkA}/`, "https://api.example/N/a", "https://api.example/n/%61", "https://api.example/prefix/n/a", "https://api.example//n/a", "https://API.example/n/a", "https://api.example:443/n/a", "http://api.example/n/a", `${networkA}?x`]) {
       expect(`${variant}: ${Identity.invalidRule(network(variant)) === undefined ? "kept" : "refused"}`).toBe(`${variant}: refused`);
     }
-    expect(Identity.invalidRule(network(networkA, { jwks: { keys: [] } }))).toContain("from its registry");
+    expect(Identity.invalidRule(network(networkA, { jwks: { keys: [] } }))).toContain("from its API");
     // Any other issuer's rule is kept as given.
     const plain = (issuer: string): TrustRule => ({ issuer, audience: "minekube", subject: "x", match: "exact", jwks: { keys: [] } });
     expect(Identity.invalidRule(plain("https://issuer.example/tenants/a"))).toBeUndefined();
@@ -154,12 +154,12 @@ describe("trusted, for another Minekube network's tokens", () => {
     expect(Identity.invalidRule(plain("https://token.actions.githubusercontent.com"))).toBeUndefined();
     // Except one whose path ends in /n/<name>, in any spelling, on any host: written without the kind, a network's
     // rule would take any member's token for any subject.
-    for (const issuer of [networkA, `${networkA}/`, "https://registry.example/N/a", "https://registry.example/n/%61", "https://registry.example//n/a", "https://registry.example/prefix/n/a", "https://issuer.example/n/a/", "http://localhost:4776/n/dev"]) {
+    for (const issuer of [networkA, `${networkA}/`, "https://api.example/N/a", "https://api.example/n/%61", "https://api.example//n/a", "https://api.example/prefix/n/a", "https://issuer.example/n/a/", "http://localhost:4776/n/dev"]) {
       expect(`${issuer}: ${Identity.invalidRule(plain(issuer)) ?? "kept"}`).toContain("--network-issuer");
     }
   });
 
-  it("knows a network's issuer by its path under the registry", () => {
+  it("knows a network's issuer by its path under the API", () => {
     expect(isNetworkIssuer(networkA)).toBe(true);
     expect(isNetworkIssuer("http://localhost:4776/n/dev")).toBe(true);
     expect(isNetworkIssuer(issuer)).toBe(false);
@@ -177,7 +177,7 @@ describe("a network's key set", () => {
       if (raw._tag !== "Success") throw new Error("not base64url");
       const id = Array.join(Array.map(Array.fromIterable(raw.success), (byte) => String.padStart(byte.toString(16), 2, "0")), "");
       const key = yield* Jwk.importPrivate(pair.privateKey, "EdDSA");
-      const networkIssuer = issuerOf("https://registry.example", "dev");
+      const networkIssuer = issuerOf("https://api.example", "dev");
       const token = yield* Jwt.sign(Claims, { iss: networkIssuer, sub: id, aud: "my-api", exp: now() + 60 }, key, { kid: id });
 
       const keySet = yield* Schema.decodeEffect(Jwks.KeySet)({ keys: [Identity.memberKey(id)] });
@@ -189,10 +189,10 @@ describe("a network's key set", () => {
     })));
 
   it("describes the issuer like a Kubernetes cluster does", () => {
-    const issuerUrl = issuerOf("https://registry.example", "dev");
+    const issuerUrl = issuerOf("https://api.example", "dev");
     expect(Identity.discovery(issuerUrl)).toEqual({
-      issuer: "https://registry.example/n/dev",
-      jwks_uri: "https://registry.example/n/dev/jwks",
+      issuer: "https://api.example/n/dev",
+      jwks_uri: "https://api.example/n/dev/jwks",
       response_types_supported: ["id_token"],
       subject_types_supported: ["public"],
       id_token_signing_alg_values_supported: ["EdDSA"],

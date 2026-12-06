@@ -19,7 +19,7 @@ A version is an immutable set of [bundles](/games/concepts/bundle), each for a p
 A deployment points a [label selector](/guide/networks/labels) of the network at a version, such as `game=arena` at the newest build of your arena game.
 
 - **Every matching server runs it.** Each server gets the bundles of every deployment whose selector matches its labels, for its own platform. Where two deployments have a bundle of the same name, the newer deployment wins.
-- **It is desired state, not a push.** The registry works out what each server should run, and the server's connector installs it. A server that starts later, or reconnects after a while, gets the current bundles by itself, with nothing to catch up on.
+- **It is desired state, not a push.** The Minekube API works out what each server should run, and the server's connector installs it. A server that starts later, or reconnects after a while, gets the current bundles by itself, with nothing to catch up on.
 - **Many deployments side by side.** A network can run `channel=canary` on one version and everything else on another. A canary is a label, not a special feature.
 - **Rolling back is deploying an earlier version** to the same selector. Ending a deployment leaves each server with what other deployments give it, and the version stays available.
 

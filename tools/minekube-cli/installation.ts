@@ -63,7 +63,7 @@ export class NeedsCheckout extends Schema.TaggedError<NeedsCheckout, { readonly 
   }
 }
 
-/** The checkout this CLI runs from, for what only a checkout has (`what`: the relay, the registry). */
+/** The checkout this CLI runs from, for what only a checkout has (`what`: the relay, the API). */
 export const checkout = (what: string) =>
   Effect.flatMap(installation, (current) =>
     current._tag === "Checkout" ? Effect.succeed(current.root) : Effect.fail(NeedsCheckout.make({ what, build: current.manifest.build })));

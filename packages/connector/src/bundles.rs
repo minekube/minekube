@@ -1,5 +1,5 @@
-//! Bundles the registry assigns this instance (`Bundles` on the control channel, from `mk deploy`): fetched from
-//! the registry by digest, checked against it, and written into the folder the platform's runtime loads bundles
+//! Bundles the API assigns this instance (`Bundles` on the control channel, from `mk deploy`): fetched from
+//! the API by digest, checked against it, and written into the folder the platform's runtime loads bundles
 //! from, which swaps each one in as it does for `mk dev`. The connector removes only bundles it wrote itself.
 
 use std::{
@@ -13,12 +13,12 @@ use connect_wire::registry::Bundle;
 use tokio::sync::watch;
 use tracing::{info, warn};
 
-use crate::registry::InstanceClient;
+use crate::api::InstanceClient;
 
 /// The file that lists the bundles the connector wrote, by name.
 const PUBLISHED: &str = ".minekube-published.json";
 
-/// The SHA-256 of `bytes`, hex, as the registry addresses bundles.
+/// The SHA-256 of `bytes`, hex, as the API addresses bundles.
 pub fn digest(bytes: &[u8]) -> String {
     ring::digest::digest(&ring::digest::SHA256, bytes)
         .as_ref()
@@ -30,12 +30,12 @@ pub fn digest(bytes: &[u8]) -> String {
 /// Keeps `directory` at the latest bundles `wanted` holds, for as long as the connector runs, on a platform at
 /// `running` (its version, as the registry's `minekube.com/version` label has it). A failed attempt is tried again
 /// with backoff, unless newer bundles come first.
-pub async fn run(registry: InstanceClient, directory: PathBuf, running: String, mut wanted: watch::Receiver<Option<Vec<Bundle>>>) {
+pub async fn run(api: InstanceClient, directory: PathBuf, running: String, mut wanted: watch::Receiver<Option<Vec<Bundle>>>) {
     while wanted.changed().await.is_ok() {
         let mut backoff = Duration::from_secs(1);
         loop {
             let Some(bundles) = wanted.borrow_and_update().clone() else { break };
-            match sync(&registry, &directory, &running, &bundles).await {
+            match sync(&api, &directory, &running, &bundles).await {
                 Ok(()) => break,
                 Err(error) => warn!("installing the network's bundles failed, again in {}s: {error:#}", backoff.as_secs()),
             }
@@ -59,7 +59,7 @@ pub fn other_version<'a>(bundle: &'a Bundle, running: &str) -> Option<&'a str> {
 /// Each bundle counts as written the moment it is, so one that fails halfway leaves nothing behind for good.
 /// A bundle built for another version than the platform at `running` is installed too, with a warning: the
 /// platform's API rarely breaks between versions, and `mk deploy` warned about it before.
-pub async fn sync(registry: &InstanceClient, directory: &Path, running: &str, bundles: &[Bundle]) -> Result<()> {
+pub async fn sync(api: &InstanceClient, directory: &Path, running: &str, bundles: &[Bundle]) -> Result<()> {
     tokio::fs::create_dir_all(directory)
         .await
         .with_context(|| format!("creating {}", directory.display()))?;
@@ -83,9 +83,9 @@ pub async fn sync(registry: &InstanceClient, directory: &Path, running: &str, bu
             }
             _ => {}
         }
-        let bytes = registry.bundle(wanted).await?;
+        let bytes = api.bundle(wanted).await?;
         if digest(&bytes) != wanted {
-            bail!("the registry sent {name} with another digest than {wanted}");
+            bail!("the API sent {name} with another digest than {wanted}");
         }
         if written.insert(name.to_string()) {
             write(directory, PUBLISHED, &serde_json::to_vec(&written)?).await?;
@@ -137,8 +137,8 @@ mod tests {
 
     use super::*;
 
-    /// A registry that answers every request with `body`, counting them.
-    async fn registry(body: &'static [u8]) -> (InstanceClient, Arc<AtomicUsize>) {
+    /// An API that answers every request with `body`, counting them.
+    async fn api(body: &'static [u8]) -> (InstanceClient, Arc<AtomicUsize>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}/", listener.local_addr().unwrap()).parse().unwrap();
         let requests = Arc::new(AtomicUsize::new(0));
@@ -203,17 +203,17 @@ mod tests {
     #[tokio::test]
     async fn installs_once_and_removes_only_what_it_wrote() {
         const SOURCE: &[u8] = b"export default 1";
-        let (registry, requests) = registry(SOURCE).await;
+        let (api, requests) = api(SOURCE).await;
         let directory = folder("sync");
         std::fs::write(directory.join("own.js"), "mine").unwrap();
         let wanted = [bundle("bedwars", &digest(SOURCE))];
 
-        sync(&registry, &directory, RUNNING, &wanted).await.unwrap();
+        sync(&api, &directory, RUNNING, &wanted).await.unwrap();
         assert_eq!(std::fs::read(directory.join("bedwars.js")).unwrap(), SOURCE);
-        sync(&registry, &directory, RUNNING, &wanted).await.unwrap();
+        sync(&api, &directory, RUNNING, &wanted).await.unwrap();
         assert_eq!(requests.load(Ordering::SeqCst), 1, "an installed bundle is not fetched again");
 
-        sync(&registry, &directory, RUNNING, &[]).await.unwrap();
+        sync(&api, &directory, RUNNING, &[]).await.unwrap();
         assert!(!directory.join("bedwars.js").exists());
         assert_eq!(std::fs::read_to_string(directory.join("own.js")).unwrap(), "mine");
         std::fs::remove_dir_all(&directory).unwrap();
@@ -222,13 +222,13 @@ mod tests {
     #[tokio::test]
     async fn leaves_a_file_of_the_same_name_it_did_not_write() {
         const SOURCE: &[u8] = b"export default 1";
-        let (registry, requests) = registry(SOURCE).await;
+        let (api, requests) = api(SOURCE).await;
         let directory = folder("foreign");
         std::fs::write(directory.join("bedwars.js"), "mk dev's").unwrap();
         std::fs::write(directory.join("lobby.js"), SOURCE).unwrap();
 
         sync(
-            &registry,
+            &api,
             &directory,
             RUNNING,
             &[bundle("bedwars", &digest(SOURCE)), bundle("lobby", &digest(SOURCE))],
@@ -238,7 +238,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(directory.join("bedwars.js")).unwrap(), "mk dev's");
         assert_eq!(requests.load(Ordering::SeqCst), 0);
 
-        sync(&registry, &directory, RUNNING, &[]).await.unwrap();
+        sync(&api, &directory, RUNNING, &[]).await.unwrap();
         assert!(
             directory.join("bedwars.js").exists() && directory.join("lobby.js").exists(),
             "neither was the connector's"
@@ -249,10 +249,10 @@ mod tests {
     #[tokio::test]
     async fn remembers_what_it_wrote_when_a_later_bundle_fails() {
         const SOURCE: &[u8] = b"export default 1";
-        let (registry, _) = registry(SOURCE).await;
+        let (api, _) = api(SOURCE).await;
         let directory = folder("partial");
         let error = sync(
-            &registry,
+            &api,
             &directory,
             RUNNING,
             &[bundle("arena", &digest(SOURCE)), bundle("bedwars", &digest(b"other"))],
@@ -261,16 +261,16 @@ mod tests {
         assert!(error.is_err());
         assert!(directory.join("arena.js").exists());
 
-        sync(&registry, &directory, RUNNING, &[]).await.unwrap();
+        sync(&api, &directory, RUNNING, &[]).await.unwrap();
         assert!(!directory.join("arena.js").exists(), "a bundle written before the failure is removed later");
         std::fs::remove_dir_all(&directory).unwrap();
     }
 
     #[tokio::test]
     async fn refuses_a_bundle_that_is_not_what_was_assigned() {
-        let (registry, _) = registry(b"something else").await;
+        let (api, _) = api(b"something else").await;
         let directory = folder("refuse");
-        let error = sync(&registry, &directory, RUNNING, &[bundle("bedwars", &digest(b"export default 1"))])
+        let error = sync(&api, &directory, RUNNING, &[bundle("bedwars", &digest(b"export default 1"))])
             .await
             .unwrap_err();
         assert!(error.to_string().contains("another digest"), "{error:#}");

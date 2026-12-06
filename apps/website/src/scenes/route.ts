@@ -1,6 +1,6 @@
 // Routed by labels (SCRIPT.md, scene 4): the dev network of `mk server --network`, with the template's lobby
 // bundle. The chat lines are the lobby bundle's own (template proxy/Lobby.ts, checked by the lobby
-// example's end-to-end test), and `mk instances` prints its columns as tools/minekube-cli/registry.ts does.
+// example's end-to-end test), and `mk instances` prints its columns as tools/minekube-cli/minekube-api.ts does.
 
 export const route = {
   player: 'sam',

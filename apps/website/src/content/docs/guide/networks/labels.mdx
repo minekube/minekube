@@ -73,7 +73,7 @@ Velocity keeps its server names: `/server arena` still works, and so do your pro
 ```json title="velocity/plugins/minekube/connector.json"
 {
   "relays": ["http://127.0.0.1:3340"],
-  "directory": { "registry": "http://localhost:4776" },
+  "directory": { "api": "http://localhost:4776" },
   "labels": { "minekube.com/entry": "true" },
   "servers": { "lobby": "stage=lobby", "arena": "game=arena" }
 }
@@ -84,7 +84,7 @@ and each Paper server's `plugins/Minekube/connector.json`, here the lobby's:
 ```json title="lobby/plugins/Minekube/connector.json"
 {
   "relays": ["http://127.0.0.1:3340"],
-  "directory": { "registry": "http://localhost:4776" },
+  "directory": { "api": "http://localhost:4776" },
   "labels": { "stage": "lobby" }
 }
 ```
@@ -114,4 +114,4 @@ An instance whose key belongs to no network logs a code of 8 characters, valid f
 mk claim ABCD2345 --network dev
 ```
 
-`mk server --network` adds its own instances to the `dev` network without a code. `mk claim` and `mk instances` talk to the registry at `MINEKUBE_REGISTRY`, or `--registry`, by default the local one that `mk registry` and `mk server --network` run on `http://localhost:4776`, with the token in `MINEKUBE_DEV_TOKEN`.
+`mk server --network` adds its own instances to the `dev` network without a code. `mk claim` and `mk instances` talk to the Minekube API at `MINEKUBE_API`, or `--api`, by default the local one that `mk api` and `mk server --network` run on `http://localhost:4776`, with the token in `MINEKUBE_DEV_TOKEN`.

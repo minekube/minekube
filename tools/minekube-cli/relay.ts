@@ -4,7 +4,7 @@ import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { checkout, home, slotDefault } from "./installation.ts";
 import { relayTokenFile } from "./operator.ts";
-import { registryFlag } from "./registry.ts";
+import { apiFlag } from "./minekube-api.ts";
 
 class RelayBuildFailed extends Schema.TaggedError<RelayBuildFailed, { readonly brand: unique symbol }>()("RelayBuildFailed", { exitCode: Schema.Int }) {
   override get message() {
@@ -21,7 +21,7 @@ export const irohRelayOf = Effect.map(devAddresses, ({ irohRelay }) => {
 export interface RelayOptions {
   /** Where Java players connect. */
   readonly listen: string;
-  readonly registry: string;
+  readonly api: string;
   /** Development: hosts that name no network (`localhost`, IPs) go to this network's entry. */
   readonly defaultNetwork: Option.Option<string>;
 }
@@ -41,19 +41,19 @@ export const buildRelay = Effect.gen(function* () {
 
 /**
  * The relay's arguments and environment. It keeps its key in its working directory `directory`, and finds a relay
- * token for the registry there, which `mk` renews while the scope is open.
+ * token for the API there, which `mk` renews while the scope is open.
  */
 export const relayCommandLine = Effect.fn("relayCommandLine")(function* (options: RelayOptions, directory: string) {
   const path = yield* Path.Path;
-  yield* relayTokenFile(path.join(directory, "registry.token"), options.registry);
+  yield* relayTokenFile(path.join(directory, "api.token"), options.api);
   const irohRelay = yield* irohRelayOf;
   const args = [
     "--listen", options.listen,
     "--relay-listen", irohRelay.listen,
     "--relay-url", irohRelay.url,
     "--key", "relay.key",
-    "--registry", options.registry,
-    "--registry-token-file", "registry.token",
+    "--api", options.api,
+    "--api-token-file", "api.token",
     ...Option.match(options.defaultNetwork, { onNone: () => [], onSome: (network) => ["--default-network", network] }),
   ];
   return { args, env: {} };
@@ -64,12 +64,12 @@ export const relayCommand = Command.make("relay", {
     Flag.withDefault(slotDefault(({ relay }) => `127.0.0.1:${relay}`)),
     Flag.withDescription(`Where Java players connect. Defaults to 127.0.0.1:${defaults.relay}, moved by MINEKUBE_DEV_SLOT.`),
   ),
-  registry: registryFlag.pipe(Flag.withDescription("The registry's URL; or MINEKUBE_REGISTRY. Start the local one with `mk registry`.")),
+  api: apiFlag.pipe(Flag.withDescription("The Minekube API's URL; or MINEKUBE_API. Start the local one with `mk api`.")),
   defaultNetwork: Flag.String("default-network").pipe(
     Flag.optional,
     Flag.withDescription("Development: players who type a host that names no network (localhost, an IP) join this network."),
   ),
-}, ({ listen, registry, defaultNetwork }) =>
+}, ({ listen, api, defaultNetwork }) =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -77,9 +77,9 @@ export const relayCommand = Command.make("relay", {
     const directory = path.join(base, "relay");
     const binary = yield* buildRelay;
     yield* (yield* FileSystem.FileSystem).makeDirectory(directory, { recursive: true });
-    const { args, env } = yield* relayCommandLine({ listen, registry, defaultNetwork }, directory);
+    const { args, env } = yield* relayCommandLine({ listen, api, defaultNetwork }, directory);
     yield* spawner.exitCode(ChildProcess.make(binary, args, { cwd: directory, env, extendEnv: true, stdin: "inherit", stdout: "inherit", stderr: "inherit" }));
   }).pipe(Effect.scoped)
 ).pipe(Command.withDescription(
-  "Run a Minekube relay locally: Java players connect to it, and it passes them to the instances the registry names over iroh. Against the local registry, whose relay tokens mk makes.",
+  "Run a Minekube relay locally: Java players connect to it, and it passes them to the instances the registry names over iroh. Against the local API, whose relay tokens mk makes.",
 ));

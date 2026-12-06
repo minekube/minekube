@@ -8,7 +8,7 @@ import { FetchHttpClient } from "effect/http";
 import { command } from "./commands.ts";
 import { installation } from "./installation.ts";
 
-/** A failure `mk` expects, such as a refusal from the registry, already told as one line. */
+/** A failure `mk` expects, such as a refusal from the API, already told as one line. */
 class Told extends Schema.TaggedError<Told, { readonly brand: unique symbol }>()("Told", {}) {
   readonly [Runtime.errorReported] = false;
 }

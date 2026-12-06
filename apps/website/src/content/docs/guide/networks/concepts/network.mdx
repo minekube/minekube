@@ -14,7 +14,7 @@ The network is the unit everything else in Connect hangs on. The registry stores
 
 ## What a network is
 
-- **A name.** Lowercase letters, digits and hyphens, unique in the registry. Players join `<name>.g.minekube.net` in production; during the preview, the registry and relay run on staging, and players join `<name>.staging.minekube.net`.
+- **A name.** Lowercase letters, digits and hyphens, unique in the registry. Players join `<name>.g.minekube.net` in production; during the preview, the Minekube API and relay run on staging, and players join `<name>.staging.minekube.net`.
 - **An owner.** The Minecraft account that created the network. See [Accounts](/guide/networks/concepts/account).
 - **Members.** Each member is an [instance](/guide/networks/concepts/instance): a server or proxy, identified by a key it made itself.
 - **Entry instances.** The members labelled `minekube.com/entry=true`, where players land when they type the network's address.
@@ -35,7 +35,7 @@ The account that creates a network owns it. A Minekube account is a Minecraft: J
 
 - **The owner manages the network:** it lets servers in, keeps trust rules, lists the members and deploys code to them.
 - **A network has one owner.** There are no other roles today.
-- **Some names are kept.** Names that Minekube's own hosts use, such as `play`, `registry` and `relay`, cannot be taken by an account.
+- **Some names are kept.** Names that Minekube's own hosts use, such as `play` and `relay`, and names such as `api`, cannot be taken by an account.
 
 ## Members join with consent
 
@@ -80,12 +80,12 @@ The bundles are stored by their hash, and only members of the network can fetch 
 
 ## Every network is an OpenID Connect issuer
 
-A member's identity should be checkable outside Minekube, with standard tools and without asking Minekube. So the registry hosts every network as an [OpenID Connect](https://openid.net/connect/) issuer at `https://<registry>/n/<network>`:
+A member's identity should be checkable outside Minekube, with standard tools and without asking Minekube. So the Minekube API hosts every network as an [OpenID Connect](https://openid.net/connect/) issuer at `https://<api>/n/<network>`:
 
 - **Its key set lists the members' public keys,** each with its instance ID as `kid`. A token that a member signs with its own key can be checked by anyone with a JWT library, for as long as the member belongs to the network.
 - **It trusts other issuers in return.** A trust rule lets a server join with the token its environment already gives it, such as a Kubernetes service account token.
 
-[Connector, relay and registry](/guide/networks/connectivity#every-network-is-an-openid-connect-issuer) describes the issuer in detail.
+[Connector, relay and API](/guide/networks/connectivity#every-network-is-an-openid-connect-issuer) describes the issuer in detail.
 
 ## Network shapes
 
@@ -187,7 +187,7 @@ The word means different things in different places. On this site, "network" alo
 | **A Velocity network** | A Velocity proxy and its backend servers, the classic Minecraft setup. Inside a Minekube network it is one shape: the proxy is a member and the entry, and it finds the other members by label. |
 | **A Connect endpoint** | Today's Connect: one server's public address, `<endpoint>.play.minekube.net`, from the Connect plugin or Gate. See [Connect](/guide/). An endpoint is not a Minekube network. |
 
-The dev network that `mk server --network` runs on your machine is a Minekube network named `dev`, with a local registry and relay, and Velocity in front of two Paper servers. See [Run the dev network](/games/local-development/dev-network).
+The dev network that `mk server --network` runs on your machine is a Minekube network named `dev`, with a local Minekube API and relay, and Velocity in front of two Paper servers. See [Run the dev network](/games/local-development/dev-network).
 
 ## Built and planned
 

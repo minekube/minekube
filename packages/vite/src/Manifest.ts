@@ -19,7 +19,7 @@ export const BuiltBundle = Schema.Struct({
   version: Schema.optionalKey(PlatformVersion),
   /** The bundle's file, relative to the manifest. */
   file: Schema.String,
-  /** The SHA-256 of the file, hex: the digest the registry stores it under. */
+  /** The SHA-256 of the file, hex: the digest the API stores it under. */
   sha256: BundleDigest,
   bytes: Schema.Int,
 }).annotate({ identifier: "BuiltBundle" });
@@ -33,7 +33,7 @@ export type Manifest = typeof Manifest.Type;
 
 const ManifestJson = Schema.fromJsonString(Manifest, { space: 2 });
 
-/** The SHA-256 of `bytes`, hex, as the registry digests a bundle. */
+/** The SHA-256 of `bytes`, hex, as the API digests a bundle. */
 export const sha256 = (bytes: Uint8Array) => Effect.flatMap(Digest.Digest, (digest) => digest.digestHex(Digest.sha256, bytes));
 
 /** Describes the bundle `name` built into `file` (relative to `directory`). */

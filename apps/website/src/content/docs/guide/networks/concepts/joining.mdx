@@ -51,7 +51,7 @@ The code is the server's consent: it appears only in the server's own log, so on
 
 ## Your dev server and the dev network
 
-`mk server --join` makes an invite for your dev server and uses it, so playing your game with friends takes one flag. The dev network that `mk server --network` runs on your machine is different: there, `mk` runs the registry itself and puts its own servers into the network directly, as the registry's admin. Only an admin of a registry can add a key without the server's consent.
+`mk server --join` makes an invite for your dev server and uses it, so playing your game with friends takes one flag. The dev network that `mk server --network` runs on your machine is different: there, `mk` runs the Minekube API itself and puts its own servers into the network directly, as the API's admin. Only an admin of the API can add a key without the server's consent.
 
 ## Moving and leaving
 
@@ -60,5 +60,5 @@ A key belongs to one network at a time. When a member joins another network, the
 ## Related
 
 - [Let servers in](/guide/networks/let-servers-in): each way in, step by step.
-- [Connector, relay and registry](/guide/networks/connectivity#every-network-is-an-openid-connect-issuer): how the registry checks a token.
+- [Connector, relay and API](/guide/networks/connectivity#every-network-is-an-openid-connect-issuer): how the registry checks a token.
 - [Limits](/games/platform/limits#networks-in-the-minekube-plugin): how long invites and claim codes last.

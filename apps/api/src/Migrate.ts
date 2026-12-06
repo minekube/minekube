@@ -3,9 +3,9 @@
  * starts, before it serves a call, and marks its storage (`storage`), so it runs once. Every server re-joins after it:
  * no old membership or pointer carries over.
  *
- * Remove it, and its calls in `Registry.ts`, once the staging registry has run it: the `Directory`, and every `Network`
+ * Remove it, and its calls in `Api.ts`, once the staging API has run it: the `Directory`, and every `Network`
  * object on staging woken once since the deploy (each network `mk instances --network <name>` lists, or any call to
- * it, wakes it). Only staging holds records from before; a self-hosted registry starts from this code.
+ * it, wakes it). Only staging holds records from before; a self-hosted API starts from this code.
  */
 import { Array, Effect } from "effect";
 

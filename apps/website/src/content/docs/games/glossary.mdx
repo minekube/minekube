@@ -22,7 +22,7 @@ A game's rules as an Effect UI component: a Model, the messages it handles, and 
 
 ## Connector
 
-The part of the Minekube plugin that connects a server to its network through relays, with no open port. It starts when `connector.json` exists. See [Connector, relay and registry](/guide/networks/connectivity).
+The part of the Minekube plugin that connects a server to its network through relays, with no open port. It starts when `connector.json` exists. See [Connector, relay and API](/guide/networks/connectivity).
 
 ## Deployment
 
@@ -30,7 +30,7 @@ A label selector of a network pointed at a version. Every server whose labels ma
 
 ## Dev network
 
-Velocity in front of two Paper servers on your machine, with a local registry and relay, started by `mk server --network`. See [Run the dev network](/games/local-development/dev-network).
+Velocity in front of two Paper servers on your machine, with a local Minekube API and relay, started by `mk server --network`. See [Run the dev network](/games/local-development/dev-network).
 
 ## Dev server
 
@@ -47,6 +47,10 @@ An expression that picks servers by their labels, as in Kubernetes, such as `sta
 ## Live swap
 
 Replacing the running revision of a game with a new one while players stay connected. See [Live swap](/games/local-development/live-swap).
+
+## Minekube API
+
+The one HTTP API for every network: its registry, accounts, versions and deployments, and every network as an OpenID Connect issuer. Minekube runs it at `api.minekube.com`; `mk api` runs one on your machine. See [The Minekube API](/guide/networks/concepts/api).
 
 ## Minekube Cloud
 
@@ -70,11 +74,11 @@ The message log of one revision's session: every message, Model change and Comma
 
 ## Registry
 
-The service that knows which key belongs to which network, each server's labels, and the versions each network runs. `mk registry` runs one on your machine. See [Connector, relay and registry](/guide/networks/connectivity).
+The part of the Minekube API that knows which key belongs to which network and each server's labels and status. See [The Minekube API](/guide/networks/concepts/api).
 
 ## Relay
 
-The service players connect to. It reads the hostname a player typed and passes the connection to a server of that network. See [Connector, relay and registry](/guide/networks/connectivity).
+The service players connect to. It reads the hostname a player typed and passes the connection to a server of that network. See [Connector, relay and API](/guide/networks/connectivity).
 
 ## Revision
 

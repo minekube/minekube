@@ -1,6 +1,6 @@
-import { registryOf, supportedForDev } from "@minekube/vite/Config";
+import { apiOf, supportedForDev } from "@minekube/vite/Config";
 import { writeRelease } from "@minekube/vite/Install";
-import { type DevAddresses, defaults as defaultAddresses, devAddresses, localRegistry as slotRegistry } from "@minekube/vite/DevSlot";
+import { type DevAddresses, defaults as defaultAddresses, devAddresses, localApi as slotApi } from "@minekube/vite/DevSlot";
 import { Array, Config, Console, Effect, FileSystem, Option, Path, Record, Schema, String } from "effect";
 import { Command, Flag } from "effect/cli";
 import { Digest, SecureRandom } from "effect/crypto";
@@ -11,7 +11,7 @@ import { checkout, javaExecutable, runtimeJar, versions } from "./installation.t
 import { download, type Pinned, resolve } from "./platforms.ts";
 import { devtools } from "./devtools.ts";
 import * as Project from "./project.ts";
-import { admit, api, instanceId, localRegistry, refused, spawnLogged } from "./registry.ts";
+import { admit, instanceId, localApi, managerClient, refused, spawnLogged } from "./minekube-api.ts";
 import { buildRelay, irohRelayOf, relayCommandLine } from "./relay.ts";
 import { updateVelocityConfig, velocityConfig } from "./velocity.ts";
 
@@ -179,8 +179,8 @@ const networkOf = (addresses: DevAddresses) => ({
     { name: "lobby", ...addresses.network.lobby, labels: { stage: "lobby" } },
     { name: "arena", ...addresses.network.arena, labels: { game: "arena" } },
   ],
-  /** The local registry it uses, and the devtools its recordings go to. */
-  registryPort: addresses.registry,
+  /** The local API it uses, and the devtools its recordings go to. */
+  apiPort: addresses.api,
   devtoolsPort: addresses.devtools,
 } as const);
 
@@ -196,7 +196,7 @@ const runNetwork = Effect.fn("runNetwork")(function* (javaFlag: Option.Option<st
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  // The relay and the registry are built from the checkout; a release does not carry them yet.
+  // The relay and the API are built from the checkout; a release does not carry them yet.
   const network = yield* devNetwork;
   yield* checkout("The dev network (`mk server --network`)");
   const java = yield* javaExecutable(javaFlag);
@@ -221,20 +221,20 @@ const runNetwork = Effect.fn("runNetwork")(function* (javaFlag: Option.Option<st
     yield* fs.writeFileString(configFile, velocityConfig({ ...settings, servers: network.servers, secretFile: "forwarding.secret" }));
   }
 
-  // The registry, then the relay, which announces itself there; then each instance's key, put into the network.
-  const registry = yield* localRegistry(path.join(root, "registry.log"), network.registryPort);
+  // The API, then the relay, which announces itself there; then each instance's key, put into the network.
+  const api = yield* localApi(path.join(root, "api.log"), network.apiPort);
   const irohRelay = yield* irohRelayOf;
   const relayBinary = yield* buildRelay;
   const relayDirectory = path.join(root, "relay");
   yield* fs.makeDirectory(relayDirectory, { recursive: true });
-  const relay = yield* relayCommandLine({ listen: `127.0.0.1:${network.proxy.port}`, registry, defaultNetwork: Option.some(network.name) }, relayDirectory);
+  const relay = yield* relayCommandLine({ listen: `127.0.0.1:${network.proxy.port}`, api, defaultNetwork: Option.some(network.name) }, relayDirectory);
   yield* Console.log(`Starting the relay on 127.0.0.1:${network.proxy.port}; log in ${path.join(relayDirectory, "relay.log")}`);
   yield* spawnLogged("The relay", ChildProcess.make(relayBinary, relay.args, { cwd: relayDirectory, env: relay.env, extendEnv: true }), path.join(relayDirectory, "relay.log"));
   const connect = Effect.fn("connect")(function* (plugin: string, config: { readonly labels: Labels; readonly servers?: Labels }) {
     yield* fs.makeDirectory(plugin, { recursive: true });
     const id = yield* instanceId(path.join(plugin, "instance.key"));
-    yield* admit(registry, id, network.name);
-    const json = yield* Schema.encodeEffect(PrettyJson)({ relays: [irohRelay.url], directory: { registry }, ...config });
+    yield* admit(api, id, network.name);
+    const json = yield* Schema.encodeEffect(PrettyJson)({ relays: [irohRelay.url], directory: { api }, ...config });
     yield* fs.writeFileString(path.join(plugin, "connector.json"), `${json}\n`);
   });
   yield* connect(path.join(proxy, "plugins/minekube"), {
@@ -272,18 +272,12 @@ const runNetwork = Effect.fn("runNetwork")(function* (javaFlag: Option.Option<st
   }));
 });
 
-/** The domain networks of `registry` are reached under: `<domain>` for `registry.<domain>`. */
-const domainOf = (registry: string) => {
-  const host = new URL(registry).hostname;
-  return String.startsWith(host, "registry.") ? String.slice(host, "registry.".length) : undefined;
-};
-
 /**
  * Makes the dev server in `directory` public in `network`, or private again without one. Public: its key is put into
  * the network (as its owner, `mk login`), its connector dials out to the relay, and it runs in online mode, as anyone
  * can reach it. Private: no connector, offline mode, `localhost` only. Returns the address players join at.
  */
-const publish = Effect.fn("publish")(function* (directory: string, network: Option.Option<string>, registry: string, relay: Option.Option<string>) {
+const publish = Effect.fn("publish")(function* (directory: string, network: Option.Option<string>, api: string, relay: Option.Option<string>) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const plugin = path.join(directory, "plugins/Minekube");
@@ -302,22 +296,23 @@ const publish = Effect.fn("publish")(function* (directory: string, network: Opti
     yield* online(false);
     return undefined;
   }
-  const domain = domainOf(registry);
-  const relayUrl = Option.isSome(relay) ? relay.value : domain === undefined ? (yield* irohRelayOf).url : `https://relay.${domain}/`;
-  // An invite, as for any server: an owner cannot put a key into a network by itself.
-  const client = yield* api(registry);
+  // An invite, as for any server: an owner cannot put a key into a network by itself. The API answers with it where
+  // players join the network and which relays it knows; without any, the server dials the local relay.
+  const client = yield* managerClient(api);
   const invite = yield* refused(client.admin.invite({ payload: { network: network.value } }));
+  const known = Option.orElse(relay, () => Array.head(invite.relays));
+  const relayUrl = Option.isSome(known) ? known.value : (yield* irohRelayOf).url;
   yield* fs.makeDirectory(plugin, { recursive: true });
   yield* fs.writeFileString(inviteFile, invite.token, { mode: 0o600 });
   const connector = yield* Schema.encodeEffect(PrettyJson)({
     relays: [relayUrl],
-    directory: { registry },
+    directory: { api },
     join: { network: network.value, token: inviteFile },
     labels: { "minekube.com/entry": "true" },
   });
   yield* fs.writeFileString(connectorFile, `${connector}\n`);
   yield* online(true);
-  return domain === undefined ? `${network.value} (through the relay at ${relayUrl})` : `${network.value}.${domain}`;
+  return Option.isSome(known) ? invite.address : `${network.value} (through the relay at ${relayUrl})`;
 });
 
 /** The first dev slot's ports, for the help. */
@@ -334,29 +329,29 @@ export const serverCommand = Command.make("server", {
   network: Flag.Boolean("network").pipe(Flag.withDefault(false), Flag.withDescription(
     `Run the dev network in the Minekube home's network directory instead (from a Minekube checkout only, for now): players join the relay on port ${defaults.proxy.port}, which passes them over iroh to Velocity ` +
       `with the Minekube plugin, in front of ${Array.join(Array.map(defaults.servers, ({ name, port }) => `${name} (${port})`), " and ")}, Paper servers ` +
-      "that only accept players through it (modern forwarding). Everything listens on loopback only; the registry runs in workerd (`mk registry`). MINEKUBE_DEV_SLOT moves every port.",
+      "that only accept players through it (modern forwarding). Everything listens on loopback only; the API runs in workerd (`mk api`). MINEKUBE_DEV_SLOT moves every port.",
   )),
   join: Flag.String("join").pipe(Flag.optional, Flag.withDescription(
     "Make the dev server public in a network you own (mk login, mk network create): players join <network>.<domain> through the network's relay, without an open port. " +
       "It runs in online mode then, as anyone can reach it. Defaults to dev.join in the vite.config.ts of the current directory; without either the server is private again.",
   )),
-  registry: Flag.String("registry").pipe(
-    Flag.withFallbackConfig(Config.String("MINEKUBE_REGISTRY")),
+  api: Flag.String("api").pipe(
+    Flag.withFallbackConfig(Config.String("MINEKUBE_API")),
     Flag.optional,
-    Flag.withDescription("The registry's URL for --join; or MINEKUBE_REGISTRY. Defaults to the registry the current directory's vite.config.ts names, else the local one."),
+    Flag.withDescription("The Minekube API's URL for --join; or MINEKUBE_API. Defaults to the API the current directory's vite.config.ts names, else the local one."),
   ),
-  relay: Flag.String("relay").pipe(Flag.optional, Flag.withDescription("The relay's iroh URL for --join. Defaults to https://relay.<domain>/ for the registry registry.<domain>.")),
-}, ({ server, java: javaFlag, eula, network, join: joinFlag, registry: registryFlag, relay }) =>
+  relay: Flag.String("relay").pipe(Flag.optional, Flag.withDescription("The relay's iroh URL for --join. Defaults to the first relay the Minekube API knows, else the local one.")),
+}, ({ server, java: javaFlag, eula, network, join: joinFlag, api: apiFlag, relay }) =>
   Effect.gen(function* () {
     if (network) return yield* runNetwork(javaFlag, eula);
     const path = yield* Path.Path;
-    // A project here says where its dev server is public (dev.join) and at which registry, as --join and --registry do.
+    // A project here says where its dev server is public (dev.join) and at which API, as --join and --api do.
     const project = yield* Project.configIfAny(path.resolve("."));
     if (Option.isSome(project)) yield* supportedForDev(project.value);
     const join = Option.orElse(joinFlag, () => Option.flatMapNullishOr(project, (config) => config.dev?.join));
-    const registry = yield* Option.match(project, {
-      onNone: () => Option.match(registryFlag, { onNone: () => slotRegistry, onSome: Effect.succeed }),
-      onSome: registryOf(registryFlag),
+    const api = yield* Option.match(project, {
+      onNone: () => Option.match(apiFlag, { onNone: () => slotApi, onSome: Effect.succeed }),
+      onSome: apiOf(apiFlag),
     });
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const directory = server._tag === "Some" ? path.resolve(server.value) : yield* defaultServer;
@@ -365,7 +360,7 @@ export const serverCommand = Command.make("server", {
     const addresses = yield* devAddresses;
     const { port } = addresses.server;
     const jar = yield* preparePaper(directory, { ...addresses.server, motd: "Minekube Games dev server" }, runtime, eula);
-    const address = yield* publish(directory, join, registry, relay);
+    const address = yield* publish(directory, join, api, relay);
 
     yield* Effect.forkScoped(devtools(
       addresses.devtools,

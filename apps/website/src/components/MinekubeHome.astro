@@ -45,7 +45,7 @@ const steps = [
 
 const open = [
   {icon: 'network', title: 'Gate', text: 'Our open source Minecraft proxy, with Connect built in. Connect runs it as its edge network.', href: 'https://gate.minekube.com', label: 'gate.minekube.com'},
-  {starlight: 'github', title: 'GitHub', text: 'The Minekube plugin, the SDKs, the CLI, the registry and the relay, and the Connect plugins.', href: 'https://github.com/minekube', label: 'github.com/minekube'},
+  {starlight: 'github', title: 'GitHub', text: 'The Minekube plugin, the SDKs, the CLI, the Minekube API and the relay, and the Connect plugins.', href: 'https://github.com/minekube', label: 'github.com/minekube'},
   {starlight: 'discord', title: 'Discord', text: 'Ask questions, share what you build and talk to the team.', href: discordLink, label: 'Join the community'},
 ] as const
 
@@ -77,7 +77,7 @@ const connectAnchors = ['features-title', 'how-title', 'discover-title', 'words-
   <section class="products wrap" aria-labelledby="products-title">
     <div class="sec-head">
       <h2 id="products-title">Three products, alone or together</h2>
-      <p>Use one of them or all three. Take what we run, or bring your own servers, relay or registry at any layer. <a href="/philosophy#take-what-you-want-bring-what-you-want">Take what you want, bring what you want</a></p>
+      <p>Use one of them or all three. Take what we run, or bring your own servers, relay or API at any layer. <a href="/philosophy#take-what-you-want-bring-what-you-want">Take what you want, bring what you want</a></p>
     </div>
     <div class="prod-grid">
       {products.map((p) => (
@@ -141,7 +141,7 @@ const connectAnchors = ['features-title', 'how-title', 'discover-title', 'words-
   <section class="open wrap" aria-labelledby="open-title">
     <div class="sec-head">
       <h2 id="open-title">Built in the open</h2>
-      <p>An international group of contributors and a core team build Minekube's open source projects and services. The code is MIT licensed, and you can run the registry and relay yourself. <a href="/philosophy">How we build Minekube</a></p>
+      <p>An international group of contributors and a core team build Minekube's open source projects and services. The code is MIT licensed, and you can run the Minekube API and relay yourself. <a href="/philosophy">How we build Minekube</a></p>
     </div>
     <ul class="open-grid">
       {open.map((o) => (

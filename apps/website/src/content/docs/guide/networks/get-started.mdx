@@ -22,10 +22,10 @@ In this guide you put a Paper server into a network of your own. Players then jo
 bun add -g https://github.com/minekube/minekube/releases/latest/download/minekube-cli.tgz
 ```
 
-The CLI is `minekube`, and `mk` for short. During the preview, point it at the staging registry:
+The CLI is `minekube`, and `mk` for short. During the preview, point it at the staging Minekube API:
 
 ```sh
-export MINEKUBE_REGISTRY=https://registry.staging.minekube.net
+export MINEKUBE_API=https://api.staging.minekube.com
 ```
 
 ## 2. Log in and create a network
@@ -58,14 +58,14 @@ It prints a token that works once, for an hour. On the server, write the token t
 
 ```json title="plugins/Minekube/connector.json"
 {
-  "directory": { "registry": "https://registry.staging.minekube.net" },
+  "directory": { "api": "https://api.staging.minekube.com" },
   "relays": ["https://relay.staging.minekube.net/"],
   "join": { "network": "my-network", "token": "network-invite" },
   "labels": { "minekube.com/entry": "true" }
 }
 ```
 
-- `directory` names the registry, and `relays` the relays the connector may use.
+- `directory` names the Minekube API, and `relays` the relays the connector may use.
 - `join` names the network and the file with the invite. Paths are relative to the plugin folder.
 - The label `minekube.com/entry=true` marks this server as the one players land on when they join the network's address.
 

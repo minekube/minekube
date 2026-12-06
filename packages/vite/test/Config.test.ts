@@ -5,8 +5,8 @@ import {
   decodeConfig,
   describeRelease,
   environmentName,
-  registryOf,
-  registrySelector,
+  apiOf,
+  apiSelector,
   releaseOf,
   supportedForDeploy,
   supportedForDev,
@@ -24,7 +24,7 @@ const arena = { platform: "paper", entry: "src/game.ts" } as const;
 const paper = { version: "26.3" } as const;
 
 describe("the configuration", () => {
-  it("takes bundles, targets, a registry, dev and network as the docs show them", () =>
+  it("takes bundles, targets, an API, dev and network as the docs show them", () =>
     check(Effect.gen(function* () {
       const config = yield* decodeConfig({
         bundles: { arena, lobby: { platform: "velocity", entry: "proxy/velocity.ts" }, bot: { platform: "client", entry: "client/bot.ts" } },
@@ -34,7 +34,7 @@ describe("the configuration", () => {
           canary: { network: "play", selector: "channel=canary" },
           prod: { network: "play", selector: "*", hostnames: ["arena"], domains: ["arena.example.com"] },
         },
-        registry: "https://registry.example.com",
+        api: "https://api.example.com",
         dev: { join: "my-net", name: "feature-x" },
         network: { routes: { "": "role=proxy", arena: "game=arena" } },
       });
@@ -103,16 +103,16 @@ describe("the configuration", () => {
           "targets.prod.selector: Missing key",
         ], "\n"),
       );
-      const said107 = yield* problems({ bundles: { arena }, paper, registry: "registry.example.com", network: { routes: { "Arena!": "*" } } });
+      const said107 = yield* problems({ bundles: { arena }, paper, api: "api.example.com", network: { routes: { "Arena!": "*" } } });
       expect(said107).toBe(
         Array.join([
-          "minekube() in vite.config.ts: registry: \"registry.example.com\" is no registry URL; write it as https://registry.example.com",
+          "minekube() in vite.config.ts: api: \"api.example.com\" is no API URL; write it as https://api.example.com",
           "network.routes: Arena! is no hostname label: lowercase letters, digits and -, or \"\" for the network's own address",
         ], "\n"),
       );
     })));
 
-  it("refuses names a server, Vite or the registry could not take", () =>
+  it("refuses names a server, Vite or the API could not take", () =>
     check(Effect.gen(function* () {
       const said108 = yield* problems({ bundles: { "My Game": arena } });
       expect(said108).toContain("My Game is no bundle name");
@@ -122,20 +122,20 @@ describe("the configuration", () => {
       expect(said111).toContain("Prod is no target name");
     })));
 
-  it("names a network's token issuer at the project's registry, for a backend beside the bundles", () => {
-    // MINEKUBE_REGISTRY goes first, as for mk; the tests run without it.
-    const local = Effect.runSync(registryOf({ bundles: { arena }, paper }, Option.none()));
+  it("names a network's token issuer at the project's API, for a backend beside the bundles", () => {
+    // MINEKUBE_API goes first, as for mk; the tests run without it.
+    const local = Effect.runSync(apiOf({ bundles: { arena }, paper }, Option.none()));
     expect(issuer({ bundles: { arena }, paper }, { network: "play", mode: "development" })).toBe(`${local}/n/play`);
-    expect(issuer({ bundles: { arena }, paper, registry: "https://registry.example.com/some/path" }, { network: "play", mode: "production" })).toBe("https://registry.example.com/n/play");
-    expect(issuer({ network: "play", mode: "production" })({ bundles: { arena }, paper, registry: "http://localhost:4790" })).toBe("http://localhost:4790/n/play");
-    expect(issuer({ bundles: { arena }, paper, registry: "http://127.0.0.1:4790" }, { network: "play", mode: "staging" })).toBe("http://127.0.0.1:4790/n/play");
+    expect(issuer({ bundles: { arena }, paper, api: "https://api.example.com/some/path" }, { network: "play", mode: "production" })).toBe("https://api.example.com/n/play");
+    expect(issuer({ network: "play", mode: "production" })({ bundles: { arena }, paper, api: "http://localhost:4790" })).toBe("http://localhost:4790/n/play");
+    expect(issuer({ bundles: { arena }, paper, api: "http://127.0.0.1:4790" }, { network: "play", mode: "staging" })).toBe("http://127.0.0.1:4790/n/play");
   });
 
-  it("names no issuer it would only guess: the local registry outside development, or one over plain HTTP elsewhere", () => {
-    // A Worker built for production that trusted the local registry would refuse every server; one that trusted a
-    // registry over plain HTTP would take keys anyone on the way could swap.
-    expect(() => issuer({ bundles: { arena }, paper }, { network: "play", mode: "production" })).toThrow("no registry for production");
-    expect(() => issuer({ bundles: { arena }, paper, registry: "http://registry.example.com" }, { network: "play", mode: "development" })).toThrow("over https");
+  it("names no issuer it would only guess: the local API outside development, or one over plain HTTP elsewhere", () => {
+    // A Worker built for production that trusted the local API would refuse every server; one that trusted an
+    // API over plain HTTP would take keys anyone on the way could swap.
+    expect(() => issuer({ bundles: { arena }, paper }, { network: "play", mode: "production" })).toThrow("no Minekube API for production");
+    expect(() => issuer({ bundles: { arena }, paper, api: "http://api.example.com" }, { network: "play", mode: "development" })).toThrow("over https");
   });
 
   it("names each bundle's Vite environment apart from Vite's own and other plugins'", () => {
@@ -167,17 +167,17 @@ describe("what is planned", () => {
     })));
 });
 
-describe("the registry", () => {
-  const config = (registry?: string): Config => ({ bundles: { arena }, paper, ...(registry === undefined ? {} : { registry }) });
+describe("the Minekube API", () => {
+  const config = (api?: string): Config => ({ bundles: { arena }, paper, ...(api === undefined ? {} : { api }) });
 
-  const registry = (config: Config, override: Option.Option<string>, env: { readonly [name: string]: string } = {}) =>
-    Effect.runSync(registryOf(config, override).pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env }))));
+  const api = (config: Config, override: Option.Option<string>, env: { readonly [name: string]: string } = {}) =>
+    Effect.runSync(apiOf(config, override).pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env }))));
 
-  it("is the local one unless the project, MINEKUBE_REGISTRY or --registry names another", () => {
-    expect(registry(config(), Option.none())).toBe("http://localhost:4776");
-    expect(registry(config(), Option.none(), { MINEKUBE_DEV_SLOT: "2" })).toBe("http://localhost:4976");
-    expect(registry(config("https://registry.example.com"), Option.none())).toBe("https://registry.example.com");
-    expect(registry(config("https://registry.example.com"), Option.some("http://localhost:4800"))).toBe("http://localhost:4800");
+  it("is the local one unless the project, MINEKUBE_API or --api names another", () => {
+    expect(api(config(), Option.none())).toBe("http://localhost:4776");
+    expect(api(config(), Option.none(), { MINEKUBE_DEV_SLOT: "2" })).toBe("http://localhost:4976");
+    expect(api(config("https://api.example.com"), Option.none())).toBe("https://api.example.com");
+    expect(api(config("https://api.example.com"), Option.some("http://localhost:4800"))).toBe("http://localhost:4800");
   });
 });
 
@@ -204,8 +204,8 @@ describe("targets", () => {
       expect(said10).toContain("vite.config.ts names no target to deploy to");
     })));
 
-  it("give the registry every server as the empty selector", () => {
-    expect(registrySelector("*")).toBe("");
-    expect(registrySelector("channel=canary")).toBe("channel=canary");
+  it("give the API every server as the empty selector", () => {
+    expect(apiSelector("*")).toBe("");
+    expect(apiSelector("channel=canary")).toBe("channel=canary");
   });
 });

@@ -42,8 +42,8 @@ export const rule = Effect.fn("Cluster.rule")(function* (namespace: string, acco
 });
 
 /**
- * The registry's operators in a stage whose relay runs in the cluster: the service accounts `relay` and `mk-admin`
- * in `namespace`, by their tokens for `audience`, the registry's URL.
+ * The Minekube API's operators in a stage whose relay runs in the cluster: the service accounts `relay` and `mk-admin`
+ * in `namespace`, by their tokens for `audience`, the API's URL.
  */
 export const operators = Effect.fn("Cluster.operators")(function* (namespace: string, audience: string) {
   return [

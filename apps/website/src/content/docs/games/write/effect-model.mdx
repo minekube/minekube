@@ -110,7 +110,7 @@ The same model pays off on the network side, where decisions wait on players:
 
 - **Interruption.** A decision that waits for a server while its player leaves is interrupted and cleans up. With plain promises it would hang and run later for a player who is gone.
 - **Time.** Every wait has a budget and a fallback, and `TestClock` plays "the server is gone for 30 seconds" in milliseconds.
-- **Schemas as contracts.** The registry's messages are one Effect Schema, from which the Rust side's types are generated, so the TypeScript and Rust sides cannot drift apart.
+- **Schemas as contracts.** The Minekube API's messages are one Effect Schema, from which the Rust side's types are generated, so the TypeScript and Rust sides cannot drift apart.
 
 ## Java's failures, typed
 

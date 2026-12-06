@@ -7,7 +7,7 @@ import { dual } from "effect/Function";
 // Accounts (docs/network.md, "Konten"): the rules, apart from the Durable Object that stores them, so they are
 // tested in Bun. Nothing secret is stored: codes and tokens only as their SHA-256, so a copy of the storage
 // signs nobody in. Every token is random and checked against the store, so a session ends the moment it is
-// revoked, and the registry holds no signing key.
+// revoked, and the API holds no signing key.
 
 /** How long a login code is good for: long enough to copy it to an agent. */
 export const codeLifetime = 5 * 60_000;

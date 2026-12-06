@@ -1,11 +1,11 @@
-//! The network boundary, against the real registry (`apps/registry` in workerd): new instances
-//! wait to be claimed, the relay routes by host through the registry, and an instance admits only
+//! The network boundary, against the real Minekube API (`apps/api` in workerd): new instances
+//! wait to be claimed, the relay routes by host through the API, and an instance admits only
 //! Minekube relays and instances of its own network. Servers join with a token a trust rule covers, and a
 //! network's OpenID key set lists its instances' keys.
 //!
-//! Needs a running registry: `mk registry`, then `MINEKUBE_REGISTRY=http://localhost:4776 cargo test -p relay
-//! --test registry`. The tests make their relay and admin tokens with `mk`'s key, which the local registry trusts
-//! (`.dev/operator.json` in the checkout, or MINEKUBE_OPERATOR_KEY). Skipped without a registry.
+//! Needs a running API: `mk api`, then `MINEKUBE_API=http://localhost:4776 cargo test -p relay
+//! --test api`. The tests make their relay and admin tokens with `mk`'s key, which the local API trusts
+//! (`.dev/operator.json` in the checkout, or MINEKUBE_OPERATOR_KEY). Skipped without an API.
 
 mod common;
 
@@ -19,34 +19,34 @@ use connect_wire::{
     registry::{Instance, RelayInfo},
 };
 use iroh::Endpoint;
-use minekube_connector::{Config, Connector, Directory, DirectoryConfig, JoinConfig, key, registry};
+use minekube_connector::{Config, Connector, Directory, DirectoryConfig, JoinConfig, api, key};
 use relay::Relay;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
 };
 
-struct Registry {
+struct Api {
     url: String,
-    /// `mk`'s key, the local registry's operator.
+    /// `mk`'s key, the local api's operator.
     operator: Issuer,
     /// A file with a relay token, as a relay reads it.
     relay_token: std::path::PathBuf,
     http: reqwest::Client,
 }
 
-impl Registry {
+impl Api {
     fn from_env() -> Option<Self> {
-        let url = std::env::var("MINEKUBE_REGISTRY").ok()?;
+        let url = std::env::var("MINEKUBE_API").ok()?;
         let key = std::env::var("MINEKUBE_OPERATOR_KEY").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../.dev/operator.json").into());
         let operator = Issuer::operator(&key);
-        let relay_token = scratch("registry-operator").join("relay.token");
+        let relay_token = scratch("api-operator").join("relay.token");
         std::fs::write(&relay_token, operator.token("relay", &url)).unwrap();
         Some(Self {
             url,
             operator,
             relay_token,
-            http: minekube_connector::registry::http(),
+            http: minekube_connector::api::http(),
         })
     }
 
@@ -73,23 +73,23 @@ impl Registry {
     }
 }
 
-/// An instance with a fake server behind it, in the registry from the start.
+/// An instance with a fake server behind it, in the API from the start.
 async fn instance(
     dir: &std::path::Path,
     name: &str,
-    registry: &Registry,
+    api: &Api,
     relay: &Relay,
     labels: &[(&str, &str)],
     servers: &[(&str, &str)],
 ) -> (Arc<Connector>, Arc<Bridge>) {
-    joining(dir, name, registry, relay, labels, servers, None).await
+    joining(dir, name, api, relay, labels, servers, None).await
 }
 
 /// An instance that joins with the token in `join`'s file, if any.
 async fn joining(
     dir: &std::path::Path,
     name: &str,
-    registry: &Registry,
+    api: &Api,
     relay: &Relay,
     labels: &[(&str, &str)],
     servers: &[(&str, &str)],
@@ -105,7 +105,7 @@ async fn joining(
         join,
         relays: vec![relay.relay_url.to_string()],
         labels: pairs(labels),
-        directory: DirectoryConfig::Registry(registry.url.clone()),
+        directory: DirectoryConfig::Api(api.url.clone()),
         servers: pairs(servers),
         // As a Paper server, so the network's game bundles are its own.
         platform: "paper".into(),
@@ -128,9 +128,9 @@ async fn eventually<T>(what: &str, mut check: impl AsyncFnMut() -> Option<T>) ->
     panic!("{what} did not happen within 10 s");
 }
 
-async fn claim(registry: &Registry, connector: &Connector, network: &str) {
+async fn claim(api: &Api, connector: &Connector, network: &str) {
     let code = eventually("a claim code", async || connector.claim_code()).await;
-    assert_eq!(registry.claim(&code, network).await, reqwest::StatusCode::OK);
+    assert_eq!(api.claim(&code, network).await, reqwest::StatusCode::OK);
     eventually("joining the network", async || (connector.network().as_deref() == Some(network)).then_some(())).await;
 }
 
@@ -165,16 +165,16 @@ async fn dial(from: &Endpoint, to: &Connector, network: &str) -> bool {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn admits_relays_and_its_network_only() {
-    let Some(registry) = Registry::from_env() else {
-        eprintln!("skipped: no MINEKUBE_REGISTRY");
+    let Some(api) = Api::from_env() else {
+        eprintln!("skipped: no MINEKUBE_API");
         return;
     };
-    let dir = scratch("registry");
-    // Fresh names: the registry keeps its state between runs.
+    let dir = scratch("api");
+    // Fresh names: the API keeps its state between runs.
     let run = std::process::id();
     let (alpha, beta) = (format!("alpha-{run}"), format!("beta-{run}"));
 
-    let client = Arc::new(registry::RelayClient::new(registry.url.parse().unwrap(), registry.relay_token.clone(), None));
+    let client = Arc::new(api::RelayClient::new(api.url.parse().unwrap(), api.relay_token.clone(), None));
     let relay_listen = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
     let relay = Relay::start(relay::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
@@ -197,20 +197,20 @@ async fn admits_relays_and_its_network_only() {
 
     let lobby = [("stage", "lobby"), ("minekube.com/entry", "true")];
     let ((server, server_bridge), (proxy, _), (outsider, _), (stray, _)) = tokio::join!(
-        instance(&dir, "server", &registry, &relay, &lobby, &[]),
-        instance(&dir, "proxy", &registry, &relay, &[], &[("lobby", "stage=lobby")]),
-        instance(&dir, "outsider", &registry, &relay, &[("stage", "lobby")], &[]),
-        instance(&dir, "stray", &registry, &relay, &[], &[]),
+        instance(&dir, "server", &api, &relay, &lobby, &[]),
+        instance(&dir, "proxy", &api, &relay, &[], &[("lobby", "stage=lobby")]),
+        instance(&dir, "outsider", &api, &relay, &[("stage", "lobby")], &[]),
+        instance(&dir, "stray", &api, &relay, &[], &[]),
     );
-    claim(&registry, &server, &alpha).await;
-    claim(&registry, &proxy, &alpha).await;
-    claim(&registry, &outsider, &beta).await;
+    claim(&api, &server, &alpha).await;
+    claim(&api, &proxy, &alpha).await;
+    claim(&api, &outsider, &beta).await;
     // An unclaimed instance has a code and no network.
     let code = eventually("a claim code", async || stray.claim_code()).await;
     assert_eq!(stray.network(), None);
-    assert_eq!(registry.claim("NOTACODE", &alpha).await, reqwest::StatusCode::NOT_FOUND);
+    assert_eq!(api.claim("NOTACODE", &alpha).await, reqwest::StatusCode::NOT_FOUND);
 
-    // The registry routes the network's address to its entry, with the labels it sets itself.
+    // The API routes the network's address to its entry, with the labels it sets itself.
     let host = format!("{alpha}.localhost");
     let route = eventually("a route", async || {
         client.route(&host).await.ok().flatten().filter(|route| !route.instances.is_empty())
@@ -234,7 +234,7 @@ async fn admits_relays_and_its_network_only() {
 
     // An instance of another network sees only its own network, and is refused when it dials anyway.
     let outsider_key = key::load_or_create(&dir.join("outsider.key")).unwrap();
-    let selected: Vec<Instance> = registry::InstanceClient::new(registry.url.parse().unwrap(), outsider_key)
+    let selected: Vec<Instance> = api::InstanceClient::new(api.url.parse().unwrap(), outsider_key)
         .select("stage=lobby")
         .await
         .unwrap();
@@ -243,7 +243,7 @@ async fn admits_relays_and_its_network_only() {
         vec![outsider.id().to_string()]
     );
     assert!(!dial(outsider.endpoint(), &server, &alpha).await, "an instance of another network got in");
-    // So is an instance in no network, and a key the registry has never seen.
+    // So is an instance in no network, and a key the API has never seen.
     assert!(!dial(stray.endpoint(), &server, &alpha).await, "an unclaimed instance got in");
     let unknown = Endpoint::builder(iroh::endpoint::presets::Minimal)
         .relay_mode(iroh::RelayMode::custom([relay.relay_url.clone()]))
@@ -256,8 +256,8 @@ async fn admits_relays_and_its_network_only() {
 
     // The server restarts under a new key: once claimed, the proxy reaches it by the same selector, unchanged.
     server.stop().await;
-    let (restarted, _) = instance(&dir, "restarted", &registry, &relay, &lobby, &[]).await;
-    claim(&registry, &restarted, &alpha).await;
+    let (restarted, _) = instance(&dir, "restarted", &api, &relay, &lobby, &[]).await;
+    claim(&api, &restarted, &alpha).await;
     let selected = eventually("the old server offline", async || {
         let route = client.route(&host).await.ok().flatten()?;
         (route.instances.len() == 1).then_some(route.instances[0].id.to_string())
@@ -268,30 +268,30 @@ async fn admits_relays_and_its_network_only() {
     assert_eq!(echoed.as_deref(), Some(&b"hello through"[..]), "the proxy after the server's restart");
 
     // Relays need the token, instances their signature, and an unclaimed instance gets nothing.
-    let route_url = format!("{}/v1/route?host={host}", registry.url);
-    assert_eq!(registry.status(registry.http.get(&route_url)).await, 401);
-    assert_eq!(registry.status(registry.http.get(&route_url).bearer_auth("wrong")).await, 401);
-    assert_eq!(registry.status(registry.http.get(format!("{}/v1/peers", registry.url))).await, 401);
+    let route_url = format!("{}/v1/route?host={host}", api.url);
+    assert_eq!(api.status(api.http.get(&route_url)).await, 401);
+    assert_eq!(api.status(api.http.get(&route_url).bearer_auth("wrong")).await, 401);
+    assert_eq!(api.status(api.http.get(format!("{}/v1/peers", api.url))).await, 401);
     let stray_key = key::load_or_create(&dir.join("stray.key")).unwrap();
-    let mut unclaimed = registry.http.get(format!("{}/v1/peers", registry.url));
-    for (name, value) in registry::proof(&stray_key) {
+    let mut unclaimed = api.http.get(format!("{}/v1/peers", api.url));
+    for (name, value) in api::proof(&stray_key) {
         unclaimed = unclaimed.header(name, value);
     }
-    assert_eq!(registry.status(unclaimed).await, 403);
+    assert_eq!(api.status(unclaimed).await, 403);
     // Its code still works afterwards.
-    assert_eq!(registry.claim(&code, &beta).await, reqwest::StatusCode::OK);
+    assert_eq!(api.claim(&code, &beta).await, reqwest::StatusCode::OK);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_key_moved_to_another_network_leaves_the_old_one() {
-    let Some(registry) = Registry::from_env() else {
-        eprintln!("skipped: no MINEKUBE_REGISTRY");
+    let Some(api) = Api::from_env() else {
+        eprintln!("skipped: no MINEKUBE_API");
         return;
     };
-    let dir = scratch("registry-move");
+    let dir = scratch("api-move");
     let run = std::process::id();
     let (alpha, beta) = (format!("from-{run}"), format!("to-{run}"));
-    let client = Arc::new(registry::RelayClient::new(registry.url.parse().unwrap(), registry.relay_token.clone(), None));
+    let client = Arc::new(api::RelayClient::new(api.url.parse().unwrap(), api.relay_token.clone(), None));
     // Its own statement: a listener made inside the call would hold the port until the call returns.
     let relay_listen = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
     let relay = Relay::start(relay::Config {
@@ -308,25 +308,25 @@ async fn a_key_moved_to_another_network_leaves_the_old_one() {
     .unwrap();
 
     let ((server, _), (mover, _)) = tokio::join!(
-        instance(&dir, "server", &registry, &relay, &[("stage", "lobby")], &[]),
-        instance(&dir, "mover", &registry, &relay, &[("stage", "lobby")], &[]),
+        instance(&dir, "server", &api, &relay, &[("stage", "lobby")], &[]),
+        instance(&dir, "mover", &api, &relay, &[("stage", "lobby")], &[]),
     );
-    claim(&registry, &server, &alpha).await;
-    claim(&registry, &mover, &alpha).await;
+    claim(&api, &server, &alpha).await;
+    claim(&api, &mover, &alpha).await;
     let server_key = key::load_or_create(&dir.join("server.key")).unwrap();
     let peers = async || -> Vec<String> {
-        let mut request = registry.http.get(format!("{}/v1/peers", registry.url));
-        for (name, value) in registry::proof(&server_key) {
+        let mut request = api.http.get(format!("{}/v1/peers", api.url));
+        for (name, value) in api::proof(&server_key) {
             request = request.header(name, value);
         }
         let peers: connect_wire::registry::Peers = request.send().await.unwrap().json().await.unwrap();
         peers.instances.iter().map(|id| id.to_string()).collect()
     };
     let listed = async |network: &str| -> Vec<String> {
-        let instances: Vec<Instance> = registry
+        let instances: Vec<Instance> = api
             .http
-            .get(format!("{}/v1/instances?network={network}", registry.url))
-            .bearer_auth(registry.admin())
+            .get(format!("{}/v1/instances?network={network}", api.url))
+            .bearer_auth(api.admin())
             .send()
             .await
             .unwrap()
@@ -340,10 +340,10 @@ async fn a_key_moved_to_another_network_leaves_the_old_one() {
     assert!(listed(&alpha).await.contains(&mover_id));
 
     // `mk` admits the key into another network: it joins that one and is gone from the old one.
-    let admitted = registry
+    let admitted = api
         .http
-        .post(format!("{}/v1/admissions", registry.url))
-        .bearer_auth(registry.admin())
+        .post(format!("{}/v1/admissions", api.url))
+        .bearer_auth(api.admin())
         .json(&serde_json::json!({ "id": mover_id, "network": beta }))
         .send()
         .await
@@ -377,7 +377,7 @@ impl Issuer {
 
     /// `mk`'s key (`operator.json`, an Ed25519 key pair as JWKs) and issuer.
     fn operator(file: &str) -> Self {
-        let text = std::fs::read_to_string(file).unwrap_or_else(|error| panic!("{file}: {error}; start the registry with `mk registry` first"));
+        let text = std::fs::read_to_string(file).unwrap_or_else(|error| panic!("{file}: {error}; start the API with `mk api` first"));
         let pair: serde_json::Value = serde_json::from_str(&text).unwrap();
         let seed = data_encoding::BASE64URL_NOPAD
             .decode(pair["privateKey"]["d"].as_str().unwrap().as_bytes())
@@ -407,14 +407,14 @@ impl Issuer {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn joins_with_a_token_a_trust_rule_covers() {
-    let Some(registry) = Registry::from_env() else {
-        eprintln!("skipped: no MINEKUBE_REGISTRY");
+    let Some(api) = Api::from_env() else {
+        eprintln!("skipped: no MINEKUBE_API");
         return;
     };
-    let dir = scratch("registry-join");
+    let dir = scratch("api-join");
     let network = format!("federated-{}", std::process::id());
     let relay_listen = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
-    let client = Arc::new(registry::RelayClient::new(registry.url.parse().unwrap(), registry.relay_token.clone(), None));
+    let client = Arc::new(api::RelayClient::new(api.url.parse().unwrap(), api.relay_token.clone(), None));
     let relay = Relay::start(relay::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
         relay_listen,
@@ -434,23 +434,22 @@ async fn joins_with_a_token_a_trust_rule_covers() {
         "issuer": issuer.url, "audience": "minekube", "subject": "repo:acme/", "match": "prefix",
         "jwks": { "keys": [issuer.jwk()] },
     });
-    let trust_url = format!("{}/v1/trust", registry.url);
-    let trusted = registry
+    let trust_url = format!("{}/v1/trust", api.url);
+    let trusted = api
         .http
         .post(&trust_url)
-        .bearer_auth(registry.admin())
+        .bearer_auth(api.admin())
         .json(&serde_json::json!({ "network": network, "rule": rule }));
-    assert_eq!(registry.status(trusted).await, 204);
+    assert_eq!(api.status(trusted).await, 204);
     assert_eq!(
-        registry
-            .status(registry.http.post(&trust_url).json(&serde_json::json!({ "network": network, "rule": rule })))
+        api.status(api.http.post(&trust_url).json(&serde_json::json!({ "network": network, "rule": rule })))
             .await,
         401
     );
-    let rules: Vec<serde_json::Value> = registry
+    let rules: Vec<serde_json::Value> = api
         .http
         .get(format!("{trust_url}?network={network}"))
-        .bearer_auth(registry.admin())
+        .bearer_auth(api.admin())
         .send()
         .await
         .unwrap()
@@ -468,26 +467,18 @@ async fn joins_with_a_token_a_trust_rule_covers() {
         })
     };
     let ((server, _), (stranger, _), (elsewhere, _), (forged, _)) = tokio::join!(
-        joining(
-            &dir,
-            "server",
-            &registry,
-            &relay,
-            &[],
-            &[],
-            join("server", "repo:acme/game:ref:main", "minekube")
-        ),
-        joining(&dir, "stranger", &registry, &relay, &[], &[], join("stranger", "repo:evil/game", "minekube")),
+        joining(&dir, "server", &api, &relay, &[], &[], join("server", "repo:acme/game:ref:main", "minekube")),
+        joining(&dir, "stranger", &api, &relay, &[], &[], join("stranger", "repo:evil/game", "minekube")),
         joining(
             &dir,
             "elsewhere",
-            &registry,
+            &api,
             &relay,
             &[],
             &[],
             join("elsewhere", "repo:acme/game", "another-service")
         ),
-        joining(&dir, "forged", &registry, &relay, &[], &[], {
+        joining(&dir, "forged", &api, &relay, &[], &[], {
             let forger = Issuer::new("https://ci.example");
             let token = dir.join("forged.token");
             std::fs::write(&token, forger.token("repo:acme/game", "minekube")).unwrap();
@@ -509,14 +500,14 @@ async fn joins_with_a_token_a_trust_rule_covers() {
 
     // A join must be signed by the key it puts in, and the reason for a refusal comes back.
     let body = serde_json::json!({ "network": network, "token": issuer.token("repo:acme/game", "minekube") });
-    let joins_url = format!("{}/v1/joins", registry.url);
-    assert_eq!(registry.status(registry.http.post(&joins_url).json(&body)).await, 401);
+    let joins_url = format!("{}/v1/joins", api.url);
+    assert_eq!(api.status(api.http.post(&joins_url).json(&body)).await, 401);
     let stranger_key = key::load_or_create(&dir.join("stranger.key")).unwrap();
-    let mut refused = registry
+    let mut refused = api
         .http
         .post(&joins_url)
         .json(&serde_json::json!({ "network": network, "token": issuer.token("repo:evil/x", "minekube") }));
-    for (name, value) in registry::proof(&stranger_key) {
+    for (name, value) in api::proof(&stranger_key) {
         refused = refused.header(name, value);
     }
     let refused = refused.send().await.unwrap();
@@ -524,17 +515,17 @@ async fn joins_with_a_token_a_trust_rule_covers() {
     assert!(refused.text().await.unwrap().contains("subject"));
 
     // The network is an OpenID issuer: its key set lists the member's key, which signs its own tokens.
-    let discovery: serde_json::Value = registry
+    let discovery: serde_json::Value = api
         .http
-        .get(format!("{}/n/{network}/.well-known/openid-configuration", registry.url))
+        .get(format!("{}/n/{network}/.well-known/openid-configuration", api.url))
         .send()
         .await
         .unwrap()
         .json()
         .await
         .unwrap();
-    assert_eq!(discovery["issuer"], format!("{}/n/{network}", registry.url.trim_end_matches('/')));
-    let jwks: serde_json::Value = registry
+    assert_eq!(discovery["issuer"], format!("{}/n/{network}", api.url.trim_end_matches('/')));
+    let jwks: serde_json::Value = api
         .http
         .get(discovery["jwks_uri"].as_str().unwrap())
         .send()
@@ -548,19 +539,19 @@ async fn joins_with_a_token_a_trust_rule_covers() {
     assert_eq!(jwks["keys"][0]["x"], data_encoding::BASE64URL_NOPAD.encode(server.id().as_bytes()));
 
     // Without the rule, the same token lets no one in any more.
-    let removed = registry
+    let removed = api
         .http
         .delete(format!("{trust_url}?network={network}&issuer={}&subject=repo:acme/", issuer.url))
-        .bearer_auth(registry.admin());
-    assert_eq!(registry.status(removed).await, 204);
-    let (late, _) = joining(&dir, "late", &registry, &relay, &[], &[], join("late", "repo:acme/game", "minekube")).await;
+        .bearer_auth(api.admin());
+    assert_eq!(api.status(removed).await, 204);
+    let (late, _) = joining(&dir, "late", &api, &relay, &[], &[], join("late", "repo:acme/game", "minekube")).await;
     eventually("a claim code", async || late.claim_code()).await;
     assert_eq!(late.network(), None);
 }
 
 /// A relay that only announces itself, for tests that need no players.
-async fn quiet_relay(dir: &std::path::Path, registry: &Registry) -> Relay {
-    let client = Arc::new(registry::RelayClient::new(registry.url.parse().unwrap(), registry.relay_token.clone(), None));
+async fn quiet_relay(dir: &std::path::Path, api: &Api) -> Relay {
+    let client = Arc::new(api::RelayClient::new(api.url.parse().unwrap(), api.relay_token.clone(), None));
     let relay_listen = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
     Relay::start(relay::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
@@ -578,27 +569,27 @@ async fn quiet_relay(dir: &std::path::Path, registry: &Registry) -> Relay {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn instances_run_the_bundles_their_network_publishes() {
-    let Some(registry) = Registry::from_env() else {
-        eprintln!("skipped: no MINEKUBE_REGISTRY");
+    let Some(api) = Api::from_env() else {
+        eprintln!("skipped: no MINEKUBE_API");
         return;
     };
-    let dir = scratch("registry-publish");
+    let dir = scratch("api-publish");
     let network = format!("publish-{}", std::process::id());
-    let relay = quiet_relay(&dir, &registry).await;
+    let relay = quiet_relay(&dir, &api).await;
     let ((stable, _), (canary, _)) = tokio::join!(
-        instance(&dir, "stable", &registry, &relay, &[], &[]),
-        instance(&dir, "canary", &registry, &relay, &[("channel", "canary")], &[]),
+        instance(&dir, "stable", &api, &relay, &[], &[]),
+        instance(&dir, "canary", &api, &relay, &[("channel", "canary")], &[]),
     );
-    claim(&registry, &stable, &network).await;
-    claim(&registry, &canary, &network).await;
+    claim(&api, &stable, &network).await;
+    claim(&api, &canary, &network).await;
 
     let publish = async |selector: &str, body: serde_json::Value| -> serde_json::Value {
         let mut request = serde_json::json!({ "network": network, "selector": selector });
         request.as_object_mut().unwrap().extend(body.as_object().unwrap().clone());
-        let response = registry
+        let response = api
             .http
-            .post(format!("{}/v1/revisions", registry.url))
-            .bearer_auth(registry.admin())
+            .post(format!("{}/v1/revisions", api.url))
+            .bearer_auth(api.admin())
             .json(&request)
             .send()
             .await
@@ -635,16 +626,9 @@ async fn instances_run_the_bundles_their_network_publishes() {
 
     // Unpublishing everyone's: the stable instance runs nothing, the canary keeps its own; then that one goes too.
     let unpublish = async |selector: &str| {
-        registry
-            .http
-            .delete(
-                reqwest::Url::parse_with_params(
-                    &format!("{}/v1/revisions", registry.url),
-                    [("network", network.as_str()), ("selector", selector)],
-                )
-                .unwrap(),
-            )
-            .bearer_auth(registry.admin())
+        api.http
+            .delete(reqwest::Url::parse_with_params(&format!("{}/v1/revisions", api.url), [("network", network.as_str()), ("selector", selector)]).unwrap())
+            .bearer_auth(api.admin())
             .send()
             .await
             .unwrap()
@@ -660,27 +644,27 @@ async fn instances_run_the_bundles_their_network_publishes() {
     // A member reads only its own network's bundles.
     let digest = first["bundles"][0]["digest"].as_str().unwrap().to_owned();
     let outsider = key::load_or_create(&dir.join("outsider.key")).unwrap();
-    let mut request = registry.http.get(format!("{}/v1/bundles/{digest}", registry.url));
-    for (name, value) in registry::proof(&outsider) {
+    let mut request = api.http.get(format!("{}/v1/bundles/{digest}", api.url));
+    for (name, value) in api::proof(&outsider) {
         request = request.header(name, value);
     }
-    assert_eq!(registry.status(request).await, 403);
+    assert_eq!(api.status(request).await, 403);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn joins_with_an_invite_once() {
-    let Some(registry) = Registry::from_env() else {
-        eprintln!("skipped: no MINEKUBE_REGISTRY");
+    let Some(api) = Api::from_env() else {
+        eprintln!("skipped: no MINEKUBE_API");
         return;
     };
-    let dir = scratch("registry-invite");
+    let dir = scratch("api-invite");
     let network = format!("invite-{}", std::process::id());
-    let relay = quiet_relay(&dir, &registry).await;
+    let relay = quiet_relay(&dir, &api).await;
     let invite = async |network: &str| -> String {
-        let response = registry
+        let response = api
             .http
-            .post(format!("{}/v1/invites", registry.url))
-            .bearer_auth(registry.admin())
+            .post(format!("{}/v1/invites", api.url))
+            .bearer_auth(api.admin())
             .json(&serde_json::json!({ "network": network, "labels": { "game": "parkour" } }))
             .send()
             .await
@@ -700,7 +684,7 @@ async fn joins_with_an_invite_once() {
 
     let token = invite(&network).await;
     assert!(token.starts_with("mki_"));
-    let (server, _) = joining(&dir, "server", &registry, &relay, &[], &[], join("server", &token)).await;
+    let (server, _) = joining(&dir, "server", &api, &relay, &[], &[], join("server", &token)).await;
     eventually("joining with the invite", async || {
         (server.network().as_deref() == Some(network.as_str())).then_some(())
     })
@@ -708,10 +692,10 @@ async fn joins_with_an_invite_once() {
 
     // It has the invite's label, which a revision's selector picks.
     let labeled = async || -> bool {
-        let instances: Vec<Instance> = registry
+        let instances: Vec<Instance> = api
             .http
-            .get(format!("{}/v1/instances?network={network}&selector=game%3Dparkour", registry.url))
-            .bearer_auth(registry.admin())
+            .get(format!("{}/v1/instances?network={network}&selector=game%3Dparkour", api.url))
+            .bearer_auth(api.admin())
             .send()
             .await
             .unwrap()
@@ -721,10 +705,10 @@ async fn joins_with_an_invite_once() {
         instances.len() == 1
     };
     eventually("the invite's label", async || labeled().await.then_some(())).await;
-    let published = registry
+    let published = api
         .http
-        .post(format!("{}/v1/revisions", registry.url))
-        .bearer_auth(registry.admin())
+        .post(format!("{}/v1/revisions", api.url))
+        .bearer_auth(api.admin())
         .json(&serde_json::json!({ "network": network, "selector": "game=parkour", "bundles": [{ "name": "parkour", "platform": "paper", "source": "export default 3" }] }))
         .send()
         .await
@@ -738,33 +722,32 @@ async fn joins_with_an_invite_once() {
     .await;
 
     // Used once: another server with the same invite waits to be claimed.
-    let (copy, _) = joining(&dir, "copy", &registry, &relay, &[], &[], join("copy", &token)).await;
+    let (copy, _) = joining(&dir, "copy", &api, &relay, &[], &[], join("copy", &token)).await;
     eventually("a claim code for the copy", async || copy.claim_code()).await;
     assert_eq!(copy.network(), None);
 
     // An invite to another network lets no one into this one.
     let elsewhere = invite(&format!("{network}-other")).await;
-    let (stray, _) = joining(&dir, "stray", &registry, &relay, &[], &[], join("stray", &elsewhere)).await;
+    let (stray, _) = joining(&dir, "stray", &api, &relay, &[], &[], join("stray", &elsewhere)).await;
     eventually("a claim code for the stray", async || stray.claim_code()).await;
     assert_eq!(stray.network(), None);
 
     // The server restarts and shows the used invite again: its key is in the network, so it stays.
     drop(server);
-    let (again, _) = joining(&dir, "server", &registry, &relay, &[], &[], join("server", &token)).await;
+    let (again, _) = joining(&dir, "server", &api, &relay, &[], &[], join("server", &token)).await;
     eventually("the server back in its network", async || {
         (again.network().as_deref() == Some(network.as_str())).then_some(())
     })
     .await;
-    // With the invite's label, which the registry keeps with its key.
+    // With the invite's label, which the API keeps with its key.
     eventually("the invite's label after the restart", async || labeled().await.then_some(())).await;
 
     // A network has a bounded number of unused invites.
     let crowded = format!("{network}-crowded");
     let status = async || {
-        registry
-            .http
-            .post(format!("{}/v1/invites", registry.url))
-            .bearer_auth(registry.admin())
+        api.http
+            .post(format!("{}/v1/invites", api.url))
+            .bearer_auth(api.admin())
             .json(&serde_json::json!({ "network": crowded }))
             .send()
             .await
@@ -779,23 +762,16 @@ async fn joins_with_an_invite_once() {
 
 #[tokio::test]
 async fn owners_add_servers_only_with_their_consent() {
-    let Some(registry) = Registry::from_env() else {
-        eprintln!("skipped: no MINEKUBE_REGISTRY");
+    let Some(api) = Api::from_env() else {
+        eprintln!("skipped: no MINEKUBE_API");
         return;
     };
     let pid = std::process::id();
     let post = async |path: &str, token: &str, body: serde_json::Value| {
-        registry
-            .http
-            .post(format!("{}{path}", registry.url))
-            .bearer_auth(token)
-            .json(&body)
-            .send()
-            .await
-            .unwrap()
+        api.http.post(format!("{}{path}", api.url)).bearer_auth(token).json(&body).send().await.unwrap()
     };
     // A player who logged in, as `mk login` does with the code the hub gives.
-    let login = registry.operator.token("login", &registry.url);
+    let login = api.operator.token("login", &api.url);
     let player = serde_json::json!({ "id": format!("00000000-0000-4000-8000-{pid:012}"), "name": "Owner" });
     let code: serde_json::Value = post("/v1/logins", &login, player).await.json().await.unwrap();
     let session: serde_json::Value = post("/v1/sessions", "", serde_json::json!({ "code": code["code"], "device": "test" }))
@@ -826,7 +802,7 @@ async fn owners_add_servers_only_with_their_consent() {
 
     // A network an admin lets servers into is no account's to take, before they connect too.
     let managed = format!("managed-{pid}");
-    let admin = registry.admin();
+    let admin = api.admin();
     assert!(
         post("/v1/admissions", &admin, serde_json::json!({ "id": key, "network": managed }))
             .await

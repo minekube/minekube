@@ -8,7 +8,7 @@ import { currentHost } from "./host.ts";
 
 /**
  * The server belongs to no network: it runs no connector (no `connector.json`, a client, Java older than 22), its
- * instance waits to be claimed, or its connector reads a file instead of a registry, so no issuer lists its key.
+ * instance waits to be claimed, or its connector reads a file instead of a Minekube API, so no issuer lists its key.
  */
 export class NoNetwork extends Schema.TaggedError<NoNetwork, { readonly brand: unique symbol }>()("NoNetwork", {}) {
   override get message() {
@@ -17,7 +17,7 @@ export class NoNetwork extends Schema.TaggedError<NoNetwork, { readonly brand: u
 }
 
 /**
- * The connector gave no token: the audience is blank, names the registry itself or is `minekube`, or signing failed. `reason` is the
+ * The connector gave no token: the audience is blank, names the Minekube API itself or is `minekube`, or signing failed. `reason` is the
  * connector's own words.
  */
 export class TokenFailed extends Schema.TaggedError<TokenFailed, { readonly brand: unique symbol }>()("TokenFailed", { reason: Schema.String }) {
@@ -34,7 +34,7 @@ export interface TokenOptions {
 
 /**
  * A JWT for `audience`, signed with this instance's key and valid for 5 minutes. Its issuer (`iss`) is the network
- * (`<registry>/n/<network>`, whose `/.well-known/openid-configuration` and `/jwks` any JWT library verifies it with),
+ * (`<api>/n/<network>`, whose `/.well-known/openid-configuration` and `/jwks` any JWT library verifies it with),
  * `sub` and the header's `kid` are the instance id, and `labels` holds the instance's labels from its
  * `connector.json` with `minekube.com/platform` and `minekube.com/version`. Ask for a new one for each connection.
  * The labels are the server's own claim: a backend decides what a server may do by its instance id, not by them.

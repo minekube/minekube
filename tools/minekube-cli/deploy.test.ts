@@ -1,6 +1,6 @@
 /**
  * `mk deploy`, `mk versions`, `mk deployments`, `mk rollback` and `mk undeploy` as a developer runs them: the real CLI,
- * in a project of its own, against a local registry in workerd that the test starts on a port of its own.
+ * in a project of its own, against a local API in workerd that the test starts on a port of its own.
  */
 import { BunServices } from "@effect/platform-bun";
 import { describe, expect, test } from "bun:test";
@@ -10,7 +10,7 @@ import { Hex } from "effect/encoding";
 import { SecureRandom, Signature } from "effect/crypto";
 import { FetchHttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { api, localRegistry } from "./registry.ts";
+import { localApi, managerClient } from "./minekube-api.ts";
 
 const cli = `${import.meta.dir}/cli.ts`;
 
@@ -36,7 +36,7 @@ export default defineConfig({
 });
 `;
 
-/** A port nothing listens on now, for the test's own registry. */
+/** A port nothing listens on now, for the test's own api. */
 const freePort = Effect.sync(() => {
   const listener = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data: () => undefined } });
   const { port } = listener;
@@ -57,16 +57,16 @@ const mkIn = (project: string, env: Record<string, string>) => (...args: Readonl
 type Mk = ReturnType<typeof mkIn>;
 
 /**
- * What a test gets: `mk` in a project that deploys to `network`, a network of its own, as the local registry keeps its
- * state between runs; and the registry's API as its admin, for what would take `mk` too long (many uploads, requests at
+ * What a test gets: `mk` in a project that deploys to `network`, a network of its own, as the local API keeps its
+ * state between runs; and the API's API as its admin, for what would take `mk` too long (many uploads, requests at
  * once).
  */
 interface Context {
   readonly mk: Mk;
-  readonly registryUrl: string;
+  readonly apiUrl: string;
   readonly project: string;
   readonly network: string;
-  readonly registry: Effect.Success<ReturnType<typeof api>>;
+  readonly api: Effect.Success<ReturnType<typeof managerClient>>;
 }
 
 const run = <E>(effect: (context: Context) => Effect.Effect<void, E, BunServices.BunServices>) =>
@@ -81,9 +81,9 @@ const run = <E>(effect: (context: Context) => Effect.Effect<void, E, BunServices
     yield* fs.writeFileString(path.join(project, "network.ts"), "export default { says: \"one\" };\n");
     yield* fs.writeFileString(path.join(project, "bot.ts"), "export default { bot: true };\n");
     const port = yield* freePort;
-    const { registry, client } = yield* Effect.gen(function* () {
-      const registry = yield* localRegistry(path.join(home, "registry.log"), port);
-      return { registry, client: yield* api(registry) };
+    const { api, client } = yield* Effect.gen(function* () {
+      const api = yield* localApi(path.join(home, "api.log"), port);
+      return { api, client: yield* managerClient(api) };
     }).pipe(
       Effect.provide([
         FetchHttpClient.layer,
@@ -91,28 +91,28 @@ const run = <E>(effect: (context: Context) => Effect.Effect<void, E, BunServices
         ConfigProvider.layer(ConfigProvider.fromEnvRecord({ MINEKUBE_HOME: home })),
       ]),
     );
-    yield* effect({ mk: mkIn(project, { MINEKUBE_HOME: home, MINEKUBE_REGISTRY: registry }), registryUrl: registry, project, network, registry: client });
+    yield* effect({ mk: mkIn(project, { MINEKUBE_HOME: home, MINEKUBE_API: api }), apiUrl: api, project, network, api: client });
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer)));
 
 class InstanceFailed extends Schema.TaggedError<InstanceFailed, { readonly brand: unique symbol }>()("InstanceFailed", { reason: Schema.String }) {}
 
 /**
- * An instance of `network` on Velocity at `version`, as its connector makes it: a key the registry admits, and a
- * control channel that said hello. Connected until the scope closes; returns its id once the registry lists it.
+ * An instance of `network` on Velocity at `version`, as its connector makes it: a key the API admits, and a
+ * control channel that said hello. Connected until the scope closes; returns its id once the API lists it.
  */
-const instanceOn = (registryUrl: string, registry: Context["registry"], network: string, version: string) =>
+const instanceOn = (apiUrl: string, api: Context["api"], network: string, version: string) =>
   Effect.gen(function* () {
     const pair = yield* Effect.promise(() => crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]));
     const raw = yield* Effect.promise(() => crypto.subtle.exportKey("raw", pair.publicKey));
     const id = Hex.encode(new Uint8Array(raw));
-    yield* registry.admin.admit({ payload: { id, network } });
+    yield* api.admin.admit({ payload: { id, network } });
     const at = yield* Clock.currentTimeMillis;
     const signed = yield* Effect.promise(() => crypto.subtle.sign({ name: "Ed25519" }, pair.privateKey, new TextEncoder().encode(proof(id, at))));
     const headers = { [proofHeaders.id]: id, [proofHeaders.at]: `${at}`, [proofHeaders.signature]: Hex.encode(new Uint8Array(signed)) };
     const socket = yield* Effect.acquireRelease(
       Effect.callback<WebSocket, InstanceFailed>((resume) => {
         // Bun's WebSocket takes headers, which the DOM's constructor type does not know; checked as a WebSocket below.
-        const made: unknown = Reflect.construct(WebSocket, [`${String.replace(registryUrl, /^http/, "ws")}/v1/connect`, { headers }]);
+        const made: unknown = Reflect.construct(WebSocket, [`${String.replace(apiUrl, /^http/, "ws")}/v1/connect`, { headers }]);
         if (!(made instanceof WebSocket)) return resume(Effect.fail(InstanceFailed.make({ reason: "No WebSocket" })));
         made.addEventListener("open", () => resume(Effect.succeed(made)));
         made.addEventListener("error", () => resume(Effect.fail(InstanceFailed.make({ reason: "The control channel did not open" }))));
@@ -123,7 +123,7 @@ const instanceOn = (registryUrl: string, registry: Context["registry"], network:
       _tag: "Hello", labels: {}, platform: "velocity", version, load: { ready: true, players: 0, maxPlayers: 0 }, addrs: [],
     });
     socket.send(hello);
-    yield* registry.admin.instances({ query: { network } }).pipe(
+    yield* api.admin.instances({ query: { network } }).pipe(
       Effect.filterOrFail((instances) => Array.some(instances, (instance) => instance.id === id && instance.online), () => InstanceFailed.make({ reason: "Not listed yet" })),
       Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 50 }),
     );
@@ -215,13 +215,13 @@ describe("mk deploy and versions", () => {
       })), 180_000);
 
   test("finds a version by its short id however many versions came after it", () =>
-    run(({ mk, network, registry }) =>
+    run(({ mk, network, api }) =>
       Effect.gen(function* () {
         const first = yield* mk("deploy", "prod");
         const old = versionIn(first.output, "Deployed");
         // More versions than mk versions list shows.
         yield* Effect.forEach(Array.range(1, 60), (n) =>
-          registry.admin.publish({ payload: { network, bundles: [{ name: "lobby", platform: "velocity", source: `export default ${n};` }] } }),
+          api.admin.publish({ payload: { network, bundles: [{ name: "lobby", platform: "velocity", source: `export default ${n};` }] } }),
           { concurrency: 8, discard: true });
         const versions = yield* mk("versions", "list");
         expect(versions.output).not.toMatch(new RegExp(`^  ${old}`, "m"));
@@ -235,15 +235,15 @@ describe("mk deploy and versions", () => {
       })), 180_000);
 
   test("rolls back in one step, so a deployment at the same time is never lost", () =>
-    run(({ network, registry }) =>
+    run(({ network, api }) =>
       Effect.gen(function* () {
         const upload = (n: number) =>
           Effect.map(
-            registry.admin.publish({ payload: { network, bundles: [{ name: "lobby", platform: "velocity", source: `export default ${n};` }] } }),
+            api.admin.publish({ payload: { network, bundles: [{ name: "lobby", platform: "velocity", source: `export default ${n};` }] } }),
             ({ id }) => id,
           );
         const [w, x, y] = yield* Effect.forEach([1, 2, 3], upload, { concurrency: 1 });
-        const deploy = (selector: string, revision: string) => registry.admin.publish({ payload: { network, selector, revision } });
+        const deploy = (selector: string, revision: string) => api.admin.publish({ payload: { network, selector, revision } });
         // Each round: w, then x on its own selector, then a rollback and a deployment of y at once. In some order,
         // that is y after w (rolled back first) or x after y (deployed first); never w after y, as it was when the
         // rollback read x's assignment, the deployment came in, and the rollback assigned w over y.
@@ -252,9 +252,9 @@ describe("mk deploy and versions", () => {
           Effect.gen(function* () {
             yield* deploy(selector, w);
             yield* deploy(selector, x);
-            yield* Effect.all([registry.admin.rollback({ payload: { network, selector } }), deploy(selector, y)], { concurrency: 2 });
+            yield* Effect.all([api.admin.rollback({ payload: { network, selector } }), deploy(selector, y)], { concurrency: 2 });
           }), { concurrency: 8, discard: true });
-        const { assignments } = yield* registry.admin.revisions({ query: { network } });
+        const { assignments } = yield* api.admin.revisions({ query: { network } });
         const outcomes = Array.map(selectors, (selector) => {
           const found = Array.findFirst(assignments, (assignment) => assignment.selector === selector);
           return Option.match(found, { onNone: () => "none", onSome: ({ revision, previous }) => `${revision === w ? "w" : revision === x ? "x" : "y"} after ${previous === w ? "w" : previous === x ? "x" : "y"}` });
@@ -263,10 +263,10 @@ describe("mk deploy and versions", () => {
       })), 180_000);
 
   test("warns about servers of another platform version, and refuses with --strict-versions", () =>
-    run(({ mk, network, registry, registryUrl }) =>
+    run(({ mk, network, api, apiUrl }) =>
       Effect.gen(function* () {
         // Velocity says its commit and build after the version; the project builds for 4.3.1.
-        const id = yield* instanceOn(registryUrl, registry, network, "3.4.0-SNAPSHOT (git-8f8b3b2e-b500)");
+        const id = yield* instanceOn(apiUrl, api, network, "3.4.0-SNAPSHOT (git-8f8b3b2e-b500)");
         const strict = yield* mk("deploy", "prod", "--strict-versions");
         expect(strict.code).not.toBe(0);
         expect(strict.output).toContain(`A server of prod (every server in ${network}) runs another platform version than the bundles were built for:`);
@@ -290,9 +290,9 @@ describe("mk deploy and versions", () => {
         // More versions than the network lists, built without a version, the newest on every server: the check finds
         // the old one by its id all the same.
         const newer = yield* Effect.forEach(Array.range(1, 55), (n) =>
-          Effect.map(registry.admin.publish({ payload: { network, bundles: [{ name: "lobby", platform: "velocity", source: `export default ${n};` }] } }), ({ id }) => id),
+          Effect.map(api.admin.publish({ payload: { network, bundles: [{ name: "lobby", platform: "velocity", source: `export default ${n};` }] } }), ({ id }) => id),
           { concurrency: 8 });
-        yield* registry.admin.publish({ payload: { network, selector: "", revision: newer[0]! } });
+        yield* api.admin.publish({ payload: { network, selector: "", revision: newer[0]! } });
         const old = yield* mk("versions", "deploy", deployed, "--target", "prod", "--strict-versions");
         expect(old.code).not.toBe(0);
         expect(old.output).toContain("Not deployed (strict versions)");

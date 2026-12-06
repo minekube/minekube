@@ -1,6 +1,6 @@
 /**
  * Every address of the dev setup on this machine, in one place: the dev server, the dev network with its relay,
- * registry and iroh relay, the devtools and the daemon. `MINEKUBE_DEV_SLOT=N` moves them all by N×100, for a
+ * the Minekube API and iroh relay, the devtools and the daemon. `MINEKUBE_DEV_SLOT=N` moves them all by N×100, for a
  * second dev setup next to the first (an agent's, a test's), with directories of its own in the Minekube home. No
  * two slots share a port: the base ports differ in their last two digits, or by more than all slots span.
  *
@@ -22,8 +22,8 @@ export const addressesOf = (slot: number) => {
     devtools: port(4774),
     /** `mk daemon`, the clients. */
     daemon: port(4775),
-    /** `mk registry`, the registry every command uses unless told another. */
-    registry: port(4776),
+    /** `mk api`, the Minekube API every command uses unless told another. */
+    api: port(4776),
     /** `mk relay`, where its players join. */
     relay: port(25565),
     /** The iroh relay server inside the local relay, which connectors reach it through. */
@@ -63,13 +63,12 @@ const Slot = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: slots - 1 
 export const devSlot: Config.Config<number> = Config.schema(Slot, "MINEKUBE_DEV_SLOT").pipe(Config.withDefault(0));
 
 /**
- * The Alchemy stage the registry on `port` keeps its state under in `apps/registry/.alchemy`: `dev` for the first
- * dev slot's, `dev-<slot>` for another slot's, so the registries of two dev setups never share instances and
- * networks. None for a port of no slot (a test's, `mk registry --port`): that registry is throwaway, with state of
- * its own that goes with it.
+ * The Alchemy stage the API on `port` keeps its state under in `apps/api/.alchemy`: `dev` for the first dev
+ * slot's, `dev-<slot>` for another slot's, so the APIs of two dev setups never share instances and networks. None
+ * for a port of no slot (a test's, `mk api --port`): that API is throwaway, with state of its own that goes with it.
  */
-export const registryStage = (port: number): Option.Option<string> => {
-  const slot = (port - defaults.registry) / 100;
+export const apiStage = (port: number): Option.Option<string> => {
+  const slot = (port - defaults.api) / 100;
   return slot === 0 ? Option.some("dev") : Number.isInteger(slot) && slot > 0 && slot < slots ? Option.some(`dev-${slot}`) : Option.none();
 };
 
@@ -79,8 +78,8 @@ export const devAddresses: Config.Config<DevAddresses> = Config.map(devSlot, add
 /** The directories of the dev setup MINEKUBE_DEV_SLOT names, in the Minekube home `root`. */
 export const devDirectoriesIn = (root: string): Config.Config<DevDirectories> => Config.map(devSlot, (slot) => directoriesOf({ root, slot }));
 
-/** The local registry of this slot's dev setup (`mk registry`). */
-export const localRegistry: Config.Config<string> = Config.map(devAddresses, ({ registry }) => `http://localhost:${registry}`);
+/** The local Minekube API of this slot's dev setup (`mk api`). */
+export const localApi: Config.Config<string> = Config.map(devAddresses, ({ api }) => `http://localhost:${api}`);
 
 /** The local daemon of this slot's dev setup (`mk daemon`). */
 export const localDaemon: Config.Config<string> = Config.map(devAddresses, ({ daemon }) => `http://127.0.0.1:${daemon}`);

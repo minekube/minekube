@@ -280,7 +280,7 @@ pub unsafe extern "C" fn mk_forward(handle: *mut c_void, selector: *const u8, le
 
 /// Signs a short-lived token for `audience` (UTF-8) with the instance's key, issued by its network
 /// ([`crate::token`]), and writes it into `buffer`. Returns its length; -2 while the instance belongs to no
-/// network (or has no registry, whose issuer would list its key); -1 with the error written to `error`; and
+/// network (or has no API, whose issuer would list its key); -1 with the error written to `error`; and
 /// -3 - n for a token of n bytes that does not fit `capacity`, to ask again with room for it.
 ///
 /// # Safety
@@ -354,7 +354,7 @@ pub unsafe extern "C" fn mk_servers(handle: *mut c_void, buffer: *mut u8, capaci
 }
 
 /// The platform's own count of players and slots (`max_players` 0 for no limit), and whether it takes
-/// players. The connector reports it to the registry; until the first call it reports its sessions.
+/// players. The connector reports it to the API; until the first call it reports its sessions.
 ///
 /// # Safety
 /// `handle` must come from `mk_start`.

@@ -10,7 +10,7 @@
     "@effect/platform-node": "catalog:",
     "@minekube/cli": "workspace:*",
     "@minekube/network": "workspace:*",
-    "@minekube/registry": "workspace:*",
+    "@minekube/api": "workspace:*",
     "@minekube/view": "workspace:*",
     "@minekube/vite": "workspace:*",
     "@minekube/website": "workspace:*",

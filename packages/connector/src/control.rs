@@ -1,4 +1,4 @@
-//! The control channel: a WebSocket to the registry that says who this instance is (`Hello`), how it is
+//! The control channel: a WebSocket to the API that says who this instance is (`Hello`), how it is
 //! doing every 10 s (`Report`), and hears which network it is in (`Welcome`), or the code to claim it
 //! with (`Unclaimed`). Players never depend on it: when it drops, it connects again with backoff.
 
@@ -12,7 +12,7 @@ use reqwest::Url;
 use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest, http::HeaderValue};
 use tracing::{info, warn};
 
-use crate::{JoinConfig, Shared, registry};
+use crate::{JoinConfig, Shared, api};
 
 /// How often the instance reports its load and addresses.
 pub const REPORT_EVERY: Duration = Duration::from_secs(10);
@@ -28,7 +28,7 @@ pub struct About {
 const STEADY: Duration = Duration::from_secs(60);
 
 /// Keeps the control channel open for as long as the connector runs. With `join`, an instance outside a
-/// network joins with its token first, and again whenever the registry says it waits to be claimed.
+/// network joins with its token first, and again whenever the API says it waits to be claimed.
 pub async fn run(base: Url, key: SecretKey, endpoint: Endpoint, shared: Arc<Shared>, about: About, join: Option<JoinConfig>) {
     let mut backoff = Duration::from_secs(1);
     loop {
@@ -46,7 +46,7 @@ pub async fn run(base: Url, key: SecretKey, endpoint: Endpoint, shared: Arc<Shar
                 if started.elapsed() >= STEADY {
                     backoff = Duration::from_secs(1);
                 }
-                warn!("the registry's control channel failed, again in {}s: {error:#}", backoff.as_secs());
+                warn!("the API's control channel failed, again in {}s: {error:#}", backoff.as_secs());
                 tokio::time::sleep(backoff).await;
                 backoff = (backoff * 2).min(Duration::from_secs(30));
             }
@@ -55,13 +55,13 @@ pub async fn run(base: Url, key: SecretKey, endpoint: Endpoint, shared: Arc<Shar
 }
 
 /// One attempt to join with the token the environment keeps in its file. A refusal is logged with the
-/// registry's reason; the instance then waits to be claimed, and tries again with the next code.
+/// API's reason; the instance then waits to be claimed, and tries again with the next code.
 async fn joining(base: &Url, key: &SecretKey, join: &JoinConfig) {
     let token = match tokio::fs::read_to_string(&join.token).await {
         Ok(token) => token,
         Err(error) => return warn!("no token to join {} with in {}: {error}", join.network, join.token.display()),
     };
-    match registry::join(base, key, &join.network, token.trim()).await {
+    match api::join(base, key, &join.network, token.trim()).await {
         Ok(()) => info!(network = %join.network, "joined with the environment's token"),
         Err(error) => warn!("could not join {} with the environment's token: {error:#}", join.network),
     }
@@ -94,24 +94,22 @@ fn report(endpoint: &Endpoint, shared: &Shared, about: Option<&About>) -> Result
 
 type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
-/// Opens the control channel to the registry at `base`, over TLS for `https`.
+/// Opens the control channel to the API at `base`, over TLS for `https`.
 async fn connect(base: &Url, key: &SecretKey) -> Result<Socket> {
     let mut url = base.join("v1/connect")?;
-    url.set_scheme(if url.scheme() == "https" { "wss" } else { "ws" })
-        .ok()
-        .context("registry URL")?;
+    url.set_scheme(if url.scheme() == "https" { "wss" } else { "ws" }).ok().context("API URL")?;
     let mut request = url.as_str().into_client_request()?;
-    for (name, value) in registry::proof(key) {
+    for (name, value) in api::proof(key) {
         request.headers_mut().insert(name, HeaderValue::from_str(&value)?);
     }
-    let tls = tokio_tungstenite::Connector::Rustls(registry::tls());
+    let tls = tokio_tungstenite::Connector::Rustls(api::tls());
     let (socket, _) = tokio_tungstenite::connect_async_tls_with_config(request, None, false, Some(tls))
         .await
-        .context("connecting to the registry")?;
+        .context("connecting to the API")?;
     Ok(socket)
 }
 
-/// One connection, until it closes. `Ok` when the registry closed it on purpose (the instance joined a network).
+/// One connection, until it closes. `Ok` when the API closed it on purpose (the instance joined a network).
 async fn session(base: &Url, key: &SecretKey, endpoint: &Endpoint, shared: &Shared, about: &About, join: Option<&JoinConfig>) -> Result<()> {
     let mut socket = connect(base, key).await?;
     socket.send(report(endpoint, shared, Some(about))?).await?;
@@ -141,17 +139,17 @@ async fn session(base: &Url, key: &SecretKey, endpoint: &Endpoint, shared: &Shar
                         }
                         heard(shared, message);
                     }
-                    Err(error) => warn!("the registry said something this connector does not know: {error}"),
+                    Err(error) => warn!("the API said something this connector does not know: {error}"),
                 },
                 Some(Ok(Message::Close(frame))) => {
                     return match frame {
                         Some(frame) if u16::from(frame.code) == 4001 => Ok(()),
-                        frame => bail!("the registry closed the channel: {frame:?}"),
+                        frame => bail!("the API closed the channel: {frame:?}"),
                     };
                 }
                 Some(Ok(_)) => {}
                 Some(Err(error)) => return Err(error.into()),
-                None => bail!("the registry closed the channel"),
+                None => bail!("the API closed the channel"),
             },
         }
     }
@@ -205,7 +203,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn speaks_tls_to_an_https_registry() {
+    async fn speaks_tls_to_an_https_api() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base: Url = format!("https://localhost:{}/", listener.local_addr().unwrap().port()).parse().unwrap();
         let key = SecretKey::from_bytes(&[7; 32]);
@@ -214,7 +212,7 @@ mod tests {
         let Ok(Ok((mut stream, _))) = accepted else {
             panic!("the connector never connected: {:?}", connecting.await.unwrap());
         };
-        // A TLS record of type handshake, carrying a ClientHello that names the registry.
+        // A TLS record of type handshake, carrying a ClientHello that names the API.
         let mut hello = vec![0; 512];
         let read = stream.read(&mut hello).await.unwrap();
         assert_eq!(&hello[..2], &[0x16, 0x03], "not TLS: {:?}", &hello[..read]);

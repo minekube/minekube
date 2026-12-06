@@ -21,7 +21,7 @@ The Worker knows which server calls it from the server's [instance token](https:
 You need the Minekube CLI (`mk`) and Java, as for any Minekube project. Three terminals, from this folder:
 
 ```sh
-mk registry          # the registry on your machine, http://localhost:4776
+mk api          # the Minekube API on your machine, http://localhost:4776
 mk server            # the dev server; dev.join in vite.config.ts puts it into the network "friends"
 bun run dev          # vite dev: the Worker on http://localhost:8787 in workerd, the bundle onto the dev server
 ```
@@ -30,18 +30,18 @@ bun run dev          # vite dev: the Worker on http://localhost:8787 in workerd,
 
 Join the dev server with two accounts (it is in online mode while it is in a network), and `/friend add` one from the other. `bun test` runs the rules, the backend and the token checks without any server.
 
-In development the bundle connects to `http://localhost:8787` and the Worker trusts the issuer of the network `friends` at the local registry, `http://localhost:4776/n/friends`.
+In development the bundle connects to `http://localhost:8787` and the Worker trusts the issuer of the network `friends` at the local Minekube API, `http://localhost:4776/n/friends`.
 
 ## Deploy it to your own Cloudflare account
 
-The Worker runs on your account; Minekube has no part in it. The Worker fetches your network's public keys from the registry, so the network has to be on a registry the Worker can reach, such as Minekube's or one you host.
+The Worker runs on your account; Minekube has no part in it. The Worker fetches your network's public keys from the Minekube API, so the network has to be on an API the Worker can reach, such as Minekube's or one you host.
 
-1. **Point the project at your registry.** Add `registry` to `project` in `vite.config.ts` (or set `MINEKUBE_REGISTRY`): Minekube's, `https://registry.g.minekube.net`, or your own. Add a target for the lobby bundle too:
+1. **Point the project at your Minekube API.** Add `api` to `project` in `vite.config.ts` (or set `MINEKUBE_API`): Minekube's, `https://api.minekube.com`, or your own. Add a target for the lobby bundle too:
 
    ```ts
    const project = {
      bundles: { friends: { platform: "paper", entry: "src/game.ts" } },
-     registry: "https://registry.example.com",
+     api: "https://api.example.com",
      targets: { prod: { network: "my-network", selector: "stage=lobby" } },
      dev: { join: "friends" },
    } satisfies Options;
@@ -85,5 +85,5 @@ Each lobby server connects to the Worker when the bundle starts, and again with 
 ## What is next
 
 - Players moving between servers: the Worker tells a server to send a player elsewhere, over the same connection.
-- A Worker that is itself a member of the network, to ask the registry which servers there are.
+- A Worker that is itself a member of the network, to ask the Minekube API which servers there are.
 - An end-to-end test with real clients, as the other examples have.

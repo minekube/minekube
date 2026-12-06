@@ -1,5 +1,5 @@
 //! Where relays and connectors look up instances: which ones serve a host, which match a selector,
-//! and who may open streams to this instance. The registry on Cloudflare answers in production; a file
+//! and who may open streams to this instance. The API on Cloudflare answers in production; a file
 //! answers in tests and offline development.
 
 use std::{collections::BTreeMap, future::Future, path::PathBuf, pin::Pin, str::FromStr, sync::Arc};
@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 pub use connect_wire::registry::{Instance, Load, Peers, Route};
 
-/// What the registry's answers mean for picking and dialing an instance.
+/// What the API's answers mean for picking and dialing an instance.
 pub trait InstanceExt {
     /// Whether a new player can go here: online, ready, and not full.
     fn takes_players(&self) -> bool;
@@ -81,7 +81,7 @@ pub struct Recorded {
     /// Host to route; `*` answers every host not listed.
     #[serde(default)]
     pub routes: BTreeMap<String, Route>,
-    /// Selector text to instances, as the registry would answer.
+    /// Selector text to instances, as the API would answer.
     #[serde(default)]
     pub selections: BTreeMap<String, Vec<Instance>>,
     #[serde(default = "no_peers")]

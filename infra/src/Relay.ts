@@ -8,7 +8,7 @@ import * as Image from "./Image.ts";
  * connectors reach its iroh relay over HTTPS at `https://<host>`, with a certificate the relay gets from Let's
  * Encrypt itself. It runs in the node's network, so 25565, 443 and 80 are the node's own ports and nothing sits in
  * between; one relay per node, replaced (never rolled) on a change, as two cannot hold the same ports. The relay
- * shows the registry its service account's projected token, which Kubernetes renews; `mk-admin` is the account whose
+ * shows the Minekube API its service account's projected token, which Kubernetes renews; `mk-admin` is the account whose
  * tokens (`kubectl create token mk-admin`) let `mk` manage the stage's networks. No static token exists.
  */
 export const Relay = Effect.fn(function* (options: {
@@ -18,8 +18,8 @@ export const Relay = Effect.fn(function* (options: {
   readonly host: string;
   /** Networks are reached at `<network>.<domain>`. */
   readonly domain: string;
-  /** The registry the relay looks routes up in and announces itself to. */
-  readonly registry: string;
+  /** The Minekube API the relay looks routes up in and announces itself to. */
+  readonly api: string;
   /** Where the relay runs, a label on the instances homed here. */
   readonly region: string;
 }) {
@@ -44,7 +44,7 @@ export const Relay = Effect.fn(function* (options: {
       spec: { accessModes: ["ReadWriteOnce"], resources: { requests: { storage: "1Gi" } } },
     },
   });
-  // Identities only: neither account may do anything in the cluster, the registry is what trusts their tokens.
+  // Identities only: neither account may do anything in the cluster, the Minekube API is what trusts their tokens.
   yield* Kubernetes.Manifest("RelayAccount", {
     cluster,
     manifest: { apiVersion: "v1", kind: "ServiceAccount", metadata: { name: "relay", namespace: namespace.name, labels }, automountServiceAccountToken: false },
@@ -76,8 +76,8 @@ export const Relay = Effect.fn(function* (options: {
                 name: "relay",
                 image,
                 env: [
-                  { name: "MINEKUBE_REGISTRY", value: options.registry },
-                  { name: "MINEKUBE_REGISTRY_TOKEN_FILE", value: "/var/run/secrets/minekube/registry/token" },
+                  { name: "MINEKUBE_API", value: options.api },
+                  { name: "MINEKUBE_API_TOKEN_FILE", value: "/var/run/secrets/minekube/api/token" },
                   { name: "MINEKUBE_NETWORK_DOMAIN", value: options.domain },
                   { name: "MINEKUBE_RELAY_REGION", value: options.region },
                   { name: "MINEKUBE_RELAY_LISTEN", value: "0.0.0.0:25565" },
@@ -95,7 +95,7 @@ export const Relay = Effect.fn(function* (options: {
                 ],
                 volumeMounts: [
                   { name: "data", mountPath: "/data" },
-                  { name: "registry-token", mountPath: "/var/run/secrets/minekube/registry", readOnly: true },
+                  { name: "api-token", mountPath: "/var/run/secrets/minekube/api", readOnly: true },
                 ],
                 // The node is shared with other workloads.
                 resources: { requests: { cpu: "50m", memory: "64Mi" }, limits: { memory: "256Mi" } },
@@ -109,10 +109,10 @@ export const Relay = Effect.fn(function* (options: {
             ],
             volumes: [
               { name: "data", persistentVolumeClaim: { claimName: "relay-data" } },
-              // The token the registry trusts for relays: for its URL only, an hour long, renewed by the kubelet.
+              // The token the API trusts for relays: for its URL only, an hour long, renewed by the kubelet.
               {
-                name: "registry-token",
-                projected: { sources: [{ serviceAccountToken: { path: "token", audience: options.registry, expirationSeconds: 3600 } }] },
+                name: "api-token",
+                projected: { sources: [{ serviceAccountToken: { path: "token", audience: options.api, expirationSeconds: 3600 } }] },
               },
             ],
           },

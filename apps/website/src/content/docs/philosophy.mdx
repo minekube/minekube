@@ -21,7 +21,7 @@ You need to bring nothing, and you can bring everything. The platform as we run 
 | **Game and proxy code** | Ready bundles and [examples](/games/examples/) | Your own bundles, written with the [SDKs](/games/reference/sdk) |
 | **Backends** | Our services for friends, parties and matchmaking (planned) | Your own Workers project in your own Cloudflare account (planned, see [below](#your-backend-is-yours)) |
 | **Reachability** | Our [relays](/guide/networks/concepts/relay); more regions come next | [Your own relay](/guide/networks/self-host#the-relay) |
-| **Platform** | Our API and [registry](/guide/networks/concepts/registry) | The whole stack as a fork, [deployed by you](/guide/networks/self-host) |
+| **Platform** | The [Minekube API](/guide/networks/concepts/api) | The whole stack as a fork, [deployed by you](/guide/networks/self-host) |
 
 The layers are independent. A network with its own servers and its own backend can still use our relays and our hub.
 
@@ -53,9 +53,9 @@ In practice: [Vite plugin and configuration](/games/versions-and-deployments/vit
 
 ## Local works like remote
 
-The registry, relay and servers run on your machine with the same code and the same API as Minekube's. Local is the default, and reaching Minekube is an opt-in by URL, so what you try on your machine is what runs for players.
+The Minekube API, relay and servers run on your machine with the same code and the same API as Minekube's. Local is the default, and reaching Minekube is an opt-in by URL, so what you try on your machine is what runs for players.
 
-In practice: [Develop on the dev server](/games/local-development/dev-server), [Run the dev network](/games/local-development/dev-network), [Self-host the registry and relay](/guide/networks/self-host).
+In practice: [Develop on the dev server](/games/local-development/dev-server), [Run the dev network](/games/local-development/dev-network), [Self-host the Minekube API and relay](/guide/networks/self-host).
 
 ## The shortest feedback loop
 
@@ -91,9 +91,9 @@ In practice: [Architecture](/games/platform/architecture), [Connector](/guide/ne
 
 ## Open, self-hostable, forkable
 
-The code is MIT licensed. Domains, the registry, relays and accounts are configuration, with ours as the defaults. If you want, you run your own relay or the whole stack.
+The code is MIT licensed. Domains, the Minekube API, relays and accounts are configuration, with ours as the defaults. If you want, you run your own relay or the whole stack.
 
-In practice: [Open source](/games/platform/open-source), [Self-host the registry and relay](/guide/networks/self-host).
+In practice: [Open source](/games/platform/open-source), [Self-host the Minekube API and relay](/guide/networks/self-host).
 
 ## Three products, alone and together
 
@@ -109,9 +109,9 @@ In practice: [Labels and selectors](/guide/networks/labels), [Versions and deplo
 
 ## Global from the start
 
-Relays in many places, and the registry and routing on Cloudflare: a network for a few friends and a network for a large audience take the same paths. The registry runs on Cloudflare today. Relays in several regions come next, and routing bundles on Cloudflare are planned.
+Relays in many places, and the Minekube API and routing on Cloudflare: a network for a few friends and a network for a large audience take the same paths. The Minekube API runs on Cloudflare today. Relays in several regions come next, and routing bundles on Cloudflare are planned.
 
-In practice: [Connector, relay and registry](/guide/networks/connectivity), [Relay](/guide/networks/concepts/relay).
+In practice: [Connector, relay and API](/guide/networks/connectivity), [Relay](/guide/networks/concepts/relay).
 
 ## Related
 

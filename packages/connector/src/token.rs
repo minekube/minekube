@@ -1,6 +1,6 @@
 //! Instance tokens: short-lived JWTs the instance signs with its own key, so a service it calls (a Worker, any
 //! backend) knows which server of which network calls, without a secret in the bundle. The network is the
-//! issuer: the registry lists the keys of its members at `<issuer>/jwks` (the `kid` is the instance id), so
+//! issuer: the API lists the keys of its members at `<issuer>/jwks` (the `kid` is the instance id), so
 //! any JWT library verifies a token against that key set and the issuer. The key never leaves the connector.
 
 use std::{
@@ -18,34 +18,34 @@ use serde::Serialize;
 pub const LIFETIME: Duration = Duration::from_secs(5 * 60);
 
 /// The prefix of the labels the registry sets; an instance's own labels under it are not its to say,
-/// but for `minekube.com/entry` (as `own` in `apps/registry/src/Instances.ts`).
+/// but for `minekube.com/entry` (as `own` in `apps/api/src/Instances.ts`).
 const SYSTEM_PREFIX: &str = "minekube.com/";
 const ENTRY_LABEL: &str = "minekube.com/entry";
 
-/// The issuer of a network's tokens: the network under the origin the instance reaches the registry at, as the
-/// registry's own discovery document says it (`issuerOf` in `apps/registry/src/Identity.ts`).
-pub fn issuer(registry: &Url, network: &str) -> String {
-    format!("{}/n/{network}", registry.origin().ascii_serialization())
+/// The issuer of a network's tokens: the network under the origin the instance reaches the API at, as the
+/// API's own discovery document says it (`issuerOf` in `apps/api/src/Identity.ts`).
+pub fn issuer(api: &Url, network: &str) -> String {
+    format!("{}/n/{network}", api.origin().ascii_serialization())
 }
 
-/// Whether `audience` is the registry the instance belongs to, or one of its networks: a token for it would let the
-/// bundle, not the connector, show the registry what the instance is. Joining and every other call of the
+/// Whether `audience` is the API the instance belongs to, or one of its networks: a token for it would let the
+/// bundle, not the connector, show the API what the instance is. Joining and every other call of the
 /// connector's own are signed by the connector itself, never with these tokens. `minekube` is the audience trust
 /// rules take unless told otherwise. Hosts compare without case and a final dot, and on this machine `localhost` and
 /// the loopback addresses are one host.
-pub fn names_registry(registry: &Url, audience: &str) -> bool {
+pub fn names_api(api: &Url, audience: &str) -> bool {
     let audience = audience.trim();
     if audience.eq_ignore_ascii_case("minekube") {
         return true;
     }
-    audience.parse::<Url>().is_ok_and(|url| same_origin(registry, &url))
+    audience.parse::<Url>().is_ok_and(|url| same_origin(api, &url))
 }
 
 fn same_origin(a: &Url, b: &Url) -> bool {
     a.scheme() == b.scheme() && a.port_or_known_default() == b.port_or_known_default() && host_of(a).is_some_and(|host| Some(host) == host_of(b))
 }
 
-/// A URL's host as one registry is known by: lower case, without a final dot, and loopback as one.
+/// A URL's host as one API is known by: lower case, without a final dot, and loopback as one.
 fn host_of(url: &Url) -> Option<String> {
     let host = url.host_str()?.trim_end_matches('.').to_ascii_lowercase();
     Some(if matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]") {
@@ -55,7 +55,7 @@ fn host_of(url: &Url) -> Option<String> {
     })
 }
 
-/// The labels a token carries, as the registry shows the instance (`view` in `apps/registry/src/Instances.ts`) but
+/// The labels a token carries, as the registry shows the instance (`view` in `apps/api/src/Instances.ts`) but
 /// for its region: its own (from its config, as it says them in `Hello`), over them those the registry `granted` it
 /// when it joined (a trust rule's, an invite's), and the platform and version it runs.
 pub fn labels(own: &BTreeMap<String, String>, granted: &BTreeMap<String, String>, platform: &str, version: &str) -> BTreeMap<String, String> {
@@ -168,36 +168,36 @@ mod tests {
     #[test]
     fn a_token_needs_an_audience() {
         let key = SecretKey::from_bytes(&[3; 32]);
-        assert!(sign(&key, "http://registry/n/dev", " ", BTreeMap::new(), SystemTime::now()).is_err());
+        assert!(sign(&key, "http://api/n/dev", " ", BTreeMap::new(), SystemTime::now()).is_err());
     }
 
     #[test]
-    fn the_issuer_is_the_network_under_the_registrys_origin() {
+    fn the_issuer_is_the_network_under_the_apis_origin() {
         let issuer = |url: &str| issuer(&url.parse().unwrap(), "dev");
         assert_eq!(issuer("http://127.0.0.1:4776/"), "http://127.0.0.1:4776/n/dev");
-        assert_eq!(issuer("https://registry.example/"), "https://registry.example/n/dev");
-        assert_eq!(issuer("https://registry.example:443/some/path"), "https://registry.example/n/dev");
+        assert_eq!(issuer("https://api.example/"), "https://api.example/n/dev");
+        assert_eq!(issuer("https://api.example:443/some/path"), "https://api.example/n/dev");
     }
 
     #[test]
-    fn a_token_is_never_for_the_registry() {
-        let registry: Url = "https://registry.example/".parse().unwrap();
-        assert!(names_registry(&registry, "https://registry.example"));
-        assert!(names_registry(&registry, "https://registry.example/n/play"));
-        assert!(!names_registry(&registry, "https://friends.example.workers.dev"));
-        assert!(!names_registry(&registry, "http://registry.example"));
+    fn a_token_is_never_for_the_api() {
+        let api: Url = "https://api.example/".parse().unwrap();
+        assert!(names_api(&api, "https://api.example"));
+        assert!(names_api(&api, "https://api.example/n/play"));
+        assert!(!names_api(&api, "https://friends.example.workers.dev"));
+        assert!(!names_api(&api, "http://api.example"));
         // Trust rules take `minekube` as their audience unless told otherwise, and a host written with its final dot
         // or in capitals is the same host.
-        assert!(names_registry(&registry, "minekube"));
-        assert!(names_registry(&registry, " Minekube "));
-        assert!(names_registry(&registry, "https://registry.example./n/play"));
-        assert!(names_registry(&registry, "https://REGISTRY.example:443"));
-        // On this machine, localhost and the loopback addresses are one registry.
+        assert!(names_api(&api, "minekube"));
+        assert!(names_api(&api, " Minekube "));
+        assert!(names_api(&api, "https://api.example./n/play"));
+        assert!(names_api(&api, "https://API.example:443"));
+        // On this machine, localhost and the loopback addresses are one API.
         let local: Url = "http://localhost:4776/".parse().unwrap();
-        assert!(names_registry(&local, "http://127.0.0.1:4776/n/dev"));
-        assert!(names_registry(&local, "http://[::1]:4776"));
-        assert!(!names_registry(&local, "http://127.0.0.1:8787"));
-        assert!(!names_registry(&local, "http://localhost:8787"));
+        assert!(names_api(&local, "http://127.0.0.1:4776/n/dev"));
+        assert!(names_api(&local, "http://[::1]:4776"));
+        assert!(!names_api(&local, "http://127.0.0.1:8787"));
+        assert!(!names_api(&local, "http://localhost:8787"));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { Array, ConfigProvider, Effect, Option, Record } from "effect";
-import { addressesOf, devAddresses, devSlot, directoriesOf, localRegistry, registryStage, slots } from "../src/DevSlot.ts";
+import { addressesOf, devAddresses, devSlot, directoriesOf, localApi, apiStage, slots } from "../src/DevSlot.ts";
 
 /** Every port of `addresses`, nested ones included. */
 const ports = (addresses: unknown): ReadonlyArray<number> =>
@@ -26,15 +26,15 @@ describe("dev slots", () => {
 
   it("are 0 unless MINEKUBE_DEV_SLOT names another, and move every port by 100 each", () => {
     expect(read(devSlot, {})).toBe(0);
-    expect(read(localRegistry, {})).toBe("http://localhost:4776");
-    expect(read(localRegistry, { MINEKUBE_DEV_SLOT: "3" })).toBe("http://localhost:5076");
+    expect(read(localApi, {})).toBe("http://localhost:4776");
+    expect(read(localApi, { MINEKUBE_DEV_SLOT: "3" })).toBe("http://localhost:5076");
     expect(read(devAddresses, { MINEKUBE_DEV_SLOT: "1" })).toEqual(addressesOf(1));
     expect(addressesOf(1).network.relay).toBe(25677);
   });
 
-  it("give each slot's registry its own state, and a registry on a port of no slot none to keep", () => {
-    expect(Array.map([4776, 4876, 14676], registryStage)).toEqual([Option.some("dev"), Option.some("dev-1"), Option.some("dev-99")]);
-    expect(Array.map([4777, 61776, 4676], registryStage)).toEqual([Option.none(), Option.none(), Option.none()]);
+  it("give each slot's API its own state, and an API on a port of no slot none to keep", () => {
+    expect(Array.map([4776, 4876, 14676], apiStage)).toEqual([Option.some("dev"), Option.some("dev-1"), Option.some("dev-99")]);
+    expect(Array.map([4777, 61776, 4676], apiStage)).toEqual([Option.none(), Option.none(), Option.none()]);
   });
 
   it("give each slot directories of its own in a shared Minekube home", () => {

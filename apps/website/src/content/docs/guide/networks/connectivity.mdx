@@ -1,8 +1,8 @@
 ---
-title: Connector, relay and registry
+title: Connector, relay and API
 type: concept
-sidebar: {label: Connector, relay and registry}
-description: "How Minekube makes every server reachable without an open port: a Rust connector with iroh inside the server's process through Java's FFM API, relays that only pass bytes, and a registry on Cloudflare Durable Objects that makes every network an OpenID Connect issuer."
+sidebar: {label: Connector, relay and API}
+description: "How Minekube makes every server reachable without an open port: a Rust connector with iroh inside the server's process through Java's FFM API, relays that only pass bytes, and the Minekube API on Cloudflare Durable Objects that makes every network an OpenID Connect issuer."
 ---
 
 
@@ -13,7 +13,7 @@ This page describes networks in the Minekube plugin, the next generation of Conn
 Every endpoint, a Paper server or a Velocity proxy, at home behind NAT or in a cluster, should be reachable for players without an open port and without Minekube running anything per server. Three parts do that.
 
 :::note[Status]
-Built. The registry on Cloudflare and a first relay run on staging, where the Minekube hub runs; production at `g.minekube.net` and relays in several regions come next.
+Built. The Minekube API on Cloudflare and a first relay run on staging, where the Minekube hub runs; production at `g.minekube.net` and relays in several regions come next.
 :::
 
 ## The connector, inside the server's process
@@ -37,15 +37,15 @@ A relay takes the player's TCP connection, reads the hostname from the handshake
 - **Every network shares a few relay addresses.** A network needs neither a public IP nor an open port.
 - **Players' traffic stays theirs.** In online mode the connection between client and server is encrypted end to end, so the relay cannot read or inject anything. It sees metadata: addresses, hostnames, times and amounts.
 - **It runs no customer code.** Network rules run in the network's own runtimes.
-- **It keeps working without the registry.** It caches the registry's answers and serves joins from the cache when the registry is unreachable.
+- **It keeps working without the Minekube API.** It caches the API's answers and serves joins from the cache when the API is unreachable.
 - **Endpoints without outbound UDP** reach it through iroh's relay service over HTTPS, which runs inside the relay too.
 - **Low latency comes from where the relay is,** not from anycast. The route from player to server is fixed; a relay close to the server lies almost on it. The connector measures the latency to every relay at start and takes the nearest as its home.
 
 A relay is small, so relays are small virtual servers in a few regions, two per region behind a health check. Anycast is planned as a paid tier for failover, not for latency.
 
-## The registry, on Cloudflare
+## The Minekube API, on Cloudflare
 
-The registry is a Worker with two kinds of Durable Objects: one directory that maps every key to its network and holds pending claim codes and the relays, and one object per network with its instances, their labels, load and home relay. A request goes from the Worker to exactly one object; no object calls another in a player's path.
+The Minekube API is a Worker with Durable Objects. Its registry is two kinds of them: one directory that maps every key to its network and holds pending claim codes and the relays, and one object per network with its instances, their labels, load and home relay. A request goes from the Worker to exactly one object; no object calls another in a player's path.
 
 - **Joining a network.** Always with the server's consent: an invite it shows once (`mk network invite`), a token its environment gives it that a trust rule covers ([as below](#every-network-is-an-openid-connect-issuer)), or the code a new connector logs while it belongs to no network (`mk claim <code> --network <name>`; 8 characters without look-alikes, valid for 15 minutes). An owner cannot add a key without the server, since a key alone is public. [Let servers in](/guide/networks/let-servers-in) shows each way.
 - **System labels** such as platform and version are set by the registry, not by the connector.
@@ -54,13 +54,13 @@ The registry is a Worker with two kinds of Durable Objects: one directory that m
 
 ## Every network is an OpenID Connect issuer
 
-An instance's identity should be checkable outside Minekube too, with standard tools and without asking us. So every network is an [OpenID Connect](https://openid.net/connect/) issuer, hosted by the registry:
+An instance's identity should be checkable outside Minekube too, with standard tools and without asking us. So every network is an [OpenID Connect](https://openid.net/connect/) issuer, hosted by the Minekube API:
 
-- **Its keys are public.** `https://<registry>/n/<network>/.well-known/openid-configuration` and `/jwks` list the Ed25519 keys of the network's members, each with its instance ID as `kid`. A token an instance signs with its own key can be checked anywhere with any JWT library, for as long as the instance belongs to the network. A bundle asks for one with `Instance.token`, to call a backend of its own: [Authenticate servers to your backend](/guide/networks/instance-tokens).
+- **Its keys are public.** `https://<api>/n/<network>/.well-known/openid-configuration` and `/jwks` list the Ed25519 keys of the network's members, each with its instance ID as `kid`. A token an instance signs with its own key can be checked anywhere with any JWT library, for as long as the instance belongs to the network. A bundle asks for one with `Instance.token`, to call a backend of its own: [Authenticate servers to your backend](/guide/networks/instance-tokens).
 - **Servers join with the token their environment gives them.** Instead of a claim code, a server can show the token it already has: a Kubernetes service account token, or a CI job's OIDC token. The network keeps trust rules: the issuer, the audience, the subject (exact or by prefix) and, for an issuer the registry cannot reach, such as a private cluster's, that issuer's key set. `mk trust add`, `mk trust list` and `mk trust remove` manage them. In `connector.json`, `"join": {"network": "<network>", "token": "<file>"}` names the token file. The connector reads the file fresh on each attempt, since projected tokens rotate, and posts the token signed with its own key; the registry checks it against the issuer's published keys, and when a rule matches, the key becomes a member. No Minekube secret is stored on the server.
 - **Keep such tokens narrow.** The environment's token is not bound to the instance's key, so a rule should require an audience of its own (`minekube`) and short-lived tokens, as Kubernetes projects them.
 - **Labels from the rule.** `mk trust add --labels game=parkour` (and `mk network invite --labels`) gives every server it lets in these labels from the registry, so one rule decides which servers a version reaches.
-- **Another network as the issuer.** `mk trust add --network-issuer --issuer https://<registry>/n/<network>` lets servers of another network move over with a token of their own. Write the issuer exactly as that registry does; its keys always come from there, so a server it lets go stops counting, and a token lets in only the server whose key signed it. Without `--network-issuer`, a rule for an issuer whose path ends in `/n/<name>`, on any host, is refused: it would take any member's token for any server.
+- **Another network as the issuer.** `mk trust add --network-issuer --issuer https://<api>/n/<network>` lets servers of another network move over with a token of their own. Write the issuer exactly as that API does; its keys always come from there, so a server it lets go stops counting, and a token lets in only the server whose key signed it. Without `--network-issuer`, a rule for an issuer whose path ends in `/n/<name>`, on any host, is refused: it would take any member's token for any server.
 - **A removed rule takes its servers along.** `mk trust remove` removes the rule and, in the same step, the servers it let in: out of the key set, their channels closed, and refused however fast they reconnect. `mk instances remove <id>` takes out one server; one a rule still covers joins again with its next token, and `mk` says so.
 - **Planned:** tokens for players, so a network's website, shop or forum can offer "sign in with our server"; and a signing key of the network's own for statements the network makes itself.
 

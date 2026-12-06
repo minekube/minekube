@@ -8,7 +8,7 @@ import { defineConfig, loadEnv } from "vite";
 const project = {
   bundles: { friends: { platform: "paper", entry: "src/game.ts" } },
   paper: { version: "26.3" },
-  // `mk server` started here puts the dev server into this network at the local registry: it gets instance tokens.
+  // `mk server` started here puts the dev server into this network at the local Minekube API: it gets instance tokens.
   dev: { join: "friends" },
 } satisfies Options;
 
@@ -30,7 +30,7 @@ export default defineConfig(({ mode }) => {
     // The bundle reads FRIENDS_BACKEND as import.meta.env.FRIENDS_BACKEND, to connect to the Worker there.
     envPrefix: "FRIENDS_",
     plugins: [
-      // The Worker trusts the network's issuer, at the registry the project uses, and its own URL as the audience.
+      // The Worker trusts the network's issuer, at the Minekube API the project uses, and its own URL as the audience.
       cloudflare({ config: { vars: { ISSUER: issuer(project, { network, mode }), AUDIENCE: backend } } }),
       minekube(project),
     ],

@@ -1,11 +1,11 @@
 import { Session } from "@minekube/network/Registry";
-import { RegistryApi, Unauthorized } from "@minekube/network/RegistryApi";
+import { MinekubeApi, Unauthorized } from "@minekube/network/MinekubeApi";
 import { Clock, Effect, FileSystem, Option, Path, Schedule, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import { home } from "./installation.ts";
 
-// The sessions `mk login` keeps, one per registry, in the Minekube home's `sessions.json`, readable by this user
+// The sessions `mk login` keeps, one per API, in the Minekube home's `sessions.json`, readable by this user
 // only (docs/network.md, "Konten"). Access tokens last an hour; `mk` refreshes them as it needs them.
 
 const Sessions = Schema.Record(Schema.String, Session);
@@ -25,7 +25,7 @@ class SessionsBusy extends Schema.TaggedError<SessionsBusy, { readonly brand: un
 
 /**
  * Runs `effect` while no other `mk` on this machine reads or changes the sessions. A refresh token works once, and
- * the registry ends a session whose token comes twice: two `mk` refreshing at once would log the user out.
+ * the API ends a session whose token comes twice: two `mk` refreshing at once would log the user out.
  */
 const exclusive = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
@@ -67,65 +67,65 @@ const writeSessions = Effect.fn("writeSessions")(function* (sessions: typeof Ses
   yield* fs.chmod(file, 0o600);
 });
 
-const store = Effect.fn("store")(function* (registry: string, session: Session | undefined) {
-  const { [registry]: _, ...others } = yield* readSessions;
-  yield* writeSessions(session === undefined ? others : { ...others, [registry]: session });
+const store = Effect.fn("store")(function* (api: string, session: Session | undefined) {
+  const { [api]: _, ...others } = yield* readSessions;
+  yield* writeSessions(session === undefined ? others : { ...others, [api]: session });
 });
 
-/** Keeps `session` for `registry`, or forgets the one there. */
-export const save = Effect.fn("save")(function* (registry: string, session: Session | undefined) {
-  return yield* exclusive(store(registry, session));
+/** Keeps `session` for `api`, or forgets the one there. */
+export const save = Effect.fn("save")(function* (api: string, session: Session | undefined) {
+  return yield* exclusive(store(api, session));
 });
 
 export class NotLoggedIn extends Schema.TaggedError<NotLoggedIn, { readonly brand: unique symbol }>()("NotLoggedIn", {
-  registry: Schema.String,
+  api: Schema.String,
   reason: Schema.optionalKey(Schema.String),
 }) {
   override get message() {
-    return `${this.reason ?? "Not logged in"} at ${this.registry}. Run mk login`;
+    return `${this.reason ?? "Not logged in"} at ${this.api}. Run mk login`;
   }
 }
 
-/** The registry's API at `registry`, with `token` if given. */
-export const client = Effect.fn("client")(function* (registry: string, token?: string) {
-  return yield* HttpApiClient.make(RegistryApi, {
-    baseUrl: registry,
+/** The Minekube API at `api`, with `token` if given. */
+export const client = Effect.fn("client")(function* (api: string, token?: string) {
+  return yield* HttpApiClient.make(MinekubeApi, {
+    baseUrl: api,
     ...(token === undefined ? {} : { transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(token)) }),
   });
 });
 
-/** Whether this machine has a session at `registry`. */
-export const loggedIn = (registry: string) => Effect.map(readSessions, (sessions) => sessions[registry] !== undefined);
+/** Whether this machine has a session at `api`. */
+export const loggedIn = (api: string) => Effect.map(readSessions, (sessions) => sessions[api] !== undefined);
 
 /** Whether `session` still works for a minute without a refresh. */
 const fresh = (session: Session) => Effect.map(Clock.currentTimeMillis, (now) => session.accessExpiresAt - now > 60_000);
 
 /**
- * The session for `registry`, refreshed first when its access token runs out within a minute: by one `mk` at a
+ * The session for `api`, refreshed first when its access token runs out within a minute: by one `mk` at a
  * time, and the others take the refreshed session it saved.
  */
-export const session = Effect.fn("session")(function* (registry: string) {
-  const current = (yield* readSessions)[registry];
-  if (current === undefined) return yield* NotLoggedIn.make({ registry });
+export const session = Effect.fn("session")(function* (api: string) {
+  const current = (yield* readSessions)[api];
+  if (current === undefined) return yield* NotLoggedIn.make({ api });
   if (yield* fresh(current)) return current;
   return yield* exclusive(
     Effect.gen(function* () {
-      const latest = (yield* readSessions)[registry];
-      if (latest === undefined) return yield* NotLoggedIn.make({ registry });
+      const latest = (yield* readSessions)[api];
+      if (latest === undefined) return yield* NotLoggedIn.make({ api });
       if (yield* fresh(latest)) return latest;
-      const api = yield* client(registry);
-      const next = yield* api.session.refresh({ payload: { refresh: latest.refresh } }).pipe(
-        // A refused refresh ends the session here too: it ended at the registry.
+      const minekube = yield* client(api);
+      const next = yield* minekube.session.refresh({ payload: { refresh: latest.refresh } }).pipe(
+        // A refused refresh ends the session here too: it ended at the API.
         Effect.catchIf(
           Schema.is(Unauthorized),
-          (refusal) => Effect.andThen(store(registry, undefined), Effect.fail(NotLoggedIn.make({ registry, reason: refusal.reason }))),
+          (refusal) => Effect.andThen(store(api, undefined), Effect.fail(NotLoggedIn.make({ api, reason: refusal.reason }))),
         ),
       );
-      yield* store(registry, next);
+      yield* store(api, next);
       return next;
     }),
   );
 });
 
-/** The registry's API at `registry` as the logged-in account. */
-export const accountApi = (registry: string) => Effect.flatMap(session(registry), ({ access }) => client(registry, access));
+/** The Minekube API at `api` as the logged-in account. */
+export const accountApi = (api: string) => Effect.flatMap(session(api), ({ access }) => client(api, access));

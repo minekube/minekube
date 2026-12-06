@@ -6,7 +6,7 @@ import Website from "./src/Website.ts";
 
 /**
  * minekube.com per stage: the site from `apps/website` behind its Worker (`src/Website.ts`) and the archived
- * developers.minekube.com (`src/Developers.ts`). `staging` serves website.staging.minekube.net, `prod` minekube.com and
+ * developers.minekube.com (`src/Developers.ts`). `staging` serves staging.minekube.com, `prod` minekube.com and
  * the old host connect.minekube.com. `bun run website:staging:plan`, then `bun run website:staging:deploy`; each builds
  * the site for its stage first. Prod only with the owner's go-ahead.
  */

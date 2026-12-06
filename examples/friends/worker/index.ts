@@ -12,7 +12,7 @@ import * as Friends from "./Friends.ts";
 
 interface Env {
   readonly FRIENDS: DurableObjectNamespace<FriendsObject>;
-  /** The network's issuer, `<registry>/n/<network>`: only its servers get in (`issuer()` in vite.config.ts). */
+  /** The network's issuer, `<api>/n/<network>`: only its servers get in (`issuer()` in vite.config.ts). */
   readonly ISSUER: string;
   /** This Worker's own URL, the audience a server asks its tokens for. */
   readonly AUDIENCE: string;

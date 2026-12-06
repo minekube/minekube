@@ -29,7 +29,7 @@ export default defineConfig({
 | `bundles.<name>` | One bundle: `platform` is `paper`, `velocity` or `client`; `entry` is the module whose default export is the bundle. `<name>` is its file on a server (`<name>.js`): lowercase letters, digits, `-`, `_`; not `client` or `ssr`. |
 | `paper`, `velocity` | The platform version the project's bundles of that platform are built for, required when it has one: `{ version: "26.3" }` as PaperMC names it, optional `build: 273` to pin a build, optional `plugins: ["net.luckperms:api:5.5"]` to type other plugins' APIs ([Paper API](paper-api.md)). `mk types` generates `types/` for it, `mk server` runs it, `dist/minekube.json` records it. One per platform, not per bundle. |
 | `targets.<name>` | Where `mk deploy` goes: a `network` and a required `selector`, `"*"` for every server of it or a label selector like `channel=canary`. `strictVersions: true` refuses to deploy while a server it picks runs another platform version. |
-| `registry` | The registry's URL. Default: the local one, `http://localhost:4776` (`mk registry`). `MINEKUBE_REGISTRY` and `--registry` go before it. |
+| `api` | The Minekube API's URL. Default: the local one, `http://localhost:4776` (`mk api`). `MINEKUBE_API` and `--api` go before it. |
 | `dev.join` | A network the dev server joins when `mk server` starts in this folder, as `mk server --join` does. Without it everything stays on this machine. |
 
 `targets.<name>.hostnames`, `targets.<name>.domains`, `dev.name` and `network.routes` are accepted but not built: a command that would use one stops with `not yet supported`. Remove them rather than work around it.
@@ -50,9 +50,9 @@ export default defineConfig({
 - `--message` and `--tag` describe a version (100 and 25 characters); by default the last git commit's subject and its hash (12 characters, `-dirty` with uncommitted changes).
 - A version is named by the hash of its bundles: the same build is the same version. Client bundles are never uploaded.
 - Every server whose labels match a deployment's selector runs its bundles and swaps them in with players connected, as the dev server does. For two deployments with a bundle of the same name, the newer wins.
-- Deploying needs a network you own (`mk login`, `mk network create`) and servers in it. Against the local registry, `mk` is its admin and needs no login.
+- Deploying needs a network you own (`mk login`, `mk network create`) and servers in it. Against the local Minekube API, `mk` is its admin and needs no login.
 
 ## Rules
 
-- **Local first.** Run `mk registry` and deploy there before pointing `registry` at Minekube's or another one. Every command works the same against both.
+- **Local first.** Run `mk api` and deploy there before pointing `api` at Minekube's or another one. Every command works the same against both.
 - **Ask before you deploy for real.** Deploying to a network other people play on is the user's decision. Show the target and the version, and wait for a yes.

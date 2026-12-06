@@ -8,7 +8,7 @@ import * as LabelSelector from "@minekube/network/LabelSelector";
 import { BundleName, NetworkName, PlatformVersion } from "@minekube/network/Registry";
 import { Array, Config as EffectConfig, Effect, Option, Record, Schema, SchemaIssue, String } from "effect";
 import { dual } from "effect/Function";
-import { localRegistry } from "./DevSlot.ts";
+import { localApi } from "./DevSlot.ts";
 
 /**
  * Which runtime runs a bundle: `paper` (a game on a Paper server), `velocity` (a proxy bundle on a Velocity proxy)
@@ -114,9 +114,9 @@ const Bundles = Schema.Record(Schema.String, Bundle).check(Schema.makeFilter((bu
   return true;
 }));
 
-const RegistryUrl = Schema.String.check(Schema.makeFilter((url) => {
+const ApiUrl = Schema.String.check(Schema.makeFilter((url) => {
   const parsed = URL.parse(url);
-  return (parsed !== null && (parsed.protocol === "https:" || parsed.protocol === "http:")) || `"${url}" is no registry URL; write it as https://registry.example.com`;
+  return (parsed !== null && (parsed.protocol === "https:" || parsed.protocol === "http:")) || `"${url}" is no API URL; write it as https://api.example.com`;
 }));
 
 /** How the project develops on this machine: locally by default, touching no Minekube API. */
@@ -205,10 +205,10 @@ export const Config = Schema.Struct({
   /** Required with a `velocity` bundle: the Velocity version its bundles are built for, such as `{ version: "4.3.1" }`. */
   velocity: Schema.optionalKey(PlatformRelease),
   /**
-   * The registry `mk deploy` and `dev.join` go to: the local one (`mk registry`) by default, Minekube's
-   * (`https://registry.g.minekube.net`) or a self-hosted one by its URL. MINEKUBE_REGISTRY and `--registry` override it.
+   * The Minekube API `mk deploy` and `dev.join` go to: the local one (`mk api`) by default, Minekube's
+   * (`https://api.minekube.com`) or a self-hosted one by its URL. MINEKUBE_API and `--api` override it.
    */
-  registry: Schema.optionalKey(RegistryUrl),
+  api: Schema.optionalKey(ApiUrl),
   dev: Schema.optionalKey(Dev),
   network: Schema.optionalKey(NetworkConfig),
   /** Where `mk deploy` rolls the bundles out, by name, like Wrangler's environments. */
@@ -276,16 +276,16 @@ export const supportedForDeploy = (config: Config) => refusePlanned("deploy", [[
 export const supportedForDev = (config: Config) => refusePlanned("develop", [["dev.name", config.dev?.name === undefined ? 0 : 1]]);
 
 /**
- * The registry the project deploys to: `override` (`--registry` or MINEKUBE_REGISTRY), its own, or the one on this
- * machine (`mk registry`, in the dev slot MINEKUBE_DEV_SLOT names): local is the default, Minekube's registry or one of
- * your own is opt-in by URL.
+ * The Minekube API the project deploys to: `override` (`--api` or MINEKUBE_API), its own, or the one on this
+ * machine (`mk api`, in the dev slot MINEKUBE_DEV_SLOT names): local is the default, Minekube's API or one of your
+ * own is opt-in by URL.
  */
-export const registryOf: {
+export const apiOf: {
   (override: Option.Option<string>): (config: Config) => Effect.Effect<string, EffectConfig.ConfigError>;
   (config: Config, override: Option.Option<string>): Effect.Effect<string, EffectConfig.ConfigError>;
 } = dual(2, (config: Config, override: Option.Option<string>) =>
-  Option.match(Option.orElse(override, () => Option.fromUndefinedOr(config.registry)), {
-    onNone: () => localRegistry,
+  Option.match(Option.orElse(override, () => Option.fromUndefinedOr(config.api)), {
+    onNone: () => localApi,
     onSome: Effect.succeed,
   }));
 
@@ -319,5 +319,5 @@ export const target = Effect.fn("target")(function* (targets: Config["targets"],
   return { name: only[0], ...only[1] };
 });
 
-/** A target's selector as the registry takes it: empty for every server. */
-export const registrySelector = (selector: string) => (selector === everyServer ? "" : selector);
+/** A target's selector as the API takes it: empty for every server. */
+export const apiSelector = (selector: string) => (selector === everyServer ? "" : selector);

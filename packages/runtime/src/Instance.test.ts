@@ -57,10 +57,10 @@ describe("Instance.token", () => {
 
   test("fails with TokenFailed, a typed error, when the connector refuses", () =>
     Effect.runPromise(Effect.gen(function* () {
-      hostSigning(new Error("java.lang.IllegalArgumentException: a token for the registry itself is not given out"));
-      const failure = yield* Effect.flip(Instance.token({ audience: "https://registry.example" }));
+      hostSigning(new Error("java.lang.IllegalArgumentException: a token for the API itself is not given out"));
+      const failure = yield* Effect.flip(Instance.token({ audience: "https://api.example" }));
       expect(failure._tag).toBe("TokenFailed");
-      expect(failure.message).toContain("a token for the registry itself is not given out");
+      expect(failure.message).toContain("a token for the API itself is not given out");
     })));
 
   test("refuses a blank audience before asking the connector", () =>

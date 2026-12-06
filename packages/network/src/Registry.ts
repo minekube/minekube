@@ -1,6 +1,7 @@
 /**
- * What runs between the registry (`apps/registry`, on Cloudflare) and the connectors and relays
- * (Rust). Written once here; `bun packages/network/scripts/registry-schema.ts` writes the JSON Schema that
+ * A network as the registry has it, and what runs between the Minekube API (`apps/api`, on Cloudflare) and the
+ * connectors and relays (Rust): the records and messages of every area of the API, until each area gets a module of
+ * its own. Written once here; `bun packages/network/scripts/registry-schema.ts` writes the JSON Schema that
  * `connect-wire` turns into Rust types with typify. See docs/connector.md.
  */
 import { Schema, String } from "effect";
@@ -11,7 +12,7 @@ import { Labels } from "./LabelSelector.ts";
 export const InstanceId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u)).annotate({ identifier: "InstanceId" });
 
 /**
- * A network's issuer: under the registry's origin, so one HTTPS origin serves every network. Its instances sign their
+ * A network's issuer: under the API's origin, so one HTTPS origin serves every network. Its instances sign their
  * own tokens (`Instance.token`), and a backend trusts this issuer to verify them.
  */
 export const issuerOf: {
@@ -20,7 +21,7 @@ export const issuerOf: {
 } = dual(2, (origin: string, network: string) => `${origin}/n/${network}`);
 
 /**
- * Whether `issuer` is a Minekube network's (`issuerOf`): a registry's origin and `/n/<network>`. Its keys are its
+ * Whether `issuer` is a Minekube network's (`issuerOf`): an API's origin and `/n/<network>`. Its keys are its
  * members' instance keys, each with its instance id as `kid`, so a token of it is only the server whose key signed
  * it: `sub` must be that `kid`.
  */
@@ -95,7 +96,7 @@ export type Admission = typeof Admission.Type;
 
 /**
  * A network trusts tokens of `issuer` for `audience` whose `sub` is `subject` (or starts with it, for
- * `match: "prefix"`). Without `jwks` the registry finds the issuer's keys through its OpenID discovery over
+ * `match: "prefix"`). Without `jwks` the API finds the issuer's keys through its OpenID discovery over
  * HTTPS; with it, it uses these keys, for an issuer nobody can reach (a cluster's own service account issuer).
  */
 const tokenRule = {
@@ -109,9 +110,9 @@ const tokenRule = {
 export const TrustRule = Schema.Struct({
   ...tokenRule,
   /**
-   * `network`: the issuer is another Minekube network, `<registry>/n/<network>` exactly as its registry writes it,
+   * `network`: the issuer is another Minekube network, `<api>/n/<network>` exactly as its API writes it,
    * whose key set lists its members. A token of it lets in only the server whose key signed it (`sub` and `kid` are
-   * its instance id), and its keys come from that registry, never with the rule, so a server it lets go stops
+   * its instance id), and its keys come from that API, never with the rule, so a server it lets go stops
    * counting. Without it, any OpenID Connect issuer, such as a cluster's.
    */
   kind: Schema.optionalKey(Schema.Literal("network")),
@@ -124,15 +125,15 @@ export const TrustRule = Schema.Struct({
 export type TrustRule = typeof TrustRule.Type;
 
 /**
- * Who may run the registry's relays (`relay`), manage its networks (`admin`) and vouch for a Minecraft player at
+ * Who may run the API's relays (`relay`), manage its networks (`admin`) and vouch for a Minecraft player at
  * login (`login`, Minekube's login servers): tokens of an issuer, as a trust
- * rule lets servers into a network. A deployed registry gets them from its stage, e.g. the service accounts of the
+ * rule lets servers into a network. A deployed API gets them from its stage, e.g. the service accounts of the
  * cluster its relay runs in; locally `mk` is the issuer. No static token is ever one of them.
  */
 export const Operator = Schema.Struct({ role: Schema.Literals(["relay", "admin", "login"]), ...tokenRule }).annotate({ identifier: "Operator" });
 export type Operator = typeof Operator.Type;
 
-/** `MINEKUBE_OPERATORS`, the registry's operators as JSON. */
+/** `MINEKUBE_OPERATORS`, the API's operators as JSON. */
 export const Operators = Schema.Array(Operator).annotate({ identifier: "Operators" });
 
 /** `GET /v1/trust?network=…` (as an admin): a network's rules. */
@@ -168,6 +169,10 @@ export const Invite = Schema.Struct({
   token: Schema.String,
   /** Unix time in milliseconds. */
   expiresAt: Schema.Int,
+  /** Where players join the network, `<network>.<domain>`: the API knows its networks' domain, `mk` does not. */
+  address: Schema.String,
+  /** The iroh URLs of the relays the API knows, for the invited server's `connector.json`. */
+  relays: Schema.Array(Schema.String),
 }).annotate({ identifier: "Invite" });
 export type Invite = typeof Invite.Type;
 
@@ -178,7 +183,7 @@ export type Invite = typeof Invite.Type;
 export const JoinRequest = Schema.Struct({ network: NetworkName, token: Schema.String }).annotate({ identifier: "JoinRequest" });
 export type JoinRequest = typeof JoinRequest.Type;
 
-// Every network is an OpenID Connect issuer at `<registry>/n/<network>`, for anyone: its key set holds its
+// Every network is an OpenID Connect issuer at `<api>/n/<network>`, for anyone: its key set holds its
 // instances' keys, which sign their own tokens.
 
 /** `GET /n/<network>/.well-known/openid-configuration`: tokens only, no sign-in, like a Kubernetes cluster's issuer. */
@@ -251,7 +256,7 @@ export const Welcome = Schema.TaggedStruct("Welcome", { network: NetworkName, la
 // uploads a project's bundles as an immutable revision and assigns it to a label selector of its network. Every instance the selector picks gets
 // the revision's bundles for its platform, through its connector, which writes them where the runtime swaps them in.
 
-/** The SHA-256 of a bundle's bytes, hex: its address in the registry. */
+/** The SHA-256 of a bundle's bytes, hex: its address in the API. */
 export const BundleDigest = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u)).annotate({ identifier: "BundleDigest" });
 
 /** A bundle's name: its file name without `.js` (a game's id, as `mk dev` installs it). */
@@ -310,14 +315,14 @@ export const wire = [Route, Peers, Instances, RelayInfo, ClaimRequest, Claimed, 
 /** An instance proves its key with these headers: its id, the time, and its signature of [`proof`]. */
 export const proofHeaders = { id: "x-minekube-instance", at: "x-minekube-at", signature: "x-minekube-signature" } as const;
 
-/** What an instance signs, at most a minute old when the registry checks it. */
+/** What an instance signs, at most a minute old when the API checks it. */
 export const proof: {
   (at: number): (id: string) => string;
   (id: string, at: number): string;
 } = dual(2, (id: string, at: number) => `minekube-registry/v1 ${id} ${at}`);
 
 // Accounts (docs/network.md, "Konten"): a Minecraft account is a Minekube account. A player proves it by joining
-// a Minekube login server in online mode, which Mojang checks; the server asks the registry for a one-time code
+// a Minekube login server in online mode, which Mojang checks; the server asks the API for a one-time code
 // for them, and whatever the player gives the code to (`mk login`) redeems it for a session.
 
 /** A Minecraft: Java Edition account as Mojang authenticated it: its UUID and current name. */
@@ -330,6 +335,10 @@ export type Player = typeof Player.Type;
 /** `POST /v1/logins` (a login server): a one-time code for a player who just joined; it runs out at `expiresAt`. */
 export const LoginCode = Schema.Struct({ code: Schema.String, expiresAt: Schema.Finite }).annotate({ identifier: "LoginCode" });
 export type LoginCode = typeof LoginCode.Type;
+
+/** `GET /v1/sessions/hub`: where players get a login code from this API, `play.staging.minekube.net` on staging; none when it names no login server. */
+export const LoginHub = Schema.Struct({ address: Schema.optionalKey(Schema.String) }).annotate({ identifier: "LoginHub" });
+export type LoginHub = typeof LoginHub.Type;
 
 /** `POST /v1/sessions`: redeems a login code; `device` names the session, e.g. `mk on robins-mac`. */
 export const SessionRequest = Schema.Struct({
@@ -364,8 +373,8 @@ export const OwnedNetwork = Schema.Struct({ network: NetworkName, owner: Player 
 export type OwnedNetwork = typeof OwnedNetwork.Type;
 
 /**
- * Names an account cannot take: Minekube's own hosts under the network domain (`registry`, `relay`), its hub
- * (`play`), and names that would mislead. An admin can still use them.
+ * Names an account cannot take: Minekube's own hosts under the network domain (`relay`), its hub (`play`), and
+ * names that would mislead (`api`, `registry`). An admin can still use them.
  */
 export const reservedNetworks: ReadonlySet<string> = new Set([
   "play", "hub", "registry", "relay", "relays", "www", "api", "app", "login", "auth", "admin", "minekube", "status", "docs", "mail", "default",

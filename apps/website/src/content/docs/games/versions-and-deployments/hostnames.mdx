@@ -1,7 +1,7 @@
 ---
 title: Hostnames and custom domains
 type: concept
-description: "Planned: a target names hostnames under its network, such as arena.my-network.g.minekube.net, and custom domains that players reach through a CNAME after the registry has checked that the domain is yours."
+description: "Planned: a target names hostnames under its network, such as arena.my-network.g.minekube.net, and custom domains that players reach through a CNAME after the Minekube API has checked that the domain is yours."
 ---
 
 :::caution[Planned]
@@ -18,7 +18,7 @@ Players reach a network at `<network>.g.minekube.net`. The plan adds names for p
 
 ## Custom domains
 
-The Minecraft handshake carries the hostname the player typed, so a CNAME to the network's hostname is enough. Before it routes a domain, the registry checks that the domain belongs to the network, with a DNS record, as Cloudflare does. The relay then maps the domain to the network. `mk deploy` says which record to set, and turns the domain on once the check passes.
+The Minecraft handshake carries the hostname the player typed, so a CNAME to the network's hostname is enough. Before it routes a domain, the Minekube API checks that the domain belongs to the network, with a DNS record, as Cloudflare does. The relay then maps the domain to the network. `mk deploy` says which record to set, and turns the domain on once the check passes.
 
 ## Version URLs
 
@@ -26,5 +26,5 @@ Later, `<version>.<network>.g.minekube.net` reaches a server that runs exactly t
 
 ## Related
 
-- [Connector, relay and registry](/guide/networks/connectivity): how relays route by hostname, in Connect.
+- [Connector, relay and API](/guide/networks/connectivity): how relays route by hostname, in Connect.
 - [Vite plugin and configuration](/games/versions-and-deployments/vite-plugin): where targets are declared.

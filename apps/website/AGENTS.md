@@ -32,7 +32,7 @@ from `infra/` with Alchemy, staging first; see Deployment in [README.md](README.
 When changing RSS or other static-file navigation:
 
 - Prefer a real browser click test over HTML inspection alone.
-- Verify local built output, staging (`website.staging.minekube.net`), and
+- Verify local built output, staging (`staging.minekube.com`), and
   production when the task is production-facing.
 - Confirm `https://minekube.com/feed.rss` and
   `https://minekube.com/changelog.rss` return
@@ -112,7 +112,7 @@ Do not call a production docs fix complete from a merge alone. Nothing deploys o
 deploys run from `infra/` with Alchemy. Check each layer:
 
 - GitHub checks pass.
-- `bun run website:staging:deploy` succeeds and `https://website.staging.minekube.net`
+- `bun run website:staging:deploy` succeeds and `https://staging.minekube.com`
   behaves correctly before production is considered.
 - Deploy production (`bun run website:deploy`) only with the owner's go-ahead.
 - The production URL behaves correctly with a browser smoke test.

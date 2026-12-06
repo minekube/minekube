@@ -7,7 +7,7 @@ import { HttpServerRequest, HttpServerResponse } from "effect/http";
 /** Where a stage serves the archived host. Prod adopts the Worker that Wrangler deployed. */
 const placement = (stage: string) => {
   if (stage === "prod") return { name: "redirect-minekube-developers", domain: "developers.minekube.com" };
-  if (stage === "staging") return { domain: "developers.website.staging.minekube.net" };
+  if (stage === "staging") return { domain: "developers.staging.minekube.com" };
   return undefined;
 };
 

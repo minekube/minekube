@@ -1,13 +1,13 @@
 {
-  "name": "@minekube/registry",
+  "name": "@minekube/api",
   "private": true,
   "license": "MIT",
   "type": "module",
   "exports": {
-    "./Registry": "./src/Registry.ts"
+    "./Api": "./src/Api.ts"
   },
   "scripts": {
-    "dev": "DO_NOT_TRACK=1 alchemy dev registry.run.ts --stage dev --no-input",
+    "dev": "DO_NOT_TRACK=1 alchemy dev api.run.ts --stage dev --no-input",
     "test": "bun test ./test"
   },
   "dependencies": {

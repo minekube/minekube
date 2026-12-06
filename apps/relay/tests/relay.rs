@@ -258,15 +258,15 @@ async fn refusal(relay: SocketAddr, host: &str) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn tells_players_to_try_again_while_the_registry_does_not_answer() {
+async fn tells_players_to_try_again_while_the_api_does_not_answer() {
     let scratch = scratch("lookup");
     let directory = Arc::new(Flaky::default());
     let relay_listen = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
     let relay = start_relay(directory.clone(), relay_listen, scratch.join("relay.key")).await;
-    // The registry knows no such network: the address leads nowhere.
+    // The API knows no such network: the address leads nowhere.
     let missing = refusal(relay.listen, "nowhere.localhost").await;
     assert!(missing.contains("does not lead to a Minekube network"), "{missing}");
-    // The registry does not answer about a host the relay has not cached: nothing says the address is wrong.
+    // The API does not answer about a host the relay has not cached: nothing says the address is wrong.
     directory.failing.store(true, Ordering::Relaxed);
     let failed = refusal(relay.listen, "unknown.localhost").await;
     assert!(failed.contains("Try again in a moment"), "{failed}");
@@ -275,7 +275,7 @@ async fn tells_players_to_try_again_while_the_registry_does_not_answer() {
     let _ = std::fs::remove_dir_all(&scratch);
 }
 
-/// A registry that takes 4 s for every route, and counts how many it is asked for at once.
+/// An API that takes 4 s for every route, and counts how many it is asked for at once.
 #[derive(Default)]
 struct Slow {
     asking: AtomicUsize,
@@ -303,7 +303,7 @@ impl Directory for Slow {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn asks_the_registry_about_only_so_many_unknown_hosts_at_once() {
+async fn asks_the_api_about_only_so_many_unknown_hosts_at_once() {
     let scratch = scratch("lookups");
     let directory = Arc::new(Slow::default());
     let relay_listen = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
@@ -332,7 +332,7 @@ async fn asks_the_registry_about_only_so_many_unknown_hosts_at_once() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn forwards_past_an_instance_that_does_not_answer_and_while_the_registry_does_not() {
+async fn forwards_past_an_instance_that_does_not_answer_and_while_the_api_does_not() {
     let setup = setup("forward-next").await;
     let directory = Arc::new(Flaky::default());
     let proxy = start_connector(
@@ -376,20 +376,20 @@ async fn forwards_past_an_instance_that_does_not_answer_and_while_the_registry_d
         assert_eq!(echoed, message);
     };
     echo(b"past the gone one").await;
-    // The registry stops answering: the proxy keeps forwarding with what it last heard.
+    // The API stops answering: the proxy keeps forwarding with what it last heard.
     directory.failing.store(true, Ordering::Relaxed);
-    echo(b"while the registry is down").await;
-    // The registry answers that this proxy may not select (it left the network): no last answer stands in.
+    echo(b"while the API is down").await;
+    // The API answers that this proxy may not select (it left the network): no last answer stands in.
     directory.refusing.store(403, Ordering::Relaxed);
     let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     stream.write_all(&handshake::encode(775, "127.0.0.1", 25580, Intent::Login)).await.unwrap();
-    stream.write_all(b"after the registry refused").await.unwrap();
+    stream.write_all(b"after the API refused").await.unwrap();
     let mut forwarded = Vec::new();
     let read = tokio::time::timeout(Duration::from_secs(10), stream.read_to_end(&mut forwarded)).await;
     // Closed (or reset, with the bytes it did not read) without an answer.
     assert!(
         matches!(read, Ok(Ok(0) | Err(_))) && forwarded.is_empty(),
-        "forwarded after the registry refused: {read:?} {forwarded:?}"
+        "forwarded after the API refused: {read:?} {forwarded:?}"
     );
 }
 

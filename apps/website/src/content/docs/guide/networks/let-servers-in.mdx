@@ -29,7 +29,7 @@ An owner cannot add a server's key without the server, because a key alone is pu
 mk server --join my-network
 ```
 
-`mk` makes an invite for the dev server, points its connector at the registry and relay, and turns on online mode, because anyone can reach the server now. Players join `my-network.<domain>`. `mk server` without `--join` makes it private again.
+`mk` makes an invite for the dev server, points its connector at the Minekube API and relay, and turns on online mode, because anyone can reach the server now. Players join `my-network.<domain>`. `mk server` without `--join` makes it private again.
 
 ### With an invite
 
@@ -41,7 +41,7 @@ It prints a one-time token, valid for an hour (`--hours`, up to a week). On the 
 
 ```json
 {
-  "directory": { "registry": "https://registry.staging.minekube.net" },
+  "directory": { "api": "https://api.staging.minekube.com" },
   "relays": ["https://relay.staging.minekube.net/"],
   "join": { "network": "my-network", "token": "network-invite" }
 }
@@ -57,7 +57,7 @@ A server in Kubernetes already has a token from its environment: a projected ser
 mk trust add --network my-network --issuer https://kubernetes.example --subject system:serviceaccount:games: --prefix --audience minekube --labels game=parkour
 ```
 
-In `connector.json`, `"join": {"network": "my-network", "token": "/var/run/secrets/minekube/token"}` names the token file. The registry checks the token against the issuer's published keys; no Minekube secret is stored on the server. [Connector, relay and registry](/guide/networks/connectivity#every-network-is-an-openid-connect-issuer) explains how.
+In `connector.json`, `"join": {"network": "my-network", "token": "/var/run/secrets/minekube/token"}` names the token file. The registry checks the token against the issuer's published keys; no Minekube secret is stored on the server. [Connector, relay and API](/guide/networks/connectivity#every-network-is-an-openid-connect-issuer) explains how.
 
 ## Check the servers
 
@@ -68,4 +68,4 @@ The [connector.json reference](/guide/networks/connector-json) lists every field
 ## Related
 
 - [Labels and selectors](/guide/networks/labels): the labels a server gets, and how a network picks servers by them.
-- [Connector, relay and registry](/guide/networks/connectivity#every-network-is-an-openid-connect-issuer): how a trust rule checks a token.
+- [Connector, relay and API](/guide/networks/connectivity#every-network-is-an-openid-connect-issuer): how a trust rule checks a token.

@@ -109,7 +109,7 @@ Alchemy in `infra/` (`infra/website.run.ts`, the stack `minekube-website`;
 
 ```sh
 $ bun run website:staging:plan     # builds the site, then shows what would change
-$ bun run website:staging:deploy   # https://website.staging.minekube.net
+$ bun run website:staging:deploy   # https://staging.minekube.com
 $ bun run website:plan             # production
 $ bun run website:deploy           # production, only with the owner's go-ahead
 ```

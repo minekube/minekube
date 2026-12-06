@@ -1,7 +1,7 @@
 ---
 title: SDK packages
 type: reference
-description: The Minekube SDK packages, one per platform - @minekube/paper for Paper, @minekube/velocity for Velocity, @minekube/client for test players, @minekube/runtime under them, and @minekube/network for the registry - with every entry point and what it exports.
+description: The Minekube SDK packages, one per platform - @minekube/paper for Paper, @minekube/velocity for Velocity, @minekube/client for test players, @minekube/runtime under them, and @minekube/network for the Minekube API - with every entry point and what it exports.
 ---
 
 The SDKs are TypeScript packages on [Effect](https://effect.website) 4. Components, Commands and Stories come from Effect itself, `effect/ui` and `effect/ui/testing`. The Minekube packages add the platform: one package per platform, named after it, with the platform's own API as a typed service and the glue that mounts a component into it. There is no layer across platforms: what makes rules portable is code that imports no platform, such as `logic` components, Schemas and Commands.
@@ -24,7 +24,7 @@ Games on Paper. Import in `src/game.ts` and the files it uses.
 | | `Recording.kept`, `Recording.hello` | How many recordings are kept, and the header of a server recording. |
 | | `fromJava`, `toJava` | Convert between Java values and their data form in messages. |
 | | `Jvm` | Java calls with checked exceptions as typed failures (`Jvm.attempt`), and Java resources closed with the scope (`Jvm.acquire`). |
-| | `Instance.token({ audience })` | A short-lived JWT signed with the server's instance key and issued by its network, for a backend to verify. Fails with `Instance.NoNetwork` on a server in no network, and with `Instance.TokenFailed` for a blank audience, one at the registry itself, or `minekube`. See [Authenticate servers to your backend](/guide/networks/instance-tokens). |
+| | `Instance.token({ audience })` | A short-lived JWT signed with the server's instance key and issued by its network, for a backend to verify. Fails with `Instance.NoNetwork` on a server in no network, and with `Instance.TokenFailed` for a blank audience, one at the Minekube API itself, or `minekube`. See [Authenticate servers to your backend](/guide/networks/instance-tokens). |
 | `@minekube/paper/prelude` | | Web globals for the bundle: timers on server ticks, `fetch`, `WebSocket`, `URL`, `AbortController`, `TextEncoder`, `console` and more. |
 | `@minekube/paper/testing` | `decodeRecording(text)` | Decodes a recording file into its entries, for replay in `bun test`. |
 
@@ -51,13 +51,13 @@ The Velocity API's types come from `@minekube/velocity-types`, written by the de
 
 ## @minekube/network
 
-A network as the registry has it. The CLI, the Vite plugin and the registry use it; a bundle rarely does.
+A network as the registry has it, and the Minekube API. The CLI, the Vite plugin and the API use it; a bundle rarely does.
 
 | Entry point | Export | What |
 | --- | --- | --- |
 | `@minekube/network/LabelSelector` | `parse`, `format`, `matches`, `FromString`, `Labels`, `LabelSelector`, `InvalidSelector` | Label selectors as in Kubernetes. See [Labels and selectors](/guide/networks/labels). |
-| `@minekube/network/Registry` | | The messages between connectors, relays and the registry, as Effect Schemas. |
-| `@minekube/network/RegistryApi` | | The registry's HTTP API, an Effect `HttpApi`. |
+| `@minekube/network/Registry` | | The messages between connectors, relays and the Minekube API, as Effect Schemas. |
+| `@minekube/network/MinekubeApi` | | The Minekube API, an Effect `HttpApi`. |
 
 ## @minekube/client
 

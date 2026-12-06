@@ -20,7 +20,7 @@ const Sound = Java.type("org.bukkit.Sound");
 
 const thread = () => Thread.currentThread().getName();
 
-/** A typed API as a game declares one, such as the registry's: one POST with a JSON payload. */
+/** A typed API as a game declares one, such as the Minekube API: one POST with a JSON payload. */
 const Login = Schema.Struct({ player: Schema.String });
 /** A string as a JavaScript string literal. */
 const stringLiteral = Schema.encodeEffect(Schema.fromJsonString(Schema.String));

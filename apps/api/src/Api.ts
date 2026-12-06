@@ -32,12 +32,12 @@ import {
   NetworkMember,
   NotFound,
   Refusals,
-  RegistryApi,
+  MinekubeApi,
   RelayToken,
   SignedByInstance,
   Signer,
   Unauthorized,
-} from "@minekube/network/RegistryApi";
+} from "@minekube/network/MinekubeApi";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { Array, Clock, Config, Effect, Layer, Option, Path, Redacted, Schema, String } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
@@ -52,13 +52,13 @@ import * as Membership from "./Membership.ts";
 import * as Migrate from "./Migrate.ts";
 import * as Revisions from "./Revisions.ts";
 
-// The registry: which instance belongs to which network, and how to reach the instances of a network.
-// See docs/connector.md. The Worker holds no state and checks who is asking; each Durable Object owns its
+// The Minekube API: the registry (which instance belongs to which network, and how to reach the instances of a
+// network), deployments, accounts and each network as an issuer. See docs/connector.md. The Worker holds no state and checks who is asking; each Durable Object owns its
 // state alone, and the Worker calls each one directly, never one object through another.
 
 const encodeMessage = Schema.encodeEffect(Schema.fromJsonString(FromRegistry));
 const decodeMessage = Schema.decodeUnknownEffect(Schema.fromJsonString(FromConnector));
-// What the registry sends is its own Schema's type, so encoding it cannot fail.
+// What the API sends is its own Schema's type, so encoding it cannot fail.
 const send = (socket: Cloudflare.WebSocket, message: FromRegistry) =>
   Effect.flatMap(Effect.orDie(encodeMessage(message)), (text) => socket.send(text));
 
@@ -636,7 +636,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         /**
          * Points `selector` (normalized) back at an earlier revision: the one named by `ref` (`find`), else the one its
          * assignment ran before. Reads and assigns in one call, so a deployment at the same time comes before or after
-         * it, never in between. New: the Worker calls it one deploy later (`apps/registry/AGENTS.md`).
+         * it, never in between. New: the Worker calls it one deploy later (`apps/api/AGENTS.md`).
          */
         rollback: (selector: string, by: string, ref?: string) =>
           Effect.gen(function* () {
@@ -655,7 +655,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
 
         /**
          * Stores `revision` without assigning it (`mk versions upload`); one stored before stays as it was. New: the
-         * Worker calls it one deploy later (`apps/registry/AGENTS.md`).
+         * Worker calls it one deploy later (`apps/api/AGENTS.md`).
          */
         store: (revision: Revision) =>
           Effect.gen(function* () {
@@ -681,7 +681,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
 
         /**
          * The revision `ref` names among all of the network's: its id, or the start of one. New: the Worker calls it one
-         * deploy later (`apps/registry/AGENTS.md`).
+         * deploy later (`apps/api/AGENTS.md`).
          */
         find: (ref: string) => find(ref),
 
@@ -931,29 +931,29 @@ const text = (status: number, body: string) => HttpServerResponse.text(body, { s
 const platform = Layer.succeed(HttpPlatform.HttpPlatform, {
   platform: "web",
   compression: { algorithms: new Set<HttpPlatform.CompressionAlgorithm>(), compressResponse: (response) => Effect.succeed(response) },
-  fileResponse: () => Effect.die("The registry serves no files"),
-  fileWebResponse: () => Effect.die("The registry serves no files"),
+  fileResponse: () => Effect.die("The API serves no files"),
+  fileWebResponse: () => Effect.die("The API serves no files"),
 });
 
 /**
- * The registry: `RegistryApi` (`packages/network/src/RegistryApi.ts`) and, next to it, `GET /v1/connect`, an
+ * The Minekube API: `MinekubeApi` (`packages/network/src/MinekubeApi.ts`) and, next to it, `GET /v1/connect`, an
  * instance's control channel, a WebSocket the Worker hands to the instance's `Network` (or, without one,
  * the `Directory`).
  */
-export default class Registry extends Cloudflare.Worker<Registry>()(
-  "Registry",
+export default class Api extends Cloudflare.Worker<Api>()(
+  "Api",
   Effect.gen(function* () {
     // Locally on a fixed port for `mk`, the relay and connectors, without a domain and workers.dev.
-    // `infra/network.run.ts` deploys it at registry.<domain> per stage.
-    const domain = yield* Config.option(Config.String("MINEKUBE_REGISTRY_DOMAIN"));
-    // Another port for a second registry on one machine: `mk registry --port`.
-    const port = yield* Config.Int("MINEKUBE_REGISTRY_PORT").pipe(Config.withDefault(4776));
+    // `infra/network.run.ts` deploys it at api.minekube.com, or api.staging.minekube.com for staging.
+    const domain = yield* Config.option(Config.String("MINEKUBE_API_DOMAIN"));
+    // Another port for a second API on one machine: `mk api --port`.
+    const port = yield* Config.Int("MINEKUBE_API_PORT").pipe(Config.withDefault(4776));
     return {
       main: import.meta.url,
       workersDev: false,
       dev: { port, strictPort: true },
       // Deployed, it answers relays, instances and everyone on the internet; the account makes Workers private
-      // to the team by default, so Access lets everyone through here. The registry checks every caller itself.
+      // to the team by default, so Access lets everyone through here. The API checks every caller itself.
       ...(Option.isSome(domain)
         ? { domain: domain.value, access: { policies: [{ decision: "bypass", include: ["everyone"] }] } }
         : {}),
@@ -971,6 +971,8 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
     // instances and the issuer routes answer.
     const operators = yield* Config.schema(Schema.fromJsonString(Operators), "MINEKUBE_OPERATORS").pipe(Config.withDefault([]));
     const domain = yield* Config.String("MINEKUBE_NETWORK_DOMAIN").pipe(Config.withDefault("localhost"));
+    // Where players get a login code, such as Minekube's hub; an API without login servers names none.
+    const loginHub = yield* Config.option(Config.String("MINEKUBE_LOGIN_HUB"));
 
     // Joining and leaving networks, one object per step (`Joins.ts`).
     const { settled, release, enter, ahead, confirm } = Joins.make({ directory, network: (network) => networks.getByName(network) });
@@ -1036,7 +1038,7 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
       }),
       HttpApiMiddleware.layerSchemaErrorTransform(Refusals, (error) => {
         switch (error.kind) {
-          // A path that names no network is a path the registry does not serve.
+          // A path that names no network is a path the API does not serve.
           case "Params":
             return Effect.fail(NotFound.make({ reason: "Not found" }));
           case "Query":
@@ -1049,7 +1051,7 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
       }),
     );
 
-    const instance = HttpApiBuilder.group(RegistryApi, "instance", (handlers) =>
+    const instance = HttpApiBuilder.group(MinekubeApi, "instance", (handlers) =>
       handlers
         .handle("select", ({ query }) =>
           Effect.gen(function* () {
@@ -1070,7 +1072,7 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
             return yield* object.text().pipe(Effect.orDie);
           })));
 
-    const join = HttpApiBuilder.group(RegistryApi, "join", (handlers) =>
+    const join = HttpApiBuilder.group(MinekubeApi, "join", (handlers) =>
       handlers.handle("join", ({ payload }) =>
         Effect.gen(function* () {
           const { id } = yield* Signer;
@@ -1101,7 +1103,7 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
           return { id, network: payload.network };
         })));
 
-    const relay = HttpApiBuilder.group(RegistryApi, "relay", (handlers) =>
+    const relay = HttpApiBuilder.group(MinekubeApi, "relay", (handlers) =>
       handlers
         .handle("route", ({ query }) =>
           Effect.gen(function* () {
@@ -1169,7 +1171,7 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
       }
     };
 
-    const admin = HttpApiBuilder.group(RegistryApi, "admin", (handlers) =>
+    const admin = HttpApiBuilder.group(MinekubeApi, "admin", (handlers) =>
       handlers
         .handle("claim", ({ payload }) =>
           Effect.gen(function* () {
@@ -1273,7 +1275,8 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
             if (kept?._tag === "TooManyInvites") {
               return yield* Forbidden.make({ reason: `${payload.network} has ${kept.max} unused invites; use them or wait until they run out` });
             }
-            return { network: payload.network, token, expiresAt };
+            const relays = yield* directory().relays();
+            return { network: payload.network, token, expiresAt, address: `${payload.network}.${domain}`, relays: Array.map(relays, (relay) => relay.url) };
           }).pipe(withWebCrypto))
         .handle("unpublish", ({ query }) =>
           Effect.gen(function* () {
@@ -1291,26 +1294,27 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
             return yield* found(query.network, params.revision, lookup);
           })));
 
-    const issuer = HttpApiBuilder.group(RegistryApi, "issuer", (handlers) =>
+    const issuer = HttpApiBuilder.group(MinekubeApi, "issuer", (handlers) =>
       handlers
-        // The issuer is the origin the caller reached the registry at.
+        // The issuer is the origin the caller reached the API at.
         .handle("discovery", ({ request, params }) =>
           Effect.succeed(Identity.discovery(issuerOf(new URL(request.originalUrl).origin, params.network))))
         .handle("jwks", ({ params }) =>
           Effect.map(networks.getByName(params.network).members(), (members) => ({ keys: Array.map(members, Identity.memberKey) }))));
 
-    const login = HttpApiBuilder.group(RegistryApi, "login", (handlers) => handlers.handle("login", ({ payload }) => accounts().login(payload)));
+    const login = HttpApiBuilder.group(MinekubeApi, "login", (handlers) => handlers.handle("login", ({ payload }) => accounts().login(payload)));
 
     /** A started session, or the reason it was refused. */
     const started = (result: { readonly _tag: "Started"; readonly session: Session } | { readonly _tag: "Refused"; readonly reason: string }) =>
       result._tag === "Started" ? Effect.succeed(result.session) : Effect.fail(Unauthorized.make({ reason: result.reason }));
 
-    const session = HttpApiBuilder.group(RegistryApi, "session", (handlers) =>
+    const session = HttpApiBuilder.group(MinekubeApi, "session", (handlers) =>
       handlers
         .handle("start", ({ payload }) => Effect.flatMap(accounts().start(payload.code, payload.device), started))
-        .handle("refresh", ({ payload }) => Effect.flatMap(accounts().refresh(payload.refresh), started)));
+        .handle("refresh", ({ payload }) => Effect.flatMap(accounts().refresh(payload.refresh), started))
+        .handle("hub", () => Effect.succeed(Option.isSome(loginHub) ? { address: loginHub.value } : {})));
 
-    const account = HttpApiBuilder.group(RegistryApi, "account", (handlers) =>
+    const account = HttpApiBuilder.group(MinekubeApi, "account", (handlers) =>
       handlers
         .handle("me", () => Effect.map(Account, ({ player }) => player))
         .handle("create", ({ payload }) =>
@@ -1351,7 +1355,7 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
         return yield* directory().fetch(waiting);
       }));
 
-    const routes = yield* HttpApiBuilder.layer(RegistryApi).pipe(
+    const routes = yield* HttpApiBuilder.layer(MinekubeApi).pipe(
       Layer.merge(connect),
       Layer.provide([instance, join, relay, admin, issuer, login, session, account]),
       Layer.provide(middleware),
@@ -1362,10 +1366,10 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
     return {
       // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- Alchemy's MainRpc index signature types every member's error as `any`; this one fails with HttpServerError.
       fetch: routes.pipe(
-        // Plain text for paths the registry does not serve, as for every other refusal.
+        // Plain text for paths the API does not serve, as for every other refusal.
         Effect.catchReason("HttpServerError", "RouteNotFound", (_, error) =>
           Effect.succeed(
-            new URL(error.request.url, "http://registry").pathname === "/v1/trust"
+            new URL(error.request.url, "http://api").pathname === "/v1/trust"
               ? text(405, "Use POST, GET or DELETE")
               : text(404, "Not found"),
           )),

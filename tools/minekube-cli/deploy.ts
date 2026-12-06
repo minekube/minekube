@@ -9,8 +9,8 @@ import { type Assignment, type Bundle, type BundleSource, type Revision, type Re
 import {
   type Config,
   deployable,
-  registryOf,
-  registrySelector,
+  apiOf,
+  apiSelector,
   supportedForDeploy,
   supportedTarget as supported,
   target as findTarget,
@@ -21,7 +21,7 @@ import { Array, Config as EffectConfig, Console, Effect, Option, Path, Record, S
 import { Argument, Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Project from "./project.ts";
-import { api, localTime, refused } from "./registry.ts";
+import { localTime, managerClient, refused } from "./minekube-api.ts";
 
 class NoVersion extends Schema.TaggedError<NoVersion, { readonly brand: unique symbol }>()("NoVersion", { reason: Schema.String }) {
   override get message() {
@@ -58,29 +58,29 @@ const tagFlag = Flag.String("tag").pipe(
   Flag.withDescription("Tags the version, up to 25 characters. Defaults to the project's git commit: 12 characters of its hash, and -dirty with uncommitted changes."),
 );
 
-const registryFlag = Flag.String("registry").pipe(
-  Flag.withFallbackConfig(EffectConfig.String("MINEKUBE_REGISTRY")),
+const apiFlag = Flag.String("api").pipe(
+  Flag.withFallbackConfig(EffectConfig.String("MINEKUBE_API")),
   Flag.optional,
-  Flag.withDescription("The registry's URL; or MINEKUBE_REGISTRY. Defaults to the registry vite.config.ts names, else the local one (mk registry, in the dev slot MINEKUBE_DEV_SLOT names)."),
+  Flag.withDescription("The Minekube API's URL; or MINEKUBE_API. Defaults to the API vite.config.ts names, else the local one (mk api, in the dev slot MINEKUBE_DEV_SLOT names)."),
 );
 
 /**
  * The project in `root` as the commands deploy it: its configuration, refused if it has what is planned for
- * deploying, and the registry it deploys to.
+ * deploying, and the API it deploys to.
  */
-const projectAt = Effect.fn("projectAt")(function* (root: string, registry: Option.Option<string>) {
+const projectAt = Effect.fn("projectAt")(function* (root: string, api: Option.Option<string>) {
   const config = yield* Project.config(root);
   yield* supportedForDeploy(config);
-  return { config, registry: yield* registryOf(config, registry) };
+  return { config, api: yield* apiOf(config, api) };
 });
 
 /** Where a target's deployment goes, as `mk` prints it: `prod (every server of play)`. */
 const where = (target: { readonly name: string; readonly network: string; readonly selector: string }) =>
   `${target.name} (${target.selector === "*" ? "every server" : `the servers ${target.selector} picks`} in ${target.network})`;
 
-/** A target's selector as the registry keeps it, normalized, to find its deployment. */
+/** A target's selector as the API keeps it, normalized, to find its deployment. */
 const assignedSelector = (selector: string) =>
-  Effect.map(LabelSelector.parse(registrySelector(selector)), LabelSelector.format);
+  Effect.map(LabelSelector.parse(apiSelector(selector)), LabelSelector.format);
 
 
 /** The networks `targets` deploy to: the named target's, or every one's. */
@@ -161,12 +161,12 @@ type Versioned = Pick<Bundle, "name" | "platform" | "version">;
 
 /**
  * The servers `target` picks that run another version of a bundle's platform than the bundle was built for, by the
- * system labels the registry gives them (`minekube.com/platform`, `/version`), each with the bundles it concerns.
+ * system labels the API gives them (`minekube.com/platform`, `/version`), each with the bundles it concerns.
  * Servers that say no version, and bundles uploaded without one, are not compared.
  */
-const otherVersions = Effect.fn("otherVersions")(function* (registry: string, target: { readonly network: string; readonly selector: string }, bundles: ReadonlyArray<Versioned>) {
-  const client = yield* api(registry);
-  const selector = registrySelector(target.selector);
+const otherVersions = Effect.fn("otherVersions")(function* (api: string, target: { readonly network: string; readonly selector: string }, bundles: ReadonlyArray<Versioned>) {
+  const client = yield* managerClient(api);
+  const selector = apiSelector(target.selector);
   const query = selector === "" ? { network: target.network } : { network: target.network, selector: yield* LabelSelector.parse(selector) };
   const instances = yield* refused(client.admin.instances({ query }));
   return Array.flatMap(instances, (instance) => {
@@ -184,13 +184,13 @@ const otherVersions = Effect.fn("otherVersions")(function* (registry: string, ta
  * that updates its servers one by one deploys in between.
  */
 const checkVersions = Effect.fn("checkVersions")(function* (
-  registry: string,
+  api: string,
   target: { readonly name: string; readonly network: string; readonly selector: string; readonly strictVersions?: boolean },
   bundles: ReadonlyArray<Versioned>,
   flag: boolean,
   refused: "Not deployed" | "Not rolled back" = "Not deployed",
 ) {
-  const found = yield* otherVersions(registry, target, bundles);
+  const found = yield* otherVersions(api, target, bundles);
   if (found.length === 0) return;
   const lines = Array.map(found, ({ instance, platform, running, concerned }) =>
     `  ${String.slice(instance.id, 0, 12)}  ${instance.online ? "online " : "offline"}  ${platform} ${running}: ${Array.join(Array.map(concerned, ({ name, version }) => `${name} is built for ${version}`), ", ")}`);
@@ -207,15 +207,15 @@ const bundleOf = ({ name, platform, version }: Versioned) => `${name} (${platfor
 const versionOf = (revision: Revision) => `${short(revision.id)}: ${Array.join(Array.map(revision.bundles, bundleOf), ", ")}`;
 
 /** The version of `network` whose id starts with `ref`, however old. */
-const revisionOf = Effect.fn("revisionOf")(function* (registry: string, network: string, ref: string) {
-  const client = yield* api(registry);
+const revisionOf = Effect.fn("revisionOf")(function* (api: string, network: string, ref: string) {
+  const client = yield* managerClient(api);
   return yield* refused(client.admin.revision({ params: { revision: ref }, query: { network } }));
 });
 
 /** Points `target`'s selector at the version `id`, whole or as `mk` prints it. */
-const assign = Effect.fn("assign")(function* (registry: string, target: { readonly network: string; readonly selector: string }, id: string) {
-  const client = yield* api(registry);
-  return yield* refused(client.admin.publish({ payload: { network: target.network, selector: registrySelector(target.selector), revision: id } }));
+const assign = Effect.fn("assign")(function* (api: string, target: { readonly network: string; readonly selector: string }, id: string) {
+  const client = yield* managerClient(api);
+  return yield* refused(client.admin.publish({ payload: { network: target.network, selector: apiSelector(target.selector), revision: id } }));
 });
 
 export const deployCommand = Command.make("deploy", {
@@ -223,35 +223,35 @@ export const deployCommand = Command.make("deploy", {
   root: rootFlag,
   message: messageFlag,
   tag: tagFlag,
-  registry: registryFlag,
+  api: apiFlag,
   strict: strictFlag,
-}, ({ target: name, root, message, tag, registry, strict }) =>
+}, ({ target: name, root, message, tag, api, strict }) =>
   Effect.gen(function* () {
-    const { config: project, registry: at } = yield* projectAt(root, registry);
+    const { config: project, api: at } = yield* projectAt(root, api);
     const target = yield* Effect.flatMap(findTarget(project.targets, name), supported);
     const path = yield* Path.Path;
     const { bundles, uploaded } = yield* built(root);
     yield* checkVersions(at, target, bundles, strict);
     const described = yield* description(path.resolve(root), message, tag);
-    const client = yield* api(at);
+    const client = yield* managerClient(at);
     const version = yield* refused(client.admin.publish({
-      payload: { network: target.network, selector: registrySelector(target.selector), bundles, ...described },
+      payload: { network: target.network, selector: apiSelector(target.selector), bundles, ...described },
     }));
     yield* Console.log(`Deployed version ${short(version.id)} to ${where(target)}: ${uploaded}`);
   })
 ).pipe(Command.withDescription(
   "Build the project as mk build does, upload what dist/ holds as a version of the target's network, and deploy it to the target: every server its selector picks " +
-    "gets the bundles of its platform from the registry and swaps them in, players connected. As the owner of the network (mk login), or an admin.",
+    "gets the bundles of its platform from the API and swaps them in, players connected. As the owner of the network (mk login), or an admin.",
 ));
 
-const upload = Command.make("upload", { target: targetFlag, root: rootFlag, message: messageFlag, tag: tagFlag, registry: registryFlag }, ({ target: name, root, message, tag, registry }) =>
+const upload = Command.make("upload", { target: targetFlag, root: rootFlag, message: messageFlag, tag: tagFlag, api: apiFlag }, ({ target: name, root, message, tag, api }) =>
   Effect.gen(function* () {
-    const { config: project, registry: at } = yield* projectAt(root, registry);
+    const { config: project, api: at } = yield* projectAt(root, api);
     const into = yield* network(project.targets, name);
     const path = yield* Path.Path;
     const { bundles, uploaded } = yield* built(root);
     const described = yield* description(path.resolve(root), message, tag);
-    const client = yield* api(at);
+    const client = yield* managerClient(at);
     const version = yield* refused(client.admin.publish({ payload: { network: into, bundles, ...described } }));
     yield* Console.log(`Uploaded version ${short(version.id)} to ${into}: ${uploaded}. No server runs it until mk versions deploy ${short(version.id)}.`);
   })
@@ -278,12 +278,12 @@ const describeVersion = (revision: Revision) =>
   ], "  ");
 
 /** What runs where in each of `targets`' networks, and its versions. */
-const listing = Effect.fn("listing")(function* (root: string, name: Option.Option<string>, registry: Option.Option<string>) {
+const listing = Effect.fn("listing")(function* (root: string, name: Option.Option<string>, api: Option.Option<string>) {
   const project = yield* Project.config(root);
   const all = yield* networks(project.targets, name);
   if (all.length === 0) yield* findTarget(project.targets, name);
-  const at = yield* registryOf(project, registry);
-  const client = yield* api(at);
+  const at = yield* apiOf(project, api);
+  const client = yield* managerClient(at);
   return yield* Effect.forEach(all, (network) =>
     Effect.map(refused(client.admin.revisions({ query: { network } })), (revisions): readonly [string, Revisions] => [network, revisions]), { concurrency: 1 })
     .pipe(Effect.map((listed) => ({ targets: project.targets, listed })));
@@ -299,10 +299,10 @@ const fullFlag = Flag.Boolean("full").pipe(
   Flag.withDescription("Shows each version's whole id rather than its first 12 characters, for a version that shares them with another."),
 );
 
-const listVersions = Command.make("list", { target: targetFlag, root: rootFlag, registry: registryFlag, full: fullFlag }, ({ target, root, registry, full }) =>
+const listVersions = Command.make("list", { target: targetFlag, root: rootFlag, api: apiFlag, full: fullFlag }, ({ target, root, api, full }) =>
   Effect.gen(function* () {
     const id = full ? (revision: Revision) => revision.id : (revision: Revision) => short(revision.id);
-    const { listed } = yield* listing(root, target, registry);
+    const { listed } = yield* listing(root, target, api);
     for (const [network, { assignments, revisions }] of listed) {
       if (revisions.length === 0) {
         yield* Console.log(`${network} has no versions yet: mk deploy uploads one`);
@@ -322,13 +322,13 @@ const deployVersion = Command.make("deploy", {
   version: Argument.String("version").pipe(Argument.withDescription("The version: its id, or the first 12 or more characters of it, as mk versions list shows them.")),
   target: targetFlag,
   root: rootFlag,
-  registry: registryFlag,
+  api: apiFlag,
   strict: strictFlag,
-}, ({ version, target: name, root, registry, strict }) =>
+}, ({ version, target: name, root, api, strict }) =>
   Effect.gen(function* () {
-    const { config: project, registry: at } = yield* projectAt(root, registry);
+    const { config: project, api: at } = yield* projectAt(root, api);
     const target = yield* Effect.flatMap(findTarget(project.targets, name), supported);
-    // The version's bundles, however old, to compare before the registry assigns it.
+    // The version's bundles, however old, to compare before the API assigns it.
     const named = yield* revisionOf(at, target.network, version);
     yield* checkVersions(at, target, named.bundles, strict);
     const deployed = yield* assign(at, target, named.id);
@@ -341,9 +341,9 @@ export const versionsCommand = Command.make("versions").pipe(
   Command.withSubcommands([upload, listVersions, deployVersion]),
 );
 
-const listDeployments = Command.make("list", { target: targetFlag, root: rootFlag, registry: registryFlag }, ({ target, root, registry }) =>
+const listDeployments = Command.make("list", { target: targetFlag, root: rootFlag, api: apiFlag }, ({ target, root, api }) =>
   Effect.gen(function* () {
-    const { targets, listed } = yield* listing(root, target, registry);
+    const { targets, listed } = yield* listing(root, target, api);
     for (const [network, { assignments }] of listed) {
       if (assignments.length === 0) {
         yield* Console.log(`${network} runs nothing: mk deploy deploys a version`);
@@ -369,15 +369,15 @@ export const rollbackCommand = Command.make("rollback", {
   version: Argument.String("version").pipe(Argument.optional, Argument.withDescription("The version to go back to, by its id or the first 12 or more characters of it; the one the target ran before by default.")),
   target: targetFlag,
   root: rootFlag,
-  registry: registryFlag,
+  api: apiFlag,
   strict: strictFlag,
-}, ({ version, target: name, root, registry, strict }) =>
+}, ({ version, target: name, root, api, strict }) =>
   Effect.gen(function* () {
-    const { config: project, registry: at } = yield* projectAt(root, registry);
+    const { config: project, api: at } = yield* projectAt(root, api);
     const target = yield* Effect.flatMap(findTarget(project.targets, name), supported);
-    const client = yield* api(at);
+    const client = yield* managerClient(at);
     // The version the rollback goes to, compared as a deploy would be: the one named, else the one the target ran
-    // before. Without either, the registry says why there is nothing to roll back to.
+    // before. Without either, the API says why there is nothing to roll back to.
     const selector = yield* assignedSelector(target.selector);
     const { assignments } = yield* refused(client.admin.revisions({ query: { network: target.network } }));
     const before = Option.flatMap(Array.findFirst(assignments, (assignment) => assignment.selector === selector), ({ previous }) => Option.fromUndefinedOr(previous));
@@ -387,7 +387,7 @@ export const rollbackCommand = Command.make("rollback", {
       yield* checkVersions(at, target, goingTo.bundles, strict, "Not rolled back");
     }
     const deployed = yield* refused(client.admin.rollback({
-      payload: { network: target.network, selector: registrySelector(target.selector), ...(Option.isSome(version) ? { revision: version.value } : {}) },
+      payload: { network: target.network, selector: apiSelector(target.selector), ...(Option.isSome(version) ? { revision: version.value } : {}) },
     }));
     yield* Console.log(`Rolled ${where(target)} back to version ${versionOf(deployed)}`);
   })
@@ -396,12 +396,12 @@ export const rollbackCommand = Command.make("rollback", {
     "Rolling back twice goes forward again. After mk undeploy, which ends the target's history, name the version.",
 ));
 
-export const undeployCommand = Command.make("undeploy", { target: targetArgument, root: rootFlag, registry: registryFlag }, ({ target: name, root, registry }) =>
+export const undeployCommand = Command.make("undeploy", { target: targetArgument, root: rootFlag, api: apiFlag }, ({ target: name, root, api }) =>
   Effect.gen(function* () {
-    const { config: project, registry: at } = yield* projectAt(root, registry);
+    const { config: project, api: at } = yield* projectAt(root, api);
     const target = yield* findTarget(project.targets, name);
-    const client = yield* api(at);
-    const ended = yield* refused(client.admin.unpublish({ query: { network: target.network, selector: registrySelector(target.selector) } }));
+    const client = yield* managerClient(at);
+    const ended = yield* refused(client.admin.unpublish({ query: { network: target.network, selector: apiSelector(target.selector) } }));
     yield* Console.log(
       `${where(target)} no longer runs version ${short(ended.revision)}; each server keeps what other deployments give it. The version stays: mk versions deploy ${short(ended.revision)} --target ${target.name}`,
     );

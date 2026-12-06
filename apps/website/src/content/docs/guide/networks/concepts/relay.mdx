@@ -25,7 +25,7 @@ A relay that only passes bytes is small, fast and safe to share.
 - **Every network shares a few relay addresses.** A network needs no public IP and no open port.
 - **Players' traffic stays theirs.** In online mode, the client and the server encrypt their connection end to end, so a relay cannot read or change it. It sees addresses, host names, times and amounts.
 - **It runs no customer code.** A network's rules run in the network's own servers.
-- **It keeps working without the registry.** It serves joins from its cached answers while the registry is unreachable.
+- **It keeps working without the Minekube API.** It serves joins from its cached answers while the API is unreachable.
 
 ## Near the server, not near the player
 
@@ -43,5 +43,5 @@ The relay is built and runs on staging, where the Minekube hub runs. Relays in s
 
 ## Related
 
-- [Connector, relay and registry](/guide/networks/connectivity#relays-they-pass-bytes-and-understand-nothing): the relay in depth.
-- [Self-host the registry and relay](/guide/networks/self-host): run your own relay.
+- [Connector, relay and API](/guide/networks/connectivity#relays-they-pass-bytes-and-understand-nothing): the relay in depth.
+- [Self-host the Minekube API and relay](/guide/networks/self-host): run your own relay.

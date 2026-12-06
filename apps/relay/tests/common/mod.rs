@@ -21,8 +21,8 @@ use connect_wire::{
 };
 use minekube_connector::{
     Config, Connector, DirectoryConfig, Events,
+    api::Refused,
     directory::{self, BoxFuture, Directory, Instance, Load, Peers, Recorded, Route},
-    registry::Refused,
 };
 use relay::Relay;
 use tokio::{
@@ -173,7 +173,7 @@ pub async fn start_connector(bridge: Arc<Bridge>, scratch: &std::path::Path, nam
     connector
 }
 
-/// A directory that answers from `recorded`, or fails every lookup while `failing`, as a registry that is down, or
+/// A directory that answers from `recorded`, or fails every lookup while `failing`, as an API that is down, or
 /// refuses each with the status `refusing` holds (0 for none), as one that no longer counts the caller in.
 #[derive(Default)]
 pub struct Flaky {
@@ -194,7 +194,7 @@ impl Flaky {
             .into());
         }
         if self.failing.load(Ordering::Relaxed) {
-            anyhow::bail!("the registry is down");
+            anyhow::bail!("the API is down");
         }
         Ok(())
     }

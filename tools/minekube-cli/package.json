@@ -27,7 +27,7 @@
     "./project": "./project.ts",
     "./properties": "./properties.ts",
     "./rcon": "./rcon.ts",
-    "./registry": "./registry.ts",
+    "./minekube-api": "./minekube-api.ts",
     "./relay": "./relay.ts",
     "./server": "./server.ts",
     "./share": "./share.ts",

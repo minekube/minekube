@@ -28,7 +28,7 @@ describe("Hub rules", () => {
     expect(story.model.welcomed).toBe(2);
   });
 
-  test("gives a player who asks a login code, asking the registry once however often they click", () => {
+  test("gives a player who asks a login code, asking the Minekube API once however often they click", () => {
     const story = started()
       .send(HubMessage.LoginRequested(alex))
       .expectExact(IssueLoginCode.make(alex))
@@ -44,8 +44,8 @@ describe("Hub rules", () => {
     started()
       .send(HubMessage.LoginRequested(sam))
       .expectExact(IssueLoginCode.make(sam))
-      .resolve(IssueLoginCode, HubMessage.LoginFailed({ player: sam.player, reason: "the registry is unreachable" }))
-      .expectExact(Tell.make({ player: sam.player, text: "No login code right now: the registry is unreachable" }))
+      .resolve(IssueLoginCode, HubMessage.LoginFailed({ player: sam.player, reason: "the Minekube API is unreachable" }))
+      .expectExact(Tell.make({ player: sam.player, text: "No login code right now: the Minekube API is unreachable" }))
       .resolve(Tell, Component.noop)
       .send(HubMessage.LoginRequested(sam))
       .expectExact(IssueLoginCode.make(sam));

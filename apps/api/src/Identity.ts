@@ -66,13 +66,13 @@ const why = (error: JoseError.JoseError | Schema.SchemaError) => {
   }
 };
 
-// What the registry needs of a foreign issuer's discovery document.
+// What the API needs of a foreign issuer's discovery document.
 const ForeignConfiguration = Schema.Struct({ issuer: Schema.String, jwks_uri: Schema.String });
 
-/** Hosts plain HTTP stays on the machine for: a registry there, in development. */
+/** Hosts plain HTTP stays on the machine for: an API there, in development. */
 const loopback = ["localhost", "127.0.0.1", "[::1]"];
 
-/** Whether the registry may read `issuer`'s keys over the network: HTTPS, or plain HTTP on this machine. */
+/** Whether the API may read `issuer`'s keys over the network: HTTPS, or plain HTTP on this machine. */
 const reachable = (issuer: string) => {
   const url = URL.parse(issuer);
   return url !== null && (url.protocol === "https:" || (url.protocol === "http:" && loopback.includes(url.hostname)));
@@ -94,14 +94,14 @@ const namesNetwork = (issuer: string) => {
 
 /**
  * Whether a token `rule` covers is only the server whose key signed it (`sub` is `kid`, the joining key): a rule
- * written as a network's, or any whose issuer reads as one (`namesNetwork`), such as one stored before the registry
+ * written as a network's, or any whose issuer reads as one (`namesNetwork`), such as one stored before the API
  * refused plain rules for those.
  */
 export const bindsSigner = (rule: TrustRule) => rule.kind === "network" || namesNetwork(rule.issuer);
 
 /**
- * Why the registry does not keep `rule`, or `undefined` when it does. A network's rule names the issuer exactly as
- * its registry writes it, since that rule alone binds a token to the key that signed it, and takes its keys from there:
+ * Why the API does not keep `rule`, or `undefined` when it does. A network's rule names the issuer exactly as
+ * its API writes it, since that rule alone binds a token to the key that signed it, and takes its keys from there:
  * a key set given with it would keep trusting servers that network let go. Any other rule must not read as a
  * network's (`namesNetwork`): it would take any member's token for any subject.
  */
@@ -111,11 +111,11 @@ export const invalidRule = (rule: TrustRule) => {
       ? `${rule.issuer} reads as a Minekube network's issuer: trust it with --network-issuer, so its tokens let in only the server that signed them`
       : undefined;
   }
-  if (rule.jwks !== undefined) return "a network's keys come from its registry: leave out the key set";
+  if (rule.jwks !== undefined) return "a network's keys come from its API: leave out the key set";
   const url = URL.parse(rule.issuer);
   const name = url === null ? undefined : String.slice(url.pathname, "/n/".length);
   if (url === null || name === undefined || !isNetworkIssuer(rule.issuer) || issuerOf(url.origin, name) !== rule.issuer || !reachable(rule.issuer)) {
-    return `write a network's issuer as its registry writes it, https://<registry>/n/<network>; not ${rule.issuer}`;
+    return `write a network's issuer as its API writes it, https://<api>/n/<network>; not ${rule.issuer}`;
   }
   return undefined;
 };
@@ -140,12 +140,12 @@ const remoteKeys = (issuer: string) =>
       return yield* localKeys(keys);
     }),
   ).pipe(
-    // Neither the discovery document nor the key set may send the registry elsewhere.
+    // Neither the discovery document nor the key set may send the API elsewhere.
     Layer.provide(FetchHttpClient.layer),
     Layer.provide(Layer.succeed(FetchHttpClient.RequestInit, { redirect: "manual" })),
   );
 
-/** A key set the registry has: a rule's, or one it just read. */
+/** A key set the API has: a rule's, or one it just read. */
 const localKeys = (jwks: unknown) =>
   Schema.decodeUnknownEffect(Jwks.KeySet)(jwks).pipe(
     Effect.mapBoth({

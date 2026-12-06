@@ -3,11 +3,11 @@ import * as Kubernetes from "@alchemy.run/kubernetes";
 import * as Alchemy from "alchemy";
 import { ConfigProvider, Effect, Layer, Schema } from "effect";
 import * as Cluster from "./src/Cluster.ts";
-import Registry from "@minekube/registry/Registry";
+import Api, { BundleBucket } from "@minekube/api/Api";
 import { Hub } from "./src/Hub.ts";
 import { Relay } from "./src/Relay.ts";
 
-/** The zone every stage lives in. */
+/** The zone players reach every stage's networks and relays in: addresses and what users put there. */
 const zone = "minekube.net";
 
 /** Where a stage's networks are reached, `<network>.<domain>`. */
@@ -15,17 +15,27 @@ const domainOf = (stage: string) => {
   // *.minekube.net and *.play.minekube.net are Minekube Connect's; Minekube networks live under g.minekube.net.
   if (stage === "prod") return `g.${zone}`;
   if (stage === "staging") return `staging.${zone}`;
-  throw new Error(`No stage "${stage}": deploy staging or prod. Locally the registry runs from apps/registry.`);
+  throw new Error(`No stage "${stage}": deploy staging or prod. Locally the Minekube API runs from apps/api.`);
+};
+
+/**
+ * Where a stage serves the Minekube API: in minekube.com, the zone of what Minekube operates (the website, the docs,
+ * the API), never under the networks' domain.
+ */
+const apiHostOf = (stage: string) => {
+  if (stage === "prod") return "api.minekube.com";
+  if (stage === "staging") return "api.staging.minekube.com";
+  throw new Error(`No stage "${stage}": deploy staging or prod. Locally the Minekube API runs from apps/api.`);
 };
 
 /** The namespace staging's relay and its accounts live in. */
 const namespace = "minekube-staging";
 
 /**
- * Minekube networks: the registry from `apps/registry` at `registry.<domain>` and the DNS that sends players to a
- * relay. Staging also runs the first public relay, in the minekube-prod cluster (`src/Relay.ts`), and the hub at
- * `play.<domain>` (`src/Hub.ts`); prod gets its own.
- * `bun run staging:plan`, then `bun run staging:deploy`. Relays and admins show the registry short-lived tokens of the
+ * Minekube networks: the Minekube API from `apps/api` at `api.minekube.com` (`api.staging.minekube.com` for staging)
+ * and the DNS that sends players to a relay. Staging also runs the first public relay, in the minekube-prod cluster
+ * (`src/Relay.ts`), and the hub at `play.<domain>` (`src/Hub.ts`); prod gets its own.
+ * `bun run staging:plan`, then `bun run staging:deploy`. Relays and admins show the API short-lived tokens of the
  * cluster's service accounts (`src/Cluster.ts`); no stage has a static token.
  */
 export default Alchemy.Stack(
@@ -39,14 +49,16 @@ export default Alchemy.Stack(
       ConfigProvider.layerAdd(
         Effect.gen(function* () {
           const domain = domainOf(stage);
-          const registry = `registry.${domain}`;
+          const api = apiHostOf(stage);
           // Prod runs no relay yet: until it does, no token lets anyone act as relay or admin there.
-          const operators = stage === "staging" ? yield* Cluster.operators(namespace, `https://${registry}`) : [];
+          const operators = stage === "staging" ? yield* Cluster.operators(namespace, `https://${api}`) : [];
           const operatorsJson = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(operators).pipe(Effect.orDie);
           return ConfigProvider.fromUnknown({
             MINEKUBE_NETWORK_DOMAIN: domain,
-            MINEKUBE_REGISTRY_DOMAIN: registry,
+            MINEKUBE_API_DOMAIN: api,
             MINEKUBE_OPERATORS: operatorsJson,
+            // The hub (`src/Hub.ts`) is where players get a login code; prod has none yet.
+            ...(stage === "staging" ? { MINEKUBE_LOGIN_HUB: `play.${domain}` } : {}),
           });
         }),
       ),
@@ -55,17 +67,21 @@ export default Alchemy.Stack(
   Effect.gen(function* () {
     const stage = yield* Alchemy.Stage;
     const domain = domainOf(stage);
-    const registry = yield* Registry;
+    // Until the rename the Worker was `Registry`: its script, and with it the Durable Objects' state, stays. The
+    // bucket is declared first: what the Worker declares inside would take the former name too, and two resources
+    // claiming one former name stop the plan.
+    yield* BundleBucket;
+    const api = yield* Api.pipe(Alchemy.renamedFrom("Registry"));
     const dns = Cloudflare.Zone.Zone.lookup({ name: zone });
 
-    if (stage !== "staging") return { registry: registry.url };
+    if (stage !== "staging") return { api: api.url };
 
     const host = `relay.${domain}`;
     const relay = yield* Relay({
       namespace,
       host,
       domain,
-      registry: `https://registry.${domain}`,
+      api: `https://${apiHostOf(stage)}`,
       region: "nbg1",
     });
     // The relay holds the node's own ports; the node's address is the cluster's.
@@ -76,10 +92,10 @@ export default Alchemy.Stack(
     const hub = yield* Hub({
       namespace: relay.namespace,
       network: "play",
-      registry: `https://registry.${domain}`,
-      deployed: registry.url,
+      api: `https://${apiHostOf(stage)}`,
+      deployed: api.url,
       relay: `https://${host}/`,
     });
-    return { registry: registry.url, relay: `https://${host}`, image: relay.image, hub: `play.${domain}`, hubImage: hub.image };
+    return { api: api.url, relay: `https://${host}`, image: relay.image, hub: `play.${domain}`, hubImage: hub.image };
   }),
 );

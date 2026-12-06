@@ -17,7 +17,7 @@ An instance is the unit that joins a [network](/guide/networks/concepts/network)
 On its first start, the connector makes an Ed25519 key and keeps it in `instance.key` in the plugin's folder, readable only by the user that runs the server. The public half, written in hex, is the instance's ID.
 
 - **The registry maps keys to networks.** Which network an instance belongs to is a fact about its key, set only when the instance joins with consent.
-- **The key signs everything the instance says.** Every request to the registry and the control channel carry a fresh signature, so nobody can speak for an instance without its key.
+- **The key signs everything the instance says.** Every request to the Minekube API and the control channel carry a fresh signature, so nobody can speak for an instance without its key.
 - **Relays and other instances dial the key,** not an address. That is how an instance behind NAT, or one that moved, stays reachable.
 - **The key is in the network's key set.** Anyone can check a token the instance signed against its network's published keys. A bundle gets such a token with `Instance.token`, to show a backend which server of which network calls ([instance tokens](/guide/networks/instance-tokens)).
 
@@ -41,7 +41,7 @@ An instance carries labels, such as `stage=lobby` or `game=arena`, and every sel
 
 An instance's status is not a label. Labels decide which instances match; status decides among the matches.
 
-- **Online** while its control channel to the registry is open and it reported recently. An instance that goes silent is offline, and no player is sent to it.
+- **Online** while its control channel to the Minekube API is open and it reported recently. An instance that goes silent is offline, and no player is sent to it.
 - **Load:** whether it is ready for players, how many it has, and how many it takes at most. An instance without a player limit counts as having the most free slots.
 
 The connector reports the load over its control channel at a fixed interval. [Limits](/games/platform/limits#networks-in-the-minekube-plugin) lists the intervals.
@@ -56,7 +56,7 @@ An instance needs no open port, because it connects outward. The connector measu
 
 ## An instance without a network
 
-A connector whose key belongs to no network keeps running, but nobody can reach it through Minekube, and the registry answers none of its questions. It logs a short claim code and waits for its owner to let it in. See [Joining with consent](/guide/networks/concepts/joining).
+A connector whose key belongs to no network keeps running, but nobody can reach it through Minekube, and the Minekube API answers none of its questions. It logs a short claim code and waits for its owner to let it in. See [Joining with consent](/guide/networks/concepts/joining).
 
 ## Built and planned
 
@@ -65,4 +65,4 @@ The key, labels, status and home relay are built and in preview. Planned: an ins
 ## Related
 
 - [connector.json](/guide/networks/connector-json): where an instance's labels, key file and network are set.
-- [Connector, relay and registry](/guide/networks/connectivity): how the three parts work together.
+- [Connector, relay and API](/guide/networks/connectivity): how the three parts work together.

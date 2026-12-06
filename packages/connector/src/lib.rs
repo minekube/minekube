@@ -7,13 +7,13 @@
 //!
 //! The JVM uses it through the C ABI in [`ffi`].
 
+pub mod api;
 pub mod bundles;
 mod control;
 pub mod dial;
 pub mod directory;
 pub mod ffi;
 pub mod key;
-pub mod registry;
 mod sessions;
 pub mod silence;
 pub mod token;
@@ -42,15 +42,15 @@ pub use directory::{Directory, Instance, InstanceExt, Load, Route};
 /// Player streams one peer (a relay, a proxy) may have open to this instance at once.
 const MAX_PLAYERS_PER_PEER: u32 = 10_000;
 
-/// How long the registry's last answer (peers, a selection) stands in while it does not answer, as long as the
-/// relay keeps a route it cannot renew. A registry down for longer gets no players placed on stale answers.
+/// How long the API's last answer (peers, a selection) stands in while it does not answer, as long as the
+/// relay keeps a route it cannot renew. An API down for longer gets no players placed on stale answers.
 const LAST_ANSWER_MAX_AGE: Duration = Duration::from_secs(600);
 
-/// Whether the registry's last answer, given `at`, stands in for a request that failed with `error`: only while
-/// the failure says nothing about the answer ([`registry::transient`]) and the answer is younger than
+/// Whether the API's last answer, given `at`, stands in for a request that failed with `error`: only while
+/// the failure says nothing about the answer ([`api::transient`]) and the answer is younger than
 /// [`LAST_ANSWER_MAX_AGE`]. A refusal (this instance left its network) ends it at once.
 fn stands_in(at: Option<Instant>, error: &anyhow::Error, now: Instant) -> bool {
-    registry::transient(error) && at.is_some_and(|at| now.saturating_duration_since(at) < LAST_ANSWER_MAX_AGE)
+    api::transient(error) && at.is_some_and(|at| now.saturating_duration_since(at) < LAST_ANSWER_MAX_AGE)
 }
 
 /// QUIC settings for every Minekube endpoint (connectors and relays). One stream per player on one
@@ -77,7 +77,7 @@ pub struct Config {
     #[serde(default)]
     pub network: Option<String>,
     /// Joins a network with a token its environment gives it, where a trust rule of the network covers
-    /// the token's issuer and subject (`mk trust`), instead of waiting to be claimed. Needs the registry.
+    /// the token's issuer and subject (`mk trust`), instead of waiting to be claimed. Needs the API.
     #[serde(default)]
     pub join: Option<JoinConfig>,
     /// Relays to pick the home relay from (iroh measures and takes the nearest).
@@ -115,7 +115,7 @@ impl Config {
         }
         match &mut self.directory {
             DirectoryConfig::File(path) => *path = directory.join(&*path),
-            DirectoryConfig::Registry(_) => {}
+            DirectoryConfig::Api(_) => {}
         }
         self
     }
@@ -135,8 +135,8 @@ pub struct JoinConfig {
 pub enum DirectoryConfig {
     /// A [`directory::Recorded`] JSON file, for tests and offline development.
     File(PathBuf),
-    /// The registry's URL: the instance keeps a control channel to it and asks it.
-    Registry(String),
+    /// The API's URL: the instance keeps a control channel to it and asks it.
+    Api(String),
 }
 
 /// What the connector tells the platform. Called from the connector's threads; each call should do
@@ -189,7 +189,7 @@ pub(crate) struct Shared {
     pub events: Arc<dyn Events>,
     pub sessions: sessions::Table,
     pub directory: directory::Shared,
-    /// The network, from the config or the registry's `Welcome`; `None` until claimed.
+    /// The network, from the config or the API's `Welcome`; `None` until claimed.
     pub network: RwLock<Option<String>>,
     /// The code to claim this instance with, while it belongs to no network.
     pub claim: Mutex<Option<String>>,
@@ -199,11 +199,11 @@ pub(crate) struct Shared {
     load: Mutex<Option<Load>>,
     peers: Mutex<KnownPeers>,
     pub pool: dial::Pool,
-    /// The last answer for each selector a forwarded port asks about, used while the registry does not answer.
+    /// The last answer for each selector a forwarded port asks about, used while the API does not answer.
     selections: Mutex<std::collections::HashMap<String, (Instant, Vec<Instance>)>>,
     /// Warnings about the platform leaving players unanswered ([`silence`]).
     pub silences: silence::Limiter,
-    /// Warnings players or a down registry can cause, many times a second (a last answer used, a stream that did
+    /// Warnings players or a down API can cause, many times a second (a last answer used, a stream that did
     /// not open), per kind.
     warnings: silence::Limiter,
     /// The bundles the network last assigned this instance (`Bundles`), for [`bundles::run`].
@@ -269,8 +269,8 @@ pub struct Connector {
     endpoint: Endpoint,
     runtime: tokio::runtime::Handle,
     servers: Vec<(String, u16)>,
-    /// The registry's URL, which the network's issuer is under; none with a `file` directory.
-    registry: Option<reqwest::Url>,
+    /// The API's URL, which the network's issuer is under; none with a `file` directory.
+    api: Option<reqwest::Url>,
     /// The instance's own labels, platform and version, which its tokens carry with the granted ones ([`token::labels`]).
     about: (BTreeMap<String, String>, String, String),
     /// What runs for the connector's lifetime (accepting, the control channel, forwarded ports), ended by [`Connector::stop`].
@@ -300,21 +300,21 @@ impl Connector {
             .await
             .context("binding the iroh endpoint")?;
         info!(id = %endpoint.id(), "connector started");
-        // With the registry, the instance keeps a control channel to it and learns its network there.
-        let registry_url = match (&directory, &config.directory) {
-            (None, DirectoryConfig::Registry(url)) => Some(reqwest::Url::parse(url).with_context(|| format!("registry {url}"))?),
+        // With the API, the instance keeps a control channel to it and learns its network there.
+        let api_url = match (&directory, &config.directory) {
+            (None, DirectoryConfig::Api(url)) => Some(reqwest::Url::parse(url).with_context(|| format!("API {url}"))?),
             _ => None,
         };
-        let directory: directory::Shared = match (directory, &registry_url, &config.directory) {
-            (_, Some(url), _) => Arc::new(registry::InstanceClient::new(url.clone(), endpoint.secret_key().clone())),
+        let directory: directory::Shared = match (directory, &api_url, &config.directory) {
+            (_, Some(url), _) => Arc::new(api::InstanceClient::new(url.clone(), endpoint.secret_key().clone())),
             (Some(directory), None, _) => directory,
             (None, None, DirectoryConfig::File(path)) => Arc::new(directory::File(path.clone())),
-            (None, None, DirectoryConfig::Registry(_)) => unreachable!("a registry URL is parsed above"),
+            (None, None, DirectoryConfig::Api(_)) => unreachable!("an API URL is parsed above"),
         };
-        if registry_url.is_none() {
-            config.network.as_ref().context("without the registry, the config names the network")?;
+        if api_url.is_none() {
+            config.network.as_ref().context("without the API, the config names the network")?;
             if config.join.is_some() {
-                anyhow::bail!("joining with a token needs the registry");
+                anyhow::bail!("joining with a token needs the API");
             }
         }
         let shared = Arc::new(Shared {
@@ -333,7 +333,7 @@ impl Connector {
             bundles: tokio::sync::watch::Sender::new(None),
         });
         let mut tasks = vec![tokio::spawn(sessions::accept(endpoint.clone(), shared.clone())).abort_handle()];
-        if let Some(url) = &registry_url {
+        if let Some(url) = &api_url {
             let about = control::About {
                 labels: config.labels.clone().into_iter().collect::<std::collections::HashMap<_, _>>().into(),
                 platform: config.platform.clone(),
@@ -349,8 +349,8 @@ impl Connector {
             );
             tasks.push(tokio::spawn(control).abort_handle());
             if let Some(directory) = &config.bundles {
-                let registry = registry::InstanceClient::new(url.clone(), endpoint.secret_key().clone());
-                let installing = bundles::run(registry, directory.clone(), config.version.clone(), shared.bundles.subscribe());
+                let api = api::InstanceClient::new(url.clone(), endpoint.secret_key().clone());
+                let installing = bundles::run(api, directory.clone(), config.version.clone(), shared.bundles.subscribe());
                 tasks.push(tokio::spawn(installing).abort_handle());
             }
         }
@@ -359,7 +359,7 @@ impl Connector {
             endpoint,
             runtime: tokio::runtime::Handle::current(),
             servers: Vec::new(),
-            registry: registry_url,
+            api: api_url,
             about: (config.labels.clone(), config.platform.clone(), config.version.clone()),
             tasks: Mutex::new(tasks),
         };
@@ -424,22 +424,22 @@ impl Connector {
     }
 
     /// A short-lived token for `audience`, signed with the instance's key and issued by its network
-    /// ([`token`]). `None` while the instance belongs to no network, or without a registry, where no
+    /// ([`token`]). `None` while the instance belongs to no network, or without an API, where no
     /// issuer lists its key.
     pub fn token(&self, audience: &str) -> Result<Option<String>> {
-        let (Some(registry), Some(network)) = (&self.registry, self.network()) else {
+        let (Some(api), Some(network)) = (&self.api, self.network()) else {
             return Ok(None);
         };
-        if token::names_registry(registry, audience) {
-            anyhow::bail!("no token for the registry itself or for minekube, the audience trust rules take: name the service that checks it");
+        if token::names_api(api, audience) {
+            anyhow::bail!("no token for the API itself or for minekube, the audience trust rules take: name the service that checks it");
         }
-        let issuer = token::issuer(registry, &network);
+        let issuer = token::issuer(api, &network);
         let (own, platform, version) = &self.about;
         let labels = token::labels(own, &self.shared.granted.read().expect("granted lock"), platform, version);
         token::sign(self.endpoint.secret_key(), &issuer, audience, labels, std::time::SystemTime::now()).map(Some)
     }
 
-    /// The platform's own count of players and slots, reported to the registry from now on.
+    /// The platform's own count of players and slots, reported to the API from now on.
     pub fn report(&self, load: Load) {
         *self.shared.load.lock().expect("load lock") = Some(load);
     }
@@ -483,7 +483,7 @@ impl Connector {
         self.endpoint.network_change().await
     }
 
-    /// Stops taking players and leaves the registry: the instance goes offline at once.
+    /// Stops taking players and leaves the API: the instance goes offline at once.
     pub async fn stop(&self) {
         for task in self.tasks.lock().expect("tasks lock").drain(..) {
             task.abort();
@@ -493,7 +493,7 @@ impl Connector {
 }
 
 impl Shared {
-    /// The instances `selector` picks: the registry's answer, or while it does not answer, the last one it gave,
+    /// The instances `selector` picks: the API's answer, or while it does not answer, the last one it gave,
     /// for as long as [`stands_in`] allows.
     async fn select(&self, selector: &str) -> Result<Vec<Instance>> {
         match self.directory.select(selector).await {
@@ -571,7 +571,7 @@ mod tests {
     use super::*;
 
     fn refused(status: u16) -> anyhow::Error {
-        anyhow::Error::from(registry::Refused {
+        anyhow::Error::from(api::Refused {
             what: "v1/select".into(),
             status: StatusCode::from_u16(status).unwrap(),
             body: String::new(),
@@ -580,14 +580,14 @@ mod tests {
     }
 
     #[test]
-    fn a_last_answer_stands_in_only_for_a_registry_that_says_nothing_and_only_for_so_long() {
+    fn a_last_answer_stands_in_only_for_an_api_that_says_nothing_and_only_for_so_long() {
         let now = Instant::now();
         let recent = Some(now - Duration::from_secs(5));
-        // No answer, a slow one, a failing registry: the last answer stands in.
+        // No answer, a slow one, a failing API: the last answer stands in.
         assert!(stands_in(recent, &anyhow::anyhow!("connection refused"), now));
         assert!(stands_in(recent, &refused(503), now));
         assert!(stands_in(recent, &refused(429), now));
-        // A refusal is the registry's answer: this instance left its network, or the selector is unknown.
+        // A refusal is the API's answer: this instance left its network, or the selector is unknown.
         for status in [401, 403, 404] {
             assert!(!stands_in(recent, &refused(status), now), "{status}");
         }

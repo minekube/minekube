@@ -12,14 +12,14 @@ Code outside your servers, such as friends, parties, matchmaking or a shop, runs
 
 - **No secret in the bundle.** The key stays in the connector, in the server's process; the bundle only gets a token that expires in 5 minutes.
 - **Nothing to register.** The backend trusts the network's issuer, so a new server works as soon as it is in the network, and a server that left or that you removed (`mk instances remove`) stops working once the backend reads the key set again ([how soon](#when-a-server-leaves)).
-- **The same locally.** Against your local registry (`mk registry`, `mk server --network`), the issuer is local too, and the backend verifies the same way.
+- **The same locally.** Against your local Minekube API (`mk api`, `mk server --network`), the issuer is local too, and the backend verifies the same way.
 
 ## Before you start
 
 - A Paper server or Velocity proxy with the Minekube plugin, its connector on and the server in a network: [Let servers in](/guide/networks/let-servers-in), or `mk server --network` for the local dev network `dev`.
-- The network's issuer: the origin of the registry URL in the server's `connector.json`, then `/n/<network>`. For the local dev network that is `http://localhost:4776/n/dev`. Its discovery document is at `<issuer>/.well-known/openid-configuration`, its keys at `<issuer>/jwks`.
+- The network's issuer: the origin of the Minekube API URL in the server's `connector.json`, then `/n/<network>`. For the local dev network that is `http://localhost:4776/n/dev`. Its discovery document is at `<issuer>/.well-known/openid-configuration`, its keys at `<issuer>/jwks`.
 
-The issuer is built from the registry's origin only, exactly as the server's connector writes it: a registry you host yourself under a path prefix still issues `https://registry.example.com/n/<network>`, without the prefix, so serve `/n/` at the origin's root. `http://localhost:4776` and `http://127.0.0.1:4776` are two issuers too: write the registry URL the same way in `connector.json` and in the backend.
+The issuer is built from the Minekube API's origin only, exactly as the server's connector writes it: an API you host yourself under a path prefix still issues `https://api.example.com/n/<network>`, without the prefix, so serve `/n/` at the origin's root. `http://localhost:4776` and `http://127.0.0.1:4776` are two issuers too: write the Minekube API URL the same way in `connector.json` and in the backend.
 
 ## Ask for a token in the bundle
 
@@ -41,8 +41,8 @@ const connect = Effect.gen(function* () {
 
 Ask for a new token for each connection: it is valid for 5 minutes, and the server's network or labels may have changed. `Instance.token` fails with:
 
-- **`Instance.NoNetwork`** on a server in no network: it has no `connector.json`, waits to be claimed, or its connector reads a file instead of a registry.
-- **`Instance.TokenFailed`** when the connector gives none, with its reason: the audience is blank, names the registry itself or one of its networks (also as `localhost` for `127.0.0.1`), or is `minekube`, the audience trust rules take by default. The connector signs its own calls to the registry. Any other audience a bundle may ask for, and a trust rule with that audience takes the token. What keeps another network safe is the signer binding: a rule for a network's tokens (`mk trust add --network-issuer`) lets in only the server whose key signed the token, so a bundle's token can move at most its own server, never bring in another. Keep such a rule on the default audience `minekube` unless the other network's bundles should join with their own tokens.
+- **`Instance.NoNetwork`** on a server in no network: it has no `connector.json`, waits to be claimed, or its connector reads a file instead of a Minekube API.
+- **`Instance.TokenFailed`** when the connector gives none, with its reason: the audience is blank, names the Minekube API itself or one of its networks (also as `localhost` for `127.0.0.1`), or is `minekube`, the audience trust rules take by default. The connector signs its own calls to the registry. Any other audience a bundle may ask for, and a trust rule with that audience takes the token. What keeps another network safe is the signer binding: a rule for a network's tokens (`mk trust add --network-issuer`) lets in only the server whose key signed the token, so a bundle's token can move at most its own server, never bring in another. Keep such a rule on the default audience `minekube` unless the other network's bundles should join with their own tokens.
 
 ## Verify it in your backend
 
@@ -52,7 +52,7 @@ The backend trusts one issuer per network and one audience, its own. With [jose]
 import { Effect } from "effect";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 
-const issuer = "https://registry.g.minekube.net/n/my-network";
+const issuer = "https://api.minekube.com/n/my-network";
 const audience = "https://friends.example.workers.dev";
 // Read again at most a minute later, so a removed server's key is gone within a minute.
 const keys = createRemoteJWKSet(new URL(`${issuer}/jwks`), { cacheMaxAge: 60_000 });
@@ -98,7 +98,7 @@ The [friends example](/games/examples/friends) does both: a lobby bundle that co
 
 | Claim | Value |
 | --- | --- |
-| `iss` | The network's issuer, `<registry>/n/<network>` |
+| `iss` | The network's issuer, `<api>/n/<network>` |
 | `sub` | The instance ID: the server's Ed25519 public key in hex. The header's `kid` is the same, as the network's key set lists it |
 | `aud` | The audience the bundle asked for |
 | `iat`, `exp` | When it was made, and 5 minutes later |
@@ -120,4 +120,4 @@ A server you remove from the network loses those rights with its membership, as 
 
 ## Surfaces
 
-Tokens are made where the key is, so this capability is an API of the server, not of the registry: the connector signs, the runtime passes the call through, and a bundle calls `Instance.token`. `mk` has no command for it and `vite.config.ts` no field, since neither holds a server's key. Verifying needs nothing from Minekube but the issuer's public URLs.
+Tokens are made where the key is, so this capability is an API of the server, not of the Minekube API: the connector signs, the runtime passes the call through, and a bundle calls `Instance.token`. `mk` has no command for it and `vite.config.ts` no field, since neither holds a server's key. Verifying needs nothing from Minekube but the issuer's public URLs.

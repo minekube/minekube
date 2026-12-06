@@ -7,7 +7,7 @@ import { readSessions, save, session } from "./account.ts";
 
 const alex = { id: "36532b5e-c442-3dbb-a24c-c7e55d0f979a", name: "Alex" };
 
-/** A registry that refreshes slowly and, like the real one, ends the session when a refresh token comes twice. */
+/** An API that refreshes slowly and, like the real one, ends the session when a refresh token comes twice. */
 const refreshing = (refreshes: Ref.Ref<number>, used: Ref.Ref<ReadonlySet<string>>) =>
   HttpRouter.add("POST", "/v1/sessions/refresh", () =>
     Effect.gen(function* () {
@@ -27,7 +27,7 @@ describe("sessions", () => {
       const home = yield* fs.makeTempDirectoryScoped();
       const refreshes = yield* Ref.make(0);
       const used = yield* Ref.make<ReadonlySet<string>>(new Set());
-      const registry = HttpRouter.serve(refreshing(refreshes, used), { disableLogger: true, disableListenLog: true }).pipe(
+      const api = HttpRouter.serve(refreshing(refreshes, used), { disableLogger: true, disableListenLog: true }).pipe(
         Layer.provideMerge(BunHttpServer.layerTest),
       );
       yield* Effect.gen(function* () {
@@ -44,7 +44,7 @@ describe("sessions", () => {
         expect(sessions[url]?.refresh).toBe("mkr_1");
       }).pipe(
         // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the test is the entry point; these layers need the home and counters it made above.
-        Effect.provide([registry, FetchHttpClient.layer, ConfigProvider.layer(ConfigProvider.fromUnknown({ MINEKUBE_HOME: home }))]),
+        Effect.provide([api, FetchHttpClient.layer, ConfigProvider.layer(ConfigProvider.fromUnknown({ MINEKUBE_HOME: home }))]),
       );
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer))));
 });
