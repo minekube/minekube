@@ -92,7 +92,14 @@ const instance = (registry: string) =>
       const last = Array.findLast(channel.messages, (message) => message._tag === "Welcome" || message._tag === "Unclaimed");
       return last._tag === "None" ? "none" : last.value._tag === "Unclaimed" ? "unclaimed" : (last.value.network ?? "none");
     });
-    return { id, client, channel, stay, token, where };
+    /** The status of a signed `GET` of `path`, as the connector reads it. */
+    const status = (path: string) =>
+      Effect.flatMap(signed, (headers) =>
+        Effect.flatMap(HttpClient.HttpClient, (http) => http.execute(HttpClientRequest.setHeaders(HttpClientRequest.get(`${registry}${path}`), headers)))).pipe(
+          Effect.map((response) => response.status),
+          Effect.orDie,
+        );
+    return { id, client, channel, stay, token, where, status };
   });
 
 type Instance = Effect.Success<ReturnType<typeof instance>>;
@@ -306,6 +313,10 @@ describe("network membership", () => {
       expect(refused._tag).toBe("Forbidden");
       const selected = yield* Effect.flip(first.client.instance.select({ query: {} }));
       expect(selected._tag).toBe("Forbidden");
+      // A refusal, never a registry that says nothing (5xx, 429): the connector's last answer stands in only for
+      // that (`stands_in` in packages/connector), so a removed server stops forwarding and admitting at once.
+      const statuses = yield* Effect.all([first.status("/v1/peers"), first.status("/v1/select")], { concurrency: 2 });
+      expect(statuses).toEqual([403, 403]);
       void beta;
     })), 180_000);
 
