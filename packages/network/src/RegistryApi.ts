@@ -36,6 +36,7 @@ import {
   RelayInfo as RelayInfoSchema,
   RefreshRequest,
   Revision,
+  RevisionRef,
   Revisions,
   RollbackRequest,
   Route,
@@ -198,6 +199,13 @@ export class AdminApi extends HttpApiGroup.make("admin")
   /** Stores new bundles as a revision, and assigns them or an earlier revision to a selector of the network (`mk deploy`). */
   .add(HttpApiEndpoint.post("publish", "/v1/revisions", { payload: PublishRequest, success: Revision, error: [BadRequestText, NotFoundText, ForbiddenText] }))
   .add(HttpApiEndpoint.get("revisions", "/v1/revisions", { query: network, success: Revisions, error: ForbiddenText }))
+  /** The one revision of the network whose id starts with `revision`, however old (`mk versions deploy`, `mk rollback`). */
+  .add(HttpApiEndpoint.get("revision", "/v1/revisions/:revision", {
+    params: { revision: RevisionRef },
+    query: network,
+    success: Revision,
+    error: [BadRequestText, NotFoundText, ForbiddenText],
+  }))
   /** Points a selector back at the revision it ran before, or the one named (`mk rollback`). */
   .add(HttpApiEndpoint.post("rollback", "/v1/rollbacks", { payload: RollbackRequest, success: Revision, error: [BadRequestText, NotFoundText, ForbiddenText] }))
   /** Ends a selector's assignment (`mk undeploy`): the instances it picked keep what other assignments give them. */

@@ -498,6 +498,7 @@ Point a target back at an earlier version: the one it ran before, or the one nam
 | `--target <string>`, `-t` | The target in vite.config.ts; not needed when there is only one. |
 | `--root <string>` | The project: the directory with its vite.config.ts. The current one by default. |
 | `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. Defaults to the registry vite.config.ts names, else the local one (mk registry). |
+| `--strict-versions` | Refuse to deploy while a server the target picks runs another version of a bundle's platform than the bundle was built for (paper.version, velocity.version); without it mk only warns. Or strictVersions: true on the target. |
 
 ## `mk undeploy`
 

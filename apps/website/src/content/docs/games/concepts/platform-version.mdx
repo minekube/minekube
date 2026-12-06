@@ -27,11 +27,11 @@ All Paper bundles of a project share one `types/paper`, run on the one dev serve
 
 ## Why a warning, not a refusal
 
-A bundle built for one Paper version usually runs on the next: Paper rarely removes API. A network that updates its servers one at a time also has two versions side by side for a while, and still needs to deploy. So `mk deploy` deploys and lists the servers that run another version, and the connector of such a server installs the bundle with a warning in its log. `--strict-versions`, or `strictVersions: true` on a target, refuses instead.
+A bundle built for one Paper version usually runs on the next: Paper rarely removes API. A network that updates its servers one at a time also has two versions side by side for a while, and still needs to deploy. So `mk deploy` (and `mk versions deploy` and `mk rollback`, for a version of any age) deploys and lists the servers that run another version, and the connector of such a server installs the bundle with a warning in its log. `--strict-versions`, or `strictVersions: true` on a target, refuses instead.
 
 ## Where the types come from
 
-Nothing of Paper's or Velocity's API ships with Minekube. `mk` downloads a build once into the Minekube home (`~/.minekube`), checked by the SHA-256 PaperMC publishes. For Paper it lets Paper's own launcher fetch and patch the Minecraft server and its libraries, exactly as a server starts. It generates the types once per build into `~/.minekube/types/<platform>/<version>-<build>`, shared by every project, and copies them into the project. A server of the same build writes the same types at start, byte for byte.
+Nothing of Paper's or Velocity's API ships with Minekube. `mk` downloads a build once into the Minekube home (`~/.minekube`), checked by the SHA-256 PaperMC publishes, then and on every later use. For Paper it lets Paper's own launcher fetch and patch the Minecraft server and its libraries, exactly as a server starts. It generates the types once per build into `~/.minekube/types/<platform>/<version>-<build>`, shared by every project, and copies them into the project. A server of the same build writes the same types at start, byte for byte.
 
 ## Related
 

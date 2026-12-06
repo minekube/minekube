@@ -286,6 +286,28 @@ describe("mk deploy and versions", () => {
         const everyServer = yield* mk("versions", "deploy", deployed, "--target", "prod", "--strict-versions");
         expect(everyServer.code).not.toBe(0);
         expect(everyServer.output).toContain("lobby is built for 4.3.1");
+
+        // More versions than the network lists, built without a version, the newest on every server: the check finds
+        // the old one by its id all the same.
+        const newer = yield* Effect.forEach(Array.range(1, 55), (n) =>
+          Effect.map(registry.admin.publish({ payload: { network, bundles: [{ name: "lobby", platform: "velocity", source: `export default ${n};` }] } }), ({ id }) => id),
+          { concurrency: 8 });
+        yield* registry.admin.publish({ payload: { network, selector: "", revision: newer[0]! } });
+        const old = yield* mk("versions", "deploy", deployed, "--target", "prod", "--strict-versions");
+        expect(old.code).not.toBe(0);
+        expect(old.output).toContain("Not deployed (strict versions)");
+
+        // A rollback goes to a version too: to the one named, or the one the target ran before.
+        const named = yield* mk("rollback", deployed, "--target", "prod", "--strict-versions");
+        expect(named.code).not.toBe(0);
+        expect(named.output).toContain("lobby is built for 4.3.1");
+        const before = yield* mk("rollback", "--target", "prod", "--strict-versions");
+        expect(before.code).not.toBe(0);
+        expect(before.output).toContain("Not rolled back (strict versions)");
+        const rolled = yield* mk("rollback", "--target", "prod");
+        expect(rolled.code).toBe(0);
+        expect(rolled.output).toContain("Warning: A server of prod");
+        expect(rolled.output).toContain(`Rolled prod (every server in ${network}) back to version ${deployed}`);
       }).pipe(Effect.scoped)), 180_000);
 
   test("tags a version with its commit, not with the release tag before it", () =>

@@ -1038,7 +1038,13 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
             if (ended === undefined) return yield* NotFound.make({ reason: `${query.network} assigns nothing to that selector` });
             return ended;
           }))
-        .handle("revisions", ({ query }) => Effect.andThen(manage(query.network), networks.getByName(query.network).revisions())));
+        .handle("revisions", ({ query }) => Effect.andThen(manage(query.network), networks.getByName(query.network).revisions()))
+        .handle("revision", ({ params, query }) =>
+          Effect.gen(function* () {
+            yield* manage(query.network);
+            const lookup = yield* networks.getByName(query.network).find(params.revision);
+            return yield* found(query.network, params.revision, lookup);
+          })));
 
     const issuer = HttpApiBuilder.group(RegistryApi, "issuer", (handlers) =>
       handlers

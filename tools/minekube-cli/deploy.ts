@@ -188,6 +188,7 @@ const checkVersions = Effect.fn("checkVersions")(function* (
   target: { readonly name: string; readonly network: string; readonly selector: string; readonly strictVersions?: boolean },
   bundles: ReadonlyArray<Versioned>,
   flag: boolean,
+  refused: "Not deployed" | "Not rolled back" = "Not deployed",
 ) {
   const found = yield* otherVersions(registry, target, bundles);
   if (found.length === 0) return;
@@ -195,7 +196,7 @@ const checkVersions = Effect.fn("checkVersions")(function* (
     `  ${String.slice(instance.id, 0, 12)}  ${instance.online ? "online " : "offline"}  ${platform} ${running}: ${Array.join(Array.map(concerned, ({ name, version }) => `${name} is built for ${version}`), ", ")}`);
   const head = `${found.length === 1 ? "A server" : `${found.length} servers`} of ${where(target)} ${found.length === 1 ? "runs" : "run"} another platform version than the bundles were built for:`;
   if (flag || target.strictVersions === true) {
-    return yield* OtherVersions.make({ reason: Array.join([head, ...lines, "Not deployed (strict versions). Build for their version, or update them first."], "\n") });
+    return yield* OtherVersions.make({ reason: Array.join([head, ...lines, `${refused} (strict versions). Build for their version, or update them first.`], "\n") });
   }
   yield* Console.error(Array.join([`Warning: ${head}`, ...lines, "They get the bundles anyway and their connectors warn; --strict-versions refuses instead."], "\n"));
 });
@@ -204,6 +205,12 @@ const checkVersions = Effect.fn("checkVersions")(function* (
 const bundleOf = ({ name, platform, version }: Versioned) => `${name} (${platform}${version === undefined ? "" : ` ${version}`})`;
 
 const versionOf = (revision: Revision) => `${short(revision.id)}: ${Array.join(Array.map(revision.bundles, bundleOf), ", ")}`;
+
+/** The version of `network` whose id starts with `ref`, however old. */
+const revisionOf = Effect.fn("revisionOf")(function* (registry: string, network: string, ref: string) {
+  const client = yield* api(registry);
+  return yield* refused(client.admin.revision({ params: { revision: ref }, query: { network } }));
+});
 
 /** Points `target`'s selector at the version `id`, whole or as `mk` prints it. */
 const assign = Effect.fn("assign")(function* (registry: string, target: { readonly network: string; readonly selector: string }, id: string) {
@@ -320,13 +327,10 @@ const deployVersion = Command.make("deploy", {
   Effect.gen(function* () {
     const { config: project, registry: at } = yield* projectAt(root, registry);
     const target = yield* Effect.flatMap(findTarget(project.targets, name), supported);
-    // The version's bundles as the network lists them, to compare before the registry assigns it; one it no longer
-    // lists among its newest is assigned without the check.
-    const client = yield* api(at);
-    const { revisions } = yield* refused(client.admin.revisions({ query: { network: target.network } }));
-    const listed = Array.filter(revisions, (revision) => String.startsWith(revision.id, version));
-    if (listed.length === 1) yield* checkVersions(at, target, Array.flatMap(listed, ({ bundles }) => bundles), strict);
-    const deployed = yield* assign(at, target, version);
+    // The version's bundles, however old, to compare before the registry assigns it.
+    const named = yield* revisionOf(at, target.network, version);
+    yield* checkVersions(at, target, named.bundles, strict);
+    const deployed = yield* assign(at, target, named.id);
     yield* Console.log(`Deployed version ${versionOf(deployed)} to ${where(target)}`);
   })
 ).pipe(Command.withDescription("Deploy a version uploaded before to a target: every server its selector picks swaps it in, players connected."));
@@ -365,11 +369,22 @@ export const rollbackCommand = Command.make("rollback", {
   target: targetFlag,
   root: rootFlag,
   registry: registryFlag,
-}, ({ version, target: name, root, registry }) =>
+  strict: strictFlag,
+}, ({ version, target: name, root, registry, strict }) =>
   Effect.gen(function* () {
     const { config: project, registry: at } = yield* projectAt(root, registry);
     const target = yield* Effect.flatMap(findTarget(project.targets, name), supported);
     const client = yield* api(at);
+    // The version the rollback goes to, compared as a deploy would be: the one named, else the one the target ran
+    // before. Without either, the registry says why there is nothing to roll back to.
+    const selector = yield* assignedSelector(target.selector);
+    const { assignments } = yield* refused(client.admin.revisions({ query: { network: target.network } }));
+    const before = Option.flatMap(Array.findFirst(assignments, (assignment) => assignment.selector === selector), ({ previous }) => Option.fromUndefinedOr(previous));
+    const ref = Option.orElse(version, () => before);
+    if (Option.isSome(ref)) {
+      const goingTo = yield* revisionOf(at, target.network, ref.value);
+      yield* checkVersions(at, target, goingTo.bundles, strict, "Not rolled back");
+    }
     const deployed = yield* refused(client.admin.rollback({
       payload: { network: target.network, selector: registrySelector(target.selector), ...(Option.isSome(version) ? { revision: version.value } : {}) },
     }));

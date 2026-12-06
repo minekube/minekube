@@ -96,7 +96,7 @@ mk dev .
 | `mk rollback [id] --target <name>` | Back to the version before, or the one named | `wrangler rollback` |
 | `mk undeploy [target]` | Ends the target's deployment; the version stays | |
 
-`--message` and `--tag` describe a version. Without them, `mk` takes the subject of the project's last git commit and its hash, 12 characters with `-dirty` for uncommitted changes. `--root` names the project folder when you run a command from elsewhere. `mk deploy` and `mk versions deploy` list the servers of the target that run another platform version than the bundles are built for; `--strict-versions` refuses then.
+`--message` and `--tag` describe a version. Without them, `mk` takes the subject of the project's last git commit and its hash, 12 characters with `-dirty` for uncommitted changes. `--root` names the project folder when you run a command from elsewhere. `mk deploy`, `mk versions deploy` and `mk rollback` list the servers of the target that run another platform version than the version they deploy was built for; `--strict-versions` refuses then.
 
 Each command is a call to the registry's HTTP API, the same on your machine as on Minekube's. Rolling out in waves (`--batch`) and a limit on the versions a network keeps are planned.
 
