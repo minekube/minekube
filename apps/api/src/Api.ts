@@ -38,6 +38,7 @@ import {
   Signer,
   Unauthorized,
 } from "@minekube/network/MinekubeApi";
+import { renamedFrom } from "alchemy/Rename";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { Array, Clock, Config, Effect, Layer, Option, Path, Redacted, Schema, String } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
@@ -948,16 +949,20 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const domain = yield* Config.option(Config.String("MINEKUBE_API_DOMAIN"));
     // Another port for a second API on one machine: `mk api --port`.
     const port = yield* Config.Int("MINEKUBE_API_PORT").pipe(Config.withDefault(4776));
-    return {
-      main: import.meta.url,
-      workersDev: false,
-      dev: { port, strictPort: true },
-      // Deployed, it answers relays, instances and everyone on the internet; the account makes Workers private
-      // to the team by default, so Access lets everyone through here. The API checks every caller itself.
-      ...(Option.isSome(domain)
-        ? { domain: domain.value, access: { policies: [{ decision: "bypass", include: ["everyone"] }] } }
-        : {}),
-    };
+    // Deployed, it answers relays, instances and everyone on the internet; the account makes Workers private
+    // to the team by default, so Access lets everyone through here. The API checks every caller itself. The
+    // application is the one staging had while the API was called the registry, kept rather than replaced: a
+    // second application for the same Worker is refused while the first exists.
+    const deployed = Option.isSome(domain)
+      ? {
+        domain: domain.value,
+        access: yield* Cloudflare.Access.Application("ApiAccess", {
+          type: "self_hosted",
+          policies: [{ decision: "bypass", include: ["everyone"] }],
+        }).pipe(renamedFrom({ fqn: "Registry/Access" })),
+      }
+      : {};
+    return { main: import.meta.url, workersDev: false, dev: { port, strictPort: true }, ...deployed };
   }),
   Effect.gen(function* () {
     const directories = yield* Directory;
