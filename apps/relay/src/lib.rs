@@ -172,6 +172,9 @@ struct Shared {
     lookups: tokio::sync::Semaphore,
     /// Joins held while an instance starts.
     holds: Arc<Holds>,
+    /// One turn per host to ask the directory to wake an instance: logins that find the host asleep at once wait
+    /// for the one that asks, and take its answer.
+    waking: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 /// A DNS label, as network names are.
@@ -229,15 +232,33 @@ impl Shared {
         }
     }
 
-    /// The route for `host` for a login that found no instance to go to: from the directory, never the cache,
-    /// asking it to wake a stopped instance the host leads to. The answer replaces the cached route.
+    /// The route for `host` for a login that found no instance to go to, on a route that says an instance
+    /// would wake (`sleeping`): from the directory, never the cache, asking it to wake that instance. One login
+    /// per host asks at a time; one that waited for it takes the answer it cached, unless that still says
+    /// `sleeping`. The answer replaces the cached route.
     async fn wake(self: &Arc<Self>, host: &str) -> Result<Option<Route>> {
-        let _turn = tokio::time::timeout(LOOKUP_WAIT, self.lookups.acquire())
-            .await
-            .context("too many lookups at once")?
-            .context("the relay is stopping")?;
-        let route = self.directory.route(host, true).await?;
-        self.routes.put(host, route.clone(), Instant::now());
+        let asked = Instant::now();
+        let turn = self.waking.lock().expect("waking lock").entry(host.to_string()).or_default().clone();
+        let route = {
+            let _waking = turn.lock().await;
+            match self.routes.get(host) {
+                Some((at, route)) if at > asked && route.as_ref().is_none_or(|route| route.sleeping != Some(true)) => route,
+                _ => {
+                    let _turn = tokio::time::timeout(LOOKUP_WAIT, self.lookups.acquire())
+                        .await
+                        .context("too many lookups at once")?
+                        .context("the relay is stopping")?;
+                    let route = self.directory.route(host, true).await?;
+                    self.routes.put(host, route.clone(), Instant::now());
+                    route
+                }
+            }
+        };
+        // The last login done with the host's turn lets it go: only hosts being woken hold one.
+        let mut waking = self.waking.lock().expect("waking lock");
+        if Arc::strong_count(&turn) == 2 {
+            waking.remove(host);
+        }
         Ok(route)
     }
 }
@@ -319,6 +340,7 @@ impl Relay {
             warnings: Limiter::default(),
             lookups: tokio::sync::Semaphore::new(MAX_LOOKUPS),
             holds: Arc::new(Holds::new(holding)),
+            waking: Mutex::default(),
         });
         let accept = tokio::spawn(accept(listener, shared.clone()));
         let summary = tokio::spawn(summarize(shared.clone()));
@@ -407,10 +429,10 @@ async fn player(shared: Arc<Shared>, mut stream: TcpStream, client: SocketAddr) 
             return refuse(stream, &handshake, LOOKUP_FAILED).await;
         }
     };
-    // A login that finds no instance, while none starts, may wake one: the network's instances may sleep until a
-    // player comes. Only logins wake, never a server list's ping.
+    // A login that finds no instance, on a route that says one would wake, wakes it: the network's instances may
+    // sleep until a player comes. Only logins wake, never a server list's ping; any other route stays as cached.
     let route =
-        if directory::candidates(&route.instances).is_empty() && route.starting != Some(true) && matches!(handshake.intent, Intent::Login | Intent::Transfer) {
+        if directory::candidates(&route.instances).is_empty() && route.sleeping == Some(true) && matches!(handshake.intent, Intent::Login | Intent::Transfer) {
             match shared.wake(target).await {
                 Ok(Some(woken)) => woken,
                 Ok(None) => route,

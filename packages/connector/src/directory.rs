@@ -67,8 +67,9 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// The lookups relays and connectors make.
 pub trait Directory: Send + Sync + 'static {
-    /// The network and instances behind a host a player typed; `None` for an unknown host. With `wake`, for a login
-    /// that found no instance to go to, a stopped instance the host leads to starts, and the route says `starting`.
+    /// The network and instances behind a host a player typed; `None` for an unknown host. Without `wake`, the route
+    /// says `sleeping` when a stopped instance would wake for a login; with it, for such a login, that instance
+    /// starts, and the route says `starting`.
     fn route<'a>(&'a self, host: &'a str, wake: bool) -> BoxFuture<'a, Result<Option<Route>>>;
     /// Instances of the own network matching a label selector in text form.
     fn select<'a>(&'a self, selector: &'a str) -> BoxFuture<'a, Result<Vec<Instance>>>;

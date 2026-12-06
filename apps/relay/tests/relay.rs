@@ -99,7 +99,7 @@ async fn setup_with(name: &str, holding: Holding) -> Setup {
 }
 
 /// The relay's directory: the recorded one, which also counts the lookups that ask to wake an instance and, while
-/// the network's instance is `asleep`, starts it on the first, as the API does.
+/// the network's instance is `asleep`, starts it on the first, as the API does, taking a moment to answer them.
 struct Waking {
     recorded: Arc<RwLock<Recorded>>,
     asleep: AtomicBool,
@@ -108,13 +108,19 @@ struct Waking {
 
 impl Directory for Waking {
     fn route<'a>(&'a self, host: &'a str, wake: bool) -> BoxFuture<'a, anyhow::Result<Option<Route>>> {
-        if wake {
-            self.wakes.fetch_add(1, Ordering::SeqCst);
-            if self.asleep.swap(false, Ordering::SeqCst) {
-                self.recorded.write().unwrap().routes.get_mut("dev").unwrap().starting = Some(true);
+        Box::pin(async move {
+            if wake {
+                self.wakes.fetch_add(1, Ordering::SeqCst);
+                if self.asleep.swap(false, Ordering::SeqCst) {
+                    let mut recorded = self.recorded.write().unwrap();
+                    let route = recorded.routes.get_mut("dev").unwrap();
+                    route.starting = Some(true);
+                    route.sleeping = None;
+                }
+                tokio::time::sleep(Duration::from_millis(300)).await;
             }
-        }
-        self.recorded.route(host, wake)
+            self.recorded.route(host, wake).await
+        })
     }
 
     fn select<'a>(&'a self, selector: &'a str) -> BoxFuture<'a, anyhow::Result<Vec<Instance>>> {
@@ -427,7 +433,8 @@ async fn forwards_past_an_instance_that_does_not_answer_and_while_the_api_does_n
     directory.refusing.store(403, Ordering::Relaxed);
     let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     stream.write_all(&handshake::encode(775, "127.0.0.1", 25580, Intent::Login)).await.unwrap();
-    stream.write_all(b"after the API refused").await.unwrap();
+    // The proxy may close before these bytes arrive, which fails the write: what counts is that nothing comes back.
+    let _ = stream.write_all(b"after the API refused").await;
     let mut forwarded = Vec::new();
     let read = tokio::time::timeout(Duration::from_secs(10), stream.read_to_end(&mut forwarded)).await;
     // Closed (or reset, with the bytes it did not read) without an answer.
@@ -652,13 +659,20 @@ async fn holds_a_join_until_an_instance_has_started() {
     setup.relay.take().unwrap().stop().await;
 }
 
-/// Makes the network's only instance one that sleeps: it takes no players, and nothing says it is starting.
-fn asleep(setup: &Setup) {
+/// Makes the network's only instance one that takes no players, and nothing says it is starting; `sleeping` says
+/// whether it would wake for a login.
+fn stopped(setup: &Setup, sleeping: bool) {
     let mut recorded = setup.directory.write().unwrap();
     let route = recorded.routes.get_mut("dev").unwrap();
     route.instances[0].load.ready = false;
     route.starting = None;
-    setup.waking.asleep.store(true, Ordering::SeqCst);
+    route.sleeping = sleeping.then_some(true);
+    setup.waking.asleep.store(sleeping, Ordering::SeqCst);
+}
+
+/// Makes the network's only instance one that sleeps until a login wakes it.
+fn asleep(setup: &Setup) {
+    stopped(setup, true);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -692,6 +706,38 @@ async fn a_login_that_finds_no_instance_wakes_one_and_waits_for_it() {
     let (again, _, _) = join_held(relay, start.clone()).await;
     assert_eq!(again.raw.as_ref(), start.as_slice());
     assert_eq!(setup.waking.wakes.load(Ordering::SeqCst), 1);
+    setup.relay.take().unwrap().stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_login_asks_to_wake_only_a_route_that_says_sleeping_and_one_at_a_time() {
+    let mut setup = setup("wake-once").await;
+    let relay = setup.relay.as_ref().unwrap().listen;
+    // Nothing takes players and nothing would wake: logins hear so, and the relay asks nothing past its cache.
+    stopped(&setup, false);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    for _ in 0..3 {
+        let (refused, _, _) = join_held(relay, login_start("Steve")).await;
+        assert_eq!(refused.id, 0, "a login that nothing would wake was not refused");
+    }
+    assert_eq!(
+        setup.waking.wakes.load(Ordering::SeqCst),
+        0,
+        "a login asked to wake what says it does not sleep"
+    );
+
+    // Asleep: logins at once ask once, all are held, and all join once it started.
+    asleep(&setup);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let start = login_start("Alex");
+    let players: Vec<_> = (0..5).map(|_| tokio::spawn(join_held(relay, start.clone()))).collect();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(setup.waking.wakes.load(Ordering::SeqCst), 1, "logins at once asked more than once");
+    started(&setup);
+    for player in players {
+        let (echo, _, _) = tokio::time::timeout(Duration::from_secs(15), player).await.expect("joined in time").unwrap();
+        assert_eq!(echo.raw.as_ref(), start.as_slice());
+    }
     setup.relay.take().unwrap().stop().await;
 }
 
