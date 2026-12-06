@@ -216,6 +216,17 @@ export const devNetwork = Effect.map(portOffset, networkAt);
 
 const selectorOf = (labels: Labels) => Array.join(Array.map(Record.toEntries(labels), ([key, value]) => `${key}=${value}`), ",");
 
+/**
+ * Every player of the dev network comes from this machine, so Velocity's login limit per address (3 s by default)
+ * would turn away a second player who joins within 3 s of the first. It does so quietly: Velocity logs nothing,
+ * and the relay and the connector only see the stream end.
+ */
+const loginLimit = [
+  "[advanced]",
+  "# Off: every player comes from this machine, and a limit per address turns away the second of two who join within 3 s.",
+  "login-ratelimit = 0",
+] as const;
+
 const velocityConfig = (network: ReturnType<typeof networkAt>, secretFile: string) => Array.join([
   "# Written by `mk server --network` for local development.",
   `config-version = "2.9"`,
@@ -233,7 +244,17 @@ const velocityConfig = (network: ReturnType<typeof networkAt>, secretFile: strin
   "",
   "[forced-hosts]",
   "",
+  ...loginLimit,
+  "",
 ], "\n");
+
+/** `velocity.toml` as an earlier run left it, with what the dev network needs set again. */
+const updateVelocityConfig = (text: string, network: ReturnType<typeof networkAt>) => {
+  const bound = setLine(text, "bind = ", `"127.0.0.1:${network.proxy.bind}"`);
+  if (String.includes(bound, "\nlogin-ratelimit = ")) return setLine(bound, "login-ratelimit = ", "0");
+  if (String.includes(bound, "\n[advanced]\n")) return String.replace(bound, "\n[advanced]\n", `\n[advanced]\n${loginLimit[2]}\n`);
+  return `${String.trimEnd(bound)}\n\n${Array.join(loginLimit, "\n")}\n`;
+};
 
 /** The connector calls its Rust library through FFM; without this, the JVM warns on the first call. */
 const nativeAccess = "--enable-native-access=ALL-UNNAMED";
@@ -260,7 +281,7 @@ const runNetwork = Effect.fn("runNetwork")(function* (javaFlag: Option.Option<st
   const configFile = path.join(proxy, "velocity.toml");
   if (yield* fs.exists(configFile)) {
     const config = yield* fs.readFileString(configFile);
-    yield* fs.writeFileString(configFile, setLine(config, "bind = ", `"127.0.0.1:${network.proxy.bind}"`));
+    yield* fs.writeFileString(configFile, updateVelocityConfig(config, network));
   } else {
     yield* fs.writeFileString(configFile, velocityConfig(network, "forwarding.secret"));
   }
