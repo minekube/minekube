@@ -39,6 +39,7 @@ Die User Stories der ersten Version stehen in [docs/minekube-games.md](docs/mine
 
 ## Daneben
 
+- **Bundles außerhalb des Ticks laden:** Ein Tausch parst und startet das Bundle auf dem Main-Thread. Auf dem Hub (250m CPU) blockierte das erste Laden des 988-KB-Bundles den Tick etwa 20 s (Watchdog-Dump, ICU-Initialisierung von GraalJS darin); ein Live-Tausch friert Spieler genauso ein. Parsen und Auswerten in einem eigenen Thread, nur das Starten auf dem Main-Thread.
 - **Lokal mit portless:** Registry, Relay, Web und Daemon unter festen Namen statt Ports.
 - **`mk` startet `alchemy dev`** für die Stage `local`.
 - **Kleineres Paper-Image:** heute 1,6 GB mit dem vollen GraalVM-JDK.
@@ -56,8 +57,10 @@ Die User Stories der ersten Version stehen in [docs/minekube-games.md](docs/mine
 
 ## Ungetestet
 
+- Login im Hub (`/login`, [Log in]) mit echtem Konto bis `mk login`.
+- `mk server --join` mit echtem Client über das Staging-Relay.
 - Ein Join mit echtem Account auf `play.staging.minekube.net` bis zur Begrüßung.
-- Der Live-Tausch des Hub-Games auf Staging, wenn ein Deploy nur das Game ändert.
+- Der Live-Tausch des Hub-Games auf Staging per Revision mit Spielern online (die Erstinstallation per Revision lief am 6. Dezember).
 - Ein echter IP-Wechsel, zum Beispiel von WLAN auf Mobilfunk, während Spieler verbunden sind.
 - Latenz und Last unter Linux sowie über den direkten Pfad ohne Relay.
 - Der Timer für Bestätigungscodes, live statt im Unit-Test.
