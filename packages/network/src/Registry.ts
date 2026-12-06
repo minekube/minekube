@@ -3,7 +3,7 @@
  * (Rust). Written once here; `bun packages/network/scripts/registry-schema.ts` writes the JSON Schema that
  * `connect-wire` turns into Rust types with typify. See docs/connector.md.
  */
-import { Schema } from "effect";
+import { Schema, String } from "effect";
 import { dual } from "effect/Function";
 import { Labels } from "./LabelSelector.ts";
 
@@ -227,8 +227,36 @@ export const BundleName = Schema.String.check(Schema.isPattern(/^[a-z0-9]([-_a-z
 /** Which runtime runs a bundle: `paper` (a game) or `velocity` (a proxy bundle). */
 export const BundlePlatform = Schema.Literals(["paper", "velocity"]).annotate({ identifier: "BundlePlatform" });
 
-/** A bundle of a revision. */
-export const Bundle = Schema.Struct({ name: BundleName, platform: BundlePlatform, digest: BundleDigest }).annotate({ identifier: "Bundle" });
+/**
+ * A platform's version as PaperMC names it: Paper by its Minecraft version (`26.3`, `1.21.8`), Velocity by its own
+ * (`4.3.1`, `3.4.0-SNAPSHOT`). A bundle records the version its project built and typed it for (`paper.version` in
+ * `vite.config.ts`).
+ */
+export const PlatformVersion = Schema.String.check(Schema.isPattern(/^[0-9]+(\.[0-9]+)*(-[0-9A-Za-z.-]+)?$/u)).annotate({ identifier: "PlatformVersion" });
+
+/** The system labels the registry gives an instance from its `Hello`: its platform (`paper`, `velocity`) and that platform's version. */
+export const platformLabel = "minekube.com/platform";
+export const versionLabel = "minekube.com/version";
+
+/**
+ * The version an instance runs, from its `minekube.com/version` label: Paper says its Minecraft version, Velocity its
+ * own with the commit and build after a space (`3.4.0-SNAPSHOT (git-8f8b3b2e-b500)`).
+ */
+export const runningVersion = (label: string) => String.split(String.trim(label), " ")[0] ?? "";
+
+/** Whether an instance whose `minekube.com/version` label is `label` runs `version`, the one a bundle was built for. */
+export const runsVersion: {
+  (version: string): (label: string) => boolean;
+  (label: string, version: string): boolean;
+} = dual(2, (label: string, version: string) => runningVersion(label) === version);
+
+/** A bundle of a revision, with the platform version it was built for unless it was uploaded without one. */
+export const Bundle = Schema.Struct({
+  name: BundleName,
+  platform: BundlePlatform,
+  digest: BundleDigest,
+  version: Schema.optionalKey(PlatformVersion),
+}).annotate({ identifier: "Bundle" });
 export type Bundle = typeof Bundle.Type;
 
 /** The bundles an instance should run, all of them: the connector removes those it wrote before and no longer gets. */
@@ -308,7 +336,13 @@ export const reservedNetworks: ReadonlySet<string> = new Set([
 ]);
 
 /** A bundle as `mk deploy` uploads it. */
-export const BundleSource = Schema.Struct({ name: BundleName, platform: BundlePlatform, source: Schema.String }).annotate({ identifier: "BundleSource" });
+export const BundleSource = Schema.Struct({
+  name: BundleName,
+  platform: BundlePlatform,
+  source: Schema.String,
+  /** The platform version it was built for, as `dist/minekube.json` records it. */
+  version: Schema.optionalKey(PlatformVersion),
+}).annotate({ identifier: "BundleSource" });
 export type BundleSource = typeof BundleSource.Type;
 
 /** What describes a version: a message and a tag, as with `wrangler deploy --message --tag`; `mk deploy` takes the commit's. */

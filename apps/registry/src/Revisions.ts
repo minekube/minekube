@@ -4,8 +4,11 @@ import { Array, Effect, Option, Schema, String } from "effect";
 import { Digest } from "effect/crypto";
 import { dual } from "effect/Function";
 
-/** What a revision's id digests: its bundles as `[platform, name, digest]`, as JSON. */
-const Fingerprint = Schema.fromJsonString(Schema.Array(Schema.Tuple([Schema.String, Schema.String, Schema.String])));
+/**
+ * What a revision's id digests: its bundles as `[platform, name, digest]`, as JSON, with the platform version they
+ * were built for after the digest where they name one. Bundles without a version keep the ids they had before.
+ */
+const Fingerprint = Schema.fromJsonString(Schema.Array(Schema.Array(Schema.String)));
 
 // Revisions (docs/network.md, "Revision: alles, was ausgerollt wird"): the rules, apart from the Durable Object
 // that stores them, so they are tested in Bun.
@@ -15,7 +18,7 @@ export const digest = (bytes: Uint8Array) => Effect.flatMap(Digest.Digest, (dige
 
 /** A revision's id: the digest of its bundles, in a fixed order, so the same bundles are the same revision. */
 export const id = (bundles: ReadonlyArray<Bundle>) =>
-  Schema.encodeEffect(Fingerprint)(Array.map(sorted(bundles), ({ name, platform, digest }) => [platform, name, digest] as const)).pipe(
+  Schema.encodeEffect(Fingerprint)(Array.map(sorted(bundles), ({ name, platform, digest, version }) => (version === undefined ? [platform, name, digest] : [platform, name, digest, version]))).pipe(
     // Strings always encode.
     Effect.orDie,
     Effect.flatMap((text) => digest(new TextEncoder().encode(text))),

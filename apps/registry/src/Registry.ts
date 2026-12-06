@@ -911,14 +911,14 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
       if (sources.length === 0) return yield* BadRequest.make({ reason: "No bundles to upload" });
       const names = new Set(Array.map(sources, ({ name, platform }) => `${platform} ${name}`));
       if (names.size !== sources.length) return yield* BadRequest.make({ reason: "Two bundles of one platform have the same name" });
-      const stored = yield* Effect.forEach(sources, ({ name, platform, source }) =>
+      const stored = yield* Effect.forEach(sources, ({ name, platform, source, version }) =>
         Effect.gen(function* () {
           const bytes = new TextEncoder().encode(source);
           if (bytes.length > maxBundleBytes) return yield* BadRequest.make({ reason: `${name} is larger than ${maxBundleBytes / 1024 / 1024} MB` });
           const digest = yield* Revisions.digest(bytes);
           const key = bundleKey(network, digest);
           if ((yield* bundles.head(key).pipe(Effect.orDie)) === null) yield* bundles.put(key, bytes).pipe(Effect.orDie);
-          return { name, platform, digest } satisfies Bundle;
+          return { name, platform, digest, ...(version === undefined ? {} : { version }) } satisfies Bundle;
         }), { concurrency: 1 });
       const id = yield* Revisions.id(stored);
       const now = yield* Clock.currentTimeMillis;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import type { Assignment, Bundle, Revision } from "@minekube/network/Registry";
-import { Effect, String } from "effect";
+import { Effect, Schema, String } from "effect";
 import { Digest } from "effect/crypto";
 import * as Revisions from "../src/Revisions.ts";
 
@@ -21,6 +21,19 @@ describe("revisions", () => {
       const onlyA = yield* Revisions.id([a]);
       expect(ab).toBe(ba);
       expect(onlyA).not.toBe(ab);
+    })));
+
+  it("keep their ids without a platform version, and tell the same bundles built for two versions apart", () =>
+    run(Effect.gen(function* () {
+      const a = yield* bundle("bedwars", "paper", "a");
+      const before = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.Array(Schema.String))))([["paper", "bedwars", a.digest]]);
+      const digest = yield* Revisions.digest(new TextEncoder().encode(before));
+      const id = yield* Revisions.id([a]);
+      expect(id).toBe(digest);
+      const forOld = yield* Revisions.id([{ ...a, version: "1.21.8" }]);
+      const forNew = yield* Revisions.id([{ ...a, version: "26.3" }]);
+      expect(forOld).not.toBe(forNew);
+      expect(forOld).not.toBe(digest);
     })));
 
   it("give each instance its platform's bundles of every selector that picks it, the later assignment winning", () =>

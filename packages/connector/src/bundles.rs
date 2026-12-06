@@ -27,14 +27,15 @@ pub fn digest(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// Keeps `directory` at the latest bundles `wanted` holds, for as long as the connector runs. A failed attempt
-/// is tried again with backoff, unless newer bundles come first.
-pub async fn run(registry: InstanceClient, directory: PathBuf, mut wanted: watch::Receiver<Option<Vec<Bundle>>>) {
+/// Keeps `directory` at the latest bundles `wanted` holds, for as long as the connector runs, on a platform at
+/// `running` (its version, as the registry's `minekube.com/version` label has it). A failed attempt is tried again
+/// with backoff, unless newer bundles come first.
+pub async fn run(registry: InstanceClient, directory: PathBuf, running: String, mut wanted: watch::Receiver<Option<Vec<Bundle>>>) {
     while wanted.changed().await.is_ok() {
         let mut backoff = Duration::from_secs(1);
         loop {
             let Some(bundles) = wanted.borrow_and_update().clone() else { break };
-            match sync(&registry, &directory, &bundles).await {
+            match sync(&registry, &directory, &running, &bundles).await {
                 Ok(()) => break,
                 Err(error) => warn!("installing the network's bundles failed, again in {}s: {error:#}", backoff.as_secs()),
             }
@@ -46,10 +47,19 @@ pub async fn run(registry: InstanceClient, directory: PathBuf, mut wanted: watch
     }
 }
 
+/// The platform version a bundle was built for, if it names one and the platform at `running` is another: Velocity
+/// says its commit and build after a space (`3.4.0-SNAPSHOT (git-8f8b3b2e-b500)`), which a bundle never names.
+pub fn other_version<'a>(bundle: &'a Bundle, running: &str) -> Option<&'a str> {
+    let built: &str = bundle.version.as_deref()?;
+    (running.split_whitespace().next() != Some(built)).then_some(built)
+}
+
 /// Writes each bundle that is missing or different, and removes those written before that are no longer wanted.
 /// A file of that name the connector did not write (one `mk dev` installs, or the operator's) stays as it is.
 /// Each bundle counts as written the moment it is, so one that fails halfway leaves nothing behind for good.
-pub async fn sync(registry: &InstanceClient, directory: &Path, bundles: &[Bundle]) -> Result<()> {
+/// A bundle built for another version than the platform at `running` is installed too, with a warning: the
+/// platform's API rarely breaks between versions, and `mk deploy` warned about it before.
+pub async fn sync(registry: &InstanceClient, directory: &Path, running: &str, bundles: &[Bundle]) -> Result<()> {
     tokio::fs::create_dir_all(directory)
         .await
         .with_context(|| format!("creating {}", directory.display()))?;
@@ -82,6 +92,9 @@ pub async fn sync(registry: &InstanceClient, directory: &Path, bundles: &[Bundle
         }
         write(directory, &format!("{name}.js"), &bytes).await?;
         info!(bundle = name, revision = &wanted[..12], "installed the network's bundle");
+        if let Some(built) = other_version(bundle, running) {
+            warn!(bundle = name, built, running, "installed a bundle built for another platform version");
+        }
     }
     let now: BTreeSet<&str> = bundles.iter().map(|bundle| bundle.name.as_str()).collect();
     let gone: Vec<String> = written.iter().filter(|name| !now.contains(name.as_str())).cloned().collect();
@@ -150,6 +163,32 @@ mod tests {
         (InstanceClient::new(base, SecretKey::from_bytes(&[7; 32])), requests)
     }
 
+    /// The platform version the tests' connector runs.
+    const RUNNING: &str = "26.3";
+
+    #[test]
+    fn tells_a_bundle_built_for_another_version() {
+        let built = |version: Option<&str>| -> Bundle {
+            let mut bundle = serde_json::json!({ "name": "arena", "platform": "paper", "digest": "0".repeat(64) });
+            if let Some(version) = version {
+                bundle["version"] = version.into();
+            }
+            serde_json::from_value(bundle).unwrap()
+        };
+        assert_eq!(other_version(&built(Some("1.21.8")), "26.3"), Some("1.21.8"));
+        assert_eq!(other_version(&built(Some("26.3")), "26.3"), None);
+        assert_eq!(
+            other_version(&built(None), "26.3"),
+            None,
+            "a bundle uploaded without a version installs as before"
+        );
+        assert_eq!(
+            other_version(&built(Some("3.4.0-SNAPSHOT")), "3.4.0-SNAPSHOT (git-8f8b3b2e-b500)"),
+            None,
+            "Velocity's commit and build are not its version"
+        );
+    }
+
     fn bundle(name: &str, digest: &str) -> Bundle {
         serde_json::from_value(serde_json::json!({ "name": name, "platform": "paper", "digest": digest })).unwrap()
     }
@@ -169,12 +208,12 @@ mod tests {
         std::fs::write(directory.join("own.js"), "mine").unwrap();
         let wanted = [bundle("bedwars", &digest(SOURCE))];
 
-        sync(&registry, &directory, &wanted).await.unwrap();
+        sync(&registry, &directory, RUNNING, &wanted).await.unwrap();
         assert_eq!(std::fs::read(directory.join("bedwars.js")).unwrap(), SOURCE);
-        sync(&registry, &directory, &wanted).await.unwrap();
+        sync(&registry, &directory, RUNNING, &wanted).await.unwrap();
         assert_eq!(requests.load(Ordering::SeqCst), 1, "an installed bundle is not fetched again");
 
-        sync(&registry, &directory, &[]).await.unwrap();
+        sync(&registry, &directory, RUNNING, &[]).await.unwrap();
         assert!(!directory.join("bedwars.js").exists());
         assert_eq!(std::fs::read_to_string(directory.join("own.js")).unwrap(), "mine");
         std::fs::remove_dir_all(&directory).unwrap();
@@ -188,13 +227,18 @@ mod tests {
         std::fs::write(directory.join("bedwars.js"), "mk dev's").unwrap();
         std::fs::write(directory.join("lobby.js"), SOURCE).unwrap();
 
-        sync(&registry, &directory, &[bundle("bedwars", &digest(SOURCE)), bundle("lobby", &digest(SOURCE))])
-            .await
-            .unwrap();
+        sync(
+            &registry,
+            &directory,
+            RUNNING,
+            &[bundle("bedwars", &digest(SOURCE)), bundle("lobby", &digest(SOURCE))],
+        )
+        .await
+        .unwrap();
         assert_eq!(std::fs::read_to_string(directory.join("bedwars.js")).unwrap(), "mk dev's");
         assert_eq!(requests.load(Ordering::SeqCst), 0);
 
-        sync(&registry, &directory, &[]).await.unwrap();
+        sync(&registry, &directory, RUNNING, &[]).await.unwrap();
         assert!(
             directory.join("bedwars.js").exists() && directory.join("lobby.js").exists(),
             "neither was the connector's"
@@ -207,11 +251,17 @@ mod tests {
         const SOURCE: &[u8] = b"export default 1";
         let (registry, _) = registry(SOURCE).await;
         let directory = folder("partial");
-        let error = sync(&registry, &directory, &[bundle("arena", &digest(SOURCE)), bundle("bedwars", &digest(b"other"))]).await;
+        let error = sync(
+            &registry,
+            &directory,
+            RUNNING,
+            &[bundle("arena", &digest(SOURCE)), bundle("bedwars", &digest(b"other"))],
+        )
+        .await;
         assert!(error.is_err());
         assert!(directory.join("arena.js").exists());
 
-        sync(&registry, &directory, &[]).await.unwrap();
+        sync(&registry, &directory, RUNNING, &[]).await.unwrap();
         assert!(!directory.join("arena.js").exists(), "a bundle written before the failure is removed later");
         std::fs::remove_dir_all(&directory).unwrap();
     }
@@ -220,7 +270,7 @@ mod tests {
     async fn refuses_a_bundle_that_is_not_what_was_assigned() {
         let (registry, _) = registry(b"something else").await;
         let directory = folder("refuse");
-        let error = sync(&registry, &directory, &[bundle("bedwars", &digest(b"export default 1"))])
+        let error = sync(&registry, &directory, RUNNING, &[bundle("bedwars", &digest(b"export default 1"))])
             .await
             .unwrap_err();
         assert!(error.to_string().contains("another digest"), "{error:#}");

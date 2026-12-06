@@ -309,7 +309,7 @@ impl Connector {
             tasks.push(tokio::spawn(control).abort_handle());
             if let Some(directory) = &config.bundles {
                 let registry = registry::InstanceClient::new(url.clone(), endpoint.secret_key().clone());
-                let installing = bundles::run(registry, directory.clone(), shared.bundles.subscribe());
+                let installing = bundles::run(registry, directory.clone(), config.version.clone(), shared.bundles.subscribe());
                 tasks.push(tokio::spawn(installing).abort_handle());
             }
         }

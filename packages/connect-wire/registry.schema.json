@@ -13,6 +13,9 @@
         },
         "digest": {
           "$ref": "#/definitions/BundleDigest"
+        },
+        "version": {
+          "$ref": "#/definitions/PlatformVersion"
         }
       },
       "required": [
@@ -334,6 +337,10 @@
         "relays",
         "instances"
       ]
+    },
+    "PlatformVersion": {
+      "type": "string",
+      "pattern": "^[0-9]+(\\.[0-9]+)*(-[0-9A-Za-z.-]+)?$"
     },
     "RelayInfo": {
       "type": "object",
