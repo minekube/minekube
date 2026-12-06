@@ -11,4 +11,16 @@ export interface GameHost extends Host {
   getServer(): org.bukkit.Server;
   /** Calls `handler` with each event of `eventClass`, an instance of that class. */
   listen<K extends keyof JavaEvents>(eventClass: K, priority: EventPriority, ignoreCancelled: boolean, handler: (event: JavaEvents[K]) => void): Subscription;
+  /**
+   * Makes `/name` a server command, `/<game id>:name` too, and sends players their new command list. Running it
+   * calls `execute`, typing it `suggest`, both on the server thread.
+   */
+  command(
+    name: string,
+    description: string,
+    usage: string,
+    aliases: ReadonlyArray<string>,
+    execute: (sender: org.bukkit.command.CommandSender, args: JavaArray<string>) => void,
+    suggest: (sender: org.bukkit.command.CommandSender, args: JavaArray<string>) => ReadonlyArray<string>,
+  ): Subscription;
 }

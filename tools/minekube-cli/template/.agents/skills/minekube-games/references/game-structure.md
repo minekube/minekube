@@ -103,6 +103,10 @@ export default Game.make(Game.mount(LauncherGame, {}).pipe(Effect.provide(Comman
 - `cancel: true` cancels the event whenever it becomes a message. Other options: `priority` (`"LOWEST"` to `"MONITOR"`), `ignoreCancelled`, and `key` to subscribe to one event class twice.
 - The event class is its binary Java name, checked against `JavaEvents`.
 
+## Commands
+
+`Game.command(name, (sender, args) => message, { description, usage, aliases, suggest })` makes `/<name>` one of the server's own commands while the subscription lives, and `/<game id>:<name>` too. Players see it in their command list and get `suggest(sender, args)` as they type, the last argument partly typed; the console and RCON can run it. `sender` is the player, the console, or RCON (`sender instanceof Player` tells them apart); return `undefined` to ignore a run. Like an event, the message is handled on the server thread before the command returns. Use it rather than reading chat for `/...` in `PlayerCommandPreprocessEvent`: that command would be unknown to the client.
+
 `Game.on(eventClass, handler)` is the low-level form for programs that are not components (handler is an Effect, run synchronously). Prefer components: only they are recorded and replayable.
 
 ## Lifetime

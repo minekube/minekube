@@ -87,6 +87,64 @@ export const event = <K extends EventName, Msg>(
     },
   );
 
+export interface CommandOptions {
+  /** What `/help` says the command does. */
+  readonly description?: string;
+  /** How the command is used, as `/help` shows it, such as `/browse <url>`. */
+  readonly usage?: string;
+  readonly aliases?: ReadonlyArray<string>;
+  /**
+   * What to suggest for the argument being typed, given the arguments so far, the last one as far as it is typed.
+   * Without it, the command suggests nothing.
+   */
+  readonly suggest?: (sender: org.bukkit.command.CommandSender, args: ReadonlyArray<string>) => ReadonlyArray<string>;
+}
+
+/**
+ * A Subscription that makes `/name` a server command while it runs, one of the server's own: players see it in
+ * their command list and get its suggestions as they type, and the console and RCON can run it too. Each run becomes
+ * a message by `toMessage`, with the latest declaration, on the server thread; `undefined` ignores it. If the name
+ * is taken, `/<game id>:<name>` still is the command. Stopping the Subscription, as a new revision does, takes the
+ * command away again.
+ */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- it makes a Subscription, from a name: there is no value to pipe into it
+export const command = <Msg>(
+  name: string,
+  toMessage: (sender: org.bukkit.command.CommandSender, args: ReadonlyArray<string>) => Msg | undefined,
+  options: CommandOptions = {},
+): Subscription.Subscription<Msg, Paper> =>
+  Subscription.direct<
+    { readonly toMessage: typeof toMessage; readonly suggest: CommandOptions["suggest"] },
+    Msg,
+    Paper
+  >(
+    `command ${name}`,
+    undefined,
+    { toMessage, suggest: options.suggest },
+    (context, controls) => {
+      const { host } = Context.get(context, Paper);
+      const subscription = host.command(
+        name,
+        options.description ?? "",
+        options.usage ?? `/${name}`,
+        options.aliases ?? [],
+        (sender, args) =>
+          controls.enter((latest) => {
+            const message = latest.toMessage(sender, Java.from(args));
+            if (message !== undefined) controls.emit(message);
+          }),
+        (sender, args) => {
+          let suggestions: ReadonlyArray<string> = [];
+          controls.enter((latest) => {
+            suggestions = latest.suggest?.(sender, Java.from(args)) ?? [];
+          });
+          return suggestions;
+        },
+      );
+      return () => subscription.close();
+    },
+  );
+
 /**
  * Mounts an Effect UI component as the game, with its message log recorded (see `Recording`).
  * Runs until the revision stops; then the component unmounts and the recording is completed.

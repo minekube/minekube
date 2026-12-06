@@ -96,4 +96,4 @@ Not available: `crypto`, `Blob`, `File`, `ReadableStream`. If your game needs on
 
 ## What the runtime adds
 
-`Paper` (the Effect service) gives `server`, `plugin`, and `host`. `host` is the runtime's small API: `getId()`, `getRevision()`, `getPreviousState()`, `listen(...)`, `schedule(...)`, `log(...)`, `report(...)` (red in the chat of operators). `Game.event`, `Game.on`, the timers, and the recording are built on it; a game rarely needs it directly.
+`Paper` (the Effect service) gives `server`, `plugin`, and `host`. `host` is the runtime's small API: `getId()`, `getRevision()`, `getPreviousState()`, `listen(...)`, `command(...)`, `schedule(...)`, `log(...)`, `report(...)` (red in the chat of operators). `Game.event`, `Game.on`, `Game.command`, the timers, and the recording are built on it; a game rarely needs it directly.

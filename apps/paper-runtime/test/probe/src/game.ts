@@ -30,9 +30,11 @@ class ProbeApi extends HttpApi.make("probe").add(
 
 const dust = new DustOptions(Color.RED, 1.4).getSize().toFixed(1);
 
-// A mounted component, to show what a defect in a Command does to a running game.
-const CounterMessage = UiSchema.TaggedEnum({ Asked: {}, Crashed: {} });
+// A mounted component, to show what a defect in a Command does to a running game, and what a server command of
+// its own, `/tell-probe`, hears.
+const CounterMessage = UiSchema.TaggedEnum({ Asked: {}, Crashed: {}, Told: { by: Schema.String, words: Schema.Array(Schema.String) } });
 class Seen extends Command.Service<Seen>()("probe/Seen", { args: { count: Schema.Int } }) {}
+class Heard extends Command.Service<Heard>()("probe/Heard", { args: { by: Schema.String, words: Schema.Array(Schema.String) } }) {}
 class Crash extends Command.Service<Crash>()("probe/Crash", {}) {}
 const Counter = Component.define({
   name: "ProbeCounter",
@@ -43,10 +45,15 @@ const Counter = Component.define({
   update: {
     Asked: ($) => $.evolve({ count: $.model.count + 1 }).run(Seen.make({ count: $.model.count + 1 })),
     Crashed: ($) => $.run(Crash.make()),
+    Told: ($, told) => $.run(Heard.make(told)),
   },
 });
 let mounted = 0;
+let heard = "nothing";
 const counterCommands = Layer.mergeAll(
+  Heard.toLayer(Effect.succeed(({ by, words }) => Effect.sync(() => {
+    heard = `${by}:${Array.join(words, ",")}:${thread()}`;
+  }))),
   Seen.toLayer(Effect.succeed(({ count }) => Effect.sync(() => {
     mounted = count;
   }))),
@@ -60,6 +67,10 @@ const ProbeCounter = Minecraft.component(Counter).make({
     Game.event("org.bukkit.event.server.RemoteServerCommandEvent", (event) => {
       const command = event.getCommand();
       return command === "probe-ask" ? CounterMessage.Asked() : command === "probe-crash" ? CounterMessage.Crashed() : undefined;
+    }),
+    // Not named probe-*: those the RCON listener below takes before any command runs.
+    Game.command("tell-probe", (sender, words) => CounterMessage.Told({ by: sender.getName(), words }), {
+      suggest: (_, words) => [`${words.length}`, "words"],
     }),
   ],
   view: () => View.text(""),
@@ -179,7 +190,9 @@ export default Game.make(Effect.gen(function* () {
         }, 0);
       }
       event.getSender().sendMessage(
-        command === "probe-mounted" ? `mounted=${mounted}` : String.startsWith(command, "probe-websocket") ? `websocket=${webSocket}`
+        command === "probe-mounted" ? `mounted=${mounted}` : command === "probe-heard" ? `heard=${heard}`
+          : command === "probe-suggested" ? `suggested=${Array.join(Java.from(Bukkit.getCommandMap().tabComplete(event.getSender(), "tell-probe a b") ?? []), ",")}`
+          : String.startsWith(command, "probe-websocket") ? `websocket=${webSocket}`
           : String.startsWith(command, "probe-fetch") ? `fetch=${fetched}` : report(),
       );
     }));

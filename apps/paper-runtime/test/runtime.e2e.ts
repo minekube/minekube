@@ -180,6 +180,20 @@ describe("Paper runtime", () => {
       expect(line).not.toContain("first call");
     })));
 
+  test("a game's server command runs its message on the server thread, suggests, and is the server's own", () =>
+    run(Effect.gen(function* () {
+      const told = yield* send("tell-probe hello there");
+      expect(told).toBe("");
+      const heard = yield* send("probe-heard", String.startsWith("heard=Rcon"));
+      expect(heard).toBe("heard=Rcon:hello,there:Server thread");
+      const suggested = yield* send("probe-suggested");
+      expect(suggested).toBe("suggested=2,words");
+      // The game's id is its other name.
+      yield* send(`${id}:tell-probe again`);
+      const again = yield* send("probe-heard", String.includes(":again:"));
+      expect(again).toBe("heard=Rcon:again:Server thread");
+    })));
+
   test("a defect in a Command is reported and restarts the game instead of ending it", () =>
     run(Effect.gen(function* () {
       yield* send("probe-ask");
@@ -214,6 +228,9 @@ describe("Paper runtime", () => {
       yield* fs.remove(`${server}/plugins/MinekubeGames/games/${id}.js`);
       const reply = yield* ask((answer) => !String.startsWith(answer, "probe"));
       expect(reply).not.toContain("probe ");
+      // Its command went with it.
+      const told = yield* send("tell-probe hello");
+      expect(told).toContain("Unknown or incomplete command");
       const description = yield* status;
       expect(description).toBe(motd);
     })));
