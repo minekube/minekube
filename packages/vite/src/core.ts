@@ -8,7 +8,7 @@
  * bundle, since Rolldown writes IIFE only for a single entry. Its entry is a virtual module: the platform's prelude,
  * then the entry's default export as `globalThis.minekubeBundle`, which the runtime reads.
  */
-import { BunServices } from "@effect/platform-bun";
+import { NodeServices } from "@effect/platform-node";
 import { Array, Console, Effect, FileSystem, Layer, Option, Path, Queue, Record, Schema, Stream, String } from "effect";
 import { Digest } from "effect/crypto";
 import type { ConfigEnv, EnvironmentOptions, InlineConfig, Plugin, PluginOption, Rolldown, UserConfig, ViteBuilder } from "vite";
@@ -43,9 +43,11 @@ export interface Api {
 /** The plugin's name, by which the core finds it in a resolved configuration. */
 export const pluginName = "minekube";
 
-const services = Layer.mergeAll(BunServices.layer, Digest.layerWebCrypto);
+// Node's services, which Bun implements too: the plugin runs wherever Vite runs, on Bun for `mk`, on Node for a
+// `vite dev` whose other plugins need Node, such as Cloudflare's, whose workerd Bun cannot reach.
+const services = Layer.mergeAll(NodeServices.layer, Digest.layerWebCrypto);
 
-type Services = BunServices.BunServices | Digest.Digest;
+type Services = NodeServices.NodeServices | Digest.Digest;
 
 /** Runs an effect of the core where Vite or `mk` calls in, as a promise. */
 export const run = <A, E>(effect: Effect.Effect<A, E, Services>) => Effect.runPromise(Effect.provide(effect, services));
@@ -54,7 +56,7 @@ export const run = <A, E>(effect: Effect.Effect<A, E, Services>) => Effect.runPr
 export const fork = <A, E>(effect: Effect.Effect<A, E, Services>) => Effect.runFork(Effect.provide(effect, services));
 
 /** Runs an effect of the core in a hook Vite calls synchronously. */
-const runSync = <A, E>(effect: Effect.Effect<A, E, BunServices.BunServices>) => Effect.runSync(Effect.provide(effect, BunServices.layer));
+const runSync = <A, E>(effect: Effect.Effect<A, E, NodeServices.NodeServices>) => Effect.runSync(Effect.provide(effect, NodeServices.layer));
 
 const message = (cause: unknown) => (cause instanceof Error ? cause.message : globalThis.String(cause));
 

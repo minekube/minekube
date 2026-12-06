@@ -13,6 +13,7 @@ import {
   supportedTarget,
   target,
 } from "../src/Config.ts";
+import { issuer } from "../src/index.ts";
 
 /** What `minekube()` says about `options`: "valid", or its message. */
 const problems = (options: unknown) => Effect.match(decodeConfig(options), { onFailure: (error) => error.message, onSuccess: () => "valid" });
@@ -115,16 +116,23 @@ describe("the configuration", () => {
     check(Effect.gen(function* () {
       const said108 = yield* problems({ bundles: { "My Game": arena } });
       expect(said108).toContain("My Game is no bundle name");
-      const said109 = yield* problems({ bundles: { client: arena } });
-      expect(said109).toContain("client is the name of one of Vite's own environments");
       const said110 = yield* problems({ bundles: { "a-b": arena, a_b: arena } });
-      expect(said110).toContain("a-b and a_b would share the Vite environment a_b");
+      expect(said110).toContain("a-b and a_b would share the Vite environment minekube_a_b");
       const said111 = yield* problems({ bundles: { arena }, paper, targets: { Prod: { network: "play", selector: "*" } } });
       expect(said111).toContain("Prod is no target name");
     })));
 
-  it("names each bundle's Vite environment", () => {
-    expect(environmentName("lobby-proxy")).toBe("lobby_proxy");
+  it("names a network's token issuer at the project's registry, for a backend beside the bundles", () => {
+    // MINEKUBE_REGISTRY goes first, as for mk; the tests run without it.
+    const local = Effect.runSync(registryOf({ bundles: { arena }, paper }, Option.none()));
+    expect(issuer({ bundles: { arena }, paper }, "play")).toBe(`${local}/n/play`);
+    expect(issuer({ bundles: { arena }, paper, registry: "https://registry.example.com/some/path" }, "play")).toBe("https://registry.example.com/n/play");
+    expect(issuer("play")({ bundles: { arena }, paper, registry: "http://localhost:4790" })).toBe("http://localhost:4790/n/play");
+  });
+
+  it("names each bundle's Vite environment apart from Vite's own and other plugins'", () => {
+    expect(environmentName("lobby-proxy")).toBe("minekube_lobby_proxy");
+    expect(environmentName("client")).toBe("minekube_client");
   });
 });
 

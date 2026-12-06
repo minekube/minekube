@@ -1,4 +1,4 @@
-import { BunServices } from "@effect/platform-bun";
+import { NodeServices } from "@effect/platform-node";
 import { describe, expect, it } from "bun:test";
 import { Array, Effect, FileSystem, Path, String } from "effect";
 import { Digest } from "effect/crypto";
@@ -8,8 +8,8 @@ import { manifestFile, read } from "../src/Manifest.ts";
 
 const fixture = `${import.meta.dir}/fixture`;
 
-const run = <A, E>(effect: Effect.Effect<A, E, BunServices.BunServices | Digest.Digest>) =>
-  Effect.runPromise(Effect.provide(effect, [BunServices.layer, Digest.layerWebCrypto]));
+const run = <A, E>(effect: Effect.Effect<A, E, NodeServices.NodeServices | Digest.Digest>) =>
+  Effect.runPromise(Effect.provide(effect, [NodeServices.layer, Digest.layerWebCrypto]));
 
 describe("vite build", () => {
   it("writes each bundle as one IIFE into dist/, with minekube.json naming it", () =>

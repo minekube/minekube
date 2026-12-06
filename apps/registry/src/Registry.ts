@@ -7,6 +7,7 @@ import {
   FromConnector,
   FromRegistry,
   invitePrefix,
+  issuerOf,
   proof,
   proofHeaders,
   type Operator,
@@ -1055,7 +1056,7 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
       handlers
         // The issuer is the origin the caller reached the registry at.
         .handle("discovery", ({ request, params }) =>
-          Effect.succeed(Identity.discovery(Identity.issuerOf(new URL(request.originalUrl).origin, params.network))))
+          Effect.succeed(Identity.discovery(issuerOf(new URL(request.originalUrl).origin, params.network))))
         .handle("jwks", ({ params }) =>
           Effect.map(networks.getByName(params.network).members(), (members) => ({ keys: Array.map(members, Identity.memberKey) }))));
 

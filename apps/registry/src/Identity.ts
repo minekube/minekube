@@ -10,12 +10,6 @@ import { JoseError, Jwks, Jwt } from "effect/jose";
 // holds the keys of its instances, which sign their own tokens. And a network trusts tokens of other issuers
 // to let a server's key in (federated joins).
 
-/** A network's issuer: under the registry, so one HTTPS origin serves every network. */
-export const issuerOf: {
-  (network: string): (origin: string) => string;
-  (origin: string, network: string): string;
-} = dual(2, (origin: string, network: string) => `${origin}/n/${network}`);
-
 /** The discovery document of a network's issuer: tokens only, no sign-in, like a Kubernetes cluster's issuer. */
 export const discovery = (issuer: string): OpenIdConfiguration => ({
   issuer,

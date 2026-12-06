@@ -107,6 +107,8 @@ To show a backend of yours (a Cloudflare Worker, any service) which server calls
 const token = yield* Instance.token({ audience: "https://friends.example.workers.dev" });
 ```
 
+A Worker can live in the same project: `cloudflare()` from `@cloudflare/vite-plugin` next to `minekube()` in `vite.config.ts`. `vite build` builds both; `vite dev` runs the Worker in `workerd` and installs the bundles, when Vite runs on Node (`"dev": "vite dev"`; Cloudflare's plugin cannot start `workerd` from Bun, so `mk dev` installs the bundles only). Give the Worker the issuer to trust with `issuer(project, network)` from `@minekube/vite`, which follows `MINEKUBE_REGISTRY` and `registry` as `mk` does: `cloudflare({ config: { vars: { ISSUER: issuer(project, "play") } } })`. Typed calls between bundle and Worker are an Effect `RpcGroup` both import, served by a Durable Object over the WebSocket and called with `RpcClient`; the Minekube repository's `examples/friends` is the whole pattern.
+
 ## What the runtime adds
 
 `PaperServer` (the Effect service) gives `server`, `plugin`, and `host`. `host` is the runtime's small API: `getId()`, `getRevision()`, `getPreviousState()`, `listen(...)`, `command(...)`, `schedule(...)`, `log(...)`, `report(...)` (red in the chat of operators). `Paper.event`, `Paper.on`, `Paper.command`, the timers, and the recording are built on it; a game rarely needs it directly.

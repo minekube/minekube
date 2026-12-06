@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import type { TrustRule } from "@minekube/network/Registry";
+import { issuerOf, type TrustRule } from "@minekube/network/Registry";
 import { Array, DateTime, Effect, Layer, Redacted, Schema, String } from "effect";
 import { SecureRandom, Signature } from "effect/crypto";
 import { Base64Url } from "effect/encoding";
@@ -95,7 +95,7 @@ describe("a network's key set", () => {
       if (raw._tag !== "Success") throw new Error("not base64url");
       const id = Array.join(Array.map(Array.fromIterable(raw.success), (byte) => String.padStart(byte.toString(16), 2, "0")), "");
       const key = yield* Jwk.importPrivate(pair.privateKey, "EdDSA");
-      const networkIssuer = Identity.issuerOf("https://registry.example", "dev");
+      const networkIssuer = issuerOf("https://registry.example", "dev");
       const token = yield* Jwt.sign(Claims, { iss: networkIssuer, sub: id, aud: "my-api", exp: now() + 60 }, key, { kid: id });
 
       const keySet = yield* Schema.decodeEffect(Jwks.KeySet)({ keys: [Identity.memberKey(id)] });
@@ -107,7 +107,7 @@ describe("a network's key set", () => {
     })));
 
   it("describes the issuer like a Kubernetes cluster does", () => {
-    const issuerUrl = Identity.issuerOf("https://registry.example", "dev");
+    const issuerUrl = issuerOf("https://registry.example", "dev");
     expect(Identity.discovery(issuerUrl)).toEqual({
       issuer: "https://registry.example/n/dev",
       jwks_uri: "https://registry.example/n/dev/jwks",

@@ -18,9 +18,11 @@
  * `vite build` (or `mk build`) builds each bundle into `dist/` with `minekube.json`; `vite dev` (or `mk dev`) installs
  * each on the dev servers on every save; `mk deploy` uploads `dist/` to a target's network.
  */
-import { Effect, Fiber } from "effect";
+import { issuerOf } from "@minekube/network/Registry";
+import { Config, Effect, Fiber } from "effect";
+import { dual } from "effect/Function";
 import type { Plugin } from "vite";
-import { decodeConfig, type Options } from "./Config.ts";
+import { decodeConfig, type Options, registryOf } from "./Config.ts";
 import { type Api, buildApp, buildConfig, develop, entries, fork, modeOf, pluginName, projectRoot, run } from "./core.ts";
 import { devServers } from "./Install.ts";
 
@@ -50,3 +52,23 @@ export const minekube = (options: Options): Plugin[] => {
     entries(config.bundles),
   ];
 };
+
+/**
+ * The issuer of `network`'s instance tokens at the registry the project uses: MINEKUBE_REGISTRY, else `registry` in
+ * `options`, else the local one, as `mk deploy` picks it. A backend of the project trusts it to know which server
+ * calls (`Instance.token` in a bundle), such as a Worker in the same `vite.config.ts`:
+ *
+ * ```ts
+ * cloudflare({ config: { vars: { ISSUER: issuer(project, "play") } } })
+ * ```
+ */
+export const issuer: {
+  (network: string): (options: Options) => string;
+  (options: Options, network: string): string;
+} = dual(2, (options: Options, network: string) =>
+  Effect.runSync(Effect.gen(function* () {
+    const config = yield* decodeConfig(options);
+    const override = yield* Config.option(Config.String("MINEKUBE_REGISTRY"));
+    const registry = yield* registryOf(config, override);
+    return issuerOf(new URL(registry).origin, network);
+  })));

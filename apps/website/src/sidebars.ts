@@ -157,6 +157,7 @@ export const gamesSidebar = [
       {label: 'Launcher', link: '/games/examples/launcher'},
       {label: 'Browser wall', link: '/games/examples/browser-wall'},
       {label: 'Lobby', link: '/games/examples/lobby'},
+      {label: 'Friends', link: '/games/examples/friends'},
     ],
   },
   {label: 'Glossary', link: '/games/glossary'},

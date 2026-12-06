@@ -1,4 +1,6 @@
 .alchemy/
+# Wrangler's local state, such as a Worker's Durable Objects under `vite dev`.
+.wrangler/
 node_modules/
 dist/
 .env

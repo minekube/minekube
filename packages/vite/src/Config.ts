@@ -90,14 +90,12 @@ export const supportedTarget = <T extends { readonly name: string } & Target>(ta
 export const TargetName = Schema.String.check(Schema.isPattern(/^[a-z0-9]([-_a-z0-9]{0,62}[a-z0-9])?$/u)).annotate({ identifier: "TargetName" });
 
 /**
- * The Vite environment a bundle builds in: its name with `-` as `_`, since Vite allows only word characters there.
- * Each bundle is an environment of its own, as each Worker is with Cloudflare's plugin: a bundle is one IIFE, and
- * Rolldown writes IIFE only for a single entry.
+ * The Vite environment a bundle builds in: `minekube_` and its name with `-` as `_`, since Vite allows only word
+ * characters there. Each bundle is an environment of its own, as each Worker is with Cloudflare's plugin: a bundle is
+ * one IIFE, and Rolldown writes IIFE only for a single entry. The prefix keeps them apart from the environments of
+ * other plugins in the same `vite.config.ts`, such as a Worker named like a bundle, and from Vite's own.
  */
-export const environmentName = (bundle: string) => String.replaceAll(bundle, "-", "_");
-
-/** The environments Vite has on its own. */
-const viteEnvironments = new Set(["client", "ssr"]);
+export const environmentName = (bundle: string) => `minekube_${String.replaceAll(bundle, "-", "_")}`;
 
 const isBundleName = Schema.is(BundleName);
 const isTargetName = Schema.is(TargetName);
@@ -107,8 +105,6 @@ const Bundles = Schema.Record(Schema.String, Bundle).check(Schema.makeFilter((bu
   if (names.length === 0) return "Name at least one bundle, such as { game: { platform: \"paper\", entry: \"src/game.ts\" } }: nothing is built by convention";
   const invalid = Array.findFirst(names, (name): boolean => !isBundleName(name));
   if (Option.isSome(invalid)) return `${invalid.value} is no bundle name: lowercase letters, digits, - and _, as the file a server runs is named`;
-  const reserved = Array.findFirst(names, (name) => viteEnvironments.has(environmentName(name)));
-  if (Option.isSome(reserved)) return `${reserved.value} is the name of one of Vite's own environments; name the bundle otherwise`;
   const seen = new Map<string, string>();
   for (const name of names) {
     const other = seen.get(environmentName(name));

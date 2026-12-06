@@ -1,0 +1,9 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "friends",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-11-01",
+  // ISSUER and AUDIENCE come from vite.config.ts, by the mode's .env file.
+  "durable_objects": { "bindings": [{ "name": "FRIENDS", "class_name": "FriendsObject" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FriendsObject"] }]
+}

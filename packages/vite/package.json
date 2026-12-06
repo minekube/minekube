@@ -14,7 +14,7 @@
     "./core": "./src/core.ts"
   },
   "dependencies": {
-    "@effect/platform-bun": "catalog:",
+    "@effect/platform-node": "catalog:",
     "@minekube/network": "workspace:*",
     "effect": "catalog:"
   },

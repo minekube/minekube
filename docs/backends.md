@@ -4,7 +4,7 @@
 
 ## Die Wege zwischen Worker und Server
 
-### 1. Der Server verbindet sich zum Worker (gebaut)
+### 1. Der Server verbindet sich zum Worker (gebaut, im Beispiel `examples/friends`)
 
 Bundles haben `fetch` und `WebSocket` (`packages/runtime/src/fetch.ts`, `webSocket.ts`); die Browser-Wand nutzt beides. Für Nachrichten in beide Richtungen hält ein Bundle eine WebSocket-Verbindung zu einem Durable Object, und über diese Verbindung schickt der Worker Befehle zurück („schick Spieler X in Match 7“).
 
@@ -47,11 +47,12 @@ Der Worker entscheidet, der Server oder Proxy führt mit seiner echten API aus: 
 - `vite dev` startet den Worker lokal in `workerd` und das Bundle auf dem Dev-Server mit Live-Swap. Lokal ist Standard, lokal funktioniert wie entfernt.
 - Deployt wird mit `wrangler deploy` (oder Alchemy) und `mk deploy`.
 - Die Adresse des Workers ist Konfiguration des Bundles, lokal die von `workerd`, sonst die des Deployments.
-- Noch zu prüfen: dass beide Plugins in einem Vite-Server zusammen laufen.
+- **Stand (geprüft):** `vite build` baut beide, in jeder Reihenfolge der Plugins: zuerst die Bundles mit `minekube.json`, dann der Worker nach `dist/<worker>/` für `wrangler deploy`; das Bundle ist byte-gleich mit und ohne `cloudflare()`. `vite dev` läuft mit beiden, der Worker in `workerd` und das Bundle mit Live-Swap auf dem Dev-Server, wenn Vite unter Node läuft. Dafür nötig waren zwei Änderungen an `@minekube/vite`: die Umgebungen der Bundles heißen `minekube_<name>`, damit sie nicht mit denen anderer Plugins kollidieren (ein Bundle namens wie der Worker brach Cloudflares Build), und der Kern nutzt `@effect/platform-node` statt `-bun`, damit er unter Node lädt (Bun implementiert dieselben Node-APIs). `issuer(options, network)` aus `@minekube/vite` gibt dem Worker den Issuer des Networks bei der Registry, die das Projekt nutzt (`registryOf`).
+- **Grenzen:** Cloudflares Plugin startet `workerd` nicht unter Bun (Miniflare scheitert an Buns `undici`, das den `dispatcher` ignoriert), also startet `mk dev` die Bundles, aber nicht den Worker; `vite dev` unter Node beides. Aus einem Tarball installiert lädt `@minekube/vite` unter Node nicht, weil Node TypeScript in `node_modules` nicht ausführt; im Monorepo (Workspace-Links) geht es. Für Projekte außerhalb müssten die SDK-Tarballs JavaScript enthalten. Die Java-Runtime löst `localhost` nur zu `127.0.0.1` auf, Node lauscht oft nur auf `::1`: der Dev-Server des Workers lauscht deshalb auf `127.0.0.1`.
 
 ## Beispiele und Docs
 
-- **`examples/friends`:** Worker mit Durable Object und D1, Paper-Bundle für die Lobby, Effect RPC, Instanz-Tokens. Grundlage für den Hub.
+- **`examples/friends`:** Worker mit Durable Object und D1, Paper-Bundle für die Lobby, Effect RPC, Instanz-Tokens. Grundlage für den Hub. **Begonnen:** Worker mit einem Durable Object (synchroner KV-Speicher statt D1), `FriendsApi` als `RpcGroup` für beide Seiten, ein RPC-Server je Verbindung über die WebSocket des Durable Object, das Bundle als `RpcClient` mit einem neuen Instanz-Token bei jedem Verbindungsaufbau; der Worker prüft es mit `jose` vor dem Upgrade. Getestet mit Stories, den RPC-Handlern, der Prüfung der Tokens und einer Verbindung im Speicher; von Hand Ende zu Ende geprüft (Paper-Bundle, Connector, lokale Registry, Worker in `workerd` unter `vite dev`).
 - **`examples/matchmaking`:** eine Warteschlange als Durable Object oder Effect-Cluster-Entity, Spieler verschieben per Proxy-Bundle.
 - Ein Agent kopiert ein Beispiel und deployt es auf sein eigenes Cloudflare-Konto; nichts hängt an Minekubes Konto oder Domains.
 - **Docs:** eine Seite „Backends on Cloudflare“ mit dem Muster (Effect RPC über WebSocket, Instanz-Token, Prüfung im Worker, Spieler verschieben), für alles andere ein Link zu den Docs von Cloudflare.
@@ -68,6 +69,6 @@ Das gemeinsame Freunde-, Party- und Auffindbarkeitssystem über alle Networks ([
 
 1. Instanz-Tokens: Connector-Endpunkt, Runtime, SDK, Docs, Test gegen die lokale Registry. Gebaut.
 2. Ein Worker als Mitglied eines Networks.
-3. `cloudflare()` neben `minekube()` in einer Konfiguration, lokal und deployt.
-4. `examples/friends`, dann der Hub darauf.
+3. `cloudflare()` neben `minekube()` in einer Konfiguration, lokal und deployt. Lokal geprüft (`vite build`, `vite dev` unter Node); deployt nicht.
+4. `examples/friends`, dann der Hub darauf. Begonnen.
 5. Die Docs-Seite, dann `examples/matchmaking`.

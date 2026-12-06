@@ -10,6 +10,15 @@ import { Labels } from "./LabelSelector.ts";
 /** An instance's id: its public key (ed25519), 64 hex digits. */
 export const InstanceId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u)).annotate({ identifier: "InstanceId" });
 
+/**
+ * A network's issuer: under the registry's origin, so one HTTPS origin serves every network. Its instances sign their
+ * own tokens (`Instance.token`), and a backend trusts this issuer to verify them.
+ */
+export const issuerOf: {
+  (network: string): (origin: string) => string;
+  (origin: string, network: string): string;
+} = dual(2, (origin: string, network: string) => `${origin}/n/${network}`);
+
 export const NetworkName = Schema.String.check(Schema.isPattern(/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/u)).annotate({ identifier: "NetworkName" });
 
 /** What an instance reports about itself. */

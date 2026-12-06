@@ -45,7 +45,7 @@ export default defineConfig({
 | `registry` | No | The registry `mk deploy` and `dev.join` talk to. By default the one on your machine (`mk registry`, `http://localhost:4776`). `MINEKUBE_REGISTRY` and `--registry` go before it. |
 | `dev.join` | No | A network the dev server joins when `mk server` starts in the project folder, as `mk server --join` does: players reach your local game through the network, and every save swaps it live. Without it the dev server stays on your machine. |
 
-- **A bundle's name is its file on the server,** `<name>.js`: lowercase letters, digits, `-` and `_`. `client` and `ssr` are Vite's own and can't be used.
+- **A bundle's name is its file on the server,** `<name>.js`: lowercase letters, digits, `-` and `_`. Each bundle builds in a Vite environment of its own, `minekube_<name>`, so no name clashes with Vite's own environments or those of another plugin.
 - **`selector` is required.** All servers of a network are `"*"`, written out, so a forgotten selector never rolls out to everyone.
 - **The version is per platform, not per bundle.** A project's Paper bundles share `types/paper`, the dev server and the servers they deploy to, so they share one Paper version. See [Platform version](/games/concepts/platform-version).
 - **There are no build commands.** The build is Vite itself. An extra step is a Vite plugin or a script in `package.json`.
@@ -83,6 +83,31 @@ mk dev .
 `mk dev` is `vite dev`, after `mk types`: it generates the Paper and Velocity types of the versions the project names into `types/`, then builds every bundle, and builds again on every save of a file a bundle imports. Each build goes where its platform runs on your machine: a Paper bundle onto the dev server (`mk server`), a Velocity bundle onto the dev network's proxy (`mk server --network`), a client bundle into the clients of the daemon (`mk daemon`). The runtimes swap it in while players stay connected. Dev builds go to `.minekube/dev`, so `dist/` keeps what the last `mk build` made. `vite dev` alone does not generate types, since that takes the Java `mk` manages; it says when `types/` or the dev server are not the version the project names.
 
 `mk dev` and `vite dev` talk to no Minekube API. Only `dev.join` opts in to a real network.
+
+## Next to a Worker
+
+Your own backend for a game, such as friends, parties or a shop, can live in the same project as a [Cloudflare Worker](https://developers.cloudflare.com/workers/), with Cloudflare's Vite plugin next to `minekube()`:
+
+```ts title="vite.config.ts"
+import { cloudflare } from "@cloudflare/vite-plugin";
+import { issuer, minekube, type Options } from "@minekube/vite";
+import { defineConfig } from "vite";
+
+const project = { bundles: { lobby: { platform: "paper", entry: "src/game.ts" } } } satisfies Options;
+
+export default defineConfig({
+  plugins: [
+    cloudflare({ config: { vars: { ISSUER: issuer(project, "play"), AUDIENCE: "https://friends.example.workers.dev" } } }),
+    minekube(project),
+  ],
+});
+```
+
+- **`vite build` builds both:** the bundles into `dist/` with `minekube.json`, then the Worker into `dist/<worker>/` for `wrangler deploy`.
+- **`vite dev` runs both:** the Worker in `workerd`, as Cloudflare's plugin does, and the bundles installed on every save. Run it with Node (`bun run dev` with `"dev": "vite dev"` in `package.json`): Cloudflare's plugin cannot start `workerd` from Bun, so `mk dev` installs the bundles but leaves the Worker out.
+- **`issuer(options, network)`** is the issuer of the network's [instance tokens](/guide/networks/instance-tokens) at the registry the project uses: `MINEKUBE_REGISTRY`, else `registry`, else the one on your machine. A Worker that trusts it knows which server of the network calls it.
+
+The [friends example](https://github.com/minekube/minekube/tree/main/examples/friends) is a complete project: a Worker with a Durable Object, and a lobby bundle that calls it with Effect RPC over a WebSocket.
 
 ## Commands
 

@@ -59,6 +59,8 @@ const caller = (token: string) =>
 
 Keep the issuer, the audience and the algorithm fixed in the backend's configuration; never take them from the token. `createRemoteJWKSet` caches the key set and reads it again when a token names a key it does not know yet, such as a server that just joined.
 
+The [friends example](/games/examples/friends) does both: a lobby bundle that connects to a Worker with a token, and a Worker that verifies it before a Durable Object takes the connection.
+
 ## What the token says
 
 | Claim | Value |

@@ -31,8 +31,10 @@
     "examples/*/*.ts",
     "apps/*/test/**/*.ts",
     "examples/*/src/**/*.test.ts",
+    "examples/*/worker/**/*.test.ts",
     "examples/*/test/*/src/**/*.ts",
     "packages/*/test/*.ts",
+    "packages/*/test/*/page.ts",
     "packages/network/scripts/*.ts"
   ],
   "exclude": [
@@ -41,6 +43,7 @@
     "examples/*/client",
     "packages/velocity",
     "examples/*/proxy",
+    "examples/friends/vite.config.ts",
     "apps/*/test/*/proxy",
     "examples/*/test/*/proxy"
   ]
