@@ -1,4 +1,4 @@
-import { apiOf, supportedForDev } from "@minekube/vite/Config";
+import { apiOf, type Config as ProjectConfig, supportedForDev } from "@minekube/vite/Config";
 import { writeRelease } from "@minekube/vite/Install";
 import { type DevAddresses, defaults as defaultAddresses, devAddresses, localApi as slotApi } from "@minekube/vite/DevSlot";
 import { Array, Config, Console, Effect, FileSystem, Option, Path, Record, Schema, String } from "effect";
@@ -6,8 +6,9 @@ import { Command, Flag } from "effect/cli";
 import { Digest, SecureRandom } from "effect/crypto";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { defaultNetwork, defaultServer } from "./dev.ts";
-import { checkout, javaExecutable, runtimeJar, versions } from "./installation.ts";
+import { defaultMinestom, defaultNetwork, defaultServer } from "./dev.ts";
+import { checkout, home, javaExecutable, runtimeJar, versions } from "./installation.ts";
+import { minestomJars } from "./minestom.ts";
 import { download, type Pinned, resolve } from "./platforms.ts";
 import { devtools } from "./devtools.ts";
 import * as Project from "./project.ts";
@@ -275,12 +276,13 @@ const runNetwork = Effect.fn("runNetwork")(function* (javaFlag: Option.Option<st
 /**
  * Makes the dev server in `directory` public in `network`, or private again without one. Public: its key is put into
  * the network (as its owner, `mk login`), its connector dials out to the relay, and it runs in online mode, as anyone
- * can reach it. Private: no connector, offline mode, `localhost` only. Returns the address players join at.
+ * can reach it. Private: no connector, offline mode, `localhost` only. Returns the address players join at. `data` is
+ * the runtime's folder in it, where the connector reads `connector.json`.
  */
-const publish = Effect.fn("publish")(function* (directory: string, network: Option.Option<string>, api: string, relay: Option.Option<string>) {
+const publish = Effect.fn("publish")(function* (directory: string, data: string, network: Option.Option<string>, api: string, relay: Option.Option<string>) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const plugin = path.join(directory, "plugins/Minekube");
+  const plugin = path.join(directory, data);
   const connectorFile = path.join(plugin, "connector.json");
   // The invite the connector joins with: used once, then the key is in the network.
   const inviteFile = path.resolve(plugin, "network-invite");
@@ -315,12 +317,53 @@ const publish = Effect.fn("publish")(function* (directory: string, network: Opti
   return Option.isSome(known) ? invite.address : `${network.value} (through the relay at ${relayUrl})`;
 });
 
+/** The data folder of the Minekube runtime in a server's directory, by platform. */
+const runtimeData = { paper: "plugins/Minekube", minestom: "minekube" } as const;
+
+/** The Minestom release a dev server runs: the one the project names (`minestom.version`), else the one this CLI pins. */
+const minestomRelease = (project: Option.Option<ProjectConfig>) =>
+  Option.match(Option.flatMapNullishOr(project, (config) => config.minestom?.version), {
+    onSome: Effect.succeed,
+    onNone: () => Effect.map(versions, (pinned) => pinned.minestom),
+  });
+
+/**
+ * Sets up a Minestom server with the Minekube runtime in `directory`, listening on `port`, and returns its class path:
+ * the runtime's jar, then Minestom's and those of everything it loads, from Maven Central into the Minekube home's
+ * cache. Minestom is a library, not Mojang's server, so there is no EULA to accept; `server.properties` holds what
+ * the runtime reads (`server-ip`, `server-port`, `online-mode`).
+ */
+const prepareMinestom = Effect.fn("prepareMinestom")(function* (directory: string, port: number, version: string, runtime: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* fs.makeDirectory(path.join(directory, runtimeData.minestom), { recursive: true });
+  const propertiesFile = path.join(directory, "server.properties");
+  const current = (yield* fs.exists(propertiesFile)) ? yield* fs.readFileString(propertiesFile) : "online-mode=false\n";
+  yield* fs.writeFileString(propertiesFile, setLine(current, "server-port=", `${port}`));
+  const jar = path.join(directory, "minekube-minestom-runtime.jar");
+  yield* fs.copyFile(runtime, jar);
+  const root = yield* home;
+  const jars = yield* minestomJars(version, path.join(root, "cache"));
+  yield* writeRelease(directory, { version });
+  return [jar, ...jars];
+});
+
+/** Which server `mk server` runs: the one `--platform` names, else Minestom for a project of Minestom bundles only, else Paper. */
+const serverPlatform = (flag: Option.Option<"paper" | "minestom">, project: Option.Option<ProjectConfig>) =>
+  Option.getOrElse(flag, () => {
+    const platforms = Option.match(project, { onNone: () => [], onSome: (config) => Array.map(Record.values(config.bundles), (bundle) => bundle.platform) });
+    return Array.contains(platforms, "minestom") && !Array.contains(platforms, "paper") ? "minestom" : "paper";
+  });
+
 /** The first dev slot's ports, for the help. */
 const defaults = networkOf(defaultAddresses);
 
 export const serverCommand = Command.make("server", {
   server: Flag.String("server").pipe(Flag.optional, Flag.withDescription(
-    "Server directory. Defaults to `server` in the Minekube home: ~/.minekube (MINEKUBE_HOME), or .dev in a Minekube checkout.",
+    "Server directory. Defaults to `server` in the Minekube home (`minestom` for Minestom): ~/.minekube (MINEKUBE_HOME), or .dev in a Minekube checkout.",
+  )),
+  platform: Flag.Literals("platform", ["paper", "minestom"]).pipe(Flag.optional, Flag.withDescription(
+    "The server to run: Paper, or Minestom with the Minekube runtime, on the same port (Minestom has no RCON). Defaults to minestom in a project whose bundles are all Minestom bundles, else paper.",
   )),
   java: Flag.String("java").pipe(Flag.optional, Flag.withDescription(
     "Java executable. Defaults to the pinned Oracle GraalVM, downloaded once into the Minekube home (in a checkout: java from the PATH); GraalVM JIT-compiles game code.",
@@ -341,7 +384,7 @@ export const serverCommand = Command.make("server", {
     Flag.withDescription("The Minekube API's URL for --join; or MINEKUBE_API. Defaults to the API the current directory's vite.config.ts names, else the local one."),
   ),
   relay: Flag.String("relay").pipe(Flag.optional, Flag.withDescription("The relay's iroh URL for --join. Defaults to the first relay the Minekube API knows, else the local one.")),
-}, ({ server, java: javaFlag, eula, network, join: joinFlag, api: apiFlag, relay }) =>
+}, ({ server, platform: platformFlag, java: javaFlag, eula, network, join: joinFlag, api: apiFlag, relay }) =>
   Effect.gen(function* () {
     if (network) return yield* runNetwork(javaFlag, eula);
     const path = yield* Path.Path;
@@ -354,13 +397,26 @@ export const serverCommand = Command.make("server", {
       onSome: apiOf(apiFlag),
     });
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const directory = server._tag === "Some" ? path.resolve(server.value) : yield* defaultServer;
+    const platform = serverPlatform(platformFlag, project);
+    const directory = server._tag === "Some" ? path.resolve(server.value) : yield* (platform === "minestom" ? defaultMinestom : defaultServer);
     const java = yield* javaExecutable(javaFlag);
-    const runtime = yield* runtimeJar("paper-runtime");
     const addresses = yield* devAddresses;
     const { port } = addresses.server;
+    if (platform === "minestom") {
+      const version = yield* minestomRelease(project);
+      const runtime = yield* runtimeJar("minestom-runtime");
+      const classPath = yield* prepareMinestom(directory, port, version, runtime);
+      const address = yield* publish(directory, runtimeData.minestom, join, api, relay);
+      yield* Effect.forkScoped(devtools(addresses.devtools, [{ label: "server", root: path.join(directory, runtimeData.minestom, "recordings") }], path.join(directory, "../clients")));
+      yield* Console.log(`Starting Minestom ${version} in ${directory} on port ${port}${address === undefined ? "" : `; players join ${address}`}`);
+      yield* spawner.exitCode(ChildProcess.make(java, ["-Xms256M", "-Xmx2G", nativeAccess, "-cp", Array.join(classPath, process.platform === "win32" ? ";" : ":"), "com.minekube.minestom.Launcher"], {
+        cwd: directory, stdin: "inherit", stdout: "inherit", stderr: "inherit",
+      }));
+      return;
+    }
+    const runtime = yield* runtimeJar("paper-runtime");
     const jar = yield* preparePaper(directory, { ...addresses.server, motd: "Minekube Games dev server" }, runtime, eula);
-    const address = yield* publish(directory, join, api, relay);
+    const address = yield* publish(directory, runtimeData.paper, join, api, relay);
 
     yield* Effect.forkScoped(devtools(
       addresses.devtools,
@@ -372,8 +428,8 @@ export const serverCommand = Command.make("server", {
       cwd: directory, stdin: "inherit", stdout: "inherit", stderr: "inherit",
     }));
   }).pipe(Effect.scoped),
-).pipe(Command.withDescription("Set up and run the single local Paper dev server (or with --network, the dev network) with the Minekube runtimes and the Effect UI devtools. " +
-    "Started in a project folder, it runs the Paper (and Velocity) version the project's vite.config.ts names; else the one this CLI pins."));
+).pipe(Command.withDescription("Set up and run the single local dev server, Paper or Minestom (or with --network, the dev network), with the Minekube runtimes and the Effect UI devtools. " +
+    "Started in a project folder, it runs the Paper, Minestom (and Velocity) version the project's vite.config.ts names; else the one this CLI pins."));
 
 /** Reads a server.properties file into key/value pairs. */
 export const readProperties = Effect.fn("readProperties")(function* (directory: string) {

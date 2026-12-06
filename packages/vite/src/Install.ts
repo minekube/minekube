@@ -1,6 +1,6 @@
 /**
  * Where `mk dev` and `vite dev` put a project's bundles: the dev server (`mk server`) runs Paper bundles from its
- * games folder, the dev network's proxy (`mk server --network`) Velocity bundles from its bundles folder, and each
+ * games folder, the Minestom dev server (`mk server` in a Minestom project) Minestom bundles from its bundles folder, the dev network's proxy (`mk server --network`) Velocity bundles from its bundles folder, and each
  * client of the daemon (`mk daemon`) client bundles from its own. Each runtime watches its folder and swaps a bundle
  * when its file changes. Free of Vite, so `mk` and the tests use it as it is.
  */
@@ -27,6 +27,8 @@ export const install = Effect.fn("install")(function* (directory: string, name: 
 export interface DevServers {
   /** The Paper dev server's directory (`mk server`). */
   readonly server: string;
+  /** The Minestom dev server's directory (`mk server` in a Minestom project, or `--platform minestom`). */
+  readonly minestom: string;
   /** The dev network's Velocity directory (`mk server --network`). */
   readonly proxy: string;
   /** The daemon's clients, a directory each (`mk daemon`). */
@@ -35,6 +37,9 @@ export interface DevServers {
 
 /** The folder a Paper server's runtime runs games from. */
 export const gamesFolder = (server: string) => `${server}/plugins/Minekube/games`;
+
+/** The folder a Minestom server's runtime runs games from. */
+export const minestomBundlesFolder = (server: string) => `${server}/minekube/bundles`;
 
 /** The folder a Velocity proxy's runtime runs proxy bundles from. */
 export const proxyBundlesFolder = (proxy: string) => `${proxy}/plugins/minekube/bundles`;
@@ -46,6 +51,8 @@ export const folders = Effect.fn("folders")(function* (servers: DevServers, plat
   switch (platform) {
     case "paper":
       return [gamesFolder(servers.server)];
+    case "minestom":
+      return [minestomBundlesFolder(servers.minestom)];
     case "velocity":
       return [proxyBundlesFolder(servers.proxy)];
     case "client": {
@@ -78,7 +85,7 @@ export const home = Effect.gen(function* () {
 
 /** The dev servers of the dev slot MINEKUBE_DEV_SLOT names, in the Minekube home. */
 export const devServers = Effect.flatMap(home, devDirectoriesIn).pipe(
-  Effect.map(({ server, proxy, clients }): DevServers => ({ server, proxy, clients })),
+  Effect.map(({ server, minestom, proxy, clients }): DevServers => ({ server, minestom, proxy, clients })),
 );
 
 /**
@@ -122,8 +129,8 @@ export const typesFor: {
 
 /**
  * The platform type packages of a project, `types/<platform>` with a committed `package.json` (a `file:` dependency
- * of its own) to receive them: `mk` generates them for the version the project names. Nothing of Paper's or
- * Velocity's API ships with Minekube.
+ * of its own) to receive them: `mk` generates them for the version the project names. Nothing of Paper's,
+ * Minestom's or Velocity's API ships with Minekube.
  */
 export const typesFolder: {
   (platform: Versioned): (project: string) => string;

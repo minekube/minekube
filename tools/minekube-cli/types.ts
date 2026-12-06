@@ -1,6 +1,6 @@
 /**
  * A project's platform types for exactly the version it names (docs/projects.md, "Plattform-Versionen"), without a
- * running server: the build's jars from PaperMC, and the generator the runtimes write their own server's types with
+ * running server: the build's jars from PaperMC (Minestom's from Maven Central), and the generator the runtimes write their own server's types with
  * (`PlatformTypes` in `apps/runtime-core`, in `minekube-typegen.jar`), run by the Java `mk` manages. Generated once
  * per build into the Minekube home (`types/<platform>/<version>-<build>`), shared by every project, and copied from
  * there into the project's `types/<platform>`.
@@ -13,7 +13,8 @@ import { Digest } from "effect/crypto";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { home, javaExecutable, runtimeJar } from "./installation.ts";
 import { pluginJar } from "./maven.ts";
-import { download, jarName, type Pinned, resolve } from "./platforms.ts";
+import { minestomJars } from "./minestom.ts";
+import { download, jarName, resolve } from "./platforms.ts";
 import * as Project from "./project.ts";
 
 export class TypesFailed extends Schema.TaggedError<TypesFailed, { readonly brand: unique symbol }>()("TypesFailed", { reason: Schema.String }) {
@@ -58,16 +59,35 @@ export const paperJars = Effect.fn("paperJars")(function* (java: string, jar: st
 });
 
 /**
- * Where the types of a build are kept for every project: `types/<platform>/<version>-<build>` in the Minekube home, and
- * with plugin APIs `<version>-<build>-<hash>`, the hash of their coordinates.
+ * Where the types of a build are kept for every project: `types/<platform>/<version>-<build>` in the Minekube home
+ * (`types/minestom/<version>`: a Minestom release has no builds), and with plugin APIs `<version>-<build>-<hash>`, the
+ * hash of their coordinates.
  */
-const typesDirectory = Effect.fn("typesDirectory")(function* (root: string, pinned: Pinned, plugins: ReadonlyArray<PluginApi>) {
+const typesDirectory = Effect.fn("typesDirectory")(function* (root: string, platform: Versioned, release: PlatformRelease, plugins: ReadonlyArray<PluginApi>) {
   const digest = yield* Digest.Digest;
-  const build = `${root}/types/${pinned.project}/${pinned.version}-${pinned.build}`;
+  const build = `${root}/types/${platform}/${release.build === undefined ? release.version : `${release.version}-${release.build}`}`;
   if (plugins.length === 0) return build;
   const coordinates = Array.join(Array.sort(Array.map(plugins, mavenOf), Order.String), "\n");
   const hash = yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(coordinates));
   return `${build}-${String.slice(hash, 0, 12)}`;
+});
+
+/**
+ * Every jar the build of `release` loads, downloaded into the Minekube home's cache where needed, and the release with
+ * the build it resolved to: Minestom's from Maven Central, Paper's and Velocity's from PaperMC.
+ */
+export const platformJars = Effect.fn("platformJars")(function* (java: string, root: string, platform: Versioned, release: PlatformRelease) {
+  const path = yield* Path.Path;
+  if (platform === "minestom") {
+    const jars = yield* minestomJars(release.version, path.join(root, "cache"));
+    return { jars, built: { version: release.version } satisfies PlatformRelease };
+  }
+  const cache = path.join(root, "cache", platform);
+  const pinned = yield* resolve(platform, release, [cache]);
+  const downloaded = yield* download(pinned, cache);
+  const jar = path.join(cache, downloaded);
+  const jars = platform === "paper" ? yield* paperJars(java, jar, path.join(cache, String.replace(jarName(pinned), /\.jar$/, ""))) : [jar];
+  return { jars, built: { version: pinned.version, build: Number(pinned.build) } satisfies PlatformRelease };
 });
 
 /** What generating runs on: the Java `mk` manages, and the generator's jar. */
@@ -90,15 +110,11 @@ const generateWith = Effect.fn("generate")(function* ({ java, typegen }: Generat
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const root = yield* home;
-  const cache = path.join(root, "cache", platform);
-  const pinned = yield* resolve(platform, release, [cache]);
-  const downloaded = yield* download(pinned, cache);
-  const jar = path.join(cache, downloaded);
-  const loads = platform === "paper" ? paperJars(java, jar, path.join(cache, String.replace(jarName(pinned), /\.jar$/, ""))) : Effect.succeed([jar]);
-  const jars = yield* loads;
   const plugins = release.plugins ?? [];
+  const { jars, built } = yield* platformJars(java, root, platform, release);
+  const resolved = { ...built, ...(plugins.length === 0 ? {} : { plugins }) };
   const pluginJars = yield* Effect.forEach(plugins, (plugin) => pluginJar(plugin, path.join(root, "cache", "maven")), { concurrency: 1 });
-  const directory = yield* typesDirectory(root, pinned, plugins);
+  const directory = yield* typesDirectory(root, platform, resolved, plugins);
   const args = ["-cp", typegen, "com.minekube.typegen.PlatformTypes", platform, directory, ...jars, ...Array.flatMap(pluginJars, (plugin) => ["--plugin", plugin])];
   const output = yield* Effect.scoped(Effect.gen(function* () {
     const handle = yield* spawner.spawn(ChildProcess.make(java, args, { stdin: "ignore", stderr: "inherit" }));
@@ -109,7 +125,6 @@ const generateWith = Effect.fn("generate")(function* ({ java, typegen }: Generat
   })).pipe(
     Effect.mapError((error) => (Schema.is(TypesFailed)(error) ? error : TypesFailed.make({ reason: `Generating the ${platformNames[platform]} types: ${error.message}` }))),
   );
-  const resolved = { version: pinned.version, build: Number(pinned.build), ...(plugins.length === 0 ? {} : { plugins }) };
   if (!String.includes(output, "up to date")) yield* Console.log(`Generated the types of ${platformNames[platform]} ${describeRelease(resolved)} into ${directory}`);
   return { platform, release: resolved, directory } satisfies GeneratedTypes;
 });
@@ -145,10 +160,10 @@ export const typesCommand = Command.make("types", {
 }, ({ root }) =>
   Effect.gen(function* () {
     const generated = yield* projectTypes(root);
-    if (generated.length === 0) return yield* Console.log("The project has no Paper or Velocity bundle with a types/<platform> folder: no platform types to generate");
+    if (generated.length === 0) return yield* Console.log("The project has no Paper, Minestom or Velocity bundle with a types/<platform> folder: no platform types to generate");
     yield* Console.log(`The project is typed for ${Array.join(Array.map(generated, ({ platform, release }) => `${platformNames[platform]} ${describeRelease(release)}`), " and ")}`);
   })
 ).pipe(Command.withDescription(
-  "Generate the project's platform types for the versions its vite.config.ts names (paper.version, velocity.version), with the APIs of other plugins it names (plugins), into types/, without a server: from that build's jars, " +
-    "downloaded from PaperMC once, with the generator the runtimes use. Kept in the Minekube home for every project. mk dev runs it first.",
+  "Generate the project's platform types for the versions its vite.config.ts names (paper.version, minestom.version, velocity.version), with the APIs of other plugins it names (plugins), into types/, without a server: " +
+    "from that build's jars, downloaded once from PaperMC (Minestom's from Maven Central), with the generator the runtimes use. Kept in the Minekube home for every project. mk dev runs it first.",
 ));

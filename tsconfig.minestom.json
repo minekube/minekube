@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "include": [
+    "packages/minestom/src/**/*.ts",
+    "examples/*/minestom/**/*.ts",
+    "apps/*/test/*/minestom/**/*.ts"
+  ],
+  "exclude": []
+}

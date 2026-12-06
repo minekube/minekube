@@ -1,5 +1,5 @@
 import { summary } from "@minekube/vite/Manifest";
-import { gamesFolder, install, proxyBundlesFolder } from "@minekube/vite/Install";
+import { gamesFolder, install, minestomBundlesFolder, proxyBundlesFolder } from "@minekube/vite/Install";
 import { Array, Console, Effect, FileSystem, Path, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { devDirectoriesIn } from "@minekube/vite/DevSlot";
@@ -15,6 +15,9 @@ const directories = Effect.flatMap(home, devDirectoriesIn);
 /** The dev server `mk server` runs, in the Minekube home (`server`, `server-<slot>` past slot 0). */
 export const defaultServer = Effect.map(directories, ({ server }) => server);
 
+/** The Minestom dev server `mk server` runs in a Minestom project, in the Minekube home (`minestom`, `minestom-<slot>` past slot 0). */
+export const defaultMinestom = Effect.map(directories, ({ minestom }) => minestom);
+
 /** The dev network `mk server --network` runs: `velocity`, `lobby` and `arena` directories, in the Minekube home. */
 export const defaultNetwork = Effect.map(directories, ({ network }) => network);
 
@@ -26,6 +29,11 @@ export const defaultClients = Effect.map(directories, ({ clients }) => clients);
 /** Installs a game bundle on the Paper server in `server`, as `<id>.js`. */
 export const installGame = Effect.fn("installGame")(function* (server: string, id: string, bundle: string) {
   return yield* install(gamesFolder(server), id, bundle);
+});
+
+/** Installs a game bundle on the Minestom server in `server`, as `<id>.js`. */
+export const installMinestomBundle = Effect.fn("installMinestomBundle")(function* (server: string, id: string, bundle: string) {
+  return yield* install(minestomBundlesFolder(server), id, bundle);
 });
 
 /** Installs a proxy bundle on the Velocity proxy in `proxy`, as `<id>.js`. */
@@ -59,24 +67,31 @@ const serverFlag = Flag.String("server").pipe(
   Flag.withDescription("Server directory to install Paper bundles into. Defaults to the dev server, `server` in the Minekube home (~/.minekube, .dev in a Minekube checkout, or MINEKUBE_HOME; `server-N` in dev slot N, MINEKUBE_DEV_SLOT)."),
 );
 
+const minestomFlag = Flag.String("minestom").pipe(
+  Flag.optional,
+  Flag.withDescription("Server directory to install Minestom bundles into. Defaults to the Minestom dev server, `minestom` in the Minekube home (`minestom-N` in dev slot N)."),
+);
+
 const proxyFlag = Flag.String("proxy").pipe(
   Flag.optional,
   Flag.withDescription("Velocity directory to install Velocity bundles into. Defaults to the dev network's proxy (`mk server --network`), `network/velocity` in the Minekube home (`network-N/velocity` in dev slot N)."),
 );
 
-export const devCommand = Command.make("dev", { root: rootArgument, server: serverFlag, proxy: proxyFlag }, ({ root, server, proxy }) =>
+export const devCommand = Command.make("dev", { root: rootArgument, server: serverFlag, minestom: minestomFlag, proxy: proxyFlag }, ({ root, server, minestom, proxy }) =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
     // The types of the versions the project names, so the editor and `bun run check` see what its servers run.
     yield* projectTypes(root);
     yield* Project.dev(root, {
       server: server._tag === "Some" ? path.resolve(server.value) : yield* defaultServer,
+      minestom: minestom._tag === "Some" ? path.resolve(minestom.value) : yield* defaultMinestom,
       proxy: proxy._tag === "Some" ? path.resolve(proxy.value) : yield* defaultProxy,
       clients: yield* defaultClients,
     });
   }),
 ).pipe(Command.withDescription(
-  "Generate the project's platform types as mk types does, then build the bundles vite.config.ts names, install each where its platform runs on this machine (Paper bundles on the dev server, Velocity bundles on the dev proxy, " +
+  "Generate the project's platform types as mk types does, then build the bundles vite.config.ts names, install each where its platform runs on this machine (Paper bundles on the dev server, Minestom bundles on the Minestom dev server, " +
+    "Velocity bundles on the dev proxy, " +
     "client bundles in the daemon's clients), and again on every save of a file they import, as vite dev does. The runtimes swap them in, players connected.",
 ));
 

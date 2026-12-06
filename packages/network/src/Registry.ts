@@ -217,7 +217,7 @@ export type MemberKeys = typeof MemberKeys.Type;
 /** First message: who the instance is and how to reach it. */
 export const Hello = Schema.TaggedStruct("Hello", {
   labels: Labels,
-  /** `paper`, `velocity`; becomes `minekube.com/platform`. */
+  /** `paper`, `minestom`, `velocity`; becomes `minekube.com/platform`. */
   platform: Schema.String,
   /** The platform's version; becomes `minekube.com/version`. */
   version: Schema.String,
@@ -262,20 +262,24 @@ export const BundleDigest = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$
 /** A bundle's name: its file name without `.js` (a game's id, as `mk dev` installs it). */
 export const BundleName = Schema.String.check(Schema.isPattern(/^[a-z0-9]([-_a-z0-9]{0,62}[a-z0-9])?$/u)).annotate({ identifier: "BundleName" });
 
-/** Which runtime runs a bundle: `paper` (a game) or `velocity` (a proxy bundle). */
-export const BundlePlatform = Schema.Literals(["paper", "velocity"]).annotate({ identifier: "BundlePlatform" });
+/** Which runtime runs a bundle: `paper` or `minestom` (a game) or `velocity` (a proxy bundle). */
+export const BundlePlatform = Schema.Literals(["paper", "minestom", "velocity"]).annotate({ identifier: "BundlePlatform" });
 
 /**
- * A platform's version as PaperMC names it: Paper by its Minecraft version (`26.3`, `1.21.8`), Velocity by its own
- * (`4.3.1`, `3.4.0-SNAPSHOT`). A bundle records the version its project built and typed it for (`paper.version` in
- * `vite.config.ts`).
+ * A platform's version as the platform names it: Paper by its Minecraft version (`26.3`, `1.21.8`), Velocity by its own
+ * (`4.3.1`, `3.4.0-SNAPSHOT`), as PaperMC does; Minestom by its release on Maven Central, a date with a letter for a
+ * second release that day and the Minecraft version (`2026.12.05a-26.2`). A bundle records the version its project
+ * built and typed it for (`paper.version` in `vite.config.ts`).
  */
 export const PlatformVersion = Schema.String.check(
   Schema.isMaxLength(64),
-  Schema.isPattern(/^[0-9]+(\.[0-9]+)*(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$/u),
+  Schema.isPattern(/^[0-9]+(\.[0-9]+)*[a-z]?(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$/u),
 ).annotate({ identifier: "PlatformVersion" });
 
-/** The system labels the registry gives an instance from its `Hello`: its platform (`paper`, `velocity`) and that platform's version. */
+/**
+ * The system labels the registry gives an instance from its `Hello`: its platform (`paper`, `minestom`, `velocity`) and
+ * that platform's version.
+ */
 export const platformLabel = "minekube.com/platform";
 export const versionLabel = "minekube.com/version";
 

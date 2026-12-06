@@ -20,6 +20,8 @@ build/
 !/packages/paper-types/package.json
 /packages/velocity-types/*
 !/packages/velocity-types/package.json
+/packages/minestom-types/*
+!/packages/minestom-types/package.json
 /packages/minecraft-types/*
 !/packages/minecraft-types/package.json
 

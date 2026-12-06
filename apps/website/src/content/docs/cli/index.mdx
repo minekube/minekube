@@ -19,10 +19,10 @@ It keeps the dev servers, the Java it runs them on, your sessions and its downlo
 | --- | --- |
 | [`init`](#mk-init) | Create a standalone Effect project in a new directory: a game, a proxy bundle, or both. |
 | [`check`](#mk-check) | Run the project's Bun check script. |
-| [`types`](#mk-types) | Generate the project's platform types for the versions its vite.config.ts names (paper.version, velocity.version), with the APIs of other plugins it names (plugins), into types/, without a server: from that build's jars, downloaded from PaperMC once, with the generator the runtimes use. Kept in the Minekube home for every project. mk dev runs it first. |
-| [`dev`](#mk-dev) | Generate the project's platform types as mk types does, then build the bundles vite.config.ts names, install each where its platform runs on this machine (Paper bundles on the dev server, Velocity bundles on the dev proxy, client bundles in the daemon's clients), and again on every save of a file they import, as vite dev does. The runtimes swap them in, players connected. |
+| [`types`](#mk-types) | Generate the project's platform types for the versions its vite.config.ts names (paper.version, minestom.version, velocity.version), with the APIs of other plugins it names (plugins), into types/, without a server: from that build's jars, downloaded once from PaperMC (Minestom's from Maven Central), with the generator the runtimes use. Kept in the Minekube home for every project. mk dev runs it first. |
+| [`dev`](#mk-dev) | Generate the project's platform types as mk types does, then build the bundles vite.config.ts names, install each where its platform runs on this machine (Paper bundles on the dev server, Minestom bundles on the Minestom dev server, Velocity bundles on the dev proxy, client bundles in the daemon's clients), and again on every save of a file they import, as vite dev does. The runtimes swap them in, players connected. |
 | [`build`](#mk-build) | Build the bundles vite.config.ts names into dist/, with minekube.json naming each with its platform and SHA-256, as vite build does. mk deploy uploads what it holds. |
-| [`server`](#mk-server) | Set up and run the single local Paper dev server (or with --network, the dev network) with the Minekube runtimes and the Effect UI devtools. Started in a project folder, it runs the Paper (and Velocity) version the project's vite.config.ts names; else the one this CLI pins. |
+| [`server`](#mk-server) | Set up and run the single local dev server, Paper or Minestom (or with --network, the dev network), with the Minekube runtimes and the Effect UI devtools. Started in a project folder, it runs the Paper, Minestom (and Velocity) version the project's vite.config.ts names; else the one this CLI pins. |
 | [`daemon`](#mk-daemon) | Run the Minekube daemon: an HTTP API that starts Minecraft clients, installs their bundles and streams what happens in them. |
 | [`client`](#mk-client) | Run a Minecraft client with Fabric and the Minekube client runtime in the daemon (`mk daemon`); it joins the dev server as an offline player and its log and recordings stream here. |
 | [`share`](#mk-share) | Share a client's world stream on the relay, so a browser anywhere can watch it. Needs MINEKUBE_PUBLISH_KEY, the key the relay was deployed with. |
@@ -78,7 +78,7 @@ Run the project's Bun check script.
 minekube types [flags] [<root>]
 ```
 
-Generate the project's platform types for the versions its vite.config.ts names (paper.version, velocity.version), with the APIs of other plugins it names (plugins), into types/, without a server: from that build's jars, downloaded from PaperMC once, with the generator the runtimes use. Kept in the Minekube home for every project. mk dev runs it first.
+Generate the project's platform types for the versions its vite.config.ts names (paper.version, minestom.version, velocity.version), with the APIs of other plugins it names (plugins), into types/, without a server: from that build's jars, downloaded once from PaperMC (Minestom's from Maven Central), with the generator the runtimes use. Kept in the Minekube home for every project. mk dev runs it first.
 
 | Argument | Is |
 | --- | --- |
@@ -90,7 +90,7 @@ Generate the project's platform types for the versions its vite.config.ts names 
 minekube dev [flags] [<root>]
 ```
 
-Generate the project's platform types as mk types does, then build the bundles vite.config.ts names, install each where its platform runs on this machine (Paper bundles on the dev server, Velocity bundles on the dev proxy, client bundles in the daemon's clients), and again on every save of a file they import, as vite dev does. The runtimes swap them in, players connected.
+Generate the project's platform types as mk types does, then build the bundles vite.config.ts names, install each where its platform runs on this machine (Paper bundles on the dev server, Minestom bundles on the Minestom dev server, Velocity bundles on the dev proxy, client bundles in the daemon's clients), and again on every save of a file they import, as vite dev does. The runtimes swap them in, players connected.
 
 | Argument | Is |
 | --- | --- |
@@ -99,6 +99,7 @@ Generate the project's platform types as mk types does, then build the bundles v
 | Flag | Does |
 | --- | --- |
 | `--server <string>` | Server directory to install Paper bundles into. Defaults to the dev server, `server` in the Minekube home (~/.minekube, .dev in a Minekube checkout, or MINEKUBE_HOME; `server-N` in dev slot N, MINEKUBE_DEV_SLOT). |
+| `--minestom <string>` | Server directory to install Minestom bundles into. Defaults to the Minestom dev server, `minestom` in the Minekube home (`minestom-N` in dev slot N). |
 | `--proxy <string>` | Velocity directory to install Velocity bundles into. Defaults to the dev network's proxy (`mk server --network`), `network/velocity` in the Minekube home (`network-N/velocity` in dev slot N). |
 
 ## `mk build`
@@ -119,11 +120,12 @@ Build the bundles vite.config.ts names into dist/, with minekube.json naming eac
 minekube server [flags]
 ```
 
-Set up and run the single local Paper dev server (or with --network, the dev network) with the Minekube runtimes and the Effect UI devtools. Started in a project folder, it runs the Paper (and Velocity) version the project's vite.config.ts names; else the one this CLI pins.
+Set up and run the single local dev server, Paper or Minestom (or with --network, the dev network), with the Minekube runtimes and the Effect UI devtools. Started in a project folder, it runs the Paper, Minestom (and Velocity) version the project's vite.config.ts names; else the one this CLI pins.
 
 | Flag | Does |
 | --- | --- |
-| `--server <string>` | Server directory. Defaults to `server` in the Minekube home: ~/.minekube (MINEKUBE_HOME), or .dev in a Minekube checkout. |
+| `--server <string>` | Server directory. Defaults to `server` in the Minekube home (`minestom` for Minestom): ~/.minekube (MINEKUBE_HOME), or .dev in a Minekube checkout. |
+| `--platform <choice>` | The server to run: Paper, or Minestom with the Minekube runtime, on the same port (Minestom has no RCON). Defaults to minestom in a project whose bundles are all Minestom bundles, else paper. (choices: paper, minestom) |
 | `--java <string>` | Java executable. Defaults to the pinned Oracle GraalVM, downloaded once into the Minekube home (in a checkout: java from the PATH); GraalVM JIT-compiles game code. |
 | `--accept-eula` | Accept the Minecraft EULA (https://aka.ms/MinecraftEULA) for a new server. |
 | `--network` | Run the dev network in the Minekube home's network directory instead (from a Minekube checkout only, for now): players join the relay on port 25577, which passes them over iroh to Velocity with the Minekube plugin, in front of lobby (25580) and arena (25581), Paper servers that only accept players through it (modern forwarding). Everything listens on loopback only; the API runs in workerd (`mk api`). MINEKUBE_DEV_SLOT moves every port. |
@@ -417,7 +419,7 @@ Build the project as mk build does, upload what dist/ holds as a version of the 
 | `--message <string>` | Describes the version, up to 100 characters. Defaults to the subject of the project's last git commit. |
 | `--tag <string>` | Tags the version, up to 25 characters. Defaults to the project's git commit: 12 characters of its hash, and -dirty with uncommitted changes. |
 | `--api <string>` | The Minekube API's URL; or MINEKUBE_API. Defaults to the API vite.config.ts names, else the local one (mk api, in the dev slot MINEKUBE_DEV_SLOT names). |
-| `--strict-versions` | Refuse to deploy while a server the target picks runs another version of a bundle's platform than the bundle was built for (paper.version, velocity.version); without it mk only warns. Or strictVersions: true on the target. |
+| `--strict-versions` | Refuse to deploy while a server the target picks runs another version of a bundle's platform than the bundle was built for (paper.version, minestom.version, velocity.version); without it mk only warns. Or strictVersions: true on the target. |
 
 ## `mk versions`
 
@@ -475,7 +477,7 @@ Deploy a version uploaded before to a target: every server its selector picks sw
 | `--target <string>`, `-t` | The target in vite.config.ts; not needed when there is only one. |
 | `--root <string>` | The project: the directory with its vite.config.ts. The current one by default. |
 | `--api <string>` | The Minekube API's URL; or MINEKUBE_API. Defaults to the API vite.config.ts names, else the local one (mk api, in the dev slot MINEKUBE_DEV_SLOT names). |
-| `--strict-versions` | Refuse to deploy while a server the target picks runs another version of a bundle's platform than the bundle was built for (paper.version, velocity.version); without it mk only warns. Or strictVersions: true on the target. |
+| `--strict-versions` | Refuse to deploy while a server the target picks runs another version of a bundle's platform than the bundle was built for (paper.version, minestom.version, velocity.version); without it mk only warns. Or strictVersions: true on the target. |
 
 ## `mk deployments`
 
@@ -516,7 +518,7 @@ Point a target back at an earlier version: the one it ran before, or the one nam
 | `--target <string>`, `-t` | The target in vite.config.ts; not needed when there is only one. |
 | `--root <string>` | The project: the directory with its vite.config.ts. The current one by default. |
 | `--api <string>` | The Minekube API's URL; or MINEKUBE_API. Defaults to the API vite.config.ts names, else the local one (mk api, in the dev slot MINEKUBE_DEV_SLOT names). |
-| `--strict-versions` | Refuse to deploy while a server the target picks runs another version of a bundle's platform than the bundle was built for (paper.version, velocity.version); without it mk only warns. Or strictVersions: true on the target. |
+| `--strict-versions` | Refuse to deploy while a server the target picks runs another version of a bundle's platform than the bundle was built for (paper.version, minestom.version, velocity.version); without it mk only warns. Or strictVersions: true on the target. |
 
 ## `mk undeploy`
 

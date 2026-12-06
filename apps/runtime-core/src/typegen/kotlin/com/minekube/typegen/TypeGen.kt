@@ -81,7 +81,8 @@ private fun implementableInterfaces(classes: List<Class<*>>, loader: ClassLoader
 /**
  * The classes a listener can be registered for, by the platform the jars are: Bukkit's events (Paper) are the
  * classes below `Event` with a `getHandlerList`, Velocity's are the classes of its event packages (Velocity
- * dispatches any object, and its own events have no common base). Other APIs (the Minecraft client) have none.
+ * dispatches any object, and its own events have no common base), Minestom's are the concrete classes that implement
+ * its `Event` (an `EventNode` calls a listener for the exact class it names). Other APIs (the Minecraft client) have none.
  */
 private fun registrableEvents(loader: ClassLoader): (Class<*>) -> Boolean {
     fun find(name: String) = runCatching { Class.forName(name, false, loader) }.getOrNull()
@@ -95,6 +96,8 @@ private fun registrableEvents(loader: ClassLoader): (Class<*>) -> Boolean {
     }
     val velocity = find("com.velocitypowered.api.event.EventManager")
     if (velocity != null) return { type -> type.packageName.startsWith(velocity.packageName + ".") && type.enclosingClass == null }
+    val minestom = find("net.minestom.server.event.Event")
+    if (minestom != null) return { type -> minestom.isAssignableFrom(type) && !type.isInterface && !Modifier.isAbstract(type.modifiers) }
     return { false }
 }
 

@@ -11,26 +11,27 @@ import { dual } from "effect/Function";
 import { localApi } from "./DevSlot.ts";
 
 /**
- * Which runtime runs a bundle: `paper` (a game on a Paper server), `velocity` (a proxy bundle on a Velocity proxy)
- * or `client` (a bundle in the Minekube client runtime, which `mk dev` installs into the daemon's clients and
- * `mk deploy` never uploads: networks run server bundles only).
+ * Which runtime runs a bundle: `paper` (a game on a Paper server), `minestom` (a game on a Minestom server),
+ * `velocity` (a proxy bundle on a Velocity proxy) or `client` (a bundle in the Minekube client runtime, which
+ * `mk dev` installs into the daemon's clients and `mk deploy` never uploads: networks run server bundles only).
  */
-export const Platform = Schema.Literals(["paper", "velocity", "client"]);
+export const Platform = Schema.Literals(["paper", "minestom", "velocity", "client"]);
 export type Platform = typeof Platform.Type;
 
 /** The platforms a network's servers run; `client` bundles stay on the developer's machine. */
-export const deployable = (platform: Platform): platform is "paper" | "velocity" => platform !== "client";
+export const deployable = (platform: Platform): platform is "paper" | "minestom" | "velocity" => platform !== "client";
 
 /** The module every bundle of a platform starts with: the Web globals its runtime lacks, then its SDK's setup. */
 export const preludes: { readonly [P in Platform]: string } = {
   paper: "@minekube/paper/prelude",
+  minestom: "@minekube/minestom/prelude",
   velocity: "@minekube/velocity/prelude",
   client: "@minekube/client/prelude",
 };
 
 export const Bundle = Schema.Struct({
   platform: Platform,
-  /** The module whose default export is the bundle (`Paper.make`, `Velocity.make`, `Client.make`), from the project root. */
+  /** The module whose default export is the bundle (`Paper.make`, `Minestom.make`, `Velocity.make`, `Client.make`), from the project root. */
   entry: Schema.String.check(Schema.isMinLength(1)),
 }).annotate({ identifier: "Bundle" });
 export type Bundle = typeof Bundle.Type;
@@ -140,13 +141,6 @@ const Routes = Schema.Record(Schema.String, Selector).check(Schema.makeFilter((r
 }));
 
 /**
- * The version of a platform a project's bundles are built for, as PaperMC names it: Paper's Minecraft version
- * (`26.3`, `1.21.8`) or Velocity's (`4.3.1`), and a build of it if the project pins one. Like Cloudflare's
- * `compatibility_date`: `mk` generates the project's types from that version's API jars, the dev server runs it,
- * `dist/minekube.json` records it with each bundle, and `mk deploy` warns about servers that run another. Without a
- * build, the newest stable build of the version.
- */
-/**
  * A Maven artifact as `group:artifact:version`, such as `net.luckperms:api:5.5`. Each part starts with a letter or digit,
  * so none of them leaves the folder it names in a repository or in the Minekube home.
  */
@@ -166,6 +160,14 @@ export const PluginApi = Schema.Union([
 ]).annotate({ identifier: "PluginApi" });
 export type PluginApi = typeof PluginApi.Type;
 
+/**
+ * The version of a platform a project's bundles are built for, as the platform names it: Paper's Minecraft version
+ * (`26.3`, `1.21.8`) or Velocity's (`4.3.1`), as PaperMC does, with a build of it if the project pins one; Minestom's
+ * release on Maven Central (`2026.12.05a-26.2`), which has no builds. Like Cloudflare's `compatibility_date`: `mk`
+ * generates the project's types from that version's API jars, the dev server runs it, `dist/minekube.json` records it
+ * with each bundle, and `mk deploy` warns about servers that run another. Without a build, the newest stable build of
+ * the version.
+ */
 export const PlatformRelease = Schema.Struct({
   version: PlatformVersion,
   build: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
@@ -178,7 +180,7 @@ export type PlatformRelease = typeof PlatformRelease.Type;
 export const mavenOf = (plugin: PluginApi) => (typeof plugin === "string" ? plugin : plugin.maven);
 
 /** The platforms a project names a version for: those a network's servers run. */
-export const versioned = ["paper", "velocity"] as const;
+export const versioned = ["paper", "minestom", "velocity"] as const;
 export type Versioned = typeof versioned[number];
 
 /** `26.3` or `26.3 build 273`, as `mk` prints a release. */
@@ -186,7 +188,10 @@ export const describeRelease = ({ version, build, plugins }: PlatformRelease) =>
   `${build === undefined ? version : `${version} build ${build}`}${plugins === undefined || plugins.length === 0 ? "" : ` with ${Array.join(Array.map(plugins, mavenOf), ", ")}`}`;
 
 /** The platforms' names as people write them. */
-export const platformNames: { readonly [P in Platform]: string } = { paper: "Paper", velocity: "Velocity", client: "the client" };
+export const platformNames: { readonly [P in Platform]: string } = { paper: "Paper", minestom: "Minestom", velocity: "Velocity", client: "the client" };
+
+/** A version of each platform, as the messages that ask for one show it. */
+export const exampleVersions: { readonly [P in Versioned]: string } = { paper: "26.3", minestom: "2026.12.05a-26.2", velocity: "4.3.1" };
 
 /** The network's own configuration, for the project that holds its proxy bundles. */
 export const NetworkConfig = Schema.Struct({
@@ -202,6 +207,11 @@ export const Config = Schema.Struct({
   bundles: Bundles,
   /** Required with a `paper` bundle: the Paper version its bundles are built for, such as `{ version: "26.3" }`. */
   paper: Schema.optionalKey(PlatformRelease),
+  /**
+   * Required with a `minestom` bundle: the Minestom release its bundles are built for, as Maven Central names it, such
+   * as `{ version: "2026.12.05a-26.2" }`.
+   */
+  minestom: Schema.optionalKey(PlatformRelease),
   /** Required with a `velocity` bundle: the Velocity version its bundles are built for, such as `{ version: "4.3.1" }`. */
   velocity: Schema.optionalKey(PlatformRelease),
   /**
@@ -218,14 +228,16 @@ export const Config = Schema.Struct({
     return Option.isNone(invalid) || `${invalid.value} is no target name: lowercase letters, digits, - and _`;
   }))),
 }).check(Schema.makeFilter((config) => {
+  // Maven Central has one jar per Minestom release, and a Minestom server is one program, without plugins beside it.
+  if (config.minestom?.build !== undefined) return `minestom.build: a Minestom release has no builds; name it as its version, such as minestom: { version: "${exampleVersions.minestom}" }`;
+  if (config.minestom?.plugins !== undefined) return "minestom.plugins: a Minestom server runs no plugins whose APIs to type";
   // A platform's version belongs to the project, not to each bundle: its bundles share the types in types/<platform>,
   // the one dev server, and the servers a version is deployed to.
   for (const platform of versioned) {
     if (config[platform] !== undefined) continue;
     const bundles = Array.filter(Record.toEntries(config.bundles), ([, bundle]) => bundle.platform === platform);
     if (bundles.length === 0) continue;
-    const example = platform === "paper" ? "26.3" : "4.3.1";
-    return `${Array.join(Array.map(bundles, ([name]) => name), ", ")} run${bundles.length === 1 ? "s" : ""} on ${platformNames[platform]}: name the version the project is built for, such as ${platform}: { version: "${example}" }`;
+    return `${Array.join(Array.map(bundles, ([name]) => name), ", ")} run${bundles.length === 1 ? "s" : ""} on ${platformNames[platform]}: name the version the project is built for, such as ${platform}: { version: "${exampleVersions[platform]}" }`;
   }
   return true;
 })).annotate({ identifier: "Config" });

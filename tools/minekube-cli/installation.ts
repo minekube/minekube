@@ -21,6 +21,8 @@ export const Versions = Schema.Struct({
   /** Oracle GraalVM, as `mise.toml` pins it for the checkout. */
   graalvm: Schema.String,
   paper: Pinned,
+  /** Minestom's release on Maven Central, which has no builds. */
+  minestom: Schema.String,
   velocity: Pinned,
   minecraft: Schema.String,
   fabricLoader: Schema.String,
@@ -91,6 +93,7 @@ export const checkoutVersions = Effect.fn("checkoutVersions")(function* (root: s
   const path = yield* Path.Path;
   const paper = yield* gradleProperties("paper-runtime", ["paperVersion", "paperBuild"]);
   const velocity = yield* gradleProperties("velocity-runtime", ["velocityVersion", "velocityBuild"]);
+  const minestom = yield* gradleProperties("minestom-runtime", ["minestomVersion"]);
   const client = yield* gradleProperties("fabric-runtime", ["minecraftVersion", "fabricLoaderVersion"]);
   const mise = yield* fs.readFileString(path.join(root, "mise.toml"));
   const graalvm = /^java = "oracle-graalvm-(.+)"$/m.exec(mise)?.[1];
@@ -98,6 +101,7 @@ export const checkoutVersions = Effect.fn("checkoutVersions")(function* (root: s
   return {
     graalvm,
     paper: { version: paper.paperVersion, build: paper.paperBuild },
+    minestom: minestom.minestomVersion,
     velocity: { version: velocity.velocityVersion, build: velocity.velocityBuild },
     minecraft: client.minecraftVersion,
     fabricLoader: client.fabricLoaderVersion,
@@ -184,6 +188,7 @@ export const releaseFile = Effect.fn("releaseFile")(function* (manifest: Manifes
 export const sdkPackages: ReadonlyArray<{ readonly name: string; readonly directory: string; readonly tarball: string; readonly part?: "game" | "proxy" }> = [
   { name: "@minekube/runtime", directory: "packages/runtime", tarball: "minekube-runtime.tgz" },
   { name: "@minekube/paper", directory: "packages/paper", tarball: "minekube-paper.tgz", part: "game" },
+  { name: "@minekube/minestom", directory: "packages/minestom", tarball: "minekube-minestom.tgz" },
   { name: "@minekube/velocity", directory: "packages/velocity", tarball: "minekube-velocity.tgz", part: "proxy" },
   { name: "@minekube/network", directory: "packages/network", tarball: "minekube-network.tgz" },
   { name: "@minekube/vite", directory: "packages/vite", tarball: "minekube-vite.tgz" },
@@ -196,6 +201,7 @@ export const sdkPackages: ReadonlyArray<{ readonly name: string; readonly direct
 export const runtimes = {
   "paper-runtime": { project: "paper-runtime", jar: "minekube-paper-runtime.jar", task: "jar" },
   "velocity-runtime": { project: "velocity-runtime", jar: "minekube-velocity-runtime.jar", task: "jar" },
+  "minestom-runtime": { project: "minestom-runtime", jar: "minekube-minestom-runtime.jar", task: "jar" },
   "fabric-runtime": { project: "fabric-runtime", jar: "minekube-fabric-runtime.jar", task: "build" },
   typegen: { project: "paper-runtime", jar: "minekube-typegen.jar", task: "typegenJar" },
 } as const;

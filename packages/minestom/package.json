@@ -1,0 +1,23 @@
+{
+  "name": "@minekube/minestom",
+  "version": "0.1.0",
+  "license": "MIT",
+  "private": true,
+  "description": "The Minekube SDK for Minestom: games in Effect TypeScript against Minestom's own API, hot-swapped on a running server. Works with any Minestom version; the game picks it through its @minekube/minestom-types dependency.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./prelude": "./src/prelude.ts",
+    "./testing": "./src/testing.ts"
+  },
+  "dependencies": {
+    "@minekube/runtime": "workspace:*",
+    "effect": "catalog:"
+  },
+  "peerDependencies": {
+    "@minekube/minestom-types": "*"
+  },
+  "devDependencies": {
+    "@minekube/minestom-types": "workspace:*"
+  }
+}

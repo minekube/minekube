@@ -38,6 +38,8 @@ jobs:
         working-directory: apps/fabric-runtime
       - run: ./gradlew jar test generateTypes
         working-directory: apps/velocity-runtime
+      - run: ./gradlew jar test generateTypes
+        working-directory: apps/minestom-runtime
       # The website's content collection types (apps/website/.astro), which its pages and plugins are checked against.
       - run: bun run --cwd apps/website sync
       - run: bun run check
@@ -53,7 +55,7 @@ jobs:
           cd "$RUNNER_TEMP/both" && bun run check && bun test
       - run: bun packages/network/scripts/registry-schema.ts
       - run: bun tools/minekube-cli/reference.ts
-      - run: git diff --exit-code packages/connect-wire/registry.schema.json apps/website/src/content/docs/cli/index.mdx apps/paper-runtime/src/main/resources apps/fabric-runtime/src/main/resources apps/velocity-runtime/src/main/resources
+      - run: git diff --exit-code packages/connect-wire/registry.schema.json apps/website/src/content/docs/cli/index.mdx apps/paper-runtime/src/main/resources apps/fabric-runtime/src/main/resources apps/velocity-runtime/src/main/resources apps/minestom-runtime/src/main/resources
       - run: bun run build
       # The website's own checks against the site the build just wrote: docs contracts, links and anchors through the
       # Worker's routing, the search crawler's records, and the changelog layout in Chrome.
@@ -118,9 +120,9 @@ jobs:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
       - run: bun tools/minekube-cli/release.ts dist --natives "$RUNNER_TEMP/natives" ${{ github.event_name == 'push' && '--dist https://github.com/minekube/minekube/releases/download' || '' }}
-      - name: Every platform is in both jars
+      - name: Every platform is in the server runtimes' jars
         run: |
-          for jar in dist/*/minekube-paper-runtime.jar dist/*/minekube-velocity-runtime.jar; do
+          for jar in dist/*/minekube-paper-runtime.jar dist/*/minekube-velocity-runtime.jar dist/*/minekube-minestom-runtime.jar; do
             for native in linux-x86_64/libminekube_connector.so linux-aarch64/libminekube_connector.so macos-aarch64/libminekube_connector.dylib \
               macos-x86_64/libminekube_connector.dylib windows-x86_64/minekube_connector.dll; do
               unzip -l "$jar" "natives/$native" > /dev/null || { echo "$jar lacks natives/$native"; exit 1; }
@@ -170,7 +172,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # By digest only; the next job puts both platforms under one tag.
+      # By digest only; `image-publish` puts both platforms under one tag.
       - id: build
         uses: docker/build-push-action@v7.4.0
         with:
@@ -192,18 +194,88 @@ jobs:
           path: ${{ runner.temp }}/digests/*
           retention-days: 1
 
-  paper-image-publish:
-    needs: paper-image
+  # Minestom with the Minekube runtime as a container image, ghcr.io/minekube/minekube-minestom
+  # (apps/minestom-runtime/Dockerfile): this distribution's runtime jar and the Minestom release and libraries
+  # `gradle.properties` pins at this commit (Gradle's `serverLibraries`, the same release the manifest names), on the
+  # GraalVM the manifest pins, as `paper-image` does.
+  minestom-image:
+    if: github.event_name == 'push'
+    needs: distribution
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - { platform: linux/arm64, runner: ubuntu-24.04-arm, arch: arm64 }
+          - { platform: linux/amd64, runner: ubuntu-latest, arch: amd64 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: distribution
+          path: ${{ runner.temp }}/dist
+      - uses: actions/setup-java@v5
+        with:
+          distribution: graalvm
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@v6.4.1
+      - id: context
+        name: The runtime jar, and the pinned Minestom with its libraries from Maven Central
+        run: |
+          mkdir -p "$RUNNER_TEMP/image"
+          ./gradlew -q serverLibraries
+          cp -R build/minestom "$RUNNER_TEMP/image/minestom"
+          cd "$RUNNER_TEMP/dist"/*/
+          test "$(jq -r .versions.minestom manifest.json)" = "$(sed -n 's/^minestomVersion=//p' "$GITHUB_WORKSPACE/apps/minestom-runtime/gradle.properties")"
+          cp minekube-minestom-runtime.jar "$RUNNER_TEMP/image/"
+          echo "graalvm=$(jq -r .versions.graalvm manifest.json)" >> "$GITHUB_OUTPUT"
+        working-directory: apps/minestom-runtime
+      - uses: docker/setup-buildx-action@v4.4.1
+      - uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # By digest only; `image-publish` puts both platforms under one tag.
+      - id: build
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: ${{ runner.temp }}/image
+          file: apps/minestom-runtime/Dockerfile
+          platforms: ${{ matrix.platform }}
+          build-args: GRAALVM=${{ steps.context.outputs.graalvm }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=MIT
+          outputs: type=image,name=ghcr.io/minekube/minekube-minestom,push-by-digest=true,name-canonical=true,push=true
+      - run: mkdir -p "$RUNNER_TEMP/digests" && touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: minestom-digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          retention-days: 1
+
+  # Each image's platforms under one tag: `main` and the commit.
+  image-publish:
+    needs: [paper-image, minestom-image]
+    strategy:
+      matrix:
+        image: [paper, minestom]
     permissions:
       contents: read
       packages: write
     runs-on: ubuntu-latest
     env:
-      IMAGE: ghcr.io/minekube/minekube-paper
+      IMAGE: ghcr.io/minekube/minekube-${{ matrix.image }}
     steps:
       - uses: actions/download-artifact@v8
         with:
-          pattern: paper-digest-*
+          pattern: ${{ matrix.image }}-digest-*
           merge-multiple: true
           path: ${{ runner.temp }}/digests
       - uses: docker/setup-buildx-action@v4.4.1

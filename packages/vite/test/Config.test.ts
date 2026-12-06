@@ -68,6 +68,19 @@ describe("the configuration", () => {
       }
     })));
 
+  it("names Minestom by its release on Maven Central, which has no builds and runs no plugins", () =>
+    check(Effect.gen(function* () {
+      const flat = { platform: "minestom", entry: "minestom/game.ts" } as const;
+      const missing = yield* problems({ bundles: { flat } });
+      expect(missing).toBe("minekube() in vite.config.ts: flat runs on Minestom: name the version the project is built for, such as minestom: { version: \"2026.12.05a-26.2\" }");
+      const config = yield* Effect.orDie(decodeConfig({ bundles: { flat }, minestom: { version: "2026.12.05a-26.2" } }));
+      expect(releaseOf(config, "minestom")).toEqual({ version: "2026.12.05a-26.2" });
+      const built = yield* problems({ bundles: { flat }, minestom: { version: "2026.12.05a-26.2", build: 3 } });
+      expect(built).toContain("minestom.build: a Minestom release has no builds");
+      const plugins = yield* problems({ bundles: { flat }, minestom: { version: "2026.12.05a-26.2", plugins: ["net.luckperms:api:5.5"] } });
+      expect(plugins).toContain("minestom.plugins: a Minestom server runs no plugins");
+    })));
+
   it("takes the APIs of other plugins as Maven artifacts, and nothing that leaves its folder", () =>
     check(Effect.gen(function* () {
       const plugins = ["net.luckperms:api:5.5", { maven: "me.clip:placeholderapi:2.11.6", repository: "https://repo.extendedclip.com/releases" }];
@@ -97,7 +110,7 @@ describe("the configuration", () => {
       const said106 = yield* problems({ bundles: { arena: { platform: "papr", entry: "" } }, targets: { prod: { network: "play", selecter: "*" } } });
       expect(said106).toBe(
         Array.join([
-          "minekube() in vite.config.ts: bundles.arena.platform: Expected \"paper\" | \"velocity\" | \"client\"",
+          "minekube() in vite.config.ts: bundles.arena.platform: Expected \"paper\" | \"minestom\" | \"velocity\" | \"client\"",
           "bundles.arena.entry: Expected a value with a length of at least 1",
           "targets.prod.selecter: Expected no excess property",
           "targets.prod.selector: Missing key",

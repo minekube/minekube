@@ -36,7 +36,7 @@ const templateFiles: { readonly [P in Part | "project"]: ReadonlyArray<string> }
  * The platform of each part and its types, `file:./types/<platform>`: no package ships them. `mk` generates them for
  * the version the project names (`mk types`).
  */
-const partTypes: { readonly [P in Part]: { readonly name: string; readonly platform: Versioned } } = {
+const partTypes: { readonly [P in Part]: { readonly name: string; readonly platform: "paper" | "velocity" } } = {
   game: { name: "@minekube/paper-types", platform: "paper" },
   proxy: { name: "@minekube/velocity-types", platform: "velocity" },
 };
@@ -173,7 +173,7 @@ const init = Command.make("init", {
     }
     yield* fs.writeFileString(manifestFile, manifest);
     // Each platform's version named explicitly, the newest stable one unless given, so an update is a deliberate edit.
-    const given: Record<Versioned, Option.Option<string>> = { paper, velocity };
+    const given: Record<"paper" | "velocity", Option.Option<string>> = { paper, velocity };
     const named = yield* Effect.forEach(parts, (part) => {
       const { platform } = partTypes[part];
       const version = given[platform];

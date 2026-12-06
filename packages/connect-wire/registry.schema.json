@@ -36,6 +36,7 @@
       "type": "string",
       "enum": [
         "paper",
+        "minestom",
         "velocity"
       ]
     },
@@ -344,7 +345,7 @@
     "PlatformVersion": {
       "type": "string",
       "maxLength": 64,
-      "pattern": "^[0-9]+(\\.[0-9]+)*(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$"
+      "pattern": "^[0-9]+(\\.[0-9]+)*[a-z]?(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$"
     },
     "RelayInfo": {
       "type": "object",

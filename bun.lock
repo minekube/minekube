@@ -38,6 +38,17 @@
         "vite": "catalog:",
       },
     },
+    "apps/minestom-runtime": {
+      "name": "@minekube/minestom-runtime",
+      "devDependencies": {
+        "@effect/platform-bun": "catalog:",
+        "@minekube/cli": "workspace:*",
+        "@minekube/minestom": "workspace:*",
+        "@minekube/minestom-types": "workspace:*",
+        "@minekube/vite": "workspace:*",
+        "effect": "catalog:",
+      },
+    },
     "apps/paper-runtime": {
       "name": "@minekube/paper-runtime",
       "devDependencies": {
@@ -210,6 +221,27 @@
     "packages/minecraft-types": {
       "name": "@minekube/minecraft-types",
       "version": "26.3.0",
+      "dependencies": {
+        "effect": "catalog:",
+      },
+    },
+    "packages/minestom": {
+      "name": "@minekube/minestom",
+      "version": "0.1.0",
+      "dependencies": {
+        "@minekube/runtime": "workspace:*",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@minekube/minestom-types": "workspace:*",
+      },
+      "peerDependencies": {
+        "@minekube/minestom-types": "*",
+      },
+    },
+    "packages/minestom-types": {
+      "name": "@minekube/minestom-types",
+      "version": "2026.12.5",
       "dependencies": {
         "effect": "catalog:",
       },
@@ -768,6 +800,12 @@
     "@minekube/hub": ["@minekube/hub@workspace:apps/hub"],
 
     "@minekube/minecraft-types": ["@minekube/minecraft-types@workspace:packages/minecraft-types"],
+
+    "@minekube/minestom": ["@minekube/minestom@workspace:packages/minestom"],
+
+    "@minekube/minestom-runtime": ["@minekube/minestom-runtime@workspace:apps/minestom-runtime"],
+
+    "@minekube/minestom-types": ["@minekube/minestom-types@workspace:packages/minestom-types"],
 
     "@minekube/network": ["@minekube/network@workspace:packages/network"],
 

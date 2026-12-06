@@ -145,7 +145,7 @@ const built = Effect.fn("built")(function* (root: string) {
 const strictFlag = Flag.Boolean("strict-versions").pipe(
   Flag.withDefault(false),
   Flag.withDescription(
-    "Refuse to deploy while a server the target picks runs another version of a bundle's platform than the bundle was built for (paper.version, velocity.version); " +
+    "Refuse to deploy while a server the target picks runs another version of a bundle's platform than the bundle was built for (paper.version, minestom.version, velocity.version); " +
       "without it mk only warns. Or strictVersions: true on the target.",
   ),
 );

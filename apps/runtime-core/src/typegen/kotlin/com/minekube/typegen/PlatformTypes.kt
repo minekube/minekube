@@ -22,7 +22,10 @@ object PlatformTypes {
         fun includes(name: String) = packages.isEmpty() || packages.any(name::startsWith)
     }
 
-    /** The platforms by name: Paper's API jars among the server's libraries, and the API packages of Velocity's one jar. */
+    /**
+     * The platforms by name: Paper's API jars among the server's libraries, the API packages of Velocity's one jar, and
+     * Minestom with Adventure among the libraries a Minestom server loads (Minestom is a library: all of it is API).
+     */
     val platforms = mapOf(
         "paper" to Selection("paper.d.ts", Regex("^(paper-api|adventure-[a-z-]+|examination-api|brigadier|joml)-.*\\.jar$"), emptyList()),
         "velocity" to Selection(
@@ -30,13 +33,15 @@ object PlatformTypes {
             Regex("^velocity-.*\\.jar$"),
             listOf("com.velocitypowered.api.", "com.mojang.brigadier.", "net.kyori.adventure.", "net.kyori.examination."),
         ),
+        "minestom" to Selection("minestom.d.ts", Regex("^(minestom|adventure-[a-z-]+)-[0-9].*\\.jar$"), emptyList()),
     )
 
     /**
      * Generates a platform's types without its server: `<platform> <directory> <jar>... [--plugin <jar>]...`, the jars
-     * being everything the platform loads (for Paper the libraries its server jar carries, for Velocity its jar).
-     * Scans those the platform's [Selection] names, and every class of each `--plugin` jar (the API another plugin on
-     * the server publishes), loads them with the others, and writes into `directory` as a runtime does.
+     * being everything the platform loads (for Paper the libraries its server jar carries, for Velocity its jar, for
+     * Minestom its jar and its libraries). Scans those the platform's [Selection] names, and every class of each
+     * `--plugin` jar (the API another plugin on the server publishes), loads them with the others, and writes into
+     * `directory` as a runtime does.
      */
     @JvmStatic
     fun main(args: Array<String>) {

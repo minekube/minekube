@@ -1,0 +1,157 @@
+package com.minekube.minestom
+
+import com.minekube.minestom.connector.MinestomConnector
+import com.minekube.runtime.Bundles
+import com.minekube.runtime.Platform
+import com.minekube.typegen.PlatformTypes
+import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.format.NamedTextColor
+import net.minestom.server.Auth
+import net.minestom.server.Git
+import net.minestom.server.MinecraftServer
+import net.minestom.server.event.Event
+import net.minestom.server.event.EventNode
+import net.minestom.server.event.player.AsyncPlayerConfigurationEvent
+import java.net.InetSocketAddress
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.Properties
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.logging.Logger
+
+/**
+ * The Minekube runtime on Minestom, the server's main program (started by `Launcher`). It hosts game bundles: each
+ * `minekube/bundles/<id>.js` is one bundle with its own JS context, swapped on change and removed on delete, as on
+ * Paper. Everything else is the game's: Minestom has no worlds of its own, and the runtime makes none; a bundle creates
+ * its `Instance`s and puts players in one (`AsyncPlayerConfigurationEvent.setSpawningInstance`).
+ *
+ * Minestom calls into the server's code from many threads (each instance ticks on its own, each player is read on a
+ * virtual thread of its own). Bundles run on one thread of their own, the runtime's (`Minekube Bundles`), as on
+ * Velocity: events wait for their handlers there, and every JS function or object Minestom was handed is brought there
+ * by the runtime core's `Callbacks`.
+ *
+ * Where it listens and how players log in is in `server.properties`, with vanilla's keys: `server-ip`, `server-port`,
+ * `online-mode`, and `velocity-secret` for a server only the network's Velocity may reach (modern forwarding). With a
+ * `minekube/connector.json`, the server is also reachable through Minekube's relays (the connector).
+ */
+class Minekube private constructor(internal val dataDirectory: Path) : Platform<MinestomHost>, AutoCloseable {
+    internal val logger: Logger = Logger.getLogger("Minekube")
+    private lateinit var thread: Thread
+    internal val executor = ScheduledThreadPoolExecutor(1) { task ->
+        Thread(task, "Minekube Bundles").also {
+            it.isDaemon = true
+            thread = it
+        }
+    }.apply { removeOnCancelPolicy = true }
+    private val bundles = Bundles(this, dataDirectory.resolve("bundles"))
+
+    override val bundleClassLoader: ClassLoader get() = javaClass.classLoader
+
+    init {
+        writeTypes()
+        MinecraftServer.getGlobalEventHandler().addChild(unplaced())
+        executor.scheduleWithFixedDelay({
+            try {
+                bundles.sync()
+            } catch (failure: Exception) {
+                logger.warning("Syncing ${bundles.directory} failed: $failure")
+            }
+        }, 0, 250, TimeUnit.MILLISECONDS)
+        logger.info("Watching ${bundles.directory} for game bundles (JS engine: ${bundles.engine.implementationName})")
+    }
+
+    /**
+     * Minestom fails a player's login with an exception when no listener gave them an `Instance` to spawn in. After
+     * every bundle's listeners, this turns that into a kick with a message, and a log line that says what a game must
+     * do: the one thing the runtime does about worlds, since it makes none of its own.
+     */
+    private fun unplaced(): EventNode<Event> = EventNode.all("minekube:unplaced").setPriority(Int.MAX_VALUE).addListener(AsyncPlayerConfigurationEvent::class.java) { event ->
+        if (event.spawningInstance != null || !event.player.isOnline) return@addListener
+        logger.warning(
+            "${event.player.username} has no instance to spawn in: no bundle called setSpawningInstance in " +
+                "AsyncPlayerConfigurationEvent. A Minestom game creates its own Instance and puts players in it; disconnecting them.",
+        )
+        event.player.kick(Component.text("This server has no world for you: no game on it gave you one to join."))
+    }
+
+    /**
+     * The types of Minestom as this server has it, in `types`: from Minestom's and Adventure's jars on the class path,
+     * the ones `mk` generates a project's types from for the same Minestom version (`PlatformTypes.platforms`).
+     */
+    private fun writeTypes() {
+        val minestom = PlatformTypes.platforms.getValue("minestom")
+        val jars = PlatformTypes.classPath(javaClass.classLoader).filter(minestom::scans)
+        if (jars.isEmpty()) return logger.warning("Found no Minestom jars on the class path; no types for this server.")
+        try {
+            val directory = dataDirectory.resolve("types")
+            val took = PlatformTypes.write(directory, minestom.declarations, jars, minestom::includes, javaClass.classLoader)
+            if (took != null) logger.info("Wrote the types of Minestom ${Git.version()} to $directory in $took ms")
+        } catch (failure: Exception) {
+            logger.warning("Writing the server's types failed: $failure")
+        }
+    }
+
+    override fun isBundleThread(): Boolean = ::thread.isInitialized && Thread.currentThread() === thread
+
+    override fun runOnBundleThread(task: () -> Unit) {
+        try {
+            executor.execute(task)
+        } catch (_: RejectedExecutionException) {
+            // Shut down: the bundles are gone.
+        }
+    }
+
+    /**
+     * Minestom goes on with what the server's code did as soon as it returns: a chunk is whole once its `Generator`
+     * returned, a command ran once its executor did. So a JS function it calls from its threads holds that thread
+     * until it ran here, up to a second.
+     */
+    override val waitsForCallbacks: Boolean get() = true
+
+    override fun host(id: String) = MinestomHost(this, id)
+
+    override fun notify(message: String, failure: Boolean) {
+        if (failure) logger.warning(message) else logger.info(message)
+        val text = Component.text("[games] ", NamedTextColor.DARK_AQUA)
+            .append(Component.text(message, if (failure) NamedTextColor.RED else NamedTextColor.GREEN))
+        // Minestom's operators: the permission level a game gives a player, 2 and up as vanilla's.
+        MinecraftServer.getConnectionManager().onlinePlayers.filter { it.permissionLevel >= 2 }.forEach { it.sendMessage(text) }
+    }
+
+    override fun close() {
+        try {
+            executor.submit { bundles.close() }.get(5, TimeUnit.SECONDS)
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    companion object {
+        @JvmStatic
+        fun main(args: Array<String>) {
+            val settings = Properties()
+            val file = Path.of("server.properties")
+            if (Files.exists(file)) Files.newBufferedReader(file).use(settings::load)
+            val logger = Logger.getLogger("Minekube")
+            val secret = settings.getProperty("velocity-secret").orEmpty()
+            val auth = when {
+                secret.isNotEmpty() -> Auth.Velocity(secret)
+                settings.getProperty("online-mode", "true").toBoolean() -> Auth.Online()
+                else -> Auth.Offline()
+            }
+            val server = MinecraftServer.init(auth)
+            val runtime = Minekube(Files.createDirectories(Path.of("minekube")).toAbsolutePath())
+            val host = settings.getProperty("server-ip").orEmpty().ifEmpty { "0.0.0.0" }
+            val port = settings.getProperty("server-port", "25565").toInt()
+            server.start(InetSocketAddress(host, port))
+            logger.info("Minestom ${Git.version()} (Minecraft ${MinecraftServer.VERSION_NAME}) listens on $host:$port, ${auth.javaClass.simpleName.lowercase()} mode")
+            val connector = MinestomConnector.startIfConfigured(runtime.dataDirectory, logger)
+            MinecraftServer.getSchedulerManager().buildShutdownTask {
+                connector?.close()
+                runtime.close()
+            }
+        }
+    }
+}

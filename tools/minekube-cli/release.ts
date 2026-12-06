@@ -77,7 +77,7 @@ const release = Command.make("release", {
     const nativesArgs = Option.match(natives, { onNone: () => [], onSome: (dir) => [`-PconnectorNatives=${path.resolve(dir)}`] });
     for (const runtime of Record.keys(runtimes)) {
       // The connector's natives go into the server runtimes only.
-      const jar = yield* buildRuntime(root, runtime, runtime === "paper-runtime" || runtime === "velocity-runtime" ? nativesArgs : []);
+      const jar = yield* buildRuntime(root, runtime, runtime === "typegen" || runtime === "fabric-runtime" ? [] : nativesArgs);
       yield* fs.copyFile(jar, path.join(directory, runtimes[runtime].jar));
       yield* add(runtimes[runtime].jar);
     }

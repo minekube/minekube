@@ -25,6 +25,7 @@ import {
   releaseOf,
   releases,
   supportedForDev,
+  type Versioned,
 } from "./Config.ts";
 import { type DevServers, installBundle, readRelease, satisfies, typesFolder, typesFor } from "./Install.ts";
 import * as Manifest from "./Manifest.ts";
@@ -299,6 +300,13 @@ const installBuilt = (servers: DevServers) => (built: Built) =>
     yield* Console.log(`${built.name} (${built.platform}): installed ${size} in ${built.duration} ms (${Array.join(files, ", ")})`);
   }).pipe(Effect.catch((error) => Console.error(`${built.name}: install failed: ${error.message}`)));
 
+/** The dev server a platform's bundles run on: its directory, as people call it, and the command that starts it. */
+const devServerOf: { readonly [P in Versioned]: { readonly directory: "server" | "minestom" | "proxy"; readonly name: string; readonly command: string } } = {
+  paper: { directory: "server", name: "server", command: "mk server" },
+  minestom: { directory: "minestom", name: "Minestom server", command: "mk server" },
+  velocity: { directory: "proxy", name: "proxy", command: "mk server --network" },
+};
+
 /**
  * Tells where the project's types or dev servers are not the platform version it names: `mk types` (which `mk dev`
  * runs first) generates the types, and `mk server` started in the project runs its version.
@@ -316,11 +324,10 @@ const checkReleases = Effect.fn("checkReleases")(function* (root: string, config
         yield* Console.error(`${types} holds the types of ${name} ${describeRelease(held.value)}, vite.config.ts names ${describeRelease(wanted)}: run \`mk types\` (mk dev does it first).`);
       }
     }
-    const server = platform === "paper" ? servers.server : servers.proxy;
-    const running = yield* readRelease(server);
+    const dev = devServerOf[platform];
+    const running = yield* readRelease(servers[dev.directory]);
     if (Option.isSome(running) && !satisfies(running.value, wanted)) {
-      const command = platform === "paper" ? "mk server" : "mk server --network";
-      yield* Console.error(`The dev ${platform === "paper" ? "server" : "proxy"} last started with ${name} ${describeRelease(running.value)}, vite.config.ts names ${describeRelease(wanted)}: start \`${command}\` again in the project to run it.`);
+      yield* Console.error(`The dev ${dev.name} last started with ${name} ${describeRelease(running.value)}, vite.config.ts names ${describeRelease(wanted)}: start \`${dev.command}\` again in the project to run it.`);
     }
   }
 });
