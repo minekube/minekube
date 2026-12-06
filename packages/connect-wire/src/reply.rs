@@ -1,5 +1,5 @@
 //! The few packets a relay answers itself, when no endpoint of a network is reachable: a server list
-//! entry that says so, and a disconnect with a message for a join.
+//! entry that says so, a disconnect with a message for a join, and the query that keeps a held join waiting.
 
 use bytes::{BufMut, Bytes, BytesMut};
 use serde_json::json;
@@ -26,6 +26,16 @@ fn string_packet(id: i32, text: &str) -> Bytes {
 /// The login-state disconnect packet with `message` as plain text.
 pub fn login_disconnect(message: &str) -> Bytes {
     string_packet(0, &json!({ "text": message }).to_string())
+}
+
+/// A login-state `Login Plugin Request` (1.13 and newer) on `channel` without data. A client answers one on a channel
+/// it does not know with "not understood", and every packet it reads restarts its 30 s read timeout: a relay that
+/// sends one every few seconds keeps a join waiting on "Logging in…".
+pub fn login_plugin_request(message: i32, channel: &str) -> Bytes {
+    let mut body = BytesMut::new();
+    varint::put(&mut body, message);
+    varint::put_bytes(&mut body, channel.as_bytes());
+    packet(4, &body)
 }
 
 /// The status response a server list shows for a network without a reachable endpoint.
@@ -83,6 +93,14 @@ mod tests {
         assert_eq!(packet[0] as usize, packet.len() - 1);
         assert_eq!(&packet[1..3], &[0, text.len() as u8]);
         assert_eq!(&packet[3..], text);
+    }
+
+    #[test]
+    fn plugin_request_names_its_message_and_channel() {
+        let packet = login_plugin_request(300, "minekube:hold");
+        assert_eq!(packet[0] as usize, packet.len() - 1);
+        assert_eq!(&packet[1..4], &[4, 0xac, 0x02]);
+        assert_eq!(&packet[4..], b"\x0dminekube:hold");
     }
 
     #[tokio::test]

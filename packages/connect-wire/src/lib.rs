@@ -5,6 +5,7 @@
 //! reachable it answers with a [`reply`] itself.
 
 pub mod handshake;
+pub mod login;
 pub mod preamble;
 pub mod registry;
 pub mod reply;

@@ -377,6 +377,9 @@
           "items": {
             "$ref": "#/definitions/Instance"
           }
+        },
+        "starting": {
+          "type": "boolean"
         }
       },
       "required": [

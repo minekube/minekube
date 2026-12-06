@@ -138,16 +138,24 @@ pub fn instance(connector: &Connector, labels: &[(&str, &str)]) -> Instance {
 }
 
 pub async fn start_relay(directory: directory::Shared, relay_listen: SocketAddr, key: PathBuf) -> Relay {
-    Relay::start(relay::Config {
-        listen: "127.0.0.1:0".parse().unwrap(),
-        relay_listen,
-        relay_url: None,
-        key,
-        directory,
-        domain: "localhost".into(),
-        default_network: Some("dev".into()),
-        tls: None,
-    })
+    start_relay_with(directory, relay_listen, key, relay::hold::Holding::default()).await
+}
+
+/// A relay that holds joins with `holding`.
+pub async fn start_relay_with(directory: directory::Shared, relay_listen: SocketAddr, key: PathBuf, holding: relay::hold::Holding) -> Relay {
+    Relay::start_with(
+        relay::Config {
+            listen: "127.0.0.1:0".parse().unwrap(),
+            relay_listen,
+            relay_url: None,
+            key,
+            directory,
+            domain: "localhost".into(),
+            default_network: Some("dev".into()),
+            tls: None,
+        },
+        holding,
+    )
     .await
     .unwrap()
 }

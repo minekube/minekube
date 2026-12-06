@@ -2,8 +2,11 @@
 //! it and passes the bytes to that instance's connector on an iroh stream. It also runs an iroh relay
 //! server, the home relay of connectors without a direct path, and dials connectors through it.
 //!
-//! It understands nothing after the handshake. When no instance is reachable it answers a server list
-//! ping with "offline" and a join with a disconnect message.
+//! It understands nothing after the handshake, except while it holds a join for an instance that is starting
+//! ([`hold`]). When no instance is reachable it answers a server list ping with "offline" and a join with a
+//! disconnect message.
+
+pub mod hold;
 
 use std::{
     collections::HashMap,
@@ -24,6 +27,7 @@ use connect_wire::{
     preamble::Preamble,
     reply,
 };
+use hold::{Held, Holding, Holds};
 use iroh::{Endpoint, EndpointId, RelayMode, RelayUrl, endpoint::presets};
 use iroh_relay::server::{self as relay_server, RelayUrls};
 use minekube_connector::{
@@ -60,6 +64,8 @@ const SUMMARY: Duration = Duration::from_secs(60);
 const NOWHERE: &str = "This address does not lead to a Minekube network.";
 /// What a player hears while the API does not answer for a host the cache does not know.
 const LOOKUP_FAILED: &str = "Minekube cannot look up this address right now. Try again in a moment.";
+/// What the server list shows while an instance of the network starts.
+const STARTING: &str = "Starting…";
 
 pub struct Config {
     /// Where players connect (Java TCP).
@@ -164,6 +170,8 @@ struct Shared {
     warnings: Limiter,
     /// Turns for lookups of hosts the cache does not know ([`MAX_LOOKUPS`]).
     lookups: tokio::sync::Semaphore,
+    /// Joins held while an instance starts.
+    holds: Arc<Holds>,
 }
 
 /// A DNS label, as network names are.
@@ -235,6 +243,11 @@ pub struct Relay {
 
 impl Relay {
     pub async fn start(config: Config) -> Result<Self> {
+        Self::start_with(config, Holding::default()).await
+    }
+
+    /// [`Relay::start`] with other times and limits for held joins.
+    pub async fn start_with(config: Config, holding: Holding) -> Result<Self> {
         let key = minekube_connector::key::load_or_create(&config.key)?;
 
         let http = std::net::TcpListener::bind(config.relay_listen).with_context(|| format!("binding {}", config.relay_listen))?;
@@ -292,6 +305,7 @@ impl Relay {
             endings: Limiter::default(),
             warnings: Limiter::default(),
             lookups: tokio::sync::Semaphore::new(MAX_LOOKUPS),
+            holds: Arc::new(Holds::new(holding)),
         });
         let accept = tokio::spawn(accept(listener, shared.clone()));
         let summary = tokio::spawn(summarize(shared.clone()));
@@ -380,6 +394,23 @@ async fn player(shared: Arc<Shared>, mut stream: TcpStream, client: SocketAddr) 
             return refuse(stream, &handshake, LOOKUP_FAILED).await;
         }
     };
+    // What the client sent while held, passed on before anything else.
+    let mut replay = bytes::Bytes::new();
+    let route = if directory::candidates(&route.instances).is_empty() && route.starting == Some(true) {
+        match handshake.intent {
+            Intent::Status => return refuse(stream, &handshake, STARTING).await,
+            Intent::Login | Intent::Transfer => match held(&shared, &mut stream, &handshake, target, route, client).await? {
+                Some((route, buffered)) => {
+                    replay = buffered;
+                    route
+                }
+                None => return Ok(()),
+            },
+            Intent::Other(_) => route,
+        }
+    } else {
+        route
+    };
     let preamble = Preamble {
         client,
         host: handshake.host.clone(),
@@ -389,11 +420,18 @@ async fn player(shared: Arc<Shared>, mut stream: TcpStream, client: SocketAddr) 
     for instance in directory::candidates(&route.instances) {
         let Ok(addr) = instance.endpoint_addr() else { continue };
         match tokio::time::timeout(OPEN_TIMEOUT, shared.pool.open(&addr, &preamble)).await {
-            Ok(Ok((send, recv))) => {
+            Ok(Ok((mut send, recv))) => {
+                if let Err(error) = send.write_all(&replay).await {
+                    if let Some(held) = shared.warnings.allow(&format!("open {}", *instance.id), Instant::now()) {
+                        warn!(instance = %*instance.id, "passing on a held login failed: {error:#}{}", silence::held_back(held));
+                    }
+                    continue;
+                }
                 debug!(%client, host = %handshake.host, instance = %*instance.id, "stream open");
                 let opened = Instant::now();
                 shared.streams.fetch_add(1, Ordering::Relaxed);
-                let (spoke, mut spoken) = watch::channel(false);
+                // A held player has spoken already: the wait for the instance's answer starts now.
+                let (spoke, mut spoken) = watch::channel(!replay.is_empty());
                 let (answered, answers) = watch::channel(false);
                 let failed = Arc::new(OnceLock::new());
                 let mut player = Noted::new(&mut stream, Side::Player, spoke, failed.clone());
@@ -419,6 +457,7 @@ async fn player(shared: Arc<Shared>, mut stream: TcpStream, client: SocketAddr) 
                     }
                 };
                 shared.streams.fetch_sub(1, Ordering::Relaxed);
+                let copied = copied.map(|(from_player, to_player)| (from_player + replay.len() as u64, to_player));
                 let join = Join {
                     spoke: *spoken.borrow(),
                     answered: *answers.borrow(),
@@ -448,6 +487,67 @@ async fn player(shared: Arc<Shared>, mut stream: TcpStream, client: SocketAddr) 
         &format!("No server of {} is reachable right now. Try again in a moment.", *route.network),
     )
     .await
+}
+
+/// Holds a join for `target` while an instance starts. Gives the route that places the player and what the client
+/// sent meanwhile, or `None` once the player was answered or left.
+async fn held(
+    shared: &Arc<Shared>,
+    stream: &mut TcpStream,
+    handshake: &Handshake,
+    target: &str,
+    route: Route,
+    client: SocketAddr,
+) -> Result<Option<(Route, bytes::Bytes)>> {
+    let network = route.network.to_string();
+    let Some(_turn) = shared.holds.enter(&network) else {
+        if let Some(held) = shared.warnings.allow(&format!("holds {network}"), Instant::now()) {
+            warn!(%network, "{} players wait for an instance to start, turning more away{}", shared.holds.config.per_network, silence::held_back(held));
+        }
+        let message = format!("Too many players are waiting for {network} to start. Try again in a moment.");
+        refuse_join(stream, &message).await?;
+        return Ok(None);
+    };
+    let lookup: hold::Lookup = {
+        let shared = shared.clone();
+        let target = target.to_string();
+        Arc::new(move || {
+            let shared = shared.clone();
+            let target = target.clone();
+            Box::pin(async move {
+                let route = shared.route(&target).await;
+                if let Err(error) = &route
+                    && let Some(held) = shared.warnings.allow("lookup", Instant::now())
+                {
+                    warn!(host = %target, "looking up the route for held players failed: {error:#}{}", silence::held_back(held));
+                }
+                route
+            })
+        })
+    };
+    let routes = shared.holds.watch(target, &route, lookup);
+    debug!(%client, host = %handshake.host, %network, "holding a join while an instance starts");
+    let started = Instant::now();
+    let message = match hold::hold(stream, handshake.protocol, routes, &shared.holds.config).await? {
+        Held::Ready { route, replay } => {
+            debug!(%client, host = %handshake.host, %network, "held a join for {:?}", started.elapsed());
+            return Ok(Some((route, replay)));
+        }
+        Held::Left => {
+            debug!(%client, host = %handshake.host, %network, "a held player left after {:?}", started.elapsed());
+            return Ok(None);
+        }
+        Held::Deadline => {
+            if let Some(held) = shared.warnings.allow(&format!("deadline {network}"), Instant::now()) {
+                warn!(%network, "no instance took a held player within {:?}{}", shared.holds.config.deadline, silence::held_back(held));
+            }
+            format!("{network} did not start in time. Try again in a moment.")
+        }
+        Held::Stopped(Some(_)) => format!("No server of {network} is reachable right now. Try again in a moment."),
+        Held::Stopped(None) => NOWHERE.to_string(),
+    };
+    refuse_join(stream, &message).await?;
+    Ok(None)
 }
 
 /// Which side of a join failed first.
@@ -581,16 +681,29 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Noted<S> {
 /// Answers without an instance: "offline" in the server list, a disconnect message for a join. A player
 /// gets as long for it as for the handshake, so a silent one holds nothing for good.
 async fn refuse(mut stream: TcpStream, handshake: &Handshake, message: &str) -> Result<()> {
-    let answer = async {
-        match handshake.intent {
-            Intent::Status => reply::answer_status(&mut stream, reply::offline_status(handshake.protocol, message)).await,
-            _ => {
-                stream.write_all(&reply::login_disconnect(message)).await?;
-                stream.shutdown().await
-            }
+    match handshake.intent {
+        Intent::Status => {
+            tokio::time::timeout(
+                handshake::TIMEOUT,
+                reply::answer_status(&mut stream, reply::offline_status(handshake.protocol, message)),
+            )
+            .await
+            .context("no status request in time")??;
+            Ok(())
         }
+        _ => refuse_join(&mut stream, message).await,
+    }
+}
+
+/// A login disconnect with `message`, then the end of the connection.
+async fn refuse_join(stream: &mut TcpStream, message: &str) -> Result<()> {
+    let answer = async {
+        stream.write_all(&reply::login_disconnect(message)).await?;
+        stream.shutdown().await
     };
-    tokio::time::timeout(handshake::TIMEOUT, answer).await.context("no status request in time")??;
+    tokio::time::timeout(handshake::TIMEOUT, answer)
+        .await
+        .context("no room for the answer in time")??;
     Ok(())
 }
 

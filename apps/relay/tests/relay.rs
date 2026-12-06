@@ -1,6 +1,6 @@
 //! Relay and connector together, with a fake Minecraft server behind the connector: what a player sends
 //! arrives unchanged, many players share one connection, a restarted relay reaches the connector again,
-//! and only the relay and the network's own instances get in.
+//! only the relay and the network's own instances get in, and a join waits while an instance starts.
 
 use std::{
     net::SocketAddr,
@@ -15,10 +15,11 @@ use std::{
 mod common;
 
 use bytes::Bytes;
-use common::{Bridge, Flaky, fake_server, instance, scratch, start_connector, start_relay};
+use common::{Bridge, Flaky, fake_server, instance, scratch, start_connector, start_relay, start_relay_with};
 use connect_wire::{
     ALPN_PLAY,
     handshake::{self, Intent},
+    login,
     preamble::Preamble,
     varint,
 };
@@ -27,7 +28,7 @@ use minekube_connector::{
     Connector,
     directory::{BoxFuture, Directory, Instance, Peers, Recorded, Route},
 };
-use relay::Relay;
+use relay::{Relay, hold::Holding};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
@@ -46,6 +47,10 @@ struct Setup {
 }
 
 async fn setup(name: &str) -> Setup {
+    setup_with(name, Holding::default()).await
+}
+
+async fn setup_with(name: &str, holding: Holding) -> Setup {
     let _ = tracing_subscriber::fmt()
         .with_test_writer()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into()))
@@ -55,7 +60,7 @@ async fn setup(name: &str) -> Setup {
     let directory = Arc::new(RwLock::new(Recorded::default()));
     let relay_listen = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
     let relay_key = scratch.join("relay.key");
-    let relay = start_relay(directory.clone(), relay_listen, relay_key.clone()).await;
+    let relay = start_relay_with(directory.clone(), relay_listen, relay_key.clone(), holding).await;
     let bridge = Arc::new(Bridge::default());
     bridge.server.set(server).unwrap();
     let connector = start_connector(bridge.clone(), &scratch, "paper", &relay, directory.clone()).await;
@@ -67,6 +72,7 @@ async fn setup(name: &str) -> Setup {
             Route {
                 network: "dev".parse().unwrap(),
                 instances: vec![instance(&connector, &[("stage", "lobby")])],
+                starting: None,
             },
         );
         recorded.peers.relays.push(relay.id.to_string().parse().unwrap());
@@ -519,4 +525,117 @@ async fn keeps_players_across_a_network_change() {
     assert_eq!(setup.connector.sessions(), 1, "the session survived");
     assert_eq!(relay.streams(), 1);
     eprintln!("100 ticks over {:?} with 2 network changes, slowest echo {slowest:?}", started.elapsed());
+}
+
+/// Makes the network's only instance one that is starting: it takes no players, and the route says so.
+fn starting(setup: &Setup) {
+    let mut recorded = setup.directory.write().unwrap();
+    let route = recorded.routes.get_mut("dev").unwrap();
+    route.instances[0].load.ready = false;
+    route.starting = Some(true);
+}
+
+/// Makes the starting instance ready: it takes players, and the route no longer says starting.
+fn started(setup: &Setup) {
+    let mut recorded = setup.directory.write().unwrap();
+    let route = recorded.routes.get_mut("dev").unwrap();
+    route.instances[0].load.ready = true;
+    route.starting = None;
+}
+
+/// A player who joins and answers each Login Plugin Request "not understood", as a vanilla client does, until a
+/// packet that is no query comes; returns that packet, when each query came, and the connection.
+async fn join_held(relay: SocketAddr, start: Vec<u8>) -> (login::Frame, Vec<Instant>, TcpStream) {
+    let mut stream = TcpStream::connect(relay).await.unwrap();
+    stream.write_all(&handshake::encode(775, "localhost", 25565, Intent::Login)).await.unwrap();
+    stream.write_all(&start).await.unwrap();
+    let mut reader = login::Reader::new(4096);
+    let mut queries = Vec::new();
+    loop {
+        let frame = reader.frame(&mut stream).await.unwrap().expect("the relay closed the connection");
+        if frame.id != 4 {
+            return (frame, queries, stream);
+        }
+        queries.push(Instant::now());
+        let mut body = frame.body();
+        let message = varint::get(&mut body).unwrap();
+        assert_eq!(varint::get_bytes(&mut body, 64).unwrap(), relay::hold::CHANNEL.as_bytes());
+        let mut response = Vec::new();
+        varint::put(&mut response, login::PLUGIN_RESPONSE);
+        varint::put(&mut response, message);
+        response.push(0);
+        let mut frame = Vec::new();
+        varint::put(&mut frame, response.len() as i32);
+        frame.extend(response);
+        stream.write_all(&frame).await.unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn holds_a_join_until_an_instance_has_started() {
+    let mut setup = setup("hold").await;
+    let relay = setup.relay.as_ref().unwrap().listen;
+    starting(&setup);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    // The server list says the network is starting.
+    let mut ping = TcpStream::connect(relay).await.unwrap();
+    ping.write_all(&handshake::encode(775, "localhost", 25565, Intent::Status)).await.unwrap();
+    ping.write_all(&status_request()).await.unwrap();
+    let answer = String::from_utf8_lossy(&read_packet(&mut ping).await).to_string();
+    assert!(answer.contains("Starting…") && answer.contains(r#""name":"offline""#), "{answer}");
+
+    // A player joins; the instance takes players 25 s later, a time no client's read timeout would outlast alone.
+    let start = login_start("Steve");
+    let joined = Instant::now();
+    let player = tokio::spawn(join_held(relay, start.clone()));
+    tokio::time::sleep(Duration::from_secs(25)).await;
+    assert!(!player.is_finished(), "the player was answered while the instance was starting");
+    started(&setup);
+    let (echo, queries, _stream) = tokio::time::timeout(Duration::from_secs(10), player).await.expect("joined in time").unwrap();
+    let waited = joined.elapsed();
+    // The instance saw the handshake and the Login Start, as if the player had just joined: none of the queries' answers.
+    assert_eq!(echo.raw.as_ref(), start.as_slice());
+    assert_eq!(
+        setup.handshakes.recv().await.unwrap(),
+        handshake::encode(775, "localhost", 25565, Intent::Login)
+    );
+    // A query every 10 s while held.
+    assert_eq!(queries.len(), 2, "{queries:?}");
+    for (n, at) in queries.iter().enumerate() {
+        let after = at.duration_since(joined).as_secs_f64();
+        let expected = 10.0 * (n + 1) as f64;
+        assert!((after - expected).abs() < 1.5, "query {n} after {after:.1} s");
+    }
+    assert!(waited < Duration::from_secs(27), "joined {waited:?} after the start");
+    eprintln!("held a join for {waited:?}, {} queries", queries.len());
+    setup.relay.take().unwrap().stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn holds_so_many_joins_for_so_long() {
+    let setup = setup_with(
+        "hold-limits",
+        Holding {
+            deadline: Duration::from_secs(3),
+            per_network: 1,
+            ..Holding::default()
+        },
+    )
+    .await;
+    let relay = setup.relay.as_ref().unwrap().listen;
+    starting(&setup);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let start = login_start("Steve");
+    let first = tokio::spawn(join_held(relay, start.clone()));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    // One player waits already: the next one hears to try again.
+    let (busy, _, _) = join_held(relay, start).await;
+    assert_eq!(busy.id, 0);
+    assert!(String::from_utf8_lossy(busy.body()).contains("Too many players are waiting for dev"));
+    // The first hears at the deadline that the network did not start.
+    let (late, queries, _) = first.await.unwrap();
+    assert_eq!(late.id, 0);
+    assert!(String::from_utf8_lossy(late.body()).contains("dev did not start in time"), "{late:?}");
+    assert!(queries.is_empty());
 }

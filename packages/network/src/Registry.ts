@@ -76,6 +76,11 @@ export type Instance = typeof Instance.Type;
 export const Route = Schema.Struct({
   network: NetworkName,
   instances: Schema.Array(Instance),
+  /**
+   * An instance of the entry is starting for this host (woken by this route or still on its way): the relay holds a
+   * login until one takes players, instead of refusing it.
+   */
+  starting: Schema.optionalKey(Schema.Boolean),
 }).annotate({ identifier: "Route" });
 export type Route = typeof Route.Type;
 
