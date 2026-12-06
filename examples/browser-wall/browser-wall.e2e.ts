@@ -1,9 +1,10 @@
 // The wall from two players' view: two real Minecraft clients join the running dev server (`mk server`, with
 // `mk dev examples/browser-wall` and the Kitesurf container on 127.0.0.1:8787), each sees their own page on the
 // same wall, one clicks the button and the other scrolls the list, and each sees only their own change, down to
-// which maps changed. Then one leaves and the other keeps scrolling. The clients run in a Minekube daemon started
-// for the test; each reports the maps its client received (`client/viewer.ts`), and actions are bundles installed
-// while it plays (`client/click.ts`, `client/scroll.ts`). Run with `bun run test:e2e`. Local only.
+// which maps changed. Then one leaves and the other keeps scrolling, and opens the page again with `/browse`. The
+// clients run in a Minekube daemon started for the test; each reports the maps its client received
+// (`client/viewer.ts`), and actions are bundles installed while it plays (`client/click.ts`, `client/scroll.ts`,
+// `client/browse.ts`). Run with `bun run test:e2e`. Local only.
 import { BunHttpServer, BunServices } from "@effect/platform-bun";
 import { Api } from "@minekube/cli/api";
 import * as Daemon from "@minekube/cli/daemon";
@@ -14,10 +15,11 @@ import { Digest } from "effect/crypto";
 import { FetchHttpClient, HttpRouter } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import { grid } from "./src/BrowserWall.ts";
+import { rows } from "./src/page.ts";
 
-/** The maps of the test page's header and button, and of its list. */
-const top = Array.makeBy(grid.columns, (index) => index);
-const list = Array.makeBy(grid.columns * (grid.rows - 1), (index) => grid.columns + index);
+/** The maps of the test page's button, and of its list. */
+const button = Array.makeBy(grid.columns, (index) => grid.columns * rows.button + index);
+const list = Array.makeBy(grid.columns * (grid.rows - rows.list), (index) => grid.columns * rows.list + index);
 
 const SawTiles = Schema.TaggedStruct("SawTiles", { tiles: Schema.Array(Schema.String) });
 const decodeSawTiles = Schema.decodeUnknownOption(SawTiles);
@@ -36,10 +38,11 @@ const played = Effect.gen(function* () {
   const path = yield* Path.Path;
   const project = import.meta.dir;
   const bundle = (file: string) => buildBundle(project, path.join(project, "client", file), "@minekube/client/prelude");
-  const [viewer, click, scroll, screenshot] = [
+  const [viewer, click, scroll, browse, screenshot] = [
     yield* bundle("viewer.ts"),
     yield* bundle("click.ts"),
     yield* bundle("scroll.ts"),
+    yield* bundle("browse.ts"),
     yield* bundle("screenshot.ts"),
   ];
   const api = yield* HttpApiClient.make(Api);
@@ -93,20 +96,20 @@ const played = Effect.gen(function* () {
   const sam = yield* join("Sam");
   const alexStart = yield* settled(alex);
   const samStart = yield* settled(sam);
-  // Each page greets its own viewer: the top left map differs.
-  expect(alexStart[0]).not.toBe(samStart[0]);
+  // Each page greets its own viewer: the header's maps differ.
+  expect(Array.take(alexStart, grid.columns)).not.toEqual(Array.take(samStart, grid.columns));
   yield* look(alex, "start");
 
-  // Alex clicks the button: the top row of Alex's maps changes, nothing of Sam's.
+  // Alex clicks the button: the row of maps with Alex's button changes, nothing of Sam's.
   yield* act(alex, click);
   yield* Effect.sleep("1 second");
   const alexClicked = yield* settled(alex);
-  expect(changed(alexStart, alexClicked)).toEqual(top);
+  expect(changed(alexStart, alexClicked)).toEqual(button);
   yield* look(alex, "clicked");
   const samAfterClick = yield* settled(sam);
   expect(samAfterClick).toEqual(samStart);
 
-  // Sam scrolls the list: the maps below the top row change for Sam, nothing of Alex's.
+  // Sam scrolls the list: the maps of Sam's list change for Sam, nothing of Alex's.
   yield* act(sam, scroll);
   yield* Effect.sleep("1 second");
   const samScrolled = yield* settled(sam);
@@ -121,6 +124,12 @@ const played = Effect.gen(function* () {
   yield* Effect.sleep("1 second");
   const samScrolledAgain = yield* settled(sam);
   expect(changed(samScrolled, samScrolledAgain)).toEqual(list);
+
+  // Sam types `/browse home`: the page opens again, scrolled to the top as at the start.
+  yield* act(sam, browse);
+  yield* Effect.sleep("1 second");
+  const samBrowsed = yield* settled(sam);
+  expect(samBrowsed).toEqual(samStart);
 });
 
 test("two players drive their own pages on one wall", () =>

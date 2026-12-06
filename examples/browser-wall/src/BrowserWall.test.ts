@@ -6,6 +6,8 @@ import { Array, Effect, Record } from "effect";
 import { Component } from "effect/ui";
 import { Story } from "effect/ui/testing";
 import {
+  browsed,
+  browseSuggestions,
   BrowserWall,
   BuildWall,
   Click,
@@ -86,6 +88,17 @@ describe("the wall's geometry", () => {
     expect(isPageUrl("https://example.com/a?b=c")).toBe(true);
     expect(isPageUrl("file:///etc/passwd")).toBe(false);
     expect(isPageUrl("javascript:alert(1)")).toBe(false);
+  });
+
+  test("/browse opens what was typed, the wall's page without it, and suggests how a page starts", () => {
+    expect(browsed([])).toBe(home);
+    expect(browsed(["https://example.com"])).toBe("https://example.com");
+    // Two words are no page: the player is told so.
+    expect(isPageUrl(browsed(["https://example.com", "x"]))).toBe(false);
+    expect(browseSuggestions([""])).toEqual([home, "https://"]);
+    expect(browseSuggestions(["ht"])).toEqual(["https://"]);
+    expect(browseSuggestions(["https://example.com"])).toEqual([]);
+    expect(browseSuggestions(["https://example.com", ""])).toEqual([]);
   });
 });
 

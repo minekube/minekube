@@ -1,5 +1,5 @@
 import { Schemas } from "@minekube/paper/schemas";
-import { Array, Record, Schema } from "effect";
+import { Array, Record, Schema, String } from "effect";
 import { Command, Component, UiSchema } from "effect/ui";
 
 // The rules of the browser wall, with no server in sight: this module imports no Java, so Stories and replays
@@ -7,11 +7,20 @@ import { Command, Component, UiSchema } from "effect/ui";
 // of their own. Players are what Paper identifies them by, `Player.getUniqueId()`, in its generated data form.
 const PlayerId = Schemas["java.util.UUID"];
 
-/** One map is 128 by 128 pixels; the wall is `columns` by `rows` maps, the page that many pixels. */
+/** One map is 128 by 128 pixels. */
 export const tileSize = 128;
-export const grid = { columns: 4, rows: 3 } as const;
-export const width = grid.columns * tileSize;
-export const height = grid.rows * tileSize;
+/**
+ * Map pixels per page pixel, across and down: a page pixel is 2 by 2 map pixels, so text is as big on the wall as
+ * on a desktop screen. From the middle of the room a map pixel is less than a pixel of the player's screen, so a
+ * page as sharp as the maps would only make its text too small to read.
+ */
+export const scale = 2;
+/** Page pixels per map, across and down. */
+export const pagePixelsPerTile = tileSize / scale;
+/** The wall is `columns` by `rows` maps, 16 by 9 blocks like a cinema screen; the page 1024 by 576 pixels. */
+export const grid = { columns: 16, rows: 9 } as const;
+export const width = grid.columns * pagePixelsPerTile;
+export const height = grid.rows * pagePixelsPerTile;
 
 /** Pixels the page scrolls for one hotbar slot. */
 export const scrollStep = 64;
@@ -53,18 +62,18 @@ export const rightOf: Record.ReadonlyRecord<Facing, { readonly x: number; readon
  */
 export const pixelOnWall = (facing: Facing, corner: Point, hit: Point): Pixel | undefined => {
   const right = rightOf[facing];
-  const x = Math.floor(((hit.x - corner.x) * right.x + (hit.z - corner.z) * right.z) * tileSize);
-  const y = Math.floor((corner.y - hit.y) * tileSize);
+  const x = Math.floor(((hit.x - corner.x) * right.x + (hit.z - corner.z) * right.z) * pagePixelsPerTile);
+  const y = Math.floor((corner.y - hit.y) * pagePixelsPerTile);
   return x >= 0 && x < width && y >= 0 && y < height ? { x, y } : undefined;
 };
 
 /** The point at the middle of `pixel` on the wall, `depth` blocks in front of the wall's top left corner `corner`. */
 export const pointOnWall = (facing: Facing, corner: Point, pixel: Pixel, depth: number): Point => {
   const right = rightOf[facing];
-  const along = (pixel.x + 0.5) / tileSize;
+  const along = (pixel.x + 0.5) / pagePixelsPerTile;
   return {
     x: corner.x + right.x * along - right.z * depth,
-    y: corner.y - (pixel.y + 0.5) / tileSize,
+    y: corner.y - (pixel.y + 0.5) / pagePixelsPerTile,
     z: corner.z + right.z * along + right.x * depth,
   };
 };
@@ -96,6 +105,13 @@ export const scrollSteps = (from: number, to: number): number => {
 export const help = "Look at the wall: left-click to click, change your hotbar slot to scroll, /browse <url> to open a page.";
 export const lostText = (reason: string) => `The page went away (${reason}). Left-click the wall to open it again.`;
 export const notAPage = (url: string) => `Not a page: ${url}. Try /browse https://example.com or /browse home.`;
+
+/** The page `/browse` asks for with `args`: the wall's page without any, else what was typed. */
+export const browsed = (args: ReadonlyArray<string>): string => (args.length === 0 ? home : Array.join(args, " "));
+
+/** What `/browse` suggests while `args` are typed, the last one partly: a start for its one argument. */
+export const browseSuggestions = (args: ReadonlyArray<string>): ReadonlyArray<string> =>
+  args.length > 1 ? [] : Array.filter([home, "https://"], String.startsWith(args[0] ?? ""));
 
 /** Whether a player may open `url`: the wall's page, or a web page over HTTP(S). */
 export const isPageUrl = (url: string): boolean => url === home || /^https?:\/\/[^\s]+$/.test(url);

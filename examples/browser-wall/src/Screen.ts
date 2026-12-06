@@ -1,6 +1,6 @@
 import { Game, Jvm, Paper } from "@minekube/games";
 import { Array, Context, Deferred, Effect, Hash, Layer, type Scope } from "effect";
-import { cornerOf, type Pixel, pixelOnWall, type Placement, tileBlock, tileSize, grid } from "./BrowserWall.ts";
+import { cornerOf, grid, height, pagePixelsPerTile, type Pixel, pixelOnWall, type Placement, rightOf, tileBlock, tileSize, width } from "./BrowserWall.ts";
 import { Arrays, Base64, BufferedImage, ByteArrayInputStream, Color, type IntArray, ImageIO } from "./jdk.ts";
 import type { BufferedImage as Image } from "./jdk.ts";
 
@@ -21,12 +21,15 @@ const PersistentDataType = Java.type("org.bukkit.persistence.PersistentDataType"
 
 const tiles = grid.columns * grid.rows;
 /**
- * Milliseconds of a tick spent on frames, after which the rest wait for the next tick. One frame of a 512 by 384
- * page takes about 4 to 8 ms to decode and 1 to 2 ms to compare and send.
+ * Milliseconds of a tick spent on frames, after which the rest wait for the next tick. A frame of the 1024 by 576
+ * page takes about 10 ms when one row of maps changed, such as the test page's button, and 15 to 30 ms when all
+ * 144 did, such as on a scroll: decoding the PNG, comparing, scaling up and sending the maps that changed.
  */
 const budgetPerTick = 8;
-/** How far a player can aim at the wall, in blocks. */
-const reach = 16;
+/** How far the wall stands from spawn, in blocks: far enough back to see all of it, as from a cinema's middle rows. */
+const distance = 12;
+/** How far a player can aim at the wall, in blocks: from spawn to its far corners and a little beyond. */
+const reach = 32;
 
 /** The tag that marks a frame of the wall, with its tile index. */
 const tileKey = new NamespacedKey("browser_wall", "tile");
@@ -135,9 +138,10 @@ export class Screen extends Context.Service<Screen, {
       const spawn = world.getSpawnLocation();
       const placement: Placement = {
         facing: "SOUTH",
-        topLeft: { x: spawn.getBlockX() - Math.floor(grid.columns / 2), y: spawn.getBlockY() + grid.rows, z: spawn.getBlockZ() - 5 },
+        topLeft: { x: spawn.getBlockX() - Math.floor(grid.columns / 2), y: spawn.getBlockY() + grid.rows, z: spawn.getBlockZ() - distance },
       };
       const facing = BlockFace.valueOf(placement.facing);
+      const right = rightOf[placement.facing];
       // The wall's chunks stay loaded while the game runs, so its frames are there to find and to draw on.
       for (let index = 0; index < tiles; index++) {
         const at = tileBlock(placement.facing, placement.topLeft, index);
@@ -167,10 +171,17 @@ export class Screen extends Context.Service<Screen, {
         if (view !== null) spare.push(view);
         entity.remove();
       }
+      // Black behind the maps and one block around them, framing the screen as in a cinema.
+      for (let column = -1; column <= grid.columns; column++) {
+        for (let row = -1; row <= grid.rows; row++) {
+          const x = placement.topLeft.x + right.x * column;
+          const z = placement.topLeft.z + right.z * column;
+          world.getBlockAt(x, placement.topLeft.y - row, z).getRelative(facing.getOppositeFace()).setType(Material.BLACK_CONCRETE);
+        }
+      }
       for (let index = 0; index < tiles; index++) {
         const at = tileBlock(placement.facing, placement.topLeft, index);
         const block = world.getBlockAt(at.x, at.y, at.z);
-        block.getRelative(facing.getOppositeFace()).setType(Material.BLACK_CONCRETE);
         const existing = kept.get(index);
         let view = existing === undefined ? null : mapOf(existing);
         if (view === null) {
@@ -206,14 +217,14 @@ export class Screen extends Context.Service<Screen, {
     const pending = new Map<string, { readonly player: org.bukkit.entity.Player; readonly png: string; readonly done: Deferred.Deferred<void> }>();
 
     /**
-     * The frame as RGB pixels the size of the wall: PNG decoding gives byte-per-channel images, whose pixels Java
+     * The frame as RGB pixels the size of the page: PNG decoding gives byte-per-channel images, whose pixels Java
      * reads one by one, while an RGB image copies them in blocks. A page that draws another size sits at the top left.
      */
     const decode = (png: string) =>
       Jvm.attempt(ImageIO, (io) => io.read(new ByteArrayInputStream(Base64.getDecoder().decode(png)))).pipe(
         Effect.map((decoded) => {
           if (decoded === null) return null;
-          const image = new BufferedImage(grid.columns * tileSize, grid.rows * tileSize, BufferedImage.TYPE_INT_RGB);
+          const image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
           const graphics = image.createGraphics();
           graphics.drawImage(decoded, 0, 0, null);
           graphics.dispose();
@@ -230,10 +241,17 @@ export class Screen extends Context.Service<Screen, {
         if (image === null) return;
         const changed: number[] = [];
         for (let index = 0; index < tiles; index++) {
-          const tile = image.getSubimage((index % grid.columns) * tileSize, Math.floor(index / grid.columns) * tileSize, tileSize, tileSize);
-          const pixels = tile.getRGB(0, 0, tileSize, tileSize, null, 0, tileSize);
+          const x = (index % grid.columns) * pagePixelsPerTile;
+          const y = Math.floor(index / grid.columns) * pagePixelsPerTile;
+          const part = image.getSubimage(x, y, pagePixelsPerTile, pagePixelsPerTile);
+          const pixels = part.getRGB(0, 0, pagePixelsPerTile, pagePixelsPerTile, null, 0, pagePixelsPerTile);
           const before = viewer.pixels[index];
           if (before !== undefined && Arrays.equals(before, pixels)) continue;
+          // Only a map that changed is scaled up, each page pixel to a square of map pixels.
+          const tile = new BufferedImage(tileSize, tileSize, BufferedImage.TYPE_INT_RGB);
+          const graphics = tile.createGraphics();
+          graphics.drawImage(part, 0, 0, tileSize, tileSize, null);
+          graphics.dispose();
           viewer.images[index] = tile;
           viewer.pixels[index] = pixels;
           changed.push(index);

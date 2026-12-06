@@ -21,6 +21,8 @@ export interface Graphics2D {
   setColor(color: java.awt.Color): void;
   fillRect(x: number, y: number, width: number, height: number): void;
   drawImage(image: BufferedImage, x: number, y: number, observer: null): boolean;
+  /** Draws `image` stretched to `width` by `height`, pixel by pixel unless rendering hints say otherwise. */
+  drawImage(image: BufferedImage, x: number, y: number, width: number, height: number, observer: null): boolean;
   dispose(): void;
 }
 

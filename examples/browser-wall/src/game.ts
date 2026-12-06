@@ -1,9 +1,9 @@
 import { fromJava, Game, Minecraft, Paper, toJava } from "@minekube/games";
-import { Array, Context, Effect, Layer, Stream, String } from "effect";
+import { Array, Context, Effect, Layer, Stream } from "effect";
 import { Socket } from "effect/socket";
 import { View } from "effect/ui";
 import * as Browser from "./Browser.ts";
-import { BrowserWall, BuildWall, Click, height, Scroll, ShowPage, Tell, WallMessage, width } from "./BrowserWall.ts";
+import { browsed, browseSuggestions, BrowserWall, BuildWall, Click, height, Scroll, ShowPage, Tell, WallMessage, width } from "./BrowserWall.ts";
 import { pageUrl } from "./page.ts";
 import { aim, Screen } from "./Screen.ts";
 
@@ -11,6 +11,7 @@ import { aim, Screen } from "./Screen.ts";
 const Component = Java.type("net.kyori.adventure.text.Component");
 const EquipmentSlot = Java.type("org.bukkit.inventory.EquipmentSlot");
 const NamedTextColor = Java.type("net.kyori.adventure.text.format.NamedTextColor");
+const Player = Java.type("org.bukkit.entity.Player");
 
 /** Kitesurf's CDP endpoint: `docker run -d --name minekube-kitesurf --restart unless-stopped -p 127.0.0.1:8787:8787 ghcr.io/cloudflare/kitesurf:2026.12.2`. */
 const endpoint = "ws://127.0.0.1:8787/devtools/browser";
@@ -34,10 +35,12 @@ const WallGame = Minecraft.component(BrowserWall).make({
         if (at === undefined) return undefined;
         return WallMessage.ChangedSlot({ player: PlayerId(event.getPlayer()), from: event.getPreviousSlot(), to: event.getNewSlot(), at });
       }),
-      Game.event("org.bukkit.event.player.PlayerCommandPreprocessEvent", (event) => {
-        const [command, url = "home"] = String.split(String.trim(event.getMessage()), /\s+/);
-        return command === "/browse" ? WallMessage.Browsed({ player: PlayerId(event.getPlayer()), url }) : undefined;
-      }, { cancel: true }),
+      Game.command("browse", (sender, args) =>
+        sender instanceof Player ? WallMessage.Browsed({ player: PlayerId(sender), url: browsed(args) }) : undefined, {
+        description: "Opens a web page on the wall, for you alone",
+        usage: "/browse <url>",
+        suggest: (_, args) => browseSuggestions(args),
+      }),
     ];
   },
   view: () => View.text(""),
