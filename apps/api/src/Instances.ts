@@ -28,11 +28,12 @@ const own = (labels: LabelSelector.Labels) =>
 
 /**
  * How an instance looks to relays and other instances: its own labels plus `minekube.com/platform`,
- * `/version` and `/region` (its home relay's), and `online` while its channel is open and spoke recently.
+ * `/version`, `/region` (its home relay's) and, for a managed instance's member, `/instance`, and `online` while
+ * its channel is open and spoke recently.
  */
 export const view: {
-  (connected: boolean, now: number, relays: ReadonlyArray<RelayInfo>, granted?: LabelSelector.Labels): (stored: Stored) => Instance;
-  (stored: Stored, connected: boolean, now: number, relays: ReadonlyArray<RelayInfo>, granted?: LabelSelector.Labels): Instance;
+  (connected: boolean, now: number, relays: ReadonlyArray<RelayInfo>, granted?: LabelSelector.Labels, instance?: string): (stored: Stored) => Instance;
+  (stored: Stored, connected: boolean, now: number, relays: ReadonlyArray<RelayInfo>, granted?: LabelSelector.Labels, instance?: string): Instance;
 } = dual((args) => typeof args[1] === "boolean", (
   stored: Stored,
   connected: boolean,
@@ -40,6 +41,8 @@ export const view: {
   relays: ReadonlyArray<RelayInfo>,
   /** Labels the registry gave the instance when it joined (a trust rule's, an invite's), over its own. */
   granted: LabelSelector.Labels = {},
+  /** The managed instance it is the member of, by its name (`minekube.com/instance`): the registry's word, never a label it was given. */
+  instance?: string,
 ): Instance => {
   const region = Option.getOrUndefined(Option.map(Array.findFirst(relays, (relay) => sameRelay(relay.url, stored.relay)), (relay) => relay.region));
   return {
@@ -50,6 +53,7 @@ export const view: {
       ...known("platform", stored.platform),
       ...known("version", stored.version),
       ...known("region", region),
+      ...known("instance", instance),
     },
     online: connected && now - stored.seenAt < offlineAfter,
     load: stored.load,

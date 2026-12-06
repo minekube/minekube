@@ -4,7 +4,7 @@
  * its own. Written once here; `bun packages/network/scripts/registry-schema.ts` writes the JSON Schema that
  * `connect-wire` turns into Rust types with typify. See docs/connector.md.
  */
-import { Schema, String } from "effect";
+import { Array, Record, Schema, String } from "effect";
 import { dual } from "effect/Function";
 import { Labels } from "./LabelSelector.ts";
 
@@ -31,6 +31,21 @@ export const isNetworkIssuer = (issuer: string) => {
 };
 
 export const NetworkName = Schema.String.check(Schema.isPattern(/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/u)).annotate({ identifier: "NetworkName" });
+
+/** The prefix of the labels the registry gives (`minekube.com/platform`, `/version`, `/region`, `/instance`). */
+export const systemLabelPrefix = "minekube.com/";
+/** The one system label anyone may set: players may join an instance with it directly. */
+export const entryLabel = "minekube.com/entry";
+/** The label the registry gives a managed instance's member: the instance's name. */
+export const instanceLabel = "minekube.com/instance";
+
+/** Labels a rule, an invite or a managed instance gives: none of the registry's, except `minekube.com/entry`. */
+export const GrantableLabels = Labels.check(
+  Schema.makeFilter((labels: Labels) => {
+    const reserved = Array.filter(Record.keys(labels), (key) => key !== entryLabel && String.startsWith(key, systemLabelPrefix));
+    return reserved.length === 0 || `${Array.join(reserved, ", ")}: labels under ${systemLabelPrefix} are the registry's, except ${entryLabel}`;
+  }),
+).annotate({ identifier: "GrantableLabels" });
 
 /** What an instance reports about itself. */
 export const Load = Schema.Struct({
@@ -120,7 +135,7 @@ export const TrustRule = Schema.Struct({
    * Labels every instance that joins by this rule gets from the registry, over its own (`game=parkour`, for
    * a target's selector in `vite.config.ts`): how it is found, set in one place, not what it may do. `minekube.com/` ones are the registry's.
    */
-  labels: Schema.optionalKey(Labels),
+  labels: Schema.optionalKey(GrantableLabels),
 }).annotate({ identifier: "TrustRule" });
 export type TrustRule = typeof TrustRule.Type;
 
@@ -158,7 +173,7 @@ export const invitePrefix = "mki_";
 export const InviteRequest = Schema.Struct({
   network: NetworkName,
   /** Labels the server gets from the registry, as from a trust rule. */
-  labels: Schema.optionalKey(Labels),
+  labels: Schema.optionalKey(GrantableLabels),
   /** How long it works, in seconds: an hour without, a week at most. */
   lifetime: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 60, maximum: 7 * 24 * 3600 }))),
 }).annotate({ identifier: "InviteRequest" });

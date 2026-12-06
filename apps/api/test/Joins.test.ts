@@ -62,16 +62,20 @@ const world = (seed: number) => {
   const keys = new Set<string>(["server"]);
   const pointerOf = (id: string) => pointers.get(id) ?? Membership.nowhere;
   const seatOf = (network: string, id: string) => seats.get(`${network} ${id}`) ?? { left: 0 };
-  /** Sets a seat; a key that is no member any more is no instance's member either. */
-  const setSeat = (network: string, id: string, seat: Membership.Seat) => {
-    seats.set(`${network} ${id}`, seat);
-    if (seat.member !== undefined) return;
-    for (const [at, slot] of slots) {
-      if (String.startsWith(at, `${network} `) && Managed.live(slot) && slot.member?.id === id) {
-        const { member: _, ...rest } = slot;
-        slots.set(at, rest);
-      }
-    }
+  const setSeat = (network: string, id: string, seat: Membership.Seat) => void seats.set(`${network} ${id}`, seat);
+  /**
+   * The network lets the key go by `epoch` (`Membership.leave`), and, in the same transaction, unbinds it from the
+   * instance its membership names (`Managed.left`), as the `Network` object does.
+   */
+  const letGo = (network: string, id: string, epoch: number) => {
+    const before = seatOf(network, id);
+    const after = Membership.leave(before, epoch);
+    setSeat(network, id, after);
+    const instance = before.member?.instance;
+    if (instance === undefined || after.member !== undefined) return;
+    const slot = slots.get(`${network} ${instance.name}`);
+    const unbound = Managed.live(slot) ? Managed.left(slot, id, epoch, { now: ++clock, version: clock }) : undefined;
+    if (unbound !== undefined) slots.set(`${network} ${instance.name}`, unbound);
   };
   const members = (id: string) => Array.map(Array.filter([...seats], ([at, seat]) => String.endsWith(at, ` ${id}`) && seat.member !== undefined), ([at]) => String.split(at, " ")[0] ?? "");
   const check = (where: string) => {
@@ -142,7 +146,7 @@ const world = (seed: number) => {
         const invite = grant.invite;
         const slotAt = grant.instance === undefined ? undefined : `${name} ${grant.instance.name}`;
         const slot = slotAt === undefined ? undefined : slots.get(slotAt);
-        const instance = grant.instance === undefined ? undefined : Managed.place(slot, grant.instance, id);
+        const instance = grant.instance === undefined ? undefined : Managed.place(slot, grant.instance, id, seat.member?.instance?.name);
         const admission = Membership.admission(seat, { epoch, invite, ruleGone: rule !== undefined && !rules.has(`${name} ${rule}`), instance });
         if (admission._tag !== "Admitted") return admission;
         if (seat.member === undefined && invite !== undefined) {
@@ -153,7 +157,8 @@ const world = (seed: number) => {
           if (rule === undefined && (invite === undefined || (made.get(invite) ?? 0) < (outAt.get(`${name} ${id}`) ?? 0))) violations.push(`admit ${name}: taken out, in again by nothing new`);
           out.delete(`${name} ${id}`);
         }
-        setSeat(name, id, { ...seat, member: { epoch, labels: grant.labels, ...(rule === undefined ? {} : { rule }), ...(invite === undefined ? {} : { invite }) } });
+        const as = grant.instance === undefined ? {} : { instance: { name: grant.instance.name, generation: grant.instance.generation } };
+        setSeat(name, id, { ...seat, member: { epoch, labels: grant.labels, ...(rule === undefined ? {} : { rule }), ...(invite === undefined ? {} : { invite }), ...as } });
         // The same transaction binds the key to the instance it enrolled for, and spends the token.
         if (slotAt !== undefined && grant.instance !== undefined && Managed.live(slot)) {
           slots.set(slotAt, Managed.bind(slot, id, epoch, { now: ++clock, version: clock }));
@@ -161,7 +166,7 @@ const world = (seed: number) => {
         }
         return admission;
       }),
-    leave: (id, epoch) => step(`leave ${name}`, () => setSeat(name, id, Membership.leave(seatOf(name, id), epoch))),
+    leave: (id, epoch) => step(`leave ${name}`, () => letGo(name, id, epoch)),
     standing: (id, epoch) => step(`standing ${name}`, () => Membership.standing(seatOf(name, id), epoch)),
   });
 
@@ -190,7 +195,7 @@ const world = (seed: number) => {
 
   /** The network takes the key out: from now on, it admits it only by a new invite or trust rule. */
   const takeOut = (name: string, id: string, seat: Membership.Seat) => {
-    setSeat(name, id, Membership.leave(seat, Membership.floor(seat)));
+    letGo(name, id, Membership.floor(seat));
     out.add(`${name} ${id}`);
     outAt.set(`${name} ${id}`, ++clock);
   };
@@ -253,7 +258,7 @@ const world = (seed: number) => {
 
   /** Takes out a key a change of a managed instance unbound, in the network's step that changed it. */
   const retireIn = (network: string, retired: Managed.Retired | undefined) => {
-    if (retired !== undefined) setSeat(network, retired.id, Membership.leave(seatOf(network, retired.id), retired.epoch));
+    if (retired !== undefined) letGo(network, retired.id, retired.epoch);
     return retired;
   };
 
@@ -637,5 +642,45 @@ describe("enrollments", () => {
       const where = yield* repaired(w, "k1");
       expect(where).toBe("alpha");
       consistent(w, 1, "k1");
+    })));
+
+  it("refuse a key bound to one instance as another: it holds one at a time", () =>
+    run(Effect.gen(function* () {
+      const w = world(1);
+      w.ensure("alpha", "round");
+      w.ensure("alpha", "other");
+      const token = yield* w.enroll("alpha", "round");
+      const entered = yield* w.joinWithToken("alpha", "round", token, "k1");
+      expect(entered._tag).toBe("Entered");
+      const second = yield* w.enroll("alpha", "other");
+      const refused = yield* w.joinWithToken("alpha", "other", second, "k1");
+      // Fenced, and the key stays in as it was: still bound to round, and other still waits for its own key.
+      expect(refused._tag).toBe("Fenced");
+      const round = w.slots.get("alpha round");
+      const other = w.slots.get("alpha other");
+      expect(Managed.live(round) ? round.member?.id : undefined).toBe("k1");
+      expect(Managed.live(other) ? other.member : "gone").toBeUndefined();
+      expect(memberOf(w, "alpha", "k1")).toBe(true);
+      // Out of round, the key may be another's.
+      yield* w.remove("alpha", "k1");
+      expect(Managed.live(w.slots.get("alpha round")) && slot(w)?.member === undefined).toBe(true);
+      consistent(w, 1, "k1");
+    })));
+
+  it("unbind the instance when its network lets the key go, so its host can enroll a new one", () =>
+    run(Effect.gen(function* () {
+      const w = world(1);
+      w.ensure("alpha", "round");
+      const token = yield* w.enroll("alpha", "round");
+      yield* w.joinWithToken("alpha", "round", token, "k1");
+      w.invite("beta", "to-beta");
+      // The server moves to another network: alpha lets it go, and round is free.
+      const moved = yield* w.joinWithInvite("beta", "to-beta", "k1");
+      expect(moved._tag).toBe("Entered");
+      expect(slot(w)?.member).toBeUndefined();
+      const next = yield* w.enroll("alpha", "round");
+      expect((yield* w.joinWithToken("alpha", "round", next, "k2"))._tag).toBe("Entered");
+      consistent(w, 1, "k1");
+      consistent(w, 1, "k2");
     })));
 });

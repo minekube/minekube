@@ -45,6 +45,12 @@ describe("view", () => {
     });
   });
 
+  test("shows the managed instance a member is, by the registry's word only", () => {
+    const shown = Instances.view(stored({ labels: { "minekube.com/instance": "fake" } }), true, 2_000, [], { "minekube.com/instance": "granted", game: "bedwars" }, "round");
+    expect([shown.labels["minekube.com/instance"], shown.labels.game]).toEqual(["round", "bedwars"]);
+    expect(Instances.view(stored({ labels: { "minekube.com/instance": "fake" } }), true, 2_000, []).labels["minekube.com/instance"]).toBeUndefined();
+  });
+
   test("leaves out what the instance does not know", () => {
     const { relay: _, ...unhomed } = stored({ platform: "", version: "" });
     expect(Instances.view(unhomed, true, 2_000, relays).labels).toEqual({ stage: "lobby" });

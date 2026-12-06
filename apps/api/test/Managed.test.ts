@@ -1,8 +1,10 @@
+import { Change as ChangeSchema } from "@minekube/network/Instances";
 import type { Capabilities, Change, EnsureRequest, Grant, Observed, Spec } from "@minekube/network/Instances";
 import type { Instance } from "@minekube/network/Registry";
 import { describe, expect, test } from "bun:test";
-import { Array, Effect, String } from "effect";
+import { Array, Effect, Schema, String } from "effect";
 import { SecureRandom } from "effect/crypto";
+import * as Instances from "../src/Instances.ts";
 import * as Managed from "../src/Managed.ts";
 import * as Membership from "../src/Membership.ts";
 
@@ -130,6 +132,20 @@ describe("usage", () => {
     expect([used.running, used.memoryMiB, used.volumeMiB, used.volumes.get("world")?.usedBy, used.volumes.get("spare")?.usedBy]).toEqual([1, 1024, 5376, "b", undefined]);
     expect(Managed.usage([running, stopped], [], "a").running).toBe(0);
   });
+
+  test("counts an instance that stops or is deleted until its host saw nothing run", () => {
+    const stopping = { ...observed(created("a", { spec: { ...spec, resources: { memoryMiB: 2048 } } }), "Running"), desired: "Stopped" as const };
+    const terminating = { ...observed(created("b", { spec }), "Running"), desired: "Gone" as const };
+    const used = Managed.usage([stopping, terminating], [], undefined);
+    expect([used.running, used.memoryMiB]).toEqual([2, 3072]);
+    const done = Managed.usage([observed(stopping, "Stopped"), observed(terminating, "Gone")], [], undefined);
+    expect([done.running, done.memoryMiB]).toEqual([0, 0]);
+    // So a wake that would pass the grant while the other still runs waits for it.
+    const sleeping = created("c", { spec, initially: "Stopped" });
+    const others = Managed.usage([stopping, terminating], [], "c");
+    expect(Managed.set(sleeping, { desired: "Running" }, undefined, conditions(2_000, others))._tag).toBe("OverQuota");
+    expect(Managed.set(sleeping, { desired: "Running" }, undefined, conditions(2_000, done))._tag).toBe("Set");
+  });
 });
 
 describe("set", () => {
@@ -161,6 +177,22 @@ describe("set", () => {
     const set = change(slot, { labels: { game: "bedwars" }, wake: "manual" });
     if (set._tag !== "Set") throw new Error(set._tag);
     expect([set.slot.generation, set.slot.member, set.slot.wake, set.slot.since, set.retired]).toEqual([1, slot.member, "manual", slot.since, undefined]);
+    // The member's membership gets the new labels.
+    expect(set.relabel).toEqual(slot.member);
+    const wakeOnly = change(slot, { wake: "manual" });
+    expect(wakeOnly._tag === "Set" ? wakeOnly.relabel : "refused").toBeUndefined();
+    const unboundSlot = change(created("other", { spec }), { labels: { game: "bedwars" } });
+    expect(unboundSlot._tag === "Set" ? unboundSlot.relabel : "refused").toBeUndefined();
+    // A new spec takes the key out instead: nothing to relabel.
+    const replaced = change(slot, { labels: { game: "bedwars" }, spec: kind });
+    expect(replaced._tag === "Set" ? [replaced.relabel, replaced.retired?.id] : []).toEqual([undefined, key("a")]);
+  });
+
+  test("labels of the registry's are refused before they get here", () => {
+    const refused = (labels: Record<string, string>) => !Schema.is(ChangeSchema)({ labels });
+    expect(refused({ "minekube.com/instance": "other" })).toBe(true);
+    expect(refused({ "minekube.com/platform": "paper" })).toBe(true);
+    expect(refused({ "minekube.com/entry": "true", game: "bedwars" })).toBe(false);
   });
 
   test("stops an instance unless players are on it, then only by force", () => {
@@ -275,7 +307,8 @@ describe("enrollment", () => {
     expect(Managed.enrollment(enrolled.slot, "d1", key("a"), enrolled.expiresAt)._tag).toBe("Unknown");
     const shown = Managed.enrollment(enrolled.slot, "d1", key("a"), 3_000);
     if (shown._tag !== "Enrolled") throw new Error(shown._tag);
-    expect(shown.grant).toEqual({ labels: { game: "bedwars", "minekube.com/instance": "round" }, instance: { name: "round", generation: 1, token: "d1" } });
+    // The instance's name is no granted label: the registry shows it from the membership (`Instances.view`).
+    expect(shown.grant).toEqual({ labels: { game: "bedwars" }, instance: { name: "round", generation: 1, token: "d1" } });
     expect(shown.slot.enroll?.usedBy).toBe(key("a"));
     // The same key may show it again, as a join that failed is asked again; another may not.
     expect(Managed.enrollment(shown.slot, "d1", key("a"), 3_000)._tag).toBe("Enrolled");
@@ -288,8 +321,8 @@ describe("enrollment", () => {
   test("the network admits a key only as the current generation's one key (place, fits)", () => {
     const enrolled = Managed.enroll(created("round", { spec }), 1, host, "d1", at(2_000));
     if (enrolled._tag !== "Token") throw new Error(enrolled._tag);
-    const asked = (stored: Managed.Stored | undefined, id: string, instance: Managed.InstanceGrant = { name: "round", generation: 1, token: "d1" }) =>
-      Membership.fits(Managed.place(stored, instance, id));
+    const asked = (stored: Managed.Stored | undefined, id: string, instance: Managed.InstanceGrant = { name: "round", generation: 1, token: "d1" }, bound?: string) =>
+      Membership.fits(Managed.place(stored, instance, id, bound));
     expect(asked(enrolled.slot, key("a"))).toBe(true);
     // A token the slot replaced, or of an earlier generation.
     expect(asked(enrolled.slot, key("a"), { name: "round", generation: 1, token: "d0" })).toBe(false);
@@ -299,6 +332,9 @@ describe("enrollment", () => {
     expect([slot.member, slot.enroll, slot.resourceVersion]).toEqual([{ id: key("a"), epoch: 5 }, undefined, 33]);
     expect(asked(slot, key("a"))).toBe(true);
     expect(asked(slot, key("b"))).toBe(false);
+    // A key bound to another instance is refused, rather than taken from it: it holds one instance at a time.
+    expect(asked(enrolled.slot, key("a"), undefined, "lobby")).toBe(false);
+    expect(asked(slot, key("a"), undefined, "round")).toBe(true);
     // Deleted.
     expect(asked(undefined, key("a"))).toBe(false);
     const removed = Managed.remove(enrolled.slot, undefined, at(3_000));
@@ -307,13 +343,25 @@ describe("enrollment", () => {
 
   test("Membership answers Fenced before anything else for a key that does not fit", () => {
     const seat: Membership.Seat = { left: 0 };
-    const place = Managed.place(undefined, { name: "round", generation: 1, token: "d1" }, key("a"));
+    const place = Managed.place(undefined, { name: "round", generation: 1, token: "d1" }, key("a"), undefined);
     expect(Membership.admission(seat, { epoch: 1, ruleGone: false, instance: place })).toEqual({ _tag: "Fenced" });
     const enrolled = Managed.enroll(created("round", { spec }), 1, host, "d1", at(2_000));
     if (enrolled._tag !== "Token") throw new Error(enrolled._tag);
-    const fits = Managed.place(enrolled.slot, { name: "round", generation: 1, token: "d1" }, key("a"));
+    const fits = Managed.place(enrolled.slot, { name: "round", generation: 1, token: "d1" }, key("a"), undefined);
     expect(Membership.admission(seat, { epoch: 1, ruleGone: false, instance: fits })).toEqual({ _tag: "Admitted" });
     expect(Membership.admission({ left: 3 }, { epoch: 2, ruleGone: false, instance: fits })).toEqual({ _tag: "Stale", floor: 3 });
+  });
+});
+
+describe("left", () => {
+  test("unbinds the key the network let go by its admission or a later one, and no other", () => {
+    const slot = bound(created("main", { spec }), key("a"), 4);
+    expect(Managed.left(slot, key("b"), 9, at(5_000))).toBeUndefined();
+    expect(Managed.left(slot, key("a"), 3, at(5_000))).toBeUndefined();
+    const out = Managed.left(slot, key("a"), 4, at(5_000, 50));
+    expect([out?.member, out?.resourceVersion]).toEqual([undefined, 50]);
+    expect(out === undefined ? undefined : Managed.assigned(out).enroll).toBe(true);
+    expect(Managed.left(created("free", { spec }), key("a"), 4, at(5_000))).toBeUndefined();
   });
 });
 
@@ -413,12 +461,44 @@ describe("phase", () => {
   });
 
   test("Stopping until the host saw it stopped and its member is offline, then Stopped", () => {
-    const stopping: Managed.Slot = { ...running, desired: "Stopped" };
+    const stopping: Managed.Slot = { ...observed(running, "Running"), desired: "Stopped" };
     expect(Managed.phase(stopping, seen(), 2_000)).toEqual({ phase: "Stopping" });
+    // What runs of an earlier generation still has to stop.
+    expect(Managed.phase({ ...stopping, generation: 2 }, seen(), 2_000)).toEqual({ phase: "Stopping" });
     expect(Managed.phase(observed(stopping, "Stopped"), seen({ member: member() }), 2_000)).toEqual({ phase: "Stopping" });
     expect(Managed.phase(observed(stopping, "Stopped"), seen({ member: member({ online: false }) }), 2_000)).toEqual({ phase: "Stopped" });
     // A stopped instance never fails for not joining.
     expect(Managed.phase(observed(stopping, "Stopped"), seen(), 10_000_000)).toEqual({ phase: "Stopped" });
+  });
+
+  test("Stopped at once when nothing was ever started", () => {
+    const fresh = created("main", { spec, initially: "Stopped" }, 1_000);
+    expect(Managed.phase(fresh, seen(), 1_000)).toEqual({ phase: "Stopped" });
+    expect(Managed.phase(observed(fresh, "Gone"), seen(), 1_000)).toEqual({ phase: "Stopped" });
+  });
+
+  test("never NeverJoined once this start was Ready: a restart is Starting, new bundles Joined", () => {
+    const up = observed(running, "Running");
+    const ready = Managed.markReady(up, Managed.phase(up, seen({ member: member() }), 2_000), at(2_000, 20));
+    if (ready === undefined) throw new Error("not marked ready");
+    expect([ready.readyAt, ready.resourceVersion]).toEqual([2_000, 20]);
+    // Marked once.
+    expect(Managed.markReady(ready, { phase: "Ready" }, at(3_000))).toBeUndefined();
+    expect(Managed.markReady(up, { phase: "Joined" }, at(3_000))).toBeUndefined();
+    const late = 1_000 + 10 * 60_000;
+    // Offline for a moment, long after its start.
+    expect(Managed.phase(ready, seen({ member: member({ online: false }) }), late)).toEqual({ phase: "Starting" });
+    // Its labels changed, and it does not run the new bundles yet.
+    const relabeled = Managed.set(ready, { labels: { game: "bedwars" } }, member(), conditions(late));
+    if (relabeled._tag !== "Set") throw new Error(relabeled._tag);
+    expect(Managed.phase(relabeled.slot, seen({ member: member(), desired: ["b2"] }), late)).toEqual({ phase: "Joined" });
+    // A new start, a stop and a wake, counts from scratch.
+    const stopped = Managed.set(ready, { desired: "Stopped" }, member(), conditions(late));
+    if (stopped._tag !== "Set") throw new Error(stopped._tag);
+    const woken = Managed.set(stopped.slot, { desired: "Running" }, undefined, conditions(late + 1));
+    if (woken._tag !== "Set") throw new Error(woken._tag);
+    expect(woken.slot.readyAt).toBeUndefined();
+    expect(Managed.phase(woken.slot, seen(), late + 1 + 60_001)).toEqual({ phase: "Failed", reason: "NeverJoined" });
   });
 
   test("Terminating once deleted, until it is a tombstone", () => {
@@ -470,6 +550,11 @@ describe("routeWake", () => {
     }
   });
 
+  test("wakes nothing, and holds no one, while a matching instance is Ready", () => {
+    const ready = created("lobby", { spec, labels: { "minekube.com/entry": "true" } });
+    expect(Managed.routeWake([{ slot: ready, phase: "Ready" }, { slot: sleeping("main"), phase: "Stopped" }], [], entry)).toEqual({ coming: false, wake: undefined });
+  });
+
   test("wakes nothing while an online member matches", () => {
     const online = member({ labels: { "minekube.com/entry": "true" } });
     expect(Managed.routeWake([{ slot: sleeping("main"), phase: "Stopped" }], [online], entry)).toEqual({ coming: false, wake: undefined });
@@ -486,9 +571,16 @@ describe("routeWake", () => {
     expect(result).toEqual({ coming: false, wake: undefined });
   });
 
-  test("selects a managed instance by its name label too", () => {
-    const result = Managed.routeWake([{ slot: created("round", { spec, initially: "Stopped" }), phase: "Stopped" }], [], { matchLabels: { "minekube.com/instance": "round" } });
+  test("selects a managed instance by its name label too, which its member shows", () => {
+    const byName = { matchLabels: { "minekube.com/instance": "round" } };
+    const result = Managed.routeWake([{ slot: created("round", { spec, initially: "Stopped" }), phase: "Stopped" }], [], byName);
     expect(result.wake?.name).toBe("round");
+    // The member of a running one shows the label, as the registry gives it, so the route takes it there.
+    const round = bound(created("round", { spec, labels: { game: "bedwars" } }));
+    const stored: Instances.Stored = { id: key("a"), labels: {}, platform: "paper", version: "26.3", load: { ready: true, players: 0, maxPlayers: 20 }, addrs: [], seenAt: 1_000 };
+    const shown = Instances.view(stored, true, 1_000, [], round.labels, round.name);
+    expect(shown.labels["minekube.com/instance"]).toBe("round");
+    expect(Managed.routeWake([{ slot: round, phase: "Starting" }], [shown], byName)).toEqual({ coming: false, wake: undefined });
   });
 });
 

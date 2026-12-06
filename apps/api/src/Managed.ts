@@ -8,14 +8,11 @@
 import { defaultStartWithin, Spec as SpecSchema } from "@minekube/network/Instances";
 import type { Assigned, Capabilities, Change, Desired, EnsureRequest, FailReason, Grant, Managed, Observed, Phase, Spec, Wake } from "@minekube/network/Instances";
 import * as LabelSelector from "@minekube/network/LabelSelector";
-import type { Instance } from "@minekube/network/Registry";
+import { instanceLabel, type Instance } from "@minekube/network/Registry";
 import { Array, Effect, Order, Record, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { dual } from "effect/Function";
 import type { Place } from "./Membership.ts";
-
-/** The label the registry gives the member key of a managed instance: the instance's name. */
-export const instanceLabel = "minekube.com/instance";
 
 /** How long an enrollment token is good for. */
 export const enrollFor = 15 * 60_000;
@@ -61,6 +58,8 @@ export interface Slot {
   readonly observed?: Observed;
   /** Unix ms: when this generation or its last change of `desired` began, from which `startWithin` counts. */
   readonly since: number;
+  /** Unix ms: when it was first `Ready` since `since` (`markReady`). Once it was, it never fails for not joining. */
+  readonly readyAt?: number;
 }
 
 /** What is left of a deleted instance once its host saw it gone, so the next one by its name has a later generation. */
@@ -120,19 +119,28 @@ const sameSpec = Schema.toEquivalence(SpecSchema);
 const sameLabels = (a: LabelSelector.Labels, b: LabelSelector.Labels) =>
   Record.keys(a).length === Record.keys(b).length && Array.every(Record.toEntries(a), ([key, value]) => Record.has(b, key) && b[key] === value);
 
-/** The labels a managed instance's member key gets: its own, and its name as `minekube.com/instance`. */
-export const grantedLabels = (slot: Slot): LabelSelector.Labels => ({ ...slot.labels, [instanceLabel]: slot.name });
+/**
+ * The labels a managed instance is selected by, as its member shows them: its own, and its name as
+ * `minekube.com/instance`, which the registry adds to the member's view (`Instances.view`), never as a granted label.
+ */
+export const labelsOf = (slot: Slot): LabelSelector.Labels => ({ ...slot.labels, [instanceLabel]: slot.name });
+
+/**
+ * Whether nothing of the instance runs, as far as its host said: it saw it stopped or gone, or never saw it at all
+ * (any generation). An instance that stops or is deleted holds its share of the grant until then.
+ */
+export const idle = (slot: Slot) => slot.observed === undefined || slot.observed.state === "Stopped" || slot.observed.state === "Gone";
 
 /**
  * What the network's instances other than `except` take, by their slots and the network's volumes: every instance
- * that is to run counts, and every volume, mounted or not.
+ * that is to run or still runs counts, and every volume, mounted or not.
  */
 export const usage: {
   (volumes: Iterable<readonly [string, VolumeRecord]>, except: string | undefined): (slots: Iterable<Stored>) => Usage;
   (slots: Iterable<Stored>, volumes: Iterable<readonly [string, VolumeRecord]>, except: string | undefined): Usage;
 } = dual(3, (slots: Iterable<Stored>, volumes: Iterable<readonly [string, VolumeRecord]>, except: string | undefined): Usage => {
   const others = Array.filter(Array.fromIterable(slots), (stored): stored is Slot => live(stored) && stored.name !== except);
-  const running = Array.filter(others, (slot) => slot.desired === "Running");
+  const running = Array.filter(others, (slot) => slot.desired === "Running" || !idle(slot));
   const users = new Map<string, string>();
   for (const slot of others) for (const volume of Record.values(slot.spec.volumes ?? {})) users.set(volume.name, slot.name);
   const records = Array.fromIterable(volumes);
@@ -262,6 +270,12 @@ const unbound = (slot: Slot): Slot => {
   return rest;
 };
 
+/** `slot` as one that was not `Ready` since its start yet. */
+const withoutReady = (slot: Slot): Slot => {
+  const { readyAt: _, ...rest } = slot;
+  return rest;
+};
+
 export type Updated =
   | {
     readonly _tag: "Set";
@@ -269,6 +283,8 @@ export type Updated =
     /** Anything changed, so the network stores the slot and tells its host. */
     readonly changed: boolean;
     readonly retired?: Retired;
+    /** The member keeps its key but gets new labels: the network rewrites its membership's labels and tells it (`Welcome`). */
+    readonly relabel?: Bound;
     readonly volumes: NewVolumes;
   }
   | Refused<"Conflict">
@@ -313,20 +329,23 @@ export const set: {
     }
   }
   const retired = spec === undefined ? undefined : retire(slot);
+  const restarts = spec !== undefined || desired !== slot.desired;
+  const kept = spec === undefined ? slot : { ...unbound(slot), spec, generation: slot.generation + 1 };
   const next: Slot = {
-    ...(spec === undefined ? slot : { ...unbound(slot), spec, generation: slot.generation + 1 }),
+    ...(restarts ? withoutReady(kept) : kept),
     labels,
     desired,
     wake,
     resourceVersion: version,
-    since: spec !== undefined || desired !== slot.desired ? now : slot.since,
+    since: restarts ? now : slot.since,
   };
+  const relabel = retired === undefined && next.member !== undefined && !sameLabels(labels, slot.labels) ? next.member : undefined;
   if (hosting !== undefined && (starting || volumes.length > 0)) {
     // Only what this change adds counts: an instance running already keeps running, however the grant changed.
     const over = quota({ ...next, desired: starting ? "Running" : "Stopped" }, volumes, usage, hosting.grant);
     if (over !== undefined) return over;
   }
-  return { _tag: "Set", slot: next, changed: true, volumes, ...(retired === undefined ? {} : { retired }) };
+  return { _tag: "Set", slot: next, changed: true, volumes, ...(retired === undefined ? {} : { retired }), ...(relabel === undefined ? {} : { relabel }) };
 });
 
 export type Removed =
@@ -350,7 +369,7 @@ export const remove: {
   const retired = retire(stored);
   return {
     _tag: "Removed",
-    slot: { ...unbound(stored), desired: "Gone", resourceVersion: at.version, since: at.now },
+    slot: { ...withoutReady(unbound(stored)), desired: "Gone", resourceVersion: at.version, since: at.now },
     changed: true,
     ...(retired === undefined ? {} : { retired }),
   };
@@ -409,16 +428,21 @@ export const enrollment: {
   return {
     _tag: "Enrolled",
     slot: { ...stored, enroll: { ...token, usedBy: id } },
-    grant: { labels: grantedLabels(stored), instance: { name: stored.name, generation: stored.generation, token: digest } },
+    grant: { labels: stored.labels, instance: { name: stored.name, generation: stored.generation, token: digest } },
   };
 });
 
-/** What `Membership.admission` fences the key `id` by, joining as `instance`: the slot as the network has it now. */
+/**
+ * What `Membership.admission` fences the key `id` by, joining as `instance`: the slot as the network has it now, and
+ * the instance the key is bound to now (`bound`, its membership's `instance`), if any.
+ */
 export const place: {
-  (instance: InstanceGrant, id: string): (stored: Stored | undefined) => Place;
-  (stored: Stored | undefined, instance: InstanceGrant, id: string): Place;
-} = dual(3, (stored: Stored | undefined, instance: InstanceGrant, id: string): Place => ({
+  (instance: InstanceGrant, id: string, bound: string | undefined): (stored: Stored | undefined) => Place;
+  (stored: Stored | undefined, instance: InstanceGrant, id: string, bound: string | undefined): Place;
+} = dual(4, (stored: Stored | undefined, instance: InstanceGrant, id: string, bound: string | undefined): Place => ({
   id,
+  name: instance.name,
+  ...(bound === undefined ? {} : { bound }),
   generation: instance.generation,
   token: instance.token,
   now: present(stored)
@@ -430,11 +454,28 @@ export const place: {
     : undefined,
 }));
 
-/** The slot once the network admitted `id` by `epoch` for it (after `place` let it): bound, its token spent. */
+/**
+ * The slot once the network admitted `id` by `epoch` for it (after `place` let it): bound, its token spent. The same
+ * transaction writes the membership with `instance`.
+ */
 export const bind: {
   (id: string, epoch: number, at: At): (slot: Slot) => Slot;
   (slot: Slot, id: string, epoch: number, at: At): Slot;
 } = dual(4, (slot: Slot, id: string, epoch: number, at: At): Slot => ({ ...unbound(slot), member: { id, epoch }, resourceVersion: at.version }));
+
+/**
+ * The slot once the network let `id` go by `epoch` (`Membership.leave`): no longer bound to it, so its host can enroll
+ * a new key. `undefined` when `id` by that admission or an older one is not the slot's member: nothing changes. The
+ * network calls it in the transaction that lets the key go, for the instance its membership names.
+ */
+export const left: {
+  (id: string, epoch: number, at: At): (slot: Slot) => Slot | undefined;
+  (slot: Slot, id: string, epoch: number, at: At): Slot | undefined;
+} = dual(4, (slot: Slot, id: string, epoch: number, at: At): Slot | undefined => {
+  if (slot.member === undefined || slot.member.id !== id || slot.member.epoch > epoch) return undefined;
+  const { member: _, ...rest } = slot;
+  return { ...rest, resourceVersion: at.version };
+});
 
 export type Observation = { readonly _tag: "Observed"; readonly stored: Stored } | { readonly _tag: "Unchanged" };
 
@@ -494,9 +535,11 @@ export interface Phased {
 }
 
 /**
- * Where the instance is, from its desired state, what its host saw of this generation and its member. `Ready` is a
- * member online, ready to take players and running the bundles it should. `Failed` stays until a new spec or a
- * delete: it never changes the desired state.
+ * Where the instance is, from its desired state, what its host saw and its member. `Ready` is a member online, ready
+ * to take players and running the bundles it should; until then it is `Joined` while online. It fails for not
+ * joining (`NeverJoined`) only when it was never `Ready` within `startWithin` of its start (`readyAt`): an instance
+ * that was keeps its phase through a restart or new bundles. `Stopped` once its host saw nothing run, or never
+ * started it. `Failed` stays until a new spec or a delete: it never changes the desired state.
  */
 export const phase: {
   (seen: Seen, now: number): (slot: Slot) => Phased;
@@ -507,13 +550,24 @@ export const phase: {
   if (observed?.state === "Failed") return { phase: "Failed", ...(observed.reason === undefined ? {} : { reason: observed.reason }) };
   const member = seen.member;
   const online = member?.online === true;
-  if (slot.desired === "Stopped") return { phase: !online && observed?.state === "Stopped" ? "Stopped" : "Stopping" };
+  if (slot.desired === "Stopped") return { phase: !online && idle(slot) ? "Stopped" : "Stopping" };
   if (online && member.load.ready && sameDigests(seen.bundles, seen.desired)) return { phase: "Ready" };
-  if (now - slot.since > (slot.spec.startWithin ?? defaultStartWithin) * 1000) return { phase: "Failed", reason: "NeverJoined" };
+  if (slot.readyAt === undefined && now - slot.since > (slot.spec.startWithin ?? defaultStartWithin) * 1000) return { phase: "Failed", reason: "NeverJoined" };
   if (online) return { phase: "Joined" };
   if (seen.host !== undefined && !seen.host.connected && now - seen.host.since >= hostLostAfter) return { phase: "Pending", reason: "HostLost" };
   return { phase: observed?.state === "Starting" || observed?.state === "Running" ? "Starting" : "Pending" };
 });
+
+/**
+ * The slot once it is `Ready` for the first time since its start, for the network to store, so it never fails for
+ * not joining after; `undefined` when nothing changes. The network calls it whenever it derives the phase, as on
+ * each report of the member.
+ */
+export const markReady: {
+  (phased: Phased, at: At): (slot: Slot) => Slot | undefined;
+  (slot: Slot, phased: Phased, at: At): Slot | undefined;
+} = dual(3, (slot: Slot, phased: Phased, at: At): Slot | undefined =>
+  phased.phase === "Ready" && slot.readyAt === undefined ? { ...slot, readyAt: at.now, resourceVersion: at.version } : undefined);
 
 /** The instance as the API shows it, in its phase, with its member. */
 export const view: {
@@ -543,8 +597,10 @@ export const assigned = (slot: Slot): Assigned => {
 
 /**
  * Where a login routed by `selector` goes, among the network's online members and its managed instances (with their
- * phases): `coming` when a matching instance is to run and not ready yet, so the relay holds the player; else `wake`,
- * the first stopped one by name that wakes on route, unless an online member takes the player already.
+ * phases): nowhere new when an online member or a `Ready` instance matches, as the route has it already; `coming`
+ * when a matching instance is on its way (`Pending`, `Starting`, `Joined`), so the relay holds the player; else
+ * `wake`, the first stopped one by name that wakes on route. The network wakes it through `set` with
+ * `{ desired: "Running" }`, which checks the grant: when `set` refuses, nothing wakes and the route is not starting.
  */
 export const routeWake: {
   (members: ReadonlyArray<Instance>, selector: LabelSelector.LabelSelector): (slots: ReadonlyArray<{ readonly slot: Slot; readonly phase: Phase }>) => { readonly coming: boolean; readonly wake: Slot | undefined };
@@ -556,8 +612,10 @@ export const routeWake: {
 ): { readonly coming: boolean; readonly wake: Slot | undefined } => {
   const picks = LabelSelector.matches(selector);
   if (Array.some(members, (member) => member.online && picks(member.labels))) return { coming: false, wake: undefined };
-  const matching = Array.filter(slots, ({ slot }) => slot.desired !== "Gone" && picks(grantedLabels(slot)));
-  if (Array.some(matching, ({ slot, phase }) => slot.desired === "Running" && phase !== "Failed")) return { coming: true, wake: undefined };
+  const matching = Array.filter(slots, ({ slot }) => slot.desired !== "Gone" && picks(labelsOf(slot)));
+  if (Array.some(matching, ({ phase }) => phase === "Ready")) return { coming: false, wake: undefined };
+  const onTheWay = (phase: Phase) => phase === "Pending" || phase === "Starting" || phase === "Joined";
+  if (Array.some(matching, ({ slot, phase }) => slot.desired === "Running" && onTheWay(phase))) return { coming: true, wake: undefined };
   const sleeping = Array.sort(
     Array.filter(Array.map(matching, ({ slot }) => slot), (slot) => slot.desired === "Stopped" && slot.wake === "onRoute"),
     Order.mapInput(Order.String, (slot: Slot) => slot.name),

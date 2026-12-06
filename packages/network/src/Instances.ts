@@ -4,12 +4,12 @@
  * a trust rule, a code) and has none of that. Both are listed under the network. Here are the wire records of both,
  * the protocol between the API and the hosts that run managed instances, and the API's groups for them.
  */
-import { Option, Schema } from "effect";
+import { Array, Option, Record, Schema } from "effect";
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api";
 import { asText, ForbiddenText, NotFoundText } from "./Errors.ts";
 import * as LabelSelector from "./LabelSelector.ts";
 import { Labels } from "./LabelSelector.ts";
-import { Instance, InstanceId, NetworkName, PlatformVersion } from "./Registry.ts";
+import { GrantableLabels, Instance, InstanceId, NetworkName, PlatformVersion } from "./Registry.ts";
 
 /** A managed instance's name: a DNS label, at most 63 characters, so never a 64-hex `InstanceId`. */
 export const InstanceName = Schema.String.check(Schema.isPattern(/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/u)).annotate({ identifier: "InstanceName" });
@@ -63,6 +63,27 @@ export const Input = Schema.Json.check(
   Schema.makeFilter((value: Schema.Json) => jsonBytes(value) <= maxInputBytes, { description: `JSON of at most ${maxInputBytes} bytes` }),
 ).annotate({ identifier: "Input" });
 
+/** Where a host mounts volumes: every mount path lies under it. */
+export const volumeRoot = "/data";
+
+/** The most volumes one instance mounts. */
+export const maxVolumes = 4;
+
+/** Where a volume is mounted: `/data` or a normalized path under it, without `.` or `..` segments. */
+export const MountPath = Schema.String.check(
+  Schema.isMaxLength(255),
+  Schema.isPattern(/^\/data(\/(?!\.\.?(\/|$))[-._A-Za-z0-9]+)*$/u),
+).annotate({ identifier: "MountPath" });
+export type MountPath = typeof MountPath.Type;
+
+const isMountPath = Schema.is(MountPath);
+
+/** Every key a mount path: a record keyed by `MountPath` would drop the others instead of refusing them. */
+const mountPaths = Schema.makeFilter((volumes: { readonly [path: string]: unknown }) => {
+  const bad = Array.filter(Record.keys(volumes), (path) => !isMountPath(path));
+  return bad.length === 0 || `${Array.join(bad, ", ")}: volumes mount at ${volumeRoot} or a normalized path under it`;
+});
+
 /** What a managed instance runs. A different spec is a new generation: its host replaces the instance. */
 export const Spec = Schema.Struct({
   platform: InstancePlatform,
@@ -72,11 +93,11 @@ export const Spec = Schema.Struct({
     cpuMilli: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 64_000 }))),
   }),
   /** A host-defined class (like a StorageClass), which the host announces in its `Capabilities`. */
-  class: Schema.optionalKey(Schema.String),
-  /** Mount path to volume, e.g. `{ "/data": { name: "main", sizeMiB: 5120 } }`. */
-  volumes: Schema.optionalKey(Schema.Record(Schema.String, Volume)),
+  class: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(63))),
+  /** Mount path to volume, e.g. `{ "/data": { name: "main", sizeMiB: 5120 } }`; at most `maxVolumes`. */
+  volumes: Schema.optionalKey(Schema.Record(Schema.String, Volume).check(Schema.isMaxProperties(maxVolumes), mountPaths)),
   /** The `Instance.define` kind, so a bundle refuses input meant for another kind. */
-  definition: Schema.optionalKey(Schema.String),
+  definition: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128))),
   /** Encoded by the kind's schema. Sent to the instance over its control channel only, never to its host. */
   input: Schema.optionalKey(Input),
   /** Seconds from (re)start until Ready, else Failed with `NeverJoined`. Default `defaultStartWithin`. */
@@ -117,8 +138,8 @@ export type InstanceRecord = typeof InstanceRecord.Type;
 /** `PUT /v1/networks/:network/instances/:name`: creates the instance, or answers it if it has this spec. */
 export const EnsureRequest = Schema.Struct({
   spec: Spec,
-  /** Only when it creates; `set` changes them. */
-  labels: Schema.optionalKey(Labels),
+  /** Only when it creates; `set` changes them. None of the registry's but `minekube.com/entry`. */
+  labels: Schema.optionalKey(GrantableLabels),
   /** Only when it creates. Default Running; `mk deploy` passes Stopped for fixed instances. */
   initially: Schema.optionalKey(Desired),
   /** Only when it creates. Default `onRoute`. */
@@ -129,8 +150,8 @@ export type EnsureRequest = typeof EnsureRequest.Type;
 /** `PATCH /v1/networks/:network/instances/:name`: what changes; the rest stays. */
 export const Change = Schema.Struct({
   desired: Schema.optionalKey(Desired),
-  /** Replaces the labels, which changes the bundles the instance gets. */
-  labels: Schema.optionalKey(Labels),
+  /** Replaces the labels, which changes the bundles the instance gets. None of the registry's but `minekube.com/entry`. */
+  labels: Schema.optionalKey(GrantableLabels),
   /** A new spec is a new generation: the host replaces the instance; volumes stay. */
   spec: Schema.optionalKey(Spec),
   wake: Schema.optionalKey(Wake),
@@ -212,12 +233,14 @@ const OverQuotaText = asText(OverQuota);
 const UnsupportedText = asText(Unsupported);
 
 const at = { network: NetworkName, ref: InstanceRef };
+/** Only a managed instance's name: a key id names no instance to create or enroll. */
+const named = { network: NetworkName, ref: InstanceName };
 const selector = { selector: Schema.optionalKey(LabelSelector.FromString) };
 
 /** For a network's owner or an admin anywhere, and for a member in its own network. */
 export class InstancesApi extends HttpApiGroup.make("instances")
   .add(HttpApiEndpoint.put("ensure", "/v1/networks/:network/instances/:ref", {
-    params: at,
+    params: named,
     payload: EnsureRequest,
     success: Managed,
     error: [ConflictText, OverQuotaText, UnsupportedText, ForbiddenText],
@@ -252,7 +275,7 @@ export class InstancesApi extends HttpApiGroup.make("instances")
 /** For hosts: an operator with the role `host`. */
 export class HostApi extends HttpApiGroup.make("host")
   .add(HttpApiEndpoint.post("enroll", "/v1/networks/:network/instances/:ref/enrollments", {
-    params: at,
+    params: named,
     payload: Schema.Struct({ generation: Schema.Int }),
     success: Enrollment,
     error: [ConflictText, ForbiddenText],

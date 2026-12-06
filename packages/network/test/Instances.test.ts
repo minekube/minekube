@@ -1,8 +1,9 @@
 import { BunHttpPlatform, BunServices } from "@effect/platform-bun";
 import { describe, expect, test } from "bun:test";
-import { Effect, Exit, Schema, String } from "effect";
+import { Array, Effect, Exit, Record, Schema, String } from "effect";
 import { Etag } from "effect/http";
 import { HttpApi, HttpApiBuilder, HttpApiTest } from "effect/http-api";
+import { InviteRequest, TrustRule } from "../src/Registry.ts";
 import {
   Assigned,
   Capabilities,
@@ -15,6 +16,7 @@ import {
   InstanceRef,
   InstancesApi,
   maxInputBytes,
+  maxVolumes,
   Observed,
   Occupied,
   OverQuota,
@@ -78,6 +80,25 @@ describe("specs", () => {
     expect(decodes(Spec, { ...spec, startWithin: 5 })).toBe(false);
   });
 
+  test("mount volumes only at normalized paths under /data, at most four", () => {
+    const at = (path: string) => decodes(Spec, { ...spec, volumes: { [path]: { name: "main", sizeMiB: 512 } } });
+    for (const good of ["/data", "/data/world", "/data/a/b.c", "/data/.minecraft"]) expect(`${good}: ${at(good)}`).toBe(`${good}: true`);
+    for (const bad of ["/", "data", "/etc", "/datax", "/data/", "/data//x", "/data/./x", "/data/..", "/data/../etc", "/data/a b", `/data/${String.repeat("a", 260)}`]) {
+      expect(`${bad}: ${at(bad)}`).toBe(`${bad}: false`);
+    }
+    const volumes = (count: number) => Record.fromEntries(Array.map(Array.range(1, count), (index) => [`/data/${index}`, { name: `v${index}`, sizeMiB: 256 }] as const));
+    expect(decodes(Spec, { ...spec, volumes: volumes(maxVolumes) })).toBe(true);
+    expect(decodes(Spec, { ...spec, volumes: volumes(maxVolumes + 1) })).toBe(false);
+  });
+
+  test("bound a class and a kind", () => {
+    expect(decodes(Spec, { ...spec, class: String.repeat("c", 63) })).toBe(true);
+    expect(decodes(Spec, { ...spec, class: String.repeat("c", 64) })).toBe(false);
+    expect(decodes(Spec, { ...spec, class: "" })).toBe(false);
+    expect(decodes(Spec, { ...spec, definition: String.repeat("d", 128) })).toBe(true);
+    expect(decodes(Spec, { ...spec, definition: String.repeat("d", 129) })).toBe(false);
+  });
+
   test("take input of at most 64 KiB as JSON", () => {
     // Two quotes around the string.
     expect(decodes(Spec, { ...spec, input: String.repeat("x", maxInputBytes - 2) })).toBe(true);
@@ -112,6 +133,22 @@ describe("records", () => {
     const change: Change = { desired: "Stopped", labels: {}, spec, wake: "onRoute", force: true, ifResourceVersion: 9 };
     expect(roundTrip(Change, change)).toEqual(change);
     expect(roundTrip(Change, {})).toEqual({});
+  });
+});
+
+describe("labels", () => {
+  test("of the registry's are refused wherever a request gives labels, but minekube.com/entry", () => {
+    const given = [
+      (labels: object) => decodes(EnsureRequest, { spec, labels }),
+      (labels: object) => decodes(Change, { labels }),
+      (labels: object) => decodes(InviteRequest, { network: "my-game", labels }),
+      (labels: object) => decodes(TrustRule, { issuer: "https://issuer", audience: "minekube", subject: "s", match: "exact", labels }),
+    ];
+    for (const gives of given) {
+      expect(gives({ "minekube.com/instance": "lobby" })).toBe(false);
+      expect(gives({ "minekube.com/region": "eu", game: "bedwars" })).toBe(false);
+      expect(gives({ "minekube.com/entry": "true", game: "bedwars", "example.com/team": "red" })).toBe(true);
+    }
   });
 });
 
@@ -174,6 +211,9 @@ describe("the instances API", () => {
       expect(refusals).toEqual(["Occupied", "Conflict", "OverQuota", "Unsupported", "Conflict"]);
       const record = yield* instances.get({ ...params(String.repeat("a", 64)), query: { after: 3, wait: 25 } });
       expect(record._tag).toBe("Joined");
+      // A key id names no instance to create: refused before it is sent.
+      const byKey = yield* refusal(instances.ensure({ ...params(String.repeat("a", 64)), payload: { spec } }));
+      expect(byKey).not.toBe("Conflict");
       yield* instances.delete({ ...params("main"), query: { ifGeneration: 2 } });
     }))));
 });

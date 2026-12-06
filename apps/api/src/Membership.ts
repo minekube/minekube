@@ -128,6 +128,8 @@ export interface Membership {
   readonly labels: Record.ReadonlyRecord<string, string>;
   readonly rule?: string;
   readonly invite?: string;
+  /** The managed instance the key was admitted as, if it enrolled for one: the key is bound to it. */
+  readonly instance?: { readonly name: string; readonly generation: number };
 }
 
 /**
@@ -178,25 +180,30 @@ export const admits: {
 } = dual(2, (seat: Seat, epoch: number) => epoch > seat.left && (seat.member === undefined || seat.member.epoch <= epoch));
 
 /**
- * A managed instance a key is to be admitted as (`Managed.place`): the key, the generation and token (its digest) it
- * was enrolled with, and the instance as the network has it now, `undefined` once it is deleted: its generation, the
- * key bound to it and its current token, if any.
+ * A managed instance a key is to be admitted as (`Managed.place`): the key, the instance's name, the generation and
+ * token (its digest) the key was enrolled with, the instance the key is bound to now (its membership's), and the
+ * instance as the network has it now, `undefined` once it is deleted: its generation, the key bound to it and its
+ * current token, if any.
  */
 export interface Place {
   readonly id: string;
+  readonly name: string;
   readonly generation: number;
   readonly token: string;
+  readonly bound?: string | undefined;
   readonly now: { readonly generation: number; readonly member?: string | undefined; readonly token?: string | undefined } | undefined;
 }
 
 /**
  * Whether a key may be admitted as a managed instance: only for its current generation, and only as the key bound to
- * it, or, while none is, by its current token. So at most one key holds a name and generation, and a key enrolled
- * for an earlier generation, or with a token the instance replaced, never gets in.
+ * it, or, while none is, by its current token; and only while the key is bound to no other instance. So at most one
+ * key holds a name and generation, a key holds at most one instance, and a key enrolled for an earlier generation,
+ * or with a token the instance replaced, never gets in.
  */
 export const fits = (place: Place) =>
   place.now !== undefined &&
   place.now.generation === place.generation &&
+  (place.bound === undefined || place.bound === place.name) &&
   (place.now.member === undefined ? place.now.token === place.token : place.now.member === place.id);
 
 /**
