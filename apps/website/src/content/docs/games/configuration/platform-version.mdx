@@ -4,7 +4,7 @@ type: how-to
 description: Move a Minekube project to another Paper or Velocity version on purpose - edit vite.config.ts, regenerate the types with mk types, let the type check show what broke, restart the dev server, and deploy with a check of the servers' versions.
 ---
 
-A project builds for the [platform version](/games/concepts/platform-version) its `vite.config.ts` names. `mk init` writes the newest stable one when it creates the project, and nothing changes it after that. To move to another version, change it yourself.
+A project builds for the [platform version](/games/concepts/platform-version) its `vite.config.ts` names. `mk init` writes the newest stable one when it creates the project, and nothing changes it after that. For a game it is the newest stable Paper version a host runs, one with a Minekube server image, since the project's fixed instance `main` runs it. To move to another version, change it yourself.
 
 ## 1. Pick the version
 
@@ -20,7 +20,7 @@ minekube({
 
 Add `build` to pin one build of it, such as `build: 273`. Without it, `mk` takes the newest stable build.
 
-A new project can start on any version: `mk init --paper 1.21.8 my-game`, and `--velocity 4.3.1` with `--proxy`.
+A new project can start on any version: `mk init --paper 1.21.8 my-game`, and `--velocity 4.3.1` with `--proxy`. If no host runs that Paper version, `mk init` warns and names the versions hosts run: the game builds and runs on your dev server, but a host refuses its fixed instance with `Unsupported`. The same holds when you move a project with `instances` to another version, unless the instance names its own (`instances.<name>.version`).
 
 ## 2. Generate the types
 

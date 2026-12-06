@@ -8,6 +8,8 @@ import type { PlatformRelease } from "@minekube/vite/Config";
 import { Array, Console, Effect, FileSystem, Option, Order, Path, Random, Schema, String } from "effect";
 import { Digest } from "effect/crypto";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+// The Paper versions CI publishes a server image of (ghcr.io/minekube/minekube-paper:<version>), bundled into the CLI.
+import paperImages from "../../apps/paper-runtime/versions.json" with { type: "json" };
 
 /** PaperMC's projects that `mk` runs. */
 export type Project = "paper" | "velocity";
@@ -105,19 +107,33 @@ export const resolve = Effect.fn("resolve")(function* (project: Project, release
   return { project, version: release.version, build: `${newest}` } satisfies Pinned;
 });
 
-/** The newest version of `project` with a stable build, as `mk init` writes it into a new project. */
-export const newestStable = Effect.fn("newestStable")(function* (project: Project) {
+/**
+ * The Paper versions a host runs a managed instance on: those CI publishes a server image of
+ * (`apps/paper-runtime/versions.json`). A host refuses others with `Unsupported`.
+ */
+export const hostedPaper: ReadonlyArray<string> = Array.map(paperImages, ({ version }) => version);
+
+/**
+ * The newest version of `project` with a stable build, as `mk init` writes it into a new project; with `among`, the
+ * newest of those, such as the versions a host runs (`hostedPaper`).
+ */
+export const newestStable = Effect.fn("newestStable")(function* (project: Project, among?: ReadonlyArray<string>) {
   const http = yield* client;
   const { versions } = yield* http.get(`${fill}/${project}/versions`).pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(Versions)));
   // Newest first; release candidates and snapshots have no stable builds. An id that is no version as a project
   // names one is skipped: it would go into vite.config.ts, URLs and paths.
-  const named = Array.filter(Array.map(Array.take(versions, 10), ({ version }) => version.id), Schema.is(PlatformVersion));
-  for (const version of named) {
+  const listed = Array.map(versions, ({ version }) => version.id);
+  const candidates = among === undefined ? Array.take(listed, 10) : Array.filter(listed, (version) => among.includes(version));
+  for (const version of Array.filter(candidates, Schema.is(PlatformVersion))) {
     const stable = yield* http.get(`${fill}/${project}/versions/${version}/builds?channel=STABLE`).pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(Builds)));
     if (stable.length > 0) return version;
   }
-  return yield* PlatformUnavailable.make({ reason: `PaperMC lists no stable ${names[project]} version` });
-}, (effect, project) => Effect.mapError(effect, (error) => (isUnavailable(error) ? error : PlatformUnavailable.make({ reason: `Asking PaperMC for the newest ${names[project]} version: ${error.message}` }))));
+  return yield* PlatformUnavailable.make({
+    reason: among === undefined
+      ? `PaperMC lists no stable ${names[project]} version`
+      : `PaperMC lists no stable ${names[project]} version of those a host runs: ${Array.join(among, ", ")}`,
+  });
+}, (effect, project, _among?: ReadonlyArray<string>) => Effect.mapError(effect, (error) => (isUnavailable(error) ? error : PlatformUnavailable.make({ reason: `Asking PaperMC for the newest ${names[project]} version: ${error.message}` }))));
 
 /** Whether the jar at `file` is the one its `.sha256` names: a jar cut short or changed since is not. */
 export const intact = Effect.fn("intact")(function* (file: string) {

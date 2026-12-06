@@ -4,10 +4,12 @@
  */
 import { BunServices } from "@effect/platform-bun";
 import { describe, expect, test } from "bun:test";
-import { Array, Effect, FileSystem, Layer, Path, type Scope, String } from "effect";
+import { Array, Effect, FileSystem, Layer, Path, Schema, type Scope, String } from "effect";
 import { Digest } from "effect/crypto";
 import { FetchHttpClient, type HttpClient } from "effect/http";
-import { download, newestStable, type Pinned } from "./platforms.ts";
+import { PlatformVersion } from "@minekube/network/Registry";
+import paperImages from "../../apps/paper-runtime/versions.json" with { type: "json" };
+import { download, hostedPaper, newestStable, type Pinned } from "./platforms.ts";
 
 const pinned: Pinned = { project: "paper", version: "1.21.8", build: "1" };
 
@@ -59,6 +61,20 @@ describe("the newest stable version", () => {
       const newest = yield* newestStable("paper");
       expect(newest).toBe("26.3");
     })));
+
+  test("among the versions a host runs is the newest of those with a stable build, newer ones aside", () =>
+    run(versions([["26.4", true], ["26.3", false], ["26.2", true], ["1.21.11", true]]))(Effect.gen(function* () {
+      const newest = yield* newestStable("paper", ["26.3", "26.2", "1.21.11"]);
+      expect(newest).toBe("26.2");
+      const none = yield* Effect.flip(newestStable("paper", ["26.3"]));
+      expect(none.message).toContain("of those a host runs: 26.3");
+    })));
+
+  test("a host runs the Paper versions CI publishes an image of, each a version as a project names one", () => {
+    expect(hostedPaper).toEqual(Array.map(paperImages, ({ version }) => version));
+    expect(hostedPaper.length).toBeGreaterThan(0);
+    expect(Array.every(hostedPaper, Schema.is(PlatformVersion))).toBe(true);
+  });
 
   test("fails when PaperMC names no such version", () =>
     run(versions([["../x", true]]))(Effect.gen(function* () {

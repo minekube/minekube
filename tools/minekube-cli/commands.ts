@@ -11,7 +11,7 @@ import { copyTypes } from "@minekube/vite/Install";
 import { buildCommand, devCommand } from "./dev.ts";
 import { deployCommand, deploymentsCommand, rollbackCommand, undeployCommand, versionsCommand } from "./deploy.ts";
 import { distribution, installation, sdkPackages } from "./installation.ts";
-import { newestStable, type PlatformUnavailable } from "./platforms.ts";
+import { hostedPaper, newestStable, type PlatformUnavailable } from "./platforms.ts";
 import { serverCommand } from "./server.ts";
 import { loginCommand, logoutCommand, whoamiCommand } from "./login.ts";
 import { claimCommand, networkCommand, apiCommand, trustCommand } from "./minekube-api.ts";
@@ -41,6 +41,9 @@ const partTypes: { readonly [P in Part]: { readonly name: string; readonly platf
   game: { name: "@minekube/paper-types", platform: "paper" },
   proxy: { name: "@minekube/velocity-types", platform: "velocity" },
 };
+
+/** The versions a host runs, where the project's version is also that of its fixed instance. */
+const hosted: { readonly [P in "paper" | "velocity"]: ReadonlyArray<string> | undefined } = { paper: hostedPaper, velocity: undefined };
 
 /** A bundle name from the project's directory: lowercase letters, digits and -, so it names a network too. */
 const bundleName = (directory: string) => {
@@ -117,7 +120,7 @@ const init = Command.make("init", {
   directory: Argument.String("directory"),
   game: Flag.Boolean("game").pipe(Flag.withDefault(false), Flag.withDescription("A game for the Paper server, in src/. The default when neither part is named.")),
   proxy: Flag.Boolean("proxy").pipe(Flag.withDefault(false), Flag.withDescription("A proxy bundle for Velocity, in proxy/: a lobby with /lobby and kick fallback.")),
-  paper: Flag.String("paper").pipe(Flag.optional, Flag.withDescription("The Paper version the game is built for, such as 1.21.8. Defaults to the newest with a stable build.")),
+  paper: Flag.String("paper").pipe(Flag.optional, Flag.withDescription("The Paper version the game is built for, such as 1.21.8. Defaults to the newest with a stable build that a host runs, since the game's fixed instance runs it.")),
   velocity: Flag.String("velocity").pipe(Flag.optional, Flag.withDescription("The Velocity version the proxy bundle is built for, such as 4.3.1. Defaults to the newest with a stable build.")),
 }, ({ directory, game, proxy, paper, velocity }) =>
   Effect.gen(function* () {
@@ -193,10 +196,18 @@ const init = Command.make("init", {
     const named = yield* Effect.forEach(parts, (part) => {
       const { platform } = partTypes[part];
       const version = given[platform];
+      // The game's fixed instance runs the project's Paper version, so it is one a host runs; a proxy bundle runs on
+      // no managed instance.
+      const among = hosted[platform];
       const checked: Effect.Effect<string, PlatformUnavailable | CliError.UserError, HttpClient.HttpClient> = Option.match(version, {
-        onNone: () => newestStable(platform),
+        onNone: () => newestStable(platform, among),
         onSome: (text) => Schema.decodeEffect(PlatformVersion)(text).pipe(
           Effect.mapError(() => CliError.UserError.make({ cause: `${text} is no ${platform} version: write it as PaperMC does, such as ${platform === "paper" ? "1.21.8" : "4.3.1"}` })),
+          Effect.tap((chosen) =>
+            among === undefined || among.includes(chosen)
+              ? Effect.void
+              : Console.error(`Warning: a host runs no Paper ${chosen}, so it refuses the fixed instance main (Unsupported). Hosts run ${Array.join(among, ", ")}.`)
+          ),
         ),
       });
       return Effect.map(checked, (checkedVersion): readonly [Versioned, PlatformRelease] => [platform, { version: checkedVersion }]);
