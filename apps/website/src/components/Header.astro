@@ -21,7 +21,7 @@ const products: Record<string, {name: string; text: string; icon: string}> = {
 }
 const info = (topic: (typeof topics)[number]) => products[topic.label] ?? {name: topic.label.replace(/^Minekube /, ''), text: '', icon: ''}
 // The page links follow the product the page belongs to (its sidebar topic); pages outside a topic (blog,
-// changelog, plans, team) count as the first one, Connect. The home page links both products.
+// changelog, plans, team, philosophy) count as the first one, Connect. The home page links both products.
 // - Connect: Docs (its docs), its own pages, the shared Changelog and Blog, Gate, and the Connect dashboard.
 // - Games: its docs, Connect's networks in the Minekube plugin, the CLI reference, Cloud and the shared Blog; its first action is the quick start.
 // The current link is the most specific match; Connect's Docs covers the rest of its docs pages.
@@ -114,6 +114,7 @@ const shouldRenderSearch = config.pagefind || config.components.Search !== '@ast
         <nav id="mk-mm" aria-label="Site menu">
           {nav.map((n) => <a href={n.link} aria-current={n === current ? 'page' : undefined}>{n.text}</a>)}
           <a href="/team">Team</a>
+          <a href="/philosophy">How we build Minekube</a>
           {own.ext && <a href={own.ext.href}>{own.ext.menu}</a>}
           <div class="mobile-theme"><span>Theme</span><ThemeSwitch /></div>
           <a href={own.cta.link} class="dash">{own.cta.text}</a>
