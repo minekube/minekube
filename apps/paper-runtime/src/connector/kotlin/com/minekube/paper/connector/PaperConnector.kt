@@ -1,6 +1,7 @@
 package com.minekube.paper.connector
 
 import com.minekube.connector.Connector
+import com.minekube.connector.Dial
 import com.minekube.connector.Load
 import com.minekube.connector.Platform
 import com.minekube.connector.PlayerServerChannel
@@ -45,7 +46,7 @@ class PaperConnector(plugin: Plugin, config: Path) : AutoCloseable {
         connector = try {
             // Read off the server thread: a size and a setting, which a report may see a moment late.
             val platform = Platform("paper", plugin.server.minecraftVersion) { Load(true, plugin.server.onlinePlayers.size, plugin.server.maxPlayers) }
-            Connector.start(plugin.dataFolder.toPath(), Files.readString(config), platform, serverChannel.localAddress(), group, plugin.logger)
+            Connector.start(plugin.dataFolder.toPath(), Files.readString(config), platform, Dial.local(serverChannel.localAddress()), group, plugin.logger)
         } catch (failure: Exception) {
             serverChannel.close()
             group.shutdownGracefully()

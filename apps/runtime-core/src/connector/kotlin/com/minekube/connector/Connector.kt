@@ -24,13 +24,14 @@ import java.util.logging.Logger
 
 /**
  * The connector in this process: the Rust library from `packages/connector`, started from the plugin's
- * `connector.json`. Each player stream it takes becomes a local Netty connection to `target`, the
- * platform's [PlayerServerChannel], so the platform sees an ordinary connection with the player's
- * address. Mechanism only: what the connector does is in its config.
+ * `connector.json`. Each player stream it takes becomes a Netty connection to the platform made by `dial`:
+ * a local channel to the platform's [PlayerServerChannel] on Paper and Velocity ([Dial.local]), so the
+ * platform sees an ordinary connection with the player's address. Mechanism only: what the connector does
+ * is in its config.
  */
 class Connector private constructor(
     private val lib: Native,
-    private val target: SocketAddress,
+    private val dial: Dial,
     private val group: EventLoopGroup,
 ) : AutoCloseable {
     // The native connector; NULL once stopped. Every native call holds the read lock and checks it, and
@@ -190,11 +191,7 @@ class Connector private constructor(
     private fun open(id: Long, client: InetSocketAddress) {
         val session = Session(id)
         sessions[id] = session
-        Bootstrap()
-            .group(group)
-            .channelFactory { SessionChannel(client) }
-            .handler(Bridge(session))
-            .connect(target)
+        dial.connect(Bootstrap().group(group).handler(Bridge(session)), client)
             .addListener { future ->
                 if (future.isSuccess) {
                     session.connected((future as ChannelFuture).channel())
@@ -216,16 +213,16 @@ class Connector private constructor(
 
         /**
          * Starts the connector with `config` (the contents of `connector.json`), keeping its key and native
-         * library in `directory`, and connecting every player stream to `target` with a local channel on
-         * `group`, which the caller owns.
+         * library in `directory`, and connecting every player stream to the platform with `dial`, on `group`,
+         * which the caller owns.
          */
         @JvmStatic
-        fun start(directory: Path, config: String, platform: Platform, target: SocketAddress, group: EventLoopGroup, log: Logger): Connector = synchronized(Companion) {
+        fun start(directory: Path, config: String, platform: Platform, dial: Dial, group: EventLoopGroup, log: Logger): Connector = synchronized(Companion) {
             // Under the same lock as close(), so a new connector starts only once the old one is gone.
             check(current == null) { "A connector already runs in this process" }
             logger = log
             val lib = Native.load(directory)
-            val connector = Connector(lib, target, group)
+            val connector = Connector(lib, dial, group)
             current = connector
             try {
                 connector.handle = lib.start(config, directory, platform.name, platform.version)
@@ -307,7 +304,24 @@ class Connector private constructor(
     }
 }
 
-/** The platform the connector runs in: its name (`paper`, `velocity`), version, and current load. */
+/**
+ * How a player stream reaches the platform: [connect] opens the channel the stream is bridged to, on the
+ * bootstrap's group with its handler, for a player at `client`.
+ */
+fun interface Dial {
+    fun connect(bootstrap: Bootstrap, client: InetSocketAddress): ChannelFuture
+
+    companion object {
+        /**
+         * A local channel to `address`, the platform's [PlayerServerChannel], whose handlers see the player's
+         * address as the channel's: for platforms on Netty, which run their own initializer on it.
+         */
+        @JvmStatic
+        fun local(address: SocketAddress) = Dial { bootstrap, client -> bootstrap.channelFactory { SessionChannel(client) }.connect(address) }
+    }
+}
+
+/** The platform the connector runs in: its name (`paper`, `velocity`, `minestom`), version, and current load. */
 class Platform(val name: String, val version: String, val load: () -> Load)
 
 /** Players now, the most it takes (0 for no limit), and whether it takes players at all. */

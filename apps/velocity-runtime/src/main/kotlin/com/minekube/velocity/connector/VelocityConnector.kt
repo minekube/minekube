@@ -1,6 +1,7 @@
 package com.minekube.velocity.connector
 
 import com.minekube.connector.Connector
+import com.minekube.connector.Dial
 import com.minekube.connector.Load
 import com.minekube.connector.Platform
 import com.minekube.connector.PlayerServerChannel
@@ -74,7 +75,7 @@ class VelocityConnector(proxy: ProxyServer, directory: Path, config: Path) : Aut
         connector = try {
             // No limit: Velocity's `show-max-players` is only the number the server list shows.
             val platform = Platform("velocity", proxy.version.version) { Load(true, proxy.playerCount, 0) }
-            Connector.start(directory, Files.readString(config), platform, serverChannel.localAddress(), sessions, logger)
+            Connector.start(directory, Files.readString(config), platform, Dial.local(serverChannel.localAddress()), sessions, logger)
         } catch (failure: Exception) {
             shutdown()
             throw failure

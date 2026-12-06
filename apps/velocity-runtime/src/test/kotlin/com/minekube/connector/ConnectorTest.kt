@@ -89,7 +89,7 @@ class ConnectorTest {
 
     private fun start(platform: Channel): Connector {
         val config = """{"network": "test", "relays": ["http://127.0.0.1:$relayPort"], "directory": {"file": "directory.json"}}"""
-        val connector = Connector.start(scratch, config, Platform("test", "0") { Load(true, 0, 0) }, platform.localAddress(), group, logger)
+        val connector = Connector.start(scratch, config, Platform("test", "0") { Load(true, 0, 0) }, Dial.local(platform.localAddress()), group, logger)
         val instance = """{"id": "${connector.id}", "labels": {}, "online": true, "load": {"ready": true, "players": 0, "maxPlayers": 0}, "relay": "http://127.0.0.1:$relayPort/", "addrs": []}"""
         Files.writeString(
             scratch.resolve("directory.json"),
