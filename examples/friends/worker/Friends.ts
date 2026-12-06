@@ -7,7 +7,7 @@ import { Array, Clock, Deferred, Duration, Effect, Layer, MutableHashMap, Option
 import { NetAddress } from "effect/net";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 import { Socket, SocketServer } from "effect/socket";
-import { type Friend, FriendsApi, PlayerId, UnknownPlayer } from "../src/FriendsApi.ts";
+import { type Friend, FriendsApi, NotHere, PlayerId, UnknownPlayer } from "../src/FriendsApi.ts";
 
 /** The server that calls, as its instance token says: its instance id (`sub`) and its labels. */
 export const Caller = Schema.Struct({
@@ -53,19 +53,37 @@ export const make = (storage: Storage) => {
       onNone: () => ({ name: nameOf(player) }),
       onSome: (at) => ({ name: nameOf(player), online: at }),
     });
+  /** `player`, if they play on the server of `caller`: what that server says about them, the backend believes. */
+  const here = (caller: Caller, player: PlayerId) =>
+    Option.exists(MutableHashMap.get(online, player), (at) => at.server === caller.instance)
+      ? Effect.succeed(player)
+      : Effect.fail(NotHere.make({ player }));
+  /**
+   * Gives `name` to `player`, unless another player has it: Minecraft names move between players only after one
+   * changes theirs, which its next join tells.
+   */
+  const name = (player: PlayerId, given: string) => {
+    storage.put(`player:${player}`, given);
+    const key = `name:${String.toLowerCase(given)}`;
+    const holder = decodePlayer(storage.get(key));
+    const held = Option.exists(holder, (other) => other !== player && String.toLowerCase(nameOf(other)) === String.toLowerCase(given));
+    if (!held) storage.put(key, player);
+  };
   const befriend = (player: PlayerId, other: PlayerId) => {
     const current = friendsOf(player);
     if (!Array.contains(current, other)) storage.put(`friends:${player}`, [...current, other]);
   };
 
   return {
-    /** The RPC handlers for one server's connection: everything it says is about players on `caller`. */
+    /**
+     * The RPC handlers for one server's connection. The backend believes what the server says about its players (a
+     * member server vouches for them), but only about those it said joined it.
+     */
     handlers: (caller: Caller) =>
       FriendsApi.toLayer({
-        Joined: ({ player, name }) =>
+        Joined: ({ player, name: given }) =>
           Effect.sync(() => {
-            storage.put(`player:${player}`, name);
-            storage.put(`name:${String.toLowerCase(name)}`, player);
+            name(player, given);
             MutableHashMap.set(online, player, where(caller));
             return Array.map(Array.filter(friendsOf(player), (other) => MutableHashMap.has(online, other)), friend);
           }),
@@ -74,17 +92,18 @@ export const make = (storage: Storage) => {
             const at = MutableHashMap.get(online, player);
             if (Option.isSome(at) && at.value.server === caller.instance) MutableHashMap.remove(online, player);
           }),
-        Add: ({ player, name }) =>
-          Option.match(decodePlayer(storage.get(`name:${String.toLowerCase(name)}`)), {
-            onNone: () => Effect.fail(UnknownPlayer.make({ asked: name })),
-            onSome: (other) =>
-              Effect.sync(() => {
-                befriend(player, other);
-                befriend(other, player);
-                return friend(other);
-              }),
-          }),
-        List: ({ player }) => Effect.sync(() => Array.map(friendsOf(player), friend)),
+        Add: ({ player, name: asked }) =>
+          Effect.andThen(here(caller, player), () =>
+            Option.match(decodePlayer(storage.get(`name:${String.toLowerCase(asked)}`)), {
+              onNone: () => Effect.fail(UnknownPlayer.make({ asked })),
+              onSome: (other) =>
+                Effect.sync(() => {
+                  befriend(player, other);
+                  befriend(other, player);
+                  return friend(other);
+                }),
+            })),
+        List: ({ player }) => Effect.map(here(caller, player), () => Array.map(friendsOf(player), friend)),
       }),
 
     /** The server's connection ended: its players are offline, unless they moved to another server meanwhile. */

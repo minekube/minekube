@@ -3,7 +3,7 @@ import { Effect, Layer } from "effect";
 import type { RpcClientError } from "effect/rpc";
 import { View } from "effect/ui";
 import { Backend, layer } from "./Backend.ts";
-import type { PlayerId, UnknownPlayer } from "./FriendsApi.ts";
+import type { NotHere, PlayerId, UnknownPlayer } from "./FriendsApi.ts";
 import { AddFriend, Announce, Leave, ListFriends, Lobby, LobbyMessage, Tell } from "./Lobby.ts";
 
 // The lobby's server half: Paper events and `/friend` become Lobby messages, and the Lobby's Commands call the
@@ -35,11 +35,21 @@ const LobbyGame = Paper.component(Lobby).make({
 });
 
 /** What the backend could not do, as the player reads it. */
-const failed = (player: PlayerId) => (error: RpcClientError.RpcClientError | UnknownPlayer) =>
-  Effect.succeed(LobbyMessage.Failed({
-    player,
-    reason: error._tag === "UnknownPlayer" ? `nobody named ${error.asked} played here yet` : "the backend is unreachable, try again",
-  }));
+/** Why a request failed, in words for the player. */
+const reasonOf = (error: RpcClientError.RpcClientError | UnknownPlayer | NotHere) => {
+  switch (error._tag) {
+    case "UnknownPlayer":
+      return `nobody named ${error.asked} played here yet`;
+    // The backend missed this server's word that the player joined, as after its connection dropped: joining again tells it.
+    case "NotHere":
+      return "the backend does not know you are here yet, join again";
+    default:
+      return "the backend is unreachable, try again";
+  }
+};
+
+const failed = (player: PlayerId) => (error: RpcClientError.RpcClientError | UnknownPlayer | NotHere) =>
+  Effect.succeed(LobbyMessage.Failed({ player, reason: reasonOf(error) }));
 
 const Commands = Layer.mergeAll(
   Announce.toLayer(Effect.gen(function* () {

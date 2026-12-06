@@ -97,10 +97,11 @@ describe("a server's connection to the Worker", () => {
       // The lobby's client is gone, so its connection closed: the backend serves it no more, and its players are offline.
       yield* Fiber.join(served);
       const check = yield* RpcTest.makeClient(FriendsApi).pipe(Effect.provide(backend.handlers(lobby)));
+      // A server reads the friends only of players on it, so Alex joins again: Sam is offline, still a friend.
+      const greeted = yield* check.Joined({ player: alex, name: "Alex" });
+      expect(greeted).toEqual([]);
       const ofAlex = yield* check.List({ player: alex });
       expect(ofAlex).toEqual([{ name: "Sam" }]);
-      const ofSam = yield* check.List({ player: sam });
-      expect(ofSam).toEqual([{ name: "Alex" }]);
     }))));
 
   it("closes a server's connection when its token runs out, so it connects again with a new one", () =>

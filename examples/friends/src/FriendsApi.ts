@@ -4,7 +4,9 @@
  * import it, and a change breaks the type check on both.
  *
  * Who calls is not in any payload: the Worker learns the server from its instance token, so a server can speak only
- * for itself.
+ * for itself. What it says about its players the backend believes: a member server vouches for the players on it, as
+ * it alone knows who joined it (in online mode, as Mojang checked them). It speaks only for those, though: `Add` and
+ * `List` are for players it said joined it, and a name stays with the player who has it.
  */
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
@@ -28,6 +30,9 @@ export const Friend = Schema.Struct({
 });
 export type Friend = typeof Friend.Type;
 
+/** `player` is not on the calling server: a server speaks only for the players on it. */
+export class NotHere extends Schema.TaggedError<NotHere, { readonly brand: unique symbol }>()("NotHere", { player: PlayerId }) {}
+
 /** No player of the name `asked` ever joined a server of the network. */
 export class UnknownPlayer extends Schema.TaggedError<UnknownPlayer, { readonly brand: unique symbol }>()("UnknownPlayer", { asked: Schema.String }) {}
 
@@ -36,8 +41,8 @@ export class FriendsApi extends RpcGroup.make(
   Rpc.make("Joined", { payload: { player: PlayerId, name: PlayerName }, success: Schema.Array(Friend) }),
   /** A player left the calling server. */
   Rpc.make("Left", { payload: { player: PlayerId } }),
-  /** Makes `name` a friend of `player`, both ways. */
-  Rpc.make("Add", { payload: { player: PlayerId, name: PlayerName }, success: Friend, error: UnknownPlayer }),
-  /** A player's friends, online ones with their server. */
-  Rpc.make("List", { payload: { player: PlayerId }, success: Schema.Array(Friend) }),
+  /** Makes `name` a friend of `player`, both ways; `player` plays on the calling server. */
+  Rpc.make("Add", { payload: { player: PlayerId, name: PlayerName }, success: Friend, error: Schema.Union([UnknownPlayer, NotHere]) }),
+  /** A player's friends, online ones with their server; `player` plays on the calling server. */
+  Rpc.make("List", { payload: { player: PlayerId }, success: Schema.Array(Friend), error: NotHere }),
 ) {}
