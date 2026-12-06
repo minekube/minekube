@@ -8,7 +8,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex, OnceLock, RwLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU16, Ordering},
     },
     time::Duration,
 };
@@ -22,6 +22,7 @@ use connect_wire::{
 use minekube_connector::{
     Config, Connector, DirectoryConfig, Events,
     directory::{self, BoxFuture, Directory, Instance, Load, Peers, Recorded, Route},
+    registry::Refused,
 };
 use relay::Relay;
 use tokio::{
@@ -172,15 +173,26 @@ pub async fn start_connector(bridge: Arc<Bridge>, scratch: &std::path::Path, nam
     connector
 }
 
-/// A directory that answers from `recorded`, or fails every lookup while `failing`, as a registry that is down.
+/// A directory that answers from `recorded`, or fails every lookup while `failing`, as a registry that is down, or
+/// refuses each with the status `refusing` holds (0 for none), as one that no longer counts the caller in.
 #[derive(Default)]
 pub struct Flaky {
     pub recorded: RwLock<Recorded>,
     pub failing: AtomicBool,
+    pub refusing: AtomicU16,
 }
 
 impl Flaky {
     fn check(&self) -> anyhow::Result<()> {
+        let refusing = self.refusing.load(Ordering::Relaxed);
+        if refusing != 0 {
+            return Err(Refused {
+                what: "v1/select".into(),
+                status: refusing.try_into().unwrap(),
+                body: String::new(),
+            }
+            .into());
+        }
         if self.failing.load(Ordering::Relaxed) {
             anyhow::bail!("the registry is down");
         }

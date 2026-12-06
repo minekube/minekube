@@ -5,18 +5,18 @@
 use std::{
     io::Write,
     net::SocketAddr,
-    sync::{Arc, Mutex, RwLock, atomic::Ordering},
+    sync::{Arc, Mutex, atomic::Ordering},
     time::Duration,
 };
 
 mod common;
 
-use common::{Bridge, fake_server, instance, scratch, start_connector, start_relay};
+use common::{Bridge, Flaky, fake_server, instance, scratch, start_connector, start_relay};
 use connect_wire::{
     handshake::{self, Intent},
     varint,
 };
-use minekube_connector::directory::{Recorded, Route};
+use minekube_connector::directory::Route;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
@@ -78,7 +78,7 @@ async fn blames_only_servers_that_leave_a_speaking_player_unanswered() {
         .init();
     let scratch = scratch("logs");
     let (server, _handshakes) = fake_server().await;
-    let directory = Arc::new(RwLock::new(Recorded::default()));
+    let directory = Arc::new(Flaky::default());
     let relay_listen = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
     let relay = start_relay(directory.clone(), relay_listen, scratch.join("relay.key")).await;
     // `localhost` reaches a server that answers, `hung.localhost` one that takes players and never answers.
@@ -90,20 +90,32 @@ async fn blames_only_servers_that_leave_a_speaking_player_unanswered() {
     silent.mute.store(true, Ordering::Relaxed);
     let hung = start_connector(silent.clone(), &scratch, "hung", &relay, directory.clone()).await;
     silent.connector.set(hung.clone()).map_err(|_| ()).unwrap();
+    // `crash.localhost` reaches a server that answers, and then its connector stops.
+    let crashing = Arc::new(Bridge::default());
+    crashing.server.set(server).unwrap();
+    let crash = start_connector(crashing.clone(), &scratch, "crash", &relay, directory.clone()).await;
+    crashing.connector.set(crash.clone()).map_err(|_| ()).unwrap();
     {
-        let mut recorded = directory.write().unwrap();
+        let mut recorded = directory.recorded.write().unwrap();
         let route = |connector| Route {
             network: "dev".parse().unwrap(),
             instances: vec![instance(connector, &[])],
         };
         recorded.routes.insert("dev".into(), route(&echo));
         recorded.routes.insert("hung.localhost".into(), route(&hung));
+        recorded.routes.insert("crash.localhost".into(), route(&crash));
         recorded.peers.relays.push(relay.id.to_string().parse().unwrap());
     }
-    let (echo_id, hung_id) = (echo.id().to_string(), hung.id().to_string());
+    let (echo_id, hung_id, crash_id) = (echo.id().to_string(), hung.id().to_string(), crash.id().to_string());
 
     // A scanner: a bare handshake, then nothing. No server answers that.
     let scanner = player(relay.listen, "localhost", true).await;
+    // One that sends a bare handshake and resets the connection, before any server could answer.
+    let resetting = player(relay.listen, "localhost", true).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let reset_scanner = resetting.local_addr().unwrap();
+    resetting.set_zero_linger().unwrap();
+    drop(resetting);
     // A player who joins and leaves.
     let mut joined = player(relay.listen, "localhost", false).await;
     let mut echoed = vec![0; login_start("Steve").len()];
@@ -116,6 +128,15 @@ async fn blames_only_servers_that_leave_a_speaking_player_unanswered() {
     let reset = quit.local_addr().unwrap();
     quit.set_zero_linger().unwrap();
     drop(quit);
+    // A player whose server answers, and whose instance then goes away mid-play.
+    let mut playing = player(relay.listen, "crash.localhost", false).await;
+    playing.read_exact(&mut echoed).await.unwrap();
+    crash.stop().await;
+    // Two players who join it after: no stream opens to it.
+    let late = [
+        tokio::spawn(player(relay.listen, "crash.localhost", false)),
+        tokio::spawn(player(relay.listen, "crash.localhost", false)),
+    ];
     // Two players who log in to the server that hangs.
     let stuck = [
         player(relay.listen, "hung.localhost", false).await,
@@ -123,7 +144,17 @@ async fn blames_only_servers_that_leave_a_speaking_player_unanswered() {
     ];
 
     tokio::time::sleep(Duration::from_secs(12)).await;
-    let mut addresses = vec![scanner.local_addr().unwrap(), left, reset];
+    let mut addresses = vec![scanner.local_addr().unwrap(), left, reset, reset_scanner, playing.local_addr().unwrap()];
+    for late in late {
+        addresses.push(late.await.unwrap().local_addr().unwrap());
+    }
+    // Three players for hosts the relay has not cached while the registry is down.
+    directory.failing.store(true, Ordering::Relaxed);
+    for host in ["one.localhost", "two.localhost", "three.localhost"] {
+        let mut refused = player(relay.listen, host, false).await;
+        addresses.push(refused.local_addr().unwrap());
+        let _ = tokio::time::timeout(Duration::from_secs(5), refused.read_to_end(&mut Vec::new())).await;
+    }
     addresses.extend(stuck.iter().map(|stream| stream.local_addr().unwrap()));
     drop(stuck);
     drop(scanner);
@@ -144,7 +175,16 @@ async fn blames_only_servers_that_leave_a_speaking_player_unanswered() {
     let cut_short = lines.matching(&["INFO", "without an answer", &hung_id]);
     assert_eq!(cut_short.len(), 1, "{cut_short:?}");
     let normal = lines.matching(&["INFO", "left", &echo_id]);
-    assert!(normal.is_empty(), "a join the server answered got a line: {normal:?}");
+    assert!(normal.is_empty(), "a join the server answered, or a scanner, got a line: {normal:?}");
+    // The instance that went away mid-play: its player's end gets a line, as the instance failed, not the player.
+    let crashed = lines.matching(&["INFO", "left", &crash_id]);
+    assert_eq!(crashed.len(), 1, "{crashed:?}");
+    // The players who came after: one warning for both.
+    let unopened = lines.matching(&["WARN", "opening a stream", &crash_id]);
+    assert_eq!(unopened.len(), 1, "{unopened:?}");
+    // The registry being down: one warning for the three lookups.
+    let lookups = lines.matching(&["WARN", "looking up the route failed"]);
+    assert_eq!(lookups.len(), 1, "{lookups:?}");
     for address in addresses {
         let named = lines.matching(&[&address.to_string()]);
         assert!(named.is_empty(), "a line names a player's address: {named:?}");

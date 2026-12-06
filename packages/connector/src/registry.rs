@@ -77,12 +77,43 @@ pub fn proof(key: &SecretKey) -> [(&'static str, String); 3] {
     [(ID_HEADER, id), (AT_HEADER, at.to_string()), (SIGNATURE_HEADER, hex(&signature.to_bytes()))]
 }
 
+/// The registry answered with a status other than success: its answer, unlike an error on the way to it.
+#[derive(Debug)]
+pub struct Refused {
+    pub what: String,
+    pub status: StatusCode,
+    pub body: String,
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the registry refused {}: {} {}", self.what, self.status, self.body)
+    }
+}
+
+impl std::error::Error for Refused {}
+
+/// Whether `error` says nothing about the answer: the registry was unreachable or slow, or failed itself (5xx,
+/// 429). A refusal (401, 403, 404) is its answer, and no earlier answer stands in for it.
+pub fn transient(error: &anyhow::Error) -> bool {
+    !error.chain().any(|cause| {
+        cause
+            .downcast_ref::<Refused>()
+            .is_some_and(|refused| !refused.status.is_server_error() && refused.status != StatusCode::TOO_MANY_REQUESTS)
+    })
+}
+
 async fn read<T: DeserializeOwned>(request: RequestBuilder, what: &str) -> Result<Option<T>> {
     let response = request.send().await.with_context(|| format!("asking the registry for {what}"))?;
     match response.status() {
         StatusCode::NOT_FOUND => Ok(None),
         status if status.is_success() => Ok(Some(response.json().await.with_context(|| format!("reading the registry's {what}"))?)),
-        status => bail!("the registry refused {what}: {status} {}", response.text().await.unwrap_or_default()),
+        status => Err(Refused {
+            what: what.to_owned(),
+            status,
+            body: response.text().await.unwrap_or_default(),
+        }
+        .into()),
     }
 }
 
@@ -129,7 +160,14 @@ impl InstanceClient {
         for (name, value) in proof(&self.key) {
             request = request.header(name, value);
         }
-        read(request, path).await?.with_context(|| format!("the registry has no {path}"))
+        read(request, path).await?.ok_or_else(|| {
+            Refused {
+                what: path.to_owned(),
+                status: StatusCode::NOT_FOUND,
+                body: String::new(),
+            }
+            .into()
+        })
     }
 
     /// A bundle of a revision assigned in this instance's network, by its digest (`GET /v1/bundles/:digest`).

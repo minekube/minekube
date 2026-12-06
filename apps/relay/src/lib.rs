@@ -9,14 +9,16 @@ use std::{
     collections::HashMap,
     net::SocketAddr,
     path::PathBuf,
+    pin::Pin,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicU64, AtomicUsize, Ordering},
     },
+    task::{Context, Poll},
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, Result};
+use anyhow::{Context as _, Result};
 use connect_wire::{
     handshake::{self, Handshake, Intent},
     preamble::Preamble,
@@ -46,6 +48,11 @@ const EMPTY_ROUTE_FRESH: Duration = Duration::from_millis(250);
 const MAX_ROUTES: usize = 10_000;
 /// How long a route nobody asks for stays cached, serving players while the directory is unreachable.
 const ROUTE_IDLE: Duration = Duration::from_secs(600);
+/// The most lookups of hosts the cache does not know that run at once: players choose the host, so a flood of
+/// made-up ones must not become a flood of registry requests.
+pub const MAX_LOOKUPS: usize = 64;
+/// How long a player waits for a turn to look up a host before hearing to try again.
+const LOOKUP_WAIT: Duration = Duration::from_secs(2);
 /// How often the relay says how many players left normally: one line for all of them, not one each.
 const SUMMARY: Duration = Duration::from_secs(60);
 
@@ -153,6 +160,10 @@ struct Shared {
     silences: Limiter,
     /// Lines about joins that ended abnormally, per instance.
     endings: Limiter,
+    /// Warnings players can cause (a failed lookup, a stream that did not open), per kind and instance.
+    warnings: Limiter,
+    /// Turns for lookups of hosts the cache does not know ([`MAX_LOOKUPS`]).
+    lookups: tokio::sync::Semaphore,
 }
 
 /// A DNS label, as network names are.
@@ -186,7 +197,11 @@ impl Shared {
                     tokio::spawn(async move {
                         match shared.directory.route(&host).await {
                             Ok(route) => shared.routes.put(&host, route, Instant::now()),
-                            Err(error) => warn!(%host, "renewing the route failed, keeping the last one: {error:#}"),
+                            Err(error) => {
+                                if let Some(held) = shared.warnings.allow("renew", Instant::now()) {
+                                    warn!(%host, "renewing the route failed, keeping the last one: {error:#}{}", silence::held_back(held));
+                                }
+                            }
                         }
                         shared.routes.renewing.lock().expect("renewing lock").remove(&host);
                     });
@@ -194,6 +209,10 @@ impl Shared {
                 Ok(route)
             }
             _ => {
+                let _turn = tokio::time::timeout(LOOKUP_WAIT, self.lookups.acquire())
+                    .await
+                    .context("too many lookups at once")?
+                    .context("the relay is stopping")?;
                 let route = self.directory.route(host).await?;
                 self.routes.put(host, route.clone(), Instant::now());
                 Ok(route)
@@ -271,6 +290,8 @@ impl Relay {
             left: AtomicU64::new(0),
             silences: Limiter::default(),
             endings: Limiter::default(),
+            warnings: Limiter::default(),
+            lookups: tokio::sync::Semaphore::new(MAX_LOOKUPS),
         });
         let accept = tokio::spawn(accept(listener, shared.clone()));
         let summary = tokio::spawn(summarize(shared.clone()));
@@ -353,7 +374,9 @@ async fn player(shared: Arc<Shared>, mut stream: TcpStream, client: SocketAddr) 
         Ok(Some(route)) => route,
         Ok(None) => return refuse(stream, &handshake, NOWHERE).await,
         Err(error) => {
-            warn!(host = %handshake.host, "looking up the route failed: {error:#}");
+            if let Some(held) = shared.warnings.allow("lookup", Instant::now()) {
+                warn!(host = %handshake.host, "looking up the route failed: {error:#}{}", silence::held_back(held));
+            }
             return refuse(stream, &handshake, LOOKUP_FAILED).await;
         }
     };
@@ -372,8 +395,9 @@ async fn player(shared: Arc<Shared>, mut stream: TcpStream, client: SocketAddr) 
                 shared.streams.fetch_add(1, Ordering::Relaxed);
                 let (spoke, mut spoken) = watch::channel(false);
                 let (answered, answers) = watch::channel(false);
-                let mut player = Noted::new(&mut stream, spoke);
-                let mut remote = Noted::new(tokio::io::join(recv, send), answered);
+                let failed = Arc::new(OnceLock::new());
+                let mut player = Noted::new(&mut stream, Side::Player, spoke, failed.clone());
+                let mut remote = Noted::new(tokio::io::join(recv, send), Side::Instance, answered, failed.clone());
                 let copying = tokio::io::copy_bidirectional(&mut player, &mut remote);
                 tokio::pin!(copying);
                 // A server answers nothing to a bare handshake, so the wait starts once the player has said more.
@@ -395,13 +419,25 @@ async fn player(shared: Arc<Shared>, mut stream: TcpStream, client: SocketAddr) 
                     }
                 };
                 shared.streams.fetch_sub(1, Ordering::Relaxed);
-                let answered = *answers.borrow();
-                ended(&shared, &handshake, &instance.id, client, opened.elapsed(), answered, &copied);
+                let join = Join {
+                    spoke: *spoken.borrow(),
+                    answered: *answers.borrow(),
+                    failed: failed.get().copied(),
+                };
+                ended(&shared, &handshake, &instance.id, client, opened.elapsed(), join, &copied);
                 copied?;
                 return Ok(());
             }
-            Ok(Err(error)) => warn!(instance = %*instance.id, "opening a stream failed: {error:#}"),
-            Err(_) => warn!(instance = %*instance.id, "opening a stream took longer than {OPEN_TIMEOUT:?}"),
+            Ok(Err(error)) => {
+                if let Some(held) = shared.warnings.allow(&format!("open {}", *instance.id), Instant::now()) {
+                    warn!(instance = %*instance.id, "opening a stream failed: {error:#}{}", silence::held_back(held));
+                }
+            }
+            Err(_) => {
+                if let Some(held) = shared.warnings.allow(&format!("open {}", *instance.id), Instant::now()) {
+                    warn!(instance = %*instance.id, "opening a stream took longer than {OPEN_TIMEOUT:?}{}", silence::held_back(held));
+                }
+            }
         }
     }
     // The route may name an instance that is gone: the next player asks the registry again.
@@ -414,14 +450,36 @@ async fn player(shared: Arc<Shared>, mut stream: TcpStream, client: SocketAddr) 
     .await
 }
 
-/// Notes how a join ended. One the instance cut short (an error before it answered, or no byte back to a player
-/// who sent some) gets a line, even when the instance's own log has none, at most one per instance and
-/// [`silence::WARNING_INTERVAL`]; one the instance answered is counted for the next summary, also when it ended with
-/// an error, as a game closed mid-play ends with a reset. The player's address goes into debug lines only.
-fn ended(shared: &Shared, handshake: &Handshake, instance: &str, client: SocketAddr, after: Duration, answered: bool, copied: &std::io::Result<(u64, u64)>) {
+/// Which side of a join failed first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Side {
+    /// The player's TCP connection: a reset from a game closed mid-play, a scanner that gave up.
+    Player,
+    /// The stream to the instance: reset by it, or its connection lost.
+    Instance,
+}
+
+/// What happened in a join, for [`ended`].
+struct Join {
+    /// The player sent something past the handshake.
+    spoke: bool,
+    /// The instance sent something back.
+    answered: bool,
+    failed: Option<Side>,
+}
+
+/// Notes how a join ended. One the instance cut short gets a line, even when the instance's own log has none, at
+/// most one per instance and [`silence::WARNING_INTERVAL`]: its stream failed, or it sent nothing back to a player
+/// who said something past the handshake. One the instance answered is counted for the next summary, also when the
+/// player's connection ended with a reset, as a game closed mid-play ends it. A scanner (a bare handshake, then
+/// nothing or a reset) gets a debug line. The player's address goes into debug lines only.
+fn ended(shared: &Shared, handshake: &Handshake, instance: &str, client: SocketAddr, after: Duration, join: Join, copied: &std::io::Result<(u64, u64)>) {
     let abnormal = match copied {
         Ok((from_player, to_player)) => *from_player > 0 && *to_player == 0,
-        Err(_) => !answered,
+        Err(_) => match join.failed {
+            Some(Side::Player) => join.spoke && !join.answered,
+            Some(Side::Instance) | None => true,
+        },
     };
     let host = &handshake.host;
     match (handshake.intent, copied) {
@@ -434,18 +492,17 @@ fn ended(shared: &Shared, handshake: &Handshake, instance: &str, client: SocketA
                     Ok((from_player, to_player)) => {
                         info!(%host, instance, from_player, to_player, "a player left after {after:?} without an answer{held}")
                     }
-                    Err(error) => info!(%host, instance, "a player left after {after:?}: {error}{held}"),
+                    Err(error) => info!(%host, instance, side = ?join.failed, "a player left after {after:?}: {error}{held}"),
                 }
             }
         }
         // A player the instance answered; a bare handshake (a scanner) is no player.
-        (Intent::Login | Intent::Transfer, Ok((from_player, to_player))) if *to_player > 0 => {
+        (Intent::Login | Intent::Transfer, _) if join.answered => {
             shared.left.fetch_add(1, Ordering::Relaxed);
-            debug!(%client, %host, instance, from_player, to_player, "a player left after {after:?}");
-        }
-        (Intent::Login | Intent::Transfer, Err(error)) => {
-            shared.left.fetch_add(1, Ordering::Relaxed);
-            debug!(%client, %host, instance, "a player left after {after:?}: {error}");
+            match copied {
+                Ok((from_player, to_player)) => debug!(%client, %host, instance, from_player, to_player, "a player left after {after:?}"),
+                Err(error) => debug!(%client, %host, instance, "a player left after {after:?}: {error}"),
+            }
         }
         (_, Ok((from_player, to_player))) => {
             debug!(%client, %host, instance, from_player, to_player, ?handshake.intent, "a connection ended after {after:?}")
@@ -454,50 +511,66 @@ fn ended(shared: &Shared, handshake: &Handshake, instance: &str, client: SocketA
     }
 }
 
-/// One side of a player's connection, which says when its first bytes come.
+/// One side of a player's connection, which says when its first bytes come and whether it failed first.
 struct Noted<S> {
     inner: S,
+    side: Side,
     first: watch::Sender<bool>,
     seen: bool,
+    /// The side whose read or write failed first, shared by both sides of a join.
+    failed: Arc<OnceLock<Side>>,
 }
 
 impl<S> Noted<S> {
-    fn new(inner: S, first: watch::Sender<bool>) -> Self {
-        Self { inner, first, seen: false }
+    fn new(inner: S, side: Side, first: watch::Sender<bool>, failed: Arc<OnceLock<Side>>) -> Self {
+        Self {
+            inner,
+            side,
+            first,
+            seen: false,
+            failed,
+        }
     }
-}
 
-impl<S: AsyncRead + Unpin> AsyncRead for Noted<S> {
-    fn poll_read(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>, buf: &mut ReadBuf<'_>) -> std::task::Poll<std::io::Result<()>> {
-        let before = buf.filled().len();
-        let polled = std::pin::Pin::new(&mut self.inner).poll_read(cx, buf);
-        if !self.seen && buf.filled().len() > before {
-            self.seen = true;
-            self.first.send_replace(true);
+    fn note<T>(&self, polled: Poll<std::io::Result<T>>) -> Poll<std::io::Result<T>> {
+        if let Poll::Ready(Err(_)) = &polled {
+            let _ = self.failed.set(self.side);
         }
         polled
     }
 }
 
+impl<S: AsyncRead + Unpin> AsyncRead for Noted<S> {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+        let before = buf.filled().len();
+        let polled = Pin::new(&mut self.inner).poll_read(cx, buf);
+        if !self.seen && buf.filled().len() > before {
+            self.seen = true;
+            self.first.send_replace(true);
+        }
+        self.note(polled)
+    }
+}
+
 impl<S: AsyncWrite + Unpin> AsyncWrite for Noted<S> {
-    fn poll_write(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>, buf: &[u8]) -> std::task::Poll<std::io::Result<usize>> {
-        std::pin::Pin::new(&mut self.inner).poll_write(cx, buf)
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
+        let polled = Pin::new(&mut self.inner).poll_write(cx, buf);
+        self.note(polled)
     }
 
-    fn poll_flush(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
-        std::pin::Pin::new(&mut self.inner).poll_flush(cx)
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        let polled = Pin::new(&mut self.inner).poll_flush(cx);
+        self.note(polled)
     }
 
-    fn poll_shutdown(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
-        std::pin::Pin::new(&mut self.inner).poll_shutdown(cx)
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        let polled = Pin::new(&mut self.inner).poll_shutdown(cx);
+        self.note(polled)
     }
 
-    fn poll_write_vectored(
-        mut self: std::pin::Pin<&mut Self>,
-        cx: &mut std::task::Context<'_>,
-        bufs: &[std::io::IoSlice<'_>],
-    ) -> std::task::Poll<std::io::Result<usize>> {
-        std::pin::Pin::new(&mut self.inner).poll_write_vectored(cx, bufs)
+    fn poll_write_vectored(mut self: Pin<&mut Self>, cx: &mut Context<'_>, bufs: &[std::io::IoSlice<'_>]) -> Poll<std::io::Result<usize>> {
+        let polled = Pin::new(&mut self.inner).poll_write_vectored(cx, bufs);
+        self.note(polled)
     }
 
     fn is_write_vectored(&self) -> bool {

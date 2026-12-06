@@ -5,7 +5,10 @@
 use std::{
     net::SocketAddr,
     path::PathBuf,
-    sync::{Arc, RwLock, atomic::Ordering},
+    sync::{
+        Arc, RwLock,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -22,7 +25,7 @@ use connect_wire::{
 use iroh::{Endpoint, RelayMode, endpoint::presets};
 use minekube_connector::{
     Connector,
-    directory::{Instance, Recorded, Route},
+    directory::{BoxFuture, Directory, Instance, Peers, Recorded, Route},
 };
 use relay::Relay;
 use tokio::{
@@ -272,6 +275,62 @@ async fn tells_players_to_try_again_while_the_registry_does_not_answer() {
     let _ = std::fs::remove_dir_all(&scratch);
 }
 
+/// A registry that takes 4 s for every route, and counts how many it is asked for at once.
+#[derive(Default)]
+struct Slow {
+    asking: AtomicUsize,
+    most: AtomicUsize,
+}
+
+impl Directory for Slow {
+    fn route<'a>(&'a self, _host: &'a str) -> BoxFuture<'a, anyhow::Result<Option<Route>>> {
+        Box::pin(async move {
+            let asking = self.asking.fetch_add(1, Ordering::SeqCst) + 1;
+            self.most.fetch_max(asking, Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            self.asking.fetch_sub(1, Ordering::SeqCst);
+            Ok(None)
+        })
+    }
+
+    fn select<'a>(&'a self, _selector: &'a str) -> BoxFuture<'a, anyhow::Result<Vec<Instance>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn peers(&self) -> BoxFuture<'_, anyhow::Result<Peers>> {
+        Box::pin(async { Ok(Recorded::default().peers) })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn asks_the_registry_about_only_so_many_unknown_hosts_at_once() {
+    let scratch = scratch("lookups");
+    let directory = Arc::new(Slow::default());
+    let relay_listen = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let relay = start_relay(directory.clone(), relay_listen, scratch.join("relay.key")).await;
+    // Players for made-up hosts, more than may be looked up at once.
+    let players: Vec<_> = (0..relay::MAX_LOOKUPS + 10)
+        .map(|n| {
+            let listen = relay.listen;
+            tokio::spawn(async move { refusal(listen, &format!("made-up-{n}.localhost")).await })
+        })
+        .collect();
+    let mut answers = Vec::new();
+    for player in players {
+        answers.push(player.await.unwrap());
+    }
+    assert!(
+        directory.most.load(Ordering::SeqCst) <= relay::MAX_LOOKUPS,
+        "{} at once",
+        directory.most.load(Ordering::SeqCst)
+    );
+    // The ones past the limit hear to try again; the others, that the address leads nowhere.
+    let again = answers.iter().filter(|answer| answer.contains("Try again in a moment")).count();
+    assert_eq!(again, 10, "{answers:?}");
+    relay.stop().await;
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn forwards_past_an_instance_that_does_not_answer_and_while_the_registry_does_not() {
     let setup = setup("forward-next").await;
@@ -320,6 +379,18 @@ async fn forwards_past_an_instance_that_does_not_answer_and_while_the_registry_d
     // The registry stops answering: the proxy keeps forwarding with what it last heard.
     directory.failing.store(true, Ordering::Relaxed);
     echo(b"while the registry is down").await;
+    // The registry answers that this proxy may not select (it left the network): no last answer stands in.
+    directory.refusing.store(403, Ordering::Relaxed);
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    stream.write_all(&handshake::encode(775, "127.0.0.1", 25580, Intent::Login)).await.unwrap();
+    stream.write_all(b"after the registry refused").await.unwrap();
+    let mut forwarded = Vec::new();
+    let read = tokio::time::timeout(Duration::from_secs(10), stream.read_to_end(&mut forwarded)).await;
+    // Closed (or reset, with the bytes it did not read) without an answer.
+    assert!(
+        matches!(read, Ok(Ok(0) | Err(_))) && forwarded.is_empty(),
+        "forwarded after the registry refused: {read:?} {forwarded:?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

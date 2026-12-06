@@ -41,6 +41,17 @@ pub use directory::{Directory, Instance, InstanceExt, Load, Route};
 /// Player streams one peer (a relay, a proxy) may have open to this instance at once.
 const MAX_PLAYERS_PER_PEER: u32 = 10_000;
 
+/// How long the registry's last answer (peers, a selection) stands in while it does not answer, as long as the
+/// relay keeps a route it cannot renew. A registry down for longer gets no players placed on stale answers.
+const LAST_ANSWER_MAX_AGE: Duration = Duration::from_secs(600);
+
+/// Whether the registry's last answer, given `at`, stands in for a request that failed with `error`: only while
+/// the failure says nothing about the answer ([`registry::transient`]) and the answer is younger than
+/// [`LAST_ANSWER_MAX_AGE`]. A refusal (this instance left its network) ends it at once.
+fn stands_in(at: Option<Instant>, error: &anyhow::Error, now: Instant) -> bool {
+    registry::transient(error) && at.is_some_and(|at| now.saturating_duration_since(at) < LAST_ANSWER_MAX_AGE)
+}
+
 /// QUIC settings for every Minekube endpoint (connectors and relays). One stream per player on one
 /// connection per peer: QUIC's default of 100 open streams is too few. A peer that went away without
 /// closing (a crash) is noticed after 10 s of silence instead of 30 s, so players reach its restart
@@ -186,9 +197,12 @@ pub(crate) struct Shared {
     peers: Mutex<KnownPeers>,
     pub pool: dial::Pool,
     /// The last answer for each selector a forwarded port asks about, used while the registry does not answer.
-    selections: Mutex<std::collections::HashMap<String, Vec<Instance>>>,
+    selections: Mutex<std::collections::HashMap<String, (Instant, Vec<Instance>)>>,
     /// Warnings about the platform leaving players unanswered ([`silence`]).
     pub silences: silence::Limiter,
+    /// Warnings players or a down registry can cause, many times a second (a last answer used, a stream that did
+    /// not open), per kind.
+    warnings: silence::Limiter,
     /// The bundles the network last assigned this instance (`Bundles`), for [`bundles::run`].
     pub bundles: tokio::sync::watch::Sender<Option<Vec<connect_wire::registry::Bundle>>>,
 }
@@ -224,8 +238,23 @@ impl Shared {
                 kind
             }
             Err(error) => {
-                warn!("looking up allowed peers failed, using the last answer: {error:#}");
-                self.peers.lock().expect("peers lock").kind(&peer)
+                let now = Instant::now();
+                let mut known = self.peers.lock().expect("peers lock");
+                let stands_in = stands_in(known.at, &error, now);
+                if let Some(held) = self.warnings.allow("peers", now) {
+                    let held = silence::held_back(held);
+                    if stands_in {
+                        warn!("looking up allowed peers failed, using the last answer: {error:#}{held}");
+                    } else {
+                        warn!("looking up allowed peers failed, admitting none: {error:#}{held}");
+                    }
+                }
+                if stands_in {
+                    known.kind(&peer)
+                } else {
+                    *known = KnownPeers::default();
+                    None
+                }
             }
         }
     }
@@ -292,6 +321,7 @@ impl Connector {
             pool: dial::Pool::new(endpoint.clone()),
             selections: Mutex::default(),
             silences: silence::Limiter::default(),
+            warnings: silence::Limiter::default(),
             bundles: tokio::sync::watch::Sender::new(None),
         });
         let mut tasks = vec![tokio::spawn(sessions::accept(endpoint.clone(), shared.clone())).abort_handle()];
@@ -407,8 +437,10 @@ impl Connector {
                         let shared = shared.clone();
                         let selector = selector.clone();
                         tokio::spawn(async move {
-                            if let Err(error) = forward(&shared, &selector, stream, peer).await {
-                                warn!(%selector, "forwarding failed: {error:#}");
+                            if let Err(error) = forward(&shared, &selector, stream, peer).await
+                                && let Some(held) = shared.warnings.allow(&format!("forward {selector}"), Instant::now())
+                            {
+                                warn!(%selector, "forwarding failed: {error:#}{}", silence::held_back(held));
                             }
                         });
                     }
@@ -435,21 +467,28 @@ impl Connector {
 }
 
 impl Shared {
-    /// The instances `selector` picks: the registry's answer, or while it does not answer, the last one it gave.
+    /// The instances `selector` picks: the registry's answer, or while it does not answer, the last one it gave,
+    /// for as long as [`stands_in`] allows.
     async fn select(&self, selector: &str) -> Result<Vec<Instance>> {
         match self.directory.select(selector).await {
             Ok(instances) => {
                 let mut selections = self.selections.lock().expect("selections lock");
-                selections.insert(selector.to_owned(), instances.clone());
+                selections.insert(selector.to_owned(), (Instant::now(), instances.clone()));
                 Ok(instances)
             }
-            Err(error) => match self.selections.lock().expect("selections lock").get(selector) {
-                Some(last) => {
-                    warn!(%selector, "selecting instances failed, using the last answer: {error:#}");
-                    Ok(last.clone())
+            Err(error) => {
+                let now = Instant::now();
+                let mut selections = self.selections.lock().expect("selections lock");
+                let last = selections.get(selector).filter(|(at, _)| stands_in(Some(*at), &error, now));
+                let Some((_, last)) = last else {
+                    selections.remove(selector);
+                    return Err(error);
+                };
+                if let Some(held) = self.warnings.allow(&format!("select {selector}"), now) {
+                    warn!(%selector, "selecting instances failed, using the last answer: {error:#}{}", silence::held_back(held));
                 }
-                None => Err(error),
-            },
+                Ok(last.clone())
+            }
         }
     }
 }
@@ -484,9 +523,51 @@ async fn forward(shared: &Shared, selector: &str, mut stream: tokio::net::TcpStr
                 tokio::io::copy_bidirectional(&mut stream, &mut remote).await?;
                 return Ok(());
             }
-            Ok(Err(error)) => warn!(%selector, instance = %*instance.id, "opening a stream failed: {error:#}"),
-            Err(_) => warn!(%selector, instance = %*instance.id, "opening a stream took longer than {:?}", dial::OPEN_TIMEOUT),
+            Ok(Err(error)) => {
+                if let Some(held) = shared.warnings.allow(&format!("open {}", *instance.id), Instant::now()) {
+                    warn!(%selector, instance = %*instance.id, "opening a stream failed: {error:#}{}", silence::held_back(held));
+                }
+            }
+            Err(_) => {
+                if let Some(held) = shared.warnings.allow(&format!("open {}", *instance.id), Instant::now()) {
+                    warn!(%selector, instance = %*instance.id, "opening a stream took longer than {:?}{}", dial::OPEN_TIMEOUT, silence::held_back(held));
+                }
+            }
         }
     }
     anyhow::bail!("no instance {selector} picks opened a stream")
+}
+
+#[cfg(test)]
+mod tests {
+    use reqwest::StatusCode;
+
+    use super::*;
+
+    fn refused(status: u16) -> anyhow::Error {
+        anyhow::Error::from(registry::Refused {
+            what: "v1/select".into(),
+            status: StatusCode::from_u16(status).unwrap(),
+            body: String::new(),
+        })
+        .context("selecting")
+    }
+
+    #[test]
+    fn a_last_answer_stands_in_only_for_a_registry_that_says_nothing_and_only_for_so_long() {
+        let now = Instant::now();
+        let recent = Some(now - Duration::from_secs(5));
+        // No answer, a slow one, a failing registry: the last answer stands in.
+        assert!(stands_in(recent, &anyhow::anyhow!("connection refused"), now));
+        assert!(stands_in(recent, &refused(503), now));
+        assert!(stands_in(recent, &refused(429), now));
+        // A refusal is the registry's answer: this instance left its network, or the selector is unknown.
+        for status in [401, 403, 404] {
+            assert!(!stands_in(recent, &refused(status), now), "{status}");
+        }
+        // An answer older than the relay keeps a route is no answer anymore.
+        let old = Some(now - LAST_ANSWER_MAX_AGE - Duration::from_secs(1));
+        assert!(!stands_in(old, &anyhow::anyhow!("connection refused"), now));
+        assert!(!stands_in(None, &anyhow::anyhow!("connection refused"), now));
+    }
 }
