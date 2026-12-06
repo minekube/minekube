@@ -46,7 +46,7 @@ Because answers are data, a proxy can cache the answers a routing bundle gives f
 
 ## Revisions, assigned to selectors
 
-A **revision** is immutable, content-addressed code assigned to a selector. It is planned that every matching instance converges to it, as desired state rather than a push, and that an instance started later gets the current revision of its selector by itself. Rolling back is assigning the previous revision. A canary is `channel=canary` first, then a share, then everyone. Our own features reach operators the same way: an opt-in channel is just a label. Today, `mk dev` swaps revisions on your local servers.
+A **revision** is immutable, content-addressed code assigned to a selector. Every matching instance converges to it, as desired state rather than a push, and an instance started later gets the current revision of its selector by itself. Rolling back is assigning the previous revision; unpublishing ends an assignment. Built: `mk publish`, `mk revisions`, `--revision` and `mk unpublish`, see [Publish to a network](/games/deploy). A canary is `channel=canary` first, then a share, then everyone; shares, waves and updates a game holds until its round ends are planned. Our own features reach operators the same way: an opt-in channel is just a label.
 
 ## Primitives, not policy
 

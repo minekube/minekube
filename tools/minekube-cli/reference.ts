@@ -45,7 +45,8 @@ const cell = (text: string) => String.replaceAll(String.replaceAll(text, "|", "\
 const prose = (text: string) => String.replaceAll(String.replaceAll(String.replaceAll(text, "{", "\\{"), "<", "&lt;"), ">", "&gt;");
 
 const flagName = (flag: HelpDoc.FlagDoc) => {
-  const value = flag.type === "boolean" ? "" : ` <${flag.type}>`;
+  // A flag with choices already names them in brackets: `<bash|zsh>`.
+  const value = flag.type === "boolean" ? "" : String.startsWith(flag.type, "<") ? ` ${flag.type}` : ` <${flag.type}>`;
   return Array.join([`\`--${flag.name}${value}\``, ...Array.map(flag.aliases, (alias) => `\`${alias}\``)], ", ");
 };
 
@@ -53,7 +54,7 @@ const flagsTable = (flags: ReadonlyArray<HelpDoc.FlagDoc>) =>
   flags.length === 0 ? [] : [
     "| Flag | Does |",
     "| --- | --- |",
-    ...Array.map(flags, (flag) => `| ${flagName(flag)} | ${cell(prose(Option.getOrElse(flag.description, () => "")))}${flag.required ? " Required." : ""} |`),
+    ...Array.map(flags, (flag) => `| ${cell(flagName(flag))} | ${cell(prose(Option.getOrElse(flag.description, () => "")))}${flag.required ? " Required." : ""} |`),
     "",
   ];
 

@@ -13,7 +13,7 @@ The moment Minekube Games is built around: someone has an idea while playing and
 
 - **One dev server.** Changes go onto the running server, on the same connection you play on. There is no second server to keep in step and no restart for a game change: a save reaches the server you are standing on, and nobody reconnects.
 - **Others keep playing.** A restart throws everyone out. A swap changes the rules under them; your friend keeps building while the new revision installs.
-- **The same move in production.** Publishing a revision to servers that match a selector is planned to swap the same way `mk dev` does: at once when a server is empty, or at a point the game says is safe, such as the end of a round.
+- **The same move in production.** [`mk publish`](/games/deploy) rolls a revision out to the servers a selector picks, and each swaps it in the same way `mk dev` does. Planned: at a point the game says is safe, such as the end of a round.
 
 ## A revision is its content
 
@@ -21,7 +21,7 @@ A revision is named by the hash of the bundle's content: `Reloaded my-game (5d2e
 
 ## A broken bundle never replaces a working one
 
-The runtime evaluates the new bundle in a fresh context before it touches the running one. If evaluation fails, the old revision keeps running and the server says so: `my-game: bundle rejected, keeping the previous revision.` A typo while you play costs you a message in chat, not the game.
+The runtime evaluates the new bundle in a fresh context, on a thread of its own, before it touches the running one; only starting it runs on the server thread, so even a large bundle stalls the server for milliseconds, not seconds. If evaluation fails, the old revision keeps running and the server says so: `my-game: bundle rejected, keeping the previous revision.` A typo while you play costs you a message in chat, not the game.
 
 ## What survives a swap
 

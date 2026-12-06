@@ -124,6 +124,7 @@ const gamesSidebar = [
     items: [
       {label: 'Network bundles', link: '/games/network-bundles'},
       {label: 'Labels and selectors', link: '/games/labels'},
+      {label: 'Publish to a network', link: '/games/deploy'},
     ],
   },
   {
