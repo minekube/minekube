@@ -30,16 +30,16 @@ class Minekube : JavaPlugin(), Platform<PaperHost> {
     }
 
     /**
-     * The Paper API's types as this server has it, for `mk dev` to copy into a project (`types/`): from the API
-     * jars on the server's class path, the ones the build generates `packages/paper-types` from. Before the server
-     * starts, so they are there once it is; only the first start of a new Paper build or runtime takes the time.
+     * The Paper API's types as this server has it, in `types`: from the API jars on the server's class path, the
+     * ones `mk` generates a project's types from for the same Paper build (`PlatformTypes.platforms`). Before the
+     * server starts, so they are there once it is; only the first start of a new Paper build or runtime takes the time.
      */
     private fun writeTypes() {
-        val api = Regex("^(paper-api|adventure-[a-z-]+|examination-api|brigadier|joml)-.*\\.jar$")
-        val jars = PlatformTypes.classPath(org.bukkit.Bukkit::class.java.classLoader).filter { api.matches(it.fileName.toString()) }
+        val paper = PlatformTypes.platforms.getValue("paper")
+        val jars = PlatformTypes.classPath(org.bukkit.Bukkit::class.java.classLoader).filter(paper::scans)
         if (jars.isEmpty()) return logger.warning("Found no Paper API jars on the server's class path; no types for this server.")
         try {
-            val took = PlatformTypes.write(dataFolder.toPath().resolve("types"), "paper.d.ts", jars, { true }, javaClass.classLoader)
+            val took = PlatformTypes.write(dataFolder.toPath().resolve("types"), paper.declarations, jars, paper::includes, javaClass.classLoader)
             if (took != null) logger.info("Wrote the types of ${server.version} to ${dataFolder.toPath().resolve("types")} in $took ms")
         } catch (failure: Exception) {
             logger.warning("Writing the server's types failed: $failure")

@@ -48,16 +48,16 @@ class Minekube(internal val plugin: Any, internal val proxy: ProxyServer, intern
     }
 
     /**
-     * The Velocity API's types as this proxy has it, for `mk dev` to copy into a project (`types/`): the API's
-     * packages in Velocity's jar, the ones the build generates `packages/velocity-types` from. Before the proxy takes
+     * The Velocity API's types as this proxy has it, in `types`: the API's packages in Velocity's jar, the ones `mk`
+     * generates a project's types from for the same Velocity build (`PlatformTypes.platforms`). Before the proxy takes
      * players; only the first start of a new Velocity build or runtime takes the time.
      */
     private fun writeTypes() {
-        val api = listOf("com.velocitypowered.api.", "com.mojang.brigadier.", "net.kyori.adventure.", "net.kyori.examination.")
+        val velocity = PlatformTypes.platforms.getValue("velocity")
         try {
             val directory = dataDirectory.resolve("types")
             val jars = listOf(PlatformTypes.jarOf(ProxyServer::class.java))
-            val took = PlatformTypes.write(directory, "velocity.d.ts", jars, { name -> api.any(name::startsWith) }, javaClass.classLoader)
+            val took = PlatformTypes.write(directory, velocity.declarations, jars, velocity::includes, javaClass.classLoader)
             if (took != null) logger.info("Wrote the types of ${proxy.version.name} ${proxy.version.version} to $directory in $took ms")
         } catch (failure: Exception) {
             logger.warning("Writing the proxy's types failed: $failure")

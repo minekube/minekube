@@ -5,13 +5,59 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import kotlin.system.exitProcess
 
 /**
- * The types of the platform a runtime runs on, generated where it runs, from the jars that platform loaded:
- * what `mk dev` copies into a project. Nothing of the platform's API ships with Minekube; every machine makes
- * its own types from its own server. Written again only when the scanned jars or the runtime change.
+ * The types of a platform, generated from the jars that platform loads: where a runtime runs, from its own server
+ * (`writeTypes` in the Paper and Velocity runtimes), and without a server through [main], which `mk` calls with the
+ * jars of exactly the version a project names. Both scan the same jars of a platform ([Selection]) with the same
+ * generator, so the same server build gives the same types. Nothing of the platform's API ships with Minekube.
+ * Written again only when the scanned jars or the generator change.
  */
 object PlatformTypes {
+    /** Which of a platform's jars a game can call, and which of their classes: the API, not the server. */
+    class Selection(val declarations: String, private val jar: Regex, private val packages: List<String>) {
+        fun scans(jar: Path) = this.jar.matches(jar.fileName.toString())
+
+        fun includes(name: String) = packages.isEmpty() || packages.any(name::startsWith)
+    }
+
+    /** The platforms by name: Paper's API jars among the server's libraries, and the API packages of Velocity's one jar. */
+    val platforms = mapOf(
+        "paper" to Selection("paper.d.ts", Regex("^(paper-api|adventure-[a-z-]+|examination-api|brigadier|joml)-.*\\.jar$"), emptyList()),
+        "velocity" to Selection(
+            "velocity.d.ts",
+            Regex("^velocity-.*\\.jar$"),
+            listOf("com.velocitypowered.api.", "com.mojang.brigadier.", "net.kyori.adventure.", "net.kyori.examination."),
+        ),
+    )
+
+    /**
+     * Generates a platform's types without its server: `<platform> <directory> <jar>...`, the jars being everything
+     * the platform loads (for Paper the libraries its server jar carries, for Velocity its jar). Scans those the
+     * platform's [Selection] names, loads them with the others, and writes into `directory` as a runtime does.
+     */
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val selection = platforms[args.getOrNull(0)]
+        if (selection == null || args.size < 3) {
+            System.err.println("Usage: PlatformTypes <${platforms.keys.joinToString("|")}> <directory> <jar>...")
+            exitProcess(2)
+        }
+        val jars = args.drop(2).map(Path::of)
+        val scanned = jars.filter(selection::scans)
+        if (scanned.isEmpty()) {
+            System.err.println("None of the jars is ${args[0]}'s API")
+            exitProcess(1)
+        }
+        // Only the platform's jars and the JDK: none of the generator's own libraries are visible to its classes.
+        URLClassLoader(jars.map { it.toUri().toURL() }.toTypedArray(), ClassLoader.getPlatformClassLoader()).use { loader ->
+            val directory = Path.of(args[1])
+            val took = write(directory, selection.declarations, scanned, selection::includes, loader)
+            println(if (took == null) "The types in $directory are up to date" else "Wrote the types to $directory in $took ms")
+        }
+    }
+
     /**
      * Writes `<directory>/<declarations>`, `index.d.ts` and `schemas.ts` for the classes in `jars` that `include`
      * accepts, as `loader` loads them, unless the directory holds them for these jars and this runtime already.

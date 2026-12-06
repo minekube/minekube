@@ -85,6 +85,27 @@ tasks.register<JavaExec>("generateTypes") {
     outputs.file(interfacesOutput)
 }
 
+// The generator alone, for `mk` to generate a platform's types without its server (`PlatformTypes.main`, docs/projects.md,
+// "Plattform-Versionen"): its classes with the Kotlin standard library and ASM inside, run on any Java 21 or newer.
+val typegenRuntime: Configuration = configurations.create("typegenRuntime")
+dependencies {
+    typegenRuntime("org.jetbrains.kotlin:kotlin-stdlib:$kotlinVersion")
+    typegenRuntime("org.ow2.asm:asm:$asmVersion")
+}
+tasks.register<Jar>("typegenJar") {
+    archiveFileName.set("minekube-typegen.jar")
+    from(sourceSets.main.get().output.classesDirs) { include("com/minekube/typegen/**") }
+    from({ typegenRuntime.map { zipTree(it) } }) {
+        exclude("module-info.class", "META-INF/versions/**", "META-INF/*.SF", "META-INF/*.RSA", "META-INF/*.DSA", "META-INF/MANIFEST.MF")
+    }
+    from(rootProject.file("../../LICENSE"))
+    manifest { attributes("Main-Class" to "com.minekube.typegen.PlatformTypes") }
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    // The same bytes from the same sources, so its digest (the types' cache key) changes only with the generator.
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+}
+
 // One runtime jar for every supported Paper version: Java 21 bytecode runs on 1.21 (Java 21) and 26 (Java 25).
 java {
     targetCompatibility = JavaVersion.VERSION_21

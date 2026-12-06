@@ -189,19 +189,23 @@ export const sdkPackages: ReadonlyArray<{ readonly name: string; readonly direct
   { name: "@minekube/vite", directory: "packages/vite", tarball: "minekube-vite.tgz" },
 ];
 
-/** The Minekube runtimes: the Gradle project in a checkout, the jar in a release. */
+/**
+ * The Minekube jars: the runtimes, and the type generator `mk` runs without a server (`mk types`). Each is built by
+ * a Gradle project in a checkout (`apps/<project>`), and is a file of the distribution in a release.
+ */
 export const runtimes = {
-  "paper-runtime": { jar: "minekube-paper-runtime.jar", task: "jar" },
-  "velocity-runtime": { jar: "minekube-velocity-runtime.jar", task: "jar" },
-  "fabric-runtime": { jar: "minekube-fabric-runtime.jar", task: "build" },
+  "paper-runtime": { project: "paper-runtime", jar: "minekube-paper-runtime.jar", task: "jar" },
+  "velocity-runtime": { project: "velocity-runtime", jar: "minekube-velocity-runtime.jar", task: "jar" },
+  "fabric-runtime": { project: "fabric-runtime", jar: "minekube-fabric-runtime.jar", task: "build" },
+  typegen: { project: "paper-runtime", jar: "minekube-typegen.jar", task: "typegenJar" },
 } as const;
 export type Runtime = keyof typeof runtimes;
 
-/** Builds a runtime with Gradle in the checkout (`apps/<runtime>`) and returns its jar. */
+/** Builds a runtime with Gradle in the checkout (`apps/<project>`) and returns its jar. */
 export const buildRuntime = Effect.fn("buildRuntime")(function* (root: string, runtime: Runtime, args: ReadonlyArray<string> = []) {
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const project = path.join(root, "apps", runtime);
+  const project = path.join(root, "apps", runtimes[runtime].project);
   const { jar, task } = runtimes[runtime];
   yield* Console.log(`Building ${jar}`);
   const built = yield* spawner.exitCode(ChildProcess.make(path.join(project, "gradlew"), ["-q", task, ...args], {
