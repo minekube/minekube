@@ -86,6 +86,21 @@ Die Minekube API bleibt in der Mitte, weil ein Host Instanzen starten, aber nich
 - **Bereit ist, wer beitritt:** Ready heißt, der Connector der Instanz ist dem Network beigetreten; erst dann holt das Relay den Spieler aus dem Wartesaal.
 - **Ein Zustand für alle Hosts:** Kontingente, Keys und `watch` funktionieren gleich, egal wer erfüllt.
 
+## Später: Hoster im Universe
+
+Die Host-Schnittstelle ist auch die für Hoster: Wer Kapazität hat, betreibt `mk host` oder einen eigenen Host und bietet ihn öffentlich an; Networks wählen als Kapazität Cloud Games, ihr eigenes Akua oder einen Hoster. Cloud Games und Akua sind dann selbst nur Hosts unter vielen.
+
+Bei einem fremden Host dreht sich die Vertrauensrichtung: Das Network gibt ihm Code, Welten und Spielerdaten im Speicher, der Hoster führt fremden Code aus.
+
+- **Isolation ist Pflicht** (MicroVM oder gVisor pro Network); von außen nicht prüfbar, also Verträge und Verifizierung.
+- **Abrechnung nach neutraler Messung:** Die Minekube API sieht Beitritt und Freigabe jeder Instanz, nicht was der Hoster behauptet.
+- **Reputation aus verifizierten Fakten:** Relays messen Latenz, Startzeit und Abbrüche.
+- Preise, Regionen und Angebote setzen die Hoster; wir liefern Identität, Pflicht zur Isolation und verifizierte Fakten.
+
+**Schon jetzt einbauen:** Ein Host ist eine eigene Identität, die einem Konto oder einer Organisation gehört, und bedient Networks per Freigabe, statt an ein Network gebunden zu sein. „Öffentlich“ ist dann nur eine Freigabe plus Abrechnung.
+
+Reihenfolge: eigene Hosts, Cloud Games als unser Host, wenige verifizierte Partner-Hoster (etwa bestehende Minecraft-Hoster mit freier Kapazität), ein offener Marktplatz erst mit Reputation und Abrechnung.
+
 ## Offen
 
 - Wo läuft der Code des Networks: im Durable Object der Minekube API (isoliert pro Network, wie Workers for Platforms) oder als eigener Worker, der Mitglied ist? Hängt an den Routen.
