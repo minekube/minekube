@@ -116,6 +116,18 @@ describe("trusted, for another Minekube network's tokens", () => {
       expect(trusted.subject).toBe(b.id);
     })));
 
+  it("binds subject and key also for a plain rule whose issuer reads as a network's, as one stored before such rules were refused", () =>
+    run(Effect.gen(function* () {
+      const a = yield* member;
+      const b = yield* member;
+      const jwks = { keys: [Identity.memberKey(a.id), Identity.memberKey(b.id)] };
+      const rules = [rule(jwks, { issuer: networkA, subject: b.id, match: "exact" })];
+      const forged = yield* a.sign({ iss: networkA, sub: b.id });
+      const refused = yield* reason(Identity.trusted(forged, rules));
+      expect(refused).toBe("the token's subject is not the key that signed it");
+      expect(Identity.bindsSigner(rules[0] ?? rule(jwks, {}))).toBe(true);
+    })));
+
   it("binds subject and key only for a rule written as a network's", () =>
     run(Effect.gen(function* () {
       const a = yield* member;

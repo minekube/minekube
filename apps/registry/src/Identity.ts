@@ -93,6 +93,13 @@ const namesNetwork = (issuer: string) => {
 };
 
 /**
+ * Whether a token `rule` covers is only the server whose key signed it (`sub` is `kid`, the joining key): a rule
+ * written as a network's, or any whose issuer reads as one (`namesNetwork`), such as one stored before the registry
+ * refused plain rules for those.
+ */
+export const bindsSigner = (rule: TrustRule) => rule.kind === "network" || namesNetwork(rule.issuer);
+
+/**
  * Why the registry does not keep `rule`, or `undefined` when it does. A network's rule names the issuer exactly as
  * its registry writes it, since that rule alone binds a token to the key that signed it, and takes its keys from there:
  * a key set given with it would keep trusting servers that network let go. Any other rule must not read as a
@@ -176,7 +183,7 @@ export const trusted = Effect.fn("Identity.trusted")(function* (token: string, r
   if (sub === undefined) return yield* uncovered;
   // A network's key set has a key per member: any of them verifies, so only the `kid` says whose key signed, and a
   // member that names another as `sub` would pass for it. Only rules written as a network's say its issuer is one.
-  if (Array.some(candidates, (rule) => rule.kind === "network") && verified.protectedHeader.kid !== sub) {
+  if (Array.some(candidates, bindsSigner) && verified.protectedHeader.kid !== sub) {
     return yield* Untrusted.make({ reason: "the token's subject is not the key that signed it" });
   }
   const rule = Array.findFirst(candidates, (rule) => audiences.includes(rule.audience) && covers(rule, sub));

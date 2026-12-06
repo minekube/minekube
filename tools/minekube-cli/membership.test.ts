@@ -227,7 +227,7 @@ describe("network membership", () => {
       for (let round = 0; round < 5; round++) {
         const joins = yield* Effect.all([Effect.result(invited(server, alpha)), Effect.result(invited(server, beta))], { concurrency: 2 });
         for (const join of joins) {
-          if (join._tag === "Failure") expect(join.failure.pipe(refusal)).toContain("joined another network at the same time");
+          if (join._tag === "Failure") expect(join.failure.pipe(refusal)).toContain("another join of this server came at the same time");
         }
         expect(Array.some(joins, (join) => join._tag === "Success")).toBe(true);
         const [inAlpha, inBeta] = yield* Effect.all([keysOf(alpha), keysOf(beta)], { concurrency: 2 });
@@ -352,6 +352,69 @@ describe("network membership", () => {
         ], { concurrency: 2 });
         const moved = yield* state(mover);
         expect(moved.sets <= 1 && moved.reads === (moved.sets === 1)).toBe(true);
+      }
+    })), 180_000);
+
+  test("an invite is used up once the join it was shown for ends, however it ends", () =>
+    run(Effect.gen(function* () {
+      const { registry, admin, alpha, beta } = yield* setup;
+      for (let round = 0; round < 12; round++) {
+        const server = yield* instance(registry);
+        const [toAlpha, toBeta] = yield* Effect.all([
+          admin.admin.invite({ payload: { network: alpha, lifetime: 3600 } }),
+          admin.admin.invite({ payload: { network: beta, lifetime: 3600 } }),
+        ], { concurrency: 2 });
+        // Two joins at once: one may overtake the other after its network admitted the key.
+        yield* Effect.all([
+          Effect.result(server.client.join.join({ payload: { network: alpha, token: toAlpha.token } })),
+          Effect.result(Effect.andThen(Effect.sleep(`${round % 4} millis`), server.client.join.join({ payload: { network: beta, token: toBeta.token } }))),
+        ], { concurrency: 2 });
+        yield* Effect.all([
+          Effect.result(admin.admin.remove({ query: { network: alpha, id: server.id } })),
+          Effect.result(admin.admin.remove({ query: { network: beta, id: server.id } })),
+        ], { concurrency: 2 });
+        for (const [network, invite] of [[alpha, toAlpha], [beta, toBeta]] as const) {
+          const again = yield* Effect.result(server.client.join.join({ payload: { network, token: invite.token } }));
+          expect(`${round} ${network}: ${again._tag}`).toBe(`${round} ${network}: Failure`);
+        }
+      }
+    })), 180_000);
+
+  test("a server that moves while its channel reconnects ends up where it joined, and a failed join of its own network keeps it there", () =>
+    run(Effect.gen(function* () {
+      const { registry, admin, invited, keysOf, alpha, beta } = yield* setup;
+      const environment = yield* cluster;
+      const subject = "system:serviceaccount:games:mover";
+      for (const network of [alpha, beta]) {
+        yield* admin.admin.trust({ payload: { network, rule: { issuer: environment.issuer, audience: "minekube", subject, match: "exact", jwks: environment.jwks } } });
+      }
+      const ticket = yield* environment.token(subject);
+      const mover = yield* instance(registry);
+      yield* mover.stay;
+      for (let round = 0; round < 10; round++) {
+        // Leaving the old network closes the channel, which connects again at once, while the new one admits it.
+        const target = round % 2 === 0 ? alpha : beta;
+        yield* mover.client.join.join({ payload: { network: target, token: ticket } });
+        yield* eventually(mover.where, (where) => where === target, `round ${round}: not in ${target}`);
+        expect((yield* keysOf(target)).includes(mover.id)).toBe(true);
+      }
+
+      // A member by invite shows a token whose rule goes at the same time: if that join is refused, it stays a member.
+      for (let round = 0; round < 8; round++) {
+        const server = yield* instance(registry);
+        yield* invited(server, alpha);
+        const racing = `system:serviceaccount:games:r${round}`;
+        yield* admin.admin.trust({ payload: { network: alpha, rule: { issuer: environment.issuer, audience: "minekube", subject: racing, match: "exact", jwks: environment.jwks } } });
+        const token = yield* environment.token(racing);
+        const [, join] = yield* Effect.all([
+          Effect.result(Effect.andThen(Effect.sleep(`${round % 4} millis`), admin.admin.distrust({ query: { network: alpha, issuer: environment.issuer, subject: racing } }))),
+          Effect.result(server.client.join.join({ payload: { network: alpha, token } })),
+        ], { concurrency: 2 });
+        if (join._tag === "Failure") {
+          expect((yield* keysOf(alpha)).includes(server.id)).toBe(true);
+          const peers = yield* Effect.result(server.client.instance.peers());
+          expect(peers._tag).toBe("Success");
+        }
       }
     })), 180_000);
 
