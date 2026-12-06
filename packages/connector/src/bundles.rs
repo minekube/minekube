@@ -47,12 +47,14 @@ pub async fn run(registry: InstanceClient, directory: PathBuf, mut wanted: watch
 }
 
 /// Writes each bundle that is missing or different, and removes those written before that are no longer wanted.
+/// A file of that name the connector did not write (one `mk dev` installs, or the operator's) stays as it is.
+/// Each bundle counts as written the moment it is, so one that fails halfway leaves nothing behind for good.
 pub async fn sync(registry: &InstanceClient, directory: &Path, bundles: &[Bundle]) -> Result<()> {
     tokio::fs::create_dir_all(directory)
         .await
         .with_context(|| format!("creating {}", directory.display()))?;
     let published = directory.join(PUBLISHED);
-    let before: BTreeSet<String> = match tokio::fs::read(&published).await {
+    let mut written: BTreeSet<String> = match tokio::fs::read(&published).await {
         Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
         Err(_) => BTreeSet::new(),
     };
@@ -60,26 +62,37 @@ pub async fn sync(registry: &InstanceClient, directory: &Path, bundles: &[Bundle
         let name: &str = &bundle.name;
         let wanted: &str = &bundle.digest;
         let file = directory.join(format!("{name}.js"));
-        if tokio::fs::read(&file).await.is_ok_and(|bytes| digest(&bytes) == wanted) {
-            continue;
+        match tokio::fs::read(&file).await {
+            Ok(bytes) if digest(&bytes) == wanted => continue,
+            Ok(_) if !written.contains(name) => {
+                warn!(
+                    bundle = name,
+                    "not installing the network's bundle: {name}.js is there and the connector did not write it"
+                );
+                continue;
+            }
+            _ => {}
         }
         let bytes = registry.bundle(wanted).await?;
         if digest(&bytes) != wanted {
             bail!("the registry sent {name} with another digest than {wanted}");
         }
+        if written.insert(name.to_string()) {
+            write(directory, PUBLISHED, &serde_json::to_vec(&written)?).await?;
+        }
         write(directory, &format!("{name}.js"), &bytes).await?;
         info!(bundle = name, revision = &wanted[..12], "installed the network's bundle");
     }
-    let now: BTreeSet<String> = bundles.iter().map(|bundle| bundle.name.to_string()).collect();
-    for name in before.difference(&now) {
+    let now: BTreeSet<&str> = bundles.iter().map(|bundle| bundle.name.as_str()).collect();
+    let gone: Vec<String> = written.iter().filter(|name| !now.contains(name.as_str())).cloned().collect();
+    for name in gone {
         match tokio::fs::remove_file(directory.join(format!("{name}.js"))).await {
             Ok(()) => info!(bundle = %name, "removed a bundle the network no longer assigns"),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error).with_context(|| format!("removing {name}.js")),
         }
-    }
-    if now != before {
-        write(directory, PUBLISHED, &serde_json::to_vec(&now)?).await?;
+        written.remove(&name);
+        write(directory, PUBLISHED, &serde_json::to_vec(&written)?).await?;
     }
     Ok(())
 }
@@ -164,6 +177,42 @@ mod tests {
         sync(&registry, &directory, &[]).await.unwrap();
         assert!(!directory.join("bedwars.js").exists());
         assert_eq!(std::fs::read_to_string(directory.join("own.js")).unwrap(), "mine");
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[tokio::test]
+    async fn leaves_a_file_of_the_same_name_it_did_not_write() {
+        const SOURCE: &[u8] = b"export default 1";
+        let (registry, requests) = registry(SOURCE).await;
+        let directory = folder("foreign");
+        std::fs::write(directory.join("bedwars.js"), "mk dev's").unwrap();
+        std::fs::write(directory.join("lobby.js"), SOURCE).unwrap();
+
+        sync(&registry, &directory, &[bundle("bedwars", &digest(SOURCE)), bundle("lobby", &digest(SOURCE))])
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(directory.join("bedwars.js")).unwrap(), "mk dev's");
+        assert_eq!(requests.load(Ordering::SeqCst), 0);
+
+        sync(&registry, &directory, &[]).await.unwrap();
+        assert!(
+            directory.join("bedwars.js").exists() && directory.join("lobby.js").exists(),
+            "neither was the connector's"
+        );
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[tokio::test]
+    async fn remembers_what_it_wrote_when_a_later_bundle_fails() {
+        const SOURCE: &[u8] = b"export default 1";
+        let (registry, _) = registry(SOURCE).await;
+        let directory = folder("partial");
+        let error = sync(&registry, &directory, &[bundle("arena", &digest(SOURCE)), bundle("bedwars", &digest(b"other"))]).await;
+        assert!(error.is_err());
+        assert!(directory.join("arena.js").exists());
+
+        sync(&registry, &directory, &[]).await.unwrap();
+        assert!(!directory.join("arena.js").exists(), "a bundle written before the failure is removed later");
         std::fs::remove_dir_all(&directory).unwrap();
     }
 

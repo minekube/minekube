@@ -83,8 +83,8 @@ pub struct Config {
     #[serde(default)]
     pub servers: BTreeMap<String, String>,
     /// Where the platform's runtime loads bundles from, relative to the data directory; the connector writes
-    /// the bundles the network assigns this instance there (`mk publish`). Set by the platform's side of the C
-    /// ABI unless the config gives it: `games` on Paper, `bundles` elsewhere. Without it, none are written.
+    /// the bundles the network assigns this instance there (`mk publish`), next to what `mk dev` installs. The C ABI
+    /// sets it unless the config does: `games` on Paper, `bundles` elsewhere. Without it (the relay), none are written.
     #[serde(default)]
     pub bundles: Option<PathBuf>,
 }
