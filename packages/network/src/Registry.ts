@@ -232,7 +232,10 @@ export const BundlePlatform = Schema.Literals(["paper", "velocity"]).annotate({ 
  * (`4.3.1`, `3.4.0-SNAPSHOT`). A bundle records the version its project built and typed it for (`paper.version` in
  * `vite.config.ts`).
  */
-export const PlatformVersion = Schema.String.check(Schema.isPattern(/^[0-9]+(\.[0-9]+)*(-[0-9A-Za-z.-]+)?$/u)).annotate({ identifier: "PlatformVersion" });
+export const PlatformVersion = Schema.String.check(
+  Schema.isMaxLength(64),
+  Schema.isPattern(/^[0-9]+(\.[0-9]+)*(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$/u),
+).annotate({ identifier: "PlatformVersion" });
 
 /** The system labels the registry gives an instance from its `Hello`: its platform (`paper`, `velocity`) and that platform's version. */
 export const platformLabel = "minekube.com/platform";

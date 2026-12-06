@@ -2,7 +2,9 @@
 //! build time from `registry.schema.json`, which `packages/network/scripts/registry-schema.ts` writes from
 //! the Effect Schemas in `packages/network/src/Registry.ts`. Change them there, never here.
 
-typify::import_types!(schema = "registry.schema.json", derives = [PartialEq]);
+// A bundle's platform version is a plain string here: it only decides a warning (`other_version` in the connector),
+// so a version a later registry allows must never make the whole bundle list unreadable.
+typify::import_types!(schema = "registry.schema.json", derives = [PartialEq], replace = { PlatformVersion = String });
 
 #[cfg(test)]
 mod tests {
@@ -30,6 +32,28 @@ mod tests {
         }]))
         .unwrap();
         assert_eq!((instances[0].id.as_str(), instances[0].relay.as_deref()), (ID, Some("http://127.0.0.1:3340/")));
+    }
+
+    #[test]
+    fn reads_bundles_whatever_version_they_name() {
+        // The registry may come to allow versions this connector's pattern would not: a version is for a warning,
+        // never a reason to refuse the network's bundles.
+        let digest = "0".repeat(64);
+        let bundles: FromRegistry = serde_json::from_value(serde_json::json!({
+            "_tag": "Bundles",
+            "bundles": [
+                {"name": "arena", "platform": "paper", "digest": digest, "version": "26.3"},
+                {"name": "lobby", "platform": "paper", "digest": digest, "version": "a version from a later registry"},
+                {"name": "hub", "platform": "paper", "digest": digest}
+            ]
+        }))
+        .unwrap();
+        let FromRegistry::Bundles { bundles } = bundles else { panic!("not Bundles") };
+        let versions: Vec<Option<String>> = bundles
+            .iter()
+            .map(|bundle| bundle.version.as_ref().map(|version| version.to_string()))
+            .collect();
+        assert_eq!(versions, [Some("26.3".into()), Some("a version from a later registry".into()), None]);
     }
 
     #[test]
