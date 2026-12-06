@@ -218,6 +218,17 @@
         "@minekube/minecraft-types": "*",
       },
     },
+    "packages/host": {
+      "name": "@minekube/host",
+      "version": "0.1.0",
+      "dependencies": {
+        "@minekube/network": "workspace:*",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@effect/platform-bun": "catalog:",
+      },
+    },
     "packages/minecraft-types": {
       "name": "@minekube/minecraft-types",
       "version": "26.3.0",
@@ -361,6 +372,7 @@
         "@effect/platform-bun": "catalog:",
         "@effect/platform-node": "catalog:",
         "@effect/ui-devtools": "catalog:",
+        "@minekube/host": "workspace:*",
         "@minekube/network": "workspace:*",
         "@minekube/view": "workspace:*",
         "@minekube/vite": "workspace:*",
@@ -799,6 +811,8 @@
     "@minekube/example-launcher": ["@minekube/example-launcher@workspace:examples/launcher"],
 
     "@minekube/example-lobby": ["@minekube/example-lobby@workspace:examples/lobby"],
+
+    "@minekube/host": ["@minekube/host@workspace:packages/host"],
 
     "@minekube/hub": ["@minekube/hub@workspace:apps/hub"],
 

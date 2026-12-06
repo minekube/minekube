@@ -1,0 +1,20 @@
+{
+  "name": "@minekube/host",
+  "version": "0.1.0",
+  "license": "MIT",
+  "private": true,
+  "description": "Write a host for Minekube's managed instances: Host.make with what the host serves, how it makes an instance as wanted, what it holds and what it sees happen; Host.run keeps it in step with the networks that granted it.",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./Host": "./src/Host.ts"
+  },
+  "dependencies": {
+    "@minekube/network": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/platform-bun": "catalog:"
+  }
+}
