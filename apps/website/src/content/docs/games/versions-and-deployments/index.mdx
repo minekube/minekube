@@ -1,124 +1,47 @@
 ---
-title: Publish to a network
-type: how-to
-description: "Take a game from your machine to players: log in with your Minecraft account, create a network, let servers in with an invite or a trust rule, publish revisions to the servers a selector picks, roll back and unpublish, and how each server gets its bundles."
+title: Versions and deployments
+type: overview
+description: How a Minekube game goes from your machine to players - revisions named by their content, assigned to label selectors in a Connect network, rolled back in one command, and swapped in while players stay connected.
 ---
 
-On your machine, `mk dev` installs your game on the dev server. For players, the same bundles go to a **network**: a name players join, such as `my-network.g.minekube.net`, and the servers that belong to it, wherever they run. `mk publish` rolls a game out to those servers, and each swaps it in while players stay connected, as on the dev server.
+import DirectoryListing from '../../../../components/DirectoryListing.astro'
+
+On your machine, `mk dev` installs your game on the dev server. For players, the same bundles go to the servers of a [Connect network](/guide/networks/), wherever those servers run. Each server swaps the new code in while players stay connected, as the dev server does.
 
 :::note[Preview]
-Minekube runs the registry and relay on staging while in preview: pass `--registry https://registry.staging.minekube.net` (or set `MINEKUBE_REGISTRY`), the hub is `play.staging.minekube.net`, and players join `<network>.staging.minekube.net`. Production at `<network>.g.minekube.net` comes next; the commands stay the same.
+Publishing works on staging today, with `mk publish`, `mk revisions` and `mk unpublish`. The configuration in `vite.config.ts`, controlled updates, hostnames and platform updates are planned; their pages say so.
 :::
 
-## Log in
+## Revisions and assignments
 
-Your account is your Minecraft account. Join the Minekube hub, click **[Log in]** in the chat, and give `mk` the code it shows:
+The model follows [Cloudflare Workers versions and deployments](https://developers.cloudflare.com/workers/configuration/versions-and-deployments/), with label selectors instead of shares of traffic:
 
-```sh
-mk login
-mk whoami
-```
+| Cloudflare Workers | Minekube Games |
+| --- | --- |
+| A **version** is a fixed state of code and settings. | A **revision** is the bundles of one build. Its id is the hash of its bundles, so the same bundles are the same revision. |
+| A **deployment** says which versions get traffic, at most two with a share each. | An **assignment** points a [label selector](/guide/networks/labels#selectors) at a revision. A network can have any number of them side by side. |
+| A version key keeps a user on one version. | A server runs exactly one revision per bundle, so all players on a server see the same game. |
+| `wrangler rollback` | `mk publish --revision <id>` assigns an earlier revision again. |
 
-`mk` keeps the session in `~/.minekube` and refreshes it by itself; `mk logout` ends it.
+A server runs the bundles of every assignment whose selector matches its labels. Where two assignments have a bundle of the same name, the newer one wins. Each server takes the bundles for its own platform: a Paper server the game, a Velocity proxy the network bundle.
 
-## Create a network
+## Who decides what
 
-```sh
-mk network create my-network
-mk network list
-```
+| Where | What |
+| --- | --- |
+| The project | The bundles, and the selector they go to |
+| The server, in [`connector.json`](/guide/networks/connector-json) | Its labels, such as `channel=canary`, its key and the network it joins |
+| The network, with `mk network` and `mk trust` | Its owner, invites and trust rules |
 
-The name must be free. A network belongs to the account that created it; that account is its owner.
+The server says what it is. The project says which servers it targets.
 
-## Let servers in
+## Steps
 
-A server belongs to a network by its key: on its first start, the connector in the Minekube plugin makes a key in the plugin folder, and from then on the key is the server's identity. Servers don't need an open port; players reach them through Minekube's relays. A network owner adds a server in one of three ways, each with the server's consent:
+- <a id="log-in"></a><a id="create-a-network"></a>**Create a network** and log in: [Create a network](/guide/networks/create-a-network), in Connect.
+- <a id="let-servers-in"></a><a id="your-dev-server"></a><a id="with-an-invite"></a><a id="with-a-trust-rule"></a>**Let servers in** with an invite, a trust rule, or your dev server: [Let servers in](/guide/networks/let-servers-in), in Connect.
+- <a id="publish"></a>**Publish a revision** to the servers a selector picks: [Publish a revision](/games/versions-and-deployments/publish).
+- <a id="roll-back-and-unpublish"></a>**Roll back and unpublish**: [Roll back and unpublish](/games/versions-and-deployments/rollback).
+- <a id="how-a-server-gets-its-bundles"></a>**How a server gets its bundles**: [How servers get their bundles](/games/versions-and-deployments/bundle-delivery).
+- <a id="what-comes-next"></a>**What comes next**: the planned pages below.
 
-| Way | When | How |
-| --- | --- | --- |
-| **Your dev server** | To play your game with friends from your machine | `mk server --join my-network` |
-| **An invite** | A plain VPS, a hosting panel, a cluster without a public token issuer | `mk network invite my-network`, then put the token in a file the server's `connector.json` names |
-| **A trust rule** | A Kubernetes cluster or CI with OpenID Connect tokens | `mk trust add --network my-network --issuer <url> --subject <sub>`; each server joins with the token its environment gives it |
-
-An owner cannot add a server's key without the server: a key alone is public. The code a new server logs while it belongs to no network (`mk claim <code> --network my-network`) works too.
-
-### Your dev server
-
-```sh
-mk server --join my-network
-```
-
-`mk` makes an invite for the dev server, points its connector at the registry and relay, and turns on online mode, since anyone can reach it now. Players join `my-network.<domain>`. `mk server` without `--join` makes it private again.
-
-### With an invite
-
-```sh
-mk network invite my-network --labels game=parkour
-```
-
-It prints a one-time token, valid for an hour (`--hours`, up to a week). On the server, write it to a file and name it in `plugins/Minekube/connector.json`:
-
-```json
-{
-  "directory": { "registry": "https://registry.staging.minekube.net" },
-  "relays": ["https://relay.staging.minekube.net/"],
-  "join": { "network": "my-network", "token": "network-invite" }
-}
-```
-
-The server shows the invite once; after that its key is in the network, and a restart keeps it there. `--labels` gives every server the invite lets in these labels, over its own. A network holds at most 100 unused invites.
-
-### With a trust rule
-
-A server in Kubernetes already has a token from its environment: a projected service account token. A trust rule lets every server whose token matches join without an invite:
-
-```sh
-mk trust add --network my-network --issuer https://kubernetes.example --subject system:serviceaccount:games: --prefix --audience minekube --labels game=parkour
-```
-
-In `connector.json`, `"join": {"network": "my-network", "token": "/var/run/secrets/minekube/token"}` names the token file. The registry checks the token against the issuer's published keys; no Minekube secret is stored on the server. [Connector, relay and registry](/guide/networks/connectivity#every-network-is-an-openid-connect-issuer) explains how.
-
-`mk instances --network my-network` lists the servers, with their labels and whether they are online.
-
-## Publish
-
-In your project:
-
-```sh
-mk publish --network my-network
-mk publish --network my-network -l channel=canary
-```
-
-`mk publish` builds the project as `mk dev` does and uploads its bundles as a **revision**, named by the hash of its bundles. It assigns the revision to a [selector](/guide/networks/labels#selectors): every server whose labels match runs it. Without `-l`, every server of the network does. A server runs the bundles of every assignment that picks it; where two have a bundle of the same name, the newer one wins. Each server takes the bundles for its own platform: a Paper server the game, a Velocity proxy the network bundle.
-
-A label a server sets itself, such as `channel=canary` in its `connector.json`, or one an invite or trust rule gives it, decides what it runs. The project names the labels it wants; the server says what it is.
-
-## Roll back and unpublish
-
-```sh
-mk revisions --network my-network
-mk publish --network my-network --revision 5d2e7b18f0a1
-mk unpublish --network my-network -l channel=canary
-```
-
-- `mk revisions` shows what runs where, since when and by whom, and the network's revisions, newest first.
-- `--revision` assigns an earlier revision again: a rollback. The id as `mk revisions` prints it is enough.
-- `mk unpublish` ends a selector's assignment. The servers it picked stop those bundles and keep what other assignments give them; the revision stays, to assign again.
-
-## How a server gets its bundles
-
-The registry keeps what each server should run; a server gets it every time it connects, so it never has to catch up on what happened while it was away.
-
-1. Bundles are stored by their SHA-256 on Cloudflare R2, readable only by the network's servers. Revisions and assignments live in the network's Durable Object.
-2. The server's connector keeps a signed control channel to that object. When it connects, and whenever an assignment changes, the object works out the bundles for the server's labels and platform and sends their names and hashes.
-3. The connector compares the hashes with the files in `plugins/Minekube/games/`, downloads only what is missing or different, checks each hash and writes the file atomically. It removes bundles it wrote that are no longer assigned, and leaves files it didn't write, such as what `mk dev` installed, alone.
-4. The runtime sees the new file, loads it on a thread of its own and swaps it in on the server thread, as on the dev server. A bundle that fails to load never replaces the running one.
-
-The bundles stay on the server's disk, so a server starts with its last revision even when the registry is unreachable.
-
-## What comes next
-
-- **Configuration in `vite.config.ts`.** A project declares its bundles and its targets (network, selector, hostnames), and commands named as in Wrangler replace today's: `mk deploy`, `mk versions`, `mk deployments`, `mk rollback`, `mk undeploy`.
-- **Controlled updates.** A game holds an update while a round runs (`Game.holdUpdates`) and hears that one is waiting (`Game.updatePending`). Servers report what they run, so routing can send new players elsewhere, and a rollout goes in waves that stop when a server cannot run the new revision.
-- **Hostnames and your own domain.** `arena.my-network.g.minekube.net` for the servers a selector picks, and `play.example.com` as a CNAME once the registry has checked that the domain is yours.
-- **Updates for the platform.** `mk update` for the CLI, and `/minekube update` for the runtime on a server, on any setup.
+<DirectoryListing />
