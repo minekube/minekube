@@ -24,6 +24,9 @@ pub struct About {
     pub version: String,
 }
 
+/// How long a control channel must have held for its drop to start the backoff over.
+const STEADY: Duration = Duration::from_secs(60);
+
 /// Keeps the control channel open for as long as the connector runs. With `join`, an instance outside a
 /// network joins with its token first, and again whenever the registry says it waits to be claimed.
 pub async fn run(base: Url, key: SecretKey, endpoint: Endpoint, shared: Arc<Shared>, about: About, join: Option<JoinConfig>) {
@@ -34,9 +37,15 @@ pub async fn run(base: Url, key: SecretKey, endpoint: Endpoint, shared: Arc<Shar
         {
             joining(&base, &key, join).await;
         }
+        let started = tokio::time::Instant::now();
         match session(&base, &key, &endpoint, &shared, &about, join.as_ref()).await {
             Ok(()) => backoff = Duration::from_secs(1),
             Err(error) => {
+                // A channel that held for a while dropped, as a long connection does now and then: it was no
+                // failure to back off from. One that drops right away keeps doubling the wait.
+                if started.elapsed() >= STEADY {
+                    backoff = Duration::from_secs(1);
+                }
                 warn!("the registry's control channel failed, again in {}s: {error:#}", backoff.as_secs());
                 tokio::time::sleep(backoff).await;
                 backoff = (backoff * 2).min(Duration::from_secs(30));
