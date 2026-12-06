@@ -1,0 +1,7 @@
+name: Connect
+icon: plug
+entry:
+  url: /guide/
+  group: Connect
+meta:
+  description: Give any Minecraft server a public address and DDoS protection with the Connect plugin or Gate, with no open port.

@@ -2,7 +2,7 @@
 
 A friends list for a Minecraft network, as your own backend on Cloudflare: a Worker with a Durable Object holds who is friends with whom and who is online where, and a lobby bundle on each Paper server calls it with Effect RPC over a WebSocket. Players type `/friend add <name>` and `/friend list`, and see their friends online when they join.
 
-The Worker knows which server calls it from the server's [instance token](https://minekube.com/guide/networks/instance-tokens): the bundle asks for one with `Instance.token`, the Worker verifies it against the network's public keys. There is no secret in the bundle and nothing to register; a server that joins the network can call the Worker, a server that leaves or that you remove (`mk instances remove`) can't, within a minute for new connections and when its token runs out for open ones (see below).
+The Worker knows which server calls it from the server's [instance token](https://minekube.com/identity/instance-tokens): the bundle asks for one with `Instance.token`, the Worker verifies it against the network's public keys. There is no secret in the bundle and nothing to register; a server that joins the network can call the Worker, a server that leaves or that you remove (`mk instances remove`) can't, within a minute for new connections and when its token runs out for open ones (see below).
 
 | Path | Is |
 | --- | --- |

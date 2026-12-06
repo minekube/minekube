@@ -39,7 +39,7 @@ Each revision writes its message log to `plugins/Minekube/recordings/<game>/<sta
 
 ## Speed
 
-On a GraalVM JDK, the Truffle JIT compiles game code; on other JDKs GraalJS only interprets it, so run your servers on GraalVM. The runtime reports any call that holds the main thread for more than 10 ms, with what explains it: the first call of its kind in a revision, its usual time, garbage collection pauses inside it, and how old the revision is. [Performance](/games/platform/performance) lists what we measured.
+On a GraalVM JDK, the Truffle JIT compiles game code; on other JDKs GraalJS only interprets it, so run your servers on GraalVM. The runtime reports any call that holds the main thread for more than 10 ms, with what explains it: the first call of its kind in a revision, its usual time, garbage collection pauses inside it, and how old the revision is. [Performance](/fundamentals/performance) lists what we measured.
 
 ## Where code runs is a deployment choice
 

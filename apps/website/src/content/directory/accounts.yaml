@@ -1,0 +1,8 @@
+name: Accounts
+icon: user
+entry:
+  url: /accounts/
+  group: Identity
+  status: Preview
+meta:
+  description: A Minekube account is your Minecraft account. Log in by joining the Minekube hub, and own networks.

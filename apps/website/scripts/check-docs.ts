@@ -459,9 +459,9 @@ Effect.gen(function* () {
     '["/guide/changelog", moved("/changelog/")]',
   ])
 
-  yield* assertNotIncludes('astro.config.ts', "label: 'Developers API'")
-  yield* assertNotIncludes('astro.config.ts', "link: '/guide/api/")
-  yield* assertAll('astro.config.ts', [
+  yield* assertNotIncludes('src/sidebars.ts', "label: 'Developers API'")
+  yield* assertNotIncludes('src/sidebars.ts', "link: '/guide/api/")
+  yield* assertAll('src/sidebars.ts', [
     // The published contract has to be reachable from the docs nav, next to the page it belongs
     // to; a page nobody can navigate to is still unpublished.
     "link: '/guide/login-plugin-integration'",

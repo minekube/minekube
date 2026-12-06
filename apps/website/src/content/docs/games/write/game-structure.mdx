@@ -12,7 +12,7 @@ A game is a project folder with a `vite.config.ts` that names its bundle; the bu
 | `src/game.ts` | The server half: Paper events to messages, Command implementations, `export default Paper.make(...)` | Yes | The server |
 | `src/<Name>.test.ts` | Stories and replays | No | Bun |
 | `recordings/*.ndjson` | Real sessions from the server | | Replayed by the tests |
-| `vite.config.ts` | The bundles the project builds, and where `mk deploy` sends them | | Vite ([Vite plugin and configuration](/games/versions-and-deployments/vite-plugin)) |
+| `vite.config.ts` | The bundles the project builds, and where `mk deploy` sends them | | Vite ([Vite plugin and configuration](/games/configuration/vite-plugin)) |
 
 A project made with `mk init` also has `AGENTS.md`, the `minekube-games` skill in `.agents/skills/` and `.mcp.json` for your coding agent, and `types/paper`, the Paper types of the version `vite.config.ts` names, which `mk types` generates. Don't edit them.
 

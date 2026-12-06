@@ -59,7 +59,7 @@ Every project has the server configured in `.mcp.json`:
 
 `get_entry` returns one entry in full, as its Wire frame. `list_entries` lists entries oldest first, filtered by instance, message tag or field, and with or without Command runs.
 
-`dispatch` is off: an agent can inspect the game, not send it messages. To act in the game, an agent starts a [bot client](/games/testing/bots), which plays like a person.
+`dispatch` is off: an agent can inspect the game, not send it messages. To act in the game, an agent starts a [bot client](/clients/bots), which plays like a person.
 
 ## The skill and `AGENTS.md`
 
@@ -71,4 +71,4 @@ The runtime also reports in the server log and, for operators, in chat with the 
 
 ## Real clients
 
-Clients started with `mk client` stream their recordings into the same devtools, one session per bundle. A test or an agent can then read the server's side and the player's side of the same moment. See [Test with bot clients](/games/testing/bots).
+Clients started with `mk client` stream their recordings into the same devtools, one session per bundle. A test or an agent can then read the server's side and the player's side of the same moment. See [Test with bot clients](/clients/bots).

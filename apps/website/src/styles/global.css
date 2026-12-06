@@ -497,7 +497,10 @@ main > .content-panel:last-child > .sl-container > :nth-last-child(2) { margin-b
 .sidebar-content { padding-inline: 0.75rem; }
 .sidebar-content ul ul { margin: 0.125rem 0 0; padding: 0; border: 0; }
 .sidebar-content ul ul li { border-inline-start: 0; margin-inline-start: 0; padding-inline-start: 0; }
-.sidebar-content .top-level > li + li { margin-top: 1.25rem; }
+/* pages at the top level stack like rows of a group; a group keeps its distance from what is above and below it */
+.sidebar-content .top-level > li + li { margin-top: 0.125rem; }
+.sidebar-content .top-level > li + li:has(> details),
+.sidebar-content .top-level > li:has(> details) + li { margin-top: 1.25rem; }
 .sidebar-content details > summary { padding: 0.25rem 0.75rem; border-radius: 0.5rem; }
 .sidebar-content details > summary:hover { background: none; }
 .sidebar-content details > summary .group-label .large,

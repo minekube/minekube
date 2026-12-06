@@ -58,7 +58,7 @@ Launch.toLayer(Effect.gen(function* () {
 ```
 
 - **A silent Command** has no `success`. It acts on the world and returns nothing to the rules.
-- **A Command with `success`** answers with a message, which goes through `update` like any other. The bot in [Test with bot clients](/games/testing/bots) chains three such Commands.
+- **A Command with `success`** answers with a message, which goes through `update` like any other. The bot in [Test with bot clients](/clients/bots) chains three such Commands.
 - **A Command with `error`** declares a typed failure as a Schema, so the rules can react to an expected failure.
 - **A Command runs as long as its Effect.** A trail of particles that repeats for a second is one Command. It is interrupted when the revision stops.
 

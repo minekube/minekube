@@ -38,7 +38,7 @@ mk dev .
 2. It builds each bundle `vite.config.ts` names with Vite and writes a Paper bundle to `plugins/Minekube/games/<name>.js` on the dev server. The name is the bundle's name in `vite.config.ts`, which `mk init` takes from the project folder.
 3. It watches every file a bundle imports and installs again on every save.
 
-The runtime sees the new file and [swaps the game](/games/local-development/live-swap) while players stay connected. A project with a `velocity` bundle also gets it installed on the [dev network](/games/local-development/dev-network). `mk dev` is `vite dev`; see [Vite plugin and configuration](/games/versions-and-deployments/vite-plugin).
+The runtime sees the new file and [swaps the game](/games/local-development/live-swap) while players stay connected. A project with a `velocity` bundle also gets it installed on the [dev network](/games/local-development/dev-network). `mk dev` is `vite dev`; see [Vite plugin and configuration](/games/configuration/vite-plugin).
 
 Use one dev server for all your games. Each project installs under its own id, and each game runs in its own context.
 
@@ -62,9 +62,9 @@ The dev server listens on your machine only. To let friends join it without an o
 mk server --join my-network
 ```
 
-[Let servers in](/guide/networks/let-servers-in#your-dev-server) explains what this changes.
+[Let servers in](/networks/let-servers-in#your-dev-server) explains what this changes.
 
 ## Related
 
 - [Live swap](/games/local-development/live-swap): what happens on a save, and what survives it.
-- [CLI reference](/games/reference/cli#mk-server): every flag of `mk server` and `mk dev`.
+- [CLI reference](/cli/#mk-server): every flag of `mk server` and `mk dev`.

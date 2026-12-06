@@ -10,6 +10,7 @@ import {replayLabel} from '../scenes/replay'
 import {routeLabel} from '../scenes/route'
 import {swapLabel} from '../scenes/swap'
 import {directoryListing} from '../sidebars'
+import {directoryMarkdown} from '../directory'
 
 // A scene on a page is a short film; its Markdown twin says in words what it shows.
 const sceneLabels: Record.ReadonlyRecord<string, string> = {SwapScene: swapLabel, ReplayScene: replayLabel, AgentScene: agentLabel, RouteScene: routeLabel}
@@ -84,7 +85,7 @@ const aside = (kind: string, title: string | undefined, inner: string) =>
   `> **${title === undefined || title === '' ? String.capitalize(kind) : title}:**\n` +
   lines(Array.map(String.split(String.trimEnd(inner), '\n'), (l) => (l !== '' ? `> ${l}` : '>')))
 
-/** A Connect, Games or Cloud section's pages, as the DirectoryListing component shows them: a link list from the sidebar. */
+/** A docs section's pages, as the DirectoryListing component shows them: a link list from the sidebar. */
 const listing = (id: string, of: string | undefined) =>
   Option.match(directoryListing(of ?? String.replace(/\/index$/, '')(id)), {
     onNone: () => '',
@@ -101,6 +102,8 @@ export const toMarkdown = Effect.fn('toMarkdown')(function* (e: CollectionEntry<
     flattenHtml(expanded),
     // a section's listing becomes its link list
     replaceWith(/^<DirectoryListing(?:\s+of="([^"]+)")?\s*\/>$/gm, (_, of) => listing(e.id, of)),
+    // the directory of products (/products/) becomes a heading per group with a link per product
+    replaceWith(/^<ProductDirectory\s*\/>$/gm, () => directoryMarkdown(site)),
     // link cards become a link with their description; card grids, tabs and tab items lose their wrappers
     replaceWith(/^<LinkCard\s+title="([^"]+)"\s+href="([^"]+)"(?:\s+description="([^"]*)")?\s*\/>$/gm, (_, title, href, d) =>
       `- [${title}](${href})${d !== undefined && d !== '' ? `: ${d}` : ''}`),

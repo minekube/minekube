@@ -28,9 +28,9 @@ const findGroup = (items: SbEntry[], group?: string): string | undefined => {
   }
 }
 const crumb = docs ? findGroup(Astro.locals.starlightRoute.sidebar as SbEntry[]) : undefined
-// the first crumb opens the product's start: Connect's docs, or the Games landing page
+// the first crumb opens the start of the page's product (src/directory.ts), such as Connect's docs or the Games landing
 const crumbTopic = Astro.locals.starlightSidebarTopics.topics.find((topic) => topic.isCurrent)
-const crumbHome = crumbTopic?.label === 'Minekube Games' ? {text: 'Minekube Games', link: '/games/'} : {text: 'Docs', link: '/guide/'}
+const crumbHome = crumbTopic ? {text: crumbTopic.label, link: crumbTopic.link} : {text: 'Docs', link: '/guide/'}
 const md = docs && !data.draft && isLlmsPage(id) ? mdPath(id) : undefined
 // The paths into the docs, one per sidebar section.
 const paths = [

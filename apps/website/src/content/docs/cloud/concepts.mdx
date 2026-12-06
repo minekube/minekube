@@ -39,18 +39,18 @@ The levels differ in whose machines run your servers and how much Akua does for 
 A server on Minekube Cloud reaches players through Connect, so it needs no open port. Which Connect depends on the plugin in its image:
 
 - **With the Connect plugin,** today's production Connect, the server gets its own `<endpoint>.play.minekube.net` address. Put the plugin on the proxy when several servers stand behind one.
-- **With the Minekube plugin,** in preview, the server joins a [Minekube network](/guide/networks/concepts/network) as a member. It shows an invite, or a token from its environment that a trust rule covers, such as a projected Kubernetes service account token on a cluster whose token issuer the Minekube API can check. See [Joining with consent](/guide/networks/concepts/joining).
+- **With the Minekube plugin,** in preview, the server joins a [Minekube network](/networks/concepts/network) as a member. It shows an invite, or a token from its environment that a trust rule covers, such as a projected Kubernetes service account token on a cluster whose token issuer the Minekube API can check. See [Joining with consent](/networks/concepts/joining).
 
 A server uses one of the two, never both: the Minekube plugin brings its own connector.
 
 ## Running Games bundles
 
-A server whose image includes the Minekube plugin runs [Games bundles](/games/concepts/bundle). When it is a member of a network, it installs the bundles of the network's [deployments](/games/concepts/versions-and-deployments) that match its labels, and swaps them in while players stay connected. Labels from the invite or trust rule it joined with decide which deployments reach it.
+A server whose image includes the Minekube plugin runs [Games bundles](/games/concepts/bundle). When it is a member of a network, it installs the bundles of the network's [deployments](/deployments/concepts) that match its labels, and swaps them in while players stay connected. Labels from the invite or trust rule it joined with decide which deployments reach it.
 
 Two kinds of update stay apart. A new version of your Package changes the server image and reaches an Install when its owner updates it. A new version of your bundles changes the code a running server loads, and reaches it through a deployment.
 
 ## Related
 
 - [Minekube Cloud](/cloud/): the levels in detail, and the path from a cluster to players.
-- [Host your network](/cloud/network): create a Cluster and install your servers.
-- [Package your game](/cloud/packaging): build the image and turn it into a Package.
+- [Host your network](/cloud/clusters/network): create a Cluster and install your servers.
+- [Package your game](/cloud/packages/packaging): build the image and turn it into a Package.

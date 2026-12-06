@@ -1,0 +1,7 @@
+name: Fundamentals
+icon: book
+entry:
+  url: /fundamentals/
+  group: Platform
+meta:
+  description: How the Minekube products fit together, the terms they share, their limits, measured performance and open source code.

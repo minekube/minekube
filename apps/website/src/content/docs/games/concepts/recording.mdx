@@ -22,7 +22,7 @@ A game's rules decide without touching the server: the same message gives the sa
 - **The game time of every entry.** Clients and the server count the same game time, so a client's recording lines up with the server's, tick for tick.
 - **Every instance of the component,** with its path, such as the game's instance after a restart.
 
-The server keeps the newest recordings per game and deletes older ones; [Limits](/games/platform/limits#games) says how many.
+The server keeps the newest recordings per game and deletes older ones; [Limits](/fundamentals/limits#games) says how many.
 
 A recording outlives a full disk or a file it cannot write. The server logs that the recording stopped, holds what happens meanwhile, and writes it to the same file once it can. A write that broke off is cut back, so the file has no broken or doubled lines. If too much piles up while it cannot write, it drops the oldest entries and logs how many each time. If the game stops before the recording can write again, the server logs how many entries the recording ends without.
 

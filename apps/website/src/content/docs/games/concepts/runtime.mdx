@@ -24,13 +24,13 @@ Live swap replaces a running bundle with its new content while the server keeps 
 2. **Keeps the old one if the new one fails.** A bundle that fails to evaluate is rejected, and the running one stays: a typo costs a message in chat, not the game.
 3. **Swaps on the server thread, in one task.** The old code stops and its scope closes, then the new code starts, so no event reaches the game between the two.
 
-[Performance](/games/platform/performance#live-swap) has the measured pause on the server thread.
+[Performance](/fundamentals/performance#live-swap) has the measured pause on the server thread.
 
 ## Revisions
 
 Each content of a bundle that the runtime loads is a revision, named by the first digits of its SHA-256: `Reloaded my-game (5d2e7b18)`. The same name appears in the server's messages, in the recording's file name and in the devtools, so a session always says which code it ran. A file rewritten with the same content is the same revision, and nothing reloads.
 
-A revision on one server is one bundle. A [version](/games/concepts/versions-and-deployments) is what a network deploys: a set of bundles, one revision of each.
+A revision on one server is one bundle. A [version](/deployments/concepts) is what a network deploys: a set of bundles, one revision of each.
 
 ## What survives a swap
 

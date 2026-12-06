@@ -17,7 +17,7 @@ The kind of a bundle is the platform it runs on. Each platform's runtime loads e
 | **Client bundle** | A Minecraft client with the Fabric runtime | `@minekube/client` | `minekube/bundles/<id>.js` in the client's game directory |
 
 - **A game** is a game's rules and its server half: arenas, launchers, minigames, a hub's spawn. See [Game components](/games/concepts/game).
-- **A proxy bundle** programs the proxies in front of your servers: `/lobby`, where kicked players go, moving players between servers. A network can have one proxy, several or none, and a deployment by selector, such as `role=proxy`, runs the bundle on every matching proxy. [Proxy bundles](/games/write/proxy-bundles) shows how to write one. See also [What is and is not a network](/guide/networks/concepts/network#what-is-and-is-not-a-network).
+- **A proxy bundle** programs the proxies in front of your servers: `/lobby`, where kicked players go, moving players between servers. A network can have one proxy, several or none, and a deployment by selector, such as `role=proxy`, runs the bundle on every matching proxy. [Proxy bundles](/games/write/proxy-bundles) shows how to write one. See also [What is and is not a network](/networks/concepts/network#what-is-and-is-not-a-network).
 - **A client bundle** plays the game as a player would: bots, test players, and the camera that streams a world to the browser.
 
 ## Why one file
@@ -33,7 +33,7 @@ A bundle is everything a runtime needs, in one file, so installing code is writi
 | Path | What writes the file |
 | --- | --- |
 | Your dev server or dev network | `mk dev`, on every save |
-| The servers of a network | The connector, from the network's [deployments](/games/concepts/versions-and-deployments) |
+| The servers of a network | The connector, from the network's [deployments](/deployments/concepts) |
 | A bot or test client | The bot daemon, or a file you write into the client's folder |
 
 A server can mix them. The connector removes only the bundles it wrote itself, and leaves a file of the same name that something else wrote, with a warning.
@@ -41,7 +41,7 @@ A server can mix them. The connector removes only the bundles it wrote itself, a
 ## What a bundle is not
 
 - **Not a plugin.** A bundle cannot add Java classes or replace the runtime. It uses the platform's public API through the runtime, and a missing capability belongs in the Minekube plugin, not in the bundle.
-- **Not a version.** A [version](/games/concepts/versions-and-deployments) is a set of bundles, and what a network deploys.
+- **Not a version.** A [version](/deployments/concepts) is a set of bundles, and what a network deploys.
 - **Not shared between platforms.** A game cannot run on Velocity, and a proxy bundle cannot run on Paper: each is typed against its own platform's API.
 
 ## Related

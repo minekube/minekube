@@ -1,17 +1,23 @@
 import type {APIRoute} from 'astro'
 import type {CollectionEntry} from 'astro:content'
 import {Array, Effect, String} from 'effect'
+import {inOrder} from '../directory'
 import {llmsPages, mdPath, runRoute, site} from '../plugins/llms'
 import {plans} from '../components/vue/plans/settings'
 
 // llms.txt (https://llmstxt.org): what Minekube's two products are and the facts people ask about most, then every
-// page grouped the way the docs sidebar groups them, each linking to its Markdown twin.
+// page under its product (src/directory.ts), each linking to its Markdown twin.
 const line = (e: CollectionEntry<'docs'>) =>
   `- [${e.data.title}](${site}${mdPath(e.id)})${e.data.description !== undefined && e.data.description !== '' ? `: ${String.replace(/\s+/g, ' ')(e.data.description)}` : ''}`
 
+/** A product's pages: those under the first segment of its URL. */
+const under = (url: string) => {
+  const segment = String.slice(1, -1)(url)
+  return (id: string) => id === segment || String.startsWith(`${segment}/`)(id)
+}
+
 const sections: readonly (readonly [string, (id: string) => boolean])[] = [
-  ['Minekube Connect', (id) => id === 'guide' || String.startsWith('guide/')(id)],
-  ['Minekube Games', (id) => id === 'games' || String.startsWith('games/')(id)],
+  ...Array.map(inOrder, (p) => [p.name, under(p.entry.url)] as const),
   ['Changelog', (id) => id === 'changelog' || String.startsWith('changelog/')(id)],
   ['Blog', (id) => String.startsWith('blog/')(id)],
   ['About', () => true],
@@ -47,9 +53,9 @@ Minekube Games: the Minekube plugin on Paper (and on Velocity for networks) host
 - Get started: ${site}/games/quick-start.md
 - Install the CLI with \`bun add -g https://github.com/minekube/minekube/releases/latest/download/minekube-cli.tgz\`, create a project with \`mk init my-game\`, start the dev server with \`mk server\` and install the game on every save with \`mk dev .\`
 - Requirements: Bun 1.4.4 or newer, Java 25 and Minecraft: Java Edition 26.3
-- Overview: ${site}/games/overview.md, CLI reference: ${site}/games/reference/cli.md
+- Overview: ${site}/games/overview.md, CLI reference: ${site}/cli.md
 
-Minekube is one platform with three products: Connect (servers reachable without an open port, and networks in the Minekube plugin, in preview: ${site}/guide/networks.md), Games, and Minekube Cloud (servers on the Akua platform: ${site}/cloud.md). How they fit together: ${site}/overview.md
+Minekube is one platform in three parts: Connect (servers reachable without an open port, and networks in the Minekube plugin, in preview: ${site}/networks.md), Games, and Minekube Cloud (servers on the Akua platform: ${site}/cloud.md). How they fit together: ${site}/fundamentals.md. Every product: ${site}/products.md
 
 Every docs page as Markdown: append \`.md\` to its URL. All docs in one file: ${site}/llms-full.txt
 `

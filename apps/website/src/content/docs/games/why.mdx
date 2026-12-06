@@ -16,11 +16,11 @@ A Minecraft game is usually a Java plugin. To change one rule, you build a jar, 
 - **The API is the real one.** Your game calls Paper's and Velocity's own classes, typed from the server's jars. Nothing is wrapped, so everything Paper can do, your game can do. See [The real API](/games/platform/real-api).
 - **The rules are plain data.** A game is an Effect component: messages in, a Model and Commands out. The rules import no Java, so they run in Bun, in tests, without a server.
 - **Every session is evidence.** The server records every message, Model change and Command. You replay a session in `bun test`, and your coding agent reads it through MCP instead of guessing. See [Testing](/games/testing/).
-- **Players are code too.** Bot clients are bundles in a real Minecraft client, so an end-to-end test plays the game as a person would. See [Test with bot clients](/games/testing/bots).
+- **Players are code too.** Bot clients are bundles in a real Minecraft client, so an end-to-end test plays the game as a person would. See [Test with bot clients](/clients/bots).
 
 ## How it fits the platform
 
-Games is one of three Minekube products. [Connect](/guide/) brings the players: it makes servers reachable and, in its next generation, groups them into networks. [Minekube Cloud](/cloud/) runs the servers. Games is the code on them. The [platform overview](/overview) shows how the three work together.
+Games is one of three Minekube products. [Connect](/guide/) brings the players: it makes servers reachable and, in its next generation, groups them into networks. [Minekube Cloud](/cloud/) runs the servers. Games is the code on them. The [platform overview](/fundamentals/) shows how the three work together.
 
 ## Principles
 
@@ -28,4 +28,4 @@ Games follows the principles we build all of Minekube by, written down in [How w
 
 ## Where it goes
 
-The direction is a place where people find Minecraft experiences, play them, and make their own versions: a player describes a change, and a coding agent builds, tests and publishes it, while the server stays online. Parts of this are built today: the Minekube plugin, live swap, recordings, bot clients and networks in preview. Deploying in waves, discovery and agent sessions on the platform are not built yet. The [Versions and deployments](/games/versions-and-deployments/) pages mark what is planned.
+The direction is a place where people find Minecraft experiences, play them, and make their own versions: a player describes a change, and a coding agent builds, tests and publishes it, while the server stays online. Parts of this are built today: the Minekube plugin, live swap, recordings, bot clients and networks in preview. Deploying in waves, discovery and agent sessions on the platform are not built yet. The [Versions and deployments](/deployments/) pages mark what is planned.

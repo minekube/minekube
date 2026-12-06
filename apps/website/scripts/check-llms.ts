@@ -15,14 +15,16 @@ const read = Effect.fn(function* (path: string) {
 });
 
 const required: readonly (readonly [string, readonly string[]])[] = [
-  ["llms.txt", ["# Minekube", "## Minekube Connect", "## Minekube Games", "https://minekube.com/guide/joining.md", "https://minekube.com/games/quick-start.md"]],
+  ["llms.txt", ["# Minekube", "## Connect", "## Networks", "## Games", "https://minekube.com/guide/joining.md", "https://minekube.com/games/quick-start.md", "https://minekube.com/networks/get-started.md"]],
   ["llms-full.txt", ["## Who Can Join", "## Allowing Offline Java on an Endpoint"]],
   ["guide/joining.md", ["Stable native Bedrock/XUID-derived profile", "Bedrock client without valid Microsoft/Xbox authentication"]],
   ["guide/bedrock.md", ["without owning or linking Java Edition", "stable profile derived from the verified Bedrock XUID"]],
   ["guide/offline-mode.md", ["cracked.minekube.com", "allowOfflineModePlayers: true"]],
   ["games.md", ["# Minekube Games: Change your game while you play", "## Start in three commands", "bun add -g https://github.com/minekube/minekube/releases/latest/download/minekube-cli.tgz", "mk init my-game", "## How it works"]],
   ["games/overview.md", ["# Minekube Games overview", "> Diagram: You or your coding agent save src/game.ts", "[Quick start](https://minekube.com/games/quick-start)"]],
-  ["cloud/network.md", ["# Host your network", "akua clusters get-credentials"]],
+  ["cloud/clusters/network.md", ["# Host your network", "akua clusters get-credentials"]],
+  // the directory of products, as /products/ shows it
+  ["products.md", ["# Products", "## Connect", "## Platform", "- [Networks](https://minekube.com/networks/) (Preview): ", "- [CLI](https://minekube.com/cli/): "]],
 ];
 
 /** The first line of `content` with a heading that has no space after its hashes, outside code fences. */

@@ -1,0 +1,8 @@
+name: Relays
+icon: route
+entry:
+  url: /relays/
+  group: Connect
+  status: Preview
+meta:
+  description: The servers players connect to. They pass bytes to a network's servers without an open port, run by Minekube or by you.

@@ -1,5 +1,5 @@
 ---
-// Lists the pages of a Connect, Games or Cloud docs section, like Cloudflare's DirectoryListing: from the sidebar (src/sidebars.ts),
+// Lists the pages of a docs section, like Cloudflare's DirectoryListing: from the sidebar (src/sidebars.ts),
 // so a listing always shows the section's current pages in their sidebar order, each with its description.
 // Without `of`, it lists the section of the page it is on; with `of`, the section whose Overview that link is, or that one page.
 // Its Markdown twin is a link list from the same function (src/plugins/llms.ts).
@@ -14,7 +14,7 @@ interface Props {
 
 const here = pageId(Astro.url.pathname.replace(/\.html$/, '').replace(/\/index$/, ''))
 const of = Astro.props.of ?? here
-const items = Option.getOrThrowWith(directoryListing(of), () => new Error(`DirectoryListing: no Connect, Games or Cloud sidebar section for ${of}`))
+const items = Option.getOrThrowWith(directoryListing(of), () => new Error(`DirectoryListing: no sidebar section for ${of}`))
 
 const docs = await getCollection('docs')
 const description = (link: string) => docs.find((d) => d.id === pageId(link) || d.id === `${pageId(link)}/index`)?.data.description

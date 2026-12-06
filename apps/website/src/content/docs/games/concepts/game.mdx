@@ -46,7 +46,7 @@ The world is not in the scope. Blocks and entities belong to the server, so a ga
 A bug in a running game, such as a Java exception in a Command, fails the component it happened in.
 
 - **A failed child shows its fallback,** its parent hears of it, and the rest of the game keeps running. Give each arena or player its own child, so that one player's bug does not restart everyone's round.
-- **The game itself is a child too.** The runtime mounts it under its own small component, the Supervisor, which starts a failed game over from its first Model and reports the failure. A game that keeps failing stays off until its next revision, so a crash at start cannot loop on the server thread. [Limits](/games/platform/limits#games) gives the threshold.
+- **The game itself is a child too.** The runtime mounts it under its own small component, the Supervisor, which starts a failed game over from its first Model and reports the failure. A game that keeps failing stays off until its next revision, so a crash at start cannot loop on the server thread. [Limits](/fundamentals/limits#games) gives the threshold.
 
 ## Why components
 

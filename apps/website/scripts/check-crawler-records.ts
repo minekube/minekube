@@ -14,6 +14,7 @@ import { select, selectAll } from "hast-util-select";
 import { toString } from "hast-util-to-string";
 import { Array, Console, Effect, FileSystem, Option, pipe, Predicate, Record, Schema, String } from "effect";
 import { CheckFailed, dist, root } from "./Check.ts";
+import { productOf } from "../src/directory.ts";
 
 /** What the record extractor is handed: the page's URL, a Cheerio-like `$`, and the DocSearch helper. */
 interface ExtractorInput {
@@ -50,9 +51,10 @@ const CrawlerRecords = Schema.Array(Schema.Struct({
 const RecordProp = Schema.Struct({ defaultValue: Schema.String });
 
 const knownGroups: ReadonlyMap<string, string> = new Map([
-  ["/games/", "Minekube Games"],
-  ["/games/quick-start", "Minekube Games / Get started"],
-  ["/cloud/paper-quickstart", "Minekube Cloud"],
+  ["/games/", "Games"],
+  ["/games/quick-start", "Games / Get started"],
+  ["/cloud/servers/paper-quickstart", "Cloud / Servers"],
+  ["/networks/concepts/network", "Networks / Concepts"],
   ["/guide/quick-start", "Get started"],
   ["/blog/", "Blog"],
   ["/changelog/", "Changelog"],
@@ -105,9 +107,11 @@ Effect.gen(function* () {
     // An overview card outside the article must never become a heading or content hit.
     const card = fromHtml("<aside><h2>Overview card</h2><p>Card summary</p></aside>", { fragment: true });
     main.children.push(...Array.filter(card.children, (node): node is ElementContent => node.type !== "doctype"));
-    const area = String.split(path, "/")[1];
-    const expectedProduct = area === "games" ? "games" : area === "cloud" ? "cloud" : "connect";
-    const productName = expectedProduct === "games" ? "Minekube Games" : expectedProduct === "cloud" ? "Minekube Cloud" : "";
+    // the product of the directory whose URL the page is under; pages of no product count as Connect's, whose
+    // records carry only their sidebar group
+    const product = Option.getOrUndefined(productOf(path));
+    const expectedProduct = product?.id ?? "connect";
+    const productName = product === undefined || product.id === "connect" ? "" : product.name;
     const title = select("main h1", tree);
     const group = select('details:has(a[aria-current="page"]) summary span', tree);
     const label = group === undefined ? "" : String.trim(toString(group));

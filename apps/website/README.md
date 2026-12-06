@@ -24,10 +24,15 @@ are reflected live without having to restart the server.
 
 ### Where things live
 
-- `src/content/docs/` - every page: `guide/` (Connect docs), `games/` (Games
-  landing and docs), `blog/`, `changelog/`, plus the Minekube home page
-  (`index.mdx`), the Connect landing (`connect/index.mdx`), `plans.mdx` and
-  `team.mdx`. Paths map 1:1 to URLs.
+- `src/content/docs/` - every page: one folder per product, its first URL
+  segment (`guide/` is Connect's docs, `games/` the Games landing and docs, then
+  `networks/`, `relays/`, `identity/`, `accounts/`, `deployments/`, `clients/`,
+  `cloud/`, `fundamentals/`, `api/`, `cli/`), `blog/`, `changelog/`, plus the
+  Minekube home page (`index.mdx`), the Connect landing (`connect/index.mdx`),
+  `products.mdx`, `plans.mdx` and `team.mdx`. Paths map 1:1 to URLs.
+- `src/content/directory/` - the products, one YAML file each, with their groups
+  (`src/directory.ts`); `src/sidebars.ts` has each product's sidebar and
+  `src/redirects.ts` the pages that moved.
 - `src/components/` - Starlight overrides (`Header`, `Head`, `PageTitle`,
   `MarkdownContent`, `Footer`, `Search`, `ThemeSwitch`), the landing pages
   (`MinekubeHome.astro` for `/`, `Home.astro` for `/connect/`, `GamesHome.astro`

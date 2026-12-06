@@ -54,13 +54,13 @@ Then `mk init` creates a project with everything above. Its SDK packages, `@mine
 
 ## Networks
 
-The proxy in front of your servers is code too. A [proxy bundle](/games/write/proxy-bundles) runs in Velocity with the same runtime model: `/lobby`, kick fallback and routing between servers, swapped on save. Velocity finds its servers by [labels and selectors](/guide/networks/labels), so a server can restart under a new key or run on another host and stay reachable.
+The proxy in front of your servers is code too. A [proxy bundle](/games/write/proxy-bundles) runs in Velocity with the same runtime model: `/lobby`, kick fallback and routing between servers, swapped on save. Velocity finds its servers by [labels and selectors](/networks/labels), so a server can restart under a new key or run on another host and stay reachable.
 
 ## <a id="games"></a><a id="get-started"></a><a id="choose-how-far-your-game-goes"></a>Run it for players
 
-Games is one of three Minekube products, and the other two take your game to players. The [platform overview](/overview) shows how they fit together.
+Games is one of three Minekube products, and the other two take your game to players. The [platform overview](/fundamentals/) shows how they fit together.
 
-- **[Connect](/guide/networks/)** groups your servers into a network that players join at one address, through relays, with no open port. [Deploy a version](/games/versions-and-deployments/deploy) rolls your game out to the servers a label selector picks.
+- **[Connect](/networks/)** groups your servers into a network that players join at one address, through relays, with no open port. [Deploy a version](/deployments/deploy) rolls your game out to the servers a label selector picks.
 - **[Minekube Cloud](/cloud/)** runs the servers on the Akua platform, on your machines or ours, from a free trial server to your own Kubernetes cluster.
 
 ## Where to go next
@@ -73,4 +73,4 @@ Games is one of three Minekube products, and the other two take your game to pla
 - [Testing](/games/testing/): Stories, `Story.explore`, replays and bot clients.
 - [Devtools and message logs](/games/testing/devtools): the devtools, MCP and the skill.
 - [Platform](/games/platform/): how Minekube Games is built and why, down to the [decisions](/games/platform/decisions).
-- [CLI reference](/games/reference/cli): every `mk` command.
+- [CLI reference](/cli/): every `mk` command.

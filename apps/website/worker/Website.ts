@@ -1,5 +1,5 @@
 import { Array, Context, Effect, Record, Schema, String } from "effect";
-import { docsRedirects } from "../src/sidebars";
+import { docsRedirects } from "../src/redirects";
 
 /**
  * What minekube.com answers before its files: every request reaches the Worker first (`runWorkerFirst: true` in
@@ -29,9 +29,7 @@ export const redirects: ReadonlyMap<string, Redirect> = new Map<string, Redirect
   ["/discord/", discord],
   ...Array.map(["/guide/games", "/guide/games/", "/guide/games.html", "/guide/games/index.html"], (path) => [path, moved("/games/")] as const),
   ["/guide/games.md", moved("/games.md")],
-  // The Akua hosting guides were at /games/<page>, then /games/hosting/<page>; they are Minekube Cloud's now.
-  ...Array.flatMap(["network", "kubernetes", "packaging", "share", "get-players", "paper-quickstart"], (page) => movedPage(`/games/${page}`, `/cloud/${page}`)),
-  // Pages moved when the docs took the Cloudflare layout (src/sidebars.ts).
+  // Docs pages that moved (src/redirects.ts).
   ...Array.flatMap(Record.toEntries(docsRedirects), ([from, to]) => movedPage(from, to)),
   // Published URLs the build no longer emits.
   ["/.well-known/llms.txt", moved("/llms.txt")],

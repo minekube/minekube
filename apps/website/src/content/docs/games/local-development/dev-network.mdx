@@ -24,7 +24,7 @@ The dev network runs beside the dev server, on its own ports, and listens on `12
 | Velocity | `127.0.0.1:25578` | The proxy, with the Minekube plugin. Offline mode, modern forwarding. Runs in the foreground. |
 | `lobby` | `127.0.0.1:25580`, RCON 25590 | A Paper server labeled `stage=lobby`. Players land here. |
 | `arena` | `127.0.0.1:25581`, RCON 25591 | A Paper server labeled `game=arena`. |
-| Minekube API | `http://localhost:4776` | Its registry knows every instance and its labels. Velocity finds `lobby` and `arena` [by their labels](/guide/networks/labels) through it. |
+| Minekube API | `http://localhost:4776` | Its registry knows every instance and its labels. Velocity finds `lobby` and `arena` [by their labels](/networks/labels) through it. |
 | Devtools | `http://127.0.0.1:4774` | The proxy's and the servers' sessions. |
 
 Both Paper servers run the Minekube plugin, plus ViaVersion and ViaBackwards, so clients older than the servers can play too. They accept players only through the proxy. Stopping Velocity (`end`, or Ctrl-C) stops the whole network.
@@ -46,5 +46,5 @@ Join `localhost:25577` with Minecraft. You land on `lobby`; Velocity's `/server 
 ## Related
 
 - [Proxy bundles](/games/write/proxy-bundles): write the rules and the proxy half.
-- [Labels and selectors](/guide/networks/labels): how the proxy finds `lobby` and `arena`.
-- [Connector, relay and API](/guide/networks/connectivity): what the relay and the Minekube API do.
+- [Labels and selectors](/networks/labels): how the proxy finds `lobby` and `arena`.
+- [Connector, relay and API](/relays/connectivity): what the relay and the Minekube API do.

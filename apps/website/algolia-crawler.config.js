@@ -29,8 +29,16 @@ new Crawler({
       recordExtractor: ({$, url, helpers}) => {
         // Sidebar group of the current page; pages outside the sidebar get their section.
         const group = $('details:has(a[aria-current="page"])').find('summary').find('span').first().text().trim()
-        const product = /^\/games(?:\/|$)/.test(url.pathname) ? 'games' : /^\/cloud(?:\/|$)/.test(url.pathname) ? 'cloud' : 'connect'
-        const productName = {games: 'Minekube Games', cloud: 'Minekube Cloud'}[product]
+        // The product is the first segment of the URL, with the id and name src/content/directory gives it
+        // (scripts/check-crawler-records.ts checks every page against it). Connect's pages are under /guide/, and
+        // pages of no product count as Connect's, whose records keep only their sidebar group.
+        const products = new Map([
+          ['networks', 'Networks'], ['relays', 'Relays'], ['identity', 'Identity'], ['accounts', 'Accounts'], ['games', 'Games'],
+          ['deployments', 'Deployments'], ['clients', 'Clients'], ['cloud', 'Cloud'], ['fundamentals', 'Fundamentals'], ['api', 'Minekube API'], ['cli', 'CLI'],
+        ])
+        const segment = url.pathname.split('/')[1]
+        const productName = products.get(segment)
+        const product = productName === undefined ? 'connect' : segment
         const lvl0 =
           group ||
           (url.pathname.startsWith('/blog') ? 'Blog' : url.pathname.startsWith('/changelog') ? 'Changelog' : 'Documentation')

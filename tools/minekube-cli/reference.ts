@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Writes the website's CLI reference (`apps/website/src/content/docs/games/reference/cli.mdx`) from the commands themselves:
+// Writes the website's CLI reference (`apps/website/src/content/docs/cli/index.mdx`) from the commands themselves:
 // every command's description, usage, arguments and flags as `mk <command> --help` shows them. CI runs it and
 // fails when the page differs, so the reference never drifts from the CLI. Run it after changing a command.
 import { BunRuntime, BunServices, BunSocket } from "@effect/platform-bun";
@@ -152,7 +152,7 @@ Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const all = yield* commandsUnder([]);
-  const file = path.join(import.meta.dirname, "../../apps/website/src/content/docs/games/reference/cli.mdx");
+  const file = path.join(import.meta.dirname, "../../apps/website/src/content/docs/cli/index.mdx");
   yield* fs.writeFileString(file, page(all));
   yield* Effect.log(`Wrote ${path.relative(process.cwd(), file)}: ${all.length - 1} commands`);
 }).pipe(

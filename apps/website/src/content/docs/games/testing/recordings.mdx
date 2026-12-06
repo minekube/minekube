@@ -24,7 +24,7 @@ plugins/Minekube/recordings/<game>/<start>-<revision>.ndjson
 
 The runtime writes entries once per tick, off the event path. A recording that cannot be written turns itself off and says why in the server log. The game keeps running.
 
-Bundles in a [bot client](/games/testing/bots) are recorded the same way, to `minekube/recordings/<bundle>/` in the client's game directory.
+Bundles in a [bot client](/clients/bots) are recorded the same way, to `minekube/recordings/<bundle>/` in the client's game directory.
 
 ## Replays
 
@@ -78,7 +78,7 @@ Today a recording holds the rules' side of a session: messages, Models and Comma
 
 | Planned | What it adds |
 | --- | --- |
-| A world track | The [world stream](/games/local-development/live-view) of a camera next to the message log, on the same tick clock, so a replay shows what players saw. |
+| A world track | The [world stream](/clients/live-view) of a camera next to the message log, on the same tick clock, so a replay shows what players saw. |
 | Replay in the browser | A timeline that plays, pauses and scrubs a recorded match in the browser, next to the message log. |
 | Checkpoints and seek | Full snapshots at intervals, so a viewer can jump to any tick without replaying from the start. |
 | Clips | A shareable range of ticks from a recording, with access that its owner can revoke. |
