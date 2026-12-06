@@ -28,6 +28,16 @@ pub fn issuer(registry: &Url, network: &str) -> String {
     format!("{}/n/{network}", registry.origin().ascii_serialization())
 }
 
+/// Whether `audience` is the registry the instance belongs to, or one of its networks: a token for it would let the
+/// bundle, not the connector, show the registry what the instance is. Joining and every other call of the
+/// connector's own are signed by the connector itself, never with these tokens.
+pub fn names_registry(registry: &Url, audience: &str) -> bool {
+    let origin = registry.origin().ascii_serialization();
+    audience
+        .parse::<Url>()
+        .is_ok_and(|url| url.origin().ascii_serialization() == origin)
+}
+
 /// The labels a token carries, as the registry shows the instance (`view` in `apps/registry/src/Instances.ts`) but
 /// for its region: its own (from its config, as it says them in `Hello`), over them those the registry `granted` it
 /// when it joined (a trust rule's, an invite's), and the platform and version it runs.
@@ -150,6 +160,16 @@ mod tests {
         assert_eq!(issuer("http://127.0.0.1:4776/"), "http://127.0.0.1:4776/n/dev");
         assert_eq!(issuer("https://registry.example/"), "https://registry.example/n/dev");
         assert_eq!(issuer("https://registry.example:443/some/path"), "https://registry.example/n/dev");
+    }
+
+    #[test]
+    fn a_token_is_never_for_the_registry() {
+        let registry: Url = "https://registry.example/".parse().unwrap();
+        assert!(names_registry(&registry, "https://registry.example"));
+        assert!(names_registry(&registry, "https://registry.example/n/play"));
+        assert!(!names_registry(&registry, "https://friends.example.workers.dev"));
+        assert!(!names_registry(&registry, "minekube"));
+        assert!(!names_registry(&registry, "http://registry.example"));
     }
 
     #[test]

@@ -81,15 +81,21 @@ internal class Native private constructor(symbols: SymbolLookup) {
         report.invokeExact(handle, if (ready) 1 else 0, players, maxPlayers) as Unit
     }
 
-    /** A token for `audience` signed with the instance's key; null while the instance belongs to no network. */
-    fun token(handle: MemorySegment, audience: String): String? = Arena.ofConfined().use { arena ->
+    /**
+     * A token for `audience` signed with the instance's key; null while the instance belongs to no network. Throws
+     * with the connector's reason otherwise, such as a blank audience, which the bundle gets as `TokenFailed`.
+     */
+    fun token(handle: MemorySegment, audience: String, capacity: Long = 16 * 1024): String? = Arena.ofConfined().use { arena ->
         val audienceBytes = audience.toByteArray()
-        val buffer = arena.allocate(16 * 1024)
+        val buffer = arena.allocate(capacity)
         val error = arena.allocate(1024)
         val len = token.invokeExact(handle, arena.allocateFrom(JAVA_BYTE, *audienceBytes), audienceBytes.size.toLong(), buffer, buffer.byteSize(), error, error.byteSize()) as Long
         when {
             len == -2L -> null
-            len < 0 -> throw IllegalArgumentException(error.getString(0))
+            len == -1L -> throw IllegalArgumentException(error.getString(0))
+            // Longer than the buffer, with many labels: once more, with room for it.
+            len <= -3L && capacity < -3L - len -> token(handle, audience, -3L - len)
+            len < 0 -> throw IllegalStateException("the connector's token did not fit")
             else -> String(buffer.asSlice(0, len).toArray(JAVA_BYTE))
         }
     }

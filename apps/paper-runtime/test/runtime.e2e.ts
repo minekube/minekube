@@ -266,7 +266,7 @@ describe("Paper runtime", () => {
       expect(mounted).toBe("mounted=1");
     })));
 
-  test("Instance.token is a JWT the network's key set verifies, signed by the connector, or NoNetwork on a server without one", () =>
+  test("Instance.token is a JWT the network's key set verifies, signed by the connector, NoNetwork on a server without one, or TokenFailed", () =>
     run(Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const { server, probe } = yield* setup;
@@ -291,6 +291,9 @@ describe("Paper runtime", () => {
       expect(verified.payload.sub).toBe(id);
       expect(verified.protectedHeader.kid).toBe(id);
       expect(verified.payload.labels).toMatchObject({ "minekube.com/platform": "paper" });
+      // The connector gives no token for the registry itself: the bundle gets a typed TokenFailed, not a defect.
+      const forRegistry = yield* send(`probe-token ${new URL(directory.registry).origin}/n/other`, String.startsWith("token="));
+      expect(forRegistry).toBe("token=TokenFailed");
     })));
 
   test("deleting the bundle uninstalls the game and its listeners", () =>

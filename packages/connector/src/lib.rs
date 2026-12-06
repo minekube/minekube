@@ -430,6 +430,9 @@ impl Connector {
         let (Some(registry), Some(network)) = (&self.registry, self.network()) else {
             return Ok(None);
         };
+        if token::names_registry(registry, audience) {
+            anyhow::bail!("a token for the registry itself is not given out: name the service that checks it");
+        }
         let issuer = token::issuer(registry, &network);
         let (own, platform, version) = &self.about;
         let labels = token::labels(own, &self.shared.granted.read().expect("granted lock"), platform, version);

@@ -280,7 +280,8 @@ pub unsafe extern "C" fn mk_forward(handle: *mut c_void, selector: *const u8, le
 
 /// Signs a short-lived token for `audience` (UTF-8) with the instance's key, issued by its network
 /// ([`crate::token`]), and writes it into `buffer`. Returns its length; -2 while the instance belongs to no
-/// network (or has no registry, whose issuer would list its key); -1 with the error written to `error`.
+/// network (or has no registry, whose issuer would list its key); -1 with the error written to `error`; and
+/// -3 - n for a token of n bytes that does not fit `capacity`, to ask again with room for it.
 ///
 /// # Safety
 /// `handle` must come from `mk_start`, `audience` must point to `audience_len` readable bytes, `buffer` to
@@ -306,10 +307,8 @@ pub unsafe extern "C" fn mk_token(
             unsafe { std::ptr::copy_nonoverlapping(token.as_ptr(), buffer, token.len()) };
             token.len() as i64
         }
-        Ok(Some(_)) => {
-            report("the token does not fit the buffer", error, error_capacity);
-            -1
-        }
+        // Too long for the buffer: its length, as -3 - length, so the caller asks again with room for it.
+        Ok(Some(token)) => -3 - token.len() as i64,
         Err(message) => {
             report(message, error, error_capacity);
             -1
