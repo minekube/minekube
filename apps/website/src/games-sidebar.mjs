@@ -120,6 +120,10 @@ export const gamesSidebar = [
   {
     label: 'Examples',
     items: [
+      {label: 'Overview', link: '/games/examples/'},
+      {label: 'Launcher', link: '/games/examples/launcher'},
+      {label: 'Browser wall', link: '/games/examples/browser-wall'},
+      {label: 'Lobby network', link: '/games/examples/lobby-network'},
     ],
   },
 ]
