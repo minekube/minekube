@@ -731,4 +731,24 @@ async fn joins_with_an_invite_once() {
         (again.network().as_deref() == Some(network.as_str())).then_some(())
     })
     .await;
+    // With the invite's label, which the registry keeps with its key.
+    eventually("the invite's label after the restart", async || labeled().await.then_some(())).await;
+
+    // A network has a bounded number of unused invites.
+    let crowded = format!("{network}-crowded");
+    let status = async || {
+        registry
+            .http
+            .post(format!("{}/v1/invites", registry.url))
+            .bearer_auth(registry.admin())
+            .json(&serde_json::json!({ "network": crowded }))
+            .send()
+            .await
+            .unwrap()
+            .status()
+    };
+    for _ in 0..100 {
+        assert!(status().await.is_success());
+    }
+    assert_eq!(status().await, reqwest::StatusCode::FORBIDDEN);
 }

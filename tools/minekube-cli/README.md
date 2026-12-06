@@ -68,7 +68,7 @@ mk publish --network my-network -l channel=canary
 mk revisions --network my-network            # what runs where; roll back with --revision <id>
 ```
 
-`server --join <network>` makes the local dev server public in a network you own: `mk` puts its key into the network, writes its `connector.json` with the registry and its relay (`relay.<domain>` for `registry.<domain>`), and turns on online mode, as anyone can reach it then. Players join `<network>.<domain>` without an open port. `server` without it makes it private again.
+`server --join <network>` makes the local dev server public in a network you own: `mk` makes an invite for it (`<server>/plugins/MinekubeGames/network-invite`), writes its `connector.json` with the registry and its relay (`relay.<domain>` for `registry.<domain>`), and turns on online mode, as anyone can reach it then. Players join `<network>.<domain>` without an open port. `server` without it makes it private again.
 
 `publish` builds the project as `mk dev` does and uploads its bundles as a revision, which the selector's instances run from then on, each the bundles of its platform: the connector of each instance fetches them from the registry, checks them against their SHA-256, and writes them where its runtime swaps them in, players connected. A selector's next `publish` replaces its revision; where two selectors pick an instance, the later one wins for a bundle of the same name. A bundle the connector wrote that is no longer assigned is removed; bundles placed by hand stay. See `docs/network.md`, "Revision".
 

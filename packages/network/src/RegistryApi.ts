@@ -181,7 +181,7 @@ const network = { network: NetworkName };
 export class AdminApi extends HttpApiGroup.make("admin")
   /** Puts the instance waiting with `code` into `network`. */
   .add(HttpApiEndpoint.post("claim", "/v1/claims", { payload: ClaimRequest, success: Claimed, error: [NotFoundText, ForbiddenText] }))
-  /** Puts a key into a network without a code (`mk server --network`). */
+  /** Puts a key into a network without a code (`mk server --network`): admins only, as a key alone is public. */
   .add(HttpApiEndpoint.post("admit", "/v1/admissions", { payload: Admission, success: Claimed, error: ForbiddenText }))
   /** Every instance of a network, online or not. */
   .add(HttpApiEndpoint.get("instances", "/v1/instances", { query: { ...network, ...selector }, success: Instances, error: ForbiddenText }))

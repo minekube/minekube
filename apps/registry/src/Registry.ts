@@ -86,6 +86,15 @@ interface StoredInvite {
 /** How long an invite works when `mk network invite` names no time. */
 const inviteLifetime = 3600_000;
 
+/** Unused invites a network may have at once. */
+const maxInvites = 100;
+
+/** Invites that ran out the directory forgets per new invite, so none waits on a long cleanup. */
+const inviteCleanup = 100;
+
+/** The key under which an invite is found by when it runs out: times sort as text with a fixed width. */
+const inviteExpiry = (expiresAt: number, digest: string) => `inviteExpiry:${String(expiresAt).padStart(15, "0")}:${digest}`;
+
 interface Pending {
   readonly id: string;
   readonly code: string;
@@ -130,6 +139,7 @@ export class Directory extends Cloudflare.DurableObject<Directory>()(
       const admit = Effect.fn(function* (id: string, network: string) {
         const previous = yield* storage.get<string>(`key:${id}`);
         yield* storage.put(`key:${id}`, network);
+        if (previous !== network) yield* storage.delete(`invited:${id}`);
         for (const socket of yield* state.getWebSockets(id)) {
           yield* forget(socket);
           socket.serializeAttachment(null);
@@ -145,7 +155,9 @@ export class Directory extends Cloudflare.DurableObject<Directory>()(
           Effect.gen(function* () {
             const network = yield* storage.get<string>(`key:${id}`);
             const relays = [...(yield* storage.list<RelayInfo>({ prefix: "relay:" })).values()];
-            return { network, relays };
+            /** The labels of the invite the key joined its network by, if it did. */
+            const invited = yield* storage.get<Readonly<Record<string, string>>>(`invited:${id}`);
+            return { network, relays, invited };
           }),
 
         relays: () => Effect.map(storage.list<RelayInfo>({ prefix: "relay:" }), (relays) => [...relays.values()]),
@@ -160,23 +172,43 @@ export class Directory extends Cloudflare.DurableObject<Directory>()(
             return yield* admit(pending.id, network);
           }),
 
-        /** Keeps an invite by its token's digest, and forgets those that ran out. */
+        /**
+         * Keeps an invite by its token's digest, unless its network has `maxInvites` unused ones already; first
+         * forgets some that ran out.
+         */
         invite: (digest: string, invite: StoredInvite) =>
           Effect.gen(function* () {
             const now = Date.now();
-            for (const [key, invite] of yield* storage.list<StoredInvite>({ prefix: "invite:" })) {
-              if (invite.expiresAt <= now) yield* storage.delete(key);
+            const due = yield* storage.list<{ readonly network: string; readonly digest: string }>({
+              prefix: "inviteExpiry:",
+              end: inviteExpiry(now, ""),
+              limit: inviteCleanup,
+            });
+            for (const [key, { network, digest }] of due) yield* storage.delete([key, `invite:${digest}`, `networkInvite:${network}:${digest}`]);
+            if ((yield* storage.list({ prefix: `networkInvite:${invite.network}:`, limit: maxInvites })).size >= maxInvites) {
+              return { _tag: "TooManyInvites" as const, max: maxInvites };
             }
-            yield* storage.put(`invite:${digest}`, invite);
+            yield* storage.put({
+              [`invite:${digest}`]: invite,
+              [`networkInvite:${invite.network}:${digest}`]: invite.expiresAt,
+              [inviteExpiry(invite.expiresAt, digest)]: { network: invite.network, digest },
+            });
+            return { _tag: "Invited" as const };
           }),
 
-        /** Puts `id` into `network` with the invite whose token has `digest`, which is gone then. */
+        /**
+         * Puts `id` into `network` with the invite whose token has `digest`, which is gone then. The invite's labels
+         * stay with the key, so the network gives them again when the server comes back (`lookup`).
+         */
         redeem: (digest: string, id: string, network: string) =>
           Effect.gen(function* () {
             const invite = yield* storage.get<StoredInvite>(`invite:${digest}`);
-            if (invite === undefined || invite.network !== network || invite.expiresAt <= Date.now()) return { _tag: "UnknownInvite" as const };
-            yield* storage.delete(`invite:${digest}`);
-            return { ...yield* admit(id, network), labels: invite.labels ?? {} };
+            if (invite === undefined || invite.network !== network || !(invite.expiresAt > Date.now())) return { _tag: "UnknownInvite" as const };
+            const labels = invite.labels ?? {};
+            yield* storage.delete([`invite:${digest}`, `networkInvite:${network}:${digest}`, inviteExpiry(invite.expiresAt, digest)]);
+            const result = yield* admit(id, network);
+            yield* storage.put(`invited:${id}`, labels);
+            return { ...result, labels };
           }),
 
         /** Puts the key `id` into `network`, whether or not its instance waits now. */
@@ -337,14 +369,22 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         owner: () => storage.get<Player>("owner"),
 
         /**
-         * Makes `player` the owner of a network nobody has: no owner, no instance and no rule yet. Taken otherwise,
+         * Marks a network an admin put servers into, so no account takes it (`create`) while nothing else of it is
+         * stored yet: keys admitted before their servers first connect.
+         */
+        use: () => storage.put("used", true),
+
+        /**
+         * Makes `player` the owner of a network nobody has: no owner, and nothing of it stored or marked (`use`). Taken otherwise,
          * also by the same player, so a typo never silently picks up an old network.
          */
         create: (player: Player) =>
           Effect.gen(function* () {
             const owner = yield* storage.get<Player>("owner");
-            const used = (yield* storage.list({ prefix: "instance:", limit: 1 })).size + (yield* storage.list({ prefix: "trust:", limit: 1 })).size;
-            if (owner !== undefined || used > 0) return false;
+            if (owner !== undefined) return false;
+            for (const prefix of ["instance:", "trust:", "revision:", "assignment:", "granted:", "used"]) {
+              if ((yield* storage.list({ prefix, limit: 1 })).size > 0) return false;
+            }
             yield* storage.put("owner", player);
             return true;
           }),
@@ -718,7 +758,8 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
           const { id } = yield* Signer;
           const network = networks.getByName(payload.network);
           // A key in the network stays there: a server that restarts shows its used invite, or a token gone stale.
-          const member = (yield* directory().lookup(id)).network === payload.network;
+          const known = yield* directory().lookup(id);
+          const member = known.network === payload.network;
           const refuse = (reason: string) =>
             member ? Effect.undefined : Effect.fail(new Forbidden({ reason: `Not let into ${payload.network}: ${reason}` }));
           const joined = payload.token.startsWith(invitePrefix)
@@ -734,6 +775,9 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
           if (joined !== undefined) {
             yield* moved(joined);
             yield* network.grant(id, joined.labels);
+          } else if (payload.token.startsWith(invitePrefix) && known.invited !== undefined) {
+            // Again, in case giving them failed when it joined: the invite is used, its labels are not lost.
+            yield* network.grant(id, known.invited);
           }
           return { id, network: payload.network };
         })));
@@ -792,12 +836,13 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
         .handle("admit", ({ payload }) =>
           Effect.gen(function* () {
             const manager = yield* manage(payload.network);
-            // An owner adds keys nobody else has: one in another network moves only with its own code (`claim`).
+            // A network's owner runs code on its servers (`mk publish`), so a server joins only by showing something
+            // only its operator has: the code it logs (`claim`), an invite, or a token a trust rule covers. A key
+            // alone is public, so only admins put one into a network.
             if (manager._tag === "Owner") {
-              const { network } = yield* directory().lookup(payload.id);
-              if (network !== undefined && network !== payload.network) {
-                return yield* new Forbidden({ reason: "This key belongs to another network; claim it with the code its instance logs" });
-              }
+              return yield* new Forbidden({
+                reason: "Owners add a server with the code it logs (mk claim), an invite (mk network invite) or a trust rule (mk trust add)",
+              });
             }
             const result = yield* directory().admit(payload.id, payload.network);
             yield* moved(result);
@@ -835,7 +880,10 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
             yield* manage(payload.network);
             const token = yield* Accounts.newToken("mki");
             const expiresAt = Date.now() + (payload.lifetime === undefined ? inviteLifetime : payload.lifetime * 1000);
-            yield* directory().invite(yield* Accounts.digest(token), { network: payload.network, expiresAt, ...(payload.labels === undefined ? {} : { labels: payload.labels }) });
+            const kept = yield* directory().invite(yield* Accounts.digest(token), { network: payload.network, expiresAt, ...(payload.labels === undefined ? {} : { labels: payload.labels }) });
+            if (kept?._tag === "TooManyInvites") {
+              return yield* new Forbidden({ reason: `${payload.network} has ${kept.max} unused invites; use them or wait until they run out` });
+            }
             return { network: payload.network, token, expiresAt };
           }).pipe(Effect.provide(webCrypto)))
         .handle("revisions", ({ query }) => Effect.andThen(manage(query.network), networks.getByName(query.network).revisions())));

@@ -6,7 +6,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { defaultNetwork, defaultServer } from "./dev.ts";
 import { checkout, javaExecutable, runtimeJar, versions } from "./installation.ts";
 import { devtools } from "./devtools.ts";
-import { admit, instanceId, localRegistry, registryFlag, spawnLogged } from "./registry.ts";
+import { admit, api, instanceId, localRegistry, refused, registryFlag, spawnLogged } from "./registry.ts";
 import { buildRelay, irohRelay, relayCommandLine } from "./relay.ts";
 
 class ServerSetupFailed extends Data.TaggedError("ServerSetupFailed")<{ readonly message: string }> {}
@@ -291,10 +291,13 @@ const publish = Effect.fn("publish")(function* (directory: string, network: Opti
   const path = yield* Path.Path;
   const plugin = path.join(directory, "plugins/MinekubeGames");
   const connectorFile = path.join(plugin, "connector.json");
+  // The invite the connector joins with: used once, then the key is in the network.
+  const inviteFile = path.resolve(plugin, "network-invite");
   const propertiesFile = path.join(directory, "server.properties");
   const online = (on: boolean) =>
     Effect.flatMap(fs.readFileString(propertiesFile), (text) => fs.writeFileString(propertiesFile, setLine(text, "online-mode=", String(on))));
   if (Option.isNone(network)) {
+    if (yield* fs.exists(inviteFile)) yield* fs.remove(inviteFile);
     if (yield* fs.exists(connectorFile)) {
       yield* fs.remove(connectorFile);
       yield* Console.log("The dev server is private again: no connector, offline mode");
@@ -304,8 +307,16 @@ const publish = Effect.fn("publish")(function* (directory: string, network: Opti
   }
   const domain = domainOf(registry);
   const relayUrl = Option.isSome(relay) ? relay.value : domain === undefined ? irohRelay.url : `https://relay.${domain}/`;
-  yield* admit(registry, yield* instanceId(path.join(plugin, "instance.key")), network.value);
-  const connector = { relays: [relayUrl], directory: { registry }, labels: { "minekube.com/entry": "true" } };
+  // An invite, as for any server: an owner cannot put a key into a network by itself.
+  const invite = yield* refused((yield* api(registry)).admin.invite({ payload: { network: network.value } }));
+  yield* fs.makeDirectory(plugin, { recursive: true });
+  yield* fs.writeFileString(inviteFile, invite.token, { mode: 0o600 });
+  const connector = {
+    relays: [relayUrl],
+    directory: { registry },
+    join: { network: network.value, token: inviteFile },
+    labels: { "minekube.com/entry": "true" },
+  };
   yield* fs.writeFileString(connectorFile, `${JSON.stringify(connector, null, 2)}\n`);
   yield* online(true);
   return domain === undefined ? `${network.value} (through the relay at ${relayUrl})` : `${network.value}.${domain}`;
