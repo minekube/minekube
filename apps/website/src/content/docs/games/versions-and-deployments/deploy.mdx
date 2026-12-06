@@ -42,8 +42,8 @@ mk deploy canary
 With only one target, `mk deploy` needs no argument. It prints the version it deployed:
 
 ```txt
-Built my-game (paper, 652 KB) into dist
-Deployed version 536a8f9a9253 to canary (the servers channel=canary picks in my-network): my-game (paper, 652 KB)
+Built my-game (paper 26.3, 652 KB) into dist
+Deployed version 536a8f9a9253 to canary (the servers channel=canary picks in my-network): my-game (paper 26.3, 652 KB)
 ```
 
 The version is named by the hash of its bundles, so deploying the same code twice makes no new version. Every server whose labels match runs it. A label comes from the server itself, in its `connector.json`, or from the invite or trust rule that let it in. A canary is a set of servers labelled `channel=canary`: try a version there first, then deploy it to `prod`.
@@ -72,7 +72,7 @@ mk deployments list
 
 ## What goes up
 
-`mk deploy` uploads exactly what `dist/` holds after the build. `dist/minekube.json` names each bundle with its platform and SHA-256, and `mk` checks every file against it first. Client bundles stay on your machine: networks run server bundles only.
+`mk deploy` uploads exactly what `dist/` holds after the build. `dist/minekube.json` names each bundle with its platform, the [platform version](/games/concepts/platform-version) it is built for and its SHA-256, and `mk` checks every file against it first. Before it deploys, `mk deploy` lists the servers of the target that run another version of the platform, by the registry's `minekube.com/version` label; `--strict-versions` refuses then. Client bundles stay on your machine: networks run server bundles only.
 
 ## Related
 

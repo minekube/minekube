@@ -2,9 +2,10 @@
 
 | Command | Does |
 |---|---|
-| `mk server [--accept-eula]` | Runs the local Paper dev server in the foreground on port 25569 (flat creative world, offline mode) with the Minekube runtime and the Effect UI devtools on port 4774. `--accept-eula` accepts the Minecraft EULA when the server is created; ask the user before passing it. |
-| `mk dev .` (or `bun run dev`, or `vite dev`) | Builds every bundle `vite.config.ts` names, installs each where its platform runs (a `paper` bundle on the dev server as `<name>.js`), and builds and installs again on every save of a file a bundle imports. Talks to no Minekube API. |
-| `mk build .` (or `bun run build`, or `vite build`) | Builds the bundles into `dist/` with `dist/minekube.json`, which names each with its platform and SHA-256. `mk deploy` uploads that ([deploying](deploy.md)). |
+| `mk types` | Generates `types/paper` and `types/velocity` for the versions `vite.config.ts` names (`paper.version`, `velocity.version`), from those builds' jars, without a server. Cached in `~/.minekube` per build. |
+| `mk server [--accept-eula]` | Runs the local Paper dev server, on the Paper version the project names when started in its folder, on port 25569 (flat creative world, offline mode) with the Minekube runtime and the Effect UI devtools on port 4774. `--accept-eula` accepts the Minecraft EULA when the server is created; ask the user before passing it. |
+| `mk dev .` (or `bun run dev`) | Runs `mk types`, then builds every bundle `vite.config.ts` names, installs each where its platform runs (a `paper` bundle on the dev server as `<name>.js`), and builds and installs again on every save of a file a bundle imports. Talks to no Minekube API. |
+| `mk build .` (or `bun run build`, or `vite build`) | Builds the bundles into `dist/` with `dist/minekube.json`, which names each with its platform, platform version and SHA-256. `mk deploy` uploads that ([deploying](deploy.md)). |
 | `mk check` | Runs the project's `check` script. |
 
 `mk` is also called `minekube`; `mk <command> --help` lists the options.
@@ -16,7 +17,7 @@
 - Join with a Minecraft client of the server's version at `localhost:25569`. Operators see the runtime's messages in chat, prefixed `[games]`.
 - The server log is the `mk server` terminal, or `logs/latest.log` in the server directory.
 - The dev server lives in `~/.minekube/server` (`MINEKUBE_HOME` moves the whole folder). Its first start downloads Java (GraalVM), Paper, Minecraft's server and the Minekube runtime matching the CLI, about 500 MB.
-- The Paper and Velocity types are not a package: the dev server and the dev proxy write them when they start, and `mk dev .` copies them into `types/paper` and `types/velocity` and runs `bun install`. They match the server you play on. Until a dev server ran, `bun run check` and `bun test` cannot find them; never edit them.
+- The Paper and Velocity types are not a package: `mk types` (and `mk dev .` first) generates them for the versions `vite.config.ts` names into `types/paper` and `types/velocity` and runs `bun install`; never edit them. `vite dev` alone does not generate them and only warns when they are another version. To move to another version, change `paper.version` (or `velocity.version`), run `mk types` and `bun run check`, and restart `mk server` in the project folder; `mk dev` warns while the dev server runs another version.
 
 ## Runtime messages
 
@@ -33,4 +34,4 @@
 
 ## When the types are wrong
 
-A missing event or class, or wrong nullability, is a bug in the generated types. Report it with the class name and the dev server's Paper version (the first line of its log) instead of casting around it.
+A missing event or class, or wrong nullability, is a bug in the generated types. Report it with the class name and the Paper version `vite.config.ts` names instead of casting around it.

@@ -42,7 +42,7 @@ In a second terminal, in `my-game`:
 mk dev .
 ```
 
-`mk dev` first copies the Paper types the dev server wrote from its own jars into `types/paper`; until then `bun run check` cannot find them. Then it builds the bundle `vite.config.ts` names, `src/game.ts`, with Vite, installs it on the dev server and reinstalls it on every save. The server log says `Installed my-game` with the revision, the first 8 hex digits of the bundle's SHA-256.
+`mk init` already generated the Paper types of the version `vite.config.ts` names into `types/paper`, and `mk dev` brings them up to date first. Then it builds the bundle `vite.config.ts` names, `src/game.ts`, with Vite, installs it on the dev server and reinstalls it on every save. The server log says `Installed my-game` with the revision, the first 8 hex digits of the bundle's SHA-256.
 
 ## Join and play
 

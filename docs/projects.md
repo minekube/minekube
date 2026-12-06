@@ -19,6 +19,8 @@ export default defineConfig({
         arena: { platform: "paper", entry: "src/game.ts" },
         lobby: { platform: "velocity", entry: "proxy/velocity.ts" },
       },
+      paper: { version: "26.3" },
+      velocity: { version: "4.3.1" },
       targets: {
         canary: { network: "play", selector: "channel=canary" },
         prod: {
@@ -42,11 +44,22 @@ Was wohin gehört:
 
 | Wo | Was |
 |---|---|
-| Projekt (`vite.config.ts`) | Bundles, Ziele, Hostnamen, Domains |
+| Projekt (`vite.config.ts`) | Bundles, Plattform-Versionen, Ziele, Hostnamen, Domains |
 | Server (`connector.json`) | Labels, Schlüssel, Beitritt |
 | Netzwerk (`mk network`, `mk trust`) | Besitzer, Admins, Vertrauensregeln, Einladungen |
 
 Der Server sagt, was er ist (`channel=canary`); das Projekt sagt, welche Server es ansteuert.
+
+### Plattform-Versionen
+
+Gebaut am 6. Dezember. Ein Projekt nennt die Version jeder Plattform, auf der seine Bundles laufen, wie `compatibility_date` bei Cloudflare: `paper: { version: "26.3" }` und `velocity: { version: "4.3.1" }`, Pflicht für jede Plattform mit Bundles; `build: 273` pinnt einen Build, sonst gilt der neueste stabile. Das Format ist das von PaperMC (Paper nennt die Minecraft-Version, Velocity seine eigene); der Build steht getrennt, weil Versionen wie `26.3-rc-3` einen Bindestrich tragen.
+
+- **Pro Plattform, nicht pro Bundle.** Alle Paper-Bundles eines Projekts teilen `types/paper`, den einen Dev-Server und die Server, auf die eine Version geht. Eine Version pro Bundle ließe zwei Bundles über denselben Server uneins sein.
+- **Typen ohne Server.** `mk types` (und `mk dev` vorher, `mk init` beim Anlegen) holt den Build über PaperMCs Fill-API in `<home>/cache/<plattform>`, geprüft per SHA-256. Bei Paper lädt Paperclip mit `-Dpaperclip.patchonly=true` Mojangs Server und die Bibliotheken wie beim Serverstart; das gepatchte Server-JAR kommt zuerst in den Klassenpfad, weil Paper Brigadier patcht. Der Generator ist derselbe wie in den Runtimes (`PlatformTypes.main` in `minekube-typegen.jar`, mit derselben Auswahl an JARs und Paketen), einmal pro Build nach `<home>/types/<plattform>/<version>-<build>`, von dort ins Projekt kopiert, mit `minekube-platform.json` daneben. Für denselben Build sind die Typen Byte für Byte die, die der Server beim Start schreibt. `vite dev` allein erzeugt nichts (dazu braucht es das Java von `mk`) und warnt nur.
+- **Dev-Server.** `mk server` im Projektordner startet die Version des Projekts und merkt sie sich in `minekube-platform.json`; `mk dev` warnt, wenn der Dev-Server zuletzt eine andere lief.
+- **Build und Registry.** `minekube.json` speichert pro Bundle die Version, die Registry speichert sie an der Revision. Die Revisions-ID nimmt die Version nur auf, wenn sie gesetzt ist, damit alte IDs bleiben.
+- **Deploy warnt, statt abzulehnen.** `mk deploy` und `mk versions deploy` listen die Server des Ziels, deren Label `minekube.com/version` von der Version eines Bundles ihrer Plattform abweicht, und deployen trotzdem: Paper entfernt selten API, und ein Netzwerk, das Server nacheinander aktualisiert, hat eine Weile zwei Versionen. `--strict-versions` oder `strictVersions: true` am Ziel lehnt ab. Der Connector installiert ein Bundle für eine andere Version mit einer Warnung im Log.
+- **Offen:** Typen für andere Plugins auf dem Server als Opt-in (`plugins: ["LuckPerms"]`); `mk versions deploy` prüft nur Versionen unter den 50 neuesten; Client-Bundles haben keine Version (der Client läuft mit der Minecraft-Version von `mk client`).
 
 ## Ein Kern für Plugin und CLI
 
@@ -78,7 +91,7 @@ Echtes HMR über den Module Runner von Vite in GraalJS ist ein späterer Schritt
 
 ## Bauen
 
-`vite build` (oder `mk build`) schreibt `dist/` mit den Bundles und einer `minekube.json`: jedes Bundle mit Name, Plattform und SHA-256, dazu die Ziele. Wie die `wrangler.json`, die das Cloudflare-Plugin in seine Ausgabe legt, ist das die Einheit, die hochgeladen wird: Was getestet wurde, geht auch hoch.
+`vite build` (oder `mk build`) schreibt `dist/` mit den Bundles und einer `minekube.json`: jedes Bundle mit Name, Plattform, Plattform-Version und SHA-256, dazu die Ziele. Wie die `wrangler.json`, die das Cloudflare-Plugin in seine Ausgabe legt, ist das die Einheit, die hochgeladen wird: Was getestet wurde, geht auch hoch.
 
 ## Versionen und Deployments
 

@@ -1,7 +1,7 @@
 ---
 title: Develop on the dev server
 type: how-to
-description: Run one local Paper dev server with the Minekube plugin, install your game on every save with mk dev, get Paper's types from the server's own jars, and read what the runtime reports.
+description: Run one local Paper dev server with the Minekube plugin on the Paper version your project names, install your game on every save with mk dev, get Paper's types for that version, and read what the runtime reports.
 ---
 
 You develop every Minekube game on one Paper server on your own machine. It runs the Minekube plugin and the devtools, and it stays up while you change your game. You never restart it for a game change.
@@ -34,7 +34,7 @@ mk dev .
 
 `mk dev` does three things:
 
-1. It copies the Paper types that the dev server wrote from its own jars into `types/paper`. Your editor, `bun run check` and your tests read them.
+1. It generates the Paper types of the version `vite.config.ts` names into `types/paper`, as `mk types` does. Your editor, `bun run check` and your tests read them.
 2. It builds each bundle `vite.config.ts` names with Vite and writes a Paper bundle to `plugins/Minekube/games/<name>.js` on the dev server. The name is the bundle's name in `vite.config.ts`, which `mk init` takes from the project folder.
 3. It watches every file a bundle imports and installs again on every save.
 
@@ -44,9 +44,9 @@ Use one dev server for all your games. Each project installs under its own id, a
 
 ## Where Paper's types come from
 
-Nothing of Paper's API ships with Minekube. When the dev server starts, the runtime writes the types of the server it runs on into `plugins/Minekube/types`: every class from Paper's jars with its real names, overloads and nullability, and Schemas for Java values such as `java.util.UUID`. `mk dev .` copies them into your project. Never edit `types/paper`; it is replaced on the next copy.
+Nothing of Paper's API ships with Minekube. Your project names its Paper version in `vite.config.ts` (`paper: { version: "26.3" }`), and `mk types` downloads that build from PaperMC and generates its types, without a server: every class from Paper's jars with its real names, overloads and nullability, and Schemas for Java values such as `java.util.UUID`. `mk dev .` runs it first. Never edit `types/paper`; it is replaced on the next generation. See [Platform version](/games/concepts/platform-version).
 
-Until the dev server has started once, `mk dev` stops with a message that asks you to start it.
+Start `mk server` in the project folder, and it runs the version the project names, so the server has what the types promise. Its runtime also writes the types of the server it runs on into `plugins/Minekube/types`, the same ones, byte for byte. `mk dev` says when the dev server last started with another version.
 
 ## Read what the runtime says
 

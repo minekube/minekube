@@ -78,6 +78,7 @@ export const gamesSidebar = [
       {label: 'Runtime and live swap', link: '/games/concepts/runtime'},
       {label: 'Recording and replay', link: '/games/concepts/recording'},
       {label: 'Versions and deployments', link: '/games/concepts/versions-and-deployments'},
+      {label: 'Platform version', link: '/games/concepts/platform-version'},
     ],
   },
   {
@@ -118,6 +119,7 @@ export const gamesSidebar = [
       {label: 'Overview', link: '/games/versions-and-deployments/'},
       {label: 'Vite plugin and configuration', link: '/games/versions-and-deployments/vite-plugin', badge: preview},
       {label: 'Deploy a version', link: '/games/versions-and-deployments/deploy', badge: preview},
+      {label: 'Change the platform version', link: '/games/versions-and-deployments/platform-version', badge: preview},
       {label: 'Roll back and undeploy', link: '/games/versions-and-deployments/rollback', badge: preview},
       {label: 'How servers get their bundles', link: '/games/versions-and-deployments/bundle-delivery'},
       {label: 'Controlled updates', link: '/games/versions-and-deployments/controlled-updates', badge: planned},

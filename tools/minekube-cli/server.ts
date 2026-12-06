@@ -410,7 +410,8 @@ export const serverCommand = Command.make("server", {
       cwd: directory, stdin: "inherit", stdout: "inherit", stderr: "inherit",
     }));
   }).pipe(Effect.scoped),
-).pipe(Command.withDescription("Set up and run the single local Paper dev server (or with --network, the dev network) with the Minekube runtimes and the Effect UI devtools."));
+).pipe(Command.withDescription("Set up and run the single local Paper dev server (or with --network, the dev network) with the Minekube runtimes and the Effect UI devtools. " +
+    "Started in a project folder, it runs the Paper (and Velocity) version the project's vite.config.ts names; else the one this CLI pins."));
 
 /** Reads a server.properties file into key/value pairs. */
 export const readProperties = Effect.fn("readProperties")(function* (directory: string) {

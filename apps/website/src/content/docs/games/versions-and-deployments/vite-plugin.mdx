@@ -1,7 +1,7 @@
 ---
 title: Vite plugin and configuration
 type: reference
-description: A project declares its bundles and its deploy targets in vite.config.ts with the minekube() plugin. One core serves vite and mk - vite build writes dist/ with minekube.json, vite dev installs on every save, and mk deploy uploads dist/.
+description: A project declares its bundles, the Paper and Velocity versions they are built for, and its deploy targets in vite.config.ts with the minekube() plugin. One core serves vite and mk - vite build writes dist/ with minekube.json, vite dev installs on every save, and mk deploy uploads dist/.
 ---
 
 A Minekube project is a Vite project, as a Cloudflare Workers project is with its Vite plugin. `vite.config.ts` says what the project builds and where it goes. `mk init` writes one for you.
@@ -19,6 +19,8 @@ export default defineConfig({
         arena: { platform: "paper", entry: "src/game.ts" },
         lobby: { platform: "velocity", entry: "proxy/velocity.ts" },
       },
+      paper: { version: "26.3" },
+      velocity: { version: "4.3.1" },
       targets: {
         canary: { network: "play", selector: "channel=canary" },
         prod: { network: "play", selector: "*" },
@@ -33,14 +35,18 @@ export default defineConfig({
 | `bundles` | Yes | The bundles the project builds, by name. Nothing is built by convention. |
 | `bundles.<name>.platform` | Yes | Where the bundle runs: `paper` (a game on a Paper server), `velocity` (a proxy bundle on the Velocity proxy) or `client` (a bundle in a Minecraft client, which never goes to a network). |
 | `bundles.<name>.entry` | Yes | The module whose default export is the bundle (`Paper.make`, `Velocity.make`, `Client.make`), from the project folder. |
+| `paper` | With a `paper` bundle | The [Paper version](/games/concepts/platform-version) the project's games are built for: `{ version: "26.3" }`, the Minecraft version as PaperMC names it, and `build` to pin one build of it (`build: 273`); without it the newest stable build. `mk types` generates `types/paper` for it, `mk server` runs it, and `dist/minekube.json` records it. |
+| `velocity` | With a `velocity` bundle | The Velocity version the proxy bundles are built for, the same way: `{ version: "4.3.1" }`. |
 | `targets` | No | Where `mk deploy` goes, by name, like Wrangler's environments. With one target, `mk deploy` needs no argument. |
 | `targets.<name>.network` | Yes | The network's name, as `mk network create` made it. |
 | `targets.<name>.selector` | Yes | The servers the target runs on: `"*"` for every server of the network, or a [label selector](/guide/networks/labels#selectors) such as `channel=canary`. |
+| `targets.<name>.strictVersions` | No | `true` refuses to deploy while a server the target picks runs another platform version than the bundles are built for, as `--strict-versions` does. Without it, `mk deploy` lists those servers and deploys. |
 | `registry` | No | The registry `mk deploy` and `dev.join` talk to. By default the one on your machine (`mk registry`, `http://localhost:4776`). `MINEKUBE_REGISTRY` and `--registry` go before it. |
 | `dev.join` | No | A network the dev server joins when `mk server` starts in the project folder, as `mk server --join` does: players reach your local game through the network, and every save swaps it live. Without it the dev server stays on your machine. |
 
 - **A bundle's name is its file on the server,** `<name>.js`: lowercase letters, digits, `-` and `_`. `client` and `ssr` are Vite's own and can't be used.
 - **`selector` is required.** All servers of a network are `"*"`, written out, so a forgotten selector never rolls out to everyone.
+- **The version is per platform, not per bundle.** A project's Paper bundles share `types/paper`, the dev server and the servers they deploy to, so they share one Paper version. See [Platform version](/games/concepts/platform-version).
 - **There are no build commands.** The build is Vite itself. An extra step is a Vite plugin or a script in `package.json`.
 - **The plugin checks the configuration** when Vite loads it, and names every field that is wrong:
 
@@ -65,7 +71,7 @@ These fields are part of the configuration already, so nothing changes shape lat
 mk build .
 ```
 
-`mk build` is `vite build` (`bun --bun vite build` runs Vite on Bun). Each bundle becomes one file in `dist/`, with every dependency inside, for the JavaScript engine of the Minekube plugin. Next to them, `dist/minekube.json` names each bundle with its platform, file and SHA-256, and the project's targets. `mk deploy` uploads exactly what `dist/` holds, each file checked against that hash: what you built and tested is what goes up.
+`mk build` is `vite build` (`bun --bun vite build` runs Vite on Bun). Each bundle becomes one file in `dist/`, with every dependency inside, for the JavaScript engine of the Minekube plugin. Next to them, `dist/minekube.json` names each bundle with its platform, the platform version it is built for, its file and SHA-256, and the project's targets. `mk deploy` uploads exactly what `dist/` holds, each file checked against that hash: what you built and tested is what goes up.
 
 ## Develop
 
@@ -73,7 +79,7 @@ mk build .
 mk dev .
 ```
 
-`mk dev` is `vite dev`. It copies the dev servers' Paper and Velocity types into `types/`, builds every bundle, and builds again on every save of a file a bundle imports. Each build goes where its platform runs on your machine: a Paper bundle onto the dev server (`mk server`), a Velocity bundle onto the dev network's proxy (`mk server --network`), a client bundle into the clients of the daemon (`mk daemon`). The runtimes swap it in while players stay connected. Dev builds go to `.minekube/dev`, so `dist/` keeps what the last `mk build` made.
+`mk dev` is `vite dev`, after `mk types`: it generates the Paper and Velocity types of the versions the project names into `types/`, then builds every bundle, and builds again on every save of a file a bundle imports. Each build goes where its platform runs on your machine: a Paper bundle onto the dev server (`mk server`), a Velocity bundle onto the dev network's proxy (`mk server --network`), a client bundle into the clients of the daemon (`mk daemon`). The runtimes swap it in while players stay connected. Dev builds go to `.minekube/dev`, so `dist/` keeps what the last `mk build` made. `vite dev` alone does not generate types, since that takes the Java `mk` manages; it says when `types/` or the dev server are not the version the project names.
 
 `mk dev` and `vite dev` talk to no Minekube API. Only `dev.join` opts in to a real network.
 
@@ -81,6 +87,7 @@ mk dev .
 
 | Command | Does | Like |
 | --- | --- | --- |
+| `mk types` | Generates `types/` for the platform versions the project names | `wrangler types` |
 | `mk deploy [target]` | Builds, uploads `dist/` as a version, deploys it to the target | `wrangler deploy` |
 | `mk versions upload` | Builds and uploads without deploying | `wrangler versions upload` |
 | `mk versions deploy <id> --target <name>` | Deploys an uploaded version | `wrangler versions deploy` |
@@ -89,12 +96,13 @@ mk dev .
 | `mk rollback [id] --target <name>` | Back to the version before, or the one named | `wrangler rollback` |
 | `mk undeploy [target]` | Ends the target's deployment; the version stays | |
 
-`--message` and `--tag` describe a version. Without them, `mk` takes the subject of the project's last git commit and its hash, 12 characters with `-dirty` for uncommitted changes. `--root` names the project folder when you run a command from elsewhere.
+`--message` and `--tag` describe a version. Without them, `mk` takes the subject of the project's last git commit and its hash, 12 characters with `-dirty` for uncommitted changes. `--root` names the project folder when you run a command from elsewhere. `mk deploy` and `mk versions deploy` list the servers of the target that run another platform version than the bundles are built for; `--strict-versions` refuses then.
 
 Each command is a call to the registry's HTTP API, the same on your machine as on Minekube's. Rolling out in waves (`--batch`) and a limit on the versions a network keeps are planned.
 
 ## Related
 
 - [Deploy a version](/games/versions-and-deployments/deploy): the first deploy, step by step.
+- [Change the platform version](/games/versions-and-deployments/platform-version): move a project to another Paper or Velocity version.
 - [Controlled updates](/games/versions-and-deployments/controlled-updates): waves, and games that hold an update until a round ends.
 - [Hostnames and custom domains](/games/versions-and-deployments/hostnames): the planned `hostnames` and `domains` of a target.

@@ -4,7 +4,7 @@ type: reference
 description: Call Paper's real API from a Minekube game - typed classes from the server jars, null and numbers at the Java boundary, checked exceptions with Jvm, generated Schemas, threads and timers.
 ---
 
-Your game sees the server's public JVM through GraalJS, typed by `@minekube/paper-types`. No package ships these types: the runtime generates them from your server's own Paper, Adventure, Brigadier and JOML jars when the server starts, and `mk dev .` copies them into your project's `types/paper` and reinstalls. Until the first `mk dev .`, `bun run check` cannot find them; never edit them. Read the types instead of guessing: `types/paper/paper.d.ts` has every class with Paper's own names, overloads, nullability and `@deprecated` marks.
+Your game sees the server's public JVM through GraalJS, typed by `@minekube/paper-types`. No package ships these types: `mk types` (and `mk dev .` first) generates them from the Paper, Adventure, Brigadier and JOML jars of exactly the [Paper version](/games/concepts/platform-version) your `vite.config.ts` names, into your project's `types/paper`. Never edit them. Read the types instead of guessing: `types/paper/paper.d.ts` has every class with Paper's own names, overloads, nullability and `@deprecated` marks.
 
 There is no wrapper in between. If something cannot be done through the server's API from TypeScript, it is a missing capability of the runtime: report it to Minekube instead of working around it.
 
@@ -91,4 +91,4 @@ The `PaperServer` service gives `server`, `plugin` and `host`. `host` is the run
 
 A missing event or class, or wrong nullability, is a bug in the generated types. Report it with the class name and the server's Paper version instead of casting around it.
 
-The runtime itself supports Paper 1.21 and newer with one jar. Only the types depend on the Paper version, and they are always those of the server that wrote them. The dev server runs Paper 26.3.
+The runtime itself supports Paper 1.21 and newer with one jar. Only the types depend on the Paper version: those of the version your project names, which `mk server` runs when you start it in the project folder. To move to another one, see [Change the platform version](/games/versions-and-deployments/platform-version).

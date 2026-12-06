@@ -14,7 +14,7 @@ A game is a project folder with a `vite.config.ts` that names its bundle; the bu
 | `recordings/*.ndjson` | Real sessions from the server | | Replayed by the tests |
 | `vite.config.ts` | The bundles the project builds, and where `mk deploy` sends them | | Vite ([Vite plugin and configuration](/games/versions-and-deployments/vite-plugin)) |
 
-A project made with `mk init` also has `AGENTS.md`, the `minekube-games` skill in `.agents/skills/` and `.mcp.json` for your coding agent, and `types/paper`, the Paper types your dev server wrote from its own jars, which `mk dev .` copies in. Don't edit them.
+A project made with `mk init` also has `AGENTS.md`, the `minekube-games` skill in `.agents/skills/` and `.mcp.json` for your coding agent, and `types/paper`, the Paper types of the version `vite.config.ts` names, which `mk types` generates. Don't edit them.
 
 The example on this page is a launcher: right-click a sign next to spawn and you fly up, with a particle trail. Each player's launches are counted.
 
