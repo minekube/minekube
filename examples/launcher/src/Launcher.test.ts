@@ -58,7 +58,8 @@ describe("recorded sessions replay through today's rules", () => {
   for (const recording of recordings) {
     test(recording, () =>
       Effect.runPromise(Effect.gen(function* () {
-        const replay = Story.fromLog(Launcher, yield* frames(recording));
+        const log = yield* frames(recording);
+        const replay = Story.fromLog(Launcher, log);
         expect(replay.divergence).toBeUndefined();
         expect(replay.replayed).toBeGreaterThan(0);
       })));
@@ -81,7 +82,8 @@ describe("recorded sessions replay through today's rules", () => {
       },
     });
     return Effect.runPromise(Effect.gen(function* () {
-      const replay = Story.fromLog(Changed, yield* frames(recordings[0]));
+      const log = yield* frames(recordings[0]);
+      const replay = Story.fromLog(Changed, log);
       expect(replay.divergence?.message).toMatchObject({ _tag: "ClickedSign" });
     }));
   });

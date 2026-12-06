@@ -1,5 +1,5 @@
 import { Schemas } from "@minekube/paper/schemas";
-import { Schema } from "effect";
+import { Array, Record, Schema } from "effect";
 import { Command, Component, UiSchema } from "effect/ui";
 
 // The rules of the browser wall, with no server in sight: this module imports no Java, so Stories and replays
@@ -40,7 +40,7 @@ export const Placement = Schema.Struct({
 export type Placement = typeof Placement.Type;
 
 /** The horizontal direction to a viewer's right when they face a wall whose maps face `facing`. */
-export const rightOf: Record<Facing, { readonly x: number; readonly z: number }> = {
+export const rightOf: Record.ReadonlyRecord<Facing, { readonly x: number; readonly z: number }> = {
   SOUTH: { x: 1, z: 0 },
   NORTH: { x: -1, z: 0 },
   EAST: { x: 0, z: -1 },
@@ -172,9 +172,9 @@ export const BrowserWall = Component.define({
   init: ($) => $.set({ wall: null, viewers: {} }).run(BuildWall.make()),
   update: {
     BuiltWall: ($, { wall, online }) => {
-      const joined = online.map(({ player, name }) => ({ player, viewer: { name, page: "showing" as const, url: home } }));
-      const viewers = { ...$.model.viewers, ...Object.fromEntries(joined.map(({ player, viewer }) => [player, viewer])) };
-      return $.set({ wall, viewers }).run(...joined.map(({ player, viewer }) => show(player, viewer)));
+      const joined = Array.map(online, ({ player, name }) => ({ player, viewer: { name, page: "showing" as const, url: home } }));
+      const viewers = { ...$.model.viewers, ...Record.fromEntries(Array.map(joined, ({ player, viewer }) => [player, viewer] as const)) };
+      return $.set({ wall, viewers }).run(...Array.map(joined, ({ player, viewer }) => show(player, viewer)));
     },
     Joined: ($, { player, name }) => {
       const viewer = { name, page: "showing" as const, url: home };

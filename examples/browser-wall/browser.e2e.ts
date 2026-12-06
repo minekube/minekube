@@ -14,7 +14,8 @@ const endpoint = "ws://127.0.0.1:8787/devtools/browser";
 /** A viewer's page and the latest frame it drew, every frame acknowledged. */
 const viewer = (name: string) =>
   Effect.gen(function* () {
-    const page = yield* Browser.open(endpoint, pageUrl(home, name), width, height);
+    const target = yield* pageUrl(home, name);
+    const page = yield* Browser.open(endpoint, target, width, height);
     const latest = yield* Ref.make({ png: "", count: 0 });
     yield* page.frames.pipe(
       Stream.runForEach((frame) => Effect.andThen(Ref.update(latest, ({ count }) => ({ png: frame.png, count: count + 1 })), frame.ack)),

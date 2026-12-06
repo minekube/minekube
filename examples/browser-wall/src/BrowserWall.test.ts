@@ -2,7 +2,7 @@ import { decodeRecording } from "@minekube/games/testing";
 import { Schemas } from "@minekube/paper/schemas";
 import { Glob } from "bun";
 import { describe, expect, test } from "bun:test";
-import { Effect } from "effect";
+import { Array, Effect, Record } from "effect";
 import { Component } from "effect/ui";
 import { Story } from "effect/ui/testing";
 import {
@@ -61,7 +61,7 @@ describe("the wall's geometry", () => {
   });
 
   test("maps run row by row from the top left, as a viewer facing the wall sees them", () => {
-    expect([0, 1, grid.columns, grid.columns + 1].map((index) => tileBlock("SOUTH", wall.topLeft, index))).toEqual([
+    expect(Array.map([0, 1, grid.columns, grid.columns + 1], (index) => tileBlock("SOUTH", wall.topLeft, index))).toEqual([
       { x: -1, y: -58, z: -4 },
       { x: 0, y: -58, z: -4 },
       { x: -1, y: -59, z: -4 },
@@ -96,7 +96,7 @@ describe("the wall's rules", () => {
       .resolve(BuildWall, WallMessage.BuiltWall({ wall, online: [alex, sam] }))
       .expectExact(ShowPage.make({ ...alex, url: home }), ShowPage.make({ ...sam, url: home }));
     expect(story.model.wall).toEqual(wall);
-    expect(Object.keys(story.model.viewers)).toEqual([alex.player, sam.player]);
+    expect(Record.keys(story.model.viewers)).toEqual([alex.player, sam.player]);
   });
 
   test("a click on the wall clicks the clicking player's page there", () => {
@@ -123,7 +123,7 @@ describe("the wall's rules", () => {
       .send(WallMessage.Left({ player: alex.player }))
       // Alex's page is interrupted: only Sam's is still showing.
       .expectExact(ShowPage.make({ ...sam, url: home }));
-    expect(Object.keys(story.model.viewers)).toEqual([sam.player]);
+    expect(Record.keys(story.model.viewers)).toEqual([sam.player]);
   });
 
   test("a lost page says so, and a click opens it again", () => {
@@ -166,7 +166,8 @@ describe("recorded sessions replay through today's rules", () => {
   for (const recording of recordings) {
     test(recording, () =>
       Effect.runPromise(Effect.gen(function* () {
-        const replay = Story.fromLog(BrowserWall, yield* frames(recording));
+        const log = yield* frames(recording);
+        const replay = Story.fromLog(BrowserWall, log);
         expect(replay.divergence).toBeUndefined();
         expect(replay.replayed).toBeGreaterThan(0);
       })));

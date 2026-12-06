@@ -13,7 +13,8 @@ const Commands = Act.toLayer(Effect.gen(function* () {
   const { minecraft } = yield* Client;
   return ({ action, at }) =>
     Effect.gen(function* () {
-      Wall.lookAt(minecraft, yield* wall(minecraft), at);
+      const seen = yield* wall(minecraft);
+      Wall.lookAt(minecraft, seen, at);
       yield* Effect.sleep("200 millis"); // the new rotation reaches the server with the next movement packets
       const inventory = minecraft.player?.getInventory();
       if (action === "click") KeyMapping.click(minecraft.options.keyAttack.getDefaultKey());

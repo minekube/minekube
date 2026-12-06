@@ -1,5 +1,5 @@
 import { Network, Velocity } from "@minekube/network";
-import { Effect } from "effect";
+import { Array, Effect } from "effect";
 
 // The keyboard of a vanilla client in the version matrix (`matrix.e2e.ts`). A client as Mojang ships it
 // cannot be told to type, so this bundle runs each command as the player, through Velocity's command
@@ -12,6 +12,7 @@ const steps = ["server arena", "lobby", "server arena"];
 export default Network.make(Effect.gen(function* () {
   const { host, proxy } = yield* Velocity;
   const arrivals = new Map<com.velocitypowered.api.proxy.Player, number>();
+  const scope = yield* Effect.scope;
 
   yield* Network.on("com.velocitypowered.api.event.connection.DisconnectEvent", (event) =>
     Effect.sync(() => {
@@ -19,16 +20,22 @@ export default Network.make(Effect.gen(function* () {
     }));
 
   yield* Network.on("com.velocitypowered.api.event.player.ServerPostConnectEvent", (event) =>
-    Effect.sync(() => {
+    Effect.suspend(() => {
       const player = event.getPlayer();
       const current = player.getCurrentServer();
       const server = current.isPresent() ? current.get().getServerInfo().getName() : "nowhere";
       const arrival = (arrivals.get(player) ?? 0) + 1;
       arrivals.set(player, arrival);
       const protocol = player.getProtocolVersion();
-      host.log(`${player.getUsername()} arrived on ${server} (${arrival}) speaking protocol ${protocol.getProtocol()} (${Java.from<string>(protocol.getVersionsSupportedBy().toArray()).join(", ")})`);
+      const versions = Array.join(Java.from<string>(protocol.getVersionsSupportedBy().toArray()), ", ");
+      host.log(`${player.getUsername()} arrived on ${server} (${arrival}) speaking protocol ${protocol.getProtocol()} (${versions})`);
       const command = steps[arrival - 1];
+      if (command === undefined) return Effect.void;
       // A moment later, as a player types once the world has loaded.
-      if (command !== undefined) setTimeout(() => proxy.getCommandManager().executeAsync(player, command), 2000);
+      return Effect.sync(() => proxy.getCommandManager().executeAsync(player, command)).pipe(
+        Effect.delay("2 seconds"),
+        Effect.forkIn(scope),
+        Effect.asVoid,
+      );
     }));
 }));

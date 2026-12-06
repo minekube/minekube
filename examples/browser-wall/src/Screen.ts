@@ -1,5 +1,5 @@
 import { Game, Jvm, Paper } from "@minekube/games";
-import { Context, Deferred, Effect, Layer, type Scope } from "effect";
+import { Array, Context, Deferred, Effect, Hash, Layer, type Scope } from "effect";
 import { cornerOf, type Pixel, pixelOnWall, type Placement, tileBlock, tileSize, grid } from "./BrowserWall.ts";
 import { Arrays, Base64, BufferedImage, ByteArrayInputStream, Color, type IntArray, ImageIO } from "./jdk.ts";
 import type { BufferedImage as Image } from "./jdk.ts";
@@ -60,9 +60,9 @@ export const aim = (player: org.bukkit.entity.Player, placement: Placement): Pix
 
 /** One viewer's tiles: what each shows, its pixels to compare the next frame with, and what their canvas has. */
 interface Viewer {
-  readonly images: Array<Image | undefined>;
-  readonly pixels: Array<IntArray | undefined>;
-  readonly drawn: Array<Image | undefined>;
+  readonly images: (Image | undefined)[];
+  readonly pixels: (IntArray | undefined)[];
+  readonly drawn: (Image | undefined)[];
 }
 
 const solid = (rgb: number): Image => {
@@ -75,11 +75,9 @@ const solid = (rgb: number): Image => {
 };
 
 /** A colour of the viewer's own, a little lighter on every tile, while their page opens. */
-const testColours = (id: string): Array<Image> => {
-  let hash = 0;
-  for (const char of id) hash = (hash * 31 + char.charCodeAt(0)) | 0;
-  const hue = (hash >>> 0) / 0xffffffff;
-  return Array.from({ length: tiles }, (_, index) => solid(Color.HSBtoRGB(hue, 0.6, 0.45 + (0.4 * index) / tiles)));
+const testColours = (id: string): ReadonlyArray<Image> => {
+  const hue = (Hash.string(id) >>> 0) / 0xffffffff;
+  return Array.makeBy(tiles, (index) => solid(Color.HSBtoRGB(hue, 0.6, 0.45 + (0.4 * index) / tiles)));
 };
 
 const lostColour = solid(0x7f1d1d);
@@ -93,11 +91,11 @@ export class Screen extends Context.Service<Screen, {
   readonly draw: (player: org.bukkit.entity.Player, png: string) => Effect.Effect<void>;
   /** Shows `player` that their page is gone. */
   readonly lost: (player: org.bukkit.entity.Player) => Effect.Effect<void>;
-}>()("browser-wall/Screen") {
+}>()("@minekube/example-browser-wall/Screen") {
   static readonly layer = Layer.effect(Screen, Effect.gen(function* () {
     const { server, plugin } = yield* Paper;
     const viewers = new Map<string, Viewer>();
-    const views: Array<org.bukkit.map.MapView> = [];
+    const views: org.bukkit.map.MapView[] = [];
     const tileOfView = new Map<number, number>();
 
     const renderer: org.bukkit.map.MapRenderer = new (Java.extend(MapRenderer, {
@@ -115,7 +113,7 @@ export class Screen extends Context.Service<Screen, {
     // The renderer is this revision's JS: the next revision adds its own, and its own chunk tickets.
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
-        views.forEach((view) => view.removeRenderer(renderer));
+        Array.forEach(views, (view) => view.removeRenderer(renderer));
         tickets.forEach((chunk) => chunk.removePluginChunkTicket(plugin));
       })
     );
@@ -149,11 +147,11 @@ export class Screen extends Context.Service<Screen, {
       // The frames an earlier wall left around spawn: one glow frame per tile in its place stays, the others go and
       // leave their maps to the new frames.
       const kept = new Map<number, org.bukkit.entity.ItemFrame>();
-      const spare: Array<org.bukkit.map.MapView> = [];
+      const spare: org.bukkit.map.MapView[] = [];
       // `Chunk.getEntities` waits for the chunk's entities, which load after its blocks.
       const around = spawn.getChunk();
-      const nearby = [-1, 0, 1].flatMap((dx) =>
-        [-1, 0, 1].flatMap((dz) => Java.from(world.getChunkAt(around.getX() + dx, around.getZ() + dz).getEntities()))
+      const nearby = Array.flatMap([-1, 0, 1], (dx) =>
+        Array.flatMap([-1, 0, 1], (dz) => Java.from(world.getChunkAt(around.getX() + dx, around.getZ() + dz).getEntities()))
       );
       for (const entity of nearby) {
         const index = tileOf(entity);
@@ -230,7 +228,7 @@ export class Screen extends Context.Service<Screen, {
         if (viewer === undefined) return;
         const image = yield* decode(png);
         if (image === null) return;
-        const changed: Array<number> = [];
+        const changed: number[] = [];
         for (let index = 0; index < tiles; index++) {
           const tile = image.getSubimage((index % grid.columns) * tileSize, Math.floor(index / grid.columns) * tileSize, tileSize, tileSize);
           const pixels = tile.getRGB(0, 0, tileSize, tileSize, null, 0, tileSize);
@@ -289,7 +287,7 @@ export class Screen extends Context.Service<Screen, {
           pending.set(id, { player, png, done });
           yield* Deferred.await(done);
         }),
-      lost: (player) => Effect.sync(() => show(player, Array.from({ length: tiles }, () => lostColour))),
+      lost: (player) => Effect.sync(() => show(player, Array.replicate(lostColour, tiles))),
     });
   }));
 }

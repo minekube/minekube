@@ -1,9 +1,13 @@
+import { Effect, Schema } from "effect";
 import { height, home, tileSize, width } from "./BrowserWall.ts";
+
+/** A string as a JavaScript string literal. */
+const stringLiteral = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 
 // The wall's own test page: who is looking, a button that counts its clicks and changes colour, and a list of
 // coloured rows to scroll. Header and button fill the top row of maps, the list the rest, so a click and a
 // scroll change different maps. Every viewer has their own copy, so their count and scroll position are theirs alone.
-const html = (viewer: string) => `<!doctype html>
+const html = (viewerLiteral: string) => `<!doctype html>
 <html><head><meta charset="utf-8"><style>
 html,body{margin:0;width:${width}px;height:${height}px;overflow:hidden;background:#0f172a;color:#e2e8f0;font:18px sans-serif}
 header{height:40px;box-sizing:border-box;display:flex;align-items:center;padding:0 10px;background:#1e293b;font-weight:bold;font-size:22px}
@@ -16,7 +20,7 @@ button{display:block;box-sizing:border-box;margin:16px 10px;width:${width - 20}p
 <button id="button">Click me</button>
 <div id="list"></div>
 <script>
-document.getElementById("title").textContent = "Hello " + ${JSON.stringify(viewer)};
+document.getElementById("title").textContent = "Hello " + ${viewerLiteral};
 const colors = ["#22c55e", "#3b82f6", "#f59e0b", "#ef4444", "#a855f7"];
 const button = document.getElementById("button");
 let clicks = 0;
@@ -37,5 +41,10 @@ for (let row = 1; row <= 50; row++) {
 </script></body></html>`;
 
 /** The URL a viewer's browser opens for `url`: the test page, as a data URL, for `home`. */
-export const pageUrl = (url: string, viewer: string): string =>
-  url === home ? `data:text/html;charset=utf-8,${encodeURIComponent(html(viewer))}` : url;
+export const pageUrl = (url: string, viewer: string): Effect.Effect<string> =>
+  url === home
+    ? stringLiteral(viewer).pipe(
+      Effect.map((literal) => `data:text/html;charset=utf-8,${encodeURIComponent(html(literal))}`),
+      Effect.orDie, // every string encodes as JSON
+    )
+    : Effect.succeed(url);

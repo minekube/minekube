@@ -1,5 +1,5 @@
 import { Client, component, make, mount } from "@minekube/client";
-import { Effect, Layer, Schedule } from "effect";
+import { Array, Effect, Layer, Schedule } from "effect";
 import { View } from "effect/ui";
 import { grid } from "../src/BrowserWall.ts";
 import * as Wall from "./wall.ts";
@@ -27,8 +27,9 @@ const Commands = Layer.mergeAll(
       Effect.gen(function* () {
         for (;;) {
           yield* Effect.sleep("100 millis");
-          const now = Wall.tiles(minecraft, yield* wall(minecraft));
-          if (now.join() !== tiles.join()) return ViewerMessage.SawTiles({ tiles: now });
+          const seen = yield* wall(minecraft);
+          const now = Wall.tiles(minecraft, seen);
+          if (Array.join(now, ",") !== Array.join(tiles, ",")) return ViewerMessage.SawTiles({ tiles: now });
         }
       });
   })),

@@ -70,7 +70,8 @@ describe("recorded sessions replay through today's rules", () => {
   for (const recording of recordings) {
     test(recording, () =>
       Effect.runPromise(Effect.gen(function* () {
-        const frames = yield* decodeRecording(yield* Effect.promise(() => Bun.file(`${root}/${recording}`).text()));
+        const text = yield* Effect.promise(() => Bun.file(`${root}/${recording}`).text());
+        const frames = yield* decodeRecording(text);
         const replay = Story.fromLog(Lobby, frames);
         expect(replay.divergence).toBeUndefined();
         expect(replay.replayed).toBeGreaterThan(0);

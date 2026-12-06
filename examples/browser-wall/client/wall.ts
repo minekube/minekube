@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Array, Schema, String } from "effect";
 import { cornerOf, Facing, type Pixel, type Placement, pointOnWall, rightOf } from "../src/BrowserWall.ts";
 
 // The wall as a player's client sees it: the item frames with maps around the player, the maps' pixels as this
@@ -20,14 +20,13 @@ export interface Wall {
 export const find = (minecraft: net.minecraft.client.Minecraft, tiles: number): Wall | undefined => {
   const { player, level } = minecraft;
   if (player === null || level === null) return undefined;
-  const frames = Java.from(level.getEntitiesOfClass(ItemFrame.class, player.getBoundingBox().inflate(16)))
-    .flatMap((frame) => {
-      const map = frame.getItem().get(DataComponents.MAP_ID);
-      return map === null ? [] : [{ frame, map, block: frame.blockPosition() }];
-    });
+  const frames = Array.flatMap(Java.from(level.getEntitiesOfClass(ItemFrame.class, player.getBoundingBox().inflate(16))), (frame) => {
+    const map = frame.getItem().get(DataComponents.MAP_ID);
+    return map === null ? [] : [{ frame, map, block: frame.blockPosition() }];
+  });
   const first = frames[0];
   if (first === undefined || frames.length !== tiles) return undefined;
-  const facing = decodeFacing(first.frame.getDirection().getSerializedName().toUpperCase());
+  const facing = decodeFacing(String.toUpperCase(first.frame.getDirection().getSerializedName()));
   if (facing._tag === "None") return undefined;
   const right = rightOf[facing.value];
   const along = (block: net.minecraft.core.BlockPos) => block.getX() * right.x + block.getZ() * right.z;
@@ -35,18 +34,18 @@ export const find = (minecraft: net.minecraft.client.Minecraft, tiles: number): 
   const topLeft = sorted[0]?.block ?? first.block;
   return {
     placement: { facing: facing.value, topLeft: { x: topLeft.getX(), y: topLeft.getY(), z: topLeft.getZ() } },
-    maps: sorted.map(({ map }) => map),
+    maps: Array.map(sorted, ({ map }) => map),
   };
 };
 
 /** Each map's pixels as this client has them, hashed, or `none` before the server sent them. */
-export const tiles = (minecraft: net.minecraft.client.Minecraft, wall: Wall): Array<string> =>
-  wall.maps.map((id) => {
+export const tiles = (minecraft: net.minecraft.client.Minecraft, wall: Wall): ReadonlyArray<string> =>
+  Array.map(wall.maps, (id) => {
     const data = minecraft.level?.getMapData(id) ?? null;
     if (data === null) return "none";
     let hash = 0x811c9dc5;
     for (const color of data.colors) hash = Math.imul(hash ^ (color & 0xff), 0x01000193);
-    return (hash >>> 0).toString(16).padStart(8, "0");
+    return String.padStart((hash >>> 0).toString(16), 8, "0");
   });
 
 /** Turns the player to look at `pixel` of the page on the wall. */

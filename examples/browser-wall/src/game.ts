@@ -1,5 +1,5 @@
 import { fromJava, Game, Minecraft, Paper, toJava } from "@minekube/games";
-import { Context, Effect, Layer, Stream } from "effect";
+import { Array, Context, Effect, Layer, Stream, String } from "effect";
 import { Socket } from "effect/socket";
 import { View } from "effect/ui";
 import * as Browser from "./Browser.ts";
@@ -35,7 +35,7 @@ const WallGame = Minecraft.component(BrowserWall).make({
         return WallMessage.ChangedSlot({ player: PlayerId(event.getPlayer()), from: event.getPreviousSlot(), to: event.getNewSlot(), at });
       }),
       Game.event("org.bukkit.event.player.PlayerCommandPreprocessEvent", (event) => {
-        const [command, url = "home"] = event.getMessage().trim().split(/\s+/);
+        const [command, url = "home"] = String.split(String.trim(event.getMessage()), /\s+/);
         return command === "/browse" ? WallMessage.Browsed({ player: PlayerId(event.getPlayer()), url }) : undefined;
       }, { cancel: true }),
     ];
@@ -44,7 +44,7 @@ const WallGame = Minecraft.component(BrowserWall).make({
 });
 
 /** The open page of each viewer, by player id, for their clicks and scrolls. */
-class Pages extends Context.Service<Pages, Map<string, Browser.Page>>()("browser-wall/Pages") {
+class Pages extends Context.Service<Pages, Map<string, Browser.Page>>()("@minekube/example-browser-wall/game/Pages") {
   static readonly layer = Layer.sync(Pages, () => new Map());
 }
 
@@ -61,7 +61,7 @@ const Commands = Layer.mergeAll(
       Effect.map(screen.build, (wall) =>
         WallMessage.BuiltWall({
           wall,
-          online: Java.from(server.getOnlinePlayers()).map((player) => ({ player: PlayerId(player), name: player.getName() })),
+          online: Array.map(Java.from(server.getOnlinePlayers()), (player) => ({ player: PlayerId(player), name: player.getName() })),
         }));
   })),
   ShowPage.toLayer(Effect.gen(function* () {
@@ -73,7 +73,8 @@ const Commands = Layer.mergeAll(
       if (player === undefined) return Effect.succeed(WallMessage.LostPage({ player: id, reason: "offline" }));
       return Effect.gen(function* () {
         yield* screen.attach(player);
-        const page = yield* Browser.open(endpoint, pageUrl(url, name), width, height);
+        const target = yield* pageUrl(url, name);
+        const page = yield* Browser.open(endpoint, target, width, height);
         yield* Effect.acquireRelease(Effect.sync(() => pages.set(id, page)), () => Effect.sync(() => pages.delete(id)));
         yield* page.frames.pipe(Stream.runForEach((frame) => Effect.andThen(screen.draw(player, frame.png), frame.ack)));
         return WallMessage.LostPage({ player: id, reason: "the page closed" });

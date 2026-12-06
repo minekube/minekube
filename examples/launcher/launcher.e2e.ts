@@ -8,7 +8,7 @@ import { Api } from "@minekube/cli/api";
 import * as Daemon from "@minekube/cli/daemon";
 import { buildBundle, defaultServer } from "@minekube/cli/dev";
 import { expect, test } from "bun:test";
-import { Effect, FileSystem, Layer, Path, Schema, Stream } from "effect";
+import { Array, Clock, Effect, FileSystem, Layer, Path, Schema, Stream, String } from "effect";
 import { Digest } from "effect/crypto";
 import { FetchHttpClient, HttpRouter } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
@@ -34,7 +34,8 @@ const recordedSince = Effect.fn("recordedSince")(function* (directory: string, s
   const path = yield* Path.Path;
   const entries = [];
   for (const name of yield* fs.readDirectory(directory).pipe(Effect.orElseSucceed(() => []))) {
-    for (const line of (yield* fs.readFileString(path.join(directory, name))).split("\n")) {
+    const text = yield* fs.readFileString(path.join(directory, name));
+    for (const line of String.split(text, "\n")) {
       const entry = decodeEntry(line);
       if (entry._tag === "Some" && entry.value._tag === "Update" && (entry.value.at ?? 0) >= since) entries.push(entry.value);
     }
@@ -49,7 +50,7 @@ const daemon = HttpRouter.serve(Daemon.layer().pipe(Layer.provide([FetchHttpClie
 
 const launched = Effect.gen(function* () {
   const path = yield* Path.Path;
-  const started = Date.now();
+  const started = yield* Clock.currentTimeMillis;
   const project = import.meta.dir;
   const bot = yield* buildBundle(project, path.join(project, "client/bot.ts"), "@minekube/client/prelude");
   const api = yield* HttpApiClient.make(Api);
@@ -72,11 +73,13 @@ const launched = Effect.gen(function* () {
   yield* api.clients.remove({ params: { name: "Bot" } });
 
   // The server's recording of the game saw the same click from the same player and launched it.
-  const server = path.join(yield* defaultServer, "plugins/MinekubeGames/recordings/launcher");
-  const clicks = (yield* recordedSince(server, started)).filter((entry) => entry.message?._tag === "ClickedSign" && entry.message.name === "Bot");
+  const serverDirectory = yield* defaultServer;
+  const server = path.join(serverDirectory, "plugins/MinekubeGames/recordings/launcher");
+  const recorded = yield* recordedSince(server, started);
+  const clicks = Array.filter(recorded, (entry) => entry.message?._tag === "ClickedSign" && entry.message.name === "Bot");
   yield* Effect.sync(() => {
     expect(clicks).toHaveLength(1);
-    expect(clicks[0]?.commands?.map((command) => command.name)).toContain("launcher/Launch");
+    expect(Array.map(clicks[0]?.commands ?? [], (command) => command.name)).toContain("launcher/Launch");
     expect(rise).toBeGreaterThan(3);
   });
 });

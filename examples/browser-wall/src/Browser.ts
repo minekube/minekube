@@ -20,6 +20,14 @@ const Incoming = Schema.Struct({
 });
 const decodeIncoming = Schema.decodeUnknownOption(Schema.fromJsonString(Incoming));
 
+const Outgoing = Schema.Struct({
+  id: Schema.Int,
+  method: Schema.String,
+  params: Schema.Unknown,
+  sessionId: Schema.optionalKey(Schema.String),
+});
+const encodeOutgoing = Schema.encodeEffect(Schema.fromJsonString(Outgoing));
+
 interface Event {
   readonly method: string;
   readonly params: unknown;
@@ -30,7 +38,7 @@ interface Event {
 const connect = Effect.fn("Browser.connect")(function* (endpoint: string) {
   const socket = yield* Socket.makeWebSocket(endpoint, { openTimeout: "5 seconds" });
   const reader = yield* socket.reader.pipe(
-    Effect.mapError((error) => new BrowserError({ method: "connect", message: `${endpoint}: ${error.message}` })),
+    Effect.mapError((error) => BrowserError.make({ method: "connect", message: `${endpoint}: ${error.message}` })),
   );
   const { write } = yield* socket.writer;
   const pending = new Map<number, Deferred.Deferred<unknown, BrowserError>>();
@@ -47,26 +55,27 @@ const connect = Effect.fn("Browser.connect")(function* (endpoint: string) {
         pending.delete(id);
         if (waiting === undefined) return;
         if (error === undefined) yield* Deferred.succeed(waiting, result);
-        else yield* Deferred.fail(waiting, new BrowserError({ method: `#${id}`, message: error.message }));
+        else yield* Deferred.fail(waiting, BrowserError.make({ method: `#${id}`, message: error.message }));
       } else if (method !== undefined) yield* Queue.offer(events, { method, params, sessionId });
     });
   const lost = (message: string) =>
     Effect.gen(function* () {
-      const error = new BrowserError({ method: "connection", message });
+      const error = BrowserError.make({ method: "connection", message });
       for (const waiting of pending.values()) yield* Deferred.fail(waiting, error);
       pending.clear();
       yield* Queue.fail(events, error);
     });
   yield* reader.pull.pipe(
-    Effect.flatMap((frames) => Effect.forEach(frames, receive, { discard: true })),
+    Effect.flatMap((frames) => Effect.forEach(frames, receive, { concurrency: 1, discard: true })),
     Effect.forever,
     Effect.catch((error) => lost(error.message)),
     Effect.forkScoped,
   );
 
   const write_ = (method: string, params: object, sessionId: string | undefined, id: number) =>
-    write(JSON.stringify(sessionId === undefined ? { id, method, params } : { id, method, params, sessionId })).pipe(
-      Effect.mapError((error) => new BrowserError({ method, message: error.message })),
+    encodeOutgoing(sessionId === undefined ? { id, method, params } : { id, method, params, sessionId }).pipe(
+      Effect.flatMap(write),
+      Effect.mapError((error) => BrowserError.make({ method, message: error.message })),
     );
 
   /** Sends a command and waits for its result, decoded with `result`. */
@@ -78,10 +87,10 @@ const connect = Effect.fn("Browser.connect")(function* (endpoint: string) {
       yield* write_(method, params, sessionId, id);
       const value = yield* Deferred.await(done).pipe(Effect.timeoutOrElse({
         duration: "10 seconds",
-        orElse: () => Effect.fail(new BrowserError({ method, message: "no answer within 10 seconds" })),
+        orElse: () => Effect.fail(BrowserError.make({ method, message: "no answer within 10 seconds" })),
       }));
       return yield* Schema.decodeUnknownEffect(result)(value).pipe(
-        Effect.mapError((error) => new BrowserError({ method, message: error.message })),
+        Effect.mapError((error) => BrowserError.make({ method, message: error.message })),
       );
     });
 

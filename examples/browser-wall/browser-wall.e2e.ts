@@ -9,15 +9,15 @@ import { Api } from "@minekube/cli/api";
 import * as Daemon from "@minekube/cli/daemon";
 import { buildBundle } from "@minekube/cli/dev";
 import { expect, test } from "bun:test";
-import { Effect, Layer, Path, Ref, Schema, Stream } from "effect";
+import { Array, Clock, Effect, Layer, Path, Ref, Schema, Stream } from "effect";
 import { Digest } from "effect/crypto";
 import { FetchHttpClient, HttpRouter } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import { grid } from "./src/BrowserWall.ts";
 
 /** The maps of the test page's header and button, and of its list. */
-const top = Array.from({ length: grid.columns }, (_, index) => index);
-const list = Array.from({ length: grid.columns * (grid.rows - 1) }, (_, index) => grid.columns + index);
+const top = Array.makeBy(grid.columns, (index) => index);
+const list = Array.makeBy(grid.columns * (grid.rows - 1), (index) => grid.columns + index);
 
 const SawTiles = Schema.TaggedStruct("SawTiles", { tiles: Schema.Array(Schema.String) });
 const decodeSawTiles = Schema.decodeUnknownOption(SawTiles);
@@ -57,7 +57,8 @@ const played = Effect.gen(function* () {
         }
         if (event._tag !== "Recorded" || event.frame._tag !== "Update") return Effect.void;
         const saw = decodeSawTiles(event.frame.message);
-        return saw._tag === "Some" ? Ref.set(seen, { tiles: saw.value.tiles, at: Date.now() }) : Effect.void;
+        if (saw._tag === "None") return Effect.void;
+        return Clock.currentTimeMillis.pipe(Effect.flatMap((at) => Ref.set(seen, { tiles: saw.value.tiles, at })));
       }),
       Effect.forkScoped,
     );
@@ -70,14 +71,15 @@ const played = Effect.gen(function* () {
     Effect.gen(function* () {
       for (;;) {
         const { tiles, at } = yield* Ref.get(player.seen);
-        if (tiles.length > 0 && !tiles.includes("none") && Date.now() - at > 3000) return tiles;
+        const now = yield* Clock.currentTimeMillis;
+        if (tiles.length > 0 && !tiles.includes("none") && now - at > 3000) return tiles;
         yield* Effect.sleep("250 millis");
       }
     }).pipe(Effect.timeoutOrElse({ duration: "3 minutes", orElse: () => Effect.die(new Error(`${player.name} saw no settled wall`)) }));
 
   /** Which maps differ between two looks. */
   const changed = (before: ReadonlyArray<string>, after: ReadonlyArray<string>) =>
-    after.flatMap((tile, index) => (tile === before[index] ? [] : [index]));
+    Array.flatMap(after, (tile, index) => (tile === before[index] ? [] : [index]));
 
   /** Installs an action bundle into a player's client, its id new each time so it runs again. */
   let actions = 0;
@@ -101,7 +103,8 @@ const played = Effect.gen(function* () {
   const alexClicked = yield* settled(alex);
   expect(changed(alexStart, alexClicked)).toEqual(top);
   yield* look(alex, "clicked");
-  expect(yield* settled(sam)).toEqual(samStart);
+  const samAfterClick = yield* settled(sam);
+  expect(samAfterClick).toEqual(samStart);
 
   // Sam scrolls the list: the maps below the top row change for Sam, nothing of Alex's.
   yield* act(sam, scroll);
@@ -109,13 +112,15 @@ const played = Effect.gen(function* () {
   const samScrolled = yield* settled(sam);
   expect(changed(samStart, samScrolled)).toEqual(list);
   yield* look(sam, "scrolled");
-  expect(yield* settled(alex)).toEqual(alexClicked);
+  const alexAfterScroll = yield* settled(alex);
+  expect(alexAfterScroll).toEqual(alexClicked);
 
   // Alex leaves; Sam's page goes on.
   yield* api.clients.remove({ params: { name: alex.name } });
   yield* act(sam, scroll);
   yield* Effect.sleep("1 second");
-  expect(changed(samScrolled, yield* settled(sam))).toEqual(list);
+  const samScrolledAgain = yield* settled(sam);
+  expect(changed(samScrolled, samScrolledAgain)).toEqual(list);
 });
 
 test("two players drive their own pages on one wall", () =>
