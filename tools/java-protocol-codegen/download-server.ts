@@ -1,4 +1,4 @@
-import { Effect, FileSystem, Schema } from "effect";
+import { Array, Effect, FileSystem, Option, Schema } from "effect";
 import { Digest } from "effect/crypto";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { CodegenFailed } from "./failure";
@@ -31,27 +31,28 @@ export const fetchManifest = Effect.fn(function* () {
 export const downloadServer = Effect.fn(function* (manifest: typeof Manifest.Type, version: string, destination: string) {
   const fs = yield* FileSystem.FileSystem;
   const digest = yield* Digest.Digest;
-  const entry = manifest.versions.find(({ id }) => id === version);
-  if (!entry) {
-    return yield* new CodegenFailed({ message: `Unknown Minecraft Java version: ${version}` });
+  const entry = Array.findFirst(manifest.versions, ({ id }) => id === version);
+  if (Option.isNone(entry)) {
+    return yield* CodegenFailed.make({ message: `Unknown Minecraft Java version: ${version}` });
   }
 
-  const metadataResponse = yield* get(entry.url);
+  const metadataResponse = yield* get(entry.value.url);
   const metadata = yield* HttpClientResponse.schemaBodyJson(VersionMetadata)(metadataResponse);
   const server = metadata.downloads?.server;
-  if (!server) {
-    return yield* new CodegenFailed({ message: `Mojang does not provide a server JAR for ${version}` });
+  if (server === undefined) {
+    return yield* CodegenFailed.make({ message: `Mojang does not provide a server JAR for ${version}` });
   }
 
   yield* Effect.log(`Downloading the Minecraft Java ${version} server JAR from Mojang`);
   const response = yield* get(server.url);
-  const bytes = new Uint8Array(yield* response.arrayBuffer);
+  const body = yield* response.arrayBuffer;
+  const bytes = new Uint8Array(body);
   if (bytes.byteLength !== server.size) {
-    return yield* new CodegenFailed({ message: `Minecraft ${version} server JAR size does not match Mojang's metadata` });
+    return yield* CodegenFailed.make({ message: `Minecraft ${version} server JAR size does not match Mojang's metadata` });
   }
   const sha1 = yield* digest.digestHex(Digest.sha1, bytes);
   if (sha1 !== server.sha1) {
-    return yield* new CodegenFailed({ message: `Minecraft ${version} server JAR SHA-1 does not match Mojang's metadata` });
+    return yield* CodegenFailed.make({ message: `Minecraft ${version} server JAR SHA-1 does not match Mojang's metadata` });
   }
   yield* fs.writeFile(destination, bytes);
 });

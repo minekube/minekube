@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Array, Schema } from "effect";
 
 export const phases = ["handshake", "status", "login", "configuration", "play"] as const;
 export const directions = ["clientbound", "serverbound"] as const;
@@ -26,7 +26,7 @@ export const PayloadLayout = Schema.Struct({
   fields: Schema.Array(PayloadField).check(
     Schema.isNonEmpty(),
     Schema.makeFilter((fields) =>
-      new Set(fields.map((field) => field.name)).size === fields.length || "Duplicate payload field names"),
+      new Set(Array.map(fields, (field) => field.name)).size === fields.length || "Duplicate payload field names"),
   ),
 });
 
@@ -36,10 +36,10 @@ export const ProtocolLayout = Schema.Struct({
   packets: Schema.Array(PacketId).check(Schema.isNonEmpty()),
   payloads: Schema.Array(PayloadLayout),
 }).check(Schema.makeFilter(({ packets, payloads }) => {
-  const ids = new Set(packets.map(({ phase, direction, id }) => `${phase}/${direction}/${id}`));
+  const ids = new Set(Array.map(packets, ({ phase, direction, id }) => `${phase}/${direction}/${id}`));
   if (ids.size !== packets.length) return "Duplicate packet IDs in the same phase and direction";
 
-  const registered = new Set(packets.map(({ direction, name }) => `${direction}/${name}`));
+  const registered = new Set(Array.map(packets, ({ direction, name }) => `${direction}/${name}`));
   for (const [index, { direction, name }] of payloads.entries()) {
     if (!registered.has(`${direction}/${name}`)) {
       return { path: ["payloads", index, "name"], issue: `Packet ${name} is not registered as ${direction}` };
