@@ -87,11 +87,12 @@ class MinestomConnectorTest {
                     scratch.resolve("directory.json"),
                     """{"routes": {"test": {"network": "test", "instances": [$instance]}}, "peers": {"relays": ["$relayId"], "instances": []}}""",
                 )
-                // Until the connector is home on the relay, a player's stream finds nobody.
+                // Until the connector is home on the relay, a player's stream finds nobody: the relay fails the ping or
+                // answers it itself, saying no server is reachable. Only Minestom's own answer says where it came from.
                 val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
                 var answer: Pair<InetSocketAddress, String>? = null
                 while (answer == null) {
-                    answer = runCatching { ping() }.getOrNull()
+                    answer = runCatching { ping() }.getOrNull()?.takeIf { it.second.contains("from ") }
                     if (answer == null) {
                         check(System.nanoTime() < deadline) { "the connector was not reachable" }
                         Thread.sleep(200)
