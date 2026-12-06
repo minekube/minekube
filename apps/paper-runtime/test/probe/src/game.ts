@@ -1,5 +1,5 @@
 import { fromJava, Game, Jvm, Minecraft, Paper, toJava } from "@minekube/games";
-import { Cause, Effect, Exit, Layer, Schema } from "effect";
+import { Array, Cause, Effect, Exit, Layer, Schema, String } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApi, HttpApiClient, HttpApiEndpoint, HttpApiGroup } from "effect/http-api";
 import { Command, Component, UiSchema, View } from "effect/ui";
@@ -22,6 +22,8 @@ const thread = () => Thread.currentThread().getName();
 
 /** A typed API as a game declares one, such as the registry's: one POST with a JSON payload. */
 const Login = Schema.Struct({ player: Schema.String });
+/** A string as a JavaScript string literal. */
+const stringLiteral = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 class ProbeApi extends HttpApi.make("probe").add(
   HttpApiGroup.make("logins").add(HttpApiEndpoint.post("login", "/v1/logins", { payload: Login, success: Schema.Struct({ code: Schema.String }) })),
 ) {}
@@ -70,7 +72,7 @@ export default Game.make(Effect.gen(function* () {
   yield* Jvm.attempt(Files, (files) => files.writeString(file, "probe"));
   // A declared checked exception is the typed failure, the Java exception itself.
   const checked = yield* Jvm.attempt(Files, (files) => files.createDirectory(folder)).pipe(
-    Effect.match({ onFailure: (error) => error instanceof FileAlreadyExistsException ? "FileAlreadyExistsException" : String(error), onSuccess: () => "none" }),
+    Effect.match({ onFailure: (error) => error instanceof FileAlreadyExistsException ? "FileAlreadyExistsException" : error.toString(), onSuccess: () => "none" }),
   );
   // An unchecked one is a defect.
   const unchecked = yield* Jvm.attempt(Files, (files) => files.size(Paths.get("\u0000"))).pipe(
@@ -104,19 +106,19 @@ export default Game.make(Effect.gen(function* () {
   let webSocket = "none";
   const echo = (url: string) => {
     const socket = new WebSocket(url);
-    const seen: Array<string> = [];
+    const seen: string[] = [];
     socket.addEventListener("open", () => {
       seen.push(`open:${thread()}`);
       socket.send("ping");
       socket.send(new Uint8Array([1, 255]));
     });
     socket.addEventListener("message", (event) => {
-      seen.push(typeof event.data === "string" ? `text:${event.data}` : `binary:${new Uint8Array(event.data).join(",")}`);
+      seen.push(typeof event.data === "string" ? `text:${event.data}` : `binary:${Array.join(Array.map(Array.fromIterable(new Uint8Array(event.data)), (byte) => `${byte}`), ",")}`);
       if (seen.length === 3) socket.close(1000, "done");
     });
     socket.addEventListener("close", (event) => {
       seen.push(`close:${event.code}:${thread()}`);
-      webSocket = seen.join(" ");
+      webSocket = Array.join(seen, " ");
     });
   };
 
@@ -130,7 +132,7 @@ export default Game.make(Effect.gen(function* () {
   const httpCalls = (base: string, tokenFile: string) =>
     Effect.gen(function* () {
       const client = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
-      const token = (yield* Jvm.attempt(Files, (files) => files.readString(Paths.get(tokenFile)))).trim();
+      const token = yield* Jvm.attempt(Files, (files) => files.readString(Paths.get(tokenFile))).pipe(Effect.map(String.trim));
       const hello = (yield* (yield* client.get(`${base}/hello`, { urlParams: { player: "Alex" } })).json) as { readonly player: string };
       const got = `get:${hello.player}:${thread()}`;
       const echoed = yield* client.execute(
@@ -148,7 +150,8 @@ export default Game.make(Effect.gen(function* () {
         readonly player: string;
         readonly note: string;
       };
-      const sentForm = `form:${formed.player}:${JSON.stringify(formed.note)}`;
+      const note = yield* stringLiteral(formed.note);
+      const sentForm = `form:${formed.player}:${note}`;
       const abandoned = yield* client.get(`${base}/hang`).pipe(
         Effect.as("answered"),
         Effect.timeoutOrElse({ duration: "500 millis", orElse: () => Effect.succeed("abandoned") }),
@@ -161,22 +164,23 @@ export default Game.make(Effect.gen(function* () {
 
   yield* Game.on("org.bukkit.event.server.RemoteServerCommandEvent", (event) => {
     const command = event.getCommand();
-    const [base = "", tokenFile = ""] = command.startsWith("probe-fetch ") ? command.slice("probe-fetch ".length).split(" ") : [];
+    const [base = "", tokenFile = ""] = String.startsWith(command, "probe-fetch ") ? String.split(String.slice(command, "probe-fetch ".length), " ") : [];
     const calls = base === "" ? Effect.void : Effect.asVoid(Effect.forkIn(httpCalls(base, tokenFile), scope));
     return Effect.andThen(calls, Effect.sync(() => {
-      if (!command.startsWith("probe")) return;
+      if (!String.startsWith(command, "probe")) return;
       event.setCancelled(true);
-      if (command.startsWith("probe-websocket ")) echo(command.slice("probe-websocket ".length));
+      if (String.startsWith(command, "probe-websocket ")) echo(String.slice(command, "probe-websocket ".length));
       // A timer that holds the server thread for 15 ms, to show how the runtime reports a slow call.
       if (command === "probe-slow") {
+        // oxlint-disable-next-line effecttsgo/global-timers-in-effect -- the probe checks how the runtime reports a slow plain timer, which an Effect sleep would not be
         setTimeout(() => {
-          const end = Date.now() + 15;
-          while (Date.now() < end) {}
+          const end = performance.now() + 15;
+          while (performance.now() < end) {}
         }, 0);
       }
       event.getSender().sendMessage(
-        command === "probe-mounted" ? `mounted=${mounted}` : command.startsWith("probe-websocket") ? `websocket=${webSocket}`
-          : command.startsWith("probe-fetch") ? `fetch=${fetched}` : report(),
+        command === "probe-mounted" ? `mounted=${mounted}` : String.startsWith(command, "probe-websocket") ? `websocket=${webSocket}`
+          : String.startsWith(command, "probe-fetch") ? `fetch=${fetched}` : report(),
       );
     }));
   });

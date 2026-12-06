@@ -1,5 +1,5 @@
 import { Network, Velocity } from "@minekube/network";
-import { Effect } from "effect";
+import { Array, Effect, Order, pipe, String } from "effect";
 import { CompletableFuture, Thread } from "./jdk.ts";
 
 // A network bundle that reports what the runtime does for it: which revision answers, on which thread
@@ -47,11 +47,22 @@ export default Network.make(Effect.gen(function* () {
   });
 
   const report = () => {
-    const aliases = Java.from<string>(commands.getAliases().toArray()).filter((alias) => alias.startsWith("probe-")).sort().join(",");
+    const aliases = pipe(
+      Java.from<string>(commands.getAliases().toArray()),
+      Array.filter(String.startsWith("probe-")),
+      Array.sort(Order.String),
+      Array.join(","),
+    );
     // The registrar's implementation lists what is registered; the API has no getter.
     // A member of Velocity's implementation, which the API types do not have.
     const registrar = proxy.getChannelRegistrar() as unknown as { getModernChannelIds(): java.util.Collection<com.velocitypowered.api.proxy.messages.ChannelIdentifier> };
-    const channels = Java.from<com.velocitypowered.api.proxy.messages.ChannelIdentifier>(registrar.getModernChannelIds().toArray()).map((id) => id.getId()).filter((id) => id.startsWith("probe:")).sort().join(",");
+    const channels = pipe(
+      Java.from<com.velocitypowered.api.proxy.messages.ChannelIdentifier>(registrar.getModernChannelIds().toArray()),
+      Array.map((id) => id.getId()),
+      Array.filter(String.startsWith("probe:")),
+      Array.sort(Order.String),
+      Array.join(","),
+    );
     return `probe ${revision} event=${thread()} command=${commandThread} ran=${ran} future=${futureThread} scheduled=${scheduled} supplied=${supplied} callback=${callback} commands=${aliases} channels=${channels}`;
   };
 

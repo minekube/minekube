@@ -6,9 +6,12 @@ import { buildNetwork, defaultProxy, installNetwork } from "@minekube/cli/dev";
 import { network } from "@minekube/cli/server";
 import { motd } from "@minekube/cli/status";
 import { describe, expect, test } from "bun:test";
-import { Data, Effect, FileSystem, Path, Schedule } from "effect";
+import { Effect, FileSystem, Path, Schedule, Schema, String } from "effect";
 
-class Unexpected extends Data.TaggedError("Unexpected")<{ readonly message: string }> {}
+class Unexpected extends Schema.TaggedError<Unexpected, { readonly brand: unique symbol }>()("Unexpected", { message: Schema.String }) {}
+
+/** A string as a JavaScript string literal, for messages. */
+const stringLiteral = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 
 const id = "runtime-probe";
 const description = "Minekube network dev proxy";
@@ -23,7 +26,7 @@ const setup = Effect.runSync(Effect.cached(Effect.gen(function* () {
 const run = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>) =>
   Effect.runPromise(effect.pipe(Effect.provide(BunServices.layer)));
 
-const revision = (bundle: string) => new Bun.CryptoHasher("sha256").update(bundle).digest("hex").slice(0, 8);
+const revision = (bundle: string) => String.slice(new Bun.CryptoHasher("sha256").update(bundle).digest("hex"), 0, 8);
 const thread = "Minekube Network";
 const expected = (bundle: string) => {
   const current = revision(bundle);
@@ -35,14 +38,15 @@ const log = Effect.flatMap(setup, ({ proxy }) => Effect.flatMap(FileSystem.FileS
 /** Pings the proxy until its description satisfies `accept`, for up to five seconds. */
 const ping = (accept: (reply: string) => boolean) =>
   motd("127.0.0.1", network.proxy.port).pipe(
-    Effect.filterOrFail(accept, (reply) => new Unexpected({ message: `unexpected description: ${JSON.stringify(reply)}` })),
+    Effect.filterOrElse(accept, (reply) =>
+      Effect.flatMap(stringLiteral(reply), (quoted) => Effect.fail(Unexpected.make({ message: `unexpected description: ${quoted}` })))),
     Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 50 }),
   );
 
 /** Waits until the log, past `offset`, contains `text`, for up to five seconds. */
 const logged = (offset: number, text: string) =>
   log.pipe(
-    Effect.filterOrFail((current) => current.slice(offset).includes(text), () => new Unexpected({ message: `not logged: ${text}` })),
+    Effect.filterOrFail((current) => String.includes(String.slice(current, offset), text), () => Unexpected.make({ message: `not logged: ${text}` })),
     Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 50 }),
   );
 
@@ -51,33 +55,38 @@ describe("Velocity runtime", () => {
     run(Effect.gen(function* () {
       const { probe } = yield* setup;
       yield* install(probe);
-      expect(yield* ping((reply) => reply.includes(revision(probe)))).toBe(expected(probe));
+      const reply = yield* ping(String.includes(revision(probe)));
+      expect(reply).toBe(expected(probe));
     })));
 
   test("a new revision replaces the old one and releases its listeners, commands and channels", () =>
     run(Effect.gen(function* () {
       const { next } = yield* setup;
       yield* install(next);
-      expect(yield* ping((reply) => reply.includes(revision(next)))).toBe(expected(next));
+      const reply = yield* ping(String.includes(revision(next)));
+      expect(reply).toBe(expected(next));
     })));
 
   test("the same bundle written again is not reloaded", () =>
     run(Effect.gen(function* () {
       const { next } = yield* setup;
-      const before = (yield* log).length;
+      const before = yield* Effect.map(log, String.length);
       yield* install(next);
       yield* Effect.sleep("2 seconds"); // several sync passes
-      expect((yield* log).slice(before)).not.toContain(`Reloaded ${id}`);
-      expect(yield* ping(() => true)).toBe(expected(next));
+      const after = yield* log;
+      expect(String.slice(after, before)).not.toContain(`Reloaded ${id}`);
+      const reply = yield* ping(() => true);
+      expect(reply).toBe(expected(next));
     })));
 
   test("a bundle that fails to load is rejected and the running revision stays", () =>
     run(Effect.gen(function* () {
       const { next } = yield* setup;
-      const before = (yield* log).length;
+      const before = yield* Effect.map(log, String.length);
       yield* install("throw new Error('broken on purpose');");
       yield* logged(before, `${id}: bundle rejected`);
-      expect(yield* ping(() => true)).toBe(expected(next));
+      const reply = yield* ping(() => true);
+      expect(reply).toBe(expected(next));
     })));
 
   test("deleting the bundle uninstalls it with everything it registered", () =>
@@ -85,6 +94,7 @@ describe("Velocity runtime", () => {
       const { proxy } = yield* setup;
       const fs = yield* FileSystem.FileSystem;
       yield* fs.remove(`${proxy}/plugins/minekube-network/bundles/${id}.js`);
-      expect(yield* ping((reply) => !reply.includes("probe"))).toBe(description);
+      const reply = yield* ping((answer) => !String.includes(answer, "probe"));
+      expect(reply).toBe(description);
     })));
 });

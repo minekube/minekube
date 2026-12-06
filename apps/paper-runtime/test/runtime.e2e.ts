@@ -7,15 +7,20 @@ import { rcon } from "@minekube/cli/rcon";
 import { readProperties } from "@minekube/cli/server";
 import { motd } from "@minekube/cli/status";
 import { describe, expect, test } from "bun:test";
-import { Data, Effect, FileSystem, Path, Schedule } from "effect";
+import { Array, Config, Effect, FileSystem, Option, Path, Schedule, Schema, String } from "effect";
 
-class Unexpected extends Data.TaggedError("Unexpected")<{ readonly message: string }> {}
+class Unexpected extends Schema.TaggedError<Unexpected, { readonly brand: unique symbol }>()("Unexpected", { message: Schema.String }) {}
+
+/** A string as a JavaScript string literal, for messages. */
+const stringLiteral = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 
 const id = "runtime-probe";
 
 /** The dev server, its RCON access, and the probe game, built once for all tests. */
 const setup = Effect.runSync(Effect.cached(Effect.gen(function* () {
-  const server = process.env.MINEKUBE_SERVER ? (yield* Path.Path).resolve(process.env.MINEKUBE_SERVER) : yield* defaultServer;
+  const configured = yield* Config.String("MINEKUBE_SERVER").pipe(Config.withDefault(""));
+  const path = yield* Path.Path;
+  const server = configured === "" ? yield* defaultServer : path.resolve(configured);
   const properties = yield* readProperties(server);
   const target = { host: "127.0.0.1", port: Number(properties.get("rcon.port")), password: properties.get("rcon.password") ?? "" };
   const probe = yield* buildGame(`${import.meta.dir}/probe`);
@@ -25,7 +30,7 @@ const setup = Effect.runSync(Effect.cached(Effect.gen(function* () {
 const run = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>) =>
   Effect.runPromise(effect.pipe(Effect.provide(BunServices.layer)));
 
-const revision = (bundle: string) => new Bun.CryptoHasher("sha256").update(bundle).digest("hex").slice(0, 8);
+const revision = (bundle: string) => String.slice(new Bun.CryptoHasher("sha256").update(bundle).digest("hex"), 0, 8);
 const expected = (bundle: string) =>
   `probe ${revision(bundle)} primary=true dust=1.4 sound=minecraft:entity.player.levelup same checked=FileAlreadyExistsException unchecked=defect closed=true async=Server thread supplied=Server thread then=Server thread`;
 const install = (bundle: string) => Effect.flatMap(setup, ({ server }) => installGame(server, id, bundle));
@@ -36,7 +41,8 @@ const status = Effect.flatMap(setup, ({ port }) => motd("127.0.0.1", port));
 /** Sends `command` to the probe over RCON until its reply satisfies `accept`, for up to five seconds. */
 const send = (command: string, accept: (reply: string) => boolean = () => true) =>
   Effect.flatMap(setup, ({ target }) => rcon(target, command)).pipe(
-    Effect.filterOrFail(accept, (reply) => new Unexpected({ message: `unexpected reply: ${JSON.stringify(reply)}` })),
+    Effect.filterOrElse(accept, (reply) =>
+      Effect.flatMap(stringLiteral(reply), (quoted) => Effect.fail(Unexpected.make({ message: `unexpected reply: ${quoted}` })))),
     Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 50 }),
   );
 const ask = (accept: (reply: string) => boolean) => send("probe", accept);
@@ -44,7 +50,7 @@ const ask = (accept: (reply: string) => boolean) => send("probe", accept);
 /** Waits until the log, past `offset`, contains `text`, for up to five seconds. */
 const logged = (offset: number, text: string) =>
   log.pipe(
-    Effect.filterOrFail((current) => current.slice(offset).includes(text), () => new Unexpected({ message: `not logged: ${text}` })),
+    Effect.filterOrFail((current) => String.includes(String.slice(current, offset), text), () => Unexpected.make({ message: `not logged: ${text}` })),
     Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 50 }),
   );
 
@@ -53,39 +59,45 @@ describe("Paper runtime", () => {
     run(Effect.gen(function* () {
       const { probe } = yield* setup;
       yield* install(probe);
-      expect(yield* ask((reply) => reply.includes(revision(probe)))).toBe(expected(probe));
+      const reply = yield* ask(String.includes(revision(probe)));
+      expect(reply).toBe(expected(probe));
     })));
 
   test("a new revision replaces the old one and releases its listeners", () =>
     run(Effect.gen(function* () {
       const { next } = yield* setup;
       yield* install(next);
-      expect(yield* ask((reply) => reply.includes(revision(next)))).toBe(expected(next));
+      const reply = yield* ask(String.includes(revision(next)));
+      expect(reply).toBe(expected(next));
     })));
 
   test("the same bundle written again is not reloaded", () =>
     run(Effect.gen(function* () {
       const { next } = yield* setup;
-      const before = (yield* log).length;
+      const before = yield* Effect.map(log, String.length);
       yield* install(next);
       yield* Effect.sleep("2 seconds"); // several sync passes
-      expect((yield* log).slice(before)).not.toContain(`Reloaded ${id}`);
-      expect(yield* ask(() => true)).toBe(expected(next));
+      const after = yield* log;
+      expect(String.slice(after, before)).not.toContain(`Reloaded ${id}`);
+      const reply = yield* ask(() => true);
+      expect(reply).toBe(expected(next));
     })));
 
   test("a bundle that fails to load is rejected and the running revision stays", () =>
     run(Effect.gen(function* () {
       const { next } = yield* setup;
-      const before = (yield* log).length;
+      const before = yield* Effect.map(log, String.length);
       yield* install("throw new Error('broken on purpose');");
       yield* logged(before, `${id}: bundle rejected`);
-      expect(yield* ask(() => true)).toBe(expected(next));
+      const reply = yield* ask(() => true);
+      expect(reply).toBe(expected(next));
     })));
 
   test("events Paper fires on another thread reach the game on the server thread", () =>
     run(Effect.gen(function* () {
       const { next } = yield* setup;
-      expect(yield* status).toBe(expected(next));
+      const description = yield* status;
+      expect(description).toBe(expected(next));
     })));
 
   test("a WebSocket connects, sends and receives text and binary, and closes, its events on the server thread", () =>
@@ -101,7 +113,8 @@ describe("Paper runtime", () => {
       });
       yield* Effect.addFinalizer(() => Effect.promise(() => echo.stop(true)));
       yield* send(`probe-websocket ws://127.0.0.1:${echo.port}`);
-      expect(yield* send("probe-websocket-result", (reply) => reply.includes("close:"))).toBe(
+      const reply = yield* send("probe-websocket-result", String.includes("close:"));
+      expect(reply).toBe(
         "websocket=open:Server thread text:ping binary:1,255 close:1000:Server thread",
       );
     }).pipe(Effect.scoped)));
@@ -109,10 +122,12 @@ describe("Paper runtime", () => {
   test("fetch carries a game's HTTP calls through Effect's FetchHttpClient, answered on the server thread", () =>
     run(Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const tokenFile = `${yield* fs.makeTempDirectoryScoped()}/token`;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      const tokenFile = `${directory}/token`;
       yield* fs.writeFileString(tokenFile, "secret-token\n");
       let hangAborted = false;
-      const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+      const context = yield* Effect.context<never>();
+      const runPromise = Effect.runPromiseWith(context);
       const api = Bun.serve({
         port: 0,
         hostname: "127.0.0.1",
@@ -135,30 +150,32 @@ describe("Paper runtime", () => {
             })),
           // Never answers: the probe gives up, and its abort must close the connection.
           "/hang": (request) =>
-            new Promise<Response>((resolve) =>
+            runPromise(Effect.callback<Response>((resume) => {
               request.signal.addEventListener("abort", () => {
                 hangAborted = true;
-                resolve(new Response(null, { status: 499 }));
-              })),
+                resume(Effect.succeed(new Response(null, { status: 499 })));
+              });
+            })),
         },
       });
       yield* Effect.addFinalizer(() => Effect.promise(() => api.stop(true)));
       yield* send(`probe-fetch http://127.0.0.1:${api.port} ${tokenFile}`);
-      expect(yield* send("probe-fetch-result", (reply) => reply !== "fetch=none")).toBe(
+      const reply = yield* send("probe-fetch-result", (fetched) => fetched !== "fetch=none");
+      expect(reply).toBe(
         'fetch=get:Alex:Server thread post:Sam:Bearer secret-token:Server thread api:code-for-Alex:Server thread form:Sam:"two\\r\\nlines" hang:abandoned',
       );
       yield* Effect.sync(() => hangAborted).pipe(
-        Effect.filterOrFail((aborted) => aborted, () => new Unexpected({ message: "the abandoned request still held its connection" })),
+        Effect.filterOrFail((aborted) => aborted, () => Unexpected.make({ message: "the abandoned request still held its connection" })),
         Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 50 }),
       );
     }).pipe(Effect.scoped)));
 
   test("a slow call is reported with the usual time of its kind, not as warming up", () =>
     run(Effect.gen(function* () {
-      const before = (yield* log).length;
+      const before = yield* Effect.map(log, String.length);
       yield* send("probe-slow");
       const after = yield* logged(before, `[${id}] scheduled task took`);
-      const line = after.slice(before).split("\n").find((line) => line.includes(`[${id}] scheduled task took`)) ?? "";
+      const line = Option.getOrElse(Array.findFirst(String.split(String.slice(after, before), "\n"), String.includes(`[${id}] scheduled task took`)), () => "");
       expect(line).toMatch(/took \d+\.\d ms on the main thread \(usually (under 0\.1|\d+\.\d) ms/);
       expect(line).not.toContain("first call");
     })));
@@ -167,24 +184,27 @@ describe("Paper runtime", () => {
     run(Effect.gen(function* () {
       yield* send("probe-ask");
       yield* send("probe-ask");
-      expect(yield* send("probe-mounted", (reply) => reply === "mounted=2")).toBe("mounted=2");
-      const before = (yield* log).length;
+      const mountedTwice = yield* send("probe-mounted", (reply) => reply === "mounted=2");
+      expect(mountedTwice).toBe("mounted=2");
+      const before = yield* Effect.map(log, String.length);
       yield* send("probe-crash");
       yield* logged(before, "InvalidPathException");
       yield* send("probe-ask");
       // The game runs again, from its init: one ask since the restart.
-      expect(yield* send("probe-mounted", (reply) => reply === "mounted=1")).toBe("mounted=1");
+      const mountedOnce = yield* send("probe-mounted", (reply) => reply === "mounted=1");
+      expect(mountedOnce).toBe("mounted=1");
     })));
 
   test("a game that keeps failing stays off instead of restarting in a loop", () =>
     run(Effect.gen(function* () {
-      const before = (yield* log).length;
+      const before = yield* Effect.map(log, String.length);
       for (let crash = 0; crash < 3; crash++) yield* send("probe-crash"); // four failures within a minute
       yield* logged(before, "stays off until its next revision");
       yield* send("probe-ask");
       yield* send("probe-ask");
       // No game answers the asks: the last count stands.
-      expect(yield* send("probe-mounted")).toBe("mounted=1");
+      const mounted = yield* send("probe-mounted");
+      expect(mounted).toBe("mounted=1");
     })));
 
   test("deleting the bundle uninstalls the game and its listeners", () =>
@@ -192,7 +212,9 @@ describe("Paper runtime", () => {
       const { server, motd } = yield* setup;
       const fs = yield* FileSystem.FileSystem;
       yield* fs.remove(`${server}/plugins/MinekubeGames/games/${id}.js`);
-      expect(yield* ask((reply) => !reply.startsWith("probe"))).not.toContain("probe ");
-      expect(yield* status).toBe(motd);
+      const reply = yield* ask((answer) => !String.startsWith(answer, "probe"));
+      expect(reply).not.toContain("probe ");
+      const description = yield* status;
+      expect(description).toBe(motd);
     })));
 });
