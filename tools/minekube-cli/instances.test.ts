@@ -1,0 +1,290 @@
+/**
+ * A network's managed instances, against a local API of its own (workerd, on a port of its own): creating them within
+ * the grant of a host, changing them with compare-and-set, waiting for a change, deleting them, waking one for a
+ * player, and the host's socket that hears of each. Callers are `mk` as the admin, the local host operator, and
+ * instances signed by their key, as a bundle asks through its connector.
+ */
+import { BunServices } from "@effect/platform-bun";
+import { type Spec, ToHost } from "@minekube/network/Instances";
+import { MinekubeApi } from "@minekube/network/MinekubeApi";
+import { proof, proofHeaders, Route } from "@minekube/network/Registry";
+import { describe, expect, test } from "bun:test";
+import { Array, Clock, ConfigProvider, Effect, Fiber, FileSystem, Layer, Option, Path, Random, Redacted, Schedule, Schema, Scope, String } from "effect";
+import { SecureRandom, Signature } from "effect/crypto";
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { HttpApiClient } from "effect/http-api";
+import { ChildProcessSpawner } from "effect/process";
+import { localApi, managerClient } from "./minekube-api.ts";
+import * as Operator from "./operator.ts";
+
+/** A port nothing listens on now, for the test's own api. */
+const freePort = Effect.sync(() => {
+  const listener = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data: () => undefined } });
+  const { port } = listener;
+  listener.stop(true);
+  return port;
+});
+
+const hex = (bytes: Uint8Array) => Array.join(Array.map(Array.fromIterable(bytes), (byte) => String.padStart(byte.toString(16), 2, "0")), "");
+
+const spec: Spec = { platform: "paper", version: "26.3", resources: { memoryMiB: 1024 } };
+/** What the host says it serves: Paper 26.3. */
+const capabilities = `{"_tag":"Capabilities","versions":{"paper":["26.3"],"minestom":[]},"classes":[],"memorySnapshot":false}`;
+const grant = { maxRunning: 2, maxMemoryMiB: 4096, maxVolumeMiB: 0 };
+
+class Waiting extends Schema.TaggedError<Waiting, { readonly brand: unique symbol }>()("Waiting", { reason: Schema.String }) {}
+
+/** Until `check` holds, for at most 10 seconds. */
+const eventually = <A, E, R>(effect: Effect.Effect<A, E, R>, check: (value: A) => boolean, reason: string) =>
+  effect.pipe(
+    Effect.filterOrFail(check, () => Waiting.make({ reason })),
+    Effect.retry(Schedule.spaced("50 millis").pipe(Schedule.upTo({ duration: "10 seconds" }))),
+  );
+
+/** An instance key that signs its requests, as a connector does for its bundles. */
+const instance = (api: string) =>
+  Effect.gen(function* () {
+    const pair = yield* Effect.promise(() => crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]));
+    const raw = yield* Effect.promise(() => crypto.subtle.exportKey("raw", pair.publicKey));
+    const id = hex(new Uint8Array(raw));
+    const signed = Effect.gen(function* () {
+      const at = yield* Clock.currentTimeMillis;
+      const signature = yield* Effect.promise(() => crypto.subtle.sign({ name: "Ed25519" }, pair.privateKey, new TextEncoder().encode(proof(id, at))));
+      return { [proofHeaders.id]: id, [proofHeaders.at]: `${at}`, [proofHeaders.signature]: hex(new Uint8Array(signature)) };
+    });
+    const client = yield* HttpApiClient.make(MinekubeApi, {
+      baseUrl: api,
+      transformClient: HttpClient.mapRequestEffect((request) => Effect.map(signed, (headers) => HttpClientRequest.setHeaders(request, headers))),
+    });
+    /** A signed `GET` of `path`: its status, its `Retry-After`, and its body. */
+    const get = (path: string) =>
+      Effect.flatMap(signed, (headers) =>
+        Effect.flatMap(HttpClient.HttpClient, (http) => http.execute(HttpClientRequest.setHeaders(HttpClientRequest.get(`${api}${path}`), headers)))).pipe(
+          Effect.flatMap((response) => Effect.map(response.text, (body) => ({ status: response.status, retryAfter: response.headers["retry-after"], body }))),
+          Effect.orDie,
+        );
+    return { id, client, get };
+  });
+
+/** What a host's socket heard, and the socket. */
+interface HostSocket {
+  readonly heard: Array<ToHost>;
+  readonly closed: { code: number | undefined };
+  readonly send: (text: string) => void;
+}
+
+const decodeToHost = Schema.decodeUnknownOption(Schema.fromJsonString(ToHost));
+
+/** The host's socket to `network`, open until the scope closes; says what it serves once open. */
+const hostSocket = (api: string, network: string, token: string, announce = true) =>
+  Effect.acquireRelease(
+    Effect.callback<{ readonly socket: WebSocket; readonly host: HostSocket }>((resume) => {
+      // Bun's WebSocket takes headers; the DOM's type, which wins here, knows only protocols.
+      const options: Bun.WebSocketOptions = { headers: { authorization: `Bearer ${token}` } };
+      const socket: WebSocket = Reflect.construct(WebSocket, [`${String.replace(/^http/u, "ws")(api)}/v1/networks/${network}/host`, options]);
+      const host: HostSocket = { heard: [], closed: { code: undefined }, send: (text) => socket.send(text) };
+      socket.addEventListener("open", () => {
+        if (announce) socket.send(capabilities);
+        resume(Effect.succeed({ socket, host }));
+      });
+      socket.addEventListener("message", (event) => {
+        const decoded = decodeToHost(globalThis.String(event.data));
+        if (decoded._tag === "Some") host.heard.push(decoded.value);
+      });
+      socket.addEventListener("close", (event) => {
+        host.closed.code = event.code;
+        resume(Effect.succeed({ socket, host }));
+      });
+    }),
+    ({ socket }) => Effect.sync(() => socket.close()),
+  ).pipe(Effect.map(({ host }) => host));
+
+const services = Layer.mergeAll(
+  FetchHttpClient.layer,
+  Signature.layerWebCrypto.pipe(Layer.provideMerge(SecureRandom.layerWebCrypto)),
+);
+
+/** The tag of a refusal's JSON body. */
+const tagOf = (body: string) => Option.getOrUndefined(Option.map(Schema.decodeOption(Schema.fromJsonString(Schema.Struct({ _tag: Schema.String })))(body), ({ _tag }) => _tag));
+
+/** An API of the test's own, its admin (mk), a host token, and networks of the test's own. */
+const setup = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const home = yield* fs.makeTempDirectoryScoped();
+  const port = yield* freePort;
+  const asMk = Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({ MINEKUBE_HOME: home })));
+  const api = yield* asMk(localApi(path.join(home, "api.log"), port));
+  const admin = yield* asMk(managerClient(api));
+  const hostJwt = yield* asMk(Operator.token("host", api));
+  const relayJwt = yield* asMk(Operator.token("relay", api));
+  const hostToken = Redacted.value(hostJwt);
+  const relayToken = Redacted.value(relayJwt);
+  const http = yield* HttpClient.HttpClient;
+  /** The route a relay gets for `host`, for a login that found no instance with `wake`. */
+  const route = (host: string, wake = false) =>
+    http.execute(HttpClientRequest.get(`${api}/v1/route`).pipe(
+      HttpClientRequest.setUrlParams({ host, ...(wake ? { wake: "true" } : {}) }),
+      HttpClientRequest.bearerToken(relayToken),
+    )).pipe(Effect.flatMap(HttpClientResponse.filterStatusOk), Effect.flatMap(HttpClientResponse.schemaBodyJson(Route)));
+  const invited = (member: Effect.Success<ReturnType<typeof instance>>, network: string) =>
+    Effect.flatMap(admin.admin.invite({ payload: { network, lifetime: 3600 } }), (invite) => member.client.join.join({ payload: { network, token: invite.token } }));
+  // The local API keeps its state between runs, so each test's networks are its own.
+  const run = (yield* Random.nextIntBetween(0, 2 ** 40)).toString(36);
+  return { api, admin, hostToken, route, invited, alpha: `alpha-${run}`, beta: `beta-${run}` };
+});
+
+const run = <A, E>(effect: Effect.Effect<A, E, Scope.Scope | FileSystem.FileSystem | Path.Path | HttpClient.HttpClient | ChildProcessSpawner.ChildProcessSpawner | Signature.Signature>) =>
+  Effect.runPromise(effect.pipe(
+    Effect.scoped,
+    // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the test's entry point.
+    Effect.provide([services, BunServices.layer]),
+  ));
+
+describe("managed instances", () => {
+  test("are created within a host's grant, changed by compare-and-set, waited for, listed and deleted, and the host hears of each", () =>
+    run(Effect.gen(function* () {
+      const { api, admin, hostToken, alpha } = yield* setup;
+      const at = (ref: string) => ({ params: { network: alpha, ref } });
+
+      // Without a host the network runs nothing.
+      const unhosted = yield* Effect.flip(admin.instances.ensure({ ...at("main"), payload: { spec } }));
+      expect(unhosted._tag).toBe("OverQuota");
+      yield* admin.grant.grant({ params: { network: alpha, host: "host" }, payload: grant });
+      const host = yield* hostSocket(api, alpha, hostToken);
+      const snapshot = yield* eventually(Effect.sync(() => host.heard), (heard) => heard.length > 0, "no Snapshot");
+      expect(snapshot[0]).toMatchObject({ _tag: "Snapshot", network: alpha, instances: [] });
+
+      // Created, and created again as it is; another spec under the name conflicts.
+      const created = yield* admin.instances.ensure({ ...at("main"), payload: { spec, labels: { game: "bedwars" } } });
+      expect([created.name, created.generation, created.phase, created.desired, created.host]).toEqual(["main", 1, "Pending", "Running", "host"]);
+      const again = yield* admin.instances.ensure({ ...at("main"), payload: { spec, labels: { game: "bedwars" } } });
+      expect(again.resourceVersion).toBe(created.resourceVersion);
+      const conflict = yield* Effect.flip(admin.instances.ensure({ ...at("main"), payload: { spec: { ...spec, version: "26.4" } } }));
+      expect(conflict._tag).toBe("Conflict");
+      // A platform version no host serves.
+      const unsupported = yield* Effect.flip(admin.instances.ensure({ ...at("other"), payload: { spec: { ...spec, version: "1.8.9" } } }));
+      expect(unsupported._tag).toBe("Unsupported");
+      // Past the grant's memory: 403 as Forbidden is, told apart by its tag.
+      const over = yield* Effect.flip(admin.instances.ensure({ ...at("big"), payload: { spec: { ...spec, resources: { memoryMiB: 8192 } } } }));
+      expect(over._tag).toBe("OverQuota");
+      const changed = yield* eventually(Effect.sync(() => host.heard), (heard) => heard.length > 1, "no Changed");
+      expect(changed[1]).toMatchObject({ _tag: "Changed", resourceVersion: created.resourceVersion, instance: { name: "main", generation: 1, desired: "Running", enroll: true } });
+
+      // A long-poll answers once the instance changes.
+      const waiting = yield* Effect.forkScoped(admin.instances.get({ ...at("main"), query: { after: created.resourceVersion, wait: 20 } }));
+      yield* Effect.sleep("300 millis");
+      const stale = yield* Effect.flip(admin.instances.set({ ...at("main"), payload: { desired: "Stopped", ifResourceVersion: created.resourceVersion - 1 } }));
+      expect(stale._tag).toBe("Conflict");
+      const stopped = yield* admin.instances.set({ ...at("main"), payload: { desired: "Stopped", ifResourceVersion: created.resourceVersion } });
+      expect([stopped.desired, stopped.resourceVersion > created.resourceVersion]).toEqual(["Stopped", true]);
+      const woken = yield* Fiber.join(waiting);
+      expect(woken._tag === "Managed" ? woken.resourceVersion : undefined).toBe(stopped.resourceVersion);
+      // Without a change, it answers after `wait`.
+      const started = yield* Clock.currentTimeMillis;
+      yield* admin.instances.get({ ...at("main"), query: { after: stopped.resourceVersion, wait: 1 } });
+      expect((yield* Clock.currentTimeMillis) - started).toBeGreaterThanOrEqual(900);
+      yield* eventually(Effect.sync(() => host.heard), (heard) => Array.some(heard, (message) => message._tag === "Changed" && message.instance.desired === "Stopped"), "no Stopped");
+
+      const listed = yield* admin.instances.list({ params: { network: alpha }, query: {} });
+      expect(Array.map(listed, (record) => (record._tag === "Managed" ? record.name : record.member.id))).toEqual(["main"]);
+      const byLabel = yield* admin.instances.list({ params: { network: alpha }, query: { selector: { matchLabels: { game: "skywars" } } } });
+      expect(byLabel).toEqual([]);
+
+      // Deleted, if still the generation the caller saw.
+      const wrongGeneration = yield* Effect.flip(admin.instances.delete({ ...at("main"), query: { ifGeneration: 2 } }));
+      expect(wrongGeneration._tag).toBe("Conflict");
+      yield* admin.instances.delete({ ...at("main"), query: { ifGeneration: 1 } });
+      yield* eventually(Effect.sync(() => host.heard), (heard) => Array.some(heard, (message) => message._tag === "Changed" && message.instance.desired === "Gone"), "no Gone");
+      const missing = yield* Effect.flip(admin.instances.delete({ ...at("nothing"), query: {} }));
+      expect(missing._tag).toBe("NotFound");
+    })), 120_000);
+
+  test("a host hears of nothing it was not granted, and its socket closes when the grant goes", () =>
+    run(Effect.gen(function* () {
+      const { api, admin, hostToken, alpha } = yield* setup;
+      const refused = yield* hostSocket(api, alpha, hostToken);
+      yield* eventually(Effect.sync(() => refused.closed.code), (code) => code !== undefined, "an ungranted host's socket stays open");
+      expect(refused.heard).toEqual([]);
+      const forged = yield* hostSocket(api, alpha, "not-a-token");
+      yield* eventually(Effect.sync(() => forged.closed.code), (code) => code !== undefined, "a socket without a host token stays open");
+
+      yield* admin.grant.grant({ params: { network: alpha, host: "host" }, payload: grant });
+      const host = yield* hostSocket(api, alpha, hostToken);
+      yield* eventually(Effect.sync(() => host.heard), (heard) => heard.length > 0, "no Snapshot");
+      yield* admin.grant.revoke({ params: { network: alpha, host: "host" } });
+      yield* eventually(Effect.sync(() => host.closed.code), (code) => code === 4003, "the socket stays open after the revoke");
+      const again = yield* Effect.flip(admin.grant.revoke({ params: { network: alpha, host: "host" } }));
+      expect(again._tag).toBe("NotFound");
+    })), 120_000);
+
+  test("a login that finds no instance wakes a stopped entry, and the route says starting until it is Ready", () =>
+    run(Effect.gen(function* () {
+      const { api, admin, hostToken, route, alpha } = yield* setup;
+      yield* admin.grant.grant({ params: { network: alpha, host: "host" }, payload: grant });
+      const host = yield* hostSocket(api, alpha, hostToken);
+      const entry = { "minekube.com/entry": "true" };
+      yield* admin.instances.ensure({ params: { network: alpha, ref: "lobby" }, payload: { spec, labels: entry, initially: "Stopped" } });
+      yield* admin.instances.ensure({ params: { network: alpha, ref: "manual" }, payload: { spec, labels: entry, initially: "Stopped", wake: "manual" } });
+      // No entry: players reach it by its own hostname only.
+      yield* admin.instances.ensure({ params: { network: alpha, ref: "arena" }, payload: { spec, initially: "Stopped" } });
+
+      // A plain lookup wakes nothing.
+      const plain = yield* route(`${alpha}.localhost`);
+      expect([plain.network, plain.instances, plain.starting]).toEqual([alpha, [], undefined]);
+      const asleep = yield* admin.instances.get({ params: { network: alpha, ref: "lobby" }, query: {} });
+      expect(asleep._tag === "Managed" ? asleep.desired : undefined).toBe("Stopped");
+
+      // A login's lookup wakes the one that wakes on a route, and the route says starting.
+      const woken = yield* route(`${alpha}.localhost`, true);
+      expect([woken.instances, woken.starting]).toEqual([[], true]);
+      const lobby = yield* admin.instances.get({ params: { network: alpha, ref: "lobby" }, query: {} });
+      const manual = yield* admin.instances.get({ params: { network: alpha, ref: "manual" }, query: {} });
+      expect([lobby._tag === "Managed" ? lobby.desired : undefined, manual._tag === "Managed" ? manual.desired : undefined]).toEqual(["Running", "Stopped"]);
+      yield* eventually(Effect.sync(() => host.heard), (heard) => Array.some(heard, (message) => message._tag === "Changed" && message.instance.name === "lobby" && message.instance.desired === "Running"), "the host was not told");
+      // Lookups after it say starting too, waking nothing more.
+      const later = yield* route(`${alpha}.localhost`);
+      expect(later.starting).toBe(true);
+
+      // An instance's own hostname leads to it alone, and wakes it unless it wakes only when asked to.
+      const own = yield* route(`arena.${alpha}.localhost`, true);
+      expect([own.network, own.starting]).toEqual([alpha, true]);
+      const arena = yield* admin.instances.get({ params: { network: alpha, ref: "arena" }, query: {} });
+      expect(arena._tag === "Managed" ? arena.desired : undefined).toBe("Running");
+      const asked = yield* route(`manual.${alpha}.localhost`, true);
+      expect(asked.starting).toBeUndefined();
+      const unknown = yield* route(`nothing.${alpha}.localhost`, true);
+      expect([unknown.instances, unknown.starting]).toEqual([[], undefined]);
+    })), 120_000);
+
+  test("instances ask for their own network's instances only, and as often as their limit lets them", () =>
+    run(Effect.gen(function* () {
+      const { api, invited, alpha, beta } = yield* setup;
+      const member = yield* instance(api);
+      const stranger = yield* instance(api);
+      yield* invited(member, alpha);
+      yield* invited(stranger, beta);
+
+      const own = yield* member.get(`/v1/networks/${alpha}/instances`);
+      expect(own.status).toBe(200);
+      expect(own.body).toContain(member.id);
+      // A member of another network: 403 as JSON, with its tag.
+      const foreign = yield* stranger.get(`/v1/networks/${alpha}/instances`);
+      expect([foreign.status, tagOf(foreign.body)]).toEqual([403, "Forbidden"]);
+      // A member takes no server that joined by itself out of its network, not even itself.
+      const removal = yield* Effect.flip(member.client.instances.delete({ params: { network: alpha, ref: member.id }, query: {} }));
+      expect(removal._tag).toBe("Forbidden");
+      // Unsigned and without a token: 401.
+      const http = yield* HttpClient.HttpClient;
+      const anonymous = yield* http.get(`${api}/v1/networks/${alpha}/instances`);
+      expect(anonymous.status).toBe(401);
+
+      // Past 100 requests in 10 seconds, 429 with when to ask again; another member is not slowed.
+      const statuses = yield* Effect.forEach(Array.range(1, 130), () => member.get(`/v1/networks/${alpha}/instances`), { concurrency: 10 });
+      const limited = Array.filter(statuses, (answer) => answer.status === 429);
+      expect(limited.length).toBeGreaterThan(0);
+      expect(limited[0]?.retryAfter).toBe("10");
+      expect(tagOf(limited[0]?.body ?? "")).toBe("TooManyRequests");
+      expect((yield* stranger.get(`/v1/networks/${beta}/instances`)).status).toBe(200);
+    })), 120_000);
+});

@@ -322,10 +322,11 @@ async fn a_key_moved_to_another_network_leaves_the_old_one() {
         let peers: connect_wire::registry::Peers = request.send().await.unwrap().json().await.unwrap();
         peers.instances.iter().map(|id| id.to_string()).collect()
     };
+    // The servers among the network's instances, by their key ids.
     let listed = async |network: &str| -> Vec<String> {
-        let instances: Vec<Instance> = api
+        let instances: Vec<serde_json::Value> = api
             .http
-            .get(format!("{}/v1/instances?network={network}", api.url))
+            .get(format!("{}/v1/networks/{network}/instances", api.url))
             .bearer_auth(api.admin())
             .send()
             .await
@@ -333,7 +334,10 @@ async fn a_key_moved_to_another_network_leaves_the_old_one() {
             .json()
             .await
             .unwrap();
-        instances.iter().map(|instance| instance.id.to_string()).collect()
+        instances
+            .iter()
+            .filter_map(|record| record["member"]["id"].as_str().map(str::to_owned))
+            .collect()
     };
     let mover_id = mover.id().to_string();
     eventually("both in the old network", async || (peers().await.len() == 2).then_some(())).await;
@@ -692,9 +696,9 @@ async fn joins_with_an_invite_once() {
 
     // It has the invite's label, which a revision's selector picks.
     let labeled = async || -> bool {
-        let instances: Vec<Instance> = api
+        let instances: Vec<serde_json::Value> = api
             .http
-            .get(format!("{}/v1/instances?network={network}&selector=game%3Dparkour", api.url))
+            .get(format!("{}/v1/networks/{network}/instances?selector=game%3Dparkour", api.url))
             .bearer_auth(api.admin())
             .send()
             .await

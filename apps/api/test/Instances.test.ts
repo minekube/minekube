@@ -80,16 +80,23 @@ describe("entries and select", () => {
   });
 });
 
-describe("networkOf", () => {
-  test("the subdomain under the network domain", () => {
-    expect(Instances.networkOf("alpha.minekube.net", "minekube.net", undefined)).toBe("alpha");
+describe("routeOf", () => {
+  test("the subdomain under the network domain names the network", () => {
+    expect(Instances.routeOf("alpha.minekube.net", "minekube.net", undefined)).toEqual({ network: "alpha" });
+  });
+
+  test("one more label names a managed instance of it, by its own hostname", () => {
+    expect(Instances.routeOf("round-1.alpha.minekube.net", "minekube.net", undefined)).toEqual({ network: "alpha", instance: "round-1" });
+    expect(Instances.routeOf("main.dev.localhost", "localhost", "dev")).toEqual({ network: "dev", instance: "main" });
   });
 
   test("anything else goes to the fallback", () => {
-    expect(Instances.networkOf("localhost", "minekube.net", "dev")).toBe("dev");
-    expect(Instances.networkOf("a.b.minekube.net", "minekube.net", undefined)).toBeUndefined();
-    expect(Instances.networkOf("-bad.minekube.net", "minekube.net", undefined)).toBeUndefined();
-    expect(Instances.networkOf("evilminekube.net", "minekube.net", undefined)).toBeUndefined();
+    expect(Instances.routeOf("localhost", "minekube.net", "dev")).toEqual({ network: "dev" });
+    expect(Instances.routeOf("a.b.c.minekube.net", "minekube.net", undefined)).toBeUndefined();
+    expect(Instances.routeOf("-bad.minekube.net", "minekube.net", undefined)).toBeUndefined();
+    expect(Instances.routeOf("ok.-bad.minekube.net", "minekube.net", undefined)).toBeUndefined();
+    expect(Instances.routeOf("evilminekube.net", "minekube.net", undefined)).toBeUndefined();
+    expect(Instances.routeOf("a..minekube.net", "minekube.net", "dev")).toEqual({ network: "dev" });
   });
 });
 

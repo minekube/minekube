@@ -29,7 +29,7 @@ It keeps the dev servers, the Java it runs them on, your sessions and its downlo
 | [`api`](#mk-api) | Run the Minekube API locally in workerd on http://localhost:4776 (MINEKUBE_DEV_SLOT moves it); it trusts tokens of this machine's key (&lt;home&gt;/operator.json), which mk makes for its relay and itself. |
 | [`relay`](#mk-relay) | Run a Minekube relay locally: Java players connect to it, and it passes them to the instances the registry names over iroh. Against the local API, whose relay tokens mk makes. |
 | [`claim`](#mk-claim) | Add a new instance to a network with the code it logs. As the owner of the network (mk login), or an admin: MINEKUBE_API_TOKEN, a token of the API's issuer; at the local API mk is the admin. |
-| [`instances`](#mk-instances) | List a network's instances, with their labels, players and whether they are online. As the owner of the network (mk login), or an admin: MINEKUBE_API_TOKEN, a token of the API's issuer; at the local API mk is the admin. |
+| [`instances`](#mk-instances) | List a network's instances: managed ones by name with their phase, servers that joined by themselves by key id and whether they are online, each with players and labels. As the owner of the network (mk login), or an admin: MINEKUBE_API_TOKEN, a token of the API's issuer; at the local API mk is the admin. |
 | [`trust`](#mk-trust) | Which token issuers let servers join a network (OpenID Connect federation). As the owner of the network (mk login), or an admin: MINEKUBE_API_TOKEN, a token of the API's issuer; at the local API mk is the admin. |
 | [`login`](#mk-login) | Log in with your Minecraft account: join the Minekube hub, click [Log in] in the chat, and give mk the code it shows (or --code). |
 | [`logout`](#mk-logout) | End this machine's session at the API. |
@@ -228,7 +228,7 @@ Add a new instance to a network with the code it logs. As the owner of the netwo
 minekube instances <subcommand> [flags]
 ```
 
-List a network's instances, with their labels, players and whether they are online. As the owner of the network (mk login), or an admin: MINEKUBE_API_TOKEN, a token of the API's issuer; at the local API mk is the admin.
+List a network's instances: managed ones by name with their phase, servers that joined by themselves by key id and whether they are online, each with players and labels. As the owner of the network (mk login), or an admin: MINEKUBE_API_TOKEN, a token of the API's issuer; at the local API mk is the admin.
 
 | Flag | Does |
 | --- | --- |

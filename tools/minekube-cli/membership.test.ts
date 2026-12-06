@@ -14,7 +14,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } fr
 import { HttpApiClient } from "effect/http-api";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
-import { localApi, managerClient } from "./minekube-api.ts";
+import { localApi, managerClient, membersOf } from "./minekube-api.ts";
 
 /** A port nothing listens on now, for the test's own api. */
 const freePort = Effect.sync(() => {
@@ -193,7 +193,7 @@ describe("network membership", () => {
       yield* Effect.sleep("3 seconds");
       const kids = yield* keysOf(beta);
       expect(Array.filter(servers, (server) => kids.includes(server.id)).length).toBe(0);
-      const listed = yield* admin.admin.instances({ query: { network: beta } });
+      const listed = yield* Effect.map(admin.instances.list({ params: { network: beta }, query: {} }), membersOf);
       expect(listed.length).toBe(0);
       // Each waits for a network again, with a code.
       const places = yield* Effect.forEach(servers, (server) => server.where, { concurrency: 1 });
@@ -257,7 +257,7 @@ describe("network membership", () => {
       expect(removed).toEqual({ code: 0, output: `${String.slice(lobby.id, 0, 12)} is out of ${alpha} and waits for a network again. Backends that cache ${alpha}'s key set, as jose's createRemoteJWKSet does for 10 minutes, accept its tokens until they read it again\n` });
       yield* until(alpha, lobby.id, false);
       yield* eventually(lobby.where, (where) => where === "unclaimed", "it does not wait for a network");
-      const again = yield* Effect.flip(admin.admin.remove({ query: { network: alpha, id: lobby.id } }));
+      const again = yield* Effect.flip(admin.instances.delete({ params: { network: alpha, ref: lobby.id }, query: {} }));
       expect(again._tag).toBe("NotFound");
 
       // The invite it joined with is used up: it does not let the removed server in again.
@@ -266,7 +266,7 @@ describe("network membership", () => {
       yield* kept.client.join.join({ payload: { network: alpha, token: invite.token } });
       // While it is a member, showing it again changes nothing, as a server that restarts does.
       yield* kept.client.join.join({ payload: { network: alpha, token: invite.token } });
-      yield* admin.admin.remove({ query: { network: alpha, id: kept.id } });
+      yield* admin.instances.delete({ params: { network: alpha, ref: kept.id }, query: {} });
       const rejoined = yield* Effect.flip(kept.client.join.join({ payload: { network: alpha, token: invite.token } }));
       expect(rejoined._tag).toBe("Forbidden");
       expect(rejoined.pipe(refusal)).toContain("the invite is unknown, used or ran out");
@@ -281,7 +281,7 @@ describe("network membership", () => {
       // Removed before it ever connected: it waits for a network when it does.
       const late = yield* instance(api);
       yield* invited(late, alpha);
-      yield* admin.admin.remove({ query: { network: alpha, id: late.id } });
+      yield* admin.instances.delete({ params: { network: alpha, ref: late.id }, query: {} });
       yield* late.stay;
       yield* eventually(late.where, (where) => where === "unclaimed", "it does not wait for a network");
 
@@ -299,7 +299,7 @@ describe("network membership", () => {
     run(Effect.gen(function* () {
       const { api, admin, keysOf, invited, alpha, beta } = yield* setup;
       const servers = yield* Effect.forEach(Array.range(1, 5), () => Effect.tap(instance(api), (server) => invited(server, alpha)), { concurrency: 5 });
-      const listed = yield* admin.admin.instances({ query: { network: alpha } });
+      const listed = yield* Effect.map(admin.instances.list({ params: { network: alpha }, query: {} }), membersOf);
       const kids = yield* keysOf(alpha);
       expect(Array.sort(Array.map(listed, (instance) => instance.id), Order.String)).toEqual(Array.sort(kids, Order.String));
       expect(kids.length).toBe(5);
@@ -308,7 +308,7 @@ describe("network membership", () => {
       if (first === undefined) return;
       const peers = yield* first.client.instance.peers();
       expect(peers.instances.length).toBe(5);
-      yield* admin.admin.remove({ query: { network: alpha, id: first.id } });
+      yield* admin.instances.delete({ params: { network: alpha, ref: first.id }, query: {} });
       const refused = yield* Effect.flip(first.client.instance.peers());
       expect(refused._tag).toBe("Forbidden");
       const selected = yield* Effect.flip(first.client.instance.select({ query: {} }));
@@ -343,7 +343,7 @@ describe("network membership", () => {
         const server = yield* instance(api);
         yield* server.client.join.join({ payload: { network: alpha, token: ticket } });
         yield* Effect.all([
-          Effect.result(Effect.andThen(Effect.sleep(`${trial % 12} millis`), admin.admin.remove({ query: { network: alpha, id: server.id } }))),
+          Effect.result(Effect.andThen(Effect.sleep(`${trial % 12} millis`), admin.instances.delete({ params: { network: alpha, ref: server.id }, query: {} }))),
           Effect.result(server.client.join.join({ payload: { network: alpha, token: ticket } })),
           Effect.result(Effect.andThen(Effect.sleep(`${trial % 5} millis`), server.client.join.join({ payload: { network: beta, token: ticket } }))),
         ], { concurrency: 3 });
@@ -381,8 +381,8 @@ describe("network membership", () => {
           Effect.result(Effect.andThen(Effect.sleep(`${round % 4} millis`), server.client.join.join({ payload: { network: beta, token: toBeta.token } }))),
         ], { concurrency: 2 });
         yield* Effect.all([
-          Effect.result(admin.admin.remove({ query: { network: alpha, id: server.id } })),
-          Effect.result(admin.admin.remove({ query: { network: beta, id: server.id } })),
+          Effect.result(admin.instances.delete({ params: { network: alpha, ref: server.id }, query: {} })),
+          Effect.result(admin.instances.delete({ params: { network: beta, ref: server.id }, query: {} })),
         ], { concurrency: 2 });
         for (const [network, invite] of [[alpha, toAlpha], [beta, toBeta]] as const) {
           const again = yield* Effect.result(server.client.join.join({ payload: { network, token: invite.token } }));

@@ -301,7 +301,7 @@
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
     },
-    "Instances": {
+    "InstanceList": {
       "type": "array",
       "items": {
         "$ref": "#/definitions/Instance"

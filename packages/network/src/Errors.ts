@@ -1,6 +1,7 @@
 /**
  * How the Minekube API refuses: a status and the reason in plain text, which the connector and relay print as they
- * get it. Its own module, so the API's groups in other modules (`Instances.ts`) and `MinekubeApi.ts`, which puts them
+ * get it; or, where statuses repeat (the instance endpoints: 403 is `Forbidden` and `OverQuota`), the refusal as JSON
+ * with its tag, `{ "_tag": "OverQuota", "reason": "…" }`, which a client decodes by the tag. Its own module, so the API's groups in other modules (`Instances.ts`) and `MinekubeApi.ts`, which puts them
  * together, share these without importing each other.
  */
 import { ErrorReporter, Schema, SchemaTransformation } from "effect";
@@ -26,6 +27,14 @@ export class Forbidden extends Schema.TaggedError<Forbidden, { readonly brand: u
   readonly [ErrorReporter.ignore] = true;
 }
 export class NotFound extends Schema.TaggedError<NotFound, { readonly brand: unique symbol }>()("NotFound", { reason: Schema.String }, { httpApiStatus: 404 }) {
+  readonly [ErrorReporter.ignore] = true;
+}
+
+/**
+ * Too many requests by one caller in a short time: try again after `Retry-After` seconds. The instance endpoints
+ * answer it per member, network owner or instance key, so one busy bundle cannot slow its network's others.
+ */
+export class TooManyRequests extends Schema.TaggedError<TooManyRequests, { readonly brand: unique symbol }>()("TooManyRequests", { reason: Schema.String }, { httpApiStatus: 429 }) {
   readonly [ErrorReporter.ignore] = true;
 }
 

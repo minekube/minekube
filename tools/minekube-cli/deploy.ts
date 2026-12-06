@@ -21,7 +21,7 @@ import { Array, Config as EffectConfig, Console, Effect, Option, Path, Record, S
 import { Argument, Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Project from "./project.ts";
-import { localTime, managerClient, refused } from "./minekube-api.ts";
+import { localTime, managerClient, membersOf, refused } from "./minekube-api.ts";
 
 class NoVersion extends Schema.TaggedError<NoVersion, { readonly brand: unique symbol }>()("NoVersion", { reason: Schema.String }) {
   override get message() {
@@ -167,8 +167,8 @@ type Versioned = Pick<Bundle, "name" | "platform" | "version">;
 const otherVersions = Effect.fn("otherVersions")(function* (api: string, target: { readonly network: string; readonly selector: string }, bundles: ReadonlyArray<Versioned>) {
   const client = yield* managerClient(api);
   const selector = apiSelector(target.selector);
-  const query = selector === "" ? { network: target.network } : { network: target.network, selector: yield* LabelSelector.parse(selector) };
-  const instances = yield* refused(client.admin.instances({ query }));
+  const query = selector === "" ? {} : { selector: yield* LabelSelector.parse(selector) };
+  const instances = yield* Effect.map(refused(client.instances.list({ params: { network: target.network }, query })), membersOf);
   return Array.flatMap(instances, (instance) => {
     const platform = instance.labels[platformLabel];
     const running = instance.labels[versionLabel];

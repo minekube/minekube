@@ -1,7 +1,9 @@
 import * as LabelSelector from "@minekube/network/LabelSelector";
 import { Operators, TrustRule } from "@minekube/network/Registry";
 import { defaults, devAddresses, apiStage } from "@minekube/vite/DevSlot";
-import { BadRequest, Forbidden, NotFound, MinekubeApi, Unauthorized } from "@minekube/network/MinekubeApi";
+import { BadRequest, Forbidden, NotFound, MinekubeApi, TooManyRequests, Unauthorized } from "@minekube/network/MinekubeApi";
+import { Conflict, type InstanceRecord, Occupied, OverQuota, Unsupported } from "@minekube/network/Instances";
+import type { Instance } from "@minekube/network/Registry";
 import { Array, Config, Console, DateTime, Effect, FileSystem, Option, Order, Path, Record, Redacted, Schedule, Schema, Stream, String } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { HttpClient, HttpClientRequest } from "effect/http";
@@ -52,12 +54,18 @@ export const managerClient = (api: string) =>
       transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(token)),
     }));
 
-const isRefusal = Schema.is(Schema.Union([BadRequest, Unauthorized, Forbidden, NotFound]));
-const statuses = { BadRequest: 400, Unauthorized: 401, Forbidden: 403, NotFound: 404 } as const;
+// The client decoded each refusal by its tag (the older plain-text ones by their status): two may share a status, as
+// `Forbidden` and `OverQuota` do, so the status follows from the tag, never the other way round.
+const isRefusal = Schema.is(Schema.Union([BadRequest, Unauthorized, Forbidden, NotFound, TooManyRequests, Conflict, Occupied, OverQuota, Unsupported]));
+const statuses = { BadRequest: 400, Unauthorized: 401, Forbidden: 403, NotFound: 404, TooManyRequests: 429, Conflict: 409, Occupied: 423, OverQuota: 403, Unsupported: 422 } as const;
 
 /** Why the API refused, with its status. */
 export const refused = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.mapError(effect, (error) => (isRefusal(error) ? ApiRefused.make({ status: statuses[error._tag], reason: error.reason }) : error));
+
+/** The servers of a network's instances, those that joined by themselves and the members of managed ones. */
+export const membersOf = (records: ReadonlyArray<InstanceRecord>): ReadonlyArray<Instance> =>
+  Array.flatMap(records, (record) => (record.member === undefined ? [] : [record.member]));
 
 /** A selector given on the command line, read here so a typo fails before the API is asked. */
 export const selectorOf = (selector: Option.Option<string>) =>
@@ -83,13 +91,13 @@ const removeInstance = Command.make("remove", {
     if (!/^[0-9a-f]+$/u.test(id)) return yield* ApiRefused.make({ status: 400, reason: `${id === "" ? "An empty id" : id} names no instance: give its id, or its start as mk instances shows it` });
     const client = yield* managerClient(api);
     // A prefix names the one instance of the network whose id starts with it.
-    const listed = /^[0-9a-f]{64}$/u.test(id) ? [{ id }] : yield* refused(client.admin.instances({ query: { network } }));
+    const listed = /^[0-9a-f]{64}$/u.test(id) ? [{ id }] : yield* Effect.map(refused(client.instances.list({ params: { network }, query: {} })), membersOf);
     const matching = Array.filter(Array.map(listed, (instance) => instance.id), String.startsWith(id));
     const [only, ...others] = matching;
     if (only === undefined || others.length > 0) {
       return yield* ApiRefused.make({ status: 404, reason: only === undefined ? `No instance of ${network} starts with ${id}` : `${id} names ${matching.length} instances of ${network}: give more of the id` });
     }
-    const removal = yield* refused(client.admin.remove({ query: { network, id: only } }));
+    const removal = yield* refused(client.instances.delete({ params: { network, ref: only }, query: {} }));
     yield* Console.log(`${String.slice(only, 0, 12)} is out of ${network} and waits for a network again. Backends that cache ${network}'s key set, as jose's createRemoteJWKSet does for 10 minutes, accept its tokens until they read it again`);
     if (removal.rule !== undefined) {
       // Its environment gives it a new token, and the rule lets it in again.
@@ -109,18 +117,23 @@ export const instancesCommand = Command.make("instances", {
   api: apiFlag,
 }, ({ network, selector, api }) =>
   Effect.gen(function* () {
-    const selected = yield* selectorOf(selector);
-    const query = { network, ...selected };
-    const instances = yield* refused(Effect.flatMap(managerClient(api), (client) => client.admin.instances({ query })));
-    if (instances.length === 0) return yield* Console.log(`No instances in ${network}${selector._tag === "Some" ? ` match ${selector.value}` : ""}`);
-    for (const instance of instances) {
-      const load = `${instance.load.players}/${instance.load.maxPlayers === 0 ? "-" : instance.load.maxPlayers}`;
-      const labels = Array.join(Array.sort(Array.map(Record.toEntries(instance.labels), ([key, value]) => `${key}=${value}`), Order.String), ",");
-      yield* Console.log(`${String.slice(instance.id, 0, 12)}  ${instance.online ? "online " : "offline"}  ${String.padEnd(load, 7)}  ${labels}`);
+    const query = yield* selectorOf(selector);
+    const records = yield* refused(Effect.flatMap(managerClient(api), (client) => client.instances.list({ params: { network }, query })));
+    if (records.length === 0) return yield* Console.log(`No instances in ${network}${selector._tag === "Some" ? ` match ${selector.value}` : ""}`);
+    for (const record of records) {
+      const instance = record.member;
+      const load = instance === undefined ? "-" : `${instance.load.players}/${instance.load.maxPlayers === 0 ? "-" : instance.load.maxPlayers}`;
+      const shown = instance?.labels ?? (record._tag === "Managed" ? record.labels : {});
+      const labels = Array.join(Array.sort(Array.map(Record.toEntries(shown), ([key, value]) => `${key}=${value}`), Order.String), ",");
+      // A managed instance by its name and phase, one that joined by itself by its key id and whether it is online.
+      const [name, state] = record._tag === "Managed"
+        ? [record.name, record.reason === undefined ? record.phase : `${record.phase}:${record.reason}`]
+        : [String.slice(record.member.id, 0, 12), record.member.online ? "online" : "offline"];
+      yield* Console.log(`${String.padEnd(name, 12)}  ${String.padEnd(state, 9)}  ${String.padEnd(load, 7)}  ${labels}`);
     }
   })
 ).pipe(
-  Command.withDescription("List a network's instances, with their labels, players and whether they are online. As the owner of the network (mk login), or an admin: MINEKUBE_API_TOKEN, a token of the API's issuer; at the local API mk is the admin."),
+  Command.withDescription("List a network's instances: managed ones by name with their phase, servers that joined by themselves by key id and whether they are online, each with players and labels. As the owner of the network (mk login), or an admin: MINEKUBE_API_TOKEN, a token of the API's issuer; at the local API mk is the admin."),
   Command.withSubcommands([removeInstance]),
 );
 

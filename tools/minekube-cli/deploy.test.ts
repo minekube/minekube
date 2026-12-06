@@ -10,7 +10,7 @@ import { Hex } from "effect/encoding";
 import { SecureRandom, Signature } from "effect/crypto";
 import { FetchHttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { localApi, managerClient } from "./minekube-api.ts";
+import { localApi, managerClient, membersOf } from "./minekube-api.ts";
 
 const cli = `${import.meta.dir}/cli.ts`;
 
@@ -123,7 +123,7 @@ const instanceOn = (apiUrl: string, api: Context["api"], network: string, versio
       _tag: "Hello", labels: {}, platform: "velocity", version, load: { ready: true, players: 0, maxPlayers: 0 }, addrs: [],
     });
     socket.send(hello);
-    yield* api.admin.instances({ query: { network } }).pipe(
+    yield* Effect.map(api.instances.list({ params: { network }, query: {} }), membersOf).pipe(
       Effect.filterOrFail((instances) => Array.some(instances, (instance) => instance.id === id && instance.online), () => InstanceFailed.make({ reason: "Not listed yet" })),
       Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 50 }),
     );

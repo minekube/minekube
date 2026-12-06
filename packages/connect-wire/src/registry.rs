@@ -26,7 +26,7 @@ mod tests {
         assert_eq!(load.max_players, 20);
         assert_eq!(relay, None);
 
-        let instances: Instances = serde_json::from_value(serde_json::json!([{
+        let instances: InstanceList = serde_json::from_value(serde_json::json!([{
                 "id": ID, "labels": {}, "online": true, "load": {"ready": true, "players": 0, "maxPlayers": 0},
                 "relay": "http://127.0.0.1:3340/", "addrs": []
         }]))

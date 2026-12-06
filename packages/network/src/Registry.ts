@@ -145,12 +145,13 @@ export const TrustRule = Schema.Struct({
 export type TrustRule = typeof TrustRule.Type;
 
 /**
- * Who may run the API's relays (`relay`), manage its networks (`admin`) and vouch for a Minecraft player at
- * login (`login`, Minekube's login servers): tokens of an issuer, as a trust
+ * Who may run the API's relays (`relay`), manage its networks (`admin`), vouch for a Minecraft player at
+ * login (`login`, Minekube's login servers) and run managed instances for the networks that grant it (`host`, its id
+ * the token's subject): tokens of an issuer, as a trust
  * rule lets servers into a network. A deployed API gets them from its stage, e.g. the service accounts of the
  * cluster its relay runs in; locally `mk` is the issuer. No static token is ever one of them.
  */
-export const Operator = Schema.Struct({ role: Schema.Literals(["relay", "admin", "login"]), ...tokenRule }).annotate({ identifier: "Operator" });
+export const Operator = Schema.Struct({ role: Schema.Literals(["relay", "admin", "login", "host"]), ...tokenRule }).annotate({ identifier: "Operator" });
 export type Operator = typeof Operator.Type;
 
 /** `MINEKUBE_OPERATORS`, the API's operators as JSON. */
@@ -345,10 +346,10 @@ export const FromRegistry = Schema.Union([Unclaimed, Joined, Welcome, Bundles, S
 export type FromRegistry = typeof FromRegistry.Type;
 
 /** `GET /v1/select?selector=…`: the online instances of the caller's network the selector picks. */
-export const Instances = Schema.Array(Instance).annotate({ identifier: "Instances" });
+export const InstanceList = Schema.Array(Instance).annotate({ identifier: "InstanceList" });
 
 /** Everything Rust reads or writes, as roots of one JSON Schema document. */
-export const wire = [Route, Peers, Instances, RelayInfo, ClaimRequest, Claimed, JoinRequest, FromConnector, FromRegistry] as const;
+export const wire = [Route, Peers, InstanceList, RelayInfo, ClaimRequest, Claimed, JoinRequest, FromConnector, FromRegistry] as const;
 
 /** An instance proves its key with these headers: its id, the time, and its signature of [`proof`]. */
 export const proofHeaders = { id: "x-minekube-instance", at: "x-minekube-at", signature: "x-minekube-signature" } as const;

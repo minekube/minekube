@@ -6,10 +6,10 @@
  */
 import { Array, Option, Record, Schema } from "effect";
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api";
-import { asText, ForbiddenText, NotFoundText } from "./Errors.ts";
+import { Forbidden, NotFound } from "./Errors.ts";
 import * as LabelSelector from "./LabelSelector.ts";
 import { Labels } from "./LabelSelector.ts";
-import { BundleDigest, GrantableLabels, Instance, InstanceId, NetworkName, PlatformVersion } from "./Registry.ts";
+import { BundleDigest, GrantableLabels, Instance, InstanceId, NetworkName, PlatformVersion, Removal } from "./Registry.ts";
 
 /** A managed instance's name: a DNS label, at most 63 characters, so never a 64-hex `InstanceId`. */
 export const InstanceName = Schema.String.check(Schema.isPattern(/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/u)).annotate({ identifier: "InstanceName" });
@@ -221,22 +221,18 @@ export const Grant = Schema.Struct({
 }).annotate({ identifier: "Grant" });
 export type Grant = typeof Grant.Type;
 
-// Refusals, in plain text like the API's others. Each has a status of its own: the client tells text refusals apart
-// only by their status.
+// Refusals, as JSON with their tag (`{ "_tag": "OverQuota", "reason": "…" }`), unlike the API's older endpoints: two
+// of them share a status (403 for `Forbidden` and `OverQuota`, as Kubernetes refuses past a ResourceQuota), so a client
+// tells them apart by the tag, never by the status alone.
 
 /** The instance is not as the request expects: another spec, another version, being deleted. */
 export class Conflict extends Schema.TaggedError<Conflict, { readonly brand: unique symbol }>()("Conflict", { reason: Schema.String }, { httpApiStatus: 409 }) {}
 /** Players are on the instance: stopping or replacing it needs `force`. */
 export class Occupied extends Schema.TaggedError<Occupied, { readonly brand: unique symbol }>()("Occupied", { reason: Schema.String }, { httpApiStatus: 423 }) {}
 /** Past what the network's grant allows. */
-export class OverQuota extends Schema.TaggedError<OverQuota, { readonly brand: unique symbol }>()("OverQuota", { reason: Schema.String }, { httpApiStatus: 429 }) {}
+export class OverQuota extends Schema.TaggedError<OverQuota, { readonly brand: unique symbol }>()("OverQuota", { reason: Schema.String }, { httpApiStatus: 403 }) {}
 /** No host of the network serves this platform version or class. */
 export class Unsupported extends Schema.TaggedError<Unsupported, { readonly brand: unique symbol }>()("Unsupported", { reason: Schema.String }, { httpApiStatus: 422 }) {}
-
-const ConflictText = asText(Conflict);
-const OccupiedText = asText(Occupied);
-const OverQuotaText = asText(OverQuota);
-const UnsupportedText = asText(Unsupported);
 
 const at = { network: NetworkName, ref: InstanceRef };
 /** Only a managed instance's name: a key id names no instance to create or enroll. */
@@ -249,33 +245,36 @@ export class InstancesApi extends HttpApiGroup.make("instances")
     params: named,
     payload: EnsureRequest,
     success: Managed,
-    error: [ConflictText, OverQuotaText, UnsupportedText, ForbiddenText],
+    error: [Conflict, OverQuota, Unsupported, Forbidden],
   }))
   /** Long-poll: with `after`, answers once `resourceVersion` > `after`, or after `wait` seconds (at most 25). */
   .add(HttpApiEndpoint.get("get", "/v1/networks/:network/instances/:ref", {
     params: at,
     query: { after: Schema.optionalKey(IntFromString), wait: Schema.optionalKey(IntFromString.check(Schema.isBetween({ minimum: 0, maximum: 25 }))) },
     success: InstanceRecord,
-    error: [NotFoundText, ForbiddenText],
+    error: [NotFound, Forbidden],
   }))
   .add(HttpApiEndpoint.get("list", "/v1/networks/:network/instances", {
     params: { network: NetworkName },
     query: selector,
     success: Schema.Array(InstanceRecord),
-    error: ForbiddenText,
+    error: Forbidden,
   }))
   .add(HttpApiEndpoint.patch("set", "/v1/networks/:network/instances/:ref", {
     params: at,
     payload: Change,
     success: Managed,
-    error: [ConflictText, OccupiedText, OverQuotaText, UnsupportedText, NotFoundText, ForbiddenText],
+    error: [Conflict, Occupied, OverQuota, Unsupported, NotFound, Forbidden],
   }))
-  /** A name destroys the managed instance; a key id takes a joined one out of the network. */
+  /**
+   * A name destroys the managed instance; a key id takes a joined one out of the network, and answers the trust rule
+   * that let it in if that rule is still there, as it lets the server in again with its next token.
+   */
   .add(HttpApiEndpoint.delete("delete", "/v1/networks/:network/instances/:ref", {
     params: at,
     query: { ifGeneration: Schema.optionalKey(IntFromString) },
-    success: HttpApiSchema.NoContent,
-    error: [ConflictText, NotFoundText, ForbiddenText],
+    success: Removal,
+    error: [Conflict, NotFound, Forbidden],
   })) {}
 
 /** For hosts: an operator with the role `host`. */
@@ -284,13 +283,13 @@ export class HostApi extends HttpApiGroup.make("host")
     params: named,
     payload: Schema.Struct({ generation: Schema.Int }),
     success: Enrollment,
-    error: [ConflictText, ForbiddenText],
+    error: [Conflict, Forbidden],
   }))
   .add(HttpApiEndpoint.post("observe", "/v1/networks/:network/observations", {
     params: { network: NetworkName },
     payload: Schema.Array(Observed),
     success: HttpApiSchema.NoContent,
-    error: ForbiddenText,
+    error: Forbidden,
   })) {}
 
 /** Admins only in v0: which host serves which network, with limits. */
@@ -299,10 +298,10 @@ export class GrantApi extends HttpApiGroup.make("grant")
     params: { network: NetworkName, host: Schema.String },
     payload: Grant,
     success: HttpApiSchema.NoContent,
-    error: ForbiddenText,
+    error: Forbidden,
   }))
   .add(HttpApiEndpoint.delete("revoke", "/v1/networks/:network/hosts/:host", {
     params: { network: NetworkName, host: Schema.String },
     success: HttpApiSchema.NoContent,
-    error: [NotFoundText, ForbiddenText],
+    error: [NotFound, Forbidden],
   })) {}

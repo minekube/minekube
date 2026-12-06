@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { Array, Effect, Exit, Record, Schema, String } from "effect";
 import { Etag } from "effect/http";
 import { HttpApi, HttpApiBuilder, HttpApiTest } from "effect/http-api";
+import { Forbidden } from "../src/Errors.ts";
 import { InviteRequest, TrustRule } from "../src/Registry.ts";
 import {
   Assigned,
@@ -190,14 +191,14 @@ describe("the instances API", () => {
       .handle("get", () => Effect.succeed({ _tag: "Joined" as const, member }))
       .handle("list", () => Effect.succeed([]))
       .handle("set", ({ params }) => Effect.fail(params.ref === "busy" ? Occupied.make({ reason: "players" }) : Conflict.make({ reason: "version" })))
-      .handle("delete", () => Effect.void));
+      .handle("delete", ({ params }) => (params.ref === "theirs" ? Effect.fail(Forbidden.make({ reason: "another network" })) : Effect.succeed({}))));
   const client = HttpApiTest.groups(api, ["instances"]).pipe(
     // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the test's entry point.
     Effect.provide([handlers, BunServices.layer, BunHttpPlatform.layer, Etag.layer]),
   );
   const refusal = <A, E>(effect: Effect.Effect<A, E>) => Effect.map(Effect.flip(effect), (error) => (typeof error === "object" && error !== null && "_tag" in error ? error._tag : "other"));
 
-  test("tells each refusal from the others, though all are plain text", () =>
+  test("tells each refusal from the others by its tag, also two of one status (403: OverQuota and Forbidden)", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function* () {
       const instances = (yield* client).instances;
       const params = (ref: string) => ({ params: { network: "my-game", ref } });
@@ -207,8 +208,9 @@ describe("the instances API", () => {
         refusal(instances.ensure({ ...params("full"), payload: { spec } })),
         refusal(instances.ensure({ ...params("old"), payload: { spec } })),
         refusal(instances.ensure({ ...params("main"), payload: { spec } })),
+        refusal(instances.delete({ ...params("theirs"), query: {} })),
       ], { concurrency: 1 });
-      expect(refusals).toEqual(["Occupied", "Conflict", "OverQuota", "Unsupported", "Conflict"]);
+      expect(refusals).toEqual(["Occupied", "Conflict", "OverQuota", "Unsupported", "Conflict", "Forbidden"]);
       const record = yield* instances.get({ ...params(String.repeat("a", 64)), query: { after: 3, wait: 25 } });
       expect(record._tag).toBe("Joined");
       // A key id names no instance to create: refused before it is sent.

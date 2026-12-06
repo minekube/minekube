@@ -15,6 +15,7 @@ import {
   proof,
   proofHeaders,
   type Operator,
+  NetworkName,
   Operators,
   type Player,
   RelayInfo,
@@ -29,10 +30,14 @@ import {
   AccountToken,
   AdminToken,
   BadRequest,
+  Caller,
   Forbidden,
+  Host,
+  HostToken,
   LoginToken,
   Manager,
   Member,
+  MemberOrOwner,
   NetworkMember,
   NotFound,
   Refusals,
@@ -40,6 +45,7 @@ import {
   RelayToken,
   SignedByInstance,
   Signer,
+  TooManyRequests,
   Unauthorized,
 } from "@minekube/network/MinekubeApi";
 import { renamedFrom } from "alchemy/Rename";
@@ -79,6 +85,37 @@ const bundleKey = (network: string, digest: string) => `networks/${network}/bund
 
 /** The largest bundle `mk deploy` uploads. */
 const maxBundleBytes = 25 * 1024 * 1024;
+
+/** How a network's object refuses a change to its instances: a tag and the reason. */
+type Turned = { readonly _tag: "Conflict" | "Occupied" | "OverQuota" | "Unsupported" | "NotFound"; readonly reason: string };
+
+/** The API's refusal for each of the object's. */
+type RefusalOf<R extends Turned> = R extends { readonly _tag: "Conflict" } ? Wire.Conflict
+  : R extends { readonly _tag: "Occupied" } ? Wire.Occupied
+  : R extends { readonly _tag: "OverQuota" } ? Wire.OverQuota
+  : R extends { readonly _tag: "Unsupported" } ? Wire.Unsupported
+  : NotFound;
+
+/** The refusal a network's object answered, as the API sends it: the same tag, as JSON. */
+function refusal<R extends Turned>(refused: R): Effect.Effect<never, RefusalOf<R>>;
+function refusal(refused: Turned): Effect.Effect<never, Wire.Conflict | Wire.Occupied | Wire.OverQuota | Wire.Unsupported | NotFound> {
+  switch (refused._tag) {
+    case "Conflict":
+      return Effect.fail(Wire.Conflict.make({ reason: refused.reason }));
+    case "Occupied":
+      return Effect.fail(Wire.Occupied.make({ reason: refused.reason }));
+    case "OverQuota":
+      return Effect.fail(Wire.OverQuota.make({ reason: refused.reason }));
+    case "Unsupported":
+      return Effect.fail(Wire.Unsupported.make({ reason: refused.reason }));
+    case "NotFound":
+      return Effect.fail(NotFound.make({ reason: refused.reason }));
+  }
+}
+
+/** Requests to the instance endpoints one member or account may make per `throttlePeriod` seconds. */
+const throttleLimit = 100;
+const throttlePeriod = 10;
 
 /** How long a claim code is good for; a new one follows. */
 const codeLifetime = 15 * 60_000;
@@ -825,22 +862,12 @@ export class Network extends Cloudflare.DurableObject<Network>()(
       });
 
       return {
-        /** Where players typing the network's address go; `undefined` for a network without instances. */
-        route: () =>
-          Effect.gen(function* () {
-            const network = yield* storage.get<string>("name");
-            const instances = yield* all;
-            if (network === undefined || instances.length === 0) return undefined;
-            return { network, instances: Instances.entries(instances) } satisfies Route;
-          }),
-
         /**
          * Where players typing an address of `network` go: its entry (`minekube.com/entry=true`), or the managed
          * instance `instance` for its own hostname. A managed instance's member is among them only once the instance
          * is `Ready`. With `wake`, for a login that found no instance to go to, the first stopped matching instance
          * that wakes on route wakes, within the grant, and the route says `starting` while one is on its way, until it
-         * is `Ready`. `undefined` for a network without members or managed instances. New: the Worker calls it one
-         * deploy later (`apps/api/AGENTS.md`).
+         * is `Ready`. `undefined` for a network without members or managed instances.
          */
         routeFor: (network: string, wake: boolean, instance?: string) =>
           Effect.gen(function* () {
@@ -858,13 +885,9 @@ export class Network extends Cloudflare.DurableObject<Network>()(
 
         select: (selector: LabelSelector.LabelSelector) => Effect.map(all, (instances) => Instances.select(instances, selector)),
 
-        /** Every instance, online or not, for `mk instances`. */
-        instances: (selector: LabelSelector.LabelSelector) =>
-          Effect.map(all, (instances) => Array.filter(instances, (instance) => LabelSelector.matches(selector)(instance.labels))),
-
         /**
          * Creates the managed instance `name` of `network`, or answers it as it is if it has this spec (`Managed.ensure`),
-         * and tells its host. New: the Worker calls it one deploy later (`apps/api/AGENTS.md`).
+         * and tells its host.
          */
         ensure: (network: string, name: string, request: Wire.EnsureRequest) =>
           Effect.gen(function* () {
@@ -886,8 +909,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
 
         /**
          * The instance `ref` names (a managed one by name, a member by key id) as the API shows it. With `after`, once
-         * the managed instance's `resourceVersion` is past it, or after `wait` seconds (at most 25). New: the Worker
-         * calls it one deploy later (`apps/api/AGENTS.md`).
+         * the managed instance's `resourceVersion` is past it, or after `wait` seconds (at most 25).
          */
         get: (ref: string, after?: number, wait?: number) =>
           Effect.gen(function* () {
@@ -906,7 +928,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
 
         /**
          * The network's instances `selector` picks, both kinds: the managed ones by their labels and name, and the
-         * members that are no managed instance's. New: the Worker calls it one deploy later (`apps/api/AGENTS.md`).
+         * members that are no managed instance's.
          */
         list: (selector: LabelSelector.LabelSelector) =>
           Effect.gen(function* () {
@@ -926,8 +948,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         /**
          * Changes the managed instance `ref` names (`Managed.set`): a new generation lets its key go, which the Worker
          * then has the directory let go (`retired`); new labels reach its member at once. A key id is refused: a joined
-         * instance has nothing to set, and a managed one is changed by its name. New: the Worker calls it one deploy
-         * later (`apps/api/AGENTS.md`).
+         * instance has nothing to set, and a managed one is changed by its name.
          */
         set: (ref: string, change: Wire.Change) =>
           Effect.gen(function* () {
@@ -958,7 +979,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
          * Deletes the managed instance `ref` names (only at generation `ifGeneration`, if given): its key goes at once,
          * which the Worker then has the directory let go (`retired`), and its host gets it `Gone`. A joined member's key
          * id takes it out of the network, as `remove` does; the key of a managed instance is refused, as that instance
-         * is deleted by its name. New: the Worker calls it one deploy later (`apps/api/AGENTS.md`).
+         * is deleted by its name.
          */
         destroy: (ref: string, ifGeneration?: number) =>
           Effect.gen(function* () {
@@ -986,8 +1007,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
           }),
 
         /**
-         * Lets the host `host` run instances for the network within `grant`, in place of an earlier grant to it. New:
-         * the Worker calls it one deploy later (`apps/api/AGENTS.md`).
+         * Lets the host `host` run instances for the network within `grant`, in place of an earlier grant to it.
          */
         grant: (host: string, grant: Wire.Grant) =>
           Effect.gen(function* () {
@@ -997,7 +1017,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
 
         /**
          * Takes the grant of `host` away and closes its socket; whether there was one. Its instances stay assigned to
-         * it, and nothing new starts until a host is granted again. New: the Worker calls it one deploy later.
+         * it, and nothing new starts until a host is granted again.
          */
         revoke: (host: string) =>
           Effect.gen(function* () {
@@ -1050,20 +1070,6 @@ export class Network extends Cloudflare.DurableObject<Network>()(
               yield* offer(socket, assignments);
             }
             return admission;
-          }),
-
-        /**
-         * Takes the key `id` out as its owner removes it: no member, out of the key set, its channel closed. Answers
-         * the admission it was a member by, and the trust rule that let it in if that rule is still there, which lets
-         * it in again.
-         */
-        remove: (id: string, reason: string) =>
-          Effect.gen(function* () {
-            const member = yield* storage.get<Membership.Membership>(`membership:${id}`);
-            if (member === undefined) return { _tag: "NotMember" as const };
-            yield* remove(id, member.epoch, reason);
-            const rule = member.rule === undefined ? undefined : yield* storage.get<TrustRule>(`trust:${member.rule}`);
-            return { _tag: "Removed" as const, epoch: member.epoch, ...(rule === undefined ? {} : { rule }) };
           }),
 
         /**
@@ -1499,11 +1505,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const directory = () => directories.getByName("directory");
     const networks = yield* Network;
     const bundles = yield* Cloudflare.R2.ReadWriteBucket(BundleBucket);
+    // Requests to the instance endpoints per caller (`throttled`); locally too, as workerd runs the binding.
+    const throttle = yield* Cloudflare.RateLimit("InstanceRequests", { namespaceId: 4776, simple: { limit: throttleLimit, period: throttlePeriod } });
     const accountStores = yield* AccountStore;
     const accounts = () => accountStores.getByName("accounts");
     // Who runs relays and manages networks: issuers of short-lived tokens, never a static one. Without any, only
     // instances and the issuer routes answer.
     const operators = yield* Config.schema(Schema.fromJsonString(Operators), "MINEKUBE_OPERATORS").pipe(Config.withDefault([]));
+    const hostOperators = Array.filter(operators, (operator) => operator.role === "host");
     const domain = yield* Config.String("MINEKUBE_NETWORK_DOMAIN").pipe(Config.withDefault("localhost"));
     // Where players get a login code, such as Minekube's hub; an API without login servers names none.
     const loginHub = yield* Config.option(Config.String("MINEKUBE_LOGIN_HUB"));
@@ -1533,35 +1542,78 @@ export default class Api extends Cloudflare.Worker<Api>()(
         );
     };
 
+    /** The instance that signed the request, as a member of the network it is in, or why it is none. */
+    const member = Effect.gen(function* () {
+      const id = yield* signer;
+      const { network, epoch, leaving, relays } = yield* inRuntime(directory().locate(id));
+      if (leaving.length > 0) yield* inRuntime(settled(id, leaving));
+      if (network === undefined) return yield* Forbidden.make({ reason: "This instance belongs to no network yet" });
+      // The network decides: the directory may point the key there by an admission it let go meanwhile.
+      if (!(yield* inRuntime(networks.getByName(network).member(id, epoch)))) {
+        return yield* Forbidden.make({ reason: `This instance is no longer in ${network}` });
+      }
+      return { id, network, relays };
+    });
+
+    /** Who manages networks by a bearer token: an account by its access token (`mka_`), else an admin. */
+    const manager = (credential: string): Effect.Effect<{ readonly _tag: "Admin" } | { readonly _tag: "Owner"; readonly player: Player }, Unauthorized> =>
+      String.startsWith(credential, "mka_")
+        ? Effect.gen(function* () {
+          const account = yield* inRuntime(accounts().authenticate(credential));
+          if (account === undefined) return yield* Unauthorized.make({ reason: "Not signed in, or the access token ran out. Run mk login" });
+          return { _tag: "Owner" as const, player: account.player };
+        })
+        : operator("admin", "Admins only")(Effect.succeed({ _tag: "Admin" as const }), { credential: Redacted.make(credential) });
+
+    /**
+     * Counts a request of `caller` against its limit (`InstanceRequests`, per caller and stage), refused with 429 past
+     * it. The limit holds per Cloudflare location, which is enough to keep one caller from crowding out the others.
+     */
+    const throttled = (caller: string) =>
+      inRuntime(throttle.limit({ key: `${domain} ${caller}` })).pipe(
+        // A limiter that fails lets the request through: it guards the network's object, it never decides access.
+        Effect.orElseSucceed(() => ({ success: true })),
+        Effect.flatMap(({ success }) => (success ? Effect.void : Effect.fail(TooManyRequests.make({ reason: `Too many requests; try again in ${throttlePeriod} seconds` })))),
+      );
+
+    /** The host whose token an operator with the role `host` covers: the token's subject. */
+    const hostOf = (token: string) =>
+      Identity.trusted(token, hostOperators).pipe(
+        Effect.mapBoth({ onSuccess: ({ subject }) => subject, onFailure: ({ reason }) => Unauthorized.make({ reason: `Hosts only: ${reason}` }) }),
+      );
+
     const middleware = Layer.mergeAll(
       Layer.succeed(SignedByInstance, {
         proof: (httpEffect) => Effect.flatMap(signer, (id) => Effect.provideService(httpEffect, Signer, { id })),
       }),
       Layer.succeed(NetworkMember, {
-        proof: (httpEffect) =>
-          Effect.gen(function* () {
-            const id = yield* signer;
-            const { network, epoch, leaving, relays } = yield* inRuntime(directory().locate(id));
-            if (leaving.length > 0) yield* inRuntime(settled(id, leaving));
-            if (network === undefined) return yield* Forbidden.make({ reason: "This instance belongs to no network yet" });
-            // The network decides: the directory may point the key there by an admission it let go meanwhile.
-            if (!(yield* inRuntime(networks.getByName(network).member(id, epoch)))) {
-              return yield* Forbidden.make({ reason: `This instance is no longer in ${network}` });
+        proof: (httpEffect) => Effect.provideServiceEffect(httpEffect, Member, member),
+      }),
+      // One middleware for both kinds of caller, which tells them apart by the credential the request shows: a
+      // signature makes it a member, a bearer token an owner or admin. Admins are not counted against a limit.
+      Layer.succeed(MemberOrOwner, (httpEffect) =>
+        Effect.gen(function* () {
+          const request = yield* HttpServerRequest.HttpServerRequest;
+          const bearer = Option.getOrUndefined(Option.map(String.match(request.headers.authorization ?? "", /^Bearer (.+)$/iu), (match) => match[1] ?? ""));
+          if (bearer === undefined) {
+            if (request.headers[proofHeaders.signature] === undefined) {
+              return yield* Unauthorized.make({ reason: "Sign the request with the instance key, or show a token: mk login, or an admin's" });
             }
-            return yield* Effect.provideService(httpEffect, Member, { id, network, relays });
-          }),
+            const found = yield* member;
+            yield* throttled(`member ${found.id}`);
+            return yield* Effect.provideService(httpEffect, Caller, { _tag: "Member", id: found.id, network: found.network });
+          }
+          const managing = yield* manager(bearer);
+          if (managing._tag === "Owner") yield* throttled(`account ${managing.player.id}`);
+          return yield* Effect.provideService(httpEffect, Caller, managing);
+        })),
+      Layer.succeed(HostToken, {
+        bearer: (httpEffect, { credential }) => Effect.provideServiceEffect(httpEffect, Host, Effect.map(hostOf(Redacted.value(credential)), (id) => ({ id }))),
       }),
       Layer.succeed(RelayToken, { bearer: operator("relay", "Relays only") }),
       Layer.succeed(AdminToken, {
         // An account's access token says what it is by its prefix; anything else must be an admin's token.
-        bearer: (httpEffect, { credential }) =>
-          String.startsWith(Redacted.value(credential), "mka_")
-            ? Effect.gen(function* () {
-              const account = yield* inRuntime(accounts().authenticate(Redacted.value(credential)));
-              if (account === undefined) return yield* Unauthorized.make({ reason: "Not signed in, or the access token ran out. Run mk login" });
-              return yield* Effect.provideService(httpEffect, Manager, { _tag: "Owner", player: account.player });
-            })
-            : operator("admin", "Admins only")(Effect.provideService(httpEffect, Manager, { _tag: "Admin" }), { credential }),
+        bearer: (httpEffect, { credential }) => Effect.provideServiceEffect(httpEffect, Manager, manager(Redacted.value(credential))),
       }),
       Layer.succeed(LoginToken, { bearer: operator("login", "Login servers only") }),
       Layer.succeed(AccountToken, {
@@ -1644,8 +1696,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
         .handle("route", ({ query }) =>
           Effect.gen(function* () {
             const host = String.toLowerCase(query.host);
-            const network = Instances.networkOf(host, domain, query.default);
-            const answer = network === undefined ? undefined : yield* networks.getByName(network).route();
+            const target = Instances.routeOf(host, domain, query.default);
+            const answer = target === undefined ? undefined : yield* networks.getByName(target.network).routeFor(target.network, query.wake === true, target.instance);
             if (answer === undefined) return yield* NotFound.make({ reason: `No network for ${host}` });
             return answer;
           }))
@@ -1735,16 +1787,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
             if (entered._tag !== "Entered") return yield* notEntered(payload.network, entered);
             return { id: payload.id, network: payload.network };
           }))
-        .handle("instances", ({ query }) => Effect.andThen(manage(query.network), networks.getByName(query.network).instances(query.selector ?? {})))
-        .handle("remove", ({ query }) =>
-          Effect.gen(function* () {
-            yield* manage(query.network);
-            // The network lets it go; the directory follows, now or when the key next connects.
-            const removed = yield* networks.getByName(query.network).remove(query.id, "Removed from the network");
-            if (removed._tag === "NotMember") return yield* NotFound.make({ reason: `${query.id} is not in ${query.network}` });
-            yield* release(query.id, query.network, removed.epoch);
-            return removed.rule === undefined ? {} : { rule: removed.rule };
-          }))
         .handle("trust", ({ payload }) =>
           Effect.gen(function* () {
             yield* manage(payload.network);
@@ -1830,6 +1872,74 @@ export default class Api extends Cloudflare.Worker<Api>()(
             return yield* found(query.network, params.revision, lookup);
           })));
 
+    /**
+     * Lets the request's caller at the instances of `network`: an admin anywhere, an account at the networks it owns,
+     * and an instance at its own network's.
+     */
+    const allowed = Effect.fn(function* (network: string) {
+      const caller = yield* Caller;
+      if (caller._tag === "Member" && caller.network !== network) return yield* Forbidden.make({ reason: `This instance is in ${caller.network}, not ${network}` });
+      if (caller._tag === "Owner") {
+        const owner = yield* networks.getByName(network).owner();
+        if (owner?.id !== caller.player.id) return yield* Forbidden.make({ reason: `${caller.player.name} does not own ${network}` });
+      }
+      return caller;
+    });
+
+    const instances = HttpApiBuilder.group(MinekubeApi, "instances", (handlers) =>
+      handlers
+        .handle("ensure", ({ params, payload }) =>
+          Effect.gen(function* () {
+            yield* allowed(params.network);
+            const ensured = yield* networks.getByName(params.network).ensure(params.network, params.ref, payload);
+            return ensured._tag === "Created" || ensured._tag === "Unchanged" ? ensured.record : yield* refusal(ensured);
+          }))
+        .handle("get", ({ params, query }) =>
+          Effect.gen(function* () {
+            yield* allowed(params.network);
+            const found = yield* networks.getByName(params.network).get(params.ref, query.after, query.wait);
+            if (found._tag === "NotFound") return yield* NotFound.make({ reason: `${params.network} has no instance ${params.ref}` });
+            return found.record;
+          }))
+        .handle("list", ({ params, query }) => Effect.andThen(allowed(params.network), networks.getByName(params.network).list(query.selector ?? {})))
+        .handle("set", ({ params, payload }) =>
+          Effect.gen(function* () {
+            yield* allowed(params.network);
+            const updated = yield* networks.getByName(params.network).set(params.ref, payload);
+            if (updated._tag !== "Set") return yield* refusal(updated);
+            // A new generation let the old key go: the directory follows, now or when the key next connects.
+            if (updated.retired !== undefined) yield* release(updated.retired.id, params.network, updated.retired.epoch);
+            return updated.record;
+          }))
+        .handle("delete", ({ params, query }) =>
+          Effect.gen(function* () {
+            const caller = yield* allowed(params.network);
+            // A member manages the network's managed instances; which servers join by themselves is its owner's.
+            if (caller._tag === "Member" && /^[0-9a-f]{64}$/u.test(params.ref)) {
+              return yield* Forbidden.make({ reason: "Only the network's owner or an admin takes a server that joined by itself out" });
+            }
+            const removed = yield* networks.getByName(params.network).destroy(params.ref, query.ifGeneration);
+            if (removed._tag !== "Deleted" && removed._tag !== "Removed") return yield* refusal(removed);
+            // The network let the key go; the directory follows, now or when the key next connects.
+            if (removed.retired !== undefined) yield* release(removed.retired.id, params.network, removed.retired.epoch);
+            return removed._tag === "Removed" && removed.rule !== undefined ? { rule: removed.rule } : {};
+          })));
+
+    /** Admins only in v0: which host runs a network's managed instances. */
+    const admins = Effect.flatMap(Manager, (manager) =>
+      manager._tag === "Admin" ? Effect.void : Effect.fail(Forbidden.make({ reason: "Only admins grant hosts" })));
+
+    const grants = HttpApiBuilder.group(MinekubeApi, "grant", (handlers) =>
+      handlers
+        .handle("grant", ({ params, payload }) => Effect.andThen(admins, networks.getByName(params.network).grant(params.host, payload)))
+        .handle("revoke", ({ params }) =>
+          Effect.gen(function* () {
+            yield* admins;
+            if (!(yield* networks.getByName(params.network).revoke(params.host))) {
+              return yield* NotFound.make({ reason: `${params.network} grants ${params.host} nothing` });
+            }
+          })));
+
     const issuer = HttpApiBuilder.group(MinekubeApi, "issuer", (handlers) =>
       handlers
         // The issuer is the origin the caller reached the API at.
@@ -1893,9 +2003,28 @@ export default class Api extends Cloudflare.Worker<Api>()(
         return yield* directory().fetch(waiting);
       }));
 
+    /**
+     * A host's socket to a network that grants it (`Network.fetch`), with a token an operator with the role `host`
+     * covers: the network's managed instances the host runs, and each change of them.
+     */
+    const hostSocket = HttpRouter.add("GET", "/v1/networks/:network/host", (request) =>
+      Effect.gen(function* () {
+        const upgrade = request.headers.upgrade;
+        if (upgrade === undefined || String.toLowerCase(upgrade) !== "websocket") return text(426, "Expected a WebSocket");
+        const { network } = yield* HttpRouter.params;
+        if (network === undefined || !Schema.is(NetworkName)(network)) return text(404, "Not found");
+        const bearer = Option.getOrUndefined(Option.map(String.match(request.headers.authorization ?? "", /^Bearer (.+)$/iu), (match) => match[1] ?? ""));
+        if (bearer === undefined) return text(401, "Hosts only: show a token an operator with the role host covers");
+        const host = yield* Effect.result(hostOf(bearer));
+        if (host._tag === "Failure") return text(401, host.failure.reason);
+        const { [hostHeader]: _, ...headers } = request.headers;
+        return yield* networks.getByName(network).fetch(request.modify({ headers: { ...headers, [hostHeader]: host.success, [networkHeader]: network } }));
+      }));
+
     const routes = yield* HttpApiBuilder.layer(MinekubeApi).pipe(
       Layer.merge(connect),
-      Layer.provide([instance, join, relay, admin, issuer, login, session, account]),
+      Layer.merge(hostSocket),
+      Layer.provide([instance, join, relay, admin, instances, grants, issuer, login, session, account]),
       Layer.provide(middleware),
       Layer.provide([Etag.layer, platform, Path.layer]),
       HttpRouter.toHttpEffect,
@@ -1904,6 +2033,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
     return {
       // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- Alchemy's MainRpc index signature types every member's error as `any`; this one fails with HttpServerError.
       fetch: routes.pipe(
+        // A caller past its limit learns when to ask again.
+        Effect.map((response) => (response.status === 429 ? HttpServerResponse.setHeader(response, "retry-after", `${throttlePeriod}`) : response)),
         // Plain text for paths the API does not serve, as for every other refusal.
         Effect.catchReason("HttpServerError", "RouteNotFound", (_, error) =>
           Effect.succeed(
@@ -1914,5 +2045,5 @@ export default class Api extends Cloudflare.Worker<Api>()(
       ),
     };
   // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the Worker's entry point, where its bucket binding is provided.
-  }).pipe(Effect.provide(Cloudflare.R2.ReadWriteBucketBinding)),
+  }).pipe(Effect.provide([Cloudflare.R2.ReadWriteBucketBinding, Cloudflare.RateLimitBinding])),
 ) {}

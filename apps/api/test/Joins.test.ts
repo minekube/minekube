@@ -212,6 +212,24 @@ const world = (seed: number) => {
       if (member !== undefined) yield* joins.release(id, name, member);
     });
 
+  /**
+   * The owner deletes the instance `id` of `name` by its key id (`DELETE …/instances/:ref`): the network refuses the key
+   * of a managed instance, which goes by its name, else takes the key out; then the directory lets it go.
+   */
+  const removeById = (name: string, id: string) =>
+    Effect.gen(function* () {
+      const result = yield* step(`delete ${id}`, () => {
+        const seat = seatOf(name, id);
+        if (seat.member === undefined) return { _tag: "NotFound" as const };
+        const bound = seat.member.instance === undefined ? undefined : slots.get(`${name} ${seat.member.instance.name}`);
+        if (Managed.live(bound) && bound.member?.id === id) return { _tag: "Conflict" as const };
+        takeOut(name, id, seat);
+        return { _tag: "Removed" as const, epoch: seat.member.epoch };
+      });
+      if (result._tag === "Removed") yield* joins.release(id, name, result.epoch);
+      return result._tag;
+    });
+
   /** The trust rule for `subject` in `name` goes, and the keys it let in with it, as `mk trust remove`. */
   const distrust = (name: string, subject: string, id = "server") =>
     Effect.gen(function* () {
@@ -336,6 +354,7 @@ const world = (seed: number) => {
     invite,
     joinWithInvite,
     remove,
+    removeById,
     distrust,
     connect,
     ensure,
@@ -627,6 +646,44 @@ describe("enrollments", () => {
         const changed = Managed.live(stored) && (stored.generation > 1 || stored.desired === "Gone");
         // Once the change happened, the key is out, whichever came first.
         if (changed) expect(`${seed}: ${memberOf(w, "alpha", "k1")}`).toBe(`${seed}: false`);
+      }
+    })));
+
+  it("let a removal by key id take out a server that joined by itself, never a managed instance's key, whatever interleaves or fails", () =>
+    run(Effect.gen(function* () {
+      for (const seed of seeds) {
+        const w = world(seed);
+        w.ensure("alpha", "round");
+        const token = yield* w.enroll("alpha", "round");
+        expect((yield* w.joinWithToken("alpha", "round", token, "k1"))._tag).toBe("Entered");
+        w.invite("alpha", "hub");
+        expect((yield* w.joinWithInvite("alpha", "hub", "k2"))._tag).toBe("Entered");
+        w.crashing(seed % 3 === 0 ? 0 : 15);
+        const byId: { k1?: string } = {};
+        yield* together([
+          Effect.map(w.removeById("alpha", "k1"), (result) => void (byId.k1 = result)),
+          w.removeById("alpha", "k2"),
+          seed % 2 === 0 ? w.replace("alpha", "round") : w.destroy("alpha", "round"),
+          w.connect("k1"),
+          w.connect("k2"),
+        ]);
+        w.crashing(0);
+        for (const id of ["k1", "k2"]) {
+          yield* repaired(w, id);
+          consistent(w, seed, id);
+        }
+        // The server that joined by itself is out once the owner's removal went through, a second one if the first crashed.
+        const again = yield* w.removeById("alpha", "k2");
+        expect(`${seed}: ${again === "NotFound" || (again === "Removed" && seed % 3 !== 0)}`).toBe(`${seed}: true`);
+        yield* repaired(w, "k2");
+        consistent(w, seed, "k2");
+        expect(`${seed}: ${memberOf(w, "alpha", "k2")}`).toBe(`${seed}: false`);
+        // The managed instance's key went only with its instance's change, never by its id.
+        expect(`${seed}: ${byId.k1}`).not.toBe(`${seed}: Removed`);
+        const stored = w.slots.get("alpha round");
+        const changed = !Managed.live(stored) || stored.generation > 1 || stored.desired === "Gone";
+        // It is in exactly while it is the instance's key, which only a change that did not crash ended.
+        expect(`${seed}: ${memberOf(w, "alpha", "k1")} ${slot(w)?.member?.id === "k1"}`).toBe(`${seed}: ${!changed} ${!changed}`);
       }
     })));
 

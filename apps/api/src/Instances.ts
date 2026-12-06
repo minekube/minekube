@@ -80,20 +80,31 @@ export const select: {
 /** Where players who type the network's address go: online instances labeled `minekube.com/entry=true`. */
 export const entries = (instances: ReadonlyArray<Instance>): Instance[] => select(instances, { matchLabels: { [entryLabel]: "true" } });
 
+const isLabel = (text: string) => /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/.test(text);
+
+/** Where a typed host leads: a network, and a managed instance of it for the instance's own hostname. */
+export interface Target {
+  readonly network: string;
+  readonly instance?: string;
+}
+
 /**
- * The network a typed host names: `<network>.<domain>`, or `fallback` (a relay's `--default-network`) for
- * hosts under no network, such as `localhost` or an IP in development.
+ * Where a typed host leads: `<network>.<domain>` to the network's entry, `<instance>.<network>.<domain>` to that
+ * managed instance of the network, and any other host to `fallback` (a relay's `--default-network`), such as
+ * `localhost` or an IP in development.
  */
-export const networkOf: {
-  (domain: string, fallback: string | undefined): (host: string) => string | undefined;
-  (host: string, domain: string, fallback: string | undefined): string | undefined;
-} = dual(3, (host: string, domain: string, fallback: string | undefined): string | undefined => {
+export const routeOf: {
+  (domain: string, fallback: string | undefined): (host: string) => Target | undefined;
+  (host: string, domain: string, fallback: string | undefined): Target | undefined;
+} = dual(3, (host: string, domain: string, fallback: string | undefined): Target | undefined => {
   const suffix = `.${domain}`;
   if (String.endsWith(host, suffix)) {
-    const name = String.slice(host, 0, -suffix.length);
-    if (/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/.test(name)) return name;
+    const labels = String.split(String.slice(host, 0, -suffix.length), ".");
+    const [first, second, ...rest] = labels;
+    if (first !== undefined && second === undefined && isLabel(first)) return { network: first };
+    if (first !== undefined && second !== undefined && rest.length === 0 && isLabel(first) && isLabel(second)) return { network: second, instance: first };
   }
-  return fallback;
+  return fallback === undefined ? undefined : { network: fallback };
 });
 
 /**

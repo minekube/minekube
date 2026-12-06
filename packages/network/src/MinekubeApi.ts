@@ -10,9 +10,10 @@
  * signed-in account shows its session's access token, which runs out within the hour.
  * A refusal is its status and the reason in plain text, which the connector and relay print as they get it.
  */
-import { Context, Schema } from "effect";
+import { Context, Schema, SchemaTransformation } from "effect";
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchema, HttpApiSecurity } from "effect/http-api";
-import { BadRequestText, ForbiddenText, NotFoundText, UnauthorizedText } from "./Errors.ts";
+import { BadRequestText, Forbidden, ForbiddenText, NotFoundText, TooManyRequests, UnauthorizedText } from "./Errors.ts";
+import { GrantApi, InstancesApi } from "./Instances.ts";
 import * as LabelSelector from "./LabelSelector.ts";
 import {
   Admission,
@@ -20,8 +21,7 @@ import {
   BundleDigest,
   ClaimRequest,
   Claimed,
-  InstanceId,
-  Instances,
+  InstanceList,
   Invite,
   InviteRequest,
   JoinRequest,
@@ -39,7 +39,6 @@ import {
   type RelayInfo,
   RelayInfo as RelayInfoSchema,
   RefreshRequest,
-  Removal,
   Revision,
   RevisionRef,
   Revisions,
@@ -51,7 +50,19 @@ import {
   TrustRules,
 } from "./Registry.ts";
 
-export { asText, BadRequest, BadRequestText, Forbidden, ForbiddenText, NotFound, NotFoundText, type Refusal, Unauthorized, UnauthorizedText } from "./Errors.ts";
+export {
+  asText,
+  BadRequest,
+  BadRequestText,
+  Forbidden,
+  ForbiddenText,
+  NotFound,
+  NotFoundText,
+  type Refusal,
+  TooManyRequests,
+  Unauthorized,
+  UnauthorizedText,
+} from "./Errors.ts";
 
 /** The instance whose key signed the request. */
 export class Signer extends Context.Service<Signer, { readonly id: string }>()("@minekube/network/MinekubeApi/Signer") {}
@@ -109,6 +120,37 @@ export class LoginToken extends HttpApiMiddleware.Service<LoginToken>()("LoginTo
 /** The signed-in account of a request, and its session. */
 export class Account extends Context.Service<Account, { readonly player: Player; readonly session: string }>()("@minekube/network/MinekubeApi/Account") {}
 
+/**
+ * Who asks for a network's instances: an admin, an account (which `allowed` checks owns the network), or an instance
+ * of a network, by its signature (which may ask only for its own network's).
+ */
+export class Caller extends Context.Service<
+  Caller,
+  | { readonly _tag: "Admin" }
+  | { readonly _tag: "Owner"; readonly player: Player }
+  | { readonly _tag: "Member"; readonly id: string; readonly network: string }
+>()("@minekube/network/MinekubeApi/Caller") {}
+
+/**
+ * The instance endpoints: an instance signed by its key (`proofHeaders`), as a member of the network it asks about (a
+ * bundle, through its connector), or `mk` with a bearer token, as an admin or the network's owner. 401 without either,
+ * 403 (JSON, `Forbidden`) for another network, 429 (`TooManyRequests`, with `Retry-After`) for a caller that asks too
+ * often. It reads the credential itself rather than trying security schemes in turn, so a refusal is the one for the
+ * credential the request shows.
+ */
+export class MemberOrOwner extends HttpApiMiddleware.Service<MemberOrOwner, { provides: Caller }>()("MemberOrOwner", {
+  error: [UnauthorizedText, Forbidden, TooManyRequests],
+}) {}
+
+/** The host whose token the request shows: its id is the token's subject. */
+export class Host extends Context.Service<Host, { readonly id: string }>()("@minekube/network/MinekubeApi/Host") {}
+
+/** A host that runs managed instances: a token an `Operator` with the role `host` covers. Refused with 401. */
+export class HostToken extends HttpApiMiddleware.Service<HostToken, { provides: Host }>()("HostToken", {
+  security: { bearer: HttpApiSecurity.bearer },
+  error: UnauthorizedText,
+}) {}
+
 /** A session's access token (`mk login`). Refused with 401. */
 export class AccountToken extends HttpApiMiddleware.Service<AccountToken, { provides: Account }>()("AccountToken", {
   security: { bearer: HttpApiSecurity.bearer },
@@ -126,7 +168,7 @@ const selector = { selector: Schema.optionalKey(LabelSelector.FromString) };
 /** For instances, within their own network. */
 export class InstanceApi extends HttpApiGroup.make("instance")
   /** The online instances of the caller's network the selector picks; every one without a selector. */
-  .add(HttpApiEndpoint.get("select", "/v1/select", { query: selector, success: Instances }))
+  .add(HttpApiEndpoint.get("select", "/v1/select", { query: selector, success: InstanceList }))
   /** Who may open player streams to the caller. */
   .add(HttpApiEndpoint.get("peers", "/v1/peers", { success: Peers }))
   /** A bundle of a revision assigned in the caller's network, by its digest (`Bundles` on the control channel). */
@@ -142,11 +184,20 @@ export class JoinApi extends HttpApiGroup.make("join")
   .add(HttpApiEndpoint.post("join", "/v1/joins", { payload: JoinRequest, success: Claimed, error: ForbiddenText }))
   .middleware(SignedByInstance) {}
 
+/** `true` or `false` in a query. */
+const BooleanFromString = Schema.Literals(["true", "false"]).pipe(
+  Schema.decodeTo(Schema.Boolean, SchemaTransformation.transform({ decode: (text) => text === "true", encode: (value) => (value ? "true" : "false") })),
+);
+
 /** For relays. */
 export class RelayApi extends HttpApiGroup.make("relay")
-  /** The network a host names (or `default`, for hosts under no network) and its entry instances. */
+  /**
+   * The network a host names (or `default`, for hosts under no network) and its entry instances; for
+   * `<instance>.<network>.<domain>`, that managed instance. With `wake`, for a login that found no instance to go to,
+   * a stopped instance it routes to wakes, and the route says `starting` until it is Ready.
+   */
   .add(HttpApiEndpoint.get("route", "/v1/route", {
-    query: { host: Schema.String, default: Schema.optionalKey(NetworkName) },
+    query: { host: Schema.String, default: Schema.optionalKey(NetworkName), wake: Schema.optionalKey(BooleanFromString) },
     success: Route,
     error: NotFoundText,
   }))
@@ -162,17 +213,6 @@ export class AdminApi extends HttpApiGroup.make("admin")
   .add(HttpApiEndpoint.post("claim", "/v1/claims", { payload: ClaimRequest, success: Claimed, error: [NotFoundText, ForbiddenText] }))
   /** Puts a key into a network without a code (`mk server --network`): admins only, as a key alone is public. */
   .add(HttpApiEndpoint.post("admit", "/v1/admissions", { payload: Admission, success: Claimed, error: ForbiddenText }))
-  /** Every instance of a network, online or not. */
-  .add(HttpApiEndpoint.get("instances", "/v1/instances", { query: { ...network, ...selector }, success: Instances, error: ForbiddenText }))
-  /**
-   * Takes an instance out of its network (`mk instances remove`): out of the network's key set, its channel closed,
-   * waiting for a network again. Joining again needs a new code, invite or token.
-   */
-  .add(HttpApiEndpoint.delete("remove", "/v1/instances", {
-    query: { ...network, id: InstanceId },
-    success: Removal,
-    error: [NotFoundText, ForbiddenText],
-  }))
   /** Adds a trust rule, replacing the one for the same issuer and subject. */
   .add(HttpApiEndpoint.post("trust", "/v1/trust", { payload: TrustRequest, success: HttpApiSchema.NoContent, error: [BadRequestText, ForbiddenText] }))
   .add(HttpApiEndpoint.get("rules", "/v1/trust", { query: network, success: TrustRules, error: ForbiddenText }))
@@ -252,4 +292,5 @@ export class IssuerApi extends HttpApiGroup.make("issuer")
 
 export class MinekubeApi extends HttpApi.make("minekube")
   .add(InstanceApi, JoinApi, RelayApi, AdminApi, IssuerApi, LoginApi, SessionApi, AccountApi)
+  .add(InstancesApi.middleware(MemberOrOwner), GrantApi.middleware(AdminToken))
   .middleware(Refusals) {}

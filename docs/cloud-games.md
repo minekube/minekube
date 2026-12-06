@@ -100,7 +100,7 @@ Es gibt keine Vorlagen in der Konfiguration, kein `allocate`, kein `warm`, kein 
 - **Volumes sind eigene, benannte Ressourcen.**
   - Ihr Leben hängt nicht an einer Instanz: Ein Ersetzen behält die Welt, ein versehentliches Löschen der Instanz auch.
   - In v0 liegen sie bei dem Host, der sie hält.
-- **Kontingente pro Network aus der Freigabe** (laufende Instanzen, Speicher, Volumes), geprüft beim Anlegen und Wecken (`OverQuota`).
+- **Kontingente pro Network aus der Freigabe** (laufende Instanzen, Speicher, Volumes), geprüft beim Anlegen und Wecken (`OverQuota`, 403).
 - **Phasen werden abgeleitet, nie gespeichert:**
   - `Pending`, `Starting`, `Joined`, `Ready`, `Stopping`, `Stopped`, `Terminating`, `Failed`;
   - `Failed` mit Grund: `NeverJoined`, `Unschedulable`, `Unsupported`, `CrashLoop`, `HostLost`.
@@ -136,7 +136,11 @@ Die HTTP-API unter `/v1/networks/<netz>/instances`:
 - `PATCH …/:ref`: `set`;
 - `DELETE …/:ref`: löschen.
 
-Für Hosts gibt es `POST …/:ref/enrollments` und `POST /v1/networks/<netz>/observations`, für Admins die Freigaben unter `/v1/networks/<netz>/hosts/<host>`.
+Wer fragt: eine Instanz des Networks, signiert über ihren Connector (ein Bundle), oder `mk` als Besitzer des Networks oder Admin. Eine Instanz darf die verwalteten Instanzen ihres Networks ändern, aber keinen selbst beigetretenen Server hinausnehmen; das bleibt dem Besitzer. Ablehnungen kommen als JSON mit ihrem Tag (`{ "_tag": "OverQuota", "reason": "…" }`), weil sich Status teilen: `Forbidden` und `OverQuota` sind beide 403, wie Kubernetes ein überschrittenes ResourceQuota ablehnt. Ein Client unterscheidet sie am Tag, nie am Status allein. Jedes Mitglied und jedes Konto hat höchstens 100 Anfragen in 10 s (Cloudflares Rate Limiting, lokal ebenso), darüber `429 TooManyRequests` mit `Retry-After`.
+
+Für Hosts gibt es den WebSocket `GET /v1/networks/<netz>/host` (erst `Capabilities` vom Host, dann `Snapshot` und `Changed` von der API), `POST …/:ref/enrollments` und `POST /v1/networks/<netz>/observations`, für Admins die Freigaben unter `/v1/networks/<netz>/hosts/<host>`. Ein Host weist sich mit einem Token aus, das ein Operator mit der Rolle `host` abdeckt; sein Subject ist die Host-ID.
+
+Eine verwaltete Instanz ist auch unter ihrem eigenen Hostnamen erreichbar, `<name>.<netz>.<domain>`. Findet ein Login keine Instanz, fragt das Relay die Route einmal am Cache vorbei mit `wake=true`: Eine schlafende Instanz mit `wake: "onRoute"`, die die Route trifft, wacht, und die Route sagt `starting`, bis sie `Ready` ist. Mitglieder verwalteter Instanzen erscheinen in einer Route erst, wenn ihre Instanz `Ready` ist.
 
 `Instances` ist ein Effect-Service mit genau einer Implementierung, dem HTTP-Client. Was sich unterscheidet, ist nur, wer sich ausweist:
 - in einem Bundle die Instanz über ihren Connector;
