@@ -1,12 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Effect } from "effect";
-import type { Host } from "./host.ts";
+import type { ApiAnswer, Host, JavaFuture } from "./host.ts";
 import * as Instance from "./Instance.ts";
 
-/** A runtime's host whose connector answers `instanceToken` with `signed`, recording the audiences it was asked for. */
-const hostSigning = (signed: string | null | Error) => {
-  const asked: Array<string> = [];
-  const host: Host = {
+/** A runtime's host without a connector: each test overrides what its connector answers. */
+const host = (overrides: Partial<Host>): Host => {
+  const base: Host = {
     getId: () => "test",
     getRevision: () => "1",
     getPreviousState: () => null,
@@ -14,16 +13,36 @@ const hostSigning = (signed: string | null | Error) => {
     schedule: () => ({ close: () => undefined }),
     log: () => undefined,
     report: () => undefined,
+    instanceToken: () => null,
+    instanceSelf: () => null,
+    apiRequest: () => null,
+  };
+  const installed = { ...base, ...overrides };
+  globalThis.__minekubeHost = installed;
+  return installed;
+};
+
+/** A runtime's host whose connector answers `instanceToken` with `signed`, recording the audiences it was asked for. */
+const hostSigning = (signed: string | null | Error) => {
+  const asked: Array<string> = [];
+  host({
     instanceToken: (audience) => {
       asked.push(audience);
       // The connector's refusal, as GraalJS hands over the exception Java throws.
       if (signed instanceof Error) throw signed;
       return signed;
     },
-  };
-  globalThis.__minekubeHost = host;
+  });
   return asked;
 };
+
+/** A future as GraalJS hands over a `CompletableFuture`, completed with `answer` (or failed) once asked. */
+const completed = (answer: { readonly status: number; readonly body: string } | Error): JavaFuture<ApiAnswer> => ({
+  whenComplete: (action) =>
+    answer instanceof Error
+      ? action(null, answer)
+      : action({ getStatus: () => answer.status, getBody: () => answer.body }, null),
+});
 
 afterEach(() => {
   globalThis.__minekubeHost = undefined;
@@ -70,5 +89,82 @@ describe("Instance.token", () => {
       expect(failure._tag).toBe("TokenFailed");
       expect(failure.message).toContain("audience");
       expect(asked).toEqual([]);
+    })));
+});
+
+describe("Instance.self", () => {
+  test("is the managed instance the API said, with its kind and input", () =>
+    Effect.runPromise(Effect.gen(function* () {
+      host({ instanceSelf: () => '{"name":"round-7","generation":3,"definition":"bedwars","input":{"map":"castle"}}' });
+      const self = yield* Instance.self;
+      expect(self).toEqual({ name: "round-7", generation: 3, definition: "bedwars", input: { map: "castle" } });
+    })));
+
+  test("fails with NotManaged on a server that joined its network itself", () =>
+    Effect.runPromise(Effect.gen(function* () {
+      host({});
+      const failure = yield* Effect.flip(Instance.self);
+      expect(failure._tag).toBe("NotManaged");
+    })));
+
+  test("reads the connector again each time, as Self may come after the bundle started", () =>
+    Effect.runPromise(Effect.gen(function* () {
+      let said: string | null = null;
+      host({ instanceSelf: () => said });
+      const before = yield* Effect.flip(Instance.self);
+      expect(before._tag).toBe("NotManaged");
+      said = '{"name":"lobby","generation":1}';
+      const after = yield* Instance.self;
+      expect(after).toEqual({ name: "lobby", generation: 1 });
+    })));
+});
+
+describe("Instance.apiRequest", () => {
+  test("is the API's answer to the request the connector signed", () =>
+    Effect.runPromise(Effect.gen(function* () {
+      const asked: Array<[string, string, string | null]> = [];
+      host({
+        apiRequest: (method, path, body) => {
+          asked.push([method, path, body]);
+          return completed({ status: 200, body: "[]" });
+        },
+      });
+      const listed = yield* Instance.apiRequest({ method: "GET", path: "/v1/networks/dev/instances" });
+      expect(listed).toEqual({ status: 200, body: "[]" });
+      yield* Instance.apiRequest({ method: "PATCH", path: "/v1/networks/dev/instances/round-7", body: '{"desired":"Stopped"}' });
+      expect(asked).toEqual([
+        ["GET", "/v1/networks/dev/instances", null],
+        ["PATCH", "/v1/networks/dev/instances/round-7", '{"desired":"Stopped"}'],
+      ]);
+    })));
+
+  test("gives a refusal of the API as its answer, not as a failure", () =>
+    Effect.runPromise(Effect.gen(function* () {
+      host({ apiRequest: () => completed({ status: 403, body: "Forbidden" }) });
+      const answer = yield* Instance.apiRequest({ method: "DELETE", path: "/v1/networks/dev/instances/round-7" });
+      expect(answer.status).toBe(403);
+    })));
+
+  test("fails with ApiRefused when the connector refuses to send it", () =>
+    Effect.runPromise(Effect.gen(function* () {
+      host({
+        apiRequest: () => {
+          throw new Error("a bundle may not ask the API for GET /v1/networks/other/instances: only its own network's instances are open to a bundle");
+        },
+      });
+      const failure = yield* Effect.flip(Instance.apiRequest({ method: "GET", path: "/v1/networks/other/instances" }));
+      expect(failure._tag).toBe("ApiRefused");
+      expect(failure.message).toContain("only its own network");
+    })));
+
+  test("fails with NoNetwork in no network, and ApiUnreachable when no answer came", () =>
+    Effect.runPromise(Effect.gen(function* () {
+      host({});
+      const none = yield* Effect.flip(Instance.apiRequest({ method: "GET", path: "/v1/networks/dev/instances" }));
+      expect(none._tag).toBe("NoNetwork");
+      host({ apiRequest: () => completed(new Error("connection refused")) });
+      const lost = yield* Effect.flip(Instance.apiRequest({ method: "GET", path: "/v1/networks/dev/instances" }));
+      expect(lost._tag).toBe("ApiUnreachable");
+      expect(lost.message).toContain("connection refused");
     })));
 });

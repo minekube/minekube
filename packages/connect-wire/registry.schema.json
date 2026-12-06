@@ -132,6 +132,12 @@
               "items": {
                 "type": "string"
               }
+            },
+            "bundles": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/BundleDigest"
+              }
             }
           },
           "required": [
@@ -226,6 +232,34 @@
           "required": [
             "_tag",
             "bundles"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "Self"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "definition": {
+              "type": "string"
+            },
+            "input": {}
+          },
+          "required": [
+            "_tag",
+            "name",
+            "generation"
           ]
         }
       ]

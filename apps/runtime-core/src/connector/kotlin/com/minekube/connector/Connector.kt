@@ -8,6 +8,7 @@ import io.netty.channel.ChannelFuture
 import io.netty.channel.ChannelHandlerContext
 import io.netty.channel.ChannelInboundHandlerAdapter
 import io.netty.channel.EventLoopGroup
+import com.minekube.runtime.ApiAnswer
 import com.minekube.runtime.Instance
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout.JAVA_BYTE
@@ -15,9 +16,11 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.SocketAddress
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.StampedLock
 import java.util.logging.Level
 import java.util.logging.Logger
@@ -54,6 +57,40 @@ class Connector private constructor(
     /** A short-lived token for `audience`, signed with the instance's key; null while it belongs to no network or the connector stopped. */
     fun token(audience: String): String? = native(null) { lib.token(it, audience) }
 
+    /** Which managed instance this is, as JSON; null for a joined instance, before the API said, or once stopped. */
+    fun self(): String? = native(null, lib::self)
+
+    /** Tells the connector the digests of the bundles that run; it reports them to the API when they changed. */
+    fun running(digests: List<String>) {
+        try {
+            native(Unit) { lib.running(it, digests) }
+        } catch (failure: IllegalStateException) {
+            logger.log(Level.WARNING, "Reporting the running bundles failed", failure)
+        }
+    }
+
+    // Bundles' requests to the API, by the number the connector answers them with.
+    private val requests = AtomicLong()
+    private val answers = ConcurrentHashMap<Long, CompletableFuture<ApiAnswer>>()
+
+    /**
+     * A bundle's request to the API, signed by the connector; null while the instance belongs to no network or the
+     * connector stopped. Throws with the connector's reason for a request a bundle may not make.
+     */
+    fun api(method: String, path: String, body: String?): CompletableFuture<ApiAnswer>? {
+        val request = requests.incrementAndGet()
+        val answer = CompletableFuture<ApiAnswer>()
+        answers[request] = answer
+        val sent = try {
+            native(false) { lib.api(it, request, method, path, body) }
+        } catch (failure: RuntimeException) {
+            answers.remove(request)
+            throw failure
+        }
+        if (!sent) answers.remove(request)
+        return if (sent) answer else null
+    }
+
     // Reports the platform's players to the connector, which tells the registry.
     private val reports = Executors.newSingleThreadScheduledExecutor { task -> Thread(task, "Minekube Connector Report").apply { isDaemon = true } }
 
@@ -76,7 +113,7 @@ class Connector private constructor(
      */
     override fun close(): Unit = synchronized(Companion) {
         if (current !== this) return
-        Instance.signer = null
+        Instance.link = null
         reports.shutdownNow()
         reports.awaitTermination(10, TimeUnit.SECONDS)
         val stamp = calls.writeLock()
@@ -86,6 +123,10 @@ class Connector private constructor(
         // No callback runs once this returns: the connector's runtime is shut down.
         lib.stop(stopping)
         current = null
+        // Their answers never come now.
+        val unanswered = answers.values.toList()
+        answers.clear()
+        unanswered.forEach { it.completeExceptionally(IllegalStateException("The connector stopped")) }
         val open = sessions.values.toList()
         sessions.clear()
         open.forEach(Session::close)
@@ -234,11 +275,17 @@ class Connector private constructor(
                 try {
                     val load = platform.load()
                     connector.native(Unit) { lib.report(it, load.ready, load.players, load.maxPlayers) }
+                    connector.running(Instance.running())
                 } catch (failure: Exception) {
                     logger.log(Level.FINE, "Reading the platform's players failed", failure)
                 }
             }, 0, 5, TimeUnit.SECONDS)
-            Instance.signer = Instance.Signer(connector::token)
+            Instance.link = object : Instance.Link {
+                override fun token(audience: String) = connector.token(audience)
+                override fun self() = connector.self()
+                override fun api(method: String, path: String, body: String?) = connector.api(method, path, body)
+                override fun running(digests: List<String>) = connector.running(digests)
+            }
             return connector
         }
 
@@ -283,6 +330,22 @@ class Connector private constructor(
                 current?.sessions?.remove(id)?.close()
             } catch (failure: Throwable) {
                 logger.log(Level.WARNING, "Closing a connector session failed", failure)
+            }
+        }
+
+        /** The API's answer to a bundle's request; status 0 when none came, with the reason as the body. */
+        @JvmStatic
+        fun onAnswer(request: Long, status: Int, body: MemorySegment, len: Long) {
+            try {
+                val answer = current?.answers?.remove(request) ?: return
+                val text = String(body.reinterpret(len).toArray(JAVA_BYTE))
+                if (status == 0) {
+                    answer.completeExceptionally(IllegalStateException(text))
+                } else {
+                    answer.complete(ApiAnswer(status, text))
+                }
+            } catch (failure: Throwable) {
+                logger.log(Level.WARNING, "Passing the API's answer failed", failure)
             }
         }
 

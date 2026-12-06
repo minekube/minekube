@@ -24,6 +24,24 @@ export interface Host {
   report(message: string): void;
   /** A short-lived JWT for `audience` signed with the instance's key, or null while it belongs to no network (`Instance.token`). */
   instanceToken(audience: string): string | null;
+  /** Which managed instance this is, as JSON (`name`, `generation`, `definition`, `input`), or null (`Instance.self`). */
+  instanceSelf(): string | null;
+  /**
+   * A request to the Minekube API that the connector signs with the instance's key: only its own network's instances
+   * (`Instance.apiRequest`). Null while it belongs to no network; throws the connector's reason for any other request.
+   */
+  apiRequest(method: string, path: string, body: string | null): JavaFuture<ApiAnswer> | null;
+}
+
+/** `com.minekube.runtime.ApiAnswer`: the API's status and body. */
+export interface ApiAnswer {
+  getStatus(): number;
+  getBody(): string;
+}
+
+/** A `java.util.concurrent.CompletableFuture` as GraalJS hands it over: `whenComplete` runs on the bundle thread. */
+export interface JavaFuture<A> {
+  whenComplete(action: (value: A | null, failure: unknown) => void): unknown;
 }
 
 declare global {

@@ -296,6 +296,56 @@ describe("Paper runtime", () => {
       expect(forApi).toBe("token=TokenFailed");
     })));
 
+  test("the connector reports the bundles that run, knows a joined server is no managed instance, and signs a bundle's requests for its own network's instances only", () =>
+    run(Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { server, probe } = yield* setup;
+      yield* install(probe);
+      const self = yield* send("probe-self", String.startsWith("self="));
+      // A server that joined its network itself (here an invite, or no network at all) never hears `Self`.
+      expect(self).toBe("self=NotManaged");
+      const ask = (method: string, target: string) =>
+        Effect.andThen(
+          send(`probe-api ${method} ${target}`, (reply) => reply === "api=sent"),
+          send("probe-api-result", (reply) => reply !== "api=waiting"),
+        );
+      if (!(yield* fs.exists(`${server}/plugins/Minekube/connector.json`))) {
+        const none = yield* ask("GET", "/v1/networks/dev/instances");
+        return expect(none).toBe("api=NoNetwork");
+      }
+      // The connector told the API which bundles run: the probe's whole digest among them.
+      const digest = new Bun.CryptoHasher("sha256").update(probe).digest("hex");
+      const before = yield* Effect.map(log, String.length);
+      yield* install(`${probe}\n// reported\n`);
+      yield* logged(before, "[connector] the runtime runs");
+      yield* install(probe);
+      yield* logged(before, String.slice(digest, 0, 12));
+      // The network, as the issuer of the instance's tokens names it.
+      const token = yield* send("probe-token https://backend.example", String.startsWith("token="));
+      const network = Option.getOrElse(Option.map(String.match(decodeJwt(String.slice(token, "token=".length)).iss ?? "", /\/n\/([a-z0-9-]+)$/), (match) => match[1] ?? ""), () => "");
+      expect(network).not.toBe("");
+      // Its own network's instances: the API gets the request, signed. Until the API serves the path it answers 404.
+      const own = yield* ask("GET", `/v1/networks/${network}/instances?selector=game%3Dprobe`);
+      expect(own).toMatch(/^api=(200|404):Server thread$/);
+      // Anything else never leaves the connector.
+      for (const target of [
+        "/v1/networks/other-network/instances",
+        `/v1/networks/${network}/instances/../../../v1/peers`,
+        `/v1/networks/${network}/instances/%2e%2e%2f%2e%2e%2fjoins`,
+        `/v1/networks/${network}%2Finstances`,
+        `//evil.example/v1/networks/${network}/instances`,
+        `http://evil.example/v1/networks/${network}/instances`,
+        `/v1/networks/${network}/instances?network=other-network`,
+        `/v1/networks/${network}/instances/probe/enrollments`,
+        "/v1/peers",
+      ]) {
+        const refused = yield* ask("GET", target);
+        expect(`${target} ${refused}`).toBe(`${target} api=ApiRefused`);
+      }
+      const posted = yield* ask("DELETE", `/v1/networks/${network}/instances`);
+      expect(posted).toBe("api=ApiRefused");
+    })));
+
   test("deleting the bundle uninstalls the game and its listeners", () =>
     run(Effect.gen(function* () {
       const { server, motd } = yield* setup;

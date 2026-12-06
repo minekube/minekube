@@ -48,6 +48,20 @@ abstract class Host(val id: String, private val platform: Platform<*>, private v
      */
     fun instanceToken(audience: String): String? = Instance.token(audience)
 
+    /**
+     * Which managed instance this is, as the API last said (`Self`): JSON with `name`, `generation`, `definition` and
+     * `input`; null for a joined instance or one in no network.
+     */
+    fun instanceSelf(): String? = Instance.self()
+
+    /**
+     * Asks the Minekube API, through the connector, which signs it with the instance's key: `method` and `path` (with its
+     * query) of the instances of this instance's own network, and a JSON `body` for `PUT` and `PATCH`. Null while the
+     * instance belongs to no network. Throws with the connector's reason for any other request, which is never sent.
+     * The answer completes on a connector thread; a JS `whenComplete` runs on the bundle thread ([Callbacks]).
+     */
+    fun apiRequest(method: String, path: String, body: String?): CompletableFuture<ApiAnswer>? = Instance.api(method, path, body)
+
     /** Registers what [release] undoes when the subscription closes or the bundle stops. */
     protected fun own(release: () -> Unit): Subscription = Subscription(release) { owned.remove(it) }.also(owned::add)
 

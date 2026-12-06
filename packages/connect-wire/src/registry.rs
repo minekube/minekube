@@ -72,6 +72,62 @@ mod tests {
     }
 
     #[test]
+    fn reads_self_with_any_input() {
+        let message: FromRegistry = serde_json::from_value(serde_json::json!({
+            "_tag": "Self", "name": "round-7", "generation": 3, "definition": "bedwars", "input": {"map": "castle", "teams": [2, 2]}
+        }))
+        .unwrap();
+        let FromRegistry::Self_ {
+            name,
+            generation,
+            definition,
+            input,
+        } = message
+        else {
+            panic!("not Self")
+        };
+        assert_eq!((name.as_str(), generation, definition.as_deref()), ("round-7", 3, Some("bedwars")));
+        assert_eq!(input, Some(serde_json::json!({"map": "castle", "teams": [2, 2]})));
+        // A kind without input, and a fixed instance without a kind.
+        let bare: FromRegistry = serde_json::from_value(serde_json::json!({"_tag": "Self", "name": "lobby", "generation": 1})).unwrap();
+        assert!(matches!(
+            bare,
+            FromRegistry::Self_ {
+                definition: None,
+                input: None,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn writes_the_bundles_a_report_names_only_when_there_are_some() {
+        let load = Load {
+            ready: true,
+            players: 0,
+            max_players: 0,
+        };
+        let digest = "ab".repeat(32);
+        let report = serde_json::to_value(FromConnector::Report {
+            load: load.clone(),
+            relay: None,
+            addrs: vec![],
+            bundles: vec![digest.parse().unwrap()],
+        })
+        .unwrap();
+        assert_eq!(report["bundles"], serde_json::json!([digest]));
+        let none = serde_json::to_value(FromConnector::Report {
+            load,
+            relay: None,
+            addrs: vec![],
+            bundles: vec![],
+        })
+        .unwrap();
+        assert!(none.get("bundles").is_none(), "{none}");
+        assert!("not a digest".parse::<BundleDigest>().is_err());
+    }
+
+    #[test]
     fn rejects_what_the_schema_rejects() {
         assert!(serde_json::from_str::<InstanceId>("\"not-a-key\"").is_err());
         assert!(serde_json::from_str::<NetworkName>("\"Has Spaces\"").is_err());

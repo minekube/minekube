@@ -20,6 +20,9 @@ const Sound = Java.type("org.bukkit.Sound");
 
 const thread = () => Thread.currentThread().getName();
 
+/** The methods a bundle's request to the Minekube API may have. */
+const methods = ["GET", "PUT", "PATCH", "DELETE"] as const;
+
 /** A typed API as a game declares one, such as the Minekube API: one POST with a JSON payload. */
 const Login = Schema.Struct({ player: Schema.String });
 /** A string as a JavaScript string literal. */
@@ -138,6 +141,8 @@ export default Paper.make(Effect.gen(function* () {
   // FormData POST, and a request that takes too long and is abandoned. What came back, with the thread each
   // answer arrived on.
   let fetched = "none";
+  // The answer to the last request the connector signed for the probe (`probe-api`), with the thread it came on.
+  let asked = "none";
   // The requests outlive the command that starts them, and end with the revision.
   const scope = yield* Effect.scope;
   const httpCalls = (base: string, tokenFile: string) =>
@@ -182,6 +187,33 @@ export default Paper.make(Effect.gen(function* () {
         Effect.match({ onFailure: (failure) => `token=${failure._tag}`, onSuccess: (token) => `token=${token}` }),
         Effect.map((reply) => event.getSender().sendMessage(reply)),
       );
+    }
+    // Which managed instance this server is, or why it is none.
+    if (command === "probe-self") {
+      event.setCancelled(true);
+      return Instance.self.pipe(
+        Effect.match({ onFailure: (failure) => `self=${failure._tag}`, onSuccess: (self) => `self=${self.name}:${self.generation}` }),
+        Effect.map((reply) => event.getSender().sendMessage(reply)),
+      );
+    }
+    if (command === "probe-api-result") {
+      event.setCancelled(true);
+      return Effect.sync(() => event.getSender().sendMessage(`api=${asked}`));
+    }
+    // A request to the Minekube API that the connector signs: its status (or why there is none) in `probe-api-result`.
+    if (String.startsWith(command, "probe-api ")) {
+      event.setCancelled(true);
+      const [word, path = ""] = String.split(String.slice(command, "probe-api ".length), " ");
+      const method = Array.findFirst(methods, (known) => known === word);
+      if (method._tag === "None") return Effect.sync(() => event.getSender().sendMessage(`api=no method ${word}`));
+      asked = "waiting";
+      const asking = Instance.apiRequest({ method: method.value, path }).pipe(
+        Effect.match({ onFailure: (failure) => failure._tag, onSuccess: (answer) => `${answer.status}:${thread()}` }),
+        Effect.map((answer) => {
+          asked = answer;
+        }),
+      );
+      return Effect.andThen(Effect.forkIn(asking, scope), Effect.sync(() => event.getSender().sendMessage("api=sent")));
     }
     const [base = "", tokenFile = ""] = String.startsWith(command, "probe-fetch ") ? String.split(String.slice(command, "probe-fetch ".length), " ") : [];
     const calls = base === "" ? Effect.void : Effect.asVoid(Effect.forkIn(httpCalls(base, tokenFile), scope));

@@ -3,7 +3,8 @@
 //! is the instance's identity, takes player streams from relays and other instances of its network, and
 //! hands each to the platform as a session ([`Events`]). The platform writes back with
 //! [`Connector::write`]. For a proxy, [`Connector::forward`] opens a loopback port that reaches the
-//! instances a selector picks. [`Connector::token`] signs instance tokens with the instance's key.
+//! instances a selector picks. [`Connector::token`] signs instance tokens with the instance's key, and
+//! [`Connector::api_request`] signs a bundle's requests to its network's instances in the API ([`api::proxied`]).
 //!
 //! The JVM uses it through the C ABI in [`ffi`].
 
@@ -27,7 +28,11 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use connect_wire::{ALPN_PLAY, preamble::Preamble, registry::InstanceId};
+use connect_wire::{
+    ALPN_PLAY,
+    preamble::Preamble,
+    registry::{BundleDigest, InstanceId},
+};
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl,
     endpoint::{QuicTransportConfig, presets},
@@ -208,6 +213,10 @@ pub(crate) struct Shared {
     warnings: silence::Limiter,
     /// The bundles the network last assigned this instance (`Bundles`), for [`bundles::run`].
     pub bundles: tokio::sync::watch::Sender<Option<Vec<connect_wire::registry::Bundle>>>,
+    /// The digests of the bundles the runtime runs ([`Connector::running`]), sorted; `None` until it says.
+    pub running: tokio::sync::watch::Sender<Option<Vec<BundleDigest>>>,
+    /// Which managed instance this is, from the API's last `Self`; `None` for a joined instance.
+    pub instance: RwLock<Option<control::Instance>>,
 }
 
 impl Shared {
@@ -262,6 +271,9 @@ impl Shared {
         }
     }
 }
+
+/// A bundle's request to the API on its way ([`Connector::api_request`]): the API's status and body.
+pub type Asking = directory::BoxFuture<'static, Result<(u16, Vec<u8>)>>;
 
 /// A running connector.
 pub struct Connector {
@@ -331,6 +343,8 @@ impl Connector {
             silences: silence::Limiter::default(),
             warnings: silence::Limiter::default(),
             bundles: tokio::sync::watch::Sender::new(None),
+            running: tokio::sync::watch::Sender::new(None),
+            instance: RwLock::default(),
         });
         let mut tasks = vec![tokio::spawn(sessions::accept(endpoint.clone(), shared.clone())).abort_handle()];
         if let Some(url) = &api_url {
@@ -442,6 +456,50 @@ impl Connector {
     /// The platform's own count of players and slots, reported to the API from now on.
     pub fn report(&self, load: Load) {
         *self.shared.load.lock().expect("load lock") = Some(load);
+    }
+
+    /// The digests of the bundles the runtime runs now (the SHA-256 of each file, hex), reported to the API at once
+    /// when they changed and with every report after. Fails, changing nothing, on one that is no digest.
+    pub fn running<'a>(&self, digests: impl IntoIterator<Item = &'a str>) -> Result<()> {
+        let mut digests = digests
+            .into_iter()
+            .map(|digest| digest.parse::<BundleDigest>().map_err(|_| anyhow::anyhow!("not a bundle digest: {digest:?}")))
+            .collect::<Result<Vec<_>>>()?;
+        digests.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        digests.dedup();
+        self.shared.running.send_if_modified(|running| {
+            let changed = running.as_ref() != Some(&digests);
+            if changed {
+                let revisions: Vec<&str> = digests.iter().map(|digest| &digest.as_str()[..12]).collect();
+                if revisions.is_empty() {
+                    info!("the runtime runs no bundles");
+                } else {
+                    info!("the runtime runs bundles {}", revisions.join(" "));
+                }
+                *running = Some(digests);
+            }
+            changed
+        });
+        Ok(())
+    }
+
+    /// Which managed instance this is, as JSON (`{ name, generation, definition?, input? }`), once the API said
+    /// (`Self`); `None` for a joined instance, or before the API said.
+    pub fn instance(&self) -> Option<String> {
+        let instance = self.shared.instance.read().expect("instance lock");
+        instance.as_ref().map(|instance| serde_json::to_string(instance).expect("an instance as JSON"))
+    }
+
+    /// A request a bundle asks for, checked against what a bundle may ask ([`api::proxied`]): sending it signs it with
+    /// the instance's key, which stays here, and gives the API's status and body. `None` while the instance belongs to
+    /// no network, or without an API. A refusal says why, and sends nothing.
+    pub fn api_request(&self, method: &str, target: &str, body: Option<&[u8]>) -> Result<Option<Asking>> {
+        let (Some(api), Some(network)) = (&self.api, self.network()) else {
+            return Ok(None);
+        };
+        let request = api::proxied(api, &network, method, target, body)?;
+        let key = self.endpoint.secret_key().clone();
+        Ok(Some(Box::pin(async move { request.send(&key).await })))
     }
 
     /// Opens a loopback port; each connection to it becomes a stream to an instance `selector` picks.
@@ -595,5 +653,160 @@ mod tests {
         let old = Some(now - LAST_ANSWER_MAX_AGE - Duration::from_secs(1));
         assert!(!stands_in(old, &anyhow::anyhow!("connection refused"), now));
         assert!(!stands_in(None, &anyhow::anyhow!("connection refused"), now));
+    }
+
+    struct NoPlayers;
+
+    impl Events for NoPlayers {
+        fn session(&self, _: u64, _: &Preamble) {}
+        fn data(&self, _: u64, _: &[u8]) {}
+        fn writable(&self, _: u64) {}
+        fn closed(&self, _: u64, _: &str) {}
+    }
+
+    /// What the fake API heard: a control channel message, or the head of an HTTP request.
+    #[derive(Debug)]
+    enum Heard {
+        Message(serde_json::Value),
+        Request(String),
+    }
+
+    /// An API on loopback: the control channel at `/v1/connect`, passing on what the connector says and sending what
+    /// the test says; any other request is answered `200 []`.
+    async fn fake_api() -> (
+        String,
+        tokio::sync::mpsc::UnboundedReceiver<Heard>,
+        tokio::sync::mpsc::UnboundedSender<serde_json::Value>,
+    ) {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio_tungstenite::tungstenite::Message;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/", listener.local_addr().unwrap());
+        let (heard, hearing) = tokio::sync::mpsc::unbounded_channel();
+        let (say, said) = tokio::sync::mpsc::unbounded_channel::<serde_json::Value>();
+        tokio::spawn(async move {
+            let mut said = Some(said);
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut peeked = [0; 64];
+                let read = stream.peek(&mut peeked).await.unwrap();
+                if peeked[..read].starts_with(b"GET /v1/connect") {
+                    let mut said = said.take().expect("one control channel");
+                    let heard = heard.clone();
+                    tokio::spawn(async move {
+                        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                        loop {
+                            tokio::select! {
+                                Some(message) = said.recv() => socket.send(Message::text(message.to_string())).await.unwrap(),
+                                Some(Ok(Message::Text(text))) = socket.next() => {
+                                    let _ = heard.send(Heard::Message(serde_json::from_str(&text).unwrap()));
+                                }
+                                else => break,
+                            }
+                        }
+                    });
+                    continue;
+                }
+                let mut request = Vec::new();
+                let mut buffer = [0; 4096];
+                while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    let read = stream.read(&mut buffer).await.unwrap();
+                    if read == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buffer[..read]);
+                }
+                let _ = heard.send(Heard::Request(String::from_utf8_lossy(&request).into_owned()));
+                stream
+                    .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n[]")
+                    .await
+                    .unwrap();
+            }
+        });
+        (base, hearing, say)
+    }
+
+    async fn next(hearing: &mut tokio::sync::mpsc::UnboundedReceiver<Heard>, within: Duration) -> Heard {
+        tokio::time::timeout(within, hearing.recv())
+            .await
+            .expect("the API heard nothing")
+            .expect("the API stopped")
+    }
+
+    async fn until(what: &str, mut done: impl FnMut() -> bool) {
+        for _ in 0..100 {
+            if done() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("{what} never happened");
+    }
+
+    #[tokio::test]
+    async fn keeps_its_self_reports_the_bundles_it_runs_and_signs_a_bundles_request_to_its_own_network() {
+        let (base, mut hearing, say) = fake_api().await;
+        let directory = std::env::temp_dir().join(format!("minekube-connector-self-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let config: Config = serde_json::from_value(serde_json::json!({
+            "key": directory.join("instance.key"), "relays": [], "directory": { "api": base }, "platform": "paper", "version": "26.3",
+        }))
+        .unwrap();
+        let connector = Connector::start(config, Arc::new(NoPlayers)).await.unwrap();
+        let Heard::Message(hello) = next(&mut hearing, Duration::from_secs(5)).await else {
+            panic!("no Hello")
+        };
+        assert_eq!(hello["_tag"], "Hello");
+        // In no network yet: nothing to ask the API for, and no Self.
+        assert!(connector.api_request("GET", "/v1/networks/dev/instances", None).unwrap().is_none());
+        assert_eq!(connector.instance(), None);
+
+        say.send(serde_json::json!({ "_tag": "Welcome", "network": "dev" })).unwrap();
+        say.send(
+            serde_json::json!({ "_tag": "Self", "name": "round-7", "generation": 3, "definition": "bedwars", "input": { "map": "castle", "teams": [2, 2] } }),
+        )
+        .unwrap();
+        until("Self", || connector.instance().is_some()).await;
+        let instance: serde_json::Value = serde_json::from_str(&connector.instance().unwrap()).unwrap();
+        assert_eq!(
+            instance,
+            serde_json::json!({ "name": "round-7", "generation": 3, "definition": "bedwars", "input": { "map": "castle", "teams": [2, 2] } })
+        );
+
+        // The runtime says what it runs: reported at once, sorted and once each, not at the next 10 s tick.
+        let (a, b) = ("ab".repeat(32), "01".repeat(32));
+        connector.running([a.as_str(), b.as_str(), a.as_str()]).unwrap();
+        let Heard::Message(report) = next(&mut hearing, Duration::from_secs(2)).await else {
+            panic!("no Report")
+        };
+        assert_eq!(report["_tag"], "Report");
+        assert_eq!(report["bundles"], serde_json::json!([b, a]));
+        assert!(connector.running(["not a digest"]).is_err());
+
+        // A bundle's request to its own network's instances goes out signed with the instance's key.
+        let asking = connector
+            .api_request("GET", "/v1/networks/dev/instances?selector=game%3Dbedwars", None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(asking.await.unwrap(), (200, b"[]".to_vec()));
+        let Heard::Request(head) = next(&mut hearing, Duration::from_secs(2)).await else {
+            panic!("no request")
+        };
+        assert!(
+            head.starts_with("GET /v1/networks/dev/instances?selector=game%3Dbedwars HTTP/1.1\r\n"),
+            "{head}"
+        );
+        assert!(head.to_ascii_lowercase().contains(&format!("{}: {}", api::ID_HEADER, connector.id())), "{head}");
+        // Anything else is refused before it is sent.
+        assert!(connector.api_request("GET", "/v1/networks/other/instances", None).is_err());
+        assert!(connector.api_request("GET", "/v1/peers", None).is_err());
+
+        // Waiting to be claimed again, it is in no network and no managed instance.
+        say.send(serde_json::json!({ "_tag": "Unclaimed", "code": "ABCD-EFGH", "expiresAt": 0 }))
+            .unwrap();
+        until("Unclaimed", || connector.instance().is_none()).await;
+        assert!(connector.api_request("GET", "/v1/networks/dev/instances", None).unwrap().is_none());
+        connector.stop().await;
+        let _ = std::fs::remove_dir_all(&directory);
     }
 }

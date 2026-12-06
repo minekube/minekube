@@ -32,6 +32,11 @@ internal class Native private constructor(symbols: SymbolLookup) {
     private val stop = downcall(symbols, "mk_stop", FunctionDescriptor.ofVoid(ADDRESS))
     private val report = downcall(symbols, "mk_report", FunctionDescriptor.ofVoid(ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT))
     private val token = downcall(symbols, "mk_token", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG))
+    private val running = downcall(symbols, "mk_running", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG))
+    private val self = downcall(symbols, "mk_self", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG))
+    private val api = downcall(symbols, "mk_api", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG))
+    // One stub for every answer, made once: each answer names its request.
+    private val onAnswer = upcall("onAnswer", FunctionDescriptor.ofVoid(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG))
 
     /** Starts the connector with `config` (JSON), its paths relative to `directory`; fails with the connector's message. */
     fun start(config: String, directory: Path, platform: String, version: String): MemorySegment = Arena.ofConfined().use { arena ->
@@ -97,6 +102,53 @@ internal class Native private constructor(symbols: SymbolLookup) {
             len <= -3L && capacity < -3L - len -> token(handle, audience, -3L - len)
             len < 0 -> throw IllegalStateException("the connector's token did not fit")
             else -> String(buffer.asSlice(0, len).toArray(JAVA_BYTE))
+        }
+    }
+
+    /** Tells the connector the digests of the bundles that run, which it reports to the API; throws for one that is no digest. */
+    fun running(handle: MemorySegment, digests: List<String>) = Arena.ofConfined().use { arena ->
+        val bytes = digests.joinToString("\n").toByteArray()
+        val error = arena.allocate(1024)
+        val result = running.invokeExact(handle, arena.allocateFrom(JAVA_BYTE, *bytes), bytes.size.toLong(), error, error.byteSize()) as Int
+        check(result == 0) { error.getString(0) }
+    }
+
+    /** Which managed instance this is, as JSON; null for a joined instance, or before the API said. */
+    fun self(handle: MemorySegment, capacity: Long = 64 * 1024): String? = Arena.ofConfined().use { arena ->
+        val buffer = arena.allocate(capacity)
+        val len = self.invokeExact(handle, buffer, buffer.byteSize()) as Long
+        when {
+            len == -2L -> null
+            // A large input: once more, with room for it.
+            len <= -3L && capacity < -3L - len -> self(handle, -3L - len)
+            len < 0 -> throw IllegalStateException("the connector stopped")
+            else -> String(buffer.asSlice(0, len).toArray(JAVA_BYTE))
+        }
+    }
+
+    /**
+     * Sends a bundle's request to the API, signed by the connector, its answer to come to [Connector.onAnswer] as
+     * `request`. False while the instance belongs to no network; throws with the connector's reason for a request a
+     * bundle may not make, and then no answer comes.
+     */
+    fun api(handle: MemorySegment, request: Long, method: String, path: String, body: String?): Boolean = Arena.ofConfined().use { arena ->
+        val methodBytes = method.toByteArray()
+        val pathBytes = path.toByteArray()
+        val bodyBytes = body?.toByteArray() ?: ByteArray(0)
+        val error = arena.allocate(1024)
+        val result = api.invokeExact(
+            handle, request,
+            arena.allocateFrom(JAVA_BYTE, *methodBytes), methodBytes.size.toLong(),
+            arena.allocateFrom(JAVA_BYTE, *pathBytes), pathBytes.size.toLong(),
+            arena.allocateFrom(JAVA_BYTE, *bodyBytes), bodyBytes.size.toLong(),
+            if (body == null) 0 else 1,
+            onAnswer,
+            error, error.byteSize(),
+        ) as Int
+        when (result) {
+            0 -> true
+            -2 -> false
+            else -> throw IllegalArgumentException(error.getString(0))
         }
     }
 

@@ -4,6 +4,8 @@ import org.graalvm.polyglot.Engine
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
+import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.concurrent.Executors
 import kotlin.io.path.extension
 import kotlin.io.path.nameWithoutExtension
@@ -67,6 +69,7 @@ class Bundles<H : Host>(private val platform: Platform<H>, val directory: Path) 
         loading.keys.retainAll(files.keys)
         for (id in bundles.keys - files.keys) {
             bundles.remove(id)?.stop()
+            Instance.running(id, null)
             platform.notify("Uninstalled $id", false)
         }
         for ((id, file) in files) {
@@ -84,6 +87,7 @@ class Bundles<H : Host>(private val platform: Platform<H>, val directory: Path) 
             if (loading[id] == revision) continue
             loading[id] = revision
             val next = Bundle(platform, engine, callbacks, id, source, modified)
+            val digest = digestOf(source)
             loader.execute {
                 val failure = try {
                     next.load()
@@ -91,13 +95,16 @@ class Bundles<H : Host>(private val platform: Platform<H>, val directory: Path) 
                 } catch (failure: Exception) {
                     failure
                 }
-                platform.runOnBundleThread { install(id, next, failure) }
+                platform.runOnBundleThread { install(id, next, digest, failure) }
             }
         }
     }
 
-    /** On the main thread, once [next] evaluated (or failed to): swaps it in, unless a newer file or a delete came since. */
-    private fun install(id: String, next: Bundle<H>, failure: Exception?) {
+    /**
+     * On the main thread, once [next] evaluated (or failed to): swaps it in, unless a newer file or a delete came since.
+     * The connector reports [digest] as running once it started ([Instance.running]).
+     */
+    private fun install(id: String, next: Bundle<H>, digest: String, failure: Exception?) {
         if (closed || loading[id] != next.revision) {
             next.stop()
             return
@@ -116,8 +123,10 @@ class Bundles<H : Host>(private val platform: Platform<H>, val directory: Path) 
         bundles[id] = next
         try {
             next.start(state)
+            Instance.running(id, digest)
             platform.notify("${if (current == null) "Installed" else "Reloaded"} $id (${next.revision})", false)
         } catch (failure: Exception) {
+            Instance.running(id, null)
             platform.notify("$id: start failed. ${failure.message}", true)
         }
     }
@@ -126,7 +135,11 @@ class Bundles<H : Host>(private val platform: Platform<H>, val directory: Path) 
         closed = true
         loader.shutdownNow()
         bundles.values.forEach(Bundle<H>::stop)
+        bundles.keys.forEach { Instance.running(it, null) }
         bundles.clear()
         engine.close()
     }
 }
+
+/** The SHA-256 of a bundle's bytes, hex: its digest, as the API addresses it and the connector reports it. */
+private fun digestOf(source: ByteArray): String = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(source))

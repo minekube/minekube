@@ -246,11 +246,16 @@ export const Hello = Schema.TaggedStruct("Hello", {
   addrs: Schema.Array(Schema.String),
 }).annotate({ identifier: "Hello" });
 
+/** The SHA-256 of a bundle's bytes, hex: its address in the API. */
+export const BundleDigest = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u)).annotate({ identifier: "BundleDigest" });
+
 /** Every 10 s, and when something changed. Silence for 30 s means offline. */
 export const Report = Schema.TaggedStruct("Report", {
   load: Load,
   relay: Schema.optionalKey(Schema.String),
   addrs: Schema.Array(Schema.String),
+  /** The digests of the bundles the runtime runs now, so the API knows when those it sent are live. */
+  bundles: Schema.optionalKey(Schema.Array(BundleDigest)),
 }).annotate({ identifier: "Report" });
 
 export const FromConnector = Schema.Union([Hello, Report], { mode: "oneOf" }).annotate({ identifier: "FromConnector" });
@@ -275,9 +280,6 @@ export const Welcome = Schema.TaggedStruct("Welcome", { network: NetworkName, la
 // Revisions (docs/network.md, "Revision: alles, was ausgerollt wird"; versions in docs/projects.md): `mk deploy`
 // uploads a project's bundles as an immutable revision and assigns it to a label selector of its network. Every instance the selector picks gets
 // the revision's bundles for its platform, through its connector, which writes them where the runtime swaps them in.
-
-/** The SHA-256 of a bundle's bytes, hex: its address in the API. */
-export const BundleDigest = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u)).annotate({ identifier: "BundleDigest" });
 
 /** A bundle's name: its file name without `.js` (a game's id, as `mk dev` installs it). */
 export const BundleName = Schema.String.check(Schema.isPattern(/^[a-z0-9]([-_a-z0-9]{0,62}[a-z0-9])?$/u)).annotate({ identifier: "BundleName" });
@@ -327,7 +329,19 @@ export type Bundle = typeof Bundle.Type;
 /** The bundles an instance should run, all of them: the connector removes those it wrote before and no longer gets. */
 export const Bundles = Schema.TaggedStruct("Bundles", { bundles: Schema.Array(Bundle) }).annotate({ identifier: "Bundles" });
 
-export const FromRegistry = Schema.Union([Unclaimed, Joined, Welcome, Bundles], { mode: "oneOf" }).annotate({ identifier: "FromRegistry" });
+/**
+ * The instance is the managed instance `name` at `generation` (docs/cloud-games.md): sent after admission and before
+ * `Bundles`, so a bundle the network assigns finds it when it starts. `definition` is its kind (`Instance.define`) and
+ * `input` the kind's input, encoded; only the instance itself gets them. A joined instance never gets `Self`.
+ */
+export const Self = Schema.TaggedStruct("Self", {
+  name: Schema.String,
+  generation: Schema.Int,
+  definition: Schema.optionalKey(Schema.String),
+  input: Schema.optionalKey(Schema.Json),
+}).annotate({ identifier: "Self" });
+
+export const FromRegistry = Schema.Union([Unclaimed, Joined, Welcome, Bundles, Self], { mode: "oneOf" }).annotate({ identifier: "FromRegistry" });
 export type FromRegistry = typeof FromRegistry.Type;
 
 /** `GET /v1/select?selector=…`: the online instances of the caller's network the selector picks. */

@@ -30,6 +30,9 @@ pub type OnWritable = extern "C" fn(u64);
 pub type OnClosed = extern "C" fn(u64, *const u8, usize);
 /// `on_log(level, message, len)`: a log line; level 1 error, 2 warn, 3 info, 4 debug, 5 trace.
 pub type OnLog = extern "C" fn(i32, *const u8, usize);
+/// `on_answer(request, status, body, len)`: the API's answer to `mk_api`'s `request`; status 0 when none came, with the
+/// reason as the body.
+pub type OnAnswer = extern "C" fn(u64, i32, *const u8, usize);
 
 struct Callbacks {
     session: OnSession,
@@ -309,6 +312,106 @@ pub unsafe extern "C" fn mk_token(
         }
         // Too long for the buffer: its length, as -3 - length, so the caller asks again with room for it.
         Ok(Some(token)) => -3 - token.len() as i64,
+        Err(message) => {
+            report(message, error, error_capacity);
+            -1
+        }
+    }
+}
+
+/// The digests of the bundles the runtime runs now (SHA-256 of each file, hex), one per line, which the connector
+/// reports to the API. Returns 0, or -1 with the error written to `error` for one that is no digest.
+///
+/// # Safety
+/// `handle` must come from `mk_start`, `digests` must point to `len` readable bytes and `error` to `error_capacity`
+/// writable ones.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mk_running(handle: *mut c_void, digests: *const u8, len: usize, error: *mut u8, error_capacity: usize) -> i32 {
+    let reported = guarded(Err("the connector panicked while taking the bundles".to_string()), || {
+        let handle = unsafe { self::handle(handle) }.ok_or("the connector stopped")?;
+        let text = std::str::from_utf8(unsafe { slice(digests, len) }).map_err(|_| "the digests are not UTF-8")?;
+        handle
+            .connector
+            .running(text.lines().filter(|line| !line.is_empty()))
+            .map_err(|failure| format!("{failure:#}"))
+    });
+    reported.map_or_else(
+        |message| {
+            report(message, error, error_capacity);
+            -1
+        },
+        |()| 0,
+    )
+}
+
+/// Writes which managed instance this is (JSON: `name`, `generation`, `definition`, `input`) into `buffer`. Returns its
+/// length; -2 for a joined instance or before the API said; -1 for a stopped connector; and -3 - n for n bytes that do
+/// not fit `capacity`, to ask again with room for them.
+///
+/// # Safety
+/// `handle` must come from `mk_start` and `buffer` must have `capacity` writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mk_self(handle: *mut c_void, buffer: *mut u8, capacity: usize) -> i64 {
+    guarded(-1, || {
+        let Some(handle) = (unsafe { self::handle(handle) }) else { return -1 };
+        match handle.connector.instance() {
+            None => -2,
+            Some(json) if json.len() <= capacity => {
+                unsafe { std::ptr::copy_nonoverlapping(json.as_ptr(), buffer, json.len()) };
+                json.len() as i64
+            }
+            Some(json) => -3 - json.len() as i64,
+        }
+    })
+}
+
+/// Asks the API, signed with the instance's key, for what a bundle may ask: its own network's instances
+/// ([`crate::api::proxied`]). `method` and `target` (a path with its query) are UTF-8; `body` is JSON when
+/// `with_body` is 1. Returns 0 once the request is on its way, its answer to come through `on_answer` with
+/// `request`, from a connector thread; -2 while the instance belongs to no network (or has no API); -1 with the
+/// refusal written to `error`, and then nothing is sent and `on_answer` is not called.
+///
+/// # Safety
+/// `handle` must come from `mk_start`; `method`, `target` and `body` must point to their lengths of readable bytes
+/// and `error` to `error_capacity` writable ones.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn mk_api(
+    handle: *mut c_void,
+    request: u64,
+    method: *const u8,
+    method_len: usize,
+    target: *const u8,
+    target_len: usize,
+    body: *const u8,
+    body_len: usize,
+    with_body: i32,
+    on_answer: OnAnswer,
+    error: *mut u8,
+    error_capacity: usize,
+) -> i32 {
+    let started = guarded(Err("the connector panicked while asking the API".to_string()), || {
+        let handle = unsafe { self::handle(handle) }.ok_or("the connector stopped")?;
+        let text = |bytes, len, what| std::str::from_utf8(unsafe { slice(bytes, len) }).map_err(|_| format!("the {what} is not UTF-8"));
+        let method = text(method, method_len, "method")?;
+        let target = text(target, target_len, "path")?;
+        let body = (with_body != 0).then(|| unsafe { slice(body, body_len) });
+        let Some(sending) = handle.connector.api_request(method, target, body).map_err(|failure| format!("{failure:#}"))? else {
+            return Ok(false);
+        };
+        handle.runtime.spawn(async move {
+            let (status, body) = match sending.await {
+                Ok((status, body)) => (i32::from(status), body),
+                Err(failure) => (0, format!("{failure:#}").into_bytes()),
+            };
+            // A panic here would only end this task; the JVM's side catches its own.
+            on_answer(request, status, body.as_ptr(), body.len());
+        });
+        Ok(true)
+    });
+    match started {
+        Ok(true) => 0,
+        Ok(false) => -2,
         Err(message) => {
             report(message, error, error_capacity);
             -1

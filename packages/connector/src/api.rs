@@ -8,7 +8,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
-use connect_wire::registry::{Instance, JoinRequest, Peers, RelayInfo, Route};
+use connect_wire::registry::{Instance, JoinRequest, NetworkName, Peers, RelayInfo, Route};
 use iroh::SecretKey;
 use reqwest::{RequestBuilder, StatusCode, Url};
 use serde::de::DeserializeOwned;
@@ -202,6 +202,169 @@ impl Directory for InstanceClient {
     }
 }
 
+/// The most a bundle's request to the API may carry: a spec with its input (at most 64 KiB, checked by the API).
+pub const MAX_PROXIED_BODY: usize = 256 * 1024;
+
+/// The most of the API's answer a bundle gets: a list of many instances.
+pub const MAX_PROXIED_ANSWER: usize = 8 * 1024 * 1024;
+
+/// How long a bundle's request may take: a long-poll waits up to 25 s for a change.
+const PROXIED_TIMEOUT: Duration = Duration::from_secs(35);
+
+/// The HTTP client for bundles' requests: a long-poll is silent for up to 25 s, so reads wait longer than [`http`]'s.
+/// It follows no redirect, which would carry the key's headers to wherever the answer points.
+fn proxy_http() -> reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .tls_backend_preconfigured(Arc::unwrap_or_clone(tls()))
+                .connect_timeout(TIMEOUT)
+                .read_timeout(PROXIED_TIMEOUT)
+                .timeout(PROXIED_TIMEOUT)
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .expect("the HTTP client for bundles' requests")
+        })
+        .clone()
+}
+
+/// A request of a bundle, checked by [`proxied`]: rebuilt by the connector from the parts it allows, so nothing the
+/// bundle wrote reaches the API but those parts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Proxied {
+    pub method: reqwest::Method,
+    pub url: Url,
+    pub body: Option<Vec<u8>>,
+}
+
+impl Proxied {
+    /// Signs the request with `key` now and sends it: the answer's status and body, at most [`MAX_PROXIED_ANSWER`].
+    /// Only the API's origin ever sees the key's headers: the URL is under it, and no redirect is followed.
+    pub async fn send(self, key: &SecretKey) -> Result<(u16, Vec<u8>)> {
+        let mut request = proxy_http().request(self.method, self.url).header("accept", "application/json");
+        if let Some(body) = self.body {
+            request = request.header("content-type", "application/json").body(body);
+        }
+        for (name, value) in proof(key) {
+            request = request.header(name, value);
+        }
+        let mut response = request.send().await.context("asking the API")?;
+        let status = response.status().as_u16();
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.context("reading the API's answer")? {
+            if body.len() + chunk.len() > MAX_PROXIED_ANSWER {
+                bail!("the API's answer is over {MAX_PROXIED_ANSWER} bytes");
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Ok((status, body))
+    }
+}
+
+/// A managed instance's name (a DNS label, at most 63 characters) or a joined one's id (64 hex digits), as
+/// `InstanceRef` in `packages/network/src/Instances.ts`.
+fn instance_ref(segment: &str) -> bool {
+    let bytes = segment.as_bytes();
+    let hex = bytes.len() == 64 && bytes.iter().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+    let label = (1..=63).contains(&bytes.len())
+        && bytes.iter().all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-'))
+        && bytes.first() != Some(&b'-')
+        && bytes.last() != Some(&b'-');
+    hex || label
+}
+
+/// Checks a request a bundle asks the connector to sign, and rebuilds it under `base`, the API's URL. A bundle may
+/// ask only for the instances of its own `network`, exactly as `InstancesApi` serves them:
+///
+/// - `GET /v1/networks/<network>/instances`, with `selector`;
+/// - `GET /v1/networks/<network>/instances/<ref>`, with `after` and `wait`;
+/// - `PUT` and `PATCH` there, with a JSON body;
+/// - `DELETE` there, with `ifGeneration`.
+///
+/// `target` is a path with its query, never a URL: the origin is always the API's. Every segment is compared as
+/// written, so a dot segment, a percent-encoded slash or anything else that a server could read as another path is
+/// refused, and so is a query key the endpoint does not take, or one given twice. The query is rebuilt from what
+/// it decodes to.
+pub fn proxied(base: &Url, network: &str, method: &str, target: &str, body: Option<&[u8]>) -> Result<Proxied> {
+    let refuse = |why: &str| anyhow::anyhow!("a bundle may not ask the API for {method} {target}: {why}");
+    if network.parse::<NetworkName>().is_err() {
+        return Err(refuse("this instance's network has no valid name"));
+    }
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    if target.contains('#') {
+        return Err(refuse("a fragment is no part of a request"));
+    }
+    let instance = match path.strip_prefix("/v1/networks/").and_then(|rest| rest.split_once('/')) {
+        Some((named, rest)) if named == network => match rest.split_once('/') {
+            None if rest == "instances" => None,
+            Some(("instances", reference)) if instance_ref(reference) => Some(reference),
+            _ => {
+                return Err(refuse(
+                    "only /v1/networks/<its network>/instances and /instances/<name or id> are open to bundles",
+                ));
+            }
+        },
+        Some(_) => return Err(refuse("only its own network's instances are open to a bundle")),
+        None => {
+            return Err(refuse(
+                "only /v1/networks/<its network>/instances and /instances/<name or id> are open to bundles",
+            ));
+        }
+    };
+    let (method, keys, with_body): (reqwest::Method, &[&str], bool) = match (method, instance) {
+        ("GET", None) => (reqwest::Method::GET, &["selector"], false),
+        ("GET", Some(_)) => (reqwest::Method::GET, &["after", "wait"], false),
+        ("PUT", Some(_)) => (reqwest::Method::PUT, &[], true),
+        ("PATCH", Some(_)) => (reqwest::Method::PATCH, &[], true),
+        ("DELETE", Some(_)) => (reqwest::Method::DELETE, &["ifGeneration"], false),
+        _ => return Err(refuse("not a method of that path")),
+    };
+    // The query as a server decodes it, through the same parser as any URL's.
+    let decoded: Vec<(String, String)> = Url::parse(&format!("http://query.invalid/?{query}"))
+        .map_err(|_| refuse("its query does not parse"))?
+        .query_pairs()
+        .map(|(key, value)| (key.into_owned(), value.into_owned()))
+        .collect();
+    for (index, (key, value)) in decoded.iter().enumerate() {
+        if !keys.contains(&key.as_str()) {
+            return Err(refuse(&format!("the query key {key:?} is not one this path takes")));
+        }
+        if decoded[..index].iter().any(|(earlier, _)| earlier == key) {
+            return Err(refuse(&format!("the query key {key} is given twice")));
+        }
+        let number = key != "selector";
+        if number && (value.is_empty() || value.len() > 15 || !value.bytes().all(|byte| byte.is_ascii_digit())) {
+            return Err(refuse(&format!("{key} is a whole number")));
+        }
+        if value.len() > 4096 {
+            return Err(refuse(&format!("{key} is over 4096 bytes")));
+        }
+    }
+    let body = match (with_body, body) {
+        (true, Some(body)) if body.len() > MAX_PROXIED_BODY => return Err(refuse(&format!("its body is over {MAX_PROXIED_BODY} bytes"))),
+        (true, Some(body)) if serde_json::from_slice::<serde::de::IgnoredAny>(body).is_err() => return Err(refuse("its body is not JSON")),
+        (true, Some(body)) => Some(body.to_vec()),
+        (true, None) => return Err(refuse("it needs a JSON body")),
+        (false, Some(_)) => return Err(refuse("it takes no body")),
+        (false, None) => None,
+    };
+    let path = match instance {
+        None => format!("v1/networks/{network}/instances"),
+        Some(reference) => format!("v1/networks/{network}/instances/{reference}"),
+    };
+    let mut url = base.join(&path).with_context(|| format!("API URL {base}"))?;
+    url.set_query(None);
+    if !decoded.is_empty() {
+        url.query_pairs_mut().extend_pairs(&decoded);
+    }
+    // The network name comes from the API, but nothing that is not the API's own origin ever gets the key's headers.
+    if url.origin() != base.origin() {
+        bail!("the request for {target} left the API's origin");
+    }
+    Ok(Proxied { method, url, body })
+}
+
 /// The API as a relay sees it: routes for every network, with a relay token.
 pub struct RelayClient {
     base: Url,
@@ -265,7 +428,271 @@ impl Directory for RelayClient {
 mod tests {
     use std::time::Duration;
 
+    use iroh::SecretKey;
+    use reqwest::{Method, Url};
     use tokio::{io::AsyncReadExt, net::TcpListener};
+
+    use super::{Proxied, proxied};
+
+    const ID: &str = "a1e02b6787529ba7423955291e3e8385450d2900e923d565e100be5f8e1ea7d7";
+
+    fn api() -> Url {
+        "https://api.example/".parse().unwrap()
+    }
+
+    fn ask(method: &str, target: &str, body: Option<&str>) -> anyhow::Result<Proxied> {
+        proxied(&api(), "dev", method, target, body.map(str::as_bytes))
+    }
+
+    fn allowed(method: &str, target: &str, body: Option<&str>) -> String {
+        let request = ask(method, target, body).unwrap_or_else(|error| panic!("{method} {target}: {error:#}"));
+        assert_eq!(request.method.as_str(), method);
+        assert_eq!(request.body.as_deref(), body.map(str::as_bytes));
+        request.url.to_string()
+    }
+
+    fn refused(method: &str, target: &str, body: Option<&str>) {
+        if let Ok(request) = ask(method, target, body) {
+            panic!("{method} {target:?} was let through as {} {}", request.method, request.url)
+        }
+    }
+
+    #[test]
+    fn lets_a_bundle_ask_for_its_own_networks_instances() {
+        assert_eq!(
+            allowed("GET", "/v1/networks/dev/instances", None),
+            "https://api.example/v1/networks/dev/instances"
+        );
+        assert_eq!(
+            allowed("GET", "/v1/networks/dev/instances?selector=game%3Dbedwars%2Cstage+in+%28a%2Cb%29", None),
+            "https://api.example/v1/networks/dev/instances?selector=game%3Dbedwars%2Cstage+in+%28a%2Cb%29"
+        );
+        assert_eq!(
+            allowed("GET", "/v1/networks/dev/instances/round-7?after=12&wait=25", None),
+            "https://api.example/v1/networks/dev/instances/round-7?after=12&wait=25"
+        );
+        assert_eq!(
+            allowed("GET", &format!("/v1/networks/dev/instances/{ID}"), None),
+            format!("https://api.example/v1/networks/dev/instances/{ID}")
+        );
+        let spec = r#"{"spec":{"platform":"paper","version":"26.3","resources":{"memoryMiB":2048}}}"#;
+        assert_eq!(
+            allowed("PUT", "/v1/networks/dev/instances/round-7", Some(spec)),
+            "https://api.example/v1/networks/dev/instances/round-7"
+        );
+        assert_eq!(
+            allowed("PATCH", "/v1/networks/dev/instances/round-7", Some(r#"{"desired":"Stopped"}"#)),
+            "https://api.example/v1/networks/dev/instances/round-7"
+        );
+        assert_eq!(
+            allowed("DELETE", "/v1/networks/dev/instances/round-7?ifGeneration=3", None),
+            "https://api.example/v1/networks/dev/instances/round-7?ifGeneration=3"
+        );
+        // Under an API with a path of its own, the request stays under it.
+        let under = proxied(&"http://127.0.0.1:4776/api/".parse().unwrap(), "dev", "GET", "/v1/networks/dev/instances", None).unwrap();
+        assert_eq!(under.url.as_str(), "http://127.0.0.1:4776/api/v1/networks/dev/instances");
+    }
+
+    #[test]
+    fn refuses_paths_that_climb_out_or_hide_a_slash() {
+        for target in [
+            "/v1/networks/dev/instances/../../joins",
+            "/v1/networks/dev/instances/..",
+            "/v1/networks/dev/instances/.",
+            "/v1/networks/dev/instances/./round-7",
+            "/v1/networks/dev/../other/instances",
+            "/v1/networks/dev/./instances",
+            "/v1/networks/dev/instances/%2e%2e/%2e%2e/joins",
+            "/v1/networks/dev/instances/%2E%2E",
+            "/v1/networks/dev/instances%2F..%2F..%2Fjoins",
+            "/v1/networks/dev/instances/round-7%2Fenrollments",
+            "/v1/networks/dev/instances/round-7%2fenrollments",
+            "/v1/networks/dev/instances/round-7%252Fenrollments",
+            "/v1/networks/dev%2Fother/instances",
+            "/v1/networks/dev/instances\\..\\..\\joins",
+            "/v1/networks/dev/instances/round-7/",
+            "/v1/networks/dev/instances/",
+            "/v1/networks/dev/instances//round-7",
+            "/v1//networks/dev/instances",
+            "/v1/networks/dev/instances/round-7/enrollments",
+            "/v1/networks/dev/instances/round-7;enrollments",
+            "/v1/networks/dev/instances/round 7",
+            "/v1/networks/dev/instances/round-7\r\nx-minekube-instance: other",
+            "/v1/networks/dev/instances/-round",
+            "/v1/networks/dev/instances/Round-7",
+            "/v1/networks/dev/observations",
+            "/v1/networks/dev/hosts/cloud",
+            "/v1/networks/dev/host",
+            "/v1/networks/dev",
+            "/v1/joins",
+            "/v1/peers",
+            "/v1/connect",
+            &format!("/v1/bundles/{}", "0".repeat(64)),
+            "v1/networks/dev/instances",
+            "",
+        ] {
+            refused("GET", target, None);
+        }
+        // One segment longer than a name and not an id.
+        refused("GET", &format!("/v1/networks/dev/instances/{}", "z".repeat(64)), None);
+        refused("GET", &format!("/v1/networks/dev/instances/{ID}0"), None);
+    }
+
+    #[test]
+    fn refuses_another_network() {
+        for target in [
+            "/v1/networks/other/instances",
+            "/v1/networks/dev2/instances",
+            "/v1/networks/de/instances",
+            "/v1/networks/DEV/instances",
+            "/v1/networks/dev./instances",
+            "/v1/networks/%64ev/instances",
+            "/v1/networks/other/instances/round-7",
+        ] {
+            refused("GET", target, None);
+        }
+        // An instance whose network name could not be one is refused everything.
+        assert!(proxied(&api(), "../other", "GET", "/v1/networks/../other/instances", None).is_err());
+        assert!(proxied(&api(), "", "GET", "/v1/networks//instances", None).is_err());
+    }
+
+    #[test]
+    fn refuses_another_origin() {
+        for target in [
+            "//evil.example/v1/networks/dev/instances",
+            "///evil.example/v1/networks/dev/instances",
+            "http://evil.example/v1/networks/dev/instances",
+            "https://api.example/v1/networks/dev/instances",
+            "https://api.example@evil.example/v1/networks/dev/instances",
+            "@evil.example/v1/networks/dev/instances",
+            "\\\\evil.example/v1/networks/dev/instances",
+            "file:///etc/passwd",
+            " /v1/networks/dev/instances",
+        ] {
+            refused("GET", target, None);
+        }
+    }
+
+    #[test]
+    fn refuses_query_tricks() {
+        for target in [
+            "/v1/networks/dev/instances?network=other",
+            "/v1/networks/dev/instances?selector=a&selector=b",
+            "/v1/networks/dev/instances?selector=a&after=1",
+            "/v1/networks/dev/instances?/../../v1/joins",
+            "/v1/networks/dev/instances?selector=a#/../../joins",
+            "/v1/networks/dev/instances#?selector=a",
+            "/v1/networks/dev/instances/round-7?after=1&after=2",
+            "/v1/networks/dev/instances/round-7?wait=25;after=1",
+            "/v1/networks/dev/instances/round-7?wait=-1",
+            "/v1/networks/dev/instances/round-7?wait=",
+            "/v1/networks/dev/instances/round-7?wait=1e3",
+            "/v1/networks/dev/instances/round-7?ifGeneration=1",
+            "/v1/networks/dev/instances/round-7?selector=a",
+            "/v1/networks/dev/instances/round-7?%77ait=1&wait=2",
+        ] {
+            refused("GET", target, None);
+        }
+        refused("DELETE", "/v1/networks/dev/instances/round-7?ifGeneration=1&force=true", None);
+        refused("PUT", "/v1/networks/dev/instances/round-7?network=other", Some("{}"));
+        refused("PATCH", "/v1/networks/dev/instances/round-7?force=true", Some("{}"));
+        // What a key or value decodes to is what goes on, encoded again: a path in a value stays a value.
+        assert_eq!(
+            allowed("GET", "/v1/networks/dev/instances?%73elector=a%2F..%2F..%2Fjoins", None),
+            "https://api.example/v1/networks/dev/instances?selector=a%2F..%2F..%2Fjoins"
+        );
+        let long = format!("/v1/networks/dev/instances?selector={}", "a".repeat(4097));
+        refused("GET", &long, None);
+    }
+
+    #[test]
+    fn refuses_other_methods_and_bodies() {
+        refused("POST", "/v1/networks/dev/instances/round-7/enrollments", Some(r#"{"generation":1}"#));
+        refused("POST", "/v1/networks/dev/instances/round-7", Some("{}"));
+        refused("POST", "/v1/networks/dev/instances", Some("{}"));
+        refused("PUT", "/v1/networks/dev/instances", Some("{}"));
+        refused("DELETE", "/v1/networks/dev/instances", None);
+        refused("get", "/v1/networks/dev/instances", None);
+        refused("GET ", "/v1/networks/dev/instances", None);
+        refused("CONNECT", "/v1/networks/dev/instances", None);
+        refused("GET", "/v1/networks/dev/instances", Some("{}"));
+        refused("DELETE", "/v1/networks/dev/instances/round-7", Some("{}"));
+        refused("PUT", "/v1/networks/dev/instances/round-7", None);
+        refused("PATCH", "/v1/networks/dev/instances/round-7", Some("not json"));
+        refused(
+            "PUT",
+            "/v1/networks/dev/instances/round-7",
+            Some(&format!("[{}]", "0,".repeat(super::MAX_PROXIED_BODY / 2))),
+        );
+    }
+
+    /// An API that answers the first request with `answer`, handing the request's head to the test.
+    async fn one_answer(answer: String) -> (Url, tokio::sync::oneshot::Receiver<String>) {
+        use tokio::io::AsyncWriteExt;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/", listener.local_addr().unwrap()).parse().unwrap();
+        let (heard, head) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0; 4096];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                let read = stream.read(&mut buffer).await.unwrap();
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buffer[..read]);
+            }
+            let _ = heard.send(String::from_utf8_lossy(&request).into_owned());
+            stream.write_all(answer.as_bytes()).await.unwrap();
+        });
+        (base, head)
+    }
+
+    #[tokio::test]
+    async fn signs_what_it_sends_and_gives_back_the_answer() {
+        let (base, head) = one_answer("HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n[]".into()).await;
+        let key = SecretKey::from_bytes(&[7; 32]);
+        let request = proxied(&base, "dev", "GET", "/v1/networks/dev/instances?selector=game%3Dbedwars", None).unwrap();
+        assert_eq!(request.method, Method::GET);
+        let (status, body) = request.send(&key).await.unwrap();
+        assert_eq!((status, body.as_slice()), (200, b"[]".as_slice()));
+        let head = head.await.unwrap().to_ascii_lowercase();
+        assert!(
+            head.starts_with("get /v1/networks/dev/instances?selector=game%3dbedwars http/1.1\r\n"),
+            "{head}"
+        );
+        let header = |name: &str| {
+            head.lines()
+                .find_map(|line| line.strip_prefix(&format!("{name}: ")).map(str::to_owned))
+                .unwrap_or_else(|| panic!("no {name} in {head}"))
+        };
+        // The proof verifies with the instance's key, as the API checks it.
+        let id = header(super::ID_HEADER);
+        assert_eq!(id, key.public().to_string());
+        let signature: Vec<u8> = (0..128)
+            .step_by(2)
+            .map(|at| u8::from_str_radix(&header(super::SIGNATURE_HEADER)[at..at + 2], 16).unwrap())
+            .collect();
+        let signature = iroh::Signature::from_bytes(&signature.try_into().unwrap());
+        let signed = format!("minekube-registry/v1 {id} {}", header(super::AT_HEADER));
+        key.public().verify(signed.as_bytes(), &signature).unwrap();
+    }
+
+    #[tokio::test]
+    async fn follows_no_redirect_with_the_keys_headers() {
+        let elsewhere = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let redirect = format!(
+            "HTTP/1.1 307 Temporary Redirect\r\nlocation: http://{}/v1/networks/dev/instances\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+            elsewhere.local_addr().unwrap()
+        );
+        let (base, _head) = one_answer(redirect).await;
+        let request = proxied(&base, "dev", "GET", "/v1/networks/dev/instances", None).unwrap();
+        let (status, _) = request.send(&SecretKey::from_bytes(&[7; 32])).await.unwrap();
+        assert_eq!(status, 307, "the bundle gets the redirect itself");
+        let followed = tokio::time::timeout(Duration::from_millis(500), elsewhere.accept()).await;
+        assert!(followed.is_err(), "the redirect was followed");
+    }
 
     #[tokio::test]
     async fn speaks_tls_to_an_https_api() {

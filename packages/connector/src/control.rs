@@ -1,6 +1,7 @@
 //! The control channel: a WebSocket to the API that says who this instance is (`Hello`), how it is
-//! doing every 10 s (`Report`), and hears which network it is in (`Welcome`), or the code to claim it
-//! with (`Unclaimed`). Players never depend on it: when it drops, it connects again with backoff.
+//! doing every 10 s and whenever the bundles the runtime runs change (`Report`), and hears which network it is
+//! in (`Welcome`), the code to claim it with (`Unclaimed`), and which managed instance it is (`Self`). Players
+//! never depend on it: when it drops, it connects again with backoff.
 
 use std::{sync::Arc, time::Duration};
 
@@ -13,6 +14,17 @@ use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest, http::H
 use tracing::{info, warn};
 
 use crate::{JoinConfig, Shared, api};
+
+/// Which managed instance this is (`Self`), as the runtime reads it (`Instance.self`). JSON, like the message.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Instance {
+    pub name: String,
+    pub generation: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub definition: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input: Option<serde_json::Value>,
+}
 
 /// How often the instance reports its load and addresses.
 pub const REPORT_EVERY: Duration = Duration::from_secs(10);
@@ -77,6 +89,7 @@ fn where_to(endpoint: &Endpoint) -> (Option<String>, Vec<String>) {
 
 fn report(endpoint: &Endpoint, shared: &Shared, about: Option<&About>) -> Result<Message> {
     let load = shared.load();
+    let bundles = shared.running.borrow().clone().unwrap_or_default();
     let (relay, addrs) = where_to(endpoint);
     let message = match about {
         Some(about) => FromConnector::Hello {
@@ -87,7 +100,7 @@ fn report(endpoint: &Endpoint, shared: &Shared, about: Option<&About>) -> Result
             relay,
             addrs,
         },
-        None => FromConnector::Report { load, relay, addrs },
+        None => FromConnector::Report { load, relay, addrs, bundles },
     };
     Ok(Message::text(serde_json::to_string(&message)?))
 }
@@ -115,12 +128,21 @@ async fn session(base: &Url, key: &SecretKey, endpoint: &Endpoint, shared: &Shar
     socket.send(report(endpoint, shared, Some(about))?).await?;
     let mut ticks = tokio::time::interval(REPORT_EVERY);
     ticks.tick().await;
+    // The bundles the runtime runs, reported as soon as it says them and whenever they change.
+    let mut running = shared.running.subscribe();
+    if running.borrow().is_some() {
+        running.mark_changed();
+    }
     // Right after start the home relay is not known yet; report it as soon as it is.
     let mut homed = endpoint.addr().relay_urls().next().is_some();
     let mut codes = 0;
     loop {
         tokio::select! {
             _ = ticks.tick() => socket.send(report(endpoint, shared, None)?).await?,
+            Ok(()) = running.changed() => {
+                running.borrow_and_update();
+                socket.send(report(endpoint, shared, None)?).await?;
+            }
             _ = endpoint.online(), if !homed => {
                 homed = true;
                 socket.send(report(endpoint, shared, None)?).await?;
@@ -164,10 +186,25 @@ fn heard(shared: &Shared, message: FromRegistry) {
             // Waiting to be claimed, it is in no network (any more): it signs no tokens and dials no backends.
             shared.network.write().expect("network lock").take();
             shared.granted.write().expect("granted lock").clear();
+            shared.instance.write().expect("instance lock").take();
         }
         FromRegistry::Joined { network } => info!(network = %*network, "claimed into network"),
         FromRegistry::Bundles { bundles } => {
             shared.bundles.send_replace(Some(bundles));
+        }
+        FromRegistry::Self_ {
+            name,
+            generation,
+            definition,
+            input,
+        } => {
+            info!(instance = %name, generation, "the managed instance");
+            *shared.instance.write().expect("instance lock") = Some(Instance {
+                name,
+                generation,
+                definition,
+                input,
+            });
         }
         FromRegistry::Welcome { network, labels } => {
             info!(network = %*network, "in network");
