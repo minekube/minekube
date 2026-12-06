@@ -1,6 +1,6 @@
 name: Client version matrix
 
-# Every client version the dev network serves, as Mojang ships it, joins the lobby network
+# Every client version the dev network serves, as Mojang ships it, plays the lobby example
 # (`bun run test:matrix`). Too slow and heavy for every push, so nightly, on demand and when the matrix changes. Clients
 # render into a virtual X display with Mesa's software drivers, so nothing needs a GPU or a screen.
 
@@ -9,7 +9,7 @@ on:
   push:
     paths:
       - .github/workflows/matrix.yml
-      - examples/lobby-network/matrix.e2e.ts
+      - examples/lobby/matrix.e2e.ts
   schedule:
     - cron: "0 2 * * *"
   workflow_dispatch:
@@ -46,9 +46,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: .dev/minecraft
-          key: minecraft-${{ hashFiles('examples/lobby-network/matrix.e2e.ts') }}
+          key: minecraft-${{ hashFiles('examples/lobby/matrix.e2e.ts') }}
           restore-keys: minecraft-
-      # The platforms' types are generated from their jars, never committed; the network bundle builds against them.
+      # The platforms' types are generated from their jars, never committed; the proxy bundle builds against them.
       - run: bun run types
       - run: rustup toolchain install 1.96.1 --profile minimal && rustup default 1.96.1
       - uses: Swatinem/rust-cache@v2.9.3

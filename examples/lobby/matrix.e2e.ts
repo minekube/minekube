@@ -1,4 +1,4 @@
-// The lobby network with every client version the proxy serves: the official client of each protocol
+// The lobby with every client version the proxy serves: the official client of each protocol
 // breakpoint Velocity lists, installed as a launcher does, joins the dev network (`mk server --network`,
 // whose 26.3 backends run ViaVersion and ViaBackwards) and must land in the lobby, get `/lobby`'s answer
 // and survive a kick back into the lobby, on one connection. One client at a time, each in its own window.
@@ -6,12 +6,12 @@
 // Local only: it needs the dev network, Java 25 and a few GB of client downloads on the first run.
 //
 // A client as Mojang ships it runs no bundles, so it cannot type: the driver bundle
-// (`test/driver/network/velocity.ts`) runs each command as the player on the proxy. The pinned version
-// typing for itself is `lobby-network.e2e.ts`.
+// (`test/driver/proxy/velocity.ts`) runs each command as the player on the proxy. The pinned version
+// typing for itself is `lobby.e2e.ts`.
 import { BunHttpServer, BunServices } from "@effect/platform-bun";
 import { Api } from "@minekube/cli/api";
 import * as Daemon from "@minekube/cli/daemon";
-import { buildBundle, defaultNetwork, installNetwork, projectBundle } from "@minekube/cli/dev";
+import { buildBundle, defaultNetwork, installProxyBundle, projectBundle } from "@minekube/cli/dev";
 import { preludes } from "@minekube/vite/Config";
 import { rcon } from "@minekube/cli/rcon";
 import { network, readProperties } from "@minekube/cli/server";
@@ -50,15 +50,15 @@ const until = <A, E, R>(waitingFor: string, check: Effect.Effect<A | undefined, 
     Effect.retry({ schedule: Schedule.spaced("250 millis"), times: seconds * 4, while: isNotYet }),
   );
 
-/** The lobby network and the driver, installed on the proxy once for all versions, as `mk dev` does. */
+/** The lobby bundle and the driver, installed on the proxy once for all versions, as `mk dev` does. */
 const setup = Effect.runSync(Effect.cached(Effect.gen(function* () {
   const path = yield* Path.Path;
   const root = yield* defaultNetwork;
   const proxy = path.join(root, network.proxy.name);
-  const lobby = yield* projectBundle(import.meta.dir, "lobby-network");
-  yield* installNetwork(proxy, "lobby-network", lobby);
-  const driver = yield* buildBundle(path.join(import.meta.dir, "test/driver"), "network/velocity.ts", preludes.velocity);
-  yield* installNetwork(proxy, "matrix-driver", driver);
+  const lobby = yield* projectBundle(import.meta.dir, "lobby");
+  yield* installProxyBundle(proxy, "lobby", lobby);
+  const driver = yield* buildBundle(path.join(import.meta.dir, "test/driver"), "proxy/velocity.ts", preludes.velocity);
+  yield* installProxyBundle(proxy, "matrix-driver", driver);
   return proxy;
 })));
 

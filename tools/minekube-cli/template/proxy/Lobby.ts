@@ -2,7 +2,7 @@ import { Schemas } from "@minekube/velocity/schemas";
 import { Schema } from "effect";
 import { Command, Component, UiSchema } from "effect/ui";
 
-// The network's rules, with no proxy in sight: this module imports no Java, so its tests run in Bun.
+// The lobby's rules, with no proxy in sight: this module imports no Java, so its tests run in Bun.
 // Players are what Velocity identifies them by, `Player.getUniqueId()`, in its generated data form.
 const PlayerId = Schemas["java.util.UUID"];
 
@@ -16,13 +16,13 @@ export const LobbyMessage = UiSchema.TaggedEnum({
 });
 
 /** Moves a player to `server`. */
-export class Connect extends Command.Service<Connect>()("network/Connect", {
+export class Connect extends Command.Service<Connect>()("lobby/Connect", {
   args: { player: PlayerId, server: Schema.String },
   success: LobbyMessage,
 }) {}
 
 /** Shows a player a line in chat. */
-export class Tell extends Command.Service<Tell>()("network/Tell", { args: { player: PlayerId, text: Schema.String } }) {}
+export class Tell extends Command.Service<Tell>()("lobby/Tell", { args: { player: PlayerId, text: Schema.String } }) {}
 
 export const Lobby = Component.define({
   name: "Lobby",

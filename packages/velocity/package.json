@@ -3,7 +3,7 @@
   "version": "4.3.1",
   "license": "MIT",
   "private": true,
-  "description": "TypeScript declarations for the Velocity API as network bundles see it through the Minekube Velocity runtime.",
+  "description": "TypeScript declarations for the Velocity API as proxy bundles see it through the Minekube Velocity runtime.",
   "types": "./index.d.ts",
   "exports": {
     ".": {

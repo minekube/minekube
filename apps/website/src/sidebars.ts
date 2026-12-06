@@ -87,7 +87,7 @@ export const gamesSidebar = [
       {label: 'Game structure', link: '/games/write/game-structure'},
       {label: 'Games as Effect components', link: '/games/write/effect-model'},
       {label: 'Paper from TypeScript', link: '/games/write/paper-api'},
-      {label: 'Network bundles', link: '/games/write/network-bundles'},
+      {label: 'Proxy bundles', link: '/games/write/proxy-bundles'},
     ],
   },
   {
@@ -153,7 +153,7 @@ export const gamesSidebar = [
       {label: 'Overview', link: '/games/examples/'},
       {label: 'Launcher', link: '/games/examples/launcher'},
       {label: 'Browser wall', link: '/games/examples/browser-wall'},
-      {label: 'Lobby network', link: '/games/examples/lobby-network'},
+      {label: 'Lobby', link: '/games/examples/lobby'},
     ],
   },
   {label: 'Glossary', link: '/games/glossary'},
@@ -202,7 +202,9 @@ export const directoryListing = (of: string): Option.Option<ReadonlyArray<Sideba
 export const docsRedirects: Readonly<Record<string, string>> = {
   '/games/game-structure': '/games/write/game-structure',
   '/games/paper-api': '/games/write/paper-api',
-  '/games/network-bundles': '/games/write/network-bundles',
+  '/games/network-bundles': '/games/write/proxy-bundles',
+  '/games/write/network-bundles': '/games/write/proxy-bundles',
+  '/games/examples/lobby-network': '/games/examples/lobby',
   '/games/devtools': '/games/testing/devtools',
   '/games/labels': '/guide/networks/labels',
   '/games/deploy': '/games/versions-and-deployments/',

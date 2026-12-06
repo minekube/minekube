@@ -2,7 +2,7 @@ import { Network, Velocity } from "@minekube/network";
 import { Array, Effect, Order, pipe, String } from "effect";
 import { CompletableFuture, Thread } from "./jdk.ts";
 
-// A network bundle that reports what the runtime does for it: which revision answers, on which thread
+// A proxy bundle that reports what the runtime does for it: which revision answers, on which thread
 // events, commands, futures and JS functions Velocity calls from its threads reach it, and which of its
 // commands and channels Velocity knows.
 // Used by runtime.e2e.ts, never by players.

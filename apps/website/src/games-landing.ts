@@ -37,7 +37,7 @@ export const features = {
     {key: 'replay', title: 'Sessions become tests', text: 'Every revision records its messages. Copy a session into your project and `bun test` replays it.', link: '/games/testing/'},
     {key: 'devtools', icon: 'monitor', title: 'Devtools and MCP', text: 'Messages, cause chains and state, live in the browser and for agents.', link: '/games/testing/devtools'},
     {key: 'agents', icon: 'terminal', title: 'Ready for agents', text: 'The Minekube Games skill, `AGENTS.md` and real clients your agent can start.', link: '/games/get-started/coding-agent#the-skill-and-agents-md'},
-    {key: 'network', icon: 'network', title: 'Program the proxy', text: '`/lobby`, kicks and routing as a Velocity bundle.', link: '/games/write/network-bundles'},
+    {key: 'network', icon: 'network', title: 'Program the proxy', text: '`/lobby`, kicks and routing as a Velocity bundle.', link: '/games/write/proxy-bundles'},
     {key: 'labels', icon: 'layers', title: 'Labels and selectors', text: 'Servers found by `stage=lobby`, like Kubernetes.', link: '/guide/networks/labels'},
   ],
 }
@@ -63,8 +63,8 @@ export const tests = {
 export const networks = {
   id: 'networks',
   title: 'Program your network',
-  text: 'The proxy is code too. A network bundle runs in Velocity: where players land, `/lobby`, what happens after a kick. Save, and it swaps while players stay connected. Velocity finds its servers by label selectors, so a server can restart or move hosts and stay reachable.',
-  link: {text: 'Network bundles', href: '/games/write/network-bundles'},
+  text: 'The proxy is code too. A proxy bundle runs in Velocity: where players land, `/lobby`, what happens after a kick. Save, and it swaps while players stay connected. Velocity finds its servers by label selectors, so a server can restart or move hosts and stay reachable.',
+  link: {text: 'Proxy bundles', href: '/games/write/proxy-bundles'},
   more: {text: 'Labels and selectors', href: '/guide/networks/labels'},
 }
 

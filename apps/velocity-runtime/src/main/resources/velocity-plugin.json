@@ -2,7 +2,7 @@
   "id": "minekube",
   "name": "Minekube",
   "version": "0.1.0",
-  "description": "Minekube on Velocity. Minekube Games: network bundles in Effect TypeScript against Velocity's API, hot-swapped while players stay connected. Minekube Connect: with a connector.json, the proxy joins its network through relays, without an open port.",
+  "description": "Minekube on Velocity. Minekube Games: proxy bundles in Effect TypeScript against Velocity's API, hot-swapped while players stay connected. Minekube Connect: with a connector.json, the proxy joins its network through relays, without an open port.",
   "url": "https://minekube.com",
   "authors": ["Minekube"],
   "main": "com.minekube.velocity.MinekubePlugin",

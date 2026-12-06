@@ -7,7 +7,7 @@ import { Story } from "effect/ui/testing";
 import { Connect, Lobby, LobbyMessage, Tell } from "./Lobby.ts";
 
 const PlayerId = Schemas["java.util.UUID"];
-const alex = PlayerId.make("b2fd8387-c4d5-3f70-bdad-86ce5faea46a");
+const alex = PlayerId.make("36532b5e-c442-3dbb-a24c-c7e55d0f979a");
 
 describe("Lobby rules", () => {
   test("/lobby from another server sends the player to the lobby", () => {
@@ -35,10 +35,10 @@ describe("Lobby rules", () => {
   });
 });
 
-// Sessions recorded on the proxy, copied into recordings/network/, replay through today's rules.
+// Sessions recorded on the proxy, copied into recordings/proxy/, replay through today's rules.
 const root = `${import.meta.dir}/..`;
 describe("recorded sessions", () => {
-  for (const recording of new Glob("recordings/network/*.ndjson").scanSync(root)) {
+  for (const recording of new Glob("recordings/proxy/*.ndjson").scanSync(root)) {
     test(recording, () =>
       Effect.runPromise(Effect.gen(function* () {
         const log = yield* Effect.promise(() => Bun.file(`${root}/${recording}`).text());

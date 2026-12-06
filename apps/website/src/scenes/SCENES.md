@@ -14,7 +14,7 @@ video, and it is done when a reader understands it without the text around it.
   working: the chat line after a save, Sam still standing there.
 - Real interfaces, never screenshots: an editor with the template's own code,
   `mk dev`'s own install line, bun's own report, the devtools' own words, the
-  lobby network's own chat lines. A line the product prints is quoted in the form
+  lobby bundle's own chat lines. A line the product prints is quoted in the form
   it prints it; where a path depends on your machine it is shortened with `…`.
 - Continuity: one afternoon, one project, the same revisions (`a41f09c2`, then
   `5d2e7b18`), the same players (`alex` and `sam`, as in the template's tests),

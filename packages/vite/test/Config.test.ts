@@ -24,7 +24,7 @@ describe("the configuration", () => {
   it("takes bundles, targets, a registry, dev and network as the docs show them", () =>
     check(Effect.gen(function* () {
       const config = yield* decodeConfig({
-        bundles: { arena, lobby: { platform: "velocity", entry: "network/velocity.ts" }, bot: { platform: "client", entry: "client/bot.ts" } },
+        bundles: { arena, lobby: { platform: "velocity", entry: "proxy/velocity.ts" }, bot: { platform: "client", entry: "client/bot.ts" } },
         targets: {
           canary: { network: "play", selector: "channel=canary" },
           prod: { network: "play", selector: "*", hostnames: ["arena"], domains: ["arena.example.com"] },
@@ -91,7 +91,7 @@ describe("the configuration", () => {
     })));
 
   it("names each bundle's Vite environment", () => {
-    expect(environmentName("lobby-network")).toBe("lobby_network");
+    expect(environmentName("lobby-proxy")).toBe("lobby_proxy");
   });
 });
 

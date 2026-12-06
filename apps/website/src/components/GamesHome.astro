@@ -14,11 +14,11 @@ const rich = (s: string) => esc(s).replace(/`([^`]+)`([.,;:]?)/g, (_, c: string,
 const svg = (name: string) => `<svg viewBox="0 0 24 24" aria-hidden="true">${icon(name)}</svg>`
 const doneSvg = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>'
 const arrow = svg('arrow')
-// The network terminal: the commands from the Network bundles and Labels guides; no invented output.
+// The network terminal: the commands from the Proxy bundles and Labels guides; no invented output.
 type Line = [cmd: string, args?: string]
 const networkSteps: Line[] = [
   ['# a lobby with /lobby and kick fallback'],
-  ['mk init', ' my-network --network'],
+  ['mk init', ' my-lobby --proxy'],
   ['# relay on 25577, Velocity, lobby and arena'],
   ['mk server', ' --network --accept-eula'],
   ['mk dev', ' .'],
@@ -167,7 +167,7 @@ const [swap, types, replay, ...compact] = features.cards
       <p set:html={rich(networks.text)} />
       <span class="links"><a class="more" href={networks.link.href}>{networks.link.text}</a><a class="more" href={networks.more.href}>{networks.more.text}</a></span>
     </div>
-    <figure class="term" aria-label="The commands of a network project, from the Network bundles guide">
+    <figure class="term" aria-label="The commands of a proxy project, from the Proxy bundles guide">
       <div class="term-bar"><span></span><span></span><span></span><em>my-network: terminal</em></div>
       <pre>{networkSteps.map(([cmd, args]) => cmd.startsWith('#') ? <span class="c">{cmd}</span> : <span><span class="p">$ </span>{cmd}<span class="a">{(args ?? '').split(/( )/).map((t) => t.trim() ? <span class="t">{t}</span> : t)}</span></span>)}</pre>
     </figure>

@@ -35,7 +35,7 @@ a player between servers by their labels without dropping them.
   it; the text after it names what changed.
 - Every line on screen is what the product prints, in the form it prints it:
   `mk dev`'s install line, `[games] Reloaded my-game (<revision>)`, `bun test`'s
-  report, `mk instances`' columns, the lobby network's chat lines.
+  report, `mk instances`' columns, the lobby bundle's chat lines.
 - Honest about the edges: a new revision starts with a fresh Model, so the
   scores start over, and the scenes show it.
 

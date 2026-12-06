@@ -1,6 +1,6 @@
 ---
 name: minekube-games
-description: Build, test, and debug a Minekube game or network, Minecraft gameplay and proxy behavior written in TypeScript with Effect UI against the Paper server's or the Velocity proxy's own API, hot-reloaded while players stay connected, recorded, and replayable. Use when creating or changing the game's or the network's rules, its Paper or Velocity events and Commands, its tests or recordings, or when finding out why it behaves as it does on the dev server or dev network.
+description: Build, test, and debug a Minekube game or proxy bundle, Minecraft gameplay and proxy behavior written in TypeScript with Effect UI against the Paper server's or the Velocity proxy's own API, hot-reloaded while players stay connected, recorded, and replayable. Use when creating or changing the game's or the proxy bundle's rules, its Paper or Velocity events and Commands, its tests or recordings, or when finding out why it behaves as it does on the dev server or dev network.
 ---
 
 # Minekube games
@@ -26,8 +26,8 @@ Your game is TypeScript and Effect UI that runs inside a Paper server. The Minek
 | `src/game.ts` | the server half: Paper events to messages, Command implementations, `export default Game.make(...)` |
 | `src/<Name>.test.ts` | Stories and recording replays |
 | `recordings/*.ndjson` | real sessions from the server, replayed by the tests |
-| `network/<Name>.ts`, `network/velocity.ts`, `network/<Name>.test.ts` | a network bundle for the Velocity proxy, built the same way ([developing a network](references/network.md)) |
-| `recordings/network/*.ndjson` | real sessions from the proxy, replayed by the network's tests |
+| `proxy/<Name>.ts`, `proxy/velocity.ts`, `proxy/<Name>.test.ts` | a proxy bundle for the Velocity proxy, built the same way ([proxy bundles](references/proxy-bundles.md)) |
+| `recordings/proxy/*.ndjson` | real sessions from the proxy, replayed by the proxy bundle's tests |
 | `types/paper`, `types/velocity` | `@minekube/paper` and `@minekube/velocity`: the types of your dev server's Paper and dev proxy's Velocity, written by them and copied here by `mk dev .`; only `package.json` is yours, don't edit the rest |
 
 ## Workflow
@@ -45,6 +45,6 @@ Your game is TypeScript and Effect UI that runs inside a Paper server. The Minek
 - [references/paper-api.md](references/paper-api.md): calling Paper from TypeScript: classes, events, null, numbers, collections, exceptions and resources (`Jvm`), generated Schemas, threads, timers, available globals.
 - [references/testing.md](references/testing.md): Stories, `explore`, recordings and replays, devtools and MCP.
 - [references/dev-loop.md](references/dev-loop.md): the commands, the server log, and what each runtime message means.
-- [references/network.md](references/network.md): developing a network: the dev network (`mk server --network`) and its ports, how a save swaps the bundle, `Network.command`, `Network.event` and its `result`, threads.
+- [references/proxy-bundles.md](references/proxy-bundles.md): proxy bundles: the dev network (`mk server --network`) and its ports, how a save swaps the bundle, `Network.command`, `Network.event` and its `result`, threads.
 - [references/deploy.md](references/deploy.md): `vite.config.ts`, `mk build`, and deploying to a network: `mk deploy`, versions, deployments, rollback, against the local registry first.
 - [references/production.md](references/production.md): running the game on a real server: an Akua cluster, the `akua-paper-server/` Package as the starting point, making it yours, and where the game's bundle goes.

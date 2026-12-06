@@ -36,7 +36,7 @@ When no entry instance takes the player, the server list shows the network as of
 
 What happens after the entry instance depends on the network's shape.
 
-- **With Velocity,** the proxy is the entry instance. It knows its backends by name, and each name stands for a [label selector](/guide/networks/labels). When the proxy connects a player to `lobby`, its connector asks the registry for the instances that match, picks a ready one with the most free slots and opens a stream to it, connector to connector. A [proxy bundle](/games/write/network-bundles) decides `/lobby` and where kicked players go, with Velocity's own events.
+- **With Velocity,** the proxy is the entry instance. It knows its backends by name, and each name stands for a [label selector](/guide/networks/labels). When the proxy connects a player to `lobby`, its connector asks the registry for the instances that match, picks a ready one with the most free slots and opens a stream to it, connector to connector. A [proxy bundle](/games/write/proxy-bundles) decides `/lobby` and where kicked players go, with Velocity's own events.
 - **Without a proxy,** each Paper server labelled as an entry is a way in, and players stay on the server they entered. Moving players between Paper servers by a transfer through Minekube host names is planned.
 
 ## What the network decides and what Minekube guarantees

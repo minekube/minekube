@@ -5,7 +5,7 @@ import { Array, Effect } from "effect";
 // cannot be told to type, so this bundle runs each command as the player, through Velocity's command
 // manager, whenever the player arrives on a server: `/server arena`, then `/lobby`, then `/server arena`
 // again for the test's kick. What depends on the client's version, the server switches and the chat the
-// network sends, still happens in the real client. Logs every arrival with the protocol the client speaks.
+// proxy sends, still happens in the real client. Logs every arrival with the protocol the client speaks.
 // Used by the matrix test, never by players.
 const steps = ["server arena", "lobby", "server arena"];
 

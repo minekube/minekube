@@ -1,10 +1,10 @@
 ---
 title: Run the dev network
 type: how-to
-description: Run a whole Minekube network on your machine - a relay where players join, a Velocity proxy with the Minekube plugin, two labeled Paper servers and a local registry - and install your network bundle on every save.
+description: Run a whole Minekube network on your machine - a relay where players join, a Velocity proxy with the Minekube plugin, two labeled Paper servers and a local registry - and install your proxy bundle on every save.
 ---
 
-A network bundle needs a network to run in. The dev network is a complete one on your own machine: the same relay, proxy, servers and registry as in production, on loopback ports. You program its proxy and play on it like on the dev server.
+A proxy bundle needs a network to run in. The dev network is a complete one on your own machine: the same relay, proxy, servers and registry as in production, on loopback ports. You program its proxy and play on it like on the dev server.
 
 :::note[Preview]
 The dev network runs from a [Minekube checkout](https://github.com/minekube/minekube) only, for now. The CLI release does not include `mk server --network`, `mk relay` and `mk registry` yet.
@@ -29,7 +29,7 @@ The dev network runs beside the dev server, on its own ports, and listens on `12
 
 Both Paper servers run the Minekube plugin, plus ViaVersion and ViaBackwards, so clients older than the servers can play too. They accept players only through the proxy. Stopping Velocity (`end`, or Ctrl-C) stops the whole network.
 
-## Install your network bundle
+## Install your proxy bundle
 
 In the project:
 
@@ -37,14 +37,14 @@ In the project:
 mk dev .
 ```
 
-`mk dev` builds the project's `velocity` bundle (`network/velocity.ts` in a project from `mk init`) into the proxy's `plugins/minekube/bundles/<name>.js` and reinstalls it on every save. A project with a `paper` bundle also gets its game installed on the dev server.
+`mk dev` builds the project's `velocity` bundle (`proxy/velocity.ts` in a project from `mk init`) into the proxy's `plugins/minekube/bundles/<name>.js` and reinstalls it on every save. A project with a `paper` bundle also gets its game installed on the dev server.
 
 ## Join the network
 
-Join `localhost:25577` with Minecraft. You land on `lobby`; Velocity's `/server arena` moves you, and `/lobby` brings you back. When you save, players see `[network] Reloaded <id> (<revision>)` in chat, and nobody disconnects. On the dev proxy every player counts as a developer and sees these messages; the [runtime messages](/games/reference/runtime-messages) are those of a game, in the proxy's log.
+Join `localhost:25577` with Minecraft. You land on `lobby`; Velocity's `/server arena` moves you, and `/lobby` brings you back. When you save, players see `[proxy] Reloaded <id> (<revision>)` in chat, and nobody disconnects. On the dev proxy every player counts as a developer and sees these messages; the [runtime messages](/games/reference/runtime-messages) are those of a game, in the proxy's log.
 
 ## Related
 
-- [Network bundles](/games/write/network-bundles): write the rules and the proxy half.
+- [Proxy bundles](/games/write/proxy-bundles): write the rules and the proxy half.
 - [Labels and selectors](/guide/networks/labels): how the proxy finds `lobby` and `arena`.
 - [Connector, relay and registry](/guide/networks/connectivity): what the relay and the registry do.

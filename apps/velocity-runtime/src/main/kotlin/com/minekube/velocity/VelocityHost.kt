@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit
  * Velocity makes into JS runs on the runtime's thread: the host's own, and through the runtime core's
  * `Callbacks` every JS function or object Velocity was handed (commands, future callbacks, tasks).
  */
-class NetworkHost internal constructor(private val runtime: Minekube, id: String) : Host(id, runtime, runtime.logger) {
+class VelocityHost internal constructor(private val runtime: Minekube, id: String) : Host(id, runtime, runtime.logger) {
     val proxy: ProxyServer get() = runtime.proxy
     /** The plugin instance, for Velocity calls that take one. */
     val plugin: Any get() = runtime.plugin

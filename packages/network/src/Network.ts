@@ -2,7 +2,7 @@
 import { Bundle, Mount } from "@minekube/runtime";
 import { Context, Effect, type Scope } from "effect";
 import { Component, Subscription, type View } from "effect/ui";
-import type { NetworkHost, PostOrder } from "./host.ts";
+import type { PostOrder, VelocityHost } from "./host.ts";
 import { Velocity } from "./Velocity.ts";
 
 /** Any event class of Velocity's API, by its binary Java name. */
@@ -178,7 +178,7 @@ export const vocabulary: View.Vocabulary<Elements> = { name: "Network", tags: {}
 export const component: Component.Define<Elements> = Component.withElements(vocabulary);
 
 /**
- * Mounts an Effect UI component as the network bundle, with its message log recorded to
+ * Mounts an Effect UI component as the proxy bundle, with its message log recorded to
  * `plugins/minekube/recordings/<bundle>`. Runs until the revision stops. A bundle that fails
  * starts over from `init` and the failure is reported, as games do.
  */
@@ -201,9 +201,9 @@ export const mount = <Props, Events, R>(
   });
 
 /**
- * Defines a network bundle from an Effect program, run once per revision on the runtime's thread.
+ * Defines a proxy bundle from an Effect program, run once per revision on the runtime's thread.
  * Everything it acquires in its Scope (listeners, commands, channels, fibers, Layers) is released when
  * the revision stops.
  */
 export const make = <E>(program: Effect.Effect<unknown, E, Velocity | Scope.Scope>): Bundle.Bundle =>
-  Bundle.make((host: NetworkHost) => Context.make(Velocity, Velocity.of({ host, proxy: host.getProxy(), plugin: host.getPlugin() })), program);
+  Bundle.make((host: VelocityHost) => Context.make(Velocity, Velocity.of({ host, proxy: host.getProxy(), plugin: host.getPlugin() })), program);

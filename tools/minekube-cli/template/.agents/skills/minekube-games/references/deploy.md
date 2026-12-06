@@ -13,7 +13,7 @@ export default defineConfig({
     minekube({
       bundles: {
         arena: { platform: "paper", entry: "src/game.ts" },
-        lobby: { platform: "velocity", entry: "network/velocity.ts" },
+        lobby: { platform: "velocity", entry: "proxy/velocity.ts" },
       },
       targets: {
         canary: { network: "play", selector: "channel=canary" },

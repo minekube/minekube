@@ -1,5 +1,5 @@
 {
-  "name": "@minekube/example-lobby-network",
+  "name": "@minekube/example-lobby",
   "private": true,
   "license": "MIT",
   "type": "module",

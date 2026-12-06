@@ -10,7 +10,7 @@ import { Array, Effect, Option, Record, Schema, SchemaIssue, String } from "effe
 import { dual } from "effect/Function";
 
 /**
- * Which runtime runs a bundle: `paper` (a game on a Paper server), `velocity` (a network bundle on a Velocity proxy)
+ * Which runtime runs a bundle: `paper` (a game on a Paper server), `velocity` (a proxy bundle on a Velocity proxy)
  * or `client` (a bundle in the Minekube client runtime, which `mk dev` installs into the daemon's clients and
  * `mk deploy` never uploads: networks run server bundles only).
  */
@@ -143,7 +143,7 @@ const Routes = Schema.Record(Schema.String, Selector).check(Schema.makeFilter((r
   return Option.isNone(invalid) || `${invalid.value} is no hostname label: lowercase letters, digits and -, or "" for the network's own address`;
 }));
 
-/** The network's own configuration, for the project that holds its network bundles. */
+/** The network's own configuration, for the project that holds its proxy bundles. */
 export const NetworkConfig = Schema.Struct({
   /**
    * Planned: where a player who types an address of the network lands, by hostname label, each a selector; `""` is

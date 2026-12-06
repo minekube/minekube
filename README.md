@@ -13,7 +13,7 @@
 Minekube runs your [Effect](https://effect.website) code inside Paper and Velocity, typed from the server's own jars. You save a file, and the running server swaps the code within a tick: no restart, no reconnect. Through Minekube's relays every server and proxy gets a hostname, `<network>.minekube.net`, even at home behind NAT and without opening a port.
 
 ```ts
-// A network's rule: /lobby and every kick send a player back to the lobby.
+// A proxy bundle's rule: /lobby and every kick send a player back to the lobby.
 // Plain Effect, no Java in sight, so it is tested and replayed in Bun.
 update: {
   AskedForLobby: ($, { player, from }) =>
@@ -23,12 +23,12 @@ update: {
 }
 ```
 
-From [`examples/lobby-network`](examples/lobby-network/network/Lobby.ts). The proxy half binds `Tell` and `Connect` to Velocity's API, which the runtime types from the Velocity jar it runs on.
+From [`examples/lobby`](examples/lobby/proxy/Lobby.ts). The proxy half binds `Tell` and `Connect` to Velocity's API, which the runtime types from the Velocity jar it runs on.
 
 ## What is in here
 
 - **Games on Paper:** `@minekube/games` and the Paper runtime host game bundles in GraalJS and swap them live. Every class of the Paper API is typed from its jar, with no wrapper in between.
-- **Networks on Velocity:** `@minekube/network` and the Velocity runtime do the same for proxies: routing, `/lobby`, queues, what happens after a kick. The client version matrix plays every official client from 1.20.6 to 26.3 against it, every night.
+- **Proxies on Velocity:** `@minekube/network` and the Velocity runtime do the same for proxy bundles: routing, `/lobby`, queues, what happens after a kick. The client version matrix plays every official client from 1.20.6 to 26.3 against it, every night.
 - **Reach without open ports:** a connector inside each server dials out to Minekube's relays over [iroh](https://iroh.computer). A player types `<network>.minekube.net` and the relay passes the connection through.
 - **Identity, not shared secrets:** every network is an OpenID Connect issuer. Servers join a network with a token from their own platform, such as a Kubernetes service account, by trust rules the network sets. Nothing in Minekube holds a lasting token.
 - **Clients and bots:** a Fabric client runtime and `@minekube/client` drive real Minecraft clients, for tests, recordings and players that are programs.
@@ -39,7 +39,7 @@ From [`examples/lobby-network`](examples/lobby-network/network/Lobby.ts). The pr
 ```mermaid
 flowchart LR
   player([Minecraft client]) -- "mynetwork.minekube.net" --> relay[Relay]
-  relay -- iroh --> velocity["Velocity + connector<br/>runtime: your network code"]
+  relay -- iroh --> velocity["Velocity + connector<br/>runtime: your proxy bundles"]
   velocity -- iroh --> paper["Paper + connector<br/>runtime: your game code"]
   relay -. routes .-> registry[("Registry<br/>Cloudflare Worker")]
   velocity -. joins .-> registry
@@ -65,10 +65,10 @@ A whole network, with the local registry and relay in front of Velocity and two 
 
 ```sh
 mise exec -- bun tools/minekube-cli/cli.ts server --network --accept-eula
-bun tools/minekube-cli/cli.ts dev examples/lobby-network
+bun tools/minekube-cli/cli.ts dev examples/lobby
 ```
 
-Join `localhost:25577` and type `/lobby`. `mk init` and `mk init --network` start a project of your own; the [CLI's README](tools/minekube-cli/README.md) covers every command. Without this repository, `bun add -g https://github.com/minekube/minekube/releases/latest/download/minekube-cli.tgz` installs `mk` from the newest GitHub Release; it downloads Java, Paper and the runtimes of its own build.
+Join `localhost:25577` and type `/lobby`. `mk init` and `mk init --proxy` start a project of your own; the [CLI's README](tools/minekube-cli/README.md) covers every command. Without this repository, `bun add -g https://github.com/minekube/minekube/releases/latest/download/minekube-cli.tgz` installs `mk` from the newest GitHub Release; it downloads Java, Paper and the runtimes of its own build.
 
 ## Status
 
@@ -87,7 +87,7 @@ Games and networks run locally today, end to end: `mk server --network` starts t
 | [`packages/connector`](packages/connector), [`packages/connect-wire`](packages/connect-wire) | The connector (Rust) inside every server, and the wire it shares with the relay and registry |
 | [`packages/view`](packages/view) | Renders a Minecraft world in the browser, from recordings or live |
 | [`tools/minekube-cli`](tools/minekube-cli) | `mk`: dev servers, live install, projects, the local registry and relay |
-| [`examples`](examples) | A game and a network, each a complete project |
+| [`examples`](examples) | Games and a proxy bundle, each a complete project |
 | [`infra`](infra) | Every deployment, declared with [Alchemy](https://alchemy.run): staging and prod |
 
 The design documents in [`docs`](docs) are in German: start with the [vision](docs/minekube-games.md), the [networks](docs/network.md) and the [runtime](docs/runtime.md).

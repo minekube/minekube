@@ -224,7 +224,7 @@ export const BundleDigest = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$
 /** A bundle's name: its file name without `.js` (a game's id, as `mk dev` installs it). */
 export const BundleName = Schema.String.check(Schema.isPattern(/^[a-z0-9]([-_a-z0-9]{0,62}[a-z0-9])?$/u)).annotate({ identifier: "BundleName" });
 
-/** Which runtime runs a bundle: `paper` (a game) or `velocity` (a network bundle). */
+/** Which runtime runs a bundle: `paper` (a game) or `velocity` (a proxy bundle). */
 export const BundlePlatform = Schema.Literals(["paper", "velocity"]).annotate({ identifier: "BundlePlatform" });
 
 /** A bundle of a revision. */

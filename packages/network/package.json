@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "license": "MIT",
   "private": true,
-  "description": "The Minekube Games SDK for Velocity: network bundles in Effect TypeScript against Velocity's API, hot-swapped on a running proxy.",
+  "description": "The Minekube Games SDK for Velocity: proxy bundles in Effect TypeScript against Velocity's API, hot-swapped on a running proxy.",
   "type": "module",
   "exports": {
     ".": "./src/index.ts",

@@ -14,7 +14,7 @@ import { claimCommand, instancesCommand, networkCommand, registryCommand, trustC
 import { relayCommand } from "./relay.ts";
 import { shareCommand } from "./share.ts";
 
-type Part = "game" | "network";
+type Part = "game" | "proxy";
 
 /** The template's files: those every project gets, and those of each part it contains. */
 /**
@@ -24,7 +24,7 @@ type Part = "game" | "network";
 const templateFiles: { readonly [P in Part | "project"]: ReadonlyArray<string> } = {
   project: ["package.json", "bun.lock", "tsconfig.json", "gitignore", "AGENTS.md", "CLAUDE.md", ".mcp.json", "recordings/README.md"],
   game: ["src/tsconfig.json", "src/Round.ts", "src/Round.test.ts", "src/game.ts", "types/paper/package.json"],
-  network: ["network/tsconfig.json", "network/Lobby.ts", "network/Lobby.test.ts", "network/velocity.ts", "types/velocity/package.json"],
+  proxy: ["proxy/tsconfig.json", "proxy/Lobby.ts", "proxy/Lobby.test.ts", "proxy/velocity.ts", "types/velocity/package.json"],
 };
 
 /**
@@ -33,7 +33,7 @@ const templateFiles: { readonly [P in Part | "project"]: ReadonlyArray<string> }
  */
 const partTypes: { readonly [P in Part]: { readonly name: string; readonly types: typeof platformTypes[number]["name"] } } = {
   game: { name: "@minekube/paper", types: "paper" },
-  network: { name: "@minekube/velocity", types: "velocity" },
+  proxy: { name: "@minekube/velocity", types: "velocity" },
 };
 
 /** A bundle name from the project's directory: lowercase letters, digits and -, so it names a network too. */
@@ -51,7 +51,7 @@ const viteConfig = (directory: string, parts: ReadonlyArray<Part>) => {
   const bundles = Array.map(parts, (part) =>
     part === "game"
       ? `        "${name}": { platform: "paper", entry: "src/game.ts" },`
-      : `        "${parts.length > 1 ? `${name}-network` : name}": { platform: "velocity", entry: "network/velocity.ts" },`);
+      : `        "${parts.length > 1 ? `${name}-proxy` : name}": { platform: "velocity", entry: "proxy/velocity.ts" },`);
   return Array.join([
     "import { minekube } from \"@minekube/vite\";",
     "import { defineConfig } from \"vite\";",
@@ -88,10 +88,10 @@ class InitFailed extends Schema.TaggedError<InitFailed, { readonly brand: unique
 const init = Command.make("init", {
   directory: Argument.String("directory"),
   game: Flag.Boolean("game").pipe(Flag.withDefault(false), Flag.withDescription("A game for the Paper server, in src/. The default when neither part is named.")),
-  network: Flag.Boolean("network").pipe(Flag.withDefault(false), Flag.withDescription("A network bundle for the Velocity proxy, in network/: a lobby with /lobby and kick fallback.")),
-}, ({ directory, game, network }) =>
+  proxy: Flag.Boolean("proxy").pipe(Flag.withDefault(false), Flag.withDescription("A proxy bundle for Velocity, in proxy/: a lobby with /lobby and kick fallback.")),
+}, ({ directory, game, proxy }) =>
   Effect.gen(function* () {
-    const parts: ReadonlyArray<Part> = [...(game || !network ? ["game" as const] : []), ...(network ? ["network" as const] : [])];
+    const parts: ReadonlyArray<Part> = [...(game || !proxy ? ["game" as const] : []), ...(proxy ? ["proxy" as const] : [])];
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const destination = path.resolve(directory);
@@ -129,7 +129,7 @@ const init = Command.make("init", {
     // The template depends on every part's SDK and types; the project keeps those of its parts.
     let manifest = yield* fs.readFileString(manifestFile);
     const { dependencies } = yield* Schema.decodeEffect(TemplateManifest)(manifest);
-    const unused = Array.filter(["game", "network"] as const, (part) => !parts.includes(part));
+    const unused = Array.filter(["game", "proxy"] as const, (part) => !parts.includes(part));
     const unusedSdks = Array.filter(sdkPackages, (sdk) => sdk.part !== undefined && unused.includes(sdk.part));
     const unusedNames = new Set([
       ...Array.map(unusedSdks, (sdk) => sdk.name),
@@ -161,10 +161,10 @@ const init = Command.make("init", {
     yield* fs.writeFileString(path.join(staged, "vite.config.ts"), viteConfig(path.basename(destination), parts));
     // The dev servers' types if they ran already; from a checkout, else the ones `bun run types` generated.
     const server = yield* defaultServer;
-    const proxy = yield* defaultNetwork;
+    const network = yield* defaultNetwork;
     const sources = {
       paper: path.join(server, platformTypes[0].plugin),
-      velocity: path.join(proxy, "velocity", platformTypes[1].plugin),
+      velocity: path.join(network, "velocity", platformTypes[1].plugin),
     };
     let copied = yield* copyTypes(staged, sources);
     if (current._tag === "Checkout") {
@@ -183,7 +183,7 @@ const init = Command.make("init", {
       // The platform types come from the servers, so a project made from a release checks once one ran.
       : `Start ${servers}, then run \`mk dev .\` there: it installs the ${Array.join(parts, " and ")} and copies the ${Array.join(Array.map(missing, (part) => partTypes[part].name), " and ")} types the server${missing.length > 1 ? "s write" : " writes"} into types/. From then on \`bun run check\` and \`bun test\` work.`);
   }).pipe(Effect.scoped),
-).pipe(Command.withDescription("Create a standalone Effect project in a new directory: a game, a network, or both."));
+).pipe(Command.withDescription("Create a standalone Effect project in a new directory: a game, a proxy bundle, or both."));
 
 const CheckManifest = Schema.fromJsonString(Schema.Struct({
   scripts: Schema.Struct({ check: Schema.String }),

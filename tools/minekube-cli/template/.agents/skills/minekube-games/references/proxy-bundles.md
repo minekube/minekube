@@ -1,18 +1,18 @@
-# Developing a network
+# Proxy bundles
 
-A network bundle is the proxy's behavior: where players land, `/lobby`, what happens when a server kicks them, routing between servers. It is TypeScript and Effect UI in `network/`, running inside Velocity, built like a game: rules without the proxy in `network/<Name>.ts`, the proxy half in `network/velocity.ts`, Stories and replays in `network/<Name>.test.ts`. `mk init --network` creates one (`--game --network` for both halves in one project).
+A proxy bundle is the proxy's behavior: where players land, `/lobby`, what happens when a server kicks them, routing between servers. It is TypeScript and Effect UI in `proxy/`, running inside Velocity, built like a game: rules without the proxy in `proxy/<Name>.ts`, the proxy half in `proxy/velocity.ts`, Stories and replays in `proxy/<Name>.test.ts`. `mk init --proxy` creates one (`--game --proxy` for both halves in one project).
 
 ## The dev network
 
 | Command | Does |
 |---|---|
 | `mk server --network [--accept-eula]` | Runs a Minekube relay on port 25577 and, behind it, Velocity in the foreground (offline mode, modern forwarding) in front of two Paper servers, `lobby` (RCON 25590) and `arena` (RCON 25591), all listening on 127.0.0.1 only and reachable through the relay. Velocity finds the servers by their labels (`stage=lobby`, `game=arena`). Players enter through the proxy only. The Effect UI devtools run on 4774. Stopping Velocity (`end`, Ctrl-C) stops the Paper servers. |
-| `mk dev .` | Builds the project's `velocity` bundle (`network/velocity.ts` from `mk init`) into the proxy's `plugins/minekube/bundles/<name>.js`, `<name>` as `vite.config.ts` names it, and reinstalls it on every save; a `paper` bundle goes to the dev server (25569) when the project has one. |
+| `mk dev .` | Builds the project's `velocity` bundle (`proxy/velocity.ts` from `mk init`) into the proxy's `plugins/minekube/bundles/<name>.js`, `<name>` as `vite.config.ts` names it, and reinstalls it on every save; a `paper` bundle goes to the dev server (25569) when the project has one. |
 
 - It runs beside `mk server`, on its own ports. Check whether 25577 is listening before starting one.
 - Join at `localhost:25577` with a client of the servers' version. You land on `lobby`; Velocity's `/server arena` moves you.
-- Saving swaps the bundle within a fraction of a second while everyone stays connected. Players see `[network] Reloaded <id> (<revision>)` in chat; without a permissions plugin every player is a developer on the dev proxy. The messages are those of [the dev loop](dev-loop.md), from the proxy's log.
-- Recordings land in the proxy's `plugins/minekube/recordings/<bundle>/`. Copy one into `recordings/network/` to have `bun test` replay it.
+- Saving swaps the bundle within a fraction of a second while everyone stays connected. Players see `[proxy] Reloaded <id> (<revision>)` in chat; without a permissions plugin every player is a developer on the dev proxy. The messages are those of [the dev loop](dev-loop.md), from the proxy's log.
+- Recordings land in the proxy's `plugins/minekube/recordings/<bundle>/`. Copy one into `recordings/proxy/` to have `bun test` replay it.
 
 ## The proxy half
 
@@ -32,5 +32,5 @@ Where a method has overloads for several interfaces, such as `Scheduler.buildTas
 ## Rules
 
 - **Velocity's API as it is**, like Paper's in a game. No wrappers.
-- **No plugin code.** A network feature is a bundle; if Velocity's API cannot do it from TypeScript, report the missing capability.
-- The rules module imports no Java; `network/velocity.ts` is the only file that touches Velocity.
+- **No plugin code.** A proxy feature is a bundle; if Velocity's API cannot do it from TypeScript, report the missing capability.
+- The rules module imports no Java; `proxy/velocity.ts` is the only file that touches Velocity.

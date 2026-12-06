@@ -1,8 +1,8 @@
-// What the Velocity runtime promises every network bundle, checked on the running dev network
+// What the Velocity runtime promises every proxy bundle, checked on the running dev network
 // (`mk server --network`) through status pings. Run with `bun run test:e2e` from the repo root.
-// No network feature is tested here.
+// No feature of a proxy bundle is tested here.
 import { BunServices } from "@effect/platform-bun";
-import { buildBundle, defaultProxy, installNetwork } from "@minekube/cli/dev";
+import { buildBundle, defaultProxy, installProxyBundle } from "@minekube/cli/dev";
 import { preludes } from "@minekube/vite/Config";
 import { network } from "@minekube/cli/server";
 import { motd } from "@minekube/cli/status";
@@ -20,7 +20,7 @@ const description = "Minekube network dev proxy";
 /** The dev proxy and the probe bundle, built once for all tests. */
 const setup = Effect.runSync(Effect.cached(Effect.gen(function* () {
   const proxy = yield* defaultProxy;
-  const probe = yield* buildBundle(`${import.meta.dir}/probe`, "network/velocity.ts", preludes.velocity);
+  const probe = yield* buildBundle(`${import.meta.dir}/probe`, "proxy/velocity.ts", preludes.velocity);
   return { proxy, probe, next: `${probe}\n// next revision\n` };
 })));
 
@@ -33,7 +33,7 @@ const expected = (bundle: string) => {
   const current = revision(bundle);
   return `${description} | probe ${current} event=${thread} command=${thread} ran=true future=${thread} scheduled=${thread} supplied=${thread} callback=${thread} commands=probe-${current} channels=probe:${current}`;
 };
-const install = (bundle: string) => Effect.flatMap(setup, ({ proxy }) => installNetwork(proxy, id, bundle));
+const install = (bundle: string) => Effect.flatMap(setup, ({ proxy }) => installProxyBundle(proxy, id, bundle));
 const log = Effect.flatMap(setup, ({ proxy }) => Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(`${proxy}/logs/latest.log`)));
 
 /** Pings the proxy until its description satisfies `accept`, for up to five seconds. */

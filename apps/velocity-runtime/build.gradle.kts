@@ -64,7 +64,7 @@ kotlin {
     compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_25)
 }
 
-// Types come from the jars a network bundle can call: the Velocity API and the libraries it exposes. Generated,
+// Types come from the jars a proxy bundle can call: the Velocity API and the libraries it exposes. Generated,
 // never committed: `bun run types` writes them for the monorepo's own checks.
 val typesOutput = rootProject.file("../../packages/velocity/velocity.d.ts")
 // Interfaces bundles implement with JS functions, read by the runtime (runtime-core's Callbacks).

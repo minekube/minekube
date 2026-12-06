@@ -17,7 +17,7 @@ The kind of a bundle is the platform it runs on. Each platform's runtime loads e
 | **Client bundle** | A Minecraft client with the Fabric runtime | `@minekube/client` | `minekube/bundles/<id>.js` in the client's game directory |
 
 - **A game** is a game's rules and its server half: arenas, launchers, minigames, a hub's spawn. See [Game components](/games/concepts/game).
-- **A proxy bundle** programs the proxies in front of your servers: `/lobby`, where kicked players go, moving players between servers. A network can have one proxy, several or none, and a deployment by selector, such as `role=proxy`, runs the bundle on every matching proxy. [Network bundles](/games/write/network-bundles) shows how to write one; that page still uses the older name. See also [What is and is not a network](/guide/networks/concepts/network#what-is-and-is-not-a-network).
+- **A proxy bundle** programs the proxies in front of your servers: `/lobby`, where kicked players go, moving players between servers. A network can have one proxy, several or none, and a deployment by selector, such as `role=proxy`, runs the bundle on every matching proxy. [Proxy bundles](/games/write/proxy-bundles) shows how to write one. See also [What is and is not a network](/guide/networks/concepts/network#what-is-and-is-not-a-network).
 - **A client bundle** plays the game as a player would: bots, test players, and the camera that streams a world to the browser.
 
 ## Why one file

@@ -7,12 +7,12 @@ export type { Subscription };
 export type PostOrder = "FIRST" | "EARLY" | "NORMAL" | "LATE" | "LAST";
 
 /**
- * `com.minekube.velocity.NetworkHost`: what the Velocity runtime adds next to the proxy's own API.
+ * `com.minekube.velocity.VelocityHost`: what the Velocity runtime adds next to the proxy's own API.
  * Everything a bundle registers through it ends with the bundle's revision, and everything Velocity calls
  * back runs on the runtime's thread, the bundle's main thread: the host's handlers and every JS function
  * or object passed to Velocity.
  */
-export interface NetworkHost extends Host {
+export interface VelocityHost extends Host {
   getProxy(): com.velocitypowered.api.proxy.ProxyServer;
   /** The plugin instance, for Velocity calls that take one. */
   getPlugin(): unknown;

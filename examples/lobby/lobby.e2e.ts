@@ -1,13 +1,13 @@
-// The lobby network from a player's view: a real Minecraft client joins the dev network
+// The lobby from a player's view: a real Minecraft client joins the dev network
 // (`mk server --network`: Velocity in front of `lobby` and `arena`) and plays it the way a player
-// would, by typing commands. Halfway, the network bundle is swapped for a new revision while the client
+// would, by typing commands. Halfway, the proxy bundle is swapped for a new revision while the client
 // stays connected, and a backend kicks the player. The client runs in a Minekube daemon started for the
 // test, used through its API like `mk client` does. Run with `bun run test:e2e` from the repo root.
 // Local only: it needs the dev network and Java 25.
 import { BunHttpServer, BunServices } from "@effect/platform-bun";
 import { Api } from "@minekube/cli/api";
 import * as Daemon from "@minekube/cli/daemon";
-import { buildBundle, defaultNetwork, installNetwork, projectBundle } from "@minekube/cli/dev";
+import { buildBundle, defaultNetwork, installProxyBundle, projectBundle } from "@minekube/cli/dev";
 import { gradleProperties } from "@minekube/cli/properties";
 import { rcon } from "@minekube/cli/rcon";
 import { network, readProperties } from "@minekube/cli/server";
@@ -19,7 +19,7 @@ import { HttpApiClient } from "effect/http-api";
 
 class NotYet extends Schema.TaggedError<NotYet, { readonly brand: unique symbol }>()("NotYet", { waitingFor: Schema.String }) {}
 
-/** A line of the network's recording, as far as this test reads it. */
+/** A line of the lobby bundle's recording, as far as this test reads it. */
 const Entry = Schema.Struct({
   _tag: Schema.String,
   at: Schema.optional(Schema.Finite),
@@ -29,7 +29,7 @@ const decodeEntry = Schema.decodeUnknownOption(Schema.fromJsonString(Entry));
 /** A string as a JavaScript string literal. */
 const stringLiteral = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 
-const id = "lobby-network";
+const id = "lobby";
 const player = "NetBot";
 
 /** A daemon on a free port for this test, and the HttpClient that reaches it. */
@@ -75,7 +75,7 @@ const plays = (version: string) =>
     const first = yield* projectBundle(project, id);
     const revision = (bundle: string) => String.slice(new Bun.CryptoHasher("sha256").update(bundle).digest("hex"), 0, 8);
     const proxyLogStart = yield* Effect.map(read(proxyLog), String.length);
-    yield* installNetwork(proxy, id, first);
+    yield* installProxyBundle(proxy, id, first);
     yield* until("revision one", Effect.map(read(proxyLog), (log) => String.includes(log, `${id} (${revision(first)})`) || undefined));
 
     // A real client joins through Velocity and lands in the lobby.
@@ -112,7 +112,7 @@ const plays = (version: string) =>
     yield* rcon(servers.arena, `kick ${player} Closing the arena`);
     yield* chat("arena kicked you (Closing the arena). You are back in the lobby.");
     yield* on("lobby");
-    // Only the network's own word on it: Velocity adds none of its own.
+    // Only the bundle's own word on it: Velocity adds none of its own.
     const velocitySaid = yield* Effect.map(read(clientLog), String.includes("[CHAT] You were kicked from arena"));
 
     // Revision two changes what `/lobby` says. It is swapped in while the player stays connected.
@@ -120,10 +120,10 @@ const plays = (version: string) =>
     expect(second).not.toBe(first);
     const beforeSwap = yield* Effect.map(read(proxyLog), String.length);
     const swapStarted = yield* Clock.currentTimeMillis;
-    yield* installNetwork(proxy, id, second);
+    yield* installProxyBundle(proxy, id, second);
     yield* until("revision two", Effect.map(read(proxyLog), (log) => String.includes(String.slice(log, beforeSwap), `Reloaded ${id} (${revision(second)})`) || undefined));
     const swapped = (yield* Clock.currentTimeMillis) - swapStarted;
-    yield* chat(`[network] Reloaded ${id} (${revision(second)})`);
+    yield* chat(`[proxy] Reloaded ${id} (${revision(second)})`);
 
     yield* type("server arena");
     yield* on("arena");
@@ -148,7 +148,7 @@ const plays = (version: string) =>
       expect(state.state).toBe("running");
     });
 
-    // The network's own recording saw both /lobby runs and the kick, across both revisions.
+    // The bundle's own recording saw both /lobby runs and the kick, across both revisions.
     const recordings = path.join(proxy, "plugins/minekube/recordings", id);
     const updates: string[] = [];
     const files = yield* fs.readDirectory(recordings);
@@ -167,7 +167,7 @@ const plays = (version: string) =>
     });
   }).pipe(Effect.scoped);
 
-describe("the lobby network", () =>
+describe("the lobby", () =>
   Effect.runPromise(Effect.gen(function* () {
     const { minecraftVersion: pinned } = yield* gradleProperties("fabric-runtime", ["minecraftVersion"]);
     const context = yield* Effect.context<BunServices.BunServices>();

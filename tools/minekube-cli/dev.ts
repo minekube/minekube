@@ -1,5 +1,5 @@
 import { summary } from "@minekube/vite/Manifest";
-import { gamesFolder, install, networkBundlesFolder } from "@minekube/vite/Install";
+import { gamesFolder, install, proxyBundlesFolder } from "@minekube/vite/Install";
 import { Array, Console, Effect, FileSystem, Path, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { home } from "./installation.ts";
@@ -23,9 +23,9 @@ export const installGame = Effect.fn("installGame")(function* (server: string, i
   return yield* install(gamesFolder(server), id, bundle);
 });
 
-/** Installs a network bundle on the Velocity proxy in `proxy`, as `<id>.js`. */
-export const installNetwork = Effect.fn("installNetwork")(function* (proxy: string, id: string, bundle: string) {
-  return yield* install(networkBundlesFolder(proxy), id, bundle);
+/** Installs a proxy bundle on the Velocity proxy in `proxy`, as `<id>.js`. */
+export const installProxyBundle = Effect.fn("installProxyBundle")(function* (proxy: string, id: string, bundle: string) {
+  return yield* install(proxyBundlesFolder(proxy), id, bundle);
 });
 
 class NoSuchBundle extends Schema.TaggedError<NoSuchBundle, { readonly brand: unique symbol }>()("NoSuchBundle", { project: Schema.String, bundle: Schema.String }) {

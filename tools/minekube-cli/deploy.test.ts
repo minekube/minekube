@@ -97,7 +97,7 @@ describe("mk deploy and versions", () => {
         expect(planned.code).not.toBe(0);
         expect(planned.output).toContain("targets.launch.hostnames in vite.config.ts is not yet supported");
 
-        // The first deploy: the network bundle goes up, the client bundle stays here.
+        // The first deploy: the proxy bundle goes up, the client bundle stays here.
         const first = yield* mk("deploy", "prod", "--message", "First", "--tag", "v1");
         expect(first.code).toBe(0);
         expect(first.output).toContain("Not uploaded: bot (client");

@@ -16,7 +16,7 @@ const COLOR = NamedTextColor.GOLD;
 
 const uuid = (player: com.velocitypowered.api.proxy.Player) => fromJava("java.util.UUID", player.getUniqueId());
 
-const LobbyNetwork = Network.component(Lobby).make({
+const LobbyProxy = Network.component(Lobby).make({
   subscriptions: ($) => [
     Network.command("lobby", (context) => {
       const source = context.getSource();
@@ -67,4 +67,4 @@ const Commands = Layer.mergeAll(
   })),
 );
 
-export default Network.make(Network.mount(LobbyNetwork, {}).pipe(Effect.provide(Commands)));
+export default Network.make(Network.mount(LobbyProxy, {}).pipe(Effect.provide(Commands)));

@@ -17,7 +17,7 @@ It keeps the dev servers, the Java it runs them on, your sessions and its downlo
 
 | Command | Does |
 | --- | --- |
-| [`init`](#mk-init) | Create a standalone Effect project in a new directory: a game, a network, or both. |
+| [`init`](#mk-init) | Create a standalone Effect project in a new directory: a game, a proxy bundle, or both. |
 | [`check`](#mk-check) | Run the project's Bun check script. |
 | [`dev`](#mk-dev) | Build the bundles vite.config.ts names, install each where its platform runs on this machine (Paper bundles on the dev server, Velocity bundles on the dev proxy, client bundles in the daemon's clients), and again on every save of a file they import, as vite dev does. The runtimes swap them in, players connected. |
 | [`build`](#mk-build) | Build the bundles vite.config.ts names into dist/, with minekube.json naming each with its platform and SHA-256, as vite build does. mk deploy uploads what it holds. |
@@ -46,7 +46,7 @@ It keeps the dev servers, the Java it runs them on, your sessions and its downlo
 minekube init [flags] <directory>
 ```
 
-Create a standalone Effect project in a new directory: a game, a network, or both.
+Create a standalone Effect project in a new directory: a game, a proxy bundle, or both.
 
 | Argument | Is |
 | --- | --- |
@@ -55,7 +55,7 @@ Create a standalone Effect project in a new directory: a game, a network, or bot
 | Flag | Does |
 | --- | --- |
 | `--game` | A game for the Paper server, in src/. The default when neither part is named. |
-| `--network` | A network bundle for the Velocity proxy, in network/: a lobby with /lobby and kick fallback. |
+| `--proxy` | A proxy bundle for Velocity, in proxy/: a lobby with /lobby and kick fallback. |
 
 ## `mk check`
 

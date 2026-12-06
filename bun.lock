@@ -138,8 +138,8 @@
         "vite": "catalog:",
       },
     },
-    "examples/lobby-network": {
-      "name": "@minekube/example-lobby-network",
+    "examples/lobby": {
+      "name": "@minekube/example-lobby",
       "dependencies": {
         "@minekube/client": "workspace:*",
         "@minekube/minecraft": "workspace:*",
@@ -669,7 +669,7 @@
 
     "@minekube/example-launcher": ["@minekube/example-launcher@workspace:examples/launcher"],
 
-    "@minekube/example-lobby-network": ["@minekube/example-lobby-network@workspace:examples/lobby-network"],
+    "@minekube/example-lobby": ["@minekube/example-lobby@workspace:examples/lobby"],
 
     "@minekube/games": ["@minekube/games@workspace:packages/games"],
 

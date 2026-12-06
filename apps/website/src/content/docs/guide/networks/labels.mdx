@@ -64,7 +64,7 @@ const lobbies = Effect.gen(function* () {
 
 ## How Velocity finds its servers
 
-Velocity keeps its server names: `/server arena` still works, and so do your network bundle's `proxy.getServer("lobby")` calls. Behind each name, the proxy's connector resolves a selector. A player moves between servers by their labels, over the connection they joined with:
+Velocity keeps its server names: `/server arena` still works, and so do your proxy bundle's `proxy.getServer("lobby")` calls. Behind each name, the proxy's connector resolves a selector. A player moves between servers by their labels, over the connection they joined with:
 
 <RouteScene />
 

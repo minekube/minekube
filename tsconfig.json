@@ -39,8 +39,8 @@
     "packages/client",
     "examples/*/client",
     "packages/network",
-    "examples/*/network",
-    "apps/*/test/*/network",
-    "examples/*/test/*/network"
+    "examples/*/proxy",
+    "apps/*/test/*/proxy",
+    "examples/*/test/*/proxy"
   ]
 }

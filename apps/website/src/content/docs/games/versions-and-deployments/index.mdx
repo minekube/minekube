@@ -23,7 +23,7 @@ The model follows [Cloudflare Workers versions and deployments](https://develope
 | A version key keeps a user on one version. | A server runs exactly one version per bundle, so all players on a server see the same game. |
 | `wrangler deploy`, `wrangler rollback` | `mk deploy`, `mk rollback` |
 
-A server runs the bundles of every deployment whose selector matches its labels. Where two deployments have a bundle of the same name, the newer one wins. Each server takes the bundles for its own platform: a Paper server the game, a Velocity proxy the network bundle.
+A server runs the bundles of every deployment whose selector matches its labels. Where two deployments have a bundle of the same name, the newer one wins. Each server takes the bundles for its own platform: a Paper server the game, a Velocity proxy the proxy bundle.
 
 ## Who decides what
 

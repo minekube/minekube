@@ -1,6 +1,6 @@
 # Netzwerke: jeder Endpunkt erreichbar, jede Plattform programmierbar
 
-*Architektur, festgelegt am 5. Dezember 2026. Gebaut: Paper-Runtime, Velocity-Runtime (`mk server --network`, `examples/lobby-network`), Netzwerk-Projekte mit `mk init --network`, Versionsmatrix mit dem offiziellen Client von 1.20.6 bis 26.3 (`bun run test:matrix`; 1.21.2 scheitert noch an ViaVersion), Connector, Relay und Registry lokal ([Schritt 2](#stand-schritt-2): Velocity und Paper ohne offenen Port, über ein Relay und Selektoren erreichbar; Natives für Linux, macOS und Windows aus CI). Jeder Bereich nennt zuerst die einfachste Version, die schon trägt, dann das Ziel; die [Übersicht](#simpel-und-ideal) fasst beides zusammen. Ersetzt den Edge-Teil von [Connect: der gemeinsame, schlanke Edge](minekube-games.md#connect-der-gemeinsame-schlanke-edge); die Messungen dort bleiben die Grundlage. Bezug: [Game-Runtime](runtime.md), [Live-Ansicht](live-view.md).*
+*Architektur, festgelegt am 5. Dezember 2026. Gebaut: Paper-Runtime, Velocity-Runtime (`mk server --network`, `examples/lobby`), Proxy-Projekte mit `mk init --proxy`, Versionsmatrix mit dem offiziellen Client von 1.20.6 bis 26.3 (`bun run test:matrix`; 1.21.2 scheitert noch an ViaVersion), Connector, Relay und Registry lokal ([Schritt 2](#stand-schritt-2): Velocity und Paper ohne offenen Port, über ein Relay und Selektoren erreichbar; Natives für Linux, macOS und Windows aus CI). Jeder Bereich nennt zuerst die einfachste Version, die schon trägt, dann das Ziel; die [Übersicht](#simpel-und-ideal) fasst beides zusammen. Ersetzt den Edge-Teil von [Connect: der gemeinsame, schlanke Edge](minekube-games.md#connect-der-gemeinsame-schlanke-edge); die Messungen dort bleiben die Grundlage. Bezug: [Game-Runtime](runtime.md), [Live-Ansicht](live-view.md).*
 
 Ein Netzwerk soll sich so entwickeln lassen wie heute ein Game auf Paper: Effect-Code gegen die echte, generierte API, `mk dev`, speichern, und die Änderung wirkt, während die Spieler verbunden bleiben. Dazu gehören Befehle wie `/lobby`, Routing zwischen Servern, Warteschlangen, Partys und was nach einem Kick passiert. Jeder Server und jeder Proxy soll für Spieler erreichbar sein, auch zu Hause hinter NAT, ohne dass Minekube pro Server etwas betreibt.
 
@@ -22,7 +22,7 @@ Mit dem Simplen allein läuft ein komplettes Netzwerk: Plugin auf zwei Paper-Ser
 
 | Bereich | Simpel | Ideal | Stand |
 |---|---|---|---|
-| Programmierbarkeit | Paper- und Velocity-Runtime, Effect-Bundles mit Hot Reload | Dazu Routing auf Cloudflare und die Protokoll-API des Proxys | gebaut: Paper, Velocity, `mk init --network` |
+| Programmierbarkeit | Paper- und Velocity-Runtime, Effect-Bundles mit Hot Reload | Dazu Routing auf Cloudflare und die Protokoll-API des Proxys | gebaut: Paper, Velocity, `mk init --proxy` |
 | Erreichbarkeit | Connector im Prozess (Rust und iroh per FFM), Relays auf ein paar VPS | Relay-Wahl nach Latenz mit DNS, Anycast als bezahlte Stufe, Minekube-Client direkt per iroh | lokal gebaut, ohne VPS |
 | Labels | Labels aus der Plugin-Konfiguration, Bestätigungslink, Registry auf Cloudflare | Labels von Akua, typisierte Label-Schemas, Hostnamen im Dashboard | Registry lokal in `workerd`, Bestätigung mit `mk claim` |
 | Netzwerkform | Nur Paper, Zustand in Durable Objects; Velocity, wo vorhanden | Dazu der Minekube-Proxy, wo er unabhängig von Paper lebt | Velocity gebaut |
@@ -82,7 +82,7 @@ export default Routing.make((player, reason) =>
 
 ### Revision: alles, was ausgerollt wird
 
-Eine **Revision** ist unveränderlicher, inhaltsadressierter Inhalt, der einem **Selektor** zugewiesen wird. Jede passende Instanz gleicht sich an (Soll-Zustand, kein Push); eine später gestartete Instanz bekommt die aktuelle Revision ihres Selektors von selbst. Zurückrollen heißt, die vorige Revision zuzuweisen; Canary heißt, erst `kanal=canary`, dann einen Anteil, dann alle, mit automatischem Stopp bei auffälligen Joins oder Fehlern. Eine Projekt-Revision enthält Games, Netzwerk-Bundles und Routing; jede Instanz nimmt sich den Teil, der zu ihrer Plattform passt.
+Eine **Revision** ist unveränderlicher, inhaltsadressierter Inhalt, der einem **Selektor** zugewiesen wird. Jede passende Instanz gleicht sich an (Soll-Zustand, kein Push); eine später gestartete Instanz bekommt die aktuelle Revision ihres Selektors von selbst. Zurückrollen heißt, die vorige Revision zuzuweisen; Canary heißt, erst `kanal=canary`, dann einen Anteil, dann alle, mit automatischem Stopp bei auffälligen Joins oder Fehlern. Eine Projekt-Revision enthält Games, Proxy-Bundles und Routing; jede Instanz nimmt sich den Teil, der zu ihrer Plattform passt.
 
 Derselbe Weg trägt, was wir ausrollen: Paket-Tabellen für Proxy und Wartesaal sind eine Revision an alle Proxys, unser `/browser` ist eine Revision an Instanzen, deren Betreiber `kanal=minekube` gesetzt haben; der „Opt-in-Kanal“ ist damit nur ein Label. Native Releases (Connector, Runtime-JARs, Proxy) bleiben der einzige Sonderweg.
 
@@ -368,13 +368,13 @@ Er braucht keine Mojang-Prüfung, denn er gibt keinen Zugang; das Ziel prüft be
 
 ## Ein Netzwerk entwickeln
 
-> **Simpel:** Paper- und Velocity-Runtime mit `mk init --network` und `mk dev` (gebaut).
+> **Simpel:** Paper- und Velocity-Runtime mit `mk init --proxy` und `mk dev` (gebaut).
 > **Ideal:** Routing-Bundles und Protokoll-API mit derselben Schleife, eine Devtools-Ansicht für alle Teile.
 
 ```
 mein-netz/
 ├─ shared/messages.ts      Effect Schema / RPC: Nachrichten zwischen allen Teilen, ein Typ überall
-├─ network/velocity.ts     /lobby, Kicks, Routing        → Velocity-Runtime (Typen aus der Velocity-API-JAR)
+├─ proxy/velocity.ts       /lobby, Kicks, Routing        → Velocity-Runtime (Typen aus der Velocity-API-JAR)
 ├─ games/arena/game.ts     das Spiel                     → Paper-Runtime (paper.d.ts, wie heute)
 └─ state/queue.ts          Warteschlange, Partys         → Durable Object auf Cloudflare
 ```
@@ -463,7 +463,7 @@ Wer einzelne Pakete abfangen oder ändern will, braucht Code direkt am Paketpfad
 
 **JS im Proxy: `workerd`, nicht `deno_core`.** Der Entwurf wollte V8 über `deno_core` einbetten. Das ist eine Sackgasse: Cloudflare hat am 9. Oktober 2026 das Deno-Team übernommen, Deno bekommt bis Oktober 2027 nur noch Fehler- und Sicherheitsreleases, neue Features werden nicht mehr gemergt ([Socket](https://socket.dev/blog/deno-acquisition)). Das Repository von `deno_core` ist archiviert und in `denoland/deno` aufgegangen; die letzte Crate-Version ist 0.413.0 vom 21. Oktober 2026. Weiter gepflegt wird `rusty_v8`, mit dem Ziel, es in `workerd` zu integrieren. Der Ersatz ist [`workerd`](https://github.com/cloudflare/workerd), Cloudflares Open-Source-Runtime für Workers, als eigener Prozess neben dem Rust-Kern:
 
-- **Hot Reload über den Worker Loader.** Selbst betriebenes `workerd` kennt die Bindung `workerLoader` ([`workerd.capnp`](https://github.com/cloudflare/workerd/blob/main/src/workerd/server/workerd.capnp)): Sie lädt Worker aus Code, der zur Laufzeit übergeben wird, cacht sie unter einem Namen und entlädt unbenutzte. Jede Revision eines Netzwerk-Bundles ist ein solcher Worker mit der Revisions-ID als Namen ([Worker Loader API](https://developers.cloudflare.com/workers/runtime-apis/bindings/worker-loader/)). Speichern heißt: neue ID laden, der Rust-Kern leitet abonnierte Pakete an die neue Revision und schließt die Abos der alten. Cloudflares [Kitesurf](https://github.com/cloudflare/kitesurf) macht genau das: lokal frische Isolates in `workerd` (sein `scripts/workerd-config.mjs` übersetzt `worker_loaders` aus Wrangler in `(name = …, workerLoader = ())`), auf Cloudflare dieselbe API als Dynamic Workers.
+- **Hot Reload über den Worker Loader.** Selbst betriebenes `workerd` kennt die Bindung `workerLoader` ([`workerd.capnp`](https://github.com/cloudflare/workerd/blob/main/src/workerd/server/workerd.capnp)): Sie lädt Worker aus Code, der zur Laufzeit übergeben wird, cacht sie unter einem Namen und entlädt unbenutzte. Jede Revision eines Proxy-Bundles ist ein solcher Worker mit der Revisions-ID als Namen ([Worker Loader API](https://developers.cloudflare.com/workers/runtime-apis/bindings/worker-loader/)). Speichern heißt: neue ID laden, der Rust-Kern leitet abonnierte Pakete an die neue Revision und schließt die Abos der alten. Cloudflares [Kitesurf](https://github.com/cloudflare/kitesurf) macht genau das: lokal frische Isolates in `workerd` (sein `scripts/workerd-config.mjs` übersetzt `worker_loaders` aus Wrangler in `(name = …, workerLoader = ())`), auf Cloudflare dieselbe API als Dynamic Workers.
 - **Derselbe Code lokal und auf Cloudflare.** Ein Bundle läuft unverändert im Proxy und auf [Dynamic Workers](https://developers.cloudflare.com/dynamic-workers/), und Warteschlangen und Partys auf Durable Objects nutzen dieselbe Runtime. Für Netzwerk-Code gibt es damit eine Laufzeit statt zwei; Grundsatz 4 wird wörtlich wahr.
 - **Kein gehärteter Sandkasten.** `workerd` trennt Worker nach ihren Bindungen, hat aber laut [README](https://github.com/cloudflare/workerd#security) keine Verteidigung in der Tiefe gegen eigene Fehler. Auf dem Host des Betreibers ist das sein eigener Code, also dieselbe Vertrauensstufe wie ein Paper-Plugin. Fremder Code mehrerer Mandanten gehört auf Cloudflare.
 - **Speicher beim häufigen Tauschen.** Kitesurf berichtet: Gestoppte Isolates bleiben bis zum nächsten V8-GC im Speicher; ohne `--expose-gc` und ein GC nach jedem Stopp lief `workerd` nach rund 300 Seiten in einen Out-of-Memory-Fehler, mit beidem blieben 940 Seiten unter 4 GB. Ohne `--no-flush-liftoff-code` kompiliert jedes neue Isolate mitgebrachtes Wasm neu und behält den alten Code. Für `mk dev` mit vielen Speichervorgängen gilt dasselbe.
@@ -482,7 +482,7 @@ Alles außer nativen Releases ist eine [Revision an einen Selektor](#revision-al
 
 | Was | Wer | Wie |
 |---|---|---|
-| **Code des Betreibers** (Games, Netzwerk-Bundles, Routing) | Der Betreiber, `mk deploy` | Revision, inhaltsadressiert auf Cloudflare (R2), Zuweisungen versioniert in einem Durable Object pro Netzwerk. Runtimes erfahren über den Connector davon und tauschen wie in `mk dev`, sofort, wenn leer, am Rundenende (das Bundle sagt, wann es sicher ist) oder stufenweise |
+| **Code des Betreibers** (Games, Proxy-Bundles, Routing) | Der Betreiber, `mk deploy` | Revision, inhaltsadressiert auf Cloudflare (R2), Zuweisungen versioniert in einem Durable Object pro Netzwerk. Runtimes erfahren über den Connector davon und tauschen wie in `mk dev`, sofort, wenn leer, am Rundenende (das Bundle sagt, wann es sicher ist) oder stufenweise |
 | **Unsere Bundles beim Betreiber** (`/browser`, Rückweg nach einem Kick) | Wir | Als Abhängigkeit mit seinem nächsten `mk deploy`, oder als Revision an Instanzen mit `kanal=minekube` |
 | **Paket-Tabellen** für Proxy und Wartesaal | Wir, aus Mojangs JAR generiert | Revision an alle Proxys, signiert |
 | **Unsere Bundles auf Cloudflare** (Routing-Standard, Hub, Browser) | Wir, wie `infra/` heute | Deploy über Alchemy; beim Betreiber ändert sich nichts |
@@ -577,7 +577,7 @@ Versionsgrenzen, die diese Architektur voraussetzt: Velocity Modern Forwarding z
 | Ein Relay | Alle Java-Spieler darauf fliegen; neue Joins scheitern bis DNS umschaltet und Caches ablaufen | Zwei Relays pro Region, Health-Prüfung, Anycast als Stufe |
 | Connector eines Endpunkts | Neue Joins über Relays landen im Wartesaal; bestehende Spieler bleiben, solange die Plattform läuft | Der Connector verbindet selbst neu; er hält keinen Zustand außer Schlüssel und Cache |
 | Endpunkt (Velocity oder Paper) | Seine Spieler fliegen; neue Joins landen im Wartesaal | Hinter Velocity nur das Backend; der Rest hängt am Betreiber |
-| Netzwerk-Bundle hängt (Minekube-Proxy) | Abonnierte Pakete warten | Zeitbudget im Rust-Kern, danach unverändert weiter; `workerd` neu starten, bis dahin reine Mechanik |
+| Proxy-Bundle hängt (Minekube-Proxy) | Abonnierte Pakete warten | Zeitbudget im Rust-Kern, danach unverändert weiter; `workerd` neu starten, bis dahin reine Mechanik |
 | Cloudflare | Keine Revisionen, kein Dashboard, keine Bedrock-Joins; Java-Joins laufen aus Caches weiter | Caches in Relay und Connector; Bedrock hat keinen Rückfall außer direkter Signalisierung im Connector |
 | Mojangs Session-Server | Keine neuen Online-Logins, für alle Minecraft-Server gleich | Keiner, der die Sicherheit hält (siehe Cookies) |
 
@@ -633,7 +633,7 @@ Außerdem bestätigt Passage, dass Halten in der Konfigurationsphase in der Prax
 
 **Simpel, in dieser Reihenfolge:**
 
-1. **Velocity-Runtime.** Gebaut: Velocity 4.3.1, `mk server --network`, `examples/lobby-network`, `mk init --network`, Thread-Sicherheit für JS-Callbacks in `runtime-core`, Versionsmatrix (`bun run test:matrix`).
+1. **Velocity-Runtime.** Gebaut: Velocity 4.3.1, `mk server --network`, `examples/lobby`, `mk init --proxy`, Thread-Sicherheit für JS-Callbacks in `runtime-core`, Versionsmatrix (`bun run test:matrix`).
 2. **Connector, Relay und Registry.** Gebaut, lokal; siehe [Stand](#stand-schritt-2). Bauplan: [connector.md](connector.md). Rust mit iroh, Connector per FFM in der JVM mit der Netty-Injektion aus `connect-java`, Relay liest den Hostnamen und öffnet den Stream, Registry mit Labels und Selektoren auf Cloudflare, Anmeldung per Bestätigungslink. Beweis: Velocity und ein Paper ohne offenen Port sind für einen echten Client über ein lokales Relay erreichbar; ein Backend auf einem anderen Host hängt per Selektor dran; die IP des Endpunkts wechselt während des Spiels ohne Disconnect. Gemessen: Latenz, Speicher im Prozess, wie oft ausgehendes UDP gesperrt ist. Die Schema-Quelle für `Route`, `LabelSelector` und `Sessions` entsteht hier.
 3. **`mk deploy`.** Revisionen an Selektoren, Soll-Zustand im Durable Object, Tausch wie in `mk dev`.
 4. **Route und Wartesaal.** `Routing.make` auf Cloudflare, `Route.Hold` im Relay für Neustart, Aufwecken und Warteschlange, `Transfer` über Minekube-Hostnamen mit Mojang-Prüfung. Gemessen: Dauer eines Wechsels und wie viel davon die Prüfung ist.
@@ -656,7 +656,7 @@ Außerdem bestätigt Passage, dass Halten in der Konfigurationsphase in der Prax
 
 | Beweis | Test |
 |---|---|
-| Echter 26.3-Client über das Relay: Lobby, `/lobby`, Kick zurück in die Lobby, eine Verbindung, kein Disconnect | `examples/lobby-network/lobby-network.e2e.ts`, unverändert |
+| Echter 26.3-Client über das Relay: Lobby, `/lobby`, Kick zurück in die Lobby, eine Verbindung, kein Disconnect | `examples/lobby/lobby.e2e.ts`, unverändert |
 | Offizielle Clients 1.20.6 und 26.3 über das Relay | `MINEKUBE_CLIENT_VERSIONS=1.20.6,26.3 bun run test:matrix` |
 | Status-Pings an Velocity über das Relay | `apps/velocity-runtime/test/runtime.e2e.ts` |
 | Paper allein erreichbar | in Schritt 2 von Hand (Ping über das Relay direkt an die Lobby); in Rust `admits_relays_and_its_network_only` mit einem Einstiegs-Server ohne Proxy |

@@ -5,7 +5,7 @@ export default defineConfig({
   plugins: [
     minekube({
       bundles: {
-        "lobby-network": { platform: "velocity", entry: "network/velocity.ts" },
+        "lobby": { platform: "velocity", entry: "proxy/velocity.ts" },
       },
     }),
   ],

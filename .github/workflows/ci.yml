@@ -47,9 +47,9 @@ jobs:
         run: |
           bun tools/minekube-cli/cli.ts init "$RUNNER_TEMP/game"
           cd "$RUNNER_TEMP/game" && bun run check && bun test
-      - name: A new project with a game and a network checks and tests
+      - name: A new project with a game and a proxy bundle checks and tests
         run: |
-          bun tools/minekube-cli/cli.ts init --game --network "$RUNNER_TEMP/both"
+          bun tools/minekube-cli/cli.ts init --game --proxy "$RUNNER_TEMP/both"
           cd "$RUNNER_TEMP/both" && bun run check && bun test
       - run: bun packages/network/scripts/registry-schema.ts
       - run: bun tools/minekube-cli/reference.ts

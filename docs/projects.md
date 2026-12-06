@@ -17,7 +17,7 @@ export default defineConfig({
     minekube({
       bundles: {
         arena: { platform: "paper", entry: "src/game.ts" },
-        lobby: { platform: "velocity", entry: "network/velocity.ts" },
+        lobby: { platform: "velocity", entry: "proxy/velocity.ts" },
       },
       targets: {
         canary: { network: "play", selector: "channel=canary" },
@@ -163,9 +163,9 @@ minekube({
 ```
 
 - Ohne Angabe bleibt der Eingang `minekube.com/entry=true`; wer nichts einstellt, merkt keinen Unterschied.
-- Die Routen gehören dem Netzwerk, nicht einem Spielprojekt: Sie stehen im Projekt mit den Netzwerk-Bundles (wie `examples/lobby-network`) oder werden per CLI gesetzt. Die `hostnames` eines Ziels sind Routen, die ein Projekt beansprucht; Konflikte lehnt die Registry ab.
+- Die Routen gehören dem Netzwerk, nicht einem Spielprojekt: Sie stehen im Projekt mit den Proxy-Bundles (wie `examples/lobby`) oder werden per CLI gesetzt. Die `hostnames` eines Ziels sind Routen, die ein Projekt beansprucht; Konflikte lehnt die Registry ab.
 - Die Registry speichert die Routen im Durable Object des Netzwerks, das Relay fragt sie wie heute die Eingänge ab und cacht sie.
-- Wohin ein Spieler nach dem Eingang geht und was bei Kick, Ausfall oder Wartesaal passiert, entscheidet Effect-Code: heute die Netzwerk-Bundles in Velocity, später das Routing-Bundle aus [network.md](network.md#route-eine-frage-drei-antworten) für jede Netzwerkform. Das Relay führt keinen Code aus, es cacht Antworten und fällt auf die statischen Routen zurück.
+- Wohin ein Spieler nach dem Eingang geht und was bei Kick, Ausfall oder Wartesaal passiert, entscheidet Effect-Code: heute die Proxy-Bundles in Velocity, später das Routing-Bundle aus [network.md](network.md#route-eine-frage-drei-antworten) für jede Netzwerkform. Das Relay führt keinen Code aus, es cacht Antworten und fällt auf die statischen Routen zurück.
 
 ## Updates der Plattform
 

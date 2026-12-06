@@ -175,10 +175,10 @@ export const releaseFile = Effect.fn("releaseFile")(function* (manifest: Manifes
  * names each `file:./vendor/<tarball>`; from a checkout the project gets it named by its content hash, so Bun
  * resolves new SDK contents instead of reusing a cached tarball the lockfile pins by integrity.
  */
-export const sdkPackages: ReadonlyArray<{ readonly name: string; readonly directory: string; readonly tarball: string; readonly part?: "game" | "network" }> = [
+export const sdkPackages: ReadonlyArray<{ readonly name: string; readonly directory: string; readonly tarball: string; readonly part?: "game" | "proxy" }> = [
   { name: "@minekube/runtime", directory: "packages/runtime", tarball: "minekube-runtime.tgz" },
   { name: "@minekube/games", directory: "packages/games", tarball: "minekube-games.tgz", part: "game" },
-  { name: "@minekube/network", directory: "packages/network", tarball: "minekube-network.tgz", part: "network" },
+  { name: "@minekube/network", directory: "packages/network", tarball: "minekube-network.tgz", part: "proxy" },
   { name: "@minekube/vite", directory: "packages/vite", tarball: "minekube-vite.tgz" },
 ];
 

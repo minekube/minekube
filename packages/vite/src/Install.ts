@@ -34,8 +34,8 @@ export interface DevServers {
 /** The folder a Paper server's runtime runs games from. */
 export const gamesFolder = (server: string) => `${server}/plugins/Minekube/games`;
 
-/** The folder a Velocity proxy's runtime runs network bundles from. */
-export const networkBundlesFolder = (proxy: string) => `${proxy}/plugins/minekube/bundles`;
+/** The folder a Velocity proxy's runtime runs proxy bundles from. */
+export const proxyBundlesFolder = (proxy: string) => `${proxy}/plugins/minekube/bundles`;
 
 /** The folders a bundle of `platform` goes to: one server, one proxy, or every client the daemon has made. */
 export const folders = Effect.fn("folders")(function* (servers: DevServers, platform: Platform) {
@@ -45,7 +45,7 @@ export const folders = Effect.fn("folders")(function* (servers: DevServers, plat
     case "paper":
       return [gamesFolder(servers.server)];
     case "velocity":
-      return [networkBundlesFolder(servers.proxy)];
+      return [proxyBundlesFolder(servers.proxy)];
     case "client": {
       if (!(yield* fs.exists(servers.clients))) return [];
       const clients = yield* fs.readDirectory(servers.clients);

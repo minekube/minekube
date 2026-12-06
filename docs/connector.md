@@ -5,7 +5,7 @@
 ## Beweis am Ende
 
 1. `mk server --network` startet Velocity und zwei Paper-Server, jeder mit Connector im Prozess. Keiner nimmt von außen Verbindungen an: Velocity bindet nur an Loopback, die Paper-Server ebenso.
-2. Ein lokales Relay (`minekube-relay`) läuft daneben. Ein echter 26.3-Client aus dem Daemon joint über den Port des Relays, landet in der Lobby, `/lobby` antwortet, ein Kick schickt ihn zurück in die Lobby, alles auf einer Verbindung. Der bestehende Test `lobby-network.e2e.ts` läuft unverändert, nur über das Relay.
+2. Ein lokales Relay (`minekube-relay`) läuft daneben. Ein echter 26.3-Client aus dem Daemon joint über den Port des Relays, landet in der Lobby, `/lobby` antwortet, ein Kick schickt ihn zurück in die Lobby, alles auf einer Verbindung. Der bestehende Test `lobby.e2e.ts` läuft unverändert, nur über das Relay.
 3. Velocity findet seine Backends per Selektor (`stage=lobby`, `game=arena`) über die Registry, nicht über IP und Port in `velocity.toml`. Ein Backend, das unter neuem Schlüssel neu startet, ist ohne Änderung wieder erreichbar.
 4. Paper allein (ohne Velocity) ist genauso erreichbar.
 5. Die Registry läuft lokal in `workerd` (über Alchemy im Dev-Modus) und kennt Instanzen mit Labels, Status und Heim-Relay. Ein neuer Connector ohne Zuordnung gibt einen Bestätigungscode aus; nach `mk claim <code>` ist er im Netzwerk.
@@ -135,7 +135,7 @@ Jeder Punkt endet mit grünen Tests und einem Commit.
 1. **Rust allein.** `connect-wire`, Relay und Connector mit einem Fake-Minecraft-Server in Rust. Integrationstest: Handshake, Status-Ping, Login-Bytes kommen unverändert an; 200 parallele Streams; Relay neu gestartet, Connector verbindet wieder.
 2. **In die JVM.** FFM-Bindung, Injektion in Paper, echter Client über das Relay mit einer statischen Registry-Datei. Dann Velocity.
 3. **Registry.** Schema in TS, JSON Schema, Rust-Typen, Worker und Durable Object lokal, Kontrollkanal, Bestätigung, Relay fragt die Registry. Test für die Netzwerkgrenze: Eine Instanz eines anderen Netzwerks und ein unbekannter Schlüssel werden abgewiesen, ein Relay mit gültigem Token nicht (siehe [Rechte](network.md#rechte-primitive-statt-regeln)).
-4. **Backends per Selektor.** Velocity zu Paper über iroh; `lobby-network.e2e.ts` über das Relay; zwei Versionen der Matrix (1.20.6, 26.3) über das Relay.
+4. **Backends per Selektor.** Velocity zu Paper über iroh; `lobby.e2e.ts` über das Relay; zwei Versionen der Matrix (1.20.6, 26.3) über das Relay.
 5. **Messen und Netzwechsel.** Die Zahlen aus „Beweis am Ende“, eingetragen in `network.md` unter dem Stand.
 6. **Native Bibliotheken für alle Plattformen** in CI, wenn 1 bis 5 stehen.
 

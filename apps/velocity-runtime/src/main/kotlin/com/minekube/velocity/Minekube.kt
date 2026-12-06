@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit
 import java.util.logging.Logger
 
 /**
- * The Minekube plugin's runtime on Velocity, loaded by `MinekubePlugin`. It hosts network bundles: each
+ * The Minekube plugin's runtime on Velocity, loaded by `MinekubePlugin`. It hosts proxy bundles: each
  * `bundles/<id>.js` in the plugin's data directory is one bundle with its own JS context, swapped on change
  * and removed on delete, like games on Paper.
  *
@@ -22,7 +22,7 @@ import java.util.logging.Logger
  * Bundles run on one thread of their own, the runtime's, which is their main thread: everything that
  * calls into JS is handed to it, by the host and by the runtime core's `Callbacks`.
  */
-class Minekube(internal val plugin: Any, internal val proxy: ProxyServer, internal val dataDirectory: Path) : Platform<NetworkHost>, AutoCloseable {
+class Minekube(internal val plugin: Any, internal val proxy: ProxyServer, internal val dataDirectory: Path) : Platform<VelocityHost>, AutoCloseable {
     internal val logger: Logger = Logger.getLogger("Minekube")
     private lateinit var thread: Thread
     internal val executor = ScheduledThreadPoolExecutor(1) { task ->
@@ -44,7 +44,7 @@ class Minekube(internal val plugin: Any, internal val proxy: ProxyServer, intern
                 logger.warning("Syncing ${bundles.directory} failed: $failure")
             }
         }, 0, 250, TimeUnit.MILLISECONDS)
-        logger.info("Watching ${bundles.directory} for network bundles (JS engine: ${bundles.engine.implementationName})")
+        logger.info("Watching ${bundles.directory} for proxy bundles (JS engine: ${bundles.engine.implementationName})")
     }
 
     /**
@@ -74,11 +74,11 @@ class Minekube(internal val plugin: Any, internal val proxy: ProxyServer, intern
         }
     }
 
-    override fun host(id: String) = NetworkHost(this, id)
+    override fun host(id: String) = VelocityHost(this, id)
 
     override fun notify(message: String, failure: Boolean) {
         if (failure) logger.warning(message) else logger.info(message)
-        val text = Component.text("[network] ", NamedTextColor.DARK_AQUA)
+        val text = Component.text("[proxy] ", NamedTextColor.DARK_AQUA)
             .append(Component.text(message, if (failure) NamedTextColor.RED else NamedTextColor.GREEN))
         // Velocity has no operators: without a permissions plugin that denies it, every player is a developer here.
         proxy.allPlayers.filter { it.getPermissionValue("minekube.dev") != Tristate.FALSE }.forEach { it.sendMessage(text) }

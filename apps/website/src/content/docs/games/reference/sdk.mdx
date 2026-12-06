@@ -30,11 +30,11 @@ The Paper API's types come from `@minekube/paper`, which the CLI generates. Its 
 
 ## @minekube/network
 
-Network bundles on Velocity. Import in `network/velocity.ts`.
+Proxy bundles on Velocity. Import in `proxy/velocity.ts`.
 
 | Entry point | Export | What |
 | --- | --- | --- |
-| `@minekube/network` | `Network.make(program)` | Defines the network bundle, run once per revision on the proxy. |
+| `@minekube/network` | `Network.make(program)` | Defines the proxy bundle, run once per revision on the proxy. |
 | | `Network.mount`, `Network.component`, `Network.vocabulary` | Mount a component into the proxy. |
 | | `Network.on`, `Network.event` | Velocity events as handlers or as component messages. |
 | | `Network.command(name, toMessage, options?)` | A Subscription that registers the proxy command `/<name>` and turns each run into a message. |
