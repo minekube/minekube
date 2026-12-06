@@ -596,10 +596,10 @@ const instanceOf = Effect.fn(function* (request: HttpServerRequest.HttpServerReq
   const at = Number(request.headers[proofHeaders.at]);
   const signature = request.headers[proofHeaders.signature] ?? "";
   if (!/^[0-9a-f]{64}$/.test(id) || !/^[0-9a-f]{128}$/.test(signature) || !(Math.abs(Date.now() - at) < 60_000)) return undefined;
-  const valid = yield* Effect.tryPromise(async () => {
-    const key = await crypto.subtle.importKey("raw", hex(id), { name: "Ed25519" }, false, ["verify"]);
-    return crypto.subtle.verify({ name: "Ed25519" }, key, hex(signature), new TextEncoder().encode(proof(id, at)));
-  }).pipe(Effect.orElseSucceed(() => false));
+  const valid = yield* Effect.tryPromise(() => crypto.subtle.importKey("raw", hex(id), { name: "Ed25519" }, false, ["verify"])).pipe(
+    Effect.flatMap((key) => Effect.tryPromise(() => crypto.subtle.verify({ name: "Ed25519" }, key, hex(signature), new TextEncoder().encode(proof(id, at))))),
+    Effect.orElseSucceed(() => false),
+  );
   return valid ? id : undefined;
 });
 
@@ -806,6 +806,13 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
       return manager;
     });
 
+    /**
+     * Before an admin lets servers into `network`: marks it, so no account takes it while those servers have not
+     * connected yet. An owner's network is taken anyway.
+     */
+    const used = (manager: typeof Manager.Service, network: string) =>
+      manager._tag === "Admin" ? networks.getByName(network).use() : Effect.void;
+
     /** Stores new bundles of `network` (each once) and returns their revision, not yet assigned. */
     const upload = Effect.fn(function* (network: string, sources: ReadonlyArray<BundleSource>, by: string) {
       if (sources.length === 0) return yield* new BadRequest({ reason: "No bundles to publish" });
@@ -827,7 +834,7 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
       handlers
         .handle("claim", ({ payload }) =>
           Effect.gen(function* () {
-            yield* manage(payload.network);
+            yield* used(yield* manage(payload.network), payload.network);
             const result = yield* directory().claim(payload.code, payload.network);
             if (result._tag === "UnknownCode") return yield* new NotFound({ reason: "No instance waits with this code; it may have expired" });
             yield* moved(result);
@@ -844,6 +851,7 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
                 reason: "Owners add a server with the code it logs (mk claim), an invite (mk network invite) or a trust rule (mk trust add)",
               });
             }
+            yield* used(manager, payload.network);
             const result = yield* directory().admit(payload.id, payload.network);
             yield* moved(result);
             return { id: result.id, network: result.network };
@@ -877,7 +885,7 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
           }))
         .handle("invite", ({ payload }) =>
           Effect.gen(function* () {
-            yield* manage(payload.network);
+            yield* used(yield* manage(payload.network), payload.network);
             const token = yield* Accounts.newToken("mki");
             const expiresAt = Date.now() + (payload.lifetime === undefined ? inviteLifetime : payload.lifetime * 1000);
             const kept = yield* directory().invite(yield* Accounts.digest(token), { network: payload.network, expiresAt, ...(payload.labels === undefined ? {} : { labels: payload.labels }) });

@@ -752,3 +752,63 @@ async fn joins_with_an_invite_once() {
     }
     assert_eq!(status().await, reqwest::StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn owners_add_servers_only_with_their_consent() {
+    let Some(registry) = Registry::from_env() else {
+        eprintln!("skipped: no MINEKUBE_REGISTRY");
+        return;
+    };
+    let pid = std::process::id();
+    let post = async |path: &str, token: &str, body: serde_json::Value| {
+        registry
+            .http
+            .post(format!("{}{path}", registry.url))
+            .bearer_auth(token)
+            .json(&body)
+            .send()
+            .await
+            .unwrap()
+    };
+    // A player who logged in, as `mk login` does with the code the hub gives.
+    let login = registry.operator.token("login", &registry.url);
+    let player = serde_json::json!({ "id": format!("00000000-0000-4000-8000-{pid:012}"), "name": "Owner" });
+    let code: serde_json::Value = post("/v1/logins", &login, player).await.json().await.unwrap();
+    let session: serde_json::Value = post("/v1/sessions", "", serde_json::json!({ "code": code["code"], "device": "test" }))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let owner = session["access"].as_str().unwrap().to_owned();
+
+    let network = format!("owned-{pid}");
+    assert!(
+        post("/v1/networks", &owner, serde_json::json!({ "network": network }))
+            .await
+            .status()
+            .is_success()
+    );
+    // A key alone is public: the owner cannot put a server into its network by it.
+    let key = iroh::SecretKey::from_bytes(&[pid as u8; 32]).public().to_string();
+    let admitted = post("/v1/admissions", &owner, serde_json::json!({ "id": key, "network": network })).await;
+    assert_eq!(admitted.status(), reqwest::StatusCode::FORBIDDEN);
+    // An invite, which the server's operator puts there, works.
+    assert!(
+        post("/v1/invites", &owner, serde_json::json!({ "network": network }))
+            .await
+            .status()
+            .is_success()
+    );
+
+    // A network an admin lets servers into is no account's to take, before they connect too.
+    let managed = format!("managed-{pid}");
+    let admin = registry.admin();
+    assert!(
+        post("/v1/admissions", &admin, serde_json::json!({ "id": key, "network": managed }))
+            .await
+            .status()
+            .is_success()
+    );
+    let taken = post("/v1/networks", &owner, serde_json::json!({ "network": managed })).await;
+    assert_eq!(taken.status(), reqwest::StatusCode::FORBIDDEN);
+}
