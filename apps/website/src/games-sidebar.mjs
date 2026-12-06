@@ -114,6 +114,7 @@ export const gamesSidebar = [
       {label: 'Overview', link: '/games/reference/'},
       {label: 'CLI', link: '/games/reference/cli'},
       {label: 'Runtime messages', link: '/games/reference/runtime-messages'},
+      {label: 'SDK packages', link: '/games/reference/sdk'},
     ],
   },
   {
