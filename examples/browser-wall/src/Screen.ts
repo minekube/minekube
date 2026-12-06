@@ -1,4 +1,4 @@
-import { Game, Jvm, Paper } from "@minekube/games";
+import { Jvm, Paper, PaperServer } from "@minekube/paper";
 import { Array, Context, Deferred, Effect, Hash, Layer, type Scope } from "effect";
 import { cornerOf, grid, height, pagePixelsPerTile, type Pixel, pixelOnWall, type Placement, rightOf, tileBlock, tileSize, toolbar, width } from "./BrowserWall.ts";
 import { Arrays, Base64, BufferedImage, ByteArrayInputStream, Color, type IntArray, ImageIO } from "./jdk.ts";
@@ -100,7 +100,7 @@ export class Screen extends Context.Service<Screen, {
   readonly lost: (player: org.bukkit.entity.Player, reason: string) => Effect.Effect<void>;
 }>()("@minekube/example-browser-wall/Screen") {
   static readonly layer = Layer.effect(Screen, Effect.gen(function* () {
-    const { server, plugin } = yield* Paper;
+    const { server, plugin } = yield* PaperServer;
     const viewers = new Map<string, Viewer>();
     const views: org.bukkit.map.MapView[] = [];
     const tileOfView = new Map<number, number>();
@@ -294,11 +294,11 @@ export class Screen extends Context.Service<Screen, {
       Effect.sync(() => {
         if (isWallFrame(entity)) event.setCancelled(true);
       });
-    yield* Game.on("io.papermc.paper.event.player.PrePlayerAttackEntityEvent", (event) => protect(event, event.getAttacked()));
-    yield* Game.on("org.bukkit.event.player.PlayerInteractEntityEvent", (event) => protect(event, event.getRightClicked()));
-    yield* Game.on("org.bukkit.event.hanging.HangingBreakEvent", (event) => protect(event, event.getEntity()));
+    yield* Paper.on("io.papermc.paper.event.player.PrePlayerAttackEntityEvent", (event) => protect(event, event.getAttacked()));
+    yield* Paper.on("org.bukkit.event.player.PlayerInteractEntityEvent", (event) => protect(event, event.getRightClicked()));
+    yield* Paper.on("org.bukkit.event.hanging.HangingBreakEvent", (event) => protect(event, event.getEntity()));
     // A player who leaves takes their tiles along, whatever their page did.
-    yield* Game.on("org.bukkit.event.player.PlayerQuitEvent", (event) => forget(event.getPlayer().getUniqueId().toString()));
+    yield* Paper.on("org.bukkit.event.player.PlayerQuitEvent", (event) => forget(event.getPlayer().getUniqueId().toString()));
 
     return Screen.of({
       build,

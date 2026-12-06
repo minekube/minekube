@@ -1,4 +1,4 @@
-import { Network, Velocity } from "@minekube/network";
+import { Velocity, VelocityServer } from "@minekube/velocity";
 import { Array, Effect, Order, pipe, String } from "effect";
 import { CompletableFuture, Thread } from "./jdk.ts";
 
@@ -13,8 +13,8 @@ const Text = Java.type("net.kyori.adventure.text.Component");
 
 const thread = () => Thread.currentThread().getName();
 
-export default Network.make(Effect.gen(function* () {
-  const { host, proxy, plugin } = yield* Velocity;
+export default Velocity.make(Effect.gen(function* () {
+  const { host, proxy, plugin } = yield* VelocityServer;
   const revision = host.getRevision();
   const commands = proxy.getCommandManager();
 
@@ -27,9 +27,9 @@ export default Network.make(Effect.gen(function* () {
       return 1;
     })
     .build();
-  yield* Network.register(commands.metaBuilder(name).plugin(plugin).build(), new BrigadierCommand(node));
-  yield* Network.channel(ChannelIdentifier.create("probe", revision));
-  const ran = yield* Network.future(commands.executeAsync(proxy.getConsoleCommandSource(), name));
+  yield* Velocity.register(commands.metaBuilder(name).plugin(plugin).build(), new BrigadierCommand(node));
+  yield* Velocity.channel(ChannelIdentifier.create("probe", revision));
+  const ran = yield* Velocity.future(commands.executeAsync(proxy.getConsoleCommandSource(), name));
   const futureThread = thread();
   // JS functions Velocity calls from its own threads: a scheduled task, a supplier with a result on the
   // common pool, and a future's callback.
@@ -39,7 +39,7 @@ export default Network.make(Effect.gen(function* () {
   const scheduled = yield* Effect.callback<string>((resume) => {
     scheduler["buildTask(java.lang.Object,java.lang.Runnable)"](plugin, () => resume(Effect.succeed(thread()))).schedule();
   });
-  const supplied = yield* Network.future(CompletableFuture.supplyAsync(thread));
+  const supplied = yield* Velocity.future(CompletableFuture.supplyAsync(thread));
   const callback = yield* Effect.callback<string>((resume) => {
     // The generated types leave java.util.concurrent opaque; this is its CompletableFuture.
     const future = commands.executeAsync(proxy.getConsoleCommandSource(), name) as unknown as { thenAccept(consumer: (ran: boolean) => void): unknown };
@@ -68,7 +68,7 @@ export default Network.make(Effect.gen(function* () {
 
   // Velocity answers status pings on its network threads; the handler must still run on the runtime's.
   // Each revision appends to the description, so a listener left behind shows up twice.
-  yield* Network.on("com.velocitypowered.api.event.proxy.ProxyPingEvent", (event) =>
+  yield* Velocity.on("com.velocitypowered.api.event.proxy.ProxyPingEvent", (event) =>
     Effect.sync(() => {
       const ping = event.getPing();
       const description = PlainText.plainText().serialize(ping.getDescriptionComponent() ?? Text.empty());

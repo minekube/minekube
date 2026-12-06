@@ -31,24 +31,24 @@ Install the Minekube CLI once from the Minekube distribution:
 bun add -g https://github.com/minekube/minekube/releases/latest/download/minekube-cli.tgz
 ```
 
-Then `mk init` creates a project with everything above. Its SDK packages, `@minekube/games` for a game and `@minekube/network` for a proxy bundle, come from the Minekube distribution, like the CLI.
+Then `mk init` creates a project with everything above. Its SDK packages, `@minekube/paper` for a game and `@minekube/velocity` for a proxy bundle, come from the Minekube distribution, like the CLI.
 
 | Path | Holds |
 | --- | --- |
 | `src/<Name>.ts` | The rules: `Component.define(...).logic(...)` and the Command declarations |
-| `src/game.ts` | The server half: Paper events to messages, Command implementations, `export default Game.make(...)` |
+| `src/game.ts` | The server half: Paper events to messages, Command implementations, `export default Paper.make(...)` |
 | `src/<Name>.test.ts` | Stories and recording replays |
 | `recordings/*.ndjson` | Real sessions from the server, replayed by the tests |
 | `proxy/` | A proxy bundle for the Velocity proxy, built the same way, if you asked for one |
 | `AGENTS.md`, `.agents/skills/minekube-games/` | Instructions and the Minekube Games skill for your coding agent |
 | `.mcp.json` | The devtools' MCP server, for your coding agent |
-| `types/paper`, `types/velocity` | The Paper and Velocity types, `@minekube/paper` and `@minekube/velocity`, generated from your dev servers' own jars. `mk dev .` copies them in; never edit them. |
+| `types/paper`, `types/velocity` | The Paper and Velocity types, `@minekube/paper-types` and `@minekube/velocity-types`, generated from your dev servers' own jars. `mk dev .` copies them in; never edit them. |
 
 ## Rules of a Minekube game
 
 - **Paper's API as it is.** Use its classes, names and overloads directly. Don't wrap or rename them.
 - **Rules without the server.** The rules module imports no Java, so it runs in Bun under Stories and replays. Paper appears only in `src/game.ts`.
-- **Messages are data.** Use the generated Schemas from `@minekube/paper/schemas` for Java values such as player UUIDs and enums.
+- **Messages are data.** Use the generated Schemas from `@minekube/paper-types/schemas` for Java values such as player UUIDs and enums.
 - **No plugin code.** If something cannot be done through the server's API from TypeScript, it is a missing capability of the Minekube plugin. Report it to Minekube instead of working around it.
 - **One dev server.** Reuse the running one; your game reloads on save.
 

@@ -1,0 +1,17 @@
+{
+  "name": "@minekube/velocity-types",
+  "version": "4.3.1",
+  "license": "MIT",
+  "private": true,
+  "description": "TypeScript declarations for the Velocity API as proxy bundles see it through the Minekube Velocity runtime.",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts"
+    },
+    "./schemas": "./schemas.ts"
+  },
+  "dependencies": {
+    "effect": "catalog:"
+  }
+}

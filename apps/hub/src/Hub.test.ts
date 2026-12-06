@@ -1,4 +1,4 @@
-import { Schemas } from "@minekube/paper/schemas";
+import { Schemas } from "@minekube/paper-types/schemas";
 import { describe, expect, test } from "bun:test";
 import { Component } from "effect/ui";
 import { Story } from "effect/ui/testing";

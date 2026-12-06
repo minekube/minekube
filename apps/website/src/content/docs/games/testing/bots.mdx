@@ -59,11 +59,11 @@ export const LauncherBot = Component.define({
 });
 ```
 
-Each Command has a `success` message, so the bot's next step follows from the answer. The client half implements the Commands with the `Client` service, which gives the running `Minecraft` instance. This is the walk:
+Each Command has a `success` message, so the bot's next step follows from the answer. The client half implements the Commands with the `MinecraftClient` service, which gives the running `Minecraft` instance. This is the walk:
 
 ```ts title="client/bot.ts"
 WalkTo.toLayer(Effect.gen(function* () {
-  const { minecraft } = yield* Client;
+  const { minecraft } = yield* MinecraftClient;
   return ({ sign }) =>
     Effect.gen(function* () {
       const player = minecraft.player;
@@ -82,12 +82,12 @@ WalkTo.toLayer(Effect.gen(function* () {
 The bundle mounts the component with the Commands provided:
 
 ```ts title="client/bot.ts"
-const Player = component(LauncherBot).make({ view: () => View.text("") });
+const Player = Client.component(LauncherBot).make({ view: () => View.text("") });
 
-export default make(mount(Player, {}).pipe(Effect.provide(Commands)));
+export default Client.make(Client.mount(Player, {}).pipe(Effect.provide(Commands)));
 ```
 
-`component`, `mount` and `make` come from `@minekube/client`, as `Minecraft.component`, `Game.mount` and `Game.make` do for a game. Because the rules are a component, you test the bot with a [Story](/games/testing/rules#test-a-command-that-returns-a-message) before it ever starts a client.
+`Client.component`, `Client.mount` and `Client.make` come from `@minekube/client`, as `Paper.component`, `Paper.mount` and `Paper.make` come from `@minekube/paper` for a game. Because the rules are a component, you test the bot with a [Story](/games/testing/rules#test-a-command-that-returns-a-message) before it ever starts a client.
 
 ## Install a bot in a client
 

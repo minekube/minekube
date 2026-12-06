@@ -14,12 +14,12 @@ build/
 .kotlin/
 /target/
 # Generated from the platforms' own jars (`bun run types`, or a runtime on its server), never committed.
-/packages/paper/*
-!/packages/paper/package.json
-/packages/velocity/*
-!/packages/velocity/package.json
-/packages/minecraft/*
-!/packages/minecraft/package.json
+/packages/paper-types/*
+!/packages/paper-types/package.json
+/packages/velocity-types/*
+!/packages/velocity-types/package.json
+/packages/minecraft-types/*
+!/packages/minecraft-types/package.json
 
 # Projects tools/minekube-cli/deploy.test.ts makes, should a run end before it removes them.
 tools/minekube-cli/.deploy-test-*/

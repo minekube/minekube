@@ -4,7 +4,7 @@ type: reference
 description: Call Paper's real API from a Minekube game - typed classes from the server jars, null and numbers at the Java boundary, checked exceptions with Jvm, generated Schemas, threads and timers.
 ---
 
-Your game sees the server's public JVM through GraalJS, typed by `@minekube/paper`. No package ships these types: the runtime generates them from your server's own Paper, Adventure, Brigadier and JOML jars when the server starts, and `mk dev .` copies them into your project's `types/paper` and reinstalls. Until the first `mk dev .`, `bun run check` cannot find them; never edit them. Read the types instead of guessing: `types/paper/paper.d.ts` has every class with Paper's own names, overloads, nullability and `@deprecated` marks.
+Your game sees the server's public JVM through GraalJS, typed by `@minekube/paper-types`. No package ships these types: the runtime generates them from your server's own Paper, Adventure, Brigadier and JOML jars when the server starts, and `mk dev .` copies them into your project's `types/paper` and reinstalls. Until the first `mk dev .`, `bun run check` cannot find them; never edit them. Read the types instead of guessing: `types/paper/paper.d.ts` has every class with Paper's own names, overloads, nullability and `@deprecated` marks.
 
 There is no wrapper in between. If something cannot be done through the server's API from TypeScript, it is a missing capability of the runtime: report it to Minekube instead of working around it.
 
@@ -28,14 +28,14 @@ There is no wrapper in between. If something cannot be done through the server's
 
 ## Exceptions and resources: `Jvm`
 
-The types mark what a Java call obliges you to handle, and only `Jvm` from `@minekube/games` lets you make such a call:
+The types mark what a Java call obliges you to handle, and only `Jvm` from `@minekube/paper` lets you make such a call:
 
 - A method that declares checked exceptions (most of `java.nio.file.Files`, `BufferedReader.readLine`) takes `this: Guarded`. Calling it directly does not compile, even as a statement. `Jvm.attempt(receiver, (guarded) => guarded.method(...))` returns an `Effect` whose failure is the Java exception itself, typed from the declaration.
 - A call that hands you something to close (`Files.newBufferedReader`, `Files.lines`, `new FileInputStream(...)`) returns `Resource<A>`. `Jvm.acquire(receiver, (guarded) => ...)` opens it and closes it when the Effect's Scope closes. In a game, that is at the latest when the revision stops.
 - The receiver is the object, or the class from `Java.type` for static methods and constructors.
 
 ```ts
-import { Jvm, Paper } from "@minekube/games";
+import { Jvm, PaperServer } from "@minekube/paper";
 import { Effect } from "effect";
 
 const Files = Java.type("java.nio.file.Files");
@@ -43,7 +43,7 @@ const FileAlreadyExists = Java.type("java.nio.file.FileAlreadyExistsException");
 
 // The first line of saves/scores.txt in the game's data folder.
 const firstScore = Effect.gen(function* () {
-  const { plugin } = yield* Paper;
+  const { plugin } = yield* PaperServer;
   const saves = plugin.getDataFolder().toPath().resolve("saves");
   yield* Jvm.attempt(Files, (files) => files.createDirectory(saves)).pipe(
     Effect.catchIf((error) => error instanceof FileAlreadyExists, () => Effect.void),
@@ -57,7 +57,7 @@ Every other Java call stays a plain call. What it throws (`IllegalArgumentExcept
 
 ## Data for messages: generated Schemas
 
-Messages, Models and Command args are data. For Java values, use the generated Schemas from `@minekube/paper/schemas`; never write your own Schema for a Paper type.
+Messages, Models and Command args are data. For Java values, use the generated Schemas from `@minekube/paper-types/schemas`; never write your own Schema for a Paper type.
 
 | Java type | `Schemas[...]` | Data form |
 | --- | --- | --- |
@@ -65,7 +65,7 @@ Messages, Models and Command args are data. For Java values, use the generated S
 | Every enum of the scanned jars (`org.bukkit.Material`, `org.bukkit.Particle`, `org.bukkit.GameMode`, …) | `Schemas["org.bukkit.Material"]` | A union of the constant names |
 | Every registry type that is not an enum (`org.bukkit.Sound`, `org.bukkit.block.Biome`, `org.bukkit.enchantments.Enchantment`, …) | `Schemas["org.bukkit.Sound"]` | Its key, such as `minecraft:entity.player.levelup`, branded by class |
 
-`fromJava(className, value)` from `@minekube/games` turns a Java value into its data form for a message; `toJava(className, data)` turns it back inside a Command. Registry types look their keys up in the server's registry, so convert them in `game.ts`, not in the rules. `Schemas[...].make(...)` builds checked values in tests.
+`fromJava(className, value)` from `@minekube/paper` turns a Java value into its data form for a message; `toJava(className, data)` turns it back inside a Command. Registry types look their keys up in the server's registry, so convert them in `game.ts`, not in the rules. `Schemas[...].make(...)` builds checked values in tests.
 
 If a Java type you want in a message has no Schema, report it to Minekube.
 
@@ -85,7 +85,7 @@ Not available: `fetch`, `WebSocket`, `crypto`. If your game needs one, report it
 
 ## What the runtime adds
 
-The `Paper` service gives `server`, `plugin` and `host`. `host` is the runtime's small API: `getId()`, `getRevision()`, `getPreviousState()`, `listen(...)`, `schedule(...)`, `log(...)` and `report(...)`, which shows red in the chat of operators. `Game.event`, `Game.on`, the timers and the recording are built on it; a game rarely needs it directly.
+The `PaperServer` service gives `server`, `plugin` and `host`. `host` is the runtime's small API: `getId()`, `getRevision()`, `getPreviousState()`, `listen(...)`, `schedule(...)`, `log(...)` and `report(...)`, which shows red in the chat of operators. `Paper.event`, `Paper.on`, the timers and the recording are built on it; a game rarely needs it directly.
 
 ## When the types are wrong
 

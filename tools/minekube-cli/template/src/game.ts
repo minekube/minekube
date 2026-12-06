@@ -1,4 +1,4 @@
-import { fromJava, Game, Minecraft, Paper, toJava } from "@minekube/games";
+import { fromJava, Paper, PaperServer, toJava } from "@minekube/paper";
 import { Effect } from "effect";
 import { View } from "effect/ui";
 import { Round, RoundMessage, ShowScore } from "./Round.ts";
@@ -8,20 +8,20 @@ import { Round, RoundMessage, ShowScore } from "./Round.ts";
 const Component = Java.type("net.kyori.adventure.text.Component");
 const NamedTextColor = Java.type("net.kyori.adventure.text.format.NamedTextColor");
 
-const RoundGame = Minecraft.component(Round).make({
+const RoundGame = Paper.component(Round).make({
   subscriptions: () => [
-    Game.event("org.bukkit.event.block.BlockPlaceEvent", (event) =>
+    Paper.event("org.bukkit.event.block.BlockPlaceEvent", (event) =>
       RoundMessage.PlacedBlock({ player: fromJava("java.util.UUID", event.getPlayer().getUniqueId()) })),
   ],
   view: () => View.text(""),
 });
 
 const Commands = ShowScore.toLayer(Effect.gen(function* () {
-  const { server } = yield* Paper;
+  const { server } = yield* PaperServer;
   return ({ player, score }) =>
     Effect.sync(() => {
       server.getPlayer(toJava("java.util.UUID", player))?.sendActionBar(Component.text(`Score: ${score}`, NamedTextColor.GOLD));
     });
 }));
 
-export default Game.make(Game.mount(RoundGame, {}).pipe(Effect.provide(Commands)));
+export default Paper.make(Paper.mount(RoundGame, {}).pipe(Effect.provide(Commands)));

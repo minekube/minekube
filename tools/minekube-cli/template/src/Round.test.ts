@@ -1,5 +1,5 @@
-import { decodeRecording } from "@minekube/games/testing";
-import { Schemas } from "@minekube/paper/schemas";
+import { decodeRecording } from "@minekube/paper/testing";
+import { Schemas } from "@minekube/paper-types/schemas";
 import { Glob } from "bun";
 import { describe, expect, test } from "bun:test";
 import { Effect } from "effect";

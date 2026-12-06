@@ -177,8 +177,9 @@ export const releaseFile = Effect.fn("releaseFile")(function* (manifest: Manifes
  */
 export const sdkPackages: ReadonlyArray<{ readonly name: string; readonly directory: string; readonly tarball: string; readonly part?: "game" | "proxy" }> = [
   { name: "@minekube/runtime", directory: "packages/runtime", tarball: "minekube-runtime.tgz" },
-  { name: "@minekube/games", directory: "packages/games", tarball: "minekube-games.tgz", part: "game" },
-  { name: "@minekube/network", directory: "packages/network", tarball: "minekube-network.tgz", part: "proxy" },
+  { name: "@minekube/paper", directory: "packages/paper", tarball: "minekube-paper.tgz", part: "game" },
+  { name: "@minekube/velocity", directory: "packages/velocity", tarball: "minekube-velocity.tgz", part: "proxy" },
+  { name: "@minekube/network", directory: "packages/network", tarball: "minekube-network.tgz" },
   { name: "@minekube/vite", directory: "packages/vite", tarball: "minekube-vite.tgz" },
 ];
 

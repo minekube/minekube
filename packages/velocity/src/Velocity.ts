@@ -1,9 +1,9 @@
-/// <reference types="@minekube/velocity" />
+/// <reference types="@minekube/velocity-types" />
 import { Bundle, Mount } from "@minekube/runtime";
 import { Context, Effect, type Scope } from "effect";
 import { Component, Subscription, type View } from "effect/ui";
 import type { PostOrder, VelocityHost } from "./host.ts";
-import { Velocity } from "./Velocity.ts";
+import { VelocityServer } from "./VelocityServer.ts";
 
 /** Any event class of Velocity's API, by its binary Java name. */
 export type EventName = keyof JavaEvents;
@@ -23,14 +23,14 @@ export interface ListenOptions {
  * Handles `event` while the surrounding Scope is open. The handler runs on the runtime's thread while
  * Velocity waits for it, so it can change the event's result.
  */
-// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- an SDK constructor from an event name and a handler, as @minekube/games has it; no subject to pipe.
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- an SDK constructor from an event name and a handler, as @minekube/paper has it; no subject to pipe.
 export const on = <K extends EventName, E, R>(
   event: K,
   handler: (event: JavaEvents[K]) => Effect.Effect<void, E, R>,
   options: ListenOptions = {},
-): Effect.Effect<void, never, Velocity | Scope.Scope | R> =>
+): Effect.Effect<void, never, VelocityServer | Scope.Scope | R> =>
   Effect.gen(function* () {
-    const { host } = yield* Velocity;
+    const { host } = yield* VelocityServer;
     const context = yield* Effect.context<R>();
     const run = Effect.runSyncWith(context);
     yield* Effect.acquireRelease(
@@ -44,7 +44,7 @@ export interface EventOptions<E> extends ListenOptions {
    * The result the event gets whenever it becomes a message, before `update` runs, while Velocity waits:
    * where a kicked player goes, whether a login is allowed. Velocity's analog of `cancel` on Paper events.
    */
-  readonly result?: (event: E, velocity: typeof Velocity.Service) => ResultOf<E>;
+  readonly result?: (event: E, server: typeof VelocityServer.Service) => ResultOf<E>;
   /** Tells two subscriptions to the same event class apart. */
   readonly key?: string;
 }
@@ -55,19 +55,19 @@ export interface EventOptions<E> extends ListenOptions {
  * declared with; `undefined` ignores the event. The message's `update`, and the Commands it issues up
  * to their first wait, run before Velocity continues.
  */
-// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- an SDK constructor from an event class and its message, as @minekube/games has it; no subject to pipe.
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- an SDK constructor from an event class and its message, as @minekube/paper has it; no subject to pipe.
 export const event = <K extends EventName, Msg>(
   eventClass: K,
   toMessage: (event: JavaEvents[K]) => Msg | undefined,
   options: EventOptions<JavaEvents[K]> = {},
-): Subscription.Subscription<Msg, Velocity> =>
-  Subscription.direct<{ readonly toMessage: typeof toMessage; readonly result: EventOptions<JavaEvents[K]>["result"] }, Msg, Velocity>(
+): Subscription.Subscription<Msg, VelocityServer> =>
+  Subscription.direct<{ readonly toMessage: typeof toMessage; readonly result: EventOptions<JavaEvents[K]>["result"] }, Msg, VelocityServer>(
     eventClass,
     options.key,
     { toMessage, result: options.result },
     (context, controls) => {
-      const velocity = Context.get(context, Velocity);
-      const subscription = velocity.host.listen(eventClass, options.order ?? "NORMAL", (event) =>
+      const server = Context.get(context, VelocityServer);
+      const subscription = server.host.listen(eventClass, options.order ?? "NORMAL", (event) =>
         controls.enter((latest) => {
           const message = latest.toMessage(event);
           if (message === undefined) return;
@@ -77,7 +77,7 @@ export const event = <K extends EventName, Msg>(
             result === undefined ? undefined : () => {
               if (!(event instanceof Java.type("com.velocitypowered.api.event.ResultedEvent"))) throw new Error(`${eventClass} has no result`);
               const resulted: com.velocitypowered.api.event.ResultedEvent = event;
-              resulted.setResult(result(event, velocity));
+              resulted.setResult(result(event, server));
             },
           );
         }));
@@ -98,14 +98,14 @@ export interface CommandOptions {
  * `CommandContext`, whose `getSource()` is the player or the console; `undefined` ignores the run. The
  * command exists while the subscription does and is gone when the revision stops.
  */
-// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- an SDK constructor from a command name and its message, as @minekube/games has it; no subject to pipe.
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- an SDK constructor from a command name and its message, as @minekube/paper has it; no subject to pipe.
 export const command = <Msg>(
   name: string,
   toMessage: (context: CommandContext) => Msg | undefined,
   options: CommandOptions = {},
-): Subscription.Subscription<Msg, Velocity> =>
-  Subscription.direct<typeof toMessage, Msg, Velocity>(`/${name}`, options.key, toMessage, (context, controls) => {
-    const { host, proxy, plugin } = Context.get(context, Velocity);
+): Subscription.Subscription<Msg, VelocityServer> =>
+  Subscription.direct<typeof toMessage, Msg, VelocityServer>(`/${name}`, options.key, toMessage, (context, controls) => {
+    const { host, proxy, plugin } = Context.get(context, VelocityServer);
     const BrigadierCommand = Java.type("com.velocitypowered.api.command.BrigadierCommand");
     const node = BrigadierCommand.literalArgumentBuilder(name)
       .executes((run: CommandContext) => {
@@ -129,18 +129,18 @@ export const command = <Msg>(
 export const register = (
   meta: com.velocitypowered.api.command.CommandMeta,
   command: com.velocitypowered.api.command.Command,
-): Effect.Effect<void, never, Velocity | Scope.Scope> =>
+): Effect.Effect<void, never, VelocityServer | Scope.Scope> =>
   Effect.gen(function* () {
-    const { host } = yield* Velocity;
+    const { host } = yield* VelocityServer;
     yield* Effect.acquireRelease(Effect.sync(() => host.register(meta, command)), (subscription) => Effect.sync(() => subscription.close()));
   });
 
 /** Registers a plugin message channel while the surrounding Scope is open; `PluginMessageEvent` delivers its messages. */
 export const channel = (
   identifier: com.velocitypowered.api.proxy.messages.ChannelIdentifier,
-): Effect.Effect<void, never, Velocity | Scope.Scope> =>
+): Effect.Effect<void, never, VelocityServer | Scope.Scope> =>
   Effect.gen(function* () {
-    const { host } = yield* Velocity;
+    const { host } = yield* VelocityServer;
     yield* Effect.acquireRelease(Effect.sync(() => host.channel(identifier)), (subscription) => Effect.sync(() => subscription.close()));
   });
 
@@ -163,15 +163,15 @@ export const future = <A>(value: java.util.concurrent.CompletableFuture<A>): Eff
   });
 
 /**
- * The network vocabulary: what a bundle adds to its host-free logic on a proxy. Its host marker is
- * `Velocity`, so mounting one needs the proxy.
+ * The Velocity vocabulary: what a bundle adds to its host-free logic on a proxy. Its host marker is
+ * `VelocityServer`, so mounting one needs the proxy.
  */
 export interface Elements extends View.Elements {
   readonly Tags: {};
-  readonly Host: Velocity;
+  readonly Host: VelocityServer;
 }
 
-export const vocabulary: View.Vocabulary<Elements> = { name: "Network", tags: {} };
+export const vocabulary: View.Vocabulary<Elements> = { name: "Velocity", tags: {} };
 
 /** `Html.component` for a proxy: finish a `Component.define(...).logic(...)` with Velocity subscriptions. */
 // oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- effect/ui's Component.Define, whose signature effect/ui owns.
@@ -182,13 +182,13 @@ export const component: Component.Define<Elements> = Component.withElements(voca
  * `plugins/minekube/recordings/<bundle>`. Runs until the revision stops. A bundle that fails
  * starts over from `init` and the failure is reported, as games do.
  */
-// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- mounts an effect/ui component with its props, as @minekube/games' mount does; the bundle's entry.
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- mounts an effect/ui component with its props, as @minekube/paper's mount does; the bundle's entry.
 export const mount = <Props, Events, R>(
   root: Component.Mountable<Props, Events, R>,
   props: Props,
-): Effect.Effect<never, never, Mount.Requires<R> | Velocity> =>
+): Effect.Effect<never, never, Mount.Requires<R> | VelocityServer> =>
   Effect.gen(function* () {
-    const { host } = yield* Velocity;
+    const { host } = yield* VelocityServer;
     return yield* Mount.mount({
       define: component,
       elements: vocabulary.name,
@@ -205,5 +205,5 @@ export const mount = <Props, Events, R>(
  * Everything it acquires in its Scope (listeners, commands, channels, fibers, Layers) is released when
  * the revision stops.
  */
-export const make = <E>(program: Effect.Effect<unknown, E, Velocity | Scope.Scope>): Bundle.Bundle =>
-  Bundle.make((host: VelocityHost) => Context.make(Velocity, Velocity.of({ host, proxy: host.getProxy(), plugin: host.getPlugin() })), program);
+export const make = <E>(program: Effect.Effect<unknown, E, VelocityServer | Scope.Scope>): Bundle.Bundle =>
+  Bundle.make((host: VelocityHost) => Context.make(VelocityServer, VelocityServer.of({ host, proxy: host.getProxy(), plugin: host.getPlugin() })), program);

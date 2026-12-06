@@ -32,7 +32,7 @@ export default defineConfig({
 | --- | --- | --- |
 | `bundles` | Yes | The bundles the project builds, by name. Nothing is built by convention. |
 | `bundles.<name>.platform` | Yes | Where the bundle runs: `paper` (a game on a Paper server), `velocity` (a proxy bundle on the Velocity proxy) or `client` (a bundle in a Minecraft client, which never goes to a network). |
-| `bundles.<name>.entry` | Yes | The module whose default export is the bundle (`Game.make`, `Network.make`, `Client.make`), from the project folder. |
+| `bundles.<name>.entry` | Yes | The module whose default export is the bundle (`Paper.make`, `Velocity.make`, `Client.make`), from the project folder. |
 | `targets` | No | Where `mk deploy` goes, by name, like Wrangler's environments. With one target, `mk deploy` needs no argument. |
 | `targets.<name>.network` | Yes | The network's name, as `mk network create` made it. |
 | `targets.<name>.selector` | Yes | The servers the target runs on: `"*"` for every server of the network, or a [label selector](/guide/networks/labels#selectors) such as `channel=canary`. |

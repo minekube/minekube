@@ -1,11 +1,10 @@
-/// <reference types="@minekube/paper" />
+/// <reference types="@minekube/paper-types" />
 import { Bundle, Mount } from "@minekube/runtime";
 import { Context, Effect, type Scope } from "effect";
 import { dual } from "effect/Function";
-import { type Component, Subscription } from "effect/ui";
-import type { EventPriority, GameHost } from "./host.ts";
-import * as Minecraft from "./Minecraft.ts";
-import { Paper } from "./Paper.ts";
+import { Component, Subscription, type View } from "effect/ui";
+import type { EventPriority, PaperHost } from "./host.ts";
+import { PaperServer } from "./PaperServer.ts";
 
 /** Any event class the server can register a listener for, by its binary Java name. */
 export type EventName = keyof JavaEvents;
@@ -24,9 +23,9 @@ export const on = <K extends EventName, E, R>(
   event: K,
   handler: (event: JavaEvents[K]) => Effect.Effect<void, E, R>,
   options: ListenOptions = {},
-): Effect.Effect<void, never, Paper | Scope.Scope | R> =>
+): Effect.Effect<void, never, PaperServer | Scope.Scope | R> =>
   Effect.gen(function* () {
-    const { host } = yield* Paper;
+    const { host } = yield* PaperServer;
     const context = yield* Effect.context<R>();
     const run = Effect.runSyncWith(context);
     yield* Effect.acquireRelease(
@@ -57,13 +56,13 @@ export const event = <K extends EventName, Msg>(
   eventClass: K,
   toMessage: (event: JavaEvents[K]) => Msg | undefined,
   options: EventOptions = {},
-): Subscription.Subscription<Msg, Paper> =>
-  Subscription.direct<(event: JavaEvents[K]) => Msg | undefined, Msg, Paper>(
+): Subscription.Subscription<Msg, PaperServer> =>
+  Subscription.direct<(event: JavaEvents[K]) => Msg | undefined, Msg, PaperServer>(
     eventClass,
     options.key,
     toMessage,
     (context, controls) => {
-      const { host } = Context.get(context, Paper);
+      const { host } = Context.get(context, PaperServer);
       const subscription = host.listen(
         eventClass,
         options.priority ?? "NORMAL",
@@ -112,17 +111,17 @@ export const command = <Msg>(
   name: string,
   toMessage: (sender: org.bukkit.command.CommandSender, args: ReadonlyArray<string>) => Msg | undefined,
   options: CommandOptions = {},
-): Subscription.Subscription<Msg, Paper> =>
+): Subscription.Subscription<Msg, PaperServer> =>
   Subscription.direct<
     { readonly toMessage: typeof toMessage; readonly suggest: CommandOptions["suggest"] },
     Msg,
-    Paper
+    PaperServer
   >(
     `command ${name}`,
     undefined,
     { toMessage, suggest: options.suggest },
     (context, controls) => {
-      const { host } = Context.get(context, Paper);
+      const { host } = Context.get(context, PaperServer);
       const subscription = host.command(
         name,
         options.description ?? "",
@@ -146,19 +145,34 @@ export const command = <Msg>(
   );
 
 /**
+ * The Paper vocabulary: what a game adds to its host-free logic on a server. Its host marker is
+ * `PaperServer`, so mounting one needs the server. Tags for menus, sidebars and boss bars come here.
+ */
+export interface Elements extends View.Elements {
+  readonly Tags: {};
+  readonly Host: PaperServer;
+}
+
+export const vocabulary: View.Vocabulary<Elements> = { name: "Paper", tags: {} };
+
+/** `Html.component` for Paper: finish a `Component.define(...).logic(...)` with server subscriptions. */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- its signature is effect/ui's `Component.Define`, not ours to give a data-last form
+export const component: Component.Define<Elements> = Component.withElements(vocabulary);
+
+/**
  * Mounts an Effect UI component as the game, with its message log recorded (see `Recording`).
  * Runs until the revision stops; then the component unmounts and the recording is completed.
  * A game that fails starts over from `init` and the failure is reported (see `Supervisor`).
  */
 export const mount: {
-  <Props>(props: Props): <Events, R>(game: Component.Mountable<Props, Events, R>) => Effect.Effect<never, never, Mount.Requires<R> | Paper>;
-  <Props, Events, R>(game: Component.Mountable<Props, Events, R>, props: Props): Effect.Effect<never, never, Mount.Requires<R> | Paper>;
-} = dual(2, <Props, Events, R>(game: Component.Mountable<Props, Events, R>, props: Props): Effect.Effect<never, never, Mount.Requires<R> | Paper> =>
+  <Props>(props: Props): <Events, R>(game: Component.Mountable<Props, Events, R>) => Effect.Effect<never, never, Mount.Requires<R> | PaperServer>;
+  <Props, Events, R>(game: Component.Mountable<Props, Events, R>, props: Props): Effect.Effect<never, never, Mount.Requires<R> | PaperServer>;
+} = dual(2, <Props, Events, R>(game: Component.Mountable<Props, Events, R>, props: Props): Effect.Effect<never, never, Mount.Requires<R> | PaperServer> =>
   Effect.gen(function* () {
-    const { host, plugin } = yield* Paper;
+    const { host, plugin } = yield* PaperServer;
     return yield* Mount.mount({
-      define: Minecraft.component,
-      elements: Minecraft.vocabulary.name,
+      define: component,
+      elements: vocabulary.name,
       component: game,
       props,
       host,
@@ -172,5 +186,5 @@ export const mount: {
  * the revision stops. Everything it acquires in its Scope (listeners, fibers, Layers) is
  * released when the revision stops.
  */
-export const make = <E>(program: Effect.Effect<unknown, E, Paper | Scope.Scope>): Bundle.Bundle =>
-  Bundle.make((host: GameHost) => Context.make(Paper, Paper.of({ host, server: host.getServer(), plugin: host.getPlugin() })), program);
+export const make = <E>(program: Effect.Effect<unknown, E, PaperServer | Scope.Scope>): Bundle.Bundle =>
+  Bundle.make((host: PaperHost) => Context.make(PaperServer, PaperServer.of({ host, server: host.getServer(), plugin: host.getPlugin() })), program);

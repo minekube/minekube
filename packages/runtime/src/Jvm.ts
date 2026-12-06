@@ -7,7 +7,7 @@ import { Effect, type Scope } from "effect";
 import { dual } from "effect/Function";
 import { java } from "./java.ts";
 
-// The marks as `@minekube/paper` and `@minekube/minecraft` declare them; types only, the values are the Java objects.
+// The marks as `@minekube/paper-types` and `@minekube/minecraft-types` declare them; types only, the values are the Java objects.
 interface Throwing<A, E> {
   readonly "~minekube/throws": { readonly value: A; readonly error: E };
 }

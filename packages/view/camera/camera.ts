@@ -1,4 +1,4 @@
-import { Client, Jvm, make } from "@minekube/client";
+import { Client, Jvm, MinecraftClient } from "@minekube/client";
 import { Array, Clock, Effect, Equal, Record, Schedule, Schema, String } from "effect";
 import * as Environment from "../src/Environment.ts";
 import * as World from "../src/World.ts";
@@ -52,8 +52,8 @@ const position = (key: string): readonly [number, number, number] => {
   return [x, y, z];
 };
 
-export default make(Effect.gen(function* () {
-  const { minecraft, host } = yield* Client;
+export default Client.make(Effect.gen(function* () {
+  const { minecraft, host } = yield* MinecraftClient;
   const directory = minecraft.gameDirectory.toPath().resolve("minekube/world");
   yield* Jvm.attempt(Files, (files) => files.createDirectories(directory));
   const writer = yield* Jvm.acquire(Files, (files) =>

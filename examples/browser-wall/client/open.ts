@@ -1,4 +1,4 @@
-import { Client, component, make, mount } from "@minekube/client";
+import { Client, MinecraftClient } from "@minekube/client";
 import { Array, Effect, Option, Schedule } from "effect";
 import { View } from "effect/ui";
 import { TypeAddress, Typist, TypistMessage } from "./WallViewer.ts";
@@ -18,7 +18,7 @@ const widgetsOf = (
     widget instanceof ContainerEventHandler ? [widget, ...widgetsOf(widget)] : [widget]);
 
 const Commands = TypeAddress.toLayer(Effect.gen(function* () {
-  const { minecraft } = yield* Client;
+  const { minecraft } = yield* MinecraftClient;
   /** The dialog's address field and Open button, if the dialog shows. */
   const dialog = Effect.suspend(() => {
     const screen = minecraft.gui.screen();
@@ -41,6 +41,6 @@ const Commands = TypeAddress.toLayer(Effect.gen(function* () {
     });
 }));
 
-const Typing = component(Typist).make({ view: () => View.text("") });
+const Typing = Client.component(Typist).make({ view: () => View.text("") });
 
-export default make(mount(Typing, { address: "example.com" }).pipe(Effect.provide(Commands)));
+export default Client.make(Client.mount(Typing, { address: "example.com" }).pipe(Effect.provide(Commands)));

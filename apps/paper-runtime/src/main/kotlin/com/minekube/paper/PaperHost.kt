@@ -16,7 +16,7 @@ import org.graalvm.polyglot.Value
  * What the Paper runtime adds next to the server's own API. Games call Paper directly; the host owns
  * what must be released when a game stops and keeps every JS call on the server thread.
  */
-class GameHost internal constructor(private val runtime: Minekube, id: String) : Host(id, runtime, runtime.logger) {
+class PaperHost internal constructor(private val runtime: Minekube, id: String) : Host(id, runtime, runtime.logger) {
     val plugin: Plugin get() = runtime
     val server: Server get() = runtime.server
     override val gameTime: Long? get() = runtime.server.worlds.firstOrNull()?.gameTime

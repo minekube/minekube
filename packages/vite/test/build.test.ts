@@ -21,7 +21,7 @@ describe("vite build", () => {
       expect(manifest.targets).toEqual({ prod: { network: "fixture", selector: "*" } });
       expect(Array.map(manifest.bundles, ({ name, platform, file }) => [name, platform, file])).toEqual([
         ["game", "paper", "game.js"],
-        ["lobby-net", "velocity", "lobby-net.js"],
+        ["lobby-proxy", "velocity", "lobby-proxy.js"],
       ]);
       const game = yield* fs.readFileString(path.join(outDir, "game.js"));
       // One IIFE that hands the entry's default export to the runtime, with no imports or process left.

@@ -1,6 +1,6 @@
 /**
  * Converts between Java values and their data form in messages, for every class a platform's generator
- * gave a Schema (`Schemas` in `@minekube/paper/schemas`, `@minekube/velocity/schemas`, …). Generic: what
+ * gave a Schema (`Schemas` in `@minekube/paper-types/schemas`, `@minekube/velocity-types/schemas`, …). Generic: what
  * differs per class is the generated `Conversions` table, never code here. Each platform package passes its
  * table, and how to reach a registry when its platform has them.
  */

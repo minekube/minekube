@@ -1,9 +1,7 @@
 {
   "extends": "./tsconfig.json",
   "include": [
-    "packages/network/src/**/*.ts",
-    "packages/network/test/**/*.ts",
-    "packages/network/scripts/**/*.ts",
+    "packages/velocity/src/**/*.ts",
     "examples/*/proxy/**/*.ts",
     "apps/*/test/*/proxy/**/*.ts",
     "examples/*/test/*/proxy/**/*.ts"

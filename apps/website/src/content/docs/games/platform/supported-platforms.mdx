@@ -8,8 +8,8 @@ Minekube Games has no common API across platforms. It has one runtime model, and
 
 ## Supported today
 
-- **Paper** runs games, written with `@minekube/games`; see [Quick start](/games/quick-start). Bundles live in `plugins/Minekube/games/`, and the types come from the Paper API, Adventure, Brigadier and JOML jars. One runtime jar serves Paper 1.21 and newer: it is built against the oldest supported API and runs unchanged on newer servers. The dev server runs 26.3.
-- **Velocity** runs proxy bundles, written with `@minekube/network`: a network's proxy code, such as `/lobby`, kick fallback and routing between servers; see [Proxy bundles](/games/write/proxy-bundles). Bundles live in `plugins/minekube/bundles/`, typed from the Velocity API jar. Velocity finds its servers by [labels and selectors](/guide/networks/labels).
+- **Paper** runs games, written with `@minekube/paper`; see [Quick start](/games/quick-start). Bundles live in `plugins/Minekube/games/`, and the types come from the Paper API, Adventure, Brigadier and JOML jars. One runtime jar serves Paper 1.21 and newer: it is built against the oldest supported API and runs unchanged on newer servers. The dev server runs 26.3.
+- **Velocity** runs proxy bundles, written with `@minekube/velocity`: a network's proxy code, such as `/lobby`, kick fallback and routing between servers; see [Proxy bundles](/games/write/proxy-bundles). Bundles live in `plugins/minekube/bundles/`, typed from the Velocity API jar. Velocity finds its servers by [labels and selectors](/guide/networks/labels).
 - **The Minecraft client** runs test players and bots, written with `@minekube/client`. Its runtime is a Fabric mod in a real Minecraft client, 26.3 like the dev server. Bundles live in `minekube/bundles/` in the game directory, typed from the client jar, which Mojang ships unobfuscated from Minecraft 26.1 on. `mk client` starts a client that joins your dev server, and `mk daemon` runs them for tests: a bot's rules are an Effect UI component, its Commands call the client's API, and its session is recorded next to the server's. See [Devtools and agents](/games/testing/bots).
 
 ## Possible with the same core

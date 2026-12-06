@@ -1,4 +1,4 @@
-import { fromJava, Network, toJava, Velocity } from "@minekube/network";
+import { fromJava, toJava, Velocity, VelocityServer } from "@minekube/velocity";
 import { Effect, Layer } from "effect";
 import { View } from "effect/ui";
 import { Connect, Lobby, LobbyMessage, Tell } from "./Lobby.ts";
@@ -16,15 +16,15 @@ const COLOR = NamedTextColor.GOLD;
 
 const uuid = (player: com.velocitypowered.api.proxy.Player) => fromJava("java.util.UUID", player.getUniqueId());
 
-const LobbyProxy = Network.component(Lobby).make({
+const LobbyProxy = Velocity.component(Lobby).make({
   subscriptions: ($) => [
-    Network.command("lobby", (context) => {
+    Velocity.command("lobby", (context) => {
       const source = context.getSource();
       if (!(source instanceof Player)) return undefined;
       const current = source.getCurrentServer();
       return LobbyMessage.AskedForLobby({ player: uuid(source), from: current.isPresent() ? current.get().getServerInfo().getName() : null });
     }, { aliases: ["hub"] }),
-    Network.event("com.velocitypowered.api.event.player.KickedFromServerEvent", (event) => {
+    Velocity.event("com.velocitypowered.api.event.player.KickedFromServerEvent", (event) => {
       const from = event.getServer().getServerInfo().getName();
       // A kick while joining leaves the player where they were, and one from the lobby itself is Velocity's to handle.
       if (event.kickedDuringServerConnect() || from === $.model.lobby) return undefined;
@@ -47,7 +47,7 @@ const LobbyProxy = Network.component(Lobby).make({
 
 const Commands = Layer.mergeAll(
   Tell.toLayer(Effect.gen(function* () {
-    const { proxy } = yield* Velocity;
+    const { proxy } = yield* VelocityServer;
     return ({ player, text }) =>
       Effect.sync(() => {
         const target = proxy.getPlayer(toJava("java.util.UUID", player));
@@ -55,16 +55,16 @@ const Commands = Layer.mergeAll(
       });
   })),
   Connect.toLayer(Effect.gen(function* () {
-    const { proxy } = yield* Velocity;
+    const { proxy } = yield* VelocityServer;
     return ({ player, server }) =>
       Effect.gen(function* () {
         const target = proxy.getPlayer(toJava("java.util.UUID", player));
         const registered = proxy.getServer(server);
         if (!target.isPresent() || !registered.isPresent()) return LobbyMessage.Connected({ player, server, ok: false });
-        const result = yield* Network.future(target.get().createConnectionRequest(registered.get()).connect());
+        const result = yield* Velocity.future(target.get().createConnectionRequest(registered.get()).connect());
         return LobbyMessage.Connected({ player, server, ok: result.isSuccessful() });
       }).pipe(Effect.orElseSucceed(() => LobbyMessage.Connected({ player, server, ok: false })));
   })),
 );
 
-export default Network.make(Network.mount(LobbyProxy, {}).pipe(Effect.provide(Commands)));
+export default Velocity.make(Velocity.mount(LobbyProxy, {}).pipe(Effect.provide(Commands)));

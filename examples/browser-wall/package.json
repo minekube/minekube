@@ -10,9 +10,9 @@
   },
   "dependencies": {
     "@minekube/client": "workspace:*",
-    "@minekube/games": "workspace:*",
-    "@minekube/minecraft": "workspace:*",
     "@minekube/paper": "workspace:*",
+    "@minekube/minecraft-types": "workspace:*",
+    "@minekube/paper-types": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

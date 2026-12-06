@@ -11,10 +11,10 @@
     "check": "effect-tsgo --tsrs-lint oxlint --type-aware --type-check ."
   },
   "dependencies": {
-    "@minekube/games": "file:./vendor/minekube-games.tgz",
-    "@minekube/network": "file:./vendor/minekube-network.tgz",
-    "@minekube/paper": "file:./types/paper",
-    "@minekube/velocity": "file:./types/velocity",
+    "@minekube/paper": "file:./vendor/minekube-paper.tgz",
+    "@minekube/paper-types": "file:./types/paper",
+    "@minekube/velocity": "file:./vendor/minekube-velocity.tgz",
+    "@minekube/velocity-types": "file:./types/velocity",
     "effect": "4.2.0"
   },
   "devDependencies": {

@@ -1,4 +1,4 @@
-/// <reference types="@minekube/velocity" />
+/// <reference types="@minekube/velocity-types" />
 import type { Host, Subscription } from "@minekube/runtime";
 
 export type { Subscription };

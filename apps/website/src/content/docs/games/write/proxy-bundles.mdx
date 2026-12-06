@@ -17,7 +17,7 @@ mk init my-lobby --proxy
 | Path | Holds |
 | --- | --- |
 | `proxy/Lobby.ts` | The rules: `Component.define(...).logic(...)` and the Command declarations. No Java. |
-| `proxy/velocity.ts` | The proxy half: Velocity events and commands to messages, Command implementations, `export default Network.make(...)` |
+| `proxy/velocity.ts` | The proxy half: Velocity events and commands to messages, Command implementations, `export default Velocity.make(...)` |
 | `proxy/Lobby.test.ts` | Stories and replays |
 | `recordings/proxy/*.ndjson` | Real sessions from the proxy, replayed by the tests |
 
@@ -30,7 +30,7 @@ A proxy bundle runs on the dev network: a relay, a Velocity proxy and two Paper 
 The rules know nothing about Velocity. A player is their UUID in its generated data form, and a server is its name.
 
 ```ts title="proxy/Lobby.ts"
-import { Schemas } from "@minekube/velocity/schemas";
+import { Schemas } from "@minekube/velocity-types/schemas";
 import { Schema } from "effect";
 import { Command, Component, UiSchema } from "effect/ui";
 
@@ -78,10 +78,10 @@ export const Lobby = Component.define({
 
 ## The proxy half
 
-`Network.component(logic).make({ subscriptions, view })` mounts the rules on the proxy, as `Minecraft.component` does on a Paper server; `Network.mount(...)` and `Network.make(...)` make it the bundle. Each Command is a layer that calls Velocity's API through the `Velocity` service: `{ proxy, plugin, host }`. Classes are typed from the Velocity API jar (`@minekube/velocity`), and values such as UUIDs go through `@minekube/velocity/schemas`.
+`Velocity.component(logic).make({ subscriptions, view })` mounts the rules on the proxy, as `Paper.component` does on a Paper server; `Velocity.mount(...)` and `Velocity.make(...)` make it the bundle. Each Command is a layer that calls Velocity's API through the `VelocityServer` service: `{ proxy, plugin, host }`. Classes are typed from the Velocity API jar (`@minekube/velocity-types`), and values such as UUIDs go through `@minekube/velocity-types/schemas`.
 
 ```ts title="proxy/velocity.ts"
-import { fromJava, Network, toJava, Velocity } from "@minekube/network";
+import { fromJava, toJava, Velocity, VelocityServer } from "@minekube/velocity";
 import { Effect, Layer } from "effect";
 import { View } from "effect/ui";
 import { Connect, Lobby, LobbyMessage, Tell } from "./Lobby.ts";
@@ -96,15 +96,15 @@ const RedirectPlayer = Java.type("com.velocitypowered.api.event.player.KickedFro
 
 const uuid = (player: com.velocitypowered.api.proxy.Player) => fromJava("java.util.UUID", player.getUniqueId());
 
-const LobbyProxy = Network.component(Lobby).make({
+const LobbyProxy = Velocity.component(Lobby).make({
   subscriptions: ($) => [
-    Network.command("lobby", (context) => {
+    Velocity.command("lobby", (context) => {
       const source = context.getSource();
       if (!(source instanceof Player)) return undefined;
       const current = source.getCurrentServer();
       return LobbyMessage.AskedForLobby({ player: uuid(source), from: current.isPresent() ? current.get().getServerInfo().getName() : null });
     }, { aliases: ["hub"] }),
-    Network.event("com.velocitypowered.api.event.player.KickedFromServerEvent", (event) => {
+    Velocity.event("com.velocitypowered.api.event.player.KickedFromServerEvent", (event) => {
       const from = event.getServer().getServerInfo().getName();
       // A kick while joining leaves the player where they were, and one from the lobby itself is Velocity's to handle.
       if (event.kickedDuringServerConnect() || from === $.model.lobby) return undefined;
@@ -127,7 +127,7 @@ const LobbyProxy = Network.component(Lobby).make({
 
 const Commands = Layer.mergeAll(
   Tell.toLayer(Effect.gen(function* () {
-    const { proxy } = yield* Velocity;
+    const { proxy } = yield* VelocityServer;
     return ({ player, text }) =>
       Effect.sync(() => {
         const target = proxy.getPlayer(toJava("java.util.UUID", player));
@@ -135,27 +135,27 @@ const Commands = Layer.mergeAll(
       });
   })),
   Connect.toLayer(Effect.gen(function* () {
-    const { proxy } = yield* Velocity;
+    const { proxy } = yield* VelocityServer;
     return ({ player, server }) =>
       Effect.gen(function* () {
         const target = proxy.getPlayer(toJava("java.util.UUID", player));
         const registered = proxy.getServer(server);
         if (!target.isPresent() || !registered.isPresent()) return LobbyMessage.Connected({ player, server, ok: false });
-        const result = yield* Network.future(target.get().createConnectionRequest(registered.get()).connect());
+        const result = yield* Velocity.future(target.get().createConnectionRequest(registered.get()).connect());
         return LobbyMessage.Connected({ player, server, ok: result.isSuccessful() });
       }).pipe(Effect.orElseSucceed(() => LobbyMessage.Connected({ player, server, ok: false })));
   })),
 );
 
-export default Network.make(Network.mount(LobbyProxy, {}).pipe(Effect.provide(Commands)));
+export default Velocity.make(Velocity.mount(LobbyProxy, {}).pipe(Effect.provide(Commands)));
 ```
 
 ### Commands and events
 
-- **`Network.command(name, (context) => message, { aliases })`** registers `/<name>` while the subscription lives. `context.getSource()` is the player or the console; return `undefined` to ignore a run. The command is gone when the revision stops.
-- **`Network.event(eventClass, (event) => message, { result, order })`** turns a Velocity event into a message. Velocity waits while `toMessage` runs and the message is handled, so `result: (event, velocity) => ...` can decide the event: it returns what the event's `setResult` takes. For `KickedFromServerEvent`, `RedirectPlayer.create(server, Component.empty())` sends the player there, with an empty component because your own `Tell` explains it. `result` runs only when `toMessage` returned a message.
-- **`Network.on(eventClass, handler)`, `Network.register(meta, command)`** (any command kind) **and `Network.channel(identifier)`** are the Effect forms for code outside a component. All of them end with the revision.
-- **`Network.future(completableFuture)`** waits for a future that Velocity completes on its own threads, such as `player.createConnectionRequest(server).connect()`. Its failure is the Java exception.
+- **`Velocity.command(name, (context) => message, { aliases })`** registers `/<name>` while the subscription lives. `context.getSource()` is the player or the console; return `undefined` to ignore a run. The command is gone when the revision stops.
+- **`Velocity.event(eventClass, (event) => message, { result, order })`** turns a Velocity event into a message. Velocity waits while `toMessage` runs and the message is handled, so `result: (event, velocity) => ...` can decide the event: it returns what the event's `setResult` takes. For `KickedFromServerEvent`, `RedirectPlayer.create(server, Component.empty())` sends the player there, with an empty component because your own `Tell` explains it. `result` runs only when `toMessage` returned a message.
+- **`Velocity.on(eventClass, handler)`, `Velocity.register(meta, command)`** (any command kind) **and `Velocity.channel(identifier)`** are the Effect forms for code outside a component. All of them end with the revision.
+- **`Velocity.future(completableFuture)`** waits for a future that Velocity completes on its own threads, such as `player.createConnectionRequest(server).connect()`. Its failure is the Java exception.
 
 ### Threads
 
@@ -168,7 +168,7 @@ Where a method has overloads for several interfaces, such as `Scheduler.buildTas
 `proxy/Lobby.test.ts` tests the rules with Stories, exactly like a game's [tests](/games/testing/):
 
 ```ts title="proxy/Lobby.test.ts"
-import { Schemas } from "@minekube/velocity/schemas";
+import { Schemas } from "@minekube/velocity-types/schemas";
 import { describe, test } from "bun:test";
 import { Story } from "effect/ui/testing";
 import { Connect, Lobby, LobbyMessage, Tell } from "./Lobby.ts";
@@ -191,7 +191,7 @@ describe("Lobby rules", () => {
 });
 ```
 
-The proxy records every revision in its `plugins/minekube/recordings/<bundle>/`. Copy a recording into `recordings/proxy/`, and `bun test` replays it through your current rules with `decodeRecording` from `@minekube/network/testing`.
+The proxy records every revision in its `plugins/minekube/recordings/<bundle>/`. Copy a recording into `recordings/proxy/`, and `bun test` replays it through your current rules with `decodeRecording` from `@minekube/velocity/testing`.
 
 ## Rules for a proxy bundle
 

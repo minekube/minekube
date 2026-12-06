@@ -22,14 +22,14 @@ export const deployable = (platform: Platform): platform is "paper" | "velocity"
 
 /** The module every bundle of a platform starts with: the Web globals its runtime lacks, then its SDK's setup. */
 export const preludes: { readonly [P in Platform]: string } = {
-  paper: "@minekube/games/prelude",
-  velocity: "@minekube/network/prelude",
+  paper: "@minekube/paper/prelude",
+  velocity: "@minekube/velocity/prelude",
   client: "@minekube/client/prelude",
 };
 
 export const Bundle = Schema.Struct({
   platform: Platform,
-  /** The module whose default export is the bundle (`Game.make`, `Network.make`, `Client.make`), from the project root. */
+  /** The module whose default export is the bundle (`Paper.make`, `Velocity.make`, `Client.make`), from the project root. */
   entry: Schema.String.check(Schema.isMinLength(1)),
 }).annotate({ identifier: "Bundle" });
 export type Bundle = typeof Bundle.Type;

@@ -37,7 +37,7 @@ test("counts launches per player", () => {
 Every revision writes its message log to `plugins/Minekube/recordings/<game>/<start>-<revision>.ndjson` on the server: a Wire `Hello`, then one frame per entry, encoded through the component's Schemas. The server keeps the newest 50 per game. Each entry also carries `tick`, the world's game time when it happened. Clients see the same game time, so a client bundle's recording lines up with the server's tick for tick; Wire decoders ignore the field. When a recording cannot be written, such as on a full disk, the game runs on and the server log says `recording stopped`; the recording tries again every second and, once it can write, adds what it held meanwhile to the same file and logs `recording resumed`.
 
 ```ts
-import { decodeRecording } from "@minekube/games/testing";
+import { decodeRecording } from "@minekube/paper/testing";
 
 test(path, () =>
   Effect.runPromise(Effect.gen(function* () {

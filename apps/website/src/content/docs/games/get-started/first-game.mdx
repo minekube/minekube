@@ -48,7 +48,7 @@ The rules decide what happens. They do not know about Paper: they receive messag
 Create `src/Launcher.ts`:
 
 ```ts title="src/Launcher.ts"
-import { Schemas } from "@minekube/paper/schemas";
+import { Schemas } from "@minekube/paper-types/schemas";
 import { Schema } from "effect";
 import { Command, Component, UiSchema } from "effect/ui";
 
@@ -96,7 +96,7 @@ export const Launcher = Component.define({
 Create `src/Launcher.test.ts` with a Story. It sends messages to the component and checks every Command it issues:
 
 ```ts title="src/Launcher.test.ts"
-import { Schemas } from "@minekube/paper/schemas";
+import { Schemas } from "@minekube/paper-types/schemas";
 import { describe, expect, test } from "bun:test";
 import { Component } from "effect/ui";
 import { Story } from "effect/ui/testing";
@@ -139,7 +139,7 @@ The test needs no server. It proves the rules before any player ever clicks the 
 The server half connects the rules to Paper. It turns Paper events into messages and implements each Command with Paper calls. Replace `src/game.ts`:
 
 ```ts title="src/game.ts"
-import { fromJava, Game, Minecraft, Paper, toJava } from "@minekube/games";
+import { fromJava, Paper, PaperServer, toJava } from "@minekube/paper";
 import { Effect, Layer, Schedule } from "effect";
 import { View } from "effect/ui";
 import { Greet, Launch, Launcher, LauncherMessage, PlaceSign } from "./Launcher.ts";
@@ -159,10 +159,10 @@ const LAUNCH_SPEED = 1.6;
 
 const who = (player: org.bukkit.entity.Player) => ({ player: fromJava("java.util.UUID", player.getUniqueId()), name: player.getName() });
 
-const LauncherGame = Minecraft.component(Launcher).make({
+const LauncherGame = Paper.component(Launcher).make({
   subscriptions: () => [
-    Game.event("org.bukkit.event.player.PlayerJoinEvent", (event) => LauncherMessage.Joined(who(event.getPlayer()))),
-    Game.event("org.bukkit.event.player.PlayerInteractEvent", (event) => {
+    Paper.event("org.bukkit.event.player.PlayerJoinEvent", (event) => LauncherMessage.Joined(who(event.getPlayer()))),
+    Paper.event("org.bukkit.event.player.PlayerInteractEvent", (event) => {
       const block = event.getClickedBlock();
       if (event.getAction() !== Action.RIGHT_CLICK_BLOCK || event.getHand() !== EquipmentSlot.HAND) return undefined;
       if (block === null || !Tag.ALL_SIGNS.isTagged(block.getType())) return undefined;
@@ -174,7 +174,7 @@ const LauncherGame = Minecraft.component(Launcher).make({
 
 const Commands = Layer.mergeAll(
   PlaceSign.toLayer(Effect.gen(function* () {
-    const { server } = yield* Paper;
+    const { server } = yield* PaperServer;
     return () =>
       Effect.sync(() => {
         const world = server.getWorlds().get(0);
@@ -190,14 +190,14 @@ const Commands = Layer.mergeAll(
       });
   })),
   Greet.toLayer(Effect.gen(function* () {
-    const { server } = yield* Paper;
+    const { server } = yield* PaperServer;
     return ({ player }) =>
       Effect.sync(() => {
         server.getPlayer(toJava("java.util.UUID", player))?.sendMessage(Component.text("Right-click the sign to launch.", NamedTextColor.AQUA));
       });
   })),
   Launch.toLayer(Effect.gen(function* () {
-    const { server } = yield* Paper;
+    const { server } = yield* PaperServer;
     return ({ player: id, count }) =>
       Effect.sync(() => {
         const player = server.getPlayer(toJava("java.util.UUID", id));
@@ -209,13 +209,13 @@ const Commands = Layer.mergeAll(
   })),
 );
 
-export default Game.make(Game.mount(LauncherGame, {}).pipe(Effect.provide(Commands)));
+export default Paper.make(Paper.mount(LauncherGame, {}).pipe(Effect.provide(Commands)));
 ```
 
 - `Java.type` gives you Paper's own classes, typed from the dev server's jars. There is no wrapper.
-- `Game.event` turns a Paper event into a message, in the same tick. `{ cancel: true }` cancels the event when it becomes a message, so the click does not open the sign editor.
+- `Paper.event` turns a Paper event into a message, in the same tick. `{ cancel: true }` cancels the event when it becomes a message, so the click does not open the sign editor.
 - `fromJava` and `toJava` convert a Java `UUID` to the data form that the rules use, and back.
-- `Game.make` turns the mounted component into the bundle that the server runs.
+- `Paper.make` turns the mounted component into the bundle that the server runs.
 
 Save. The `mk dev` terminal builds the bundle, and the server log says `Installed launcher` with the revision.
 
@@ -247,7 +247,7 @@ cp ~/.minekube/server/plugins/Minekube/recordings/launcher/*.ndjson recordings/
 Add the replay test to `src/Launcher.test.ts`: the three imports at the top, and the test at the end.
 
 ```ts title="src/Launcher.test.ts"
-import { decodeRecording } from "@minekube/games/testing";
+import { decodeRecording } from "@minekube/paper/testing";
 import { Glob } from "bun";
 import { Effect } from "effect";
 

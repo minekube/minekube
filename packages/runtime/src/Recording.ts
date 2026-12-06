@@ -1,5 +1,5 @@
-// Java types here are the JDK's, which every generated platform package (`@minekube/paper`,
-// `@minekube/minecraft`) declares; the bundle's platform package provides them.
+// Java types here are the JDK's, which every generated platform package (`@minekube/paper-types`,
+// `@minekube/minecraft-types`) declares; the bundle's platform package provides them.
 import { Array, Cause, DateTime, Effect, Layer, Number, Schema, String } from "effect";
 import { MessageLog } from "effect/ui";
 import type { Host } from "./host.ts";

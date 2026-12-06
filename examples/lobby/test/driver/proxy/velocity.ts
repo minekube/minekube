@@ -1,4 +1,4 @@
-import { Network, Velocity } from "@minekube/network";
+import { Velocity, VelocityServer } from "@minekube/velocity";
 import { Array, Effect } from "effect";
 
 // The keyboard of a vanilla client in the version matrix (`matrix.e2e.ts`). A client as Mojang ships it
@@ -9,17 +9,17 @@ import { Array, Effect } from "effect";
 // Used by the matrix test, never by players.
 const steps = ["server arena", "lobby", "server arena"];
 
-export default Network.make(Effect.gen(function* () {
-  const { host, proxy } = yield* Velocity;
+export default Velocity.make(Effect.gen(function* () {
+  const { host, proxy } = yield* VelocityServer;
   const arrivals = new Map<com.velocitypowered.api.proxy.Player, number>();
   const scope = yield* Effect.scope;
 
-  yield* Network.on("com.velocitypowered.api.event.connection.DisconnectEvent", (event) =>
+  yield* Velocity.on("com.velocitypowered.api.event.connection.DisconnectEvent", (event) =>
     Effect.sync(() => {
       arrivals.delete(event.getPlayer());
     }));
 
-  yield* Network.on("com.velocitypowered.api.event.player.ServerPostConnectEvent", (event) =>
+  yield* Velocity.on("com.velocitypowered.api.event.player.ServerPostConnectEvent", (event) =>
     Effect.suspend(() => {
       const player = event.getPlayer();
       const current = player.getCurrentServer();

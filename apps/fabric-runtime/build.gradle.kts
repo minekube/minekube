@@ -53,14 +53,14 @@ kotlin {
     compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_25)
 }
 
-// Types for bundles, from the client jar and the libraries its API exposes, like packages/paper from Paper's.
+// Types for bundles, from the client jar and the libraries its API exposes, like packages/paper-types from Paper's.
 val typegen: SourceSet = sourceSets.create("typegen")
 typegen.kotlin.srcDir("../runtime-core/src/typegen/kotlin")
 typegen.compileClasspath += sourceSets.main.get().compileClasspath
 typegen.runtimeClasspath += sourceSets.main.get().compileClasspath
 dependencies { "typegenImplementation"("org.ow2.asm:asm:9.9") }
 
-val typesOutput = rootProject.file("../../packages/minecraft/minecraft.d.ts")
+val typesOutput = rootProject.file("../../packages/minecraft-types/minecraft.d.ts")
 // Interfaces bundles implement with JS functions, read by the runtime (runtime-core's Callbacks).
 val interfacesOutput = file("src/main/resources/minekube/interfaces.txt")
 tasks.register<JavaExec>("generateTypes") {

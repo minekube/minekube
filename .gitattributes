@@ -1,2 +1,2 @@
-packages/paper/paper.d.ts linguist-generated=true
-packages/paper/schemas.ts linguist-generated=true
+packages/paper-types/paper.d.ts linguist-generated=true
+packages/paper-types/schemas.ts linguist-generated=true

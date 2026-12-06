@@ -3,30 +3,18 @@
   "version": "0.1.0",
   "license": "MIT",
   "private": true,
-  "description": "The Minekube Games SDK for Velocity: proxy bundles in Effect TypeScript against Velocity's API, hot-swapped on a running proxy.",
+  "description": "A Minekube network as the registry has it: names, instances, members, routes and deployments, the registry's HTTP API, and label selectors. Read by the mk CLI, the Vite plugin, the registry, the hub and the infrastructure.",
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./prelude": "./src/prelude.ts",
-    "./testing": "./src/testing.ts",
     "./LabelSelector": "./src/LabelSelector.ts",
     "./Registry": "./src/Registry.ts",
     "./RegistryApi": "./src/RegistryApi.ts"
   },
   "dependencies": {
-    "@minekube/runtime": "workspace:*",
     "effect": "catalog:"
   },
-  "peerDependencies": {
-    "@minekube/velocity": "*"
-  },
-  "peerDependenciesMeta": {
-    "@minekube/velocity": {
-      "optional": true
-    }
-  },
   "devDependencies": {
-    "@effect/platform-bun": "catalog:",
-    "@minekube/velocity": "workspace:*"
+    "@effect/platform-bun": "catalog:"
   }
 }

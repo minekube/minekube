@@ -34,6 +34,7 @@
   },
   "devDependencies": {
     "@minekube/client": "workspace:*",
+    "@minekube/velocity": "workspace:*",
     "vite": "catalog:"
   }
 }

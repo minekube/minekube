@@ -6,7 +6,7 @@ export default defineConfig({
     minekube({
       bundles: {
         game: { platform: "paper", entry: "src/game.ts" },
-        "lobby-net": { platform: "velocity", entry: "src/lobby.ts" },
+        "lobby-proxy": { platform: "velocity", entry: "src/lobby.ts" },
       },
       targets: { prod: { network: "fixture", selector: "*" } },
     }),

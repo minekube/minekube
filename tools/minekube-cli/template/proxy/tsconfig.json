@@ -1,7 +1,7 @@
 {
   "extends": "../tsconfig.json",
   "compilerOptions": {
-    "types": ["bun", "@minekube/velocity"]
+    "types": ["bun", "@minekube/velocity-types"]
   },
   "include": ["**/*.ts"]
 }

@@ -14,7 +14,7 @@ A Minekube game is an [Effect UI](https://github.com/Effect-TS/effect/tree/main/
 | **Messages** | What happened, as a tagged union with Schemas: a player clicked a sign, a round ended, a Command answered. |
 | **`update`** | One handler per message. It returns the next Model and the Commands to run, and never calls Paper or waits. |
 | **Commands** | What should happen, such as launching a player. Declared in the rules, implemented in the server half with Paper calls. |
-| **Subscriptions** | Where messages come from: Paper events with `Game.event`, and server commands with `Game.command`. |
+| **Subscriptions** | Where messages come from: Paper events with `Paper.event`, and server commands with `Paper.command`. |
 | **Children** | Other components the game renders, each with its own Model, such as one per arena or per player. |
 
 A game is therefore a tree of components: the game at the root, and children for the parts that have their own state and their own lifetime.
@@ -24,7 +24,7 @@ A game is therefore a tree of components: the game at the root, and children for
 A game has two halves, in two files.
 
 - **The rules** are the Model, the messages, `update` and the Command declarations. They import no Java, so they run in Bun.
-- **The server half** turns Paper events into messages, implements each Command with Paper's real API, and mounts the component with `Game.mount`.
+- **The server half** turns Paper events into messages, implements each Command with Paper's real API, and mounts the component with `Paper.mount`.
 
 Because the rules decide without touching the server, the same message always gives the same Model and the same Commands. That is what makes a recorded session replayable months later, and what lets Stories test the rules in milliseconds. See [Session recordings](/games/concepts/recording).
 
@@ -33,7 +33,7 @@ Because the rules decide without touching the server, the same message always gi
 Two different things share the word.
 
 - **A Command** is an effect the rules ask for. A silent Command acts on the world. A Command with a `success` answers with a message, and one with an `error` declares a failure the rules can react to. A Command runs as long as its Effect, so a particle trail that repeats for a second is one Command.
-- **A server command,** such as `/browse`, is something a player types. `Game.command` makes it one of the server's own commands while the game runs, with suggestions as players type, and turns each use into a message.
+- **A server command,** such as `/browse`, is something a player types. `Paper.command` makes it one of the server's own commands while the game runs, with suggestions as players type, and turns each use into a message.
 
 ## A scope per revision
 
@@ -56,7 +56,7 @@ Minecraft games are full of state that changes on events, and plugins usually sc
 
 - **Not a Paper plugin.** It has no plugin class, no `onEnable` and no jar of its own. It is a [bundle](/games/concepts/bundle) that the Minekube plugin runs.
 - **Not a wrapper over Paper.** The server half calls Paper's own classes, typed from the server's jars.
-- **Not required to be a component.** `Game.make` runs any Effect program as a game, but only components are recorded and replayable.
+- **Not required to be a component.** `Paper.make` runs any Effect program as a game, but only components are recorded and replayable.
 
 ## Related
 

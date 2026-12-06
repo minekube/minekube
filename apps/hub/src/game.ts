@@ -1,4 +1,4 @@
-import { fromJava, Game, Jvm, Minecraft, Paper, toJava } from "@minekube/games";
+import { fromJava, Jvm, Paper, PaperServer, toJava } from "@minekube/paper";
 import { RegistryApi } from "@minekube/network/RegistryApi";
 import { Clock, Effect, Layer, String } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
@@ -32,9 +32,9 @@ const loginServer = () => {
   return registry === null || token === null ? undefined : { registry, token };
 };
 
-const HubGame = Minecraft.component(Hub).make({
+const HubGame = Paper.component(Hub).make({
   subscriptions: () => [
-    Game.event("org.bukkit.event.player.PlayerJoinEvent", (event) => {
+    Paper.event("org.bukkit.event.player.PlayerJoinEvent", (event) => {
       const player = event.getPlayer();
       return HubMessage.Joined({
         player: fromJava("java.util.UUID", player.getUniqueId()),
@@ -42,7 +42,7 @@ const HubGame = Minecraft.component(Hub).make({
         returning: player.hasPlayedBefore(),
       });
     }),
-    Game.event("org.bukkit.event.player.PlayerCommandPreprocessEvent", (event) => {
+    Paper.event("org.bukkit.event.player.PlayerCommandPreprocessEvent", (event) => {
       if (String.toLowerCase(String.trim(event.getMessage())) !== "/login") return undefined;
       const player = event.getPlayer();
       return HubMessage.LoginRequested({ player: fromJava("java.util.UUID", player.getUniqueId()), name: player.getName() });
@@ -58,7 +58,7 @@ const copyable = (text: string, color: typeof NamedTextColor.GREEN) =>
 
 const Commands = Layer.mergeAll(
   Prepare.toLayer(Effect.gen(function* () {
-    const { server } = yield* Paper;
+    const { server } = yield* PaperServer;
     return () =>
       Effect.sync(() => {
         const world = server.getWorlds().get(0);
@@ -73,7 +73,7 @@ const Commands = Layer.mergeAll(
       });
   })),
   Welcome.toLayer(Effect.gen(function* () {
-    const { server } = yield* Paper;
+    const { server } = yield* PaperServer;
     return ({ player: id, name, returning }) =>
       Effect.sync(() => {
         const player = server.getPlayer(toJava("java.util.UUID", id));
@@ -121,7 +121,7 @@ const Commands = Layer.mergeAll(
     );
   })),
   ShowLoginCode.toLayer(Effect.gen(function* () {
-    const { server } = yield* Paper;
+    const { server } = yield* PaperServer;
     return ({ player: id, code, expiresAt }) =>
       Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.sync(() => {
         const player = server.getPlayer(toJava("java.util.UUID", id));
@@ -136,9 +136,9 @@ const Commands = Layer.mergeAll(
       }));
   })),
   Tell.toLayer(Effect.gen(function* () {
-    const { server } = yield* Paper;
+    const { server } = yield* PaperServer;
     return ({ player, text }) => Effect.sync(() => server.getPlayer(toJava("java.util.UUID", player))?.sendMessage(Component.text(text, NamedTextColor.RED)));
   })),
 );
 
-export default Game.make(Game.mount(HubGame, {}).pipe(Effect.provide(Commands)));
+export default Paper.make(Paper.mount(HubGame, {}).pipe(Effect.provide(Commands)));

@@ -119,17 +119,17 @@ Die Registry hält den Soll-Zustand; ein Server bekommt ihn bei jedem Verbinden 
 
 Heute tauscht die Runtime, sobald eine neue Version ankommt; eine laufende Runde startet mitten im Spiel neu. Drei Bausteine machen das kontrolliert. Sie sind Primitive: Wann getauscht wird und wohin neue Spieler gehen, entscheidet der Code des Netzwerks.
 
-**1. Das Spiel hält den Tausch auf.** Ein Scope in `@minekube/games`:
+**1. Das Spiel hält den Tausch auf.** Ein Scope in `@minekube/paper`:
 
 ```ts
 const round = Effect.gen(function* () {
-  yield* Game.holdUpdates // solange dieser Scope offen ist, wartet ein Update
+  yield* Paper.holdUpdates // solange dieser Scope offen ist, wartet ein Update
   // … die Runde …
 }).pipe(Effect.scoped);
 ```
 
 - Die neue Version ist schon geladen und ausgewertet, während sie wartet. Ist der letzte Hold weg, tauscht die Runtime in Millisekunden.
-- `Game.updatePending` meldet dem Spiel ein wartendes Update, damit es keine neuen Runden mehr startet oder „Update nach dieser Runde“ zeigt.
+- `Paper.updatePending` meldet dem Spiel ein wartendes Update, damit es keine neuen Runden mehr startet oder „Update nach dieser Runde“ zeigt.
 - `mk deploy --deadline 30m` setzt eine Obergrenze. Danach tauscht die Runtime auch, wenn ein Spiel hängt, so wie Cloudflare alte Durable Objects nach einer Frist ersetzt.
 
 **2. Der Server meldet seinen Stand.** Der Connector sagt der Registry, welche Version läuft und ob eine wartet. Die Registry setzt daraus ein Label wie `minekube.com/update=pending`. Das Routing eines Netzwerks kann damit neue Spieler auf andere Server schicken, während die Runden zu Ende gehen; `mk deployments list` zeigt, wie viele Server schon die neue Version laufen und wie viele warten.
@@ -191,7 +191,7 @@ Native Teile (CLI, Runtime-JARs, Connector) wechseln selten und kommen aus signi
 
 1. **Eine Zuweisung entfernen** (heute `mk undeploy`): gebaut am 6. Dezember, mit Integrationstest gegen die lokale Registry. Der Endpoint geht in einem zweiten Deploy live, weil Durable Objects bis zu 5 Minuten alten Code behalten.
 2. **Konfiguration, Vite-Plugin und gemeinsamer Kern;** `mk build`, `mk deploy`, `mk versions`, `mk deployments`, `mk rollback`, `mk undeploy` ersetzen die alten Befehle. Template, Beispiele, `apps/hub` und Docs im selben Umbau. Gebaut am 6. Dezember, dazu `registry` und `dev.join` in der Konfiguration und `--message` und `--tag` aus Schritt 5.
-3. **`Game.holdUpdates` und `Game.updatePending`** in Runtime und SDK, `--deadline`.
+3. **`Paper.holdUpdates` und `Paper.updatePending`** in Runtime und SDK, `--deadline`.
 4. **Stand vom Connector an die Registry,** das Label `minekube.com/update`, Fortschritt in `mk deployments list`.
 5. **Wellen** mit `--batch` und Anhalten bei Fehlern; Aufbewahrung der letzten 100 Versionen. (`--message` und `--tag` kamen mit Schritt 2.)
 6. **Routen:** der Eingang als Selektor, Hostnamen unter dem Netzwerk, dann **eigene Domains** mit Prüfung.

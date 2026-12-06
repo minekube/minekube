@@ -1,4 +1,4 @@
-import { fromJava, Game, Jvm, Minecraft, Paper, toJava } from "@minekube/games";
+import { fromJava, Jvm, Paper, PaperServer, toJava } from "@minekube/paper";
 import { Array, Cause, Effect, Exit, Layer, Schema, String } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApi, HttpApiClient, HttpApiEndpoint, HttpApiGroup } from "effect/http-api";
@@ -62,22 +62,22 @@ const counterCommands = Layer.mergeAll(
     Paths.get("\u0000");
   }))),
 );
-const ProbeCounter = Minecraft.component(Counter).make({
+const ProbeCounter = Paper.component(Counter).make({
   subscriptions: () => [
-    Game.event("org.bukkit.event.server.RemoteServerCommandEvent", (event) => {
+    Paper.event("org.bukkit.event.server.RemoteServerCommandEvent", (event) => {
       const command = event.getCommand();
       return command === "probe-ask" ? CounterMessage.Asked() : command === "probe-crash" ? CounterMessage.Crashed() : undefined;
     }),
     // Not named probe-*: those the RCON listener below takes before any command runs.
-    Game.command("tell-probe", (sender, words) => CounterMessage.Told({ by: sender.getName(), words }), {
+    Paper.command("tell-probe", (sender, words) => CounterMessage.Told({ by: sender.getName(), words }), {
       suggest: (_, words) => [`${words.length}`, "words"],
     }),
   ],
   view: () => View.text(""),
 });
 
-export default Game.make(Effect.gen(function* () {
-  const { host, plugin } = yield* Paper;
+export default Paper.make(Effect.gen(function* () {
+  const { host, plugin } = yield* PaperServer;
   const folder = plugin.getDataFolder().toPath();
   const file = folder.resolve("probe.txt");
   yield* Jvm.attempt(Files, (files) => files.writeString(file, "probe"));
@@ -173,7 +173,7 @@ export default Game.make(Effect.gen(function* () {
       Effect.catchCause((cause) => Effect.sync(() => (fetched = `failed:${Cause.pretty(cause)}`))),
     );
 
-  yield* Game.on("org.bukkit.event.server.RemoteServerCommandEvent", (event) => {
+  yield* Paper.on("org.bukkit.event.server.RemoteServerCommandEvent", (event) => {
     const command = event.getCommand();
     const [base = "", tokenFile = ""] = String.startsWith(command, "probe-fetch ") ? String.split(String.slice(command, "probe-fetch ".length), " ") : [];
     const calls = base === "" ? Effect.void : Effect.asVoid(Effect.forkIn(httpCalls(base, tokenFile), scope));
@@ -197,9 +197,9 @@ export default Game.make(Effect.gen(function* () {
       );
     }));
   });
-  yield* Effect.forkScoped(Game.mount(ProbeCounter, {}).pipe(Effect.provide(counterCommands)));
+  yield* Effect.forkScoped(Paper.mount(ProbeCounter, {}).pipe(Effect.provide(counterCommands)));
 
   // Paper pings on a network thread; the runtime must still run this on the server thread.
-  yield* Game.on("com.destroystokyo.paper.event.server.PaperServerListPingEvent", (event) =>
+  yield* Paper.on("com.destroystokyo.paper.event.server.PaperServerListPingEvent", (event) =>
     Effect.sync(() => event.motd(Text.text(report()))));
 }));

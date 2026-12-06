@@ -1,4 +1,4 @@
-import { Schemas } from "@minekube/velocity/schemas";
+import { Schemas } from "@minekube/velocity-types/schemas";
 import { Schema } from "effect";
 import { Command, Component, UiSchema } from "effect/ui";
 

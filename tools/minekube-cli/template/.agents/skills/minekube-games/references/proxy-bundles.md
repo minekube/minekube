@@ -16,12 +16,12 @@ A proxy bundle is the proxy's behavior: where players land, `/lobby`, what happe
 
 ## The proxy half
 
-`Network.component(logic).make({ subscriptions, view })` mounts the rules on the proxy, as `Minecraft.component` does on a server; `Network.mount(...)` and `Network.make(...)` make it the bundle. Each Command is a layer that calls Velocity's API through the `Velocity` service: `{ proxy, plugin, host }`. Classes are typed from the dev proxy's Velocity API (`@minekube/velocity`, which the proxy writes when it starts and `mk dev .` copies into `types/velocity`), values such as UUIDs through `@minekube/velocity/schemas`.
+`Velocity.component(logic).make({ subscriptions, view })` mounts the rules on the proxy, as `Paper.component` does on a server; `Velocity.mount(...)` and `Velocity.make(...)` make it the bundle. Each Command is a layer that calls Velocity's API through the `VelocityServer` service: `{ proxy, plugin, host }`. Classes are typed from the dev proxy's Velocity API (`@minekube/velocity-types`, which the proxy writes when it starts and `mk dev .` copies into `types/velocity`), values such as UUIDs through `@minekube/velocity-types/schemas`.
 
-- `Network.command(name, (context) => message, { aliases })` registers `/<name>` while the subscription lives. `context.getSource()` is the player or the console; return `undefined` to ignore a run. The command is gone when the revision stops.
-- `Network.event(eventClass, (event) => message, { result, order })` turns a Velocity event into a message. Velocity waits while `toMessage` runs and the message is handled, so `result: (event, velocity) => ...` can decide the event: it returns what the event's `setResult` takes (for `KickedFromServerEvent`, `RedirectPlayer.create(server, Component.empty())` sends the player there; an empty component, because your own `Tell` explains it). It runs only when `toMessage` returned a message.
-- `Network.on(eventClass, handler)`, `Network.register(meta, command)` (any command kind) and `Network.channel(identifier)` are the Effect forms for code outside a component; all end with the revision.
-- `Network.future(completableFuture)` waits for a future Velocity completes on its own threads, such as `player.createConnectionRequest(server).connect()`. Its failure is the Java exception.
+- `Velocity.command(name, (context) => message, { aliases })` registers `/<name>` while the subscription lives. `context.getSource()` is the player or the console; return `undefined` to ignore a run. The command is gone when the revision stops.
+- `Velocity.event(eventClass, (event) => message, { result, order })` turns a Velocity event into a message. Velocity waits while `toMessage` runs and the message is handled, so `result: (event, velocity) => ...` can decide the event: it returns what the event's `setResult` takes (for `KickedFromServerEvent`, `RedirectPlayer.create(server, Component.empty())` sends the player there; an empty component, because your own `Tell` explains it). It runs only when `toMessage` returned a message.
+- `Velocity.on(eventClass, handler)`, `Velocity.register(meta, command)` (any command kind) and `Velocity.channel(identifier)` are the Effect forms for code outside a component; all end with the revision.
+- `Velocity.future(completableFuture)` waits for a future Velocity completes on its own threads, such as `player.createConnectionRequest(server).connect()`. Its failure is the Java exception.
 
 ## Threads
 

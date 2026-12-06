@@ -1,5 +1,5 @@
-import { decodeRecording } from "@minekube/network/testing";
-import { Schemas } from "@minekube/velocity/schemas";
+import { decodeRecording } from "@minekube/velocity/testing";
+import { Schemas } from "@minekube/velocity-types/schemas";
 import { Glob } from "bun";
 import { describe, expect, test } from "bun:test";
 import { Effect } from "effect";

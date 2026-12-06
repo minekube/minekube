@@ -169,7 +169,7 @@ private class Generator(private val scanned: List<Class<*>>, private val registr
      * and how each class converts. `java.util.UUID` is its string, every enum of the scanned jars its
      * constant names, and every registry type its key (`minecraft:entity.player.levelup`). Enum
      * constants are read from the class file, without initializing the class. The conversion itself is
-     * generic code in `@minekube/games` (`fromJava`, `toJava`).
+     * generic code in `@minekube/paper` (`fromJava`, `toJava`).
      */
     fun renderSchemas(): String = buildString {
         val uuid = java.util.UUID::class.java

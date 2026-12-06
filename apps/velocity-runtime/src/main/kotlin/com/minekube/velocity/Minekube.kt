@@ -49,7 +49,7 @@ class Minekube(internal val plugin: Any, internal val proxy: ProxyServer, intern
 
     /**
      * The Velocity API's types as this proxy has it, for `mk dev` to copy into a project (`types/`): the API's
-     * packages in Velocity's jar, the ones the build generates `packages/velocity` from. Before the proxy takes
+     * packages in Velocity's jar, the ones the build generates `packages/velocity-types` from. Before the proxy takes
      * players; only the first start of a new Velocity build or runtime takes the time.
      */
     private fun writeTypes() {

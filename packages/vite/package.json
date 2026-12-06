@@ -21,7 +21,8 @@
     "vite": "^8.4.0"
   },
   "devDependencies": {
-    "@minekube/games": "workspace:*",
+    "@minekube/paper": "workspace:*",
+    "@minekube/velocity": "workspace:*",
     "vite": "catalog:"
   }
 }

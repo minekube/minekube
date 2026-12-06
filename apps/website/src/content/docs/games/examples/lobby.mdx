@@ -11,7 +11,7 @@ Source: [`examples/lobby`](https://github.com/minekube/minekube/tree/main/exampl
 ## What it shows
 
 - **Rules for the proxy.** `proxy/Lobby.ts` imports no Java. The `Lobby` component has three messages (`AskedForLobby`, `Kicked`, `Connected`) and two Commands (`Connect`, `Tell`).
-- **The proxy half.** `proxy/velocity.ts` default-exports `Network.make(...)` from `@minekube/network`. It registers `/lobby` with `Network.command`, turns Velocity's kick event into a message, and implements `Connect` with a connection request whose result is the `Connected` message.
+- **The proxy half.** `proxy/velocity.ts` default-exports `Velocity.make(...)` from `@minekube/velocity`. It registers `/lobby` with `Velocity.command`, turns Velocity's kick event into a message, and implements `Connect` with a connection request whose result is the `Connected` message.
 - **Servers by selector.** In the dev network, Velocity finds `lobby` and `arena` by label selectors (`stage=lobby`, `game=arena`), through the registry. See [Labels and selectors](/guide/networks/labels).
 - **A swap on the proxy.** `lobby.e2e.ts` swaps the proxy bundle for a new revision while the client stays connected, then a backend kicks the player.
 - **Every client version.** `matrix.e2e.ts` joins with the official client of each protocol version Velocity lists. Each one must land in the lobby, get `/lobby`'s answer and survive a kick, on one connection.

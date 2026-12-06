@@ -26,7 +26,7 @@ export type Requires<R> = Exclude<Exclude<Exclude<R, Command.FrameworkService>, 
 /**
  * Mounts a bundle's component under the `Supervisor`, with its message log recorded (see
  * `Recording`). Runs until the revision stops; then the component unmounts and the recording ends.
- * The platform packages (`Game.mount`, `Client.mount`) fill in the options.
+ * The platform packages (`Paper.mount`, `Client.mount`) fill in the options.
  */
 export const mount = <E extends View.Elements, Props, Events, R>(
   options: Options<E, Props, Events, R>,

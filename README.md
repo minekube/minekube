@@ -27,8 +27,8 @@ From [`examples/lobby`](examples/lobby/proxy/Lobby.ts). The proxy half binds `Te
 
 ## What is in here
 
-- **Games on Paper:** `@minekube/games` and the Paper runtime host game bundles in GraalJS and swap them live. Every class of the Paper API is typed from its jar, with no wrapper in between.
-- **Proxies on Velocity:** `@minekube/network` and the Velocity runtime do the same for proxy bundles: routing, `/lobby`, queues, what happens after a kick. The client version matrix plays every official client from 1.20.6 to 26.3 against it, every night.
+- **Games on Paper:** `@minekube/paper` and the Paper runtime host game bundles in GraalJS and swap them live. Every class of the Paper API is typed from its jar, with no wrapper in between.
+- **Proxies on Velocity:** `@minekube/velocity` and the Velocity runtime do the same for proxy bundles: routing, `/lobby`, queues, what happens after a kick. The client version matrix plays every official client from 1.20.6 to 26.3 against it, every night.
 - **Reach without open ports:** a connector inside each server dials out to Minekube's relays over [iroh](https://iroh.computer). A player types `<network>.minekube.net` and the relay passes the connection through.
 - **Identity, not shared secrets:** every network is an OpenID Connect issuer. Servers join a network with a token from their own platform, such as a Kubernetes service account, by trust rules the network sets. Nothing in Minekube holds a lasting token.
 - **Clients and bots:** a Fabric client runtime and `@minekube/client` drive real Minecraft clients, for tests, recordings and players that are programs.
@@ -83,7 +83,8 @@ Games and networks run locally today, end to end: `mk server --network` starts t
 | [`apps/relay`](apps/relay) | The relay (Rust): Minecraft in, iroh out, with its own Let's Encrypt certificate |
 | [`apps/hub`](apps/hub) | The Minekube hub, a game on the public SDK |
 | [`apps/web`](apps/web) | The web app with the live view of a world |
-| [`packages/games`](packages/games), [`packages/network`](packages/network), [`packages/client`](packages/client) | The SDKs: `@minekube/games`, `@minekube/network`, `@minekube/client` |
+| [`packages/paper`](packages/paper), [`packages/velocity`](packages/velocity), [`packages/client`](packages/client) | The SDKs, one per platform: `@minekube/paper`, `@minekube/velocity`, `@minekube/client` |
+| [`packages/network`](packages/network) | `@minekube/network`: the registry's messages and API, label selectors |
 | [`packages/connector`](packages/connector), [`packages/connect-wire`](packages/connect-wire) | The connector (Rust) inside every server, and the wire it shares with the relay and registry |
 | [`packages/view`](packages/view) | Renders a Minecraft world in the browser, from recordings or live |
 | [`tools/minekube-cli`](tools/minekube-cli) | `mk`: dev servers, live install, projects, the local registry and relay |

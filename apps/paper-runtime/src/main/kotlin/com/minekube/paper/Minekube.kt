@@ -14,8 +14,8 @@ import org.bukkit.plugin.java.JavaPlugin
  * With a `connector.json` in the plugin folder, the server is also reachable through Minekube's relays
  * (the connector, `PaperConnector`), once it listens.
  */
-class Minekube : JavaPlugin(), Platform<GameHost> {
-    private lateinit var bundles: Bundles<GameHost>
+class Minekube : JavaPlugin(), Platform<PaperHost> {
+    private lateinit var bundles: Bundles<PaperHost>
     private var connector: AutoCloseable? = null
 
     override val bundleClassLoader: ClassLoader get() = javaClass.classLoader
@@ -31,7 +31,7 @@ class Minekube : JavaPlugin(), Platform<GameHost> {
 
     /**
      * The Paper API's types as this server has it, for `mk dev` to copy into a project (`types/`): from the API
-     * jars on the server's class path, the ones the build generates `packages/paper` from. Before the server
+     * jars on the server's class path, the ones the build generates `packages/paper-types` from. Before the server
      * starts, so they are there once it is; only the first start of a new Paper build or runtime takes the time.
      */
     private fun writeTypes() {
@@ -68,7 +68,7 @@ class Minekube : JavaPlugin(), Platform<GameHost> {
         bundles.close()
     }
 
-    override fun host(id: String) = GameHost(this, id)
+    override fun host(id: String) = PaperHost(this, id)
 
     override fun isBundleThread(): Boolean = server.isPrimaryThread
 

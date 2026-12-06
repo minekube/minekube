@@ -1,4 +1,4 @@
-import { Client, component, make, mount } from "@minekube/client";
+import { Client, MinecraftClient } from "@minekube/client";
 import { Effect, Layer, Schedule } from "effect";
 import { View } from "effect/ui";
 import { BotMessage, ClickSign, FindSign, LauncherBot, WalkTo } from "./LauncherBot.ts";
@@ -16,7 +16,7 @@ const tick = Effect.sleep("50 millis");
 
 const Commands = Layer.mergeAll(
   FindSign.toLayer(Effect.gen(function* () {
-    const { minecraft } = yield* Client;
+    const { minecraft } = yield* MinecraftClient;
     return () =>
       Effect.gen(function* () {
         const { player, level } = yield* Effect.sync(() => ({ player: minecraft.player, level: minecraft.level })).pipe(
@@ -40,7 +40,7 @@ const Commands = Layer.mergeAll(
       });
   })),
   WalkTo.toLayer(Effect.gen(function* () {
-    const { minecraft } = yield* Client;
+    const { minecraft } = yield* MinecraftClient;
     return ({ sign }) =>
       Effect.gen(function* () {
         const player = minecraft.player;
@@ -56,7 +56,7 @@ const Commands = Layer.mergeAll(
       });
   })),
   ClickSign.toLayer(Effect.gen(function* () {
-    const { minecraft } = yield* Client;
+    const { minecraft } = yield* MinecraftClient;
     return ({ sign }) =>
       Effect.gen(function* () {
         const player = minecraft.player;
@@ -74,6 +74,6 @@ const Commands = Layer.mergeAll(
   })),
 );
 
-const Player = component(LauncherBot).make({ view: () => View.text("") });
+const Player = Client.component(LauncherBot).make({ view: () => View.text("") });
 
-export default make(mount(Player, {}).pipe(Effect.provide(Commands)));
+export default Client.make(Client.mount(Player, {}).pipe(Effect.provide(Commands)));

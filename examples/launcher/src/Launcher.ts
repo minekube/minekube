@@ -1,4 +1,4 @@
-import { Schemas } from "@minekube/paper/schemas";
+import { Schemas } from "@minekube/paper-types/schemas";
 import { Schema } from "effect";
 import { Command, Component, UiSchema } from "effect/ui";
 

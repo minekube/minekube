@@ -9,8 +9,8 @@
   "devDependencies": {
     "@effect/platform-bun": "catalog:",
     "@minekube/cli": "workspace:*",
-    "@minekube/games": "workspace:*",
     "@minekube/paper": "workspace:*",
+    "@minekube/paper-types": "workspace:*",
     "@minekube/vite": "workspace:*",
     "effect": "catalog:"
   }

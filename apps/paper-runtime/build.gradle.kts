@@ -18,7 +18,7 @@ val kotlinVersion = "2.4.10"
 val asmVersion = "9.9"
 
 // Bundle hosting shared with the Fabric client runtime, and the generator: the runtime writes the types of
-// the server it runs on (`PlatformTypes`), the build those of the pinned build into packages/paper.
+// the server it runs on (`PlatformTypes`), the build those of the pinned build into packages/paper-types.
 sourceSets.main {
     kotlin.srcDir("../runtime-core/src/main/kotlin")
     kotlin.srcDir("../runtime-core/src/typegen/kotlin")
@@ -68,7 +68,7 @@ apply(from = "../runtime-core/connector.gradle.kts")
 
 // Types come from the jars a game can call: the Paper API and the libraries it exposes. Generated, never
 // committed: `bun run types` writes them for the monorepo's own checks.
-val typesOutput = rootProject.file("../../packages/paper/paper.d.ts")
+val typesOutput = rootProject.file("../../packages/paper-types/paper.d.ts")
 // Interfaces bundles implement with JS functions, read by the runtime (runtime-core's Callbacks).
 val interfacesOutput = file("src/main/resources/minekube/interfaces.txt")
 tasks.register<JavaExec>("generateTypes") {

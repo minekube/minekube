@@ -18,7 +18,7 @@ sourceSets.main {
     // The connector's JVM side, shared with the Paper runtime.
     kotlin.srcDir("../runtime-core/src/connector/kotlin")
     // The generator: the runtime writes the types of the proxy it runs on (`PlatformTypes`), the build those
-    // of the pinned build into packages/velocity.
+    // of the pinned build into packages/velocity-types.
     kotlin.srcDir("../runtime-core/src/typegen/kotlin")
 }
 
@@ -66,7 +66,7 @@ kotlin {
 
 // Types come from the jars a proxy bundle can call: the Velocity API and the libraries it exposes. Generated,
 // never committed: `bun run types` writes them for the monorepo's own checks.
-val typesOutput = rootProject.file("../../packages/velocity/velocity.d.ts")
+val typesOutput = rootProject.file("../../packages/velocity-types/velocity.d.ts")
 // Interfaces bundles implement with JS functions, read by the runtime (runtime-core's Callbacks).
 val interfacesOutput = file("src/main/resources/minekube/interfaces.txt")
 tasks.register<JavaExec>("generateTypes") {

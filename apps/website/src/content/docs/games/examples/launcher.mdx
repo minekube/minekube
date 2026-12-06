@@ -11,7 +11,7 @@ Source: [`examples/launcher`](https://github.com/minekube/minekube/tree/main/exa
 ## What it shows
 
 - **Rules without a server.** `src/Launcher.ts` imports no Java. It defines the `Launcher` component: a model with the launches per player, two messages (`Joined`, `ClickedSign`) and three Commands (`PlaceSign`, `Greet`, `Launch`).
-- **The server half.** `src/game.ts` turns Paper's join and interact events into messages with `Game.event`, and implements each Command with Paper calls, typed from the server jar.
+- **The server half.** `src/game.ts` turns Paper's join and interact events into messages with `Paper.event`, and implements each Command with Paper calls, typed from the server jar.
 - **Tests in Bun.** `src/Launcher.test.ts` tests the rules with `Story`, explores every order of messages with `Story.explore`, and replays `recordings/join-and-launch-twice.ndjson` through today's rules.
 - **A bot player.** `client/LauncherBot.ts` is a component for a real Minecraft client: find the sign, walk to it, right-click it, and note how high the launch went. `client/bot.ts` binds it to the client.
 - **End to end.** `launcher.e2e.ts` starts a client in the Minekube daemon, joins the dev server, and reads both sides from their recordings.

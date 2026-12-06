@@ -1,17 +1,23 @@
 {
   "name": "@minekube/paper",
-  "version": "26.3.0",
+  "version": "0.1.0",
   "license": "MIT",
   "private": true,
-  "description": "TypeScript declarations for the Paper API as games see it through the Minekube runtime.",
-  "types": "./index.d.ts",
+  "description": "The Minekube SDK for Paper: games in Effect TypeScript against Paper's own API. Works with any Paper version; the game picks it through its @minekube/paper-types dependency.",
+  "type": "module",
   "exports": {
-    ".": {
-      "types": "./index.d.ts"
-    },
-    "./schemas": "./schemas.ts"
+    ".": "./src/index.ts",
+    "./prelude": "./src/prelude.ts",
+    "./testing": "./src/testing.ts"
   },
   "dependencies": {
+    "@minekube/runtime": "workspace:*",
     "effect": "catalog:"
+  },
+  "peerDependencies": {
+    "@minekube/paper-types": "*"
+  },
+  "devDependencies": {
+    "@minekube/paper-types": "workspace:*"
   }
 }

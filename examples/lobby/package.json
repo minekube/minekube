@@ -10,9 +10,9 @@
   },
   "dependencies": {
     "@minekube/client": "workspace:*",
-    "@minekube/minecraft": "workspace:*",
-    "@minekube/network": "workspace:*",
+    "@minekube/minecraft-types": "workspace:*",
     "@minekube/velocity": "workspace:*",
+    "@minekube/velocity-types": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

@@ -32,8 +32,8 @@ const templateFiles: { readonly [P in Part | "project"]: ReadonlyArray<string> }
  * its dev servers write (`mk dev` copies them), or, from a checkout, those `bun run types` generated.
  */
 const partTypes: { readonly [P in Part]: { readonly name: string; readonly types: typeof platformTypes[number]["name"] } } = {
-  game: { name: "@minekube/paper", types: "paper" },
-  proxy: { name: "@minekube/velocity", types: "velocity" },
+  game: { name: "@minekube/paper-types", types: "paper" },
+  proxy: { name: "@minekube/velocity-types", types: "velocity" },
 };
 
 /** A bundle name from the project's directory: lowercase letters, digits and -, so it names a network too. */
@@ -169,7 +169,7 @@ const init = Command.make("init", {
     let copied = yield* copyTypes(staged, sources);
     if (current._tag === "Checkout") {
       const missing = Array.filter(Array.map(parts, (part) => partTypes[part].types), (name) => !copied.includes(name));
-      const generated = yield* copyTypes(staged, Record.fromEntries(Array.map(missing, (name) => [name, path.join(current.root, "packages", name)] as const)));
+      const generated = yield* copyTypes(staged, Record.fromEntries(Array.map(missing, (name) => [name, path.join(current.root, "packages", `${name}-types`)] as const)));
       copied = [...copied, ...generated];
     }
     yield* run("bun install", ["install"], staged);

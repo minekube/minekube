@@ -1,4 +1,4 @@
-import { Client, Jvm, make } from "@minekube/client";
+import { Client, Jvm, MinecraftClient } from "@minekube/client";
 import { Array, Clock, Effect, Schedule, Schema } from "effect";
 import { lights } from "../../camera/entities.ts";
 import { clouds, sky } from "../../camera/sky.ts";
@@ -30,8 +30,8 @@ const matrix = (value: $org.joml.Matrix4f) => {
   return out;
 };
 
-export default make(Effect.gen(function* () {
-  const { minecraft } = yield* Client;
+export default Client.make(Effect.gen(function* () {
+  const { minecraft } = yield* MinecraftClient;
   const directory = minecraft.gameDirectory.toPath().resolve("minekube/oracle");
   yield* Jvm.attempt(Files, (files) => files.createDirectories(directory));
   const request = directory.resolve("scene-request.json");

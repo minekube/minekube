@@ -14,13 +14,13 @@ Today the Minekube plugin swaps a game as soon as a new revision arrives, so a r
 
 ```ts
 const round = Effect.gen(function* () {
-  yield* Game.holdUpdates; // while this scope is open, an update waits
+  yield* Paper.holdUpdates; // while this scope is open, an update waits
   // … the round …
 }).pipe(Effect.scoped);
 ```
 
 - The new revision is already loaded while it waits. When the last hold is released, the plugin swaps it in.
-- `Game.updatePending` tells the game that an update waits, so it starts no new rounds or shows "update after this round".
+- `Paper.updatePending` tells the game that an update waits, so it starts no new rounds or shows "update after this round".
 - `mk deploy --deadline 30m` sets an upper limit. After it, the plugin swaps even if a game hangs.
 
 ## Servers report what they run

@@ -1,4 +1,4 @@
-import { Client, component, make, mount } from "@minekube/client";
+import { Client, MinecraftClient } from "@minekube/client";
 import { Effect } from "effect";
 import { View } from "effect/ui";
 import type { Pixel } from "../src/BrowserWall.ts";
@@ -14,7 +14,7 @@ const RotationPacket = Java.type("net.minecraft.network.protocol.game.Serverboun
 const aimPause = "250 millis";
 
 const Commands = Act.toLayer(Effect.gen(function* () {
-  const { minecraft } = yield* Client;
+  const { minecraft } = yield* MinecraftClient;
   return ({ action, at }) =>
     Effect.gen(function* () {
       const seen = yield* wall(minecraft);
@@ -34,7 +34,7 @@ const Commands = Act.toLayer(Effect.gen(function* () {
     });
 }));
 
-const Actor = component(WallAction).make({ view: () => View.text("") });
+const Actor = Client.component(WallAction).make({ view: () => View.text("") });
 
 /** A bundle that does `action` at `at` once. */
-export const act = (action: "click" | "scroll", at: Pixel) => make(mount(Actor, { action, at }).pipe(Effect.provide(Commands)));
+export const act = (action: "click" | "scroll", at: Pixel) => Client.make(Client.mount(Actor, { action, at }).pipe(Effect.provide(Commands)));

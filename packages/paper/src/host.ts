@@ -1,12 +1,12 @@
-/// <reference types="@minekube/paper" />
+/// <reference types="@minekube/paper-types" />
 import type { Host, Subscription } from "@minekube/runtime";
 
 export type { Subscription };
 
 export type EventPriority = "LOWEST" | "LOW" | "NORMAL" | "HIGH" | "HIGHEST" | "MONITOR";
 
-/** `com.minekube.paper.GameHost`: what the Paper runtime adds next to the server's own API. */
-export interface GameHost extends Host {
+/** `com.minekube.paper.PaperHost`: what the Paper runtime adds next to the server's own API. */
+export interface PaperHost extends Host {
   getPlugin(): org.bukkit.plugin.Plugin;
   getServer(): org.bukkit.Server;
   /** Calls `handler` with each event of `eventClass`, an instance of that class. */

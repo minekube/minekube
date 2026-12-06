@@ -1,10 +1,10 @@
-/// <reference types="@minekube/paper" />
+/// <reference types="@minekube/paper-types" />
 import { Values } from "@minekube/runtime";
-import { Conversions, type JavaValues, Schemas } from "@minekube/paper/schemas";
+import { Conversions, type JavaValues, Schemas } from "@minekube/paper-types/schemas";
 
 /**
  * Converts between Java values and their data form in messages, for every class the generator
- * gave a Schema (`Schemas` in `@minekube/paper/schemas`), through the generated `Conversions` table.
+ * gave a Schema (`Schemas` in `@minekube/paper-types/schemas`), through the generated `Conversions` table.
  * Registry types use the server's registry, so call these in the server half of a game.
  */
 // oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- both signatures come from @minekube/runtime's `Values.make`, not ours to give a data-last form

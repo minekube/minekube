@@ -5,10 +5,10 @@
     "": {
       "name": "minekube-game",
       "dependencies": {
-        "@minekube/games": "file:./vendor/minekube-games.tgz",
-        "@minekube/network": "file:./vendor/minekube-network.tgz",
-        "@minekube/paper": "file:./types/paper",
-        "@minekube/velocity": "file:./types/velocity",
+        "@minekube/paper": "file:./vendor/minekube-paper.tgz",
+        "@minekube/paper-types": "file:./types/paper",
+        "@minekube/velocity": "file:./vendor/minekube-velocity.tgz",
+        "@minekube/velocity-types": "file:./types/velocity",
         "effect": "4.2.0",
       },
       "devDependencies": {
@@ -47,17 +47,19 @@
 
     "@effect/tsgo-win32-x64": ["@effect/tsgo-win32-x64@0.73.2", "", { "os": "win32", "cpu": "x64" }, "sha512-N5V9GaTZseqGN38+XhGypLpweX2XiM2DO1V9DUppp26deZIJe0j3QRiRCSUAQoJrR0Lji/k5wo3jki6P38sCPA=="],
 
-    "@minekube/games": ["@minekube/games@./vendor/minekube-games.tgz", { "dependencies": { "@minekube/runtime": "0.1.0", "effect": "4.2.0" }, "peerDependencies": { "@minekube/paper": "*" } }, "sha512-+PjmAjk5pXUzRFjL1IyBNK8P+pZJfR+xMqWtOKIiM9GgcilBP4S60NYPEtEz/cT+2+2z1WEP9TofSy1ZMAS1sw=="],
+    "@minekube/network": ["@minekube/network@./vendor/minekube-network.tgz", { "dependencies": { "effect": "4.2.0" } }, "sha512-JgHXHk5VfF29BBO5t+BDd+H9Nv1I2wIsYhUIHUuRg2CN3uMhb7FvpHf+MNWz5o12xZr+gqiHLJtnY+3wvy374w=="],
 
-    "@minekube/network": ["@minekube/network@./vendor/minekube-network.tgz", { "dependencies": { "@minekube/runtime": "0.1.0", "effect": "4.2.0" }, "peerDependencies": { "@minekube/velocity": "*" }, "optionalPeers": ["@minekube/velocity"] }, "sha512-TC8H9RAN84ZSqZNFL9dDQmu/aXjiKX4cOoEsNtWGRABh+r3bdJPDi10B6UoZc5Umg4jCD8289QO0e+h0/e160Q=="],
+    "@minekube/paper": ["@minekube/paper@./vendor/minekube-paper.tgz", { "dependencies": { "@minekube/runtime": "0.1.0", "effect": "4.2.0" }, "peerDependencies": { "@minekube/paper-types": "*" } }, "sha512-tYOeDcIvDUc8ilJ6vetW6pmMjXiKt0JWTAZ/l1+HQyUIXJUdE+lcWRsP+lWFP0yqmCD6mipXfO817xEKYFTtTw=="],
 
-    "@minekube/paper": ["@minekube/paper@file:types/paper", {}],
+    "@minekube/paper-types": ["@minekube/paper-types@file:types/paper", {}],
 
-    "@minekube/runtime": ["@minekube/runtime@./vendor/minekube-runtime.tgz", { "dependencies": { "effect": "4.2.0" } }, "sha512-LT6OLxmkYqRRhfa/Ab3vkmcZdWuau/JA3HTeLaKCELF2x/Ypkhpr5UzLObvxbwnI8xv5wzQUKolUApxALK2niA=="],
+    "@minekube/runtime": ["@minekube/runtime@./vendor/minekube-runtime.tgz", { "dependencies": { "effect": "4.2.0" } }, "sha512-SwHJPLNCvR6Ibn+aBbBd1kyh6YQHmePbmETDwFjl4wj1xEKZ3uuavL3r6/FVk47+AcpClET9FSwCx3pa3Z64RA=="],
 
-    "@minekube/velocity": ["@minekube/velocity@file:types/velocity", {}],
+    "@minekube/velocity": ["@minekube/velocity@./vendor/minekube-velocity.tgz", { "dependencies": { "@minekube/runtime": "0.1.0", "effect": "4.2.0" }, "peerDependencies": { "@minekube/velocity-types": "*" } }, "sha512-chhWaA4AmalRCGjA7GrK61IMmaTtCUoMkbTxa/Crj9BjMTxNOu0CFV564b34Agcy5WzuYOQ5vBMIIJmI3iTwTw=="],
 
-    "@minekube/vite": ["@minekube/vite@./vendor/minekube-vite.tgz", { "dependencies": { "@effect/platform-bun": "4.2.0", "@minekube/network": "0.1.0", "effect": "4.2.0" }, "peerDependencies": { "vite": "^8.4.0" } }, "sha512-scCT6Omzb6jkAbo/b7rwhXd0Rdn1eUPPxiTveSlrNZUzhCLfsveMC20XbxHuIo1k2AQx9RCFruau0Jq3SnwRkw=="],
+    "@minekube/velocity-types": ["@minekube/velocity-types@file:types/velocity", {}],
+
+    "@minekube/vite": ["@minekube/vite@./vendor/minekube-vite.tgz", { "dependencies": { "@effect/platform-bun": "4.2.0", "@minekube/network": "0.1.0", "effect": "4.2.0" }, "peerDependencies": { "vite": "^8.4.0" } }, "sha512-gL505O7W012pmLKobqy0K+8liZKXoM4KLICYPXJRiOMBXE15qFLYDqg8IIe+Ra/G3cZeNTQ2uQ2MByuhFZh40g=="],
 
     "@oxc-project/types": ["@oxc-project/types@0.160.0", "", {}, "sha512-gw4k9syEmnckbOgw2A2FU1TBDdX9hfwV9jEn/uio65pguPzwWiXQS3OIJDMEhv9m06tj9XiEe6RoD0YA+LgreA=="],
 

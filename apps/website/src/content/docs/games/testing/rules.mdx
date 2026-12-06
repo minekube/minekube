@@ -11,7 +11,7 @@ The rules of a Minekube game are an Effect UI component that imports no Java. Th
 A Story starts a component, sends it messages and checks the Commands each step issues. This test comes with every project that `mk init` creates:
 
 ```ts title="src/Round.test.ts"
-import { Schemas } from "@minekube/paper/schemas";
+import { Schemas } from "@minekube/paper-types/schemas";
 import { describe, expect, test } from "bun:test";
 import { Component } from "effect/ui";
 import { Story } from "effect/ui/testing";

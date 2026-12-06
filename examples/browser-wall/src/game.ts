@@ -1,4 +1,4 @@
-import { fromJava, Game, Minecraft, Paper, toJava } from "@minekube/games";
+import { fromJava, Paper, PaperServer, toJava } from "@minekube/paper";
 import { Array, Context, Effect, Layer, Stream } from "effect";
 import { Socket } from "effect/socket";
 import { View } from "effect/ui";
@@ -66,30 +66,30 @@ const addressDialog = (address: string) =>
       ))
   );
 
-const WallGame = Minecraft.component(BrowserWall).make({
+const WallGame = Paper.component(BrowserWall).make({
   subscriptions: ($) => {
     const placement = $.model.wall;
     return [
-      Game.event("org.bukkit.event.player.PlayerJoinEvent", (event) =>
+      Paper.event("org.bukkit.event.player.PlayerJoinEvent", (event) =>
         WallMessage.Joined({ player: PlayerId(event.getPlayer()), name: event.getPlayer().getName() })),
-      Game.event("org.bukkit.event.player.PlayerQuitEvent", (event) => WallMessage.Left({ player: PlayerId(event.getPlayer()) })),
-      placement !== null && Game.event("io.papermc.paper.event.player.PlayerArmSwingEvent", (event) => {
+      Paper.event("org.bukkit.event.player.PlayerQuitEvent", (event) => WallMessage.Left({ player: PlayerId(event.getPlayer()) })),
+      placement !== null && Paper.event("io.papermc.paper.event.player.PlayerArmSwingEvent", (event) => {
         if (event.getHand() !== EquipmentSlot.HAND) return undefined;
         const at = aim(event.getPlayer(), placement);
         return at === undefined ? undefined : WallMessage.Pressed({ player: PlayerId(event.getPlayer()), at });
       }),
-      placement !== null && Game.event("org.bukkit.event.player.PlayerItemHeldEvent", (event) => {
+      placement !== null && Paper.event("org.bukkit.event.player.PlayerItemHeldEvent", (event) => {
         const at = aim(event.getPlayer(), placement);
         if (at === undefined) return undefined;
         return WallMessage.ChangedSlot({ player: PlayerId(event.getPlayer()), from: event.getPreviousSlot(), to: event.getNewSlot(), at });
       }),
-      Game.event("io.papermc.paper.event.player.PlayerCustomClickEvent", (event) => {
+      Paper.event("io.papermc.paper.event.player.PlayerCustomClickEvent", (event) => {
         const connection = event.getCommonConnection();
         const typed = event.getDialogResponseView()?.getText("url");
         if (event.getIdentifier().asString() !== openAddress.asString() || !(connection instanceof PlayerGameConnection) || typed == null) return undefined;
         return WallMessage.Browsed({ player: PlayerId(connection.getPlayer()), url: addressed(typed) });
       }),
-      Game.command("browse", (sender, args) =>
+      Paper.command("browse", (sender, args) =>
         sender instanceof Player ? WallMessage.Browsed({ player: PlayerId(sender), url: browsed(args) }) : undefined, {
         description: "Opens a web page on the wall, for you alone",
         usage: "/browse <url>",
@@ -113,7 +113,7 @@ const online = (server: org.bukkit.Server, id: Parameters<typeof toJava<"java.ut
 /** The Commands of the wall, its viewers' pages in the browser at the CDP `endpoint`. */
 const commands = (endpoint: string) => Layer.mergeAll(
   BuildWall.toLayer(Effect.gen(function* () {
-    const { server } = yield* Paper;
+    const { server } = yield* PaperServer;
     const screen = yield* Screen;
     return () =>
       Effect.map(screen.build, (wall) =>
@@ -123,7 +123,7 @@ const commands = (endpoint: string) => Layer.mergeAll(
         }));
   })),
   ShowPage.toLayer(Effect.gen(function* () {
-    const { server } = yield* Paper;
+    const { server } = yield* PaperServer;
     const screen = yield* Screen;
     const pages = yield* Pages;
     return ({ player: id, name, url }) => {
@@ -171,7 +171,7 @@ const commands = (endpoint: string) => Layer.mergeAll(
     return ({ player, to }) => pages.get(player)?.go(to).pipe(Effect.ignore) ?? Effect.void;
   })),
   AskAddress.toLayer(Effect.gen(function* () {
-    const { server } = yield* Paper;
+    const { server } = yield* PaperServer;
     const pages = yield* Pages;
     return ({ player: id }) => {
       const player = online(server, id);
@@ -185,13 +185,13 @@ const commands = (endpoint: string) => Layer.mergeAll(
     };
   })),
   Tell.toLayer(Effect.gen(function* () {
-    const { server } = yield* Paper;
+    const { server } = yield* PaperServer;
     return ({ player, text }) =>
       Effect.sync(() => online(server, player)?.sendMessage(Component.text(text, NamedTextColor.AQUA)));
   })),
 ).pipe(Layer.provide(Layer.mergeAll(Screen.layer, Pages.layer)));
 
 /** The game, its pages in the browser at the CDP `endpoint`. */
-export const make = (endpoint: string) => Game.make(Game.mount(WallGame, {}).pipe(Effect.provide(commands(endpoint))));
+export const make = (endpoint: string) => Paper.make(Paper.mount(WallGame, {}).pipe(Effect.provide(commands(endpoint))));
 
 export default make(kitesurf);

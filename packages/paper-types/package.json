@@ -1,9 +1,9 @@
 {
-  "name": "@minekube/minecraft",
+  "name": "@minekube/paper-types",
   "version": "26.3.0",
   "license": "MIT",
   "private": true,
-  "description": "TypeScript declarations for the Minecraft client API as bundles see it through the Minekube client runtime.",
+  "description": "TypeScript declarations for the Paper API as games see it through the Minekube runtime.",
   "types": "./index.d.ts",
   "exports": {
     ".": {

@@ -51,7 +51,7 @@ const outage = Effect.gen(function* () {
 
   const network = yield* defaultNetwork;
   const lobby = path.join(network, "lobby");
-  const game = yield* buildBundle(project, path.join(project, "test/outage/src/game.ts"), "@minekube/games/prelude");
+  const game = yield* buildBundle(project, path.join(project, "test/outage/src/game.ts"), "@minekube/paper/prelude");
   yield* installGame(lobby, id, game);
   yield* Effect.addFinalizer(() => fs.remove(path.join(lobby, "plugins/Minekube/games", `${id}.js`)).pipe(Effect.ignore));
 

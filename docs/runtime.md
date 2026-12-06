@@ -24,7 +24,7 @@ flowchart LR
     subgraph Dev["Entwicklung"]
         SRC["examples/&lt;game&gt;/src/game.ts<br/>Effect + Paper-Typen"]
         CLI["mk dev<br/>Bun.build → Bundle"]
-        TYPES["packages/paper<br/>paper.d.ts aus der JAR"]
+        TYPES["packages/paper-types<br/>paper.d.ts aus der JAR"]
     end
     subgraph Server["Paper-Server"]
         RT["apps/paper-runtime<br/>Minekube-Plugin"]
@@ -42,16 +42,16 @@ flowchart LR
 |---|---|---|
 | Runtime-Kern | `apps/runtime-core` | Gemeinsam für Server und Client. Beobachtet ein Verzeichnis mit `*.js`, ein JS-Context pro Bundle, Tausch bei neuer Revision (Inhalts-Hash), Deinstallation beim Löschen. |
 | Runtime | `apps/paper-runtime` | Paper-Plugin auf dem Kern, für `plugins/Minekube/games/*.js`. |
-| Client-Runtime | `apps/fabric-runtime` | Fabric-Mod auf dem Kern, für `minekube/bundles/*.js` im Client. Typen in `packages/minecraft`. |
-| Typgenerator | `apps/runtime-core/src/typegen` | Liest alle öffentlichen Klassen aus `paper-api`, Adventure, Brigadier und JOML per Reflection, Nullability per ASM aus dem Bytecode. Schreibt `packages/paper/paper.d.ts` im Monorepo (`bun run types`) und läuft in der Runtime selbst, die beim Start die Typen ihres Servers schreibt. Die Typen stehen in keinem Paket und nicht in Git. |
-| Typen | `packages/paper` | `Java.type("org.bukkit.Particle$DustOptions")` ist typisiert, `JavaEvents` listet jedes registrierbare Event. |
-| SDK | `packages/runtime`, `packages/games`, `packages/client` | Gemeinsam: Host, Lebenszyklus, Prelude mit Timern auf dem Scheduler der Plattform. Games: `Game.make`, `Game.on`, der `Paper`-Service. Client: der `Client`-Service. |
+| Client-Runtime | `apps/fabric-runtime` | Fabric-Mod auf dem Kern, für `minekube/bundles/*.js` im Client. Typen in `packages/minecraft-types`. |
+| Typgenerator | `apps/runtime-core/src/typegen` | Liest alle öffentlichen Klassen aus `paper-api`, Adventure, Brigadier und JOML per Reflection, Nullability per ASM aus dem Bytecode. Schreibt `packages/paper-types/paper.d.ts` im Monorepo (`bun run types`) und läuft in der Runtime selbst, die beim Start die Typen ihres Servers schreibt. Die Typen stehen in keinem Paket und nicht in Git. |
+| Typen | `packages/paper-types` | `Java.type("org.bukkit.Particle$DustOptions")` ist typisiert, `JavaEvents` listet jedes registrierbare Event. |
+| SDK | `packages/runtime`, `packages/paper`, `packages/velocity`, `packages/client`, ein Paket pro Plattform | Gemeinsam: Host, Lebenszyklus, Prelude mit Timern auf dem Scheduler der Plattform. Paper: `Paper.make`, `Paper.on`, der `PaperServer`-Service. Velocity: `Velocity.make`, der `VelocityServer`-Service. Client: `Client.make`, der `MinecraftClient`-Service. |
 | CLI | `tools/minekube-cli` | `mk server` richtet den einen Dev-Server ein und startet ihn, `mk dev <game>` baut und installiert bei jeder Änderung. |
 | Beispiele | `examples/` | Games als Vorlage für Agents und als Beweis, dass kein Kotlin nötig ist. |
 
 ### Die ganze Kotlin-Fläche für Games
 
-`GameHost` ist alles, was die Runtime neben der Server-API anbietet:
+`PaperHost` ist alles, was die Runtime neben der Server-API anbietet:
 
 - `listen(eventClass, priority, ignoreCancelled, handler)` registriert einen Listener für jede Event-Klasse, auch aus fremden Plugins.
 - `schedule(delayTicks, periodTicks, task)` ist der Server-Scheduler. Das Prelude baut darauf `setTimeout` und `setInterval` auf, sodass `Effect.sleep` und `Schedule` funktionieren.
@@ -62,7 +62,7 @@ Beide Registrierungsarten gehören der Runtime. Stoppt ein Game, auch nach einem
 
 ### Paper-Versionen
 
-Die Runtime unterstützt Paper 1.21 und neuer mit einem einzigen JAR: Sie kompiliert gegen die älteste unterstützte API (1.21.11) zu Java-21-Bytecode und läuft unverändert auf neueren Servern. Versionsabhängig ist nur `@minekube/paper`, Typen und Schemas aus den JARs einer Paper-Version. `@minekube/games` erwartet es als Peer-Dependency, also wählt jedes Game die Version seines Zielservers. `apps/paper-runtime/gradle.properties` pinnt den Build, auf dem der Dev-Server läuft und aus dem die Typen im Repo entstehen (heute 26.3). Später erzeugt CI `@minekube/paper` pro unterstützter Paper-Version.
+Die Runtime unterstützt Paper 1.21 und neuer mit einem einzigen JAR: Sie kompiliert gegen die älteste unterstützte API (1.21.11) zu Java-21-Bytecode und läuft unverändert auf neueren Servern. Versionsabhängig ist nur `@minekube/paper-types`, Typen und Schemas aus den JARs einer Paper-Version. `@minekube/paper` erwartet es als Peer-Dependency, also wählt jedes Game die Version seines Zielservers. `apps/paper-runtime/gradle.properties` pinnt den Build, auf dem der Dev-Server läuft und aus dem die Typen im Repo entstehen (heute 26.3). Später erzeugt CI `@minekube/paper-types` pro unterstützter Paper-Version.
 
 ### Threading
 
@@ -76,7 +76,7 @@ Dasselbe gilt für jede JS-Funktion und jedes JS-Objekt, das Java als Interface 
 
 ### Effect im Server
 
-Game-Code ist normales Effect. Ein Handler aus `Game.on` läuft synchron in Paper's Dispatch (`Effect.runSyncWith`), kann also abbrechen und ändern. Wer länger arbeitet, forkt in den Scope des Games (`Effect.forkScoped`). Die Fiber läuft über Timer weiter und wird beim Reload unterbrochen.
+Game-Code ist normales Effect. Ein Handler aus `Paper.on` läuft synchron in Paper's Dispatch (`Effect.runSyncWith`), kann also abbrechen und ändern. Wer länger arbeitet, forkt in den Scope des Games (`Effect.forkScoped`). Die Fiber läuft über Timer weiter und wird beim Reload unterbrochen.
 
 ## Games als Effect-UI-Komponenten
 
@@ -85,11 +85,11 @@ Ein Game, das getestet und abgespielt werden soll, besteht aus zwei Hälften. Ef
 | Hälfte | Datei im Beispiel | Inhalt | Läuft in |
 |---|---|---|---|
 | Logik | [`Launcher.ts`](../examples/launcher/src/Launcher.ts) | `Component.define(...).logic(...)`: Model, Messages, `update`, Commands als Deklarationen. Kein `Java.type`. | Bun (Tests, Replay) und Server |
-| Server | [`game.ts`](../examples/launcher/src/game.ts) | `Minecraft.component(logic).make({ subscriptions })`: Paper-Events werden mit `Game.event` zu Messages, Commands rufen Paper direkt auf (`toLayer`). | Server |
+| Server | [`game.ts`](../examples/launcher/src/game.ts) | `Paper.component(logic).make({ subscriptions })`: Paper-Events werden mit `Paper.event` zu Messages, Commands rufen Paper direkt auf (`toLayer`). | Server |
 
-- **Events im selben Tick.** `Game.event` ist eine `Subscription.direct`. Paper liefert das Event, `update` läuft synchron, und die Commands laufen bis zu ihrem ersten Warten, bevor Paper weitermacht. `cancel: true` bricht das Event ab, sobald daraus eine Message wird.
-- **Daten aus der API.** Messages und Command-Argumente sind Daten. Ihre Schemas für Java-Werte erzeugt der Typgenerator aus den JARs ([`@minekube/paper/schemas`](../packages/paper/schemas.ts)): `java.util.UUID` als geprüfter, gebrandeter String, jedes Enum als Literal-Union und jeder Registry-Typ (`Sound`, `Biome`, …) als sein Schlüssel. `fromJava` und `toJava` aus `@minekube/games` übersetzen an der Grenze, generisch anhand einer ebenfalls generierten Tabelle. Kein handgeschriebenes Schema für Paper-Typen, und keine Logik im generierten Code.
-- **`Minecraft` ist ein Effect-UI-Vokabular** (`Component.withElements`). Der Host-Marker ist `Paper`. Menüs, Sidebar und Bossbar kommen als Tags dazu.
+- **Events im selben Tick.** `Paper.event` ist eine `Subscription.direct`. Paper liefert das Event, `update` läuft synchron, und die Commands laufen bis zu ihrem ersten Warten, bevor Paper weitermacht. `cancel: true` bricht das Event ab, sobald daraus eine Message wird.
+- **Daten aus der API.** Messages und Command-Argumente sind Daten. Ihre Schemas für Java-Werte erzeugt der Typgenerator aus den JARs ([`@minekube/paper-types/schemas`](../packages/paper-types/schemas.ts)): `java.util.UUID` als geprüfter, gebrandeter String, jedes Enum als Literal-Union und jeder Registry-Typ (`Sound`, `Biome`, …) als sein Schlüssel. `fromJava` und `toJava` aus `@minekube/paper` übersetzen an der Grenze, generisch anhand einer ebenfalls generierten Tabelle. Kein handgeschriebenes Schema für Paper-Typen, und keine Logik im generierten Code.
+- **`Paper.vocabulary` ist ein Effect-UI-Vokabular** (`Component.withElements`), `Paper.component` setzt es ein. Der Host-Marker ist `PaperServer`. Menüs, Sidebar und Bossbar kommen als Tags dazu.
 
 ## Testen, Aufnehmen, Nachvollziehen
 
@@ -108,9 +108,9 @@ Ein Game, das getestet und abgespielt werden soll, besteht aus zwei Hälften. Ef
 
 ## Nächste Schritte
 
-### Minecraft-Vokabular
+### Paper-Vokabular
 
-Das `Minecraft`-Vokabular bekommt Tags für sichtbaren Spielerzustand (`sidebar`, `line`, `bossbar`, `actionbar`, `menu`, `slot`). Ein Inventar-Menü ist dann ein View mit Klick-Handlern, die Messages senden. Scenes und Plays von `effect/ui/testing` greifen darauf ohne Server, weil der Host denselben Baum (`tag`, `attrs`, `text`, `children`) hält, den die Locators lesen. Die Welt selbst (Blöcke) bleibt imperativ.
+Das `Paper`-Vokabular bekommt Tags für sichtbaren Spielerzustand (`sidebar`, `line`, `bossbar`, `actionbar`, `menu`, `slot`). Ein Inventar-Menü ist dann ein View mit Klick-Handlern, die Messages senden. Scenes und Plays von `effect/ui/testing` greifen darauf ohne Server, weil der Host denselben Baum (`tag`, `attrs`, `text`, `children`) hält, den die Locators lesen. Die Welt selbst (Blöcke) bleibt imperativ.
 
 ### Remote-Ausführung
 
@@ -122,7 +122,7 @@ Das Message-Log rekonstruiert Spiellogik, nicht das, was Spieler sahen. Pakete a
 
 ### Typen als Pakete
 
-`@minekube/paper` wird pro Paper-Build in CI erzeugt und veröffentlicht. Ein Server meldet seinen Fingerabdruck (Version, Plugins); nur für fremde Plugins wird lokal ergänzt. Parameternamen fehlen heute (`arg1`), weil die API-JAR sie nicht enthält. Sie kommen aus dem Sources-JAR.
+`@minekube/paper-types` wird pro Paper-Build in CI erzeugt und veröffentlicht. Ein Server meldet seinen Fingerabdruck (Version, Plugins); nur für fremde Plugins wird lokal ergänzt. Parameternamen fehlen heute (`arg1`), weil die API-JAR sie nicht enthält. Sie kommen aus dem Sources-JAR.
 
 ### Sicherheit
 

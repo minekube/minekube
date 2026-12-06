@@ -1,17 +1,23 @@
 {
   "name": "@minekube/velocity",
-  "version": "4.3.1",
+  "version": "0.1.0",
   "license": "MIT",
   "private": true,
-  "description": "TypeScript declarations for the Velocity API as proxy bundles see it through the Minekube Velocity runtime.",
-  "types": "./index.d.ts",
+  "description": "The Minekube SDK for Velocity: proxy bundles in Effect TypeScript against Velocity's own API, hot-swapped on a running proxy.",
+  "type": "module",
   "exports": {
-    ".": {
-      "types": "./index.d.ts"
-    },
-    "./schemas": "./schemas.ts"
+    ".": "./src/index.ts",
+    "./prelude": "./src/prelude.ts",
+    "./testing": "./src/testing.ts"
   },
   "dependencies": {
+    "@minekube/runtime": "workspace:*",
     "effect": "catalog:"
+  },
+  "peerDependencies": {
+    "@minekube/velocity-types": "*"
+  },
+  "devDependencies": {
+    "@minekube/velocity-types": "workspace:*"
   }
 }

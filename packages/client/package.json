@@ -14,9 +14,9 @@
     "effect": "catalog:"
   },
   "peerDependencies": {
-    "@minekube/minecraft": "*"
+    "@minekube/minecraft-types": "*"
   },
   "devDependencies": {
-    "@minekube/minecraft": "workspace:*"
+    "@minekube/minecraft-types": "workspace:*"
   }
 }

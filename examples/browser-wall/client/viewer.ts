@@ -1,4 +1,4 @@
-import { Client, component, make, mount } from "@minekube/client";
+import { Client, MinecraftClient } from "@minekube/client";
 import { Array, Effect, Layer, Schedule } from "effect";
 import { View } from "effect/ui";
 import { grid } from "../src/BrowserWall.ts";
@@ -18,11 +18,11 @@ export const wall = (minecraft: net.minecraft.client.Minecraft) =>
 
 const Commands = Layer.mergeAll(
   FindWall.toLayer(Effect.gen(function* () {
-    const { minecraft } = yield* Client;
+    const { minecraft } = yield* MinecraftClient;
     return () => Effect.as(wall(minecraft), ViewerMessage.FoundWall());
   })),
   Watch.toLayer(Effect.gen(function* () {
-    const { minecraft } = yield* Client;
+    const { minecraft } = yield* MinecraftClient;
     return ({ tiles }) =>
       Effect.gen(function* () {
         for (;;) {
@@ -35,6 +35,6 @@ const Commands = Layer.mergeAll(
   })),
 );
 
-const Viewer = component(WallViewer).make({ view: () => View.text("") });
+const Viewer = Client.component(WallViewer).make({ view: () => View.text("") });
 
-export default make(mount(Viewer, {}).pipe(Effect.provide(Commands)));
+export default Client.make(Client.mount(Viewer, {}).pipe(Effect.provide(Commands)));

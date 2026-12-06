@@ -21,7 +21,7 @@ A game is an [Effect UI](https://github.com/Effect-TS/effect/tree/main/packages/
 | **`init`** | The first Model, and the Commands to run at the start | The rules |
 | **`update`** | One handler per message: the next Model and the Commands to run | The rules |
 | **Commands** | What should happen, declared with `Command.Service` | Declared in the rules, implemented on the server |
-| **Subscriptions** | Sources of messages, such as Paper events with `Game.event` | The server half |
+| **Subscriptions** | Sources of messages, such as Paper events with `Paper.event` | The server half |
 
 An `update` handler receives `$`, a builder over the current Model:
 
@@ -50,9 +50,9 @@ export class Launch extends Command.Service<Launch>()("launcher/Launch", {
   args: { player: PlayerId, count: Schema.Int },
 }) {}
 
-// On the server: an Effect that gets its services (here Paper) and returns the handler.
+// On the server: an Effect that gets its services (here PaperServer) and returns the handler.
 Launch.toLayer(Effect.gen(function* () {
-  const { server } = yield* Paper;
+  const { server } = yield* PaperServer;
   return ({ player, count }) => Effect.sync(() => { /* Paper calls */ });
 }));
 ```
@@ -62,7 +62,7 @@ Launch.toLayer(Effect.gen(function* () {
 - **A Command with `error`** declares a typed failure as a Schema, so the rules can react to an expected failure.
 - **A Command runs as long as its Effect.** A trail of particles that repeats for a second is one Command. It is interrupted when the revision stops.
 
-The server half provides the implementations as one Layer (`Layer.mergeAll(...)`) to `Game.mount`. In a Story, you answer each Command yourself, so the rules are tested without any implementation.
+The server half provides the implementations as one Layer (`Layer.mergeAll(...)`) to `Paper.mount`. In a Story, you answer each Command yourself, so the rules are tested without any implementation.
 
 ## Rules that run without Java
 

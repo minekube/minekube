@@ -16,14 +16,14 @@ export const swap = {
   firstLine: 19,
   code: [
     'const Commands = ShowScore.toLayer(Effect.gen(function* () {',
-    '  const { server } = yield* Paper;',
+    '  const { server } = yield* PaperServer;',
     '  return ({ player, score }) =>',
     '    Effect.sync(() => {',
     '      server.getPlayer(toJava("java.util.UUID", player))?.sendActionBar(Component.text(`Score: ${score}`, NamedTextColor.GOLD));',
     '    });',
     '}));',
     '',
-    'export default Game.make(Game.mount(RoundGame, {}).pipe(Effect.provide(Commands)));',
+    'export default Paper.make(Paper.mount(RoundGame, {}).pipe(Effect.provide(Commands)));',
   ],
   /** The edit: the word you double-click and what you type over it. */
   change: {from: 'GOLD', to: 'AQUA'},
@@ -31,7 +31,7 @@ export const swap = {
   dev: {
     command: 'mk dev .',
     installed: (ms: number) => `my-game game: installed 618 KB in ${ms} ms (…/plugins/Minekube/games/my-game.js)`,
-    watching: 'Watching …/my-game/src and …/@minekube/games/src and …/@minekube/runtime/src. Save a file to reload.',
+    watching: 'Watching …/my-game/src and …/@minekube/paper/src and …/@minekube/runtime/src. Save a file to reload.',
     first: 41,
     again: 38,
   },

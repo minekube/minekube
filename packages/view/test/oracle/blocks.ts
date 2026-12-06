@@ -1,4 +1,4 @@
-import { Client, Jvm, make } from "@minekube/client";
+import { Client, Jvm, MinecraftClient } from "@minekube/client";
 import { Array, Effect, Record, Schedule, Schema, String } from "effect";
 import { elements, instance, number } from "../../camera/jdk.ts";
 
@@ -35,8 +35,8 @@ const checksum = (image: $com.mojang.blaze3d.platform.NativeImage) => {
 const round = (value: number) => Math.round(value * 1e5) / 1e5;
 const json = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-export default make(Effect.gen(function* () {
-  const { minecraft } = yield* Client;
+export default Client.make(Effect.gen(function* () {
+  const { minecraft } = yield* MinecraftClient;
   // Models exist once the first resource load is done.
   yield* Effect.sync(() => minecraft.isGameLoadFinished()).pipe(
     Effect.filterOrFail((done) => done, () => "loading"),

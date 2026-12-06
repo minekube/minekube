@@ -1,4 +1,4 @@
-import { Client, make } from "@minekube/client";
+import { Client, MinecraftClient } from "@minekube/client";
 import { Effect, Schedule } from "effect";
 
 /**
@@ -6,8 +6,8 @@ import { Effect, Schedule } from "effect";
  * end-to-end test installs one per step; each new revision runs its command once.
  */
 export const run = (command: string) =>
-  make(Effect.gen(function* () {
-    const { minecraft } = yield* Client;
+  Client.make(Effect.gen(function* () {
+    const { minecraft } = yield* MinecraftClient;
     const connection = yield* Effect.sync(() => minecraft.player?.connection ?? null).pipe(
       Effect.filterOrFail((connection) => connection !== null, () => "not in a world yet"),
       Effect.retry(Schedule.spaced("250 millis")), // until the player is in a world: never fails

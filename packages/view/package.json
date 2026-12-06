@@ -19,7 +19,7 @@
     "@effect/platform-bun": "catalog:",
     "@minekube/cli": "workspace:*",
     "@minekube/client": "workspace:*",
-    "@minekube/minecraft": "workspace:*",
+    "@minekube/minecraft-types": "workspace:*",
     "@webgpu/types": "0.1.74",
     "playwright-core": "1.65.2"
   }

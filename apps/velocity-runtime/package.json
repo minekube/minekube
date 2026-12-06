@@ -9,8 +9,8 @@
   "devDependencies": {
     "@effect/platform-bun": "catalog:",
     "@minekube/cli": "workspace:*",
-    "@minekube/network": "workspace:*",
     "@minekube/velocity": "workspace:*",
+    "@minekube/velocity-types": "workspace:*",
     "@minekube/vite": "workspace:*",
     "effect": "catalog:"
   }
