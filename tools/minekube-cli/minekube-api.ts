@@ -2,7 +2,7 @@ import * as LabelSelector from "@minekube/network/LabelSelector";
 import { Operators, TrustRule } from "@minekube/network/Registry";
 import { defaults, devAddresses, apiStage } from "@minekube/vite/DevSlot";
 import { BadRequest, Forbidden, NotFound, MinekubeApi, TooManyRequests, Unauthorized } from "@minekube/network/MinekubeApi";
-import { Conflict, type InstanceRecord, Occupied, OverQuota, Unsupported } from "@minekube/network/Instances";
+import { Conflict, type InstanceList, NoHost, Occupied, OverQuota, Unsupported } from "@minekube/network/Instances";
 import type { Instance } from "@minekube/network/Registry";
 import { Array, Config, Console, DateTime, Effect, FileSystem, Option, Order, Path, Record, Redacted, Schedule, Schema, Stream, String } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
@@ -54,18 +54,18 @@ export const managerClient = (api: string) =>
       transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(token)),
     }));
 
-// The client decoded each refusal by its tag (the older plain-text ones by their status): two may share a status, as
-// `Forbidden` and `OverQuota` do, so the status follows from the tag, never the other way round.
-const isRefusal = Schema.is(Schema.Union([BadRequest, Unauthorized, Forbidden, NotFound, TooManyRequests, Conflict, Occupied, OverQuota, Unsupported]));
-const statuses = { BadRequest: 400, Unauthorized: 401, Forbidden: 403, NotFound: 404, TooManyRequests: 429, Conflict: 409, Occupied: 423, OverQuota: 403, Unsupported: 422 } as const;
+// The client decoded each refusal by its tag (the older plain-text ones by their status): some share a status, as
+// `Forbidden`, `OverQuota` and `NoHost` do, so the status follows from the tag, never the other way round.
+const isRefusal = Schema.is(Schema.Union([BadRequest, Unauthorized, Forbidden, NotFound, TooManyRequests, Conflict, Occupied, OverQuota, NoHost, Unsupported]));
+const statuses = { BadRequest: 400, Unauthorized: 401, Forbidden: 403, NotFound: 404, TooManyRequests: 429, Conflict: 409, Occupied: 423, OverQuota: 403, NoHost: 403, Unsupported: 422 } as const;
 
 /** Why the API refused, with its status. */
 export const refused = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.mapError(effect, (error) => (isRefusal(error) ? ApiRefused.make({ status: statuses[error._tag], reason: error.reason }) : error));
 
 /** The servers of a network's instances, those that joined by themselves and the members of managed ones. */
-export const membersOf = (records: ReadonlyArray<InstanceRecord>): ReadonlyArray<Instance> =>
-  Array.flatMap(records, (record) => (record.member === undefined ? [] : [record.member]));
+export const membersOf = (list: InstanceList): ReadonlyArray<Instance> =>
+  Array.flatMap(list.instances, (record) => (record.member === undefined ? [] : [record.member]));
 
 /** A selector given on the command line, read here so a typo fails before the API is asked. */
 export const selectorOf = (selector: Option.Option<string>) =>
@@ -118,7 +118,7 @@ export const instancesCommand = Command.make("instances", {
 }, ({ network, selector, api }) =>
   Effect.gen(function* () {
     const query = yield* selectorOf(selector);
-    const records = yield* refused(Effect.flatMap(managerClient(api), (client) => client.instances.list({ params: { network }, query })));
+    const { instances: records } = yield* refused(Effect.flatMap(managerClient(api), (client) => client.instances.list({ params: { network }, query })));
     if (records.length === 0) return yield* Console.log(`No instances in ${network}${selector._tag === "Some" ? ` match ${selector.value}` : ""}`);
     for (const record of records) {
       const instance = record.member;

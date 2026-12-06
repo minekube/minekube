@@ -324,7 +324,7 @@ async fn a_key_moved_to_another_network_leaves_the_old_one() {
     };
     // The servers among the network's instances, by their key ids.
     let listed = async |network: &str| -> Vec<String> {
-        let instances: Vec<serde_json::Value> = api
+        let list: serde_json::Value = api
             .http
             .get(format!("{}/v1/networks/{network}/instances", api.url))
             .bearer_auth(api.admin())
@@ -334,7 +334,9 @@ async fn a_key_moved_to_another_network_leaves_the_old_one() {
             .json()
             .await
             .unwrap();
-        instances
+        list["instances"]
+            .as_array()
+            .unwrap()
             .iter()
             .filter_map(|record| record["member"]["id"].as_str().map(str::to_owned))
             .collect()
@@ -696,7 +698,7 @@ async fn joins_with_an_invite_once() {
 
     // It has the invite's label, which a revision's selector picks.
     let labeled = async || -> bool {
-        let instances: Vec<serde_json::Value> = api
+        let list: serde_json::Value = api
             .http
             .get(format!("{}/v1/networks/{network}/instances?selector=game%3Dparkour", api.url))
             .bearer_auth(api.admin())
@@ -706,7 +708,7 @@ async fn joins_with_an_invite_once() {
             .json()
             .await
             .unwrap();
-        instances.len() == 1
+        list["instances"].as_array().unwrap().len() == 1
     };
     eventually("the invite's label", async || labeled().await.then_some(())).await;
     let published = api

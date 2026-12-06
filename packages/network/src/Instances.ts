@@ -141,6 +141,16 @@ export type Joined = typeof Joined.Type;
 export const InstanceRecord = Schema.Union([Managed, Joined]).annotate({ identifier: "InstanceRecord" });
 export type InstanceRecord = typeof InstanceRecord.Type;
 
+/**
+ * `GET /v1/networks/:network/instances`: the instances a selector picks, a managed one's spec without its input
+ * (`get` has it), and the network's counter when they were read, for the next long-poll's `after`.
+ */
+export const InstanceList = Schema.Struct({
+  resourceVersion: Schema.Int,
+  instances: Schema.Array(InstanceRecord),
+}).annotate({ identifier: "InstanceList" });
+export type InstanceList = typeof InstanceList.Type;
+
 /** `PUT /v1/networks/:network/instances/:name`: creates the instance, or answers it if it has this spec. */
 export const EnsureRequest = Schema.Struct({
   spec: Spec,
@@ -229,6 +239,14 @@ export const Grant = Schema.Struct({
 }).annotate({ identifier: "Grant" });
 export type Grant = typeof Grant.Type;
 
+/** A host a network grants: its grant, and whether a socket of it is open now. */
+export const GrantedHost = Schema.Struct({
+  host: Schema.String,
+  grant: Grant,
+  connected: Schema.Boolean,
+}).annotate({ identifier: "GrantedHost" });
+export type GrantedHost = typeof GrantedHost.Type;
+
 // Refusals, as JSON with their tag (`{ "_tag": "OverQuota", "reason": "…" }`), unlike the API's older endpoints: some
 // of them share a status (403 for `Forbidden`, `OverQuota` and `NoHost`; Kubernetes refuses past a ResourceQuota with
 // it), so a client tells them apart by the tag, never by the status alone.
@@ -248,6 +266,7 @@ const at = { network: NetworkName, ref: InstanceRef };
 /** Only a managed instance's name: a key id names no instance to create or enroll. */
 const named = { network: NetworkName, ref: InstanceName };
 const selector = { selector: Schema.optionalKey(LabelSelector.FromString) };
+const poll = { after: Schema.optionalKey(IntFromString), wait: Schema.optionalKey(IntFromString.check(Schema.isBetween({ minimum: 0, maximum: 25 }))) };
 
 /** For a network's owner or an admin anywhere, and for a member in its own network. */
 export class InstancesApi extends HttpApiGroup.make("instances")
@@ -260,14 +279,18 @@ export class InstancesApi extends HttpApiGroup.make("instances")
   /** Long-poll: with `after`, answers once `resourceVersion` > `after`, or after `wait` seconds (at most 25). */
   .add(HttpApiEndpoint.get("get", "/v1/networks/:network/instances/:ref", {
     params: at,
-    query: { after: Schema.optionalKey(IntFromString), wait: Schema.optionalKey(IntFromString.check(Schema.isBetween({ minimum: 0, maximum: 25 }))) },
+    query: poll,
     success: InstanceRecord,
     error: [NotFound, Forbidden],
   }))
+  /**
+   * Long-poll: with `after`, answers once an instance the selector picks changed past it or one it picked left, or
+   * after `wait` seconds (at most 25).
+   */
   .add(HttpApiEndpoint.get("list", "/v1/networks/:network/instances", {
     params: { network: NetworkName },
-    query: selector,
-    success: Schema.Array(InstanceRecord),
+    query: { ...selector, ...poll },
+    success: InstanceList,
     error: Forbidden,
   }))
   .add(HttpApiEndpoint.patch("set", "/v1/networks/:network/instances/:ref", {
@@ -304,6 +327,11 @@ export class HostApi extends HttpApiGroup.make("host")
 
 /** Admins only in v0: which host serves which network, with limits. */
 export class GrantApi extends HttpApiGroup.make("grant")
+  .add(HttpApiEndpoint.get("hosts", "/v1/networks/:network/hosts", {
+    params: { network: NetworkName },
+    success: Schema.Array(GrantedHost),
+    error: Forbidden,
+  }))
   .add(HttpApiEndpoint.put("grant", "/v1/networks/:network/hosts/:host", {
     params: { network: NetworkName, host: Schema.String },
     payload: Grant,

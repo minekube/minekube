@@ -189,7 +189,7 @@ describe("the instances API", () => {
           ? Effect.fail(Unsupported.make({ reason: "old" }))
           : Effect.fail(Conflict.make({ reason: "another spec" })))
       .handle("get", () => Effect.succeed({ _tag: "Joined" as const, member }))
-      .handle("list", () => Effect.succeed([]))
+      .handle("list", () => Effect.succeed({ resourceVersion: 0, instances: [] }))
       .handle("set", ({ params }) => Effect.fail(params.ref === "busy" ? Occupied.make({ reason: "players" }) : Conflict.make({ reason: "version" })))
       .handle("delete", ({ params }) => (params.ref === "theirs" ? Effect.fail(Forbidden.make({ reason: "another network" })) : Effect.succeed({}))));
   const client = HttpApiTest.groups(api, ["instances"]).pipe(

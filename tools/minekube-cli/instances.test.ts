@@ -218,9 +218,21 @@ describe("managed instances", () => {
       yield* eventually(Effect.sync(() => host.heard), (heard) => Array.some(heard, (message) => message._tag === "Changed" && message.instance.desired === "Stopped"), "no Stopped");
 
       const listed = yield* admin.instances.list({ params: { network: alpha }, query: {} });
-      expect(Array.map(listed, (record) => (record._tag === "Managed" ? record.name : record.member.id))).toEqual(["main"]);
+      expect(Array.map(listed.instances, (record) => (record._tag === "Managed" ? record.name : record.member.id))).toEqual(["main"]);
       const byLabel = yield* admin.instances.list({ params: { network: alpha }, query: { selector: { matchLabels: { game: "skywars" } } } });
-      expect(byLabel).toEqual([]);
+      expect(byLabel).toEqual({ resourceVersion: listed.resourceVersion, instances: [] });
+
+      // A long-poll of the list answers once an instance it picks changes, not for one it does not pick.
+      const watching = yield* Effect.forkChild(admin.instances.list({ params: { network: alpha }, query: { after: listed.resourceVersion, wait: 25 } }));
+      const elsewhere = yield* Effect.forkChild(admin.instances.list({ params: { network: alpha }, query: { selector: { matchLabels: { game: "skywars" } }, after: listed.resourceVersion, wait: 2 } }));
+      const pollStarted = yield* Clock.currentTimeMillis;
+      yield* admin.instances.set({ ...at("main"), payload: { labels: { game: "parkour" } } });
+      const heardChange = yield* Fiber.join(watching);
+      expect((yield* Clock.currentTimeMillis) - pollStarted).toBeLessThan(10_000);
+      expect(heardChange.resourceVersion).toBeGreaterThan(listed.resourceVersion);
+      expect(Array.map(heardChange.instances, (record) => (record._tag === "Managed" ? record.labels : {}))).toEqual([{ game: "parkour" }]);
+      const quiet = yield* Fiber.join(elsewhere);
+      expect([quiet.instances, (yield* Clock.currentTimeMillis) - pollStarted >= 1_900]).toEqual([[], true]);
 
       // Deleted, if still the generation the caller saw.
       const wrongGeneration = yield* Effect.flip(admin.instances.delete({ ...at("main"), query: { ifGeneration: 2 } }));
@@ -245,7 +257,7 @@ describe("managed instances", () => {
 
       // The list shows a spec without its input; the instance itself has it, and the same spec is the same instance.
       const listed = yield* admin.instances.list({ params: { network: alpha }, query: { selector: { matchLabels: { "minekube.com/instance": "round" } } } });
-      expect(Array.map(listed, (record) => (record._tag === "Managed" ? record.spec : undefined))).toEqual([{ ...spec, definition: "bedwars" }]);
+      expect(Array.map(listed.instances, (record) => (record._tag === "Managed" ? record.spec : undefined))).toEqual([{ ...spec, definition: "bedwars" }]);
       const got = yield* admin.instances.get({ ...at("round"), query: {} });
       expect(got._tag === "Managed" ? got.spec.input : undefined).toEqual({ map: "castle" });
       expect((yield* admin.instances.ensure({ ...at("round"), payload: { spec: round } })).generation).toBe(1);
@@ -265,12 +277,25 @@ describe("managed instances", () => {
       yield* hub.hello;
       const names = (selector: string) =>
         Effect.map(
-          eventually(admin.instances.list({ params: { network: alpha }, query: { selector: { matchLabels: { [selector]: selector === "minekube.com/platform" ? "paper" : "26.3" } } } }), (records) => records.length === 3, `${selector} picks too few`),
-          (records) => Array.sort(Array.map(records, (record) => (record._tag === "Managed" ? record.name : "joined")), Order.String),
+          eventually(admin.instances.list({ params: { network: alpha }, query: { selector: { matchLabels: { [selector]: selector === "minekube.com/platform" ? "paper" : "26.3" } } } }), (list) => list.instances.length === 3, `${selector} picks too few`),
+          (list) => Array.sort(Array.map(list.instances, (record) => (record._tag === "Managed" ? record.name : "joined")), Order.String),
         );
       const byPlatform = yield* names("minekube.com/platform");
       const byVersion = yield* names("minekube.com/version");
       expect([byPlatform, byVersion]).toEqual([["joined", "other", "round"], ["joined", "other", "round"]]);
+
+      // A long-poll of the list answers once a server it picked leaves the network.
+      const before = yield* admin.instances.list({ params: { network: alpha }, query: { selector: { matchLabels: { "minekube.com/platform": "paper" } } } });
+      const leaving = yield* Effect.forkChild(admin.instances.list({ params: { network: alpha }, query: { selector: { matchLabels: { "minekube.com/platform": "paper" } }, after: before.resourceVersion, wait: 25 } }));
+      const removedAt = yield* Clock.currentTimeMillis;
+      yield* admin.instances.delete({ ...at(hub.id), query: {} });
+      const afterRemoval = yield* Fiber.join(leaving);
+      expect((yield* Clock.currentTimeMillis) - removedAt).toBeLessThan(10_000);
+      expect(Array.sort(Array.map(afterRemoval.instances, (record) => (record._tag === "Managed" ? record.name : "joined")), Order.String)).toEqual(["other", "round"]);
+
+      // Admins see the hosts the network grants.
+      const hosts = yield* admin.grant.hosts({ params: { network: alpha } });
+      expect(Array.map(hosts, ({ host, grant: granted, connected }) => [host, granted.maxInstances, connected])).toEqual([["host", 2, false]]);
     })), 120_000);
 
   test("a host hears of nothing it was not granted, and its socket closes when the grant goes", () =>
@@ -363,5 +388,10 @@ describe("managed instances", () => {
       expect(limited[0]?.retryAfter).toBe("10");
       expect(tagOf(limited[0]?.body ?? "")).toBe("TooManyRequests");
       expect((yield* stranger.get(`/v1/networks/${beta}/instances`)).status).toBe(200);
+
+      // A key in no network counts too, from its signature on: past its limit, 429 before anyone looks it up.
+      const outsider = yield* instance(api);
+      const outside = yield* Effect.forEach(Array.range(1, 130), () => outsider.get(`/v1/networks/${alpha}/instances`), { concurrency: 10 });
+      expect(Array.dedupe(Array.map(outside, (answer) => answer.status))).toEqual([403, 429]);
     })), 120_000);
 });

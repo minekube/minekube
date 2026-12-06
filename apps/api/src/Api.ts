@@ -1031,8 +1031,6 @@ export class Network extends Cloudflare.DurableObject<Network>()(
          * The network's instances `selector` picks, both kinds: the managed ones by their labels and name, and the
          * members that are no managed instance's.
          */
-        list: (selector: LabelSelector.LabelSelector) => Effect.map(listing(selector, undefined), ({ instances }) => instances),
-
         /**
          * The network's instances `selector` picks (`listing`), with the network's counter (`rv`) as their
          * `resourceVersion`. With `after`, once one of them changed past it or one it picked left the list, or after
@@ -1659,9 +1657,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
         );
     };
 
-    /** The instance that signed the request, as a member of the network it is in, or why it is none. */
-    const member = Effect.gen(function* () {
-      const id = yield* signer;
+    /** The instance `id`, whose signature checked out, as a member of the network it is in, or why it is none. */
+    const memberOf = Effect.fn(function* (id: string) {
       const { network, epoch, leaving, relays } = yield* inRuntime(directory().locate(id));
       if (leaving.length > 0) yield* inRuntime(settled(id, leaving));
       if (network === undefined) return yield* Forbidden.make({ reason: "This instance belongs to no network yet" });
@@ -1671,6 +1668,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
       }
       return { id, network, relays };
     });
+
+    /** The instance that signed the request, as a member of the network it is in, or why it is none. */
+    const member = Effect.flatMap(signer, memberOf);
 
     /** Who manages networks by a bearer token: an account by its access token (`mka_`), else an admin. */
     const manager = (credential: string): Effect.Effect<{ readonly _tag: "Admin" } | { readonly _tag: "Owner"; readonly player: Player }, Unauthorized> =>
@@ -1716,8 +1716,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
             if (request.headers[proofHeaders.signature] === undefined) {
               return yield* Unauthorized.make({ reason: "Sign the request with the instance key, or show a token: mk login, or an admin's" });
             }
-            const found = yield* member;
-            yield* throttled(`member ${found.id}`);
+            // Counted as soon as the signature checks out, before the directory and the network are asked, so a key
+            // past its limit costs no object a call, member or not.
+            const id = yield* signer;
+            yield* throttled(`member ${id}`);
+            const found = yield* memberOf(id);
             return yield* Effect.provideService(httpEffect, Caller, { _tag: "Member", id: found.id, network: found.network });
           }
           const managing = yield* manager(bearer);
@@ -2018,7 +2021,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
             if (found._tag === "NotFound") return yield* NotFound.make({ reason: `${params.network} has no instance ${params.ref}` });
             return found.record;
           }))
-        .handle("list", ({ params, query }) => Effect.andThen(allowed(params.network), networks.getByName(params.network).list(query.selector ?? {})))
+        .handle("list", ({ params, query }) => Effect.andThen(allowed(params.network), networks.getByName(params.network).watch(query.selector ?? {}, query.after, query.wait)))
         .handle("set", ({ params, payload }) =>
           Effect.gen(function* () {
             yield* allowed(params.network);
@@ -2048,6 +2051,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
     const grants = HttpApiBuilder.group(MinekubeApi, "grant", (handlers) =>
       handlers
+        .handle("hosts", ({ params }) => Effect.andThen(admins, networks.getByName(params.network).hosts()))
         .handle("grant", ({ params, payload }) => Effect.andThen(admins, networks.getByName(params.network).grant(params.host, payload)))
         .handle("revoke", ({ params }) =>
           Effect.gen(function* () {
