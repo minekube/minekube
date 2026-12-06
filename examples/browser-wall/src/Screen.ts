@@ -3,6 +3,7 @@ import { Array, Context, Deferred, Effect, Hash, Layer, type Scope } from "effec
 import { cornerOf, grid, height, pagePixelsPerTile, type Pixel, pixelOnWall, type Placement, rightOf, tileBlock, tileSize, toolbar, width } from "./BrowserWall.ts";
 import { Arrays, Base64, BufferedImage, ByteArrayInputStream, Color, type IntArray, ImageIO } from "./jdk.ts";
 import type { BufferedImage as Image } from "./jdk.ts";
+import * as Lost from "./Lost.ts";
 import * as Toolbar from "./Toolbar.ts";
 
 // The wall on the server: glow item frames holding one map per tile, and a map renderer that draws each player's own
@@ -86,8 +87,6 @@ const testColours = (id: string): ReadonlyArray<Image> => {
   return Array.makeBy(tiles, (index) => solid(Color.HSBtoRGB(hue, 0.6, 0.45 + (0.4 * index) / tiles)));
 };
 
-const lostColour = solid(0x7f1d1d);
-
 export class Screen extends Context.Service<Screen, {
   /** Puts up the wall next to the world's spawn, reusing the frames and maps already there. */
   readonly build: Effect.Effect<Placement>;
@@ -97,8 +96,8 @@ export class Screen extends Context.Service<Screen, {
   readonly draw: (player: org.bukkit.entity.Player, png: string) => Effect.Effect<void>;
   /** Draws `player`'s toolbar as `state` says. */
   readonly toolbar: (player: org.bukkit.entity.Player, state: Toolbar.State) => Effect.Effect<void>;
-  /** Shows `player` that their page is gone. */
-  readonly lost: (player: org.bukkit.entity.Player) => Effect.Effect<void>;
+  /** Shows `player` that their page is gone, and why. */
+  readonly lost: (player: org.bukkit.entity.Player, reason: string) => Effect.Effect<void>;
 }>()("@minekube/example-browser-wall/Screen") {
   static readonly layer = Layer.effect(Screen, Effect.gen(function* () {
     const { server, plugin } = yield* Paper;
@@ -329,7 +328,12 @@ export class Screen extends Context.Service<Screen, {
           });
           send(player, changed);
         }),
-      lost: (player) => Effect.sync(() => show(player, Array.replicate(lostColour, tiles))),
+      lost: (player, reason) =>
+        Effect.sync(() => {
+          const image = Lost.draw(reason);
+          show(player, Array.makeBy(tiles, (index) =>
+            image.getSubimage((index % grid.columns) * tileSize, Math.floor(index / grid.columns) * tileSize, tileSize, tileSize)));
+        }),
     });
   }));
 }

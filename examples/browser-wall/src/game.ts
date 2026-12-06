@@ -146,7 +146,7 @@ const commands = (endpoint: string) => Layer.mergeAll(
         Effect.scoped,
         Effect.catchTag("BrowserError", (error) =>
           Effect.logWarning(`${name}'s page went away: ${error.method}: ${error.message}`).pipe(
-            Effect.andThen(screen.lost(player)),
+            Effect.andThen(screen.lost(player, lostReason(error))),
             Effect.as(WallMessage.LostPage({ player: id, reason: lostReason(error) })),
           )),
         Effect.provide(Socket.layerWebSocketConstructorGlobal),
