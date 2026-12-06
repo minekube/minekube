@@ -77,6 +77,7 @@ export default Routing.make((player, reason) =>
 
 - **Ein Routing-Bundle für jede Netzwerkform.** Es läuft auf Cloudflare und gilt, ob das Netzwerk Velocity, den Minekube-Proxy oder nur Paper nutzt; für Velocity übersetzt unsere TS-Bibliothek eine `Route` in Velocitys `RedirectPlayer`, dessen API unverändert bleibt.
 - **Offline-Antworten aus dem Bundle.** `Route.Hold.until(…, then: …)` ist schon Daten; der Proxy cacht genau diese Werte und nutzt sie, wenn Cloudflare nicht erreichbar ist. Ein eigenes Regelwerk gibt es nicht.
+- **Der Eingang ist schon eine Route** (entschieden am 6. Dezember): Jedes Netzwerk hat statische Routen von Hostname zu Selektor, die blanke Adresse ist der Eingang, Standard `minekube.com/entry=true`. Das Routing-Bundle beantwortet dieselbe Frage dynamisch; ohne Antwort gilt die statische Route. Siehe [projects.md](projects.md#der-eingang-ein-selektor-statt-eines-festen-labels).
 - **`Sessions` hat zwei Aktionen:** `sessions.route(player, route)` und `sessions.send(player, packet)`. Ein Game vor einem Neustart ruft `sessions.route(player, Route.Hold)`.
 
 ### Revision: alles, was ausgerollt wird

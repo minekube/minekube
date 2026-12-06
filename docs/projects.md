@@ -62,6 +62,18 @@ Wie `@cloudflare/vite-plugin` und Wrangler teilen sich das Vite-Plugin und `mk` 
 
 Echtes HMR über den Module Runner von Vite in GraalJS ist ein späterer Schritt; der Aufbau verbaut ihn nicht.
 
+**Lokal ist Standard, entfernt ist Opt-in** (entschieden am 6. Dezember), wie bei Cloudflare, wo alles in Miniflare läuft und einzelne Bindings `remote: true` bekommen. `vite dev` und `mk dev` ohne weitere Angaben sprechen mit keiner Minekube-API: Dev-Server, Bots, Devtools und `mk server --network` mit lokaler Registry und lokalem Relay laufen auf Loopback. `dev: { join: "mein-netz" }` lässt den Dev-Server beim Start einem echten Netzwerk beitreten, mit Invite wie `mk server --join`: Freunde joinen den lokalen Stand, und jedes Speichern tauscht live. `registry` in der Konfiguration (Standard: die von Minekube, `MINEKUBE_REGISTRY` und `--registry` gehen vor) gilt für `dev.join` und `mk deploy`; Forks und Self-Hoster setzen ihre eigene.
+
+### Mehrere Dev-Instanzen: Namen statt Ports
+
+*Entschieden am 6. Dezember, gebaut nach dem Vite-Plugin.* Heute haben Dev-Server (25569), Registry (4776), Relay (25577) und Devtools (4774) feste Ports. Zwei Checkouts oder Worktrees kommen sich in die Quere, und Tests setzen Ports voraus. Stattdessen:
+
+- **Jeder Checkout ist eine Dev-Instanz mit Namen,** `dev.name` in der Konfiguration, Standard ist der Name des Ordners.
+- **Alle Dienste nehmen freie Ports.** HTTP-Dienste bekommen über [portless](https://github.com/vercel-labs/portless) Namen: `registry.<name>.localhost`, `devtools.<name>.localhost`, `daemon.<name>.localhost`, die Browser-Ansicht.
+- **Minecraft nach Hostnamen.** portless kann nur HTTP, aber der Handshake trägt den getippten Hostnamen. Ein gemeinsames lokales Relay auf 25565 leitet `<name>.localhost` auf den Server dieser Instanz und `lobby.<name>.localhost` auf die Lobby ihres Dev-Netzwerks. macOS löst `*.localhost` auf 127.0.0.1 auf (geprüft); in Minecraft tippt man `<name>.localhost`.
+- **Tests und Agenten fragen die Instanz nach ihren Adressen** (Statusdatei oder Umgebung), statt Ports einzubauen. Die e2e-Tests der Beispiele laufen so parallel in jedem Worktree und in CI.
+- `vite dev` und `mk dev` zeigen beim Start die Adressen, wie Vite seine URL. Feste Ports fallen weg, bis auf den Proxy von portless und das gemeinsame Relay.
+
 ## Bauen
 
 `vite build` (oder `mk build`) schreibt `dist/` mit den Bundles und einer `minekube.json`: jedes Bundle mit Name, Plattform und SHA-256, dazu die Ziele. Wie die `wrangler.json`, die das Cloudflare-Plugin in seine Ausgabe legt, ist das die Einheit, die hochgeladen wird: Was getestet wurde, geht auch hoch.
@@ -133,6 +145,26 @@ Wie `routes` und `custom_domain` bei Cloudflare gehören sie zu einem Ziel.
 
 Wie Namen, IPs und Relays zusammenhängen, steht in [network.md](network.md#namen-ips-und-relays).
 
+### Der Eingang: ein Selektor statt eines festen Labels
+
+*Entschieden am 6. Dezember, noch nicht gebaut.* Heute landet ein Spieler, der die Adresse eines Netzwerks eintippt, auf einer Instanz mit dem fest eingebauten Label `minekube.com/entry=true` (`apps/registry/src/Instances.ts`). Das ist eine Vorgabe von uns. Stattdessen hat jedes Netzwerk **Routen**: Hostname zu Selektor, und der Eingang ist die Route der blanken Adresse.
+
+```ts
+minekube({
+  network: {
+    routes: {
+      "": "role=proxy",      // mein-netz.g.minekube.net
+      arena: "game=arena",   // arena.mein-netz.g.minekube.net
+    },
+  },
+})
+```
+
+- Ohne Angabe bleibt der Eingang `minekube.com/entry=true`; wer nichts einstellt, merkt keinen Unterschied.
+- Die Routen gehören dem Netzwerk, nicht einem Spielprojekt: Sie stehen im Projekt mit den Netzwerk-Bundles (wie `examples/lobby-network`) oder werden per CLI gesetzt. Die `hostnames` eines Ziels sind Routen, die ein Projekt beansprucht; Konflikte lehnt die Registry ab.
+- Die Registry speichert die Routen im Durable Object des Netzwerks, das Relay fragt sie wie heute die Eingänge ab und cacht sie.
+- Wohin ein Spieler nach dem Eingang geht und was bei Kick, Ausfall oder Wartesaal passiert, entscheidet Effect-Code: heute die Netzwerk-Bundles in Velocity, später das Routing-Bundle aus [network.md](network.md#route-eine-frage-drei-antworten) für jede Netzwerkform. Das Relay führt keinen Code aus, es cacht Antworten und fällt auf die statischen Routen zurück.
+
 ## Updates der Plattform
 
 Native Teile (CLI, Runtime-JARs, Connector) wechseln selten und kommen aus signierten Releases: Jeder Build von `main`, der CI besteht, ist ein GitHub Release mit `manifest.json`, das jede Datei mit SHA-256 nennt.
@@ -160,6 +192,7 @@ Native Teile (CLI, Runtime-JARs, Connector) wechseln selten und kommen aus signi
 3. **`Game.holdUpdates` und `Game.updatePending`** in Runtime und SDK, `--deadline`.
 4. **Stand vom Connector an die Registry,** das Label `minekube.com/update`, Fortschritt in `mk deployments list`.
 5. **Wellen** mit `--batch` und Anhalten bei Fehlern; `--message`, `--tag`; Aufbewahrung der letzten 100 Versionen.
-6. **Hostnamen** unter dem Netzwerk, dann **eigene Domains** mit Prüfung.
+6. **Routen:** der Eingang als Selektor, Hostnamen unter dem Netzwerk, dann **eigene Domains** mit Prüfung.
+6a. **Dev-Instanzen mit Namen** (portless, lokales Relay auf 25565, keine festen Ports).
 7. **`mk update`** und **`/minekube update`**.
 8. **Vite+** für Lint und Tests, **Versions-URLs**, **HMR** in GraalJS.
