@@ -113,8 +113,9 @@ private val reserved = setOf(
 private fun safe(name: String) = if (name in reserved) "${name}_" else name
 
 private class Generator(private val scanned: List<Class<*>>, private val registrableEvent: (Class<*>) -> Boolean, private val nulls: Nullability) {
-    // Games read and write their own files (recordings, saves) through the JDK, so these always get members.
-    private val jdkRoots = listOf("java.nio.file.Files", "java.nio.file.Paths", "java.nio.file.StandardOpenOption", "java.io.File")
+    // Games read and write their own files (recordings, saves) through the JDK, so these always get members;
+    // `FileChannel` cuts a file back to its last whole line (`truncate`), as a recording does after a failed write.
+    private val jdkRoots = listOf("java.nio.file.Files", "java.nio.file.Paths", "java.nio.file.StandardOpenOption", "java.io.File", "java.nio.channels.FileChannel")
     private val expanded = linkedSetOf<Class<*>>().apply { addAll(scanned); addAll(jdkRoots.map(Class<*>::forName)) }
     private val opaque = sortedSetOf<Class<*>>(compareBy { it.name })
     private val roots = sortedSetOf<String>()
@@ -361,11 +362,14 @@ private class Generator(private val scanned: List<Class<*>>, private val registr
      * Whether the caller owns the returned `AutoCloseable` and must close it. Marked only where ownership is
      * certain, since closing a shared object (`path.getFileSystem()`, Mojang's record-style `level()`) is a
      * bug: constructors, factories by Java's naming (`new…`, `open…`, `create…`), and IO factories, which
-     * declare checked exceptions (`Files.list`). Streams hold resources only when IO backs them.
+     * declare checked exceptions (`Files.list`). Streams hold resources only when IO backs them. An instance
+     * method that returns its own class's type returns the receiver (`channel.truncate(size)`), which the
+     * caller owns already.
      */
     private fun mustClose(executable: Executable, returned: Class<*>, throwsChecked: Boolean): Boolean {
         if (!AutoCloseable::class.java.isAssignableFrom(returned)) return false
         if (executable !is Method) return true
+        if (!Modifier.isStatic(executable.modifiers) && returned.isAssignableFrom(executable.declaringClass)) return false
         if (java.util.stream.BaseStream::class.java.isAssignableFrom(returned)) return throwsChecked
         return throwsChecked || factory.matches(executable.name)
     }
