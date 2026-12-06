@@ -37,6 +37,7 @@ Then `mk init` creates a project with everything above. Its SDK packages, `@mine
 | --- | --- |
 | `src/<Name>.ts` | The rules: `Component.define(...).logic(...)` and the Command declarations |
 | `src/game.ts` | The server half: Paper events to messages, Command implementations, `export default Paper.make(...)` |
+| `src/sleep.ts` | Stops the game's server once nobody has played on it for 10 minutes; the next player wakes it. See [Sleep when empty](/games/write/sleep) |
 | `src/<Name>.test.ts` | Stories and recording replays |
 | `recordings/*.ndjson` | Real sessions from the server, replayed by the tests |
 | `proxy/` | A proxy bundle for the Velocity proxy, built the same way, if you asked for one |

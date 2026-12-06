@@ -6,6 +6,7 @@ A game is a project folder; its name is the game id on the server. The game has 
 |---|---|---|---|
 | `src/<Name>.ts` | the rules: `Component.define(...).logic(...)` and the Command declarations | no | Bun (Stories, replays) and the server |
 | `src/game.ts` | the server half: events to messages, Command implementations, `export default Paper.make(...)` | yes | the server |
+| `src/sleep.ts` | stops the server's managed instance once it has been empty for 10 minutes (`sleepWhenEmpty`, see [instances](instances.md#sleep-when-empty)) | no | the server |
 | `src/<Name>.test.ts` | Stories and replays | no | Bun |
 | `recordings/*.ndjson` | real sessions from the server | | replayed by the tests |
 

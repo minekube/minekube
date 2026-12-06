@@ -154,6 +154,7 @@ const games = [
       {label: 'Games on Minestom', link: '/games/write/minestom', badge: preview},
       {label: 'Proxy bundles', link: '/games/write/proxy-bundles'},
       {label: 'Start servers from code', link: '/games/write/instances', badge: preview},
+      {label: 'Sleep when empty', link: '/games/write/sleep', badge: preview},
     ],
   },
   {

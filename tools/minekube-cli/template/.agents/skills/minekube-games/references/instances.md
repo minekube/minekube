@@ -26,6 +26,24 @@ export const Bedwars = Instance.define("bedwars", {
 - Stop or replace: `instances.set(name, { desired: "Stopped" })`, `instances.set(name, { spec, force: true })`. Compare-and-set: pass `ifRevision: record.revision` from the record you read, and a change made meanwhile fails with `Conflict` instead of being overwritten (`revision` moves with spec, desired state, labels and a wake, not with status); delete: `instances.delete(name)` (volumes stay). `Instance.self` says which instance the bundle runs on (`name`, `generation`).
 - Instance names are DNS labels: lowercase letters, digits, `-`, at most 63. Players reach one at `<name>.<network>.<domain>`.
 
+## Sleep when empty
+
+`src/sleep.ts` makes the game's server stop itself once no player has been on it for 10 minutes; the next login wakes it (the relay holds the player on "Logging in…" until it is ready, up to 120 s; only with `wake: "onRoute"`, the default). `src/game.ts` runs it next to the game:
+
+```ts
+// src/sleep.ts
+export const sleep = sleepWhenEmpty("10 minutes").pipe(Effect.provide(Instances.layerSelf)); // from @minekube/paper or @minekube/minestom
+// src/game.ts
+export default Paper.make(Effect.gen(function* () {
+  yield* Effect.forkScoped(sleep);
+  return yield* Paper.mount(RoundGame, {}).pipe(Effect.provide(Commands));
+}));
+```
+
+- It counts players every 10 s on the server thread (online, plus those who joined since the last count; on Minestom also those configuring). When it first counts none it reads the instance's `revision`; after the idle time it calls `set(name, { desired: "Stopped", ifRevision })`. A change made meanwhile (`Conflict`) or players the connector reports (`Occupied`) keep it running and the time starts over. A player who joined during the stop makes it start the instance again at its own stop's revision.
+- On a server that is no managed instance (`mk server`, an invite) it does nothing. API failures are logged as warnings, never fail the game. It logs `<name> goes to sleep: no player for 10m` when it stops.
+- To count differently (no spectators, no AFK players): `Sleep.whenEmpty(after, players)` with `players` an `Effect<number>`. For another policy, copy `node_modules/@minekube/runtime/src/Sleep.ts` into `src/` and change it; keep `ifRevision` and the `Occupied` handling.
+
 ## Refusals (tagged errors, use `Effect.catchTag`)
 
 | Tag | Means |
@@ -49,7 +67,7 @@ minekube({
 });
 ```
 
-Fields: `platform`, `version` (default: the project's `paper.version`/`minestom.version`), `resources.memoryMiB` (256-65536), `resources.cpuMilli`, `volumes` (`{ "/data": { name, sizeMiB } }`), `class`, `startWithin`, `labels`, `wake` (`onRoute` default: a login starts it; `manual`). `mk deploy` ensures them in the target's network before uploading and fails on a refusal; `mk dev` ensures them in `dev.join`'s network, else the local dev network `dev`, and only warns. Each is created stopped. A changed spec replaces it, refused with `Occupied` while players are on it unless `--replace-instances`. One removed from the config stays; `mk deploy` names it.
+Fields: `platform`, `version` (default: the project's `paper.version`/`minestom.version`), `resources.memoryMiB` (256-65536), `resources.cpuMilli`, `volumes` (`{ "/data": { name, sizeMiB } }`), `class`, `startWithin`, `labels`, `wake` (`onRoute` default: a login starts it; `manual`). `mk deploy` ensures them in the target's network before uploading and fails on a refusal; `mk dev` ensures them in `dev.join`'s network, else the local dev network `dev`, and only warns. Each is created stopped and wakes on a login; `src/sleep.ts` puts it to sleep again (a project from `mk init` has a fixed instance `main`). A changed spec replaces it, refused with `Occupied` while players are on it unless `--replace-instances`. One removed from the config stays; `mk deploy` names it.
 
 ## CLI
 

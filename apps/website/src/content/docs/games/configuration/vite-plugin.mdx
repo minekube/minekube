@@ -87,7 +87,7 @@ minekube({
 | `wake` | No | `onRoute` (default): a player's login starts it when it is stopped. `manual`: only `mk instances start` does. |
 
 - **`mk deploy` ensures them first,** in the target's network, before it uploads: a refusal leaves the deployment as it was. `mk dev` ensures them in the network `dev.join` names, at the API `mk server` joins it at (`MINEKUBE_API`, else `api`), else in the dev network on your machine, and only warns when it cannot.
-- **Each is created stopped.** The first player who joins starts it.
+- **Each is created stopped.** The first player who joins starts it. To stop it again once it is empty, its game runs `sleepWhenEmpty`: see [Sleep when empty](/games/write/sleep). A project from `mk init` has a fixed instance `main` that does.
 - **A changed spec replaces it:** a new generation of the server, with the same volumes. While players are on it, that is refused with `Occupied`; `--replace-instances` replaces it anyway and disconnects them. Changed labels or `wake` apply in place.
 - **An instance you remove stays.** `mk deploy` names it; `mk instances delete <name>` deletes it.
 - **An instance that code made keeps its name.** If a game made an instance of the same name with `Instance.define`, `mk deploy` refuses to replace it. Rename the fixed instance, or delete the other one.

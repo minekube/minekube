@@ -30,6 +30,8 @@ Games on Paper. Import in `src/game.ts` and the files it uses.
 | | `Instance.define(definition, { input, spec, labels? })` | A kind of managed instance: `ensure(name, input, overrides?)` starts one with its input checked by the `input` schema, and `input` reads it back on that server, failing with `Instance.WrongDefinition` or `Instance.InvalidInput`. See [Start servers from code](/games/write/instances). |
 | | `Instance.apiRequest({ method, path, body? })` | A request for the network's instances at the Minekube API, signed by the connector with the server's key. Answers the status, the body and `retryAfter` when the API named one. Interrupting it ends the request. Fails with `Instance.NoNetwork`, `Instance.ApiRefused` for a path outside the server's network or more than 16 requests in flight (8 long-polls), and `Instance.ApiUnreachable`. `Instances` is built on it. |
 | | `Instances` | The network's instances as a service: `ensure`, `get`, `list`, `set` (compare-and-set with `ifRevision`), `delete`, `watch` (one instance by name, or a selector's list), `ready`. `Instances.layerSelf` reaches the API through the server's own connector, so a bundle needs no token. See [Start servers from code](/games/write/instances#watch-stop-and-delete). |
+| | `sleepWhenEmpty(after)` | Stops the server's managed instance once no player has been on it for `after`, at the revision it had when the server became empty; does nothing on a server that is no managed instance. Needs `Instances`. See [Sleep when empty](/games/write/sleep). |
+| | `Sleep.whenEmpty(after, players)` | The same policy with your own count of players. |
 | `@minekube/paper/prelude` | | Web globals for the bundle: timers on server ticks, `fetch`, `WebSocket`, `URL`, `AbortController`, `TextEncoder`, `console` and more. |
 | `@minekube/paper/testing` | `decodeRecording(text)` | Decodes a recording file into its entries, for replay in `bun test`. |
 
@@ -49,7 +51,8 @@ Games on Minestom. Import in `minestom/game.ts` and the files it uses; see [Game
 | | `Minestom.register(command)` | Registers any Minestom `Command` while the scope is open. |
 | | `Minestom.future(value)` | A Java `CompletableFuture` as an Effect. |
 | | `MinestomServer` | The service with `process` (Minestom's `ServerProcess`) and `host`. |
-| | `fromJava`, `toJava`, `Jvm`, `Instance`, `Instances` | As in `@minekube/paper`. |
+| | `fromJava`, `toJava`, `Jvm`, `Instance`, `Instances`, `Sleep` | As in `@minekube/paper`. |
+| | `sleepWhenEmpty(after)` | As in `@minekube/paper`, counting the players online, those still configuring, and those who arrived since the last count. |
 | `@minekube/minestom/prelude`, `/testing` | | As in `@minekube/paper`. |
 
 Minestom's types come from `@minekube/minestom-types`, which the CLI generates.
@@ -112,4 +115,5 @@ The shared core under the platform packages. You rarely import it directly.
 | `Tree` | The tree a bundle's view renders into, in the shape `effect/ui/testing` locators read |
 | `Jvm`, `Values` | Java calls and value conversion |
 | `Instance` | The server's identity in its network: `token`, `network`, `self`, `define`, `apiRequest`, re-exported by each platform package |
+| `Sleep` | `Sleep.whenEmpty(after, players)`: a managed instance that stops itself once empty, re-exported by `@minekube/paper` and `@minekube/minestom` |
 | `currentHost` | The platform host of the running bundle |

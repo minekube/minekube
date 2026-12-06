@@ -29,7 +29,7 @@ type Part = "game" | "proxy";
  */
 const templateFiles: { readonly [P in Part | "project"]: ReadonlyArray<string> } = {
   project: ["package.json", "bun.lock", "tsconfig.json", "gitignore", "AGENTS.md", "CLAUDE.md", ".mcp.json", "recordings/README.md"],
-  game: ["src/tsconfig.json", "src/Round.ts", "src/Round.test.ts", "src/game.ts", "types/paper/package.json"],
+  game: ["src/tsconfig.json", "src/Round.ts", "src/Round.test.ts", "src/game.ts", "src/sleep.ts", "types/paper/package.json"],
   proxy: ["proxy/tsconfig.json", "proxy/Lobby.ts", "proxy/Lobby.test.ts", "proxy/velocity.ts", "types/velocity/package.json"],
 };
 
@@ -48,9 +48,23 @@ const bundleName = (directory: string) => {
   return name === "" ? "game" : String.slice(name, 0, 48);
 };
 
+/** A game's server in its network: it sleeps while empty (`src/sleep.ts`) and wakes for the next player. */
+const fixedInstance = [
+  "      // Servers the network's host runs, so the game needs none of your own: mk deploy and mk dev ensure them,",
+  "      // stopped. A player's login wakes one, and src/sleep.ts stops it again once no player has been on it for 10 minutes.",
+  "      instances: {",
+  "        main: {",
+  "          platform: \"paper\",",
+  "          labels: { \"minekube.com/entry\": \"true\" },",
+  "          resources: { memoryMiB: 2048 },",
+  "          volumes: { \"/data\": { name: \"main\", sizeMiB: 5120 } },",
+  "        },",
+  "      },",
+];
+
 /**
- * The project's `vite.config.ts`: its parts' bundles, named after the project, and a target to fill in. The name
- * holds no quote, so it goes into the source as it is.
+ * The project's `vite.config.ts`: its parts' bundles, named after the project, a game's server that sleeps while
+ * empty, and a target to fill in. The name holds no quote, so it goes into the source as it is.
  */
 const viteConfig = (directory: string, parts: ReadonlyArray<Part>, versions: Partial<Record<Versioned, string>>) => {
   const name = bundleName(directory);
@@ -76,6 +90,7 @@ const viteConfig = (directory: string, parts: ReadonlyArray<Part>, versions: Par
     "      // The platform versions the bundles are built for: types/ has their API (mk types), the dev server runs them,",
     "      // and mk deploy warns about servers that run another. Change one on purpose, then let bun run check show what broke.",
     ...pinned,
+    ...(parts.includes("game") ? fixedInstance : []),
     "      // Where `mk deploy` rolls the bundles out: a network (mk network create) and the servers a selector picks",
     "      // there, \"*\" for every one. The API is the local one (mk api) unless `api` names another.",
     "      // targets: {",

@@ -90,9 +90,9 @@ The `Instances` service has the whole API for the network's instances:
 | `delete(ref, { ifGeneration }?)` | Deletes a managed instance. Its volumes stay. |
 | `watch(name)` | A `Stream` of the instance, then each change of it, by long-poll. |
 | `watch({ selector })` | A `Stream` of the list, then the list again on each change of what it shows, an instance gone included. |
+| `ready(name, timeout)` | Waits until the instance is `Ready`. Fails with `Failed` when its server fails and `Timeout` after `timeout`. |
 
 A watch follows the network the server was in when it started. If the server joins another network, the watch fails with `Rejoined`, and you start a new one. A server has 8 long-polls at once between all its bundles' watches and `ready` calls. More wait in a queue until one ends, so a lobby can await many rounds, but each waits longer: share a watch rather than start one per player.
-| `ready(name, timeout)` | Waits until the instance is `Ready`. Fails with `Failed` when its server fails and `Timeout` after `timeout`. |
 
 A server stops itself when its round ends:
 
@@ -150,7 +150,7 @@ minekube({
 });
 ```
 
-`mk deploy` ensures each fixed instance in the target's network before it uploads, and `mk dev` ensures them where you develop. Each is created stopped and starts when the first player joins. A changed spec replaces the instance, unless players are on it: then `mk deploy` fails with `Occupied`, and `--replace-instances` replaces it anyway. An instance you remove from `vite.config.ts` stays: `mk deploy` names it, and `mk instances delete` deletes it. See [Vite plugin and configuration](/games/configuration/vite-plugin#fixed-instances).
+`mk deploy` ensures each fixed instance in the target's network before it uploads, and `mk dev` ensures them where you develop. Each is created stopped and starts when the first player joins. To stop it again once nobody plays on it, run [`sleepWhenEmpty`](/games/write/sleep) in its game. A changed spec replaces the instance, unless players are on it: then `mk deploy` fails with `Occupied`, and `--replace-instances` replaces it anyway. An instance you remove from `vite.config.ts` stays: `mk deploy` names it, and `mk instances delete` deletes it. See [Vite plugin and configuration](/games/configuration/vite-plugin#fixed-instances).
 
 ## From a script or the CLI
 
@@ -170,6 +170,7 @@ const instances = Instances.layer({ api: "https://api.minekube.com", network: "p
 
 ## Related
 
+- [Sleep when empty](/games/write/sleep): a server that stops itself once it is empty, and wakes for the next player.
 - [SDK packages](/games/reference/sdk): `Instance` and `Instances` in each platform package.
 - [Labels and selectors](/networks/labels): how labels pick servers and bundles.
 - [Deploy a version](/deployments/deploy): deployments pick a network's servers by label.

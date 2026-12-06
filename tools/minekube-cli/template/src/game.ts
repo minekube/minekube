@@ -2,6 +2,7 @@ import { fromJava, Paper, PaperServer, toJava } from "@minekube/paper";
 import { Effect } from "effect";
 import { View } from "effect/ui";
 import { Round, RoundMessage, ShowScore } from "./Round.ts";
+import { sleep } from "./sleep.ts";
 
 // The server half: Paper events become messages, and Commands call Paper.
 // `mk dev .` installs this on the dev server and reinstalls it on every save.
@@ -24,4 +25,8 @@ const Commands = ShowScore.toLayer(Effect.gen(function* () {
     });
 }));
 
-export default Paper.make(Paper.mount(RoundGame, {}).pipe(Effect.provide(Commands)));
+// The game, and next to it the server's sleep (src/sleep.ts).
+export default Paper.make(Effect.gen(function* () {
+  yield* Effect.forkScoped(sleep);
+  return yield* Paper.mount(RoundGame, {}).pipe(Effect.provide(Commands));
+}));
