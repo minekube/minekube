@@ -1,4 +1,4 @@
-import { isNetworkIssuer, type MemberKey, type OpenIdConfiguration, type TrustRule } from "@minekube/network/Registry";
+import { isNetworkIssuer, issuerOf, type MemberKey, type OpenIdConfiguration, type TrustRule } from "@minekube/network/Registry";
 import { Array, Effect, Layer, Option, Schema, String } from "effect";
 import { SecureRandom, Signature } from "effect/crypto";
 import { Base64Url } from "effect/encoding";
@@ -69,18 +69,49 @@ const why = (error: JoseError.JoseError | Schema.SchemaError) => {
 // What the registry needs of a foreign issuer's discovery document.
 const ForeignConfiguration = Schema.Struct({ issuer: Schema.String, jwks_uri: Schema.String });
 
+/** Hosts plain HTTP stays on the machine for: a registry there, in development. */
+const loopback = ["localhost", "127.0.0.1", "[::1]"];
+
+/** Whether the registry may read `issuer`'s keys over the network: HTTPS, or plain HTTP on this machine. */
+const reachable = (issuer: string) => {
+  const url = URL.parse(issuer);
+  return url !== null && (url.protocol === "https:" || (url.protocol === "http:" && loopback.includes(url.hostname)));
+};
+
+/**
+ * Why the registry does not keep `rule`, or `undefined` when it does. A network's rule names the issuer exactly as
+ * its registry writes it, since that rule alone binds a token to the key that signed it, and takes its keys from there:
+ * a key set given with it would keep trusting servers that network let go.
+ */
+export const invalidRule = (rule: TrustRule) => {
+  if (rule.kind !== "network") return undefined;
+  if (rule.jwks !== undefined) return "a network's keys come from its registry: leave out the key set";
+  const url = URL.parse(rule.issuer);
+  const name = url === null ? undefined : String.slice(url.pathname, "/n/".length);
+  if (url === null || name === undefined || !isNetworkIssuer(rule.issuer) || issuerOf(url.origin, name) !== rule.issuer || !reachable(rule.issuer)) {
+    return `write a network's issuer as its registry writes it, https://<registry>/n/<network>; not ${rule.issuer}`;
+  }
+  return undefined;
+};
+
 /** The issuer's key set through its discovery document. The issuer comes from a trust rule, never from the token alone. */
 const remoteKeys = (issuer: string) =>
   Layer.unwrap(
     Effect.gen(function* () {
-      if (!String.startsWith(issuer, "https://")) return yield* Untrusted.make({ reason: `the issuer ${issuer} is not HTTPS; give the rule its key set` });
+      if (!reachable(issuer)) return yield* Untrusted.make({ reason: `the issuer ${issuer} is not HTTPS; give the rule its key set` });
       const client = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
       const found = yield* client.get(`${String.replace(issuer, /\/$/, "")}/.well-known/openid-configuration`).pipe(
         Effect.flatMap(HttpClientResponse.schemaBodyJson(ForeignConfiguration)),
         Effect.mapError(() => Untrusted.make({ reason: `the issuer ${issuer} has no readable OpenID configuration` })),
       );
       if (found.issuer !== issuer) return yield* Untrusted.make({ reason: `the issuer ${issuer} names itself ${found.issuer}` });
-      return Jwks.layerRemote({ url: found.jwks_uri });
+      if (!reachable(found.jwks_uri)) return yield* Untrusted.make({ reason: `the issuer ${issuer} keeps its keys at ${found.jwks_uri}, which is not HTTPS` });
+      // Read now, for this one token: a key the issuer dropped, such as a server a network let go, counts no longer.
+      const keys = yield* client.get(found.jwks_uri).pipe(
+        Effect.flatMap((response) => response.json),
+        Effect.mapError(() => Untrusted.make({ reason: "the issuer's key set could not be read" })),
+      );
+      return yield* localKeys(keys);
     }),
   ).pipe(
     // Neither the discovery document nor the key set may send the registry elsewhere.
@@ -88,14 +119,13 @@ const remoteKeys = (issuer: string) =>
     Layer.provide(Layer.succeed(FetchHttpClient.RequestInit, { redirect: "manual" })),
   );
 
-const localKeys = (jwks: NonNullable<TrustRule["jwks"]>) =>
-  Layer.unwrap(
-    Schema.decodeUnknownEffect(Jwks.KeySet)(jwks).pipe(
-      Effect.mapBoth({
-        onSuccess: Jwks.layerLocal,
-        onFailure: () => Untrusted.make({ reason: "the rule's key set is not a valid public key set" }),
-      }),
-    ),
+/** A key set the registry has: a rule's, or one it just read. */
+const localKeys = (jwks: unknown) =>
+  Schema.decodeUnknownEffect(Jwks.KeySet)(jwks).pipe(
+    Effect.mapBoth({
+      onSuccess: Jwks.layerLocal,
+      onFailure: () => Untrusted.make({ reason: "the key set is not a valid public key set" }),
+    }),
   );
 
 /**
@@ -116,7 +146,7 @@ export const trusted = Effect.fn("Identity.trusted")(function* (token: string, r
     requiredClaims: ["exp", "sub", "aud"],
   }).pipe(
     // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the key set is the matching rule's, chosen per token, and verifies this one token.
-    Effect.provide((jwks === undefined ? remoteKeys(issuer) : localKeys(jwks)).pipe(
+    Effect.provide((jwks === undefined ? remoteKeys(issuer) : Layer.unwrap(localKeys(jwks))).pipe(
       Layer.provideMerge(Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto))),
     )),
     Effect.mapError((error) => (Schema.is(Untrusted)(error) ? error : Untrusted.make({ reason: why(error) }))),
@@ -126,8 +156,8 @@ export const trusted = Effect.fn("Identity.trusted")(function* (token: string, r
   const uncovered = Untrusted.make({ reason: "no rule covers the token's subject" });
   if (sub === undefined) return yield* uncovered;
   // A network's key set has a key per member: any of them verifies, so only the `kid` says whose key signed, and a
-  // member that names another as `sub` would pass for it.
-  if (isNetworkIssuer(issuer) && verified.protectedHeader.kid !== sub) {
+  // member that names another as `sub` would pass for it. Only rules written as a network's say its issuer is one.
+  if (Array.some(candidates, (rule) => rule.kind === "network") && verified.protectedHeader.kid !== sub) {
     return yield* Untrusted.make({ reason: "the token's subject is not the key that signed it" });
   }
   const rule = Array.findFirst(candidates, (rule) => audiences.includes(rule.audience) && covers(rule, sub));

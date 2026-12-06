@@ -7,7 +7,6 @@ import {
   FromConnector,
   FromRegistry,
   invitePrefix,
-  isNetworkIssuer,
   issuerOf,
   proof,
   proofHeaders,
@@ -40,7 +39,7 @@ import {
   Unauthorized,
 } from "@minekube/network/RegistryApi";
 import { RuntimeContext } from "alchemy/RuntimeContext";
-import { Array, Clock, Config, Effect, Layer, Option, Path, Record, Redacted, Schedule, Schema, String } from "effect";
+import { Array, Clock, Config, Effect, Layer, Option, Path, Record, Redacted, Schema, String } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import { Etag, HttpPlatform, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { HttpApiBuilder, HttpApiMiddleware } from "effect/http-api";
@@ -85,6 +84,8 @@ interface StoredInvite {
   readonly network: string;
   readonly expiresAt: number;
   readonly labels?: Record.ReadonlyRecord<string, string>;
+  /** The key that used it: it may show it again until it runs out, as a join that failed halfway is asked again. */
+  readonly usedBy?: string;
 }
 
 /** How long an invite works when `mk network invite` names no time. */
@@ -106,10 +107,14 @@ interface Pending {
 }
 
 /**
- * Keys and the networks they belong to, claim codes, and Minekube's relays. One object for everything:
- * claims and relay announcements are rare, and each lookup is one read. An instance without a network
- * keeps its control channel here and gets a code (`Unclaimed`); `claim` puts it into a network and tells it
+ * Which network each key is in, claim codes, invites, and Minekube's relays. One object for everything: claims and
+ * relay announcements are rare, and each lookup is one read. An instance without a network keeps its control channel
+ * here and gets a code (`Unclaimed`); once a network admitted it, `admit` points its key there and tells it
  * (`Joined`), and it connects again, to its `Network`.
+ *
+ * Which key is a member is the `Network`'s to say (`member:`); `key:` here only says where to find it, so the Worker
+ * finds a key's network in one read. The Worker sets it after the network admitted the key and clears it after the
+ * network let it go, and when a network refuses a key that `key:` sends there, the Worker clears it then.
  */
 export class Directory extends Cloudflare.DurableObject<Directory>()(
   "Directory",
@@ -138,16 +143,15 @@ export class Directory extends Cloudflare.DurableObject<Directory>()(
       });
 
       /**
-       * Records the key's network and sends a waiting instance there. Answers the network it was in before,
-       * which the Worker then tells to let it go.
+       * Points the key at the network that admitted it and sends a waiting instance there. Answers the network it
+       * pointed at before, which the Worker then tells to let it go.
        */
       const admit = Effect.fn(function* (id: string, network: string) {
         const previous = yield* storage.get<string>(`key:${id}`);
         yield* storage.put(`key:${id}`, network);
-        if (previous !== network) yield* storage.delete(`invited:${id}`);
-        // Until that network let it go (`left`), so a let-go that fails is done again when the key next connects.
-        if (previous !== undefined && previous !== network) yield* storage.put(`leaving:${id}`, previous);
         for (const socket of yield* state.getWebSockets(id)) {
+          // One sent on already, by an admission at the same time, is closing.
+          if (socket.deserializeAttachment<Pending>() === null) continue;
           yield* forget(socket);
           socket.serializeAttachment(null);
           yield* send(socket, { _tag: "Joined", network });
@@ -157,29 +161,27 @@ export class Directory extends Cloudflare.DurableObject<Directory>()(
       });
 
       return {
-        /** The network `id` belongs to, if any, and the relays every instance must accept. */
+        /** The network `id` is in, if any, and the relays every instance must accept. */
         lookup: (id: string) =>
           Effect.gen(function* () {
             const network = yield* storage.get<string>(`key:${id}`);
             const relays = [...(yield* storage.list<RelayInfo>({ prefix: "relay:" })).values()];
-            /** The labels of the invite the key joined its network by, if it did. */
-            const invited = yield* storage.get<Record.ReadonlyRecord<string, string>>(`invited:${id}`);
-            /** The network the key moved away from, if that one has not let it go yet. */
-            const leaving = yield* storage.get<string>(`leaving:${id}`);
-            return { network, relays, invited, leaving };
+            return { network, relays };
           }),
 
         relays: () => Effect.map(storage.list<RelayInfo>({ prefix: "relay:" }), (relays) => [...relays.values()]),
 
         announceRelay: (relay: RelayInfo) => storage.put(`relay:${relay.id}`, relay),
 
-        /** Puts the instance waiting with `code` into `network`. */
-        claim: (code: string, network: string) =>
+        /**
+         * The key of the instance waiting with `code`, if the code still works. The Worker has its network admit it,
+         * then `admit` points it there and sends it on. New: see `apps/registry/AGENTS.md` on calling it.
+         */
+        waiting: (code: string) =>
           Effect.gen(function* () {
             const now = yield* Clock.currentTimeMillis;
             const pending = yield* storage.get<Pending>(`code:${String.toUpperCase(code)}`);
-            if (pending === undefined || pending.expiresAt < now) return { _tag: "UnknownCode" as const };
-            return yield* admit(pending.id, network);
+            return pending === undefined || pending.expiresAt < now ? undefined : pending.id;
           }),
 
         /**
@@ -207,39 +209,31 @@ export class Directory extends Cloudflare.DurableObject<Directory>()(
           }),
 
         /**
-         * Puts `id` into `network` with the invite whose token has `digest`, which is gone then. The invite's labels
-         * stay with the key, so the network gives them again when the server comes back (`lookup`).
+         * Uses the invite whose token has `digest` for the key `id`, and answers its labels. It no longer counts
+         * against the network's unused invites, and no other key can use it; `id` may show it again until it runs
+         * out, so a join that failed after this is asked again. New: see `apps/registry/AGENTS.md` on calling it.
          */
-        redeem: (digest: string, id: string, network: string) =>
+        useInvite: (digest: string, id: string, network: string) =>
           Effect.gen(function* () {
             const now = yield* Clock.currentTimeMillis;
             const invite = yield* storage.get<StoredInvite>(`invite:${digest}`);
             if (invite === undefined || invite.network !== network || !(invite.expiresAt > now)) return { _tag: "UnknownInvite" as const };
-            const labels = invite.labels ?? {};
-            yield* storage.delete([`invite:${digest}`, `networkInvite:${network}:${digest}`, inviteExpiry(invite.expiresAt, digest)]);
-            const result = yield* admit(id, network);
-            yield* storage.put(`invited:${id}`, labels);
-            return { ...result, labels };
+            if (invite.usedBy !== undefined && invite.usedBy !== id) return { _tag: "UnknownInvite" as const };
+            yield* storage.put(`invite:${digest}`, { ...invite, usedBy: id });
+            yield* storage.delete(`networkInvite:${network}:${digest}`);
+            return { _tag: "Invited" as const, labels: invite.labels ?? {} };
           }),
 
-        /** Puts the key `id` into `network`, whether or not its instance waits now. */
+        /** Points the key `id` at `network`, which admitted it, whether or not its instance waits now. */
         admit: (id: string, network: string) => admit(id, network),
 
-        /** `network`, which the key `id` moved away from, let it go. */
-        left: (id: string, network: string) =>
-          Effect.gen(function* () {
-            if ((yield* storage.get<string>(`leaving:${id}`)) === network) yield* storage.delete(`leaving:${id}`);
-          }),
-
         /**
-         * Takes the key `id` out of `network`, if it is there: it belongs to no network then, and its instance waits for
-         * one with a code when it connects again. Whether it was there.
+         * Stops pointing the key `id` at `network`, after that network let it go, unless it points elsewhere by now: its
+         * instance waits for a network when it connects again. New: see `apps/registry/AGENTS.md` on calling it.
          */
         release: (id: string, network: string) =>
           Effect.gen(function* () {
-            if ((yield* storage.get<string>(`key:${id}`)) !== network) return false;
-            yield* storage.delete([`key:${id}`, `invited:${id}`]);
-            return true;
+            if ((yield* storage.get<string>(`key:${id}`)) === network) yield* storage.delete(`key:${id}`);
           }),
 
         /** The control channel of an instance without a network (its id checked by the Worker). */
@@ -286,12 +280,36 @@ export class Directory extends Cloudflare.DurableObject<Directory>()(
   }),
 ) {}
 
+/** The status a `Network` answers a control channel of a key that is not its member with. */
+const notMember = 409;
+
 /** A trust rule's key in its network: the issuer and the subject it covers. */
 const ruleKey = (issuer: string, subject: string) => `${issuer} ${subject}`;
 
 /**
- * One network: its instances, what they last reported, and their control channels. Hibernates between
- * reports. An instance is online while its channel is open and spoke within 30 s.
+ * A key's membership of a network, the one record that makes it a member: the labels the invite or trust rule it
+ * joined by gave it, and that rule, so removing the rule takes the key out with it.
+ */
+interface Membership {
+  readonly labels: Record.ReadonlyRecord<string, string>;
+  /** The trust rule's key (`ruleKey`), if one let it in. */
+  readonly rule?: string;
+}
+
+/** What a network admits a key with: the labels it gives, and the trust rule that let it in, if one did. */
+export interface Grant {
+  readonly labels: Record.ReadonlyRecord<string, string>;
+  readonly rule?: { readonly issuer: string; readonly subject: string };
+}
+
+/**
+ * One network: its members, the trust rules that let keys in, what its instances last reported, and their control
+ * channels. Hibernates between reports. An instance is online while its channel is open and spoke within 30 s.
+ *
+ * Membership is decided here alone: a key is a member while its `member:` record exists. Admitting a key, removing it
+ * and removing a trust rule with the keys it let in each change it in one call, and everything else follows from it:
+ * the key set (`members`), routes, and whether a control channel is taken at all. So a server that was let go can
+ * connect again as fast as it likes; it is refused.
  */
 export class Network extends Cloudflare.DurableObject<Network>()(
   "Network",
@@ -312,8 +330,11 @@ export class Network extends Cloudflare.DurableObject<Network>()(
           return id === null ? [] : [id];
         }));
         const now = yield* Clock.currentTimeMillis;
-        const granted = yield* storage.list<Record.ReadonlyRecord<string, string>>({ prefix: "granted:" });
-        return Array.map([...stored.values()], (instance) => Instances.view(instance, connected.has(instance.id), now, relays, granted.get(`granted:${instance.id}`)));
+        const members = yield* storage.list<Membership>({ prefix: "member:" });
+        return Array.flatMap([...stored.values()], (instance) => {
+          const member = members.get(`member:${instance.id}`);
+          return member === undefined ? [] : [Instances.view(instance, connected.has(instance.id), now, relays, member.labels)];
+        });
       });
 
       /** Which revision runs where, and those revisions. */
@@ -327,10 +348,12 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         return { assignments, revisions };
       });
 
-      /** Lets go of the instance `id`: no member, out of the key set, its channel closed with `reason`. */
-      const leave = Effect.fn(function* (id: string, reason: string) {
-        yield* storage.delete([`instance:${id}`, `granted:${id}`, `admitted:${id}`]);
+      /** Takes the key `id` out: no member, out of the key set, its channel closed with `reason`. */
+      const remove = Effect.fn(function* (id: string, reason: string) {
+        yield* storage.delete([`member:${id}`, `instance:${id}`]);
         for (const socket of yield* state.getWebSockets(id)) {
+          // One let go already, by a removal at the same time, is closing.
+          if (socket.deserializeAttachment<string>() === null) continue;
           socket.serializeAttachment(null);
           yield* socket.close(4001, reason);
         }
@@ -341,10 +364,11 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         const id = socket.deserializeAttachment<string>();
         const stored = id === null ? undefined : yield* storage.get<Instances.Stored>(`instance:${id}`);
         if (stored === undefined) return;
+        const member = yield* storage.get<Membership>(`member:${stored.id}`);
+        if (member === undefined) return;
         const relays = (yield* storage.get<ReadonlyArray<RelayInfo>>("relays")) ?? [];
-        const granted = yield* storage.get<Record.ReadonlyRecord<string, string>>(`granted:${stored.id}`);
         const now = yield* Clock.currentTimeMillis;
-        const { labels } = Instances.view(stored, true, now, relays, granted);
+        const { labels } = Instances.view(stored, true, now, relays, member.labels);
         yield* send(socket, { _tag: "Bundles", bundles: Revisions.desired(current.assignments, current.revisions, labels, stored.platform) });
       });
 
@@ -370,7 +394,8 @@ export class Network extends Cloudflare.DurableObject<Network>()(
 
       const received = Effect.fn(function* (socket: Cloudflare.WebSocket, text: string) {
         const id = socket.deserializeAttachment<string>();
-        if (id === null) return;
+        // A key let go while its channel was open says nothing more here.
+        if (id === null || (yield* storage.get<Membership>(`member:${id}`)) === undefined) return;
         const message = yield* decodeMessage(text);
         const key = `instance:${id}`;
         const earlier = yield* storage.get<Instances.Stored>(key);
@@ -404,21 +429,37 @@ export class Network extends Cloudflare.DurableObject<Network>()(
           Effect.map(all, (instances) => Array.filter(instances, (instance) => LabelSelector.matches(selector)(instance.labels))),
 
         /**
-         * Lets go of an instance whose key moved to another network, or that its owner removed: it is no member, out of
-         * the key set, and its channel closes.
+         * Admits the key `id`, or admits it again with new labels: a member from now on, its channel welcomed and told
+         * its bundles. With a trust rule, only while the rule is there, so a rule removed while a key joined by it lets
+         * nobody in. New: see `apps/registry/AGENTS.md` on calling it.
          */
-        leave: (id: string, reason?: string) => leave(id, reason ?? "Moved to another network"),
+        admit: (id: string, grant: Grant) =>
+          Effect.gen(function* () {
+            const rule = grant.rule === undefined ? undefined : ruleKey(grant.rule.issuer, grant.rule.subject);
+            if (rule !== undefined && (yield* storage.get<TrustRule>(`trust:${rule}`)) === undefined) return { _tag: "NoRule" as const };
+            yield* storage.put(`member:${id}`, { labels: grant.labels, ...(rule === undefined ? {} : { rule }) } satisfies Membership);
+            const current = yield* assigned;
+            const network = yield* storage.get<string>("name");
+            for (const socket of yield* state.getWebSockets(id)) {
+              if (socket.deserializeAttachment<string>() === null) continue;
+              if (network !== undefined) yield* send(socket, { _tag: "Welcome", network, labels: grant.labels });
+              yield* offer(socket, current);
+            }
+            return { _tag: "Admitted" as const };
+          }),
 
         /**
-         * Lets go of the instances the trust rule for `issuer` and `subject` let in (`grant`), once the rule is gone.
-         * Their ids, which the Worker takes out of the directory.
+         * Takes the key `id` out, as its owner removes it or it moves to another network: no member, out of the key
+         * set, its channel closed. Answers whether it was a member, and the trust rule that let it in if that rule is
+         * still there, which lets it in again. New: see `apps/registry/AGENTS.md` on calling it.
          */
-        evict: (issuer: string, subject: string) =>
+        remove: (id: string, reason: string) =>
           Effect.gen(function* () {
-            const admitted = yield* storage.list<string>({ prefix: "admitted:" });
-            const ids = Array.flatMap([...admitted], ([key, rule]) => (rule === ruleKey(issuer, subject) ? [String.slice(key, "admitted:".length)] : []));
-            for (const id of ids) yield* leave(id, "The trust rule that let it in is gone");
-            return ids;
+            const member = yield* storage.get<Membership>(`member:${id}`);
+            yield* remove(id, reason);
+            if (member === undefined) return { _tag: "NotMember" as const };
+            const rule = member.rule === undefined ? undefined : yield* storage.get<TrustRule>(`trust:${member.rule}`);
+            return { _tag: "Removed" as const, ...(rule === undefined ? {} : { rule }) };
           }),
 
         /** The rules by which tokens of other issuers let a key in ([`Identity.trusted`]). */
@@ -427,34 +468,27 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         /** Adds a rule, replacing the one for the same issuer and subject. */
         trust: (rule: TrustRule) => storage.put(`trust:${ruleKey(rule.issuer, rule.subject)}`, rule),
 
-        /** Removes the rule for `issuer` and `subject`; whether there was one. */
-        distrust: (issuer: string, subject: string) => storage.delete(`trust:${ruleKey(issuer, subject)}`),
-
         /**
-         * Gives the instance `id` the labels of the rule or invite it joined by, in place of earlier ones, and tells it
-         * its bundles again, as they may depend on them. `rule` names the trust rule it joined by, if one let it in, so
-         * removing that rule lets it go (`evict`).
+         * Removes the rule for `issuer` and `subject` and, with it, the keys it let in. Whether there was a rule, and
+         * the keys, which the Worker no longer points here. Asked again, it removes what is left. New: see
+         * `apps/registry/AGENTS.md` on calling it.
          */
-        grant: (id: string, labels: Record.ReadonlyRecord<string, string>, rule?: { readonly issuer: string; readonly subject: string }) =>
+        untrust: (issuer: string, subject: string) =>
           Effect.gen(function* () {
-            if (Record.keys(labels).length === 0) yield* storage.delete(`granted:${id}`);
-            else yield* storage.put(`granted:${id}`, labels);
-            if (rule === undefined) yield* storage.delete(`admitted:${id}`);
-            else yield* storage.put(`admitted:${id}`, ruleKey(rule.issuer, rule.subject));
-            const current = yield* assigned;
-            const network = yield* storage.get<string>("name");
-            for (const socket of yield* state.getWebSockets(id)) {
-              if (network !== undefined) yield* send(socket, { _tag: "Welcome", network, labels });
-              yield* offer(socket, current);
-            }
+            const key = ruleKey(issuer, subject);
+            const removed = yield* storage.delete(`trust:${key}`);
+            const members = yield* storage.list<Membership>({ prefix: "member:" });
+            const evicted = Array.flatMap([...members], ([stored, member]) => (member.rule === key ? [String.slice(stored, "member:".length)] : []));
+            for (const id of evicted) yield* remove(id, "The trust rule that let it in is gone");
+            return { removed, evicted };
           }),
 
         /** The account that owns the network, if one does; networks from before accounts have none. */
         owner: () => storage.get<Player>("owner"),
 
         /**
-         * Marks a network an admin put servers into, so no account takes it (`create`) while nothing else of it is
-         * stored yet: keys admitted before their servers first connect.
+         * Marks a network an admin invites servers into, so no account takes it (`create`) while nothing else of it is
+         * stored yet.
          */
         use: () => storage.put("used", true),
 
@@ -466,7 +500,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
           Effect.gen(function* () {
             const owner = yield* storage.get<Player>("owner");
             if (owner !== undefined) return false;
-            for (const prefix of ["instance:", "trust:", "revision:", "assignment:", "granted:", "used"]) {
+            for (const prefix of ["member:", "instance:", "trust:", "revision:", "assignment:", "used"]) {
               if ((yield* storage.list({ prefix, limit: 1 })).size > 0) return false;
             }
             yield* storage.put("owner", player);
@@ -543,21 +577,25 @@ export class Network extends Cloudflare.DurableObject<Network>()(
             };
           }),
 
-        /** The ids of the network's instances, which may open streams to each other. */
-        members: () => Effect.map(storage.list({ prefix: "instance:" }), (stored) => Array.map([...stored.keys()], (key) => String.slice(key, "instance:".length))),
+        /** The ids of the network's members: its key set, and the instances that may open streams to each other. */
+        members: () => Effect.map(storage.list({ prefix: "member:" }), (stored) => Array.map([...stored.keys()], (key) => String.slice(key, "member:".length))),
 
-        /** A control channel (its id checked by the Worker, which also passes the relays). */
+        /**
+         * A control channel (its id checked by the Worker, which also passes the relays), for members only: a key that
+         * is none gets `notMember`, and the Worker sends it to the directory instead.
+         */
         fetch: Effect.gen(function* () {
           const request = yield* HttpServerRequest.HttpServerRequest;
-          const id = request.headers[proofHeaders.id];
+          const id = request.headers[proofHeaders.id] ?? "";
+          const member = yield* storage.get<Membership>(`member:${id}`);
+          if (member === undefined) return HttpServerResponse.text("Not a member of this network", { status: notMember });
           const network = request.headers[networkHeader];
           const relays = yield* Schema.decodeEffect(RelaysJson)(request.headers[relaysHeader] ?? "[]").pipe(Effect.orDie);
           yield* storage.put({ name: network, relays });
           for (const earlier of yield* state.getWebSockets(id)) yield* earlier.close(4000, "Replaced by a newer connection");
           const [response, socket] = yield* Cloudflare.upgrade({ tags: [id] });
           socket.serializeAttachment(id);
-          const granted = yield* storage.get<Record.ReadonlyRecord<string, string>>(`granted:${id}`);
-          yield* send(socket, { _tag: "Welcome", network, ...(granted === undefined ? {} : { labels: granted }) });
+          yield* send(socket, { _tag: "Welcome", network, labels: member.labels });
           return response;
         }),
 
@@ -811,18 +849,29 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
     const domain = yield* Config.String("MINEKUBE_NETWORK_DOMAIN").pipe(Config.withDefault("localhost"));
 
     /**
-     * After a key moved: the network it was in lets it go, so it is no longer a member there, nor in its key set. Tried
-     * again a few times; the directory remembers the move until it worked, so a let-go that still failed is done when
-     * the key next connects (`connect`).
+     * Stops pointing the key `id` at `network`, which let it go. Only where to find the key: the network decided
+     * already, and a key the directory still sends there is refused and released when it connects (`connect`).
      */
-    const letGo = (id: string, previous: string) =>
-      networks.getByName(previous).leave(id).pipe(
-        Effect.retry({ schedule: Schedule.exponential("100 millis"), times: 3 }),
-        Effect.andThen(directory().left(id, previous)),
-        Effect.catchCause((cause) => Effect.logWarning(`${previous} did not let ${id} go yet; it does when the key connects`, cause)),
+    const release = (id: string, network: string) =>
+      directory().release(id, network).pipe(
+        Effect.catchCause((cause) => Effect.logWarning(`The directory still sends ${id} to ${network}; it stops when the key connects`, cause)),
       );
-    const moved = (result: { readonly id: string; readonly previous: string | undefined }) =>
-      result.previous === undefined ? Effect.void : letGo(result.id, result.previous);
+
+    /**
+     * Puts the key `id` into `network` with `grant`, out of the network `from` it is in. Steps that each change one
+     * object, in an order that keeps the key in at most one network, and each safe to do again, as a failed join is
+     * asked again: the network it leaves lets it go first, then the new one admits it, then the directory points the key
+     * there. A join of the same key at the same time may have pointed it elsewhere meanwhile: that network lets it go
+     * too. `NoRule` when the trust rule that let it in was removed in the meantime.
+     */
+    const enter = Effect.fn("enter")(function* (id: string, network: string, grant: Grant, from: string | undefined) {
+      if (from !== undefined && from !== network) yield* networks.getByName(from).remove(id, "Moved to another network");
+      const admitted = yield* networks.getByName(network).admit(id, grant);
+      if (admitted._tag === "NoRule") return admitted;
+      const { previous } = yield* directory().admit(id, network);
+      if (previous !== undefined && previous !== network) yield* networks.getByName(previous).remove(id, "Moved to another network");
+      return { _tag: "Entered" as const, id, network };
+    });
 
     /** Lets a request through if an operator with `role` covers its bearer token. */
     const operator = (role: Operator["role"], refusal: string) => {
@@ -908,41 +957,29 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
       handlers.handle("join", ({ payload }) =>
         Effect.gen(function* () {
           const { id } = yield* Signer;
-          const network = networks.getByName(payload.network);
           // A key in the network stays there: a server that restarts shows its used invite, or a token gone stale.
           const known = yield* directory().lookup(id);
-          const member = known.network === payload.network;
           const refuse = (reason: string) =>
-            member ? Effect.undefined : Effect.fail(Forbidden.make({ reason: `Not let into ${payload.network}: ${reason}` }));
-          const invited = String.startsWith(payload.token, invitePrefix);
-          const joined = invited
-            ? yield* Effect.flatMap(withWebCrypto(Accounts.digest(payload.token)), (digest) => directory().redeem(digest, id, payload.network)).pipe(
-              Effect.filterOrElse((result) => result._tag !== "UnknownInvite", () => refuse("the invite is unknown, used or ran out")),
-              // No trust rule let it in.
-              Effect.map((result) => (result === undefined ? undefined : { ...result, by: undefined })),
+            known.network === payload.network ? Effect.undefined : Effect.fail(Forbidden.make({ reason: `Not let into ${payload.network}: ${reason}` }));
+          const grant: Grant | undefined = String.startsWith(payload.token, invitePrefix)
+            ? yield* Effect.flatMap(withWebCrypto(Accounts.digest(payload.token)), (digest) => directory().useInvite(digest, id, payload.network)).pipe(
+              Effect.flatMap((used) => (used._tag === "Invited" ? Effect.succeed({ labels: used.labels }) : refuse("the invite is unknown, used or ran out"))),
             )
-            : yield* Effect.flatMap(network.rules(), (rules) =>
+            : yield* Effect.flatMap(networks.getByName(payload.network).rules(), (rules) =>
               Identity.trusted(payload.token, rules).pipe(
                 Effect.matchEffect({
                   onFailure: (untrusted) => refuse(untrusted.reason),
-                  // A Minekube network's token names the member that signed it (`Identity.trusted`): it lets in that
-                  // server's own key only, or any member could bring any key along.
+                  // Another Minekube network's token names the member that signed it (`Identity.trusted`): it lets in
+                  // that server's own key only, or any member could bring any key along.
                   onSuccess: ({ rule, subject }) =>
-                    isNetworkIssuer(rule.issuer) && subject !== id
+                    rule.kind === "network" && subject !== id
                       ? refuse("a token of another network lets in only the server that signed it")
-                      : Effect.map(directory().admit(id, payload.network), (result) => ({
-                        ...result,
-                        labels: rule.labels ?? {},
-                        by: { issuer: rule.issuer, subject: rule.subject },
-                      })),
+                      : Effect.succeed({ labels: rule.labels ?? {}, rule: { issuer: rule.issuer, subject: rule.subject } }),
                 }),
               ));
-          if (joined !== undefined) {
-            yield* moved(joined);
-            yield* network.grant(id, joined.labels, joined.by);
-          } else if (invited && known.invited !== undefined) {
-            // Again, in case giving them failed when it joined: the invite is used, its labels are not lost.
-            yield* network.grant(id, known.invited);
+          if (grant !== undefined) {
+            const entered = yield* enter(id, payload.network, grant, known.network);
+            if (entered._tag === "NoRule") return yield* Forbidden.make({ reason: `Not let into ${payload.network}: the trust rule was just removed` });
           }
           return { id, network: payload.network };
         })));
@@ -970,13 +1007,6 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
       if (owner?.id !== manager.player.id) return yield* Forbidden.make({ reason: `${manager.player.name} does not own ${network}` });
       return manager;
     });
-
-    /**
-     * Before an admin lets servers into `network`: marks it, so no account takes it while those servers have not
-     * connected yet. An owner's network is taken anyway.
-     */
-    const used = (manager: typeof Manager.Service, network: string) =>
-      manager._tag === "Admin" ? networks.getByName(network).use() : Effect.void;
 
     /** Stores new bundles of `network` (each once) and returns their revision, not yet assigned. */
     const upload = Effect.fn(function* (network: string, sources: ReadonlyArray<BundleSource>, by: string, description: Pick<Revision, "message" | "tag">) {
@@ -1019,12 +1049,12 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
       handlers
         .handle("claim", ({ payload }) =>
           Effect.gen(function* () {
-            const manager = yield* manage(payload.network);
-            yield* used(manager, payload.network);
-            const result = yield* directory().claim(payload.code, payload.network);
-            if (result._tag === "UnknownCode") return yield* NotFound.make({ reason: "No instance waits with this code; it may have expired" });
-            yield* moved(result);
-            return { id: result.id, network: result.network };
+            yield* manage(payload.network);
+            const id = yield* directory().waiting(payload.code);
+            if (id === undefined) return yield* NotFound.make({ reason: "No instance waits with this code; it may have expired" });
+            const { network } = yield* directory().lookup(id);
+            yield* enter(id, payload.network, { labels: {} }, network);
+            return { id, network: payload.network };
           }))
         .handle("admit", ({ payload }) =>
           Effect.gen(function* () {
@@ -1037,31 +1067,34 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
                 reason: "Owners add a server with the code it logs (mk claim), an invite (mk network invite) or a trust rule (mk trust add)",
               });
             }
-            yield* used(manager, payload.network);
-            const result = yield* directory().admit(payload.id, payload.network);
-            yield* moved(result);
-            return { id: result.id, network: result.network };
+            const { network } = yield* directory().lookup(payload.id);
+            yield* enter(payload.id, payload.network, { labels: {} }, network);
+            return { id: payload.id, network: payload.network };
           }))
         .handle("instances", ({ query }) => Effect.andThen(manage(query.network), networks.getByName(query.network).instances(query.selector ?? {})))
         .handle("remove", ({ query }) =>
           Effect.gen(function* () {
             yield* manage(query.network);
-            const released = yield* directory().release(query.id, query.network);
-            // Also when the directory has it elsewhere: a record the network kept is gone then too.
-            yield* networks.getByName(query.network).leave(query.id, "Removed from the network");
-            if (!released) return yield* NotFound.make({ reason: `${query.id} is not in ${query.network}` });
+            // The network decides; where the directory sends the key follows, now or when it next connects.
+            const removed = yield* networks.getByName(query.network).remove(query.id, "Removed from the network");
+            yield* release(query.id, query.network);
+            if (removed._tag === "NotMember") return yield* NotFound.make({ reason: `${query.id} is not in ${query.network}` });
+            return removed.rule === undefined ? {} : { rule: removed.rule };
           }))
-        .handle("trust", ({ payload }) => Effect.andThen(manage(payload.network), networks.getByName(payload.network).trust(payload.rule)))
+        .handle("trust", ({ payload }) =>
+          Effect.gen(function* () {
+            yield* manage(payload.network);
+            const refused = Identity.invalidRule(payload.rule);
+            if (refused !== undefined) return yield* BadRequest.make({ reason: refused });
+            yield* networks.getByName(payload.network).trust(payload.rule);
+          }))
         .handle("rules", ({ query }) => Effect.andThen(manage(query.network), networks.getByName(query.network).rules()))
         .handle("distrust", ({ query }) =>
           Effect.gen(function* () {
             yield* manage(query.network);
-            const network = networks.getByName(query.network);
-            // The rule first, so no server joins by it again, then the servers it let in. Asked again after a failure,
-            // the rule is gone but its servers still go.
-            const removed = yield* network.distrust(query.issuer, query.subject);
-            const evicted = yield* network.evict(query.issuer, query.subject);
-            yield* Effect.forEach(evicted, (id) => directory().release(id, query.network), { concurrency: 1 });
+            // The rule and the keys it let in go in one step of the network; the directory follows.
+            const { removed, evicted } = yield* networks.getByName(query.network).untrust(query.issuer, query.subject);
+            yield* Effect.forEach(evicted, (id) => release(id, query.network), { concurrency: 1 });
             if (!removed && evicted.length === 0) return yield* NotFound.make({ reason: "No such rule" });
           }))
         .handle("publish", ({ payload }) =>
@@ -1104,7 +1137,8 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
         .handle("invite", ({ payload }) =>
           Effect.gen(function* () {
             const manager = yield* manage(payload.network);
-            yield* used(manager, payload.network);
+            // An admin's invite marks the network, so no account takes it before the invited server joins.
+            if (manager._tag === "Admin") yield* networks.getByName(payload.network).use();
             const token = yield* Accounts.newToken("mki");
             const now = yield* Clock.currentTimeMillis;
             const expiresAt = now + (payload.lifetime === undefined ? inviteLifetime : payload.lifetime * 1000);
@@ -1173,12 +1207,15 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
         if (upgrade === undefined || String.toLowerCase(upgrade) !== "websocket") return text(426, "Expected a WebSocket");
         const id = yield* instanceOf(request);
         if (id === undefined) return text(401, unsigned);
-        const { network, relays, leaving } = yield* directory().lookup(id);
-        if (leaving !== undefined) yield* letGo(id, leaving);
+        const { network, relays } = yield* directory().lookup(id);
         if (network === undefined) return yield* directory().fetch(request);
         const relaysJson = yield* Schema.encodeEffect(RelaysJson)(relays).pipe(Effect.orDie);
         const headers = { ...request.headers, [networkHeader]: network, [relaysHeader]: relaysJson };
-        return yield* networks.getByName(network).fetch(request.modify({ headers }));
+        const response = yield* networks.getByName(network).fetch(request.modify({ headers }));
+        if (response.status !== notMember) return response;
+        // The network let the key go and the directory did not follow yet: it does now, and the key waits for a network.
+        yield* release(id, network);
+        return yield* directory().fetch(request);
       }));
 
     const routes = yield* HttpApiBuilder.layer(RegistryApi).pipe(

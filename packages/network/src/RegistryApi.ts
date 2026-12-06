@@ -36,6 +36,7 @@ import {
   type RelayInfo,
   RelayInfo as RelayInfoSchema,
   RefreshRequest,
+  Removal,
   Revision,
   RevisionRef,
   Revisions,
@@ -195,11 +196,11 @@ export class AdminApi extends HttpApiGroup.make("admin")
    */
   .add(HttpApiEndpoint.delete("remove", "/v1/instances", {
     query: { ...network, id: InstanceId },
-    success: HttpApiSchema.NoContent,
+    success: Removal,
     error: [NotFoundText, ForbiddenText],
   }))
   /** Adds a trust rule, replacing the one for the same issuer and subject. */
-  .add(HttpApiEndpoint.post("trust", "/v1/trust", { payload: TrustRequest, success: HttpApiSchema.NoContent, error: ForbiddenText }))
+  .add(HttpApiEndpoint.post("trust", "/v1/trust", { payload: TrustRequest, success: HttpApiSchema.NoContent, error: [BadRequestText, ForbiddenText] }))
   .add(HttpApiEndpoint.get("rules", "/v1/trust", { query: network, success: TrustRules, error: ForbiddenText }))
   /** Removes a trust rule, and the instances it let in with it. */
   .add(HttpApiEndpoint.delete("distrust", "/v1/trust", {

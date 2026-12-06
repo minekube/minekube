@@ -249,7 +249,7 @@ Take an instance out of a network: out of the network's key set, so backends sto
 | Flag | Does |
 | --- | --- |
 | `--network <string>` | The network's name: players join it at &lt;network&gt;.&lt;domain&gt;, as &lt;network&gt;.g.minekube.net. Required. |
-| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. |
+| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. Defaults to the local one (mk registry), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
 
 ## `mk trust`
 
@@ -276,6 +276,7 @@ Let servers join a network with a token their environment gives them (a cluster'
 | `--prefix` | Cover every subject that starts with --subject, like system:serviceaccount:games:. |
 | `--jwks <file>` | The issuer's public key set as a file, for an issuer the registry cannot reach. Otherwise it reads it through the issuer's OpenID discovery. |
 | `--labels <string>` | Labels the registry gives each server this lets in, over its own: game=parkour,mode=solo. For the selectors of targets in vite.config.ts. |
+| `--network-issuer` | The issuer is another Minekube network, https://&lt;registry&gt;/n/&lt;network&gt;: its token lets in only the server whose key signed it, and the keys come from that registry, so leave out --jwks. |
 | `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. Defaults to the local one (mk registry), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
 
 ### `mk trust list`

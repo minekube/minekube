@@ -80,6 +80,7 @@ const removeInstance = Command.make("remove", {
   registry: registryFlag,
 }, ({ id, network, registry }) =>
   Effect.gen(function* () {
+    if (!/^[0-9a-f]+$/u.test(id)) return yield* RegistryRefused.make({ status: 400, reason: `${id === "" ? "An empty id" : id} names no instance: give its id, or its start as mk instances shows it` });
     const client = yield* api(registry);
     // A prefix names the one instance of the network whose id starts with it.
     const listed = /^[0-9a-f]{64}$/u.test(id) ? [{ id }] : yield* refused(client.admin.instances({ query: { network } }));
@@ -88,8 +89,13 @@ const removeInstance = Command.make("remove", {
     if (only === undefined || others.length > 0) {
       return yield* RegistryRefused.make({ status: 404, reason: only === undefined ? `No instance of ${network} starts with ${id}` : `${id} names ${matching.length} instances of ${network}: give more of the id` });
     }
-    yield* refused(client.admin.remove({ query: { network, id: only } }));
+    const removal = yield* refused(client.admin.remove({ query: { network, id: only } }));
     yield* Console.log(`${String.slice(only, 0, 12)} is out of ${network}: its tokens no longer verify, and it waits for a network again`);
+    if (removal.rule !== undefined) {
+      // Its environment gives it a new token, and the rule lets it in again.
+      const { issuer, subject } = removal.rule;
+      yield* Console.log(`A trust rule let it in and still covers it, so it joins again with its next token. To keep it out: mk trust remove --network ${network} --issuer ${issuer} --subject ${subject}`);
+    }
   })
 ).pipe(Command.withDescription("Take an instance out of a network: out of the network's key set, so backends stop trusting its tokens once their cached keys expire, its control channel closed, waiting for a network again. Joining again needs a new code, invite or token."));
 
@@ -160,8 +166,12 @@ const addTrust = Command.make("add", {
     Flag.withDescription("The issuer's public key set as a file, for an issuer the registry cannot reach. Otherwise it reads it through the issuer's OpenID discovery."),
   ),
   labels: labelsFlag,
+  networkIssuer: Flag.Boolean("network-issuer").pipe(
+    Flag.withDefault(false),
+    Flag.withDescription("The issuer is another Minekube network, https://<registry>/n/<network>: its token lets in only the server whose key signed it, and the keys come from that registry, so leave out --jwks."),
+  ),
   registry: registryFlag,
-}, ({ network, issuer, audience, subject, prefix, jwks, labels, registry }) =>
+}, ({ network, issuer, audience, subject, prefix, jwks, labels, networkIssuer, registry }) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     let keys: { readonly jwks?: typeof TrustRule.fields.jwks.Type } = {};
@@ -170,7 +180,7 @@ const addTrust = Command.make("add", {
       keys = { jwks: yield* Schema.decodeEffect(Schema.fromJsonString(TrustRule.fields.jwks))(json) };
     }
     const given = yield* labelsOf(labels);
-    const rule = { issuer, audience, subject, match: prefix ? "prefix" : "exact", ...keys, ...given } satisfies TrustRule;
+    const rule = { ...(networkIssuer ? { kind: "network" as const } : {}), issuer, audience, subject, match: prefix ? "prefix" : "exact", ...keys, ...given } satisfies TrustRule;
     yield* refused(Effect.flatMap(api(registry), (registry) => registry.admin.trust({ payload: { network, rule } })));
     yield* Console.log(`${network} lets in servers with a token of ${issuer} for ${audience} whose subject ${prefix ? "starts with" : "is"} ${subject}${describeLabels(rule.labels)}`);
   })
@@ -182,7 +192,8 @@ const listTrust = Command.make("list", { network: networkFlag, registry: registr
     if (rules.length === 0) return yield* Console.log(`${network} trusts no token issuer`);
     for (const rule of rules) {
       const keys = rule.jwks === undefined ? "keys by discovery" : `${rule.jwks.keys.length === 1 ? "1 key" : `${rule.jwks.keys.length} keys`} given`;
-      yield* Console.log(`${rule.issuer}  aud=${rule.audience}  sub ${rule.match === "prefix" ? "starts with" : "is"} ${rule.subject}  (${keys}${describeLabels(rule.labels)})`);
+      const kind = rule.kind === "network" ? "network, " : "";
+      yield* Console.log(`${rule.issuer}  aud=${rule.audience}  sub ${rule.match === "prefix" ? "starts with" : "is"} ${rule.subject}  (${kind}${keys}${describeLabels(rule.labels)})`);
     }
   })
 ).pipe(Command.withDescription("List the token issuers a network trusts."));

@@ -109,6 +109,13 @@ const tokenRule = {
 export const TrustRule = Schema.Struct({
   ...tokenRule,
   /**
+   * `network`: the issuer is another Minekube network, `<registry>/n/<network>` exactly as its registry writes it,
+   * whose key set lists its members. A token of it lets in only the server whose key signed it (`sub` and `kid` are
+   * its instance id), and its keys come from that registry, never with the rule, so a server it lets go stops
+   * counting. Without it, any OpenID Connect issuer, such as a cluster's.
+   */
+  kind: Schema.optionalKey(Schema.Literal("network")),
+  /**
    * Labels every instance that joins by this rule gets from the registry, over its own (`game=parkour`, for
    * a target's selector in `vite.config.ts`): how it is found, set in one place, not what it may do. `minekube.com/` ones are the registry's.
    */
@@ -132,6 +139,10 @@ export const Operators = Schema.Array(Operator).annotate({ identifier: "Operator
 export const TrustRules = Schema.Array(TrustRule).annotate({ identifier: "TrustRules" });
 
 /** `POST /v1/trust` (as an admin): adds or replaces a rule of `network`. */
+/** A removed instance: the trust rule that let it in, if that rule is still there and so lets it in again. */
+export const Removal = Schema.Struct({ rule: Schema.optionalKey(TrustRule) }).annotate({ identifier: "Removal" });
+export type Removal = typeof Removal.Type;
+
 export const TrustRequest = Schema.Struct({ network: NetworkName, rule: TrustRule }).annotate({ identifier: "TrustRequest" });
 export type TrustRequest = typeof TrustRequest.Type;
 

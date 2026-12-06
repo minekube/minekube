@@ -107,7 +107,7 @@ describe("trusted, for another Minekube network's tokens", () => {
       const b = yield* member;
       const jwks = { keys: [Identity.memberKey(a.id), Identity.memberKey(b.id)] };
       // B may join: an exact rule for B's id. A signs with its own key, but says it is B.
-      const rules = [rule(jwks, { issuer: networkA, subject: b.id, match: "exact" })];
+      const rules = [rule(jwks, { kind: "network", issuer: networkA, subject: b.id, match: "exact" })];
       const forged = yield* a.sign({ iss: networkA, sub: b.id });
       const refused = yield* reason(Identity.trusted(forged, rules));
       expect(refused).toBe("the token's subject is not the key that signed it");
@@ -115,6 +115,29 @@ describe("trusted, for another Minekube network's tokens", () => {
       const trusted = yield* Identity.trusted(own, rules);
       expect(trusted.subject).toBe(b.id);
     })));
+
+  it("binds subject and key only for a rule written as a network's, whatever the issuer's path looks like", () =>
+    run(Effect.gen(function* () {
+      const a = yield* member;
+      // An OpenID Connect issuer whose path happens to read /n/a: its key ids name keys, not subjects.
+      const lookalike = "https://issuer.example/n/a";
+      const rules = [rule({ keys: [Identity.memberKey(a.id)] }, { issuer: lookalike, subject: "service-1", match: "exact" })];
+      const token = yield* a.sign({ iss: lookalike, sub: "service-1" });
+      const trusted = yield* Identity.trusted(token, rules);
+      expect(trusted.subject).toBe("service-1");
+    })));
+
+  it("keeps a network's rule only as its registry writes the issuer, and with its keys from there", () => {
+    const network = (issuer: string, extra: Partial<TrustRule> = {}): TrustRule => ({ kind: "network", issuer, audience: "beta", subject: "x", match: "exact", ...extra });
+    expect(Identity.invalidRule(network(networkA))).toBeUndefined();
+    expect(Identity.invalidRule(network("http://localhost:4776/n/dev"))).toBeUndefined();
+    for (const variant of [`${networkA}/`, "https://registry.example/N/a", "https://registry.example/n/%61", "https://registry.example/prefix/n/a", "https://registry.example//n/a", "https://REGISTRY.example/n/a", "https://registry.example:443/n/a", "http://registry.example/n/a", `${networkA}?x`]) {
+      expect(`${variant}: ${Identity.invalidRule(network(variant)) === undefined ? "kept" : "refused"}`).toBe(`${variant}: refused`);
+    }
+    expect(Identity.invalidRule(network(networkA, { jwks: { keys: [] } }))).toContain("from its registry");
+    // Any other issuer's rule is kept as given.
+    expect(Identity.invalidRule({ issuer: "https://issuer.example/n/a/", audience: "minekube", subject: "x", match: "exact", jwks: { keys: [] } })).toBeUndefined();
+  });
 
   it("knows a network's issuer by its path under the registry", () => {
     expect(isNetworkIssuer(networkA)).toBe(true);
