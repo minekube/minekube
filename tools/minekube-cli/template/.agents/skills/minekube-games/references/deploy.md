@@ -44,7 +44,7 @@ export default defineConfig({
 | `mk versions deploy <id> --target <name>` | Deploys an uploaded version; the 12-character id `mk` prints is enough. |
 | `mk deployments list` | What runs where, since when, by whom, and the version each ran before. |
 | `mk rollback [id] --target <name>` | Back to the version the target ran before (twice goes forward again), or to the one named. |
-| `mk undeploy [target]` | Ends the target's deployment; its servers keep what other deployments give them, the version stays. |
+| `mk undeploy [target]` | Ends the target's deployment; its servers keep what other deployments give them, the version stays. The deployment's history goes too: `mk rollback` then needs the version named. |
 
 - `--message` and `--tag` describe a version (100 and 25 characters); by default the last git commit's subject and its hash (12 characters, `-dirty` with uncommitted changes).
 - A version is named by the hash of its bundles: the same build is the same version. Client bundles are never uploaded.

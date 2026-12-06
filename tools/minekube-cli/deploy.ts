@@ -306,7 +306,7 @@ export const rollbackCommand = Command.make("rollback", {
   })
 ).pipe(Command.withDescription(
   "Point a target back at an earlier version: the one it ran before, or the one named. Every server its selector picks swaps it in, players connected. " +
-    "Rolling back twice goes forward again.",
+    "Rolling back twice goes forward again. After mk undeploy, which ends the target's history, name the version.",
 ));
 
 export const undeployCommand = Command.make("undeploy", { target: targetArgument, root: rootFlag, registry: registryFlag }, ({ target: name, root, registry }) =>
@@ -320,5 +320,6 @@ export const undeployCommand = Command.make("undeploy", { target: targetArgument
     );
   })
 ).pipe(Command.withDescription(
-  "End a target's deployment: the servers its selector picks stop its bundles, players connected, and keep what other deployments give them. The version stays, to deploy again.",
+  "End a target's deployment: the servers its selector picks stop its bundles, players connected, and keep what other deployments give them. The version stays, to deploy again, " +
+    "but the deployment's history goes with it: mk rollback then needs the version named.",
 ));

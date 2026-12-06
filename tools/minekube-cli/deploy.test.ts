@@ -154,6 +154,16 @@ describe("mk deploy and versions", () => {
         const undeployed = yield* mk("undeploy", "canary");
         expect(undeployed.code).toBe(0);
         expect(undeployed.output).toContain(`The version stays: mk versions deploy ${one} --target canary`);
+        // The deployment's history went with it: a rollback needs the version named.
+        const afterUndeploy = yield* mk("rollback", "--target", "canary");
+        expect(afterUndeploy.output).toContain("assigns nothing to that selector, so there is nothing to roll back");
+        const redeployed = yield* mk("versions", "deploy", two, "--target", "canary");
+        expect(redeployed.code).toBe(0);
+        const noHistory = yield* mk("rollback", "--target", "canary");
+        expect(noHistory.output).toContain(`That selector ran no revision before ${two}; name one`);
+        const named = yield* mk("rollback", one, "--target", "canary");
+        expect(named.output).toContain(`back to version ${one}`);
+        yield* mk("undeploy", "canary");
         const listed = yield* mk("deployments", "list");
         expect(listed.output).not.toContain("channel=canary");
         expect(listed.output).toContain("(target prod, launch)");

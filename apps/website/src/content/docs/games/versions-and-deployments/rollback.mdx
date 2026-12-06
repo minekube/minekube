@@ -36,6 +36,8 @@ mk undeploy canary
 
 `mk undeploy` ends the target's deployment. The servers its selector picked stop those bundles and keep what other deployments give them. The version stays in the network, to deploy again with `mk versions deploy`.
 
+The deployment's history goes with it. From then on, also once you deploy to the target again, `mk rollback` without a version has nothing before to go back to: name the version, as `mk undeploy` prints it.
+
 ## Related
 
 - [Deploy a version](/games/versions-and-deployments/deploy)
