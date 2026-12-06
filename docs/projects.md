@@ -63,7 +63,7 @@ Wie `@cloudflare/vite-plugin` und Wrangler teilen sich das Vite-Plugin und `mk` 
 
 Echtes HMR über den Module Runner von Vite in GraalJS ist ein späterer Schritt; der Aufbau verbaut ihn nicht.
 
-**Lokal ist Standard, entfernt ist Opt-in** (entschieden am 6. Dezember), wie bei Cloudflare, wo alles in Miniflare läuft und einzelne Bindings `remote: true` bekommen. `vite dev` und `mk dev` ohne weitere Angaben sprechen mit keiner Minekube-API: Dev-Server, Bots, Devtools und `mk server --network` mit lokaler Registry und lokalem Relay laufen auf Loopback. `dev: { join: "mein-netz" }` lässt den Dev-Server beim Start einem echten Netzwerk beitreten, mit Invite wie `mk server --join`: Freunde joinen den lokalen Stand, und jedes Speichern tauscht live. `registry` in der Konfiguration (Standard: die von Minekube, `MINEKUBE_REGISTRY` und `--registry` gehen vor) gilt für `dev.join` und `mk deploy`; Forks und Self-Hoster setzen ihre eigene.
+**Lokal ist Standard, entfernt ist Opt-in** (entschieden am 6. Dezember), wie bei Cloudflare, wo alles in Miniflare läuft und einzelne Bindings `remote: true` bekommen. `vite dev` und `mk dev` ohne weitere Angaben sprechen mit keiner Minekube-API: Dev-Server, Bots, Devtools und `mk server --network` mit lokaler Registry und lokalem Relay laufen auf Loopback. `dev: { join: "mein-netz" }` lässt den Dev-Server beim Start einem echten Netzwerk beitreten, mit Invite wie `mk server --join`: Freunde joinen den lokalen Stand, und jedes Speichern tauscht live. `registry` in der Konfiguration (Standard: die lokale, `MINEKUBE_REGISTRY` und `--registry` gehen vor) gilt für `dev.join` und `mk deploy`; Forks und Self-Hoster setzen ihre eigene.
 
 ### Mehrere Dev-Instanzen: Namen statt Ports
 
