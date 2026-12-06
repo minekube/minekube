@@ -48,7 +48,11 @@ fn same_origin(a: &Url, b: &Url) -> bool {
 /// A URL's host as one registry is known by: lower case, without a final dot, and loopback as one.
 fn host_of(url: &Url) -> Option<String> {
     let host = url.host_str()?.trim_end_matches('.').to_ascii_lowercase();
-    Some(if matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]") { "loopback".to_string() } else { host })
+    Some(if matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]") {
+        "loopback".to_string()
+    } else {
+        host
+    })
 }
 
 /// The labels a token carries, as the registry shows the instance (`view` in `apps/registry/src/Instances.ts`) but
