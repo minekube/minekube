@@ -4,6 +4,7 @@
  * `connect-wire` turns into Rust types with typify. See docs/connector.md.
  */
 import { Schema } from "effect";
+import { dual } from "effect/Function";
 import { Labels } from "./LabelSelector.ts";
 
 /** An instance's id: its public key (ed25519), 64 hex digits. */
@@ -246,7 +247,10 @@ export const wire = [Route, Peers, Instances, RelayInfo, ClaimRequest, Claimed, 
 export const proofHeaders = { id: "x-minekube-instance", at: "x-minekube-at", signature: "x-minekube-signature" } as const;
 
 /** What an instance signs, at most a minute old when the registry checks it. */
-export const proof = (id: string, at: number) => `minekube-registry/v1 ${id} ${at}`;
+export const proof: {
+  (at: number): (id: string) => string;
+  (id: string, at: number): string;
+} = dual(2, (id: string, at: number) => `minekube-registry/v1 ${id} ${at}`);
 
 // Accounts (docs/network.md, "Konten"): a Minecraft account is a Minekube account. A player proves it by joining
 // a Minekube login server in online mode, which Mojang checks; the server asks the registry for a one-time code

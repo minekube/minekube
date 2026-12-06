@@ -1,14 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Result, Schema } from "effect";
+import { Effect, Record, Result, Schema, String } from "effect";
 import * as LabelSelector from "../src/LabelSelector.ts";
 
 const parse = (text: string) => Effect.runSync(LabelSelector.parse(text));
 const failure = (text: string) => {
   const result = Effect.runSync(Effect.result(LabelSelector.parse(text)));
-  if (Result.isSuccess(result)) throw new Error(`"${text}" parsed as ${JSON.stringify(result.success)}`);
+  if (Result.isSuccess(result)) throw new Error(`"${text}" parsed as ${LabelSelector.format(result.success)}`);
   return result.failure.message;
 };
-const selects = (text: string, labels: Record<string, string>) => LabelSelector.matches(parse(text))(labels);
+const selects = (text: string, labels: LabelSelector.Labels) => LabelSelector.matches(parse(text))(labels);
 
 // The examples from https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/
 describe("the Kubernetes examples", () => {
@@ -80,7 +80,7 @@ test("invalid selectors are rejected with a reason", () => {
   expect(failure("stage=a,stage=b")).toContain("cannot equal two values");
   expect(failure("-stage=lobby")).toContain("not a valid label key");
   expect(failure("Bad_Prefix/stage")).toContain("invalid prefix");
-  expect(failure(`stage=${"x".repeat(64)}`)).toContain("not a valid label value");
+  expect(failure(`stage=${String.repeat("x", 64)}`)).toContain("not a valid label value");
   expect(failure("stage=lob by")).toContain('expected ","');
 });
 
@@ -92,14 +92,21 @@ test("keys that name what every object has are labels like any other", () => {
     expect(selects(`${key}=a`, { [key]: "a" })).toBe(true);
     expect(selects(`${key} notin (a)`, {})).toBe(true);
   }
-  const proto = LabelSelector.matches({ matchLabels: JSON.parse('{"__proto__": "a"}') });
+  // A computed `__proto__` is an own key, as JSON.parse makes it, not the prototype.
+  const own = () => ({ ["__proto__"]: "a" });
+  expect(Record.has(own(), "__proto__")).toBe(true);
+  const proto = LabelSelector.matches({ matchLabels: own() });
   expect(proto({})).toBe(false);
-  expect(proto(JSON.parse('{"__proto__": "a"}'))).toBe(true);
+  expect(proto(own())).toBe(true);
 });
 
-test("the text form as a schema, as `?selector=…` carries it", () => {
-  const decode = Schema.decodeUnknownSync(LabelSelector.FromString);
-  expect(decode("stage=lobby,game in (a,b)")).toEqual(parse("stage=lobby,game in (a,b)"));
-  expect(() => decode("a in")).toThrow('expected "(" after "in"');
-  expect(Schema.encodeSync(LabelSelector.FromString)(parse("stage=lobby,!draining"))).toBe("stage=lobby,!draining");
-});
+test("the text form as a schema, as `?selector=…` carries it", () =>
+  Effect.runPromise(Effect.gen(function* () {
+    const decode = Schema.decodeUnknownEffect(LabelSelector.FromString);
+    const decoded = yield* decode("stage=lobby,game in (a,b)");
+    expect(decoded).toEqual(parse("stage=lobby,game in (a,b)"));
+    const refused = yield* Effect.flip(decode("a in"));
+    expect(refused.message).toContain('expected "(" after "in"');
+    const encoded = yield* Schema.encodeEffect(LabelSelector.FromString)(parse("stage=lobby,!draining"));
+    expect(encoded).toBe("stage=lobby,!draining");
+  })));

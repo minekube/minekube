@@ -23,6 +23,7 @@ export interface ListenOptions {
  * Handles `event` while the surrounding Scope is open. The handler runs on the runtime's thread while
  * Velocity waits for it, so it can change the event's result.
  */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- an SDK constructor from an event name and a handler, as @minekube/games has it; no subject to pipe.
 export const on = <K extends EventName, E, R>(
   event: K,
   handler: (event: JavaEvents[K]) => Effect.Effect<void, E, R>,
@@ -30,7 +31,8 @@ export const on = <K extends EventName, E, R>(
 ): Effect.Effect<void, never, Velocity | Scope.Scope | R> =>
   Effect.gen(function* () {
     const { host } = yield* Velocity;
-    const run = Effect.runSyncWith(yield* Effect.context<R>());
+    const context = yield* Effect.context<R>();
+    const run = Effect.runSyncWith(context);
     yield* Effect.acquireRelease(
       Effect.sync(() => host.listen(event, options.order ?? "NORMAL", (value) => run(handler(value).pipe(Effect.orDie)))),
       (subscription) => Effect.sync(() => subscription.close()),
@@ -53,6 +55,7 @@ export interface EventOptions<E> extends ListenOptions {
  * declared with; `undefined` ignores the event. The message's `update`, and the Commands it issues up
  * to their first wait, run before Velocity continues.
  */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- an SDK constructor from an event class and its message, as @minekube/games has it; no subject to pipe.
 export const event = <K extends EventName, Msg>(
   eventClass: K,
   toMessage: (event: JavaEvents[K]) => Msg | undefined,
@@ -95,6 +98,7 @@ export interface CommandOptions {
  * `CommandContext`, whose `getSource()` is the player or the console; `undefined` ignores the run. The
  * command exists while the subscription does and is gone when the revision stops.
  */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- an SDK constructor from a command name and its message, as @minekube/games has it; no subject to pipe.
 export const command = <Msg>(
   name: string,
   toMessage: (context: CommandContext) => Msg | undefined,
@@ -121,6 +125,7 @@ export const command = <Msg>(
  * Registers `command` under `meta` while the surrounding Scope is open: any kind Velocity has
  * (`BrigadierCommand`, `SimpleCommand`, `RawCommand`), with its callbacks on the runtime's thread.
  */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- registers Velocity's command and its meta, a pair of Java objects; no subject to pipe.
 export const register = (
   meta: com.velocitypowered.api.command.CommandMeta,
   command: com.velocitypowered.api.command.Command,
@@ -169,6 +174,7 @@ export interface Elements extends View.Elements {
 export const vocabulary: View.Vocabulary<Elements> = { name: "Network", tags: {} };
 
 /** `Html.component` for a proxy: finish a `Component.define(...).logic(...)` with Velocity subscriptions. */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- effect/ui's Component.Define, whose signature effect/ui owns.
 export const component: Component.Define<Elements> = Component.withElements(vocabulary);
 
 /**
@@ -176,6 +182,7 @@ export const component: Component.Define<Elements> = Component.withElements(voca
  * `plugins/minekube-network/recordings/<bundle>`. Runs until the revision stops. A bundle that fails
  * starts over from `init` and the failure is reported, as games do.
  */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- mounts an effect/ui component with its props, as @minekube/games' mount does; the bundle's entry.
 export const mount = <Props, Events, R>(
   root: Component.Mountable<Props, Events, R>,
   props: Props,

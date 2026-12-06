@@ -44,11 +44,11 @@ import {
 } from "./Registry.ts";
 
 /** Sent as the reason alone, in plain text. */
-const asText = <Self extends { readonly reason: string }>(error: Schema.Codec<Self, unknown> & (new(props: { readonly reason: string }) => Self)) =>
+const asText = <Self extends { readonly reason: string }>(error: Schema.Codec<Self, unknown> & { readonly make: (props: { readonly reason: string }) => Self }) =>
   Schema.String.pipe(
     Schema.decodeTo(
       Schema.toType(error),
-      SchemaTransformation.transform({ decode: (reason) => new error({ reason }), encode: (refusal: Self) => refusal.reason }),
+      SchemaTransformation.transform({ decode: (reason) => error.make({ reason }), encode: (refusal: Self) => refusal.reason }),
     ),
     HttpApiSchema.asText(),
   );
