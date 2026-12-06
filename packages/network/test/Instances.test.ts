@@ -114,6 +114,7 @@ describe("records", () => {
       name: "bedwars-1",
       generation: 2,
       resourceVersion: 17,
+      revision: 12,
       spec,
       labels: { game: "bedwars" },
       desired: "Running",
@@ -131,7 +132,7 @@ describe("records", () => {
   test("requests travel as JSON unchanged", () => {
     const ensure: EnsureRequest = { spec, labels: { "minekube.com/entry": "true" }, initially: "Stopped", wake: "manual" };
     expect(roundTrip(EnsureRequest, ensure)).toEqual(ensure);
-    const change: Change = { desired: "Stopped", labels: {}, spec, wake: "onRoute", force: true, ifResourceVersion: 9 };
+    const change: Change = { desired: "Stopped", labels: {}, spec, wake: "onRoute", force: true, ifRevision: 9 };
     expect(roundTrip(Change, change)).toEqual(change);
     expect(roundTrip(Change, {})).toEqual({});
   });
@@ -204,7 +205,7 @@ describe("the instances API", () => {
       const params = (ref: string) => ({ params: { network: "my-game", ref } });
       const refusals = yield* Effect.all([
         refusal(instances.set({ ...params("busy"), payload: { desired: "Stopped" } })),
-        refusal(instances.set({ ...params("main"), payload: { ifResourceVersion: 1 } })),
+        refusal(instances.set({ ...params("main"), payload: { ifRevision: 1 } })),
         refusal(instances.ensure({ ...params("full"), payload: { spec } })),
         refusal(instances.ensure({ ...params("old"), payload: { spec } })),
         refusal(instances.ensure({ ...params("main"), payload: { spec } })),

@@ -46,7 +46,13 @@ export interface Token {
 export interface Slot {
   readonly name: string;
   readonly generation: number;
+  /** The network's counter at the slot's last change of any kind, status included: the long-polls' cursor. */
   readonly resourceVersion: number;
+  /**
+   * The network's counter at the last change of what `set` changes (spec, desired state, labels, wake) or a delete:
+   * for compare-and-set (`Change.ifRevision`), which status that moves on its own never breaks.
+   */
+  readonly revision: number;
   readonly spec: Spec;
   readonly labels: LabelSelector.Labels;
   /** `Gone` once deleted, until its host saw it gone: then the slot becomes a `Tombstone`. */
@@ -318,6 +324,7 @@ export const ensure: {
     name,
     generation: (before?.generation ?? 0) + 1,
     resourceVersion: version,
+    revision: version,
     spec: request.spec,
     labels: request.labels ?? {},
     desired: request.initially ?? "Running",
@@ -375,8 +382,8 @@ export const set: {
 } = dual(4, (stored: Stored | undefined, change: Change, member: Instance | undefined, { now, version, hosting, usage }: Conditions): Updated => {
   if (!present(stored)) return refuse("NotFound", "No such instance");
   const slot = stored;
-  if (change.ifResourceVersion !== undefined && change.ifResourceVersion !== slot.resourceVersion) {
-    return refuse("Conflict", `The instance ${slot.name} is at resource version ${slot.resourceVersion}, not ${change.ifResourceVersion}`);
+  if (change.ifRevision !== undefined && change.ifRevision !== slot.revision) {
+    return refuse("Conflict", `The instance ${slot.name} is at revision ${slot.revision}, not ${change.ifRevision}`);
   }
   const spec = change.spec === undefined || sameSpec(change.spec, slot.spec) ? undefined : change.spec;
   const desired = change.desired ?? slot.desired;
@@ -408,6 +415,7 @@ export const set: {
     desired,
     wake,
     resourceVersion: version,
+    revision: version,
     since: restarts ? now : slot.since,
   };
   const relabel = retired === undefined && next.member !== undefined && !sameLabels(labels, slot.labels) ? next.member : undefined;
@@ -440,7 +448,7 @@ export const remove: {
   const retired = retire(stored);
   return {
     _tag: "Removed",
-    slot: { ...withoutReady(unbound(stored)), desired: "Gone", resourceVersion: at.version, since: at.now },
+    slot: { ...withoutReady(unbound(stored)), desired: "Gone", resourceVersion: at.version, revision: at.version, since: at.now },
     changed: true,
     ...(retired === undefined ? {} : { retired }),
   };
@@ -657,6 +665,20 @@ export const shown: {
 });
 
 /**
+ * `shown` onto the slot as stored now (`current`), for a slot a read found as `read` and showed as `view`: only how it
+ * was shown, its `resourceVersion` and `readyAt` change, and only while the slot is as that read found it. A change
+ * committed in between (a `set`, a delete, a new key) leaves it alone: the next read shows it as it is then. So a
+ * read never writes back what it read over a change.
+ */
+export const shownSince: {
+  (read: Slot, phased: Phased, view: number, at: At): (current: Stored | undefined) => Slot | undefined;
+  (current: Stored | undefined, read: Slot, phased: Phased, view: number, at: At): Slot | undefined;
+} = dual(5, (current: Stored | undefined, read: Slot, phased: Phased, view: number, at: At): Slot | undefined => {
+  if (!live(current) || current.resourceVersion !== read.resourceVersion) return undefined;
+  return shown(current, phased, view, at);
+});
+
+/**
  * When the phase of the slot may change by time alone, as nothing else happens: it fails for not joining
  * (`NeverJoined`), or its host is lost (`HostLost`). `undefined` when no such time lies ahead. A long-poll looks
  * again then, as no write wakes it.
@@ -683,6 +705,7 @@ export const view: {
   name: slot.name,
   generation: slot.generation,
   resourceVersion: slot.resourceVersion,
+  revision: slot.revision,
   spec: slot.spec,
   labels: slot.labels,
   // A deleted one shows stopped while it terminates: its phase says the rest.

@@ -49,7 +49,7 @@ Es gibt keine Vorlagen in der Konfiguration, kein `allocate`, kein `warm`, kein 
   - `Stopped` heißt: Volume, Schlüssel und Mitgliedschaft bleiben, nur die Rechenzeit endet. Das kann jeder Host.
   - Ein Snapshot des Speichers ist später eine optionale Fähigkeit.
 - **`ensure` legt an oder gibt zurück.** Bei gleicher Spec kommt die bestehende zurück, bei anderer ein `Conflict`. Der Anfangszustand (`initially`) gilt nur beim Anlegen, also weckt oder stoppt ein zweites `ensure` nie etwas.
-- **`set` ändert, mit Vergleich der Version** (`ifResourceVersion`):
+- **`set` ändert, mit Vergleich der Revision** (`ifRevision`): `revision` bewegt sich nur, wenn sich ändert, was `set` ändert (Spec, Soll-Zustand, Labels, `wake`) oder die Instanz gelöscht wird; `resourceVersion` bewegt sich auch mit dem Status und ist der Cursor der Long-Polls:
   - Zustand und Labels;
   - eine neue Spec ist eine neue Generation, der Host ersetzt die Instanz, Volumes bleiben;
   - Stoppen oder Ersetzen mit Spielern online ist `Occupied`, außer mit `force`.
@@ -218,7 +218,7 @@ Messen:
 - **Agones** (Apache 2.0, CNCF, v1.62):
   - warme Fleets und schnelle Allocation für Sessions; `portPolicy: None` passt zu Servern ohne Eingang;
   - Zustände mit Heartbeat;
-  - Allocation ist ein Vergleichen-und-Setzen auf Labels, bei uns `list` und `set` mit `ifResourceVersion` als Code;
+  - Allocation ist ein Vergleichen-und-Setzen auf Labels, bei uns `list` und `set` mit `ifRevision` als Code;
   - nur Kubernetes, kein Warten beim Join, kein Suspend, keine persistenten Welten in Fleets, viel Betrieb. Später ein Host, wenn Cloud Games große Fleets für Minispiele hat.
 - **Agent Substrate** (Apache 2.0, CNCF, 1.0): Akteure auf einem Pool, Suspend und Resume, Umzug, Placement per Labels, ein Gateway hält Verbindungen.
   - Für ruhende Agenten gebaut: nur HTTP hinein, kein UDP hinaus, kein geteilter Speicher, schwer zu betreiben.

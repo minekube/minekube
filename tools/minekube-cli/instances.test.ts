@@ -221,9 +221,9 @@ describe("managed instances", () => {
       // A long-poll answers once the instance changes.
       const waiting = yield* Effect.forkScoped(admin.instances.get({ ...at("main"), query: { after: created.resourceVersion, wait: 20 } }));
       yield* Effect.sleep("300 millis");
-      const stale = yield* Effect.flip(admin.instances.set({ ...at("main"), payload: { desired: "Stopped", ifResourceVersion: created.resourceVersion - 1 } }));
+      const stale = yield* Effect.flip(admin.instances.set({ ...at("main"), payload: { desired: "Stopped", ifRevision: created.revision - 1 } }));
       expect(stale._tag).toBe("Conflict");
-      const stopped = yield* admin.instances.set({ ...at("main"), payload: { desired: "Stopped", ifResourceVersion: created.resourceVersion } });
+      const stopped = yield* admin.instances.set({ ...at("main"), payload: { desired: "Stopped", ifRevision: created.revision } });
       expect([stopped.desired, stopped.resourceVersion > created.resourceVersion]).toEqual(["Stopped", true]);
       const woken = yield* Fiber.join(waiting);
       expect(woken._tag === "Managed" ? woken.resourceVersion : undefined).toBe(stopped.resourceVersion);
@@ -326,6 +326,10 @@ describe("managed instances", () => {
       const answered = (yield* Clock.currentTimeMillis) - asked;
       expect(failing._tag === "Managed" ? [failing.phase, failing.reason, failing.resourceVersion > created.resourceVersion] : []).toEqual(["Failed", "NeverJoined", true]);
       expect(answered).toBeLessThan(15_000);
+      // Its status moved its resourceVersion, not its revision: a set by the revision it was created at still applies.
+      expect(failing._tag === "Managed" ? failing.revision : 0).toBe(created.revision);
+      const relabeled = yield* admin.instances.set({ params: { network: alpha, ref: "late" }, payload: { labels: { tier: "b" }, ifRevision: created.revision } });
+      expect(relabeled.revision).toBeGreaterThan(failing._tag === "Managed" ? failing.resourceVersion : 0);
 
       // A server joins by itself, not ready yet: a list watching for a label it does not show yet hears it say it.
       const hub = yield* instance(api);
@@ -357,9 +361,9 @@ describe("managed instances", () => {
       yield* channel.say(helloOf({ stage: "game" }, true));
       const left = yield* Fiber.join(leaving);
       expect([left.instances, (yield* Clock.currentTimeMillis) - movedAt < 5_000]).toEqual([[], true]);
-      // The failed instance shows as it did: nothing stamped it again.
+      // The failed instance shows as its relabel left it: nothing stamped it again.
       const late = yield* admin.instances.get({ params: { network: alpha, ref: "late" }, query: {} });
-      expect(late._tag === "Managed" && failing._tag === "Managed" ? late.resourceVersion : undefined).toBe(failing._tag === "Managed" ? failing.resourceVersion : 0);
+      expect(late._tag === "Managed" ? late.resourceVersion : undefined).toBe(relabeled.resourceVersion);
     })), 120_000);
 
   test("a host hears of nothing it was not granted, and its socket closes when the grant goes", () =>

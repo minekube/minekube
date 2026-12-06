@@ -51,7 +51,7 @@ const observed = (slot: Managed.Slot, state: Observed["state"], reason?: Observe
 describe("ensure", () => {
   test("creates a running instance at the first generation, on the network's host", () => {
     const slot = created("main", { spec }, 1_000);
-    expect(slot).toEqual({ name: "main", generation: 1, resourceVersion: 1_000, spec, labels: {}, desired: "Running", wake: "onRoute", host, since: 1_000 });
+    expect(slot).toEqual({ name: "main", generation: 1, resourceVersion: 1_000, revision: 1_000, spec, labels: {}, desired: "Running", wake: "onRoute", host, since: 1_000 });
   });
 
   test("creates a stopped one with initially, and takes labels and wake", () => {
@@ -187,11 +187,18 @@ describe("set", () => {
     expect(removed._tag === "Removed" ? change(removed.slot, { desired: "Stopped" })._tag : "").toBe("NotFound");
   });
 
-  test("compares and sets by resource version", () => {
+  test("compares and sets by revision, which status that moves the resource version leaves as it is", () => {
     const slot = created("main", { spec }, 1_000);
-    expect(change(slot, { labels: { a: "b" }, ifResourceVersion: 999 })._tag).toBe("Conflict");
-    const set = change(slot, { labels: { a: "b" }, ifResourceVersion: 1_000 });
-    expect(set._tag === "Set" ? [set.changed, set.slot.resourceVersion, set.slot.labels] : []).toEqual([true, 2_000, { a: "b" }]);
+    // Shown again with another member and phase: a new resource version, the same revision.
+    const busy = Managed.shown(bound(slot), { phase: "Joined" }, 7, at(1_500));
+    if (busy === undefined) throw new Error("not shown");
+    expect([busy.resourceVersion, busy.revision]).toEqual([1_500, 1_000]);
+    expect(change(busy, { labels: { a: "b" }, ifRevision: 1_500 })._tag).toBe("Conflict");
+    const set = change(busy, { labels: { a: "b" }, ifRevision: 1_000 });
+    expect(set._tag === "Set" ? [set.changed, set.slot.resourceVersion, set.slot.revision, set.slot.labels] : []).toEqual([true, 2_000, 2_000, { a: "b" }]);
+    // A delete moves it too.
+    const removed = Managed.remove(busy, undefined, at(3_000));
+    expect(removed._tag === "Removed" ? removed.slot.revision : 0).toBe(3_000);
   });
 
   test("changes nothing, not even the resource version, when nothing differs", () => {
@@ -561,6 +568,7 @@ describe("views", () => {
       name: "main",
       generation: 1,
       resourceVersion: 1_000,
+      revision: 1_000,
       spec: kind,
       labels: { a: "b" },
       desired: "Running",
@@ -689,6 +697,24 @@ describe("hostSeen", () => {
     // Never connected, or not granted: nothing to say, so nothing is lost for it.
     expect(Managed.hostSeen({ grant }, false, 5_000)).toBeUndefined();
     expect(Managed.hostSeen(undefined, false, 5_000)).toBeUndefined();
+  });
+});
+
+describe("shownSince", () => {
+  test("a read stamps only how it showed the slot, and nothing when a set came between the read and the stamp", () => {
+    const read = bound(created("main", { spec }, 1_000));
+    const ready: Managed.Phased = { phase: "Ready" };
+    // A set to Stopped commits between the read, which showed it Ready, and the stamp.
+    const stopped = Managed.set(read, { desired: "Stopped", force: true }, undefined, conditions(2_000));
+    if (stopped._tag !== "Set") throw new Error(stopped._tag);
+    expect(Managed.shownSince(stopped.slot, read, ready, 9, at(3_000))).toBeUndefined();
+    // Deleted meanwhile, or gone: nothing either.
+    expect(Managed.shownSince({ name: "main", gone: true, generation: 1, resourceVersion: 2_500 }, read, ready, 9, at(3_000))).toBeUndefined();
+    // Unchanged: how it was shown, a new resource version and readyAt, and the slot as stored otherwise, its input kept apart.
+    const stored = { ...read, spec: { ...read.spec } };
+    const stamped = Managed.shownSince(stored, read, ready, 9, at(3_000));
+    expect(stamped).toEqual({ ...stored, shown: 9, resourceVersion: 3_000, readyAt: 3_000 });
+    expect(stamped?.revision).toBe(read.revision);
   });
 });
 

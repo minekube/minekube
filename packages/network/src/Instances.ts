@@ -113,8 +113,16 @@ export const Managed = Schema.TaggedStruct("Managed", {
   name: InstanceName,
   /** Grows with each new spec, and on a create after a delete. */
   generation: Schema.Int,
-  /** The network's counter at the last change, for compare-and-set (`Change.ifResourceVersion`) and long-polls. */
+  /**
+   * The network's counter at the last change of anything it shows, its phase and member included: the cursor of
+   * long-polls (`after`).
+   */
   resourceVersion: Schema.Int,
+  /**
+   * The network's counter at the last change of what `set` changes (spec, desired state, labels, wake) or its delete,
+   * never of its status: for compare-and-set (`Change.ifRevision`).
+   */
+  revision: Schema.Int,
   spec: Spec,
   labels: Labels,
   desired: Desired,
@@ -173,8 +181,8 @@ export const Change = Schema.Struct({
   wake: Schema.optionalKey(Wake),
   /** Stop or replace even with players online. */
   force: Schema.optionalKey(Schema.Boolean),
-  /** Only if the instance is still at this `resourceVersion`, else `Conflict`. */
-  ifResourceVersion: Schema.optionalKey(Schema.Int),
+  /** Only if the instance is still at this `revision`, else `Conflict`: status that moves meanwhile does not matter. */
+  ifRevision: Schema.optionalKey(Schema.Int),
 }).annotate({ identifier: "Change" });
 export type Change = typeof Change.Type;
 
