@@ -84,7 +84,7 @@ mk dev .
 | `mk deploy [target]` | Builds, uploads `dist/` as a version, deploys it to the target | `wrangler deploy` |
 | `mk versions upload` | Builds and uploads without deploying | `wrangler versions upload` |
 | `mk versions deploy <id> --target <name>` | Deploys an uploaded version | `wrangler versions deploy` |
-| `mk versions list` | The versions, newest first, and where each runs | `wrangler versions list` |
+| `mk versions list` | The 50 newest versions, and where each runs | `wrangler versions list` |
 | `mk deployments list` | What runs where, since when, by whom | `wrangler deployments list` |
 | `mk rollback [id] --target <name>` | Back to the version before, or the one named | `wrangler rollback` |
 | `mk undeploy [target]` | Ends the target's deployment; the version stays | |

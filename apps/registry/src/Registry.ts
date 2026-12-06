@@ -313,6 +313,26 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         yield* send(socket, { _tag: "Bundles", bundles: Revisions.desired(current.assignments, current.revisions, labels, stored.platform) });
       });
 
+      /**
+       * Assigns `revision` to `selector`, in place of the selector's previous one, which the assignment remembers, and
+       * tells every connected instance what it runs now. A revision stored before keeps how it was described.
+       */
+      const publish = Effect.fn(function* (revision: Revision, selector: string, by: string) {
+        const kept = (yield* storage.get<Revision>(`revision:${revision.id}`)) ?? revision;
+        const before = yield* storage.get<Assignment>(`assignment:${selector}`);
+        const now = yield* Clock.currentTimeMillis;
+        yield* storage.put({
+          [`revision:${revision.id}`]: kept,
+          [`assignment:${selector}`]: Revisions.assign(before, { selector, revision: revision.id, at: now, by }),
+        });
+        const current = yield* assigned;
+        for (const socket of yield* state.getWebSockets()) yield* offer(socket, current);
+        return kept;
+      });
+
+      /** The revision whose id is or starts with `ref`: the keys are sorted, so two of them say whether it is the only one. */
+      const find = (ref: string) => Effect.map(storage.list<Revision>({ prefix: `revision:${ref}`, limit: 2 }), (matching) => Revisions.lookup([...matching.values()]));
+
       const received = Effect.fn(function* (socket: Cloudflare.WebSocket, text: string) {
         const id = socket.deserializeAttachment<string>();
         if (id === null) return;
@@ -408,18 +428,26 @@ export class Network extends Cloudflare.DurableObject<Network>()(
          * remembers for a rollback, and tells every connected instance what it runs now. A revision stored before keeps
          * when it was made, by whom and how it was described.
          */
-        publish: (revision: Revision, selector: string, by: string) =>
+        publish: (revision: Revision, selector: string, by: string) => publish(revision, selector, by),
+
+        /**
+         * Points `selector` (normalized) back at an earlier revision: the one named by `ref` (`find`), else the one its
+         * assignment ran before. Reads and assigns in one call, so a deployment at the same time comes before or after
+         * it, never in between. New: the Worker calls it one deploy later (`apps/registry/AGENTS.md`).
+         */
+        rollback: (selector: string, by: string, ref?: string) =>
           Effect.gen(function* () {
-            const kept = (yield* storage.get<Revision>(`revision:${revision.id}`)) ?? revision;
-            const before = yield* storage.get<Assignment>(`assignment:${selector}`);
-            const now = yield* Clock.currentTimeMillis;
-            yield* storage.put({
-              [`revision:${revision.id}`]: kept,
-              [`assignment:${selector}`]: Revisions.assign(before, { selector, revision: revision.id, at: now, by }),
-            });
-            const current = yield* assigned;
-            for (const socket of yield* state.getWebSockets()) yield* offer(socket, current);
-            return kept;
+            if (ref !== undefined) {
+              const named = yield* find(ref);
+              if (named._tag !== "Found") return named;
+              return { _tag: "Found", revision: yield* publish(named.revision, selector, by) } satisfies Revisions.Rollback;
+            }
+            const current = yield* storage.get<Assignment>(`assignment:${selector}`);
+            if (current === undefined) return { _tag: "Unassigned" } satisfies Revisions.Rollback;
+            if (current.previous === undefined) return { _tag: "NoPrevious", running: current.revision } satisfies Revisions.Rollback;
+            const before = yield* storage.get<Revision>(`revision:${current.previous}`);
+            if (before === undefined) return { _tag: "Missing" } satisfies Revisions.Rollback;
+            return { _tag: "Found", revision: yield* publish(before, selector, by) } satisfies Revisions.Rollback;
           }),
 
         /**
@@ -448,8 +476,11 @@ export class Network extends Cloudflare.DurableObject<Network>()(
             return assignment;
           }),
 
-        /** A revision of the network, to assign again. */
-        revision: (id: string) => storage.get<Revision>(`revision:${id}`),
+        /**
+         * The revision `ref` names among all of the network's: its id, or the start of one. New: the Worker calls it one
+         * deploy later (`apps/registry/AGENTS.md`).
+         */
+        find: (ref: string) => find(ref),
 
         /** What runs where, and the latest revisions, newest first. */
         revisions: () =>
@@ -900,21 +931,17 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
         Effect.mapBoth({ onSuccess: LabelSelector.format, onFailure: (error) => BadRequest.make({ reason: `Invalid selector: ${error.message}` }) }),
       );
 
-    /** The revision of `network` that `ref` names: its whole id, or the start of one of the latest revisions' ids. */
-    const resolveRevision = Effect.fn(function* (network: string, ref: string) {
-      const stub = networks.getByName(network);
-      if (ref.length === 64) {
-        const revision = yield* stub.revision(ref);
-        if (revision === undefined) return yield* NotFound.make({ reason: `${network} has no revision ${ref}` });
-        return revision;
+    /** The revision a lookup in `network` found for `ref`, or why there is none. */
+    const found = (network: string, ref: string, lookup: Revisions.Lookup): Effect.Effect<Revision, NotFound | BadRequest> => {
+      switch (lookup._tag) {
+        case "Found":
+          return Effect.succeed(lookup.revision);
+        case "Missing":
+          return Effect.fail(NotFound.make({ reason: `${network} has no revision ${ref}` }));
+        case "Ambiguous":
+          return Effect.fail(BadRequest.make({ reason: `More than one revision of ${network} starts with ${ref}, such as ${Array.join(lookup.ids, " and ")}; name more of it` }));
       }
-      const { revisions } = yield* stub.revisions();
-      const matching = Array.filter(revisions, (revision) => String.startsWith(revision.id, ref));
-      const [only, ...others] = matching;
-      if (only === undefined) return yield* NotFound.make({ reason: `${network} has no recent revision ${ref}; name an older one by its whole id` });
-      if (others.length > 0) return yield* BadRequest.make({ reason: `More than one revision of ${network} starts with ${ref}; name more of it` });
-      return only;
-    });
+    };
 
     const admin = HttpApiBuilder.group(RegistryApi, "admin", (handlers) =>
       handlers
@@ -958,9 +985,11 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
             const by = manager._tag === "Admin" ? "admin" : manager.player.name;
             const selector = payload.selector === undefined ? undefined : yield* normalized(payload.selector);
             const network = networks.getByName(payload.network);
-            if (payload.revision !== undefined) {
-              if (selector === undefined) return yield* BadRequest.make({ reason: `Name the selector to assign revision ${payload.revision} to` });
-              const revision = yield* resolveRevision(payload.network, payload.revision);
+            const ref = payload.revision;
+            if (ref !== undefined) {
+              if (selector === undefined) return yield* BadRequest.make({ reason: `Name the selector to assign revision ${ref} to` });
+              const lookup = yield* network.find(ref);
+              const revision = yield* found(payload.network, ref, lookup);
               return yield* network.publish(revision, selector, by);
             }
             const description = { ...(payload.message === undefined ? {} : { message: payload.message }), ...(payload.tag === undefined ? {} : { tag: payload.tag }) };
@@ -973,18 +1002,19 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
             const manager = yield* manage(payload.network);
             const by = manager._tag === "Admin" ? "admin" : manager.player.name;
             const selector = yield* normalized(payload.selector);
-            const network = networks.getByName(payload.network);
-            if (payload.revision !== undefined) {
-              const named = yield* resolveRevision(payload.network, payload.revision);
-              return yield* network.publish(named, selector, by);
+            const result = yield* networks.getByName(payload.network).rollback(selector, by, payload.revision);
+            switch (result._tag) {
+              case "Found":
+                return result.revision;
+              case "Unassigned":
+                return yield* NotFound.make({ reason: `${payload.network} assigns nothing to that selector, so there is nothing to roll back` });
+              case "NoPrevious":
+                return yield* NotFound.make({ reason: `That selector ran no revision before ${String.slice(result.running, 0, 12)}; name one` });
+              case "Missing":
+              case "Ambiguous":
+                if (payload.revision === undefined) return yield* NotFound.make({ reason: `${payload.network} no longer has the revision that selector ran before; name one` });
+                return yield* found(payload.network, payload.revision, result);
             }
-            const { assignments } = yield* network.revisions();
-            const current = Array.findFirst(assignments, (assignment) => assignment.selector === selector);
-            if (Option.isNone(current)) return yield* NotFound.make({ reason: `${payload.network} assigns nothing to that selector, so there is nothing to roll back` });
-            const { previous, revision: running } = current.value;
-            if (previous === undefined) return yield* NotFound.make({ reason: `That selector ran no revision before ${String.slice(running, 0, 12)}; name one` });
-            const before = yield* resolveRevision(payload.network, previous);
-            return yield* network.publish(before, selector, by);
           }))
         .handle("invite", ({ payload }) =>
           Effect.gen(function* () {

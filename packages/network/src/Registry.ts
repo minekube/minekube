@@ -315,14 +315,15 @@ export type BundleSource = typeof BundleSource.Type;
 export const VersionMessage = Schema.String.check(Schema.isMaxLength(100)).annotate({ identifier: "VersionMessage" });
 export const VersionTag = Schema.String.check(Schema.isMaxLength(25)).annotate({ identifier: "VersionTag" });
 
+/** A revision by its id, or the id's start as `mk` prints it (12 characters or more), among all of the network's. */
+export const RevisionRef = Schema.String.check(Schema.isPattern(/^[0-9a-f]{12,64}$/u)).annotate({ identifier: "RevisionRef" });
+
 /**
  * `POST /v1/revisions`: new bundles (`mk deploy`, `mk versions upload`), or an earlier revision again (`mk versions
  * deploy`, `mk rollback`). With a selector, the instances of `network` it picks run the revision from then on, in
  * place of the selector's previous one; other selectors keep theirs. Without one, new bundles are only stored, to
  * assign later.
  */
-/** A revision by its id, or the id's start as `mk` prints it (12 characters or more), among the latest revisions. */
-export const RevisionRef = Schema.String.check(Schema.isPattern(/^[0-9a-f]{12,64}$/u)).annotate({ identifier: "RevisionRef" });
 
 export const PublishRequest = Schema.Struct({
   network: NetworkName,

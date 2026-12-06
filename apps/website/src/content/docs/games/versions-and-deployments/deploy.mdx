@@ -57,7 +57,7 @@ mk versions upload
 mk versions deploy 536a8f9a9253 --target prod
 ```
 
-`mk versions upload` builds and uploads a version without deploying it. `mk versions deploy` deploys a version uploaded before to a target. The id as `mk versions list` prints it is enough.
+`mk versions upload` builds and uploads a version without deploying it. `mk versions deploy` deploys a version uploaded before to a target. The id as `mk versions list` prints it is enough, or more of it (`mk versions list --full`) should two versions share those 12 characters.
 
 ## Watch it arrive
 
@@ -68,7 +68,7 @@ mk versions list
 mk deployments list
 ```
 
-`mk versions list` shows the network's versions, newest first, with the selectors that run each. `mk deployments list` shows what runs where, since when and by whom, and which of your targets each deployment belongs to.
+`mk versions list` shows the network's 50 newest versions with the selectors that run each. `mk deployments list` shows what runs where, since when and by whom, and which of your targets each deployment belongs to.
 
 ## What goes up
 

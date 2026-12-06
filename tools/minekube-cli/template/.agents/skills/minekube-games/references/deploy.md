@@ -40,7 +40,7 @@ export default defineConfig({
 | `mk build .` | `vite build`: `dist/<name>.js` per bundle and `dist/minekube.json` with each bundle's platform and SHA-256. |
 | `mk deploy [target]` | Builds, uploads what `dist/` holds as a version, and deploys it to the target (not needed with one target). |
 | `mk versions upload` | Builds and uploads a version without deploying it. |
-| `mk versions list` | The versions of the targets' networks, newest first, and the selectors that run each. |
+| `mk versions list` | The 50 newest versions of the targets' networks and the selectors that run each; `--full` prints whole ids. |
 | `mk versions deploy <id> --target <name>` | Deploys an uploaded version; the 12-character id `mk` prints is enough. |
 | `mk deployments list` | What runs where, since when, by whom, and the version each ran before. |
 | `mk rollback [id] --target <name>` | Back to the version the target ran before (twice goes forward again), or to the one named. |

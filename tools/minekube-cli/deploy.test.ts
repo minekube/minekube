@@ -4,15 +4,16 @@
  */
 import { BunServices } from "@effect/platform-bun";
 import { describe, expect, test } from "bun:test";
-import { ConfigProvider, Effect, FileSystem, Layer, Option, Path, Stream, String } from "effect";
+import { Array, ConfigProvider, Effect, FileSystem, Layer, Option, Path, Random, Stream, String } from "effect";
 import { SecureRandom, Signature } from "effect/crypto";
 import { FetchHttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { localRegistry } from "./registry.ts";
+import { api, localRegistry } from "./registry.ts";
 
 const cli = `${import.meta.dir}/cli.ts`;
 
-const config = `import { minekube } from "@minekube/vite";
+/** The project's configuration, deploying to `network`. */
+const config = (network: string) => `import { minekube } from "@minekube/vite";
 import { defineConfig } from "vite";
 
 export default defineConfig({
@@ -23,9 +24,9 @@ export default defineConfig({
         bot: { platform: "client", entry: "bot.ts" },
       },
       targets: {
-        prod: { network: "deploy-test", selector: "*" },
-        canary: { network: "deploy-test", selector: "channel=canary" },
-        launch: { network: "deploy-test", selector: "*", hostnames: ["arena"] },
+        prod: { network: "${network}", selector: "*" },
+        canary: { network: "${network}", selector: "channel=canary" },
+        launch: { network: "${network}", selector: "*", hostnames: ["arena"] },
       },
     }),
   ],
@@ -52,25 +53,41 @@ const mkIn = (project: string, env: Record<string, string>) => (...args: Readonl
 
 type Mk = ReturnType<typeof mkIn>;
 
-const run = <E>(effect: (mk: Mk, project: string) => Effect.Effect<void, E, BunServices.BunServices>) =>
+/**
+ * What a test gets: `mk` in a project that deploys to `network`, a network of its own, as the local registry keeps its
+ * state between runs; and the registry's API as its admin, for what would take `mk` too long (many uploads, requests at
+ * once).
+ */
+interface Context {
+  readonly mk: Mk;
+  readonly project: string;
+  readonly network: string;
+  readonly registry: Effect.Success<ReturnType<typeof api>>;
+}
+
+const run = <E>(effect: (context: Context) => Effect.Effect<void, E, BunServices.BunServices>) =>
   Effect.runPromise(Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const home = yield* fs.makeTempDirectoryScoped();
     // In the CLI's package, so the project resolves @minekube/vite and Vite as one from `mk init` does.
     const project = yield* fs.makeTempDirectoryScoped({ directory: import.meta.dir, prefix: ".deploy-test-" });
-    yield* fs.writeFileString(path.join(project, "vite.config.ts"), config);
+    const network = `deploy-test-${(yield* Random.nextIntBetween(0, 2 ** 40)).toString(36)}`;
+    yield* fs.writeFileString(path.join(project, "vite.config.ts"), config(network));
     yield* fs.writeFileString(path.join(project, "network.ts"), "export default { says: \"one\" };\n");
     yield* fs.writeFileString(path.join(project, "bot.ts"), "export default { bot: true };\n");
     const port = yield* freePort;
-    const registry = yield* localRegistry(path.join(home, "registry.log"), port).pipe(
+    const { registry, client } = yield* Effect.gen(function* () {
+      const registry = yield* localRegistry(path.join(home, "registry.log"), port);
+      return { registry, client: yield* api(registry) };
+    }).pipe(
       Effect.provide([
         FetchHttpClient.layer,
         Signature.layerWebCrypto.pipe(Layer.provideMerge(SecureRandom.layerWebCrypto)),
         ConfigProvider.layer(ConfigProvider.fromEnvRecord({ MINEKUBE_HOME: home })),
       ]),
     );
-    yield* effect(mkIn(project, { MINEKUBE_HOME: home, MINEKUBE_REGISTRY: registry }), project);
+    yield* effect({ mk: mkIn(project, { MINEKUBE_HOME: home, MINEKUBE_REGISTRY: registry }), project, network, registry: client });
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer)));
 
 /** The first group `pattern` matches in `output`, or "". */
@@ -82,7 +99,7 @@ const versionIn = (output: string, word: string) => group(output, new RegExp(`${
 
 describe("mk deploy and versions", () => {
   test("uploads what the build left in dist/, deploys versions to targets, rolls back and undeploys", () =>
-    run((mk, project) =>
+    run(({ mk, project, network }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
@@ -124,7 +141,7 @@ describe("mk deploy and versions", () => {
         const deployments = yield* mk("deployments", "list");
         expect(deployments.output).toMatch(new RegExp(`\\*\\s+${two}.*before ${one}\\s+\\(target prod, launch\\)`));
         const back = yield* mk("rollback", "--target", "prod");
-        expect(back.output).toContain(`Rolled prod (every server in deploy-test) back to version ${one}`);
+        expect(back.output).toContain(`Rolled prod (every server in ${network}) back to version ${one}`);
         const forward = yield* mk("rollback", "--target", "prod");
         expect(forward.output).toContain(`back to version ${two}`);
 
@@ -136,6 +153,7 @@ describe("mk deploy and versions", () => {
         expect(nothingBefore.output).toContain(`That selector ran no revision before ${one}; name one`);
         const undeployed = yield* mk("undeploy", "canary");
         expect(undeployed.code).toBe(0);
+        expect(undeployed.output).toContain(`The version stays: mk versions deploy ${one} --target canary`);
         const listed = yield* mk("deployments", "list");
         expect(listed.output).not.toContain("channel=canary");
         expect(listed.output).toContain("(target prod, launch)");
@@ -143,11 +161,59 @@ describe("mk deploy and versions", () => {
         // A version the network does not have.
         const unknown = yield* mk("versions", "deploy", "0123456789ab", "--target", "prod");
         expect(unknown.code).not.toBe(0);
-        expect(unknown.output).toContain("deploy-test has no recent revision 0123456789ab");
+        expect(unknown.output).toContain(`${network} has no revision 0123456789ab`);
+      })), 180_000);
+
+  test("finds a version by its short id however many versions came after it", () =>
+    run(({ mk, network, registry }) =>
+      Effect.gen(function* () {
+        const first = yield* mk("deploy", "prod");
+        const old = versionIn(first.output, "Deployed");
+        // More versions than mk versions list shows.
+        yield* Effect.forEach(Array.range(1, 60), (n) =>
+          registry.admin.publish({ payload: { network, bundles: [{ name: "lobby", platform: "velocity", source: `export default ${n};` }] } }),
+          { concurrency: 8, discard: true });
+        const versions = yield* mk("versions", "list");
+        expect(versions.output).not.toMatch(new RegExp(`^  ${old}`, "m"));
+
+        const again = yield* mk("versions", "deploy", old, "--target", "canary");
+        expect(again.output).toContain(`Deployed version ${old}`);
+        expect(again.code).toBe(0);
+        // The whole id, for a version whose first 12 characters another one shares.
+        const full = yield* mk("versions", "list", "--full");
+        expect(full.output).toMatch(/^  [0-9a-f]{64}  /m);
+      })), 180_000);
+
+  test("rolls back in one step, so a deployment at the same time is never lost", () =>
+    run(({ network, registry }) =>
+      Effect.gen(function* () {
+        const upload = (n: number) =>
+          Effect.map(
+            registry.admin.publish({ payload: { network, bundles: [{ name: "lobby", platform: "velocity", source: `export default ${n};` }] } }),
+            ({ id }) => id,
+          );
+        const [w, x, y] = yield* Effect.forEach([1, 2, 3], upload, { concurrency: 1 });
+        const deploy = (selector: string, revision: string) => registry.admin.publish({ payload: { network, selector, revision } });
+        // Each round: w, then x on its own selector, then a rollback and a deployment of y at once. In some order,
+        // that is y after w (rolled back first) or x after y (deployed first); never w after y, as it was when the
+        // rollback read x's assignment, the deployment came in, and the rollback assigned w over y.
+        const selectors = Array.map(Array.range(1, 40), (round) => `round=${round}`);
+        yield* Effect.forEach(selectors, (selector) =>
+          Effect.gen(function* () {
+            yield* deploy(selector, w);
+            yield* deploy(selector, x);
+            yield* Effect.all([registry.admin.rollback({ payload: { network, selector } }), deploy(selector, y)], { concurrency: 2 });
+          }), { concurrency: 8, discard: true });
+        const { assignments } = yield* registry.admin.revisions({ query: { network } });
+        const outcomes = Array.map(selectors, (selector) => {
+          const found = Array.findFirst(assignments, (assignment) => assignment.selector === selector);
+          return Option.match(found, { onNone: () => "none", onSome: ({ revision, previous }) => `${revision === w ? "w" : revision === x ? "x" : "y"} after ${previous === w ? "w" : previous === x ? "x" : "y"}` });
+        });
+        expect(Array.filter(outcomes, (outcome) => outcome !== "y after w" && outcome !== "x after y")).toEqual([]);
       })), 180_000);
 
   test("tags a version with its commit, not with the release tag before it", () =>
-    run((mk, project) =>
+    run(({ mk, project }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
@@ -162,7 +228,8 @@ describe("mk deploy and versions", () => {
         yield* fs.writeFileString(path.join(project, "network.ts"), "export default { says: \"after\" };\n");
         yield* git("commit", "--quiet", "--all", "-m", "After the release");
         yield* fs.writeFileString(path.join(project, "network.ts"), "export default { says: \"dirty\" };\n");
-        const commit = String.slice(String.trim(yield* git("rev-parse", "HEAD")), 0, 12);
+        const head = yield* git("rev-parse", "HEAD");
+        const commit = String.slice(String.trim(head), 0, 12);
 
         const deployed = yield* mk("deploy", "prod");
         expect(deployed.output).toContain("Deployed version");

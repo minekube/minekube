@@ -415,13 +415,14 @@ Build the project and upload what dist/ holds as a version of the target's netwo
 minekube versions list [flags]
 ```
 
-The versions of the targets' networks, newest first, with the selectors that run them. As the owner of the network (mk login), or an admin.
+The 50 newest versions of the targets' networks, with the selectors that run them. As the owner of the network (mk login), or an admin.
 
 | Flag | Does |
 | --- | --- |
 | `--target <string>`, `-t` | The target in vite.config.ts; not needed when there is only one. |
 | `--root <string>` | The project: the directory with its vite.config.ts. The current one by default. |
 | `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. Defaults to the registry vite.config.ts names, else the local one (mk registry). |
+| `--full` | Shows each version's whole id rather than its first 12 characters, for a version that shares them with another. |
 
 ### `mk versions deploy`
 
@@ -433,7 +434,7 @@ Deploy a version uploaded before to a target: every server its selector picks sw
 
 | Argument | Is |
 | --- | --- |
-| `<version>` | The version, as mk versions list shows it. |
+| `<version>` | The version: its id, or the first 12 or more characters of it, as mk versions list shows them. |
 
 | Flag | Does |
 | --- | --- |
@@ -473,7 +474,7 @@ Point a target back at an earlier version: the one it ran before, or the one nam
 
 | Argument | Is |
 | --- | --- |
-| `<version>` | The version to go back to; the one the target ran before by default. Optional. |
+| `<version>` | The version to go back to, by its id or the first 12 or more characters of it; the one the target ran before by default. Optional. |
 
 | Flag | Does |
 | --- | --- |

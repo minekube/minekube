@@ -60,3 +60,14 @@ describe("assignments", () => {
     expect(Revisions.assign(second, { selector: "", revision: a, at: 4, by: "Alex" }).previous).toBe(b);
   });
 });
+
+describe("lookups", () => {
+  it("name the one revision whose id starts with the reference, and refuse more than one", () =>
+    run(Effect.gen(function* () {
+      const one = yield* revision([yield* bundle("lobby", "velocity", "1")]);
+      const two = yield* revision([yield* bundle("lobby", "velocity", "2")]);
+      expect(Revisions.lookup([])).toEqual({ _tag: "Missing" });
+      expect(Revisions.lookup([one])).toEqual({ _tag: "Found", revision: one });
+      expect(Revisions.lookup([one, two])).toEqual({ _tag: "Ambiguous", ids: [one.id, two.id] });
+    })));
+});

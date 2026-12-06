@@ -60,3 +60,20 @@ export const assign: {
   const previous = before === undefined ? undefined : before.revision === assignment.revision ? before.previous : before.revision;
   return previous === undefined ? assignment : { ...assignment, previous };
 });
+
+/** The revision a reference names, by its id or the id's start: found, none, or more than one. */
+export type Lookup =
+  | { readonly _tag: "Found"; readonly revision: Revision }
+  | { readonly _tag: "Missing" }
+  | { readonly _tag: "Ambiguous"; readonly ids: ReadonlyArray<string> };
+
+/** What the revisions whose ids start with a reference make of it: two are enough to know it names no single one. */
+export const lookup = (matching: ReadonlyArray<Revision>): Lookup => {
+  const [only, ...others] = matching;
+  if (only === undefined) return { _tag: "Missing" };
+  if (others.length > 0) return { _tag: "Ambiguous", ids: Array.map(matching, ({ id }) => id) };
+  return { _tag: "Found", revision: only };
+};
+
+/** What a rollback assigns: a revision, or why there is none. */
+export type Rollback = Lookup | { readonly _tag: "Unassigned" } | { readonly _tag: "NoPrevious"; readonly running: string };

@@ -222,8 +222,14 @@ const deploymentLine = Effect.fn("deploymentLine")(function* (targets: Config["t
   return `  ${String.padEnd(shownSelector(deployment.selector), 24)}  ${short(deployment.revision)}  since ${localTime(deployment.at)} by ${deployment.by}${previous}${yield* targetsAt(targets, network, deployment.selector)}`;
 });
 
-const listVersions = Command.make("list", { target: targetFlag, root: rootFlag, registry: registryFlag }, ({ target, root, registry }) =>
+const fullFlag = Flag.Boolean("full").pipe(
+  Flag.withDefault(false),
+  Flag.withDescription("Shows each version's whole id rather than its first 12 characters, for a version that shares them with another."),
+);
+
+const listVersions = Command.make("list", { target: targetFlag, root: rootFlag, registry: registryFlag, full: fullFlag }, ({ target, root, registry, full }) =>
   Effect.gen(function* () {
+    const id = full ? (revision: Revision) => revision.id : (revision: Revision) => short(revision.id);
     const { listed } = yield* listing(root, target, registry);
     for (const [network, { assignments, revisions }] of listed) {
       if (revisions.length === 0) {
@@ -234,14 +240,14 @@ const listVersions = Command.make("list", { target: targetFlag, root: rootFlag, 
       for (const revision of revisions) {
         const running = Array.filter(assignments, (assignment) => assignment.revision === revision.id);
         const at = running.length === 0 ? "" : `  <- ${Array.join(Array.map(running, ({ selector }) => shownSelector(selector)), ", ")}`;
-        yield* Console.log(`  ${short(revision.id)}  ${localTime(revision.createdAt)} by ${revision.by}  ${describeVersion(revision)}${at}`);
+        yield* Console.log(`  ${id(revision)}  ${localTime(revision.createdAt)} by ${revision.by}  ${describeVersion(revision)}${at}`);
       }
     }
   })
-).pipe(Command.withDescription("The versions of the targets' networks, newest first, with the selectors that run them. As the owner of the network (mk login), or an admin."));
+).pipe(Command.withDescription("The 50 newest versions of the targets' networks, with the selectors that run them. As the owner of the network (mk login), or an admin."));
 
 const deployVersion = Command.make("deploy", {
-  version: Argument.String("version").pipe(Argument.withDescription("The version, as mk versions list shows it.")),
+  version: Argument.String("version").pipe(Argument.withDescription("The version: its id, or the first 12 or more characters of it, as mk versions list shows them.")),
   target: targetFlag,
   root: rootFlag,
   registry: registryFlag,
@@ -284,7 +290,7 @@ export const deploymentsCommand = Command.make("deployments").pipe(
 );
 
 export const rollbackCommand = Command.make("rollback", {
-  version: Argument.String("version").pipe(Argument.optional, Argument.withDescription("The version to go back to; the one the target ran before by default.")),
+  version: Argument.String("version").pipe(Argument.optional, Argument.withDescription("The version to go back to, by its id or the first 12 or more characters of it; the one the target ran before by default.")),
   target: targetFlag,
   root: rootFlag,
   registry: registryFlag,
@@ -310,7 +316,7 @@ export const undeployCommand = Command.make("undeploy", { target: targetArgument
     const client = yield* api(at);
     const ended = yield* refused(client.admin.unpublish({ query: { network: target.network, selector: registrySelector(target.selector) } }));
     yield* Console.log(
-      `${where(target)} no longer runs version ${short(ended.revision)}; each server keeps what other deployments give it. The version stays: mk versions deploy ${short(ended.revision)}`,
+      `${where(target)} no longer runs version ${short(ended.revision)}; each server keeps what other deployments give it. The version stays: mk versions deploy ${short(ended.revision)} --target ${target.name}`,
     );
   })
 ).pipe(Command.withDescription(
