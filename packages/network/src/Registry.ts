@@ -91,7 +91,7 @@ export const TrustRule = Schema.Struct({
   ...tokenRule,
   /**
    * Labels every instance that joins by this rule gets from the registry, over its own (`game=parkour`, for
-   * `mk publish -l`): how it is found, set in one place, not what it may do. `minekube.com/` ones are the registry's.
+   * a target's selector in `vite.config.ts`): how it is found, set in one place, not what it may do. `minekube.com/` ones are the registry's.
    */
   labels: Schema.optionalKey(Labels),
 }).annotate({ identifier: "TrustRule" });
@@ -214,8 +214,8 @@ export const Joined = Schema.TaggedStruct("Joined", { network: NetworkName }).an
 /** The instance is in `network`. */
 export const Welcome = Schema.TaggedStruct("Welcome", { network: NetworkName }).annotate({ identifier: "Welcome" });
 
-// Revisions (docs/network.md, "Revision: alles, was ausgerollt wird"): `mk publish` uploads a project's bundles as
-// an immutable revision and assigns it to a label selector of its network. Every instance the selector picks gets
+// Revisions (docs/network.md, "Revision: alles, was ausgerollt wird"; versions in docs/projects.md): `mk deploy`
+// uploads a project's bundles as an immutable revision and assigns it to a label selector of its network. Every instance the selector picks gets
 // the revision's bundles for its platform, through its connector, which writes them where the runtime swaps them in.
 
 /** The SHA-256 of a bundle's bytes, hex: its address in the registry. */
@@ -307,9 +307,13 @@ export const reservedNetworks: ReadonlySet<string> = new Set([
   "play", "hub", "registry", "relay", "relays", "www", "api", "app", "login", "auth", "admin", "minekube", "status", "docs", "mail", "default",
 ]);
 
-/** A bundle as `mk publish` uploads it. */
+/** A bundle as `mk deploy` uploads it. */
 export const BundleSource = Schema.Struct({ name: BundleName, platform: BundlePlatform, source: Schema.String }).annotate({ identifier: "BundleSource" });
 export type BundleSource = typeof BundleSource.Type;
+
+/** What describes a version: a message and a tag, as with `wrangler deploy --message --tag`; `mk deploy` takes the commit's. */
+export const VersionMessage = Schema.String.check(Schema.isMaxLength(100)).annotate({ identifier: "VersionMessage" });
+export const VersionTag = Schema.String.check(Schema.isMaxLength(25)).annotate({ identifier: "VersionTag" });
 
 /**
  * `POST /v1/revisions`: new bundles, or an earlier revision again (rolling back), for the instances of `network` the
@@ -332,6 +336,8 @@ export const Revision = Schema.Struct({
   createdAt: Schema.Int,
   /** Who uploaded it: an account's name, or `admin`. */
   by: Schema.String,
+  message: Schema.optionalKey(VersionMessage),
+  tag: Schema.optionalKey(VersionTag),
 }).annotate({ identifier: "Revision" });
 export type Revision = typeof Revision.Type;
 
@@ -342,6 +348,8 @@ export const Assignment = Schema.Struct({
   /** Unix time in milliseconds. */
   at: Schema.Int,
   by: Schema.String,
+  /** The revision the selector ran before, which `mk rollback` assigns again. */
+  previous: Schema.optionalKey(BundleDigest),
 }).annotate({ identifier: "Assignment" });
 export type Assignment = typeof Assignment.Type;
 

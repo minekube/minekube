@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import type { Assignment, Bundle, Revision } from "@minekube/network/Registry";
-import { Effect } from "effect";
+import { Effect, String } from "effect";
 import { Digest } from "effect/crypto";
 import * as Revisions from "../src/Revisions.ts";
 
@@ -46,4 +46,17 @@ describe("revisions", () => {
       expect(Revisions.desired([{ selector: "game=skywars", revision: all.id, at: 1, by: "Alex" }], new Map([[all.id, all]]), { game: "bedwars" }, "paper")).toEqual([]);
       expect(Revisions.desired([{ selector: "", revision: all.id, at: 1, by: "Alex" }], new Map(), {}, "paper")).toEqual([]);
     })));
+});
+
+describe("assignments", () => {
+  it("remember the revision their selector ran before, for a rollback", () => {
+    const [a, b] = [String.repeat("a", 64), String.repeat("b", 64)];
+    const first = Revisions.assign(undefined, { selector: "", revision: a, at: 1, by: "Alex" });
+    expect(first.previous).toBeUndefined();
+    const second = Revisions.assign(first, { selector: "", revision: b, at: 2, by: "Alex" });
+    expect(second.previous).toBe(a);
+    // The same revision again keeps what it remembered; a rollback remembers the one it replaced.
+    expect(Revisions.assign(second, { selector: "", revision: b, at: 3, by: "Alex" }).previous).toBe(a);
+    expect(Revisions.assign(second, { selector: "", revision: a, at: 4, by: "Alex" }).previous).toBe(b);
+  });
 });

@@ -404,20 +404,34 @@ export class Network extends Cloudflare.DurableObject<Network>()(
           }),
 
         /**
-         * Assigns `revision` to `selector` (normalized), in place of the selector's previous one, and tells every
-         * connected instance what it runs now. A revision stored before keeps when it was made and by whom.
+         * Assigns `revision` to `selector` (normalized), in place of the selector's previous one, which the assignment
+         * remembers for a rollback, and tells every connected instance what it runs now. A revision stored before keeps
+         * when it was made, by whom and how it was described.
          */
         publish: (revision: Revision, selector: string, by: string) =>
           Effect.gen(function* () {
             const kept = (yield* storage.get<Revision>(`revision:${revision.id}`)) ?? revision;
+            const before = yield* storage.get<Assignment>(`assignment:${selector}`);
             const now = yield* Clock.currentTimeMillis;
             yield* storage.put({
               [`revision:${revision.id}`]: kept,
-              [`assignment:${selector}`]: { selector, revision: revision.id, at: now, by } satisfies Assignment,
+              [`assignment:${selector}`]: Revisions.assign(before, { selector, revision: revision.id, at: now, by }),
             });
             const current = yield* assigned;
             for (const socket of yield* state.getWebSockets()) yield* offer(socket, current);
             return kept;
+          }),
+
+        /**
+         * Stores `revision` without assigning it (`mk versions upload`); one stored before stays as it was. New: the
+         * Worker calls it one deploy later (`apps/registry/AGENTS.md`).
+         */
+        store: (revision: Revision) =>
+          Effect.gen(function* () {
+            const kept = yield* storage.get<Revision>(`revision:${revision.id}`);
+            if (kept !== undefined) return kept;
+            yield* storage.put(`revision:${revision.id}`, revision);
+            return revision;
           }),
 
         /**

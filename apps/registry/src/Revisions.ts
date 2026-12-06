@@ -48,3 +48,15 @@ export const desired: {
   }
   return sorted([...bundles.values()]);
 });
+
+/**
+ * The assignment of `revision` to `selector` that replaces `before`: it remembers the revision the selector ran before,
+ * for `mk rollback`, and keeps what it remembered when the same revision is assigned again.
+ */
+export const assign: {
+  (assignment: Omit<Assignment, "previous">): (before: Assignment | undefined) => Assignment;
+  (before: Assignment | undefined, assignment: Omit<Assignment, "previous">): Assignment;
+} = dual(2, (before: Assignment | undefined, assignment: Omit<Assignment, "previous">): Assignment => {
+  const previous = before === undefined ? undefined : before.revision === assignment.revision ? before.previous : before.revision;
+  return previous === undefined ? assignment : { ...assignment, previous };
+});
