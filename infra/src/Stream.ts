@@ -54,8 +54,10 @@ export class Stream extends Cloudflare.DurableObject<Stream>()(
           const watched = (yield* viewersBesides()) > 0;
           const [response, socket] = yield* Cloudflare.upgrade({ tags: ["viewer"] });
           // While the publisher sends, the snapshot here is current; otherwise it sends everything.
-          if (watched && live) for (const message of Snapshot.messages(snapshot.lines())) yield* socket.send(message);
-          else yield* tell("watched");
+          if (watched && live) {
+            const lines = yield* Effect.orDie(snapshot.lines);
+            for (const message of Snapshot.messages(lines)) yield* socket.send(message);
+          } else yield* tell("watched");
           return response;
         }),
         webSocketMessage: Effect.fn(function* (socket: Cloudflare.WebSocket, message: string | Uint8Array) {
@@ -63,7 +65,7 @@ export class Stream extends Cloudflare.DurableObject<Stream>()(
           const text = typeof message === "string" ? message : new TextDecoder().decode(message);
           if (text === "ping") return;
           live = true;
-          for (const line of String.split(text, "\n")) if (line !== "") snapshot.add(line);
+          for (const line of String.split(text, "\n")) if (line !== "") yield* Effect.orDie(snapshot.add(line));
           for (const viewer of yield* state.getWebSockets("viewer")) yield* viewer.send(text);
         }),
         webSocketClose: Effect.fn(function* (socket: Cloudflare.WebSocket, code: number, reason: string) {

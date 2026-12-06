@@ -23,7 +23,9 @@ const share = Effect.fn("share")(function* (name: string, relay: string, key: Re
     });
     const writer = yield* socket.writer;
     const reader = yield* socket.reader;
-    const watched = Effect.suspend(() => Effect.forEach(Snapshot.messages(snapshot.lines()), (message) => writer.write(message), { concurrency: 1, discard: true })).pipe(
+    const watched = snapshot.lines.pipe(
+      Effect.orDie,
+      Effect.flatMap((lines) => Effect.forEach(Snapshot.messages(lines), (message) => writer.write(message), { concurrency: 1, discard: true })),
       Effect.andThen(Effect.sync(() => (send = (message) => writer.write(message)))),
       Effect.andThen(Console.log(`${name}: watched`)),
     );
@@ -48,7 +50,7 @@ const share = Effect.fn("share")(function* (name: string, relay: string, key: Re
     Stream.groupedWithin(10_000, "50 millis"),
     Stream.runForEach((lines) =>
       Effect.gen(function* () {
-        for (const line of lines) snapshot.add(line);
+        for (const line of lines) yield* Effect.orDie(snapshot.add(line));
         yield* Effect.forEach(Snapshot.messages(lines), (message) => send(message).pipe(Effect.ignore), { concurrency: 1, discard: true });
       })
     ),
