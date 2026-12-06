@@ -6,11 +6,15 @@ description: How a Minekube network picks its servers - labels on every instance
 
 import RouteScene from '../../../../components/scenes/RouteScene.astro'
 
+:::note[Preview: Connect in the Minekube plugin]
+This page describes networks in the Minekube plugin, the next generation of Connect. Today's Connect plugin and its `<endpoint>.play.minekube.net` addresses are described in the [Connect docs](/guide/) and keep working. [Networks in the Minekube plugin](/guide/networks/) compares the two.
+:::
+
 Every server and proxy in a Minekube network is an **instance** with **labels**: `stage=lobby`, `game=arena`, `mode=solo`. Where code needs a server, it names a **selector** instead of an address, the way Kubernetes picks pods. A server can restart under a new key, move to another host or sit behind NAT, and the selector still finds it.
 
 ## Instances and labels
 
-An instance is a running server or proxy with the Minekube runtime and its connector. Its identity is its key, kept in `instance.key` in the plugin folder and made on first start. Its labels say what it is.
+An instance is a running server or proxy with the Minekube plugin and its connector. Its identity is its key, kept in `instance.key` in the plugin folder and made on first start. Its labels say what it is.
 
 | What | Set by | Example |
 | --- | --- | --- |
@@ -64,9 +68,9 @@ Velocity keeps its server names: `/server arena` still works, and so do your net
 
 <RouteScene />
 
-`mk server --network` writes the proxy's `plugins/minekube-network/connector.json`:
+`mk server --network` writes the proxy's `plugins/minekube/connector.json`:
 
-```json title="velocity/plugins/minekube-network/connector.json"
+```json title="velocity/plugins/minekube/connector.json"
 {
   "relays": ["http://127.0.0.1:3340"],
   "directory": { "registry": "http://localhost:4776" },
@@ -75,9 +79,9 @@ Velocity keeps its server names: `/server arena` still works, and so do your net
 }
 ```
 
-and each Paper server's `plugins/MinekubeGames/connector.json`, here the lobby's:
+and each Paper server's `plugins/Minekube/connector.json`, here the lobby's:
 
-```json title="lobby/plugins/MinekubeGames/connector.json"
+```json title="lobby/plugins/Minekube/connector.json"
 {
   "relays": ["http://127.0.0.1:3340"],
   "directory": { "registry": "http://localhost:4776" },

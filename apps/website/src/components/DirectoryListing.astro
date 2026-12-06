@@ -1,9 +1,9 @@
 ---
-// Lists the pages of a Games docs section, like Cloudflare's DirectoryListing: from the sidebar (src/games-sidebar.mjs),
+// Lists the pages of a Connect, Games or Cloud docs section, like Cloudflare's DirectoryListing: from the sidebar (src/games-sidebar.mjs),
 // so a listing always shows the section's current pages in their sidebar order, each with its description.
 // Without `section`, it lists the section of the page it is on. Its Markdown twin is a link list (src/plugins/llms.ts).
 import {getCollection} from 'astro:content'
-import {gamesSidebar} from '../games-sidebar.mjs'
+import {cloud, connectNetworks, gamesSidebar, cloudSidebar} from '../games-sidebar.mjs'
 
 interface Props {
   /** The sidebar group to list, by its label. */
@@ -13,11 +13,11 @@ interface Props {
 const clean = (link: string) => link.replace(/^\/|\/$/g, '')
 const here = clean(Astro.url.pathname.replace(/\.html$/, '').replace(/\/index$/, ''))
 type Item = {label: string; link?: string; badge?: {text: string}; items?: Item[]}
-const groups = (gamesSidebar as Item[]).filter((g) => g.items)
+const groups = ([connectNetworks, ...gamesSidebar, {label: cloud.label, items: cloudSidebar}] as Item[]).filter((g) => g.items)
 const group = Astro.props.section
   ? groups.find((g) => g.label === Astro.props.section)
   : groups.find((g) => g.items!.some((i) => clean(i.link ?? '') === here))
-if (!group) throw new Error(`DirectoryListing: no Games sidebar section for ${Astro.props.section ?? here}`)
+if (!group) throw new Error(`DirectoryListing: no Connect, Games or Cloud sidebar section for ${Astro.props.section ?? here}`)
 
 const docs = await getCollection('docs')
 const description = (link: string) => docs.find((d) => d.id === clean(link) || d.id === `${clean(link)}/index`)?.data.description

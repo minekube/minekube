@@ -133,7 +133,7 @@ const rise = yield* events.pipe(
 );
 ```
 
-Then it reads `plugins/MinekubeGames/recordings/launcher` on the dev server and expects exactly one `ClickedSign` from `Bot` that issued `launcher/Launch`. Both sides of one click are checked, each from its own recording.
+Then it reads `plugins/Minekube/recordings/launcher` on the dev server and expects exactly one `ClickedSign` from `Bot` that issued `launcher/Launch`. Both sides of one click are checked, each from its own recording.
 
 The test runs the daemon in its own process with `Daemon.layer()`, so it needs no `mk daemon`. It needs the dev server with the game installed and Java 25.
 

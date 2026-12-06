@@ -16,6 +16,10 @@ The core features are free and will stay free.
 
 **Start here:** [Quick start](/guide/quick-start) · [Open the dashboard](https://app.minekube.com/)
 
+:::tip[Preview: the next generation of Connect]
+Connect is also built into the Minekube plugin, where servers join networks by their key and players reach them through relays. It is in preview on staging, and everything on this page stays as it is. See [Networks in the Minekube plugin](/guide/networks/).
+:::
+
 ## How it works
 
 1. **Install a Connector.** The Connect plugin for Paper, Spigot, Velocity or BungeeCord, or Gate with Connect switched on.

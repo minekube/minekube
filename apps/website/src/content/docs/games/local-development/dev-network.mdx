@@ -1,7 +1,7 @@
 ---
 title: Run the dev network
 type: how-to
-description: Run a whole Minekube network on your machine - a relay where players join, a Velocity proxy with the network runtime, two labeled Paper servers and a local registry - and install your network bundle on every save.
+description: Run a whole Minekube network on your machine - a relay where players join, a Velocity proxy with the Minekube plugin, two labeled Paper servers and a local registry - and install your network bundle on every save.
 ---
 
 A network bundle needs a network to run in. The dev network is a complete one on your own machine: the same relay, proxy, servers and registry as in production, on loopback ports. You program its proxy and play on it like on the dev server.
@@ -21,13 +21,13 @@ The dev network runs beside the dev server, on its own ports, and listens on `12
 | Part | Address | What it does |
 | --- | --- | --- |
 | Relay | `localhost:25577` | Where players join. Passes them over [iroh](https://iroh.computer) to the proxy. |
-| Velocity | `127.0.0.1:25578` | The proxy, with the Minekube network runtime. Offline mode, modern forwarding. Runs in the foreground. |
+| Velocity | `127.0.0.1:25578` | The proxy, with the Minekube plugin. Offline mode, modern forwarding. Runs in the foreground. |
 | `lobby` | `127.0.0.1:25580`, RCON 25590 | A Paper server labeled `stage=lobby`. Players land here. |
 | `arena` | `127.0.0.1:25581`, RCON 25591 | A Paper server labeled `game=arena`. |
-| Registry | `http://localhost:4776` | Knows every instance and its labels. Velocity finds `lobby` and `arena` [by their labels](/games/networks/labels) through it. |
+| Registry | `http://localhost:4776` | Knows every instance and its labels. Velocity finds `lobby` and `arena` [by their labels](/guide/networks/labels) through it. |
 | Devtools | `http://127.0.0.1:4774` | The proxy's and the servers' sessions. |
 
-Both Paper servers run the Minekube games runtime, plus ViaVersion and ViaBackwards, so clients older than the servers can play too. They accept players only through the proxy. Stopping Velocity (`end`, or Ctrl-C) stops the whole network.
+Both Paper servers run the Minekube plugin, plus ViaVersion and ViaBackwards, so clients older than the servers can play too. They accept players only through the proxy. Stopping Velocity (`end`, or Ctrl-C) stops the whole network.
 
 ## Install your network bundle
 
@@ -37,7 +37,7 @@ In the project:
 mk dev .
 ```
 
-`mk dev` bundles `network/velocity.ts` into the proxy's `plugins/minekube-network/bundles/<folder name>.js` and reinstalls it on every save. A project with `src/game.ts` also gets its game installed on the dev server.
+`mk dev` bundles `network/velocity.ts` into the proxy's `plugins/minekube/bundles/<folder name>.js` and reinstalls it on every save. A project with `src/game.ts` also gets its game installed on the dev server.
 
 ## Join the network
 
@@ -46,5 +46,5 @@ Join `localhost:25577` with Minecraft. You land on `lobby`; Velocity's `/server 
 ## Related
 
 - [Network bundles](/games/write/network-bundles): write the rules and the proxy half.
-- [Labels and selectors](/games/networks/labels): how the proxy finds `lobby` and `arena`.
-- [Connector, relay and registry](/games/networks/connectivity): what the relay and the registry do.
+- [Labels and selectors](/guide/networks/labels): how the proxy finds `lobby` and `arena`.
+- [Connector, relay and registry](/guide/networks/connectivity): what the relay and the registry do.

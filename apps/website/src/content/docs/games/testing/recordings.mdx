@@ -13,7 +13,7 @@ A bug that a player hit once is hard to reproduce by hand. A Minekube game does 
 Every revision on the server writes its message log to a recording:
 
 ```text
-plugins/MinekubeGames/recordings/<game>/<start>-<revision>.ndjson
+plugins/Minekube/recordings/<game>/<start>-<revision>.ndjson
 ```
 
 - **One file per revision start.** `<start>` is the time the revision started, and `<revision>` is the first 8 hex digits of the SHA-256 of its bundle.
@@ -31,7 +31,7 @@ Bundles in a [bot client](/games/testing/bots) are recorded the same way, to `mi
 To turn a session into a test:
 
 1. Play the behavior on the dev server, or find the session where a player hit it.
-2. Copy its file from `plugins/MinekubeGames/recordings/<game>/` into your project's `recordings/` folder.
+2. Copy its file from `plugins/Minekube/recordings/<game>/` into your project's `recordings/` folder.
 3. Run `bun test`.
 
 From then on, `bun test` replays it through your current rules, message by message:

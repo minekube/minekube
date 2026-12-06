@@ -42,7 +42,7 @@ Minekube Connect: a small Connector (the Connect plugin for Paper, Spigot, Veloc
 - Dashboard: https://app.minekube.com
 - Gate proxy (Connect built in): https://gate.minekube.com
 
-Minekube Games: a runtime plugin on Paper (and on Velocity for networks) hosts your TypeScript bundle, records every session, and serves devtools with an MCP server for coding agents. Key facts:
+Minekube Games: the Minekube plugin on Paper (and on Velocity for networks) hosts your TypeScript bundle, records every session, and serves devtools with an MCP server for coding agents. Key facts:
 
 - Get started: ${site}/games/quick-start.md
 - Install the CLI with \`bun add -g https://github.com/minekube/minekube/releases/latest/download/minekube-cli.tgz\`, create a project with \`mk init my-game\`, start the dev server with \`mk server\` and install the game on every save with \`mk dev .\`

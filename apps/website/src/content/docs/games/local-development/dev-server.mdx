@@ -1,10 +1,10 @@
 ---
 title: Develop on the dev server
 type: how-to
-description: Run one local Paper dev server with the Minekube runtime, install your game on every save with mk dev, get Paper's types from the server's own jars, and read what the runtime reports.
+description: Run one local Paper dev server with the Minekube plugin, install your game on every save with mk dev, get Paper's types from the server's own jars, and read what the runtime reports.
 ---
 
-You develop every Minekube game on one Paper server on your own machine. It runs the Minekube runtime and the devtools, and it stays up while you change your game. You never restart it for a game change.
+You develop every Minekube game on one Paper server on your own machine. It runs the Minekube plugin and the devtools, and it stays up while you change your game. You never restart it for a game change.
 
 ## Start the dev server
 
@@ -35,7 +35,7 @@ mk dev .
 `mk dev` does three things:
 
 1. It copies the Paper types that the dev server wrote from its own jars into `types/paper`. Your editor, `bun run check` and your tests read them.
-2. It bundles `src/game.ts` and writes it to `plugins/MinekubeGames/games/<id>.js` on the dev server. The id is the project's folder name.
+2. It bundles `src/game.ts` and writes it to `plugins/Minekube/games/<id>.js` on the dev server. The id is the project's folder name.
 3. It watches the project and installs again on every save.
 
 The runtime sees the new file and [swaps the game](/games/local-development/live-swap) while players stay connected. A project with `network/velocity.ts` also gets its network bundle installed on the [dev network](/games/local-development/dev-network).
@@ -44,7 +44,7 @@ Use one dev server for all your games. Each project installs under its own id, a
 
 ## Where Paper's types come from
 
-Nothing of Paper's API ships with Minekube. When the dev server starts, the runtime writes the types of the server it runs on into `plugins/MinekubeGames/types`: every class from Paper's jars with its real names, overloads and nullability, and Schemas for Java values such as `java.util.UUID`. `mk dev .` copies them into your project. Never edit `types/paper`; it is replaced on the next copy.
+Nothing of Paper's API ships with Minekube. When the dev server starts, the runtime writes the types of the server it runs on into `plugins/Minekube/types`: every class from Paper's jars with its real names, overloads and nullability, and Schemas for Java values such as `java.util.UUID`. `mk dev .` copies them into your project. Never edit `types/paper`; it is replaced on the next copy.
 
 Until the dev server has started once, `mk dev` stops with a message that asks you to start it.
 
@@ -62,7 +62,7 @@ The dev server listens on your machine only. To let friends join it without an o
 mk server --join my-network
 ```
 
-[Let servers in](/games/networks/let-servers-in#your-dev-server) explains what this changes.
+[Let servers in](/guide/networks/let-servers-in#your-dev-server) explains what this changes.
 
 ## Related
 

@@ -6,6 +6,7 @@ import ThemeSwitch from './ThemeSwitch.astro'
 import logo from '../assets/minekube-logo.png'
 import {discordLink} from '../shared'
 import {icon} from '../icons'
+import {cloud} from '../games-sidebar.mjs'
 
 const topics = Astro.locals.starlightSidebarTopics.topics
 // The Minekube home page (/) presents both products and belongs to neither: the switcher reads "Products".
@@ -16,12 +17,13 @@ const product = umbrella ? undefined : topics.find((topic) => topic.isCurrent) ?
 const products: Record<string, {name: string; text: string; icon: string}> = {
   'Minekube Connect': {name: 'Connect', text: 'Public address and DDoS protection', icon: icon('plug')},
   'Minekube Games': {name: 'Games', text: 'Minecraft games in TypeScript, live', icon: icon('box')},
+  [cloud.label]: {name: cloud.name, text: cloud.text, icon: icon('server')},
 }
 const info = (topic: (typeof topics)[number]) => products[topic.label] ?? {name: topic.label.replace(/^Minekube /, ''), text: '', icon: ''}
 // The page links follow the product the page belongs to (its sidebar topic); pages outside a topic (blog,
 // changelog, plans, team) count as the first one, Connect. The home page links both products.
 // - Connect: Docs (its docs), its own pages, the shared Changelog and Blog, Gate, and the Connect dashboard.
-// - Games: its docs, networks, the CLI reference, hosting and the shared Blog; its first action is the quick start.
+// - Games: its docs, Connect's networks in the Minekube plugin, the CLI reference, Cloud and the shared Blog; its first action is the quick start.
 // The current link is the most specific match; Connect's Docs covers the rest of its docs pages.
 type NavLink = {text: string; link: string}
 const productNav: Record<string, {links: NavLink[]; docs: boolean; ext?: {text: string; menu: string; href: string}; cta: NavLink}> = {
@@ -32,13 +34,18 @@ const productNav: Record<string, {links: NavLink[]; docs: boolean; ext?: {text: 
     cta: {text: 'Dashboard', link: 'https://app.minekube.com'},
   },
   'Minekube Games': {
-    links: [{text: 'Docs', link: '/games/overview'}, {text: 'Networks', link: '/games/write/network-bundles'}, {text: 'CLI', link: '/games/reference/cli'}, {text: 'Hosting', link: '/games/hosting'}, {text: 'Blog', link: '/blog/'}],
+    links: [{text: 'Docs', link: '/games/overview'}, {text: 'Networks', link: '/guide/networks/'}, {text: 'CLI', link: '/games/reference/cli'}, {text: cloud.name, link: '/cloud/'}, {text: 'Blog', link: '/blog/'}],
     docs: true,
     cta: {text: 'Get started', link: '/games/quick-start'},
   },
+  [cloud.label]: {
+    links: [{text: 'Docs', link: '/cloud/'}, {text: 'Quick start', link: '/cloud/paper-quickstart'}, {text: 'Packages', link: '/cloud/packaging'}, {text: 'Blog', link: '/blog/'}],
+    docs: true,
+    cta: {text: 'Start a server', link: '/cloud/paper-quickstart'},
+  },
 }
 const home = {
-  links: [{text: 'Connect', link: '/connect/'}, {text: 'Games', link: '/games/'}, {text: 'Changelog', link: '/changelog/'}, {text: 'Blog', link: '/blog/'}],
+  links: [{text: 'Connect', link: '/connect/'}, {text: 'Games', link: '/games/'}, {text: cloud.name, link: '/cloud/'}, {text: 'Changelog', link: '/changelog/'}, {text: 'Blog', link: '/blog/'}],
   docs: false,
   ext: productNav['Minekube Connect'].ext,
   cta: {text: 'Dashboard', link: 'https://app.minekube.com'},

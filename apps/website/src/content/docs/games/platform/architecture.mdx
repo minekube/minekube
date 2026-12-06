@@ -35,7 +35,7 @@ GraalJS contexts are single-threaded, so JS runs only on the platform's main thr
 
 ## Every session recorded
 
-Each revision writes its message log to `plugins/MinekubeGames/recordings/<game>/<start>-<revision>.ndjson`, encoded with the component's Schemas; the newest 50 per game are kept. `mk server` streams each recording into the devtools as a session, your coding agent reads them over MCP, and a recording copied into your project becomes a test: `bun test` replays it through today's rules. Client bundles are recorded the same way, so a test can read the server's and the player's side of one session next to each other. See [Testing and recordings](/games/testing/) and [Devtools and agents](/games/testing/devtools).
+Each revision writes its message log to `plugins/Minekube/recordings/<game>/<start>-<revision>.ndjson`, encoded with the component's Schemas; the newest 50 per game are kept. `mk server` streams each recording into the devtools as a session, your coding agent reads them over MCP, and a recording copied into your project becomes a test: `bun test` replays it through today's rules. Client bundles are recorded the same way, so a test can read the server's and the player's side of one session next to each other. See [Testing and recordings](/games/testing/) and [Devtools and agents](/games/testing/devtools).
 
 ## Speed
 

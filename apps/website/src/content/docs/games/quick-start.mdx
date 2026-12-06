@@ -32,7 +32,7 @@ Start the server in its own terminal and keep it running:
 mk server --accept-eula
 ```
 
-It runs Paper on `localhost:25569` with the Minekube runtime: a flat creative world in offline mode, and the Effect UI devtools on `127.0.0.1:4774`. `--accept-eula` accepts the [Minecraft EULA](https://aka.ms/MinecraftEULA) for the new server, so pass it only if you agree. Use one dev server for all your games.
+It runs Paper on `localhost:25569` with the Minekube plugin: a flat creative world in offline mode, and the Effect UI devtools on `127.0.0.1:4774`. `--accept-eula` accepts the [Minecraft EULA](https://aka.ms/MinecraftEULA) for the new server, so pass it only if you agree. Use one dev server for all your games.
 
 ## Install your game
 
@@ -64,7 +64,7 @@ Open [http://127.0.0.1:4774](http://127.0.0.1:4774). It shows the running sessio
 
 ## Keep the session as a test
 
-Every revision records its messages on the server, in `plugins/MinekubeGames/recordings/my-game/`. Copy one into your project's `recordings/` folder, then run:
+Every revision records its messages on the server, in `plugins/Minekube/recordings/my-game/`. Copy one into your project's `recordings/` folder, then run:
 
 ```sh
 bun test

@@ -4,6 +4,11 @@ type: concept
 description: "How Minekube networks are designed: three questions with three answers, labels and selectors as in Kubernetes, one routing question with data for answers, revisions assigned to selectors, and primitives instead of policy: identity, the network boundary and verified facts."
 ---
 
+
+:::note[Preview: Connect in the Minekube plugin]
+This page describes networks in the Minekube plugin, the next generation of Connect. Today's Connect plugin and its `<endpoint>.play.minekube.net` addresses are described in the [Connect docs](/guide/) and keep working. [Networks in the Minekube plugin](/guide/networks/) compares the two.
+:::
+
 A network should be developed the way a game is: Effect code against the real, generated API, `mk dev`, save, and the change applies while players stay connected. That covers commands like `/lobby`, routing between servers, queues, parties and what happens after a kick. And every server and proxy should be reachable for players, at home behind NAT too, without Minekube running anything per server.
 
 This page describes the design. Each part says whether it is built or planned.
@@ -14,7 +19,7 @@ An early draft mixed three questions. They have different answers:
 
 | Question | Answered by | Status |
 | --- | --- | --- |
-| How does a player get to a server? | The **connector**, the same in every endpoint, inside the platform's own process. See [Connector, relay and registry](/games/networks/connectivity). | Built, not yet in production |
+| How does a player get to a server? | The **connector**, the same in every endpoint, inside the platform's own process. See [Connector, relay and registry](/guide/networks/connectivity). | Built, not yet in production |
 | Who holds the session when a server goes away? | Whoever is the proxy: Velocity today. Without a proxy, a waiting room in the relay. | Velocity built; waiting room planned |
 | Where does programmable code run? | The **runtime of each platform**, with types from its real API. | Paper and Velocity built |
 
@@ -31,7 +36,7 @@ Every instance has **labels**, which say what it is, and a **status**, which say
 
 You select with a `LabelSelector` as in Kubernetes: `matchLabels` and `matchExpressions` with `In`, `NotIn`, `Exists` and `DoesNotExist`, and the same text form for the CLI (`game=bedwars,mode in (solo,duo),!beta`). Among the matches, status decides, for example the instance with the most free slots. There is deliberately no shorthand without `matchLabels`, because a free label key could collide with it, and no annotations: what changes is status.
 
-The same selectors pick everywhere: where a player goes, where a revision goes, what a list shows. Velocity keeps its server names; each name resolves through a selector. This part is built: see [Labels and selectors](/games/networks/labels).
+The same selectors pick everywhere: where a player goes, where a revision goes, what a list shows. Velocity keeps its server names; each name resolves through a selector. This part is built: see [Labels and selectors](/guide/networks/labels).
 
 ## One routing question, answers as data
 
@@ -54,7 +59,7 @@ A **revision** is immutable, content-addressed code assigned to a selector. Ever
 Who may route whom where is not ours to decide. Each network writes its own rules as code; Minekube only guarantees what nobody can build alone:
 
 1. **Identity.** Every instance has a key, and the registry says with authority which network it belongs to. Labels grant no rights.
-   Every network is also an OpenID Connect issuer that publishes its members' keys, so a token an instance signs can be checked anywhere with standard tools, and servers can join with their environment's own token instead of a code. See [Connector, relay and registry](/games/networks/connectivity#every-network-is-an-openid-connect-issuer).
+   Every network is also an OpenID Connect issuer that publishes its members' keys, so a token an instance signs can be checked anywhere with standard tools, and servers can join with their environment's own token instead of a code. See [Connector, relay and registry](/guide/networks/connectivity#every-network-is-an-openid-connect-issuer).
 2. **The network boundary.** A connector accepts streams only from Minekube relays and from instances of its own network. This is the one fixed rule; without it, no other rule would be safe. A transfer to a public hostname always works, like a link; whether the target takes the player is the target's decision.
 3. **Verified facts in the question.** The routing question carries only what is true: UUID and name after Mojang's check, the client address from the relay, the hostname the player typed, and where they came from.
 4. **An origin that cannot be forged.** An instance that sends a player on signs a cookie with its key; the target checks the signature through the registry. Without a valid signature, the origin is empty, never guessed. No central service hands out tickets.
@@ -76,6 +81,6 @@ What we roll out ourselves stays off operators' servers. An operator runs a smal
 | For | New networks, also on hosting panels (planned default) | Existing networks; anyone who wants Velocity's API and plugins (built) |
 | A backend crashes | Its players are disconnected; new joins wait in the relay's waiting room | Velocity holds the players and network code sends them on |
 | Moving between servers | A transfer (clients from 1.20.5 on) through Minekube hostnames | Inside the session, no new login |
-| Cost | Nothing extra | One more JVM; our dev Velocity used over 2 GB of memory at a 1 GB heap |
+| Cost | Nothing extra | One more JVM ([measured](/games/platform/performance#networking)) |
 
 Velocity is not a requirement. When the same revision goes to every game server, global commands like `/lobby` are simply part of every revision, and what servers share lives in Durable Objects. A third shape, a slim Minekube proxy in Rust next to servers that outlive it (a VM or Kubernetes, not a hosting panel), is planned: it would hold players through a server restart without disconnecting them.

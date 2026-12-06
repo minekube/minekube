@@ -5,7 +5,7 @@ import {Array, String} from 'effect'
 
 // the hero picture (components/GamesStage.astro): you save, the dev server swaps the game, every session is recorded
 export const heroFlowLabel =
-  'You or your coding agent save src/game.ts, and mk dev . installs the new bundle on the Paper dev server at localhost:25569. The Minekube runtime swaps the game on the next tick while players stay connected. Every revision is recorded: the Effect UI devtools at 127.0.0.1:4774 show it live, agents read it through MCP, and bun test replays saved recordings through your rules.'
+  'You or your coding agent save src/game.ts, and mk dev . installs the new bundle on the Paper dev server at localhost:25569. The Minekube plugin swaps the game on the next tick while players stay connected. Every revision is recorded: the Effect UI devtools at 127.0.0.1:4774 show it live, agents read it through MCP, and bun test replays saved recordings through your rules.'
 
 export const hero = {
   eyebrow: 'Minekube Games',
@@ -38,7 +38,7 @@ export const features = {
     {key: 'devtools', icon: 'monitor', title: 'Devtools and MCP', text: 'Messages, cause chains and state, live in the browser and for agents.', link: '/games/testing/devtools'},
     {key: 'agents', icon: 'terminal', title: 'Ready for agents', text: 'The Minekube Games skill, `AGENTS.md` and real clients your agent can start.', link: '/games/get-started/coding-agent#the-skill-and-agents-md'},
     {key: 'network', icon: 'network', title: 'Program the proxy', text: '`/lobby`, kicks and routing as a Velocity bundle.', link: '/games/write/network-bundles'},
-    {key: 'labels', icon: 'layers', title: 'Labels and selectors', text: 'Servers found by `stage=lobby`, like Kubernetes.', link: '/games/networks/labels'},
+    {key: 'labels', icon: 'layers', title: 'Labels and selectors', text: 'Servers found by `stage=lobby`, like Kubernetes.', link: '/guide/networks/labels'},
   ],
 }
 
@@ -65,12 +65,12 @@ export const networks = {
   title: 'Program your network',
   text: 'The proxy is code too. A network bundle runs in Velocity: where players land, `/lobby`, what happens after a kick. Save, and it swaps while players stay connected. Velocity finds its servers by label selectors, so a server can restart or move hosts and stay reachable.',
   link: {text: 'Network bundles', href: '/games/write/network-bundles'},
-  more: {text: 'Labels and selectors', href: '/games/networks/labels'},
+  more: {text: 'Labels and selectors', href: '/guide/networks/labels'},
 }
 
 export const pair = [
   {id: 'agents', icon: 'terminal', title: 'Built for coding agents', text: 'Your agent works the same loop you do: types generated from the server, the Minekube Games skill and one strict check, the devtools through MCP, and real Minecraft clients it starts with `mk client` to play what it built.', link: {text: 'Devtools and agents', href: '/games/testing/devtools'}},
-  {id: 'hosting', icon: 'server', title: 'Run it for players', text: "Host your servers on a Kubernetes cluster with Akua, from a free trial server to your own cluster, and let players join at your network's address through Minekube's relays, with no open port.", link: {text: 'Hosting', href: '/games/hosting'}},
+  {id: 'hosting', icon: 'server', title: 'Run it for players', text: "Host your servers on a Kubernetes cluster with Akua, from a free trial server to your own cluster, and let players join at your network's address through Minekube's relays, with no open port.", link: {text: 'Minekube Cloud', href: '/cloud/'}},
 ]
 
 export const closing = {title: 'Build your first game in a few minutes', text: 'Create a project, start the dev server and change the game while you play.'}

@@ -1,10 +1,43 @@
-// The Minekube Games docs sidebar, laid out like the Cloudflare Workers docs: one group per section folder, each
-// opening on its own index page, in the order a developer needs them. astro.config.mjs passes it to Starlight, and
-// the DirectoryListing component lists a section's pages from it, so the sidebar and the listings never drift.
+// The Minekube docs sidebars, laid out like the Cloudflare developer docs: Connect (identity, networks, relays and
+// reachability) and Games (the SDKs, bundles, the dev loop, testing and publishing) are sibling areas, as Cloudflare
+// Tunnel sits beside Workers. Games has one group per section folder, each opening on its own index page, in the order a
+// developer needs them; Connect gets one group for its networks in the Minekube plugin. astro.config.mjs passes them to
+// Starlight, and the DirectoryListing component lists a section's pages from them, so sidebars and listings never drift.
 // A page that is designed but not built carries a Planned badge here and a status note on the page.
 
 const planned = {text: 'Planned', variant: 'caution'}
 const preview = {text: 'Preview', variant: 'note'}
+
+// Connect's networks in the Minekube plugin: the next generation of Connect, in preview. One clearly labelled group in
+// the Connect sidebar (astro.config.mjs), beside the pages of today's Connect plugin, which stay as they are.
+export const connectNetworks = {
+  label: 'Networks in the Minekube plugin',
+  items: [
+    {label: 'Overview', link: '/guide/networks/', badge: preview},
+    {label: 'Get started', link: '/guide/networks/get-started', badge: preview},
+    {label: 'Create a network', link: '/guide/networks/create-a-network', badge: preview},
+    {label: 'Let servers in', link: '/guide/networks/let-servers-in', badge: preview},
+    {label: 'Labels and selectors', link: '/guide/networks/labels', badge: preview},
+    {label: 'Network model', link: '/guide/networks/network-model', badge: preview},
+    {label: 'Connector, relay and registry', link: '/guide/networks/connectivity', badge: preview},
+    {label: 'Self-host the registry and relay', link: '/guide/networks/self-host', badge: preview},
+    {label: 'connector.json', link: '/guide/networks/connector-json', badge: preview},
+  ],
+}
+
+// Minekube Cloud: Minecraft servers run on the Akua platform, on your machines or ours, for Connect networks and Games
+// bundles alike. Its name lives here, for the sidebar topic and the header.
+export const cloud = {label: 'Minekube Cloud', name: 'Cloud', text: 'Your servers, on your machines or ours'}
+
+export const cloudSidebar = [
+  {label: 'Overview', link: '/cloud/'},
+  {label: 'Paper quick start', link: '/cloud/paper-quickstart'},
+  {label: 'Host on a cluster', link: '/cloud/network'},
+  {label: 'Run on your own Kubernetes', link: '/cloud/kubernetes'},
+  {label: 'Package your game', link: '/cloud/packaging'},
+  {label: 'Share your game', link: '/cloud/share'},
+  {label: 'Get players', link: '/cloud/get-players'},
+]
 
 export const gamesSidebar = [
   {label: 'Overview', link: '/games/overview'},
@@ -50,30 +83,9 @@ export const gamesSidebar = [
     ],
   },
   {
-    label: 'Networks',
-    items: [
-      {label: 'Overview', link: '/games/networks/'},
-      {label: 'Network model', link: '/games/networks/network-model'},
-      {label: 'Labels and selectors', link: '/games/networks/labels'},
-      {label: 'Connector, relay and registry', link: '/games/networks/connectivity'},
-    ],
-  },
-  {
     label: 'Versions and deployments',
     items: [
       {label: 'Overview', link: '/games/versions-and-deployments/'},
-    ],
-  },
-  {
-    label: 'Hosting',
-    items: [
-      {label: 'Overview', link: '/games/hosting'},
-      {label: 'Host on a cluster', link: '/games/hosting/network'},
-      {label: 'Run on your own Kubernetes', link: '/games/hosting/kubernetes'},
-      {label: 'Package your game', link: '/games/hosting/packaging'},
-      {label: 'Share your game', link: '/games/hosting/share'},
-      {label: 'Get players', link: '/games/hosting/get-players'},
-      {label: 'Paper quick start', link: '/games/hosting/paper-quickstart'},
     ],
   },
   {
@@ -101,14 +113,15 @@ export const gamesSidebar = [
   },
 ]
 
-// Pages that moved when the Games docs took the Workers layout, for the site's redirect map (real 301s), so every
-// old URL keeps working.
-export const gamesRedirects = {
+// Pages that moved when the docs took the Cloudflare layout, for the site's redirect map (real 301s), so every old
+// URL keeps working. Each points at the page's final address, with no chains. The Worker's older entries for
+// /games/{network,kubernetes,packaging,share,get-players,paper-quickstart} should now point at /cloud/<page>.
+export const docsRedirects = {
   '/games/game-structure': '/games/write/game-structure',
   '/games/paper-api': '/games/write/paper-api',
   '/games/network-bundles': '/games/write/network-bundles',
   '/games/devtools': '/games/testing/devtools',
-  '/games/labels': '/games/networks/labels',
+  '/games/labels': '/guide/networks/labels',
   '/games/deploy': '/games/versions-and-deployments/',
   '/games/cli': '/games/reference/cli',
   '/games/platforms': '/games/platform/supported-platforms',
@@ -117,7 +130,14 @@ export const gamesRedirects = {
   '/games/how-it-works/real-api': '/games/platform/real-api',
   '/games/how-it-works/typescript-and-effect': '/games/write/effect-model',
   '/games/how-it-works/live-swap': '/games/local-development/live-swap',
-  '/games/how-it-works/networks': '/games/networks/network-model',
-  '/games/how-it-works/connectivity': '/games/networks/connectivity',
+  '/games/how-it-works/networks': '/guide/networks/network-model',
+  '/games/how-it-works/connectivity': '/guide/networks/connectivity',
   '/games/how-it-works/decisions': '/games/platform/decisions',
+  '/games/hosting': '/cloud/',
+  '/games/hosting/network': '/cloud/network',
+  '/games/hosting/kubernetes': '/cloud/kubernetes',
+  '/games/hosting/packaging': '/cloud/packaging',
+  '/games/hosting/share': '/cloud/share',
+  '/games/hosting/get-players': '/cloud/get-players',
+  '/games/hosting/paper-quickstart': '/cloud/paper-quickstart',
 }

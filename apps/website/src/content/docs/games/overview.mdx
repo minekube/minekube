@@ -17,7 +17,7 @@ Minekube Games lets you write Minecraft games in TypeScript and Effect against t
 
 ## How it works
 
-- **A runtime on the server.** The Minekube runtime is a Paper plugin that hosts your game in GraalJS. It loads each new bundle in a fresh context, and swaps only once it has loaded, so a broken bundle never replaces a working one.
+- **A runtime on the server.** The Minekube plugin on Paper hosts your game in GraalJS. It loads each new bundle in a fresh context, and swaps only once it has loaded, so a broken bundle never replaces a working one.
 - **Paper's API as it is.** Your game calls Paper's own classes, typed from the server's jars with their real names, overloads and nullability. There is no wrapper and no projection in between.
 - **Effect for the game's logic.** Listeners, timers, fibers and commands belong to the scope of one revision of your game. When it is replaced, the scope closes and everything is cleaned up.
 - **Rules apart from the server.** A game is an Effect UI component: rules that import no Java, and a server half that turns Paper events into messages and implements Commands with Paper calls. The rules run in Bun, so you test them without a server.
@@ -54,11 +54,11 @@ Then `mk init` creates a project with everything above. Its SDK packages, `@mine
 
 ## Networks
 
-The proxy in front of your servers is code too. A [network bundle](/games/write/network-bundles) runs in Velocity with the same runtime model: `/lobby`, kick fallback and routing between servers, swapped on save. Velocity finds its servers by [labels and selectors](/games/networks/labels), so a server can restart under a new key or run on another host and stay reachable.
+The proxy in front of your servers is code too. A [network bundle](/games/write/network-bundles) runs in Velocity with the same runtime model: `/lobby`, kick fallback and routing between servers, swapped on save. Velocity finds its servers by [labels and selectors](/guide/networks/labels), so a server can restart under a new key or run on another host and stay reachable.
 
 ## <a id="games"></a><a id="get-started"></a><a id="choose-how-far-your-game-goes"></a>Run it for players
 
-You develop on your own machine. [Publish to a network](/games/versions-and-deployments/) rolls your game out to servers anywhere, which players join at your network's address. To run servers for players, [host them on a Kubernetes cluster](/games/hosting) with Akua, from a free trial server to your own cluster, [package and share](/games/hosting/packaging) them, and let players join at your network's address through [Minekube's relays](/games/networks/connectivity), with no open port.
+You develop on your own machine. [Publish to a network](/games/versions-and-deployments/) rolls your game out to servers anywhere, which players join at your network's address. To run servers for players, [host them on a Kubernetes cluster](/cloud/) with Akua, from a free trial server to your own cluster, [package and share](/cloud/packaging) them, and let players join at your network's address through [Minekube's relays](/guide/networks/connectivity), with no open port.
 
 ## Where to go next
 

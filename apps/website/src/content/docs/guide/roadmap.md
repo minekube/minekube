@@ -64,7 +64,7 @@ to capture the spirit of your games and advertise your server to new players.
 
 ### Games
 
-[Minekube Games](/games/) lets you write games and networks in TypeScript and Effect against Paper's and Velocity's real API, swap them on save while players stay connected, and replay recorded sessions in tests. Its [hosting guides](/games/hosting) run your servers on a Cluster with Akua and give players a Connect address.
+[Minekube Games](/games/) lets you write games and networks in TypeScript and Effect against Paper's and Velocity's real API, swap them on save while players stay connected, and replay recorded sessions in tests. Its [hosting guides](/cloud/) run your servers on a Cluster with Akua and give players a Connect address.
 
 ### Cloud
 

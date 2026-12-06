@@ -30,7 +30,7 @@ export const swap = {
   /** `mk dev .` in the editor's terminal: its install line (tools/minekube-cli/dev.ts) and what it watches. */
   dev: {
     command: 'mk dev .',
-    installed: (ms: number) => `my-game game: installed 618 KB in ${ms} ms (…/plugins/MinekubeGames/games/my-game.js)`,
+    installed: (ms: number) => `my-game game: installed 618 KB in ${ms} ms (…/plugins/Minekube/games/my-game.js)`,
     watching: 'Watching …/my-game/src and …/@minekube/games/src and …/@minekube/runtime/src. Save a file to reload.',
     first: 41,
     again: 38,

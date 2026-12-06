@@ -35,7 +35,7 @@ akua clusters create-join-token \
   CLUSTER_ID --ttl-seconds 3600
 ```
 
-The Cluster is ready once its first server has joined. [Where your game runs](/games/hosting) compares these options with attaching a Kubernetes cluster you already operate.
+The Cluster is ready once its first server has joined. [Where your game runs](/cloud/) compares these options with attaching a Kubernetes cluster you already operate.
 
 ## Work on it as cluster admin
 
@@ -51,7 +51,7 @@ Your coding agent works the same way. Set it up with the [Akua quickstart prompt
 
 ## Install your servers
 
-Package each part of your network, such as a lobby, a game server or a proxy, as described in [Package your game](/games/hosting/packaging). Then install it on the Cluster from the dashboard with **Install an app**, or with one command:
+Package each part of your network, such as a lobby, a game server or a proxy, as described in [Package your game](/cloud/packaging). Then install it on the Cluster from the dashboard with **Install an app**, or with one command:
 
 ```sh
 akua commands \
@@ -84,4 +84,4 @@ kubectl logs -n NAMESPACE \
   | grep play.minekube.net
 ```
 
-Join `<endpoint>.play.minekube.net` in Minecraft. Players use the same address, with no open port and no IP address to share. [Get players](/games/hosting/get-players) covers custom domains and the in‑game Browser Hub.
+Join `<endpoint>.play.minekube.net` in Minecraft. Players use the same address, with no open port and no IP address to share. [Get players](/cloud/get-players) covers custom domains and the in‑game Browser Hub.

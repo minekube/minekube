@@ -4,8 +4,6 @@ type: how-to
 description: Watch what a Minecraft client sees in your browser while you develop, and share the stream through a relay so anyone with the link can watch from anywhere.
 ---
 
-import {Steps} from '@astrojs/starlight/components'
-
 The [live view](/games/local-development/live-view) draws a client's world in a browser. This page shows how to watch a client on your machine, and how to share its stream.
 
 :::note[Preview]
@@ -13,8 +11,6 @@ The camera bundle and the web app are in the [Minekube repository](https://githu
 :::
 
 ## Watch a client locally
-
-<Steps>
 
 1. Start the dev server (`mk server`) and the daemon (`mk daemon`).
 
@@ -38,8 +34,6 @@ The camera bundle and the web app are in the [Minekube repository](https://githu
 
 4. Open `/watch?client=<name>` on the address that Vite prints.
 
-</Steps>
-
 ## Share a stream
 
 `mk share` sends a client's world stream to a relay, where browsers anywhere can watch it:
@@ -57,7 +51,13 @@ It prints the address to watch, `https://games.minekube.com/watch?stream=<client
 
 ## Run your own relay
 
-The relay is a Cloudflare Worker with one Durable Object per stream, declared with Alchemy in `infra/alchemy.run.ts`. [Self-host the platform](/games/hosting/self-host#the-live-view-relay) shows how to deploy it with your own key.
+The relay for streams is a Cloudflare Worker, `Web`, with one Durable Object `Stream` per stream. It also serves the web app. `infra/alchemy.run.ts` declares it with Alchemy:
+
+1. Put the publish key in `infra/.env` as `MINEKUBE_PUBLISH_KEY`. The deploy binds it as a secret.
+2. Run `bun run plan` in `infra` to see what changes, then `bun run deploy`. It builds `apps/web` and deploys the Worker.
+3. Pass your Worker's URL to `mk share --relay`, or set `MINEKUBE_RELAY`.
+
+`alchemy dev` in `infra` runs the same Worker locally.
 
 ## Related
 
