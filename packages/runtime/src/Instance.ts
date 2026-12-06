@@ -17,7 +17,7 @@ export class NoNetwork extends Schema.TaggedError<NoNetwork, { readonly brand: u
 }
 
 /**
- * The connector gave no token: the audience is blank or names the registry itself, or signing failed. `reason` is the
+ * The connector gave no token: the audience is blank, names the registry itself or is `minekube`, or signing failed. `reason` is the
  * connector's own words.
  */
 export class TokenFailed extends Schema.TaggedError<TokenFailed, { readonly brand: unique symbol }>()("TokenFailed", { reason: Schema.String }) {

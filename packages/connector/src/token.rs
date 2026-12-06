@@ -30,12 +30,25 @@ pub fn issuer(registry: &Url, network: &str) -> String {
 
 /// Whether `audience` is the registry the instance belongs to, or one of its networks: a token for it would let the
 /// bundle, not the connector, show the registry what the instance is. Joining and every other call of the
-/// connector's own are signed by the connector itself, never with these tokens.
+/// connector's own are signed by the connector itself, never with these tokens. `minekube` is the audience trust
+/// rules take unless told otherwise. Hosts compare without case and a final dot, and on this machine `localhost` and
+/// the loopback addresses are one host.
 pub fn names_registry(registry: &Url, audience: &str) -> bool {
-    let origin = registry.origin().ascii_serialization();
-    audience
-        .parse::<Url>()
-        .is_ok_and(|url| url.origin().ascii_serialization() == origin)
+    let audience = audience.trim();
+    if audience.eq_ignore_ascii_case("minekube") {
+        return true;
+    }
+    audience.parse::<Url>().is_ok_and(|url| same_origin(registry, &url))
+}
+
+fn same_origin(a: &Url, b: &Url) -> bool {
+    a.scheme() == b.scheme() && a.port_or_known_default() == b.port_or_known_default() && host_of(a).is_some_and(|host| Some(host) == host_of(b))
+}
+
+/// A URL's host as one registry is known by: lower case, without a final dot, and loopback as one.
+fn host_of(url: &Url) -> Option<String> {
+    let host = url.host_str()?.trim_end_matches('.').to_ascii_lowercase();
+    Some(if matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]") { "loopback".to_string() } else { host })
 }
 
 /// The labels a token carries, as the registry shows the instance (`view` in `apps/registry/src/Instances.ts`) but
@@ -168,8 +181,19 @@ mod tests {
         assert!(names_registry(&registry, "https://registry.example"));
         assert!(names_registry(&registry, "https://registry.example/n/play"));
         assert!(!names_registry(&registry, "https://friends.example.workers.dev"));
-        assert!(!names_registry(&registry, "minekube"));
         assert!(!names_registry(&registry, "http://registry.example"));
+        // Trust rules take `minekube` as their audience unless told otherwise, and a host written with its final dot
+        // or in capitals is the same host.
+        assert!(names_registry(&registry, "minekube"));
+        assert!(names_registry(&registry, " Minekube "));
+        assert!(names_registry(&registry, "https://registry.example./n/play"));
+        assert!(names_registry(&registry, "https://REGISTRY.example:443"));
+        // On this machine, localhost and the loopback addresses are one registry.
+        let local: Url = "http://localhost:4776/".parse().unwrap();
+        assert!(names_registry(&local, "http://127.0.0.1:4776/n/dev"));
+        assert!(names_registry(&local, "http://[::1]:4776"));
+        assert!(!names_registry(&local, "http://127.0.0.1:8787"));
+        assert!(!names_registry(&local, "http://localhost:8787"));
     }
 
     #[test]

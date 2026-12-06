@@ -431,7 +431,7 @@ impl Connector {
             return Ok(None);
         };
         if token::names_registry(registry, audience) {
-            anyhow::bail!("a token for the registry itself is not given out: name the service that checks it");
+            anyhow::bail!("no token for the registry itself or for minekube, the audience trust rules take: name the service that checks it");
         }
         let issuer = token::issuer(registry, &network);
         let (own, platform, version) = &self.about;
