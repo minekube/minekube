@@ -23,7 +23,7 @@ const socials = [
 {!home && meta && <Default />}
 <!-- id: the render-blocking marker Head.astro waits for (rel="expect"), so a page paints complete -->
 <footer class="mk-site-footer" id="mk-site-footer">
-  <span class="copy">© {new Date().getFullYear()} Minekube and Contributors</span>
+  <span class="copy">© {new Date().getFullYear()} Minekube and Contributors <span class="links"><a href="/philosophy">How we build Minekube</a><a href="/team">Team</a></span></span>
   <ul class="socials">
     {socials.map((s) => <li><a href={s.href} aria-label={s.label}><Icon name={s.icon} size="1.1rem" /></a></li>)}
   </ul>
@@ -38,6 +38,9 @@ const socials = [
     font-size: 0.875rem; color: var(--sl-color-gray-2);
   }
   .note { justify-self: end; text-align: right; }
+  .links { display: inline-flex; gap: 0.9rem; margin-left: 0.9rem; }
+  .links a { color: inherit; text-decoration: none; }
+  .links a:hover { color: var(--sl-color-white); }
   .socials { list-style: none; padding: 0; margin: 0; display: flex; gap: 0.4rem; }
   .socials a { display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 0.5rem; color: var(--sl-color-gray-3); transition: background-color 0.15s ease, color 0.15s ease; }
   .socials a:hover { background: var(--sl-color-gray-6); color: var(--sl-color-white); }
@@ -45,5 +48,6 @@ const socials = [
     .mk-site-footer { grid-template-columns: 1fr; justify-items: center; text-align: center; gap: 0.6rem; padding-block: 1.25rem; }
     .socials { order: -1; }
     .note { justify-self: center; text-align: center; }
+    .links { display: flex; justify-content: center; margin: 0.4rem 0 0; }
   }
 </style>
