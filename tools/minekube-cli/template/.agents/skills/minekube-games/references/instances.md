@@ -4,7 +4,7 @@ A network runs **managed instances** for you: a name, a spec (platform, version,
 
 ## Prerequisite: a host
 
-Without a granted host, every `ensure` fails with `NoHost`. Locally, grant the local host to the dev network once: `mk hosts grant host --network dev --max-running 4 --max-memory-mib 8192`. Granting needs an admin of the API; at the local API `mk` is that admin. Against a real network, ask the user.
+Without a granted host, every `ensure` fails with `NoHost`. Locally, `mk dev` in a project with fixed `instances` does it: it starts the local API and relay unless they run, grants the local process host to the dev network, and runs it, so the instances run as server processes on this machine. To grant other limits: `mk hosts grant host --network dev --max-running 4 --max-memory-mib 8192`. Granting needs an admin of the API; at the local API `mk` is that admin. Against a real network, ask the user.
 
 ## A kind, in code
 
@@ -67,7 +67,7 @@ minekube({
 });
 ```
 
-Fields: `platform`, `version` (default: the project's `paper.version`/`minestom.version`), `resources.memoryMiB` (256-65536), `resources.cpuMilli`, `volumes` (`{ "/data": { name, sizeMiB } }`), `class`, `startWithin`, `labels`, `wake` (`onRoute` default: a login starts it; `manual`). `mk deploy` ensures them in the target's network before uploading and fails on a refusal; `mk dev` ensures them in `dev.join`'s network, else the local dev network `dev`, and only warns. Each is created stopped and wakes on a login; `src/sleep.ts` puts it to sleep again (a project from `mk init` has a fixed instance `main`). A changed spec replaces it, refused with `Occupied` while players are on it unless `--replace-instances`. One removed from the config stays; `mk deploy` names it.
+Fields: `platform`, `version` (default: the project's `paper.version`/`minestom.version`), `resources.memoryMiB` (256-65536), `resources.cpuMilli`, `volumes` (`{ "/data": { name, sizeMiB } }`), `class`, `startWithin`, `labels`, `wake` (`onRoute` default: a login starts it; `manual`). `mk deploy` ensures them in the target's network before uploading and fails on a refusal; `mk dev` ensures them in `dev.join`'s network, else the local dev network `dev`, and only warns; in the local dev network it also deploys each build that changed to them, and a login at the relay port it prints wakes one. Each is created stopped and wakes on a login; `src/sleep.ts` puts it to sleep again (a project from `mk init` has a fixed instance `main`). A changed spec replaces it, refused with `Occupied` while players are on it unless `--replace-instances`. One removed from the config stays; `mk deploy` names it.
 
 ## CLI
 

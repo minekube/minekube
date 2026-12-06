@@ -42,6 +42,12 @@ The runtime sees the new file and [swaps the game](/games/local-development/live
 
 Use one dev server for all your games. Each project installs under its own id, and each game runs in its own context.
 
+## Fixed instances
+
+A project with `instances` in `vite.config.ts`, such as `main` in a project from `mk init`, gets them on your machine too. `mk dev` starts the local Minekube API and relay unless they run, lets the process host run the dev network's instances, and ensures each instance, asleep. Join `localhost` at the relay's port, which `mk dev` prints, and your login wakes the instance: the client shows "Logging in" until the server is ready, then you are in. On every save that changes a bundle, `mk dev` deploys the bundles to the instances through the local API, as `mk deploy` does, and a running instance swaps the game in with you on it. Each instance runs in `instances/<network>/<name>/` of the Minekube home, and its volumes in `volumes/`. See [Hosts](/cloud/hosts/).
+
+Paper's servers need the [Minecraft EULA](https://aka.ms/MinecraftEULA). Accepting it for the dev server (`mk server --accept-eula`) counts for the instances, and so does `mk dev --accept-eula`.
+
 ## Where Paper's types come from
 
 Nothing of Paper's API ships with Minekube. Your project names its Paper version in `vite.config.ts` (`paper: { version: "26.3" }`), and `mk types` downloads that build from PaperMC and generates its types, without a server: every class from Paper's jars with its real names, overloads and nullability, and Schemas for Java values such as `java.util.UUID`. `mk dev .` runs it first. Never edit `types/paper`; it is replaced on the next generation. See [Platform version](/games/concepts/platform-version).

@@ -12,6 +12,9 @@ import { Array, Console, Effect, Layer, Option, Order, Record, Result, Schema, S
 import { Argument, Command, Flag } from "effect/cli";
 import { apiFlag, labelsOf, managerClient, managerToken, networkFlag, refused, selectorOf, whichToken } from "./minekube-api.ts";
 
+/** None of a flag one may repeat: one given no times is no required flag. */
+const noValues: ReadonlyArray<string> = [];
+
 /**
  * The network's instances at `api`, as `mk` manages them: as an admin or the network's owner. Without a token (not
  * logged in, or the session ended) it fails with what to do, as every command of `mk` tells it.
@@ -91,7 +94,7 @@ const specFlags = {
   cpu: Flag.Int("cpu").pipe(Flag.optional, Flag.withDescription(about(resources.cpuMilli))),
   class: Flag.String("class").pipe(Flag.optional, Flag.withDescription(about(Spec.fields.class))),
   volume: Flag.String("volume").pipe(
-    Flag.atLeast(0),
+    Flag.atLeast(0), Flag.withDefault(noValues),
     Flag.withDescription(`${about(Spec.fields.volumes)} As <path>=<name>:<MiB>, such as /data=main:5120; repeat it for more.`),
   ),
   startWithin: Flag.Int("start-within").pipe(Flag.optional, Flag.withDescription(about(Spec.fields.startWithin))),

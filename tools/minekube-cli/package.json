@@ -12,6 +12,7 @@
     "@effect/platform-bun": "catalog:",
     "@effect/platform-node": "catalog:",
     "@effect/ui-devtools": "catalog:",
+    "@minekube/host": "workspace:*",
     "@minekube/network": "workspace:*",
     "@minekube/view": "workspace:*",
     "@minekube/vite": "workspace:*",
@@ -35,6 +36,7 @@
   },
   "devDependencies": {
     "@minekube/client": "workspace:*",
+    "@minekube/paper": "workspace:*",
     "@minekube/velocity": "workspace:*",
     "jose": "6.2.19",
     "vite": "catalog:"

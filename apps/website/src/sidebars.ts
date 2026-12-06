@@ -233,7 +233,7 @@ const clients = [
 ]
 
 // Minekube Cloud: Minecraft servers run on the Akua platform, on your machines or ours, for networks and Games bundles
-// alike. One product for now; its sections are at /cloud/servers/, /cloud/clusters/ and /cloud/packages/, so each can
+// alike. One product for now; its sections are at /cloud/servers/, /cloud/clusters/, /cloud/packages/ and /cloud/hosts/, so each can
 // become a product of its own without moving.
 const cloud = [
   {label: 'Overview', link: '/cloud/'},
@@ -260,6 +260,13 @@ const cloud = [
       {label: 'Overview', link: '/cloud/packages/'},
       {label: 'Package your game', link: '/cloud/packages/packaging'},
       {label: 'Share your game', link: '/cloud/packages/share'},
+    ],
+  },
+  {
+    label: 'Hosts',
+    items: [
+      {label: 'Overview', link: '/cloud/hosts/'},
+      {label: 'Write a host', link: '/cloud/hosts/write-a-host'},
     ],
   },
 ]

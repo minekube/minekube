@@ -7,8 +7,13 @@ import { HttpApiBuilder, HttpApiScalar } from "effect/http-api";
 import { MessageLog } from "effect/ui";
 import { Api, type Client, ClientEvent, ClientExists, ClientNotFound, type CreateClient } from "./api.ts";
 import { clientDirectory, launchClient, type LaunchOptions } from "./client.ts";
+import * as Host from "./host.ts";
 import { slotDefault } from "./installation.ts";
+import { apiFlag } from "./minekube-api.ts";
 import { lines, recordings } from "./tail.ts";
+
+/** None of a flag one may repeat: one given no times is no required flag. */
+const noValues: ReadonlyArray<string> = [];
 
 type State = Pick<Client, "state" | "exitCode" | "message">;
 
@@ -215,12 +220,35 @@ export const daemonCommand = Command.make("daemon", {
     Flag.withDescription(`Port on 127.0.0.1. Defaults to ${defaults.daemon}, moved by MINEKUBE_DEV_SLOT.`),
   ),
   java: Flag.String("java").pipe(Flag.optional, Flag.withDescription(
-    "Java executable for the clients (Java 25 for Minecraft 26). Defaults to the pinned GraalVM, as for `mk server`.",
+    "Java executable for the clients (Java 25 for Minecraft 26) and the instances. Defaults to the pinned GraalVM, as for `mk server`.",
   )),
-}, ({ port, java }) =>
+  host: Flag.Boolean("host").pipe(Flag.withDefault(false), Flag.withDescription(
+    "Also run managed instances as processes on this machine (the process host), for the networks --network names that granted the host (mk hosts grant): " +
+      "each in instances/<network>/<name> of the Minekube home, its volumes as directories in volumes/<network>/<volume>.",
+  )),
+  network: Flag.String("network").pipe(Flag.atLeast(0), Flag.withDefault(noValues), Flag.withDescription("With --host: a network whose managed instances it runs; repeat it for more.")),
+  api: apiFlag.pipe(Flag.withDescription(`With --host: the Minekube API's URL; or MINEKUBE_API. Defaults to the local one (mk api), http://localhost:${defaults.api} or as MINEKUBE_DEV_SLOT moves it.`)),
+  hostTokenFile: Flag.String("host-token-file").pipe(Flag.optional, Flag.withDescription(
+    "With --host: a file with the host's token, read again for each request, such as a projected service-account token: an operator with the role host covers it, and its subject is the host's id. " +
+      "Not needed for an API on this machine, whose token mk makes and renews.",
+  )),
+  relay: Flag.String("relay").pipe(Flag.atLeast(0), Flag.withDefault(noValues), Flag.withDescription("With --host: an iroh relay the instances' connectors pick their home relay from; repeat it for more. Defaults to the local relay's (mk relay) for an API on this machine; required for any other.")),
+  offlineMode: Flag.Boolean("offline-mode").pipe(Flag.withDefault(false), Flag.withDescription(
+    "With --host: players join the instances without a Minecraft account, as the clients of mk client do. Only for a relay nobody else reaches.",
+  )),
+  eula: Flag.Boolean("accept-eula").pipe(Flag.withDefault(false), Flag.withDescription("With --host: accept the Minecraft EULA (https://aka.ms/MinecraftEULA) for the instances' Paper servers.")),
+}, ({ port, java, host, network, api, hostTokenFile, relay, offlineMode, eula }) =>
   Effect.gen(function* () {
+    if (host) {
+      if (network.length === 0) return yield* Console.error("--host runs the managed instances of the networks --network names: name at least one");
+      // What it needs missing fails the command; a host that stops later says why.
+      const processHost = yield* Host.serve({ api, networks: network, tokenFile: hostTokenFile, relays: relay, offlineMode, eula, java });
+      yield* Effect.forkScoped(processHost.run.pipe(Effect.catch((error) => Console.error(`The process host stopped: ${error.message}`))));
+    }
     yield* Console.log(`Minekube daemon on http://127.0.0.1:${port}: API reference at /docs, OpenAPI at /openapi.json`);
     return yield* Layer.launch(HttpRouter.serve(layer(Option.isSome(java) ? { java: java.value } : {}), { disableListenLog: true }).pipe(
       Layer.provide(BunHttpServer.layer({ port, hostname: "127.0.0.1" })),
     ));
-  })).pipe(Command.withDescription("Run the Minekube daemon: an HTTP API that starts Minecraft clients, installs their bundles and streams what happens in them."));
+  }).pipe(Effect.scoped)).pipe(Command.withDescription(
+    "Run the Minekube daemon: an HTTP API that starts Minecraft clients, installs their bundles and streams what happens in them; with --host, also the process host, which runs a network's managed instances as processes on this machine.",
+  ));

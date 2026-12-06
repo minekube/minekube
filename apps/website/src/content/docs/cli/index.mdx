@@ -20,10 +20,10 @@ It keeps the dev servers, the Java it runs them on, your sessions and its downlo
 | [`init`](#mk-init) | Create a standalone Effect project in a new directory: a game, a proxy bundle, or both. |
 | [`check`](#mk-check) | Run the project's Bun check script. |
 | [`types`](#mk-types) | Generate the project's platform types for the versions its vite.config.ts names (paper.version, minestom.version, velocity.version), with the APIs of other plugins it names (plugins), into types/, without a server: from that build's jars, downloaded once from PaperMC (Minestom's from Maven Central), with the generator the runtimes use. Kept in the Minekube home for every project. mk dev runs it first. |
-| [`dev`](#mk-dev) | Generate the project's platform types as mk types does, ensure its fixed instances (instances) in the network dev.join names, else in the local dev network, as mk deploy does, then build the bundles vite.config.ts names, install each where its platform runs on this machine (Paper bundles on the dev server, Minestom bundles on the Minestom dev server, Velocity bundles on the dev proxy, client bundles in the daemon's clients), and again on every save of a file they import, as vite dev does. The runtimes swap them in, players connected. |
+| [`dev`](#mk-dev) | Generate the project's platform types as mk types does, ensure its fixed instances (instances) in the network dev.join names, else in the local dev network, where the local API and relay start unless they run, the process host runs them as processes on this machine and a player's login wakes them, as mk deploy does, then build the bundles vite.config.ts names, install each where its platform runs on this machine (Paper bundles on the dev server, Minestom bundles on the Minestom dev server, Velocity bundles on the dev proxy, client bundles in the daemon's clients), and again on every save of a file they import, as vite dev does; in the local dev network it also deploys each build that changed to the fixed instances, as mk deploy does. The runtimes swap them in, players connected. |
 | [`build`](#mk-build) | Build the bundles vite.config.ts names into dist/, with minekube.json naming each with its platform and SHA-256, as vite build does. mk deploy uploads what it holds. |
 | [`server`](#mk-server) | Set up and run the single local dev server, Paper or Minestom (or with --network, the dev network), with the Minekube runtimes and the Effect UI devtools. Started in a project folder, it runs the Paper, Minestom (and Velocity) version the project's vite.config.ts names; else the one this CLI pins. |
-| [`daemon`](#mk-daemon) | Run the Minekube daemon: an HTTP API that starts Minecraft clients, installs their bundles and streams what happens in them. |
+| [`daemon`](#mk-daemon) | Run the Minekube daemon: an HTTP API that starts Minecraft clients, installs their bundles and streams what happens in them; with --host, also the process host, which runs a network's managed instances as processes on this machine. |
 | [`client`](#mk-client) | Run a Minecraft client with Fabric and the Minekube client runtime in the daemon (`mk daemon`); it joins the dev server as an offline player and its log and recordings stream here. |
 | [`share`](#mk-share) | Share a client's world stream on the relay, so a browser anywhere can watch it. Needs MINEKUBE_PUBLISH_KEY, the key the relay was deployed with. |
 | [`api`](#mk-api) | Run the Minekube API locally in workerd on http://localhost:4776 (MINEKUBE_DEV_SLOT moves it); it trusts tokens of this machine's key (&lt;home&gt;/operator.json), which mk makes for its relay and itself. |
@@ -91,7 +91,7 @@ Generate the project's platform types for the versions its vite.config.ts names 
 minekube dev [flags] [<root>]
 ```
 
-Generate the project's platform types as mk types does, ensure its fixed instances (instances) in the network dev.join names, else in the local dev network, as mk deploy does, then build the bundles vite.config.ts names, install each where its platform runs on this machine (Paper bundles on the dev server, Minestom bundles on the Minestom dev server, Velocity bundles on the dev proxy, client bundles in the daemon's clients), and again on every save of a file they import, as vite dev does. The runtimes swap them in, players connected.
+Generate the project's platform types as mk types does, ensure its fixed instances (instances) in the network dev.join names, else in the local dev network, where the local API and relay start unless they run, the process host runs them as processes on this machine and a player's login wakes them, as mk deploy does, then build the bundles vite.config.ts names, install each where its platform runs on this machine (Paper bundles on the dev server, Minestom bundles on the Minestom dev server, Velocity bundles on the dev proxy, client bundles in the daemon's clients), and again on every save of a file they import, as vite dev does; in the local dev network it also deploys each build that changed to the fixed instances, as mk deploy does. The runtimes swap them in, players connected.
 
 | Argument | Is |
 | --- | --- |
@@ -103,6 +103,7 @@ Generate the project's platform types as mk types does, ensure its fixed instanc
 | `--minestom <string>` | Server directory to install Minestom bundles into. Defaults to the Minestom dev server, `minestom` in the Minekube home (`minestom-N` in dev slot N). |
 | `--proxy <string>` | Velocity directory to install Velocity bundles into. Defaults to the dev network's proxy (`mk server --network`), `network/velocity` in the Minekube home (`network-N/velocity` in dev slot N). |
 | `--replace-instances` | Replace a fixed instance of vite.config.ts whose spec changed even with players on it, who are disconnected; without it that is refused (Occupied). |
+| `--accept-eula` | Accept the Minecraft EULA (https://aka.ms/MinecraftEULA) for the Paper servers of the project's instances, which the process host runs. Accepted for the dev server already (mk server --accept-eula), it counts for them too. |
 
 ## `mk build`
 
@@ -141,12 +142,19 @@ Set up and run the single local dev server, Paper or Minestom (or with --network
 minekube daemon [flags]
 ```
 
-Run the Minekube daemon: an HTTP API that starts Minecraft clients, installs their bundles and streams what happens in them.
+Run the Minekube daemon: an HTTP API that starts Minecraft clients, installs their bundles and streams what happens in them; with --host, also the process host, which runs a network's managed instances as processes on this machine.
 
 | Flag | Does |
 | --- | --- |
 | `--port <integer>` | Port on 127.0.0.1. Defaults to 4775, moved by MINEKUBE_DEV_SLOT. |
-| `--java <string>` | Java executable for the clients (Java 25 for Minecraft 26). Defaults to the pinned GraalVM, as for `mk server`. |
+| `--java <string>` | Java executable for the clients (Java 25 for Minecraft 26) and the instances. Defaults to the pinned GraalVM, as for `mk server`. |
+| `--host` | Also run managed instances as processes on this machine (the process host), for the networks --network names that granted the host (mk hosts grant): each in instances/&lt;network&gt;/&lt;name&gt; of the Minekube home, its volumes as directories in volumes/&lt;network&gt;/&lt;volume&gt;. |
+| `--network <string>` | With --host: a network whose managed instances it runs; repeat it for more. |
+| `--api <string>` | With --host: the Minekube API's URL; or MINEKUBE_API. Defaults to the local one (mk api), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
+| `--host-token-file <string>` | With --host: a file with the host's token, read again for each request, such as a projected service-account token: an operator with the role host covers it, and its subject is the host's id. Not needed for an API on this machine, whose token mk makes and renews. |
+| `--relay <string>` | With --host: an iroh relay the instances' connectors pick their home relay from; repeat it for more. Defaults to the local relay's (mk relay) for an API on this machine; required for any other. |
+| `--offline-mode` | With --host: players join the instances without a Minecraft account, as the clients of mk client do. Only for a relay nobody else reaches. |
+| `--accept-eula` | With --host: accept the Minecraft EULA (https://aka.ms/MinecraftEULA) for the instances' Paper servers. |
 
 ## `mk client`
 
@@ -285,7 +293,7 @@ Create a managed instance with this spec, or show it if it has this spec already
 | `--memory <integer>` | Memory in MiB, 256 to 65536: the server's limit, and what counts against the network's grant. Required. |
 | `--cpu <integer>` | CPU in thousandths of a core, 1 to 64000. |
 | `--class <string>` | A class of the host's, like a storage class: one the network's host offers. |
-| `--volume <string>` | Named volumes by mount path, at /data or under it, at most 4: they keep the world across stops and new specs. As &lt;path&gt;=&lt;name&gt;:&lt;MiB&gt;, such as /data=main:5120; repeat it for more. Required. |
+| `--volume <string>` | Named volumes by mount path, at /data or under it, at most 4: they keep the world across stops and new specs. As &lt;path&gt;=&lt;name&gt;:&lt;MiB&gt;, such as /data=main:5120; repeat it for more. |
 | `--start-within <integer>` | Seconds from a start until it is Ready, 10 to 3600, else it failed (NeverJoined). Default 300. |
 | `--definition <string>` | The kind it is (Instance.define), so a bundle of another kind refuses its input. |
 | `--input <string>` | The kind's input as JSON, at most 65536 bytes: only the instance itself gets it. |
@@ -352,7 +360,7 @@ Give a managed instance a new spec, and new labels with --labels: a new generati
 | `--memory <integer>` | Memory in MiB, 256 to 65536: the server's limit, and what counts against the network's grant. Required. |
 | `--cpu <integer>` | CPU in thousandths of a core, 1 to 64000. |
 | `--class <string>` | A class of the host's, like a storage class: one the network's host offers. |
-| `--volume <string>` | Named volumes by mount path, at /data or under it, at most 4: they keep the world across stops and new specs. As &lt;path&gt;=&lt;name&gt;:&lt;MiB&gt;, such as /data=main:5120; repeat it for more. Required. |
+| `--volume <string>` | Named volumes by mount path, at /data or under it, at most 4: they keep the world across stops and new specs. As &lt;path&gt;=&lt;name&gt;:&lt;MiB&gt;, such as /data=main:5120; repeat it for more. |
 | `--start-within <integer>` | Seconds from a start until it is Ready, 10 to 3600, else it failed (NeverJoined). Default 300. |
 | `--definition <string>` | The kind it is (Instance.define), so a bundle of another kind refuses its input. |
 | `--input <string>` | The kind's input as JSON, at most 65536 bytes: only the instance itself gets it. |

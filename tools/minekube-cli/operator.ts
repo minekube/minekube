@@ -1,5 +1,5 @@
 import type { Operator } from "@minekube/network/Registry";
-import { Array, Clock, Duration, Effect, FileSystem, Path, Redacted, Schedule, Schema } from "effect";
+import { Array, Clock, Duration, Effect, FileSystem, Path, Random, Redacted, Schedule, Schema } from "effect";
 import { Jwk, Jwt } from "effect/jose";
 import { home } from "./installation.ts";
 
@@ -10,6 +10,9 @@ import { home } from "./installation.ts";
  * static token exists, locally as little as deployed, where the stage's issuer takes this place (`infra/`).
  */
 export const issuer = "https://mk.localhost";
+
+/** The id of the local API's host: the subject of its tokens. */
+export const hostId = "host";
 
 const Pair = Schema.Struct({ privateKey: Jwk.PrivateJwk, publicKey: Jwk.PublicJwk });
 
@@ -48,12 +51,27 @@ export const token = Effect.fn("token")(function* (role: Operator["role"], audie
 }, Effect.orDie);
 
 /**
- * Keeps a relay token for the API at `audience` in `file` while the scope is open, renewed well before it
- * expires; the relay reads the file before each request (`--api-token-file`).
+ * Writes `text` to `file` whole or not at all, readable by this user only (mode 600): into a file of its own first,
+ * then renamed over it, so a reader never sees half a token.
  */
-export const relayTokenFile = Effect.fn("relayTokenFile")(function* (file: string, audience: string) {
+export const writeSecret = Effect.fn("writeSecret")(function* (file: string, text: string) {
   const fs = yield* FileSystem.FileSystem;
-  const write = Effect.flatMap(token("relay", audience), (jwt) => fs.writeFileString(file, Redacted.value(jwt), { mode: 0o600 }));
+  const suffix = yield* Random.nextIntBetween(0, 2 ** 40);
+  const temporary = `${file}.${suffix.toString(36)}.tmp`;
+  yield* fs.writeFileString(temporary, text, { mode: 0o600 });
+  yield* fs.rename(temporary, file).pipe(Effect.onError(() => Effect.ignore(fs.remove(temporary, { force: true }))));
+});
+
+/**
+ * Keeps a token for `role` at the API at `audience` in `file` (mode 600) while the scope is open, renewed well before
+ * it expires: the relay reads it before each request (`--api-token-file`), a host before each request and socket.
+ * It never goes into an environment variable or a log.
+ */
+export const tokenFile = Effect.fn("tokenFile")(function* (role: "relay" | "host", file: string, audience: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+  const write = Effect.flatMap(token(role, audience), (jwt) => writeSecret(file, Redacted.value(jwt)));
   yield* write;
   yield* write.pipe(Effect.repeat(Schedule.spaced("4 minutes")), Effect.ignore, Effect.forkScoped);
 });

@@ -1,10 +1,10 @@
-import { defaults, devAddresses } from "@minekube/vite/DevSlot";
+import { defaults, devAddresses, devDirectoriesIn } from "@minekube/vite/DevSlot";
 import { Console, Effect, FileSystem, Option, Path, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { checkout, home, slotDefault } from "./installation.ts";
-import { relayTokenFile } from "./operator.ts";
-import { apiFlag } from "./minekube-api.ts";
+import { tokenFile } from "./operator.ts";
+import { apiFlag, spawnLogged } from "./minekube-api.ts";
 
 class RelayBuildFailed extends Schema.TaggedError<RelayBuildFailed, { readonly brand: unique symbol }>()("RelayBuildFailed", { exitCode: Schema.Int }) {
   override get message() {
@@ -45,7 +45,7 @@ export const buildRelay = Effect.gen(function* () {
  */
 export const relayCommandLine = Effect.fn("relayCommandLine")(function* (options: RelayOptions, directory: string) {
   const path = yield* Path.Path;
-  yield* relayTokenFile(path.join(directory, "api.token"), options.api);
+  yield* tokenFile("relay", path.join(directory, "api.token"), options.api);
   const irohRelay = yield* irohRelayOf;
   const args = [
     "--listen", options.listen,
@@ -71,10 +71,8 @@ export const relayCommand = Command.make("relay", {
   ),
 }, ({ listen, api, defaultNetwork }) =>
   Effect.gen(function* () {
-    const path = yield* Path.Path;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const base = yield* home;
-    const directory = path.join(base, "relay");
+    const { relay: directory } = yield* Effect.flatMap(home, devDirectoriesIn);
     const binary = yield* buildRelay;
     yield* (yield* FileSystem.FileSystem).makeDirectory(directory, { recursive: true });
     const { args, env } = yield* relayCommandLine({ listen, api, defaultNetwork }, directory);
@@ -83,3 +81,33 @@ export const relayCommand = Command.make("relay", {
 ).pipe(Command.withDescription(
   "Run a Minekube relay locally: Java players connect to it, and it passes them to the instances the registry names over iroh. Against the local API, whose relay tokens mk makes.",
 ));
+
+/** Whether something on this machine listens on `port`. */
+const listening = (port: number) =>
+  Effect.tryPromise({ try: () => Bun.connect({ hostname: "127.0.0.1", port, socket: { data: () => undefined } }), catch: () => "refused" }).pipe(
+    Effect.map((socket) => {
+      socket.end();
+      return true;
+    }),
+    Effect.orElseSucceed(() => false),
+  );
+
+/**
+ * This dev slot's relay for players who join `network` at `api`, in the background until the scope closes, unless a
+ * relay of the slot runs already (`mk relay`, `mk server --network`): where players join, or none when one ran.
+ */
+export const slotRelay = Effect.fn("slotRelay")(function* (api: string, network: string) {
+  const addresses = yield* devAddresses;
+  if (yield* listening(addresses.irohRelay)) return Option.none<string>();
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const { relay: directory } = yield* Effect.flatMap(home, devDirectoriesIn);
+  const binary = yield* buildRelay;
+  yield* fs.makeDirectory(directory, { recursive: true });
+  const listen = `127.0.0.1:${addresses.relay}`;
+  const { args, env } = yield* relayCommandLine({ listen, api, defaultNetwork: Option.some(network) }, directory);
+  const log = path.join(directory, "relay.log");
+  yield* Console.log(`Starting the relay on ${listen}; log in ${log}`);
+  yield* spawnLogged("The relay", ChildProcess.make(binary, args, { cwd: directory, env, extendEnv: true, stdin: "ignore" }), log);
+  return Option.some(`localhost:${addresses.relay}`);
+});

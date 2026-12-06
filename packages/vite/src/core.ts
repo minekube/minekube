@@ -258,6 +258,11 @@ export interface DevOptions {
   /** The `vite.config.ts` to build with; Vite looks in the root without it. */
   readonly configFile?: string | undefined;
   readonly servers: DevServers;
+  /**
+   * Called with each build that worked, after it is installed on the dev servers: `mk dev` deploys the server
+   * bundles to the project's fixed instances in the dev network with it. A failure is logged, never fatal.
+   */
+  readonly onBuilt?: ((built: { readonly name: string; readonly platform: Platform; readonly source: string }) => Promise<void>) | undefined;
 }
 
 /** A build `develop` watched to its end, or how it failed. */
@@ -352,7 +357,18 @@ export const develop = Effect.fn("develop")(function* (options: DevOptions) {
   if (config.dev?.join !== undefined) yield* Console.log(`The dev server joins ${config.dev.join} at ${yield* apiOf(config, Option.none())} when mk server starts it here (dev.join).`);
   const builds = Stream.mergeAll(Array.map(Record.toEntries(config.bundles), ([name, { platform }]) => watch(builder, options.root, name, platform)), { concurrency: "unbounded" });
   yield* Console.log(`Building ${Array.join(Record.keys(config.bundles), ", ")} again on every save of a file they import.`);
-  yield* Stream.runForEach(builds, installBuilt(options.servers));
+  const { onBuilt } = options;
+  yield* Stream.runForEach(builds, (built) =>
+    Effect.andThen(
+      installBuilt(options.servers)(built),
+      built._tag === "Failed" || onBuilt === undefined ? Effect.void : FileSystem.FileSystem.pipe(
+        Effect.flatMap((fs) => fs.readFileString(built.file)),
+        Effect.flatMap((source) =>
+          Effect.tryPromise({ try: () => onBuilt({ name: built.name, platform: built.platform, source }), catch: (cause) => BuildFailed.make({ reason: globalThis.String(cause) }) })
+        ),
+        Effect.catch((error) => Console.error(`${built.name}: ${error.message}`)),
+      ),
+    ));
 });
 
 // The core as `mk` calls it from the project's own copy: promises, as Vite's own API, so that two copies of Effect

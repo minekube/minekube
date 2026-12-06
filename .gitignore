@@ -27,3 +27,4 @@ build/
 
 # Projects tools/minekube-cli/deploy.test.ts makes, should a run end before it removes them.
 tools/minekube-cli/.deploy-test-*/
+tools/minekube-cli/.host-e2e-*/

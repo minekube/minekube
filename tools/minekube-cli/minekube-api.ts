@@ -194,6 +194,11 @@ export const instanceId = Effect.fn("instanceId")(function* (file: string) {
     yield* fs.writeFileString(file, Hex.encode(new Uint8Array(exported).slice(-32)), { mode: 0o600 });
   }
   const seed = yield* fs.readFileString(file);
+  return yield* keyIdOf(seed);
+});
+
+/** The instance id (the public key, hex) of a connector key, the 32-byte seed it keeps as hex. */
+export const keyIdOf = Effect.fn("keyIdOf")(function* (seed: string) {
   const pkcs8 = yield* Effect.fromResult(Hex.decode(pkcs8Prefix + String.trim(seed)));
   const key = yield* Effect.promise(() => crypto.subtle.importKey("pkcs8", new Uint8Array(pkcs8), { name: "Ed25519" }, true, ["sign"]));
   const jwk = yield* Effect.promise(() => crypto.subtle.exportKey("jwk", key));

@@ -3,6 +3,7 @@ import { writeRelease } from "@minekube/vite/Install";
 import { type DevAddresses, defaults as defaultAddresses, devAddresses, devNetworkName, localApi as slotApi } from "@minekube/vite/DevSlot";
 import { Array, Config, Console, Effect, FileSystem, Option, Path, Record, Schema, String } from "effect";
 import { Command, Flag } from "effect/cli";
+import { dual } from "effect/Function";
 import { Digest, SecureRandom } from "effect/crypto";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -159,13 +160,16 @@ const preparePaper = Effect.fn("preparePaper")(function* (directory: string, opt
 });
 
 /** Sets the line starting with `prefix` (a key and its separator) to `value`, or adds it. */
-const setLine = (text: string, prefix: string, value: string) => {
+export const setLine: {
+  (prefix: string, value: string): (text: string) => string;
+  (text: string, prefix: string, value: string): string;
+} = dual(3, (text: string, prefix: string, value: string) => {
   const lines = String.split(text, "\n");
   const index = Array.findFirstIndex(lines, String.startsWith(prefix));
   if (Option.isNone(index)) lines.splice(lines.at(-1) === "" ? -1 : lines.length, 0, prefix + value);
   else lines[index.value] = prefix + value;
   return Array.join(lines, "\n");
-};
+});
 
 /**
  * The local network `mk server --network` runs: a relay where players join, in front of Velocity and two
@@ -191,7 +195,7 @@ export const devNetwork = Effect.map(devAddresses, networkOf);
 const selectorOf = (labels: Labels) => Array.join(Array.map(Record.toEntries(labels), ([key, value]) => `${key}=${value}`), ",");
 
 /** The connector calls its Rust library through FFM; without this, the JVM warns on the first call. */
-const nativeAccess = "--enable-native-access=ALL-UNNAMED";
+export const nativeAccess = "--enable-native-access=ALL-UNNAMED";
 
 const runNetwork = Effect.fn("runNetwork")(function* (javaFlag: Option.Option<string>, eula: boolean) {
   const fs = yield* FileSystem.FileSystem;
@@ -318,7 +322,7 @@ const publish = Effect.fn("publish")(function* (directory: string, data: string,
 });
 
 /** The data folder of the Minekube runtime in a server's directory, by platform. */
-const runtimeData = { paper: "plugins/Minekube", minestom: "minekube" } as const;
+export const runtimeData = { paper: "plugins/Minekube", minestom: "minekube" } as const;
 
 /** The Minestom release a dev server runs: the one the project names (`minestom.version`), else the one this CLI pins. */
 const minestomRelease = (project: Option.Option<ProjectConfig>) =>
@@ -333,7 +337,7 @@ const minestomRelease = (project: Option.Option<ProjectConfig>) =>
  * cache. Minestom is a library, not Mojang's server, so there is no EULA to accept; `server.properties` holds what
  * the runtime reads (`server-ip`, `server-port`, `online-mode`).
  */
-const prepareMinestom = Effect.fn("prepareMinestom")(function* (directory: string, port: number, version: string, runtime: string) {
+export const prepareMinestom = Effect.fn("prepareMinestom")(function* (directory: string, port: number, version: string, runtime: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   yield* fs.makeDirectory(path.join(directory, runtimeData.minestom), { recursive: true });

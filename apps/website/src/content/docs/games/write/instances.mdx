@@ -10,7 +10,11 @@ This page shows both kinds of managed instance: rounds that code starts, and fix
 
 ## Before you start
 
-A network runs managed instances only on a host it was granted. Without one, every `ensure` is refused with `NoHost`. On your machine, grant the local process host to the dev network:
+A network runs managed instances only on a host it was granted. Without one, every `ensure` is refused with `NoHost`.
+
+On your machine, `mk dev` does it for you. In a project with `instances` in `vite.config.ts`, it starts the local Minekube API and relay unless they run, grants the local process host to the dev network, and runs it. The process host runs each instance as a server process on your machine. See [Hosts](/cloud/hosts/).
+
+To grant a host yourself, with other limits:
 
 ```sh
 mk hosts grant host --network dev --max-running 4 --max-memory-mib 8192
@@ -150,7 +154,7 @@ minekube({
 });
 ```
 
-`mk deploy` ensures each fixed instance in the target's network before it uploads, and `mk dev` ensures them where you develop. Each is created stopped and starts when the first player joins. To stop it again once nobody plays on it, run [`sleepWhenEmpty`](/games/write/sleep) in its game. A changed spec replaces the instance, unless players are on it: then `mk deploy` fails with `Occupied`, and `--replace-instances` replaces it anyway. An instance you remove from `vite.config.ts` stays: `mk deploy` names it, and `mk instances delete` deletes it. See [Vite plugin and configuration](/games/configuration/vite-plugin#fixed-instances).
+`mk deploy` ensures each fixed instance in the target's network before it uploads, and `mk dev` ensures them where you develop. Each is created stopped and starts when the first player joins. To stop it again once nobody plays on it, run [`sleepWhenEmpty`](/games/write/sleep) in its game. With `mk dev`, a player who joins `localhost` at the local relay wakes the entry instance, and waits on "Logging in" until it is ready. `mk dev` also deploys the project's bundles to each fixed instance on every save that changes them, as `mk deploy` does, so a running instance swaps the game in with players on it. A changed spec replaces the instance, unless players are on it: then `mk deploy` fails with `Occupied`, and `--replace-instances` replaces it anyway. An instance you remove from `vite.config.ts` stays: `mk deploy` names it, and `mk instances delete` deletes it. See [Vite plugin and configuration](/games/configuration/vite-plugin#fixed-instances).
 
 ## From a script or the CLI
 

@@ -1,0 +1,633 @@
+/**
+ * The process host: managed instances as child processes on this machine, run with the machinery of `mk server`, on
+ * `@minekube/host` like any other host. `mk daemon --host` runs it for the networks that granted it at an API, `mk dev`
+ * for the dev network at the local API. It is the host for machines without Docker; `mk dev` uses it until the
+ * Cloudflare Containers host runs locally.
+ *
+ * - An instance lives in `<instances>/<network>/<name>/`: `instance.json` (the generation it holds, the id of the key
+ *   it last had, and which generation its token is for), `join.token` (mode 600), `server.pid` while its server
+ *   runs, `console.log`, and `data/`, its `/data` unless a volume is mounted there.
+ * - One host at a time runs the instances of a Minekube home (`<instances>/.host.lock`). A server outlives a host that
+ *   was killed: the next host stops the server `server.pid` names, once it checked that it is that instance's java,
+ *   before it starts the instance again or removes anything of it.
+ * - A volume is a directory, `<volumes>/<network>/<volume>/`, kept until it is deleted on its own: the host never
+ *   deletes one. A volume at `/data` is the server's directory; one under it is linked into it.
+ * - Without a volume at `/data` an instance starts with a new directory each time, as a pod with an `emptyDir` does,
+ *   so local works as the cluster does: its world and key last only while it runs.
+ * - Stopping is graceful: SIGTERM, which Paper answers by saving and stopping, and SIGKILL only after 60 s.
+ * - It enrolls an instance whose key the API has not bound with a one-time token in `join.token`, never an environment
+ *   variable or a log line, unless it holds one for the generation still; and re-keys an instance only when its key
+ *   file is gone while the API has a key bound (`member`), by that key's id.
+ */
+import { Host } from "@minekube/host";
+import { Database } from "bun:sqlite";
+import { type InstancePlatform, type Observed, Spec } from "@minekube/network/Instances";
+import { PlatformVersion } from "@minekube/network/Registry";
+import { devAddresses, devDirectoriesIn, devNetworkName } from "@minekube/vite/DevSlot";
+import { Array, Clock, Console, Duration, Effect, Fiber, FileSystem, Option, Order, Path, Queue, Record, Schedule, Schema, Scope, Stream, String } from "effect";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { home, javaExecutable, runtimeJar, versions as pinnedVersions } from "./installation.ts";
+import { keyIdOf, localApi, managerClient, refused } from "./minekube-api.ts";
+import * as Operator from "./operator.ts";
+import { download, jarName, resolve } from "./platforms.ts";
+import { irohRelayOf, slotRelay } from "./relay.ts";
+import { nativeAccess, prepareMinestom, runtimeData, setLine } from "./server.ts";
+import { paperJars } from "./types.ts";
+
+/** What the process host needs to know besides what each instance's spec says. */
+export interface ProcessHostOptions {
+  /** Where instances live, `<network>/<name>` in it. */
+  readonly instances: string;
+  /** Where volumes live, `<network>/<volume>` in it. */
+  readonly volumes: string;
+  /** The API the instances' connectors join. */
+  readonly api: string;
+  /** The iroh relays the instances' connectors pick their home relay from. */
+  readonly relays: ReadonlyArray<string>;
+  /** The Java executable of the servers. */
+  readonly java: string;
+  /** Players join without a Minecraft account (offline mode), as dev clients do: for a relay only this machine reaches. */
+  readonly offlineMode: boolean;
+  /** The Minecraft EULA is accepted for the Paper servers it runs. */
+  readonly eula: boolean;
+  /** The platform versions it serves. */
+  readonly versions: { readonly paper: ReadonlyArray<string>; readonly minestom: ReadonlyArray<string> };
+  /**
+   * The arguments of `java` that run the server of `spec` in `data`, set up there: the Paper and Minestom servers of
+   * `mk server` unless given.
+   */
+  readonly serverCommand?: (network: string, name: string, spec: AssignedSpec, data: string) => Effect.Effect<ReadonlyArray<string>, Host.HostError>;
+}
+
+/** What `instance.json` keeps of an instance. */
+const State = Schema.Struct({
+  /** The generation the instance was made for. */
+  generation: Schema.Int,
+  /** The generation the token in `join.token` was made for, and until when it lets a key join. */
+  token: Schema.optionalKey(Schema.Struct({ generation: Schema.Int, expiresAt: Schema.Int })),
+});
+type State = typeof State.Type;
+const StateJson = Schema.fromJsonString(State, { space: 2 });
+const PrettyJson = Schema.fromJsonString(Schema.Unknown, { space: 2 });
+
+/** An instance's spec as its host gets it. */
+export type AssignedSpec = Omit<Spec, "definition" | "input">;
+
+/** Where the runtime keeps its files in a server's directory: `connector.json` and the key. */
+const runtimeFolder = (platform: InstancePlatform) => runtimeData[platform];
+
+/** How long a server has to stop after SIGTERM before it is killed. */
+const stopWithin = Duration.seconds(60);
+/** A server that exits this soon after it started counts towards a crash loop. */
+const crashWithin = 60_000;
+/** Crashes in a row after which an instance failed (`CrashLoop`). */
+const crashes = 3;
+
+/**
+ * Which token an instance starting now needs: none while it holds an unexpired one for its generation, or while its
+ * key is bound and it still has it; a token for a new key while the API has none bound (`enroll`); a re-key of the
+ * bound key (`member`) when the instance's key file is gone (its directory new, its volume gone). Never a re-key of a
+ * key the instance still has.
+ */
+export const tokenFor = (instance: { readonly enroll: boolean; readonly member: string | undefined; readonly hasKey: boolean; readonly holdsToken: boolean }) => {
+  if (instance.holdsToken) return { _tag: "None" } as const;
+  if (instance.enroll) return { _tag: "Enroll" } as const;
+  if (instance.hasKey || instance.member === undefined) return { _tag: "None" } as const;
+  return { _tag: "Rekey", key: instance.member } as const;
+};
+
+/** The system property that marks a java process as the server of the instance in a directory, for `ps` to find. */
+export const instanceMarker = (dir: string) => `-Dminekube.instance=${dir}`;
+
+/** A port nothing on this machine listens on now. */
+const freePort = Effect.sync(() => {
+  const listener = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data: () => undefined } });
+  const { port } = listener;
+  listener.stop(true);
+  return port;
+});
+
+class HostRunning extends Schema.TaggedError<HostRunning, { readonly brand: unique symbol }>()("HostRunning", { instances: Schema.String, pid: Schema.Int }) {
+  override get message() {
+    return `Another host runs the instances in ${this.instances}${this.pid > 0 ? ` (process ${this.pid})` : ""}: stop it first, or let mk dev leave them to it`;
+  }
+}
+
+/**
+ * Holds `<instances>/.host.lock` while the scope is open, so one host at a time runs the instances there: `mk dev` or
+ * `mk daemon --host`, never both. The lock is the operating system's: an exclusive transaction on a SQLite file, which
+ * one process at a time holds and which ends with the process however it ends, so no lock outlives its host and none
+ * is ever taken over. `.host.pid` says which process holds it, for the message of the next.
+ * The lock is a POSIX record lock, which ends when its process closes any descriptor of the file: nothing else in
+ * this process may open `.host.lock`, so the inventory skips dot entries.
+ */
+export const holdInstances = Effect.fn("holdInstances")(function* (instances: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const file = path.join(instances, ".host.lock");
+  const pidFile = path.join(instances, ".host.pid");
+  yield* fs.makeDirectory(instances, { recursive: true });
+  const locked = yield* Effect.acquireRelease(
+    Effect.try({
+      try: () => new Database(file, { create: true }),
+      catch: (cause) => Host.HostError.make({ reason: `The lock ${file}: ${globalThis.String(cause)}` }),
+    }),
+    (database) => Effect.sync(() => database.close(false)),
+  );
+  const taken = yield* Effect.result(Effect.try({
+    try: () => {
+      locked.run("PRAGMA busy_timeout = 0");
+      locked.run("BEGIN EXCLUSIVE");
+    },
+    catch: (cause) => globalThis.String(cause),
+  }));
+  if (taken._tag === "Failure") {
+    if (!String.includes("locked")(taken.failure)) return yield* Host.HostError.make({ reason: `The lock ${file}: ${taken.failure}` });
+    const text = yield* fs.readFileString(pidFile).pipe(Effect.orElseSucceed(() => ""));
+    return yield* HostRunning.make({ instances, pid: Number.parseInt(String.trim(text), 10) || 0 });
+  }
+  const mine = `${process.pid}\n`;
+  yield* Operator.writeSecret(pidFile, mine);
+  yield* Effect.addFinalizer(() =>
+    fs.readFileString(pidFile).pipe(
+      Effect.flatMap((text) => (text === mine ? fs.remove(pidFile, { force: true }) : Effect.void)),
+      Effect.ignore,
+    )
+  );
+});
+
+/** The process host with `options`, for `Host.run`. */
+export const processHost = Effect.fn("processHost")(function* (options: ProcessHostOptions) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const scope = yield* Scope.Scope;
+  const root = yield* home;
+  const seen = yield* Queue.unbounded<Host.Observation>();
+  /** The server of each instance that runs, by `<network>/<name>`, with the generation it runs. */
+  const running = new Map<string, { readonly generation: number; readonly fiber: Fiber.Fiber<void>; readonly start: number }>();
+  let starts = 0;
+
+  const observe = (network: string, observed: Observed) => Effect.asVoid(Queue.offer(seen, { network, observed }));
+  const directory = (network: string, name: string) => path.join(options.instances, network, name);
+
+  const readState = (dir: string) =>
+    fs.readFileString(path.join(dir, "instance.json")).pipe(
+      Effect.flatMap(Schema.decodeEffect(StateJson)),
+      Effect.option,
+    );
+  const writeState = (dir: string, state: State) =>
+    Effect.flatMap(Schema.encodeEffect(StateJson)(state), (json) => fs.writeFileString(path.join(dir, "instance.json"), `${json}\n`));
+
+  /** The directory the server runs in: the volume at `/data`, else the instance's own `data`. */
+  const dataOf = (network: string, name: string, spec: AssignedSpec) => {
+    const volume = spec.volumes?.["/data"];
+    return volume === undefined ? path.join(directory(network, name), "data") : path.join(options.volumes, network, volume.name);
+  };
+
+  /** Whether `data` holds the instance's key: a key file the runtime made there, that reads as one. */
+  const hasKey = (platform: InstancePlatform, data: string) =>
+    Effect.gen(function* () {
+      const file = path.join(data, runtimeFolder(platform), "instance.key");
+      if (!(yield* fs.exists(file))) return false;
+      const seed = yield* fs.readFileString(file);
+      const id = yield* Effect.option(keyIdOf(seed));
+      return Option.isSome(id);
+    });
+
+  /** Whether the process `pid` runs the server of the instance in `dir`: the java this host started there. */
+  const serverOf = (pid: number, dir: string) =>
+    Effect.scoped(Effect.gen(function* () {
+      const handle = yield* spawner.spawn(ChildProcess.make("ps", ["-o", "command=", "-p", `${pid}`], { stdin: "ignore" }));
+      const command = yield* Stream.mkString(Stream.decodeText(handle.stdout));
+      yield* handle.exitCode;
+      return String.includes(options.java)(command) && String.includes(`${instanceMarker(dir)} `)(`${String.trim(command)} `);
+    })).pipe(Effect.orElseSucceed(() => false));
+
+  /** Whether the process `pid` is still there. */
+  const alive = (pid: number) => Effect.try({ try: () => process.kill(pid, 0), catch: () => "gone" }).pipe(Effect.as(true), Effect.orElseSucceed(() => false));
+
+  /** Sends `name` to `pid`, if it is still there. */
+  const signal = (pid: number, name: "SIGTERM" | "SIGKILL") => Effect.ignore(Effect.try({ try: () => process.kill(pid, name), catch: () => "gone" }));
+
+  /**
+   * Stops the server `server.pid` in `dir` names, left by a host that was killed: gracefully, as `stop` does, and
+   * killed after `stopWithin`; then the pid file goes. A pid of another process (the server exited, the pid taken
+   * since) is left alone.
+   */
+  const reap = (dir: string) =>
+    Effect.gen(function* () {
+      const file = path.join(dir, "server.pid");
+      const text = yield* fs.readFileString(file).pipe(Effect.option);
+      if (Option.isNone(text)) return;
+      const pid = Number.parseInt(String.trim(text.value), 10);
+      if (Number.isInteger(pid) && pid > 0 && (yield* serverOf(pid, dir))) {
+        yield* Console.error(`The server of ${dir} outlived its host (process ${pid}): stopping it`);
+        yield* signal(pid, "SIGTERM");
+        const gone = alive(pid).pipe(Effect.flatMap((on) => (on ? Effect.fail("running" as const) : Effect.void)));
+        const stopped = yield* gone.pipe(Effect.retry(Schedule.spaced("250 millis").pipe(Schedule.upTo({ duration: stopWithin }))), Effect.option);
+        if (Option.isNone(stopped)) {
+          yield* signal(pid, "SIGKILL");
+          yield* gone.pipe(Effect.retry(Schedule.spaced("100 millis").pipe(Schedule.upTo({ duration: "10 seconds" }))), Effect.ignore);
+        }
+      }
+      yield* fs.remove(file, { force: true });
+    });
+
+  /**
+   * Stops the server of the instance if one runs, gracefully, and waits until it is gone: the one this host runs,
+   * and one a host before it left running. Nothing of an instance is removed before this.
+   */
+  const stop = (network: string, name: string) =>
+    Effect.gen(function* () {
+      const key = `${network}/${name}`;
+      const server = running.get(key);
+      if (server !== undefined) {
+        running.delete(key);
+        yield* Fiber.interrupt(server.fiber);
+      }
+      yield* reap(directory(network, name));
+    });
+
+  /** The jar of the Paper build `version` names and its Paperclip repository, patched once into the Minekube home's cache. */
+  const paperBuild = (version: string) =>
+    Effect.gen(function* () {
+      const cache = path.join(root, "cache", "paper");
+      const pinned = yield* resolve("paper", { version }, [cache]);
+      const downloaded = yield* download(pinned, cache);
+      const jar = path.join(cache, downloaded);
+      const repository = path.join(cache, String.replace(jarName(pinned), /\.jar$/u, ""));
+      yield* paperJars(options.java, jar, repository);
+      return { jar, repository };
+    });
+
+  /** Sets `server.properties` in `data` to what the host decides: loopback only, a port of its own, no RCON. */
+  const serverProperties = (data: string, port: number, motd: string) =>
+    Effect.gen(function* () {
+      const file = path.join(data, "server.properties");
+      // New Paper servers turn the allowlist on; who may join is the network's to say, so a new server starts with it
+      // off, and a game that wants one turns it on.
+      const current = (yield* fs.exists(file)) ? yield* fs.readFileString(file) : "white-list=false\n";
+      const settings = [
+        ["server-ip", "127.0.0.1"],
+        ["server-port", `${port}`],
+        ["online-mode", options.offlineMode ? "false" : "true"],
+        ["enable-rcon", "false"],
+        ["motd", motd],
+      ] as const;
+      yield* fs.writeFileString(file, Array.reduce(settings, current, (text, [key, value]) => setLine(text, `${key}=`, value)));
+    });
+
+  /** The command that runs the server of `spec` in `data`, set up there. */
+  const mkServerCommand = (network: string, name: string, spec: AssignedSpec, data: string) =>
+    Effect.gen(function* () {
+      const port = yield* freePort;
+      const heap = Math.max(128, Math.floor(spec.resources.memoryMiB * 0.75));
+      yield* serverProperties(data, port, `${network}/${name}`);
+      if (spec.platform === "minestom") {
+        const runtime = yield* runtimeJar("minestom-runtime");
+        const classPath = yield* prepareMinestom(data, port, spec.version, runtime);
+        yield* serverProperties(data, port, `${network}/${name}`);
+        return ["-Xms128M", `-Xmx${heap}M`, nativeAccess, "-cp", Array.join(classPath, process.platform === "win32" ? ";" : ":"), "com.minekube.minestom.Launcher"];
+      }
+      const { jar, repository } = yield* paperBuild(spec.version);
+      const runtime = yield* runtimeJar("paper-runtime");
+      // The libraries the runtime's plugin.yml names, which Paper resolves into ./libraries: shared by every instance,
+      // as the image links its own, so a new directory starts without downloading them again.
+      const libraries = path.join(data, "libraries");
+      const shared = path.join(root, "cache", "paper-plugin-libraries");
+      yield* fs.makeDirectory(shared, { recursive: true });
+      if (!(yield* fs.exists(libraries))) yield* fs.symlink(shared, libraries);
+      return [
+        "-Xms256M", `-Xmx${heap}M`, nativeAccess, `-DbundlerRepoDir=${repository}`, "-Dcom.mojang.eula.agree=true",
+        "-jar", jar, "--nogui", `--add-plugin=${runtime}`,
+      ];
+    }).pipe(Effect.mapError((error) => Host.HostError.make({ reason: `${network}/${name}: ${error.message}` })));
+  const serverCommand = options.serverCommand ?? mkServerCommand;
+
+  /** Links each volume mounted under `/data` into `data`, its directory made where missing. */
+  const mountVolumes = (network: string, spec: AssignedSpec, data: string) =>
+    Effect.forEach(Record.toEntries(spec.volumes ?? {}), ([mount, volume]) =>
+      Effect.gen(function* () {
+        const target = path.join(options.volumes, network, volume.name);
+        yield* fs.makeDirectory(target, { recursive: true });
+        if (mount === "/data") return;
+        const link = path.join(data, String.slice(mount, "/data/".length));
+        yield* fs.makeDirectory(path.dirname(link), { recursive: true });
+        const existing = yield* Effect.option(fs.readLink(link));
+        if (Option.isSome(existing) && existing.value === target) return;
+        yield* fs.remove(link, { recursive: true, force: true });
+        yield* fs.symlink(target, link);
+      }), { concurrency: 1, discard: true });
+
+  /**
+   * Runs the server with `args` until interrupted (then stops it gracefully), observing its starts and exits. A server
+   * that exits by itself starts again, unless it exited within a minute of its start `crashes` times in a row: then
+   * the instance failed (`CrashLoop`).
+   */
+  const supervise = (network: string, name: string, generation: number, data: string, args: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      const dir = directory(network, name);
+      const log = path.join(dir, "console.log");
+      const pidFile = path.join(dir, "server.pid");
+      let crashed = 0;
+      while (true) {
+        const started = yield* Clock.currentTimeMillis;
+        const code = yield* Effect.scoped(Effect.gen(function* () {
+          // In this host's process group, not its own: a terminal that closes (SIGHUP) stops the server too. A host
+          // killed outright leaves it running; `server.pid` lets the next host stop it.
+          const handle = yield* spawner.spawn(ChildProcess.make(options.java, [instanceMarker(dir), ...args], { cwd: data, stdin: "ignore", detached: false, forceKillAfter: stopWithin }));
+          yield* fs.writeFileString(pidFile, `${handle.pid}\n`);
+          yield* Effect.addFinalizer(() => Effect.ignore(fs.remove(pidFile, { force: true })));
+          // In the host's scope, not this one: the log keeps what the server says while it stops, until its output ends.
+          yield* Effect.forkIn(Stream.run(handle.all, fs.sink(log, { flag: "a" })), scope);
+          yield* observe(network, { name, generation, state: "Running" });
+          return yield* handle.exitCode;
+        }));
+        const ran = (yield* Clock.currentTimeMillis) - started;
+        crashed = ran < crashWithin ? crashed + 1 : 1;
+        yield* Console.error(`The server of ${network}/${name} exited with code ${code}; see ${log}`);
+        if (crashed >= crashes) return yield* observe(network, { name, generation, state: "Failed", reason: "CrashLoop" });
+        yield* observe(network, { name, generation, state: "Starting" });
+        yield* Effect.sleep(Duration.seconds(5 * crashed));
+      }
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.andThen(
+          Console.error(`The server of ${network}/${name} could not start: ${error.message}`),
+          observe(network, { name, generation, state: "Failed", reason: "CrashLoop" }),
+        )
+      ),
+    );
+
+  /** The token in `join.token`, if `state` holds one for `generation` that still lets a key join. */
+  const holdsToken = (state: State, generation: number, now: number) =>
+    state.token !== undefined && state.token.generation === generation && state.token.expiresAt > now + 60_000;
+
+  const reconcile = (network: string, instance: Host.Wanted, enroll: Host.Enroll) =>
+    Effect.gen(function* () {
+      const key = `${network}/${instance.name}`;
+      const dir = directory(network, instance.name);
+      const stored = yield* readState(dir);
+      if (instance.desired === "Gone") {
+        // A removal of a generation older than the one held is about an instance gone since: this one stays.
+        if (Option.isSome(stored) && stored.value.generation > instance.generation) return;
+        yield* stop(network, instance.name);
+        // Everything of it but its volumes.
+        return yield* fs.remove(dir, { recursive: true, force: true });
+      }
+      const { spec, generation } = instance;
+      const failed = (reason: Observed["reason"], why: string) =>
+        Effect.andThen(Console.error(`${key} (generation ${generation}) cannot run: ${why}`), observe(network, { name: instance.name, generation, state: "Failed", ...(reason === undefined ? {} : { reason }) }));
+      if (!Array.contains(options.versions[spec.platform], spec.version)) {
+        // This host never ran this generation; one it ran before stops, as for any new generation.
+        yield* stop(network, instance.name);
+        return yield* observe(network, { name: instance.name, generation, state: "Failed", reason: "Unsupported" });
+      }
+      yield* fs.makeDirectory(dir, { recursive: true });
+      const data = dataOf(network, instance.name, spec);
+      let state: State = Option.getOrElse(stored, () => ({ generation }));
+      if (Option.isNone(stored) || stored.value.generation !== generation) {
+        // A new generation replaces the old: its server stops, its directory and token go.
+        yield* stop(network, instance.name);
+        yield* fs.remove(path.join(dir, "data"), { recursive: true, force: true });
+        yield* fs.remove(path.join(dir, "join.token"), { force: true });
+        state = { generation };
+        yield* writeState(dir, state);
+      }
+      if (instance.desired === "Stopped") {
+        yield* stop(network, instance.name);
+        return yield* observe(network, { name: instance.name, generation, state: "Stopped" });
+      }
+      // Only a server that runs needs the EULA accepted; a stopped instance does not.
+      if (spec.platform === "paper" && !options.eula) {
+        return yield* failed("Unschedulable", "the Minecraft EULA is not accepted for the Paper servers of this host: run it with --accept-eula");
+      }
+      const now = yield* Clock.currentTimeMillis;
+      const tokenFile = path.join(dir, "join.token");
+      /** Asks for a token and keeps it in `join.token`, for the server's connector to join with. */
+      const takeToken = (rekey: string | undefined) =>
+        Effect.gen(function* () {
+          const enrollment = yield* enroll(rekey === undefined ? {} : { rekey });
+          yield* Operator.writeSecret(tokenFile, enrollment.token);
+          state = { ...state, token: { generation, expiresAt: enrollment.expiresAt } };
+          yield* writeState(dir, state);
+        });
+
+      if (running.get(key)?.generation === generation) {
+        // It runs: a key the API has not bound yet joins with a token, which its connector reads again on each try.
+        if (instance.enroll && !holdsToken(state, generation, now)) yield* takeToken(undefined);
+        return yield* observe(network, { name: instance.name, generation, state: "Running" });
+      }
+
+      // Whatever server of it still runs, this host's or one a host before it left, stops before anything changes.
+      yield* stop(network, instance.name);
+      yield* observe(network, { name: instance.name, generation, state: "Starting" });
+      if (spec.volumes?.["/data"] === undefined) {
+        // A new directory for each start, as an emptyDir: the key the last start made is gone with it.
+        state = { generation };
+        yield* fs.remove(data, { recursive: true, force: true });
+        yield* fs.remove(tokenFile, { force: true });
+        yield* writeState(dir, state);
+      }
+      yield* fs.makeDirectory(path.join(data, runtimeFolder(spec.platform)), { recursive: true });
+      yield* mountVolumes(network, spec, data);
+      const keyed = yield* hasKey(spec.platform, data);
+      const token = tokenFor({ enroll: instance.enroll, member: instance.member, hasKey: keyed, holdsToken: holdsToken(state, generation, now) });
+      if (token._tag === "Enroll") yield* takeToken(undefined);
+      // The key file is gone while the API has a key bound: a re-key of that key, compared and set by the API.
+      if (token._tag === "Rekey") yield* takeToken(token.key);
+      const hasToken = yield* fs.exists(tokenFile);
+      const connector = yield* Schema.encodeEffect(PrettyJson)({
+        relays: options.relays,
+        directory: { api: options.api },
+        ...(hasToken ? { join: { network, token: tokenFile } } : {}),
+      });
+      yield* fs.writeFileString(path.join(data, runtimeFolder(spec.platform), "connector.json"), `${connector}\n`);
+      const args = yield* serverCommand(network, instance.name, spec, data);
+      starts += 1;
+      const start = starts;
+      // A server that failed for good (CrashLoop) runs no more: the next reconcile starts it again.
+      const supervised = supervise(network, instance.name, generation, data, args).pipe(
+        Effect.ensuring(Effect.sync(() => {
+          if (running.get(key)?.start === start) running.delete(key);
+        })),
+      );
+      const fiber = yield* Effect.forkIn(supervised, scope);
+      running.set(key, { generation, fiber, start });
+    }).pipe(
+      Effect.mapError((error) => (error._tag === "HostError" ? error : Host.HostError.make({ reason: `${network}/${instance.name}: ${error.message}` }))),
+    );
+
+  const inventory = Effect.gen(function* () {
+    // The host's own files there (`.host.lock`, `.host.token`) are no network.
+    const entries = yield* fs.readDirectory(options.instances).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    const networks = Array.filter(entries, (entry) => !String.startsWith(".")(entry));
+    const held = yield* Effect.forEach(networks, (network) =>
+      Effect.gen(function* () {
+        const names = yield* fs.readDirectory(path.join(options.instances, network)).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+        return yield* Effect.forEach(names, (name) =>
+          Effect.map(readState(directory(network, name)), (state) =>
+            Option.match(state, { onNone: () => [], onSome: ({ generation }) => [{ network, name, generation }] })), { concurrency: 1 });
+      }), { concurrency: 1 });
+    return Array.flatten(Array.flatten(held));
+  });
+
+  return Host.make({
+    capabilities: { versions: { paper: options.versions.paper, minestom: options.versions.minestom }, classes: [], memorySnapshot: false },
+    reconcile,
+    inventory,
+    observe: Stream.fromQueue(seen),
+    // A first start may download a Paper build and let Paperclip patch it.
+    reconcileTimeout: "15 minutes",
+  });
+});
+
+/** The oldest Paper the runtime runs on: one jar for 1.21 and newer. */
+const oldestPaper = [1, 21];
+
+const isVersion = Schema.is(PlatformVersion);
+
+/** Whether a Paper version is one the runtime runs on, by its numbers: 1.21 and newer. */
+const runsOn = (version: string) => {
+  const numbers = Array.map(String.split(version, "."), (part) => Number(part));
+  if (Option.isSome(Array.findFirst(numbers, (number) => !Number.isInteger(number)))) return false;
+  const [major, minor = 0] = numbers;
+  return major > (oldestPaper[0] ?? 0) || (major === oldestPaper[0] && minor >= (oldestPaper[1] ?? 0));
+};
+
+const PaperVersions = Schema.Struct({ versions: Schema.Array(Schema.Struct({ version: Schema.Struct({ id: Schema.String }) })) });
+
+/**
+ * The platform versions the process host serves: every Paper version from 1.21 on that PaperMC lists (it downloads a
+ * build when an instance needs it), the Paper and Minestom versions this CLI pins, and `also`, such as a project's.
+ */
+export const servedVersions = Effect.fn("servedVersions")(function* (also: { readonly paper?: ReadonlyArray<string>; readonly minestom?: ReadonlyArray<string> } = {}) {
+  const pinned = yield* pinnedVersions;
+  const http = (yield* HttpClient.HttpClient).pipe(HttpClient.mapRequest(HttpClientRequest.setHeader("User-Agent", "minekube-cli")), HttpClient.filterStatusOk);
+  const listed = yield* http.get("https://fill.papermc.io/v3/projects/paper/versions").pipe(
+    Effect.flatMap(HttpClientResponse.schemaBodyJson(PaperVersions)),
+    Effect.map(({ versions }) => Array.filter(Array.map(versions, ({ version }) => version.id), (id) => isVersion(id) && runsOn(id))),
+    Effect.timeout("10 seconds"),
+    Effect.orElseSucceed((): ReadonlyArray<string> => []),
+  );
+  const sorted = (versions: ReadonlyArray<string>) => Array.sort(Array.dedupe(Array.filter(versions, isVersion)), Order.String);
+  return {
+    paper: sorted([...listed, pinned.paper.version, ...(also.paper ?? [])]),
+    minestom: sorted([pinned.minestom, ...(also.minestom ?? [])]),
+  };
+});
+
+/** How a process host reaches its API and which networks it serves, as `mk daemon --host` and `mk dev` run it. */
+export interface ServeOptions {
+  readonly api: string;
+  readonly networks: ReadonlyArray<string>;
+  /** A file with the host's token, read for each request; none for an API on this machine, whose token mk makes. */
+  readonly tokenFile: Option.Option<string>;
+  /** The iroh relays of the instances' connectors; the local relay's without any. */
+  readonly relays: ReadonlyArray<string>;
+  readonly offlineMode: boolean;
+  readonly eula: boolean;
+  readonly java: Option.Option<string>;
+  /** Versions it serves besides those PaperMC lists and this CLI pins, such as the project's. */
+  readonly versions?: { readonly paper?: ReadonlyArray<string>; readonly minestom?: ReadonlyArray<string> };
+}
+
+class NoRelay extends Schema.TaggedError<NoRelay, { readonly brand: unique symbol }>()("NoRelay", { api: Schema.String }) {
+  override get message() {
+    return `The instances of a host of ${this.api} pick their home relay from the relays that network's players come through: pass each with --relay`;
+  }
+}
+
+class NoHostToken extends Schema.TaggedError<NoHostToken, { readonly brand: unique symbol }>()("NoHostToken", { api: Schema.String }) {
+  override get message() {
+    return `A host of ${this.api} shows a token an operator with the role host covers: pass --host-token-file with a file that holds one (for Kubernetes, a projected service-account token)`;
+  }
+}
+
+const isLoopback = (api: string) => ["localhost", "127.0.0.1", "[::1]"].includes(new URL(api).hostname);
+
+/**
+ * Sets up the process host for `options.networks` at `options.api`, in this dev slot's directories, while the scope
+ * is open: the lock on its instances, its token and what it serves, failing when any is missing. Answers `run`, the
+ * host itself, which runs until interrupted.
+ */
+export const serve = Effect.fn("serve")(function* (options: ServeOptions) {
+  const path = yield* Path.Path;
+  const directories = yield* Effect.flatMap(home, devDirectoriesIn);
+  // A relay the instances' connectors reach: the local one for an API on this machine, else the ones the operator
+  // names, since a host's token reads no network's relays.
+  if (options.relays.length === 0 && !isLoopback(options.api)) return yield* NoRelay.make({ api: options.api });
+  // The token comes from a file, read again for each request: never an environment variable, never a log line.
+  const file = Option.isSome(options.tokenFile)
+    ? options.tokenFile.value
+    : isLoopback(options.api)
+    ? path.join(directories.instances, ".host.token")
+    : yield* NoHostToken.make({ api: options.api });
+  yield* holdInstances(directories.instances);
+  if (Option.isNone(options.tokenFile)) yield* Operator.tokenFile("host", file, options.api);
+  const java = yield* javaExecutable(options.java);
+  const relays = options.relays.length > 0 ? options.relays : [(yield* irohRelayOf).url];
+  const versions = yield* servedVersions(options.versions);
+  const host = yield* processHost({
+    instances: directories.instances,
+    volumes: directories.volumes,
+    api: options.api,
+    relays,
+    java,
+    offlineMode: options.offlineMode,
+    eula: options.eula,
+    versions,
+  });
+  const fs = yield* FileSystem.FileSystem;
+  yield* Console.log(`Running the managed instances of ${Array.join(options.networks, ", ")} at ${options.api} as processes, in ${directories.instances}`);
+  const run = Host.run(host).pipe(
+    // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the host's connection, for this host alone.
+    Effect.provide(Host.layer({ api: options.api, token: Effect.provideService(Host.tokenFile(file), FileSystem.FileSystem, fs), networks: options.networks })),
+  );
+  return { run };
+});
+
+/** The limits `mk dev` grants the process host in the dev network unless one was granted: room for a few servers. */
+const devGrant = { maxRunning: 4, maxMemoryMiB: 8192, maxVolumeMiB: 20_480 };
+
+/**
+ * For `mk dev` with fixed instances in the dev network: the local API (the one running, else started in workerd), the
+ * slot's relay unless one runs, the process host granted in the dev network as `mk hosts grant` does unless a grant
+ * is there, and the process host itself unless a host of that id is connected already (`mk daemon --host`), all until
+ * the scope closes. Local works as remote: the grant, the ensure and the wake all go through the API. Answers the API.
+ */
+export const devHost = Effect.fn("devHost")(function* (options: { readonly eula: boolean; readonly versions: ServeOptions["versions"]; readonly instances: ReadonlyArray<string> }) {
+  const path = yield* Path.Path;
+  const root = yield* home;
+  const addresses = yield* devAddresses;
+  const api = yield* localApi(path.join(root, "logs", `api-${addresses.api}.log`), addresses.api);
+  const joins = yield* slotRelay(api, devNetworkName);
+  const client = yield* managerClient(api);
+  const hosts = yield* refused(client.grant.hosts({ params: { network: devNetworkName } }));
+  const ours = Array.findFirst(hosts, ({ host }) => host === Operator.hostId);
+  if (Option.isNone(ours)) {
+    yield* refused(client.grant.grant({ params: { network: devNetworkName, host: Operator.hostId }, payload: devGrant }));
+    yield* Console.log(`The process host runs ${devNetworkName}'s instances: at most ${devGrant.maxRunning} at once, ${devGrant.maxMemoryMiB} MiB (mk hosts grant changes it)`);
+  }
+  if (Option.isSome(ours) && ours.value.connected) {
+    yield* Console.log(`A host runs ${devNetworkName}'s instances already (mk daemon --host); mk dev leaves them to it`);
+  } else {
+    yield* serve({
+      api,
+      networks: [devNetworkName],
+      tokenFile: Option.none(),
+      relays: [],
+      offlineMode: true,
+      eula: options.eula,
+      java: Option.none(),
+      ...(options.versions === undefined ? {} : { versions: options.versions }),
+    }).pipe(
+      Effect.flatMap((host) => Effect.forkScoped(host.run.pipe(Effect.catch((error) => Console.error(`The process host stopped: ${error.message}`))))),
+      Effect.catch((error) => Console.error(`The process host does not run: ${error.message}`)),
+    );
+  }
+  if (Option.isSome(joins)) yield* Console.log(`Players join ${joins.value}: a login wakes ${Array.join(options.instances, ", ")} when asleep`);
+  return api;
+});

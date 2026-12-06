@@ -381,6 +381,7 @@
       },
       "devDependencies": {
         "@minekube/client": "workspace:*",
+        "@minekube/paper": "workspace:*",
         "@minekube/velocity": "workspace:*",
         "jose": "6.2.19",
         "vite": "catalog:",

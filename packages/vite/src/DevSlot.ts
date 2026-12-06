@@ -42,12 +42,13 @@ export type DevAddresses = ReturnType<typeof addressesOf>;
 
 /**
  * The directories of the dev setup in slot `slot` in the Minekube home `root`: the dev server, the Minestom dev server,
- * the dev network (its proxy in `velocity`) and the daemon's clients. Past slot 0 each name ends in `-<slot>`, so the setups of two slots
+ * the dev network (its proxy in `velocity`), the daemon's clients, the relay of `mk relay` and `mk dev`, and the process host's managed instances
+ * (`instances/<network>/<name>`) and their volumes (`volumes/<network>/<volume>`). Past slot 0 each name ends in `-<slot>`, so the setups of two slots
  * can share one home and its downloads, never a server.
  */
 export const directoriesOf = ({ root, slot }: { readonly root: string; readonly slot: number }) => {
   const named = (name: string) => `${root}/${slot === 0 ? name : `${name}-${slot}`}`;
-  return { server: named("server"), minestom: named("minestom"), network: named("network"), proxy: `${named("network")}/velocity`, clients: named("clients") };
+  return { server: named("server"), minestom: named("minestom"), network: named("network"), proxy: `${named("network")}/velocity`, clients: named("clients"), relay: named("relay"), instances: named("instances"), volumes: named("volumes") };
 };
 
 export type DevDirectories = ReturnType<typeof directoriesOf>;
