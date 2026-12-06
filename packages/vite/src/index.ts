@@ -22,7 +22,7 @@ import { Effect, Fiber } from "effect";
 import type { Plugin } from "vite";
 import { decodeConfig, type Options } from "./Config.ts";
 import { type Api, buildApp, buildConfig, develop, entries, fork, modeOf, pluginName, projectRoot, run } from "./core.ts";
-import { devServersIn, home } from "./Install.ts";
+import { devServers } from "./Install.ts";
 
 export type { Options } from "./Config.ts";
 
@@ -39,10 +39,10 @@ export const minekube = (options: Options): Plugin[] => {
       config: (user, { command, mode }) => (command === "build" ? buildConfig({ config, root: projectRoot(user.root), mode: modeOf(mode) }) : {}),
       buildApp: (builder) => run(Effect.asVoid(buildApp(builder, config))),
       configureServer: (server) => {
-        const fiber = fork(Effect.flatMap(home, (root) => develop({
+        const fiber = fork(Effect.flatMap(devServers, (servers) => develop({
           root: server.config.root,
           configFile: server.config.configFile,
-          servers: devServersIn(root),
+          servers,
         })));
         server.httpServer?.once("close", () => Effect.runFork(Fiber.interrupt(fiber)));
       },

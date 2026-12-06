@@ -96,7 +96,7 @@ const ports = [
 
 const environment = [
   ["MINEKUBE_HOME", "Where the CLI keeps the dev servers, Java, its sessions and downloads. Default `~/.minekube`."],
-  ["MINEKUBE_DEV_SLOT", `Which dev setup on this machine this is, 0 to ${slots - 1}: slot N moves every port above by N×100 (the dev server, the dev network, the devtools, the daemon, the local registry and relay), for a second setup next to the first with its own \`MINEKUBE_HOME\`. Each registry port keeps its own state. Default 0.`],
+  ["MINEKUBE_DEV_SLOT", `Which dev setup on this machine this is, 0 to ${slots - 1}: slot N moves every port above by N×100 (the dev server, the dev network, the devtools, the daemon, the local registry and relay), for a second setup next to the first. Its directories in the Minekube home end in \`-N\` (\`server-N\`, \`network-N\`, \`clients-N\`), and its registry keeps its own state. Default 0.`],
   ["MINEKUBE_REGISTRY", `The registry's URL, instead of \`--registry\`; it goes before \`registry\` in vite.config.ts. Default \`http://localhost:${registry}\`, the local registry.`],
   ["MINEKUBE_REGISTRY_TOKEN", "A token of the registry's issuer, to act as its admin instead of as your account (`mk login`). Unneeded at the local registry, where `mk` is the admin."],
   ["MINEKUBE_DIST", "Where a release of the CLI downloads its runtimes and SDK packages, instead of the release it came from."],

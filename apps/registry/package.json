@@ -7,7 +7,7 @@
     "./Registry": "./src/Registry.ts"
   },
   "scripts": {
-    "dev": "DO_NOT_TRACK=1 alchemy dev registry.run.ts --stage ${MINEKUBE_REGISTRY_STAGE:-dev} --no-input",
+    "dev": "DO_NOT_TRACK=1 alchemy dev registry.run.ts --stage dev --no-input",
     "test": "bun test ./test"
   },
   "dependencies": {

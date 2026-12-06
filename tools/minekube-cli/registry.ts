@@ -243,11 +243,21 @@ export const localRegistry = Effect.fn("localRegistry")(function* (log: string, 
   // Its operators are this machine's key: mk makes the relay's and its own tokens with it.
   const operators = yield* Operator.operators(url);
   const env = {
+    DO_NOT_TRACK: "1",
     MINEKUBE_OPERATORS: yield* Schema.encodeEffect(Schema.fromJsonString(Operators))(operators),
     MINEKUBE_REGISTRY_PORT: `${listen}`,
-    MINEKUBE_REGISTRY_STAGE: registryStage(listen),
   };
-  yield* spawnLogged("registry", ChildProcess.make("bun", ["run", "dev"], { cwd: path.join(root, "apps/registry"), env, extendEnv: true }), log);
+  // Alchemy keeps its state in .alchemy where it runs: a dev slot's registry in apps/registry, under the slot's
+  // stage; one on a port of no slot (a test's) in a directory of its own, removed when it stops.
+  const app = path.join(root, "apps/registry");
+  const stage = registryStage(listen);
+  const cwd = Option.isSome(stage) ? app : yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({ prefix: "minekube-registry-" });
+  const alchemy = ChildProcess.make(
+    path.join(app, "node_modules/.bin/alchemy"),
+    ["dev", path.join(app, "registry.run.ts"), "--stage", Option.getOrElse(stage, () => "dev"), "--no-input"],
+    { cwd, env, extendEnv: true },
+  );
+  yield* spawnLogged("registry", alchemy, log);
   yield* reachable(url).pipe(
     Effect.filterOrFail((up) => up, () => RegistryRefused.make({ status: 0, reason: "not up yet" })),
     Effect.retry(Schedule.spaced("500 millis").pipe(Schedule.upTo({ duration: "60 seconds" }))),
@@ -258,7 +268,7 @@ export const localRegistry = Effect.fn("localRegistry")(function* (log: string, 
 
 export const registryCommand = Command.make("registry", {
   port: Flag.Int("port").pipe(Flag.withDefault(slotDefault(({ registry }) => registry)), Flag.withDescription(
-    `The port, ${defaults.registry} by default, moved by MINEKUBE_DEV_SLOT; another for a second registry on this machine, which mk then reaches with --registry and that port. Each slot's port keeps its own state; others share a throwaway one.`,
+    `The port, ${defaults.registry} by default, moved by MINEKUBE_DEV_SLOT; another for a second registry on this machine, which mk then reaches with --registry and that port. Each slot's registry keeps its own state; one on any other port gets a throwaway state.`,
   )),
 }, ({ port }) =>
   Effect.gen(function* () {

@@ -2,22 +2,26 @@ import { summary } from "@minekube/vite/Manifest";
 import { gamesFolder, install, proxyBundlesFolder } from "@minekube/vite/Install";
 import { Array, Console, Effect, FileSystem, Path, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
+import { devDirectoriesIn } from "@minekube/vite/DevSlot";
 import { home } from "./installation.ts";
 import * as Project from "./project.ts";
 import { projectTypes } from "./types.ts";
 
 export { buildBundle } from "./project.ts";
 
-/** The dev server `mk server` runs, in the Minekube home. */
-export const defaultServer = Effect.map(home, (root) => `${root}/server`);
+/** The dev directories of the dev slot MINEKUBE_DEV_SLOT names, in the Minekube home. */
+const directories = Effect.flatMap(home, devDirectoriesIn);
+
+/** The dev server `mk server` runs, in the Minekube home (`server`, `server-<slot>` past slot 0). */
+export const defaultServer = Effect.map(directories, ({ server }) => server);
 
 /** The dev network `mk server --network` runs: `velocity`, `lobby` and `arena` directories, in the Minekube home. */
-export const defaultNetwork = Effect.map(home, (root) => `${root}/network`);
+export const defaultNetwork = Effect.map(directories, ({ network }) => network);
 
-export const defaultProxy = Effect.map(defaultNetwork, (network) => `${network}/velocity`);
+export const defaultProxy = Effect.map(directories, ({ proxy }) => proxy);
 
 /** The clients the daemon runs (`mk daemon`), a directory each, in the Minekube home. */
-export const defaultClients = Effect.map(home, (root) => `${root}/clients`);
+export const defaultClients = Effect.map(directories, ({ clients }) => clients);
 
 /** Installs a game bundle on the Paper server in `server`, as `<id>.js`. */
 export const installGame = Effect.fn("installGame")(function* (server: string, id: string, bundle: string) {
@@ -52,12 +56,12 @@ const rootArgument = Argument.String("root").pipe(
 
 const serverFlag = Flag.String("server").pipe(
   Flag.optional,
-  Flag.withDescription("Server directory to install Paper bundles into. Defaults to the dev server, `server` in the Minekube home (~/.minekube, .dev in a Minekube checkout, or MINEKUBE_HOME)."),
+  Flag.withDescription("Server directory to install Paper bundles into. Defaults to the dev server, `server` in the Minekube home (~/.minekube, .dev in a Minekube checkout, or MINEKUBE_HOME; `server-N` in dev slot N, MINEKUBE_DEV_SLOT)."),
 );
 
 const proxyFlag = Flag.String("proxy").pipe(
   Flag.optional,
-  Flag.withDescription("Velocity directory to install Velocity bundles into. Defaults to the dev network's proxy (`mk server --network`), `network/velocity` in the Minekube home."),
+  Flag.withDescription("Velocity directory to install Velocity bundles into. Defaults to the dev network's proxy (`mk server --network`), `network/velocity` in the Minekube home (`network-N/velocity` in dev slot N)."),
 );
 
 export const devCommand = Command.make("dev", { root: rootArgument, server: serverFlag, proxy: proxyFlag }, ({ root, server, proxy }) =>

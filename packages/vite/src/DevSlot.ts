@@ -1,12 +1,12 @@
 /**
  * Every address of the dev setup on this machine, in one place: the dev server, the dev network with its relay,
  * registry and iroh relay, the devtools and the daemon. `MINEKUBE_DEV_SLOT=N` moves them all by N×100, for a
- * second dev setup next to the first (an agent's, a test's), with its own `MINEKUBE_HOME`. No two slots share a
- * port: the base ports differ in their last two digits, or by more than all slots span.
+ * second dev setup next to the first (an agent's, a test's), with directories of its own in the Minekube home. No
+ * two slots share a port: the base ports differ in their last two digits, or by more than all slots span.
  *
  * Named dev instances with free ports (docs/projects.md) replace this later.
  */
-import { Config, Schema } from "effect";
+import { Config, Option, Schema } from "effect";
 
 /** How many dev setups fit next to one another: slots 0 to 99, the highest port 35491. */
 export const slots = 100;
@@ -40,6 +40,18 @@ export const addressesOf = (slot: number) => {
 
 export type DevAddresses = ReturnType<typeof addressesOf>;
 
+/**
+ * The directories of the dev setup in slot `slot` in the Minekube home `root`: the dev server, the dev network (its
+ * proxy in `velocity`) and the daemon's clients. Past slot 0 each name ends in `-<slot>`, so the setups of two slots
+ * can share one home and its downloads, never a server.
+ */
+export const directoriesOf = ({ root, slot }: { readonly root: string; readonly slot: number }) => {
+  const named = (name: string) => `${root}/${slot === 0 ? name : `${name}-${slot}`}`;
+  return { server: named("server"), network: named("network"), proxy: `${named("network")}/velocity`, clients: named("clients") };
+};
+
+export type DevDirectories = ReturnType<typeof directoriesOf>;
+
 /** The first slot's addresses, which the docs and the help name. */
 export const defaults = addressesOf(0);
 
@@ -51,18 +63,21 @@ const Slot = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: slots - 1 
 export const devSlot: Config.Config<number> = Config.schema(Slot, "MINEKUBE_DEV_SLOT").pipe(Config.withDefault(0));
 
 /**
- * The local state of the registry on `port` (its Alchemy stage in `apps/registry/.alchemy`): `dev` for the first dev
- * slot's, `dev-<slot>` for another slot's, so the registries of two dev setups never share instances and networks.
- * A registry on a port of no slot (a test's, `mk registry --port`) is throwaway: they all share `scratch`, so they
- * leave no state behind per port.
+ * The Alchemy stage the registry on `port` keeps its state under in `apps/registry/.alchemy`: `dev` for the first
+ * dev slot's, `dev-<slot>` for another slot's, so the registries of two dev setups never share instances and
+ * networks. None for a port of no slot (a test's, `mk registry --port`): that registry is throwaway, with state of
+ * its own that goes with it.
  */
-export const registryStage = (port: number) => {
+export const registryStage = (port: number): Option.Option<string> => {
   const slot = (port - defaults.registry) / 100;
-  return slot === 0 ? "dev" : Number.isInteger(slot) && slot > 0 && slot < slots ? `dev-${slot}` : "scratch";
+  return slot === 0 ? Option.some("dev") : Number.isInteger(slot) && slot > 0 && slot < slots ? Option.some(`dev-${slot}`) : Option.none();
 };
 
 /** The addresses of the dev setup MINEKUBE_DEV_SLOT names. */
 export const devAddresses: Config.Config<DevAddresses> = Config.map(devSlot, addressesOf);
+
+/** The directories of the dev setup MINEKUBE_DEV_SLOT names, in the Minekube home `root`. */
+export const devDirectoriesIn = (root: string): Config.Config<DevDirectories> => Config.map(devSlot, (slot) => directoriesOf({ root, slot }));
 
 /** The local registry of this slot's dev setup (`mk registry`). */
 export const localRegistry: Config.Config<string> = Config.map(devAddresses, ({ registry }) => `http://localhost:${registry}`);

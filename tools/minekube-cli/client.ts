@@ -4,7 +4,7 @@ import { Digest } from "effect/crypto";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { defaults } from "@minekube/vite/DevSlot";
+import { defaults, devDirectoriesIn } from "@minekube/vite/DevSlot";
 import { Api, type ClientEvent } from "./api.ts";
 import { home, javaExecutable, runtimeJar, slotDefault, versions } from "./installation.ts";
 
@@ -229,11 +229,13 @@ export const prepareClient = Effect.fn("prepareClient")(function* (options: Clie
   };
 });
 
-/** A client's game directory: `clients/<name>` in the Minekube home, with its logs, recordings and bundles. */
+/** A client's game directory: `clients/<name>` in the Minekube home (`clients-<slot>` past slot 0), with its logs, recordings and bundles. */
 export const clientDirectory = Effect.fn("clientDirectory")(function* (name: string) {
   const path = yield* Path.Path;
   const minekubeHome = yield* home;
-  return path.join(minekubeHome, "clients", name);
+  // MINEKUBE_DEV_SLOT is checked when the command starts (the daemon's port), so here it names a slot.
+  const { clients } = yield* Effect.orDie(devDirectoriesIn(minekubeHome));
+  return path.join(clients, name);
 });
 
 export interface LaunchOptions {

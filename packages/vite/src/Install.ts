@@ -9,6 +9,7 @@ import { dual } from "effect/Function";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { homedir } from "node:os";
 import { mavenOf, type Platform, PlatformRelease, type Versioned } from "./Config.ts";
+import { devDirectoriesIn } from "./DevSlot.ts";
 
 /** Writes the bundle next to its final name, then renames it, so the runtime never reads half a file. */
 export const install = Effect.fn("install")(function* (directory: string, name: string, source: string) {
@@ -75,8 +76,10 @@ export const home = Effect.gen(function* () {
   return path.join(homedir(), ".minekube");
 }).pipe(Effect.orDie);
 
-/** The dev servers in the Minekube home `root`. */
-export const devServersIn = (root: string): DevServers => ({ server: `${root}/server`, proxy: `${root}/network/velocity`, clients: `${root}/clients` });
+/** The dev servers of the dev slot MINEKUBE_DEV_SLOT names, in the Minekube home. */
+export const devServers = Effect.flatMap(home, devDirectoriesIn).pipe(
+  Effect.map(({ server, proxy, clients }): DevServers => ({ server, proxy, clients })),
+);
 
 /**
  * The file that says which release of its platform a folder holds: the types in a project's `types/<platform>`, and a
