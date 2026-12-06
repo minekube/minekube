@@ -281,7 +281,8 @@ export const launchClient = Effect.fn("launchClient")(function* (options: Launch
   yield* Console.log(`Starting ${options.name} (Minecraft ${minecraft}), joining ${options.server}.${options.minecraft === undefined ? ` Bundles: ${bundles}` : ""}`);
   const handle = yield* spawner.spawn(ChildProcess.make(java, ["-Xmx2G", ...client.args], {
     cwd: client.gameDir, stdin: "ignore", stdout: "inherit", stderr: "inherit",
-    env: options.showWindow === true ? {} : { MINEKUBE_HIDE_WINDOW: "1" }, extendEnv: true,
+    // Hidden: no window, no Dock icon, never the active app, and the mouse left alone (`HiddenMouseMixin`).
+    env: options.showWindow === true ? {} : { MINEKUBE_HIDE_WINDOW: "1", SDL_MAC_BACKGROUND_APP: "1" }, extendEnv: true,
   }));
   return { gameDir: client.gameDir, log, handle };
 });
