@@ -4,6 +4,7 @@ import org.graalvm.polyglot.Engine
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
+import java.util.concurrent.Executors
 import kotlin.io.path.extension
 import kotlin.io.path.nameWithoutExtension
 
@@ -29,11 +30,17 @@ interface Platform<H : Host> {
  * Hosts JS bundles from [directory]: each `<id>.js` is one installed bundle with its own context.
  * Changing the file swaps it in place, deleting it uninstalls it. The platform calls [sync] on its
  * main thread, which is the only thread bundles run on: [Callbacks] brings Java's calls into JS there.
+ * Evaluating a bundle, which takes seconds for a large one on a small CPU, happens on a thread of its own
+ * first; only starting it, and the swap, take the main thread, so players do not freeze while it loads.
  */
 class Bundles<H : Host>(private val platform: Platform<H>, val directory: Path) : AutoCloseable {
     val engine: Engine = Engine.newBuilder("js").build()
     private val callbacks = Callbacks(platform.bundleClassLoader)
     private val bundles = mutableMapOf<String, Bundle<H>>()
+    /** The revision each bundle is being evaluated at, on the main thread's side; a newer file or a delete replaces it. */
+    private val loading = mutableMapOf<String, String>()
+    private val loader = Executors.newSingleThreadExecutor { task -> Thread(task, "minekube-bundle-loader").apply { isDaemon = true } }
+    @Volatile private var closed = false
 
     init {
         Files.createDirectories(directory)
@@ -43,6 +50,7 @@ class Bundles<H : Host>(private val platform: Platform<H>, val directory: Path) 
         val files = Files.list(directory).use { stream ->
             stream.filter { it.extension == "js" }.toList().associateBy { it.nameWithoutExtension }
         }
+        loading.keys.retainAll(files.keys)
         for (id in bundles.keys - files.keys) {
             bundles.remove(id)?.stop()
             platform.notify("Uninstalled $id", false)
@@ -52,24 +60,41 @@ class Bundles<H : Host>(private val platform: Platform<H>, val directory: Path) 
             val current = bundles[id]
             if (current?.modified == modified) continue
             val source = Files.readAllBytes(file)
+            val revision = revisionOf(source)
             // Rewritten with the same content: nothing to reload.
-            if (current?.revision == revisionOf(source)) {
+            if (current?.revision == revision) {
                 current.modified = modified
+                loading.remove(id)
                 continue
             }
-            install(id, source, modified, current)
+            if (loading[id] == revision) continue
+            loading[id] = revision
+            val next = Bundle(platform, engine, callbacks, id, source, modified)
+            loader.execute {
+                val failure = try {
+                    next.load()
+                    null
+                } catch (failure: Exception) {
+                    failure
+                }
+                platform.runOnBundleThread { install(id, next, failure) }
+            }
         }
     }
 
-    private fun install(id: String, source: ByteArray, modified: FileTime, current: Bundle<H>?) {
-        val next = Bundle(platform, engine, callbacks, id, source, modified)
-        try {
-            next.load()
-        } catch (failure: Exception) {
+    /** On the main thread, once [next] evaluated (or failed to): swaps it in, unless a newer file or a delete came since. */
+    private fun install(id: String, next: Bundle<H>, failure: Exception?) {
+        if (closed || loading[id] != next.revision) {
+            next.stop()
+            return
+        }
+        loading.remove(id)
+        val current = bundles[id]
+        if (failure != null) {
             // Keep the running revision when the new bundle does not even evaluate.
             next.stop()
             bundles[id] = current ?: next
-            current?.modified = modified
+            current?.modified = next.modified
             platform.notify("$id: bundle rejected, keeping the previous revision. ${failure.message}", true)
             return
         }
@@ -84,6 +109,8 @@ class Bundles<H : Host>(private val platform: Platform<H>, val directory: Path) 
     }
 
     override fun close() {
+        closed = true
+        loader.shutdownNow()
         bundles.values.forEach(Bundle<H>::stop)
         bundles.clear()
         engine.close()

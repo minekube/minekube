@@ -37,6 +37,9 @@ internal class Bundle<H : Host>(
         context.eval(Source.newBuilder("js", source.toString(Charsets.UTF_8), "$id.js").build())
         val bundle = bindings.getMember("minekubeBundle")
         require(bundle != null && bundle.canInvokeMember("start")) { "The bundle does not export start()" }
+        // The first date or text formatted in the process loads ICU's tables, which took the hub's main thread
+        // seconds in start(); here, off that thread, it costs nothing after the first bundle.
+        context.eval("js", "new Intl.DateTimeFormat('en', { dateStyle: 'full', timeStyle: 'full' }).format(new Date()); 'Aa'.toLowerCase(); 'a'.localeCompare('b'); (1.5).toLocaleString()")
         exported = bundle
     }
 
