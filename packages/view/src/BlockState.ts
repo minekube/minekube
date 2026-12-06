@@ -1,4 +1,5 @@
-import { Schema } from "effect";
+import { Array, Record, Schema, String } from "effect";
+import { dual } from "effect/Function";
 import { modelId, type VariantTransform } from "./Model.ts";
 
 /**
@@ -11,7 +12,7 @@ export type Properties = Readonly<Record<string, string>>;
 
 /** `facing=east` as its key and value. */
 export const property = (pair: string): readonly [string, string] => {
-  const [key, value] = pair.split("=", 2);
+  const [key, value] = String.split(pair, "=");
   return [key, value];
 };
 
@@ -60,39 +61,50 @@ const variant = (json: VariantJson): Variant => ({
   weight: json.weight ?? 1,
 });
 const isList = (json: VariantJson | ReadonlyArray<VariantJson>): json is ReadonlyArray<VariantJson> => Array.isArray(json);
-const part = (json: VariantJson | ReadonlyArray<VariantJson>): Part => (isList(json) ? json : [json]).map(variant);
+const part = (json: VariantJson | ReadonlyArray<VariantJson>): Part => Array.map(isList(json) ? json : [json], variant);
 
 /** `facing=east,half=top`: every named property must match; `""` matches every state. */
 const selectorMatches = (selector: string, properties: Properties) =>
-  selector.split(",").every((pair) => {
+  Array.every(String.split(selector, ","), (pair) => {
     if (pair === "") return true;
-    const [key, ...values] = pair.split("=");
+    const [key, ...values] = String.split(pair, "=");
     return values.length > 0 && properties[key] === values[0];
   });
 
 /** `{"OR": [...]}`, `{"AND": [...]}`, or `{"north": "side|up", "east": "!none"}`. */
 const conditionMatches = (condition: ConditionJson, properties: Properties): boolean => {
-  if ("OR" in condition && Array.isArray(condition.OR)) return (condition.OR as ReadonlyArray<ConditionJson>).some((inner) => conditionMatches(inner, properties));
-  if ("AND" in condition && Array.isArray(condition.AND)) return (condition.AND as ReadonlyArray<ConditionJson>).every((inner) => conditionMatches(inner, properties));
-  return Object.entries(condition).every(([key, terms]) => {
+  if ("OR" in condition && Array.isArray(condition.OR)) return Array.some(condition.OR as ReadonlyArray<ConditionJson>, (inner) => conditionMatches(inner, properties));
+  if ("AND" in condition && Array.isArray(condition.AND)) return Array.every(condition.AND as ReadonlyArray<ConditionJson>, (inner) => conditionMatches(inner, properties));
+  return Array.every(Record.toEntries<string, unknown>(condition), ([key, terms]) => {
     const value = properties[key];
-    return String(terms).split("|").some((term) => (term.startsWith("!") ? value !== term.slice(1) : value === term));
+    return Array.some(String.split(globalThis.String(terms), "|"), (term) => (String.startsWith("!")(term) ? value !== String.slice(1)(term) : value === term));
   });
 };
 
 /** The parts a state is drawn with: one for a `variants` state (the last matching key wins, as in the client), any number for `multipart`. */
-export const parts = (definition: BlockStateJson, properties: Properties): ReadonlyArray<Part> => {
+export const parts: {
+  (properties: Properties): (definition: BlockStateJson) => ReadonlyArray<Part>;
+  (definition: BlockStateJson, properties: Properties): ReadonlyArray<Part>;
+} = dual(2, (definition: BlockStateJson, properties: Properties): ReadonlyArray<Part> => {
   if (definition.variants !== undefined) {
     let found: Part | undefined;
-    for (const [selector, json] of Object.entries(definition.variants)) if (selectorMatches(selector, properties)) found = part(json);
+    for (const [selector, json] of Record.toEntries(definition.variants)) if (selectorMatches(selector, properties)) found = part(json);
     return found === undefined ? [] : [found];
   }
-  return (definition.multipart ?? []).filter((entry) => entry.when === undefined || conditionMatches(entry.when, properties)).map((entry) => part(entry.apply));
-};
+  return Array.map(
+    Array.filter(definition.multipart ?? [], (entry) => entry.when === undefined || conditionMatches(entry.when, properties)),
+    (entry) => part(entry.apply),
+  );
+});
 
 /** Every model a definition can show. */
-export const models = (definition: BlockStateJson): ReadonlySet<string> =>
-  new Set([...Object.values(definition.variants ?? {}), ...(definition.multipart ?? []).map((entry) => entry.apply)].flatMap((json) => part(json).map((v) => v.model)));
+export const models = (definition: BlockStateJson): ReadonlySet<string> => {
+  const applies: ReadonlyArray<VariantJson | ReadonlyArray<VariantJson>> = [
+    ...(definition.variants === undefined ? [] : Record.values(definition.variants)),
+    ...Array.map(definition.multipart ?? [], (entry) => entry.apply),
+  ];
+  return new Set(Array.flatMap(applies, (json) => Array.map(part(json), (v) => v.model)));
+};
 
 // Java's `Random` reads only the low 48 bits of a seed, so seeds here are those bits as a number
 // (exact below 2^53), and 48-bit products are split so that no step loses a bit.
@@ -160,6 +172,7 @@ const xor = (a: Limbs, b: Limbs): Limbs => [a[0] ^ b[0], a[1] ^ b[1], a[2] ^ b[2
 const factor = limbs(116129781), multiplier = limbs(42317861);
 
 /** `Mth.getSeed`, the seed a block position renders with, as its low 48 bits. */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- per block in the mesher's inner loop: no dual dispatch there, and a position has no subject to pipe
 export const seed = (x: number, y: number, z: number): number => {
   const value = xor(xor(limbs(Math.imul(x, 3129871)), times(limbs(z), factor)), limbs(y));
   // `value * value * 42317861 + value * 11`, which is `value * (value * 42317861 + 11)` modulo 2^64.
@@ -169,9 +182,12 @@ export const seed = (x: number, y: number, z: number): number => {
 };
 
 /** `WeightedList.getRandom`: a variant by weight; a part of one variant draws nothing. */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- per block part in the mesher's inner loop, where dual's dispatch is not wanted
 export const pick = (part: Part, random: Random): Variant => {
   if (part.length === 1) return part[0];
-  let at = random.nextInt(part.reduce((sum, v) => sum + v.weight, 0));
+  let total = 0;
+  for (const v of part) total += v.weight;
+  let at = random.nextInt(total);
   for (const v of part) {
     if (at < v.weight) return v;
     at -= v.weight;
@@ -184,15 +200,19 @@ export const pick = (part: Part, random: Random): Variant => {
  * them: one random source seeded once; for multipart, every part reseeded with the same drawn value
  * (`MultiPartModel.collectParts`).
  */
-export const choose = (definition: BlockStateJson, properties: Properties, seed: number): ReadonlyArray<Variant> =>
-  select(parts(definition, properties), definition.variants === undefined, seed);
+export const choose: {
+  (properties: Properties, seed: number): (definition: BlockStateJson) => ReadonlyArray<Variant>;
+  (definition: BlockStateJson, properties: Properties, seed: number): ReadonlyArray<Variant>;
+} = dual(3, (definition: BlockStateJson, properties: Properties, seed: number): ReadonlyArray<Variant> =>
+  select(parts(definition, properties), definition.variants === undefined, seed));
 
 /** `choose` from parts already found: one random pick per part, each from the same seed for `multipart`. */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- per block in the mesher's inner loop, where dual's dispatch is not wanted
 export const select = (selected: ReadonlyArray<Part>, multipart: boolean, seed: number): ReadonlyArray<Variant> => {
   const random = new Random(seed);
-  if (!multipart) return selected.map((part) => pick(part, random));
+  if (!multipart) return Array.map(selected, (part) => pick(part, random));
   const shared = random.nextLong();
-  return selected.map((part) => {
+  return Array.map(selected, (part) => {
     random.setSeed(shared);
     return pick(part, random);
   });
@@ -205,6 +225,6 @@ export const select = (selected: ReadonlyArray<Part>, multipart: boolean, seed: 
 export const parse = (state: string): { readonly name: string; readonly properties: Properties } | undefined => {
   const match = /^Block\{minecraft:([^}]+)\}(?:\[(.*)\])?$/.exec(state);
   if (match === null) return undefined;
-  const properties = Object.fromEntries((match[2] ?? "").split(",").filter((pair) => pair !== "").map(property));
+  const properties = Record.fromEntries(Array.map(Array.filter(String.split(match[2] ?? "", ","), (pair) => pair !== ""), property));
   return { name: match[1], properties };
 };

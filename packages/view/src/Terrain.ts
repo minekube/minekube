@@ -1,4 +1,5 @@
-import { Result } from "effect";
+import { Effect, Equal, Result } from "effect";
+import { dual } from "effect/Function";
 import type * as Assets from "./Assets.ts";
 import * as Atlas from "./Atlas.ts";
 import type * as Clock from "./Clock.ts";
@@ -52,7 +53,10 @@ export interface Options extends Mesher.Options {
   readonly workers?: number;
 }
 
-export const make = (assets: Assets.Assets, atlas: Atlas.Atlas, options: Options = {}): Terrain => {
+export const make: {
+  (atlas: Atlas.Atlas, options?: Options): (assets: Assets.Assets) => Terrain;
+  (assets: Assets.Assets, atlas: Atlas.Atlas, options?: Options): Terrain;
+} = dual((args) => typeof args[0] === "object" && args[0] !== null && "blockstates" in args[0], (assets: Assets.Assets, atlas: Atlas.Atlas, options: Options = {}): Terrain => {
   const sections = new Map<number, World.Section>();
   const placed = new Map<number, Renderer.Placed>();
   const dirty = new Map<number, readonly [number, number, number]>();
@@ -115,7 +119,7 @@ export const make = (assets: Assets.Assets, atlas: Atlas.Atlas, options: Options
         return;
       case "Look": {
         const next = Environment.apply(environment, frame.change);
-        const shadesChanged = JSON.stringify(next.shades) !== JSON.stringify(environment.shades);
+        const shadesChanged = !Equal.equals(next.shades, environment.shades);
         environment = next;
         if (shadesChanged) for (const section of sections.values()) dirty.set(key(section.x, section.y, section.z), [section.x, section.y, section.z]);
         return;
@@ -134,7 +138,7 @@ export const make = (assets: Assets.Assets, atlas: Atlas.Atlas, options: Options
 
   /** Takes a section's mesh, or leaves it empty when it does not mesh, rather than stopping every other one. */
   const done = (k: number, [x, y, z]: readonly [number, number, number], result: Result.Result<Mesh.Layers, unknown>) => {
-    if (Result.isFailure(result)) console.warn(`Terrain: section ${x} ${y} ${z} does not mesh`, result.failure);
+    if (Result.isFailure(result)) Effect.runSync(Effect.logWarning(`Terrain: section ${x} ${y} ${z} does not mesh`, result.failure));
     const layers = Result.isSuccess(result) ? result.success : undefined;
     if (layers === undefined || layers.SOLID.quads + layers.CUTOUT.quads + layers.TRANSLUCENT.quads === 0) placed.delete(k);
     else placed.set(k, { origin: [x * 16, y * 16, z * 16], layers });
@@ -190,4 +194,4 @@ export const make = (assets: Assets.Assets, atlas: Atlas.Atlas, options: Options
     weather: weather.state,
     close: () => pool?.close(),
   };
-};
+});

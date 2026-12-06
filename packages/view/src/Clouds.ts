@@ -1,4 +1,6 @@
 import { prepareShader } from "@vgpu/wgsl/prepare";
+import { Array } from "effect";
+import { dual } from "effect/Function";
 import { type Draw, draw, type Gpu, uniforms } from "vgpu";
 import * as Assets from "./Assets.ts";
 import type * as Environment from "./Environment.ts";
@@ -12,7 +14,7 @@ import type * as Png from "./Png.ts";
  */
 
 /** Which faces of a cell to list: the camera below, inside or above the clouds. */
-type Relative = "above" | "inside" | "below";
+export type Relative = "above" | "inside" | "below";
 
 /** A face of a cell: its cell relative to the camera's, its direction (`Direction.get3DDataValue`), and flags. */
 export interface Face {
@@ -40,7 +42,10 @@ export const cells = (image: Png.Image): Uint8Array => {
 };
 
 /** `buildMesh`: the faces around the cell at `centerX`, `centerZ`, ring by ring. */
-export const faces = (cellData: Uint8Array, width: number, height: number, relative: Relative, centerX: number, centerZ: number, fancy: boolean, radius: number): Array<Face> => {
+export const faces: {
+  (width: number, height: number, relative: Relative, centerX: number, centerZ: number, fancy: boolean, radius: number): (cellData: Uint8Array) => Array<Face>;
+  (cellData: Uint8Array, width: number, height: number, relative: Relative, centerX: number, centerZ: number, fancy: boolean, radius: number): Array<Face>;
+} = dual(8, (cellData: Uint8Array, width: number, height: number, relative: Relative, centerX: number, centerZ: number, fancy: boolean, radius: number): Array<Face> => {
   const out: Array<Face> = [];
   const mod = (value: number, by: number) => ((value % by) + by) % by;
   const cell = (x: number, z: number) => {
@@ -64,12 +69,25 @@ export const faces = (cellData: Uint8Array, width: number, height: number, relat
     }
   }
   return out;
-};
+});
 
 const f = Math.fround;
 
 /** Where the clouds are for the camera at `eye` at game time `ticks` (`CloudRenderer.prepare`). */
-export const place = (clouds: Environment.Clouds, eye: readonly [number, number, number], ticks: number, width: number, height: number) => {
+export interface Placed {
+  readonly radius: number;
+  readonly bottom: number;
+  readonly relative: Relative;
+  readonly cellX: number;
+  readonly cellZ: number;
+  readonly xInCell: number;
+  readonly zInCell: number;
+}
+
+export const place: {
+  (eye: readonly [number, number, number], ticks: number, width: number, height: number): (clouds: Environment.Clouds) => Placed;
+  (clouds: Environment.Clouds, eye: readonly [number, number, number], ticks: number, width: number, height: number): Placed;
+} = dual(5, (clouds: Environment.Clouds, eye: readonly [number, number, number], ticks: number, width: number, height: number): Placed => {
   const radius = Math.ceil(f(f(clouds.range * 16) / 12));
   const bottom = f(f(clouds.height) - eye[1]);
   const relative: Relative = f(bottom + 4) < 0 ? "above" : bottom > 0 ? "below" : "inside";
@@ -81,7 +99,7 @@ export const place = (clouds: Environment.Clouds, eye: readonly [number, number,
   cloudZ -= Math.floor(cloudZ / (height * 12)) * (height * 12);
   const cellX = Math.floor(cloudX / 12), cellZ = Math.floor(cloudZ / 12);
   return { radius, bottom, relative, cellX, cellZ, xInCell: f(cloudX - f(cellX * 12)), zInCell: f(cloudZ - f(cellZ * 12)) };
-};
+});
 
 /** `clouds.png` of the JAR. */
 export const texture = (assets: Assets.Assets) => Assets.texture(assets, "minecraft:textures/environment/clouds.png");
@@ -156,7 +174,10 @@ export interface Clouds {
   readonly draw: (clouds: Environment.Clouds, fog: Environment.Fog, view: { readonly position: readonly [number, number, number]; readonly projection: ArrayLike<number>; readonly viewRotation: ArrayLike<number> }, ticks: number) => Draw | undefined;
 }
 
-export const make = (gpu: Gpu, image: Png.Image): Clouds => {
+export const make: {
+  (image: Png.Image): (gpu: Gpu) => Clouds;
+  (gpu: Gpu, image: Png.Image): Clouds;
+} = dual(2, (gpu: Gpu, image: Png.Image): Clouds => {
   const cellData = cells(image);
   const info = uniforms(gpu, { projection: new Float32Array(16), viewRotation: new Float32Array(16), color: new Float32Array(4), offset: new Float32Array(3), cloudEnd: 0, cellSize: new Float32Array(3) });
   let built: { readonly key: string; readonly draw: Draw | undefined; readonly buffers: ReadonlyArray<GPUBuffer> } | undefined;
@@ -164,13 +185,13 @@ export const make = (gpu: Gpu, image: Png.Image): Clouds => {
     if (list.length === 0) return { draw: undefined, buffers: [] };
     const vertices = new Float32Array(list.length * 4 * (stride / 4));
     const indices = new Uint32Array(list.length * 6);
-    list.forEach(({ x, z, direction, flags }, face) => {
+    Array.forEach(list, ({ x, z, direction, flags }, face) => {
       const shade = (flags & 32) !== 0 ? shades[1] : shades[direction];
       for (let vertex = 0; vertex < 4; vertex++) {
         const corner = corners[direction][(flags & 16) !== 0 ? 3 - vertex : vertex];
         vertices.set([...corner, x, z, shade], (face * 4 + vertex) * (stride / 4));
       }
-      indices.set([0, 1, 2, 0, 2, 3].map((at) => face * 4 + at), face * 6);
+      indices.set(Array.map([0, 1, 2, 0, 2, 3], (at) => face * 4 + at), face * 6);
     });
     const buffer = (data: ArrayBufferView<ArrayBuffer>, usage: number) => {
       const created = gpu.gpu.createBuffer({ size: data.byteLength, usage: usage | GPUBufferUsage.COPY_DST });
@@ -197,17 +218,17 @@ export const make = (gpu: Gpu, image: Png.Image): Clouds => {
       if (clouds.status === "OFF" || clouds.color >>> 24 === 0) return undefined;
       const fancy = clouds.status === "FANCY";
       const placed = place(clouds, view.position, ticks, image.width, image.height);
-      const key = [placed.cellX, placed.cellZ, placed.relative, fancy, placed.radius].join(" ");
+      const key = `${placed.cellX} ${placed.cellZ} ${placed.relative} ${fancy} ${placed.radius}`;
       if (built?.key !== key) {
         built?.draw?.dispose();
-        built?.buffers.forEach((buffer) => buffer.destroy());
+        for (const buffer of built?.buffers ?? []) buffer.destroy();
         built = { key, ...build(faces(cellData, image.width, image.height, placed.relative, placed.cellX, placed.cellZ, fancy, placed.radius), fancy) };
       }
       const color = clouds.color;
       info.set({
         projection: Float32Array.from(view.projection),
         viewRotation: Float32Array.from(view.viewRotation),
-        color: new Float32Array([(color >>> 16) & 0xff, (color >>> 8) & 0xff, color & 0xff, color >>> 24].map((channel) => channel / 255)),
+        color: new Float32Array(Array.map([(color >>> 16) & 0xff, (color >>> 8) & 0xff, color & 0xff, color >>> 24], (channel) => channel / 255)),
         offset: new Float32Array([-placed.xInCell, placed.bottom, -placed.zInCell]),
         cloudEnd: fog.cloudEnd,
         cellSize: new Float32Array([12, 4, 12]),
@@ -215,4 +236,4 @@ export const make = (gpu: Gpu, image: Png.Image): Clouds => {
       return built.draw;
     },
   };
-};
+});

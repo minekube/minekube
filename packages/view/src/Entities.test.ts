@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Schedule } from "effect";
+import { Array, Effect, Schedule } from "effect";
 import { hasJar, loadAssets } from "../test/jar.ts";
 import * as Entities from "./Entities.ts";
 import * as World from "./World.ts";
 
 /** A model of `parts` parts in a chain, each with one face. */
 const model = (parts: number, parent = (index: number) => index - 1): World.Model => ({
-  parts: Array.from({ length: parts }, (_, index) => ({ parent: parent(index), pose: [0, 0, 0, 0, 0, 0, 1, 1, 1], faces: new Uint8Array(92) })),
+  parts: Array.makeBy(parts, (index) => ({ parent: parent(index), pose: [0, 0, 0, 0, 0, 0, 1, 1, 1], faces: new Uint8Array(92) })),
 });
 const identity4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 const identity3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
@@ -41,12 +41,12 @@ describe.skipIf(!hasJar)("Entities", () => {
         World.Entities.make({ time: 0, entities: [entity("e1", 0, [submit(0), submit(5)]), entity("e2", 1, [submit(0, { renderType: 3 })]), entity("e3", 2, [submit(0, { poses: [[7, 0, 0, 0, 0, 0, 0, 1, 1, 1]] })])], removed: [] }),
         World.Entities.make({ time: 50, entities: [entity("e1", 1, [submit(0), submit(5)])], removed: [] }),
       ], 25);
-      expect(batches.map((batch) => batch.quads)).toEqual([2]);
+      expect(Array.map(batches, (batch) => batch.quads)).toEqual([2]);
     })));
 
   test("draws items and block models from their meshes, and leaves out meshes it never got", () =>
     Effect.runPromise(Effect.gen(function* () {
-      const quads = new Uint8Array(new Float32Array(Array.from({ length: 2 * 23 }, () => 0.5)).buffer);
+      const quads = new Uint8Array(new Float32Array(Array.replicate(0.5, 2 * 23)).buffer);
       const mesh: World.Mesh = { groups: [{ renderType: 0, sprite: "minecraft:item/apple", tintIndex: -1, emission: 0, faces: quads }] };
       const meshSubmit = (number: number): World.MeshSubmit => ({ mesh: number, pose: identity4, normal: identity3, light: 0xf000f0, overlay: -1, tint: -1, tints: [] });
       const batches = yield* play([
@@ -54,7 +54,7 @@ describe.skipIf(!hasJar)("Entities", () => {
         World.Models.make({ models: [], renderTypes: [renderType], meshes: [mesh] }),
         World.Entities.make({ time: 0, entities: [{ ...entity("e1", 0, []), meshes: [meshSubmit(0), meshSubmit(4)] }], removed: [] }),
       ], 0);
-      expect(batches.map((batch) => [batch.texture, batch.quads])).toEqual([["minecraft:item/apple", 2]]);
+      expect(Array.map(batches, (batch) => [batch.texture, batch.quads])).toEqual([["minecraft:item/apple", 2]]);
     })));
 
   test("draws what other features wrote, and leaves out geometry it cannot read", () =>
@@ -72,7 +72,7 @@ describe.skipIf(!hasJar)("Entities", () => {
           removed: [],
         }),
       ], 0);
-      expect(batches.map((batch) => batch.quads)).toEqual([2]);
+      expect(Array.map(batches, (batch) => batch.quads)).toEqual([2]);
     })));
 
   test("sorts the quads of render types the client sorts, far from the eye first", () =>
@@ -97,6 +97,6 @@ describe.skipIf(!hasJar)("Entities", () => {
         World.Models.make({ models: [model(2, (index) => index + 1), model(3)], renderTypes: [renderType] }),
         World.Entities.make({ time: 0, entities: [entity("e1", 0, [submit(0)]), entity("e2", 1, [submit(1)])], removed: [] }),
       ], 0);
-      expect(batches.map((batch) => batch.quads)).toEqual([3]);
+      expect(Array.map(batches, (batch) => batch.quads)).toEqual([3]);
     })));
 });

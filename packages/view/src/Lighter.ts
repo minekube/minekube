@@ -77,6 +77,7 @@ const sky = (packed: number) => (packed >> 20) & 0xf;
 const block = (packed: number) => (packed >> 4) & 0xf;
 
 /** `LightCoordsUtil.getLightCoords`: the light a block state at a position gives off or receives. */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- several times per lit quad in the mesher, where dual's dispatch is not wanted
 export const lightCoords = (level: Level, facts: Facts, x: number, y: number, z: number): number => {
   if (facts.emissiveRendering) return 0xf000f0;
   const packed = level.brightness(x, y, z);
@@ -170,6 +171,7 @@ const shape = (facts: Facts, quad: Model.Quad): Shape => {
 };
 
 /** A quad with the same `light` at every corner, shaded by the direction it faces, as flat light does. */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- once per quad in the mesher, where dual's dispatch is not wanted
 export const plain = (quad: Model.Quad, shades: Shades, light: number): Lit => {
   const color = gray(shades[quad.shade]);
   return { colors: [color, color, color, color], lights: [light, light, light, light] };
@@ -180,6 +182,7 @@ export const plain = (quad: Model.Quad, shades: Shades, light: number): Lit => {
  * face toward a neighbor: the block's own state at the neighbor's position), otherwise from the
  * block, or from in front of it when the quad lies on the block's face.
  */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- once per quad in the mesher; with eight arguments dual would apply `arguments` on every call
 export const flat = (level: Level, facts: Facts, x: number, y: number, z: number, quad: Model.Quad, shades: Shades, light?: number): Lit => {
   if (light !== undefined) return plain(quad, shades, light);
   const [dx, dy, dz] = shape(facts, quad).cubic ? step[quad.direction] : [0, 0, 0];
@@ -187,6 +190,7 @@ export const flat = (level: Level, facts: Facts, x: number, y: number, z: number
 };
 
 /** `prepareQuadAmbientOcclusion`: light and shade blended per corner from the blocks around the face. */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- once per quad in the mesher; with seven arguments dual would apply `arguments` on every call
 export const smooth = (level: Level, facts: Facts, x: number, y: number, z: number, quad: Model.Quad, shades: Shades): Lit => {
   const { cubic, partial, sizes } = shape(facts, quad);
   const direction = quad.direction;
@@ -238,8 +242,14 @@ export const smooth = (level: Level, facts: Facts, x: number, y: number, z: numb
   const lights: [number, number, number, number] = [0, 0, 0, 0];
   const order = remap[direction];
   if (!partial) {
-    [shade1, shade2, shade3, shade4].forEach((value, corner) => (colors[order[corner]] = gray(value)));
-    [light1, light2, light3, light4].forEach((value, corner) => (lights[order[corner]] = value));
+    colors[order[0]] = gray(shade1);
+    colors[order[1]] = gray(shade2);
+    colors[order[2]] = gray(shade3);
+    colors[order[3]] = gray(shade4);
+    lights[order[0]] = light1;
+    lights[order[1]] = light2;
+    lights[order[2]] = light3;
+    lights[order[3]] = light4;
   } else {
     for (let corner = 0; corner < 4; corner++) {
       const pairs = info.weights[corner];

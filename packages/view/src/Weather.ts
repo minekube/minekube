@@ -1,4 +1,5 @@
-import { Effect } from "effect";
+import { Array, Effect } from "effect";
+import { dual } from "effect/Function";
 import { type Draw, draw, type Gpu, sampler, type Texture, texture, uniforms } from "vgpu";
 import * as Assets from "./Assets.ts";
 import type * as Environment from "./Environment.ts";
@@ -72,7 +73,7 @@ const sizes = (() => {
 })();
 
 /** What a column draws with from its seeded random source: rain's speed, snow's drift. */
-interface Seeded {
+export interface Seeded {
   readonly speed: number;
   readonly u: readonly [double: number, gaussian: number];
   readonly v: readonly [double: number, gaussian: number];
@@ -90,12 +91,22 @@ const seeded = (x: number, z: number, snow: boolean): Seeded => {
  * `prepareInstances` writes them: position relative to the eye (3 floats), texture coordinates (2),
  * alpha (1), and light (packed); four corners a column.
  */
-export const quads = (state: State, eye: readonly [number, number, number], ticks: number, cache: Map<string, Seeded> = new Map()) => {
+export interface Quad {
+  readonly snow: boolean;
+  readonly corners: ReadonlyArray<readonly [number, number, number, number, number]>;
+  readonly alpha: number;
+  readonly light: number;
+}
+
+export const quads: {
+  (eye: readonly [number, number, number], ticks: number, cache?: Map<string, Seeded>): (state: State) => Array<Quad>;
+  (state: State, eye: readonly [number, number, number], ticks: number, cache?: Map<string, Seeded>): Array<Quad>;
+} = dual((args) => typeof args[0] === "object" && args[0] !== null && "columns" in args[0], (state: State, eye: readonly [number, number, number], ticks: number, cache: Map<string, Seeded> = new Map()): Array<Quad> => {
   const whole = Math.floor(ticks), partial = f(ticks - whole);
   const wrapped = whole & 131071;
   const radiusSquared = f(state.radius * state.radius);
   const cameraX = Math.floor(eye[0]), cameraZ = Math.floor(eye[2]);
-  const out: Array<{ readonly snow: boolean; readonly corners: ReadonlyArray<readonly [number, number, number, number, number]>; readonly alpha: number; readonly light: number }> = [];
+  const out: Array<Quad> = [];
   for (const column of state.columns) {
     const key = `${column.x} ${column.z} ${column.snow}`;
     let random = cache.get(key);
@@ -131,7 +142,7 @@ export const quads = (state: State, eye: readonly [number, number, number], tick
     });
   }
   return out;
-};
+});
 
 /** `rain.png` and `snow.png` of the JAR. */
 export const textures = Effect.fn("Weather.textures")(function* (assets: Assets.Assets) {
@@ -145,7 +156,10 @@ export interface Weather {
   readonly draws: (state: State, fog: Environment.Fog, view: { readonly position: readonly [number, number, number]; readonly projection: ArrayLike<number>; readonly viewRotation: ArrayLike<number> }, ticks: number) => ReadonlyArray<{ readonly draw: Draw; readonly first: number; readonly count: number }>;
 }
 
-export const make = (gpu: Gpu, images: { readonly rain: Png.Image; readonly snow: Png.Image }, lightmap: Texture, lightmapSampler: GPUSampler): Weather => {
+export const make: {
+  (images: { readonly rain: Png.Image; readonly snow: Png.Image }, lightmap: Texture, lightmapSampler: GPUSampler): (gpu: Gpu) => Weather;
+  (gpu: Gpu, images: { readonly rain: Png.Image; readonly snow: Png.Image }, lightmap: Texture, lightmapSampler: GPUSampler): Weather;
+} = dual(4, (gpu: Gpu, images: { readonly rain: Png.Image; readonly snow: Png.Image }, lightmap: Texture, lightmapSampler: GPUSampler): Weather => {
   const upload = (image: Png.Image) => {
     const made = texture(gpu, { kind: "2d", size: [image.width, image.height], format: "rgba8unorm", usage: ["texture_binding", "copy_dst"] });
     const rgba = new Uint8Array(image.pixels.length * 4);
@@ -169,7 +183,7 @@ export const make = (gpu: Gpu, images: { readonly rain: Png.Image; readonly snow
     const vertexBuffer = gpu.gpu.createBuffer({ size: capacity * 4 * Particle.stride, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
     const indexBuffer = gpu.gpu.createBuffer({ size: capacity * 6 * 4, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
     const indices = new Uint32Array(capacity * 6);
-    for (let quad = 0; quad < capacity; quad++) indices.set([0, 1, 2, 0, 2, 3].map((at) => quad * 4 + at), quad * 6);
+    for (let quad = 0; quad < capacity; quad++) indices.set(Array.map([0, 1, 2, 0, 2, 3], (at) => quad * 4 + at), quad * 6);
     gpu.gpu.queue.writeBuffer(indexBuffer, 0, indices);
     const one = (image: Png.Image, label: string) => draw(gpu, {
       shader: Particle.shader,
@@ -190,15 +204,16 @@ export const make = (gpu: Gpu, images: { readonly rain: Png.Image; readonly snow
       const draws = ensure(list.length);
       const data = new ArrayBuffer(list.length * 4 * Particle.stride);
       const floats = new Float32Array(data), bytes = new Uint8Array(data), words = new Uint16Array(data);
-      list.forEach(({ corners, alpha, light }, quad) => {
-        corners.forEach(([x, y, z, u, v], corner) => {
+      for (let quad = 0; quad < list.length; quad++) {
+        const { corners, alpha, light } = list[quad];
+        for (let corner = 0; corner < corners.length; corner++) {
           const at = (quad * 4 + corner) * Particle.stride;
-          floats.set([x, y, z, u, v], at / 4);
+          floats.set(corners[corner], at / 4);
           bytes.set([255, 255, 255, alpha], at + 20);
           words[at / 2 + 12] = light & 0xffff;
           words[at / 2 + 13] = light >>> 16;
-        });
-      });
+        }
+      }
       gpu.gpu.queue.writeBuffer(draws.vertexBuffer, 0, data);
       globals.set({
         projection: Float32Array.from(view.projection),
@@ -209,11 +224,11 @@ export const make = (gpu: Gpu, images: { readonly rain: Png.Image; readonly snow
         fogRenderDistanceStart: fog.renderDistanceStart,
         fogRenderDistanceEnd: fog.renderDistanceEnd,
       });
-      const rain = list.filter((quad) => !quad.snow).length;
+      const rain = Array.filter(list, (quad) => !quad.snow).length;
       return [
         ...(rain > 0 ? [{ draw: draws.rain, first: 0, count: rain }] : []),
         ...(rain < list.length ? [{ draw: draws.snow, first: rain, count: list.length - rain }] : []),
       ];
     },
   };
-};
+});

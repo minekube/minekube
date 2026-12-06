@@ -1,3 +1,5 @@
+import { Array } from "effect";
+import { dual } from "effect/Function";
 import * as Sprite from "./Sprite.ts";
 
 /**
@@ -43,15 +45,18 @@ const align = 16;
 const up = (value: number) => Math.ceil(value / align) * align;
 
 /** Packs `sprites` (and `missing`) into shelves and renders `mipLevels` levels below the full size. */
-export const stitch = (sprites: Iterable<Sprite.Contents>, mipLevels = 4): Atlas => {
+export const stitch: {
+  (mipLevels?: number): (sprites: Iterable<Sprite.Contents>) => Atlas;
+  (sprites: Iterable<Sprite.Contents>, mipLevels?: number): Atlas;
+} = dual((args) => typeof args[0] === "object" && args[0] !== null, (sprites: Iterable<Sprite.Contents>, mipLevels = 4): Atlas => {
   // `Stitcher`: the border, and a sprite with it rounded up to whole texels at the last mip level.
   const border = 1 << mipLevels;
   const outer = (size: number) => up(size + border * 2);
   const all = [...sprites, missing].sort((a, b) => b.height - a.height || b.width - a.width || (a.id < b.id ? -1 : 1));
-  const area = all.reduce((sum, sprite) => sum + outer(sprite.width) * outer(sprite.height), 0);
+  const area = Array.reduce(all, 0, (sum, sprite) => sum + outer(sprite.width) * outer(sprite.height));
   let width = align;
   while (width * width < area) width *= 2;
-  width = Math.max(width, ...all.map((sprite) => outer(sprite.width)));
+  width = Math.max(width, ...Array.map(all, (sprite) => outer(sprite.width)));
 
   const placed: Array<{ readonly sprite: Sprite.Contents; readonly region: Region }> = [];
   let x = 0, y = 0, shelf = 0;
@@ -66,12 +71,12 @@ export const stitch = (sprites: Iterable<Sprite.Contents>, mipLevels = 4): Atlas
     shelf = Math.max(shelf, outer(sprite.height));
   }
   const height = up(y + shelf);
-  const regions = new Map(placed.map(({ sprite, region }) => [sprite.id, region]));
+  const regions = new Map(Array.map(placed, ({ sprite, region }) => [sprite.id, region]));
 
-  const levels = Array.from({ length: mipLevels + 1 }, (_, level) => new Uint8Array(Math.max(1, width >> level) * Math.max(1, height >> level) * 4));
+  const levels = Array.makeBy(mipLevels + 1, (level) => new Uint8Array(Math.max(1, width >> level) * Math.max(1, height >> level) * 4));
   for (const { sprite, region } of placed) {
     const [frameX, frameY] = Sprite.frameOrigin(sprite, sprite.animation?.frames[0]?.index ?? 0);
-    Sprite.mipmaps(sprite, mipLevels).forEach((image, level) => {
+    Array.forEach(Sprite.mipmaps(sprite, mipLevels), (image, level) => {
       const target = levels[level];
       const stride = Math.max(1, width >> level);
       const w = sprite.width >> level, h = sprite.height >> level;
@@ -91,10 +96,11 @@ export const stitch = (sprites: Iterable<Sprite.Contents>, mipLevels = 4): Atlas
       }
     });
   }
-  return { width, height, levels, regions, sprites: new Map(all.map((sprite) => [sprite.id, sprite])) };
-};
+  return { width, height, levels, regions, sprites: new Map(Array.map(all, (sprite) => [sprite.id, sprite])) };
+});
 
 /** Where `sprite` sits in the atlas, or the missing sprite when the atlas does not hold it. */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- per vertex through `uv` in `Mesh.build`, where dual's dispatch is not wanted
 export const regionOf = (atlas: Layout, sprite: string): Region => {
   const region = atlas.regions.get(sprite) ?? atlas.regions.get(missing.id);
   if (region === undefined) throw new Error(`The atlas holds neither ${sprite} nor ${missing.id}`);
@@ -102,6 +108,7 @@ export const regionOf = (atlas: Layout, sprite: string): Region => {
 };
 
 /** Where `u`, `v` (0 to 1 within the sprite) land in the atlas (`TextureAtlasSprite.getU`, `getV`). */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- per vertex in `Mesh.build`; with four arguments dual would apply `arguments` on every call
 export const uv = (atlas: Layout, sprite: string, u: number, v: number): readonly [number, number] => {
   const region = regionOf(atlas, sprite);
   return [(region.x + region.width * u) / atlas.width, (region.y + region.height * v) / atlas.height];

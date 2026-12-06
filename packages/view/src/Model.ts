@@ -1,4 +1,5 @@
-import { Schema } from "effect";
+import { Array, Option, Record, Schema, String } from "effect";
+import { dual } from "effect/Function";
 
 /**
  * Block models as the client bakes them, read from the model JSON in the client JAR. The rules
@@ -23,7 +24,8 @@ const mat3 = (g: (index: number) => number): Mat3 => [g(0), g(1), g(2), g(3), g(
 const normals: Record<Direction, Vec3> = {
   down: [0, -1, 0], up: [0, 1, 0], north: [0, 0, -1], south: [0, 0, 1], west: [-1, 0, 0], east: [1, 0, 0],
 };
-const isDirection = (name: string): name is Direction => Object.hasOwn(normals, name);
+const directionNames: ReadonlySet<string> = new Set(directions);
+const isDirection = (name: string): name is Direction => directionNames.has(name);
 
 // The JSON as written in assets/minecraft/models.
 
@@ -107,9 +109,9 @@ export interface BakedModel {
 }
 
 /** A model reference as found in JSON (`minecraft:block/stone`, `block/stone`) as a lookup id (`block/stone`). */
-export const modelId = (reference: string) => reference.replace(/^minecraft:/, "");
+export const modelId = (reference: string) => String.replace(reference, /^minecraft:/, "");
 
-export class ModelError extends Error {}
+export class ModelError extends Schema.TaggedError<ModelError, { readonly brand: unique symbol }>()("ModelError", { message: Schema.String }) {}
 
 /** Parent chain resolved: the nearest elements and ambient occlusion, textures merged child over parent. */
 export interface ResolvedModel {
@@ -118,33 +120,36 @@ export interface ResolvedModel {
   readonly ambientOcclusion: boolean;
 }
 
-export const resolve = (models: ReadonlyMap<string, ModelJson>, id: string): ResolvedModel => {
+export const resolve: {
+  (id: string): (models: ReadonlyMap<string, ModelJson>) => ResolvedModel;
+  (models: ReadonlyMap<string, ModelJson>, id: string): ResolvedModel;
+} = dual(2, (models: ReadonlyMap<string, ModelJson>, id: string): ResolvedModel => {
   let elements: ReadonlyArray<ElementJson> | undefined;
   let ambientOcclusion: boolean | undefined;
   const textures: Record<string, TextureValue> = {};
   const seen = new Set<string>();
   for (let current: string | undefined = modelId(id); current !== undefined;) {
-    if (seen.has(current)) throw new ModelError(`model ${id} has a parent cycle at ${current}`);
+    if (seen.has(current)) throw ModelError.make({ message: `model ${id} has a parent cycle at ${current}` });
     seen.add(current);
     const model = models.get(current);
-    if (model === undefined) throw new ModelError(`model ${current} (for ${id}) is missing`);
+    if (model === undefined) throw ModelError.make({ message: `model ${current} (for ${id}) is missing` });
     elements ??= model.elements;
     ambientOcclusion ??= model.ambientocclusion;
-    for (const [slot, value] of Object.entries(model.textures ?? {})) if (!(slot in textures)) textures[slot] = value;
+    for (const [slot, value] of Record.toEntries(model.textures ?? {})) if (!(slot in textures)) textures[slot] = value;
     current = model.parent === undefined ? undefined : modelId(model.parent);
   }
   return { elements: elements ?? [], textures, ambientOcclusion: ambientOcclusion ?? true };
-};
+});
 
 /** The sprite behind `#slot`, following references; undefined when the slot leads nowhere (vanilla draws the missing texture). */
 const material = (textures: Readonly<Record<string, TextureValue>>, reference: string): Material | undefined => {
-  let slot = reference.replace(/^#/, "");
+  let slot = String.replace(reference, /^#/, "");
   for (let depth = 0; depth < 32; depth++) {
     const value = textures[slot];
     if (value === undefined) return undefined;
     const sprite = typeof value === "string" ? value : value.sprite;
-    if (!sprite.startsWith("#")) return { sprite: modelId(sprite), forceTranslucent: typeof value !== "string" && value.force_translucent === true };
-    slot = sprite.slice(1);
+    if (!String.startsWith(sprite, "#")) return { sprite: modelId(sprite), forceTranslucent: typeof value !== "string" && value.force_translucent === true };
+    slot = String.slice(sprite, 1);
   }
   return undefined;
 };
@@ -161,15 +166,22 @@ const apply = (m: Mat3, v: Vec3): Vec3 => [
   m[0] * v[0] + m[1] * v[1] + m[2] * v[2], m[3] * v[0] + m[4] * v[1] + m[5] * v[2], m[6] * v[0] + m[7] * v[1] + m[8] * v[2],
 ];
 const identity: Mat3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
-const isIdentity = (m: Mat3) => m.every((value, index) => value === identity[index]);
-const power = (m: Mat3, times: number) => Array.from({ length: times }).reduce<Mat3>((result) => multiply(m, result), identity);
+const isIdentity = (m: Mat3) => Array.every(m, (value, index) => value === identity[index]);
+const power = (m: Mat3, times: number) => {
+  let result = identity;
+  for (let at = 0; at < times; at++) result = multiply(m, result);
+  return result;
+};
 
 /** A quarter turn of a variant (`BLOCK_ROT_X_90` and friends): x 90 takes up to north, y 90 takes north to east. */
 const quarter = { x: [1, 0, 0, 0, 0, 1, 0, -1, 0], y: [0, 0, -1, 0, 1, 0, 1, 0, 0], z: [0, 1, 0, -1, 0, 0, 0, 0, 1] } satisfies Record<string, Mat3>;
 
 /** The rotation of a blockstate variant; `x`, `y`, `z` in quarter turns. */
-export const variantRotation = (x: number, y: number, z: number): Mat3 =>
-  multiply(power(quarter.z, z), multiply(power(quarter.y, y), power(quarter.x, x)));
+export const variantRotation: {
+  (y: number, z: number): (x: number) => Mat3;
+  (x: number, y: number, z: number): Mat3;
+} = dual(3, (x: number, y: number, z: number): Mat3 =>
+  multiply(power(quarter.z, z), multiply(power(quarter.y, y), power(quarter.x, x))));
 
 /** Right-handed rotation by `angle` degrees around a unit axis. */
 const rotation = (axis: Vec3, degrees: number): Mat3 => {
@@ -253,8 +265,8 @@ const elementTransform = (rotationJson: NonNullable<ElementJson["rotation"]>): M
     ];
   }
   if (rotationJson.rescale === true && !isIdentity(m)) {
-    const scale = [0, 1, 2].map((axis) => {
-      const turned = [0, 1, 2].map((row) => Math.abs(fma(m[row * 3], axis === 0 ? 1 : 0, fma(m[row * 3 + 1], axis === 1 ? 1 : 0, f(m[row * 3 + 2] * (axis === 2 ? 1 : 0))))));
+    const scale = Array.map([0, 1, 2], (axis) => {
+      const turned = Array.map([0, 1, 2], (row) => Math.abs(fma(m[row * 3], axis === 0 ? 1 : 0, fma(m[row * 3 + 1], axis === 1 ? 1 : 0, f(m[row * 3 + 2] * (axis === 2 ? 1 : 0))))));
       return f(1 / Math.max(...turned));
     });
     const unscaled = m;
@@ -317,12 +329,13 @@ const defaultUv = (from: Vec3, to: Vec3, side: Direction): readonly [number, num
 
 /** Puts the corners of an axis-aligned quad back into the client's order for its final direction (`recalculateWinding`). */
 const rewind = (positions: Array<Vec3>, uvs: Array<readonly [number, number]>, direction: Direction) => {
-  const min = [0, 1, 2].map((axis) => Math.min(...positions.map((p) => p[axis])));
-  const max = [0, 1, 2].map((axis) => Math.max(...positions.map((p) => p[axis])));
-  corners[direction].forEach((corner, vertex) => {
-    const target = corner.map((useMax, axis) => (useMax ? max[axis] : min[axis]));
-    const found = positions.findIndex((p, index) => index >= vertex && p.every((value, axis) => value === target[axis]));
-    if (found === -1) throw new ModelError("cannot rewind a quad");
+  const min = Array.map([0, 1, 2], (axis) => Math.min(...Array.map(positions, (p) => p[axis])));
+  const max = Array.map([0, 1, 2], (axis) => Math.max(...Array.map(positions, (p) => p[axis])));
+  Array.forEach(corners[direction], (corner, vertex) => {
+    const target = Array.map(corner, (useMax, axis) => (useMax ? max[axis] : min[axis]));
+    const match = Array.findFirstIndex(positions, (p, index) => index >= vertex && Array.every(p, (value, axis) => value === target[axis]));
+    if (Option.isNone(match)) throw ModelError.make({ message: "cannot rewind a quad" });
+    const found = match.value;
     [positions[vertex], positions[found]] = [positions[found], positions[vertex]];
     [uvs[vertex], uvs[found]] = [uvs[found], uvs[vertex]];
   });
@@ -341,7 +354,10 @@ export interface VariantTransform {
 export const noTransform: VariantTransform = { x: 0, y: 0, z: 0, uvlock: false };
 
 /** Bakes a resolved model under a variant's rotation into quads, as `UnbakedCuboidGeometry.bake` does. */
-export const bake = (model: ResolvedModel, transform: VariantTransform = noTransform): BakedModel => {
+export const bake: {
+  (transform?: VariantTransform): (model: ResolvedModel) => BakedModel;
+  (model: ResolvedModel, transform?: VariantTransform): BakedModel;
+} = dual((args) => typeof args[0] === "object" && args[0] !== null && "elements" in args[0], (model: ResolvedModel, transform: VariantTransform = noTransform): BakedModel => {
   const turn = variantRotation(transform.x, transform.y, transform.z);
   const turned = !isIdentity(turn);
   const quads: Array<Quad> = [];
@@ -364,7 +380,7 @@ export const bake = (model: ResolvedModel, transform: VariantTransform = noTrans
       const uvTransform = turned && transform.uvlock ? uvLockTransform(turn, side) : identity;
       const positions: Array<Vec3> = [];
       const uvs: Array<readonly [number, number]> = [];
-      corners[side].forEach((corner, vertex) => {
+      Array.forEach(corners[side], (corner, vertex) => {
         let p = vec3((axis) => f(f(corner[axis] ? to[axis] : from[axis]) / 16));
         if (rotated !== undefined) p = turnAround(rotated.matrix, p, rotated.origin);
         if (turned) p = turnAround(turn, p, [0.5, 0.5, 0.5]);
@@ -398,4 +414,4 @@ export const bake = (model: ResolvedModel, transform: VariantTransform = noTrans
     }
   }
   return { quads, ambientOcclusion: model.ambientOcclusion };
-};
+});

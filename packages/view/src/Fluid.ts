@@ -1,3 +1,4 @@
+import { Array } from "effect";
 import type * as Environment from "./Environment.ts";
 import type * as Sprite from "./Sprite.ts";
 import type * as World from "./World.ts";
@@ -52,6 +53,7 @@ const scaleRGB = (color: number, scale: number) => {
 };
 
 /** The quads of the fluid block `block` at `x, y, z` within its section, in the order the client writes them. */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- per fluid block in the mesher; with six arguments dual would apply `arguments` on every call
 export const quads = (block: Block, facts: World.FluidFacts, shades: Environment.Shades, x: number, y: number, z: number): Array<Quad> => {
   const bytes = block.bytes;
   const faces = bytes.getUint8(2), flags = bytes.getUint8(3);
@@ -67,8 +69,8 @@ export const quads = (block: Block, facts: World.FluidFacts, shades: Environment
   const face = (sprite: string, corners: ReadonlyArray<readonly [number, number, number, number, number]>, color: number, lightCoords: number, back: boolean) => {
     const quad = (order: ReadonlyArray<number>) => out.push({
       layer, sprite, color, light: lightCoords,
-      positions: order.flatMap((at) => corners[at].slice(0, 3)),
-      uvs: order.flatMap((at) => corners[at].slice(3)),
+      positions: Array.flatMap(order, (at) => corners[at].slice(0, 3)),
+      uvs: Array.flatMap(order, (at) => corners[at].slice(3)),
     });
     quad([0, 1, 2, 3]);
     if (back) quad([0, 3, 2, 1]);
@@ -107,8 +109,9 @@ export const quads = (block: Block, facts: World.FluidFacts, shades: Environment
     [southWest, northWest, f(x + offs), z + 1, f(x + offs), z, shades.west],
     [northEast, southEast, f(x + 1 - offs), z, f(x + 1 - offs), z + 1, shades.west],
   ] as const;
-  sides.forEach(([h0, h1, x0, z0, x1, z1, shade], side) => {
-    if ((faces & (4 << side)) === 0) return;
+  for (let side = 0; side < sides.length; side++) {
+    const [h0, h1, x0, z0, x1, z1, shade] = sides[side];
+    if ((faces & (4 << side)) === 0) continue;
     const overlay = (flags & (4 << side)) !== 0 && facts.overlay !== null;
     const v01 = f(f(1 - h0) * 0.5), v02 = f(f(1 - h1) * 0.5);
     face(overlay ? facts.overlay : facts.flowing, [
@@ -117,6 +120,6 @@ export const quads = (block: Block, facts: World.FluidFacts, shades: Environment
       [x1, f(y + bottomOffs), z1, 0.5, 0.5],
       [x0, f(y + bottomOffs), z0, 0, 0.5],
     ], scaleRGB(tint, f(shades.up * shade)), light, !overlay);
-  });
+  }
   return out;
 };

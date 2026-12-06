@@ -1,3 +1,4 @@
+import { Array, Option } from "effect";
 import * as Clock from "./Clock.ts";
 import * as Renderer from "./Renderer.ts";
 import type * as World from "./World.ts";
@@ -32,8 +33,9 @@ export const make = (clock: Clock.Clock = Clock.make()): Playback => {
     const last = views.at(-1);
     const time = clock.at(now);
     if (last === undefined || time === undefined) return undefined;
-    const after = views.findIndex((view) => view.time > time);
-    if (after === -1) return show(last);
+    const found = Array.findFirstIndex(views, (view) => view.time > time);
+    if (Option.isNone(found)) return show(last);
+    const after = found.value;
     if (after === 0) return show(views[0]);
     const from = views[after - 1], to = views[after];
     const t = Clock.progress(from.time, to.time, time);

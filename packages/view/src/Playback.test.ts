@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { Array } from "effect";
 import * as Playback from "./Playback.ts";
 import * as Renderer from "./Renderer.ts";
 import * as World from "./World.ts";
 import { present } from "../test/present.ts";
 
 const view = (time: number, x: number, yaw = 0) =>
-  World.View.make({ time, position: [x, 64, 0], yaw, pitch: 0, projection: Array(16).fill(1), viewRotation: Renderer.rotation(yaw, 0) });
+  World.View.make({ time, position: [x, 64, 0], yaw, pitch: 0, projection: Array.replicate(1, 16), viewRotation: Renderer.rotation(yaw, 0) });
 
 describe("Playback", () => {
   test("moves evenly between views that arrive in bursts", () => {
@@ -24,7 +25,7 @@ describe("Playback", () => {
     playback.push(view(0, 0, 10), 0);
     playback.push(view(50, 0, 30), 50);
     const between = present(playback.at(25 + 120), "the view").viewRotation;
-    Renderer.rotation(20, 0).forEach((value, index) => expect(between[index]).toBeCloseTo(value, 6));
+    Array.forEach(Renderer.rotation(20, 0), (value, index) => expect(between[index]).toBeCloseTo(value, 6));
   });
 
   test("starts moving one tick before the view after a pause", () => {

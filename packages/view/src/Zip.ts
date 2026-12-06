@@ -1,9 +1,9 @@
-import { Data, Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { HttpClient } from "effect/http";
 
 /** Reads single files out of a ZIP (a JAR) held in memory: the central directory, then each wanted entry. */
 
-export class ZipError extends Data.TaggedError("ZipError")<{ readonly message: string }> {}
+export class ZipError extends Schema.TaggedError<ZipError, { readonly brand: unique symbol }>()("ZipError", { message: Schema.String }) {}
 
 export interface Entry {
   readonly name: string;
@@ -34,14 +34,14 @@ export const open = Effect.fn("Zip.open")(function* (bytes: Uint8Array<ArrayBuff
   const all = view(bytes);
   let end = bytes.length - 22;
   while (end >= Math.max(0, bytes.length - 65_557) && all.getUint32(end, true) !== 0x06054b50) end--;
-  if (end < Math.max(0, bytes.length - 65_557)) return yield* new ZipError({ message: "no end of central directory" });
+  if (end < Math.max(0, bytes.length - 65_557)) return yield* ZipError.make({ message: "no end of central directory" });
   const count = all.getUint16(end + 10, true);
   const directoryOffset = all.getUint32(end + 16, true);
-  if (count === 0xffff || directoryOffset === 0xffffffff) return yield* new ZipError({ message: "a ZIP64 archive" });
+  if (count === 0xffff || directoryOffset === 0xffffffff) return yield* ZipError.make({ message: "a ZIP64 archive" });
   const entries = new Map<string, Entry>();
   let at = directoryOffset;
   for (let index = 0; index < count; index++) {
-    if (all.getUint32(at, true) !== 0x02014b50) return yield* new ZipError({ message: "broken central directory" });
+    if (all.getUint32(at, true) !== 0x02014b50) return yield* ZipError.make({ message: "broken central directory" });
     const nameLength = all.getUint16(at + 28, true);
     const name = decoder.decode(bytes.subarray(at + 46, at + 46 + nameLength));
     entries.set(name, {
@@ -58,7 +58,7 @@ export const open = Effect.fn("Zip.open")(function* (bytes: Uint8Array<ArrayBuff
 const inflate = (data: Uint8Array<ArrayBuffer>) =>
   Effect.tryPromise({
     try: () => new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer(),
-    catch: () => new ZipError({ message: "a deflated entry does not inflate" }),
+    catch: () => ZipError.make({ message: "a deflated entry does not inflate" }),
   }).pipe(Effect.map((buffer) => new Uint8Array(buffer)));
 
 /** The contents of `names`; missing names are skipped. */
@@ -70,12 +70,15 @@ export const read = Effect.fn("Zip.read")(function* (archive: Archive, names: It
       const entry = archive.entries.get(name);
       if (entry === undefined) return;
       const at = entry.offset;
-      if (all.getUint32(at, true) !== 0x04034b50) return yield* new ZipError({ message: `no local header for ${entry.name}` });
+      if (all.getUint32(at, true) !== 0x04034b50) return yield* ZipError.make({ message: `no local header for ${entry.name}` });
       const start = at + 30 + all.getUint16(at + 26, true) + all.getUint16(at + 28, true);
       const compressed = archive.bytes.subarray(start, start + entry.compressedSize);
       if (entry.method === 0) files.set(entry.name, compressed);
-      else if (entry.method === 8) files.set(entry.name, yield* inflate(compressed));
-      else return yield* new ZipError({ message: `${entry.name} uses compression method ${entry.method}` });
+      else if (entry.method === 8) {
+        const inflated = yield* inflate(compressed);
+        files.set(entry.name, inflated);
+      }
+      else return yield* ZipError.make({ message: `${entry.name} uses compression method ${entry.method}` });
     }), { concurrency: 16, discard: true });
   return files;
 });

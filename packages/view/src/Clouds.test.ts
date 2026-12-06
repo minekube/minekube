@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { Array } from "effect";
 import * as Clouds from "./Clouds.ts";
 import * as World from "./World.ts";
 
@@ -11,10 +12,10 @@ describe("Clouds", () => {
     expect(cells[9]).toBe(16 | 8 | 4 | 2 | 1);
     // The cell two east of the camera's, seen from below: the bottom, and the west side facing the camera.
     const far = Clouds.faces(cells, 8, 8, "below", -1, 1, true, 2);
-    expect(far.map(({ x, z, direction, flags }) => [x, z, direction, flags])).toEqual([[2, 0, 0, 0], [2, 0, 4, 0]]);
+    expect(Array.map(far, ({ x, z, direction, flags }) => [x, z, direction, flags])).toEqual([[2, 0, 0, 0], [2, 0, 4, 0]]);
     // The camera's own cell: also every face from inside.
     const own = Clouds.faces(cells, 8, 8, "inside", 1, 1, true, 2);
-    expect(own.map(({ direction, flags }) => [direction, flags])).toEqual([[1, 0], [0, 0], ...[0, 1, 2, 3, 4, 5].map((direction) => [direction, 16])]);
+    expect(Array.map(own, ({ direction, flags }) => [direction, flags])).toEqual([[1, 0], [0, 0], ...Array.map([0, 1, 2, 3, 4, 5], (direction) => [direction, 16])]);
     // Fast clouds: one flat face, shaded as a top.
     expect(Clouds.faces(cells, 8, 8, "below", 1, 1, false, 2)).toEqual([{ x: 0, z: 0, direction: 0, flags: 32 }]);
   });

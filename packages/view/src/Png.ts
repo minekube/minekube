@@ -1,4 +1,4 @@
-import { Data, Effect } from "effect";
+import { Array, Effect, Schema } from "effect";
 
 /**
  * Decodes PNGs to exact 8-bit RGBA, as the client's `NativeImage.read` does (stb_image, RGBA).
@@ -6,7 +6,7 @@ import { Data, Effect } from "effect";
  * pixels; this runs the same in a browser worker and in Bun. Non-interlaced only, as Mojang's are.
  */
 
-export class PngError extends Data.TaggedError("PngError")<{ readonly message: string }> {}
+export class PngError extends Schema.TaggedError<PngError, { readonly brand: unique symbol }>()("PngError", { message: Schema.String }) {}
 
 export interface Image {
   readonly width: number;
@@ -18,7 +18,7 @@ export interface Image {
 const inflate = (data: Uint8Array<ArrayBuffer>) =>
   Effect.tryPromise({
     try: () => new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer(),
-    catch: () => new PngError({ message: "the image data does not inflate" }),
+    catch: () => PngError.make({ message: "the image data does not inflate" }),
   }).pipe(Effect.map((buffer) => new Uint8Array(buffer)));
 
 const channels: Record<number, number> = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
@@ -31,7 +31,7 @@ const paeth = (a: number, b: number, c: number) => {
 
 export const decode = Effect.fn("Png.decode")(function* (png: Uint8Array) {
   const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
-  if (view.getUint32(0) !== 0x89504e47 || view.getUint32(4) !== 0x0d0a1a0a) return yield* new PngError({ message: "not a PNG" });
+  if (view.getUint32(0) !== 0x89504e47 || view.getUint32(4) !== 0x0d0a1a0a) return yield* PngError.make({ message: "not a PNG" });
   let width = 0, height = 0, depth = 0, type = 0;
   let palette: Uint8Array = new Uint8Array();
   let transparency: Uint8Array | undefined;
@@ -45,7 +45,7 @@ export const decode = Effect.fn("Png.decode")(function* (png: Uint8Array) {
       height = view.getUint32(at + 12);
       depth = body[8];
       type = body[9];
-      if (body[12] !== 0) return yield* new PngError({ message: "interlaced PNGs are not supported" });
+      if (body[12] !== 0) return yield* PngError.make({ message: "interlaced PNGs are not supported" });
     } else if (kind === "PLTE") palette = body;
     else if (kind === "tRNS") transparency = body;
     else if (kind === "IDAT") idat.push(body);
@@ -53,9 +53,13 @@ export const decode = Effect.fn("Png.decode")(function* (png: Uint8Array) {
     at += 12 + length;
   }
   const perPixel = channels[type];
-  if (perPixel === undefined || ![1, 2, 4, 8, 16].includes(depth)) return yield* new PngError({ message: `unsupported PNG type ${type} depth ${depth}` });
-  const joined = new Uint8Array(idat.reduce((sum, chunk) => sum + chunk.length, 0));
-  idat.reduce((offset, chunk) => (joined.set(chunk, offset), offset + chunk.length), 0);
+  if (perPixel === undefined || ![1, 2, 4, 8, 16].includes(depth)) return yield* PngError.make({ message: `unsupported PNG type ${type} depth ${depth}` });
+  const joined = new Uint8Array(Array.reduce(idat, 0, (sum, chunk) => sum + chunk.length));
+  let offset = 0;
+  for (const chunk of idat) {
+    joined.set(chunk, offset);
+    offset += chunk.length;
+  }
   const raw = yield* inflate(joined);
 
   const bitsPerPixel = perPixel * depth;

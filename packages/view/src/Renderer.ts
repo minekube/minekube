@@ -1,5 +1,6 @@
 import { prepareShader } from "@vgpu/wgsl/prepare";
-import { Data, Effect, type Scope } from "effect";
+import { Array, Effect, Schema, type Scope } from "effect";
+import { dual } from "effect/Function";
 import { type Draw, draw, frameLoop, type Gpu, init, sampler, surface, texture, uniforms } from "vgpu";
 import type * as Animation from "./Animation.ts";
 import * as Atlas from "./Atlas.ts";
@@ -12,7 +13,7 @@ import * as Particles from "./Particles.ts";
 import * as Weather from "./Weather.ts";
 import type * as Png from "./Png.ts";
 import * as Sprite from "./Sprite.ts";
-import type * as World from "./World.ts";
+import * as World from "./World.ts";
 
 /**
  * Draws meshes of baked blocks with WebGPU the way the client draws terrain, ported from its own
@@ -27,7 +28,7 @@ import type * as World from "./World.ts";
  * up and down, the wheel for speed. A fixed view uses the client's own matrices.
  */
 
-export class NoWebGpu extends Data.TaggedError("NoWebGpu")<{ readonly message: string }> {}
+export class NoWebGpu extends Schema.TaggedError<NoWebGpu, { readonly brand: unique symbol }>()("NoWebGpu", { message: Schema.String }) {}
 
 const shader = prepareShader(/* wgsl */ `
 struct Globals {
@@ -304,11 +305,11 @@ fn projected(image: texture_2d<f32>, at: vec4f) -> vec3f {
 /** The client shaders the entity shader ports; render types with others are not drawn yet. */
 const ported = new Set(["minecraft:core/entity", "minecraft:core/item", "minecraft:core/text", "minecraft:core/rendertype_entity_shadow", "minecraft:core/rendertype_leash", "minecraft:core/block", "minecraft:core/rendertype_lightning", "minecraft:core/rendertype_beacon_beam", "minecraft:core/rendertype_end_portal"]);
 const unported = new Set<string>();
-const drawable = (type: World.RenderType) => {
+const drawable = (type: World.RenderType, warn: (message: string) => void) => {
   if (ported.has(type.shader)) return true;
   if (!unported.has(type.shader)) {
     unported.add(type.shader);
-    console.warn(`Renderer: ${type.name} uses ${type.shader}, which is not ported yet; it is not drawn`);
+    warn(`Renderer: ${type.name} uses ${type.shader}, which is not ported yet; it is not drawn`);
   }
   return false;
 };
@@ -353,15 +354,21 @@ const radians = (degrees: number) => (degrees * Math.PI) / 180;
  * The view of a free camera: Minecraft's 70 degree field of view, and its projection: OpenGL
  * depth, reversed (near is 1), with no far plane.
  */
-export const cameraView = (camera: Camera, aspect: number): View => {
+export const cameraView: {
+  (aspect: number): (camera: Camera) => View;
+  (camera: Camera, aspect: number): View;
+} = dual(2, (camera: Camera, aspect: number): View => {
   const near = 0.05;
   const f = 1 / Math.tan(radians(70) / 2);
   const projection = [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, 1, -1, 0, 0, 2 * near, 0];
   return { position: [camera.x, camera.y, camera.z], viewRotation: rotation(camera.yaw, camera.pitch), projection };
-};
+});
 
 /** The client's view rotation for a yaw and pitch in degrees (`Camera.setRotation`), column-major. */
-export const rotation = (yawDegrees: number, pitchDegrees: number): ReadonlyArray<number> => {
+export const rotation: {
+  (pitchDegrees: number): (yawDegrees: number) => ReadonlyArray<number>;
+  (yawDegrees: number, pitchDegrees: number): ReadonlyArray<number>;
+} = dual(2, (yawDegrees: number, pitchDegrees: number): ReadonlyArray<number> => {
   const yaw = radians(yawDegrees), pitch = radians(pitchDegrees);
   // Forward in Minecraft: yaw 0 is +z, positive pitch looks down.
   const forward = [-Math.sin(yaw) * Math.cos(pitch), -Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)] as const;
@@ -372,7 +379,7 @@ export const rotation = (yawDegrees: number, pitchDegrees: number): ReadonlyArra
     right[0] * forward[1] - right[1] * forward[0],
   ] as const;
   return [right[0], up[0], -forward[0], 0, right[1], up[1], -forward[1], 0, right[2], up[2], -forward[2], 0, 0, 0, 0, 1];
-};
+});
 
 /**
  * Whether a section at `origin` may show in `view`: its box, a block larger each way, against the
@@ -380,14 +387,14 @@ export const rotation = (yawDegrees: number, pitchDegrees: number): ReadonlyArra
  */
 export const frustum = (view: View) => {
   const p = view.projection, r = view.viewRotation;
-  const m = Array.from({ length: 16 }, () => 0);
+  const m = Array.makeBy(16, () => 0);
   for (let column = 0; column < 4; column++) for (let row = 0; row < 4; row++) for (let k = 0; k < 4; k++) m[column * 4 + row] += p[k * 4 + row] * r[column * 4 + k];
   const row = (index: number) => [m[index], m[4 + index], m[8 + index], m[12 + index]];
   const [x, y, w] = [row(0), row(1), row(3)];
-  const planes = ([[1, x], [-1, x], [1, y], [-1, y]] as const).map(([sign, axis]) => w.map((value, at) => value + sign * axis[at]));
+  const planes = Array.map([[1, x], [-1, x], [1, y], [-1, y]] as const, ([sign, axis]) => Array.map(w, (value, at) => value + sign * axis[at]));
   return (origin: readonly [number, number, number], eye: readonly [number, number, number]) => {
-    const min = [0, 1, 2].map((axis) => origin[axis] - 1 - eye[axis]), max = min.map((value) => value + 18);
-    return planes.every(([a, b, c, d]) => a * (a > 0 ? max[0] : min[0]) + b * (b > 0 ? max[1] : min[1]) + c * (c > 0 ? max[2] : min[2]) + d >= 0);
+    const min = Array.map([0, 1, 2], (axis) => origin[axis] - 1 - eye[axis]), max = Array.map(min, (value) => value + 18);
+    return Array.every(planes, ([a, b, c, d]) => a * (a > 0 ? max[0] : min[0]) + b * (b > 0 ? max[1] : min[1]) + c * (c > 0 ? max[2] : min[2]) + d >= 0);
   };
 };
 
@@ -490,15 +497,18 @@ const layerNames = ["SOLID", "CUTOUT", "TRANSLUCENT"] as const;
 /** Draws `scene` on `canvas` until the Scope closes. */
 export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElement, scene: Scene) {
   const { atlas, eye } = scene;
-  if (navigator.gpu === undefined) return yield* new NoWebGpu({ message: "This browser has no WebGPU." });
+  if (navigator.gpu === undefined) return yield* NoWebGpu.make({ message: "This browser has no WebGPU." });
+  const context = yield* Effect.context<never>();
+  const runSync = Effect.runSyncWith(context);
+  const warn = (message: string) => runSync(Effect.logWarning(message));
   const gpu = yield* Effect.acquireRelease(
-    Effect.tryPromise({ try: () => init(), catch: (cause) => new NoWebGpu({ message: String(cause) }) }),
+    Effect.tryPromise({ try: () => init(), catch: (cause) => NoWebGpu.make({ message: String(cause) }) }),
     (gpu) => Effect.sync(() => gpu.dispose()),
   );
   const screen = surface(gpu, canvas, {
     depth: true,
     dpr: scene.dpr ?? [1, 2],
-    alphaMode: scene.transparent ? "premultiplied" : "opaque",
+    alphaMode: scene.transparent === true ? "premultiplied" : "opaque",
     clearColor: [0, 0, 0, 0],
   });
 
@@ -509,14 +519,14 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
     usage: ["texture_binding", "copy_dst"],
     mipLevelCount: atlas.levels.length,
   });
-  atlas.levels.forEach((pixels, level) => {
+  Array.forEach(atlas.levels, (pixels, level) => {
     const width = Math.max(1, atlas.width >> level), height = Math.max(1, atlas.height >> level);
     gpu.gpu.queue.writeTexture({ texture: atlasTexture.gpu, mipLevel: level }, pixels, { bytesPerRow: width * 4 }, [width, height]);
   });
   // Animated sprites, as `SpriteContents.AnimationState.drawToAtlas` draws them into every mip level:
   // the frame, or two mixed for interpolating ones, with the border `Atlas.stitch` draws.
   const mipLevels = atlas.levels.length - 1;
-  const animated = [...atlas.sprites.values()].filter((sprite) => sprite.animation !== undefined);
+  const animated = Array.filter(atlas.sprites.values(), (sprite) => sprite.animation !== undefined);
   const chains = new Map<Sprite.Contents, ReadonlyArray<Png.Image>>();
   const showing = new Map<Sprite.Contents, string>();
   const animate = (sprite: Sprite.Contents, phase: Animation.Phase) => {
@@ -527,7 +537,7 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
     let chain = chains.get(sprite);
     if (chain === undefined) chains.set(sprite, (chain = Sprite.mipmaps(sprite, mipLevels)));
     const [currentX, currentY] = Sprite.frameOrigin(sprite, phase.frame), [nextX, nextY] = Sprite.frameOrigin(sprite, phase.next);
-    chain.forEach((image, level) => {
+    Array.forEach(chain, (image, level) => {
       const w = sprite.width >> level, h = sprite.height >> level, b = (1 << mipLevels) >> level;
       if (w === 0 || h === 0) return;
       const out = new Uint8Array((w + 2 * b) * (h + 2 * b) * 4);
@@ -620,9 +630,10 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
     return found;
   };
   const typeKeys = new WeakMap<World.RenderType, string>();
+  const encodeRenderType = Schema.encodeEffect(Schema.fromJsonString(World.RenderType));
   const entityDraw = (batch: Entities.Batch, buffers: NonNullable<typeof entityBuffers>) => {
     let typeKey = typeKeys.get(batch.renderType);
-    if (typeKey === undefined) typeKeys.set(batch.renderType, (typeKey = JSON.stringify(batch.renderType)));
+    if (typeKey === undefined) typeKeys.set(batch.renderType, (typeKey = runSync(encodeRenderType(batch.renderType))));
     const key = `${typeKey} ${batch.texture}`;
     let found = entityDraws.get(key);
     if (found !== undefined) return found;
@@ -668,13 +679,13 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
   };
   /** The batches' vertices in one buffer: where each starts, in vertices. */
   const uploadEntities = (batches: ReadonlyArray<Entities.Batch>) => {
-    const quads = batches.reduce((sum, batch) => sum + batch.quads, 0);
+    const quads = Array.reduce(batches, 0, (sum, batch) => sum + batch.quads);
     if (entityBuffers === undefined || quads > entityQuads) {
       entityQuads = Math.max(1024, 2 ** Math.ceil(Math.log2(Math.max(1, quads))));
       entityBuffers?.vertices.destroy();
       entityBuffers?.indices.destroy();
       const indices = new Uint32Array(entityQuads * 6);
-      for (let quad = 0; quad < entityQuads; quad++) indices.set([0, 1, 2, 0, 2, 3].map((corner) => quad * 4 + corner), quad * 6);
+      for (let quad = 0; quad < entityQuads; quad++) indices.set(Array.map([0, 1, 2, 0, 2, 3], (corner) => quad * 4 + corner), quad * 6);
       entityBuffers = {
         vertices: gpu.gpu.createBuffer({ size: entityQuads * 4 * Entities.stride, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }),
         indices: buffer(gpu, indices, GPUBufferUsage.INDEX),
@@ -751,7 +762,7 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
     return { draws, buffers, ...(translucent === undefined ? {} : { translucent }) };
   };
   const release = (uploaded: Uploaded) => {
-    for (const d of Object.values(uploaded.draws)) d.dispose();
+    for (const name of layerNames) uploaded.draws[name]?.dispose();
     for (const b of uploaded.buffers) b.destroy();
   };
   const uploaded = new Map<Placed, Uploaded>();
@@ -784,12 +795,12 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
       gpu.gpu.queue.writeTexture({ texture: lightmapTexture.gpu }, Environment.lightmap(current.lightmap), { bytesPerRow: 64 }, [16, 16]);
     }
     const fog = current.fog;
-    const block = view.position.map(Math.floor);
+    const block = Array.map(view.position, (value) => Math.floor(value));
     globals.set({
       projection: new Float32Array(view.projection),
       viewRotation: new Float32Array(view.viewRotation),
       cameraBlock: new Int32Array(block),
-      cameraOffset: new Float32Array(view.position.map((value, axis) => value - block[axis])),
+      cameraOffset: new Float32Array(Array.map(view.position, (value, axis) => value - block[axis])),
       fogColor: new Float32Array(fog.color),
       fogEnvironmentalStart: fog.environmentalStart,
       fogEnvironmentalEnd: fog.environmentalEnd,
@@ -811,12 +822,13 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
       // \`GlobalSettingsUniform\`: the day's share of the game time.
       gameTime: ((ticks ?? 0) % 24000) / 24000,
     });
-    const batches = scene.entities?.(view.position).filter((batch) => batch.quads > 0 && drawable(batch.renderType)) ?? [];
+    const submitted = scene.entities?.(view.position);
+    const batches = submitted === undefined ? [] : Array.filter(submitted, (batch) => batch.quads > 0 && drawable(batch.renderType, warn));
     const { starts, buffers: entityBuffersNow } = uploadEntities(batches);
-    const entityPass = batches.map((batch, index) => ({ batch, draw: entityDraw(batch, entityBuffersNow), start: starts[index] }));
+    const entityPass = Array.map(batches, (batch, index) => ({ batch, draw: entityDraw(batch, entityBuffersNow), start: starts[index] }));
     // Blended entities after everything else, the farthest first, as the client sorts them.
-    const opaqueEntities = entityPass.filter(({ batch }) => batch.renderType.blend === null);
-    const blendedEntities = entityPass.filter(({ batch }) => batch.renderType.blend !== null).sort((a, b) => b.batch.distance - a.batch.distance);
+    const opaqueEntities = Array.filter(entityPass, ({ batch }) => batch.renderType.blend === null);
+    const blendedEntities = Array.filter(entityPass, ({ batch }) => batch.renderType.blend !== null).sort((a, b) => b.batch.distance - a.batch.distance);
 
     // Upload what is new, let go of what is gone.
     const seen = new Set<Placed>();
@@ -830,10 +842,10 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
       uploaded.delete(placed);
     }
     // Translucent faces last, the farthest mesh first, so nearer ones blend over them.
-    const distance = (placed: Placed) => placed.origin.reduce((sum, value, axis) => sum + (value + 8 - view.position[axis]) ** 2, 0);
-    const translucent = [...uploaded].filter(([, { draws }]) => draws.TRANSLUCENT !== undefined).sort(([a], [b]) => distance(b) - distance(a));
+    const distance = (placed: Placed) => Array.reduce(placed.origin, 0, (sum, value, axis) => sum + (value + 8 - view.position[axis]) ** 2);
+    const translucent = Array.filter(uploaded, ([, { draws }]) => draws.TRANSLUCENT !== undefined).sort(([a], [b]) => distance(b) - distance(a));
     // Within a mesh too, as `LevelRenderer.scheduleTranslucentSectionResort` has the client sort again.
-    const eyeBlock = block.join(" ");
+    const eyeBlock = `${block[0]} ${block[1]} ${block[2]}`;
     for (const [placed, { translucent: sortable }] of translucent) {
       if (sortable === undefined || sortable.sortedFor === eyeBlock) continue;
       sortable.sortedFor = eyeBlock;
@@ -843,9 +855,9 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
     }
     // Sections outside the view are not drawn, as the client culls them with its frustum.
     const inView = frustum(view);
-    const shown = [...uploaded].filter(([placed]) => inView(placed.origin, view.position));
-    const shownTranslucent = translucent.filter(([placed]) => inView(placed.origin, view.position));
-    const clear = scene.transparent ? ([0, 0, 0, 0] as const) : ([fog.color[0], fog.color[1], fog.color[2], 1] as const);
+    const shown = Array.filter(uploaded, ([placed]) => inView(placed.origin, view.position));
+    const shownTranslucent = Array.filter(translucent, ([placed]) => inView(placed.origin, view.position));
+    const clear = scene.transparent === true ? ([0, 0, 0, 0] as const) : ([fog.color[0], fog.color[1], fog.color[2], 1] as const);
     const skyDraws = sky?.draws(current.sky, fog, view.projection, view.viewRotation) ?? [];
     const cloudsDraw = ticks === undefined ? undefined : clouds?.draw(current.clouds, fog, view, ticks);
     const weatherDraws = ticks === undefined || scene.weather === undefined ? [] : (weather?.draws(scene.weather.state(), fog, view, ticks) ?? []);
@@ -854,14 +866,14 @@ export const run = Effect.fn("Renderer.run")(function* (canvas: HTMLCanvasElemen
       : particles.draws(scene.particles.state.build(view.position, view.viewRotation, scene.particles.partial), fog, view);
     frame.pass({ target: screen, clear, clearDepth: 0 }, (pass) => {
       for (const d of skyDraws) pass.draw(d);
-      for (const [, { draws }] of shown) if (draws.SOLID) pass.draw(draws.SOLID);
-      for (const [, { draws }] of shown) if (draws.CUTOUT) pass.draw(draws.CUTOUT);
+      for (const [, { draws }] of shown) if (draws.SOLID !== undefined) pass.draw(draws.SOLID);
+      for (const [, { draws }] of shown) if (draws.CUTOUT !== undefined) pass.draw(draws.CUTOUT);
       for (const { batch, draw: d, start } of opaqueEntities) pass.draw(d, { indices: batch.quads * 6, baseVertex: start });
       // Submitted after the entities, as `LevelRenderer.submitFeatures`.
-      if (particleDraws?.opaque) pass.draw(particleDraws.opaque.draw, { indices: particleDraws.opaque.count * 6 });
-      for (const [, { draws }] of shownTranslucent) if (draws.TRANSLUCENT) pass.draw(draws.TRANSLUCENT);
+      if (particleDraws?.opaque !== undefined) pass.draw(particleDraws.opaque.draw, { indices: particleDraws.opaque.count * 6 });
+      for (const [, { draws }] of shownTranslucent) if (draws.TRANSLUCENT !== undefined) pass.draw(draws.TRANSLUCENT);
       for (const { batch, draw: d, start } of blendedEntities) pass.draw(d, { indices: batch.quads * 6, baseVertex: start });
-      if (particleDraws?.translucent) pass.draw(particleDraws.translucent.draw, { firstIndex: particleDraws.translucent.first * 6, indices: particleDraws.translucent.count * 6 });
+      if (particleDraws?.translucent !== undefined) pass.draw(particleDraws.translucent.draw, { firstIndex: particleDraws.translucent.first * 6, indices: particleDraws.translucent.count * 6 });
       // After everything translucent, as `executeClassicTransparency`.
       if (cloudsDraw !== undefined) pass.draw(cloudsDraw);
       for (const { draw: d, first, count } of weatherDraws) pass.draw(d, { firstIndex: first * 6, indices: count * 6 });

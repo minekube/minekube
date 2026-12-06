@@ -1,3 +1,5 @@
+import { Array } from "effect";
+import { dual } from "effect/Function";
 /**
  * The client's clock as the browser follows it. The client stamps views and entities with its own
  * clock; they reach the browser in bursts, late by however long the trip took. The browser shows
@@ -26,8 +28,8 @@ export const make = (): Clock => {
   return {
     note: (time, arrived) => {
       shifts.push([time, arrived - time]);
-      shifts = shifts.filter(([at]) => at >= time - kept);
-      shift = Math.min(...shifts.map(([, value]) => value));
+      shifts = Array.filter(shifts, ([at]) => at >= time - kept);
+      shift = Math.min(...Array.map(shifts, ([, value]) => value));
     },
     at: (now) => (shift === undefined ? undefined : now - shift - delay),
   };
@@ -37,7 +39,10 @@ export const make = (): Clock => {
  * How far `time` is from the sample at `from` to the one at `to`, 0 to 1. After a pause, motion
  * starts `pause` before the later sample, not when the pause began.
  */
-export const progress = (from: number, to: number, time: number) => {
+export const progress: {
+  (to: number, time: number): (from: number) => number;
+  (from: number, to: number, time: number): number;
+} = dual(3, (from: number, to: number, time: number): number => {
   const start = Math.max(from, to - pause);
   return time <= start ? 0 : Math.min(1, (time - start) / (to - start));
-};
+});

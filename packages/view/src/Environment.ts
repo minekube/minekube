@@ -1,4 +1,5 @@
-import { Schema, Struct } from "effect";
+import { Array, Equal, Schema, Struct } from "effect";
+import { dual } from "effect/Function";
 
 /**
  * How the world looks right now, as the client works it out from game code: the lightmap inputs
@@ -102,7 +103,10 @@ export const Change = Schema.Struct({
 export type Change = typeof Change.Type;
 
 /** `environment` with `change` applied. */
-export const apply = (environment: Environment, change: Change): Environment => ({
+export const apply: {
+  (change: Change): (environment: Environment) => Environment;
+  (environment: Environment, change: Change): Environment;
+} = dual(2, (environment: Environment, change: Change): Environment => ({
   lightmap: { ...environment.lightmap, ...change.lightmap },
   fog: { ...environment.fog, ...change.fog },
   shades: { ...environment.shades, ...change.shades },
@@ -110,15 +114,18 @@ export const apply = (environment: Environment, change: Change): Environment => 
   globals: { ...environment.globals, ...change.globals },
   sky: { ...environment.sky, ...change.sky },
   clouds: { ...environment.clouds, ...change.clouds },
-});
+}));
 
 /** The fields of `next` that differ from `previous`, everything when there is none. */
-export const change = (previous: Environment | undefined, next: Environment): Change => {
+export const change: {
+  (next: Environment): (previous: Environment | undefined) => Change;
+  (previous: Environment | undefined, next: Environment): Change;
+} = dual(2, (previous: Environment | undefined, next: Environment): Change => {
   const differing = <A extends object>(before: A | undefined, after: A): Partial<A> | undefined => {
     const fields: Partial<A> = {};
     let changed = false;
     for (const name of Struct.keys(after)) {
-      if (before !== undefined && JSON.stringify(before[name]) === JSON.stringify(after[name])) continue;
+      if (before !== undefined && Equal.equals(before[name], after[name])) continue;
       fields[name] = after[name];
       changed = true;
     }
@@ -128,7 +135,7 @@ export const change = (previous: Environment | undefined, next: Environment): Ch
   const lights = differing(previous?.lights, next.lights), globals = differing(previous?.globals, next.globals), sky = differing(previous?.sky, next.sky);
   const clouds = differing(previous?.clouds, next.clouds);
   return { ...(lightmap && { lightmap }), ...(fog && { fog }), ...(shades && { shades }), ...(lights && { lights }), ...(globals && { globals }), ...(sky && { sky }), ...(clouds && { clouds }) };
-};
+});
 
 /**
  * The overworld at noon in clear weather with brightness at its default, as a 26.3 client reports
@@ -194,7 +201,7 @@ export const lightmap = (state: Lightmap): Uint8Array<ArrayBuffer> => {
       const blockLevel = f(block / 15), skyLevel = f(sky / 15);
       const blockBrightness = f(brightness(blockLevel) * f(state.blockFactor));
       const skyBrightness = f(brightness(skyLevel) * f(state.skyFactor));
-      const color = [0, 1, 2].map((channel) => {
+      const color = Array.map([0, 1, 2], (channel) => {
         const nightVision = f(f(state.nightVisionColor[channel]) * f(state.nightVisionFactor));
         let value = Math.max(f(state.ambientColor[channel]), nightVision);
         value = f(value + f(f(state.skyLightColor[channel]) * skyBrightness));

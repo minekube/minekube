@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Effect, Record, Schema } from "effect";
 
 /**
  * What a viewer who joins a world stream late needs, kept from the frames so far: the last
@@ -10,10 +10,10 @@ import { Schema } from "effect";
  * it must of each.
  */
 export interface Snapshot {
-  /** Takes the next line of the stream. */
-  readonly add: (line: string) => void;
+  /** Takes the next line of the stream; fails when it is not a line of one. */
+  readonly add: (line: string) => Effect.Effect<void, Schema.SchemaError>;
   /** The stream so far, condensed. */
-  readonly lines: () => ReadonlyArray<string>;
+  readonly lines: Effect.Effect<ReadonlyArray<string>, Schema.SchemaError>;
 }
 
 type Group = Record<string, unknown>;
@@ -33,7 +33,8 @@ const Line = Schema.fromJsonString(Schema.StructWithRest(Schema.Struct({
   columns: Schema.optionalKey(Schema.String),
   sprites: Schema.optionalKey(Schema.Array(Schema.String)),
 }), [Rest]));
-const decodeLine = Schema.decodeSync(Line);
+const decodeLine = Schema.decodeEffect(Line);
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 export const make = (): Snapshot => {
   let hello: string | undefined;
@@ -50,8 +51,7 @@ export const make = (): Snapshot => {
   let weather: Record<string, unknown> | undefined;
   let particleSprites: Array<string> = [];
 
-  const add = (line: string) => {
-    const frame = decodeLine(line);
+  const add = (line: string) => Effect.map(decodeLine(line), (frame) => {
     switch (frame._tag) {
       case "Hello":
         hello = line;
@@ -85,7 +85,7 @@ export const make = (): Snapshot => {
         sections.delete(`${frame.x},${frame.y},${frame.z}`);
         return;
       case "Look":
-        for (const [group, fields] of Object.entries(frame.change ?? {})) look[group] = { ...look[group], ...fields };
+        for (const [group, fields] of Record.toEntries(frame.change ?? {})) look[group] = { ...look[group], ...fields };
         return;
       case "View":
         view = line;
@@ -107,23 +107,29 @@ export const make = (): Snapshot => {
         particleSprites.push(...(frame.sprites ?? []));
         return;
     }
-  };
+  });
 
-  const lines = () =>
-    hello === undefined ? [] : [
+  const lines = Effect.gen(function* () {
+    if (hello === undefined) return [];
+    const lookLine = Record.isEmptyRecord(look) ? undefined : yield* encodeJson({ _tag: "Look", change: look });
+    const entitiesLine = entities.size === 0 ? undefined : yield* encodeJson({ _tag: "Entities", time: entitiesTime, entities: [...entities.values()], removed: [] });
+    const weatherLine = weather === undefined ? undefined : yield* encodeJson(weather);
+    const particlesLine = particleSprites.length === 0 ? undefined : yield* encodeJson({ _tag: "Particles", time: 0, eye: [0, 0, 0], sprites: particleSprites, particles: "" });
+    return [
       hello,
       ...states,
       ...models,
       ...sections.values(),
-      ...(Object.keys(look).length === 0 ? [] : [JSON.stringify({ _tag: "Look", change: look })]),
+      ...(lookLine === undefined ? [] : [lookLine]),
       ...(view === undefined ? [] : [view]),
-      ...(entities.size === 0 ? [] : [JSON.stringify({ _tag: "Entities", time: entitiesTime, entities: [...entities.values()], removed: [] })]),
+      ...(entitiesLine === undefined ? [] : [entitiesLine]),
       ...(tick === undefined ? [] : [tick]),
       ...(animations === undefined ? [] : [animations]),
       ...(animate === undefined ? [] : [animate]),
-      ...(weather === undefined ? [] : [JSON.stringify(weather)]),
-      ...(particleSprites.length === 0 ? [] : [JSON.stringify({ _tag: "Particles", time: 0, eye: [0, 0, 0], sprites: particleSprites, particles: "" })]),
+      ...(weatherLine === undefined ? [] : [weatherLine]),
+      ...(particlesLine === undefined ? [] : [particlesLine]),
     ];
+  });
 
   return { add, lines };
 };

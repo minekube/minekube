@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { Effect, Random } from "effect";
 import * as BlockState from "./BlockState.ts";
 
 // Java's `Mth.getSeed` and `java.util.Random`, written out with 64-bit BigInt as in the Java
@@ -23,11 +24,13 @@ class JavaRandom {
   }
 }
 
-test("block position seeds and random draws match Java's", () => {
+test("block position seeds and random draws match Java's", () =>
+  Effect.runPromise(Effect.gen(function* () {
   let checked = 0;
+  const coordinate = (range: number) => Effect.map(Random.next, (random) => Math.floor((random - 0.5) * range));
   for (let i = 0; i < 2000; i++) {
-    const coordinate = (range: number) => Math.floor((Math.random() - 0.5) * range);
-    const [x, y, z] = i < 10 ? [i - 5, -64 + i, 30_000_000 - i] : [coordinate(60_000_000), coordinate(1024), coordinate(60_000_000)];
+    const randomX = yield* coordinate(60_000_000), randomY = yield* coordinate(1024), randomZ = yield* coordinate(60_000_000);
+    const [x, y, z] = i < 10 ? [i - 5, -64 + i, 30_000_000 - i] : [randomX, randomY, randomZ];
     const expected = javaSeed(x, y, z);
     expect(BlockState.seed(x, y, z)).toBe(Number(expected & mask48));
     const ours = new BlockState.Random(BlockState.seed(x, y, z)), theirs = new JavaRandom(expected);
@@ -43,4 +46,4 @@ test("block position seeds and random draws match Java's", () => {
     checked++;
   }
   expect(checked).toBe(2000);
-});
+})));

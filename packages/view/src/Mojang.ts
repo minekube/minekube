@@ -1,4 +1,4 @@
-import { Data, Effect, Schema } from "effect";
+import { Array, Effect, Option, Schema, String } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { simple } from "./Zip.ts";
 
@@ -19,9 +19,9 @@ const Version = Schema.Struct({
   downloads: Schema.Struct({ client: Schema.Struct({ url: Schema.String, sha1: Schema.String, size: Schema.Int }) }),
 });
 
-export class UnknownVersion extends Data.TaggedError("UnknownVersion")<{ readonly version: string }> {}
+export class UnknownVersion extends Schema.TaggedError<UnknownVersion, { readonly brand: unique symbol }>()("UnknownVersion", { version: Schema.String }) {}
 
-export class CorruptJar extends Data.TaggedError("CorruptJar")<{ readonly url: string; readonly sha1: string }> {}
+export class CorruptJar extends Schema.TaggedError<CorruptJar, { readonly brand: unique symbol }>()("CorruptJar", { url: Schema.String, sha1: Schema.String }) {}
 
 /** The client JAR of a Minecraft version: where it is, how big, and its SHA-1. */
 export interface ClientJar {
@@ -36,8 +36,9 @@ export const clientJar = Effect.fn("Mojang.clientJar")(function* (version?: stri
   const http = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
   const manifest = yield* http.get(manifestUrl).pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(Manifest)), simple);
   const id = version ?? manifest.latest.release;
-  const entry = manifest.versions.find((candidate) => candidate.id === id);
-  if (entry === undefined) return yield* new UnknownVersion({ version: id });
+  const found = Array.findFirst(manifest.versions, (candidate) => candidate.id === id);
+  if (Option.isNone(found)) return yield* UnknownVersion.make({ version: id });
+  const entry = found.value;
   const meta = yield* http.get(entry.url).pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(Version)), simple);
   return { version: meta.id, ...meta.downloads.client } satisfies ClientJar;
 });
@@ -47,7 +48,7 @@ const cacheName = "minecraft-client-jars";
 
 const sha1 = (bytes: Uint8Array<ArrayBuffer>) =>
   Effect.promise(() => crypto.subtle.digest("SHA-1", bytes)).pipe(
-    Effect.map((digest) => Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("")),
+    Effect.map((digest) => Array.join(Array.map(Array.fromIterable(new Uint8Array(digest)), (byte) => String.padStart(byte.toString(16), 2, "0")), "")),
   );
 
 /**
@@ -58,16 +59,20 @@ export const download = Effect.fn("Mojang.download")(function* (jar: ClientJar) 
   const cache = typeof caches === "undefined" ? undefined : yield* Effect.promise(() => caches.open(cacheName));
   const kept = cache === undefined ? undefined : yield* Effect.promise(() => cache.match(jar.url));
   if (kept !== undefined) {
-    const bytes = new Uint8Array(yield* Effect.promise(() => kept.arrayBuffer()));
-    if ((yield* sha1(bytes)) === jar.sha1) return bytes;
+    const buffer = yield* Effect.promise(() => kept.arrayBuffer());
+    const bytes = new Uint8Array(buffer);
+    const digest = yield* sha1(bytes);
+    if (digest === jar.sha1) return bytes;
   }
   const http = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
-  const bytes = new Uint8Array(yield* http.get(jar.url).pipe(Effect.flatMap((response) => response.arrayBuffer), simple));
-  if ((yield* sha1(bytes)) !== jar.sha1) return yield* new CorruptJar({ url: jar.url, sha1: jar.sha1 });
+  const buffer = yield* http.get(jar.url).pipe(Effect.flatMap((response) => response.arrayBuffer), simple);
+  const bytes = new Uint8Array(buffer);
+  const digest = yield* sha1(bytes);
+  if (digest !== jar.sha1) return yield* CorruptJar.make({ url: jar.url, sha1: jar.sha1 });
   if (cache !== undefined) {
     // Only the newest version is kept: a JAR is 40 MB.
     const requests = yield* Effect.promise(() => cache.keys());
-    yield* Effect.forEach(requests, (request) => Effect.promise(() => cache.delete(request)), { discard: true });
+    yield* Effect.forEach(requests, (request) => Effect.promise(() => cache.delete(request)), { concurrency: 1, discard: true });
     yield* Effect.promise(() => cache.put(jar.url, new Response(bytes, { headers: { "content-type": "application/java-archive" } })));
   }
   return bytes;

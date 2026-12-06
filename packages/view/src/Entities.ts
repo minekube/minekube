@@ -1,4 +1,4 @@
-import { Effect, FiberSet, Result, type Scope } from "effect";
+import { Array, Effect, FiberSet, Option, Result, type Scope, String } from "effect";
 import type * as Animation from "./Animation.ts";
 import * as Assets from "./Assets.ts";
 import * as Clock from "./Clock.ts";
@@ -65,8 +65,8 @@ interface Mesh {
 
 /** `mesh` ready to draw, or undefined when its quads name a render type this stream did not define. */
 const prepareMesh = (mesh: World.Mesh, renderTypes: ReadonlyArray<World.RenderType>): Mesh | undefined =>
-  mesh.groups.every((group) => renderTypes[group.renderType] !== undefined && group.faces.byteLength % faceBytes === 0)
-    ? { groups: mesh.groups.map((group) => ({ ...group, faces: new Float32Array(group.faces.slice().buffer) })) }
+  Array.every(mesh.groups, (group) => renderTypes[group.renderType] !== undefined && group.faces.byteLength % faceBytes === 0)
+    ? { groups: Array.map(mesh.groups, (group) => ({ ...group, faces: new Float32Array(group.faces.slice().buffer) })) }
     : undefined;
 
 /** `ARGB.multiply`. */
@@ -86,8 +86,8 @@ const withEmission = (light: number, emission: number) => {
 
 /** `model` ready for posing, or undefined when it does not hold together: parents come before their children. */
 const prepare = (model: World.Model): Model | undefined =>
-  model.parts.every((part, index) => part.parent >= -1 && part.parent < index && part.pose.length === 9 && part.faces.byteLength % faceBytes === 0)
-    ? { parts: model.parts.map((part) => ({ parent: part.parent, pose: part.pose, faces: new Float32Array(part.faces.slice().buffer) })) }
+  Array.every(model.parts, (part, index) => part.parent >= -1 && part.parent < index && part.pose.length === 9 && part.faces.byteLength % faceBytes === 0)
+    ? { parts: Array.map(model.parts, (part) => ({ parent: part.parent, pose: part.pose, faces: new Float32Array(part.faces.slice().buffer) })) }
     : undefined;
 
 /** Whether `submit` names a model and render type this stream defined, and only parts its model has. */
@@ -95,7 +95,7 @@ const known = (models: ReadonlyArray<Model | undefined>, renderTypes: ReadonlyAr
   const model = models[submit.model];
   if (model === undefined || renderTypes[submit.renderType] === undefined) return false;
   const part = (index: number | undefined) => index !== undefined && Number.isInteger(index) && index >= 0 && index < model.parts.length;
-  return submit.pose.length === 16 && submit.normal.length === 9 && submit.poses.every((pose) => pose.length === 10 && part(pose[0])) && submit.hidden.every(part) && submit.skipped.every(part);
+  return submit.pose.length === 16 && submit.normal.length === 9 && Array.every(submit.poses, (pose) => pose.length === 10 && part(pose[0])) && Array.every(submit.hidden, part) && Array.every(submit.skipped, part);
 };
 const knownMesh = (meshes: ReadonlyArray<Mesh | undefined>, submit: World.MeshSubmit) =>
   meshes[submit.mesh] !== undefined && submit.pose.length === 16 && submit.normal.length === 9;
@@ -129,7 +129,7 @@ const multiply3 = (a: ArrayLike<number>, b: ArrayLike<number>, out: Float64Array
  * part's matrix and normal matrix, `PoseStack.translate`, `rotate(rotationZYX)` and `scale`.
  */
 const partTransform = (pose: ArrayLike<number>) => {
-  const [x, y, z, xRot, yRot, zRot, sx, sy, sz] = Array.from(pose);
+  const x = pose[0], y = pose[1], z = pose[2], xRot = pose[3], yRot = pose[4], zRot = pose[5], sx = pose[6], sy = pose[7], sz = pose[8];
   const cx = Math.cos(xRot), snx = Math.sin(xRot), cy = Math.cos(yRot), sny = Math.sin(yRot), cz = Math.cos(zRot), snz = Math.sin(zRot);
   // Rz * Ry * Rx, column-major.
   const r = [
@@ -152,7 +152,7 @@ const partTransform = (pose: ArrayLike<number>) => {
 
 /** A matrix between two, its columns kept at their lengths so a turn does not shrink what turns. */
 const between = (from: ReadonlyArray<number>, to: ReadonlyArray<number>, t: number, size: 3 | 4) => {
-  const out = from.map((value, index) => lerp(value, to[index], t));
+  const out = Array.map(from, (value, index) => lerp(value, to[index], t));
   for (let column = 0; column < 3; column++) {
     const length = (array: ReadonlyArray<number>) => Math.hypot(array[column * size], array[column * size + 1], array[column * size + 2]);
     const wanted = lerp(length(from), length(to), t), now = length(out);
@@ -164,7 +164,7 @@ const between = (from: ReadonlyArray<number>, to: ReadonlyArray<number>, t: numb
 
 /** Every part's pose in a submit: the initial ones with the client's changes. */
 const poses = (model: Model, submit: World.Submit) => {
-  const out = model.parts.map((part) => part.pose);
+  const out = Array.map(model.parts, (part) => part.pose);
   for (const [index, ...pose] of submit.poses) out[index] = pose;
   return out;
 };
@@ -173,20 +173,20 @@ const poses = (model: Model, submit: World.Submit) => {
 const interpolate = (models: ReadonlyArray<Model | undefined>, from: World.Entity, to: World.Entity, t: number): World.Entity => {
   if (t >= 1) return to;
   const fromMeshes = from.meshes ?? [], toMeshes = to.meshes ?? [];
-  const same = from.submits.length === to.submits.length && from.submits.every((submit, index) => submit.model === to.submits[index].model)
-    && fromMeshes.length === toMeshes.length && fromMeshes.every((submit, index) => submit.mesh === toMeshes[index].mesh);
+  const same = from.submits.length === to.submits.length && Array.every(from.submits, (submit, index) => submit.model === to.submits[index].model)
+    && fromMeshes.length === toMeshes.length && Array.every(fromMeshes, (submit, index) => submit.mesh === toMeshes[index].mesh);
   if (!same) return t < 0.5 ? from : to;
   return {
     id: to.id,
     // Written anew each tick, relative to the entity: it moves with it, as it was at the later tick.
     ...(to.geometry === undefined ? {} : { geometry: to.geometry }),
-    meshes: toMeshes.map((submit, index) => ({
+    meshes: Array.map(toMeshes, (submit, index) => ({
       ...submit,
       pose: between(fromMeshes[index].pose, submit.pose, t, 4),
       normal: between(fromMeshes[index].normal, submit.normal, t, 3),
     })),
     position: [lerp(from.position[0], to.position[0], t), lerp(from.position[1], to.position[1], t), lerp(from.position[2], to.position[2], t)],
-    submits: to.submits.map((submit, index) => {
+    submits: Array.map(to.submits, (submit, index) => {
       const before = from.submits[index];
       const model = models[submit.model];
       // Never: the stream's submits are of known models.
@@ -196,7 +196,7 @@ const interpolate = (models: ReadonlyArray<Model | undefined>, from: World.Entit
         ...submit,
         pose: between(before.pose, submit.pose, t, 4),
         normal: between(before.normal, submit.normal, t, 3),
-        poses: b.map((pose, part) => [part, ...pose.map((value, at) => lerp(a[part][at], value, t))]),
+        poses: Array.map(b, (pose, part) => [part, ...Array.map(pose, (value, at) => lerp(a[part][at], value, t))]),
       };
     }),
   };
@@ -222,7 +222,7 @@ const compile = (model: Model, renderType: World.RenderType, submit: World.Submi
   const matrices: Array<Float64Array | undefined> = [];
   const normals: Array<Float64Array | undefined> = [];
   const color = submit.tint >>> 0, overlay = submit.overlay >>> 0;
-  model.parts.forEach((part, index) => {
+  Array.forEach(model.parts, (part, index) => {
     const parentMatrix = part.parent === -1 ? submit.pose : matrices[part.parent];
     const parentNormal = part.parent === -1 ? submit.normal : normals[part.parent];
     // A hidden part hides its children too.
@@ -386,15 +386,20 @@ class Writer {
       const x = Math.fround((this.floats[a] + this.floats[c]) / 2), y = Math.fround((this.floats[a + 1] + this.floats[c + 1]) / 2), z = Math.fround((this.floats[a + 2] + this.floats[c + 2]) / 2);
       distance[quad] = x * x + y * y + z * z;
     }
-    const order = Array.from({ length: quads }, (_, quad) => quad).sort((a, b) => distance[b] - distance[a]);
+    const order: Array<number> = [];
+    for (let quad = 0; quad < quads; quad++) order.push(quad);
+    order.sort((a, b) => distance[b] - distance[a]);
     const out = new Uint8Array(quads * 4 * stride);
-    order.forEach((quad, at) => out.set(this.bytes.subarray(quad * 4 * stride, (quad + 1) * 4 * stride), at * 4 * stride));
+    for (let at = 0; at < order.length; at++) out.set(this.bytes.subarray(order[at] * 4 * stride, (order[at] + 1) * 4 * stride), at * 4 * stride);
     return out;
   }
 }
 
 export const make = Effect.fn("Entities.make")(function* (assets: Assets.Assets, clock: Clock.Clock = Clock.make(), animation?: Animation.Animation) {
   const run = yield* FiberSet.makeRuntime<never, unknown, unknown>();
+  const context = yield* Effect.context<never>();
+  const runSync = Effect.runSyncWith(context);
+  const warn = (message: string) => runSync(Effect.logWarning(message));
   /** By number; undefined for a model that did not hold together, so the numbers stay right. */
   let models: Array<Model | undefined> = [];
   let renderTypes: Array<World.RenderType> = [];
@@ -450,7 +455,7 @@ export const make = Effect.fn("Entities.make")(function* (assets: Assets.Assets,
       case "Models":
         for (const model of frame.models) {
           const prepared = prepare(model);
-          if (prepared === undefined) console.warn(`Entities: model ${models.length} does not hold together; entities using it are not drawn`);
+          if (prepared === undefined) warn(`Entities: model ${models.length} does not hold together; entities using it are not drawn`);
           models.push(prepared);
         }
         // Textures the client made come with the frame; the rest from the JAR.
@@ -469,10 +474,10 @@ export const make = Effect.fn("Entities.make")(function* (assets: Assets.Assets,
           textures.set(made.name, { width: made.width, height: made.height, pixels: page });
         }
         renderTypes.push(...frame.renderTypes);
-        for (const renderType of frame.renderTypes) if (renderType.texture !== null && !renderType.texture.includes("/atlas/")) texture(renderType.texture);
+        for (const renderType of frame.renderTypes) if (renderType.texture !== null && !String.includes(renderType.texture, "/atlas/")) texture(renderType.texture);
         for (const mesh of frame.meshes ?? []) {
           const prepared = prepareMesh(mesh, renderTypes);
-          if (prepared === undefined) console.warn(`Entities: mesh ${meshes.length} names unknown render types; it is not drawn`);
+          if (prepared === undefined) warn(`Entities: mesh ${meshes.length} names unknown render types; it is not drawn`);
           meshes.push(prepared);
           for (const group of prepared?.groups ?? []) texture(group.sprite);
         }
@@ -490,14 +495,14 @@ export const make = Effect.fn("Entities.make")(function* (assets: Assets.Assets,
         for (const entity of frame.entities) {
           // Submits of models or render types this stream did not define (a publisher that went on
           // from an older state, say) are left out rather than drawn wrong.
-          const submits = entity.submits.filter((submit) => known(models, renderTypes, submit));
-          const meshSubmits = entity.meshes?.filter((submit) => knownMesh(meshes, submit));
+          const submits = Array.filter(entity.submits, (submit) => known(models, renderTypes, submit));
+          const meshSubmits = entity.meshes === undefined ? undefined : Array.filter(entity.meshes, (submit) => knownMesh(meshes, submit));
           const left = entity.submits.length - submits.length + (entity.meshes?.length ?? 0) - (meshSubmits?.length ?? 0);
           dropped += left;
           add(entity.id, left === 0 ? entity : { ...entity, submits, ...(meshSubmits === undefined ? {} : { meshes: meshSubmits }) });
           for (const submit of submits) if (submit.sprite !== undefined) texture(submit.sprite);
         }
-        if (dropped > 0) console.warn(`Entities: left out ${dropped} submits of unknown models or render types`);
+        if (dropped > 0) warn(`Entities: left out ${dropped} submits of unknown models or render types`);
         for (const id of frame.removed) add(id, undefined);
         return;
       }
@@ -517,7 +522,10 @@ export const make = Effect.fn("Entities.make")(function* (assets: Assets.Assets,
         else if (time !== undefined && last.time < time - Clock.kept) history.delete(id);
         continue;
       }
-      const after = samples.findIndex((sample) => sample.time > time);
+      const found = Array.findFirstIndex(samples, (sample) => sample.time > time);
+      // Never: the last sample is after `time`.
+      if (Option.isNone(found)) continue;
+      const after = found.value;
       // Before its first sample, as it was then: a late viewer's snapshot says it is there.
       if (after === 0) {
         if (samples[0].entity !== undefined) yield samples[0].entity;
@@ -586,7 +594,7 @@ export const make = Effect.fn("Entities.make")(function* (assets: Assets.Assets,
         }
       }
     }
-    return [...groups.values()].map(({ renderType, texture, image, glint, writer, distance }) => ({
+    return Array.map(Array.fromIterable(groups.values()), ({ renderType, texture, image, glint, writer, distance }) => ({
       renderType,
       texture,
       image,

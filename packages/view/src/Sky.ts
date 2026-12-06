@@ -1,5 +1,6 @@
 import { prepareShader } from "@vgpu/wgsl/prepare";
-import { Effect } from "effect";
+import { Array, Effect, String } from "effect";
+import { dual } from "effect/Function";
 import { type Draw, draw, type Gpu, sampler, texture, uniforms } from "vgpu";
 import * as Assets from "./Assets.ts";
 import type * as Environment from "./Environment.ts";
@@ -97,7 +98,7 @@ type Vertex = readonly [x: number, y: number, z: number, u?: number, v?: number,
 const f = Math.fround;
 
 /** Triangles of a fan, a list of quads, as vertices. */
-const fan = (vertices: ReadonlyArray<Vertex>) => vertices.slice(1, -1).flatMap((vertex, at) => [vertices[0], vertex, vertices[at + 2]]);
+const fan = (vertices: ReadonlyArray<Vertex>) => Array.flatMap(vertices.slice(1, -1), (vertex, at) => [vertices[0], vertex, vertices[at + 2]]);
 const quads = (vertices: ReadonlyArray<Vertex>) => {
   const out: Array<Vertex> = [];
   for (let at = 0; at + 4 <= vertices.length; at += 4) out.push(vertices[at], vertices[at + 1], vertices[at + 2], vertices[at], vertices[at + 2], vertices[at + 3]);
@@ -105,7 +106,7 @@ const quads = (vertices: ReadonlyArray<Vertex>) => {
 };
 const pack = (vertices: ReadonlyArray<Vertex>) => {
   const out = new Float32Array(vertices.length * (stride / 4));
-  vertices.forEach(([x, y, z, u = 0, v = 0, r = 1, g = 1, b = 1, a = 1], at) => out.set([x, y, z, u, v, r, g, b, a], at * (stride / 4)));
+  Array.forEach(vertices, ([x, y, z, u = 0, v = 0, r = 1, g = 1, b = 1, a = 1], at) => out.set([x, y, z, u, v, r, g, b, a], at * (stride / 4)));
   return out;
 };
 
@@ -150,14 +151,14 @@ const stars = (): Array<Vertex> => {
     const zRot = f(source.nextDouble() * f(Math.PI) * 2);
     // `Matrix3f.rotateTowards(-center, up)`: columns left, up, direction; then `rotateZ(-zRot)`.
     const length = Math.hypot(...center);
-    const dir = center.map((value) => -value / length);
+    const dir = Array.map(center, (value) => -value / length);
     // up (0, 1, 0) cross direction.
     let left = [dir[2], 0, -dir[0]];
     const leftLength = Math.hypot(...left);
-    left = left.map((value) => value / leftLength);
+    left = Array.map(left, (value) => value / leftLength);
     const up = [dir[1] * left[2] - dir[2] * left[1], dir[2] * left[0] - dir[0] * left[2], dir[0] * left[1] - dir[1] * left[0]];
     const c = Math.cos(-zRot), s = Math.sin(-zRot);
-    const column0 = left.map((value, axis) => value * c + up[axis] * s), column1 = left.map((value, axis) => -value * s + up[axis] * c);
+    const column0 = Array.map(left, (value, axis) => value * c + up[axis] * s), column1 = Array.map(left, (value, axis) => -value * s + up[axis] * c);
     const at = (axis: number, a: number, b: number) => f(column0[axis] * a + column1[axis] * b + center[axis]);
     const corner = (a: number, b: number): Vertex => [at(0, a, b), at(1, a, b), at(2, a, b)];
     out.push(corner(size, -size), corner(size, size), corner(-size, size), corner(-size, -size));
@@ -178,13 +179,13 @@ const endSky = (): Array<Vertex> => {
     (x, y, z) => [-y, x, z],
     (x, y, z) => [y, -x, z],
   ];
-  return turns.flatMap((turn) => face.map(([x, y, z, u, v]): Vertex => [...turn(x, y, z), u, v, gray, gray, gray, 1]));
+  return Array.flatMap(turns, (turn) => Array.map(face, ([x, y, z, u, v]): Vertex => [...turn(x, y, z), u, v, gray, gray, gray, 1]));
 };
 
 /** Column-major 4 by 4 matrices. */
 type Matrix = ArrayLike<number>;
 const multiply = (a: Matrix, b: Matrix): Array<number> => {
-  const out = Array.from({ length: 16 }, () => 0);
+  const out = Array.makeBy(16, () => 0);
   for (let column = 0; column < 4; column++) for (let row = 0; row < 4; row++) for (let k = 0; k < 4; k++) out[column * 4 + row] += a[k * 4 + row] * b[column * 4 + k];
   return out;
 };
@@ -198,7 +199,10 @@ const degrees = Math.PI / 180;
 /** The celestial textures of the JAR by their sprite name (`sun`, `moon/full_moon`, `end_flash`), and the End's sky as `end_sky`. */
 export const celestials = Effect.fn("Sky.celestials")(function* (assets: Assets.Assets) {
   const root = "assets/minecraft/textures/environment/celestial/";
-  const names = [...assets.archive.entries.keys()].filter((name) => name.startsWith(root) && name.endsWith(".png")).map((name) => name.slice(root.length, -4));
+  const names = Array.map(
+    Array.filter(assets.archive.entries.keys(), (name) => String.startsWith(name, root) && String.endsWith(name, ".png")),
+    (name) => String.slice(name, root.length, -4),
+  );
   const out = new Map<string, Png.Image>();
   for (const name of names) {
     const image = yield* Assets.texture(assets, `minecraft:textures/environment/celestial/${name}.png`);
@@ -214,7 +218,10 @@ export interface Sky {
   readonly draws: (sky: Environment.Sky, fog: Environment.Fog, projection: Matrix, viewRotation: Matrix) => ReadonlyArray<Draw>;
 }
 
-export const make = (gpu: Gpu, textures: ReadonlyMap<string, Png.Image>): Sky => {
+export const make: {
+  (textures: ReadonlyMap<string, Png.Image>): (gpu: Gpu) => Sky;
+  (gpu: Gpu, textures: ReadonlyMap<string, Png.Image>): Sky;
+} = dual(2, (gpu: Gpu, textures: ReadonlyMap<string, Png.Image>): Sky => {
   const buffer = (vertices: ReadonlyArray<Vertex>) => {
     const data = pack(vertices);
     const created = gpu.gpu.createBuffer({ size: Math.max(16, data.byteLength), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
@@ -227,8 +234,8 @@ export const make = (gpu: Gpu, textures: ReadonlyMap<string, Png.Image>): Sky =>
     bottom: buffer(fan(skyDisc(-16))),
     sunrise: buffer(fan(sunriseFan())),
     // `buildCelestialQuad`, and the moon turned around (`buildMoonPhases`).
-    sun: buffer(quads(unit.map(([x, y, z], at): Vertex => [x, y, z, [0, 1, 1, 0][at], [0, 0, 1, 1][at]]))),
-    moon: buffer(quads(unit.map(([x, y, z], at): Vertex => [x, y, z, [1, 0, 0, 1][at], [1, 1, 0, 0][at]]))),
+    sun: buffer(quads(Array.map(unit, ([x, y, z], at): Vertex => [x, y, z, [0, 1, 1, 0][at], [0, 0, 1, 1][at]]))),
+    moon: buffer(quads(Array.map(unit, ([x, y, z], at): Vertex => [x, y, z, [1, 0, 0, 1][at], [1, 1, 0, 0][at]]))),
     stars: buffer(quads(stars())),
     end: buffer(quads(endSky())),
   };
@@ -311,4 +318,4 @@ export const make = (gpu: Gpu, textures: ReadonlyMap<string, Png.Image>): Sky =>
       return out;
     },
   };
-};
+});

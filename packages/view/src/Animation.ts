@@ -1,3 +1,4 @@
+import { Array, String } from "effect";
 import type * as Sprite from "./Sprite.ts";
 import type * as World from "./World.ts";
 
@@ -25,7 +26,7 @@ export interface Phase {
 const kept = 10_000;
 
 /** A sprite's name without the default namespace: the stream names `minecraft:block/magma`, the atlas `block/magma`. */
-const key = (name: string) => (name.startsWith("minecraft:") ? name.slice("minecraft:".length) : name);
+const key = (name: string) => (String.startsWith(name, "minecraft:") ? String.slice(name, "minecraft:".length) : name);
 
 export const make = (): Animation => {
   /** Ticks into its cycle of each sprite at texture tick `start`. */
@@ -43,21 +44,21 @@ export const make = (): Animation => {
   return {
     apply: (frame) => {
       if (frame._tag === "Animations") {
-        positions = new Map(frame.sprites.map(([name, at, subFrame]) => [key(name), [at, subFrame] as const]));
+        positions = new Map(Array.map(frame.sprites, ([name, at, subFrame]) => [key(name), [at, subFrame] as const]));
         start = frame.tick;
       } else if (frame._tag === "Animate") {
         samples.push(frame);
-        samples = samples.filter((sample) => sample.time >= frame.time - kept || sample === frame);
+        samples = Array.filter(samples, (sample) => sample.time >= frame.time - kept || sample === frame);
       }
     },
     at: (sprite, time) => {
       const animation = sprite.animation, known = positions.get(key(sprite.id));
       const tick = tickAt(time);
       if (animation === undefined || known === undefined || tick === undefined) return undefined;
-      const cycle = animation.frames.reduce((sum, frame) => sum + frame.time, 0);
+      const cycle = Array.reduce(animation.frames, 0, (sum, frame) => sum + frame.time);
       if (cycle <= 0) return undefined;
       const [frameThen, subFrameThen] = known;
-      const then = animation.frames.slice(0, frameThen).reduce((sum, frame) => sum + frame.time, 0) + subFrameThen;
+      const then = Array.reduce(animation.frames.slice(0, frameThen), 0, (sum, frame) => sum + frame.time) + subFrameThen;
       let left = (((then + tick - start) % cycle) + cycle) % cycle;
       let index = 0;
       while (left >= animation.frames[index].time) left -= animation.frames[index++].time;

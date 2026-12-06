@@ -1,4 +1,5 @@
-import { Effect, FiberSet } from "effect";
+import { Array, Effect, FiberSet, String } from "effect";
+import { dual } from "effect/Function";
 import { type Draw, draw, type Gpu, sampler, type Texture, texture, uniforms } from "vgpu";
 import * as Assets from "./Assets.ts";
 import * as Atlas from "./Atlas.ts";
@@ -51,12 +52,12 @@ export const make = Effect.fn("Particles.make")(function* (assets: Assets.Assets
   const image = (key: string) => {
     if (images.has(key)) return images.get(key);
     images.set(key, undefined);
-    const [atlasName = "", sprite = ""] = key.split(" ");
-    const atlasId = atlasName.replace(/^minecraft:textures\/atlas\//, "").replace(/\.png$/, "");
-    const file = assets.atlases.get(atlasId)?.get(sprite.replace(/^minecraft:/, ""));
+    const [atlasName, sprite = ""] = String.split(key, " ");
+    const atlasId = String.replace(String.replace(atlasName, /^minecraft:textures\/atlas\//, ""), /\.png$/, "");
+    const file = assets.atlases.get(atlasId)?.get(String.replace(sprite, /^minecraft:/, ""));
     if (file === undefined) return undefined;
     loading++;
-    run(Assets.texture(assets, `minecraft:${file.slice("assets/minecraft/".length)}`).pipe(
+    run(Assets.texture(assets, `minecraft:${String.slice(file, "assets/minecraft/".length)}`).pipe(
       Effect.tap((found) => Effect.sync(() => {
         if (found === undefined) return;
         images.set(key, found);
@@ -85,7 +86,7 @@ export const make = Effect.fn("Particles.make")(function* (assets: Assets.Assets
   const build: Particles["build"] = (eye, viewRotation, partial) => {
     if (stale) {
       stale = false;
-      atlas = Atlas.stitch([...images].flatMap(([key, found]) => (found === undefined ? [] : [Sprite.contents(key, found, undefined)])), 0);
+      atlas = Atlas.stitch(Array.flatMap(Array.fromIterable(images), ([key, found]) => (found === undefined ? [] : [Sprite.contents(key, found, undefined)])), 0);
     }
     const frame = current;
     const stitched = atlas;
@@ -95,33 +96,38 @@ export const make = Effect.fn("Particles.make")(function* (assets: Assets.Assets
     const progress = partial(frame.time);
     // The camera's rotation, row by row: the view rotation (column-major) turned back.
     const r = viewRotation;
-    const camera = [r[0], r[1], r[2], r[4], r[5], r[6], r[8], r[9], r[10]];
-    const shift = [0, 1, 2].map((axis) => frame.eye[axis] - eye[axis]);
+    const c0 = r[0], c1 = r[1], c2 = r[2], c3 = r[4], c4 = r[5], c5 = r[6], c6 = r[8], c7 = r[9], c8 = r[10];
+    const shiftX = frame.eye[0] - eye[0], shiftY = frame.eye[1] - eye[1], shiftZ = frame.eye[2] - eye[2];
     const out = new ArrayBuffer(count * 4 * Particle.stride);
     const floats = new Float32Array(out), colors = new Uint8Array(out), words = new Uint16Array(out);
     let written = 0;
     const write = (at: number) => {
       const sprite = names[bytes.getUint16(at + 48, true) & 0x7fff];
       if (sprite === undefined || !stitched.regions.has(sprite)) return;
-      const position = [0, 1, 2].map((axis) => {
+      const moved = (axis: number) => {
         const start = bytes.getFloat32(at + axis * 4, true), end = bytes.getFloat32(at + 12 + axis * 4, true);
-        return start + progress * (end - start) + shift[axis];
-      });
-      const [qx, qy, qz, qw] = [0, 1, 2, 3].map((part) => bytes.getInt16(at + 24 + part * 2, true) / 32767);
+        return start + progress * (end - start);
+      };
+      const px = moved(0) + shiftX, py = moved(1) + shiftY, pz = moved(2) + shiftZ;
+      const quaternion = (part: number) => bytes.getInt16(at + 24 + part * 2, true) / 32767;
+      const qx = quaternion(0), qy = quaternion(1), qz = quaternion(2), qw = quaternion(3);
       const startSize = bytes.getFloat32(at + 32, true), endSize = bytes.getFloat32(at + 36, true);
       const size = f(startSize + progress * (endSize - startSize));
-      const [u0, u1, v0, v1] = [0, 1, 2, 3].map((part) => bytes.getUint16(at + 40 + part * 2, true) / 65535);
+      const uv = (part: number) => bytes.getUint16(at + 40 + part * 2, true) / 65535;
+      const u0 = uv(0), u1 = uv(1), v0 = uv(2), v1 = uv(3);
       const block = bytes.getUint8(at + 50), sky = bytes.getUint8(at + 51);
       const color = bytes.getUint32(at + 52, true);
       for (let corner = 0; corner < 4; corner++) {
         const [nx, ny, useU1, useV1] = corners[corner];
         // The quaternion turns (nx, ny, 0), then the camera.
         const tx = 2 * -(qz * ny), ty = 2 * (qz * nx), tz = 2 * (qx * ny - qy * nx);
-        const turned = [nx + qw * tx + (qy * tz - qz * ty), ny + qw * ty + (qz * tx - qx * tz), 0 + qw * tz + (qx * ty - qy * tx)];
-        const world = [0, 1, 2].map((row) => camera[row * 3] * turned[0] + camera[row * 3 + 1] * turned[1] + camera[row * 3 + 2] * turned[2]);
-        const [u, v] = Atlas.uv(stitched, sprite, useU1 ? u1 : u0, useV1 ? v1 : v0);
+        const turnedX = nx + qw * tx + (qy * tz - qz * ty), turnedY = ny + qw * ty + (qz * tx - qx * tz), turnedZ = 0 + qw * tz + (qx * ty - qy * tx);
+        const worldX = c0 * turnedX + c1 * turnedY + c2 * turnedZ;
+        const worldY = c3 * turnedX + c4 * turnedY + c5 * turnedZ;
+        const worldZ = c6 * turnedX + c7 * turnedY + c8 * turnedZ;
+        const [u, v] = Atlas.uv(stitched, sprite, useU1 === 1 ? u1 : u0, useV1 === 1 ? v1 : v0);
         const vertex = (written * 4 + corner) * Particle.stride;
-        floats.set([world[0] * size + position[0], world[1] * size + position[1], world[2] * size + position[2], u, v], vertex / 4);
+        floats.set([worldX * size + px, worldY * size + py, worldZ * size + pz, u, v], vertex / 4);
         colors.set([(color >>> 16) & 0xff, (color >>> 8) & 0xff, color & 0xff, color >>> 24], vertex + 20);
         words[vertex / 2 + 12] = block;
         words[vertex / 2 + 13] = sky;
@@ -138,8 +144,23 @@ export const make = Effect.fn("Particles.make")(function* (assets: Assets.Assets
   return { apply, build, stats: () => ({ particles: current === undefined ? 0 : current.particles.byteLength / 56, loading }) } satisfies Particles;
 });
 
+type Drawn = { readonly draw: Draw; readonly first: number; readonly count: number } | undefined;
+
+/** The particle draws of a frame, with the GPU's buffers they use. */
+export interface Renderer {
+  /** The opaque and the blended draws of this frame, each with its range of quads. */
+  readonly draws: (
+    built: ReturnType<Particles["build"]>,
+    fog: Environment.Fog,
+    view: { readonly projection: ArrayLike<number>; readonly viewRotation: ArrayLike<number> },
+  ) => { readonly opaque: Drawn; readonly translucent: Drawn };
+}
+
 /** Draws particles on the GPU: an opaque and a blended draw, each with the particle atlas. */
-export const renderer = (gpu: Gpu, lightmap: Texture, lightmapSampler: GPUSampler) => {
+export const renderer: {
+  (lightmap: Texture, lightmapSampler: GPUSampler): (gpu: Gpu) => Renderer;
+  (gpu: Gpu, lightmap: Texture, lightmapSampler: GPUSampler): Renderer;
+} = dual(3, (gpu: Gpu, lightmap: Texture, lightmapSampler: GPUSampler): Renderer => {
   const globals = uniforms(gpu, { projection: new Float32Array(16), viewRotation: new Float32Array(16), fogColor: new Float32Array(4), fogEnvironmentalStart: 0, fogEnvironmentalEnd: 0, fogRenderDistanceStart: 0, fogRenderDistanceEnd: 0 });
   // The client's atlases: clamped, nearest.
   const atlasSampler = sampler(gpu, { magFilter: "nearest", minFilter: "nearest", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
@@ -160,7 +181,7 @@ export const renderer = (gpu: Gpu, lightmap: Texture, lightmapSampler: GPUSample
         index: gpu.gpu.createBuffer({ size: capacity * 6 * 4, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST }),
       };
       const indices = new Uint32Array(capacity * 6);
-      for (let quad = 0; quad < capacity; quad++) indices.set([0, 1, 2, 0, 2, 3].map((at) => quad * 4 + at), quad * 6);
+      for (let quad = 0; quad < capacity; quad++) indices.set(Array.map([0, 1, 2, 0, 2, 3], (at) => quad * 4 + at), quad * 6);
       gpu.gpu.queue.writeBuffer(buffers.index, 0, indices);
     }
     const { vertex: vertexBuffer, index: indexBuffer } = buffers;
@@ -201,4 +222,4 @@ export const renderer = (gpu: Gpu, lightmap: Texture, lightmapSampler: GPUSample
       };
     },
   };
-};
+});

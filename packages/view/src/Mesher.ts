@@ -1,4 +1,5 @@
-import { Result } from "effect";
+import { Array, Effect, Record, Result, String } from "effect";
+import { dual } from "effect/Function";
 import type * as Assets from "./Assets.ts";
 import type * as Atlas from "./Atlas.ts";
 import * as BlockState from "./BlockState.ts";
@@ -35,7 +36,7 @@ interface State {
 }
 
 /** A sprite as the atlas names it: without the default namespace. */
-const atlasName = (name: string) => (name.startsWith("minecraft:") ? name.slice("minecraft:".length) : name);
+const atlasName = (name: string) => (String.startsWith(name, "minecraft:") ? String.slice(name, "minecraft:".length) : name);
 
 /** Each direction's index in `Model.directions`. */
 const direction: Readonly<Record<Model.Direction, number>> = { down: 0, up: 1, north: 2, south: 3, west: 4, east: 5 };
@@ -69,7 +70,12 @@ export interface Mesher {
   readonly build: (job: Job) => Mesh.Layers;
 }
 
-export const make = (assets: Models, atlas: Atlas.Layout, options: Options = {}): Mesher => {
+const isModels = (value: unknown) => typeof value === "object" && value !== null && "blockstates" in value && "models" in value;
+
+export const make: {
+  (atlas: Atlas.Layout, options?: Options): (assets: Models) => Mesher;
+  (assets: Models, atlas: Atlas.Layout, options?: Options): Mesher;
+} = dual((args) => isModels(args[0]), (assets: Models, atlas: Atlas.Layout, options: Options = {}): Mesher => {
   const ambientOcclusion = options.ambientOcclusion ?? true;
   const states: Array<State> = [];
   const baked = new WeakMap<BlockState.Variant, Model.BakedModel>();
@@ -96,11 +102,11 @@ export const make = (assets: Models, atlas: Atlas.Layout, options: Options = {})
         const parsed = BlockState.parse(facts.state);
         const definition = parsed === undefined ? undefined : assets.blockstates.get(parsed.name);
         const parts = definition === undefined ? [] : BlockState.parts(definition, parsed?.properties ?? {});
-        const fixed = parts.every((part) => part.length === 1) ? parts.map((part) => part[0]) : undefined;
-        const culled = parts.every((part) => part.every((variant) => bake(variant).quads.every((quad) => quad.cullface !== undefined)));
+        const fixed = Array.every(parts, (part) => part.length === 1) ? Array.map(parts, (part) => part[0]) : undefined;
+        const culled = Array.every(parts, (part) => Array.every(part, (variant) => Array.every(bake(variant).quads, (quad) => quad.cullface !== undefined)));
         return { facts, definition, parts, multipart: definition?.variants === undefined, fixed, culled, fluid };
       });
-      if (Result.isFailure(state)) console.warn(`Mesher: ${facts.state} does not bake, it is not drawn`, state.failure);
+      if (Result.isFailure(state)) Effect.runSync(Effect.logWarning(`Mesher: ${facts.state} does not bake, it is not drawn`, state.failure));
       states.push(Result.isSuccess(state) ? state.success : { facts, definition: undefined, parts: [], multipart: false, fixed: [], culled: true, fluid });
     }
   };
@@ -127,10 +133,10 @@ export const make = (assets: Models, atlas: Atlas.Layout, options: Options = {})
         return ((light & 15) << 4) | ((light >> 4) << 20);
       },
     };
-    const tints = new Map(section.tints.map(([index, ...colors]) => [index, colors]));
-    const offsets = new Map(section.offsets.map(([index, x, y, z]) => [index, [x, y, z] as const]));
+    const tints = new Map(Array.map(section.tints, ([index, ...colors]) => [index, colors]));
+    const offsets = new Map(Array.map(section.offsets, ([index, x, y, z]) => [index, [x, y, z] as const]));
     // Fluids first, as `SectionCompiler` writes them before each block's model.
-    const fluids = Fluid.blocks(section.fluids).flatMap((block) => {
+    const fluids = Array.flatMap(Fluid.blocks(section.fluids), (block) => {
       const fluid = states[World.at(section.blocks, block.index, 2)]?.fluid;
       return fluid === undefined ? [] : Fluid.quads(block, fluid, shades, block.index & 15, block.index >> 8, (block.index >> 4) & 15);
     });
@@ -144,8 +150,8 @@ export const make = (assets: Models, atlas: Atlas.Layout, options: Options = {})
       const x = ox + lx, y = oy + ly, z = oz + lz;
       const variants = state.fixed ?? BlockState.select(state.parts, state.multipart, BlockState.seed(x, y, z));
       if (variants.length === 0) continue;
-      const models = variants.map(bake);
-      const quads = models.flatMap((model) => model.quads.filter((quad) => quad.cullface === undefined || ((mask >> direction[quad.cullface]) & 1) === 1));
+      const models = Array.map(variants, bake);
+      const quads = Array.flatMap(models, (model) => Array.filter(model.quads, (quad) => quad.cullface === undefined || ((mask >> direction[quad.cullface]) & 1) === 1));
       if (quads.length === 0) continue;
       const facts = state.facts;
       const smooth = ambientOcclusion && facts.lightEmission === 0 && models[0].ambientOcclusion;
@@ -168,7 +174,7 @@ export const make = (assets: Models, atlas: Atlas.Layout, options: Options = {})
   };
 
   return { states: add, clear: () => void (states.length = 0), build };
-};
+});
 
 /** What the page sends a mesher worker, in order. */
 type Request =
@@ -181,7 +187,7 @@ type Request =
 type Reply = { readonly id: number; readonly layers: Mesh.Layers } | { readonly id: number; readonly error: string };
 
 const buffers = (layers: Mesh.Layers): Array<ArrayBuffer> =>
-  Object.values(layers).flatMap((mesh) => [mesh.vertices, mesh.indices.buffer]);
+  Array.flatMap(Record.values(layers), (mesh) => [mesh.vertices, mesh.indices.buffer]);
 
 /** The worker's global scope, which the DOM lib of this program does not describe. */
 declare const self: { onmessage: ((event: MessageEvent<Request>) => void) | null; postMessage(message: Reply, transfer: Array<Transferable>): void };
@@ -206,7 +212,7 @@ export const serve = () => {
           return mesher.build(request.job);
         });
         if (Result.isSuccess(result)) self.postMessage({ id: request.id, layers: result.success }, buffers(result.success));
-        else self.postMessage({ id: request.id, error: String(result.failure) }, []);
+        else self.postMessage({ id: request.id, error: globalThis.String(result.failure) }, []);
         return;
       }
     }
@@ -227,9 +233,12 @@ export interface Pool {
 }
 
 /** `size` workers made by `create` (each running `serve`), meshing with the JAR's models and the atlas' layout. */
-export const pool = (create: () => Worker, size: number, assets: Models, atlas: Atlas.Layout, options: Options = {}): Pool => {
+export const pool: {
+  (size: number, assets: Models, atlas: Atlas.Layout, options?: Options): (create: () => Worker) => Pool;
+  (create: () => Worker, size: number, assets: Models, atlas: Atlas.Layout, options?: Options): Pool;
+} = dual((args) => typeof args[0] === "function", (create: () => Worker, size: number, assets: Models, atlas: Atlas.Layout, options: Options = {}): Pool => {
   const waiting = new Map<number, (result: Result.Result<Mesh.Layers, string>) => void>();
-  const workers = Array.from({ length: size }, () => {
+  const workers = Array.makeBy(size, () => {
     const worker = { worker: create(), busy: 0 };
     worker.worker.onmessage = ({ data: reply }: MessageEvent<Reply>) => {
       worker.busy--;
@@ -241,13 +250,13 @@ export const pool = (create: () => Worker, size: number, assets: Models, atlas: 
     worker.worker.postMessage(init);
     return worker;
   });
-  const all = (request: Request) => workers.forEach(({ worker }) => worker.postMessage(request));
+  const all = (request: Request) => Array.forEach(workers, ({ worker }) => worker.postMessage(request));
   let next = 0;
   return {
     states: (states) => all({ _tag: "States", states }),
     clear: () => all({ _tag: "Clear" }),
     build: (job, done) => {
-      const worker = workers.reduce((least, worker) => (worker.busy < least.busy ? worker : least));
+      const worker = Array.reduce(workers, workers[0], (least, worker) => (worker.busy < least.busy ? worker : least));
       const id = next++;
       waiting.set(id, done);
       worker.busy++;
@@ -256,6 +265,6 @@ export const pool = (create: () => Worker, size: number, assets: Models, atlas: 
     },
     busy: () => waiting.size,
     size,
-    close: () => workers.forEach(({ worker }) => worker.terminate()),
+    close: () => Array.forEach(workers, ({ worker }) => worker.terminate()),
   };
-};
+});

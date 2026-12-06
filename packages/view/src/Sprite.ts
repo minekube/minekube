@@ -1,4 +1,5 @@
-import { Schema } from "effect";
+import { Array, Schema, String } from "effect";
+import { dual } from "effect/Function";
 import type { Image } from "./Png.ts";
 
 /**
@@ -87,7 +88,10 @@ const transparencyOf = (image: Image, x0: number, y0: number, x1: number, y1: nu
 };
 
 /** The sprite's contents from its decoded image and `.mcmeta` (`SpriteContents`, `AnimationMetadataSection`). */
-export const contents = (id: string, image: Image, mcmeta: Mcmeta | undefined): Contents => {
+export const contents: {
+  (image: Image, mcmeta: Mcmeta | undefined): (id: string) => Contents;
+  (id: string, image: Image, mcmeta: Mcmeta | undefined): Contents;
+} = dual(3, (id: string, image: Image, mcmeta: Mcmeta | undefined): Contents => {
   const meta = mcmeta?.animation;
   const [width, height] = meta === undefined ? [image.width, image.height]
     : meta.width !== undefined ? [meta.width, meta.height ?? image.height]
@@ -99,9 +103,11 @@ export const contents = (id: string, image: Image, mcmeta: Mcmeta | undefined): 
     const total = columns * Math.floor(image.height / height);
     const time = meta.frametime ?? 1;
     const frames = meta.frames === undefined
-      ? Array.from({ length: total }, (_, index) => ({ index, time }))
-      : meta.frames.map((frame) => (typeof frame === "number" ? { index: frame, time } : { index: frame.index, time: frame.time ?? time }))
-        .filter((frame) => frame.time > 0 && frame.index >= 0 && frame.index < total);
+      ? Array.map(Array.range(0, total - 1), (index) => ({ index, time }))
+      : Array.filter(
+        Array.map(meta.frames, (frame) => (typeof frame === "number" ? { index: frame, time } : { index: frame.index, time: frame.time ?? time })),
+        (frame) => frame.time > 0 && frame.index >= 0 && frame.index < total,
+      );
     if (frames.length > 1) animation = { frames, columns, interpolate: meta.interpolate === true };
   }
   return {
@@ -114,23 +120,27 @@ export const contents = (id: string, image: Image, mcmeta: Mcmeta | undefined): 
     mipmapStrategy: mcmeta?.texture?.mipmap_strategy ?? "auto",
     alphaCutoffBias: mcmeta?.texture?.alpha_cutoff_bias ?? 0,
   };
-};
+});
 
 /** Where frame `index` starts in the image. */
-export const frameOrigin = (sprite: Contents, index: number): readonly [number, number] => {
+export const frameOrigin: {
+  (index: number): (sprite: Contents) => readonly [number, number];
+  (sprite: Contents, index: number): readonly [number, number];
+} = dual(2, (sprite: Contents, index: number): readonly [number, number] => {
   const columns = sprite.animation?.columns ?? 1;
   return [(index % columns) * sprite.width, Math.floor(index / columns) * sprite.height];
-};
+});
 
 /** The transparency of the part of the sprite a face shows, in every frame it can show (`SpriteContents.computeTransparency`). */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- once per quad in `Mesh.build`, where dual's dispatch is not wanted
 export const regionTransparency = (sprite: Contents, rect: readonly [number, number, number, number]): Transparency => {
   const { transparency } = sprite;
   if (!transparency.transparent && !transparency.translucent) return transparency;
-  const [u0, v0, u1, v1] = rect.map(f);
+  const u0 = f(rect[0]), v0 = f(rect[1]), u1 = f(rect[2]), v1 = f(rect[3]);
   if (u0 === 0 && v0 === 0 && u1 === 1 && v1 === 1) return transparency;
   const x0 = Math.floor(f(u0 * sprite.width)), y0 = Math.floor(f(v0 * sprite.height));
   const x1 = Math.ceil(f(u1 * sprite.width)), y1 = Math.ceil(f(v1 * sprite.height));
-  const frames = sprite.animation === undefined ? [0] : [...new Set(sprite.animation.frames.map((frame) => frame.index))];
+  const frames = sprite.animation === undefined ? [0] : [...new Set(Array.map(sprite.animation.frames, (frame) => frame.index))];
   let result: Transparency = { transparent: false, translucent: false };
   for (const frame of frames) {
     const [fx, fy] = sprite.animation === undefined ? [0, 0] : frameOrigin(sprite, frame);
@@ -141,6 +151,7 @@ export const regionTransparency = (sprite: Contents, rect: readonly [number, num
 };
 
 /** The section layer of a face (`FaceBakery.computeMaterialTransparency`, `ChunkSectionLayer.byTransparency`). */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- once per quad in `Mesh.build`, where dual's dispatch is not wanted
 export const layer = (sprite: Contents, rect: readonly [number, number, number, number], forceTranslucent: boolean): Layer => {
   if (forceTranslucent) return "TRANSLUCENT";
   const transparency = regionTransparency(sprite, rect);
@@ -168,13 +179,17 @@ const meanLinear = (a: number, b: number, c: number, d: number) =>
     | (linearMean(channel(a, 8), channel(b, 8), channel(c, 8), channel(d, 8)) << 8)
     | linearMean(channel(a, 0), channel(b, 0), channel(c, 0), channel(d, 0))) >>> 0;
 const darkenedAlphaBlend = (colors: ReadonlyArray<number>) => {
-  const total = [0, 0, 0, 0];
+  let totalA = 0, totalR = 0, totalG = 0, totalB = 0;
+  const linear = (color: number, shift: number) => f(srgbToLinear[channel(color, shift)] / 1023);
   for (const color of colors) {
     if (alpha(color) === 0) continue;
-    [24, 16, 8, 0].forEach((shift, index) => (total[index] = f(total[index] + f(srgbToLinear[channel(color, shift)] / 1023))));
+    totalA = f(totalA + linear(color, 24));
+    totalR = f(totalR + linear(color, 16));
+    totalG = f(totalG + linear(color, 8));
+    totalB = f(totalB + linear(color, 0));
   }
-  const [a, r, g, b] = total.map((sum) => linearToSrgb[Math.floor(f(f(sum / 4) * 1023))]);
-  return ((a << 24) | (r << 16) | (g << 8) | b) >>> 0;
+  const srgb = (sum: number) => linearToSrgb[Math.floor(f(f(sum / 4) * 1023))];
+  return ((srgb(totalA) << 24) | (srgb(totalR) << 16) | (srgb(totalG) << 8) | srgb(totalB)) >>> 0;
 };
 
 const toEight = (value: number) => Math.floor(f(value * 255));
@@ -273,10 +288,13 @@ const fillEmptyAreasWithDarkColor = (image: Image) => {
 };
 
 /** The sprite's whole image and its `levels` smaller versions (`MipmapGenerator.generateMipLevels`). */
-export const mipmaps = (sprite: Contents, levels: number): ReadonlyArray<Image> => {
+export const mipmaps: {
+  (levels: number): (sprite: Contents) => ReadonlyArray<Image>;
+  (sprite: Contents, levels: number): ReadonlyArray<Image>;
+} = dual(2, (sprite: Contents, levels: number): ReadonlyArray<Image> => {
   const strategy = sprite.mipmapStrategy === "auto" ? (sprite.transparency.transparent ? "cutout" : "mean") : sprite.mipmapStrategy;
   const base: Image = { ...sprite.image, pixels: sprite.image.pixels.slice() };
-  if (!sprite.id.startsWith("item/")) {
+  if (!String.startsWith(sprite.id, "item/")) {
     if (strategy === "cutout" || strategy === "strict_cutout") solidify(base);
     else if (strategy === "dark_cutout") fillEmptyAreasWithDarkColor(base);
   }
@@ -300,4 +318,4 @@ export const mipmaps = (sprite: Contents, levels: number): ReadonlyArray<Image> 
     result.push(image);
   }
   return result;
-};
+});

@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { dual } from "effect/Function";
 import * as Environment from "./Environment.ts";
 import * as Sprite from "./Sprite.ts";
 
@@ -84,16 +85,20 @@ export const Section = Schema.TaggedStruct("Section", {
 export type Section = typeof Section.Type;
 
 /** The value of block `index` in a section array of `width` bytes per entry, single or full. */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- per block and per light sample in the mesher's inner loops, where dual's dispatch is not wanted
 export const at = (array: Uint8Array, index: number, width: 1 | 2 = 1): number => {
   const from = array.length === width ? 0 : index * width;
   return width === 1 ? array[from] : array[from] | (array[from + 1] << 8);
 };
 
 /** `array` as a single entry when every entry is the same. */
-export const compact = (array: Uint8Array, width: 1 | 2 = 1): Uint8Array => {
+export const compact: {
+  (width?: 1 | 2): (array: Uint8Array) => Uint8Array;
+  (array: Uint8Array, width?: 1 | 2): Uint8Array;
+} = dual((args) => args[0] instanceof Uint8Array, (array: Uint8Array, width: 1 | 2 = 1): Uint8Array => {
   for (let index = width; index < array.length; index++) if (array[index] !== array[index % width]) return array;
   return array.slice(0, width);
-};
+});
 
 /** A section the client dropped. */
 export const Unload = Schema.TaggedStruct("Unload", { x: Schema.Finite, y: Schema.Finite, z: Schema.Finite });
@@ -138,10 +143,13 @@ export type Tick = typeof Tick.Type;
  * the client's `gameTime` plus `worldPartialTicks`, which is a whole tick while the game is frozen.
  * Between two `Tick`s a second apart, it goes on at `rate`.
  */
-export const gameTicks = (tick: Tick, time: number): number =>
+export const gameTicks: {
+  (time: number): (tick: Tick) => number;
+  (tick: Tick, time: number): number;
+} = dual(2, (tick: Tick, time: number): number =>
   tick.rate === undefined || tick.time === undefined ? tick.gameTime
     : tick.rate === 0 ? tick.gameTime + 1
-    : tick.gameTime + Math.max(0, (time - tick.time) * tick.rate);
+    : tick.gameTime + Math.max(0, (time - tick.time) * tick.rate));
 
 /**
  * A part of an entity model (`ModelPart`): its faces and the pose it starts from. Parts come in the

@@ -1,3 +1,5 @@
+import { Array } from "effect";
+import { dual } from "effect/Function";
 import * as Atlas from "./Atlas.ts";
 import type * as Fluid from "./Fluid.ts";
 import type * as Lighter from "./Lighter.ts";
@@ -11,6 +13,17 @@ import * as Sprite from "./Sprite.ts";
  */
 
 export const stride = 28;
+
+/** The two triangles of quad `quad` (its corners 0 1 2 and 0 2 3), written at `at`. */
+const writeQuad = (indices: Uint32Array, at: number, quad: number) => {
+  const first = quad * 4;
+  indices[at] = first;
+  indices[at + 1] = first + 1;
+  indices[at + 2] = first + 2;
+  indices[at + 3] = first;
+  indices[at + 4] = first + 2;
+  indices[at + 5] = first + 3;
+};
 
 export interface Mesh {
   readonly vertices: ArrayBuffer;
@@ -116,7 +129,7 @@ class Builder {
 
   build(): Mesh {
     const indices = new Uint32Array(this.quads * 6);
-    for (let quad = 0; quad < this.quads; quad++) indices.set([0, 1, 2, 0, 2, 3].map((corner) => quad * 4 + corner), quad * 6);
+    for (let quad = 0; quad < this.quads; quad++) writeQuad(indices, quad * 6, quad);
     return { vertices: this.vertices.slice(0, this.quads * 4 * stride), indices, quads: this.quads };
   }
 }
@@ -127,10 +140,13 @@ class Builder {
  * origin): each quad by the middle of its first and third corner, the farthest first, quads equally
  * far in the order they were written.
  */
-export const sorted = (mesh: Mesh, eye: readonly [number, number, number]): Uint32Array => {
+export const sorted: {
+  (eye: readonly [number, number, number]): (mesh: Mesh) => Uint32Array;
+  (mesh: Mesh, eye: readonly [number, number, number]): Uint32Array;
+} = dual(2, (mesh: Mesh, eye: readonly [number, number, number]): Uint32Array => {
   const f = Math.fround;
   const floats = new Float32Array(mesh.vertices);
-  const [ex, ey, ez] = eye.map(f);
+  const ex = f(eye[0]), ey = f(eye[1]), ez = f(eye[2]);
   const keys = new Float32Array(mesh.quads);
   for (let quad = 0; quad < mesh.quads; quad++) {
     const first = (quad * 4 * stride) / 4, third = ((quad * 4 + 2) * stride) / 4;
@@ -140,14 +156,19 @@ export const sorted = (mesh: Mesh, eye: readonly [number, number, number]): Uint
     keys[quad] = f(f(f(dx * dx) + f(dy * dy)) + f(dz * dz));
   }
   // `Array.prototype.sort` is stable, as the client's merge sort.
-  const order = Array.from({ length: mesh.quads }, (_, quad) => quad).sort((a, b) => keys[b] - keys[a]);
+  const order: Array<number> = [];
+  for (let quad = 0; quad < mesh.quads; quad++) order.push(quad);
+  order.sort((a, b) => keys[b] - keys[a]);
   const indices = new Uint32Array(mesh.quads * 6);
-  order.forEach((quad, at) => indices.set([0, 1, 2, 0, 2, 3].map((corner) => quad * 4 + corner), at * 6));
+  for (let at = 0; at < order.length; at++) writeQuad(indices, at * 6, order[at]);
   return indices;
-};
+});
 
 /** Sorts every quad of `placed` and every fluid face into its section layer and writes its vertices. */
-export const build = (atlas: Atlas.Layout, placed: Iterable<Placed>, fluids: Iterable<Fluid.Quad> = []): Layers => {
+export const build: {
+  (placed: Iterable<Placed>, fluids?: Iterable<Fluid.Quad>): (atlas: Atlas.Layout) => Layers;
+  (atlas: Atlas.Layout, placed: Iterable<Placed>, fluids?: Iterable<Fluid.Quad>): Layers;
+} = dual((args) => typeof args[0] === "object" && args[0] !== null && "regions" in args[0], (atlas: Atlas.Layout, placed: Iterable<Placed>, fluids: Iterable<Fluid.Quad> = []): Layers => {
   const layers = { SOLID: new Builder(), CUTOUT: new Builder(), TRANSLUCENT: new Builder() };
   for (const quad of fluids) layers[quad.layer].addFluid(quad, atlas);
   for (const block of placed) {
@@ -157,4 +178,4 @@ export const build = (atlas: Atlas.Layout, placed: Iterable<Placed>, fluids: Ite
     }
   }
   return { SOLID: layers.SOLID.build(), CUTOUT: layers.CUTOUT.build(), TRANSLUCENT: layers.TRANSLUCENT.build() };
-};
+});
