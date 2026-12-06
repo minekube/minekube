@@ -40,11 +40,32 @@ const Trust = Alchemy.Action(
 );
 
 /**
+ * Rolls the hub's game out as a revision of its network, as `mk publish` does for anyone: each hub server's connector
+ * fetches it from the registry, and the runtime swaps it in, players connected. Runs when the bundle changes, with a
+ * ten-minute token of `mk-admin`.
+ */
+const Release = Alchemy.Action(
+  "HubRelease",
+  Effect.fn(function* (input: { readonly registry: string | undefined; readonly namespace: string; readonly network: string; readonly audience: string; readonly bundle: string }) {
+    if (input.registry === undefined) return yield* new NoRegistry();
+    const token = yield* Cluster.token(input.namespace, "mk-admin", input.audience);
+    const registry = yield* HttpApiClient.make(RegistryApi, {
+      baseUrl: input.registry,
+      transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(token)),
+    });
+    const revision = yield* registry.admin.publish({
+      payload: { network: input.network, selector: "", bundles: [{ name: "hub", platform: "paper", source: input.bundle }] },
+    });
+    return { network: input.network, revision: revision.id };
+  }, Effect.provide(FetchHttpClient.layer)),
+);
+
+/**
  * The Minekube hub: a network like any other, here one Paper server with the Minekube runtime
  * (`ghcr.io/minekube/minekube-paper`, the image CI publishes from main, by digest) running `apps/hub` as its game.
  * Its connector dials out to the relay and joins the network with its service account's projected token, which the
- * network trusts (`Trust`); nothing listens outside the pod. Players reach it at `<network>.<domain>`. The bundle
- * is a ConfigMap the runtime watches: a deploy that changes only the game swaps it live, with players connected.
+ * network trusts (`Trust`); nothing listens outside the pod. Players reach it at `<network>.<domain>`. The game is a
+ * revision of the network (`Release`): a deploy that changes only the game swaps it live, with players connected.
  */
 export const Hub = Effect.fn(function* (options: {
   /** The namespace the stage's relay made. */
@@ -128,10 +149,7 @@ export const Hub = Effect.fn(function* (options: {
   });
   // The config is mounted by subPath, which the kubelet never updates: a change to it restarts the server.
   const revision = (Hash.string(JSON.stringify(config)) >>> 0).toString(16);
-  yield* Kubernetes.Manifest("HubGames", {
-    cluster,
-    manifest: { apiVersion: "v1", kind: "ConfigMap", metadata: { name: "hub-games", namespace, labels }, data: { "hub.js": game } },
-  });
+  yield* Release({ registry: options.deployed, namespace, network: options.network, audience: options.registry, bundle: game });
 
   const plugin = "/data/plugins/MinekubeGames";
   const deployment = yield* Kubernetes.Manifest("Hub", {
@@ -179,8 +197,6 @@ export const Hub = Effect.fn(function* (options: {
                   { name: "tmp", mountPath: "/tmp" },
                   { name: "config", mountPath: "/data/server.properties", subPath: "server.properties", readOnly: true },
                   { name: "config", mountPath: `${plugin}/connector.json`, subPath: "connector.json", readOnly: true },
-                  // Not a subPath, so the kubelet updates it in place and the runtime swaps the game.
-                  { name: "games", mountPath: `${plugin}/games`, readOnly: true },
                   { name: "registry-token", mountPath: tokenDirectory, readOnly: true },
                 ],
                 // The node is shared with other workloads.
@@ -192,7 +208,6 @@ export const Hub = Effect.fn(function* (options: {
               { name: "data", persistentVolumeClaim: { claimName: "hub-data" } },
               { name: "tmp", emptyDir: {} },
               { name: "config", configMap: { name: "hub-config" } },
-              { name: "games", configMap: { name: "hub-games" } },
               // The token the network trusts: for the registry's URL only, an hour long, renewed by the kubelet.
               {
                 name: "registry-token",

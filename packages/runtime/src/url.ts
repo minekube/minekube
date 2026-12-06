@@ -123,7 +123,7 @@ const shorten = (url: UrlRecord) => {
 const hasForbiddenHostCodePoint = (text: string) => Array.from(text).some((char) => "\0\t\n\r #/:<>?@[\\]^|".includes(char));
 /** Whether `text` has a code point no domain may contain: those of hosts, C0 controls, `%` and DEL. */
 const hasForbiddenDomainCodePoint = (text: string) =>
-  Array.from(text).some((char) => hasForbiddenHostCodePoint(char) || (char.codePointAt(0) ?? 0) <= 0x1f || char === "%" || char === "\x7f");
+  Array.from(text).some((char) => hasForbiddenHostCodePoint(char) || (char.codePointAt(0) ?? 0) <= 0x1f || char === "%" || char.codePointAt(0) === 0x7f);
 
 const parseIPv4Number = (input: string): number | undefined => {
   if (input === "") return undefined;
