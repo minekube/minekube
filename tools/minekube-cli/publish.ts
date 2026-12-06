@@ -76,7 +76,7 @@ export const revisionsCommand = Command.make("revisions", { network: networkFlag
     const client = yield* api(registry);
     const { assignments, revisions } = yield* refused(client.admin.revisions({ query: { network } }));
     if (revisions.length === 0) return yield* Console.log(`Nothing published in ${network} yet: mk publish --network ${network}`);
-    yield* Console.log("Running:");
+    yield* Console.log(assignments.length === 0 ? "Running: nothing (mk publish assigns a revision)" : "Running:");
     for (const assignment of assignments) {
       yield* Console.log(`  ${String.padEnd(assignment.selector === "" ? "every instance" : assignment.selector, 24)}  ${short(assignment.revision)}  since ${localTime(assignment.at)} by ${assignment.by}`);
     }
@@ -84,3 +84,15 @@ export const revisionsCommand = Command.make("revisions", { network: networkFlag
     for (const revision of revisions) yield* Console.log(`  ${short(revision.id)}  ${localTime(revision.createdAt)} by ${revision.by}  ${describe(revision)}`);
   })
 ).pipe(Command.withDescription("What runs where in a network, and its revisions, to roll back to with mk publish --revision. As the owner of the network (mk login), or an admin."));
+
+export const unpublishCommand = Command.make("unpublish", { network: networkFlag, selector: selectorFlag, registry: registryFlag }, ({ network, selector, registry }) =>
+  Effect.gen(function* () {
+    const client = yield* api(registry);
+    const ended = yield* refused(client.admin.unpublish({ query: { network, selector } }));
+    const where = ended.selector === "" ? "every instance" : ended.selector;
+    yield* Console.log(`${network}: ${where} no longer runs revision ${short(ended.revision)}; each keeps what other assignments give it (mk revisions).`);
+  })
+).pipe(Command.withDescription(
+  "End what mk publish assigned to a selector: the instances it picked stop those bundles, players connected, and keep what other selectors give them. " +
+    "The revision stays, to assign again with mk publish --revision. As the owner of the network (mk login), or an admin.",
+));

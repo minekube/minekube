@@ -633,6 +633,30 @@ async fn instances_run_the_bundles_their_network_publishes() {
     publish("channel=canary", serde_json::json!({ "revision": first["id"] })).await;
     waits_for("canary", "export default 1").await;
 
+    // Unpublishing everyone's: the stable instance runs nothing, the canary keeps its own; then that one goes too.
+    let unpublish = async |selector: &str| {
+        registry
+            .http
+            .delete(
+                reqwest::Url::parse_with_params(
+                    &format!("{}/v1/revisions", registry.url),
+                    [("network", network.as_str()), ("selector", selector)],
+                )
+                .unwrap(),
+            )
+            .bearer_auth(registry.admin())
+            .send()
+            .await
+            .unwrap()
+            .status()
+    };
+    assert!(unpublish("").await.is_success());
+    eventually("stable running nothing", async || installed("stable").is_none().then_some(())).await;
+    assert_eq!(installed("canary").as_deref(), Some("export default 1"));
+    assert!(unpublish("channel=canary").await.is_success());
+    eventually("canary running nothing", async || installed("canary").is_none().then_some(())).await;
+    assert_eq!(unpublish("channel=canary").await, reqwest::StatusCode::NOT_FOUND);
+
     // A member reads only its own network's bundles.
     let digest = first["bundles"][0]["digest"].as_str().unwrap().to_owned();
     let outsider = key::load_or_create(&dir.join("outsider.key")).unwrap();

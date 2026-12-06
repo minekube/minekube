@@ -946,6 +946,16 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
             }
             return { network: payload.network, token, expiresAt };
           }).pipe(withWebCrypto))
+        .handle("unpublish", ({ query }) =>
+          Effect.gen(function* () {
+            yield* manage(query.network);
+            const selector = yield* Schema.decodeEffect(LabelSelector.FromString)(query.selector).pipe(
+              Effect.mapError((error) => BadRequest.make({ reason: `Invalid selector: ${error.message}` })),
+            );
+            const ended = yield* networks.getByName(query.network).unpublish(LabelSelector.format(selector));
+            if (ended === undefined) return yield* NotFound.make({ reason: `${query.network} assigns nothing to that selector` });
+            return ended;
+          }))
         .handle("revisions", ({ query }) => Effect.andThen(manage(query.network), networks.getByName(query.network).revisions())));
 
     const issuer = HttpApiBuilder.group(RegistryApi, "issuer", (handlers) =>

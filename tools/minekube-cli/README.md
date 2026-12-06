@@ -66,6 +66,7 @@ mk server --join my-network                  # the dev server, public at my-netw
 mk publish --network my-network              # this project, to every instance
 mk publish --network my-network -l channel=canary
 mk revisions --network my-network            # what runs where; roll back with --revision <id>
+mk unpublish --network my-network            # end the assignment to every instance; -l for a selector's
 ```
 
 `server --join <network>` makes the local dev server public in a network you own: `mk` makes an invite for it (`<server>/plugins/MinekubeGames/network-invite`), writes its `connector.json` with the registry and its relay (`relay.<domain>` for `registry.<domain>`), and turns on online mode, as anyone can reach it then. Players join `<network>.<domain>` without an open port. `server` without it makes it private again.

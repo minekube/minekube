@@ -10,7 +10,7 @@ import { daemonCommand } from "./daemon.ts";
 import { copyTypes, defaultNetwork, defaultServer, devCommand, platformTypes } from "./dev.ts";
 import { distribution, installation, sdkPackages } from "./installation.ts";
 import { serverCommand } from "./server.ts";
-import { publishCommand, revisionsCommand } from "./publish.ts";
+import { publishCommand, revisionsCommand, unpublishCommand } from "./publish.ts";
 import { loginCommand, logoutCommand, whoamiCommand } from "./login.ts";
 import { claimCommand, instancesCommand, networkCommand, registryCommand, trustCommand } from "./registry.ts";
 import { relayCommand } from "./relay.ts";
@@ -199,7 +199,7 @@ const tell = (error: unknown): Effect.Effect<never, Told | CliError.CliError> =>
 
 const command = Command.make("minekube").pipe(
   Command.withDescription("Minekube project tools."),
-  Command.withSubcommands([init, check, devCommand, serverCommand, daemonCommand, clientCommand, shareCommand, registryCommand, relayCommand, claimCommand, instancesCommand, trustCommand, loginCommand, logoutCommand, whoamiCommand, networkCommand, publishCommand, revisionsCommand]),
+  Command.withSubcommands([init, check, devCommand, serverCommand, daemonCommand, clientCommand, shareCommand, registryCommand, relayCommand, claimCommand, instancesCommand, trustCommand, loginCommand, logoutCommand, whoamiCommand, networkCommand, publishCommand, unpublishCommand, revisionsCommand]),
 );
 
 installation.pipe(

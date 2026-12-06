@@ -14,6 +14,7 @@ import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchem
 import * as LabelSelector from "./LabelSelector.ts";
 import {
   Admission,
+  Assignment,
   BundleDigest,
   ClaimRequest,
   Claimed,
@@ -196,6 +197,13 @@ export class AdminApi extends HttpApiGroup.make("admin")
   /** Assigns new bundles, or an earlier revision, to a selector of the network (`mk publish`). */
   .add(HttpApiEndpoint.post("publish", "/v1/revisions", { payload: PublishRequest, success: Revision, error: [BadRequestText, NotFoundText, ForbiddenText] }))
   .add(HttpApiEndpoint.get("revisions", "/v1/revisions", { query: network, success: Revisions, error: ForbiddenText }))
+  /** Ends a selector's assignment (`mk unpublish`): the instances it picked keep what other assignments give them. */
+  .add(HttpApiEndpoint.delete("unpublish", "/v1/revisions", {
+    // The selector as it was published; empty for every instance.
+    query: { ...network, selector: Schema.String },
+    success: Assignment,
+    error: [BadRequestText, NotFoundText, ForbiddenText],
+  }))
   /** A one-time token that lets one server into the network (`mk network invite`). */
   .add(HttpApiEndpoint.post("invite", "/v1/invites", { payload: InviteRequest, success: Invite, error: ForbiddenText }))
   .middleware(AdminToken) {}

@@ -44,7 +44,7 @@ export const registryFlag = Flag.String("registry").pipe(
 export const localTime = (millis: number) =>
   DateTime.formatLocal(DateTime.makeUnsafe(millis), { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" });
 
-export const networkFlag = Flag.String("network").pipe(Flag.withDescription("The network's name, as in <network>.minekube.net."));
+export const networkFlag = Flag.String("network").pipe(Flag.withDescription("The network's name: players join it at <network>.<domain>, as <network>.g.minekube.net."));
 
 /** The registry's API at `registry`, as an admin or the owner of networks. */
 export const api = (registry: string) =>
