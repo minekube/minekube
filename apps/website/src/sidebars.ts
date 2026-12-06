@@ -1,5 +1,5 @@
 // The Minekube docs sidebars, laid out like the Cloudflare developer docs: Connect (identity, networks, relays and
-// reachability) and Games (the SDKs, bundles, the dev loop, testing and publishing) are sibling areas, as Cloudflare
+// reachability) and Games (the SDKs, bundles, the dev loop, testing and deploying) are sibling areas, as Cloudflare
 // Tunnel sits beside Workers. Games has one group per section folder, each opening on its own index page, in the order a
 // developer needs them; Connect gets one group for its networks in the Minekube plugin. astro.config.ts passes them to
 // Starlight, and the DirectoryListing component lists a section's pages from them, so sidebars and listings never drift.
@@ -206,6 +206,7 @@ export const docsRedirects: Readonly<Record<string, string>> = {
   '/games/devtools': '/games/testing/devtools',
   '/games/labels': '/guide/networks/labels',
   '/games/deploy': '/games/versions-and-deployments/',
+  '/games/versions-and-deployments/publish': '/games/versions-and-deployments/deploy',
   '/games/cli': '/games/reference/cli',
   '/games/platforms': '/games/platform/supported-platforms',
   '/games/how-it-works': '/games/platform/',
