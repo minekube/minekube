@@ -28,6 +28,50 @@ minekube({
 - Aus Code lassen sich Server steuern, wie eine Binding bei Cloudflare: `Instances.allocate({ template: "bedwars", selector })`, dann `sessions.route(players, Route.To({ instance }))`. So wird ein Matchmaker zu ein paar Zeilen.
 - **Der Funnel:** lokal, dann Cloud Games, dann eigene Kapazität auf Akua (verifiziert, eigenes Cluster) mit einer Einstellung des Networks, ohne dass sich Spielcode ändert.
 
+## Vorlagen sind Definitionen mit Schema
+
+Eine Vorlage ist eine Effect-Definition mit einem Schema für ihre Inputs, so wie `Workflow.make` oder `Entity.make` einen Payload haben, und kein `servers`-Block mit Strings. Die Vorlagen liegen in `src/templates.ts`, geteilt vom Code des Networks und den Bundles:
+
+```ts
+import { Template } from "@minekube/games"
+import { Schema } from "effect"
+
+export const Bedwars = Template.make("bedwars", {
+  platform: "minestom",
+  bundles: ["bedwars"],                       // typed from the project's bundles (mk types)
+  input: Schema.Struct({ map: Schema.Literal("castle", "desert"), mode: Schema.Literal("solo", "duo") }),
+  resources: { memory: "1G" },
+  warm: 2,
+})
+
+export const Smp = Template.make("smp", {
+  platform: "paper",
+  bundles: ["survival"],
+  input: Schema.Struct({ world: Schema.String }),
+  key: (input) => input.world,                // same world = same instance, running or asleep
+  world: "persistent",
+  sleepAfter: "15 minutes",
+})
+```
+
+```ts
+const match = yield* Instances.allocate(Bedwars, { map: "castle", mode: "solo" })  // checked at compile time
+const open = yield* Instances.find(Bedwars, { mode: "solo" })                      // part of the input as selector
+const { map, mode } = yield* Instance.input(Bedwars)                               // in the bedwars bundle
+```
+
+- **Upload und Prüfung:** `mk deploy` lädt die Vorlagen mit der Version hoch, das Schema als JSON Schema. Die Minekube API prüft jede Allocation, egal woher sie kommt:
+  - aus Code;
+  - aus `mk`, zum Beispiel `mk instances allocate bedwars --input map=castle --input mode=solo`, mit Hilfe und Fehlern aus dem Schema;
+  - per HTTP.
+- **Inputs statt freier Labels:** Was eine Instanz unterscheidet, steht typisiert im Input, und `find` filtert darüber. Labels bleiben für Betreiber und Hosts.
+- **`key`** ist eine Funktion des Inputs.
+- **Vorlagen gehören zur Version.** Eine Allocation ist an ihre Version gebunden. Ein Deploy ändert laufende Instanzen nur, wenn man sie bewusst ausrollt.
+- **Ohne eigene Vorlagen** gibt es pro Plattform eine Standard-Vorlage ohne Input, damit Journey 1 ohne Konfiguration auskommt.
+- **Offen:** Ressourcen, die vom Input abhängen, zum Beispiel `duo` mit mehr RAM. Zuerst bleiben sie statisch.
+
+Wo der Entwurf weiter oben noch `servers` in `vite.config.ts`, `template: "…"` als String oder `selector: { labels }` zeigt, gilt diese Form.
+
 ## User Journeys
 
 1. **Das erste Spiel, ohne Konfiguration.** `mk init`, `mk dev`, `mk deploy`, live unter `mein-spiel.g.minekube.net`. Ein `servers`-Block ist nicht nötig: Aus den Bundles folgt eine Standard-Vorlage pro Plattform (`paper` führt alle Paper-Bundles aus). Der erste Join löst die Standard-Regel aus, `allocate({ template: "paper", key: "main" })`; der Spieler wartet kurz im Wartesaal; nach 10 Minuten ohne Spieler schläft der Server. Der Entwickler sieht nie die Wörter Server oder Container.
