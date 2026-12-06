@@ -165,7 +165,8 @@ export type Admission =
   | { readonly _tag: "Admitted" }
   | { readonly _tag: "NoRule" }
   | { readonly _tag: "Spent" }
-  | { readonly _tag: "Stale"; readonly floor: number };
+  | { readonly _tag: "Stale"; readonly floor: number }
+  | { readonly _tag: "Fenced" };
 
 /** The latest admission the network knows of the key: one after it is the least that may admit it. */
 export const floor = (seat: Seat) => Math.max(seat.left, seat.member?.epoch ?? 0);
@@ -176,22 +177,50 @@ export const admits: {
   (seat: Seat, epoch: number): boolean;
 } = dual(2, (seat: Seat, epoch: number) => epoch > seat.left && (seat.member === undefined || seat.member.epoch <= epoch));
 
-/** An admission of the key a network is asked for: its epoch, the invite it was asked with, and whether the trust rule it was asked by is gone. */
+/**
+ * A managed instance a key is to be admitted as (`Managed.place`): the key, the generation and token (its digest) it
+ * was enrolled with, and the instance as the network has it now, `undefined` once it is deleted: its generation, the
+ * key bound to it and its current token, if any.
+ */
+export interface Place {
+  readonly id: string;
+  readonly generation: number;
+  readonly token: string;
+  readonly now: { readonly generation: number; readonly member?: string | undefined; readonly token?: string | undefined } | undefined;
+}
+
+/**
+ * Whether a key may be admitted as a managed instance: only for its current generation, and only as the key bound to
+ * it, or, while none is, by its current token. So at most one key holds a name and generation, and a key enrolled
+ * for an earlier generation, or with a token the instance replaced, never gets in.
+ */
+export const fits = (place: Place) =>
+  place.now !== undefined &&
+  place.now.generation === place.generation &&
+  (place.now.member === undefined ? place.now.token === place.token : place.now.member === place.id);
+
+/**
+ * An admission of the key a network is asked for: its epoch, the invite it was asked with, whether the trust rule it
+ * was asked by is gone, and the managed instance it is to be, if it enrolled for one.
+ */
 export interface Asked {
   readonly epoch: number;
   readonly invite?: string | undefined;
   readonly ruleGone: boolean;
+  readonly instance?: Place | undefined;
 }
 
 /**
- * What a network answers an admission of the key: `Stale` for one it let go or older than its member's, `Spent` for
- * the invite of a membership it let go, unless the key is a member still (a server that restarts shows its invite
- * again), `NoRule` when the trust rule that let it in is gone, else `Admitted`.
+ * What a network answers an admission of the key: `Fenced` when it is to be a managed instance it does not `fit`,
+ * `Stale` for one it let go or older than its member's, `Spent` for the invite of a membership it let go, unless the
+ * key is a member still (a server that restarts shows its invite again), `NoRule` when the trust rule that let it in
+ * is gone, else `Admitted`.
  */
 export const admission: {
   (asked: Asked): (seat: Seat) => Admission;
   (seat: Seat, asked: Asked): Admission;
-} = dual(2, (seat: Seat, { epoch, invite, ruleGone }: Asked): Admission => {
+} = dual(2, (seat: Seat, { epoch, invite, ruleGone, instance }: Asked): Admission => {
+  if (instance !== undefined && !fits(instance)) return { _tag: "Fenced" };
   if (!admits(seat, epoch)) return { _tag: "Stale", floor: floor(seat) };
   if (seat.member === undefined && invite !== undefined && invite === seat.spent) return { _tag: "Spent" };
   return ruleGone ? { _tag: "NoRule" } : { _tag: "Admitted" };
@@ -254,6 +283,7 @@ export const rejoin = (standing: Standing | undefined) => ({ quiet: standing ===
 
 /**
  * The `Network` records that make a network taken, so no account takes it (`Network.create`): its members, those it
- * let go, what they reported, its rules, revisions and assignments, and an admin's mark (`used`).
+ * let go, what they reported, its rules, revisions and assignments, its managed instances, their volumes and the
+ * hosts it granted, and an admin's mark (`used`).
  */
-export const taken = ["membership:", "left:", "instance:", "trust:", "revision:", "assignment:", "used"] as const;
+export const taken = ["membership:", "left:", "instance:", "trust:", "revision:", "assignment:", "managed:", "volume:", "host:", "used"] as const;

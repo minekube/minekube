@@ -983,12 +983,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const { settled, release, enter, ahead, confirm } = Joins.make({ directory, network: (network) => networks.getByName(network) });
 
     /** Why `enter` did not put the key into `network`, for a refusal. */
-    const notEntered = (network: string, result: { readonly _tag: "NoRule" | "Spent" | "Stale" }) =>
+    const notEntered = (network: string, result: { readonly _tag: "NoRule" | "Spent" | "Stale" | "Fenced" }) =>
       Forbidden.make({
         reason: result._tag === "NoRule"
           ? `Not let into ${network}: the trust rule was just removed`
           : result._tag === "Spent"
           ? `Not let into ${network}: the invite is unknown, used or ran out`
+          : result._tag === "Fenced"
+          ? `Not let into ${network}: the token is for another generation or another server of this instance`
           : `Not let into ${network}: another join of this server came at the same time; try again`,
       });
 

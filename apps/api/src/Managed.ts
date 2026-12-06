@@ -1,0 +1,592 @@
+/**
+ * Managed instances as pure state (`docs/cloud-games.md`): the `Network` object keeps one slot per name
+ * (`managed:<name>`), with its desired state, generation and what its host last saw, and applies these functions in
+ * one call each. The phase a slot is in is derived (`phase`), never stored. A managed instance is a fenced seat over
+ * the membership of `Membership.ts`, not a second one: at most one key per name and generation, bound by
+ * `Network.admit` in the transaction that admits it (`place`, `bind`).
+ */
+import { defaultStartWithin, Spec as SpecSchema } from "@minekube/network/Instances";
+import type { Assigned, Capabilities, Change, Desired, EnsureRequest, FailReason, Grant, Managed, Observed, Phase, Spec, Wake } from "@minekube/network/Instances";
+import * as LabelSelector from "@minekube/network/LabelSelector";
+import type { Instance } from "@minekube/network/Registry";
+import { Array, Effect, Order, Record, Schema } from "effect";
+import { SecureRandom } from "effect/crypto";
+import { dual } from "effect/Function";
+import type { Place } from "./Membership.ts";
+
+/** The label the registry gives the member key of a managed instance: the instance's name. */
+export const instanceLabel = "minekube.com/instance";
+
+/** How long an enrollment token is good for. */
+export const enrollFor = 15 * 60_000;
+
+/** How long a network's host may be away before its waiting instances say why (`HostLost`). */
+export const hostLostAfter = 60_000;
+
+/** The key bound to a managed instance, by the admission (`epoch`) that admitted it. */
+export interface Bound {
+  readonly id: string;
+  readonly epoch: number;
+}
+
+/** A key a change unbound, which the network takes out by `epoch`, and the generation it was bound for. */
+export interface Retired extends Bound {
+  readonly generation: number;
+  /** That generation had no volume, so the key lived and died with its instance. */
+  readonly volumeless: boolean;
+}
+
+/** An enrollment token as the network keeps it: its digest, for which generation, until when, and the key that showed it. */
+export interface Token {
+  readonly digest: string;
+  readonly generation: number;
+  readonly expiresAt: number;
+  /** The key that showed it: only that key may show it again, as a join that failed before its admission is asked again. */
+  readonly usedBy?: string;
+}
+
+/** A managed instance as the network keeps it (`managed:<name>`). */
+export interface Slot {
+  readonly name: string;
+  readonly generation: number;
+  readonly resourceVersion: number;
+  readonly spec: Spec;
+  readonly labels: LabelSelector.Labels;
+  /** `Gone` once deleted, until its host saw it gone: then the slot becomes a `Tombstone`. */
+  readonly desired: Desired | "Gone";
+  readonly wake: Wake;
+  readonly host?: string;
+  readonly member?: Bound;
+  readonly enroll?: Token;
+  readonly observed?: Observed;
+  /** Unix ms: when this generation or its last change of `desired` began, from which `startWithin` counts. */
+  readonly since: number;
+}
+
+/** What is left of a deleted instance once its host saw it gone, so the next one by its name has a later generation. */
+export interface Tombstone {
+  readonly name: string;
+  readonly gone: true;
+  readonly generation: number;
+  readonly resourceVersion: number;
+}
+
+export type Stored = Slot | Tombstone;
+
+/** A volume as the network keeps it (`volume:<name>`): where it lies, its size, and whether a key was bound with it mounted. */
+export interface VolumeRecord {
+  readonly host: string;
+  readonly sizeMiB: number;
+  readonly keyBound: boolean;
+}
+
+/** The host a network runs new instances on: its id, the network's grant to it, and what it serves, once it said so. */
+export interface Hosting {
+  readonly host: string;
+  readonly grant: Grant;
+  readonly capabilities?: Capabilities | undefined;
+}
+
+/** What the network's other instances take from its grant, and who uses its volumes. */
+export interface Usage {
+  readonly running: number;
+  readonly memoryMiB: number;
+  readonly volumeMiB: number;
+  readonly volumes: ReadonlyMap<string, VolumeRecord & { readonly usedBy?: string | undefined }>;
+}
+
+/** What a change happens at: the time, and the network's next `resourceVersion`, which a change stamps. */
+export interface At {
+  readonly now: number;
+  readonly version: number;
+}
+
+/** What a change that may start an instance or add a volume is checked against: its host, and what the others take. */
+export interface Conditions extends At {
+  /** The host the network has for instances; `undefined` when it granted none. */
+  readonly hosting: Hosting | undefined;
+  /** What the network's other instances take (`usage`, without this one). */
+  readonly usage: Usage;
+}
+
+/** A slot, not a tombstone. */
+export const live = (stored: Stored | undefined): stored is Slot => stored !== undefined && !("gone" in stored);
+
+/** A slot that is not being deleted. */
+const present = (stored: Stored | undefined): stored is Slot => live(stored) && stored.desired !== "Gone";
+
+const sameSpec = Schema.toEquivalence(SpecSchema);
+
+const sameLabels = (a: LabelSelector.Labels, b: LabelSelector.Labels) =>
+  Record.keys(a).length === Record.keys(b).length && Array.every(Record.toEntries(a), ([key, value]) => Record.has(b, key) && b[key] === value);
+
+/** The labels a managed instance's member key gets: its own, and its name as `minekube.com/instance`. */
+export const grantedLabels = (slot: Slot): LabelSelector.Labels => ({ ...slot.labels, [instanceLabel]: slot.name });
+
+/**
+ * What the network's instances other than `except` take, by their slots and the network's volumes: every instance
+ * that is to run counts, and every volume, mounted or not.
+ */
+export const usage: {
+  (volumes: Iterable<readonly [string, VolumeRecord]>, except: string | undefined): (slots: Iterable<Stored>) => Usage;
+  (slots: Iterable<Stored>, volumes: Iterable<readonly [string, VolumeRecord]>, except: string | undefined): Usage;
+} = dual(3, (slots: Iterable<Stored>, volumes: Iterable<readonly [string, VolumeRecord]>, except: string | undefined): Usage => {
+  const others = Array.filter(Array.fromIterable(slots), (stored): stored is Slot => live(stored) && stored.name !== except);
+  const running = Array.filter(others, (slot) => slot.desired === "Running");
+  const users = new Map<string, string>();
+  for (const slot of others) for (const volume of Record.values(slot.spec.volumes ?? {})) users.set(volume.name, slot.name);
+  const records = Array.fromIterable(volumes);
+  return {
+    running: running.length,
+    memoryMiB: Array.reduce(running, 0, (sum, slot) => sum + slot.spec.resources.memoryMiB),
+    volumeMiB: Array.reduce(records, 0, (sum, [, volume]) => sum + volume.sizeMiB),
+    volumes: new Map(Array.map(records, ([name, volume]) => [name, { ...volume, usedBy: users.get(name) }] as const)),
+  };
+});
+
+/** A refusal, with why. */
+export interface Refused<Tag extends string> {
+  readonly _tag: Tag;
+  readonly reason: string;
+}
+const refuse = <Tag extends string>(_tag: Tag, reason: string): Refused<Tag> => ({ _tag, reason });
+
+/** Whether the host serves `spec`, as far as it said: a host that said nothing yet fails it later (`Unsupported`). */
+export const supported: {
+  (capabilities: Capabilities | undefined): (spec: Spec) => Refused<"Unsupported"> | undefined;
+  (spec: Spec, capabilities: Capabilities | undefined): Refused<"Unsupported"> | undefined;
+} = dual(2, (spec: Spec, capabilities: Capabilities | undefined): Refused<"Unsupported"> | undefined => {
+  if (capabilities === undefined) return undefined;
+  if (!Array.contains(capabilities.versions[spec.platform] ?? [], spec.version)) {
+    return refuse("Unsupported", `No host of this network serves ${spec.platform} ${spec.version}`);
+  }
+  if (spec.class !== undefined && !Array.contains(capabilities.classes, spec.class)) return refuse("Unsupported", `No host of this network has the class ${spec.class}`);
+  return undefined;
+});
+
+/** The volumes an instance creates, as `volume:<name>` records. */
+export type NewVolumes = ReadonlyArray<readonly [string, VolumeRecord]>;
+
+/**
+ * The volumes `spec` names for the instance `name` on `host` that do not exist yet, or why it cannot have them: a
+ * volume is mounted once, by one instance at a time, keeps its size, and stays on the host that holds it.
+ */
+export const volumesFor: {
+  (name: string, host: string, usage: Usage): (spec: Spec) => Refused<"Conflict"> | { readonly _tag: "Volumes"; readonly create: NewVolumes };
+  (spec: Spec, name: string, host: string, usage: Usage): Refused<"Conflict"> | { readonly _tag: "Volumes"; readonly create: NewVolumes };
+} = dual(4, (spec: Spec, name: string, host: string, usage: Usage): Refused<"Conflict"> | { readonly _tag: "Volumes"; readonly create: NewVolumes } => {
+  const create: Array<readonly [string, VolumeRecord]> = [];
+  const seen = new Set<string>();
+  for (const volume of Record.values(spec.volumes ?? {})) {
+    if (seen.has(volume.name)) return refuse("Conflict", `The volume ${volume.name} is mounted twice`);
+    seen.add(volume.name);
+    const existing = usage.volumes.get(volume.name);
+    if (existing === undefined) {
+      create.push([volume.name, { host, sizeMiB: volume.sizeMiB, keyBound: false }]);
+      continue;
+    }
+    if (existing.usedBy !== undefined && existing.usedBy !== name) return refuse("Conflict", `The volume ${volume.name} is mounted by the instance ${existing.usedBy}`);
+    if (existing.host !== host) return refuse("Conflict", `The volume ${volume.name} lies with another host`);
+    if (existing.sizeMiB !== volume.sizeMiB) return refuse("Conflict", `The volume ${volume.name} has ${existing.sizeMiB} MiB; volumes keep their size`);
+  }
+  return { _tag: "Volumes", create };
+});
+
+/** Whether `slot`, with the volumes it creates, stays within `grant` next to what the others take (`usage`). */
+export const quota: {
+  (create: NewVolumes, usage: Usage, grant: Grant): (slot: Slot) => Refused<"OverQuota"> | undefined;
+  (slot: Slot, create: NewVolumes, usage: Usage, grant: Grant): Refused<"OverQuota"> | undefined;
+} = dual(4, (slot: Slot, create: NewVolumes, usage: Usage, grant: Grant): Refused<"OverQuota"> | undefined => {
+  if (slot.desired === "Running") {
+    if (usage.running + 1 > grant.maxRunning) return refuse("OverQuota", `This network may run ${grant.maxRunning} instances at once`);
+    const memory = usage.memoryMiB + slot.spec.resources.memoryMiB;
+    if (memory > grant.maxMemoryMiB) return refuse("OverQuota", `This network may use ${grant.maxMemoryMiB} MiB of memory at once; this would be ${memory} MiB`);
+  }
+  const volumes = usage.volumeMiB + Array.reduce(create, 0, (sum, [, volume]) => sum + volume.sizeMiB);
+  if (create.length > 0 && volumes > grant.maxVolumeMiB) return refuse("OverQuota", `This network may keep ${grant.maxVolumeMiB} MiB of volumes; this would be ${volumes} MiB`);
+  return undefined;
+});
+
+/** Players are on the instance's member. */
+const occupied = (member: Instance | undefined) => member !== undefined && member.online && member.load.players > 0;
+
+export type Ensured =
+  | { readonly _tag: "Created"; readonly slot: Slot; readonly volumes: NewVolumes }
+  | { readonly _tag: "Unchanged"; readonly slot: Slot }
+  | (Refused<"Conflict"> & { readonly current?: Slot })
+  | Refused<"OverQuota">
+  | Refused<"Unsupported">;
+
+/**
+ * Creates the instance `name`, or answers it if it has this spec. `initially`, `labels` and `wake` apply only when it
+ * creates, so a second `ensure` never stops or wakes anything. A different spec, or an instance being deleted, is a
+ * `Conflict` with the instance as it is. A create after a delete continues its generations (`before`, a tombstone).
+ */
+export const ensure: {
+  (name: string, request: EnsureRequest, conditions: Conditions): (before: Stored | undefined) => Ensured;
+  (before: Stored | undefined, name: string, request: EnsureRequest, conditions: Conditions): Ensured;
+} = dual(4, (before: Stored | undefined, name: string, request: EnsureRequest, { now, version, hosting, usage }: Conditions): Ensured => {
+  if (live(before)) {
+    if (before.desired === "Gone") return { ...refuse("Conflict", `The instance ${name} is being deleted`), current: before };
+    if (sameSpec(before.spec, request.spec)) return { _tag: "Unchanged", slot: before };
+    return { ...refuse("Conflict", `The instance ${name} has another spec; set a new one to replace it`), current: before };
+  }
+  if (hosting === undefined) return refuse("OverQuota", "No host runs instances for this network");
+  const unsupported = supported(request.spec, hosting.capabilities);
+  if (unsupported !== undefined) return unsupported;
+  const volumes = volumesFor(request.spec, name, hosting.host, usage);
+  if (volumes._tag === "Conflict") return volumes;
+  const slot: Slot = {
+    name,
+    generation: (before?.generation ?? 0) + 1,
+    resourceVersion: version,
+    spec: request.spec,
+    labels: request.labels ?? {},
+    desired: request.initially ?? "Running",
+    wake: request.wake ?? "onRoute",
+    host: hosting.host,
+    since: now,
+  };
+  const over = quota(slot, volumes.create, usage, hosting.grant);
+  if (over !== undefined) return over;
+  return { _tag: "Created", slot, volumes: volumes.create };
+});
+
+/** The member a change of `slot` unbinds, for its network to take out. */
+const retire = (slot: Slot): Retired | undefined =>
+  slot.member === undefined ? undefined : { ...slot.member, generation: slot.generation, volumeless: Record.keys(slot.spec.volumes ?? {}).length === 0 };
+
+/** `slot` without its member and token. */
+const unbound = (slot: Slot): Slot => {
+  const { member: _, enroll: __, ...rest } = slot;
+  return rest;
+};
+
+export type Updated =
+  | {
+    readonly _tag: "Set";
+    readonly slot: Slot;
+    /** Anything changed, so the network stores the slot and tells its host. */
+    readonly changed: boolean;
+    readonly retired?: Retired;
+    readonly volumes: NewVolumes;
+  }
+  | Refused<"Conflict">
+  | Refused<"Occupied">
+  | Refused<"OverQuota">
+  | Refused<"Unsupported">
+  | Refused<"NotFound">;
+
+/**
+ * Changes what `change` names. A new spec is a new generation, which unbinds the member (`retired`) and its host
+ * replaces; stopping or replacing an instance with players on its member (`member`) is `Occupied` without `force`;
+ * starting it, or a new spec, must fit the grant.
+ */
+export const set: {
+  (change: Change, member: Instance | undefined, conditions: Conditions): (stored: Stored | undefined) => Updated;
+  (stored: Stored | undefined, change: Change, member: Instance | undefined, conditions: Conditions): Updated;
+} = dual(4, (stored: Stored | undefined, change: Change, member: Instance | undefined, { now, version, hosting, usage }: Conditions): Updated => {
+  if (!present(stored)) return refuse("NotFound", "No such instance");
+  const slot = stored;
+  if (change.ifResourceVersion !== undefined && change.ifResourceVersion !== slot.resourceVersion) {
+    return refuse("Conflict", `The instance ${slot.name} is at resource version ${slot.resourceVersion}, not ${change.ifResourceVersion}`);
+  }
+  const spec = change.spec === undefined || sameSpec(change.spec, slot.spec) ? undefined : change.spec;
+  const desired = change.desired ?? slot.desired;
+  const stopping = slot.desired === "Running" && desired === "Stopped";
+  if ((stopping || spec !== undefined) && change.force !== true && occupied(member)) {
+    return refuse("Occupied", `Players are on the instance ${slot.name}; force it to ${spec === undefined ? "stop" : "replace"} it`);
+  }
+  const starting = desired === "Running" && (slot.desired !== "Running" || spec !== undefined);
+  const labels = change.labels ?? slot.labels;
+  const wake = change.wake ?? slot.wake;
+  if (spec === undefined && desired === slot.desired && sameLabels(labels, slot.labels) && wake === slot.wake) return { _tag: "Set", slot, changed: false, volumes: [] };
+  let volumes: NewVolumes = [];
+  if (spec !== undefined || starting) {
+    if (hosting === undefined || (slot.host !== undefined && slot.host !== hosting.host)) return refuse("OverQuota", "No host runs instances for this network");
+    if (spec !== undefined) {
+      const unsupported = supported(spec, hosting.capabilities);
+      if (unsupported !== undefined) return unsupported;
+      const needed = volumesFor(spec, slot.name, hosting.host, usage);
+      if (needed._tag === "Conflict") return needed;
+      volumes = needed.create;
+    }
+  }
+  const retired = spec === undefined ? undefined : retire(slot);
+  const next: Slot = {
+    ...(spec === undefined ? slot : { ...unbound(slot), spec, generation: slot.generation + 1 }),
+    labels,
+    desired,
+    wake,
+    resourceVersion: version,
+    since: spec !== undefined || desired !== slot.desired ? now : slot.since,
+  };
+  if (hosting !== undefined && (starting || volumes.length > 0)) {
+    // Only what this change adds counts: an instance running already keeps running, however the grant changed.
+    const over = quota({ ...next, desired: starting ? "Running" : "Stopped" }, volumes, usage, hosting.grant);
+    if (over !== undefined) return over;
+  }
+  return { _tag: "Set", slot: next, changed: true, volumes, ...(retired === undefined ? {} : { retired }) };
+});
+
+export type Removed =
+  | { readonly _tag: "Removed"; readonly slot: Slot; readonly changed: boolean; readonly retired?: Retired }
+  | Refused<"Conflict">
+  | Refused<"NotFound">;
+
+/**
+ * Deletes the instance: desired `Gone`, its member unbound at once (`retired`), whatever its host does. The slot
+ * stays, `Terminating`, until its host saw it gone (`observe`). `ifGeneration` deletes only that generation.
+ */
+export const remove: {
+  (ifGeneration: number | undefined, at: At): (stored: Stored | undefined) => Removed;
+  (stored: Stored | undefined, ifGeneration: number | undefined, at: At): Removed;
+} = dual(3, (stored: Stored | undefined, ifGeneration: number | undefined, at: At): Removed => {
+  if (!live(stored)) return refuse("NotFound", "No such instance");
+  if (ifGeneration !== undefined && ifGeneration !== stored.generation) {
+    return refuse("Conflict", `The instance ${stored.name} is at generation ${stored.generation}, not ${ifGeneration}`);
+  }
+  if (stored.desired === "Gone") return { _tag: "Removed", slot: stored, changed: false };
+  const retired = retire(stored);
+  return {
+    _tag: "Removed",
+    slot: { ...unbound(stored), desired: "Gone", resourceVersion: at.version, since: at.now },
+    changed: true,
+    ...(retired === undefined ? {} : { retired }),
+  };
+});
+
+export type Enrolled =
+  | { readonly _tag: "Token"; readonly slot: Slot; readonly expiresAt: number; readonly retired?: Retired }
+  | { readonly _tag: "Fenced" }
+  | { readonly _tag: "NotAssigned" };
+
+/**
+ * The host `host` asks for a token for `generation` of the instance; `digest` is the new token's. It replaces any
+ * earlier token of the slot. A slot with a member is re-keyed, as after its instance lost its key: the member is
+ * unbound (`retired`). `Fenced` for another generation, `NotAssigned` for an instance this host does not run.
+ */
+export const enroll: {
+  (generation: number, host: string, digest: string, at: At): (stored: Stored | undefined) => Enrolled;
+  (stored: Stored | undefined, generation: number, host: string, digest: string, at: At): Enrolled;
+} = dual(5, (stored: Stored | undefined, generation: number, host: string, digest: string, at: At): Enrolled => {
+  if (!present(stored) || stored.host !== host) return { _tag: "NotAssigned" };
+  if (stored.generation !== generation) return { _tag: "Fenced" };
+  const retired = retire(stored);
+  const expiresAt = at.now + enrollFor;
+  return {
+    _tag: "Token",
+    slot: { ...unbound(stored), enroll: { digest, generation, expiresAt }, ...(retired === undefined ? {} : { resourceVersion: at.version }) },
+    expiresAt,
+    ...(retired === undefined ? {} : { retired }),
+  };
+});
+
+/** The managed instance a key joins as, which `Network.admit` fences: its name, generation and token (digest). */
+export interface InstanceGrant {
+  readonly name: string;
+  readonly generation: number;
+  readonly token: string;
+}
+
+export type Enrollment =
+  | { readonly _tag: "Enrolled"; readonly slot: Slot; readonly grant: { readonly labels: LabelSelector.Labels; readonly instance: InstanceGrant } }
+  | { readonly _tag: "Unknown" };
+
+/**
+ * The key `id` shows the token whose digest is `digest`: the grant it joins with, and the slot, which remembers who
+ * showed it, so only that key may show it again. `Unknown` for a token of another instance or generation, an
+ * expired or replaced one, or one another key showed.
+ */
+export const enrollment: {
+  (digest: string, id: string, now: number): (stored: Stored | undefined) => Enrollment;
+  (stored: Stored | undefined, digest: string, id: string, now: number): Enrollment;
+} = dual(4, (stored: Stored | undefined, digest: string, id: string, now: number): Enrollment => {
+  if (!present(stored)) return { _tag: "Unknown" };
+  const token = stored.enroll;
+  if (token === undefined || token.digest !== digest || token.generation !== stored.generation || token.expiresAt <= now) return { _tag: "Unknown" };
+  if (token.usedBy !== undefined && token.usedBy !== id) return { _tag: "Unknown" };
+  return {
+    _tag: "Enrolled",
+    slot: { ...stored, enroll: { ...token, usedBy: id } },
+    grant: { labels: grantedLabels(stored), instance: { name: stored.name, generation: stored.generation, token: digest } },
+  };
+});
+
+/** What `Membership.admission` fences the key `id` by, joining as `instance`: the slot as the network has it now. */
+export const place: {
+  (instance: InstanceGrant, id: string): (stored: Stored | undefined) => Place;
+  (stored: Stored | undefined, instance: InstanceGrant, id: string): Place;
+} = dual(3, (stored: Stored | undefined, instance: InstanceGrant, id: string): Place => ({
+  id,
+  generation: instance.generation,
+  token: instance.token,
+  now: present(stored)
+    ? {
+      generation: stored.generation,
+      ...(stored.member === undefined ? {} : { member: stored.member.id }),
+      ...(stored.enroll === undefined ? {} : { token: stored.enroll.digest }),
+    }
+    : undefined,
+}));
+
+/** The slot once the network admitted `id` by `epoch` for it (after `place` let it): bound, its token spent. */
+export const bind: {
+  (id: string, epoch: number, at: At): (slot: Slot) => Slot;
+  (slot: Slot, id: string, epoch: number, at: At): Slot;
+} = dual(4, (slot: Slot, id: string, epoch: number, at: At): Slot => ({ ...unbound(slot), member: { id, epoch }, resourceVersion: at.version }));
+
+export type Observation = { readonly _tag: "Observed"; readonly stored: Stored } | { readonly _tag: "Unchanged" };
+
+/**
+ * What the host `host` saw of the instance. Only its own host's word counts, and only for the current generation. A
+ * deleted instance its host saw gone becomes a tombstone.
+ */
+export const observe: {
+  (host: string, observed: Observed, at: At): (stored: Stored | undefined) => Observation;
+  (stored: Stored | undefined, host: string, observed: Observed, at: At): Observation;
+} = dual(4, (stored: Stored | undefined, host: string, observed: Observed, at: At): Observation => {
+  if (!live(stored) || stored.host !== host || observed.generation !== stored.generation) return { _tag: "Unchanged" };
+  if (stored.desired === "Gone" && observed.state === "Gone") {
+    return { _tag: "Observed", stored: { name: stored.name, gone: true, generation: stored.generation, resourceVersion: at.version } };
+  }
+  const before = stored.observed;
+  if (before !== undefined && before.generation === observed.generation && before.state === observed.state && before.reason === observed.reason) return { _tag: "Unchanged" };
+  return { _tag: "Observed", stored: { ...stored, observed, resourceVersion: at.version } };
+});
+
+/**
+ * Whether the network may forget a key it retired (`left:<id>`, and its pointer in the directory): a key of an
+ * instance without volume, whose host saw that generation gone or moved past it, so its token is spent and no
+ * instance holds the key any more.
+ */
+export const forgettable: {
+  (retired: Retired): (stored: Stored | undefined) => boolean;
+  (stored: Stored | undefined, retired: Retired): boolean;
+} = dual(2, (stored: Stored | undefined, retired: Retired): boolean => {
+  if (!retired.volumeless) return false;
+  if (stored === undefined) return true;
+  if (!live(stored)) return stored.generation >= retired.generation;
+  const observed = stored.observed;
+  return observed !== undefined && (observed.generation > retired.generation || (observed.generation === retired.generation && observed.state === "Gone"));
+});
+
+/** The member as the network has it, its bundles and how its host is, for `phase`. */
+export interface Seen {
+  readonly member: Instance | undefined;
+  /** The digests of the bundles the member runs, as it reported them. */
+  readonly bundles: ReadonlyArray<string> | undefined;
+  /** The digests of the bundles the member should run, by its labels. */
+  readonly desired: ReadonlyArray<string>;
+  /** The host's socket: whether it is open, and since when it is open or closed. Never seen: `undefined`. */
+  readonly host: { readonly connected: boolean; readonly since: number } | undefined;
+}
+
+const sameDigests = (reported: ReadonlyArray<string> | undefined, desired: ReadonlyArray<string>) =>
+  reported === undefined
+    ? desired.length === 0
+    : Array.dedupe(reported).length === Array.dedupe(desired).length && Array.every(desired, (digest) => Array.contains(reported, digest));
+
+/** A phase, with why for `Failed` (and `Pending` while its host is away). */
+export interface Phased {
+  readonly phase: Phase;
+  readonly reason?: FailReason;
+}
+
+/**
+ * Where the instance is, from its desired state, what its host saw of this generation and its member. `Ready` is a
+ * member online, ready to take players and running the bundles it should. `Failed` stays until a new spec or a
+ * delete: it never changes the desired state.
+ */
+export const phase: {
+  (seen: Seen, now: number): (slot: Slot) => Phased;
+  (slot: Slot, seen: Seen, now: number): Phased;
+} = dual(3, (slot: Slot, seen: Seen, now: number): Phased => {
+  const observed = slot.observed?.generation === slot.generation ? slot.observed : undefined;
+  if (slot.desired === "Gone") return { phase: "Terminating" };
+  if (observed?.state === "Failed") return { phase: "Failed", ...(observed.reason === undefined ? {} : { reason: observed.reason }) };
+  const member = seen.member;
+  const online = member?.online === true;
+  if (slot.desired === "Stopped") return { phase: !online && observed?.state === "Stopped" ? "Stopped" : "Stopping" };
+  if (online && member.load.ready && sameDigests(seen.bundles, seen.desired)) return { phase: "Ready" };
+  if (now - slot.since > (slot.spec.startWithin ?? defaultStartWithin) * 1000) return { phase: "Failed", reason: "NeverJoined" };
+  if (online) return { phase: "Joined" };
+  if (seen.host !== undefined && !seen.host.connected && now - seen.host.since >= hostLostAfter) return { phase: "Pending", reason: "HostLost" };
+  return { phase: observed?.state === "Starting" || observed?.state === "Running" ? "Starting" : "Pending" };
+});
+
+/** The instance as the API shows it, in its phase, with its member. */
+export const view: {
+  (phased: Phased, member: Instance | undefined): (slot: Slot) => Managed;
+  (slot: Slot, phased: Phased, member: Instance | undefined): Managed;
+} = dual(3, (slot: Slot, phased: Phased, member: Instance | undefined): Managed => ({
+  _tag: "Managed",
+  name: slot.name,
+  generation: slot.generation,
+  resourceVersion: slot.resourceVersion,
+  spec: slot.spec,
+  labels: slot.labels,
+  // A deleted one shows stopped while it terminates: its phase says the rest.
+  desired: slot.desired === "Gone" ? "Stopped" : slot.desired,
+  wake: slot.wake,
+  phase: phased.phase,
+  ...(phased.reason === undefined ? {} : { reason: phased.reason }),
+  ...(slot.host === undefined ? {} : { host: slot.host }),
+  ...(member === undefined ? {} : { member }),
+}));
+
+/** The instance as its host gets it: without its input and kind, and whether it needs a token to start. */
+export const assigned = (slot: Slot): Assigned => {
+  const { definition: _, input: __, ...spec } = slot.spec;
+  return { name: slot.name, generation: slot.generation, spec, desired: slot.desired, enroll: slot.desired !== "Gone" && slot.member === undefined };
+};
+
+/**
+ * Where a login routed by `selector` goes, among the network's online members and its managed instances (with their
+ * phases): `coming` when a matching instance is to run and not ready yet, so the relay holds the player; else `wake`,
+ * the first stopped one by name that wakes on route, unless an online member takes the player already.
+ */
+export const routeWake: {
+  (members: ReadonlyArray<Instance>, selector: LabelSelector.LabelSelector): (slots: ReadonlyArray<{ readonly slot: Slot; readonly phase: Phase }>) => { readonly coming: boolean; readonly wake: Slot | undefined };
+  (slots: ReadonlyArray<{ readonly slot: Slot; readonly phase: Phase }>, members: ReadonlyArray<Instance>, selector: LabelSelector.LabelSelector): { readonly coming: boolean; readonly wake: Slot | undefined };
+} = dual(3, (
+  slots: ReadonlyArray<{ readonly slot: Slot; readonly phase: Phase }>,
+  members: ReadonlyArray<Instance>,
+  selector: LabelSelector.LabelSelector,
+): { readonly coming: boolean; readonly wake: Slot | undefined } => {
+  const picks = LabelSelector.matches(selector);
+  if (Array.some(members, (member) => member.online && picks(member.labels))) return { coming: false, wake: undefined };
+  const matching = Array.filter(slots, ({ slot }) => slot.desired !== "Gone" && picks(grantedLabels(slot)));
+  if (Array.some(matching, ({ slot, phase }) => slot.desired === "Running" && phase !== "Failed")) return { coming: true, wake: undefined };
+  const sleeping = Array.sort(
+    Array.filter(Array.map(matching, ({ slot }) => slot), (slot) => slot.desired === "Stopped" && slot.wake === "onRoute"),
+    Order.mapInput(Order.String, (slot: Slot) => slot.name),
+  );
+  return { coming: false, wake: sleeping[0] };
+});
+
+/** An enrollment token starts with this, so a join tells it from an invite. */
+export const tokenPrefix = "mke_";
+
+const base32Alphabet = "abcdefghijklmnopqrstuvwxyz234567";
+
+/** RFC 4648 base32, lowercase and without padding: safe in a file name, a Kubernetes Secret and a URL. */
+export const base32 = (bytes: Uint8Array) => {
+  let out = "";
+  let buffer = 0;
+  let bits = 0;
+  for (const byte of bytes) {
+    // At most 12 bits are pending: 4 left over and the new byte.
+    buffer = ((buffer << 8) | byte) & 0xfff;
+    bits += 8;
+    while (bits >= 5) {
+      out += base32Alphabet[(buffer >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) out += base32Alphabet[(buffer << (5 - bits)) & 31];
+  return out;
+};
+
+/** A new enrollment token: `mke_` and 32 random bytes. The network keeps only its digest. */
+export const newToken = Effect.map(Effect.flatMap(SecureRandom.SecureRandom, (random) => random.randomBytes(32)), (bytes) => `${tokenPrefix}${base32(bytes)}`);

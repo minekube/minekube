@@ -1,6 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { Array, Effect, References } from "effect";
+import type { Grant, Spec } from "@minekube/network/Instances";
+import { Array, Effect, Order, References, String } from "effect";
 import * as Joins from "../src/Joins.ts";
+import * as Managed from "../src/Managed.ts";
 import * as Membership from "../src/Membership.ts";
 
 /** A die that is the same for a seed: interleavings and failures that repeat. */
@@ -21,35 +23,68 @@ class Crash {
   readonly _tag = "Crash";
 }
 
+/** The host that runs the managed instances of the tests. */
+const host = "host";
+const spec: Spec = { platform: "paper", version: "26.3", resources: { memoryMiB: 1024 } };
+const grant: Grant = { maxRunning: 10, maxMemoryMiB: 65_536, maxVolumeMiB: 0 };
+
 /**
- * The Directory and the Networks of one key, `server`, as their records in memory, with the steps the Worker calls.
- * Each step yields a few times first, as a call to another object does, and fails with `Crash` as often as `crashes`
- * says (in percent), as a Worker that dies there. The invariants are checked at every step: at most one network
- * counts the key as a member; an invite admits it at most once; a network that took it out (`remove`, `distrust`)
- * admits it again only by a new invite or a trust rule.
+ * The Directory and the Networks, as their records in memory, with the steps the Worker calls, for the key `server`
+ * unless a flow names another. Each step yields a few times first, as a call to another object does, and fails with
+ * `Crash` as often as `crashes` says (in percent), as a Worker that dies there. The invariants are checked at every
+ * step: at most one network counts a key as a member; an invite admits a key at most once; a network that took a key
+ * out (`remove`, `distrust`) admits it again only by a new invite or a trust rule; a managed instance has at most one
+ * member key, of its current generation, and it is the one its slot names.
  */
 const world = (seed: number) => {
   const roll = dice(seed);
   let crashes = 0;
-  /** Invites a network admitted the key by. */
+  /** Invites a network admitted a key by. */
   const admittedBy = new Set<string>();
-  /** Networks that took the key out, since which they admitted it by no new invite or trust rule, and when. */
+  /** Networks that took a key out (`<network> <id>`), since which they admitted it by no new invite or trust rule, and when. */
   const out = new Set<string>();
   const outAt = new Map<string, number>();
-  let pointer = Membership.nowhere;
+  const pointers = new Map<string, Membership.Pointer>();
+  /** Seats by `<network> <id>`. */
   const seats = new Map<string, Membership.Seat>();
   const rules = new Set<string>();
   const invites = new Map<string, Membership.Invite>();
   /** Invites by the times they were made, which `remove` compares to admit a key only by a newer one. */
   const made = new Map<string, number>();
   let clock = 0;
-  /** A channel the directory holds, by the admission it was located with: sent on by `admitted`. */
-  let parked = false;
+  /** Keys whose channel the directory holds, by the admission it was located with: sent on by `admitted`. */
+  const parked = new Set<string>();
+  /** Managed instances by `<network> <name>`. */
+  const slots = new Map<string, Managed.Stored>();
+  /** The managed instance each key was last admitted as, and for which generation. */
+  const boundAs = new Map<string, { readonly network: string; readonly name: string; readonly generation: number }>();
   const violations: Array<string> = [];
-  const seatOf = (network: string) => seats.get(network) ?? { left: 0 };
-  const members = () => Array.map(Array.filter([...seats], ([, seat]) => seat.member !== undefined), ([network]) => network);
+  const keys = new Set<string>(["server"]);
+  const pointerOf = (id: string) => pointers.get(id) ?? Membership.nowhere;
+  const seatOf = (network: string, id: string) => seats.get(`${network} ${id}`) ?? { left: 0 };
+  /** Sets a seat; a key that is no member any more is no instance's member either. */
+  const setSeat = (network: string, id: string, seat: Membership.Seat) => {
+    seats.set(`${network} ${id}`, seat);
+    if (seat.member !== undefined) return;
+    for (const [at, slot] of slots) {
+      if (String.startsWith(at, `${network} `) && Managed.live(slot) && slot.member?.id === id) {
+        const { member: _, ...rest } = slot;
+        slots.set(at, rest);
+      }
+    }
+  };
+  const members = (id: string) => Array.map(Array.filter([...seats], ([at, seat]) => String.endsWith(at, ` ${id}`) && seat.member !== undefined), ([at]) => String.split(at, " ")[0] ?? "");
   const check = (where: string) => {
-    if (members().length > 1) violations.push(`${where}: a member of ${Array.join(members(), " and ")}`);
+    for (const id of keys) if (members(id).length > 1) violations.push(`${where}: ${id} a member of ${Array.join(members(id), " and ")}`);
+    for (const [at, slot] of slots) {
+      if (!Managed.live(slot)) continue;
+      const [network, name = ""] = String.split(at, " ");
+      const holders = Array.filter([...keys], (id) => seatOf(network, id).member !== undefined && boundAs.get(id)?.network === network && boundAs.get(id)?.name === name);
+      if (holders.length > 1) violations.push(`${where}: ${at} held by ${Array.join(holders, " and ")}`);
+      for (const id of holders) if (boundAs.get(id)?.generation !== slot.generation) violations.push(`${where}: ${id} a member as ${at} of an earlier generation`);
+      const named = slot.member;
+      if (named !== undefined && seatOf(network, named.id).member?.epoch !== named.epoch) violations.push(`${where}: ${at} names ${named.id}, no member by ${named.epoch}`);
+    }
   };
   const step = <A>(where: string, apply: () => A) =>
     Effect.gen(function* () {
@@ -65,61 +100,69 @@ const world = (seed: number) => {
   };
 
   const directory: Joins.Directory<Crash, never> = {
-    locate: () => step("locate", () => pointer),
-    begin: (_, network, invite) =>
+    locate: (id) => step("locate", () => pointerOf(id)),
+    begin: (id, network, invite) =>
       step("begin", () => {
-        const begun = Membership.begin(pointer, network, invite);
-        pointer = begun.pointer;
+        const begun = Membership.begin(pointerOf(id), network, invite);
+        pointers.set(id, begun.pointer);
         useUp(begun.usedUp);
         return begun;
       }),
-    rebase: (_, network, epoch, floor) =>
+    rebase: (id, network, epoch, floor) =>
       step("rebase", () => {
-        const rebased = Membership.rebase(pointer, network, epoch, floor);
-        if (rebased !== undefined) pointer = rebased;
+        const rebased = Membership.rebase(pointerOf(id), network, epoch, floor);
+        if (rebased !== undefined) pointers.set(id, rebased);
         return rebased?.epoch;
       }),
-    admitted: (_, network, epoch) =>
+    admitted: (id, network, epoch) =>
       step("admitted", () => {
-        const done = Membership.admitted(pointer, network, epoch);
+        const done = Membership.admitted(pointerOf(id), network, epoch);
         if (done === undefined) return false;
-        pointer = done.pointer;
+        pointers.set(id, done.pointer);
         useUp(done.usedUp);
-        parked = false;
+        parked.delete(id);
         return true;
       }),
-    drop: (_, network, epoch) =>
+    drop: (id, network, epoch) =>
       step("drop", () => {
-        const dropped = Membership.drop(pointer, network, epoch);
-        if (dropped === undefined) return pointer.leaving;
-        pointer = dropped.pointer;
+        const dropped = Membership.drop(pointerOf(id), network, epoch);
+        if (dropped === undefined) return pointerOf(id).leaving;
+        pointers.set(id, dropped.pointer);
         useUp(dropped.usedUp);
-        return pointer.leaving;
+        return dropped.pointer.leaving;
       }),
-    left: (_, network, epoch) => step("left", () => void (pointer = Membership.left(pointer, network, epoch))),
+    left: (id, network, epoch) => step("left", () => void pointers.set(id, Membership.left(pointerOf(id), network, epoch))),
   };
 
   const network = (name: string): Joins.Network<Crash, never> => ({
-    admit: (_, grant, epoch) =>
+    admit: (id, grant, epoch) =>
       step(`admit ${name}`, () => {
-        const seat = seatOf(name);
+        const seat = seatOf(name, id);
         const rule = grant.rule === undefined ? undefined : `${grant.rule.issuer} ${grant.rule.subject}`;
         const invite = grant.invite;
-        const admission = Membership.admission(seat, { epoch, invite, ruleGone: rule !== undefined && !rules.has(`${name} ${rule}`) });
+        const slotAt = grant.instance === undefined ? undefined : `${name} ${grant.instance.name}`;
+        const slot = slotAt === undefined ? undefined : slots.get(slotAt);
+        const instance = grant.instance === undefined ? undefined : Managed.place(slot, grant.instance, id);
+        const admission = Membership.admission(seat, { epoch, invite, ruleGone: rule !== undefined && !rules.has(`${name} ${rule}`), instance });
         if (admission._tag !== "Admitted") return admission;
         if (seat.member === undefined && invite !== undefined) {
           if (admittedBy.has(invite)) violations.push(`admit ${name}: by ${invite} again`);
           admittedBy.add(invite);
         }
-        if (seat.member === undefined && out.has(name)) {
-          if (rule === undefined && (invite === undefined || (made.get(invite) ?? 0) < (outAt.get(name) ?? 0))) violations.push(`admit ${name}: taken out, in again by nothing new`);
-          out.delete(name);
+        if (seat.member === undefined && out.has(`${name} ${id}`)) {
+          if (rule === undefined && (invite === undefined || (made.get(invite) ?? 0) < (outAt.get(`${name} ${id}`) ?? 0))) violations.push(`admit ${name}: taken out, in again by nothing new`);
+          out.delete(`${name} ${id}`);
         }
-        seats.set(name, { ...seat, member: { epoch, labels: grant.labels, ...(rule === undefined ? {} : { rule }), ...(invite === undefined ? {} : { invite }) } });
+        setSeat(name, id, { ...seat, member: { epoch, labels: grant.labels, ...(rule === undefined ? {} : { rule }), ...(invite === undefined ? {} : { invite }) } });
+        // The same transaction binds the key to the instance it enrolled for, and spends the token.
+        if (slotAt !== undefined && grant.instance !== undefined && Managed.live(slot)) {
+          slots.set(slotAt, Managed.bind(slot, id, epoch, { now: ++clock, version: clock }));
+          boundAs.set(id, { network: name, name: grant.instance.name, generation: grant.instance.generation });
+        }
         return admission;
       }),
-    leave: (_, epoch) => step(`leave ${name}`, () => void seats.set(name, Membership.leave(seatOf(name), epoch))),
-    standing: (_, epoch) => step(`standing ${name}`, () => Membership.standing(seatOf(name), epoch)),
+    leave: (id, epoch) => step(`leave ${name}`, () => setSeat(name, id, Membership.leave(seatOf(name, id), epoch))),
+    standing: (id, epoch) => step(`standing ${name}`, () => Membership.standing(seatOf(name, id), epoch)),
   });
 
   const joins = Joins.make({ directory: () => directory, network });
@@ -131,49 +174,50 @@ const world = (seed: number) => {
   };
 
   /** A join with an invite, as the Worker's join route does: where the key is first, then the invite, then `enter`. */
-  const joinWithInvite = (network: string, digest: string) =>
+  const joinWithInvite = (network: string, digest: string, id = "server") =>
     Effect.gen(function* () {
-      const { quiet } = yield* joins.ahead("server", network);
+      keys.add(id);
+      const { quiet } = yield* joins.ahead(id, network);
       const shown = yield* step("useInvite", () => {
         const stored = invites.get(digest);
-        if (stored === undefined || !Membership.usable(stored, "server", network, 0)) return false;
-        invites.set(digest, { ...stored, usedBy: "server" });
+        if (stored === undefined || !Membership.usable(stored, id, network, 0)) return false;
+        invites.set(digest, { ...stored, usedBy: id });
         return true;
       });
       if (!shown) return quiet ? { _tag: "Entered" as const } : { _tag: "Refused" as const };
-      return yield* joins.enter("server", network, { labels: {}, invite: digest });
+      return yield* joins.enter(id, network, { labels: {}, invite: digest });
     });
 
   /** The network takes the key out: from now on, it admits it only by a new invite or trust rule. */
-  const takeOut = (name: string, seat: Membership.Seat) => {
-    seats.set(name, Membership.leave(seat, Membership.floor(seat)));
-    out.add(name);
-    outAt.set(name, ++clock);
+  const takeOut = (name: string, id: string, seat: Membership.Seat) => {
+    setSeat(name, id, Membership.leave(seat, Membership.floor(seat)));
+    out.add(`${name} ${id}`);
+    outAt.set(`${name} ${id}`, ++clock);
   };
 
   /** The owner removes the key from `name`, as `mk instances remove`. */
-  const remove = (name: string) =>
+  const remove = (name: string, id = "server") =>
     Effect.gen(function* () {
       const member = yield* step(`remove ${name}`, () => {
-        const seat = seatOf(name);
+        const seat = seatOf(name, id);
         if (seat.member === undefined) return undefined;
-        takeOut(name, seat);
+        takeOut(name, id, seat);
         return seat.member.epoch;
       });
-      if (member !== undefined) yield* joins.release("server", name, member);
+      if (member !== undefined) yield* joins.release(id, name, member);
     });
 
   /** The trust rule for `subject` in `name` goes, and the keys it let in with it, as `mk trust remove`. */
-  const distrust = (name: string, subject: string) =>
+  const distrust = (name: string, subject: string, id = "server") =>
     Effect.gen(function* () {
       const evicted = yield* step(`untrust ${name}`, () => {
         rules.delete(`${name} issuer ${subject}`);
-        const seat = seatOf(name);
+        const seat = seatOf(name, id);
         if (seat.member?.rule !== `issuer ${subject}`) return undefined;
-        takeOut(name, seat);
+        takeOut(name, id, seat);
         return seat.member.epoch;
       });
-      if (evicted !== undefined) yield* joins.release("server", name, evicted);
+      if (evicted !== undefined) yield* joins.release(id, name, evicted);
     });
 
   /**
@@ -182,40 +226,128 @@ const world = (seed: number) => {
    * holds it while its admission is pending, or the network let it go and the directory follows. Answers where the
    * channel ends up.
    */
-  const connect = Effect.gen(function* () {
-    const located = yield* step("locate", () => pointer);
-    yield* joins.settled("server", located.leaving);
-    if (located.network !== undefined) {
-      const standing = yield* step(`fetch ${located.network}`, () => Membership.standing(seatOf(located.network ?? ""), located.epoch));
-      if (standing === "member") {
-        yield* joins.confirm("server", located);
-        return located.network;
+  const connect = (id = "server") =>
+    Effect.gen(function* () {
+      const located = yield* step("locate", () => pointerOf(id));
+      yield* joins.settled(id, located.leaving);
+      if (located.network !== undefined) {
+        const standing = yield* step(`fetch ${located.network}`, () => Membership.standing(seatOf(located.network ?? "", id), located.epoch));
+        if (standing === "member") {
+          yield* joins.confirm(id, located);
+          return located.network;
+        }
+        if (standing === "gone") yield* joins.release(id, located.network, located.epoch);
       }
-      if (standing === "gone") yield* joins.release("server", located.network, located.epoch);
-    }
-    return yield* step("directory fetch", () => {
-      if (!Membership.waits(pointer, located.epoch)) return "again";
-      parked = true;
-      return "waits";
+      return yield* step("directory fetch", () => {
+        if (!Membership.waits(pointerOf(id), located.epoch)) return "again";
+        parked.add(id);
+        return "waits";
+      });
     });
-  });
 
-  const state = () => ({ pointer, parked, admittedBy, members: members(), violations });
+  /** The managed instance `name` of `network`, as `ensure` creates it, running on `host`. */
+  const ensure = (network: string, name: string) => {
+    const ensured = Managed.ensure(slots.get(`${network} ${name}`), name, { spec }, { now: ++clock, version: clock, hosting: { host, grant }, usage: Managed.usage([], [], undefined) });
+    if (ensured._tag === "Created") slots.set(`${network} ${name}`, ensured.slot);
+  };
+
+  /** Takes out a key a change of a managed instance unbound, in the network's step that changed it. */
+  const retireIn = (network: string, retired: Managed.Retired | undefined) => {
+    if (retired !== undefined) setSeat(network, retired.id, Membership.leave(seatOf(network, retired.id), retired.epoch));
+    return retired;
+  };
+
+  /** The directory lets go of a key the network unbound, as the Worker does after the network's step. */
+  const released = (network: string, retired: Managed.Retired | undefined) => (retired === undefined ? Effect.void : joins.release(retired.id, network, retired.epoch));
+
+  /**
+   * The host asks for a token for the instance's current generation (`Network.enroll`), which re-keys a slot with a
+   * member: the network takes the old key out, then the Worker has the directory let it go. Answers the token.
+   */
+  const enroll = (network: string, name: string) =>
+    Effect.gen(function* () {
+      const token = `token-${++clock}`;
+      const retired = yield* step(`enroll ${name}`, () => {
+        const slot = slots.get(`${network} ${name}`);
+        const enrolled = Managed.enroll(slot, Managed.live(slot) ? slot.generation : 0, host, token, { now: clock, version: ++clock });
+        if (enrolled._tag !== "Token") return undefined;
+        slots.set(`${network} ${name}`, enrolled.slot);
+        return retireIn(network, enrolled.retired);
+      });
+      yield* released(network, retired);
+      return token;
+    });
+
+  /** The owner replaces the instance with a new spec (`set`), a new generation, which unbinds its key. */
+  const replace = (network: string, name: string) =>
+    Effect.gen(function* () {
+      const retired = yield* step(`replace ${name}`, () => {
+        const slot = slots.get(`${network} ${name}`);
+        const current = Managed.live(slot) ? slot.spec.resources.memoryMiB : 0;
+        const set = Managed.set(slot, { spec: { ...spec, resources: { memoryMiB: current + 256 } }, force: true }, undefined, {
+          now: ++clock,
+          version: clock,
+          hosting: { host, grant },
+          usage: Managed.usage([], [], undefined),
+        });
+        if (set._tag !== "Set") return undefined;
+        slots.set(`${network} ${name}`, set.slot);
+        return retireIn(network, set.retired);
+      });
+      yield* released(network, retired);
+    });
+
+  /** The owner deletes the instance, which unbinds its key at once. */
+  const destroy = (network: string, name: string) =>
+    Effect.gen(function* () {
+      const retired = yield* step(`delete ${name}`, () => {
+        const removed = Managed.remove(slots.get(`${network} ${name}`), undefined, { now: ++clock, version: clock });
+        if (removed._tag !== "Removed") return undefined;
+        slots.set(`${network} ${name}`, removed.slot);
+        return retireIn(network, removed.retired);
+      });
+      yield* released(network, retired);
+    });
+
+  /**
+   * A join with an enrollment token, as the Worker's join route does for `mke_` tokens: where the key is first, then
+   * the token (`Network.enrollment`), then `enter` with the grant it gives.
+   */
+  const joinWithToken = (network: string, name: string, token: string, id: string) =>
+    Effect.gen(function* () {
+      keys.add(id);
+      const { quiet } = yield* joins.ahead(id, network);
+      const enrolled = yield* step(`enrollment ${name}`, () => {
+        const shown = Managed.enrollment(slots.get(`${network} ${name}`), token, id, 0);
+        if (shown._tag === "Enrolled") slots.set(`${network} ${name}`, shown.slot);
+        return shown;
+      });
+      if (enrolled._tag === "Unknown") return quiet ? { _tag: "Entered" as const } : { _tag: "Refused" as const };
+      return yield* joins.enter(id, network, enrolled.grant);
+    });
+
+  const state = (id = "server") => ({ pointer: pointerOf(id), parked: parked.has(id), admittedBy, members: members(id), violations });
   return {
     invite,
     joinWithInvite,
     remove,
     distrust,
     connect,
+    ensure,
+    enroll,
+    replace,
+    destroy,
+    joinWithToken,
     joins,
     rules,
     invites,
     seats,
+    slots,
     state,
     /** Steps fail this often from now on, in percent. */
     crashing: (percent: number) => void (crashes = percent),
     /** The directory lost its records. */
-    forget: () => void (pointer = Membership.nowhere),
+    forget: () => pointers.clear(),
   };
 };
 
@@ -233,10 +365,10 @@ const member = (w: World, network: string, digest: string) =>
  * Connects until the channel is with a network or waits in the directory, with nothing failing, as the key's next
  * connection repairs what failed steps left.
  */
-const repaired = (w: World) =>
+const repaired = (w: World, id = "server") =>
   Effect.gen(function* () {
     for (let i = 0; i < 4; i++) {
-      const where = yield* w.connect;
+      const where = yield* w.connect(id);
       if (where !== "again") return where;
     }
     return "again";
@@ -252,8 +384,8 @@ const run = <A>(effect: Effect.Effect<A, Crash>) =>
 const together = (flows: ReadonlyArray<Effect.Effect<unknown, Crash>>) => Effect.all(Array.map(flows, (flow) => Effect.exit(flow)), { concurrency: "unbounded" });
 
 /** After a repair, the key is a member only of the network its pointer names, and has no network left to leave. */
-const consistent = (w: World, seed: number) => {
-  const { pointer, members, violations } = w.state();
+const consistent = (w: World, seed: number, id = "server") => {
+  const { pointer, members, violations } = w.state(id);
   expect(`${seed}: ${Array.join(violations, "; ")}`).toBe(`${seed}: `);
   for (const network of members) expect(`${seed}: member of ${network}, pointer at ${pointer.network ?? "none"}`).toBe(`${seed}: member of ${network}, pointer at ${network}`);
   expect(`${seed}: leaving ${pointer.leaving.length}`).toBe(`${seed}: leaving 0`);
@@ -274,7 +406,7 @@ describe("joins", () => {
           w.remove("alpha"),
           w.remove("gamma"),
           w.distrust("beta", "racer"),
-          w.connect,
+          w.connect(),
         ]);
         w.crashing(0);
         yield* repaired(w);
@@ -289,7 +421,7 @@ describe("joins", () => {
         w.invite("alpha", "to-alpha");
         w.invite("beta", "to-beta");
         w.crashing(seed % 2 === 0 ? 0 : 15);
-        yield* together([w.joinWithInvite("alpha", "to-alpha"), w.joinWithInvite("beta", "to-beta"), w.connect]);
+        yield* together([w.joinWithInvite("alpha", "to-alpha"), w.joinWithInvite("beta", "to-beta"), w.connect()]);
         w.crashing(0);
         // A member's connection tells the directory its network admitted it, if a failed join did not.
         if ((yield* repaired(w)) !== "waits") {
@@ -314,7 +446,7 @@ describe("joins", () => {
         w.crashing(seed % 4 === 0 ? 0 : 30);
         yield* Effect.exit(w.joinWithInvite("alpha", "to-alpha"));
         yield* together([w.remove("alpha"), w.joinWithInvite("alpha", "to-alpha")]);
-        yield* together([w.joinWithInvite("alpha", "to-alpha"), w.connect]);
+        yield* together([w.joinWithInvite("alpha", "to-alpha"), w.connect()]);
         w.crashing(0);
         yield* w.joinWithInvite("alpha", "to-alpha");
         yield* repaired(w);
@@ -332,7 +464,7 @@ describe("joins", () => {
         const w = world(seed);
         yield* member(w, "alpha", "first");
         w.invite("beta", "to-beta");
-        const [joined] = yield* Effect.all([w.joinWithInvite("beta", "to-beta"), w.connect, w.connect, w.connect], { concurrency: "unbounded" });
+        const [joined] = yield* Effect.all([w.joinWithInvite("beta", "to-beta"), w.connect(), w.connect(), w.connect()], { concurrency: "unbounded" });
         expect(`${seed}: ${joined._tag}`).toBe(`${seed}: Entered`);
         const where = yield* repaired(w);
         expect(`${seed}: ${where}`).toBe(`${seed}: beta`);
@@ -360,7 +492,7 @@ describe("joins", () => {
       for (const seed of seeds) {
         const w = world(seed);
         w.invite("alpha", "to-alpha");
-        const [, where] = yield* Effect.all([w.joinWithInvite("alpha", "to-alpha"), w.connect], { concurrency: "unbounded" });
+        const [, where] = yield* Effect.all([w.joinWithInvite("alpha", "to-alpha"), w.connect()], { concurrency: "unbounded" });
         const { parked, pointer } = w.state();
         expect(`${seed}: ${where} ${parked && pointer.admitted === true ? "waits though admitted" : "ok"}`).toBe(`${seed}: ${where} ok`);
       }
@@ -379,5 +511,131 @@ describe("joins", () => {
       // The network let the key go by 1 and admitted it by 2: the directory, back at 1, goes past it.
       expect(w.state().pointer.epoch).toBe(3);
       consistent(w, 1);
+    })));
+});
+
+describe("enrollments", () => {
+  /** Whether `id` is a member of `network`. */
+  const memberOf = (w: World, network: string, id: string) => Array.contains(w.state(id).members, network);
+  const slot = (w: World) => {
+    const stored = w.slots.get("alpha round");
+    return Managed.live(stored) ? stored : undefined;
+  };
+
+  it("let at most one key in as an instance, of its current generation, whatever interleaves or fails", () =>
+    run(Effect.gen(function* () {
+      for (const seed of seeds) {
+        const w = world(seed);
+        w.ensure("alpha", "round");
+        const first = yield* w.enroll("alpha", "round");
+        w.crashing(seed % 3 === 0 ? 0 : 15);
+        yield* together([
+          w.joinWithToken("alpha", "round", first, "k1"),
+          w.joinWithToken("alpha", "round", first, "k2"),
+          // The host re-keys, as after its instance lost its key, and a new key shows the new token.
+          Effect.flatMap(w.enroll("alpha", "round"), (second) => w.joinWithToken("alpha", "round", second, "k3")),
+          seed % 2 === 0 ? w.replace("alpha", "round") : Effect.void,
+          w.connect("k1"),
+          w.connect("k2"),
+        ]);
+        w.crashing(0);
+        for (const id of ["k1", "k2", "k3"]) {
+          yield* repaired(w, id);
+          consistent(w, seed, id);
+        }
+        const inside = Array.filter(["k1", "k2", "k3"], (id) => memberOf(w, "alpha", id));
+        expect(`${seed}: ${inside.length <= 1}`).toBe(`${seed}: true`);
+        // The instance names its one member, if it has one.
+        expect(`${seed}: ${slot(w)?.member === undefined ? "none" : "bound"}`).toBe(`${seed}: ${inside.length === 0 ? "none" : "bound"}`);
+      }
+    })));
+
+  it("let exactly one of two keys racing with one token in", () =>
+    run(Effect.gen(function* () {
+      for (const seed of seeds) {
+        const w = world(seed);
+        w.ensure("alpha", "round");
+        const token = yield* w.enroll("alpha", "round");
+        const joined = yield* Effect.all([w.joinWithToken("alpha", "round", token, "k1"), w.joinWithToken("alpha", "round", token, "k2")], { concurrency: "unbounded" });
+        expect(`${seed}: ${Array.join(Array.sort(Array.map(joined, (result) => result._tag), Order.String), " ")}`).toBe(`${seed}: Entered Refused`);
+        const inside = Array.filter(["k1", "k2"], (id) => memberOf(w, "alpha", id));
+        expect(`${seed}: ${inside.length} ${slot(w)?.member?.id === inside[0]}`).toBe(`${seed}: 1 true`);
+        for (const id of ["k1", "k2"]) {
+          yield* repaired(w, id);
+          consistent(w, seed, id);
+        }
+      }
+    })));
+
+  it("let only the key with the new token in once the host re-keyed the instance", () =>
+    run(Effect.gen(function* () {
+      for (const seed of seeds) {
+        const w = world(seed);
+        w.ensure("alpha", "round");
+        const first = yield* w.enroll("alpha", "round");
+        const [, second] = yield* Effect.all([
+          w.joinWithToken("alpha", "round", first, "k1"),
+          Effect.flatMap(w.enroll("alpha", "round"), (token) => w.joinWithToken("alpha", "round", token, "k2")),
+        ], { concurrency: "unbounded" });
+        expect(`${seed}: ${second._tag}`).toBe(`${seed}: Entered`);
+        for (const id of ["k1", "k2"]) yield* repaired(w, id);
+        expect(`${seed}: ${memberOf(w, "alpha", "k1")} ${memberOf(w, "alpha", "k2")} ${slot(w)?.member?.id}`).toBe(`${seed}: false true k2`);
+        consistent(w, seed, "k1");
+        consistent(w, seed, "k2");
+      }
+    })));
+
+  it("fence a key enrolled for an earlier generation", () =>
+    run(Effect.gen(function* () {
+      const w = world(1);
+      w.ensure("alpha", "round");
+      const token = yield* w.enroll("alpha", "round");
+      // The key showed its token, then the instance was replaced before the network admitted it.
+      const shown = Managed.enrollment(w.slots.get("alpha round"), token, "k1", 0);
+      if (shown._tag !== "Enrolled") throw new Error(shown._tag);
+      w.slots.set("alpha round", shown.slot);
+      yield* w.replace("alpha", "round");
+      const entered = yield* w.joins.enter("k1", "alpha", shown.grant);
+      expect(entered._tag).toBe("Fenced");
+      expect(memberOf(w, "alpha", "k1")).toBe(false);
+      // Out, and waiting for a network: the directory no longer points it at alpha.
+      const where = yield* repaired(w, "k1");
+      expect(where).toBe("waits");
+      expect(w.state("k1").pointer.network).toBeUndefined();
+      consistent(w, 1, "k1");
+      // Its token is no good for the new generation either.
+      expect((yield* w.joinWithToken("alpha", "round", token, "k1"))._tag).toBe("Refused");
+    })));
+
+  it("keep out a key whose instance was replaced or deleted while it joined, whatever interleaves or fails", () =>
+    run(Effect.gen(function* () {
+      for (const seed of seeds) {
+        const w = world(seed);
+        w.ensure("alpha", "round");
+        const token = yield* w.enroll("alpha", "round");
+        w.crashing(seed % 3 === 0 ? 0 : 15);
+        yield* together([w.joinWithToken("alpha", "round", token, "k1"), seed % 2 === 0 ? w.replace("alpha", "round") : w.destroy("alpha", "round"), w.connect("k1")]);
+        w.crashing(0);
+        yield* repaired(w, "k1");
+        consistent(w, seed, "k1");
+        const stored = w.slots.get("alpha round");
+        const changed = Managed.live(stored) && (stored.generation > 1 || stored.desired === "Gone");
+        // Once the change happened, the key is out, whichever came first.
+        if (changed) expect(`${seed}: ${memberOf(w, "alpha", "k1")}`).toBe(`${seed}: false`);
+      }
+    })));
+
+  it("keep a member in when it restarts and shows its spent token again", () =>
+    run(Effect.gen(function* () {
+      const w = world(1);
+      w.ensure("alpha", "round");
+      const token = yield* w.enroll("alpha", "round");
+      expect((yield* w.joinWithToken("alpha", "round", token, "k1"))._tag).toBe("Entered");
+      expect(slot(w)?.enroll).toBeUndefined();
+      expect((yield* w.joinWithToken("alpha", "round", token, "k1"))._tag).toBe("Entered");
+      expect(memberOf(w, "alpha", "k1")).toBe(true);
+      const where = yield* repaired(w, "k1");
+      expect(where).toBe("alpha");
+      consistent(w, 1, "k1");
     })));
 });
