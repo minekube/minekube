@@ -278,6 +278,45 @@ pub unsafe extern "C" fn mk_forward(handle: *mut c_void, selector: *const u8, le
     })
 }
 
+/// Signs a short-lived token for `audience` (UTF-8) with the instance's key, issued by its network
+/// ([`crate::token`]), and writes it into `buffer`. Returns its length; -2 while the instance belongs to no
+/// network (or has no registry, whose issuer would list its key); -1 with the error written to `error`.
+///
+/// # Safety
+/// `handle` must come from `mk_start`, `audience` must point to `audience_len` readable bytes, `buffer` to
+/// `capacity` writable ones and `error` to `error_capacity` writable ones.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mk_token(
+    handle: *mut c_void,
+    audience: *const u8,
+    audience_len: usize,
+    buffer: *mut u8,
+    capacity: usize,
+    error: *mut u8,
+    error_capacity: usize,
+) -> i64 {
+    let signed = guarded(Err("the connector panicked while signing".to_string()), || {
+        let handle = unsafe { self::handle(handle) }.ok_or("the connector stopped")?;
+        let audience = std::str::from_utf8(unsafe { slice(audience, audience_len) }).map_err(|_| "the audience is not UTF-8")?;
+        handle.connector.token(audience).map_err(|failure| format!("{failure:#}"))
+    });
+    match signed {
+        Ok(None) => -2,
+        Ok(Some(token)) if token.len() <= capacity => {
+            unsafe { std::ptr::copy_nonoverlapping(token.as_ptr(), buffer, token.len()) };
+            token.len() as i64
+        }
+        Ok(Some(_)) => {
+            report("the token does not fit the buffer", error, error_capacity);
+            -1
+        }
+        Err(message) => {
+            report(message, error, error_capacity);
+            -1
+        }
+    }
+}
+
 /// Stops the connector and frees the handle. Sessions end.
 ///
 /// # Safety

@@ -22,6 +22,8 @@ export interface Host {
   log(message: string): void;
   /** Shows a failure to developers. */
   report(message: string): void;
+  /** A short-lived JWT for `audience` signed with the instance's key, or null while it belongs to no network (`Instance.token`). */
+  instanceToken(audience: string): string | null;
 }
 
 declare global {

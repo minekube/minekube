@@ -396,7 +396,11 @@ export class Network extends Cloudflare.DurableObject<Network>()(
             if (Record.keys(labels).length === 0) yield* storage.delete(`granted:${id}`);
             else yield* storage.put(`granted:${id}`, labels);
             const current = yield* assigned;
-            for (const socket of yield* state.getWebSockets(id)) yield* offer(socket, current);
+            const network = yield* storage.get<string>("name");
+            for (const socket of yield* state.getWebSockets(id)) {
+              if (network !== undefined) yield* send(socket, { _tag: "Welcome", network, labels });
+              yield* offer(socket, current);
+            }
           }),
 
         /** The account that owns the network, if one does; networks from before accounts have none. */
@@ -506,7 +510,8 @@ export class Network extends Cloudflare.DurableObject<Network>()(
           for (const earlier of yield* state.getWebSockets(id)) yield* earlier.close(4000, "Replaced by a newer connection");
           const [response, socket] = yield* Cloudflare.upgrade({ tags: [id] });
           socket.serializeAttachment(id);
-          yield* send(socket, { _tag: "Welcome", network });
+          const granted = yield* storage.get<Record.ReadonlyRecord<string, string>>(`granted:${id}`);
+          yield* send(socket, { _tag: "Welcome", network, ...(granted === undefined ? {} : { labels: granted }) });
           return response;
         }),
 

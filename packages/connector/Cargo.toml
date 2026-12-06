@@ -27,6 +27,7 @@ rustls.workspace = true
 rustls-platform-verifier.workspace = true
 futures-util.workspace = true
 ring = "0.17"
+base64 = "0.22"
 
 [lints]
 workspace = true

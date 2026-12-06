@@ -24,6 +24,7 @@ Games on Paper. Import in `src/game.ts` and the files it uses.
 | | `Recording.kept`, `Recording.hello` | How many recordings are kept, and the header of a server recording. |
 | | `fromJava`, `toJava` | Convert between Java values and their data form in messages. |
 | | `Jvm` | Java calls with checked exceptions as typed failures (`Jvm.attempt`), and Java resources closed with the scope (`Jvm.acquire`). |
+| | `Instance.token({ audience })` | A short-lived JWT signed with the server's instance key and issued by its network, for a backend to verify. Fails with `Instance.NoNetwork` on a server in no network. See [Authenticate servers to your backend](/guide/networks/instance-tokens). |
 | `@minekube/paper/prelude` | | Web globals for the bundle: timers on server ticks, `fetch`, `WebSocket`, `URL`, `AbortController`, `TextEncoder`, `console` and more. |
 | `@minekube/paper/testing` | `decodeRecording(text)` | Decodes a recording file into its entries, for replay in `bun test`. |
 
@@ -43,7 +44,7 @@ Proxy bundles on Velocity. Import in `proxy/velocity.ts`.
 | | `Velocity.channel(...)` | Registers a plugin message channel while the scope is open. |
 | | `Velocity.future(value)` | A Java `CompletableFuture` as an Effect. |
 | | `VelocityServer` | The service with `proxy` (`ProxyServer`), `plugin` and `host`. |
-| | `fromJava`, `toJava`, `Jvm` | As in `@minekube/paper`. |
+| | `fromJava`, `toJava`, `Jvm`, `Instance` | As in `@minekube/paper`. |
 | `@minekube/velocity/prelude`, `/testing` | | As in `@minekube/paper`. |
 
 The Velocity API's types come from `@minekube/velocity-types`, written by the dev proxy.
@@ -68,6 +69,7 @@ Bundles for test players in the Minecraft client. See [Test with bot clients](/g
 | | `Client.mount`, `Client.component`, `Client.vocabulary` | Mount a component into the client. |
 | | `MinecraftClient` | The service with `minecraft` (`net.minecraft.client.Minecraft`) and `host`. |
 | | `Jvm` | As in `@minekube/paper`. |
+| | `Instance` | As in `@minekube/paper`; a client is in no network, so `Instance.token` fails with `NoNetwork`. |
 | `@minekube/client/prelude` | | Web globals for the bundle. |
 
 ## @minekube/runtime
@@ -82,4 +84,5 @@ The shared core under the platform packages. You rarely import it directly.
 | `Supervisor` | Restarts a failed game, and stops it after too many failures |
 | `Tree` | The tree a bundle's view renders into, in the shape `effect/ui/testing` locators read |
 | `Jvm`, `Values` | Java calls and value conversion |
+| `Instance` | Instance tokens (`Instance.token`), re-exported by each platform package |
 | `currentHost` | The platform host of the running bundle |

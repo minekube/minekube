@@ -12,6 +12,7 @@
     "@minekube/paper": "workspace:*",
     "@minekube/paper-types": "workspace:*",
     "@minekube/vite": "workspace:*",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "jose": "6.2.19"
   }
 }

@@ -19,7 +19,7 @@ On its first start, the connector makes an Ed25519 key and keeps it in `instance
 - **The registry maps keys to networks.** Which network an instance belongs to is a fact about its key, set only when the instance joins with consent.
 - **The key signs everything the instance says.** Every request to the registry and the control channel carry a fresh signature, so nobody can speak for an instance without its key.
 - **Relays and other instances dial the key,** not an address. That is how an instance behind NAT, or one that moved, stays reachable.
-- **The key is in the network's key set.** Anyone can check a token the instance signed against its network's published keys.
+- **The key is in the network's key set.** Anyone can check a token the instance signed against its network's published keys. A bundle gets such a token with `Instance.token`, to show a backend which server of which network calls ([instance tokens](/guide/networks/instance-tokens)).
 
 Why a key and not a name or an address: an address changes when a server moves or its router restarts, and a name can be claimed by anyone. A key is made on the server, never leaves it, and proves itself on every request.
 

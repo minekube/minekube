@@ -40,6 +40,12 @@ abstract class Host(val id: String, private val platform: Platform<*>, private v
     /** Shows a bundle failure to developers. */
     fun report(message: String) = platform.notify("$id: $message", true)
 
+    /**
+     * A short-lived JWT for [audience], signed by the connector with this instance's key and issued by its
+     * network ([Instance]); null while the instance belongs to no network.
+     */
+    fun instanceToken(audience: String): String? = Instance.token(audience)
+
     /** Registers what [release] undoes when the subscription closes or the bundle stops. */
     protected fun own(release: () -> Unit): Subscription = Subscription(release) { owned.remove(it) }.also(owned::add)
 

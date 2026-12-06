@@ -33,6 +33,8 @@ val typegen: Configuration = configurations.create("typegen") {
 // injection. Compiled apart from the Java 21 runtime and loaded only on a JVM that has FFM.
 val connector: SourceSet = sourceSets.create("connector")
 connector.kotlin.srcDirs("../runtime-core/src/connector/kotlin", "src/connector/kotlin")
+// The connector tells the runtime it signs instance tokens (runtime-core's `Instance`): it loads with the runtime's classes.
+connector.compileClasspath += sourceSets.main.get().output
 
 dependencies {
     compileOnly(oldestPaperApi)

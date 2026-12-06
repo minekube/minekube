@@ -31,6 +31,7 @@ internal class Native private constructor(symbols: SymbolLookup) {
     private val close = downcall(symbols, "mk_close", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG))
     private val stop = downcall(symbols, "mk_stop", FunctionDescriptor.ofVoid(ADDRESS))
     private val report = downcall(symbols, "mk_report", FunctionDescriptor.ofVoid(ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT))
+    private val token = downcall(symbols, "mk_token", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG))
 
     /** Starts the connector with `config` (JSON), its paths relative to `directory`; fails with the connector's message. */
     fun start(config: String, directory: Path, platform: String, version: String): MemorySegment = Arena.ofConfined().use { arena ->
@@ -78,6 +79,19 @@ internal class Native private constructor(symbols: SymbolLookup) {
     /** The platform's own count of players and slots (0: no limit), and whether it takes players. */
     fun report(handle: MemorySegment, ready: Boolean, players: Int, maxPlayers: Int) {
         report.invokeExact(handle, if (ready) 1 else 0, players, maxPlayers) as Unit
+    }
+
+    /** A token for `audience` signed with the instance's key; null while the instance belongs to no network. */
+    fun token(handle: MemorySegment, audience: String): String? = Arena.ofConfined().use { arena ->
+        val audienceBytes = audience.toByteArray()
+        val buffer = arena.allocate(16 * 1024)
+        val error = arena.allocate(1024)
+        val len = token.invokeExact(handle, arena.allocateFrom(JAVA_BYTE, *audienceBytes), audienceBytes.size.toLong(), buffer, buffer.byteSize(), error, error.byteSize()) as Long
+        when {
+            len == -2L -> null
+            len < 0 -> throw IllegalArgumentException(error.getString(0))
+            else -> String(buffer.asSlice(0, len).toArray(JAVA_BYTE))
+        }
     }
 
     private fun text(call: MethodHandle, handle: MemorySegment): String = Arena.ofConfined().use { arena ->

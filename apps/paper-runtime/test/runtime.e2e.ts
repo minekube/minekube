@@ -5,10 +5,12 @@ import { BunServices } from "@effect/platform-bun";
 import { buildBundle, defaultServer, installGame } from "@minekube/cli/dev";
 import { preludes } from "@minekube/vite/Config";
 import { rcon } from "@minekube/cli/rcon";
+import { instanceId } from "@minekube/cli/registry";
 import { readProperties } from "@minekube/cli/server";
 import { motd } from "@minekube/cli/status";
 import { describe, expect, test } from "bun:test";
 import { Array, Config, Effect, FileSystem, Option, Path, Schedule, Schema, String } from "effect";
+import { createRemoteJWKSet, decodeJwt, jwtVerify } from "jose";
 
 class Unexpected extends Schema.TaggedError<Unexpected, { readonly brand: unique symbol }>()("Unexpected", { message: Schema.String }) {}
 
@@ -16,6 +18,9 @@ class Unexpected extends Schema.TaggedError<Unexpected, { readonly brand: unique
 const stringLiteral = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 
 const id = "runtime-probe";
+
+/** What the test reads of a server's `connector.json`: the registry its connector uses. */
+const ConnectorConfig = Schema.Struct({ directory: Schema.Struct({ registry: Schema.String }) });
 
 /** A line of a recording, as far as the tests read it. */
 const RecordedEntry = Schema.Struct({
@@ -259,6 +264,33 @@ describe("Paper runtime", () => {
       // No game answers the asks: the last count stands.
       const mounted = yield* send("probe-mounted");
       expect(mounted).toBe("mounted=1");
+    })));
+
+  test("Instance.token is a JWT the network's key set verifies, signed by the connector, or NoNetwork on a server without one", () =>
+    run(Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { server, probe } = yield* setup;
+      yield* install(probe);
+      const audience = "https://backend.example";
+      const reply = yield* send(`probe-token ${audience}`, String.startsWith("token="));
+      const connectorFile = `${server}/plugins/Minekube/connector.json`;
+      if (!(yield* fs.exists(connectorFile))) return expect(reply).toBe("token=NoNetwork");
+      // A server with a connector must be in a network (claimed, or admitted as `mk server --network` does).
+      expect(reply).not.toBe("token=NoNetwork");
+      // Then the token verifies against the network's issuer, at the registry its connector uses.
+      const { directory } = yield* fs.readFileString(connectorFile).pipe(Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(ConnectorConfig))));
+      const token = String.slice(reply, "token=".length);
+      const issuer = String.match(decodeJwt(token).iss ?? "", /^(.*)\/n\/[a-z0-9-]+$/);
+      expect(Option.map(issuer, (match) => match[1])).toEqual(Option.some(new URL(directory.registry).origin));
+      const iss = Option.getOrElse(Option.map(issuer, (match) => match[0]), () => "");
+      const verified = yield* Effect.tryPromise({
+        try: () => jwtVerify(token, createRemoteJWKSet(new URL(`${iss}/jwks`)), { issuer: iss, audience, algorithms: ["EdDSA"] }),
+        catch: (error) => Unexpected.make({ message: `the token does not verify: ${error instanceof Error ? error.message : "unknown"}` }),
+      });
+      const id = yield* instanceId(`${server}/plugins/Minekube/instance.key`);
+      expect(verified.payload.sub).toBe(id);
+      expect(verified.protectedHeader.kid).toBe(id);
+      expect(verified.payload.labels).toMatchObject({ "minekube.com/platform": "paper" });
     })));
 
   test("deleting the bundle uninstalls the game and its listeners", () =>

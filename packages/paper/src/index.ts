@@ -1,5 +1,5 @@
 /// <reference types="@minekube/paper-types" />
-export { Jvm } from "@minekube/runtime";
+export { Instance, Jvm } from "@minekube/runtime";
 export * as Paper from "./Paper.ts";
 export { PaperServer } from "./PaperServer.ts";
 export * as Recording from "./Recording.ts";

@@ -60,9 +60,15 @@ mod tests {
     fn writes_tagged_messages() {
         let welcome = serde_json::to_value(FromRegistry::Welcome {
             network: "dev".parse().unwrap(),
+            labels: None,
         })
         .unwrap();
         assert_eq!(welcome, serde_json::json!({"_tag": "Welcome", "network": "dev"}));
+        let granted: FromRegistry = serde_json::from_value(serde_json::json!({"_tag": "Welcome", "network": "dev", "labels": {"game": "parkour"}})).unwrap();
+        let FromRegistry::Welcome { labels: Some(labels), .. } = granted else {
+            panic!("no granted labels")
+        };
+        assert_eq!(labels.get("game").map(String::as_str), Some("parkour"));
     }
 
     #[test]

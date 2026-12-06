@@ -12,13 +12,14 @@ Bundles haben `fetch` und `WebSocket` (`packages/runtime/src/fetch.ts`, `webSock
 - **Typsicher mit Effect RPC.** Ein gemeinsames Modul beschreibt die Aufrufe als `RpcGroup` mit Schemas; der Durable Object ist der Server, das Bundle der Client. Beide Seiten sind Effect, eine Änderung bricht beim Typecheck.
 - **Wiederverbinden** übernimmt das Bundle mit Effect-Schedules; der Durable Object kennt die verbundenen Server und ihre Labels.
 
-### 2. Wer ruft an: Instanz-Tokens (geplant, als Nächstes)
+### 2. Wer ruft an: Instanz-Tokens (gebaut)
 
-Jedes Network ist ein OIDC-Issuer, `/n/<network>/jwks` listet die Schlüssel seiner Mitglieder, und jede Instanz hat ihren Ed25519-Schlüssel. Es fehlt nur, dass ein Bundle ein Token bekommt:
+Jedes Network ist ein OIDC-Issuer, `/n/<network>/jwks` listet die Schlüssel seiner Mitglieder, und jede Instanz hat ihren Ed25519-Schlüssel. Ein Bundle bekommt ein Token mit `Instance.token({ audience })` (`@minekube/runtime`, in jedem Plattform-Paket wie `Jvm`), ein `Effect<string, Instance.NoNetwork>`:
 
 - **Ein kurzlebiges JWT, signiert mit dem Schlüssel der Instanz.** Issuer ist das Network, `sub` die Instanz-ID, `aud` der Empfänger (der Worker), dazu die Labels der Instanz. Die Runtime fragt den Connector, der den Schlüssel hält; der Schlüssel verlässt den Connector nie.
 - **Der Worker prüft es gegen die öffentlichen Schlüssel des Networks** mit jeder JWT-Bibliothek, und weiß dann: Server `lobby-3` aus `mein-netz` mit diesen Labels. Im Bundle liegt kein Geheimnis, es gibt kein statisches Token.
 - **API zuerst:** ein Endpunkt des Connectors für die Runtime, ein plattformfreier Aufruf im SDK, beschrieben in den Docs; lokal gegen `mk registry` genauso wie gegen die von Minekube.
+- **Stand:** `mk_token` in der C-ABI des Connectors signiert (`packages/connector/src/token.rs`); `iss` ist `<Origin der Registry-URL des Connectors>/n/<network>`, wie die Registry ihr Discovery-Dokument ausstellt, `sub` und `kid` die Instanz-ID, `exp` 5 min nach `iat`, `labels` die eigenen aus `connector.json`, darüber die vom Invite oder der Trust-Regel vergebenen (die Registry schickt sie jetzt in `Welcome` mit) und `minekube.com/platform` und `/version`; die Region nicht, die kennt nur die Registry. Die Runtime reicht den Aufruf über `Host.instanceToken` und `com.minekube.runtime.Instance` durch, gesetzt vom Connector, solange er läuft. Ohne Network (kein Connector, nicht bestätigt, Datei statt Registry) gibt es `NoNetwork`; `Unclaimed` löscht das Network im Connector jetzt auch. Getestet: Rust-Einheitstests für die Form, `tools/minekube-cli/instance-token.test.ts` (Connector gegen eine eigene lokale Registry, geprüft mit `jose` gegen `/n/<network>/jwks`), und ein Fall in `apps/paper-runtime/test/runtime.e2e.ts` (über FFM, mit `jose`). CLI und `vite.config.ts` bleiben ohne Gegenstück, weil keins von beiden den Schlüssel eines Servers hat. Doku: „Authenticate servers to your backend“ unter Networks.
 - **Spieler:** Was ein geprüfter Server über seine Spieler sagt, kann der Worker glauben. Spieler-Tokens für Website, Shop oder „Sign in with our server“ sind in `network.md` geplant.
 
 ### 3. Der Worker als Mitglied eines Networks (geplant)
@@ -65,7 +66,7 @@ Das gemeinsame Freunde-, Party- und Auffindbarkeitssystem über alle Networks ([
 
 ## Reihenfolge
 
-1. Instanz-Tokens: Connector-Endpunkt, Runtime, SDK, Docs, Test gegen die lokale Registry.
+1. Instanz-Tokens: Connector-Endpunkt, Runtime, SDK, Docs, Test gegen die lokale Registry. Gebaut.
 2. Ein Worker als Mitglied eines Networks.
 3. `cloudflare()` neben `minekube()` in einer Konfiguration, lokal und deployt.
 4. `examples/friends`, dann der Hub darauf.

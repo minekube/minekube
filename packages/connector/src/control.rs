@@ -163,14 +163,20 @@ fn heard(shared: &Shared, message: FromRegistry) {
             let minutes = ((expires_at - now_ms()).max(0) + 59_999) / 60_000;
             info!("This instance belongs to no network yet. Claim it within {minutes} min: mk claim {code} --network <network>");
             *shared.claim.lock().expect("claim lock") = Some(code);
+            // Waiting to be claimed, it is in no network (any more): it signs no tokens and dials no backends.
+            shared.network.write().expect("network lock").take();
+            shared.granted.write().expect("granted lock").clear();
         }
         FromRegistry::Joined { network } => info!(network = %*network, "claimed into network"),
         FromRegistry::Bundles { bundles } => {
             shared.bundles.send_replace(Some(bundles));
         }
-        FromRegistry::Welcome { network } => {
+        FromRegistry::Welcome { network, labels } => {
             info!(network = %*network, "in network");
             shared.claim.lock().expect("claim lock").take();
+            *shared.granted.write().expect("granted lock") = labels
+                .map(|labels| labels.iter().map(|(key, value)| (key.clone(), value.clone())).collect())
+                .unwrap_or_default();
             *shared.network.write().expect("network lock") = Some(network.to_string());
         }
     }

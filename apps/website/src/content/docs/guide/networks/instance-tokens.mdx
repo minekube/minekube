@@ -1,0 +1,76 @@
+---
+title: Authenticate servers to your backend
+type: how-to
+description: "Let a Worker or any backend of yours know which server of which network calls it: a bundle asks for a short-lived token signed with its server's instance key, and the backend verifies it against the network's public keys with any JWT library. No secret in the bundle."
+---
+
+:::note[Preview: Connect in the Minekube plugin]
+This page describes networks in the Minekube plugin, the next generation of Connect. Today's Connect plugin and its `<endpoint>.play.minekube.net` addresses are described in the [Connect docs](/guide/) and keep working. [Networks in the Minekube plugin](/guide/networks/) compares the two.
+:::
+
+Code outside your servers, such as friends, parties, matchmaking or a shop, runs best as your own backend, for example a [Cloudflare Worker](https://developers.cloudflare.com/workers/) with Durable Objects. When a server calls it, the backend has to know who calls. Every server in a network has an [instance key](/guide/networks/concepts/instance#the-key-is-the-identity), and every network is an [OpenID Connect issuer](/guide/networks/connectivity#every-network-is-an-openid-connect-issuer) that publishes the keys of its members. So a bundle can show a token signed with its server's key, and your backend checks it with any JWT library:
+
+- **No secret in the bundle.** The key stays in the connector, in the server's process; the bundle only gets a token that expires in 5 minutes.
+- **Nothing to register.** The backend trusts the network's issuer, so a new server works as soon as it is in the network, and a server that left stops working.
+- **The same locally.** Against your local registry (`mk registry`, `mk server --network`), the issuer is local too, and the backend verifies the same way.
+
+## Before you start
+
+- A Paper server or Velocity proxy with the Minekube plugin, its connector on and the server in a network: [Let servers in](/guide/networks/let-servers-in), or `mk server --network` for the local dev network `dev`.
+- The network's issuer: the registry URL in the server's `connector.json`, then `/n/<network>`. For the local dev network that is `http://localhost:4776/n/dev`. Its discovery document is at `<issuer>/.well-known/openid-configuration`, its keys at `<issuer>/jwks`.
+
+## Ask for a token in the bundle
+
+`Instance.token` is in every platform package (`@minekube/paper`, `@minekube/velocity`). The audience names your backend, so a token made for one backend is useless at another:
+
+```ts
+import { Instance } from "@minekube/paper";
+import { Effect } from "effect";
+
+const backend = "https://friends.example.workers.dev";
+
+const connect = Effect.gen(function* () {
+  const token = yield* Instance.token({ audience: backend });
+  // Over HTTP as a bearer token, or for a WebSocket in the URL, since a WebSocket cannot send headers.
+  const socket = new WebSocket(`${backend.replace(/^http/, "ws")}/servers?token=${token}`);
+});
+```
+
+Ask for a new token for each connection: it is valid for 5 minutes, and the server's network or labels may have changed. On a server in no network, `Instance.token` fails with `Instance.NoNetwork`: the server has no `connector.json`, waits to be claimed, or its connector reads a file instead of a registry.
+
+## Verify it in your backend
+
+The backend trusts one issuer per network and one audience, its own. With [jose](https://github.com/panva/jose) in a Worker:
+
+```ts
+import { Effect } from "effect";
+import { createRemoteJWKSet, jwtVerify } from "jose";
+
+const issuer = "https://registry.g.minekube.net/n/my-network";
+const audience = "https://friends.example.workers.dev";
+const keys = createRemoteJWKSet(new URL(`${issuer}/jwks`));
+
+const caller = (token: string) =>
+  Effect.tryPromise({
+    try: () => jwtVerify(token, keys, { issuer, audience, algorithms: ["EdDSA"] }),
+    catch: () => new Error("not a server of my-network"),
+  }).pipe(Effect.map(({ payload }) => ({ instance: payload.sub, labels: payload.labels })));
+```
+
+Keep the issuer, the audience and the algorithm fixed in the backend's configuration; never take them from the token. `createRemoteJWKSet` caches the key set and reads it again when a token names a key it does not know yet, such as a server that just joined.
+
+## What the token says
+
+| Claim | Value |
+| --- | --- |
+| `iss` | The network's issuer, `<registry>/n/<network>` |
+| `sub` | The instance ID: the server's Ed25519 public key in hex. The header's `kid` is the same, as the network's key set lists it |
+| `aud` | The audience the bundle asked for |
+| `iat`, `exp` | When it was made, and 5 minutes later |
+| `labels` | The server's labels: its own from `connector.json`, over them those its invite or trust rule gave it, and `minekube.com/platform` and `minekube.com/version` |
+
+The signature proves which server made the token, and the key set proves the server is in the network now. The labels are what that server says about itself, with what the network gave it; `minekube.com/region` is not in the token, since only the registry knows it. Let a backend decide by labels what a server may do, as selectors do, and keep anything only a few servers may do behind labels the network gives (`mk network invite --labels`, `mk trust add --labels`).
+
+## Surfaces
+
+Tokens are made where the key is, so this capability is an API of the server, not of the registry: the connector signs, the runtime passes the call through, and a bundle calls `Instance.token`. `mk` has no command for it and `vite.config.ts` no field, since neither holds a server's key. Verifying needs nothing from Minekube but the issuer's public URLs.

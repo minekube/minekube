@@ -211,8 +211,11 @@ export const Unclaimed = Schema.TaggedStruct("Unclaimed", {
 /** The instance was just claimed; the registry closes the channel and the connector connects again. */
 export const Joined = Schema.TaggedStruct("Joined", { network: NetworkName }).annotate({ identifier: "Joined" });
 
-/** The instance is in `network`. */
-export const Welcome = Schema.TaggedStruct("Welcome", { network: NetworkName }).annotate({ identifier: "Welcome" });
+/**
+ * The instance is in `network`. `labels` are the ones the registry gave it when it joined (a trust rule's, an
+ * invite's), over its own; sent again when they change. Its instance tokens carry them.
+ */
+export const Welcome = Schema.TaggedStruct("Welcome", { network: NetworkName, labels: Schema.optionalKey(Labels) }).annotate({ identifier: "Welcome" });
 
 // Revisions (docs/network.md, "Revision: alles, was ausgerollt wird"; versions in docs/projects.md): `mk deploy`
 // uploads a project's bundles as an immutable revision and assigns it to a label selector of its network. Every instance the selector picks gets

@@ -1,4 +1,4 @@
-import { fromJava, Jvm, Paper, PaperServer, toJava } from "@minekube/paper";
+import { fromJava, Instance, Jvm, Paper, PaperServer, toJava } from "@minekube/paper";
 import { Array, Cause, Effect, Exit, Layer, Schema, String } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApi, HttpApiClient, HttpApiEndpoint, HttpApiGroup } from "effect/http-api";
@@ -175,6 +175,14 @@ export default Paper.make(Effect.gen(function* () {
 
   yield* Paper.on("org.bukkit.event.server.RemoteServerCommandEvent", (event) => {
     const command = event.getCommand();
+    // An instance token for the audience, or why there is none.
+    if (String.startsWith(command, "probe-token ")) {
+      event.setCancelled(true);
+      return Instance.token({ audience: String.slice(command, "probe-token ".length) }).pipe(
+        Effect.match({ onFailure: (failure) => `token=${failure._tag}`, onSuccess: (token) => `token=${token}` }),
+        Effect.map((reply) => event.getSender().sendMessage(reply)),
+      );
+    }
     const [base = "", tokenFile = ""] = String.startsWith(command, "probe-fetch ") ? String.split(String.slice(command, "probe-fetch ".length), " ") : [];
     const calls = base === "" ? Effect.void : Effect.asVoid(Effect.forkIn(httpCalls(base, tokenFile), scope));
     return Effect.andThen(calls, Effect.sync(() => {

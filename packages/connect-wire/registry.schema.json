@@ -196,6 +196,9 @@
             },
             "network": {
               "$ref": "#/definitions/NetworkName"
+            },
+            "labels": {
+              "$ref": "#/definitions/Labels"
             }
           },
           "required": [

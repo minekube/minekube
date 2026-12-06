@@ -37,6 +37,7 @@ export const connectNetworks = {
     },
     {label: 'Create a network', link: '/guide/networks/create-a-network', badge: preview},
     {label: 'Let servers in', link: '/guide/networks/let-servers-in', badge: preview},
+    {label: 'Authenticate servers to your backend', link: '/guide/networks/instance-tokens', badge: preview},
     {label: 'Self-host the registry and relay', link: '/guide/networks/self-host', badge: preview},
     {label: 'connector.json', link: '/guide/networks/connector-json', badge: preview},
   ],

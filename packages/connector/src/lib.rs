@@ -3,7 +3,7 @@
 //! is the instance's identity, takes player streams from relays and other instances of its network, and
 //! hands each to the platform as a session ([`Events`]). The platform writes back with
 //! [`Connector::write`]. For a proxy, [`Connector::forward`] opens a loopback port that reaches the
-//! instances a selector picks.
+//! instances a selector picks. [`Connector::token`] signs instance tokens with the instance's key.
 //!
 //! The JVM uses it through the C ABI in [`ffi`].
 
@@ -16,6 +16,7 @@ pub mod key;
 pub mod registry;
 mod sessions;
 pub mod silence;
+pub mod token;
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -192,6 +193,8 @@ pub(crate) struct Shared {
     pub network: RwLock<Option<String>>,
     /// The code to claim this instance with, while it belongs to no network.
     pub claim: Mutex<Option<String>>,
+    /// The labels the registry gave the instance when it joined (`Welcome`), over its own.
+    pub granted: RwLock<BTreeMap<String, String>>,
     /// What the platform last reported ([`Connector::report`]).
     load: Mutex<Option<Load>>,
     peers: Mutex<KnownPeers>,
@@ -266,6 +269,10 @@ pub struct Connector {
     endpoint: Endpoint,
     runtime: tokio::runtime::Handle,
     servers: Vec<(String, u16)>,
+    /// The registry's URL, which the network's issuer is under; none with a `file` directory.
+    registry: Option<reqwest::Url>,
+    /// The instance's own labels, platform and version, which its tokens carry with the granted ones ([`token::labels`]).
+    about: (BTreeMap<String, String>, String, String),
     /// What runs for the connector's lifetime (accepting, the control channel, forwarded ports), ended by [`Connector::stop`].
     tasks: Mutex<Vec<tokio::task::AbortHandle>>,
 }
@@ -316,6 +323,7 @@ impl Connector {
             directory,
             network: RwLock::new(config.network.clone()),
             claim: Mutex::default(),
+            granted: RwLock::default(),
             load: Mutex::default(),
             peers: Mutex::default(),
             pool: dial::Pool::new(endpoint.clone()),
@@ -325,7 +333,7 @@ impl Connector {
             bundles: tokio::sync::watch::Sender::new(None),
         });
         let mut tasks = vec![tokio::spawn(sessions::accept(endpoint.clone(), shared.clone())).abort_handle()];
-        if let Some(url) = registry_url {
+        if let Some(url) = &registry_url {
             let about = control::About {
                 labels: config.labels.clone().into_iter().collect::<std::collections::HashMap<_, _>>().into(),
                 platform: config.platform.clone(),
@@ -351,6 +359,8 @@ impl Connector {
             endpoint,
             runtime: tokio::runtime::Handle::current(),
             servers: Vec::new(),
+            registry: registry_url,
+            about: (config.labels.clone(), config.platform.clone(), config.version.clone()),
             tasks: Mutex::new(tasks),
         };
         for (name, selector) in &config.servers {
@@ -411,6 +421,19 @@ impl Connector {
     /// The code to claim this instance with (`mk claim`), while it belongs to no network.
     pub fn claim_code(&self) -> Option<String> {
         self.shared.claim.lock().expect("claim lock").clone()
+    }
+
+    /// A short-lived token for `audience`, signed with the instance's key and issued by its network
+    /// ([`token`]). `None` while the instance belongs to no network, or without a registry, where no
+    /// issuer lists its key.
+    pub fn token(&self, audience: &str) -> Result<Option<String>> {
+        let (Some(registry), Some(network)) = (&self.registry, self.network()) else {
+            return Ok(None);
+        };
+        let issuer = token::issuer(registry, &network);
+        let (own, platform, version) = &self.about;
+        let labels = token::labels(own, &self.shared.granted.read().expect("granted lock"), platform, version);
+        token::sign(self.endpoint.secret_key(), &issuer, audience, labels, std::time::SystemTime::now()).map(Some)
     }
 
     /// The platform's own count of players and slots, reported to the registry from now on.

@@ -99,6 +99,14 @@ Not available: `crypto`, `Blob`, `File`, `ReadableStream`. If your game needs on
 
 To call another plugin on the server (LuckPerms, PlaceholderAPI), name its API artifact in `vite.config.ts`: `paper: { version: "26.3", plugins: ["net.luckperms:api:5.5"] }` (Maven Central), or `{ maven: "me.clip:placeholderapi:2.11.6", repository: "https://repo.extendedclip.com/releases" }`. `mk types` types every class of that jar with Paper's in `types/paper`; then `Java.type("net.luckperms.api.LuckPermsProvider")` is typed like Paper. The plugin itself must run on the server (on the dev server, its jar in `plugins/`). Use the API artifact the plugin publishes for Java developers, not the plugin's jar.
 
+## Calling your own backend
+
+To show a backend of yours (a Cloudflare Worker, any service) which server calls it, never put a secret in the bundle. On a server in a network, `Instance.token({ audience })` (from `@minekube/paper`, also in `@minekube/velocity`) is a JWT signed with the server's instance key, valid for 5 minutes: `iss` is the network (`<registry>/n/<network>`), `sub` and the header's `kid` the instance ID, `aud` the audience you name, and `labels` the server's labels. The backend verifies it with any JWT library against `<iss>/jwks`, with its issuer and audience fixed in its own configuration. Ask for a new token per connection; send it as a bearer token, or for a WebSocket in the URL. On a server in no network (no `connector.json`, not claimed yet) it fails with `Instance.NoNetwork`.
+
+```ts
+const token = yield* Instance.token({ audience: "https://friends.example.workers.dev" });
+```
+
 ## What the runtime adds
 
 `PaperServer` (the Effect service) gives `server`, `plugin`, and `host`. `host` is the runtime's small API: `getId()`, `getRevision()`, `getPreviousState()`, `listen(...)`, `command(...)`, `schedule(...)`, `log(...)`, `report(...)` (red in the chat of operators). `Paper.event`, `Paper.on`, `Paper.command`, the timers, and the recording are built on it; a game rarely needs it directly.

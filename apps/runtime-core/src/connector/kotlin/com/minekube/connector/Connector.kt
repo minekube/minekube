@@ -8,6 +8,7 @@ import io.netty.channel.ChannelFuture
 import io.netty.channel.ChannelHandlerContext
 import io.netty.channel.ChannelInboundHandlerAdapter
 import io.netty.channel.EventLoopGroup
+import com.minekube.runtime.Instance
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout.JAVA_BYTE
 import java.net.InetAddress
@@ -49,6 +50,9 @@ class Connector private constructor(
 
     val sessionCount: Int get() = sessions.size
 
+    /** A short-lived token for `audience`, signed with the instance's key; null while it belongs to no network or the connector stopped. */
+    fun token(audience: String): String? = native(null) { lib.token(it, audience) }
+
     // Reports the platform's players to the connector, which tells the registry.
     private val reports = Executors.newSingleThreadScheduledExecutor { task -> Thread(task, "Minekube Connector Report").apply { isDaemon = true } }
 
@@ -71,6 +75,7 @@ class Connector private constructor(
      */
     override fun close(): Unit = synchronized(Companion) {
         if (current !== this) return
+        Instance.signer = null
         reports.shutdownNow()
         reports.awaitTermination(10, TimeUnit.SECONDS)
         val stamp = calls.writeLock()
@@ -236,6 +241,7 @@ class Connector private constructor(
                     logger.log(Level.FINE, "Reading the platform's players failed", failure)
                 }
             }, 0, 5, TimeUnit.SECONDS)
+            Instance.signer = Instance.Signer(connector::token)
             return connector
         }
 
