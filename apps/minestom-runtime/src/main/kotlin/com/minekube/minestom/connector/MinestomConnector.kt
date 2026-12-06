@@ -12,6 +12,7 @@ import io.netty.channel.socket.nio.NioSocketChannel
 import io.netty.util.concurrent.DefaultThreadFactory
 import net.minestom.server.Git
 import net.minestom.server.MinecraftServer
+import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.SocketAddress
@@ -28,16 +29,17 @@ import java.util.logging.Logger
  * known by the local port the connector bound before it connected. A connection from anywhere else keeps its own.
  */
 class MinestomConnector private constructor(directory: Path, config: Path, logger: Logger) : AutoCloseable {
-    private val group = MultiThreadIoEventLoopGroup(0, DefaultThreadFactory("Minekube Connector", true), NioIoHandler.newFactory())
     /** The player behind each loopback connection the connector opened, by its local address, until Minestom takes it. */
     private val players = ConcurrentHashMap<SocketAddress, InetSocketAddress>()
+    private val group: MultiThreadIoEventLoopGroup
     private val connector: Connector
 
     init {
         val server = MinecraftServer.getServer()
         val listening = server.socketAddress() as? InetSocketAddress
             ?: error("The connector reaches Minestom over TCP; it listens on ${server.socketAddress()}")
-        val target = InetSocketAddress(if (listening.address.isAnyLocalAddress) InetAddress.getLoopbackAddress() else listening.address, server.port)
+        val target = InetSocketAddress(reachable(listening.address), server.port)
+        group = MultiThreadIoEventLoopGroup(0, DefaultThreadFactory("Minekube Connector", true), NioIoHandler.newFactory())
         val accepted = server.connectionFactory()
         server.setConnectionFactory { channel, remote, read, write -> accepted.create(channel, players.remove(remote) ?: remote, read, write) }
         connector = try {
@@ -69,7 +71,8 @@ class MinestomConnector private constructor(directory: Path, config: Path, logge
                 if (!bind.isSuccess) return@addListener failed(bind.cause())
                 val local = channel.localAddress()
                 players[local] = client
-                channel.closeFuture().addListener { players.remove(local) }
+                // Only this channel's entry: once it closed, its port may already be another's.
+                channel.closeFuture().addListener { players.remove(local, client) }
                 channel.connect(target).addListener { connect -> if (connect.isSuccess) connected.setSuccess() else failed(connect.cause()) }
             }
         }
@@ -85,6 +88,16 @@ class MinestomConnector private constructor(directory: Path, config: Path, logge
     }
 
     companion object {
+        /**
+         * Where to reach a server listening on [address]: the address itself, or loopback of the same family where it
+         * listens on every address (`0.0.0.0` takes IPv4 connections only).
+         */
+        private fun reachable(address: InetAddress): InetAddress = when {
+            !address.isAnyLocalAddress -> address
+            address is Inet6Address -> InetAddress.getByName("::1")
+            else -> InetAddress.getByName("127.0.0.1")
+        }
+
         /**
          * Starts the connector when `connector.json` is in [directory], once Minestom listens. Failing to start is
          * logged: the server runs on, reachable where it listens.

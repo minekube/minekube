@@ -3,9 +3,11 @@ package com.minekube.runtime
 import org.graalvm.polyglot.PolyglotException
 import java.lang.management.ManagementFactory
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.logging.Logger
 
 /**
@@ -86,8 +88,8 @@ abstract class Host(val id: String, private val platform: Platform<*>, private v
 
     internal fun isBundleThread(): Boolean = platform.isBundleThread()
 
-    /** Whether calls into JS from other threads wait for the bundle thread even without a result ([Platform.waitsForCallbacks]). */
-    internal val waitsForCallbacks: Boolean get() = platform.waitsForCallbacks
+    /** Whether calls into JS through [type] from other threads wait for the bundle thread even without a result ([Platform.waitsFor]). */
+    internal fun waitsFor(type: Class<*>): Boolean = platform.waitsFor(type)
 
     /** Runs [task] on the bundle thread: right away when already on it, else queued. */
     internal fun later(task: () -> Unit) = if (platform.isBundleThread()) task() else platform.runOnBundleThread(task)
@@ -124,6 +126,38 @@ abstract class Host(val id: String, private val platform: Platform<*>, private v
         }
     }
 
+    /**
+     * Calls into JS like [invoke] on the bundle thread and waits until the call ran, for a caller that goes on with what
+     * it did. It waits as long as the bundle thread works through what is ahead of it, so a backlog (chunks generated
+     * in parallel) delays the caller but loses nothing. A call the bundle thread has not started when it did nothing
+     * for a second is skipped, never half run: the bundle thread may itself wait for the caller (`join` on a chunk the
+     * call generates). Once started, the call finishes before the caller goes on. Dropped once the bundle stopped.
+     */
+    protected fun await(label: String, call: () -> Unit) {
+        if (platform.isBundleThread()) return invoke(label, call)
+        if (!active) return
+        val state = AtomicInteger(PENDING)
+        val done = CountDownLatch(1)
+        platform.runOnBundleThread {
+            if (state.compareAndSet(PENDING, RUNNING)) {
+                try {
+                    if (active) invoke(label, call)
+                } finally {
+                    done.countDown()
+                }
+            }
+        }
+        while (!done.await(100, TimeUnit.MILLISECONDS)) {
+            val idle = System.nanoTime() - platform.bundleThreadSeen > TimeUnit.SECONDS.toNanos(1)
+            if (idle && state.compareAndSet(PENDING, SKIPPED)) {
+                warn("$label from ${Thread.currentThread().name} skipped: the bundle thread did nothing for a second while it waited")
+                return
+            }
+        }
+    }
+
+    internal fun awaitCall(label: String, call: () -> Unit) = await(label, call)
+
     protected fun warn(message: String) = logger.warning("[$id] $message")
 
     private fun reportError(label: String, failure: Exception) {
@@ -144,6 +178,11 @@ abstract class Host(val id: String, private val platform: Platform<*>, private v
         closed()
     }
 }
+
+// The states of a call [Host.await] waits for: taken by the bundle thread or given up by the caller, never both.
+private const val PENDING = 0
+private const val RUNNING = 1
+private const val SKIPPED = 2
 
 /** The recent durations of one kind of call, for its usual time: the median of the last 32. */
 private class Timing {

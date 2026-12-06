@@ -38,20 +38,14 @@ class MinestomHost internal constructor(private val runtime: Minekube, id: Strin
     /**
      * Calls [handler] for each [eventClass] event until the subscription closes. Minestom fires events on the thread
      * of whatever caused them and continues once its listeners return, so the event waits for the handler on the
-     * runtime's thread (up to a second): the handler can cancel it or set its results, such as the instance a player
+     * runtime's thread (`Host.await`): the handler can cancel it or set its results, such as the instance a player
      * spawns in.
      */
     fun listen(eventClass: String, handler: Value): Subscription {
         val type = Class.forName(eventClass, false, runtime.javaClass.classLoader)
         require(Event::class.java.isAssignableFrom(type)) { "$eventClass is not an event" }
         val label = type.simpleName
-        val listener = EventListener.of(type.asSubclass(Event::class.java)) { event ->
-            try {
-                call(label) { invoke(label) { handler.executeVoid(event) } }
-            } catch (failure: IllegalStateException) {
-                warn("$label skipped: ${failure.message}")
-            }
-        }
+        val listener = EventListener.of(type.asSubclass(Event::class.java)) { event -> await(label) { handler.executeVoid(event) } }
         val node = events()
         node.addListener(listener)
         return own { node.removeListener(listener) }

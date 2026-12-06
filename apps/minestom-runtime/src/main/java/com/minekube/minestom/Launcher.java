@@ -11,7 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.jar.JarEntry;
@@ -52,7 +52,7 @@ public final class Launcher {
 
   /** Copies {@code libraries/*.jar} out of {@code jar} into {@code directory}, keeping copies with the same checksum. */
   private static Set<Path> extractLibraries(Path jar, Path directory) throws IOException, URISyntaxException {
-    Set<Path> libraries = new HashSet<>();
+    Set<Path> libraries = new LinkedHashSet<>(); // in the jar's order, so the class path is the same on every start
     try (JarFile file = new JarFile(jar.toFile())) {
       for (JarEntry entry : file.stream().toList()) {
         String name = entry.getName();
@@ -68,9 +68,11 @@ public final class Launcher {
         libraries.add(target);
       }
     }
-    // Versions an older jar shipped.
+    // Versions an older jar shipped; not the partial copies (dot files) of another server starting here at once.
     try (var existing = Files.list(directory)) {
-      for (Path stale : existing.filter(path -> !libraries.contains(path)).toList()) Files.delete(stale);
+      for (Path stale : existing.filter(path -> !libraries.contains(path) && !path.getFileName().toString().startsWith(".")).toList()) {
+        Files.deleteIfExists(stale);
+      }
     }
     return libraries;
   }

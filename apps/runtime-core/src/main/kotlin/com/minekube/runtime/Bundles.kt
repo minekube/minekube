@@ -26,12 +26,18 @@ interface Platform<H : Host> {
     fun runOnBundleThread(task: () -> Unit)
 
     /**
-     * Whether a JS function or object the platform calls from another thread holds that thread until the call ran on
-     * the bundle thread (up to a second, as a call with a result does), also when it returns nothing. Without, such a
-     * call is queued and returns at once. A platform whose threads go on with what the call did, such as Minestom
-     * filling a chunk with a generator, waits.
+     * Whether a JS function or object handed to Java as [type] holds the thread that calls it until the call ran on the
+     * bundle thread, also when it returns nothing ([Host.await]). Without, such a call is queued and returns at once.
+     * For the platform's own interfaces whose effect its threads use as soon as the call returns, such as Minestom
+     * filling a chunk with a `Generator`; never for the JDK's, such as a future's callback, which only notify.
      */
-    val waitsForCallbacks: Boolean get() = false
+    fun waitsFor(type: Class<*>): Boolean = false
+
+    /**
+     * When the bundle thread last started or finished a task, as `System.nanoTime()`: a caller waiting for it
+     * ([Host.await]) gives up only once that is a second ago. Only a platform that waits for calls ([waitsFor]) keeps it.
+     */
+    val bundleThreadSeen: Long get() = System.nanoTime()
 }
 
 /**

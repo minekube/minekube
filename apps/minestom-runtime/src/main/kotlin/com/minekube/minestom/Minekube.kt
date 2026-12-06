@@ -52,7 +52,7 @@ class Minekube private constructor(internal val dataDirectory: Path) : Platform<
     init {
         writeTypes()
         MinecraftServer.getGlobalEventHandler().addChild(unplaced())
-        executor.scheduleWithFixedDelay({
+        executor.scheduleWithFixedDelay(seen {
             try {
                 bundles.sync()
             } catch (failure: Exception) {
@@ -95,9 +95,23 @@ class Minekube private constructor(internal val dataDirectory: Path) : Platform<
 
     override fun isBundleThread(): Boolean = ::thread.isInitialized && Thread.currentThread() === thread
 
+    @Volatile
+    override var bundleThreadSeen: Long = System.nanoTime()
+        private set
+
+    /** [task], marking when the bundle thread starts and finishes it, for callers that wait for it ([bundleThreadSeen]). */
+    private fun seen(task: () -> Unit) = Runnable {
+        bundleThreadSeen = System.nanoTime()
+        try {
+            task()
+        } finally {
+            bundleThreadSeen = System.nanoTime()
+        }
+    }
+
     override fun runOnBundleThread(task: () -> Unit) {
         try {
-            executor.execute(task)
+            executor.execute(seen(task))
         } catch (_: RejectedExecutionException) {
             // Shut down: the bundles are gone.
         }
@@ -105,10 +119,11 @@ class Minekube private constructor(internal val dataDirectory: Path) : Platform<
 
     /**
      * Minestom goes on with what the server's code did as soon as it returns: a chunk is whole once its `Generator`
-     * returned, a command ran once its executor did. So a JS function it calls from its threads holds that thread
-     * until it ran here, up to a second.
+     * returned, a command ran once its executor did. So a JS function handed to one of Minestom's own interfaces holds
+     * the thread that calls it until it ran here. The JDK's interfaces, such as a future's callback, only notify: they
+     * are queued.
      */
-    override val waitsForCallbacks: Boolean get() = true
+    override fun waitsFor(type: Class<*>): Boolean = type.name.startsWith("net.minestom.")
 
     override fun host(id: String) = MinestomHost(this, id)
 
@@ -120,9 +135,10 @@ class Minekube private constructor(internal val dataDirectory: Path) : Platform<
         MinecraftServer.getConnectionManager().onlinePlayers.filter { it.permissionLevel >= 2 }.forEach { it.sendMessage(text) }
     }
 
+    /** Stops every bundle on the bundle thread, from any thread: a game may stop the server from its own command. */
     override fun close() {
         try {
-            executor.submit { bundles.close() }.get(5, TimeUnit.SECONDS)
+            if (isBundleThread()) bundles.close() else executor.submit { bundles.close() }.get(5, TimeUnit.SECONDS)
         } finally {
             executor.shutdownNow()
         }
@@ -148,9 +164,15 @@ class Minekube private constructor(internal val dataDirectory: Path) : Platform<
             server.start(InetSocketAddress(host, port))
             logger.info("Minestom ${Git.version()} (Minecraft ${MinecraftServer.VERSION_NAME}) listens on $host:$port, ${auth.javaClass.simpleName.lowercase()} mode")
             val connector = MinestomConnector.startIfConfigured(runtime.dataDirectory, logger)
+            // Each step on its own: a failing one must not keep Minestom from closing its connections and threads.
+            fun closing(what: String, close: () -> Unit) = try {
+                close()
+            } catch (failure: Exception) {
+                logger.warning("Closing $what failed: $failure")
+            }
             MinecraftServer.getSchedulerManager().buildShutdownTask {
-                connector?.close()
-                runtime.close()
+                closing("the connector") { connector?.close() }
+                closing("the bundles", runtime::close)
             }
         }
     }
