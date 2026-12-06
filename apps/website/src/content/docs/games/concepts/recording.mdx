@@ -24,6 +24,8 @@ A game's rules decide without touching the server: the same message gives the sa
 
 The server keeps the newest recordings per game and deletes older ones; [Limits](/games/platform/limits#games) says how many.
 
+A recording outlives a full disk or a file it cannot write. The server logs that the recording stopped, holds what happens meanwhile, and writes it to the same file once it can, so the file has no broken or doubled lines. If too much piles up, it drops the oldest entries and logs how many.
+
 ## What a replay checks
 
 A replay checks the rules, not the server. It replays messages through `update` and compares the Model and Commands. It does not run Paper, and it does not check what Commands did in the world.
