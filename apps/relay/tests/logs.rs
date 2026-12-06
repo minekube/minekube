@@ -110,6 +110,12 @@ async fn blames_only_servers_that_leave_a_speaking_player_unanswered() {
     joined.read_exact(&mut echoed).await.unwrap();
     let left = joined.local_addr().unwrap();
     drop(joined);
+    // One who quits by closing the game: the connection ends with a reset, after the server answered.
+    let mut quit = player(relay.listen, "localhost", false).await;
+    quit.read_exact(&mut echoed).await.unwrap();
+    let reset = quit.local_addr().unwrap();
+    quit.set_zero_linger().unwrap();
+    drop(quit);
     // Two players who log in to the server that hangs.
     let stuck = [
         player(relay.listen, "hung.localhost", false).await,
@@ -117,7 +123,7 @@ async fn blames_only_servers_that_leave_a_speaking_player_unanswered() {
     ];
 
     tokio::time::sleep(Duration::from_secs(12)).await;
-    let mut addresses = vec![scanner.local_addr().unwrap(), left];
+    let mut addresses = vec![scanner.local_addr().unwrap(), left, reset];
     addresses.extend(stuck.iter().map(|stream| stream.local_addr().unwrap()));
     drop(stuck);
     drop(scanner);
@@ -138,7 +144,7 @@ async fn blames_only_servers_that_leave_a_speaking_player_unanswered() {
     let cut_short = lines.matching(&["INFO", "without an answer", &hung_id]);
     assert_eq!(cut_short.len(), 1, "{cut_short:?}");
     let normal = lines.matching(&["INFO", "left", &echo_id]);
-    assert!(normal.is_empty(), "a normal join got a line: {normal:?}");
+    assert!(normal.is_empty(), "a join the server answered got a line: {normal:?}");
     for address in addresses {
         let named = lines.matching(&[&address.to_string()]);
         assert!(named.is_empty(), "a line names a player's address: {named:?}");

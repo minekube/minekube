@@ -395,7 +395,8 @@ async fn player(shared: Arc<Shared>, mut stream: TcpStream, client: SocketAddr) 
                     }
                 };
                 shared.streams.fetch_sub(1, Ordering::Relaxed);
-                ended(&shared, &handshake, &instance.id, client, opened.elapsed(), &copied);
+                let answered = *answers.borrow();
+                ended(&shared, &handshake, &instance.id, client, opened.elapsed(), answered, &copied);
                 copied?;
                 return Ok(());
             }
@@ -413,14 +414,14 @@ async fn player(shared: Arc<Shared>, mut stream: TcpStream, client: SocketAddr) 
     .await
 }
 
-/// Notes how a join ended. One the instance cut short (an error, or no byte back to a player who sent some) gets a
-/// line, even when the instance's own log has none, at most one per instance and [`silence::WARNING_INTERVAL`]; one
-/// the instance answered and that ended normally is counted for the next summary. The player's address goes into
-/// debug lines only.
-fn ended(shared: &Shared, handshake: &Handshake, instance: &str, client: SocketAddr, after: Duration, copied: &std::io::Result<(u64, u64)>) {
+/// Notes how a join ended. One the instance cut short (an error before it answered, or no byte back to a player
+/// who sent some) gets a line, even when the instance's own log has none, at most one per instance and
+/// [`silence::WARNING_INTERVAL`]; one the instance answered is counted for the next summary, also when it ended with
+/// an error, as a game closed mid-play ends with a reset. The player's address goes into debug lines only.
+fn ended(shared: &Shared, handshake: &Handshake, instance: &str, client: SocketAddr, after: Duration, answered: bool, copied: &std::io::Result<(u64, u64)>) {
     let abnormal = match copied {
         Ok((from_player, to_player)) => *from_player > 0 && *to_player == 0,
-        Err(_) => true,
+        Err(_) => !answered,
     };
     let host = &handshake.host;
     match (handshake.intent, copied) {
@@ -441,6 +442,10 @@ fn ended(shared: &Shared, handshake: &Handshake, instance: &str, client: SocketA
         (Intent::Login | Intent::Transfer, Ok((from_player, to_player))) if *to_player > 0 => {
             shared.left.fetch_add(1, Ordering::Relaxed);
             debug!(%client, %host, instance, from_player, to_player, "a player left after {after:?}");
+        }
+        (Intent::Login | Intent::Transfer, Err(error)) => {
+            shared.left.fetch_add(1, Ordering::Relaxed);
+            debug!(%client, %host, instance, "a player left after {after:?}: {error}");
         }
         (_, Ok((from_player, to_player))) => {
             debug!(%client, %host, instance, from_player, to_player, ?handshake.intent, "a connection ended after {after:?}")
