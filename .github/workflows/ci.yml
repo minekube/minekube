@@ -102,8 +102,17 @@ jobs:
   distribution:
     needs: natives
     runs-on: ubuntu-latest
+    # The versions the server images are built for, as JSON arrays for their matrices.
+    outputs:
+      paper: ${{ steps.images.outputs.paper }}
+      minestom: ${{ steps.images.outputs.minestom }}
     steps:
       - uses: actions/checkout@v7
+      - id: images
+        name: The versions of the server images
+        run: |
+          echo "paper=$(jq -c . apps/paper-runtime/versions.json)" >> "$GITHUB_OUTPUT"
+          echo "minestom=$(jq -c . apps/minestom-runtime/versions.json)" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v8
         with:
           pattern: natives-*
@@ -133,10 +142,10 @@ jobs:
           name: distribution
           path: dist
 
-  # Paper with the Minekube runtime as a container image, ghcr.io/minekube/minekube-paper (apps/paper-runtime/Dockerfile):
-  # this distribution's runtime jar and the Paper build and GraalVM its manifest pins, for linux/arm64 and linux/amd64,
-  # each on its own runner. Only from main, pushed with the workflow's own short-lived token; `infra/` deploys the
-  # digest `:main` points at.
+  # Paper with the Minekube runtime as container images, ghcr.io/minekube/minekube-paper:<version>
+  # (apps/paper-runtime/Dockerfile): one per Paper version of apps/paper-runtime/versions.json, with the build it pins,
+  # this distribution's runtime jar and the GraalVM its manifest pins, for linux/arm64 and linux/amd64, each on its
+  # own runner. Only from main, pushed with the workflow's own short-lived token.
   paper-image:
     if: github.event_name == 'push'
     needs: distribution
@@ -145,10 +154,11 @@ jobs:
       packages: write
     strategy:
       matrix:
-        include:
+        paper: ${{ fromJSON(needs.distribution.outputs.paper) }}
+        host:
           - { platform: linux/arm64, runner: ubuntu-24.04-arm, arch: arm64 }
           - { platform: linux/amd64, runner: ubuntu-latest, arch: amd64 }
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.host.runner }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -156,12 +166,13 @@ jobs:
           name: distribution
           path: ${{ runner.temp }}/dist
       - id: context
-        name: The runtime jar, and the Paper build the manifest pins, checked against PaperMC's SHA-256
+        name: The runtime jar, and the Paper build versions.json pins, checked against PaperMC's SHA-256
+        env:
+          PAPER: ${{ matrix.paper.version }}/builds/${{ matrix.paper.build }}
         run: |
           mkdir -p "$RUNNER_TEMP/image" && cd "$RUNNER_TEMP/dist"/*/
           cp minekube-paper-runtime.jar "$RUNNER_TEMP/image/"
-          paper=$(jq -r '"\(.versions.paper.version)/builds/\(.versions.paper.build)"' manifest.json)
-          read -r url sha256 < <(curl -fsS -A "minekube-ci (https://github.com/minekube/minekube)" "https://fill.papermc.io/v3/projects/paper/versions/$paper" \
+          read -r url sha256 < <(curl -fsS -A "minekube-ci (https://github.com/minekube/minekube)" "https://fill.papermc.io/v3/projects/paper/versions/$PAPER" \
             | jq -r '.downloads["server:default"] | "\(.url) \(.checksums.sha256)"')
           curl -fsSL -o "$RUNNER_TEMP/image/paper.jar" "$url"
           echo "$sha256  $RUNNER_TEMP/image/paper.jar" | sha256sum -c
@@ -172,32 +183,34 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # By digest only; `image-publish` puts both platforms under one tag.
+      # By digest only; `image-publish` puts both platforms under the version's tags.
       - id: build
         uses: docker/build-push-action@v7.4.0
         with:
           context: ${{ runner.temp }}/image
           file: apps/paper-runtime/Dockerfile
-          platforms: ${{ matrix.platform }}
+          platforms: ${{ matrix.host.platform }}
           build-args: GRAALVM=${{ steps.context.outputs.graalvm }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ matrix.paper.version }}
             org.opencontainers.image.licenses=MIT
           outputs: type=image,name=ghcr.io/minekube/minekube-paper,push-by-digest=true,name-canonical=true,push=true
-      - run: mkdir -p "$RUNNER_TEMP/digests" && touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+      - run: mkdir -p "$RUNNER_TEMP/digests/$VERSION" && touch "$RUNNER_TEMP/digests/$VERSION/${DIGEST#sha256:}"
         env:
+          VERSION: ${{ matrix.paper.version }}
           DIGEST: ${{ steps.build.outputs.digest }}
       - uses: actions/upload-artifact@v7
         with:
-          name: paper-digest-${{ matrix.arch }}
-          path: ${{ runner.temp }}/digests/*
+          name: paper-digest-${{ matrix.paper.version }}-${{ matrix.host.arch }}
+          path: ${{ runner.temp }}/digests
           retention-days: 1
 
-  # Minestom with the Minekube runtime as a container image, ghcr.io/minekube/minekube-minestom
-  # (apps/minestom-runtime/Dockerfile): this distribution's runtime jar and the Minestom release and libraries
-  # `gradle.properties` pins at this commit (Gradle's `serverLibraries`, the same release the manifest names), on the
-  # GraalVM the manifest pins, as `paper-image` does.
+  # Minestom with the Minekube runtime as container images, ghcr.io/minekube/minekube-minestom:<version>
+  # (apps/minestom-runtime/Dockerfile): one per Minestom release of apps/minestom-runtime/versions.json, with the
+  # libraries it loads (Gradle's `serverLibraries` for that release), this distribution's runtime jar and the GraalVM
+  # its manifest pins, as `paper-image` does.
   minestom-image:
     if: github.event_name == 'push'
     needs: distribution
@@ -206,10 +219,11 @@ jobs:
       packages: write
     strategy:
       matrix:
-        include:
+        minestom: ${{ fromJSON(needs.distribution.outputs.minestom) }}
+        host:
           - { platform: linux/arm64, runner: ubuntu-24.04-arm, arch: arm64 }
           - { platform: linux/amd64, runner: ubuntu-latest, arch: amd64 }
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.host.runner }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -222,13 +236,14 @@ jobs:
           java-version: "25"
       - uses: gradle/actions/setup-gradle@v6.4.1
       - id: context
-        name: The runtime jar, and the pinned Minestom with its libraries from Maven Central
+        name: The runtime jar, and the Minestom release with its libraries from Maven Central
+        env:
+          MINESTOM: ${{ matrix.minestom.version }}
         run: |
           mkdir -p "$RUNNER_TEMP/image"
-          ./gradlew -q serverLibraries
+          ./gradlew -q serverLibraries -PminestomVersion="$MINESTOM"
           cp -R build/minestom "$RUNNER_TEMP/image/minestom"
           cd "$RUNNER_TEMP/dist"/*/
-          test "$(jq -r .versions.minestom manifest.json)" = "$(sed -n 's/^minestomVersion=//p' "$GITHUB_WORKSPACE/apps/minestom-runtime/gradle.properties")"
           cp minekube-minestom-runtime.jar "$RUNNER_TEMP/image/"
           echo "graalvm=$(jq -r .versions.graalvm manifest.json)" >> "$GITHUB_OUTPUT"
         working-directory: apps/minestom-runtime
@@ -238,29 +253,32 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # By digest only; `image-publish` puts both platforms under one tag.
+      # By digest only; `image-publish` puts both platforms under the version's tags.
       - id: build
         uses: docker/build-push-action@v7.4.0
         with:
           context: ${{ runner.temp }}/image
           file: apps/minestom-runtime/Dockerfile
-          platforms: ${{ matrix.platform }}
+          platforms: ${{ matrix.host.platform }}
           build-args: GRAALVM=${{ steps.context.outputs.graalvm }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ matrix.minestom.version }}
             org.opencontainers.image.licenses=MIT
           outputs: type=image,name=ghcr.io/minekube/minekube-minestom,push-by-digest=true,name-canonical=true,push=true
-      - run: mkdir -p "$RUNNER_TEMP/digests" && touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+      - run: mkdir -p "$RUNNER_TEMP/digests/$VERSION" && touch "$RUNNER_TEMP/digests/$VERSION/${DIGEST#sha256:}"
         env:
+          VERSION: ${{ matrix.minestom.version }}
           DIGEST: ${{ steps.build.outputs.digest }}
       - uses: actions/upload-artifact@v7
         with:
-          name: minestom-digest-${{ matrix.arch }}
-          path: ${{ runner.temp }}/digests/*
+          name: minestom-digest-${{ matrix.minestom.version }}-${{ matrix.host.arch }}
+          path: ${{ runner.temp }}/digests
           retention-days: 1
 
-  # Each image's platforms under one tag: `main` and the commit.
+  # Each version's platforms under two tags: `<version>`, which moves to the newest build from main, and
+  # `<version>-<commit>`, which never moves. Hosts deploy by digest, resolved from either.
   image-publish:
     needs: [paper-image, minestom-image]
     strategy:
@@ -284,12 +302,14 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Tag both platforms as main and the commit
+      - name: Tag both platforms of each version as the version and the version at this commit
         working-directory: ${{ runner.temp }}/digests
         run: |
-          digests=(); for digest in *; do digests+=("$IMAGE@sha256:$digest"); done
-          docker buildx imagetools create -t "$IMAGE:main" -t "$IMAGE:sha-${GITHUB_SHA::12}" "${digests[@]}"
-          docker buildx imagetools inspect "$IMAGE:main"
+          for version in *; do
+            digests=(); for digest in "$version"/*; do digests+=("$IMAGE@sha256:${digest#"$version"/}"); done
+            docker buildx imagetools create -t "$IMAGE:$version" -t "$IMAGE:$version-${GITHUB_SHA::12}" "${digests[@]}"
+            docker buildx imagetools inspect "$IMAGE:$version"
+          done
 
   # Every build of main that passes is a GitHub Release, tagged with its build (`git describe`, the commit's first
   # 12 hex digits) and holding the distribution's files: `<dist>/<build>/<file>` is the release's download URL, so

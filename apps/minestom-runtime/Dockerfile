@@ -1,10 +1,11 @@
 # check=skip=InvalidDefaultArgInFrom
 # (GRAALVM has no default on purpose: CI passes the version the distribution's manifest pins.)
-# Minestom with the Minekube runtime, ghcr.io/minekube/minekube-minestom: the runtime jar of one distribution
-# (`bun run dist`) and the pinned Minestom with every library it loads, on the GraalVM that distribution pins. CI
-# (`minestom-image` in ci.yml) builds it with a context holding `minekube-minestom-runtime.jar` and `minestom/`, the
-# jars of Gradle's `serverLibraries`. Nothing in it is specific to one server: `server.properties`, `connector.json`
-# and the games come from where it runs, and its state lives in /data.
+# Minestom with the Minekube runtime, ghcr.io/minekube/minekube-minestom:<version>: the runtime jar of one
+# distribution (`bun run dist`) and one Minestom release of `versions.json` with every library it loads, on the GraalVM
+# that distribution pins. CI (`minestom-image` in ci.yml) builds it once per version with a context holding
+# `minekube-minestom-runtime.jar` and `minestom/`, the jars of Gradle's `serverLibraries` for that release.
+# Nothing in it is specific to one server: `server.properties`, `connector.json` and the games come from where it
+# runs, and its state lives in /data.
 ARG GRAALVM
 FROM container-registry.oracle.com/graalvm/jdk:${GRAALVM}-ol10
 

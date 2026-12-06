@@ -104,7 +104,7 @@ mk dev .         # in a second terminal: builds, installs and swaps on every sav
 
 `mk server` runs Minestom when every bundle of the project in the current directory is a Minestom bundle; `--platform minestom` picks it anywhere. It runs the release `vite.config.ts` names, in `minestom` in the Minekube home, on the dev server's port. Bundles live in `minekube/bundles/` in the server's folder. `--join <network>` makes it public in a network through the connector, as for Paper; see [Join a network](/networks/get-started).
 
-For production, `ghcr.io/minekube/minekube-minestom` is Minestom with the Minekube runtime. It reads `server.properties` (`server-ip`, `server-port`, `online-mode`, and `velocity-secret` for a server behind the network's Velocity) and `minekube/connector.json` from its working directory, `/data`.
+For production, `ghcr.io/minekube/minekube-minestom:<release>` is Minestom with the Minekube runtime, tagged with the Minestom release it runs. It reads `server.properties` (`server-ip`, `server-port`, `online-mode`, and `velocity-secret` for a server behind the network's Velocity) and `minekube/connector.json` from its working directory, `/data`.
 
 ## Things to know
 

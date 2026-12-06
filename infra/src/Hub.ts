@@ -43,6 +43,12 @@ const Trust = Alchemy.Action(
   }, Effect.provide(FetchHttpClient.layer)),
 );
 
+class NoPaper extends Schema.TaggedError<NoPaper, { readonly brand: unique symbol }>()("NoPaper", {}) {
+  override get message() {
+    return "apps/hub/vite.config.ts names no Paper version, which picks the hub's image";
+  }
+}
+
 class OtherNetwork extends Schema.TaggedError<OtherNetwork, { readonly brand: unique symbol }>()("OtherNetwork", { configured: Schema.String, network: Schema.String }) {
   override get message() {
     return `apps/hub/vite.config.ts deploys the hub to ${this.configured}, but this stack runs it in ${this.network}`;
@@ -78,7 +84,8 @@ const Release = Alchemy.Action(
 
 /**
  * The Minekube hub: a network like any other, here one Paper server with the Minekube runtime
- * (`ghcr.io/minekube/minekube-paper`, the image CI publishes from main, by digest) running `apps/hub` as its game.
+ * (`ghcr.io/minekube/minekube-paper:<version>`, the image CI publishes from main for the Paper version
+ * `apps/hub/vite.config.ts` names, by digest) running `apps/hub` as its game.
  * Its connector dials out to the relay and joins the network with its service account's projected token, which the
  * network trusts (`Trust`); nothing listens outside the pod. Players reach it at `<network>.<domain>`. The game is a
  * version of the network (`Release`): a deploy that changes only the game swaps it live, with players connected.
@@ -96,19 +103,22 @@ export const Hub = Effect.fn(function* (options: {
   readonly relay: string;
 }) {
   const cluster = Kubernetes.KubeConfig({ path: yield* kubeconfig, architecture: "arm64" });
-  const image = yield* Image.pinned("minekube/minekube-paper", "main").pipe(Effect.orDie);
-  // The hub's game, `apps/hub`: a project like anyone's, built by its vite.config.ts into dist/, which goes up as it is.
+  // The hub's game, `apps/hub`: a project like anyone's, built by its vite.config.ts into dist/, which goes up as it is,
+  // on the image of the Paper version that vite.config.ts names.
   const game = yield* Effect.gen(function* () {
     const path = yield* Path.Path;
     const hub = yield* path.fromFileUrl(new URL("../../apps/hub", import.meta.url));
     const { outDir } = yield* Project.build(hub);
     const { manifest, sources } = yield* read(outDir);
+    const { paper } = yield* Project.config(hub);
+    if (paper === undefined) return yield* NoPaper.make({});
     const target = manifest.targets.hub;
     if (target === undefined || target.network !== options.network) return yield* OtherNetwork.make({ configured: target?.network ?? "no network", network: options.network });
     const bundles = Array.flatMap(sources, ({ name, platform, source }) => (deployable(platform) ? [{ name, platform, source } satisfies BundleSource] : []));
-    return { selector: apiSelector(target.selector), bundles };
+    return { selector: apiSelector(target.selector), bundles, paper: paper.version };
     // oxlint-disable-next-line effecttsgo/strict-effect-provide -- building the hub at deploy is a build of its own, on the Bun services it brings.
   }).pipe(Effect.provide([BunServices.layer, Digest.layerWebCrypto]), Effect.orDie);
+  const image = yield* Image.pinned("minekube/minekube-paper", game.paper).pipe(Effect.orDie);
   const namespace = options.namespace;
   const labels = { "app.kubernetes.io/name": "minekube-hub" };
 
