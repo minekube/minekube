@@ -60,7 +60,7 @@ A new revision starts with a fresh Model from `init`, so the scores start over. 
 
 ## Watch it in the devtools
 
-Open [http://127.0.0.1:4774](http://127.0.0.1:4774). It shows the running session live: every message, the Commands it issued, why it happened and how the Model changed. Your coding agent reads the same through MCP, configured in the project's `.mcp.json`. See [Devtools and agents](/games/testing/devtools).
+Open [http://127.0.0.1:4774](http://127.0.0.1:4774). It shows the running session live: every message, the Commands it issued, why it happened and how the Model changed. Your coding agent reads the same through MCP, configured in the project's `.mcp.json`. See [Devtools and message logs](/games/testing/devtools).
 
 ## Keep the session as a test
 
@@ -71,12 +71,14 @@ bun test
 bun run check
 ```
 
-`bun test` runs the rules' Stories and replays every recording through your current rules. `bun run check` type-checks and lints with Effect's strict rules. [Testing and recordings](/games/testing/) covers both.
+`bun test` runs the rules' Stories and replays every recording through your current rules. `bun run check` type-checks and lints with Effect's strict rules. [Testing](/games/testing/) covers both.
 
 </div>
 
 ## Next steps
 
+- [Build your first game](/games/get-started/first-game): write a game from its two halves, step by step.
+- [Build with a coding agent](/games/get-started/coding-agent): hand the project to your agent.
 - [Game structure](/games/write/game-structure): the rules and the server half, Commands, events, and what survives a reload.
 - [Paper from TypeScript](/games/write/paper-api): classes, null, numbers, exceptions and threads at the Java boundary.
 - [Network bundles](/games/write/network-bundles): program the Velocity proxy in front of your servers the same way.

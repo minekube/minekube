@@ -13,6 +13,8 @@ export const gamesSidebar = [
     items: [
       {label: 'Overview', link: '/games/get-started/'},
       {label: 'Quick start', link: '/games/quick-start'},
+      {label: 'Build your first game', link: '/games/get-started/first-game'},
+      {label: 'Build with a coding agent', link: '/games/get-started/coding-agent'},
     ],
   },
   {
