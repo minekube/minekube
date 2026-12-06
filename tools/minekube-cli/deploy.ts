@@ -55,7 +55,7 @@ const messageFlag = Flag.String("message").pipe(
 
 const tagFlag = Flag.String("tag").pipe(
   Flag.optional,
-  Flag.withDescription("Tags the version, up to 25 characters. Defaults to the project's git commit, as git describe --always --dirty names it."),
+  Flag.withDescription("Tags the version, up to 25 characters. Defaults to the project's git commit: 12 characters of its hash, and -dirty with uncommitted changes."),
 );
 
 const registryFlag = Flag.String("registry").pipe(
@@ -112,7 +112,8 @@ const fit = (text: string, max: number) => (text.length <= max ? text : `${Strin
 /** The message and tag of a new version: as given, else the project's last commit. */
 const description = Effect.fn("description")(function* (root: string, message: Option.Option<string>, tag: Option.Option<string>) {
   const subject = yield* git(root, ["log", "-1", "--format=%s"]);
-  const commit = yield* git(root, ["describe", "--always", "--dirty", "--abbrev=12"]);
+  // The commit alone, never a tag before it (`--exclude`), so the tag fits: 12 characters of hash and `-dirty`.
+  const commit = yield* git(root, ["describe", "--always", "--dirty", "--abbrev=12", "--exclude=*"]);
   const given = {
     message: Option.isSome(message) ? message : Option.map(subject, (text) => fit(text, 100)),
     tag: Option.isSome(tag) ? tag : commit,

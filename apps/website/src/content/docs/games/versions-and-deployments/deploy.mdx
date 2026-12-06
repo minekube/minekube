@@ -48,7 +48,7 @@ Deployed version 536a8f9a9253 to canary (the servers channel=canary picks in my-
 
 The version is named by the hash of its bundles, so deploying the same code twice makes no new version. Every server whose labels match runs it. A label comes from the server itself, in its `connector.json`, or from the invite or trust rule that let it in. A canary is a set of servers labelled `channel=canary`: try a version there first, then deploy it to `prod`.
 
-`--message` and `--tag` describe the version, up to 100 and 25 characters. Without them, `mk deploy` takes the subject of the project's last git commit and its `git describe` name.
+`--message` and `--tag` describe the version, up to 100 and 25 characters. Without them, `mk deploy` takes the subject of the project's last git commit and its hash, 12 characters with `-dirty` for uncommitted changes.
 
 ## Upload now, deploy later
 

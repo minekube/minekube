@@ -382,7 +382,7 @@ Build the project as mk build does, upload what dist/ holds as a version of the 
 | --- | --- |
 | `--root <string>` | The project: the directory with its vite.config.ts. The current one by default. |
 | `--message <string>` | Describes the version, up to 100 characters. Defaults to the subject of the project's last git commit. |
-| `--tag <string>` | Tags the version, up to 25 characters. Defaults to the project's git commit, as git describe --always --dirty names it. |
+| `--tag <string>` | Tags the version, up to 25 characters. Defaults to the project's git commit: 12 characters of its hash, and -dirty with uncommitted changes. |
 | `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. Defaults to the registry vite.config.ts names, else the local one (mk registry). |
 
 ## `mk versions`
@@ -406,7 +406,7 @@ Build the project and upload what dist/ holds as a version of the target's netwo
 | `--target <string>`, `-t` | The target in vite.config.ts; not needed when there is only one. |
 | `--root <string>` | The project: the directory with its vite.config.ts. The current one by default. |
 | `--message <string>` | Describes the version, up to 100 characters. Defaults to the subject of the project's last git commit. |
-| `--tag <string>` | Tags the version, up to 25 characters. Defaults to the project's git commit, as git describe --always --dirty names it. |
+| `--tag <string>` | Tags the version, up to 25 characters. Defaults to the project's git commit: 12 characters of its hash, and -dirty with uncommitted changes. |
 | `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. Defaults to the registry vite.config.ts names, else the local one (mk registry). |
 
 ### `mk versions list`

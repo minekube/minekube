@@ -145,4 +145,29 @@ describe("mk deploy and versions", () => {
         expect(unknown.code).not.toBe(0);
         expect(unknown.output).toContain("deploy-test has no recent revision 0123456789ab");
       })), 180_000);
+
+  test("tags a version with its commit, not with the release tag before it", () =>
+    run((mk, project) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const git = (...args: ReadonlyArray<string>) =>
+          spawner.string(ChildProcess.make("git", ["-C", project, "-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { stdin: "ignore" }));
+        // A release tag, a commit after it and an uncommitted change: git describe alone says v1.0.0-1-g<hash>-dirty.
+        yield* git("init", "--quiet");
+        yield* git("add", ".");
+        yield* git("commit", "--quiet", "-m", "Release");
+        yield* git("tag", "--annotate", "v1.0.0", "-m", "v1.0.0");
+        yield* fs.writeFileString(path.join(project, "network.ts"), "export default { says: \"after\" };\n");
+        yield* git("commit", "--quiet", "--all", "-m", "After the release");
+        yield* fs.writeFileString(path.join(project, "network.ts"), "export default { says: \"dirty\" };\n");
+        const commit = String.slice(String.trim(yield* git("rev-parse", "HEAD")), 0, 12);
+
+        const deployed = yield* mk("deploy", "prod");
+        expect(deployed.output).toContain("Deployed version");
+        expect(deployed.code).toBe(0);
+        const versions = yield* mk("versions", "list");
+        expect(versions.output).toMatch(new RegExp(`"After the release"\\s+${commit}-dirty\\s+<- \\*`));
+      })), 180_000);
 });

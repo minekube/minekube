@@ -46,7 +46,7 @@ export default defineConfig({
 | `mk rollback [id] --target <name>` | Back to the version the target ran before (twice goes forward again), or to the one named. |
 | `mk undeploy [target]` | Ends the target's deployment; its servers keep what other deployments give them, the version stays. |
 
-- `--message` and `--tag` describe a version (100 and 25 characters); by default the last git commit's subject and its `git describe` name.
+- `--message` and `--tag` describe a version (100 and 25 characters); by default the last git commit's subject and its hash (12 characters, `-dirty` with uncommitted changes).
 - A version is named by the hash of its bundles: the same build is the same version. Client bundles are never uploaded.
 - Every server whose labels match a deployment's selector runs its bundles and swaps them in with players connected, as the dev server does. For two deployments with a bundle of the same name, the newer wins.
 - Deploying needs a network you own (`mk login`, `mk network create`) and servers in it. Against the local registry, `mk` is its admin and needs no login.
