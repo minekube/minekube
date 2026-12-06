@@ -1,6 +1,7 @@
 /// <reference types="@minekube/minecraft" />
 import { Bundle, type Host, Mount, type Subscription } from "@minekube/runtime";
 import { Context, Effect, type Scope } from "effect";
+import { dual } from "effect/Function";
 import { Component, type View } from "effect/ui";
 
 /** `com.minekube.client.runtime.ClientHost`: what the client runtime adds next to the client's own API. */
@@ -36,16 +37,17 @@ export interface Elements extends View.Elements {
 export const vocabulary: View.Vocabulary<Elements> = { name: "MinecraftClient", tags: {} };
 
 /** `Minecraft.component` for clients: finish a `Component.define(...).logic(...)` with client Commands. */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- its signature is effect/ui's `Component.Define`, not ours to give a data-last form
 export const component: Component.Define<Elements> = Component.withElements(vocabulary);
 
 /**
  * Mounts an Effect UI component as the bundle, recorded to `minekube/recordings/<bundle>` in the
  * client's game directory, and restarted from `init` when it fails, as games are on a server.
  */
-export const mount = <Props, Events, R>(
-  root: Component.Mountable<Props, Events, R>,
-  props: Props,
-): Effect.Effect<never, never, Mount.Requires<R> | Client> =>
+export const mount: {
+  <Props>(props: Props): <Events, R>(root: Component.Mountable<Props, Events, R>) => Effect.Effect<never, never, Mount.Requires<R> | Client>;
+  <Props, Events, R>(root: Component.Mountable<Props, Events, R>, props: Props): Effect.Effect<never, never, Mount.Requires<R> | Client>;
+} = dual(2, <Props, Events, R>(root: Component.Mountable<Props, Events, R>, props: Props): Effect.Effect<never, never, Mount.Requires<R> | Client> =>
   Effect.gen(function* () {
     const { host, minecraft } = yield* Client;
     return yield* Mount.mount({
@@ -57,4 +59,4 @@ export const mount = <Props, Events, R>(
       recordings: minecraft.gameDirectory.toPath().resolve("minekube/recordings"),
       wireHost: "native",
     });
-  });
+  }));

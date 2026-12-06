@@ -1,6 +1,7 @@
 /// <reference types="@minekube/paper" />
 import { Bundle, Mount } from "@minekube/runtime";
 import { Context, Effect, type Scope } from "effect";
+import { dual } from "effect/Function";
 import { type Component, Subscription } from "effect/ui";
 import type { EventPriority, GameHost } from "./host.ts";
 import * as Minecraft from "./Minecraft.ts";
@@ -18,6 +19,7 @@ export interface ListenOptions {
  * Handles `event` while the surrounding Scope is open. The handler runs synchronously on the
  * server thread inside Paper's dispatch, so it can cancel or change the event.
  */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- the event type comes from the first argument, so a data-last form could not infer the handler's event
 export const on = <K extends EventName, E, R>(
   event: K,
   handler: (event: JavaEvents[K]) => Effect.Effect<void, E, R>,
@@ -25,7 +27,8 @@ export const on = <K extends EventName, E, R>(
 ): Effect.Effect<void, never, Paper | Scope.Scope | R> =>
   Effect.gen(function* () {
     const { host } = yield* Paper;
-    const run = Effect.runSyncWith(yield* Effect.context<R>());
+    const context = yield* Effect.context<R>();
+    const run = Effect.runSyncWith(context);
     yield* Effect.acquireRelease(
       Effect.sync(() =>
         host.listen(event, options.priority ?? "NORMAL", options.ignoreCancelled ?? false, (value) => {
@@ -49,6 +52,7 @@ export interface EventOptions extends ListenOptions {
  * it was declared with; `undefined` ignores the event. The message's `update`, and the Commands
  * it issues up to their first wait, run before Paper continues.
  */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- the event type comes from the first argument, so a data-last form could not infer `toMessage`'s event
 export const event = <K extends EventName, Msg>(
   eventClass: K,
   toMessage: (event: JavaEvents[K]) => Msg | undefined,
@@ -88,10 +92,10 @@ export const event = <K extends EventName, Msg>(
  * Runs until the revision stops; then the component unmounts and the recording is completed.
  * A game that fails starts over from `init` and the failure is reported (see `Supervisor`).
  */
-export const mount = <Props, Events, R>(
-  game: Component.Mountable<Props, Events, R>,
-  props: Props,
-): Effect.Effect<never, never, Mount.Requires<R> | Paper> =>
+export const mount: {
+  <Props>(props: Props): <Events, R>(game: Component.Mountable<Props, Events, R>) => Effect.Effect<never, never, Mount.Requires<R> | Paper>;
+  <Props, Events, R>(game: Component.Mountable<Props, Events, R>, props: Props): Effect.Effect<never, never, Mount.Requires<R> | Paper>;
+} = dual(2, <Props, Events, R>(game: Component.Mountable<Props, Events, R>, props: Props): Effect.Effect<never, never, Mount.Requires<R> | Paper> =>
   Effect.gen(function* () {
     const { host, plugin } = yield* Paper;
     return yield* Mount.mount({
@@ -103,7 +107,7 @@ export const mount = <Props, Events, R>(
       recordings: plugin.getDataFolder().toPath().resolve("recordings"),
       wireHost: "server",
     });
-  });
+  }));
 
 /**
  * Defines a game from an Effect program. The program runs once per revision, until it ends or
