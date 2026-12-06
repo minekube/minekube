@@ -11,22 +11,37 @@ import { FriendsApi } from "./FriendsApi.ts";
 export class Backend extends Context.Service<Backend, RpcClient.FromGroup<typeof FriendsApi, RpcClientError.RpcClientError>>()("@minekube/example-friends/Backend") {}
 
 /** Where the Worker takes servers' connections, under its URL: `ws://` or `wss://` as the URL is `http` or `https`. */
-export const socketUrl = (url: string, token: string) => `${String.replace(/^http/u, "ws")(url)}/servers?token=${token}`;
+export const socketUrl = (url: string) => `${String.replace(/^http/u, "ws")(url)}/servers`;
 
 /**
- * The backend at the WebSocket address `address` gives, asked again on each reconnect. The Worker refuses a
- * connection without a valid token, and the client tries again, so a server that joins a network later connects then.
+ * The WebSocket protocols a server offers: `friends`, which the Worker answers, then its token. A header, so the token
+ * stays out of the URL and the logs that keep URLs; a browser's WebSocket can send no other header.
  */
-export const layerAt = (address: Effect.Effect<string>) =>
+export const protocols = (token: string) => ["friends", token];
+
+/**
+ * The backend at the Worker's `url`, with the token `token` gives, asked again on each connect. The Worker refuses a
+ * connection without a valid token, and closes one when its token runs out; the client connects again either way, so
+ * a server that joins a network later connects then.
+ */
+export const layerAt = (url: string, token: Effect.Effect<string>) =>
   Layer.effect(Backend, RpcClient.make(FriendsApi)).pipe(
     Layer.provide(RpcClient.layerProtocolSocket({ retryTransientErrors: true })),
-    Layer.provide([Socket.layerWebSocket(address), RpcSerialization.layerJson]),
+    Layer.provide([
+      Layer.effect(Socket.Socket, Effect.gen(function* () {
+        const open = yield* Socket.WebSocketConstructor;
+        return yield* Socket.fromWebSocket(Effect.acquireRelease(
+          Effect.map(token, (current) => open(socketUrl(url), protocols(current))),
+          (socket) => Effect.sync(() => socket.close(1000)),
+        ));
+      })),
+      RpcSerialization.layerJson,
+    ]),
   );
 
 /** The backend at the Worker's `url`, with this server's instance tokens for that URL. */
 export const layer = (url: string) =>
-  layerAt(Instance.token({ audience: url }).pipe(
+  layerAt(url, Instance.token({ audience: url }).pipe(
     Effect.tapError((error) => Effect.logWarning(`Friends: ${error.message}`)),
     Effect.orElseSucceed(() => ""),
-    Effect.map((token) => socketUrl(url, token)),
   )).pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal));

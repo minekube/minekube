@@ -3,14 +3,20 @@
  * `bun test` as it runs in the Durable Object (`index.ts`), which hands it the object's storage and each server's
  * WebSocket with the server it is from.
  */
-import { Array, Deferred, Effect, Layer, MutableHashMap, Option, Schema, String } from "effect";
+import { Array, Clock, Deferred, Duration, Effect, Layer, MutableHashMap, Option, Schema, String } from "effect";
 import { NetAddress } from "effect/net";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 import { Socket, SocketServer } from "effect/socket";
 import { type Friend, FriendsApi, PlayerId, UnknownPlayer } from "../src/FriendsApi.ts";
 
 /** The server that calls, as its instance token says: its instance id (`sub`) and its labels. */
-export const Caller = Schema.Struct({ instance: Schema.String, labels: Schema.Record(Schema.String, Schema.String) });
+export const Caller = Schema.Struct({
+  instance: Schema.String,
+  /** The server's own labels, as its token says them: what it claims, fine to show, never to decide what it may do. */
+  labels: Schema.Record(Schema.String, Schema.String),
+  /** When its token runs out (Unix ms): the connection closes then, and the server connects again with a new one. */
+  expiresAt: Schema.Finite,
+});
 export type Caller = typeof Caller.Type;
 
 /** Durable key-value storage: the Durable Object's synchronous `ctx.storage.kv`, or a Map in tests. */
@@ -107,5 +113,11 @@ export const serve = (backend: Backend, caller: Caller, accept: Effect.Effect<So
       Layer.provide(RpcServer.layerProtocolSocketServer),
       Layer.provide([RpcSerialization.layerJson, Layer.succeed(SocketServer.SocketServer, server)]),
     ));
-    yield* Deferred.await(closed);
+    // Until the server goes, or its token runs out: it connects again then, with a new token, which the Worker checks.
+    const remaining = caller.expiresAt - (yield* Clock.currentTimeMillis);
+    const expired = yield* Effect.raceFirst(Deferred.await(closed).pipe(Effect.as(false)), Effect.sleep(Duration.millis(Math.max(0, remaining))).pipe(Effect.as(true)));
+    if (expired) {
+      const writer = yield* connection.writer;
+      yield* Effect.ignore(writer.write(new Socket.CloseEvent(4001, "The token ran out: connect again with a new one")));
+    }
   }).pipe(Effect.scoped, Effect.ensuring(backend.disconnected(caller)));

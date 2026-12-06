@@ -6,8 +6,8 @@ import * as Friends from "./Friends.ts";
 
 const alex = PlayerId.make("36532b5e-c442-3dbb-a24c-c7e55d0f979a");
 const sam = PlayerId.make("77bfcc1c-1831-3a3c-84d6-63015aaf34af");
-const lobby: Friends.Caller = { instance: "1f7a9b0c2d3e4f5061728394a5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e", labels: { stage: "lobby" } };
-const arena: Friends.Caller = { instance: "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a0f9e8d", labels: { stage: "arena" } };
+const lobby: Friends.Caller = { instance: "1f7a9b0c2d3e4f5061728394a5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e", labels: { stage: "lobby" }, expiresAt: Number.MAX_SAFE_INTEGER };
+const arena: Friends.Caller = { instance: "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a0f9e8d", labels: { stage: "arena" }, expiresAt: Number.MAX_SAFE_INTEGER };
 
 /** Storage as the Durable Object's synchronous key-value API has it. */
 const memory = (): Friends.Storage => {

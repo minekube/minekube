@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { Effect, Fiber, Layer } from "effect";
+import { Clock, Effect, Fiber, Layer } from "effect";
 import { RpcTest } from "effect/rpc";
 import { Socket } from "effect/socket";
 import { Backend, layerAt } from "../src/Backend.ts";
@@ -8,7 +8,7 @@ import * as Friends from "./Friends.ts";
 
 const alex = PlayerId.make("36532b5e-c442-3dbb-a24c-c7e55d0f979a");
 const sam = PlayerId.make("77bfcc1c-1831-3a3c-84d6-63015aaf34af");
-const lobby: Friends.Caller = { instance: "1f7a9b0c2d3e4f5061728394a5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e", labels: { stage: "lobby" } };
+const lobby: Friends.Caller = { instance: "1f7a9b0c2d3e4f5061728394a5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e", labels: { stage: "lobby" }, expiresAt: Number.MAX_SAFE_INTEGER };
 
 type Listener = (event: Socket.WebSocketEvent) => void;
 
@@ -78,7 +78,11 @@ describe("a server's connection to the Worker", () => {
         return server;
       })));
 
-      const constructor = Layer.succeed(Socket.WebSocketConstructor, () => client);
+      const offered: Array<unknown> = [];
+      const constructor = Layer.succeed(Socket.WebSocketConstructor, (url, protocols) => {
+        offered.push([url, protocols]);
+        return client;
+      });
       yield* Effect.gen(function* () {
         const friends = yield* Backend;
         const greeted = yield* friends.Joined({ player: alex, name: "Alex" });
@@ -86,7 +90,9 @@ describe("a server's connection to the Worker", () => {
         yield* friends.Joined({ player: sam, name: "Sam" });
         const added = yield* friends.Add({ player: alex, name: "Sam" });
         expect(added).toEqual({ name: "Sam", online: { server: lobby.instance, stage: "lobby" } });
-      }).pipe(Effect.provide(layerAt(Effect.succeed("ws://memory/servers")).pipe(Layer.provide(constructor))));
+      }).pipe(Effect.provide(layerAt("http://memory", Effect.succeed("signed")).pipe(Layer.provide(constructor))));
+      // The token goes as a protocol, never in the URL.
+      expect(offered).toEqual([["ws://memory/servers", ["friends", "signed"]]]);
 
       // The lobby's client is gone, so its connection closed: the backend serves it no more, and its players are offline.
       yield* Fiber.join(served);
@@ -96,4 +102,23 @@ describe("a server's connection to the Worker", () => {
       const ofSam = yield* check.List({ player: sam });
       expect(ofSam).toEqual([{ name: "Alex" }]);
     }))));
+
+  it("closes a server's connection when its token runs out, so it connects again with a new one", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      const { server, client } = pair();
+      client.accept();
+      const closed: Array<number> = [];
+      client.addEventListener("close", (event) => void closed.push(event.code ?? 0));
+      const backend = Friends.make(memory());
+      const now = yield* Clock.currentTimeMillis;
+      const soon: Friends.Caller = { ...lobby, expiresAt: now + 200 };
+      yield* Friends.serve(backend, soon, Effect.sync(() => {
+        server.accept();
+        return server;
+      })).pipe(Effect.timeout("5 seconds"));
+      // The close reaches the other end as a WebSocket's would: a moment later.
+      yield* Effect.sleep("20 millis");
+      expect(closed).toEqual([4001]);
+    }))));
 });
+

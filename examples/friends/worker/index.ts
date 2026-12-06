@@ -1,8 +1,8 @@
 /// <reference types="@cloudflare/workers-types" />
 /**
- * The friends Worker: servers of the network connect at `/servers` with a WebSocket and their instance token, and one
- * Durable Object holds the friendships and who is online. The Worker checks the token before the object sees the
- * connection, and tells it which server it is.
+ * The friends Worker: servers of the network connect at `/servers` with a WebSocket and their instance token (its
+ * second protocol, after `friends`), and one Durable Object holds the friendships and who is online. The Worker
+ * checks the token before the object sees the connection, and tells it which server it is.
  */
 import { DurableObject } from "cloudflare:workers";
 import { Effect, Schema } from "effect";
@@ -35,17 +35,22 @@ export class FriendsObject extends DurableObject<Env> {
           server.accept();
           return server;
         })));
-        return new Response(null, { status: 101, webSocket: client });
+        // The server offered `friends` and its token as protocols; the Worker answers `friends`, never the token.
+        return new Response(null, { status: 101, webSocket: client, headers: { "Sec-WebSocket-Protocol": Caller.protocol } });
       }),
       Effect.orElseSucceed(() => new Response("Connect through the Worker", { status: 400 })),
     ));
   }
 }
 
-/** The network's keys, read once per isolate and again when a token names a key not seen yet. */
+/**
+ * The network's keys, read again when a token names a key not seen yet, and at least every minute: a server removed
+ * from the network (`mk instances remove`) gets no new connection after that, and its open one closes when its token
+ * runs out, 5 minutes at most.
+ */
 const keys = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
 const trust = (env: Env): Caller.Trust => {
-  const known = keys.get(env.ISSUER) ?? createRemoteJWKSet(new URL(`${env.ISSUER}/jwks`));
+  const known = keys.get(env.ISSUER) ?? createRemoteJWKSet(new URL(`${env.ISSUER}/jwks`), { cacheMaxAge: 60_000 });
   keys.set(env.ISSUER, known);
   return { issuer: env.ISSUER, audience: env.AUDIENCE, keys: known };
 };
@@ -54,7 +59,8 @@ const route = (request: Request, env: Env) => {
   const url = new URL(request.url);
   if (url.pathname !== "/servers") return Effect.succeed(new Response("Friends: servers connect at /servers", { status: 404 }));
   if (request.headers.get("Upgrade") !== "websocket") return Effect.succeed(new Response("Connect with a WebSocket", { status: 426 }));
-  return Caller.verify(url.searchParams.get("token") ?? "", trust(env)).pipe(
+  // The token comes as the WebSocket's second protocol, not in the URL, which logs keep.
+  return Caller.verify(Caller.tokenOf(request.headers.get("Sec-WebSocket-Protocol")), trust(env)).pipe(
     Effect.flatMap(Schema.encodeEffect(CallerJson)),
     Effect.flatMap((caller) => {
       const headers = new Headers(request.headers);

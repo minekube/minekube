@@ -2,7 +2,7 @@
 
 A friends list for a Minecraft network, as your own backend on Cloudflare: a Worker with a Durable Object holds who is friends with whom and who is online where, and a lobby bundle on each Paper server calls it with Effect RPC over a WebSocket. Players type `/friend add <name>` and `/friend list`, and see their friends online when they join.
 
-The Worker knows which server calls it from the server's [instance token](https://minekube.com/guide/networks/instance-tokens): the bundle asks for one with `Instance.token`, the Worker verifies it against the network's public keys. There is no secret in the bundle and nothing to register; a server that joins the network can call the Worker, a server that leaves can't.
+The Worker knows which server calls it from the server's [instance token](https://minekube.com/guide/networks/instance-tokens): the bundle asks for one with `Instance.token`, the Worker verifies it against the network's public keys. There is no secret in the bundle and nothing to register; a server that joins the network can call the Worker, a server that leaves or that you remove (`mk instances remove`) can't, within a minute for new connections and when its token runs out for open ones (see below).
 
 | Path | Is |
 | --- | --- |
@@ -72,7 +72,14 @@ The Worker runs on your account; Minekube has no part in it. The Worker fetches 
    mk deploy prod
    ```
 
-Each lobby server connects to the Worker when the bundle starts, and again with a new token whenever the connection drops. The Worker sees each server's instance ID and labels (`stage` above), so it can tell lobbies from arenas without any configuration of its own.
+Each lobby server connects to the Worker when the bundle starts, and again with a new token whenever the connection drops. It offers the token as the WebSocket's second protocol (`friends, <token>`), so it stays out of URLs and logs.
+
+## What the Worker trusts
+
+- **The instance ID, verified.** The Worker accepts a token of its network's issuer, made for its own URL, at most 5 minutes old, and signed by the key it names (`kid` must be `sub`, as every member's key is in the key set). The instance ID (`sub`) is the server, and a server speaks only for its own players.
+- **Labels as a hint.** The token's labels (`stage` above) are the server's own claim, fine to show or to tell lobbies from arenas, but a server with a changed connector can claim any. To let only some servers do more, keep their instance IDs in the Worker's configuration and check `caller.instance` against them.
+- **A server that left.** The Worker reads the network's key set again at most a minute after it last did (`cacheMaxAge` in `worker/index.ts`), so a server you removed can't connect after that minute. A connection it already has closes when its token runs out, at most 5 minutes after it connected.
+- **One network.** The Durable Object's storage keys are player names alone (`friends:<name>`, `requests:<name>`), not scoped by issuer: one Worker serves one network. To serve several, trust each network's issuer, and give each its own Durable Object (`idFromName(issuer)`) or put the issuer into every key, or a server of one network could change the friends of another's players.
 
 ## What is next
 
