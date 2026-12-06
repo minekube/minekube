@@ -1,0 +1,242 @@
+/**
+ * What `minekube()` takes in a project's `vite.config.ts` (docs/projects.md, "Die Konfiguration"): the bundles the
+ * project builds, each with a name, a platform and an entry, and the targets `mk deploy` rolls them out to, each a
+ * network and the servers its selector picks. Nothing is found by convention: a bundle is built because it is named
+ * here. Free of Vite, so `mk` reads it without loading the project's Vite.
+ */
+import * as LabelSelector from "@minekube/network/LabelSelector";
+import { BundleName, NetworkName } from "@minekube/network/Registry";
+import { Array, Effect, Option, Record, Schema, SchemaIssue, String } from "effect";
+import { dual } from "effect/Function";
+
+/**
+ * Which runtime runs a bundle: `paper` (a game on a Paper server), `velocity` (a network bundle on a Velocity proxy)
+ * or `client` (a bundle in the Minekube client runtime, which `mk dev` installs into the daemon's clients and
+ * `mk deploy` never uploads: networks run server bundles only).
+ */
+export const Platform = Schema.Literals(["paper", "velocity", "client"]);
+export type Platform = typeof Platform.Type;
+
+/** The platforms a network's servers run; `client` bundles stay on the developer's machine. */
+export const deployable = (platform: Platform): platform is "paper" | "velocity" => platform !== "client";
+
+/** The module every bundle of a platform starts with: the Web globals its runtime lacks, then its SDK's setup. */
+export const preludes: { readonly [P in Platform]: string } = {
+  paper: "@minekube/games/prelude",
+  velocity: "@minekube/network/prelude",
+  client: "@minekube/client/prelude",
+};
+
+export const Bundle = Schema.Struct({
+  platform: Platform,
+  /** The module whose default export is the bundle (`Game.make`, `Network.make`, `Client.make`), from the project root. */
+  entry: Schema.String.check(Schema.isMinLength(1)),
+}).annotate({ identifier: "Bundle" });
+export type Bundle = typeof Bundle.Type;
+
+/** Every server of a network, written out so that a forgotten selector never rolls out to all of them. */
+export const everyServer = "*";
+
+const validSelector = Schema.decodeOption(LabelSelector.FromString);
+
+/** `"*"` for every server of the network, or a label selector as `kubectl -l` takes it: `channel=canary`. */
+export const Selector = Schema.String.check(Schema.makeFilter((selector) => {
+  if (selector === everyServer) return true;
+  if (String.trim(selector) === "") return `Name the servers: "${everyServer}" for every server of the network, or a label selector such as "channel=canary"`;
+  return Option.isSome(validSelector(selector)) || `"${selector}" is no label selector; write it as kubectl -l takes it, such as "channel=canary"`;
+})).annotate({ identifier: "Selector" });
+
+const Hostname = Schema.String.check(Schema.isPattern(/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$/u));
+
+export const Target = Schema.Struct({
+  /** The network's name, as `mk network create` made it. */
+  network: NetworkName,
+  selector: Selector,
+  /** Planned: names under the network (`arena` for `arena.<network>.<domain>`) that lead to this target's servers. */
+  hostnames: Schema.optionalKey(Schema.Array(Hostname)),
+  /** Planned: domains of your own, by CNAME to a hostname of the network, after the registry checked they are yours. */
+  domains: Schema.optionalKey(Schema.Array(Hostname)),
+}).annotate({ identifier: "Target" });
+export type Target = typeof Target.Type;
+
+/** The fields of a target that are designed but not built: `mk deploy` refuses them rather than ignore them. */
+export const plannedFields = ["hostnames", "domains"] as const;
+
+export class NotYetSupported extends Schema.TaggedError<NotYetSupported, { readonly brand: unique symbol }>()("NotYetSupported", {
+  fields: Schema.Array(Schema.String),
+  use: Schema.String,
+}) {
+  override get message() {
+    return `${Array.join(this.fields, " and ")} in vite.config.ts ${this.fields.length === 1 ? "is" : "are"} not yet supported: planned, not built. Remove ${this.fields.length === 1 ? "it" : "them"} to ${this.use}.`;
+  }
+}
+
+/** Refuses the planned fields among `fields` that are set (with how many entries), rather than ignore them. */
+const refusePlanned = (use: string, fields: ReadonlyArray<readonly [string, number]>) => {
+  const used = Array.flatMap(fields, ([field, entries]) => (entries > 0 ? [field] : []));
+  return used.length === 0 ? Effect.void : Effect.fail(NotYetSupported.make({ fields: used, use }));
+};
+
+/** Refuses what a target has that is planned: hostnames and domains. */
+export const supportedTarget = <T extends { readonly name: string } & Target>(target: T) =>
+  Effect.as(refusePlanned(`deploy to ${target.name}`, Array.map(plannedFields, (field) => [`targets.${target.name}.${field}`, target[field]?.length ?? 0] as const)), target);
+
+export const TargetName = Schema.String.check(Schema.isPattern(/^[a-z0-9]([-_a-z0-9]{0,62}[a-z0-9])?$/u)).annotate({ identifier: "TargetName" });
+
+/**
+ * The Vite environment a bundle builds in: its name with `-` as `_`, since Vite allows only word characters there.
+ * Each bundle is an environment of its own, as each Worker is with Cloudflare's plugin: a bundle is one IIFE, and
+ * Rolldown writes IIFE only for a single entry.
+ */
+export const environmentName = (bundle: string) => String.replaceAll(bundle, "-", "_");
+
+/** The environments Vite has on its own. */
+const viteEnvironments = new Set(["client", "ssr"]);
+
+const isBundleName = Schema.is(BundleName);
+const isTargetName = Schema.is(TargetName);
+
+const Bundles = Schema.Record(Schema.String, Bundle).check(Schema.makeFilter((bundles) => {
+  const names: ReadonlyArray<string> = Record.keys(bundles);
+  if (names.length === 0) return "Name at least one bundle, such as { game: { platform: \"paper\", entry: \"src/game.ts\" } }: nothing is built by convention";
+  const invalid = Array.findFirst(names, (name): boolean => !isBundleName(name));
+  if (Option.isSome(invalid)) return `${invalid.value} is no bundle name: lowercase letters, digits, - and _, as the file a server runs is named`;
+  const reserved = Array.findFirst(names, (name) => viteEnvironments.has(environmentName(name)));
+  if (Option.isSome(reserved)) return `${reserved.value} is the name of one of Vite's own environments; name the bundle otherwise`;
+  const seen = new Map<string, string>();
+  for (const name of names) {
+    const other = seen.get(environmentName(name));
+    if (other !== undefined) return `${other} and ${name} would share the Vite environment ${environmentName(name)}; rename one`;
+    seen.set(environmentName(name), name);
+  }
+  return true;
+}));
+
+/**
+ * The registry on this machine (`mk registry`), where `mk` goes unless the project, MINEKUBE_REGISTRY or
+ * `--registry` names another: local is the default, Minekube's registry or one of your own is opt-in by URL.
+ */
+export const defaultRegistry = "http://localhost:4776";
+
+const RegistryUrl = Schema.String.check(Schema.makeFilter((url) => {
+  const parsed = URL.parse(url);
+  return (parsed !== null && (parsed.protocol === "https:" || parsed.protocol === "http:")) || `"${url}" is no registry URL; write it as https://registry.example.com`;
+}));
+
+/** How the project develops on this machine: locally by default, touching no Minekube API. */
+export const Dev = Schema.Struct({
+  /**
+   * A network the dev server (`mk server`) joins when it starts, as `mk server --join <network>` does: it is public
+   * there then, through the relay. Without it the dev server stays local.
+   */
+  join: Schema.optionalKey(NetworkName),
+  /** Planned: the name of this dev instance, the checkout's folder by default, for its local addresses. */
+  name: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/u))),
+}).annotate({ identifier: "Dev" });
+
+/** A label of a hostname under the network (`arena` for `arena.<network>.<domain>`), or `""` for its bare address. */
+const isRouteLabel = (label: string) => label === "" || /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/u.test(label);
+
+const Routes = Schema.Record(Schema.String, Selector).check(Schema.makeFilter((routes) => {
+  const labels: ReadonlyArray<string> = Record.keys(routes);
+  const invalid = Array.findFirst(labels, (label): boolean => !isRouteLabel(label));
+  return Option.isNone(invalid) || `${invalid.value} is no hostname label: lowercase letters, digits and -, or "" for the network's own address`;
+}));
+
+/** The network's own configuration, for the project that holds its network bundles. */
+export const NetworkConfig = Schema.Struct({
+  /**
+   * Planned: where a player who types an address of the network lands, by hostname label, each a selector; `""` is
+   * the network's bare address, its entry. Without it the entry is the servers labeled `minekube.com/entry=true`.
+   */
+  routes: Schema.optionalKey(Routes),
+}).annotate({ identifier: "Network" });
+
+export const Config = Schema.Struct({
+  /** Required: the bundles the project builds, by name. The name is the file a server runs, `<name>.js`. */
+  bundles: Bundles,
+  /**
+   * The registry `mk deploy` and `dev.join` go to: the local one (`mk registry`) by default, Minekube's
+   * (`https://registry.g.minekube.net`) or a self-hosted one by its URL. MINEKUBE_REGISTRY and `--registry` override it.
+   */
+  registry: Schema.optionalKey(RegistryUrl),
+  dev: Schema.optionalKey(Dev),
+  network: Schema.optionalKey(NetworkConfig),
+  /** Where `mk deploy` rolls the bundles out, by name, like Wrangler's environments. */
+  targets: Schema.optionalKey(Schema.Record(Schema.String, Target).check(Schema.makeFilter((targets) => {
+    const names: ReadonlyArray<string> = Record.keys(targets);
+    const invalid = Array.findFirst(names, (name): boolean => !isTargetName(name));
+    return Option.isNone(invalid) || `${invalid.value} is no target name: lowercase letters, digits, - and _`;
+  }))),
+}).annotate({ identifier: "Config" });
+export type Config = typeof Config.Type;
+/** What `minekube()` takes, before it is checked. */
+export type Options = typeof Config.Encoded;
+
+export class InvalidConfig extends Schema.TaggedError<InvalidConfig, { readonly brand: unique symbol }>()("InvalidConfig", { reason: Schema.String }) {
+  override get message() {
+    return `minekube() in vite.config.ts: ${this.reason}`;
+  }
+}
+
+const formatter = SchemaIssue.makeFormatterStandardSchemaV1();
+
+/** One line per problem, each with the field it is in: `targets.prod.selector: …`. */
+const describe = (issue: SchemaIssue.Issue) =>
+  Array.join(Array.map(formatter(issue).issues, ({ path, message }) => {
+    const field = Array.join(Array.map(path ?? [], (key) => (typeof key === "object" ? globalThis.String(key.key) : globalThis.String(key))), ".");
+    return field === "" ? message : `${field}: ${message}`;
+  }), "\n");
+
+const decode = Schema.decodeUnknownEffect(Config);
+
+/** Checks `minekube()`'s options: every problem at once, each named by its field; a key it does not know is one. */
+export const decodeConfig = (options: unknown) =>
+  decode(options, { errors: "all", onExcessProperty: "error" }).pipe(
+    Effect.mapError((error) => InvalidConfig.make({ reason: describe(error.issue) })),
+  );
+
+/** Refuses what the configuration has that is planned for deploying: the network's routes. */
+export const supportedForDeploy = (config: Config) => refusePlanned("deploy", [["network.routes", Record.size(config.network?.routes ?? {})]]);
+
+/** Refuses what the configuration has that is planned for developing: the dev instance's name. */
+export const supportedForDev = (config: Config) => refusePlanned("develop", [["dev.name", config.dev?.name === undefined ? 0 : 1]]);
+
+/** The registry the project deploys to: `override` (`--registry` or MINEKUBE_REGISTRY), its own, or the local one. */
+export const registryOf: {
+  (override: Option.Option<string>): (config: Config) => string;
+  (config: Config, override: Option.Option<string>): string;
+} = dual(2, (config: Config, override: Option.Option<string>) => Option.getOrElse(override, () => config.registry ?? defaultRegistry));
+
+export class UnknownTarget extends Schema.TaggedError<UnknownTarget, { readonly brand: unique symbol }>()("UnknownTarget", { reason: Schema.String }) {
+  override get message() {
+    return this.reason;
+  }
+}
+
+/**
+ * The target `name` names, or the only one there is: `mk deploy` needs no argument then. Fails naming the targets
+ * there are, or how to add one.
+ */
+export const target = Effect.fn("target")(function* (targets: Config["targets"], name: Option.Option<string>) {
+  const all = targets ?? {};
+  const list = Array.join(Record.keys(all), ", ");
+  if (Option.isSome(name)) {
+    const found = all[name.value];
+    if (found === undefined) {
+      return yield* UnknownTarget.make({ reason: list === "" ? `There is no target ${name.value}: vite.config.ts has none` : `There is no target ${name.value}; vite.config.ts has ${list}` });
+    }
+    return { name: name.value, ...found };
+  }
+  const [only, ...others] = Record.toEntries(all);
+  if (only === undefined) {
+    return yield* UnknownTarget.make({
+      reason: `vite.config.ts names no target to deploy to: add one to minekube(), such as targets: { prod: { network: "my-network", selector: "*" } }`,
+    });
+  }
+  if (others.length > 0) return yield* UnknownTarget.make({ reason: `vite.config.ts has the targets ${list}: name one` });
+  return { name: only[0], ...only[1] };
+});
+
+/** A target's selector as the registry takes it: empty for every server. */
+export const registrySelector = (selector: string) => (selector === everyServer ? "" : selector);

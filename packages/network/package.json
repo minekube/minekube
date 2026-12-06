@@ -20,6 +20,11 @@
   "peerDependencies": {
     "@minekube/velocity": "*"
   },
+  "peerDependenciesMeta": {
+    "@minekube/velocity": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@effect/platform-bun": "catalog:",
     "@minekube/velocity": "workspace:*"

@@ -1,0 +1,27 @@
+{
+  "name": "@minekube/vite",
+  "version": "0.1.0",
+  "license": "MIT",
+  "private": true,
+  "description": "The Minekube Vite plugin: a project's bundles and deploy targets in vite.config.ts, built by Vite into dist/ with a minekube.json, installed on the dev servers on every save. The core mk shares.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./Config": "./src/Config.ts",
+    "./Manifest": "./src/Manifest.ts",
+    "./Install": "./src/Install.ts",
+    "./core": "./src/core.ts"
+  },
+  "dependencies": {
+    "@effect/platform-bun": "catalog:",
+    "@minekube/network": "workspace:*",
+    "effect": "catalog:"
+  },
+  "peerDependencies": {
+    "vite": "^8.4.0"
+  },
+  "devDependencies": {
+    "@minekube/games": "workspace:*",
+    "vite": "catalog:"
+  }
+}
