@@ -42,7 +42,7 @@ const connect = Effect.gen(function* () {
 Ask for a new token for each connection: it is valid for 5 minutes, and the server's network or labels may have changed. `Instance.token` fails with:
 
 - **`Instance.NoNetwork`** on a server in no network: it has no `connector.json`, waits to be claimed, or its connector reads a file instead of a registry.
-- **`Instance.TokenFailed`** when the connector gives none, with its reason: the audience is blank, or names the registry itself, whose calls the connector signs on its own.
+- **`Instance.TokenFailed`** when the connector gives none, with its reason: the audience is blank, names the registry itself or one of its networks (also as `localhost` for `127.0.0.1`), or is `minekube`, the audience trust rules take by default. The connector signs its own calls to the registry, and a bundle cannot make a token that would let its server into another network.
 
 ## Verify it in your backend
 
@@ -76,20 +76,21 @@ const caller = (token: string) =>
       ({ payload, protectedHeader }) => protectedHeader.kid === payload.sub,
       () => new Error("the token's subject is not the key that signed it"),
     ),
-    Effect.map(({ payload }) => ({ instance: payload.sub, expiresAt: (payload.exp ?? 0) * 1000 })),
+    // When to close the connection: 5 minutes after the token was made at most, whatever `exp` it says.
+    Effect.map(({ payload }) => ({ instance: payload.sub, expiresAt: Math.min(payload.exp ?? 0, (payload.iat ?? 0) + 300) * 1000 })),
   );
 ```
 
-Keep the issuer, the audience and the algorithm fixed in the backend's configuration; never take them from the token. Check that `kid` is `sub`: the network's key set has a key for every member, so without it one server could sign a token that names another. For a WebSocket, read the token from `Sec-WebSocket-Protocol` (`friends, <token>`) and answer with `Sec-WebSocket-Protocol: friends`, then close the connection when the token expires, so a server that left does not stay connected.
+Keep the issuer, the audience and the algorithm fixed in the backend's configuration; never take them from the token. Check that `kid` is `sub`: the network's key set has a key for every member, so without it one server could sign a token that names another. For a WebSocket, read the token from `Sec-WebSocket-Protocol` (`friends, <token>`) and answer with `Sec-WebSocket-Protocol: friends`, then close the connection when the token expires, so a server that left does not stay connected. Take the earlier of `exp` and `iat` plus 5 minutes: `maxTokenAge` refuses an old token, but a server with a changed connector could sign a fresh one whose `exp` is years away.
 
 ## When a server leaves
 
 A server is out of the network's key set as soon as it moves to another network, you remove it (`mk instances remove <id> --network <network>`), or you remove the trust rule that let it in (`mk trust remove`). Your backend notices when it reads the key set again:
 
 - **New tokens:** `createRemoteJWKSet` keeps the key set for `cacheMaxAge` (10 minutes unless you set it; a minute above) and reads it again earlier only for a key it does not know, such as a server that just joined. Until then the removed server's tokens still verify.
-- **Open connections:** a connection verified before stays open until you close it. Close it at the token's `exp`, at most 5 minutes after it was made, and the server has to connect again with a new token.
+- **Open connections:** a connection verified before stays open until you close it. Close it 5 minutes after the token was made at the latest (`iat` plus 5 minutes, or `exp` if that is earlier), and the server has to connect again with a new token.
 
-So a removed server stops working after at most `cacheMaxAge` plus 5 minutes, a minute and 5 minutes with the settings above. It needs a new claim code or invite to join again; a server that joined by a trust rule joins again with its environment's next token while the rule covers it, so narrow or remove the rule too.
+So a removed server stops working after at most `cacheMaxAge` plus 5 minutes and the 30 seconds of clock tolerance: a token made just before your backend last read the key set still opens a connection, which lasts until 5 minutes after the token was made. That is six and a half minutes with the settings above. It needs a new claim code or invite to join again; a server that joined by a trust rule joins again with its environment's next token while the rule covers it, so narrow or remove the rule too.
 
 The [friends example](/games/examples/friends) does both: a lobby bundle that connects to a Worker with a token, and a Worker that verifies it before a Durable Object takes the connection.
 

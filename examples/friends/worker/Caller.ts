@@ -11,12 +11,16 @@ import { Array, Effect, Schema, String } from "effect";
 import { type JWTVerifyGetKey, jwtVerify } from "jose";
 import type { Caller } from "./Friends.ts";
 
+/** How long a connector's token lasts, in seconds: no connection outlasts it, whatever `exp` a token says. */
+const lifetime = 300;
+
 /** The token is missing, expired, for someone else, or not from a server of the network. */
 export class Unauthorized extends Schema.TaggedError<Unauthorized, { readonly brand: unique symbol }>()("Unauthorized", { reason: Schema.String }) {}
 
 /** What the backend reads of a verified token. */
 const Claims = Schema.Struct({
   sub: Schema.String,
+  iat: Schema.Finite,
   exp: Schema.Finite,
   labels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 });
@@ -47,7 +51,7 @@ export const verify = (token: string, trust: Trust) =>
         audience: trust.audience,
         algorithms: ["EdDSA"],
         // A connector's token lasts 5 minutes: one a modified connector made to last longer is refused all the same.
-        maxTokenAge: "5m",
+        maxTokenAge: lifetime,
         clockTolerance: "30s",
         requiredClaims: ["sub", "exp", "iat"],
       }),
@@ -59,7 +63,8 @@ export const verify = (token: string, trust: Trust) =>
         ? Schema.decodeUnknownEffect(Claims)(payload).pipe(
           Effect.mapBoth({
             onFailure: () => Unauthorized.make({ reason: "the token has no instance in it" }),
-            onSuccess: (claims): Caller => ({ instance: claims.sub, labels: claims.labels ?? {}, expiresAt: claims.exp * 1000 }),
+            // A changed connector may sign a fresh `iat` with an `exp` years away: the connection ends by `iat` + 5 minutes.
+            onSuccess: (claims): Caller => ({ instance: claims.sub, labels: claims.labels ?? {}, expiresAt: Math.min(claims.exp, claims.iat + lifetime) * 1000 }),
           }),
         )
         : Effect.fail(Unauthorized.make({ reason: "the token's subject is not the key that signed it" }))),

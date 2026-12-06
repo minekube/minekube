@@ -14,7 +14,10 @@ export const Caller = Schema.Struct({
   instance: Schema.String,
   /** The server's own labels, as its token says them: what it claims, fine to show, never to decide what it may do. */
   labels: Schema.Record(Schema.String, Schema.String),
-  /** When its token runs out (Unix ms): the connection closes then, and the server connects again with a new one. */
+  /**
+   * When its token runs out (Unix ms), at most 5 minutes after it was made whatever its `exp` says: the connection
+   * closes then, and the server connects again with a new one.
+   */
   expiresAt: Schema.Finite,
 });
 export type Caller = typeof Caller.Type;

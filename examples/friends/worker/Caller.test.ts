@@ -83,6 +83,10 @@ describe("the caller of the Worker", () => {
       const undated = yield* sign({ iat: null });
       const noIat = yield* refused(undated, trust);
       expect(noIat).toContain("iat");
+      // A token a member made to last for years, fresh: the Worker still ends its connection 5 minutes after it was made.
+      const fresh = yield* sign({ iat: now, exp: now + 10 * 365 * 86_400 });
+      const longLived = yield* Caller.verify(fresh, trust);
+      expect(longLived.expiresAt).toBe((now + 300) * 1000);
       // Clocks differ a little: a token that ran out 10 seconds ago still counts.
       const late = yield* sign({ iat: now - 290, exp: now - 10 });
       const caller = yield* Caller.verify(late, trust);
