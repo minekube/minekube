@@ -1,0 +1,95 @@
+/**
+ * The fixed instances of `vite.config.ts` (`instances`) as `mk deploy` and `mk dev` ensure them in a network, through
+ * the `Instances` service: each created stopped, or left as it is, or brought to what the configuration says. A changed
+ * spec replaces the instance (a new generation), refused with `Occupied` while players are on it unless `replace`; each
+ * change is made only at the revision read before it (`ifRevision`), so one made meanwhile is a `Conflict`. An
+ * instance no longer in the configuration stays: it is listed, never deleted.
+ */
+import type { NotFound } from "@minekube/network/MinekubeApi";
+import type { Conflict, InstanceRecord, Managed, NoHost, Occupied, OverQuota, Unsupported } from "@minekube/network/Instances";
+import { ApiError, Instances } from "@minekube/network/InstancesClient";
+import { Array, Effect, Option, Record, Schema } from "effect";
+import { type Config, fixedInstances } from "./Config.ts";
+
+/** What became of a fixed instance. */
+export type Outcome = {
+  readonly name: string;
+  /** `Created` (stopped), `Unchanged`, `Updated` (labels or how it wakes), `Replaced` (a new spec, a new generation). */
+  readonly change: "Created" | "Unchanged" | "Updated" | "Replaced";
+  readonly record: Managed;
+};
+
+/** The API refused to bring a fixed instance to what the configuration says. */
+export class NotApplied extends Schema.TaggedError<NotApplied, { readonly brand: unique symbol }>()("NotApplied", {
+  instance: Schema.String,
+  network: Schema.String,
+  refusal: Schema.Literals(["Occupied", "NoHost", "OverQuota", "Unsupported", "Conflict", "NotFound", "ApiError"]),
+  reason: Schema.String,
+}) {
+  override get message() {
+    switch (this.refusal) {
+      case "Occupied":
+        return `Players are on ${this.instance}, so its new spec in vite.config.ts is not applied: --replace-instances replaces it anyway, and its players are disconnected`;
+      case "NoHost":
+        return `${this.network} has no host for instances yet: an admin grants one (mk hosts grant --network ${this.network} <host> ...), or remove instances from vite.config.ts`;
+      default:
+        return `instances.${this.instance} in ${this.network}: ${this.reason}`;
+    }
+  }
+}
+
+type Refusal = Conflict | Occupied | NoHost | OverQuota | Unsupported | NotFound | ApiError;
+
+const notApplied = (instance: string, network: string) => (refusal: Refusal) =>
+  NotApplied.make({ instance, network, refusal: refusal._tag, reason: refusal.reason });
+
+/** A record by the name of a fixed instance is a managed one: a joined instance has a key id, never a name. */
+const managedOnly = (name: string) => (record: InstanceRecord): Effect.Effect<Managed, ApiError> =>
+  record._tag === "Managed" ? Effect.succeed(record) : Effect.fail(ApiError.make({ reason: `${name} names a server that joined by itself` }));
+
+/** An instance that code made (`Instance.define`), which a fixed instance of the same name never replaces. */
+const madeByCode = (name: string, definition: string) =>
+  Effect.fail(ApiError.make({
+    reason: `${name} is a ${definition} that code made (Instance.define), not a fixed instance: rename instances.${name} in vite.config.ts, or delete the other with mk instances delete ${name}`,
+  }));
+
+const sameLabels = (a: Record.ReadonlyRecord<string, string>, b: Record.ReadonlyRecord<string, string>) =>
+  Record.size(a) === Record.size(b) && Record.every(a, (value, key) => b[key] === value);
+
+/**
+ * Ensures the fixed instances of `config` in `network`: each that is missing created stopped, each that differs
+ * changed, `replace` replacing one with players on. Stops at the first refusal. Also names the network's managed
+ * instances of no kind that the configuration leaves out, which stay as they are.
+ */
+export const apply = Effect.fn("apply")(function* (config: Config, network: string, options: { readonly replace: boolean }) {
+  const instances = yield* Instances;
+  const wanted = fixedInstances(config);
+  const existing = yield* Effect.mapError(instances.list(), notApplied("*", network));
+  const managed = Array.flatMap(existing.instances, (record) => (record._tag === "Managed" ? [record] : []));
+  const outcomes = yield* Effect.forEach(wanted, ({ name, request }) =>
+    Effect.gen(function* () {
+      const seen = Array.findFirst(managed, (record) => record.name === name);
+      const existed = Option.isSome(seen);
+      const labels = request.labels ?? {};
+      const wake = request.wake ?? "onRoute";
+      // Ensure answers it as it is when its spec is the same, and refuses another spec (Conflict): that is a replace.
+      const replaced = Effect.gen(function* () {
+        // Made since the list was read, it is read now. Each change compares the revision it read: another change of
+        // the instance meanwhile is a Conflict, not lost.
+        const current = Option.isSome(seen) ? seen.value : yield* Effect.flatMap(instances.get(name), managedOnly(name));
+        if (current.spec.definition !== undefined) return yield* madeByCode(name, current.spec.definition);
+        const record = yield* instances.set(name, { spec: request.spec, labels, wake, ifRevision: current.revision, ...(options.replace ? { force: true } : {}) });
+        return { name, change: "Replaced", record } satisfies Outcome;
+      });
+      const ensured = yield* instances.ensure(name, request).pipe(
+        Effect.map((record): Outcome => ({ name, change: existed ? "Unchanged" : "Created", record })),
+        Effect.catchTag("Conflict", () => replaced),
+      );
+      if (ensured.change !== "Unchanged" || (sameLabels(ensured.record.labels, labels) && ensured.record.wake === wake)) return ensured;
+      const updated = yield* instances.set(name, { labels, wake, ifRevision: ensured.record.revision });
+      return { name, change: "Updated", record: updated } satisfies Outcome;
+    }).pipe(Effect.mapError(notApplied(name, network))), { concurrency: 1 });
+  const named = new Set(Array.map(wanted, ({ name }) => name));
+  const unlisted = Array.filter(managed, (record) => !named.has(record.name) && record.spec.definition === undefined);
+  return { outcomes, unlisted: Array.map(unlisted, (record) => record.name) };
+});

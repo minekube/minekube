@@ -7,6 +7,8 @@ import {
   environmentName,
   apiOf,
   apiSelector,
+  devInstances,
+  fixedInstances,
   releaseOf,
   supportedForDeploy,
   supportedForDev,
@@ -18,7 +20,7 @@ import { issuer } from "../src/index.ts";
 /** What `minekube()` says about `options`: "valid", or its message. */
 const problems = (options: unknown) => Effect.match(decodeConfig(options), { onFailure: (error) => error.message, onSuccess: () => "valid" });
 
-const check = (effect: Effect.Effect<void>) => Effect.runPromise(effect);
+const check = <E>(effect: Effect.Effect<void, E>) => Effect.runPromise(effect);
 
 const arena = { platform: "paper", entry: "src/game.ts" } as const;
 const paper = { version: "26.3" } as const;
@@ -221,4 +223,57 @@ describe("targets", () => {
     expect(apiSelector("*")).toBe("");
     expect(apiSelector("channel=canary")).toBe("channel=canary");
   });
+});
+
+describe("fixed instances", () => {
+  const lobby = { platform: "paper", resources: { memoryMiB: 2048 }, labels: { "minekube.com/entry": "true", role: "lobby" } } as const;
+
+  it("are asked for stopped, on the project's platform version unless they name their own", () =>
+    check(Effect.gen(function* () {
+      const config = yield* decodeConfig({
+        bundles: { arena },
+        paper,
+        instances: { lobby, smp: { platform: "paper", version: "1.21.8", resources: { memoryMiB: 4096 }, volumes: { "/data": { name: "world", sizeMiB: 10240 } }, wake: "manual" } },
+      });
+      expect(fixedInstances(config)).toEqual([
+        { name: "lobby", request: { spec: { platform: "paper", version: "26.3", resources: { memoryMiB: 2048 } }, labels: lobby.labels, initially: "Stopped" } },
+        {
+          name: "smp",
+          request: {
+            spec: { platform: "paper", version: "1.21.8", resources: { memoryMiB: 4096 }, volumes: { "/data": { name: "world", sizeMiB: 10240 } } },
+            initially: "Stopped",
+            wake: "manual",
+          },
+        },
+      ]);
+    })));
+
+  it("say what is wrong with each, by its name", () =>
+    check(Effect.gen(function* () {
+      const noVersion = yield* problems({ bundles: { arena }, instances: { lobby } });
+      expect(noVersion).toContain('instances.lobby runs on Paper: name its version, such as version: "26.3"');
+      const badName = yield* problems({ bundles: { arena }, paper, instances: { Lobby: lobby } });
+      expect(badName).toContain("Lobby is no instance name");
+      const tooSmall = yield* problems({ bundles: { arena }, paper, instances: { lobby: { ...lobby, resources: { memoryMiB: 16 } } } });
+      expect(tooSmall).toContain("instances.lobby.resources.memoryMiB");
+      const system = yield* problems({ bundles: { arena }, paper, instances: { lobby: { ...lobby, labels: { "minekube.com/instance": "x" } } } });
+      expect(system).toContain("instances.lobby.labels");
+    })));
+
+  it("are ensured where the project develops: the network dev.join names at its API, else the local dev network", () =>
+    check(Effect.gen(function* () {
+      const local = yield* decodeConfig({ bundles: { arena }, paper, instances: { lobby } });
+      const joined = yield* decodeConfig({ bundles: { arena }, paper, instances: { lobby }, api: "https://api.example.com", dev: { join: "my-net" } });
+      const provider = ConfigProvider.layer(ConfigProvider.fromUnknown({}));
+      // oxlint-disable-next-line effecttsgo/strict-effect-provide -- no environment, so the local API's default port.
+      const [here, there] = yield* Effect.provide(Effect.all([devInstances(local), devInstances(joined)], { concurrency: 1 }), provider);
+      expect(here).toEqual({ api: "http://localhost:4776", network: "dev" });
+      expect(there).toEqual({ api: "https://api.example.com", network: "my-net" });
+      // MINEKUBE_API moves the joined network's API, as it moves the API mk server --join joins at.
+      const overridden = ConfigProvider.layer(ConfigProvider.fromUnknown({ MINEKUBE_API: "http://127.0.0.1:9999" }));
+      // oxlint-disable-next-line effecttsgo/strict-effect-provide -- MINEKUBE_API set.
+      const [stillHere, elsewhere] = yield* Effect.provide(Effect.all([devInstances(local), devInstances(joined)], { concurrency: 1 }), overridden);
+      expect(stillHere).toEqual({ api: "http://localhost:4776", network: "dev" });
+      expect(elsewhere).toEqual({ api: "http://127.0.0.1:9999", network: "my-net" });
+    })));
 });

@@ -11,7 +11,8 @@
     "./DevSlot": "./src/DevSlot.ts",
     "./Manifest": "./src/Manifest.ts",
     "./Install": "./src/Install.ts",
-    "./core": "./src/core.ts"
+    "./core": "./src/core.ts",
+    "./Fixed": "./src/Fixed.ts"
   },
   "dependencies": {
     "@effect/platform-node": "catalog:",

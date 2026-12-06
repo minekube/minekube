@@ -1,8 +1,10 @@
 import { summary } from "@minekube/vite/Manifest";
 import { gamesFolder, install, minestomBundlesFolder, proxyBundlesFolder } from "@minekube/vite/Install";
-import { Array, Console, Effect, FileSystem, Path, Schema } from "effect";
+import { devInstances } from "@minekube/vite/Config";
+import { Array, Console, Effect, FileSystem, Path, Record, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { devDirectoriesIn } from "@minekube/vite/DevSlot";
+import { ensureFixed, replaceInstancesFlag } from "./instances.ts";
 import { home } from "./installation.ts";
 import * as Project from "./project.ts";
 import { projectTypes } from "./types.ts";
@@ -77,11 +79,31 @@ const proxyFlag = Flag.String("proxy").pipe(
   Flag.withDescription("Velocity directory to install Velocity bundles into. Defaults to the dev network's proxy (`mk server --network`), `network/velocity` in the Minekube home (`network-N/velocity` in dev slot N)."),
 );
 
-export const devCommand = Command.make("dev", { root: rootArgument, server: serverFlag, minestom: minestomFlag, proxy: proxyFlag }, ({ root, server, minestom, proxy }) =>
+/**
+ * Ensures the project's fixed instances where it develops (`devInstances`), as `mk deploy` does in a target's network.
+ * A refusal is a warning: the bundles build and install all the same.
+ */
+const ensureDevInstances = Effect.fn("ensureDevInstances")(function* (root: string, replace: boolean) {
+  const config = yield* Project.config(root);
+  if (Record.isEmptyReadonlyRecord(config.instances ?? {})) return;
+  const { api, network } = yield* devInstances(config);
+  yield* ensureFixed(api, network, config, replace).pipe(
+    Effect.catch((error) => Console.error(`Warning: the instances of vite.config.ts are not ensured in ${network} at ${api}: ${error.message}`)),
+  );
+});
+
+export const devCommand = Command.make("dev", {
+  root: rootArgument,
+  server: serverFlag,
+  minestom: minestomFlag,
+  proxy: proxyFlag,
+  replaceInstances: replaceInstancesFlag,
+}, ({ root, server, minestom, proxy, replaceInstances }) =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
     // The types of the versions the project names, so the editor and `bun run check` see what its servers run.
     yield* projectTypes(root);
+    yield* ensureDevInstances(root, replaceInstances);
     yield* Project.dev(root, {
       server: server._tag === "Some" ? path.resolve(server.value) : yield* defaultServer,
       minestom: minestom._tag === "Some" ? path.resolve(minestom.value) : yield* defaultMinestom,
@@ -90,7 +112,7 @@ export const devCommand = Command.make("dev", { root: rootArgument, server: serv
     });
   }),
 ).pipe(Command.withDescription(
-  "Generate the project's platform types as mk types does, then build the bundles vite.config.ts names, install each where its platform runs on this machine (Paper bundles on the dev server, Minestom bundles on the Minestom dev server, " +
+  "Generate the project's platform types as mk types does, ensure its fixed instances (instances) in the network dev.join names, else in the local dev network, as mk deploy does, then build the bundles vite.config.ts names, install each where its platform runs on this machine (Paper bundles on the dev server, Minestom bundles on the Minestom dev server, " +
     "Velocity bundles on the dev proxy, " +
     "client bundles in the daemon's clients), and again on every save of a file they import, as vite dev does. The runtimes swap them in, players connected.",
 ));

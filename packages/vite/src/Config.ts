@@ -4,11 +4,12 @@
  * network and the servers its selector picks. Nothing is found by convention: a bundle is built because it is named
  * here. Free of Vite, so `mk` reads it without loading the project's Vite.
  */
+import { type EnsureRequest, InstanceName, InstancePlatform, Spec, Wake } from "@minekube/network/Instances";
 import * as LabelSelector from "@minekube/network/LabelSelector";
-import { BundleName, NetworkName, PlatformVersion } from "@minekube/network/Registry";
+import { BundleName, GrantableLabels, NetworkName, PlatformVersion } from "@minekube/network/Registry";
 import { Array, Config as EffectConfig, Effect, Option, Record, Schema, SchemaIssue, String } from "effect";
 import { dual } from "effect/Function";
-import { localApi } from "./DevSlot.ts";
+import { devNetworkName, localApi } from "./DevSlot.ts";
 
 /**
  * Which runtime runs a bundle: `paper` (a game on a Paper server), `minestom` (a game on a Minestom server),
@@ -193,6 +194,34 @@ export const platformNames: { readonly [P in Platform]: string } = { paper: "Pap
 /** A version of each platform, as the messages that ask for one show it. */
 export const exampleVersions: { readonly [P in Versioned]: string } = { paper: "26.3", minestom: "2026.12.05a-26.2", velocity: "4.3.1" };
 
+/**
+ * A fixed instance of the project's network: a server that is always there, like a lobby or an SMP world, which
+ * `mk deploy` (in the target's network) and `mk dev` ensure. It is created stopped and sleeps until a player's login
+ * wakes it; its labels pick the bundles it runs. Rounds and matches are no fixed instances: code ensures them
+ * (`Instance.define`).
+ */
+export const FixedInstance = Schema.Struct({
+  platform: InstancePlatform,
+  /** The platform's version: the one the project names for it (`paper.version`, `minestom.version`) by default. */
+  version: Schema.optionalKey(PlatformVersion),
+  resources: Spec.fields.resources,
+  class: Spec.fields.class,
+  volumes: Spec.fields.volumes,
+  startWithin: Spec.fields.startWithin,
+  /** Its labels, which pick the bundles it runs; `minekube.com/entry: "true"` makes it where players land. */
+  labels: Schema.optionalKey(GrantableLabels),
+  /** `onRoute` (the default): a player's login wakes it; `manual`: only `mk instances start` does. */
+  wake: Schema.optionalKey(Wake),
+}).annotate({ identifier: "FixedInstance" });
+export type FixedInstance = typeof FixedInstance.Type;
+
+const isInstanceName = Schema.is(InstanceName);
+
+const FixedInstances = Schema.Record(Schema.String, FixedInstance).check(Schema.makeFilter((instances) => {
+  const invalid = Array.findFirst(Record.keys(instances), (name): boolean => !isInstanceName(name));
+  return Option.isNone(invalid) || `${invalid.value} is no instance name: lowercase letters, digits and -, at most 63, as a hostname label (${invalid.value}.<network>.<domain>)`;
+}));
+
 /** The network's own configuration, for the project that holds its proxy bundles. */
 export const NetworkConfig = Schema.Struct({
   /**
@@ -221,6 +250,11 @@ export const Config = Schema.Struct({
   api: Schema.optionalKey(ApiUrl),
   dev: Schema.optionalKey(Dev),
   network: Schema.optionalKey(NetworkConfig),
+  /**
+   * The network's fixed instances by name, which `mk deploy` and `mk dev` ensure: created stopped, they wake when a
+   * player joins. A changed one is replaced, unless players are on it (`--replace-instances` replaces it anyway).
+   */
+  instances: Schema.optionalKey(FixedInstances),
   /** Where `mk deploy` rolls the bundles out, by name, like Wrangler's environments. */
   targets: Schema.optionalKey(Schema.Record(Schema.String, Target).check(Schema.makeFilter((targets) => {
     const names: ReadonlyArray<string> = Record.keys(targets);
@@ -231,6 +265,11 @@ export const Config = Schema.Struct({
   // Maven Central has one jar per Minestom release, and a Minestom server is one program, without plugins beside it.
   if (config.minestom?.build !== undefined) return `minestom.build: a Minestom release has no builds; name it as its version, such as minestom: { version: "${exampleVersions.minestom}" }`;
   if (config.minestom?.plugins !== undefined) return "minestom.plugins: a Minestom server runs no plugins whose APIs to type";
+  // A fixed instance runs the platform version the project names, unless it names its own.
+  for (const [name, instance] of Record.toEntries(config.instances ?? {})) {
+    if (instance.version !== undefined || config[instance.platform] !== undefined) continue;
+    return `instances.${name} runs on ${platformNames[instance.platform]}: name its version, such as version: "${exampleVersions[instance.platform]}", or ${instance.platform}: { version: "${exampleVersions[instance.platform]}" } for the project`;
+  }
   // A platform's version belongs to the project, not to each bundle: its bundles share the types in types/<platform>,
   // the one dev server, and the servers a version is deployed to.
   for (const platform of versioned) {
@@ -333,3 +372,31 @@ export const target = Effect.fn("target")(function* (targets: Config["targets"],
 
 /** A target's selector as the API takes it: empty for every server. */
 export const apiSelector = (selector: string) => (selector === everyServer ? "" : selector);
+
+/**
+ * What `mk deploy` and `mk dev` ask the API for each fixed instance: its spec, with the project's platform version
+ * unless it names its own, its labels and how it wakes, created stopped.
+ */
+export const fixedInstances = (config: Config): ReadonlyArray<{ readonly name: string; readonly request: EnsureRequest }> =>
+  Array.flatMap(Record.toEntries(config.instances ?? {}), ([name, { platform, version, resources, labels, wake, ...rest }]) => {
+    const release = version ?? config[platform]?.version;
+    // The configuration's check makes sure there is one.
+    if (release === undefined) return [];
+    const spec: Spec = { platform, version: release, resources, ...rest };
+    return [{
+      name,
+      request: { spec, initially: "Stopped", ...(labels === undefined ? {} : { labels }), ...(wake === undefined ? {} : { wake }) },
+    }];
+  });
+
+/**
+ * Where `mk dev` ensures the fixed instances: in the network `dev.join` names, at the API `mk server` joins it at
+ * (MINEKUBE_API, else the project's, else the local one); without it, in the dev network on this machine
+ * (`mk server --network`), at the local API. Local works as remote: the same instances, the same API.
+ */
+export const devInstances = (config: Config): Effect.Effect<{ readonly api: string; readonly network: string }, EffectConfig.ConfigError> => {
+  const join = config.dev?.join;
+  return join === undefined
+    ? Effect.map(localApi, (api) => ({ api, network: devNetworkName }))
+    : Effect.flatMap(EffectConfig.option(EffectConfig.String("MINEKUBE_API")), (override) => Effect.map(apiOf(config, override), (api) => ({ api, network: join })));
+};

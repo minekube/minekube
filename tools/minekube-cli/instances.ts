@@ -1,0 +1,442 @@
+/**
+ * `mk instances` and `mk hosts`: a network's instances, managed (a name, a spec, a desired state, run by a host) and
+ * joined (servers that joined by themselves), and the hosts that run the managed ones. Each command is one call of the
+ * Minekube API through the same `Instances` service bundles use (`@minekube/network/InstancesClient`); its flags and
+ * their checks come from the API's own schemas.
+ */
+import { Change, Desired, EnsureRequest, Grant, instanceCeiling, type InstanceList, InstancePlatform, InstanceRecord, type Managed, Spec, Wake } from "@minekube/network/Instances";
+import { bearer, Instances, layer as instancesLayer } from "@minekube/network/InstancesClient";
+import type { Config } from "@minekube/vite/Config";
+import * as Fixed from "@minekube/vite/Fixed";
+import { Array, Console, Effect, Layer, Option, Order, Record, Result, Schema, SchemaIssue, Stream, String } from "effect";
+import { Argument, Command, Flag } from "effect/cli";
+import { apiFlag, labelsOf, managerClient, managerToken, networkFlag, refused, selectorOf, whichToken } from "./minekube-api.ts";
+
+/**
+ * The network's instances at `api`, as `mk` manages them: as an admin or the network's owner. Without a token (not
+ * logged in, or the session ended) it fails with what to do, as every command of `mk` tells it.
+ */
+const instancesAt = (api: string, network: string) =>
+  Layer.unwrap(Effect.map(managerToken(api), (token) => instancesLayer({ api, network }).pipe(Layer.provide(bearer(token)))));
+
+/** A refusal of the API about an instance, as `mk` tells it. */
+class InstanceRefused extends Schema.TaggedError<InstanceRefused, { readonly brand: unique symbol }>()("InstanceRefused", { message: Schema.String }) {}
+
+/** What `mk` says for each refusal: the API's reason, and what to do about it where there is something. */
+const told = (error: { readonly _tag: string; readonly message: string } & ({ readonly reason: string } | {})) => {
+  const reason = "reason" in error ? error.reason : error.message;
+  switch (error._tag) {
+    case "Occupied":
+      return InstanceRefused.make({ message: `${reason}: --force does it anyway, and its players are disconnected` });
+    case "NoHost":
+      return InstanceRefused.make({ message: error.message });
+    case "ApiError":
+      // A token the API does not take: say where mk took it from.
+      return InstanceRefused.make({ message: "refusal" in error && error.refusal === "Unauthorized" ? `${reason}. ${whichToken}` : reason });
+    default:
+      return InstanceRefused.make({ message: `${error._tag}: ${reason}` });
+  }
+};
+
+/** Runs `effect` against the network's instances at `api`, a refusal told as `mk` tells it. */
+const withInstances = <A, E extends { readonly _tag: string; readonly message: string }>(api: string, network: string, effect: Effect.Effect<A, E, Instances>) =>
+  // oxlint-disable-next-line effecttsgo/strict-effect-provide -- each command is an entry point, with the network it names.
+  effect.pipe(Effect.mapError(told), Effect.provide(instancesAt(api, network)));
+
+/** Calls `f` with the network's instances. */
+const using = <A, E>(f: (instances: typeof Instances.Service) => Effect.Effect<A, E>) =>
+  Effect.gen(function* () {
+    const instances = yield* Instances;
+    return yield* f(instances);
+  });
+
+/** A schema's description, for the help of the flag that sets it. */
+const about = (schema: Schema.Top) => Schema.resolveAnnotations(schema)?.description ?? "";
+
+const formatter = SchemaIssue.makeFormatterStandardSchemaV1();
+
+/** One line per problem, each with the field it is in: `spec.resources.memoryMiB: …`. */
+const problems = (issue: SchemaIssue.Issue) =>
+  Array.join(Array.map(formatter(issue).issues, ({ path, message }) => {
+    const field = Array.join(Array.map(path ?? [], (key) => (typeof key === "object" ? globalThis.String(key.key) : globalThis.String(key))), ".");
+    return field === "" ? message : `${field}: ${message}`;
+  }), "\n");
+
+class InvalidRequest extends Schema.TaggedError<InvalidRequest, { readonly brand: unique symbol }>()("InvalidRequest", { message: Schema.String }) {}
+
+/** `value` as `schema` takes it, or every problem with it, each by its field. */
+const checked = <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S, value: unknown) =>
+  Schema.decodeUnknownEffect(schema)(value, { errors: "all", onExcessProperty: "error" }).pipe(
+    Effect.mapError((error) => InvalidRequest.make({ message: problems(error.issue) })),
+  );
+
+const nameArgument = Argument.String("name").pipe(Argument.withDescription("The managed instance's name: lowercase letters, digits and -, at most 63, as players reach it at <name>.<network>.<domain>."));
+const refArgument = Argument.String("ref").pipe(Argument.withDescription("A managed instance's name, or a joined instance's key id (or at least its first 8 characters, as mk instances list shows them)."));
+const forceFlag = Flag.Boolean("force").pipe(Flag.withDefault(false), Flag.withDescription(about(Change.fields.force)));
+const ifRevisionFlag = Flag.Int("if-revision").pipe(Flag.optional, Flag.withDescription(about(Change.fields.ifRevision)));
+
+/** `--force` and `--if-revision` as a change has them. */
+const conditions = (force: boolean, ifRevision: Option.Option<number>) => ({
+  ...(force ? { force } : {}),
+  ...(Option.isSome(ifRevision) ? { ifRevision: ifRevision.value } : {}),
+});
+
+const resources = Spec.fields.resources.fields;
+
+/** The flags that make a spec, each described by its field of `Spec`. */
+const specFlags = {
+  platform: Flag.Literals("platform", InstancePlatform.literals).pipe(Flag.withDescription(about(Spec.fields.platform))),
+  version: Flag.String("version").pipe(Flag.withDescription(about(Spec.fields.version))),
+  memory: Flag.Int("memory").pipe(Flag.withDescription(about(resources.memoryMiB))),
+  cpu: Flag.Int("cpu").pipe(Flag.optional, Flag.withDescription(about(resources.cpuMilli))),
+  class: Flag.String("class").pipe(Flag.optional, Flag.withDescription(about(Spec.fields.class))),
+  volume: Flag.String("volume").pipe(
+    Flag.atLeast(0),
+    Flag.withDescription(`${about(Spec.fields.volumes)} As <path>=<name>:<MiB>, such as /data=main:5120; repeat it for more.`),
+  ),
+  startWithin: Flag.Int("start-within").pipe(Flag.optional, Flag.withDescription(about(Spec.fields.startWithin))),
+  definition: Flag.String("definition").pipe(Flag.optional, Flag.withDescription(about(Spec.fields.definition))),
+  input: Flag.String("input").pipe(Flag.optional, Flag.withDescription(about(Spec.fields.input))),
+};
+
+type SpecFlags = { readonly [K in keyof typeof specFlags]: (typeof specFlags)[K] extends Flag.Flag<infer A> ? A : never };
+
+const JsonText = Schema.fromJsonString(Schema.Json);
+
+/** `--volume /data=main:5120` as the spec has it; anything else as it is, for the schema to refuse with its field. */
+const volumeOf = (text: string): readonly [string, unknown] => {
+  const [path, volume] = String.split(text, "=");
+  const [name, size] = String.split(volume ?? "", ":");
+  return [path, { name, sizeMiB: size === undefined ? undefined : Number(size) }];
+};
+
+/** The spec the flags make, unchecked: the schema checks it with the rest of the request. */
+const specOf = (flags: SpecFlags) =>
+  Effect.gen(function* () {
+    const input = Option.isSome(flags.input)
+      ? yield* Schema.decodeEffect(JsonText)(flags.input.value).pipe(Effect.mapError(() => InvalidRequest.make({ message: "spec.input: --input is no JSON" })))
+      : undefined;
+    const optional = <A>(key: string, value: Option.Option<A>) => (Option.isSome(value) ? { [key]: value.value } : {});
+    return {
+      platform: flags.platform,
+      version: flags.version,
+      resources: { memoryMiB: flags.memory, ...optional("cpuMilli", flags.cpu) },
+      ...optional("class", flags.class),
+      ...(flags.volume.length === 0 ? {} : { volumes: Record.fromEntries(Array.map(flags.volume, volumeOf)) }),
+      ...optional("startWithin", flags.startWithin),
+      ...optional("definition", flags.definition),
+      ...(input === undefined ? {} : { input }),
+    };
+  });
+
+const labelsFlag = Flag.String("labels").pipe(
+  Flag.optional,
+  Flag.withDescription(`${about(EnsureRequest.fields.labels)} As key=value pairs: game=bedwars,mode=solo.`),
+);
+
+/** A managed instance in one line: name, phase (and why), desired state, platform, memory. */
+const line = (record: Managed) => {
+  const state = record.reason === undefined ? record.phase : `${record.phase}:${record.reason}`;
+  return `${record.name}  ${state}  generation ${record.generation}, ${record.desired === "Running" ? "running" : "stopped"}${record.wake === "manual" ? ", wakes only by mk instances start" : ""}`;
+};
+
+const sortedLabels = (labels: Record.ReadonlyRecord<string, string>) =>
+  Array.join(Array.sort(Array.map(Record.toEntries(labels), ([key, value]) => `${key}=${value}`), Order.String), ",");
+
+/** An instance as `mk instances get` shows it. */
+const describe = (record: InstanceRecord) => {
+  const member = record.member;
+  const server = member === undefined
+    ? []
+    : [`  server ${member.id} ${member.online ? "online" : "offline"}, ${member.load.players}/${member.load.maxPlayers === 0 ? "-" : member.load.maxPlayers} players`];
+  const bundles = record.bundles === undefined || record.bundles.length === 0 ? [] : [`  bundles ${Array.join(Array.map(record.bundles, (digest) => String.slice(digest, 0, 12)), " ")}`];
+  if (record._tag === "Joined") return Array.join([`${String.slice(record.member.id, 0, 12)}  joined by itself`, `  labels ${sortedLabels(record.member.labels)}`, ...server, ...bundles], "\n");
+  const { spec } = record;
+  const volumes = Array.map(Record.toEntries(spec.volumes ?? {}), ([path, volume]) => `${path}=${volume.name}:${volume.sizeMiB}`);
+  return Array.join([
+    line(record),
+    `  ${spec.platform} ${spec.version}, ${spec.resources.memoryMiB} MiB${spec.resources.cpuMilli === undefined ? "" : `, ${spec.resources.cpuMilli} mCPU`}${spec.class === undefined ? "" : `, class ${spec.class}`}`,
+    ...(volumes.length === 0 ? [] : [`  volumes ${Array.join(volumes, " ")}`]),
+    ...(spec.definition === undefined ? [] : [`  kind ${spec.definition}`]),
+    `  labels ${sortedLabels(record.labels) || "-"}`,
+    ...(record.host === undefined ? [] : [`  host ${record.host}`]),
+    `  revision ${record.revision}, resource version ${record.resourceVersion}`,
+    ...server,
+    ...bundles,
+  ], "\n");
+};
+
+const RecordJson = Schema.fromJsonString(InstanceRecord, { space: 2 });
+
+/** A network's instances as `mk instances list` shows them, one per line. */
+const table = (list: InstanceList, network: string, selector: Option.Option<string>) => {
+  if (list.instances.length === 0) return `No instances in ${network}${Option.isSome(selector) ? ` match ${selector.value}` : ""}`;
+  return Array.join(Array.map(list.instances, (record) => {
+    const instance = record.member;
+    const load = instance === undefined ? "-" : `${instance.load.players}/${instance.load.maxPlayers === 0 ? "-" : instance.load.maxPlayers}`;
+    const shown = instance?.labels ?? (record._tag === "Managed" ? record.labels : {});
+    // A managed instance by its name and phase, one that joined by itself by its key id and whether it is online.
+    const [name, state] = record._tag === "Managed"
+      ? [record.name, record.reason === undefined ? record.phase : `${record.phase}:${record.reason}`]
+      : [String.slice(record.member.id, 0, 12), record.member.online ? "online" : "offline"];
+    return `${String.padEnd(name, 12)}  ${String.padEnd(state, 9)}  ${String.padEnd(load, 7)}  ${sortedLabels(shown)}`;
+  }), "\n");
+};
+
+const listInstances = Command.make("list", {
+  network: networkFlag,
+  selector: Flag.String("selector").pipe(
+    Flag.withAlias("l"),
+    Flag.optional,
+    Flag.withDescription("A label selector, as kubectl's -l: stage=lobby,region in (eu,us)."),
+  ),
+  watch: Flag.Boolean("watch").pipe(
+    Flag.withAlias("w"),
+    Flag.withDefault(false),
+    Flag.withDescription("List them again on every change of what the list shows, until Ctrl-C, as kubectl's -w."),
+  ),
+  api: apiFlag,
+}, ({ network, selector, watch, api }) =>
+  Effect.gen(function* () {
+    const query = yield* selectorOf(selector);
+    const picked = "selector" in query ? query.selector : undefined;
+    const show = (list: InstanceList) => Console.log(table(list, network, selector));
+    yield* withInstances(api, network, using((instances) =>
+      watch
+        ? Stream.runForEach(instances.watch(picked === undefined ? {} : { selector: picked }), show)
+        : Effect.flatMap(instances.list(picked), show)
+    ));
+  })
+).pipe(Command.withDescription(
+  "List a network's instances: managed ones by name with their phase, servers that joined by themselves by key id and whether they are online, each with players and labels.",
+));
+
+const getInstance = Command.make("get", {
+  ref: refArgument,
+  network: networkFlag,
+  json: Flag.Boolean("json").pipe(Flag.withDefault(false), Flag.withDescription("Print the instance as the API answers it, as JSON.")),
+  api: apiFlag,
+}, ({ ref, network, json, api }) =>
+  Effect.gen(function* () {
+    const record = yield* withInstances(api, network, using((instances) => instances.get(ref)));
+    yield* Console.log(json ? yield* Schema.encodeEffect(RecordJson)(record) : describe(record));
+  })
+).pipe(Command.withDescription("Show one instance: a managed one with its spec, phase, labels, host and server; a joined one with its server."));
+
+const ensureInstance = Command.make("ensure", {
+  name: nameArgument,
+  network: networkFlag,
+  ...specFlags,
+  labels: labelsFlag,
+  initially: Flag.Literals("initially", Desired.literals).pipe(Flag.optional, Flag.withDescription(about(EnsureRequest.fields.initially))),
+  wake: Flag.Literals("wake", Wake.literals).pipe(Flag.optional, Flag.withDescription(about(EnsureRequest.fields.wake))),
+  api: apiFlag,
+}, ({ name, network, labels, initially, wake, api, ...flags }) =>
+  Effect.gen(function* () {
+    const spec = yield* specOf(flags);
+    const given = yield* labelsOf(labels);
+    const request = yield* checked(EnsureRequest, {
+      spec,
+      ...given,
+      ...(Option.isSome(initially) ? { initially: initially.value } : {}),
+      ...(Option.isSome(wake) ? { wake: wake.value } : {}),
+    });
+    const record = yield* withInstances(api, network, using((instances) => instances.ensure(name, request)));
+    yield* Console.log(line(record));
+  })
+).pipe(Command.withDescription(
+  "Create a managed instance with this spec, or show it if it has this spec already; another spec is refused (Conflict): mk instances replace changes it. " +
+    "Its host starts it, unless --initially Stopped, and a player's login wakes a stopped one. Labels, --initially and --wake count only when it is created.",
+));
+
+/** `mk instances <verb> <name>`: one change, as `set` takes it. */
+const setCommand = (verb: "start" | "stop", description: string) =>
+  Command.make(verb, { name: nameArgument, network: networkFlag, force: forceFlag, ifRevision: ifRevisionFlag, api: apiFlag }, ({ name, network, force, ifRevision, api }) =>
+    Effect.gen(function* () {
+      const change = yield* checked(Change, { desired: verb === "start" ? "Running" : "Stopped", ...conditions(force, ifRevision) });
+      const record = yield* withInstances(api, network, using((instances) => instances.set(name, change)));
+      yield* Console.log(line(record));
+    })).pipe(Command.withDescription(description));
+
+const replaceInstance = Command.make("replace", {
+  name: nameArgument,
+  network: networkFlag,
+  ...specFlags,
+  labels: labelsFlag,
+  force: forceFlag,
+  ifRevision: ifRevisionFlag,
+  api: apiFlag,
+}, ({ name, network, labels, force, ifRevision, api, ...flags }) =>
+  Effect.gen(function* () {
+    const spec = yield* specOf(flags);
+    const given = yield* labelsOf(labels);
+    const change = yield* checked(Change, { spec, ...given, ...conditions(force, ifRevision) });
+    const record = yield* withInstances(api, network, using((instances) => instances.set(name, change)));
+    yield* Console.log(line(record));
+  })
+).pipe(Command.withDescription(
+  "Give a managed instance a new spec, and new labels with --labels: a new generation, which its host starts in place of the old one; its volumes stay. Refused while players are on it (Occupied), unless --force.",
+));
+
+class NoInstance extends Schema.TaggedError<NoInstance, { readonly brand: unique symbol }>()("NoInstance", { message: Schema.String }) {}
+
+/** The fewest characters of a key id that name a joined instance in `mk instances delete`. */
+const shortestKeyStart = 8;
+
+/**
+ * What `mk instances delete <ref>` deletes among the network's `records`: the managed instance named `ref`, else the
+ * one joined instance whose key id starts with `ref` (at least 8 hex digits). A managed instance's server is never
+ * taken out by its key: it is deleted by its name.
+ */
+export const deleteTarget = ({ records, ref }: { readonly records: ReadonlyArray<InstanceRecord>; readonly ref: string }): Result.Result<{ readonly _tag: "Managed"; readonly name: string } | { readonly _tag: "Joined"; readonly id: string }, string> => {
+  if (ref === "") return Result.fail("An empty name names no instance: give its name, or a joined instance's key id or its start as mk instances list shows it");
+  const named = Array.findFirst(records, (record) => record._tag === "Managed" && record.name === ref);
+  if (Option.isSome(named)) return Result.succeed({ _tag: "Managed", name: ref });
+  const keyed = Array.filter(records, (record) => record.member !== undefined && String.startsWith(ref)(record.member.id));
+  if (!/^[0-9a-f]+$/u.test(ref) || keyed.length === 0) return Result.fail(`No instance named ${ref}, and no key id starts with it`);
+  if (ref.length < shortestKeyStart) return Result.fail(`${ref} is too short a start of a key id: give at least ${shortestKeyStart} of its characters`);
+  const managed = Array.filter(keyed, (record) => record._tag === "Managed");
+  const joined = Array.filter(keyed, (record) => record._tag === "Joined");
+  const [only, ...others] = joined;
+  if (only === undefined || others.length > 0 || managed.length > 0) {
+    const candidates = Array.map(keyed, (record) => (record._tag === "Managed" ? `${record.member?.id} (the server of the managed instance ${record.name})` : record.member.id));
+    if (keyed.length === 1 && Array.isArrayNonEmpty(managed)) {
+      return Result.fail(`${ref} is the key of the managed instance ${managed[0].name}'s server: delete it by its name, mk instances delete ${managed[0].name}`);
+    }
+    return Result.fail(`${ref} starts ${keyed.length} key ids, so it names none: give more of the one you mean\n  ${Array.join(candidates, "\n  ")}`);
+  }
+  return Result.succeed({ _tag: "Joined", id: only.member.id });
+};
+
+/** Takes the joined instance `id` out of `network`, and says whether a trust rule lets it in again. */
+const removeJoined = Effect.fn("removeJoined")(function* (api: string, network: string, id: string) {
+  const client = yield* managerClient(api);
+  const removal = yield* refused(client.instances.delete({ params: { network, ref: id }, query: {} }));
+  yield* Console.log(`${String.slice(id, 0, 12)} is out of ${network} and waits for a network again. Backends that cache ${network}'s key set, as jose's createRemoteJWKSet does for 10 minutes, accept its tokens until they read it again`);
+  if (removal.rule !== undefined) {
+    // Its environment gives it a new token, and the rule lets it in again.
+    const { issuer, subject } = removal.rule;
+    yield* Console.log(`A trust rule let it in and still covers it, so it joins again with its next token. To keep it out: mk trust remove --network ${network} --issuer ${issuer} --subject ${subject}`);
+  }
+});
+
+const deleteInstance = Command.make("delete", {
+  ref: refArgument,
+  network: networkFlag,
+  ifGeneration: Flag.Int("if-generation").pipe(Flag.optional, Flag.withDescription("Only if the managed instance is still at this generation, else Conflict.")),
+  api: apiFlag,
+}, ({ ref, network, ifGeneration, api }) =>
+  Effect.gen(function* () {
+    const client = yield* managerClient(api);
+    const list = yield* refused(client.instances.list({ params: { network }, query: {} }));
+    const target = yield* Result.match(deleteTarget({ records: list.instances, ref }), {
+      onFailure: (message) => Effect.fail(NoInstance.make({ message })),
+      onSuccess: Effect.succeed,
+    });
+    if (target._tag === "Joined") {
+      if (Option.isSome(ifGeneration)) return yield* NoInstance.make({ message: `${ref} joined by itself: it has no generation for --if-generation` });
+      return yield* removeJoined(api, network, target.id);
+    }
+    yield* withInstances(api, network, using((instances) => instances.delete(target.name, Option.isSome(ifGeneration) ? { ifGeneration: ifGeneration.value } : {})));
+    yield* Console.log(`${ref} is being deleted: its host stops and removes it; its volumes stay`);
+  })
+).pipe(Command.withDescription(
+  "Delete a managed instance by its name: its host stops and removes it, its volumes stay. Or take a joined instance out of the network by its key id, or at least 8 of its first characters that start no other key id: out of the key set, its control channel closed, waiting for a network again; a trust rule that still covers it lets it in again with its next token. A managed instance's server is never taken out by its key.",
+));
+
+const watchInstance = Command.make("watch", { name: nameArgument, network: networkFlag, api: apiFlag }, ({ name, network, api }) =>
+  withInstances(api, network, using((instances) => Stream.runForEach(instances.watch(name), (record) => Console.log(line(record)))))
+).pipe(Command.withDescription("Show a managed instance, then each change of it as it happens, until it is gone or Ctrl-C."));
+
+export const instancesCommand = Command.make("instances").pipe(
+  Command.withDescription(
+    "A network's instances: managed ones (a name, a spec and a desired state; a host runs them) and those that joined by themselves. " +
+      "As the owner of the network (mk login), or an admin: MINEKUBE_API_TOKEN, a token of the API's issuer; at the local API mk is the admin.",
+  ),
+  Command.withSubcommands([
+    listInstances,
+    getInstance,
+    ensureInstance,
+    setCommand("start", "Start a managed instance: its host runs it, and it is Ready once its server runs the bundles its labels pick."),
+    setCommand("stop", "Stop a managed instance; its volumes, key and membership stay, and a player's login wakes it (unless it wakes manually). Refused while players are on it (Occupied), unless --force."),
+    replaceInstance,
+    deleteInstance,
+    watchInstance,
+  ]),
+);
+
+const hostArgument = Argument.String("host").pipe(Argument.withDescription("The host's id, the subject of its token: host for the local API's own host, system:serviceaccount:<namespace>:<name> for a host in Kubernetes."));
+
+/** A grant's limits in words. */
+const limits = (grant: Grant) =>
+  `at most ${grant.maxInstances ?? instanceCeiling} instances, ${grant.maxRunning} running at once, ${grant.maxMemoryMiB} MiB of memory, ${grant.maxVolumeMiB} MiB of volumes`;
+
+const listHosts = Command.make("list", { network: networkFlag, api: apiFlag }, ({ network, api }) =>
+  Effect.gen(function* () {
+    const client = yield* managerClient(api);
+    const hosts = yield* refused(client.grant.hosts({ params: { network } }));
+    if (hosts.length === 0) return yield* Console.log(`No host runs ${network}'s instances: mk hosts grant --network ${network} <host> ... grants one`);
+    for (const { host, grant, connected } of hosts) yield* Console.log(`${host}  ${connected ? "connected" : "not connected"}  ${limits(grant)}`);
+  })
+).pipe(Command.withDescription("List the hosts a network granted, whether each is connected, and their limits. Admins only for now."));
+
+const grantHost = Command.make("grant", {
+  host: hostArgument,
+  network: networkFlag,
+  maxRunning: Flag.Int("max-running").pipe(Flag.withDescription("How many of the network's instances may run at once.")),
+  maxMemoryMiB: Flag.Int("max-memory-mib").pipe(Flag.withDescription("How much memory, in MiB, the network's running instances may use together.")),
+  maxVolumeMiB: Flag.Int("max-volume-mib").pipe(Flag.withDefault(0), Flag.withDescription("How much, in MiB, the network's volumes may hold together. Default 0: no volumes.")),
+  maxInstances: Flag.Int("max-instances").pipe(
+    Flag.optional,
+    Flag.withDescription(`How many managed instances the network may have, running or not. Default ${instanceCeiling}, the most any network has.`),
+  ),
+  api: apiFlag,
+}, ({ host, network, maxRunning, maxMemoryMiB, maxVolumeMiB, maxInstances, api }) =>
+  Effect.gen(function* () {
+    const grant = yield* checked(Grant, { maxRunning, maxMemoryMiB, maxVolumeMiB, ...(Option.isSome(maxInstances) ? { maxInstances: maxInstances.value } : {}) });
+    const client = yield* managerClient(api);
+    yield* refused(client.grant.grant({ params: { network, host }, payload: grant }));
+    yield* Console.log(`${host} runs ${network}'s managed instances: ${limits(grant)}`);
+  })
+).pipe(Command.withDescription("Let a host run a network's managed instances, within limits; a grant there was is replaced. Admins only for now: MINEKUBE_API_TOKEN, a token of the API's issuer; at the local API mk is the admin."));
+
+const revokeHost = Command.make("revoke", { host: hostArgument, network: networkFlag, api: apiFlag }, ({ host, network, api }) =>
+  Effect.gen(function* () {
+    const client = yield* managerClient(api);
+    yield* refused(client.grant.revoke({ params: { network, host } }));
+    yield* Console.log(`${host} no longer runs ${network}'s instances; its socket to the network closes`);
+  })
+).pipe(Command.withDescription("Take a network's grant from a host. Admins only for now."));
+
+export const hostsCommand = Command.make("hosts").pipe(
+  Command.withDescription("Which hosts run a network's managed instances, and within which limits. Without a host, a network's ensure is refused (NoHost)."),
+  Command.withSubcommands([listHosts, grantHost, revokeHost]),
+);
+
+export const replaceInstancesFlag = Flag.Boolean("replace-instances").pipe(
+  Flag.withDefault(false),
+  Flag.withDescription("Replace a fixed instance of vite.config.ts whose spec changed even with players on it, who are disconnected; without it that is refused (Occupied)."),
+);
+
+const outcomes: { readonly [C in Fixed.Outcome["change"]]: string } = {
+  Created: "created, asleep until a player joins",
+  Unchanged: "as vite.config.ts has it",
+  Updated: "labels or waking changed",
+  Replaced: "replaced with its new spec",
+};
+
+/**
+ * Ensures the fixed instances of `config` (`instances`) in `network` at `api`, as `mk deploy` and `mk dev` do, and says
+ * what became of each; fails with the first refusal.
+ */
+export const ensureFixed = Effect.fn("ensureFixed")(function* (api: string, network: string, config: Config, replace: boolean) {
+  if (Record.isEmptyReadonlyRecord(config.instances ?? {})) return;
+  // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the network's instances for this one step of the command.
+  const applied = yield* Effect.provide(Fixed.apply(config, network, { replace }), instancesAt(api, network));
+  for (const { name, change, record } of applied.outcomes) {
+    yield* Console.log(`Instance ${name} in ${network}: ${outcomes[change]} (generation ${record.generation}, ${record.phase})`);
+  }
+  if (applied.unlisted.length > 0) {
+    yield* Console.log(`Not in vite.config.ts, left as they are: ${Array.join(applied.unlisted, ", ")}. mk instances delete <name> --network ${network} deletes one.`);
+  }
+});

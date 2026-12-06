@@ -1,15 +1,18 @@
 /**
- * `mk deploy`, `mk versions`, `mk deployments`, `mk rollback` and `mk undeploy` as a developer runs them: the real CLI,
- * in a project of its own, against a local API in workerd that the test starts on a port of its own.
+ * `mk deploy`, `mk versions`, `mk deployments`, `mk rollback` and `mk undeploy`, and the network's instances and hosts
+ * (`instances` in vite.config.ts, `mk instances`, `mk hosts`), as a developer runs them: the real CLI, in a project of
+ * its own, against a local API in workerd that the test starts on a port of its own.
  */
 import { BunServices } from "@effect/platform-bun";
 import { describe, expect, test } from "bun:test";
 import { FromConnector, proof, proofHeaders } from "@minekube/network/Registry";
-import { Array, Clock, ConfigProvider, Effect, FileSystem, Layer, Option, Path, Random, Schedule, Schema, Stream, String } from "effect";
+import { Array, Clock, ConfigProvider, Effect, FileSystem, Layer, Option, Path, Random, Result, Schedule, Schema, Stream, String } from "effect";
 import { Hex } from "effect/encoding";
 import { SecureRandom, Signature } from "effect/crypto";
 import { FetchHttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import type { InstanceRecord } from "@minekube/network/Instances";
+import { deleteTarget } from "./instances.ts";
 import { localApi, managerClient, membersOf } from "./minekube-api.ts";
 
 const cli = `${import.meta.dir}/cli.ts`;
@@ -69,7 +72,7 @@ interface Context {
   readonly api: Effect.Success<ReturnType<typeof managerClient>>;
 }
 
-const run = <E>(effect: (context: Context) => Effect.Effect<void, E, BunServices.BunServices>) =>
+const run = <E>(effect: (context: Context) => Effect.Effect<void, E, BunServices.BunServices>, configOf: (network: string) => string = config) =>
   Effect.runPromise(Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -77,7 +80,7 @@ const run = <E>(effect: (context: Context) => Effect.Effect<void, E, BunServices
     // In the CLI's package, so the project resolves @minekube/vite and Vite as one from `mk init` does.
     const project = yield* fs.makeTempDirectoryScoped({ directory: import.meta.dir, prefix: ".deploy-test-" });
     const network = `deploy-test-${(yield* Random.nextIntBetween(0, 2 ** 40)).toString(36)}`;
-    yield* fs.writeFileString(path.join(project, "vite.config.ts"), config(network));
+    yield* fs.writeFileString(path.join(project, "vite.config.ts"), configOf(network));
     yield* fs.writeFileString(path.join(project, "network.ts"), "export default { says: \"one\" };\n");
     yield* fs.writeFileString(path.join(project, "bot.ts"), "export default { bot: true };\n");
     const port = yield* freePort;
@@ -335,4 +338,146 @@ describe("mk deploy and versions", () => {
         const versions = yield* mk("versions", "list");
         expect(versions.output).toMatch(new RegExp(`"After the release"\\s+${commit}-dirty\\s+<- \\*`));
       })), 180_000);
+});
+
+/** A project whose network has a fixed instance, `name`, of `memoryMiB`. */
+const withLobby = (memoryMiB: number, name = "lobby") => (network: string) =>
+  String.replace(config(network), "      targets: {", `      instances: {
+        ${name}: { platform: "paper", version: "26.3", resources: { memoryMiB: ${memoryMiB} }, labels: { "minekube.com/entry": "true" } },
+      },
+      targets: {`);
+
+describe("instances and hosts", () => {
+  test("mk deploy ensures the fixed instances, once a host runs the network's instances", () =>
+    run(({ mk, project, network }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        // No host yet: the deploy fails before it uploads, and says why.
+        const noHost = yield* mk("deploy", "prod");
+        expect(noHost.code).not.toBe(0);
+        expect(noHost.output).toContain(`${network} has no host for instances yet: an admin grants one (mk hosts grant --network ${network} <host> ...), or remove instances from vite.config.ts`);
+        expect(noHost.output).not.toContain("Deployed version");
+
+        const granted = yield* mk("hosts", "grant", "host", "--network", network, "--max-running", "2", "--max-memory-mib", "4096");
+        expect(granted.output).toContain(`host runs ${network}'s managed instances: at most 500 instances, 2 running at once, 4096 MiB of memory, 0 MiB of volumes`);
+        const hosts = yield* mk("hosts", "list", "--network", network);
+        expect(hosts.output).toContain("host  not connected  at most 500 instances, 2 running at once");
+        const first = yield* mk("deploy", "prod");
+        expect(first.code).toBe(0);
+        expect(first.output).toContain(`Instance lobby in ${network}: created, asleep until a player joins (generation 1, Stopped)`);
+        const again = yield* mk("deploy", "prod");
+        expect(again.output).toContain(`Instance lobby in ${network}: as vite.config.ts has it (generation 1, Stopped)`);
+
+        // A new spec replaces it: no players are on it.
+        yield* fs.writeFileString(path.join(project, "vite.config.ts"), withLobby(2048)(network));
+        const bigger = yield* mk("deploy", "prod");
+        expect(bigger.output).toContain(`Instance lobby in ${network}: replaced with its new spec (generation 2, Stopped)`);
+        const shown = yield* mk("instances", "get", "lobby", "--network", network);
+        expect(shown.output).toContain("paper 26.3, 2048 MiB");
+        expect(shown.output).toContain("labels minekube.com/entry=true");
+
+        // Gone from vite.config.ts, it stays, and mk says so.
+        yield* fs.writeFileString(path.join(project, "vite.config.ts"), withLobby(2048, "hub")(network));
+        const hub = yield* mk("deploy", "prod");
+        expect(hub.output).toContain(`Not in vite.config.ts, left as they are: lobby. mk instances delete <name> --network ${network} deletes one.`);
+      }), withLobby(1024)), 180_000);
+
+  test("mk instances manages a network's instances, its flags checked by the API's schemas", () =>
+    run(({ mk, network, project, apiUrl }) =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const at = ["--network", network];
+        yield* mk("hosts", "grant", "host", ...at, "--max-running", "1", "--max-memory-mib", "2048", "--max-instances", "1");
+        const spec = ["--platform", "paper", "--version", "26.3", "--memory", "1024"];
+        const invalid = yield* mk("instances", "ensure", "round-1", ...at, "--platform", "paper", "--version", "26.3", "--memory", "16", "--volume", "/data=main:5");
+        expect(invalid.code).not.toBe(0);
+        expect(invalid.output).toContain("spec.resources.memoryMiB: Expected a value between 256 and 65536");
+        expect(invalid.output).toContain("spec.volumes./data.sizeMiB: Expected a value between 256 and 1048576");
+
+        const ensured = yield* mk("instances", "ensure", "round-1", ...at, ...spec, "--labels", "game=bedwars", "--initially", "Stopped");
+        expect(ensured.output).toContain("round-1  Stopped  generation 1, stopped");
+        const other = yield* mk("instances", "ensure", "round-1", ...at, ...spec, "--cpu", "500");
+        expect(other.code).not.toBe(0);
+        expect(other.output).toContain("Conflict:");
+        const listed = yield* mk("instances", "list", ...at, "-l", "game=bedwars");
+        expect(listed.output).toMatch(/round-1\s+Stopped\s+-\s+game=bedwars/u);
+        // A change at a revision the instance is no longer at is refused: someone changed it meanwhile.
+        const stale = yield* mk("instances", "start", "round-1", ...at, "--if-revision", "7");
+        expect(stale.code).not.toBe(0);
+        expect(stale.output).toContain("Conflict:");
+        const shown = yield* mk("instances", "get", "round-1", ...at);
+        const revision = group(shown.output, /revision (\d+),/u);
+        const started = yield* mk("instances", "start", "round-1", ...at, "--if-revision", revision);
+        expect(started.output).toContain("generation 1, running");
+        // The grant allows one instance.
+        const second = yield* mk("instances", "ensure", "round-2", ...at, ...spec);
+        expect(second.code).not.toBe(0);
+        expect(second.output).toContain("OverQuota:");
+        const replaced = yield* mk("instances", "replace", "round-1", ...at, "--platform", "paper", "--version", "26.3", "--memory", "2048");
+        expect(replaced.output).toContain("generation 2, running");
+        const stopped = yield* mk("instances", "stop", "round-1", ...at);
+        expect(stopped.output).toContain("generation 2, stopped");
+        const deleted = yield* mk("instances", "delete", "round-1", ...at);
+        expect(deleted.output).toContain("round-1 is being deleted: its host stops and removes it; its volumes stay");
+        const missing = yield* mk("instances", "get", "nothing", ...at);
+        expect(missing.output).toContain(`NotFound: ${network} has no instance nothing`);
+
+        const revoked = yield* mk("hosts", "revoke", "host", ...at);
+        expect(revoked.output).toContain(`host no longer runs ${network}'s instances`);
+
+        // Without a token the API takes, mk says what to do, in one line.
+        const badToken = yield* mkIn(project, { MINEKUBE_API: apiUrl, MINEKUBE_API_TOKEN: "not-a-token" })("instances", "list", ...at);
+        expect(badToken).toEqual({
+          code: 1,
+          output: "Unauthorized: Admins only: the token is not a signed JWT. mk uses MINEKUBE_API_TOKEN while it is set, else an admin token of its own for the local API, else the session of mk login\n",
+        });
+        const loggedOut = yield* mkIn(project, { MINEKUBE_HOME: path.join(project, "home"), MINEKUBE_API: "https://api.example.invalid" })("instances", "list", ...at);
+        expect(loggedOut).toEqual({ code: 1, output: "Not logged in at https://api.example.invalid. Run mk login\n" });
+      })), 120_000);
+});
+
+describe("mk instances delete", () => {
+  const member = (id: string) => ({ id, labels: {}, online: true, load: { ready: true, players: 0, maxPlayers: 0 }, addrs: [] });
+  const joined = (id: string): InstanceRecord => ({ _tag: "Joined", member: member(id) });
+  const managed = (name: string, id?: string): InstanceRecord => ({
+    _tag: "Managed",
+    name,
+    generation: 1,
+    resourceVersion: 1,
+    revision: 1,
+    spec: { platform: "paper", version: "26.3", resources: { memoryMiB: 1024 } },
+    labels: {},
+    desired: "Running",
+    wake: "onRoute",
+    phase: "Ready",
+    ...(id === undefined ? {} : { member: member(id) }),
+  });
+  const lobby = `abcdef01${String.repeat("1", 56)}`;
+  const arena = `abcdef02${String.repeat("2", 56)}`;
+  const round = `abcdef03${String.repeat("3", 56)}`;
+  const records = [joined(lobby), joined(arena), managed("round-1", round), managed("deadbeef")];
+  const target = (ref: string) => deleteTarget({ records, ref });
+
+  test("deletes a managed instance by its name, even one that reads as the start of a key id", () => {
+    expect(target("round-1")).toEqual(Result.succeed({ _tag: "Managed", name: "round-1" }));
+    expect(target("deadbeef")).toEqual(Result.succeed({ _tag: "Managed", name: "deadbeef" }));
+  });
+
+  test("takes a joined instance out by at least 8 characters of its key id that start no other", () => {
+    expect(target("abcdef01")).toEqual(Result.succeed({ _tag: "Joined", id: lobby }));
+    expect(target(arena)).toEqual(Result.succeed({ _tag: "Joined", id: arena }));
+    expect(target("abcdef0")).toEqual(Result.fail("abcdef0 is too short a start of a key id: give at least 8 of its characters"));
+    expect(target("")).toEqual(Result.fail("An empty name names no instance: give its name, or a joined instance's key id or its start as mk instances list shows it"));
+    expect(target("0123abcd")).toEqual(Result.fail("No instance named 0123abcd, and no key id starts with it"));
+  });
+
+  test("refuses a start of several key ids, naming them, and never takes a managed instance's server out by its key", () => {
+    const clashing = deleteTarget({ records: [joined(lobby), managed("round-1", `abcdef01${String.repeat("4", 56)}`)], ref: "abcdef01" });
+    expect(clashing).toEqual(Result.fail(`abcdef01 starts 2 key ids, so it names none: give more of the one you mean\n  ${lobby}\n  abcdef01${String.repeat("4", 56)} (the server of the managed instance round-1)`));
+    const both = deleteTarget({ records: [joined(lobby), joined(`abcdef01${String.repeat("5", 56)}`)], ref: "abcdef01" });
+    expect(Result.isFailure(both)).toBe(true);
+    expect(target("abcdef03")).toEqual(Result.fail("abcdef03 is the key of the managed instance round-1's server: delete it by its name, mk instances delete round-1"));
+    expect(target(round)).toEqual(Result.fail(`${round} is the key of the managed instance round-1's server: delete it by its name, mk instances delete round-1`));
+  });
 });

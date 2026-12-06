@@ -1,6 +1,6 @@
 import { apiOf, type Config as ProjectConfig, supportedForDev } from "@minekube/vite/Config";
 import { writeRelease } from "@minekube/vite/Install";
-import { type DevAddresses, defaults as defaultAddresses, devAddresses, localApi as slotApi } from "@minekube/vite/DevSlot";
+import { type DevAddresses, defaults as defaultAddresses, devAddresses, devNetworkName, localApi as slotApi } from "@minekube/vite/DevSlot";
 import { Array, Config, Console, Effect, FileSystem, Option, Path, Record, Schema, String } from "effect";
 import { Command, Flag } from "effect/cli";
 import { Digest, SecureRandom } from "effect/crypto";
@@ -173,7 +173,7 @@ const setLine = (text: string, prefix: string, value: string) => {
  * servers by their labels through the registry.
  */
 const networkOf = (addresses: DevAddresses) => ({
-  name: "dev",
+  name: devNetworkName,
   /** `port` is where players join the proxy: the relay. Velocity itself listens on `bind`, on loopback. */
   proxy: { name: "velocity", port: addresses.network.relay, bind: addresses.network.velocity },
   servers: [

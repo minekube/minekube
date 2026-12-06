@@ -21,6 +21,7 @@ import { Array, Config as EffectConfig, Console, Effect, Option, Path, Record, S
 import { Argument, Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Project from "./project.ts";
+import { ensureFixed, replaceInstancesFlag } from "./instances.ts";
 import { localTime, managerClient, membersOf, refused } from "./minekube-api.ts";
 
 class NoVersion extends Schema.TaggedError<NoVersion, { readonly brand: unique symbol }>()("NoVersion", { reason: Schema.String }) {
@@ -225,13 +226,16 @@ export const deployCommand = Command.make("deploy", {
   tag: tagFlag,
   api: apiFlag,
   strict: strictFlag,
-}, ({ target: name, root, message, tag, api, strict }) =>
+  replaceInstances: replaceInstancesFlag,
+}, ({ target: name, root, message, tag, api, strict, replaceInstances }) =>
   Effect.gen(function* () {
     const { config: project, api: at } = yield* projectAt(root, api);
     const target = yield* Effect.flatMap(findTarget(project.targets, name), supported);
     const path = yield* Path.Path;
     const { bundles, uploaded } = yield* built(root);
     yield* checkVersions(at, target, bundles, strict);
+    // The fixed instances first: a refusal leaves the deployment as it was.
+    yield* ensureFixed(at, target.network, project, replaceInstances);
     const described = yield* description(path.resolve(root), message, tag);
     const client = yield* managerClient(at);
     const version = yield* refused(client.admin.publish({
@@ -240,7 +244,8 @@ export const deployCommand = Command.make("deploy", {
     yield* Console.log(`Deployed version ${short(version.id)} to ${where(target)}: ${uploaded}`);
   })
 ).pipe(Command.withDescription(
-  "Build the project as mk build does, upload what dist/ holds as a version of the target's network, and deploy it to the target: every server its selector picks " +
+  "Build the project as mk build does, ensure the fixed instances of vite.config.ts in the target's network (created stopped; a changed one replaced, unless players are on it), " +
+    "upload what dist/ holds as a version of the network, and deploy it to the target: every server its selector picks " +
     "gets the bundles of its platform from the API and swaps them in, players connected. As the owner of the network (mk login), or an admin.",
 ));
 

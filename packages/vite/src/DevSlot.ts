@@ -78,6 +78,9 @@ export const devAddresses: Config.Config<DevAddresses> = Config.map(devSlot, add
 /** The directories of the dev setup MINEKUBE_DEV_SLOT names, in the Minekube home `root`. */
 export const devDirectoriesIn = (root: string): Config.Config<DevDirectories> => Config.map(devSlot, (slot) => directoriesOf({ root, slot }));
 
+/** The network of the dev network on this machine (`mk server --network`), in the local API. */
+export const devNetworkName = "dev";
+
 /** The local Minekube API of this slot's dev setup (`mk api`). */
 export const localApi: Config.Config<string> = Config.map(devAddresses, ({ api }) => `http://localhost:${api}`);
 

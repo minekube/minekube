@@ -251,9 +251,9 @@ describe("network membership", () => {
       yield* invited(lobby, alpha);
       yield* lobby.stay;
       yield* until(alpha, lobby.id, true);
-      const listed = yield* mk("instances", "--network", alpha);
+      const listed = yield* mk("instances", "list", "--network", alpha);
       expect(listed.output).toContain(String.slice(lobby.id, 0, 12));
-      const removed = yield* mk("instances", "remove", String.slice(lobby.id, 0, 12), "--network", alpha);
+      const removed = yield* mk("instances", "delete", String.slice(lobby.id, 0, 12), "--network", alpha);
       expect(removed).toEqual({ code: 0, output: `${String.slice(lobby.id, 0, 12)} is out of ${alpha} and waits for a network again. Backends that cache ${alpha}'s key set, as jose's createRemoteJWKSet does for 10 minutes, accept its tokens until they read it again\n` });
       yield* until(alpha, lobby.id, false);
       yield* eventually(lobby.where, (where) => where === "unclaimed", "it does not wait for a network");
@@ -274,7 +274,7 @@ describe("network membership", () => {
       // An empty prefix names no instance, even when there is only one.
       const other = yield* instance(api);
       yield* invited(other, gamma);
-      const empty = yield* mk("instances", "remove", "", "--network", gamma);
+      const empty = yield* mk("instances", "delete", "", "--network", gamma);
       expect(empty.code).not.toBe(0);
       expect((yield* keysOf(gamma)).includes(other.id)).toBe(true);
 
@@ -290,7 +290,7 @@ describe("network membership", () => {
       yield* admin.admin.trust({ payload: { network: alpha, rule: { issuer: environment.issuer, audience: "minekube", subject: "system:serviceaccount:games:arena", match: "exact", jwks: environment.jwks } } });
       const arena = yield* instance(api);
       yield* arena.client.join.join({ payload: { network: alpha, token: yield* environment.token("system:serviceaccount:games:arena") } });
-      const warned = yield* mk("instances", "remove", arena.id, "--network", alpha);
+      const warned = yield* mk("instances", "delete", arena.id, "--network", alpha);
       expect(warned.code).toBe(0);
       expect(warned.output).toContain(`mk trust remove --network ${alpha} --issuer https://cluster.example --subject system:serviceaccount:games:arena`);
     })), 180_000);

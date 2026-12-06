@@ -4,7 +4,7 @@ import { defaults, devAddresses, apiStage } from "@minekube/vite/DevSlot";
 import { BadRequest, Forbidden, NotFound, MinekubeApi, TooManyRequests, Unauthorized } from "@minekube/network/MinekubeApi";
 import { Conflict, type InstanceList, NoHost, Occupied, OverQuota, Unsupported } from "@minekube/network/Instances";
 import type { Instance } from "@minekube/network/Registry";
-import { Array, Config, Console, DateTime, Effect, FileSystem, Option, Order, Path, Record, Redacted, Schedule, Schema, Stream, String } from "effect";
+import { Array, Config, Console, DateTime, Effect, FileSystem, Option, Path, Record, Redacted, Schedule, Schema, Stream, String } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
@@ -20,7 +20,7 @@ import * as Operator from "./operator.ts";
  * API on this machine one `mk` makes, as its admin; else the session of `mk login`, which manages the networks
  * the account owns.
  */
-const managerToken = Effect.fn("managerToken")(function* (api: string) {
+export const managerToken = Effect.fn("managerToken")(function* (api: string) {
   const configured = yield* Config.option(Config.Redacted("MINEKUBE_API_TOKEN"));
   if (Option.isSome(configured)) return configured.value;
   if (["localhost", "127.0.0.1"].includes(new URL(api).hostname)) return yield* Operator.token("admin", api);
@@ -28,9 +28,12 @@ const managerToken = Effect.fn("managerToken")(function* (api: string) {
   return Redacted.make(access);
 });
 
+/** What `mk` says when the API refuses its token: where the token came from. */
+export const whichToken = "mk uses MINEKUBE_API_TOKEN while it is set, else an admin token of its own for the local API, else the session of mk login";
+
 class ApiRefused extends Schema.TaggedError<ApiRefused, { readonly brand: unique symbol }>()("ApiRefused", { status: Schema.Int, reason: Schema.String }) {
   override get message() {
-    return `The API refused (${this.status}): ${this.reason}`;
+    return `The API refused (${this.status}): ${this.reason}${this.status === 401 ? `. ${whichToken}` : ""}`;
   }
 }
 
@@ -82,61 +85,6 @@ export const claimCommand = Command.make("claim", {
   })
 ).pipe(Command.withDescription("Add a new instance to a network with the code it logs. As the owner of the network (mk login), or an admin: MINEKUBE_API_TOKEN, a token of the API's issuer; at the local API mk is the admin."));
 
-const removeInstance = Command.make("remove", {
-  id: Argument.String("id").pipe(Argument.withDescription("The instance id, or its first characters as mk instances shows them.")),
-  network: networkFlag,
-  api: apiFlag,
-}, ({ id, network, api }) =>
-  Effect.gen(function* () {
-    if (!/^[0-9a-f]+$/u.test(id)) return yield* ApiRefused.make({ status: 400, reason: `${id === "" ? "An empty id" : id} names no instance: give its id, or its start as mk instances shows it` });
-    const client = yield* managerClient(api);
-    // A prefix names the one instance of the network whose id starts with it.
-    const listed = /^[0-9a-f]{64}$/u.test(id) ? [{ id }] : yield* Effect.map(refused(client.instances.list({ params: { network }, query: {} })), membersOf);
-    const matching = Array.filter(Array.map(listed, (instance) => instance.id), String.startsWith(id));
-    const [only, ...others] = matching;
-    if (only === undefined || others.length > 0) {
-      return yield* ApiRefused.make({ status: 404, reason: only === undefined ? `No instance of ${network} starts with ${id}` : `${id} names ${matching.length} instances of ${network}: give more of the id` });
-    }
-    const removal = yield* refused(client.instances.delete({ params: { network, ref: only }, query: {} }));
-    yield* Console.log(`${String.slice(only, 0, 12)} is out of ${network} and waits for a network again. Backends that cache ${network}'s key set, as jose's createRemoteJWKSet does for 10 minutes, accept its tokens until they read it again`);
-    if (removal.rule !== undefined) {
-      // Its environment gives it a new token, and the rule lets it in again.
-      const { issuer, subject } = removal.rule;
-      yield* Console.log(`A trust rule let it in and still covers it, so it joins again with its next token. To keep it out: mk trust remove --network ${network} --issuer ${issuer} --subject ${subject}`);
-    }
-  })
-).pipe(Command.withDescription("Take an instance out of a network: out of the network's key set, so backends stop trusting its tokens once their cached keys expire, its control channel closed, waiting for a network again. Joining again needs a new code, invite or token."));
-
-export const instancesCommand = Command.make("instances", {
-  network: networkFlag,
-  selector: Flag.String("selector").pipe(
-    Flag.withAlias("l"),
-    Flag.optional,
-    Flag.withDescription("A label selector, as kubectl's -l: stage=lobby,region in (eu,us)."),
-  ),
-  api: apiFlag,
-}, ({ network, selector, api }) =>
-  Effect.gen(function* () {
-    const query = yield* selectorOf(selector);
-    const { instances: records } = yield* refused(Effect.flatMap(managerClient(api), (client) => client.instances.list({ params: { network }, query })));
-    if (records.length === 0) return yield* Console.log(`No instances in ${network}${selector._tag === "Some" ? ` match ${selector.value}` : ""}`);
-    for (const record of records) {
-      const instance = record.member;
-      const load = instance === undefined ? "-" : `${instance.load.players}/${instance.load.maxPlayers === 0 ? "-" : instance.load.maxPlayers}`;
-      const shown = instance?.labels ?? (record._tag === "Managed" ? record.labels : {});
-      const labels = Array.join(Array.sort(Array.map(Record.toEntries(shown), ([key, value]) => `${key}=${value}`), Order.String), ",");
-      // A managed instance by its name and phase, one that joined by itself by its key id and whether it is online.
-      const [name, state] = record._tag === "Managed"
-        ? [record.name, record.reason === undefined ? record.phase : `${record.phase}:${record.reason}`]
-        : [String.slice(record.member.id, 0, 12), record.member.online ? "online" : "offline"];
-      yield* Console.log(`${String.padEnd(name, 12)}  ${String.padEnd(state, 9)}  ${String.padEnd(load, 7)}  ${labels}`);
-    }
-  })
-).pipe(
-  Command.withDescription("List a network's instances: managed ones by name with their phase, servers that joined by themselves by key id and whether they are online, each with players and labels. As the owner of the network (mk login), or an admin: MINEKUBE_API_TOKEN, a token of the API's issuer; at the local API mk is the admin."),
-  Command.withSubcommands([removeInstance]),
-);
-
 const issuerFlag = Flag.String("issuer").pipe(Flag.withDescription("The token issuer, exactly as its tokens' iss claim says."));
 const subjectFlag = Flag.String("subject").pipe(Flag.withDescription("The subject the rule covers (sub claim)."));
 
@@ -151,7 +99,7 @@ const labelsFlag = Flag.String("labels").pipe(
 );
 
 /** `--labels` as given, read here so a typo fails before the API is asked. */
-const labelsOf = (labels: Option.Option<string>) =>
+export const labelsOf = (labels: Option.Option<string>) =>
   Option.match(labels, {
     onNone: () => Effect.succeed<{ readonly labels?: Labels }>({}),
     onSome: (text) =>

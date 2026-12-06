@@ -14,7 +14,8 @@ import { distribution, installation, sdkPackages } from "./installation.ts";
 import { newestStable, type PlatformUnavailable } from "./platforms.ts";
 import { serverCommand } from "./server.ts";
 import { loginCommand, logoutCommand, whoamiCommand } from "./login.ts";
-import { claimCommand, instancesCommand, networkCommand, apiCommand, trustCommand } from "./minekube-api.ts";
+import { claimCommand, networkCommand, apiCommand, trustCommand } from "./minekube-api.ts";
+import { hostsCommand, instancesCommand } from "./instances.ts";
 import { relayCommand } from "./relay.ts";
 import { shareCommand } from "./share.ts";
 import { generateAll, typesCommand } from "./types.ts";
@@ -244,7 +245,7 @@ const check = Command.make("check", {
 export const command = Command.make("minekube").pipe(
   Command.withDescription("Minekube project tools."),
   Command.withSubcommands([
-    init, check, typesCommand, devCommand, buildCommand, serverCommand, daemonCommand, clientCommand, shareCommand, apiCommand, relayCommand, claimCommand, instancesCommand,
+    init, check, typesCommand, devCommand, buildCommand, serverCommand, daemonCommand, clientCommand, shareCommand, apiCommand, relayCommand, claimCommand, instancesCommand, hostsCommand,
     trustCommand, loginCommand, logoutCommand, whoamiCommand, networkCommand, deployCommand, versionsCommand, deploymentsCommand, rollbackCommand, undeployCommand,
   ]),
 );
