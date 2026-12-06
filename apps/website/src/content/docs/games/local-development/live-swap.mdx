@@ -14,7 +14,7 @@ The moment Minekube Games is built around: someone has an idea while playing and
 
 - **One dev server.** Changes go onto the running server, on the same connection you play on. There is no second server to keep in step and no restart for a game change: a save reaches the server you are standing on, and nobody reconnects.
 - **Others keep playing.** A restart throws everyone out. A swap changes the rules under them; your friend keeps building while the new revision installs.
-- **The same move in production.** [`mk publish`](/games/versions-and-deployments/) rolls a revision out to the servers a selector picks, and each swaps it in the same way `mk dev` does. Planned: at a point the game says is safe, such as the end of a round.
+- **The same move in production.** [`mk publish`](/games/versions-and-deployments/) rolls a revision out to the servers a selector picks, and each swaps it in the same way `mk dev` does. Planned: at a point the game says is safe, such as the end of a round. See [Controlled updates](/games/versions-and-deployments/controlled-updates).
 
 ## A revision is its content
 
@@ -22,12 +22,12 @@ A revision is named by the hash of the bundle's content: `Reloaded my-game (5d2e
 
 ## A broken bundle never replaces a working one
 
-The runtime evaluates the new bundle in a fresh context, on a thread of its own, before it touches the running one; only starting it runs on the server thread, so even a large bundle stalls the server for milliseconds, not seconds. If evaluation fails, the old revision keeps running and the server says so: `my-game: bundle rejected, keeping the previous revision.` A typo while you play costs you a message in chat, not the game.
+The runtime evaluates the new bundle in a fresh context, on a thread of its own, before it touches the running one; only starting it and the swap run on the server thread, so the server keeps ticking while a bundle loads. [Performance](/games/platform/performance#live-swap) has the measured stall. If evaluation fails, the old revision keeps running and the server says so: `my-game: bundle rejected, keeping the previous revision.` A typo while you play costs you a message in chat, not the game.
 
 ## What survives a swap
 
 - **The world does.** Blocks and entities belong to the server, so a new revision finds them where the old one left them. Make `init` idempotent: the launcher example places its sign only if it is not there.
-- **The game's Model does not.** A new revision starts with a fresh Model from `init`. The previous session stays in its recording: the [agent scene on Devtools](/games/testing/devtools#mcp-for-coding-agents) finds a friend's points there after a save.
+- **The game's Model does not.** A new revision starts with a fresh Model from `init`. The previous session stays in its recording: the [agent scene on Devtools and message logs](/games/testing/devtools#mcp-for-coding-agents) finds a friend's points there after a save.
 - **What the old revision registered does not.** Its scope closes: listeners, tasks, fibers and long-running Commands end. Things it created in the world, such as boss bars or teams, are its own to remove; pair them with their removal in `Effect.acquireRelease`.
 
 ## When a game fails

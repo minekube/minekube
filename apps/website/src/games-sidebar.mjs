@@ -31,7 +31,11 @@ export const gamesSidebar = [
     label: 'Local development',
     items: [
       {label: 'Overview', link: '/games/local-development/'},
+      {label: 'Develop on the dev server', link: '/games/local-development/dev-server'},
       {label: 'Live swap', link: '/games/local-development/live-swap'},
+      {label: 'Run the dev network', link: '/games/local-development/dev-network'},
+      {label: 'Live view', link: '/games/local-development/live-view', badge: preview},
+      {label: 'Watch and share a world', link: '/games/local-development/watch-and-share', badge: preview},
     ],
   },
   {

@@ -23,32 +23,7 @@ mk init my-network --network
 
 ## Run the dev network
 
-```sh
-mk server --network --accept-eula
-```
-
-The dev network runs beside the dev server, on its own ports, and listens on `127.0.0.1` only:
-
-| Part | Address | What it does |
-| --- | --- | --- |
-| Relay | `localhost:25577` | Where players join. Passes them over [iroh](https://iroh.computer) to the proxy. |
-| Velocity | `127.0.0.1:25578` | The proxy, with the Minekube network runtime. Offline mode, modern forwarding. Runs in the foreground. |
-| `lobby` | `127.0.0.1:25580`, RCON 25590 | A Paper server labeled `stage=lobby`. Players land here. |
-| `arena` | `127.0.0.1:25581`, RCON 25591 | A Paper server labeled `game=arena`. |
-| Registry | `http://localhost:4776` | Knows every instance and its labels. Velocity finds `lobby` and `arena` [by their labels](/games/networks/labels) through it. |
-| Devtools | `http://127.0.0.1:4774` | The proxy's and the servers' sessions. |
-
-Both Paper servers run the Minekube games runtime, plus ViaVersion and ViaBackwards, so clients older than the servers can play too. They accept players only through the proxy. Stopping Velocity (`end`, or Ctrl-C) stops the whole network.
-
-Then install your bundle, in the project:
-
-```sh
-mk dev .
-```
-
-`mk dev` bundles `network/velocity.ts` into the proxy's `plugins/minekube-network/bundles/<folder name>.js` and reinstalls it on every save. A project with `src/game.ts` also gets its game installed on the dev server.
-
-Join `localhost:25577` with Minecraft. You land on `lobby`; Velocity's `/server arena` moves you, and `/lobby` brings you back. When you save, players see `[network] Reloaded <id> (<revision>)` in chat within a fraction of a second, and nobody disconnects. On the dev proxy every player counts as a developer and sees these messages; the [runtime messages](/games/reference/runtime-messages) are those of a game, in the proxy's log.
+A network bundle runs on the dev network: a relay, a Velocity proxy and two Paper servers on your machine. Start it with `mk server --network --accept-eula`, then run `mk dev .` in the project. [Run the dev network](/games/local-development/dev-network) explains each part and its port.
 
 ## The rules
 
