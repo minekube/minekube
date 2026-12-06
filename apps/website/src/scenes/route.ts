@@ -11,11 +11,11 @@ export const route = {
     {name: 'lobby', selector: 'stage=lobby'},
     {name: 'arena', selector: 'game=arena'},
   ],
-  /** Paper instances only: their system labels are the platform and its Minecraft version. */
+  /** Paper instances only (the platform label filters; the rows show the labels the network's own selectors use). */
   list: 'mk instances list --network dev -l minekube.com/platform=paper',
   instances: (lobby: number, arena: number) => [
-    `8b41e0c7a9f2  online   ${`${lobby}/20`.padEnd(7)}  minekube.com/platform=paper,minekube.com/version=26.3,stage=lobby`,
-    `c07d5e93b1a8  online   ${`${arena}/20`.padEnd(7)}  game=arena,minekube.com/platform=paper,minekube.com/version=26.3`,
+    `8b41e0c7a9f2  online   ${`${lobby}/20`.padEnd(7)}  stage=lobby`,
+    `c07d5e93b1a8  online   ${`${arena}/20`.padEnd(7)}  game=arena`,
   ],
   /** What Sam types, and what the network says back. */
   lobby: '/lobby',
@@ -28,4 +28,4 @@ export const route = {
 } as const
 
 /** What the scene shows, in words: for screen readers, and for the page's Markdown twin. */
-export const routeLabel = `The dev network: ${route.player} joins at the relay, and the proxy sends him to the arena, the server whose labels match game=arena. He types /lobby and the proxy moves him to the server matching stage=lobby; /server arena moves him back. When the arena kicks him, the network sends him to the lobby instead of disconnecting him: one connection the whole time. mk instances lists the Paper servers with their labels before and after.`
+export const routeLabel = `The dev network: ${route.player} joins at the relay, and the proxy sends him to the arena, the server whose labels match game=arena. He types /lobby and the proxy moves him to the server matching stage=lobby; /server arena moves him back. When the arena kicks him, the network sends him to the lobby instead of disconnecting him: one connection the whole time. mk instances lists the Paper servers with their stage and game labels before and after.`

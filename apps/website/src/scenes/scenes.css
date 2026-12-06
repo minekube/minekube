@@ -70,7 +70,10 @@
 
 /* ---- a terminal: the newest line at the bottom, older lines leave at the top ---- */
 .term { position: relative; display: flex; flex-direction: column; justify-content: flex-end; height: 100%; padding: 0.6rem 0.85rem; box-sizing: border-box; -webkit-mask-image: linear-gradient(transparent 0.15rem, #000 1.15rem); mask-image: linear-gradient(transparent 0.15rem, #000 1.15rem); }
-.term p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.term { overflow-x: auto; scrollbar-width: none; }
+.term::-webkit-scrollbar { display: none; }
+/* a line is never broken inside a token: a long one scrolls sideways (swipe or trackpad) */
+.term p { margin: 0; white-space: pre; width: max-content; min-width: 100%; }
 .term .dim { color: var(--w-muted); }
 .term .ok { color: #3fb950; }
 .term .prompt::before { content: '$ '; color: var(--w-muted); }
@@ -97,7 +100,7 @@
 }
 
 /* a stack whose newest line sits at its bottom (data-tail): laid out from the top, moved by a transform */
-.scene[data-live] [data-tail] { justify-content: flex-start; overflow: hidden; }
+.scene[data-live] [data-tail] { justify-content: flex-start; overflow-y: hidden; }
 .scene[data-live] [data-tail] > * { transform: translateY(var(--tail, 0px)); }
 @keyframes sc-caret { 50% { opacity: 0; } }
 
