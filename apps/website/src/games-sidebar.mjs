@@ -97,7 +97,8 @@ export const gamesSidebar = [
   },
 ]
 
-// Pages that moved when the Games docs took the Workers layout. Every old URL keeps working.
+// Pages that moved when the Games docs took the Workers layout, for the site's redirect map (real 301s), so every
+// old URL keeps working.
 export const gamesRedirects = {
   '/games/game-structure': '/games/write/game-structure',
   '/games/paper-api': '/games/write/paper-api',
