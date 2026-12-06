@@ -78,20 +78,25 @@ impl Pool {
         &self.endpoint
     }
 
-    async fn connection(&self, addr: &EndpointAddr, fresh: bool) -> Result<Connection> {
+    /// The connection to `addr`: the open one, the one being made, or a new one. `stale` names a connection a stream
+    /// just failed on, which is made anew only if the slot still holds it, so a retry keeps a connection someone
+    /// else made meanwhile.
+    async fn connection(&self, addr: &EndpointAddr, stale: Option<usize>) -> Result<Connection> {
         let slot = self.peers.lock().expect("pool lock").entry(addr.id).or_default().clone();
         // A peer under new direct addresses is a restarted process (or one on a new network): its old
         // connection may be dead without knowing it yet, so new players get a new one. Players on the old
         // connection stay on it for as long as it lives.
         let addrs: BTreeSet<_> = addr.ip_addrs().copied().collect();
-        let dial = {
+        let (number, dial) = {
             let mut state = slot.lock().expect("slot lock");
             match &*state {
-                State::Open { addrs: dialed, connection } if !fresh && *dialed == addrs && connection.close_reason().is_none() => {
+                State::Open { addrs: dialed, connection }
+                    if *dialed == addrs && connection.close_reason().is_none() && Some(connection.stable_id()) != stale =>
+                {
                     return Ok(connection.clone());
                 }
-                // A connection on its way is a fresh one too.
-                State::Dialing { addrs: dialed, dial, .. } if *dialed == addrs => dial.clone(),
+                // A connection on its way is a fresh one too, unless its dial already ended without one.
+                State::Dialing { addrs: dialed, number, dial } if *dialed == addrs && !matches!(dial.peek(), Some(Err(_))) => (*number, dial.clone()),
                 _ => {
                     let number = self.dials.fetch_add(1, Ordering::Relaxed);
                     let dial = self.dial(slot.clone(), addr.clone(), number);
@@ -100,11 +105,19 @@ impl Pool {
                         number,
                         dial: dial.clone(),
                     };
-                    dial
+                    (number, dial)
                 }
             }
         };
-        dial.await.map_err(|error| anyhow!("{error:#}"))
+        dial.await.map_err(|error| {
+            // A dial settles its slot itself, unless its task panicked or was cancelled: then the slot would
+            // stay dialing with this failure for every later player, so the next one dials anew.
+            let mut state = slot.lock().expect("slot lock");
+            if matches!(&*state, State::Dialing { number: current, .. } if *current == number) {
+                *state = State::None;
+            }
+            anyhow!("{error:#}")
+        })
     }
 
     /// Connects to `addr` in a task of its own and puts the connection into `slot` once it is made.
@@ -139,8 +152,9 @@ impl Pool {
     pub async fn open(&self, addr: &EndpointAddr, preamble: &Preamble) -> Result<(SendStream, RecvStream)> {
         let encoded = preamble.encode();
         let mut last = None;
-        for fresh in [false, true] {
-            let connection = match self.connection(addr, fresh).await {
+        let mut stale = None;
+        for _ in 0..2 {
+            let connection = match self.connection(addr, stale).await {
                 Ok(connection) => connection,
                 Err(error) => {
                     last = Some(error);
@@ -152,7 +166,10 @@ impl Pool {
                     send.write_all(&encoded).await.context("writing the preamble")?;
                     return Ok((send, recv));
                 }
-                Err(error) => last = Some(anyhow::Error::from(error).context("opening a stream")),
+                Err(error) => {
+                    stale = Some(connection.stable_id());
+                    last = Some(anyhow::Error::from(error).context("opening a stream"));
+                }
             }
         }
         Err(last.expect("tried at least once"))
@@ -216,6 +233,68 @@ mod tests {
             .bind()
             .await
             .unwrap()
+    }
+
+    /// A peer that takes every connection and keeps it, at its direct address.
+    async fn accepting_peer() -> (Endpoint, EndpointAddr) {
+        let peer = endpoint(vec![ALPN_PLAY.to_vec()]).await;
+        let accepting = peer.clone();
+        tokio::spawn(async move {
+            let mut kept = Vec::new();
+            while let Some(incoming) = accepting.accept().await {
+                if let Ok(accepting) = incoming.accept()
+                    && let Ok(connection) = accepting.await
+                {
+                    kept.push(connection);
+                }
+            }
+        });
+        let port = peer.bound_sockets().into_iter().find(SocketAddr::is_ipv4).unwrap().port();
+        let addr = EndpointAddr::new(peer.id()).with_ip_addr(SocketAddr::from(([127, 0, 0, 1], port)));
+        (peer, addr)
+    }
+
+    fn preamble() -> Preamble {
+        Preamble {
+            client: "127.0.0.1:1".parse().unwrap(),
+            host: String::new(),
+            network: "dev".into(),
+            handshake: Default::default(),
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_dial_that_ended_without_settling_its_slot_is_made_again() {
+        let (_peer, addr) = accepting_peer().await;
+        let pool = Pool::new(endpoint(vec![]).await);
+        // As a dial task that panicked or was cancelled leaves it: still dialing, its answer an error.
+        let slot = pool.peers.lock().unwrap().entry(addr.id).or_default().clone();
+        let failed: Dial = async { Err(Arc::new(anyhow!("the dial task panicked"))) }.boxed().shared();
+        *slot.lock().unwrap() = State::Dialing {
+            addrs: addr.ip_addrs().copied().collect(),
+            number: u64::MAX,
+            dial: failed,
+        };
+        tokio::time::timeout(Duration::from_secs(5), pool.open(&addr, &preamble()))
+            .await
+            .expect("a stream in time")
+            .expect("a stream on a new connection");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_retry_keeps_a_connection_someone_else_made_meanwhile() {
+        let (_peer, addr) = accepting_peer().await;
+        let pool = Pool::new(endpoint(vec![]).await);
+        pool.open(&addr, &preamble()).await.unwrap();
+        let made = pool.connection(&addr, None).await.unwrap();
+        let dials = pool.dials.load(Ordering::Relaxed);
+        // A player whose stream failed on an older connection gets the one made since, not another.
+        let kept = pool.connection(&addr, Some(made.stable_id().wrapping_add(1))).await.unwrap();
+        assert_eq!(kept.stable_id(), made.stable_id());
+        assert_eq!(pool.dials.load(Ordering::Relaxed), dials, "dialed anew past a working connection");
+        // One whose stream failed on this very connection gets a new one.
+        let new = pool.connection(&addr, Some(made.stable_id())).await.unwrap();
+        assert_ne!(new.stable_id(), made.stable_id());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
