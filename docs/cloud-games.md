@@ -86,20 +86,26 @@ Die Minekube API bleibt in der Mitte, weil ein Host Instanzen starten, aber nich
 - **Bereit ist, wer beitritt:** Ready heißt, der Connector der Instanz ist dem Network beigetreten; erst dann holt das Relay den Spieler aus dem Wartesaal.
 - **Ein Zustand für alle Hosts:** Kontingente, Keys und `watch` funktionieren gleich, egal wer erfüllt.
 
-## Später: Hoster im Universe
+## Hoster: nur eine API, kein Marktplatz
 
-Die Host-Schnittstelle ist auch die für Hoster: Wer Kapazität hat, betreibt `mk host` oder einen eigenen Host und bietet ihn öffentlich an; Networks wählen als Kapazität Cloud Games, ihr eigenes Akua oder einen Hoster. Cloud Games und Akua sind dann selbst nur Hosts unter vielen.
+Hoster müssen bei uns nicht mitmachen. Sie brauchen nur eine API: Jemand schreibt einen Host, der sie aufruft, und deployt ihn mit seinem Network, für eine HTTP-API als Worker ohne eigene Maschine.
 
-Bei einem fremden Host dreht sich die Vertrauensrichtung: Das Network gibt ihm Code, Welten und Spielerdaten im Speicher, der Hoster führt fremden Code aus.
+```ts
+// src/host.ts, deployed with the network
+export default Host.make({
+  reconcile: (allocation) =>
+    Effect.gen(function* () {
+      const server = yield* MyHoster.servers.findOrCreate(allocation.id, { plan: "4gb", env: { MINEKUBE_ENROLL: Redacted.value(allocation.enroll) } })
+      if (allocation.desired === "running") yield* MyHoster.servers.start(server)
+      if (allocation.desired === "gone") yield* MyHoster.servers.delete(server)
+    }),
+})
+```
 
-- **Isolation ist Pflicht** (MicroVM oder gVisor pro Network); von außen nicht prüfbar, also Verträge und Verifizierung.
-- **Abrechnung nach neutraler Messung:** Die Minekube API sieht Beitritt und Freigabe jeder Instanz, nicht was der Hoster behauptet.
-- **Reputation aus verifizierten Fakten:** Relays messen Latenz, Startzeit und Abbrüche.
-- Preise, Regionen und Angebote setzen die Hoster; wir liefern Identität, Pflicht zur Isolation und verifizierte Fakten.
-
-**Schon jetzt einbauen:** Ein Host ist eine eigene Identität, die einem Konto oder einer Organisation gehört, und bedient Networks per Freigabe, statt an ein Network gebunden zu sein. „Öffentlich“ ist dann nur eine Freigabe plus Abrechnung.
-
-Reihenfolge: eigene Hosts, Cloud Games als unser Host, wenige verifizierte Partner-Hoster (etwa bestehende Minecraft-Hoster mit freier Kapazität), ein offener Marktplatz erst mit Reputation und Abrechnung.
+- Den Vertrag hat das Network direkt mit dem Hoster; dessen Zugangsdaten liegen beim Network, nicht bei uns. Für die Minekube API ist ein Hoster dasselbe wie eigene Hardware: kein Marktplatz, keine Abrechnung, keine Verifizierung durch uns.
+- Hosts sind Pakete wie Provider für Terraform oder Alchemy; Cloud Games und Akua sind selbst nur Hosts.
+- **Pterodactyl und Pelican:** Die meisten Minecraft-Hoster laufen darauf, beide haben eine HTTP-API. Ein Open-Source-Host dafür macht hunderte Hoster nutzbar, ohne dass einer etwas tun muss. Dort gibt es Starten, Stoppen und Löschen, kein Suspend, Server sind feste Slots; für SMPs und kleine Networks reicht das.
+- Ein Host gehört einem Konto oder einer Organisation und bedient Networks per Freigabe, statt an ein Network gebunden zu sein.
 
 ## Offen
 
