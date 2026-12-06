@@ -41,6 +41,7 @@ export const cloudSidebar = [
 
 export const gamesSidebar = [
   {label: 'Overview', link: '/games/overview'},
+  {label: 'Why Minekube Games', link: '/games/why'},
   {
     label: 'Get started',
     items: [
@@ -126,6 +127,7 @@ export const gamesSidebar = [
       {label: 'Lobby network', link: '/games/examples/lobby-network'},
     ],
   },
+  {label: 'Glossary', link: '/games/glossary'},
 ]
 
 // Pages that moved when the docs took the Cloudflare layout, for the site's redirect map (real 301s), so every old
