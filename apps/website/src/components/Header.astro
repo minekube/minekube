@@ -86,7 +86,7 @@ const shouldRenderSearch = config.pagefind || config.components.Search !== '@ast
             </div>
           ))}
         </nav>
-        <a class="pp-all" href="/products/">All products<svg viewBox="0 0 24 24" aria-hidden="true" set:html={icon('arrow')} /></a>
+        <a class="pp-all" href="/products">All products<svg viewBox="0 0 24 24" aria-hidden="true" set:html={icon('arrow')} /></a>
       </div>
     </details>
   </div>
@@ -111,7 +111,7 @@ const shouldRenderSearch = config.pagefind || config.components.Search !== '@ast
       <div class="mm-clip">
         <nav id="mk-mm" aria-label="Site menu">
           {nav.map((n) => <a href={n.link} aria-current={n === current ? 'page' : undefined}>{n.text}</a>)}
-          <a href="/products/" aria-current={umbrella && norm(path) === '/products' ? 'page' : undefined}>All products</a>
+          <a href="/products" aria-current={umbrella && norm(path) === '/products' ? 'page' : undefined}>All products</a>
           <a href="/team">Team</a>
           <a href="/philosophy">How we build Minekube</a>
           {own.ext && <a href={own.ext.href}>{own.ext.menu}</a>}
