@@ -40,7 +40,11 @@ const ActionButton = Java.type("io.papermc.paper.registry.data.dialog.ActionButt
 const DialogAction = Java.type("io.papermc.paper.registry.data.dialog.action.DialogAction");
 
 /** Kitesurf's CDP endpoint: `docker run -d --name minekube-kitesurf --restart unless-stopped -p 127.0.0.1:8787:8787 ghcr.io/cloudflare/kitesurf:2026.12.2`. */
-const endpoint = "ws://127.0.0.1:8787/devtools/browser";
+export const kitesurf = "ws://127.0.0.1:8787/devtools/browser";
+
+/** Why a page went away, as its player reads it; the log has the browser's own words. */
+const lostReason = (error: Browser.BrowserError) =>
+  error.method === "connect" ? "the browser cannot be reached" : error.method === "connection" ? "the browser stopped" : "the browser failed";
 
 const PlayerId = (player: org.bukkit.entity.Player) => fromJava("java.util.UUID", player.getUniqueId());
 
@@ -106,7 +110,8 @@ const online = (server: org.bukkit.Server, id: Parameters<typeof toJava<"java.ut
   return player === null || !player.isOnline() ? undefined : player;
 };
 
-const Commands = Layer.mergeAll(
+/** The Commands of the wall, its viewers' pages in the browser at the CDP `endpoint`. */
+const commands = (endpoint: string) => Layer.mergeAll(
   BuildWall.toLayer(Effect.gen(function* () {
     const { server } = yield* Paper;
     const screen = yield* Screen;
@@ -140,7 +145,10 @@ const Commands = Layer.mergeAll(
       }).pipe(
         Effect.scoped,
         Effect.catchTag("BrowserError", (error) =>
-          Effect.as(screen.lost(player), WallMessage.LostPage({ player: id, reason: `${error.method}: ${error.message}` }))),
+          Effect.logWarning(`${name}'s page went away: ${error.method}: ${error.message}`).pipe(
+            Effect.andThen(screen.lost(player)),
+            Effect.as(WallMessage.LostPage({ player: id, reason: lostReason(error) })),
+          )),
         Effect.provide(Socket.layerWebSocketConstructorGlobal),
       );
     };
@@ -183,4 +191,7 @@ const Commands = Layer.mergeAll(
   })),
 ).pipe(Layer.provide(Layer.mergeAll(Screen.layer, Pages.layer)));
 
-export default Game.make(Game.mount(WallGame, {}).pipe(Effect.provide(Commands)));
+/** The game, its pages in the browser at the CDP `endpoint`. */
+export const make = (endpoint: string) => Game.make(Game.mount(WallGame, {}).pipe(Effect.provide(commands(endpoint))));
+
+export default make(kitesurf);
