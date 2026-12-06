@@ -99,6 +99,14 @@ Schritte:
 3. Agenten: Frames und Eingaben über MCP, an Aufnahmen gebunden.
 4. Im Browser spielen für Spieler, auf Servern mit GPU, betrieben über Minekube Cloud.
 
+## Ohne Kamera-Bot im Spiel
+
+*Idee, 6. Dezember 2026. Wird genauer durchdacht, wenn sie gebraucht wird.* Heute erzeugt ein Kamera-Client im Spiel den Weltstrom. Der Browser zeichnet Blöcke selbst, aber Entity-Modelle und ihre Animationen, Partikel, Himmelszustand, Glyphen und Skins kommen vom echten Client. Ohne Client müssten wir genau das nachbauen. Drei Stufen, ohne diesen Nachbau:
+
+1. **Unsichtbarer Kamera-Client.** Der Bot bleibt, aber die Runtime des Servers führt Kamera-Instanzen generisch: nicht in der Tab-Liste, kein Spieler. Ein Kamera-Client bedient über das Relay schon heute beliebig viele Zuschauer.
+2. **Kein Spieler auf dem Server, der Client läuft abgekoppelt (Standard für das volle Bild).** Die Runtime des Servers erzeugt für einen virtuellen Zuschauer die Pakete, die der Server einem Spectator an dieser Stelle schicken würde (Chunks mit Licht, Entities, Wetter, Zeit), mit der Serialisierung des Servers selbst. Ein headless Client verbindet sich nicht, sondern bekommt diesen Strom eingespeist, wie bei der Replay Mod, und das Kamera-Bundle erzeugt daraus den Weltstrom wie heute. Der Server sieht keinen Spieler, der Client bleibt die Quelle des Renderings, neue Versionen bringen ihre Entities und Partikel selbst mit. Derselbe Paketstrom ist eine Welt-Aufnahme: Replays laufen im Browser, ohne dass der Server noch läuft.
+3. **Nur der Server, ohne Client (Vorschau).** Blöcke, Licht, Wetter und Zeit kommen direkt vom Server, Spieler und Entities nur als einfache Marker. Fast ohne Kosten, für viele Games gleichzeitig im Games-Browser: Vorschaubilder und Übersichtskarten (Schritt 7, Erzeuger auf dem Server). Das volle Bild auf diesem Weg hieße, das Rendering des Clients für Hunderte Entity-Arten nachzubauen und bei jedem Update nachzuziehen; das bauen wir nicht.
+
 ## Weltstrom
 
 Ein eigenes Format mit Effect Schema (`packages/view/src/World.ts`), eine JSON-Zeile pro Frame, nicht das Minecraft-Protokoll. Das Kamera-Bundle (`packages/view/camera/camera.ts`) schreibt es nach `<Spielverzeichnis>/minekube/world/stream.ndjson`, der Daemon reicht es unter `GET /clients/:name/world` durch (`HttpApiSchema.StreamUint8Array`, nur der laufende Lauf). Der Browser bleibt frei von Protokoll-Codecs pro Version; Blockstates reisen als Namen (`Block{minecraft:oak_stairs}[facing=north,...]`) und werden mit den Modellen aus demselben JAR aufgelöst. Was nur Spielcode weiß, rechnet der Client aus und schickt es mit, sodass der Browser keine Blocktabellen kennt.
