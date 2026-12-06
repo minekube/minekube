@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { Clock, Effect, Fiber, Layer, Schedule } from "effect";
+import { Array, Clock, Effect, Fiber, Layer, Option, Schedule, Schema } from "effect";
 import { RpcTest } from "effect/rpc";
 import { Socket } from "effect/socket";
-import { Backend, layerAt } from "../src/Backend.ts";
+import { Backend, closesAt, layerAt } from "../src/Backend.ts";
 import { FriendsApi, PlayerId } from "../src/FriendsApi.ts";
 import * as Friends from "./Friends.ts";
 
@@ -61,6 +61,17 @@ const pair = () => {
   };
   return { server: socket(0), client: socket(1) };
 };
+
+/** The claims of a token the lobby reads: when it was made (`iat`) and runs out (`exp`), in Unix seconds. */
+const Claims = Schema.StringFromBase64Url.pipe(Schema.decodeTo(Schema.fromJsonString(Schema.Struct({ iat: Schema.Finite, exp: Schema.Finite }))));
+
+/** A token as a connector makes it, for what the lobby reads of it; not signed. */
+const token = (claims: { readonly iat: number; readonly exp: number }) =>
+  Effect.map(Schema.encodeEffect(Claims)(claims), (payload) => `e30.${payload}.signature`).pipe(Effect.orDie);
+
+/** The token a server offers, its second WebSocket protocol. */
+const offeredToken = (offered: Socket.WebSocketConstructorOptions | undefined) =>
+  Array.isArray(offered) ? offered[1] ?? "" : "";
 
 const memory = (): Friends.Storage => {
   const values = new Map<string, unknown>();
@@ -150,5 +161,51 @@ describe("a server's connection to the Worker", () => {
         const ofAlex = yield* friends.List({ player: alex }).pipe(Effect.retry({ times: 50, schedule: Schedule.spaced("20 millis") }));
         expect(ofAlex).toEqual([{ name: "Sam", online: { server: lobby.instance, stage: "lobby" } }]);
       }).pipe(Effect.provide(layerAt("http://memory", Effect.succeed("signed"), online).pipe(Layer.provide(constructor))));
+    }))));
+
+  it("reads when the Worker closes a connection from its token: at its exp, at most 5 minutes after it was made", () =>
+    Effect.runPromise(Effect.gen(function* () {
+      const early = yield* token({ iat: 100, exp: 160 });
+      const late = yield* token({ iat: 100, exp: 1000 });
+      expect(Option.getOrUndefined(closesAt(early))).toBe(160_000);
+      expect(Option.getOrUndefined(closesAt(late))).toBe(400_000);
+      expect(Option.getOrUndefined(closesAt("signed"))).toBeUndefined();
+    })));
+
+  it("replaces a connection before its token runs out, so the server's players never go offline", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      const backend = Friends.make(memory());
+      const closed: Array<number> = [];
+      let connections = 0;
+      const services = yield* Effect.context<never>();
+      // Each token runs out 2 seconds after it was made; the Worker closes the connection then.
+      const signed = Effect.flatMap(Clock.currentTimeMillis, (now) => token({ iat: Math.floor(now / 1000), exp: Math.floor(now / 1000) + 2 }));
+      const constructor = Layer.succeed(Socket.WebSocketConstructor, (_, offered) => {
+        const { server, client } = pair();
+        client.accept();
+        client.addEventListener("close", (event) => void closed.push(event.code ?? 0));
+        connections++;
+        const caller: Friends.Caller = { ...lobby, expiresAt: Option.getOrElse(closesAt(offeredToken(offered)), () => 0) };
+        Effect.runForkWith(services)(Friends.serve(backend, caller, Effect.sync(() => {
+          server.accept();
+          return server;
+        })));
+        return client;
+      });
+      const online = Effect.succeed([{ player: alex, name: "Alex" }, { player: sam, name: "Sam" }]);
+      yield* Effect.gen(function* () {
+        const friends = yield* Backend;
+        yield* friends.Add({ player: alex, name: "Sam" }).pipe(Effect.retry({ times: 50, schedule: Schedule.spaced("20 millis") }));
+        // Sam stays online through the renewals, as Alex's list shows every 50 ms.
+        for (let i = 0; i < 60; i++) {
+          const ofAlex = yield* friends.List({ player: alex });
+          expect(ofAlex).toEqual([{ name: "Sam", online: { server: lobby.instance, stage: "lobby" } }]);
+          yield* Effect.sleep("50 millis");
+        }
+        expect(connections).toBeGreaterThan(1);
+        // The lobby closed each connection it replaced itself, before the Worker had to.
+        expect(closed.length).toBeGreaterThan(0);
+        expect(Array.filter(closed, (code) => code !== 1000)).toEqual([]);
+      }).pipe(Effect.provide(layerAt("http://memory", signed, online, { before: "1500 millis", drain: "20 millis" }).pipe(Layer.provide(constructor))));
     }))));
 });

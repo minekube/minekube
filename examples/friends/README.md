@@ -72,7 +72,7 @@ The Worker runs on your account; Minekube has no part in it. The Worker fetches 
    mk deploy prod
    ```
 
-Each lobby server connects to the Worker when the bundle starts, and again with a new token whenever the connection drops. It offers the token as the WebSocket's second protocol (`friends, <token>`), so it stays out of URLs and logs. On each connection it announces the players on it again (`Joined`), as the Worker closes a connection when its token runs out, at most 5 minutes after it was made, and takes the players a connection announced offline with it; a player a newer connection announced stays online.
+Each lobby server connects to the Worker when the bundle starts, and again with a new token whenever the connection drops. It offers the token as the WebSocket's second protocol (`friends, <token>`), so it stays out of URLs and logs. The Worker closes a connection when its token runs out, at most 5 minutes after it was made, and takes the players that connection announced offline with it; a player a newer connection announced stays online. So a minute before the token runs out, the lobby opens a new connection with a new token, announces the players on it there (`Joined`), and only then closes the old one: the players never show as offline. It announces them on every connection, also when one dropped and it connected again.
 
 ## What the Worker trusts
 
