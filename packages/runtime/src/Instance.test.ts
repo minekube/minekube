@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { EnsureRequest } from "@minekube/network/Instances";
 import { Instances } from "@minekube/network/InstancesClient";
-import { Effect, Fiber, Layer, Schema, Stream } from "effect";
+import { Effect, Fiber, Layer, Schema, Stream, String } from "effect";
 import { TestClock } from "effect/testing";
 import type { ApiAnswer, Host, JavaFuture } from "./host.ts";
 import * as Instance from "./Instance.ts";
@@ -206,6 +206,52 @@ describe("Instance.apiRequest", () => {
       yield* Fiber.interrupt(polling);
       expect(cancelled).toEqual([false]);
     })));
+
+  test("through the connector Instances uses, queues long-polls past the server's 8 instead of failing", () =>
+    Effect.runPromise(Effect.gen(function* () {
+      const sent: Array<string> = [];
+      const cancelled: Array<string> = [];
+      host({
+        // Long-polls the API holds: no answer comes until they are cancelled.
+        apiRequest: (_method, path) => {
+          sent.push(path);
+          return { whenComplete: () => undefined, cancel: () => cancelled.push(path) > 0 };
+        },
+      });
+      const poll = (round: number) => Instance.connector.request({ method: "GET", path: `/v1/networks/dev/instances/round-${round}?after=3&wait=25` });
+      // A lobby awaits nine rounds at once.
+      const polls = yield* Effect.forEach(Array.from({ length: 9 }, (_, round) => round + 1), (round) => Effect.forkChild(poll(round)), { concurrency: 1 });
+      yield* TestClock.adjust("1 second");
+      expect(sent.length).toBe(8);
+      expect(polls[8]?.pollUnsafe()).toBeUndefined();
+      // The first is answered or given up: the ninth goes out.
+      const [first, ...rest] = polls;
+      if (first !== undefined) yield* Fiber.interrupt(first);
+      yield* TestClock.adjust("1 second");
+      expect([sent.length, sent[8], cancelled]).toEqual([9, "/v1/networks/dev/instances/round-9?after=3&wait=25", ["/v1/networks/dev/instances/round-1?after=3&wait=25"]]);
+      yield* Effect.forEach(rest, Fiber.interrupt, { concurrency: 1 });
+    }).pipe(Effect.provide(TestClock.layer()))));
+
+  test("asks again while the server's other bundles hold every long-poll, and fails at once on any other refusal", () =>
+    Effect.runPromise(Effect.gen(function* () {
+      let asked = 0;
+      host({
+        apiRequest: (_method, path) => {
+          asked += 1;
+          if (String.includes(path, "other")) throw new Error("a bundle may not ask the API for GET: only its own network's instances are open to a bundle");
+          if (asked <= 2) throw new Error("a bundle may not ask the API: too many long-polls in flight: at most 8 at once");
+          return completed({ status: 200, body: "{}" });
+        },
+      });
+      const waiting = yield* Effect.forkChild(Instance.connector.request({ method: "GET", path: "/v1/networks/dev/instances?after=3&wait=25" }));
+      yield* TestClock.adjust("200 millis");
+      expect(asked).toBe(1);
+      yield* TestClock.adjust("300 millis");
+      const answer = yield* Fiber.join(waiting);
+      expect([asked, answer.status]).toEqual([3, 200]);
+      const refused = yield* Effect.flip(Instance.connector.request({ method: "GET", path: "/v1/networks/other/instances?after=3&wait=25" }));
+      expect([refused._tag, asked]).toEqual(["ApiRefused", 4]);
+    }).pipe(Effect.provide(TestClock.layer()))));
 
   test("fails with ApiRefused when the connector refuses to send it", () =>
     Effect.runPromise(Effect.gen(function* () {

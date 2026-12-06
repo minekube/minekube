@@ -91,7 +91,7 @@ The `Instances` service has the whole API for the network's instances:
 | `watch(name)` | A `Stream` of the instance, then each change of it, by long-poll. |
 | `watch({ selector })` | A `Stream` of the list, then the list again on each change of what it shows, an instance gone included. |
 
-A watch follows the network the server was in when it started. If the server joins another network, the watch fails with `Rejoined`, and you start a new one. A server has 8 long-polls between all its bundles' watches. One more watch fails with `ApiError`, so share a watch rather than start one per player.
+A watch follows the network the server was in when it started. If the server joins another network, the watch fails with `Rejoined`, and you start a new one. A server has 8 long-polls at once between all its bundles' watches and `ready` calls. More wait in a queue until one ends, so a lobby can await many rounds, but each waits longer: share a watch rather than start one per player.
 | `ready(name, timeout)` | Waits until the instance is `Ready`. Fails with `Failed` when its server fails and `Timeout` after `timeout`. |
 
 A server stops itself when its round ends:

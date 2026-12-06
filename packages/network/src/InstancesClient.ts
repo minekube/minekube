@@ -110,7 +110,7 @@ export class Instances extends Context.Service<Instances, {
   readonly delete: (ref: string, options?: { readonly ifGeneration?: number }) => Effect.Effect<void, Conflict | NotFound | ApiError>;
   /**
    * `watch(name)`: the managed instance as it is, then again on every change, by long-poll (one request in flight
-   * while it waits; in a bundle, a server's watches have 8 long-polls at once between them, one more fails); ends with `NotFound` once it is gone. `watch({ selector })`: the list as it is, then again on
+   * while it waits; in a bundle, a server's watches have 8 long-polls at once between them, and more wait for a place); ends with `NotFound` once it is gone. `watch({ selector })`: the list as it is, then again on
    * every change of what it shows, an instance gone included, after the list's `resourceVersion`. Either fails with
    * `Rejoined` once the server is in another network than the one it began watching.
    */
@@ -224,6 +224,12 @@ const make = (client: Client, network: Effect.Effect<string, ApiError>) => {
   const stillIn = (watched: string) =>
     Effect.flatMap(network, (now) => (now === watched ? Effect.void : Effect.fail(Rejoined.make({ watched, now }))));
   /**
+   * A long-poll of `watched`, whose failure is `Rejoined` when the server joined another network meanwhile: the
+   * connector then refuses the old network's instances, which is the rejoin, not a refusal.
+   */
+  const polling = <A, E>(watched: string, poll: Effect.Effect<A, E | ApiError>) =>
+    Effect.catchTag(stillIn(watched).pipe(Effect.andThen(poll)), "ApiError", (error) => Effect.andThen(stillIn(watched), Effect.fail(error)));
+  /**
    * The next version of `name` in `network` after `after`, by long-polls until one answers with a change. The API
    * answers an unchanged instance after `wait`; a pause after each such answer keeps an API that answers at once from
    * being asked in a loop.
@@ -231,8 +237,7 @@ const make = (client: Client, network: Effect.Effect<string, ApiError>) => {
   const changed = (network: string, name: string, after: number) =>
     Effect.gen(function* () {
       while (true) {
-        yield* stillIn(network);
-        const record = yield* Effect.flatMap(getIn(network, name, { after, wait: longPoll }), managedOnly);
+        const record = yield* polling(network, Effect.flatMap(getIn(network, name, { after, wait: longPoll }), managedOnly));
         if (record.resourceVersion > after) return record;
         yield* Effect.sleep(unchangedPause);
       }
@@ -243,8 +248,7 @@ const make = (client: Client, network: Effect.Effect<string, ApiError>) => {
   const listChanged = (network: string, selector: LabelSelector | undefined, after: number) =>
     Effect.gen(function* () {
       while (true) {
-        yield* stillIn(network);
-        const list = yield* listIn(network, selector, { after, wait: longPoll });
+        const list = yield* polling(network, listIn(network, selector, { after, wait: longPoll }));
         if (list.resourceVersion > after) return list;
         yield* Effect.sleep(unchangedPause);
       }

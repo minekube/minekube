@@ -16,6 +16,7 @@ use std::{
 };
 
 use connect_wire::preamble::Preamble;
+use futures_util::FutureExt;
 use tracing::{Level, Subscriber, field::Visit};
 use tracing_subscriber::{EnvFilter, Layer, layer::Context, prelude::*};
 
@@ -83,19 +84,20 @@ impl InFlight {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Runs `asking` on `runtime` as `request`, then `answer` with what it gave, unless it was cancelled first.
+    /// Runs `asking` on `runtime` as `request`, then `answer` with what it gave, or `None` when it panicked, unless
+    /// it was cancelled first. Every request that is not cancelled is answered, so no bundle waits for ever.
     fn spawn<T: Send + 'static>(
         &self,
         runtime: &tokio::runtime::Handle,
         request: u64,
         asking: impl Future<Output = T> + Send + 'static,
-        answer: impl FnOnce(T) + Send + 'static,
+        answer: impl FnOnce(Option<T>) + Send + 'static,
     ) {
         // Held until the task is in the map, so the task cannot finish before it is there.
         let mut tasks = self.lock();
         let registry = self.clone();
         let task = runtime.spawn(async move {
-            let answered = asking.await;
+            let answered = AssertUnwindSafe(asking).catch_unwind().await.ok();
             // Gone from the map: cancelled meanwhile, and its answer is no one's.
             if registry.lock().remove(&request).is_some() {
                 answer(answered);
@@ -463,12 +465,13 @@ pub unsafe extern "C" fn mk_api(
         };
         handle.asking.spawn(handle.runtime.handle(), request, sending, move |answered| {
             let (status, retry_after, body) = match answered {
-                Ok(answer) => (
+                None => (0, -1, b"the connector failed while it asked the API".to_vec()),
+                Some(Ok(answer)) => (
                     i32::from(answer.status),
                     answer.retry_after.and_then(|seconds| i32::try_from(seconds).ok()).unwrap_or(-1),
                     answer.body,
                 ),
-                Err(failure) => (0, -1, format!("{failure:#}").into_bytes()),
+                Some(Err(failure)) => (0, -1, format!("{failure:#}").into_bytes()),
             };
             // A panic here would only end this task; the JVM's side catches its own.
             on_answer(request, status, retry_after, body.as_ptr(), body.len());
@@ -570,7 +573,7 @@ mod tests {
         let permit = places.clone().try_acquire_owned().unwrap();
         let waiting = {
             let answered = answered.clone();
-            move |_: ()| answered.send("hanging").unwrap()
+            move |_: Option<()>| answered.send("hanging").unwrap()
         };
         in_flight.spawn(
             &tokio::runtime::Handle::current(),
@@ -592,10 +595,22 @@ mod tests {
         .expect("the cancelled request kept its place");
         assert!(!in_flight.cancel(1), "it is no longer on its way");
         // One that is answered is answered once, and is then no longer on its way.
-        in_flight.spawn(&tokio::runtime::Handle::current(), 2, async {}, move |()| answered.send("answered").unwrap());
+        in_flight.spawn(&tokio::runtime::Handle::current(), 2, async {}, {
+            let answered = answered.clone();
+            move |done: Option<()>| answered.send(if done.is_some() { "answered" } else { "panicked" }).unwrap()
+        });
         assert_eq!(answers.recv().await, Some("answered"));
         assert!(!in_flight.cancel(2));
         assert!(answers.try_recv().is_err(), "the cancelled request was answered");
+        // One that panics is answered all the same, as failed, and is then no longer on its way.
+        in_flight.spawn(
+            &tokio::runtime::Handle::current(),
+            3,
+            async { panic!("a bug in the request") },
+            move |done: Option<()>| answered.send(if done.is_some() { "answered" } else { "panicked" }).unwrap(),
+        );
+        assert_eq!(answers.recv().await, Some("panicked"));
+        assert!(!in_flight.cancel(3));
     }
 
     fn reported(text: &str, capacity: usize) -> Vec<u8> {

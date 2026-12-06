@@ -238,6 +238,19 @@ describe("Instances.layerSelf", () => {
     }), layer);
   });
 
+  test("ends a watch with Rejoined, not ApiError, when the server rejoins between its check and its long-poll", () => {
+    // The network as each ask sees it: the watch's start, its first get, the check before the long-poll; then the
+    // server is in another network, so the connector refuses the long-poll for the old one.
+    let asks = 0;
+    const { asked, layer } = connector(() => json(200, managed(5, "Starting")), () => (++asks <= 3 ? "dev" : "other"));
+    return run(Effect.gen(function* () {
+      const instances = yield* Instances;
+      const rejoined = yield* Effect.flip(Stream.runDrain(instances.watch("round-7")));
+      expect([rejoined._tag, rejoined.message]).toEqual(["Rejoined", "The server joined another network (other) while it watched the instances of dev"]);
+      expect(Array.map(asked, ({ path }) => path)).toEqual(["/v1/networks/dev/instances/round-7"]);
+    }), layer);
+  });
+
   test("watches a selector's list from its resource version, an unchanged answer asked again after a pause, a list like the last one not shown", () => {
     const lists = [
       { resourceVersion: 4, instances: [managed(4, "Pending")] },

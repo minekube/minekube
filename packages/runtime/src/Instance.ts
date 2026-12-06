@@ -9,7 +9,7 @@ import type { Conflict, Desired, Managed, NoHost, OverQuota, Spec, Unsupported, 
 import { type ApiError, Instances } from "@minekube/network/InstancesClient";
 import type { Labels } from "@minekube/network/LabelSelector";
 import type { NetworkName } from "@minekube/network/Registry";
-import { Clock, Duration, Effect, Schema, String } from "effect";
+import { Clock, Duration, Effect, Schedule, Schema, Semaphore, String } from "effect";
 import { type ApiAnswer, currentHost } from "./host.ts";
 
 export { ApiRefused, type ApiRequest, type ApiResponse, ApiUnreachable, NoNetwork };
@@ -154,8 +154,8 @@ const response = (answer: ApiAnswer): ApiResponse => {
  *
  * `wait` makes a long-poll of at most 25 s. A server has at most 16 requests in flight, shared by all its bundles, and
  * at most 8 of them long-polls: one more fails at once with `ApiRefused` ("too many requests in flight", "too many
- * long-polls in flight"), so wait for an answer before asking again. Interrupting the request ends it in the connector
- * and frees its place. An answer is at most 8 MiB, with `retryAfter` when the API named one. Fails with `NoNetwork`
+ * long-polls in flight"), so wait for an answer before asking again; `connector`, which `Instances` uses, queues
+ * long-polls instead. Interrupting the request ends it in the connector and frees its place. An answer is at most 8 MiB, with `retryAfter` when the API named one. Fails with `NoNetwork`
  * on a server in no network, and with `ApiUnreachable` when no answer came.
  *
  * ```ts
@@ -184,11 +184,33 @@ export const apiRequest = (request: ApiRequest): Effect.Effect<ApiResponse, NoNe
     ),
   );
 
+/** As many long-polls as the connector lets a server have at once ("too many long-polls in flight" past them). */
+const maxLongPolls = 8;
+
+/** The bundle's long-polls through `connector`, every `Instances.layerSelf` of it in one queue. */
+const longPolls = Semaphore.makeUnsafe(maxLongPolls);
+
+const isLongPoll = (request: ApiRequest) => /[?&]wait=/u.test(request.path);
+
+/** The connector refused a long-poll because the server's other bundles hold every place for one. */
+const placesTaken = (error: NoNetwork | ApiRefused | ApiUnreachable) =>
+  error._tag === "ApiRefused" && String.includes("too many long-polls in flight")(error.reason);
+
 /**
- * This server's connector as `Instances.layerSelf` reaches it: `network` and `apiRequest`. Every bundle has it
- * (`Paper.make`, `Minestom.make`).
+ * A long-poll waits for a place instead of failing: in the bundle's queue first, then, while the server's other
+ * bundles hold the connector's places, asked again every 250 ms. Interrupted, it leaves the queue.
  */
-export const connector = Connector.of({ network, request: apiRequest });
+const queued = (request: ApiRequest) =>
+  isLongPoll(request)
+    ? longPolls.withPermit(Effect.retry(apiRequest(request), { while: placesTaken, schedule: Schedule.spaced("250 millis") }))
+    : apiRequest(request);
+
+/**
+ * This server's connector as `Instances.layerSelf` reaches it: `network` and `apiRequest`, a long-poll queued until
+ * the connector has a place for it, so a bundle may watch or await (`ready`) more instances at once than the 8
+ * long-polls a server has. Every bundle has it (`Paper.make`, `Minestom.make`).
+ */
+export const connector = Connector.of({ network, request: queued });
 
 /** An input that does not fit its kind's schema: in `ensure`, before anything is sent; in `input`, as the instance got it. */
 export class InvalidInput extends Schema.TaggedError<InvalidInput, { readonly brand: unique symbol }>()("InvalidInput", {
