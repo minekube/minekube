@@ -1,12 +1,23 @@
 {
   "$schema": "./node_modules/@effect/tsgo/oxlint-schema.json",
-  "extends": ["./node_modules/@effect/tsgo/oxlint-presets/strict.json"],
+  // The one lint configuration: this checkout's, and every project `mk init` makes gets this file as it is.
+  // All of Effect's rules, warnings included, and nothing of promises: Effect is how Minekube code is written. Not the
+  // maintainers preset: it keeps unstable Effect APIs out of public types, and Minekube uses them on purpose.
+  "extends": [
+    "./node_modules/@effect/tsgo/oxlint-presets/strict.json",
+    "./node_modules/@effect/tsgo/oxlint-presets/recommended.json",
+    "./node_modules/@effect/tsgo/oxlint-presets/correctness.json",
+    "./node_modules/@effect/tsgo/oxlint-presets/antipattern.json",
+    "./node_modules/@effect/tsgo/oxlint-presets/style.json",
+    "./node_modules/@effect/tsgo/oxlint-presets/effect-native.json"
+  ],
+  "options": { "typeAware": true, "typeCheck": true, "denyWarnings": true },
   "rules": {
-    // The platform is built on Effect UI, the CLI, HTTP, process and platform modules, all marked unstable. package.json pins effect's version.
+    // Minekube is built on Effect UI, the CLI, HTTP, process and platform modules, all marked unstable. package.json pins effect's version.
     "effecttsgo/unstable-api-usage": "off",
-    // This is Effect, not promises: no async functions or await. A boundary to a promise API uses Effect.promise or Effect.tryPromise.
-    "oxc/no-async-await": "error",
-    "effecttsgo/async-function": "error"
+    "effecttsgo/prefer-schema-over-json": "error",
+    // No async functions and no await: a promise API is reached with Effect.promise or Effect.tryPromise.
+    "oxc/no-async-await": "error"
   },
   "overrides": [
     {

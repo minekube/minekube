@@ -111,6 +111,8 @@ const release = Command.make("release", {
     yield* fs.writeFileString(path.join(stage, "cli.js"), yield* Effect.promise(() => bundle.text()), { mode: 0o755 });
     yield* fs.copy(path.join(import.meta.dirname, "template"), path.join(stage, "template"));
     yield* fs.remove(path.join(stage, "template/node_modules"), { recursive: true, force: true });
+    // Projects lint as this checkout does (`mk init` copies it).
+    yield* fs.copyFile(path.join(root, ".oxlintrc.json"), path.join(stage, "template/.oxlintrc.json"));
     yield* fs.writeFileString(path.join(stage, "manifest.json"), manifestJson);
     yield* fs.writeFileString(path.join(stage, "package.json"), `${JSON.stringify({
       name: "@minekube/cli",

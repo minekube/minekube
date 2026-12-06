@@ -24,7 +24,7 @@ type Part = "game" | "network";
  * `.gitignore`: packing the CLI drops files of that name.
  */
 const templateFiles: Record<Part | "project", ReadonlyArray<string>> = {
-  project: ["package.json", "bun.lock", "tsconfig.json", "gitignore", ".oxlintrc.json", "AGENTS.md", "CLAUDE.md", ".mcp.json", "recordings/README.md"],
+  project: ["package.json", "bun.lock", "tsconfig.json", "gitignore", "AGENTS.md", "CLAUDE.md", ".mcp.json", "recordings/README.md"],
   game: ["src/tsconfig.json", "src/Round.ts", "src/Round.test.ts", "src/game.ts", "types/paper/package.json"],
   network: ["network/tsconfig.json", "network/Lobby.ts", "network/Lobby.test.ts", "network/velocity.ts", "types/velocity/package.json"],
 };
@@ -76,6 +76,10 @@ const init = Command.make("init", {
       yield* fs.copyFile(path.join(template, file), output);
     }
     yield* fs.copy(path.join(template, ".agents/skills/minekube-games"), path.join(staged, ".agents/skills/minekube-games"));
+    // The lint configuration is the checkout's own, one file for Minekube and every project: a release packs it into
+    // the template.
+    const installed = yield* installation;
+    yield* fs.copyFile(installed._tag === "Checkout" ? path.join(installed.root, ".oxlintrc.json") : path.join(template, ".oxlintrc.json"), path.join(staged, ".oxlintrc.json"));
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const run = (step: string, args: ReadonlyArray<string>, cwd: string) =>
       spawner.exitCode(ChildProcess.make(process.execPath, args, { cwd, stdin: "ignore", stdout: "ignore", stderr: "inherit" })).pipe(
