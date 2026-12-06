@@ -1,6 +1,6 @@
-import { Data, Effect, FileSystem, Path } from "effect";
+import { Array, Effect, FileSystem, Option, Path, Schema, String } from "effect";
 
-export class MissingProperty extends Data.TaggedError("MissingProperty")<{ readonly file: string; readonly key: string }> {
+export class MissingProperty extends Schema.TaggedError<MissingProperty, { readonly brand: unique symbol }>()("MissingProperty", { file: Schema.String, key: Schema.String }) {
   override get message() {
     return `${this.file} has no ${this.key}`;
   }
@@ -11,13 +11,14 @@ export const gradleProperties = Effect.fn("gradleProperties")(function* <const K
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const file = path.resolve(import.meta.dirname, "../../apps", project, "gradle.properties");
-  const lines = (yield* fs.readFileString(file)).split("\n");
+  const content = yield* fs.readFileString(file);
+  const lines = String.split(content, "\n");
   // The loop sets every key of `keys` or fails, which TypeScript cannot follow.
   const values = {} as Record<K, string>;
   for (const key of keys) {
-    const value = lines.find((line) => line.startsWith(`${key}=`))?.slice(key.length + 1).trim();
-    if (value === undefined) return yield* new MissingProperty({ file, key });
-    values[key] = value;
+    const line = Array.findFirst(lines, String.startsWith(`${key}=`));
+    if (Option.isNone(line)) return yield* MissingProperty.make({ file, key });
+    values[key] = String.trim(String.slice(line.value, key.length + 1));
   }
   return values;
 });

@@ -1,6 +1,5 @@
 import type { Operator } from "@minekube/network/Registry";
-import { Duration, Effect, FileSystem, Layer, Path, Redacted, Schedule, Schema } from "effect";
-import { SecureRandom, Signature } from "effect/crypto";
+import { Array, Clock, Duration, Effect, FileSystem, Path, Redacted, Schedule, Schema } from "effect";
 import { Jwk, Jwt } from "effect/jose";
 import { home } from "./installation.ts";
 
@@ -13,36 +12,39 @@ export const issuer = "https://mk.localhost";
 
 const Pair = Schema.Struct({ privateKey: Jwk.PrivateJwk, publicKey: Jwk.PublicJwk });
 
-const crypto = Signature.layerWebCrypto.pipe(Layer.provideMerge(SecureRandom.layerWebCrypto));
-
 /** The key pair, made on first use. */
 const pair = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const file = path.join(yield* home, "operator.json");
-  if (yield* fs.exists(file)) return yield* Schema.decodeEffect(Schema.fromJsonString(Pair))(yield* fs.readFileString(file));
-  const made = yield* Jwk.generateKeyPair({ algorithm: "EdDSA", kid: "mk" }).pipe(Effect.provide(crypto));
+  const directory = yield* home;
+  const file = path.join(directory, "operator.json");
+  if (yield* fs.exists(file)) {
+    const json = yield* fs.readFileString(file);
+    return yield* Schema.decodeEffect(Schema.fromJsonString(Pair))(json);
+  }
+  const made = yield* Jwk.generateKeyPair({ algorithm: "EdDSA", kid: "mk" });
   const generated = { privateKey: Redacted.value(made.privateKey), publicKey: made.publicKey };
   yield* fs.makeDirectory(path.dirname(file), { recursive: true });
-  yield* fs.writeFileString(file, `${yield* Schema.encodeEffect(Schema.fromJsonString(Pair))(generated)}\n`, { mode: 0o600 });
+  const json = yield* Schema.encodeEffect(Schema.fromJsonString(Pair))(generated);
+  yield* fs.writeFileString(file, `${json}\n`, { mode: 0o600 });
   return generated;
 }).pipe(Effect.orDie);
 
 /** The local registry's operators, for `MINEKUBE_OPERATORS`: this machine's key, for the registry at `audience`. */
 export const operators = (audience: string) =>
   Effect.map(pair, ({ publicKey }): ReadonlyArray<Operator> =>
-    (["relay", "admin", "login"] as const).map((role) => ({ role, issuer, audience, subject: role, match: "exact", jwks: { keys: [publicKey] } })));
+    Array.map(["relay", "admin", "login"] as const, (role) => ({ role, issuer, audience, subject: role, match: "exact", jwks: { keys: [publicKey] } })));
 
 const Claims = Schema.Struct({ iss: Schema.String, sub: Schema.String, aud: Schema.String, iat: Schema.Finite, exp: Schema.Finite });
 
 /** A token for `role` at the registry at `audience`, good for `lifetime`. */
-export const token = (role: Operator["role"], audience: string, lifetime: Duration.Input = "10 minutes") =>
-  Effect.gen(function* () {
-    const key = yield* Jwk.importPrivate(Redacted.make((yield* pair).privateKey), "EdDSA");
-    const now = Math.floor(Date.now() / 1000);
-    const exp = now + Math.floor(Duration.toSeconds(Duration.fromInputUnsafe(lifetime)));
-    return yield* Jwt.sign(Claims, { iss: issuer, sub: role, aud: audience, iat: now, exp }, key);
-  }).pipe(Effect.provide(crypto), Effect.orDie);
+export const token = Effect.fn("token")(function* (role: Operator["role"], audience: string, lifetime: Duration.Input = "10 minutes") {
+  const { privateKey } = yield* pair;
+  const key = yield* Jwk.importPrivate(Redacted.make(privateKey), "EdDSA");
+  const now = Math.floor((yield* Clock.currentTimeMillis) / 1000);
+  const exp = now + Math.floor(Duration.toSeconds(Duration.fromInputUnsafe(lifetime)));
+  return yield* Jwt.sign(Claims, { iss: issuer, sub: role, aud: audience, iat: now, exp }, key);
+}, Effect.orDie);
 
 /**
  * Keeps a relay token for the registry at `audience` in `file` while the scope is open, renewed well before it

@@ -1,11 +1,11 @@
-import { Config, Console, Data, Effect, FileSystem, Option, Path } from "effect";
+import { Config, Console, Effect, FileSystem, Option, Path, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { checkout, home } from "./installation.ts";
 import { relayTokenFile } from "./operator.ts";
 import { defaultRegistry } from "./registry.ts";
 
-class RelayBuildFailed extends Data.TaggedError("RelayBuildFailed")<{ readonly exitCode: number }> {
+class RelayBuildFailed extends Schema.TaggedError<RelayBuildFailed, { readonly brand: unique symbol }>()("RelayBuildFailed", { exitCode: Schema.Int }) {
   override get message() {
     return `Building the relay failed (cargo exited with ${this.exitCode}).`;
   }
@@ -31,7 +31,7 @@ export const buildRelay = Effect.gen(function* () {
   const exitCode = yield* spawner.exitCode(ChildProcess.make("cargo", ["build", "--release", "--quiet", "-p", "relay"], {
     cwd: root, stdin: "ignore", stdout: "inherit", stderr: "inherit",
   }));
-  if (exitCode !== 0) return yield* new RelayBuildFailed({ exitCode });
+  if (exitCode !== 0) return yield* RelayBuildFailed.make({ exitCode });
   return path.join(root, "target/release/minekube-relay");
 });
 
@@ -69,7 +69,8 @@ export const relayCommand = Command.make("relay", {
   Effect.gen(function* () {
     const path = yield* Path.Path;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const directory = path.join(yield* home, "relay");
+    const base = yield* home;
+    const directory = path.join(base, "relay");
     const binary = yield* buildRelay;
     yield* (yield* FileSystem.FileSystem).makeDirectory(directory, { recursive: true });
     const { args, env } = yield* relayCommandLine({ listen, registry, defaultNetwork }, directory);

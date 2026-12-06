@@ -1,4 +1,4 @@
-import { Console, Data, Effect, FileSystem, Option, Path, Schema, Stream } from "effect";
+import { Array, Console, Effect, FileSystem, Option, Path, Record, Schema, Stream, String } from "effect";
 import { Command, Flag } from "effect/cli";
 import { Digest } from "effect/crypto";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
@@ -14,7 +14,7 @@ import { home, javaExecutable, runtimeJar, versions } from "./installation.ts";
  * cached in `minecraft` in the Minekube home; each client gets its own game directory in its `clients`.
  */
 
-class ClientSetupFailed extends Data.TaggedError("ClientSetupFailed")<{ readonly message: string }> {}
+class ClientSetupFailed extends Schema.TaggedError<ClientSetupFailed, { readonly brand: unique symbol }>()("ClientSetupFailed", { message: Schema.String }) {}
 
 const Download = Schema.Struct({ url: Schema.String, sha1: Schema.String });
 const Rule = Schema.Struct({
@@ -49,7 +49,7 @@ const FabricProfile = Schema.Struct({
 
 const os = process.platform === "darwin" ? "osx" : process.platform === "win32" ? "windows" : "linux";
 const arch = process.arch === "arm64" ? "arm64" : process.arch === "x64" ? "x86_64" : process.arch;
-const features: Record<string, boolean> = { has_quick_plays_support: true, is_quick_play_multiplayer: true };
+const features: { readonly [name: string]: boolean } = { has_quick_plays_support: true, is_quick_play_multiplayer: true };
 
 /** Mojang's rule semantics: rules allow only when the last matching rule allows. */
 const allowed = (rules: ReadonlyArray<typeof Rule.Type> | undefined) => {
@@ -57,25 +57,35 @@ const allowed = (rules: ReadonlyArray<typeof Rule.Type> | undefined) => {
   let result = false;
   for (const rule of rules) {
     const osMatches = rule.os === undefined || ((rule.os.name === undefined || rule.os.name === os) && (rule.os.arch === undefined || rule.os.arch === arch));
-    const featuresMatch = rule.features === undefined || Object.entries(rule.features).every(([name, value]) => (features[name] ?? false) === value);
+    const featuresMatch = rule.features === undefined || Array.every(Record.toEntries(rule.features), ([name, value]) => (features[name] ?? false) === value);
     if (osMatches && featuresMatch) result = rule.action === "allow";
   }
   return result;
 };
 
-const expand = (args: ReadonlyArray<typeof Argument.Type>, values: Record<string, string>) =>
-  args.flatMap((arg) => typeof arg === "string" ? [arg] : allowed(arg.rules) ? (typeof arg.value === "string" ? [arg.value] : [...arg.value]) : [])
-    .map((arg) => arg.replace(/\$\{(\w+)\}/g, (_, key: string) => values[key] ?? ""));
+type Values = { readonly [key: string]: string };
+
+/** `arg` with each `${key}` replaced by its value, or by nothing: splitting at them puts each key at an odd index. */
+const substitute = (arg: string, values: Values) =>
+  Array.join(Array.map(String.split(arg, /\$\{(\w+)\}/), (part, index) => index % 2 === 0 ? part : values[part] ?? ""), "");
+
+const expand = (args: ReadonlyArray<typeof Argument.Type>, values: Values) =>
+  Array.map(
+    Array.flatMap(args, (arg) => typeof arg === "string" ? [arg] : allowed(arg.rules) ? (typeof arg.value === "string" ? [arg.value] : [...arg.value]) : []),
+    (arg) => substitute(arg, values),
+  );
+
+const hasClassifier = (classifier: string | undefined): classifier is string => classifier !== undefined && classifier !== "";
 
 /** `group:artifact:version[:classifier]` as a Maven repository path. */
 const mavenPath = (name: string) => {
-  const [group, artifact, version, classifier] = name.split(":");
-  return `${group.replaceAll(".", "/")}/${artifact}/${version}/${artifact}-${version}${classifier ? `-${classifier}` : ""}.jar`;
+  const [group, artifact, version, classifier] = String.split(name, ":");
+  return `${String.replaceAll(group, ".", "/")}/${artifact}/${version}/${artifact}-${version}${hasClassifier(classifier) ? `-${classifier}` : ""}.jar`;
 };
 /** The coordinates without the version, so a Fabric library replaces Mojang's copy of the same one. */
 const libraryKey = (name: string) => {
-  const [group, artifact, , classifier] = name.split(":");
-  return `${group}:${artifact}${classifier ? `:${classifier}` : ""}`;
+  const [group, artifact, , classifier] = String.split(name, ":");
+  return `${group}:${artifact}${hasClassifier(classifier) ? `:${classifier}` : ""}`;
 };
 
 /** The UUID offline-mode servers give a name, so the client and server agree on the player. */
@@ -84,11 +94,11 @@ const offlineUuid = (name: string) => {
   hash[6] = (hash[6] & 0x0f) | 0x30;
   hash[8] = (hash[8] & 0x3f) | 0x80;
   const hex = hash.toString("hex");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  return `${String.slice(hex, 0, 8)}-${String.slice(hex, 8, 12)}-${String.slice(hex, 12, 16)}-${String.slice(hex, 16, 20)}-${String.slice(hex, 20)}`;
 };
 
 // A client for automated play: no sound, no onboarding, no pause when the window is in the background.
-const automation = [
+const automation = Array.join([
   "onboardAccessibility:false",
   "pauseOnLostFocus:false",
   "skipMultiplayerWarning:true",
@@ -100,7 +110,7 @@ const automation = [
   "maxFps:30",
   "soundCategory_master:0.0",
   "",
-].join("\n");
+], "\n");
 
 const fetchClient = Effect.gen(function* () {
   return (yield* HttpClient.HttpClient).pipe(
@@ -115,12 +125,15 @@ const cached = Effect.fn("cached")(function* (url: string, file: string, sha1: s
   const path = yield* Path.Path;
   const digest = yield* Digest.Digest;
   if (yield* fs.exists(file)) {
-    if (sha1 === undefined || (yield* digest.digestHex(Digest.sha1, yield* fs.readFile(file))) === sha1) return file;
+    if (sha1 === undefined) return file;
+    const existing = yield* fs.readFile(file);
+    if ((yield* digest.digestHex(Digest.sha1, existing)) === sha1) return file;
   }
   const client = yield* fetchClient;
-  const bytes = new Uint8Array(yield* client.get(url).pipe(Effect.flatMap((response) => response.arrayBuffer)));
+  const body = yield* client.get(url).pipe(Effect.flatMap((response) => response.arrayBuffer));
+  const bytes = new Uint8Array(body);
   if (sha1 !== undefined && (yield* digest.digestHex(Digest.sha1, bytes)) !== sha1) {
-    return yield* new ClientSetupFailed({ message: `Checksum mismatch for ${url}` });
+    return yield* ClientSetupFailed.make({ message: `Checksum mismatch for ${url}` });
   }
   yield* fs.makeDirectory(path.dirname(file), { recursive: true });
   yield* fs.writeFile(file, bytes);
@@ -143,13 +156,14 @@ export interface ClientOptions {
 export const prepareClient = Effect.fn("prepareClient")(function* (options: ClientOptions) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const cache = path.join(yield* home, "minecraft");
+  const minekubeHome = yield* home;
+  const cache = path.join(minekubeHome, "minecraft");
   const gameDir = yield* clientDirectory(options.name);
 
   const manifest = yield* json(Manifest, "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json");
-  const entry = manifest.versions.find((version) => version.id === options.minecraft);
-  if (entry === undefined) return yield* new ClientSetupFailed({ message: `Mojang has no Minecraft ${options.minecraft}` });
-  const version = yield* json(Version, entry.url);
+  const entry = Array.findFirst(manifest.versions, (version) => version.id === options.minecraft);
+  if (Option.isNone(entry)) return yield* ClientSetupFailed.make({ message: `Mojang has no Minecraft ${options.minecraft}` });
+  const version = yield* json(Version, entry.value.url);
   const fabric = options.fabricLoader === undefined
     ? { mainClass: version.mainClass, arguments: { game: [], jvm: [] }, libraries: [] }
     : yield* json(FabricProfile, `https://meta.fabricmc.net/v2/versions/loader/${options.minecraft}/${options.fabricLoader}/profile/json`);
@@ -169,10 +183,12 @@ export const prepareClient = Effect.fn("prepareClient")(function* (options: Clie
   const clientJar = yield* cached(version.downloads.client.url, path.join(cache, "versions", version.id, `${version.id}.jar`), version.downloads.client.sha1);
   // Assets without sounds and other languages: about 17 of 490 MB, and all a client needs to play muted in English.
   const index = yield* cached(version.assetIndex.url, path.join(cache, "assets/indexes", `${version.assetIndex.id}.json`), version.assetIndex.sha1);
-  const { objects } = yield* Schema.decodeEffect(Schema.fromJsonString(AssetIndex))(yield* fs.readFileString(index)).pipe(Effect.orDie);
-  const needed = Object.entries(objects).filter(([name]) => !name.endsWith(".ogg") && (!name.includes("/lang/") || name.endsWith("/en_us.json")));
+  const indexJson = yield* fs.readFileString(index);
+  const { objects } = yield* Schema.decodeEffect(Schema.fromJsonString(AssetIndex))(indexJson).pipe(Effect.orDie);
+  const needed = Array.filter(Record.toEntries(objects), ([name]) =>
+    !String.endsWith(name, ".ogg") && (!String.includes(name, "/lang/") || String.endsWith(name, "/en_us.json")));
   yield* Effect.forEach(needed, ([, { hash }]) => {
-    const object = `${hash.slice(0, 2)}/${hash}`;
+    const object = `${String.slice(hash, 0, 2)}/${hash}`;
     return cached(`https://resources.download.minecraft.net/${object}`, path.join(cache, "assets/objects", object), hash);
   }, { concurrency: 8 });
 
@@ -180,7 +196,7 @@ export const prepareClient = Effect.fn("prepareClient")(function* (options: Clie
   if (!(yield* fs.exists(path.join(gameDir, "options.txt")))) yield* fs.writeFileString(path.join(gameDir, "options.txt"), automation);
   for (const mod of options.mods) yield* fs.copyFile(mod, path.join(gameDir, "mods", path.basename(mod)));
 
-  const values: Record<string, string> = {
+  const values: Values = {
     auth_player_name: options.name,
     auth_uuid: offlineUuid(options.name),
     auth_access_token: "0",
@@ -196,7 +212,7 @@ export const prepareClient = Effect.fn("prepareClient")(function* (options: Clie
     natives_directory: path.join(gameDir, "natives"),
     launcher_name: "minekube",
     launcher_version: "0.1.0",
-    classpath: [...jars, clientJar].join(process.platform === "win32" ? ";" : ":"),
+    classpath: Array.join([...jars, clientJar], process.platform === "win32" ? ";" : ":"),
     quickPlayPath: path.join(gameDir, "quickplay.json"),
     quickPlayMultiplayer: options.server,
   };
@@ -213,11 +229,11 @@ export const prepareClient = Effect.fn("prepareClient")(function* (options: Clie
 });
 
 /** A client's game directory: `clients/<name>` in the Minekube home, with its logs, recordings and bundles. */
-export const clientDirectory = (name: string) =>
-  Effect.gen(function* () {
-    const path = yield* Path.Path;
-    return path.join(yield* home, "clients", name);
-  });
+export const clientDirectory = Effect.fn("clientDirectory")(function* (name: string) {
+  const path = yield* Path.Path;
+  const minekubeHome = yield* home;
+  return path.join(minekubeHome, "clients", name);
+});
 
 export interface LaunchOptions {
   /** Offline player name; also the client's directory in `clients` in the Minekube home. */
@@ -235,7 +251,7 @@ export interface LaunchOptions {
    * Bundles to run, by id. When given, they replace the client's installed bundles before it starts;
    * when omitted, the client keeps what is in its bundle directory.
    */
-  readonly bundles?: Readonly<Record<string, string>>;
+  readonly bundles?: { readonly [id: string]: string };
 }
 
 /**
@@ -257,7 +273,7 @@ export const launchClient = Effect.fn("launchClient")(function* (options: Launch
   if (options.bundles !== undefined) {
     yield* fs.remove(bundles, { recursive: true, force: true });
     yield* fs.makeDirectory(bundles, { recursive: true });
-    for (const [id, bundle] of Object.entries(options.bundles)) yield* fs.writeFileString(path.join(bundles, `${id}.js`), bundle);
+    for (const [id, bundle] of Record.toEntries(options.bundles)) yield* fs.writeFileString(path.join(bundles, `${id}.js`), bundle);
   }
   // The log a caller reads is this run's: the client would archive the previous one only a few seconds into its start.
   const log = path.join(client.gameDir, "logs/latest.log");
@@ -265,18 +281,24 @@ export const launchClient = Effect.fn("launchClient")(function* (options: Launch
   yield* Console.log(`Starting ${options.name} (Minecraft ${minecraft}), joining ${options.server}.${options.minecraft === undefined ? ` Bundles: ${bundles}` : ""}`);
   const handle = yield* spawner.spawn(ChildProcess.make(java, ["-Xmx2G", ...client.args], {
     cwd: client.gameDir, stdin: "ignore", stdout: "inherit", stderr: "inherit",
-    env: options.showWindow ? {} : { MINEKUBE_HIDE_WINDOW: "1" }, extendEnv: true,
+    env: options.showWindow === true ? {} : { MINEKUBE_HIDE_WINDOW: "1" }, extendEnv: true,
   }));
   return { gameDir: client.gameDir, log, handle };
 });
 
+const Json = Schema.fromJsonString(Schema.Unknown);
+
 /** A one-line rendering of a client event for the terminal. */
-const describeEvent = (event: ClientEvent) =>
-  event._tag === "Log"
-    ? event.line
-    : event._tag === "State"
-    ? `[daemon] ${event.state}${event.exitCode === null ? "" : ` (exit code ${event.exitCode})`}${event.message === null ? "" : `: ${event.message}`}`
-    : `[${event.bundle}] ${event.frame._tag === "Update" ? `${event.frame.path} ${JSON.stringify(event.frame.message)}` : event.frame._tag}`;
+const describeEvent = (event: ClientEvent): Effect.Effect<string, Schema.SchemaError> => {
+  if (event._tag === "Log") return Effect.succeed(event.line);
+  if (event._tag === "State") {
+    return Effect.succeed(`[daemon] ${event.state}${event.exitCode === null ? "" : ` (exit code ${event.exitCode})`}${event.message === null ? "" : `: ${event.message}`}`);
+  }
+  const { bundle, frame } = event;
+  return frame._tag === "Update"
+    ? Effect.map(Schema.encodeEffect(Json)(frame.message), (message) => `[${bundle}] ${frame.path} ${message}`)
+    : Effect.succeed(`[${bundle}] ${frame._tag}`);
+};
 
 export const clientCommand = Command.make("client", {
   name: Flag.String("name").pipe(Flag.withDefault("Bot"), Flag.withDescription("Offline player name; also the client's directory in `clients` in the Minekube home.")),
@@ -288,11 +310,11 @@ export const clientCommand = Command.make("client", {
   Effect.gen(function* () {
     const api = yield* HttpApiClient.make(Api, { baseUrl: daemon });
     yield* api.clients.create({ payload: { name, server, showWindow, ...(minecraft._tag === "Some" ? { minecraft: minecraft.value } : {}) } }).pipe(
-      Effect.catchTag("HttpClientError", () => Effect.fail(new ClientSetupFailed({ message: `No daemon at ${daemon}. Start it with \`mk daemon\`.` }))),
+      Effect.catchTag("HttpClientError", () => Effect.fail(ClientSetupFailed.make({ message: `No daemon at ${daemon}. Start it with \`mk daemon\`.` }))),
     );
     // The client runs as long as this command: stopping it stops the client.
     yield* Effect.addFinalizer(() => api.clients.remove({ params: { name } }).pipe(Effect.ignore));
     const events = yield* api.clients.events({ params: { name } });
-    yield* Stream.runForEach(events, (event) => Console.log(describeEvent(event)));
+    yield* Stream.runForEach(events, (event) => Effect.flatMap(describeEvent(event), Console.log));
   }).pipe(Effect.scoped)
 ).pipe(Command.withDescription("Run a Minecraft client with Fabric and the Minekube client runtime in the daemon (`mk daemon`); it joins the dev server as an offline player and its log and recordings stream here."));

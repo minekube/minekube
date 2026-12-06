@@ -1,5 +1,5 @@
 import { BunHttpServer } from "@effect/platform-bun";
-import { Cause, Console, Context, Effect, FiberMap, FileSystem, Layer, Option, Path, PlatformError, Schema, Scope, Semaphore, Stream, SubscriptionRef } from "effect";
+import { Array, Cause, Clock, Console, Context, Effect, FiberMap, FileSystem, Layer, Option, Path, PlatformError, Order, Schema, Scope, Semaphore, Stream, String, SubscriptionRef } from "effect";
 import { Command, Flag } from "effect/cli";
 import { HttpRouter } from "effect/http";
 import { HttpApiBuilder, HttpApiScalar } from "effect/http-api";
@@ -75,17 +75,20 @@ const clientsLayer = Layer.effect(Clients, Effect.gen(function* () {
 
   const describe = (client: Running) =>
     Effect.map(SubscriptionRef.get(client.state), (state): Client => ({ name: client.name, server: client.server, directory: client.directory, ...state }));
-  const get = (name: string) => Effect.fromNullishOr(running.get(name)).pipe(Effect.mapError(() => new ClientNotFound({ name })));
+  const get = (name: string) => Effect.fromNullishOr(running.get(name)).pipe(Effect.mapError(() => ClientNotFound.make({ name })));
 
   const create = Effect.fn("Clients.create")(function* (request: CreateClient) {
     const previous = running.get(request.name);
-    if (previous !== undefined && !ended(yield* SubscriptionRef.get(previous.state))) return yield* new ClientExists({ name: request.name });
+    if (previous !== undefined) {
+      const current = yield* SubscriptionRef.get(previous.state);
+      if (!ended(current)) return yield* ClientExists.make({ name: request.name });
+    }
     const state = yield* SubscriptionRef.make<State>({ state: "starting", exitCode: null, message: null });
     const client: Running = {
       name: request.name,
       server: request.server,
       directory: yield* launcher.directory(request.name),
-      since: Date.now(),
+      since: yield* Clock.currentTimeMillis,
       state,
     };
     running.set(client.name, client);
@@ -146,7 +149,7 @@ const clientsLayer = Layer.effect(Clients, Effect.gen(function* () {
     );
 
   return Clients.of({
-    list: Effect.suspend(() => Effect.forEach([...running.values()], describe)),
+    list: Effect.suspend(() => Effect.forEach([...running.values()], describe, { concurrency: 1 })),
     create,
     get,
     remove,
@@ -179,7 +182,8 @@ const bundlesGroup = HttpApiBuilder.group(Api, "bundles", (handlers) =>
         Effect.gen(function* () {
           const client = yield* clients.get(params.name);
           const names = yield* fs.readDirectory(`${client.directory}/minekube/bundles`).pipe(Effect.orElseSucceed(() => []));
-          return names.filter((name) => name.endsWith(".js")).map((name) => name.slice(0, -3)).sort();
+          const bundles = Array.map(Array.filter(names, String.endsWith(".js")), (name) => String.slice(name, 0, -3));
+          return Array.sort(bundles, Order.String);
         }))
       .handle("install", ({ params, payload }) =>
         Effect.gen(function* () {

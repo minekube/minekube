@@ -1,6 +1,6 @@
 import { Session } from "@minekube/network/Registry";
 import { RegistryApi, Unauthorized } from "@minekube/network/RegistryApi";
-import { Data, Effect, FileSystem, Option, Path, Schedule, Schema } from "effect";
+import { Clock, Effect, FileSystem, Option, Path, Schedule, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import { home } from "./installation.ts";
@@ -11,13 +11,13 @@ import { home } from "./installation.ts";
 const Sessions = Schema.Record(Schema.String, Session);
 const SessionsJson = Schema.fromJsonString(Sessions);
 
-const sessionsFile = Effect.map(Effect.all([home, Path.Path]), ([home, path]) => path.join(home, "sessions.json"));
-const lockDirectory = Effect.map(Effect.all([home, Path.Path]), ([home, path]) => path.join(home, "sessions.lock"));
+const sessionsFile = Effect.map(Effect.all([home, Path.Path], { concurrency: 1 }), ([home, path]) => path.join(home, "sessions.json"));
+const lockDirectory = Effect.map(Effect.all([home, Path.Path], { concurrency: 1 }), ([home, path]) => path.join(home, "sessions.lock"));
 
 /** A lock older than this belongs to an `mk` that ended while holding it. */
 const staleLock = 30_000;
 
-class SessionsBusy extends Data.TaggedError("SessionsBusy")<{ readonly lock: string }> {
+class SessionsBusy extends Schema.TaggedError<SessionsBusy, { readonly brand: unique symbol }>()("SessionsBusy", { lock: Schema.String }) {
   override get message() {
     return `Another mk keeps the sessions busy; if none runs, remove ${this.lock}`;
   }
@@ -36,9 +36,11 @@ const exclusive = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     // Making a directory either succeeds or finds it there, in one step: the lock.
     const take = Effect.gen(function* () {
       if (yield* fs.makeDirectory(lock).pipe(Effect.as(true), Effect.orElseSucceed(() => false))) return;
-      const since = Option.flatMap(yield* Effect.option(fs.stat(lock)), (info) => info.mtime);
-      if (Option.isSome(since) && Date.now() - since.value.getTime() > staleLock) yield* Effect.ignore(fs.remove(lock, { recursive: true }));
-      return yield* new SessionsBusy({ lock });
+      const info = yield* Effect.option(fs.stat(lock));
+      const since = Option.flatMap(info, ({ mtime }) => mtime);
+      const now = yield* Clock.currentTimeMillis;
+      if (Option.isSome(since) && now - since.value.getTime() > staleLock) yield* Effect.ignore(fs.remove(lock, { recursive: true }));
+      return yield* SessionsBusy.make({ lock });
     });
     return yield* Effect.acquireUseRelease(
       take.pipe(Effect.retry(Schedule.spaced("50 millis").pipe(Schedule.upTo({ duration: "40 seconds" })))),
@@ -59,7 +61,8 @@ const writeSessions = Effect.fn("writeSessions")(function* (sessions: typeof Ses
   const path = yield* Path.Path;
   const file = yield* sessionsFile;
   yield* fs.makeDirectory(path.dirname(file), { recursive: true });
-  yield* fs.writeFileString(file, `${yield* Schema.encodeEffect(SessionsJson)(sessions)}\n`, { mode: 0o600 });
+  const json = yield* Schema.encodeEffect(SessionsJson)(sessions);
+  yield* fs.writeFileString(file, `${json}\n`, { mode: 0o600 });
   // `mode` only applies to a new file.
   yield* fs.chmod(file, 0o600);
 });
@@ -70,26 +73,32 @@ const store = Effect.fn("store")(function* (registry: string, session: Session |
 });
 
 /** Keeps `session` for `registry`, or forgets the one there. */
-export const save = (registry: string, session: Session | undefined) => exclusive(store(registry, session));
+export const save = Effect.fn("save")(function* (registry: string, session: Session | undefined) {
+  return yield* exclusive(store(registry, session));
+});
 
-export class NotLoggedIn extends Data.TaggedError("NotLoggedIn")<{ readonly registry: string; readonly reason?: string }> {
+export class NotLoggedIn extends Schema.TaggedError<NotLoggedIn, { readonly brand: unique symbol }>()("NotLoggedIn", {
+  registry: Schema.String,
+  reason: Schema.optionalKey(Schema.String),
+}) {
   override get message() {
     return `${this.reason ?? "Not logged in"} at ${this.registry}. Run mk login`;
   }
 }
 
 /** The registry's API at `registry`, with `token` if given. */
-export const client = (registry: string, token?: string) =>
-  HttpApiClient.make(RegistryApi, {
+export const client = Effect.fn("client")(function* (registry: string, token?: string) {
+  return yield* HttpApiClient.make(RegistryApi, {
     baseUrl: registry,
     ...(token === undefined ? {} : { transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(token)) }),
   });
+});
 
 /** Whether this machine has a session at `registry`. */
 export const loggedIn = (registry: string) => Effect.map(readSessions, (sessions) => sessions[registry] !== undefined);
 
 /** Whether `session` still works for a minute without a refresh. */
-const fresh = (session: Session) => session.accessExpiresAt - Date.now() > 60_000;
+const fresh = (session: Session) => Effect.map(Clock.currentTimeMillis, (now) => session.accessExpiresAt - now > 60_000);
 
 /**
  * The session for `registry`, refreshed first when its access token runs out within a minute: by one `mk` at a
@@ -97,18 +106,19 @@ const fresh = (session: Session) => session.accessExpiresAt - Date.now() > 60_00
  */
 export const session = Effect.fn("session")(function* (registry: string) {
   const current = (yield* readSessions)[registry];
-  if (current === undefined) return yield* new NotLoggedIn({ registry });
-  if (fresh(current)) return current;
+  if (current === undefined) return yield* NotLoggedIn.make({ registry });
+  if (yield* fresh(current)) return current;
   return yield* exclusive(
     Effect.gen(function* () {
       const latest = (yield* readSessions)[registry];
-      if (latest === undefined) return yield* new NotLoggedIn({ registry });
-      if (fresh(latest)) return latest;
-      const next = yield* (yield* client(registry)).session.refresh({ payload: { refresh: latest.refresh } }).pipe(
+      if (latest === undefined) return yield* NotLoggedIn.make({ registry });
+      if (yield* fresh(latest)) return latest;
+      const api = yield* client(registry);
+      const next = yield* api.session.refresh({ payload: { refresh: latest.refresh } }).pipe(
         // A refused refresh ends the session here too: it ended at the registry.
         Effect.catchIf(
-          (error) => error instanceof Unauthorized,
-          (refusal) => Effect.andThen(store(registry, undefined), Effect.fail(new NotLoggedIn({ registry, reason: refusal.reason }))),
+          Schema.is(Unauthorized),
+          (refusal) => Effect.andThen(store(registry, undefined), Effect.fail(NotLoggedIn.make({ registry, reason: refusal.reason }))),
         ),
       );
       yield* store(registry, next);

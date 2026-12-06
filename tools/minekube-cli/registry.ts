@@ -1,10 +1,11 @@
 import * as LabelSelector from "@minekube/network/LabelSelector";
-import { TrustRule } from "@minekube/network/Registry";
-import { BadRequest, Forbidden, NotFound, type Refusal, RegistryApi, Unauthorized } from "@minekube/network/RegistryApi";
-import { Config, Console, Data, Effect, FileSystem, Option, Path, Redacted, Schedule, Schema, Stream } from "effect";
+import { Operators, TrustRule } from "@minekube/network/Registry";
+import { BadRequest, Forbidden, NotFound, RegistryApi, Unauthorized } from "@minekube/network/RegistryApi";
+import { Array, Config, Console, DateTime, Effect, FileSystem, Option, Order, Path, Record, Redacted, Schedule, Schema, Stream, String } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
+import { Base64Url, Hex } from "effect/encoding";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { accountApi, session } from "./account.ts";
 import { checkout, home } from "./installation.ts";
@@ -23,10 +24,11 @@ const managerToken = Effect.fn("managerToken")(function* (registry: string) {
   const configured = yield* Config.option(Config.Redacted("MINEKUBE_REGISTRY_TOKEN"));
   if (Option.isSome(configured)) return configured.value;
   if (["localhost", "127.0.0.1"].includes(new URL(registry).hostname)) return yield* Operator.token("admin", registry);
-  return Redacted.make((yield* session(registry)).access);
+  const { access } = yield* session(registry);
+  return Redacted.make(access);
 });
 
-class RegistryRefused extends Data.TaggedError("RegistryRefused")<{ readonly status: number; readonly reason: string }> {
+class RegistryRefused extends Schema.TaggedError<RegistryRefused, { readonly brand: unique symbol }>()("RegistryRefused", { status: Schema.Int, reason: Schema.String }) {
   override get message() {
     return `The registry refused (${this.status}): ${this.reason}`;
   }
@@ -38,6 +40,10 @@ export const registryFlag = Flag.String("registry").pipe(
   Flag.withDescription("The registry's URL; or MINEKUBE_REGISTRY."),
 );
 
+/** A time as `Date.prototype.toLocaleString` prints it: date and time, in this machine's zone and locale. */
+export const localTime = (millis: number) =>
+  DateTime.formatLocal(DateTime.makeUnsafe(millis), { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" });
+
 export const networkFlag = Flag.String("network").pipe(Flag.withDescription("The network's name, as in <network>.minekube.net."));
 
 /** The registry's API at `registry`, as an admin or the owner of networks. */
@@ -48,13 +54,12 @@ export const api = (registry: string) =>
       transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(token)),
     }));
 
-const isRefusal = (error: unknown): error is Refusal =>
-  error instanceof BadRequest || error instanceof Unauthorized || error instanceof Forbidden || error instanceof NotFound;
+const isRefusal = Schema.is(Schema.Union([BadRequest, Unauthorized, Forbidden, NotFound]));
 const statuses = { BadRequest: 400, Unauthorized: 401, Forbidden: 403, NotFound: 404 } as const;
 
 /** Why the registry refused, with its status. */
 export const refused = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  Effect.mapError(effect, (error) => (isRefusal(error) ? new RegistryRefused({ status: statuses[error._tag], reason: error.reason }) : error));
+  Effect.mapError(effect, (error) => (isRefusal(error) ? RegistryRefused.make({ status: statuses[error._tag], reason: error.reason }) : error));
 
 /** A selector given on the command line, read here so a typo fails before the registry is asked. */
 export const selectorOf = (selector: Option.Option<string>) =>
@@ -66,7 +71,7 @@ export const claimCommand = Command.make("claim", {
   registry: registryFlag,
 }, ({ code, network, registry }) =>
   Effect.gen(function* () {
-    const claimed = yield* refused(Effect.flatMap(api(registry), (registry) => registry.admin.claim({ payload: { code: code.toUpperCase(), network } })));
+    const claimed = yield* refused(Effect.flatMap(api(registry), (registry) => registry.admin.claim({ payload: { code: String.toUpperCase(code), network } })));
     yield* Console.log(`${claimed.id} is in ${claimed.network} now`);
   })
 ).pipe(Command.withDescription("Add a new instance to a network with the code it logs. As the owner of the network (mk login), or an admin: MINEKUBE_REGISTRY_TOKEN, a token of the registry's issuer; at the local registry mk is the admin."));
@@ -81,13 +86,14 @@ export const instancesCommand = Command.make("instances", {
   registry: registryFlag,
 }, ({ network, selector, registry }) =>
   Effect.gen(function* () {
-    const query = { network, ...(yield* selectorOf(selector)) };
+    const selected = yield* selectorOf(selector);
+    const query = { network, ...selected };
     const instances = yield* refused(Effect.flatMap(api(registry), (registry) => registry.admin.instances({ query })));
     if (instances.length === 0) return yield* Console.log(`No instances in ${network}${selector._tag === "Some" ? ` match ${selector.value}` : ""}`);
     for (const instance of instances) {
       const load = `${instance.load.players}/${instance.load.maxPlayers === 0 ? "-" : instance.load.maxPlayers}`;
-      const labels = Object.entries(instance.labels).map(([key, value]) => `${key}=${value}`).sort().join(",");
-      yield* Console.log(`${instance.id.slice(0, 12)}  ${instance.online ? "online " : "offline"}  ${load.padEnd(7)}  ${labels}`);
+      const labels = Array.join(Array.sort(Array.map(Record.toEntries(instance.labels), ([key, value]) => `${key}=${value}`), Order.String), ",");
+      yield* Console.log(`${String.slice(instance.id, 0, 12)}  ${instance.online ? "online " : "offline"}  ${String.padEnd(load, 7)}  ${labels}`);
     }
   })
 ).pipe(Command.withDescription("List a network's instances, with their labels, players and whether they are online. As the owner of the network (mk login), or an admin: MINEKUBE_REGISTRY_TOKEN, a token of the registry's issuer; at the local registry mk is the admin."));
@@ -95,7 +101,9 @@ export const instancesCommand = Command.make("instances", {
 const issuerFlag = Flag.String("issuer").pipe(Flag.withDescription("The token issuer, exactly as its tokens' iss claim says."));
 const subjectFlag = Flag.String("subject").pipe(Flag.withDescription("The subject the rule covers (sub claim)."));
 
-class InvalidLabels extends Data.TaggedError("InvalidLabels")<{ readonly message: string }> {}
+class InvalidLabels extends Schema.TaggedError<InvalidLabels, { readonly brand: unique symbol }>()("InvalidLabels", { message: Schema.String }) {}
+
+type Labels = { readonly [key: string]: string };
 
 /** Labels the registry gives the servers a rule or an invite lets in. */
 const labelsFlag = Flag.String("labels").pipe(
@@ -106,18 +114,20 @@ const labelsFlag = Flag.String("labels").pipe(
 /** `--labels` as given, read here so a typo fails before the registry is asked. */
 const labelsOf = (labels: Option.Option<string>) =>
   Option.match(labels, {
-    onNone: () => Effect.succeed<{ readonly labels?: Record<string, string> }>({}),
+    onNone: () => Effect.succeed<{ readonly labels?: Labels }>({}),
     onSome: (text) =>
-      Effect.forEach(text.split(",").filter((pair) => pair.trim() !== ""), (pair) => {
-        const [key, value, ...rest] = pair.split("=").map((part) => part.trim());
+      Effect.forEach(Array.filter(String.split(text, ","), (pair) => String.trim(pair) !== ""), (pair) => {
+        const [key, value, ...rest] = Array.map(String.split(pair, "="), String.trim);
         return key === undefined || key === "" || value === undefined || rest.length > 0
-          ? Effect.fail(new InvalidLabels({ message: `${pair} is no label: key=value` }))
+          ? Effect.fail(InvalidLabels.make({ message: `${pair} is no label: key=value` }))
           : Effect.succeed([key, value] as const);
-      }).pipe(Effect.map((pairs) => ({ labels: Object.fromEntries(pairs) }))),
+      }, { concurrency: 1 }).pipe(Effect.map((pairs) => ({ labels: Record.fromEntries(pairs) }))),
   });
 
-const describeLabels = (labels: Readonly<Record<string, string>> | undefined) =>
-  labels === undefined || Object.keys(labels).length === 0 ? "" : `, labeled ${Object.entries(labels).map(([key, value]) => `${key}=${value}`).join(",")}`;
+const describeLabels = (labels: Labels | undefined) =>
+  labels === undefined || Record.isEmptyReadonlyRecord(labels)
+    ? ""
+    : `, labeled ${Array.join(Array.map(Record.toEntries(labels), ([key, value]) => `${key}=${value}`), ",")}`;
 
 const addTrust = Command.make("add", {
   network: networkFlag,
@@ -134,7 +144,11 @@ const addTrust = Command.make("add", {
 }, ({ network, issuer, audience, subject, prefix, jwks, labels, registry }) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const keys = jwks._tag === "Some" ? { jwks: yield* Schema.decodeEffect(Schema.fromJsonString(TrustRule.fields.jwks))(yield* fs.readFileString(jwks.value)) } : {};
+    let keys: { readonly jwks?: typeof TrustRule.fields.jwks.Type } = {};
+    if (Option.isSome(jwks)) {
+      const json = yield* fs.readFileString(jwks.value);
+      keys = { jwks: yield* Schema.decodeEffect(Schema.fromJsonString(TrustRule.fields.jwks))(json) };
+    }
     const given = yield* labelsOf(labels);
     const rule = { issuer, audience, subject, match: prefix ? "prefix" : "exact", ...keys, ...given } satisfies TrustRule;
     yield* refused(Effect.flatMap(api(registry), (registry) => registry.admin.trust({ payload: { network, rule } })));
@@ -171,7 +185,6 @@ export const admit = Effect.fn("admit")(function* (registry: string, id: string,
   return yield* refused(client.admin.admit({ payload: { id, network } }));
 });
 
-const hex = (bytes: Uint8Array) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 // An Ed25519 private key in PKCS #8 is this prefix and the 32-byte seed the connector keeps (hex).
 const pkcs8Prefix = "302e020100300506032b657004220420";
 
@@ -184,16 +197,17 @@ export const instanceId = Effect.fn("instanceId")(function* (file: string) {
   const path = yield* Path.Path;
   if (!(yield* fs.exists(file))) {
     const pair = yield* Effect.promise(() => crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]));
-    const pkcs8 = new Uint8Array(yield* Effect.promise(() => crypto.subtle.exportKey("pkcs8", pair.privateKey)));
+    const exported = yield* Effect.promise(() => crypto.subtle.exportKey("pkcs8", pair.privateKey));
     yield* fs.makeDirectory(path.dirname(file), { recursive: true });
-    yield* fs.writeFileString(file, hex(pkcs8.slice(-32)), { mode: 0o600 });
+    yield* fs.writeFileString(file, Hex.encode(new Uint8Array(exported).slice(-32)), { mode: 0o600 });
   }
-  const seed = (yield* fs.readFileString(file)).trim();
-  const pkcs8 = Uint8Array.from((pkcs8Prefix + seed).match(/../g) ?? [], (pair) => Number.parseInt(pair, 16));
-  const key = yield* Effect.promise(() => crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, true, ["sign"]));
+  const seed = yield* fs.readFileString(file);
+  const pkcs8 = yield* Effect.fromResult(Hex.decode(pkcs8Prefix + String.trim(seed)));
+  const key = yield* Effect.promise(() => crypto.subtle.importKey("pkcs8", new Uint8Array(pkcs8), { name: "Ed25519" }, true, ["sign"]));
   const jwk = yield* Effect.promise(() => crypto.subtle.exportKey("jwk", key));
   if (jwk.x === undefined) return yield* Effect.die(new Error("An Ed25519 key without its public half"));
-  return hex(Uint8Array.from(atob(jwk.x.replace(/-/g, "+").replace(/_/g, "/")), (char) => char.charCodeAt(0)));
+  const publicKey = yield* Effect.fromResult(Base64Url.decode(jwk.x));
+  return Hex.encode(publicKey);
 });
 
 /** Runs `command` until the scope closes, its output (both streams) written to `log`. */
@@ -227,12 +241,13 @@ export const localRegistry = Effect.fn("localRegistry")(function* (log: string) 
   const root = yield* checkout("The local registry");
   yield* Console.log(`Starting the registry in workerd on ${defaultRegistry}; log in ${log}`);
   // Its operators are this machine's key: mk makes the relay's and its own tokens with it.
-  const env = { MINEKUBE_OPERATORS: JSON.stringify(yield* Operator.operators(defaultRegistry)) };
+  const operators = yield* Operator.operators(defaultRegistry);
+  const env = { MINEKUBE_OPERATORS: yield* Schema.encodeEffect(Schema.fromJsonString(Operators))(operators) };
   yield* spawnLogged("registry", ChildProcess.make("bun", ["run", "dev"], { cwd: path.join(root, "apps/registry"), env, extendEnv: true }), log);
   yield* reachable(defaultRegistry).pipe(
-    Effect.filterOrFail((up) => up, () => new RegistryRefused({ status: 0, reason: "not up yet" })),
+    Effect.filterOrFail((up) => up, () => RegistryRefused.make({ status: 0, reason: "not up yet" })),
     Effect.retry(Schedule.spaced("500 millis").pipe(Schedule.upTo({ duration: "60 seconds" }))),
-    Effect.mapError(() => new RegistryRefused({ status: 0, reason: `not reachable after 60 s, see ${log}` })),
+    Effect.mapError(() => RegistryRefused.make({ status: 0, reason: `not reachable after 60 s, see ${log}` })),
   );
   return defaultRegistry;
 });
@@ -240,7 +255,8 @@ export const localRegistry = Effect.fn("localRegistry")(function* (log: string) 
 export const registryCommand = Command.make("registry", {}, () =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
-    yield* localRegistry(path.join(yield* home, "registry.log"));
+    const minekubeHome = yield* home;
+    yield* localRegistry(path.join(minekubeHome, "registry.log"));
     yield* Console.log("The registry runs; stop it with Ctrl-C.");
     return yield* Effect.never;
   }).pipe(Effect.scoped)
@@ -259,7 +275,7 @@ const createNetwork = Command.make("create", {
 const listNetworks = Command.make("list", { registry: registryFlag }, ({ registry }) =>
   Effect.gen(function* () {
     const owned = yield* refused(Effect.flatMap(accountApi(registry), (api) => api.account.networks()));
-    yield* Console.log(owned.length === 0 ? "You own no network yet: mk network create <name>" : owned.join("\n"));
+    yield* Console.log(owned.length === 0 ? "You own no network yet: mk network create <name>" : Array.join(owned, "\n"));
   })
 ).pipe(Command.withDescription("The networks your account owns."));
 
@@ -275,7 +291,7 @@ const inviteToNetwork = Command.make("invite", {
     const invite = yield* refused(client.admin.invite({ payload: { network: name, lifetime: Math.min(Math.max(hours, 1), 168) * 3600, ...given } }));
     yield* Console.log(invite.token);
     yield* Console.error(
-      `Lets one server into ${invite.network}${describeLabels(given.labels)}, once, until ${new Date(invite.expiresAt).toLocaleString()}. Keep it secret until then: ` +
+      `Lets one server into ${invite.network}${describeLabels(given.labels)}, once, until ${localTime(invite.expiresAt)}. Keep it secret until then: ` +
         `put it in a file the server's connector.json names as join.token, with join.network ${invite.network}.`,
     );
   })

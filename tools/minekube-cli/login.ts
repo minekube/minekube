@@ -1,4 +1,4 @@
-import { Console, Effect, Option } from "effect";
+import { Console, DateTime, Effect, Option, String } from "effect";
 import { Command, Flag, Prompt } from "effect/cli";
 import { accountApi, client, readSessions, save } from "./account.ts";
 import { refused, registryFlag } from "./registry.ts";
@@ -9,8 +9,19 @@ import { refused, registryFlag } from "./registry.ts";
 /** Where players get a login code for `registry`: its hub, `play.<domain>` for `registry.<domain>`. */
 const hubOf = (registry: string) => {
   const host = new URL(registry).hostname;
-  return host.startsWith("registry.") ? `play.${host.slice("registry.".length)}` : undefined;
+  return String.startsWith(host, "registry.") ? `play.${String.slice(host, "registry.".length)}` : undefined;
 };
+
+/** Asks for the login code the hub at `registry` hands out. */
+const askForCode = Effect.fn("askForCode")(function* (registry: string) {
+  const hub = hubOf(registry);
+  yield* Console.log(
+    hub === undefined
+      ? "Join the registry's login server in Minecraft and click [Log in] in the chat for a code."
+      : `Join ${hub} in Minecraft: Java Edition and click [Log in] in the chat for a code.`,
+  );
+  return yield* Prompt.String({ message: "Login code" });
+});
 
 export const loginCommand = Command.make("login", {
   code: Flag.String("code").pipe(Flag.optional, Flag.withDescription("The login code the hub gave you. Without it, mk asks for it.")),
@@ -18,24 +29,18 @@ export const loginCommand = Command.make("login", {
   registry: registryFlag,
 }, ({ code, device, registry }) =>
   Effect.gen(function* () {
-    const given = Option.isSome(code) ? code.value : yield* Effect.gen(function* () {
-      const hub = hubOf(registry);
-      yield* Console.log(
-        hub === undefined
-          ? "Join the registry's login server in Minecraft and click [Log in] in the chat for a code."
-          : `Join ${hub} in Minecraft: Java Edition and click [Log in] in the chat for a code.`,
-      );
-      return yield* Prompt.String({ message: "Login code" });
-    });
-    const started = yield* refused((yield* client(registry)).session.start({ payload: { code: given, device } }));
+    const given = Option.isSome(code) ? code.value : yield* askForCode(registry);
+    const api = yield* client(registry);
+    const started = yield* refused(api.session.start({ payload: { code: given, device } }));
     yield* save(registry, started);
-    yield* Console.log(`Logged in as ${started.account.name} at ${registry}, until ${new Date(started.expiresAt).toISOString().slice(0, 10)} at the latest`);
+    yield* Console.log(`Logged in as ${started.account.name} at ${registry}, until ${DateTime.formatIsoDateUtc(DateTime.makeUnsafe(started.expiresAt))} at the latest`);
   })
 ).pipe(Command.withDescription("Log in with your Minecraft account: join the Minekube hub, click [Log in] in the chat, and give mk the code it shows (or --code)."));
 
 export const logoutCommand = Command.make("logout", { registry: registryFlag }, ({ registry }) =>
   Effect.gen(function* () {
-    if ((yield* readSessions)[registry] === undefined) return yield* Console.log(`Not logged in at ${registry}`);
+    const sessions = yield* readSessions;
+    if (sessions[registry] === undefined) return yield* Console.log(`Not logged in at ${registry}`);
     // Ends the session at the registry; it is forgotten here even if the registry has ended it already.
     yield* Effect.flatMap(accountApi(registry), (api) => api.account.logout()).pipe(Effect.ignore);
     yield* save(registry, undefined);

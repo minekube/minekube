@@ -8,15 +8,21 @@
 // the project's npm packages.
 import { BunServices } from "@effect/platform-bun";
 import { expect, test } from "bun:test";
-import { Console, Data, type Duration, Effect, FileSystem, Path, Ref, Schedule, Stream } from "effect";
+import { Clock, Console, type Duration, Effect, FileSystem, Path, Ref, Schedule, Schema, Stream, String } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-class Failed extends Data.TaggedError("Failed")<{ readonly message: string }> {}
+class Failed extends Schema.TaggedError<Failed, { readonly brand: unique symbol }>()("Failed", { message: Schema.String }) {}
+
+/** The time since `since`, in seconds. */
+const secondsSince = (since: number) => Effect.map(Clock.currentTimeMillis, (now) => `${((now - since) / 1000).toFixed(1)} s`);
 
 const root = `${import.meta.dir}/../..`;
 
 const listening = (port: number) =>
-  Effect.tryPromise(() => Bun.connect({ hostname: "127.0.0.1", port, socket: { data() {} } })).pipe(
+  Effect.tryPromise({
+    try: () => Bun.connect({ hostname: "127.0.0.1", port, socket: { data() {} } }),
+    catch: () => Failed.make({ message: `Nothing listens on port ${port}` }),
+  }).pipe(
     Effect.map((socket) => {
       socket.end();
       return true;
@@ -27,11 +33,12 @@ const listening = (port: number) =>
 /** Runs `args` in `cwd` with `env` to its end, its output passed through; fails unless it exits with 0. */
 const run = Effect.fn("run")(function* (label: string, args: ReadonlyArray<string>, cwd: string, env: Record<string, string | undefined>) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const started = Date.now();
+  const started = yield* Clock.currentTimeMillis;
   const [command, ...rest] = args;
   const code = yield* spawner.exitCode(ChildProcess.make(command, rest, { cwd, env, extendEnv: false, stdin: "ignore", stdout: "inherit", stderr: "inherit" }));
-  if (code !== 0) return yield* new Failed({ message: `${label} exited with ${code}` });
-  yield* Console.log(`[release] ${label}: ${((Date.now() - started) / 1000).toFixed(1)} s`);
+  if (code !== 0) return yield* Failed.make({ message: `${label} exited with ${code}` });
+  const took = yield* secondsSince(started);
+  yield* Console.log(`[release] ${label}: ${took}`);
 });
 
 /** Starts `args` until the scope closes, its output passed through and kept, to wait for a line. */
@@ -42,14 +49,14 @@ const start = Effect.fn("start")(function* (label: string, args: ReadonlyArray<s
   const output = yield* Ref.make("");
   yield* Effect.forkScoped(handle.all.pipe(
     Stream.decodeText(),
-    Stream.runForEach((text) => Effect.andThen(Ref.update(output, (all) => all + text), Effect.sync(() => process.stdout.write(text.replace(/^(?=.)/gm, `[${label}] `))))),
+    Stream.runForEach((text) => Effect.andThen(Ref.update(output, (all) => all + text), Effect.sync(() => process.stdout.write(String.replace(text, /^(?=.)/gm, `[${label}] `))))),
   ));
   const waitFor = (pattern: RegExp, timeout: Duration.Input) =>
     Ref.get(output).pipe(
       Effect.map((all) => pattern.exec(all)),
-      Effect.filterOrFail((match) => match !== null, () => new Failed({ message: `${label} printed no ${pattern} yet` })),
+      Effect.filterOrFail((match) => match !== null, () => Failed.make({ message: `${label} printed no ${pattern} yet` })),
       Effect.retry(Schedule.spaced("500 millis")),
-      Effect.timeoutOrElse({ duration: timeout, orElse: () => Effect.fail(new Failed({ message: `${label} printed no ${pattern} in time` })) }),
+      Effect.timeoutOrElse({ duration: timeout, orElse: () => Effect.fail(Failed.make({ message: `${label} printed no ${pattern} in time` })) }),
       Effect.map((match) => match[0]),
     );
   return { handle, waitFor, output: Ref.get(output) };
@@ -60,14 +67,15 @@ test("a released mk creates a game, runs the dev server and installs the game, o
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     for (const port of [25569, 25575]) {
-      if (yield* listening(port)) return yield* new Failed({ message: `Port ${port} is taken: stop the dev server (mk server) first.` });
+      if (yield* listening(port)) return yield* Failed.make({ message: `Port ${port} is taken: stop the dev server (mk server) first.` });
     }
     const temporary = yield* fs.makeTempDirectoryScoped({ prefix: "minekube-release-" });
     const dist = path.join(temporary, "dist");
     yield* run("bun run dist", [process.execPath, "tools/minekube-cli/release.ts", dist], root, { ...process.env });
     const [build] = yield* fs.readDirectory(dist);
 
-    const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+    const context = yield* Effect.context<never>();
+    const runPromise = Effect.runPromiseWith(context);
     const server = yield* Effect.acquireRelease(
       Effect.sync(() => Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (request) =>
         runPromise(Effect.gen(function* () {
@@ -87,7 +95,7 @@ test("a released mk creates a game, runs the dev server and installs the game, o
       HOME: home,
       BUN_INSTALL: bunInstall,
       MINEKUBE_DIST: `http://127.0.0.1:${server.port}`,
-      PATH: `${bunInstall}/bin:${process.env.PATH}`,
+      PATH: `${bunInstall}/bin:${inherited.PATH}`,
     } as Record<string, string>;
     const mk = path.join(bunInstall, "bin/mk");
 
@@ -95,10 +103,11 @@ test("a released mk creates a game, runs the dev server and installs the game, o
     yield* run("mk init my-game", [mk, "init", "my-game"], work, env);
     const project = path.join(work, "my-game");
 
-    const started = Date.now();
+    const started = yield* Clock.currentTimeMillis;
     const paper = yield* start("mk server", [mk, "server", "--accept-eula"], work, env);
     yield* paper.waitFor(/Done \([\d.]+s\)!/, "15 minutes");
-    yield* Console.log(`[release] mk server until Paper was done: ${((Date.now() - started) / 1000).toFixed(1)} s`);
+    const took = yield* secondsSince(started);
+    yield* Console.log(`[release] mk server until Paper was done: ${took}`);
     const dev = yield* start("mk dev", [mk, "dev", "."], project, env);
     const installed = yield* paper.waitFor(/Installed my-game \([0-9a-f]+\)/, "2 minutes");
     // The game's recording reaches the devtools the server runs.
@@ -113,9 +122,12 @@ test("a released mk creates a game, runs the dev server and installs the game, o
     yield* Stream.run(Stream.make(new TextEncoder().encode("stop\n")), paper.handle.stdin);
     const code = yield* paper.handle.exitCode.pipe(Effect.timeout("2 minutes"));
 
+    const output = yield* paper.output;
+    const javaInstalled = yield* fs.exists(java);
+    const typesWritten = yield* fs.exists(path.join(project, "types/paper/paper.d.ts"));
     expect(installed).toMatch(/^Installed my-game/);
-    expect(yield* paper.output).not.toContain("devtools relay:");
-    expect(yield* fs.exists(java)).toBe(true);
-    expect(yield* fs.exists(path.join(project, "types/paper/paper.d.ts"))).toBe(true);
+    expect(output).not.toContain("devtools relay:");
+    expect(javaInstalled).toBe(true);
+    expect(typesWritten).toBe(true);
     expect(Number(code)).toBe(0);
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise), { timeout: 30 * 60_000 });

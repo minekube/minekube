@@ -1,7 +1,7 @@
 import { BunHttpServer, BunServices } from "@effect/platform-bun";
 import { RefreshRequest } from "@minekube/network/Registry";
 import { describe, expect, test } from "bun:test";
-import { ConfigProvider, Effect, FileSystem, Layer, Ref } from "effect";
+import { Clock, ConfigProvider, Effect, FileSystem, Layer, Ref } from "effect";
 import { FetchHttpClient, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { readSessions, save, session } from "./account.ts";
 
@@ -16,7 +16,7 @@ const refreshing = (refreshes: Ref.Ref<number>, used: Ref.Ref<ReadonlySet<string
       yield* Effect.sleep("150 millis");
       if ((yield* Ref.get(used)).has(refresh)) return HttpServerResponse.jsonUnsafe({ _tag: "Unauthorized", reason: "used before" }, { status: 401 });
       yield* Ref.update(used, (tokens) => new Set([...tokens, refresh]));
-      const now = Date.now();
+      const now = yield* Clock.currentTimeMillis;
       return HttpServerResponse.jsonUnsafe({ account: alex, access: `mka_${count}`, accessExpiresAt: now + 3600_000, refresh: `mkr_${count}`, expiresAt: now + 86400_000 });
     }).pipe(Effect.orDie));
 
@@ -32,16 +32,19 @@ describe("sessions", () => {
       );
       yield* Effect.gen(function* () {
         const url = yield* HttpServer.addressFormattedWith(Effect.succeed);
-        const now = Date.now();
+        const now = yield* Clock.currentTimeMillis;
         yield* save(url, { account: alex, access: "mka_old", accessExpiresAt: now + 1000, refresh: "mkr_old", expiresAt: now + 86400_000 });
 
         const [first, second] = yield* Effect.all([session(url), session(url)], { concurrency: "unbounded" });
-        expect(yield* Ref.get(refreshes)).toBe(1);
+        const refreshed = yield* Ref.get(refreshes);
+        expect(refreshed).toBe(1);
         expect(first.access).toBe("mka_1");
         expect(second.access).toBe("mka_1");
-        expect((yield* readSessions)[url]?.refresh).toBe("mkr_1");
+        const sessions = yield* readSessions;
+        expect(sessions[url]?.refresh).toBe("mkr_1");
       }).pipe(
-        Effect.provide(Layer.mergeAll(registry, FetchHttpClient.layer, ConfigProvider.layer(ConfigProvider.fromUnknown({ MINEKUBE_HOME: home })))),
+        // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the test is the entry point; these layers need the home and counters it made above.
+        Effect.provide([registry, FetchHttpClient.layer, ConfigProvider.layer(ConfigProvider.fromUnknown({ MINEKUBE_HOME: home }))]),
       );
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer))));
 });

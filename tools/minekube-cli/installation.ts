@@ -1,4 +1,5 @@
-import { Config, Console, Data, Effect, FileSystem, Option, Path, Schema, Stream } from "effect";
+import { Clock, Config, Console, Effect, FileSystem, Option, Path, Schema, Stream, String } from "effect";
+import { SecureRandom } from "effect/crypto";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { homedir } from "node:os";
@@ -51,10 +52,11 @@ export const installation: Effect.Effect<Installation, never, FileSystem.FileSys
   const path = yield* Path.Path;
   const file = path.join(import.meta.dirname, "manifest.json");
   if (!(yield* fs.exists(file))) return { _tag: "Checkout", root: path.resolve(import.meta.dirname, "../..") } as const;
-  return { _tag: "Release", manifest: yield* Schema.decodeEffect(ManifestJson)(yield* fs.readFileString(file)) } as const;
+  const json = yield* fs.readFileString(file);
+  return { _tag: "Release", manifest: yield* Schema.decodeEffect(ManifestJson)(json) } as const;
 }).pipe(Effect.orDie);
 
-export class NeedsCheckout extends Data.TaggedError("NeedsCheckout")<{ readonly what: string; readonly build: string }> {
+export class NeedsCheckout extends Schema.TaggedError<NeedsCheckout, { readonly brand: unique symbol }>()("NeedsCheckout", { what: Schema.String, build: Schema.String }) {
   override get message() {
     return `${this.what} runs from a Minekube checkout only, not from a release of the CLI (build ${this.build}).`;
   }
@@ -63,7 +65,7 @@ export class NeedsCheckout extends Data.TaggedError("NeedsCheckout")<{ readonly 
 /** The checkout this CLI runs from, for what only a checkout has (`what`: the relay, the registry). */
 export const checkout = (what: string) =>
   Effect.flatMap(installation, (current) =>
-    current._tag === "Checkout" ? Effect.succeed(current.root) : Effect.fail(new NeedsCheckout({ what, build: current.manifest.build })));
+    current._tag === "Checkout" ? Effect.succeed(current.root) : Effect.fail(NeedsCheckout.make({ what, build: current.manifest.build })));
 
 /**
  * The Minekube home: the dev server (`server`), the dev network (`network`), clients (`clients`), the
@@ -87,7 +89,7 @@ export const checkoutVersions = Effect.fn("checkoutVersions")(function* (root: s
   const client = yield* gradleProperties("fabric-runtime", ["minecraftVersion", "fabricLoaderVersion"]);
   const mise = yield* fs.readFileString(path.join(root, "mise.toml"));
   const graalvm = /^java = "oracle-graalvm-(.+)"$/m.exec(mise)?.[1];
-  if (graalvm === undefined) return yield* new DownloadFailed({ what: "GraalVM", reason: "mise.toml pins no oracle-graalvm" });
+  if (graalvm === undefined) return yield* DownloadFailed.make({ what: "GraalVM", reason: "mise.toml pins no oracle-graalvm" });
   return {
     graalvm,
     paper: { version: paper.paperVersion, build: paper.paperBuild },
@@ -106,14 +108,15 @@ export const platform = `${process.platform === "darwin" ? "macos" : process.pla
   process.arch === "arm64" ? "aarch64" : process.arch === "x64" ? "x86_64" : process.arch
 }`;
 
-export class DownloadFailed extends Data.TaggedError("DownloadFailed")<{ readonly what: string; readonly reason: string }> {
+export class DownloadFailed extends Schema.TaggedError<DownloadFailed, { readonly brand: unique symbol }>()("DownloadFailed", { what: Schema.String, reason: Schema.String }) {
   override get message() {
     return `${this.what}: ${this.reason}`;
   }
 }
 
 const megabytes = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(0)} MB`;
-const seconds = (since: number) => `${((Date.now() - since) / 1000).toFixed(1)} s`;
+/** The time since `since`, in seconds. */
+const secondsSince = (since: number) => Effect.map(Clock.currentTimeMillis, (now) => `${((now - since) / 1000).toFixed(1)} s`);
 
 /**
  * Downloads `url` to `file` unless it is there, streamed to disk and checked against `sha256` before it gets
@@ -124,24 +127,26 @@ export const fetchVerified = Effect.fn("fetchVerified")(function* (what: string,
   const path = yield* Path.Path;
   if (yield* fs.exists(file)) return file;
   yield* fs.makeDirectory(path.dirname(file), { recursive: true });
-  const partial = `${file}.${crypto.randomUUID()}.part`;
+  const random = yield* SecureRandom.SecureRandom;
+  const partial = `${file}.${yield* random.uuidV4()}.part`;
   const client = (yield* HttpClient.HttpClient).pipe(
     HttpClient.mapRequest(HttpClientRequest.setHeader("User-Agent", "minekube-cli")),
     HttpClient.filterStatusOk,
   );
-  const started = Date.now();
+  const started = yield* Clock.currentTimeMillis;
   yield* Console.log(`Downloading ${what} (${megabytes(size)})`);
   const hasher = new Bun.CryptoHasher("sha256");
   yield* Effect.gen(function* () {
     yield* client.get(url).pipe(
       Effect.flatMap((response) => response.stream.pipe(Stream.tap((chunk) => Effect.sync(() => hasher.update(chunk))), Stream.run(fs.sink(partial)))),
-      Effect.mapError((cause) => new DownloadFailed({ what, reason: `${url}: ${String(cause)}` })),
+      Effect.mapError((cause) => DownloadFailed.make({ what, reason: `${url}: ${globalThis.String(cause)}` })),
     );
     const actual = hasher.digest("hex");
-    if (actual !== sha256) return yield* new DownloadFailed({ what, reason: `${url} has SHA-256 ${actual}, expected ${sha256}` });
+    if (actual !== sha256) return yield* DownloadFailed.make({ what, reason: `${url} has SHA-256 ${actual}, expected ${sha256}` });
     yield* fs.rename(partial, file);
   }).pipe(Effect.ensuring(Effect.ignore(fs.remove(partial, { force: true }))));
-  yield* Console.log(`Downloaded ${what} in ${seconds(started)}`);
+  const took = yield* secondsSince(started);
+  yield* Console.log(`Downloaded ${what} in ${took}`);
   return file;
 });
 
@@ -150,18 +155,19 @@ export const distribution = Effect.fn("distribution")(function* (manifest: Manif
   const configured = yield* Config.option(Config.String("MINEKUBE_DIST")).pipe(Effect.orDie);
   const base = Option.getOrUndefined(configured) ?? manifest.dist;
   if (base === undefined) {
-    return yield* new DownloadFailed({ what: "The Minekube distribution", reason: "set MINEKUBE_DIST to its URL" });
+    return yield* DownloadFailed.make({ what: "The Minekube distribution", reason: "set MINEKUBE_DIST to its URL" });
   }
-  return `${base.replace(/\/+$/, "")}/${manifest.build}`;
+  return `${String.replace(base, /\/+$/, "")}/${manifest.build}`;
 });
 
 /** A file of this release's distribution, downloaded into the cache and verified by the manifest's SHA-256. */
 export const releaseFile = Effect.fn("releaseFile")(function* (manifest: Manifest, name: string) {
   const path = yield* Path.Path;
   const entry = manifest.files[name];
-  if (entry === undefined) return yield* new DownloadFailed({ what: name, reason: `not in the manifest of build ${manifest.build}` });
-  const file = path.join(yield* home, "cache", manifest.build, name);
-  return yield* fetchVerified(name, `${yield* distribution(manifest)}/${name}`, file, entry.sha256, entry.size);
+  if (entry === undefined) return yield* DownloadFailed.make({ what: name, reason: `not in the manifest of build ${manifest.build}` });
+  const root = yield* home;
+  const base = yield* distribution(manifest);
+  return yield* fetchVerified(name, `${base}/${name}`, path.join(root, "cache", manifest.build, name), entry.sha256, entry.size);
 });
 
 /**
@@ -183,7 +189,6 @@ export const runtimes = {
   "fabric-runtime": { jar: "minekube-fabric-runtime.jar", task: "build" },
 } as const;
 export type Runtime = keyof typeof runtimes;
-export const isRuntime = (name: string): name is Runtime => Object.hasOwn(runtimes, name);
 
 /** Builds a runtime with Gradle in the checkout (`apps/<runtime>`) and returns its jar. */
 export const buildRuntime = Effect.fn("buildRuntime")(function* (root: string, runtime: Runtime, args: ReadonlyArray<string> = []) {
@@ -195,7 +200,7 @@ export const buildRuntime = Effect.fn("buildRuntime")(function* (root: string, r
   const built = yield* spawner.exitCode(ChildProcess.make(path.join(project, "gradlew"), ["-q", task, ...args], {
     cwd: project, stdin: "ignore", stdout: "inherit", stderr: "inherit",
   }));
-  if (built !== 0) return yield* new DownloadFailed({ what: jar, reason: `the ${runtime} build failed` });
+  if (built !== 0) return yield* DownloadFailed.make({ what: jar, reason: `the ${runtime} build failed` });
   return path.join(project, "build/libs", jar);
 });
 
@@ -207,7 +212,7 @@ export const runtimeJar = Effect.fn("runtimeJar")(function* (runtime: Runtime) {
 
 /** Where an unpacked GraalVM keeps `java`. */
 const javaIn = (root: string) =>
-  platform.startsWith("macos") ? `${root}/Contents/Home/bin/java` : platform.startsWith("windows") ? `${root}/bin/java.exe` : `${root}/bin/java`;
+  String.startsWith(platform, "macos") ? `${root}/Contents/Home/bin/java` : String.startsWith(platform, "windows") ? `${root}/bin/java.exe` : `${root}/bin/java`;
 
 /**
  * The Java the servers and clients run on: `--java` if given; in a checkout `java` from the PATH (the repo
@@ -222,25 +227,27 @@ export const javaExecutable = Effect.fn("javaExecutable")(function* (flag: Optio
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const { graalvm: version } = current.manifest.versions;
   const what = `GraalVM ${version}`;
-  const cache = path.join(yield* home, "cache");
+  const minekubeHome = yield* home;
+  const cache = path.join(minekubeHome, "cache");
   const root = path.join(cache, `graalvm-jdk-${version}`);
   const java = javaIn(root);
   if (yield* fs.exists(java)) return java;
   const download = current.manifest.graalvm[platform];
   if (download === undefined) {
-    return yield* new DownloadFailed({ what, reason: `Oracle builds none for ${platform}; pass --java with a Java 25 executable` });
+    return yield* DownloadFailed.make({ what, reason: `Oracle builds none for ${platform}; pass --java with a Java 25 executable` });
   }
   const archive = yield* fetchVerified(what, download.url, path.join(cache, path.basename(new URL(download.url).pathname)), download.sha256, download.size);
   // Unpacked beside its final place, then moved there, so a GraalVM in the cache is always whole.
-  const started = Date.now();
+  const started = yield* Clock.currentTimeMillis;
   const unpacked = yield* fs.makeTempDirectory({ directory: cache, prefix: ".graalvm-" });
   const code = yield* spawner.exitCode(ChildProcess.make("tar", ["-xf", archive, "-C", unpacked], { stdin: "ignore", stdout: "inherit", stderr: "inherit" }));
-  if (code !== 0) return yield* new DownloadFailed({ what, reason: `tar could not unpack ${archive}` });
+  if (code !== 0) return yield* DownloadFailed.make({ what, reason: `tar could not unpack ${archive}` });
   const [top] = yield* fs.readDirectory(unpacked);
-  if (top === undefined) return yield* new DownloadFailed({ what, reason: `${archive} is empty` });
+  if (top === undefined) return yield* DownloadFailed.make({ what, reason: `${archive} is empty` });
   yield* fs.rename(path.join(unpacked, top), root);
   yield* fs.remove(unpacked, { recursive: true });
   yield* fs.remove(archive);
-  yield* Console.log(`Unpacked ${what} into ${root} in ${seconds(started)}`);
+  const took = yield* secondsSince(started);
+  yield* Console.log(`Unpacked ${what} into ${root} in ${took}`);
   return java;
 });

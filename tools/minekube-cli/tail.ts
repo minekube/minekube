@@ -1,11 +1,15 @@
-import { type Duration, Effect, FileSystem, Option, Path, Schedule, Stream } from "effect";
+import { Array, type Duration, Effect, FileSystem, Option, Path, Schedule, Stream, String } from "effect";
+import { dual } from "effect/Function";
 
 /**
  * The complete lines of `file`, from its start and then as they are appended, polled every `every`.
  * A missing file, or one last written before `since` (a previous run's), has no lines yet; a file
  * that shrinks was replaced and is read again from its start.
  */
-export const lines = (file: string, since = 0, every: Duration.Input = "250 millis"): Stream.Stream<string, never, FileSystem.FileSystem> =>
+export const lines: {
+  (since?: number, every?: Duration.Input): (file: string) => Stream.Stream<string, never, FileSystem.FileSystem>;
+  (file: string, since?: number, every?: Duration.Input): Stream.Stream<string, never, FileSystem.FileSystem>;
+} = dual((args) => typeof args[0] === "string", (file: string, since = 0, every: Duration.Input = "250 millis"): Stream.Stream<string, never, FileSystem.FileSystem> =>
   Stream.unwrap(Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     let offset = 0;
@@ -26,12 +30,12 @@ export const lines = (file: string, since = 0, every: Duration.Input = "250 mill
         Effect.map(handle.readAlloc(size - offset, { position: BigInt(offset) }), Option.getOrElse(() => new Uint8Array()))));
       const text = partial + decoder.decode(bytes, { stream: true });
       offset += bytes.length;
-      const complete = text.split("\n");
+      const complete = String.split(text, "\n");
       partial = complete.pop() ?? "";
-      return complete.filter((line) => line !== "");
+      return Array.filter(complete, String.isNonEmpty);
     }).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
     return Stream.fromEffectSchedule(poll, Schedule.spaced(every)).pipe(Stream.flattenIterable);
-  }));
+  })));
 
 export interface Recorded {
   /** The bundle (a game on a server, a client bundle in a client) the recording belongs to. */
@@ -45,17 +49,20 @@ export interface Recorded {
  * The lines of every recording under `root` (`<root>/<bundle>/<start>-<revision>.ndjson`) last
  * written at or after `since`, including recordings that start later. Each file's lines keep their order.
  */
-export const recordings = (root: string, since: number): Stream.Stream<Recorded, never, FileSystem.FileSystem | Path.Path> =>
+export const recordings: {
+  (since: number): (root: string) => Stream.Stream<Recorded, never, FileSystem.FileSystem | Path.Path>;
+  (root: string, since: number): Stream.Stream<Recorded, never, FileSystem.FileSystem | Path.Path>;
+} = dual(2, (root: string, since: number): Stream.Stream<Recorded, never, FileSystem.FileSystem | Path.Path> =>
   Stream.unwrap(Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const seen = new Set<string>();
     const discover = Effect.gen(function* () {
-      const found: Array<{ readonly bundle: string; readonly file: string }> = [];
+      const found: { readonly bundle: string; readonly file: string }[] = [];
       for (const bundle of yield* fs.readDirectory(root).pipe(Effect.orElseSucceed(() => []))) {
         for (const name of yield* fs.readDirectory(path.join(root, bundle)).pipe(Effect.orElseSucceed(() => []))) {
           const file = path.join(root, bundle, name);
-          if (!name.endsWith(".ndjson") || seen.has(file)) continue;
+          if (!String.endsWith(name, ".ndjson") || seen.has(file)) continue;
           const info = yield* fs.stat(file).pipe(Effect.option);
           if (info._tag === "None" || info.value.mtime._tag === "None" || info.value.mtime.value.getTime() < since) continue;
           seen.add(file);
@@ -68,4 +75,4 @@ export const recordings = (root: string, since: number): Stream.Stream<Recorded,
       Stream.flattenIterable,
       Stream.flatMap(({ bundle, file }) => Stream.map(lines(file), (line) => ({ bundle, file, line })), { concurrency: "unbounded" }),
     );
-  }));
+  })));

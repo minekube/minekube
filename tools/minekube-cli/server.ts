@@ -1,6 +1,6 @@
-import { Console, Data, Effect, FileSystem, Option, Path, Schema } from "effect";
+import { Array, Console, Effect, FileSystem, Option, Path, Record, Schema, String } from "effect";
 import { Command, Flag } from "effect/cli";
-import { Digest } from "effect/crypto";
+import { Digest, SecureRandom } from "effect/crypto";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { defaultNetwork, defaultServer } from "./dev.ts";
@@ -9,7 +9,15 @@ import { devtools } from "./devtools.ts";
 import { admit, api, instanceId, localRegistry, refused, registryFlag, spawnLogged } from "./registry.ts";
 import { buildRelay, irohRelay, relayCommandLine } from "./relay.ts";
 
-class ServerSetupFailed extends Data.TaggedError("ServerSetupFailed")<{ readonly message: string }> {}
+class ServerSetupFailed extends Schema.TaggedError<ServerSetupFailed, { readonly brand: unique symbol }>()("ServerSetupFailed", { message: Schema.String }) {}
+
+/** JSON as people read it, for the files a server and its connector read. */
+const PrettyJson = Schema.fromJsonString(Schema.Unknown, { space: 2 });
+
+type Labels = { readonly [key: string]: string };
+
+/** A flat world: bedrock, two layers of dirt and grass on top, in plains. */
+const flatWorld = `{"layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:dirt","height":2},{"block":"minecraft:grass_block","height":1}],"biome":"minecraft:plains"}`;
 
 const Build = Schema.Struct({
   id: Schema.Finite,
@@ -32,13 +40,13 @@ interface PaperOptions {
   readonly host?: string;
 }
 
-const properties = (options: PaperOptions, rconPassword: string) => [
+const properties = (options: PaperOptions, rconPassword: string) => Array.join([
   `server-port=${options.port}`,
   `server-ip=${options.host ?? ""}`,
   "online-mode=false",
   "gamemode=creative",
   "level-type=minecraft\\:flat",
-  `generator-settings=${JSON.stringify({ layers: [{ block: "minecraft:bedrock", height: 1 }, { block: "minecraft:dirt", height: 2 }, { block: "minecraft:grass_block", height: 1 }], biome: "minecraft:plains" })}`,
+  `generator-settings=${flatWorld}`,
   "generate-structures=false",
   "spawn-protection=0",
   // New Paper servers turn the allowlist on; dev players join as offline players of any name.
@@ -49,7 +57,7 @@ const properties = (options: PaperOptions, rconPassword: string) => [
   `rcon.port=${options.rconPort}`,
   `rcon.password=${rconPassword}`,
   "",
-].join("\n");
+], "\n");
 
 /** The Paper build the dev servers run: pinned once in `apps/paper-runtime/gradle.properties`, and in a release's manifest. */
 const pinnedPaper = Effect.map(versions, ({ paper }) => ({ project: "paper", ...paper }));
@@ -80,10 +88,11 @@ const download = Effect.fn("download")(function* (pinned: Pinned, directory: str
   );
   const file = build.downloads["server:default"];
   yield* Console.log(`Downloading ${pinned.project} ${pinned.version} build ${build.id}`);
-  const bytes = new Uint8Array(yield* client.get(file.url).pipe(Effect.flatMap((response) => response.arrayBuffer)));
+  const body = yield* client.get(file.url).pipe(Effect.flatMap((response) => response.arrayBuffer));
+  const bytes = new Uint8Array(body);
   const sha256 = yield* digest.digestHex(Digest.sha256, bytes);
   if (sha256 !== file.checksums.sha256) {
-    return yield* new ServerSetupFailed({ message: `Checksum mismatch for ${file.name}` });
+    return yield* ServerSetupFailed.make({ message: `Checksum mismatch for ${file.name}` });
   }
   yield* fs.writeFile(destination, bytes);
   return jarName;
@@ -120,9 +129,10 @@ const downloadPlugin = Effect.fn("downloadPlugin")(function* (plugin: typeof bac
     HttpClient.filterStatusOk,
   );
   yield* Console.log(`Downloading ${plugin.name}`);
-  const bytes = new Uint8Array(yield* client.get(plugin.url).pipe(Effect.flatMap((response) => response.arrayBuffer)));
+  const body = yield* client.get(plugin.url).pipe(Effect.flatMap((response) => response.arrayBuffer));
+  const bytes = new Uint8Array(body);
   if ((yield* digest.digestHex(Digest.sha512, bytes)) !== plugin.sha512) {
-    return yield* new ServerSetupFailed({ message: `Checksum mismatch for ${plugin.name}` });
+    return yield* ServerSetupFailed.make({ message: `Checksum mismatch for ${plugin.name}` });
   }
   yield* fs.makeDirectory(directory, { recursive: true });
   yield* fs.writeFile(destination, bytes);
@@ -134,7 +144,7 @@ const acceptEula = Effect.fn("acceptEula")(function* (directory: string, eula: b
   const path = yield* Path.Path;
   const eulaFile = path.join(directory, "eula.txt");
   if (yield* fs.exists(eulaFile)) return;
-  if (!eula) return yield* new ServerSetupFailed({ message: `Pass --accept-eula to accept the Minecraft EULA for ${directory}.` });
+  if (!eula) return yield* ServerSetupFailed.make({ message: `Pass --accept-eula to accept the Minecraft EULA for ${directory}.` });
   yield* fs.writeFileString(eulaFile, "eula=true\n");
 });
 
@@ -148,8 +158,14 @@ const preparePaper = Effect.fn("preparePaper")(function* (directory: string, opt
   yield* fs.makeDirectory(path.join(directory, "plugins"), { recursive: true });
   yield* acceptEula(directory, eula);
   const propertiesFile = path.join(directory, "server.properties");
-  if (!(yield* fs.exists(propertiesFile))) yield* fs.writeFileString(propertiesFile, properties(options, crypto.randomUUID()));
-  else yield* fs.writeFileString(propertiesFile, setLine(yield* fs.readFileString(propertiesFile), "server-ip=", options.host ?? ""));
+  if (yield* fs.exists(propertiesFile)) {
+    const current = yield* fs.readFileString(propertiesFile);
+    yield* fs.writeFileString(propertiesFile, setLine(current, "server-ip=", options.host ?? ""));
+  } else {
+    const random = yield* SecureRandom.SecureRandom;
+    const rconPassword = yield* random.uuidV4();
+    yield* fs.writeFileString(propertiesFile, properties(options, rconPassword));
+  }
   if (options.forwardingSecret !== undefined) {
     // Paper fills in every other setting; this one makes it accept players only through the proxy.
     const paperGlobal = path.join(directory, "config/paper-global.yml");
@@ -160,16 +176,18 @@ const preparePaper = Effect.fn("preparePaper")(function* (directory: string, opt
   }
   yield* fs.copyFile(runtimeJar, path.join(directory, "plugins/minekube-paper-runtime.jar"));
   // A new pin downloads its jar; the world upgrades on the next start.
-  return path.join(jars, yield* download(yield* pinnedPaper, jars));
+  const paper = yield* pinnedPaper;
+  const jar = yield* download(paper, jars);
+  return path.join(jars, jar);
 });
 
 /** Sets the line starting with `prefix` (a key and its separator) to `value`, or adds it. */
 const setLine = (text: string, prefix: string, value: string) => {
-  const lines = text.split("\n");
-  const index = lines.findIndex((line) => line.startsWith(prefix));
-  if (index === -1) lines.splice(lines.at(-1) === "" ? -1 : lines.length, 0, prefix + value);
-  else lines[index] = prefix + value;
-  return lines.join("\n");
+  const lines = String.split(text, "\n");
+  const index = Array.findFirstIndex(lines, String.startsWith(prefix));
+  if (Option.isNone(index)) lines.splice(lines.at(-1) === "" ? -1 : lines.length, 0, prefix + value);
+  else lines[index.value] = prefix + value;
+  return Array.join(lines, "\n");
 };
 
 /**
@@ -187,9 +205,9 @@ export const network = {
   ],
 } as const;
 
-const selectorOf = (labels: Record<string, string>) => Object.entries(labels).map(([key, value]) => `${key}=${value}`).join(",");
+const selectorOf = (labels: Labels) => Array.join(Array.map(Record.toEntries(labels), ([key, value]) => `${key}=${value}`), ",");
 
-const velocityConfig = (secretFile: string) => [
+const velocityConfig = (secretFile: string) => Array.join([
   "# Written by `mk server --network` for local development.",
   `config-version = "2.9"`,
   `bind = "127.0.0.1:${network.proxy.bind}"`,
@@ -201,12 +219,12 @@ const velocityConfig = (secretFile: string) => [
   "",
   "[servers]",
   "# The connector registers each again at the port it picks the server by label at (connector.json).",
-  ...network.servers.map(({ name, port }) => `${name} = "127.0.0.1:${port}"`),
+  ...Array.map(network.servers, ({ name, port }) => `${name} = "127.0.0.1:${port}"`),
   `try = ["${network.servers[0].name}"]`,
   "",
   "[forced-hosts]",
   "",
-].join("\n");
+], "\n");
 
 /** The connector calls its Rust library through FFM; without this, the JVM warns on the first call. */
 const nativeAccess = "--enable-native-access=ALL-UNNAMED";
@@ -222,11 +240,20 @@ const runNetwork = Effect.fn("runNetwork")(function* (javaFlag: Option.Option<st
   const proxy = path.join(root, network.proxy.name);
   yield* fs.makeDirectory(path.join(proxy, "plugins"), { recursive: true });
   const secretFile = path.join(proxy, "forwarding.secret");
-  if (!(yield* fs.exists(secretFile))) yield* fs.writeFileString(secretFile, crypto.randomUUID());
-  const secret = (yield* fs.readFileString(secretFile)).trim();
+  if (!(yield* fs.exists(secretFile))) {
+    const random = yield* SecureRandom.SecureRandom;
+    const made = yield* random.uuidV4();
+    yield* fs.writeFileString(secretFile, made);
+  }
+  const secretText = yield* fs.readFileString(secretFile);
+  const secret = String.trim(secretText);
   const configFile = path.join(proxy, "velocity.toml");
-  if (!(yield* fs.exists(configFile))) yield* fs.writeFileString(configFile, velocityConfig("forwarding.secret"));
-  else yield* fs.writeFileString(configFile, setLine(yield* fs.readFileString(configFile), "bind = ", `"127.0.0.1:${network.proxy.bind}"`));
+  if (yield* fs.exists(configFile)) {
+    const config = yield* fs.readFileString(configFile);
+    yield* fs.writeFileString(configFile, setLine(config, "bind = ", `"127.0.0.1:${network.proxy.bind}"`));
+  } else {
+    yield* fs.writeFileString(configFile, velocityConfig("forwarding.secret"));
+  }
 
   // The registry, then the relay, which announces itself there; then each instance's key, put into the network.
   const registry = yield* localRegistry(path.join(root, "registry.log"));
@@ -236,23 +263,25 @@ const runNetwork = Effect.fn("runNetwork")(function* (javaFlag: Option.Option<st
   const relay = yield* relayCommandLine({ listen: `127.0.0.1:${network.proxy.port}`, registry, defaultNetwork: Option.some(network.name) }, relayDirectory);
   yield* Console.log(`Starting the relay on 127.0.0.1:${network.proxy.port}; log in ${path.join(relayDirectory, "relay.log")}`);
   yield* spawnLogged("The relay", ChildProcess.make(relayBinary, relay.args, { cwd: relayDirectory, env: relay.env, extendEnv: true }), path.join(relayDirectory, "relay.log"));
-  const connect = Effect.fn("connect")(function* (plugin: string, config: { readonly labels: Record<string, string>; readonly servers?: Record<string, string> }) {
+  const connect = Effect.fn("connect")(function* (plugin: string, config: { readonly labels: Labels; readonly servers?: Labels }) {
     yield* fs.makeDirectory(plugin, { recursive: true });
-    yield* admit(registry, yield* instanceId(path.join(plugin, "instance.key")), network.name);
-    const json = { relays: [irohRelay.url], directory: { registry }, ...config };
-    yield* fs.writeFileString(path.join(plugin, "connector.json"), `${JSON.stringify(json, null, 2)}\n`);
+    const id = yield* instanceId(path.join(plugin, "instance.key"));
+    yield* admit(registry, id, network.name);
+    const json = yield* Schema.encodeEffect(PrettyJson)({ relays: [irohRelay.url], directory: { registry }, ...config });
+    yield* fs.writeFileString(path.join(plugin, "connector.json"), `${json}\n`);
   });
   yield* connect(path.join(proxy, "plugins/minekube-network"), {
     labels: { "minekube.com/entry": "true" },
-    servers: Object.fromEntries(network.servers.map(({ name, labels }) => [name, selectorOf(labels)])),
+    servers: Record.fromEntries(Array.map(network.servers, ({ name, labels }) => [name, selectorOf(labels)] as const)),
   });
   for (const server of network.servers) yield* connect(path.join(root, server.name, "plugins/MinekubeGames"), { labels: server.labels });
 
   const paperRuntime = yield* runtimeJar("paper-runtime");
   const velocityRuntime = yield* runtimeJar("velocity-runtime");
   yield* fs.copyFile(velocityRuntime, path.join(proxy, "plugins/minekube-velocity-runtime.jar"));
-  const velocityJar = yield* download(yield* pinnedVelocity, proxy);
-  const plugins = yield* Effect.forEach(backendPlugins, (plugin) => downloadPlugin(plugin, path.join(root, "plugins")));
+  const velocity = yield* pinnedVelocity;
+  const velocityJar = yield* download(velocity, proxy);
+  const plugins = yield* Effect.forEach(backendPlugins, (plugin) => downloadPlugin(plugin, path.join(root, "plugins")), { concurrency: 1 });
 
   for (const server of network.servers) {
     const directory = path.join(root, server.name);
@@ -266,7 +295,7 @@ const runNetwork = Effect.fn("runNetwork")(function* (javaFlag: Option.Option<st
 
   yield* Effect.forkScoped(devtools([
     { label: "velocity", root: path.join(proxy, "plugins/minekube-network/recordings") },
-    ...network.servers.map(({ name }) => ({ label: name, root: path.join(root, name, "plugins/MinekubeGames/recordings") })),
+    ...Array.map(network.servers, ({ name }) => ({ label: name, root: path.join(root, name, "plugins/MinekubeGames/recordings") })),
   ]));
   yield* Console.log(`Starting Velocity in ${proxy} on 127.0.0.1:${network.proxy.bind}; join localhost:${network.proxy.port} (the relay)`);
   // The proxy owns the console; stopping it (`end`) stops the network.
@@ -278,7 +307,7 @@ const runNetwork = Effect.fn("runNetwork")(function* (javaFlag: Option.Option<st
 /** The domain networks of `registry` are reached under: `<domain>` for `registry.<domain>`. */
 const domainOf = (registry: string) => {
   const host = new URL(registry).hostname;
-  return host.startsWith("registry.") ? host.slice("registry.".length) : undefined;
+  return String.startsWith(host, "registry.") ? String.slice(host, "registry.".length) : undefined;
 };
 
 /**
@@ -295,7 +324,7 @@ const publish = Effect.fn("publish")(function* (directory: string, network: Opti
   const inviteFile = path.resolve(plugin, "network-invite");
   const propertiesFile = path.join(directory, "server.properties");
   const online = (on: boolean) =>
-    Effect.flatMap(fs.readFileString(propertiesFile), (text) => fs.writeFileString(propertiesFile, setLine(text, "online-mode=", String(on))));
+    Effect.flatMap(fs.readFileString(propertiesFile), (text) => fs.writeFileString(propertiesFile, setLine(text, "online-mode=", on ? "true" : "false")));
   if (Option.isNone(network)) {
     if (yield* fs.exists(inviteFile)) yield* fs.remove(inviteFile);
     if (yield* fs.exists(connectorFile)) {
@@ -308,16 +337,17 @@ const publish = Effect.fn("publish")(function* (directory: string, network: Opti
   const domain = domainOf(registry);
   const relayUrl = Option.isSome(relay) ? relay.value : domain === undefined ? irohRelay.url : `https://relay.${domain}/`;
   // An invite, as for any server: an owner cannot put a key into a network by itself.
-  const invite = yield* refused((yield* api(registry)).admin.invite({ payload: { network: network.value } }));
+  const client = yield* api(registry);
+  const invite = yield* refused(client.admin.invite({ payload: { network: network.value } }));
   yield* fs.makeDirectory(plugin, { recursive: true });
   yield* fs.writeFileString(inviteFile, invite.token, { mode: 0o600 });
-  const connector = {
+  const connector = yield* Schema.encodeEffect(PrettyJson)({
     relays: [relayUrl],
     directory: { registry },
     join: { network: network.value, token: inviteFile },
     labels: { "minekube.com/entry": "true" },
-  };
-  yield* fs.writeFileString(connectorFile, `${JSON.stringify(connector, null, 2)}\n`);
+  });
+  yield* fs.writeFileString(connectorFile, `${connector}\n`);
   yield* online(true);
   return domain === undefined ? `${network.value} (through the relay at ${relayUrl})` : `${network.value}.${domain}`;
 });
@@ -332,7 +362,7 @@ export const serverCommand = Command.make("server", {
   eula: Flag.Boolean("accept-eula").pipe(Flag.withDefault(false), Flag.withDescription("Accept the Minecraft EULA (https://aka.ms/MinecraftEULA) for a new server.")),
   network: Flag.Boolean("network").pipe(Flag.withDefault(false), Flag.withDescription(
     `Run the dev network in the Minekube home's network directory instead (from a Minekube checkout only, for now): players join the relay on port ${network.proxy.port}, which passes them over iroh to Velocity ` +
-      `with the Minekube network runtime, in front of ${network.servers.map(({ name, port }) => `${name} (${port})`).join(" and ")}, Paper servers ` +
+      `with the Minekube network runtime, in front of ${Array.join(Array.map(network.servers, ({ name, port }) => `${name} (${port})`), " and ")}, Paper servers ` +
       "that only accept players through it (modern forwarding). Everything listens on loopback only; the registry runs in workerd (`mk registry`).",
   )),
   join: Flag.String("join").pipe(Flag.optional, Flag.withDescription(
@@ -368,8 +398,10 @@ export const readProperties = Effect.fn("readProperties")(function* (directory: 
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const text = yield* fs.readFileString(path.join(directory, "server.properties"));
-  return new Map(text.split("\n").filter((line) => line.includes("=") && !line.startsWith("#")).map((line) => {
-    const index = line.indexOf("=");
-    return [line.slice(0, index), line.slice(index + 1)] as const;
+  const settings = Array.filter(String.split(text, "\n"), (line) => String.includes(line, "=") && !String.startsWith(line, "#"));
+  // The key ends at the first `=`; the value keeps any later one.
+  return new Map(Array.map(settings, (line) => {
+    const [key, ...value] = String.split(line, "=");
+    return [key, Array.join(value, "=")] as const;
   }));
 });

@@ -1,10 +1,13 @@
-import { Console, Data, Duration, Effect, FileSystem, Path, Stream } from "effect";
+import { Array, Clock, Console, Duration, Effect, FileSystem, Path, Schema, Stream } from "effect";
 import type { PlatformError } from "effect/PlatformError";
 import { Argument, Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { home } from "./installation.ts";
 
-export class BuildFailed extends Data.TaggedError("BuildFailed")<{ readonly message: string }> {}
+export class BuildFailed extends Schema.TaggedError<BuildFailed, { readonly brand: unique symbol }>()("BuildFailed", { message: Schema.String }) {}
+
+/** `value` as a JavaScript (and JSON) string literal; a string always encodes. */
+const stringLiteral = (value: string) => Schema.encodeEffect(Schema.fromJsonString(Schema.String))(value).pipe(Effect.orDie);
 
 /** The dev server `mk server` runs, in the Minekube home. */
 export const defaultServer = Effect.map(home, (root) => `${root}/server`);
@@ -24,19 +27,21 @@ export const buildBundle = Effect.fn("buildBundle")(function* (project: string, 
   // In the project, so the prelude resolves from its dependencies, and outside `src`, which `mk dev` watches.
   const wrapper = path.join(project, ".minekube", `${path.basename(entry, ".ts")}.entry.ts`);
   yield* fs.makeDirectory(path.dirname(wrapper), { recursive: true });
-  yield* fs.writeFileString(wrapper, [
-    `import ${JSON.stringify(prelude)};`,
-    `import bundle from ${JSON.stringify(entry)};`,
+  const preludeLiteral = yield* stringLiteral(prelude);
+  const entryLiteral = yield* stringLiteral(entry);
+  yield* fs.writeFileString(wrapper, Array.join([
+    `import ${preludeLiteral};`,
+    `import bundle from ${entryLiteral};`,
     `globalThis.minekubeBundle = bundle;`,
     "",
-  ].join("\n"));
+  ], "\n"));
   const result = yield* Effect.tryPromise({
     try: () => Bun.build({ entrypoints: [wrapper], target: "browser", format: "iife", throw: false }),
-    catch: (cause) => new BuildFailed({ message: String(cause) }),
+    catch: (cause) => BuildFailed.make({ message: String(cause) }),
   });
   const output = result.outputs[0];
   if (!result.success || output === undefined) {
-    return yield* new BuildFailed({ message: result.logs.map(String).join("\n") || "Bun produced no bundle" });
+    return yield* BuildFailed.make({ message: Array.join(Array.map(result.logs, String), "\n") || "Bun produced no bundle" });
   }
   return yield* Effect.promise(() => output.text());
 });
@@ -68,10 +73,14 @@ const install = Effect.fn("install")(function* (directory: string, id: string, b
 });
 
 /** Installs a game bundle on the Paper server in `server`. */
-export const installGame = (server: string, id: string, bundle: string) => install(`${server}/plugins/MinekubeGames/games`, id, bundle);
+export const installGame = Effect.fn("installGame")(function* (server: string, id: string, bundle: string) {
+  return yield* install(`${server}/plugins/MinekubeGames/games`, id, bundle);
+});
 
 /** Installs a network bundle on the Velocity proxy in `proxy`. */
-export const installNetwork = (proxy: string, id: string, bundle: string) => install(`${proxy}/plugins/minekube-network/bundles`, id, bundle);
+export const installNetwork = Effect.fn("installNetwork")(function* (proxy: string, id: string, bundle: string) {
+  return yield* install(`${proxy}/plugins/minekube-network/bundles`, id, bundle);
+});
 
 /**
  * The platform type packages a project gets from the servers it runs on: each runtime writes the types of its
@@ -95,7 +104,7 @@ export type TypeSources = Partial<Record<typeof platformTypes[number]["name"], s
 export const copyTypes = Effect.fn("copyTypes")(function* (project: string, sources: TypeSources) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const updated: Array<string> = [];
+  const updated: string[] = [];
   for (const { name } of platformTypes) {
     const source = sources[name];
     const target = path.join(project, "types", name);
@@ -120,7 +129,7 @@ export const syncTypes = Effect.fn("syncTypes")(function* (project: string, sour
   if (updated.length > 0) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const exitCode = yield* spawner.exitCode(ChildProcess.make(process.execPath, ["install"], { cwd: project, stdin: "ignore", stdout: "ignore", stderr: "inherit" }));
-    if (exitCode !== 0) return yield* new BuildFailed({ message: `bun install in ${project} exited with code ${exitCode}` });
+    if (exitCode !== 0) return yield* BuildFailed.make({ message: `bun install in ${project} exited with code ${exitCode}` });
   }
   return updated;
 });
@@ -158,7 +167,7 @@ export const devCommand = Command.make("dev", {
     const gameServer = server._tag === "Some" ? path.resolve(server.value) : yield* defaultServer;
     const networkProxy = proxy._tag === "Some" ? path.resolve(proxy.value) : yield* defaultProxy;
 
-    const parts: Array<Part> = [];
+    const parts: Part[] = [];
     if (yield* fs.exists(path.join(project, "src/game.ts"))) {
       parts.push({ label: "game", build: buildGame(project), install: (bundle) => installGame(gameServer, id, bundle), sdk: "@minekube/games", sources: "src" });
     }
@@ -181,14 +190,15 @@ export const devCommand = Command.make("dev", {
 
     const deploy = Effect.forEach(parts, (part) =>
       Effect.gen(function* () {
-        const started = Date.now();
+        const started = yield* Clock.currentTimeMillis;
         const bundle = yield* part.build;
         const installed = yield* part.install(bundle);
-        yield* Console.log(`${id} ${part.label}: installed ${(bundle.length / 1024).toFixed(0)} KB in ${Date.now() - started} ms (${installed})`);
+        const finished = yield* Clock.currentTimeMillis;
+        yield* Console.log(`${id} ${part.label}: installed ${(bundle.length / 1024).toFixed(0)} KB in ${finished - started} ms (${installed})`);
       }).pipe(
         Effect.catchTag("BuildFailed", ({ message }) => Console.error(`${id} ${part.label}: build failed\n${message}`)),
         Effect.catch((error) => Console.error(`${id} ${part.label}: install failed: ${String(error)}`)),
-      ), { discard: true });
+      ), { concurrency: 1, discard: true });
 
     yield* deploy;
     // The SDKs as this project resolves them: the workspaces in the Minekube repo, the installed packages elsewhere.
@@ -198,8 +208,8 @@ export const devCommand = Command.make("dev", {
       const runtime = yield* fs.realPath(path.dirname(Bun.resolveSync("@minekube/runtime/package.json", sdk)));
       for (const source of [path.join(project, part.sources), path.join(sdk, "src"), path.join(runtime, "src")]) sources.add(source);
     }
-    yield* Console.log(`Watching ${[...sources].join(" and ")}. Save a file to reload.`);
-    yield* Stream.mergeAll([...sources].map((source) => fs.watch(source, { recursive: true })), { concurrency: "unbounded" }).pipe(
+    yield* Console.log(`Watching ${Array.join(sources, " and ")}. Save a file to reload.`);
+    yield* Stream.mergeAll(Array.map([...sources], (source) => fs.watch(source, { recursive: true })), { concurrency: "unbounded" }).pipe(
       Stream.debounce(Duration.millis(100)),
       Stream.runForEach(() => deploy),
     );

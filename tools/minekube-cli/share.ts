@@ -1,6 +1,5 @@
-import { BunSocket } from "@effect/platform-bun";
 import * as Snapshot from "@minekube/view/Snapshot";
-import { Config, Console, Effect, Redacted, Schedule, Stream } from "effect";
+import { Config, Console, Effect, Redacted, Schedule, Stream, String } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { HttpApiClient } from "effect/http-api";
 import { Socket } from "effect/socket";
@@ -19,12 +18,12 @@ const share = Effect.fn("share")(function* (name: string, relay: string, key: Re
   let send: (message: string) => Effect.Effect<void, Socket.SocketError> = () => Effect.void;
 
   const publish = Effect.gen(function* () {
-    const socket = yield* Socket.makeWebSocket(`${relay.replace(/^http/, "ws")}/streams/${encodeURIComponent(name)}/publish`, {
+    const socket = yield* Socket.makeWebSocket(`${String.replace(relay, /^http/, "ws")}/streams/${encodeURIComponent(name)}/publish`, {
       headers: { authorization: `Bearer ${Redacted.value(key)}` },
     });
     const writer = yield* socket.writer;
     const reader = yield* socket.reader;
-    const watched = Effect.suspend(() => Effect.forEach(Snapshot.messages(snapshot.lines()), (message) => writer.write(message), { discard: true })).pipe(
+    const watched = Effect.suspend(() => Effect.forEach(Snapshot.messages(snapshot.lines()), (message) => writer.write(message), { concurrency: 1, discard: true })).pipe(
       Effect.andThen(Effect.sync(() => (send = (message) => writer.write(message)))),
       Effect.andThen(Console.log(`${name}: watched`)),
     );
@@ -32,13 +31,13 @@ const share = Effect.fn("share")(function* (name: string, relay: string, key: Re
     yield* Console.log(`Sharing ${name}: ${relay}/watch?stream=${encodeURIComponent(name)}`);
     yield* writer.write("ping").pipe(Effect.repeat(Schedule.spaced("30 seconds")), Effect.forkScoped);
     return yield* reader.pull.pipe(
-      Effect.flatMap((messages) => Effect.forEach(messages, (message) => message === "watched" ? watched : message === "unwatched" ? unwatched : Effect.void, { discard: true })),
+      Effect.flatMap((messages) => Effect.forEach(messages, (message) => message === "watched" ? watched : message === "unwatched" ? unwatched : Effect.void, { concurrency: 1, discard: true })),
       Effect.forever,
     );
   }).pipe(
     Effect.scoped,
     Effect.tapCause(() => Effect.sync(() => (send = () => Effect.void))),
-    Effect.tapError((error) => Console.log(`Relay connection lost (${String(error)}), connecting again`)),
+    Effect.tapError((error) => Console.log(`Relay connection lost (${error.name}: ${error.message}), connecting again`)),
     Effect.retry(Schedule.min([Schedule.exponential("1 second"), Schedule.spaced("30 seconds")])),
   );
   yield* Effect.forkScoped(publish);
@@ -50,7 +49,7 @@ const share = Effect.fn("share")(function* (name: string, relay: string, key: Re
     Stream.runForEach((lines) =>
       Effect.gen(function* () {
         for (const line of lines) snapshot.add(line);
-        yield* Effect.forEach(Snapshot.messages(lines), (message) => send(message).pipe(Effect.ignore), { discard: true });
+        yield* Effect.forEach(Snapshot.messages(lines), (message) => send(message).pipe(Effect.ignore), { concurrency: 1, discard: true });
       })
     ),
   );
@@ -66,6 +65,6 @@ export const shareCommand = Command.make("share", {
 }, ({ name, relay, daemon }) =>
   Effect.gen(function* () {
     const key = yield* Config.Redacted("MINEKUBE_PUBLISH_KEY");
-    yield* share(name, relay.replace(/\/$/, ""), key, daemon);
-  }).pipe(Effect.provide(BunSocket.layerWebSocketConstructor))
+    yield* share(name, String.replace(relay, /\/$/, ""), key, daemon);
+  })
 ).pipe(Command.withDescription("Share a client's world stream on the relay, so a browser anywhere can watch it. Needs MINEKUBE_PUBLISH_KEY, the key the relay was deployed with."));

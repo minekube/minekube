@@ -1,9 +1,9 @@
-import { Data, Deferred, Effect, Schema } from "effect";
+import { Array, Deferred, Effect, Schema } from "effect";
 
-export class StatusFailed extends Data.TaggedError("StatusFailed")<{ readonly message: string }> {}
+export class StatusFailed extends Schema.TaggedError<StatusFailed, { readonly brand: unique symbol }>()("StatusFailed", { message: Schema.String }) {}
 
-const varint = (value: number): Array<number> => {
-  const bytes: Array<number> = [];
+const varint = (value: number): number[] => {
+  const bytes: number[] = [];
   let rest = value >>> 0;
   do {
     let byte = rest & 0x7f;
@@ -25,7 +25,7 @@ const readVarint = (bytes: Uint8Array, offset: number): { value: number; next: n
   return undefined;
 };
 
-const frame = (body: Array<number>) => [...varint(body.length), ...body];
+const frame = (body: number[]) => [...varint(body.length), ...body];
 
 const Status = Schema.fromJsonString(Schema.Struct({ description: Schema.Unknown }));
 
@@ -35,15 +35,14 @@ const plain = (component: unknown): string => {
   if (typeof component !== "object" || component === null) return "";
   const text = "text" in component ? component.text : undefined;
   const extra = "extra" in component ? component.extra : undefined;
-  return (typeof text === "string" ? text : "") + (Array.isArray(extra) ? extra.map(plain).join("") : "");
+  return (typeof text === "string" ? text : "") + (Array.isArray(extra) ? Array.join(Array.map(extra, plain), "") : "");
 };
 
 /** Asks the server for its status, as the multiplayer screen does, and returns the MOTD as plain text. */
-export const motd = (host: string, port: number): Effect.Effect<string, StatusFailed> =>
-  Effect.gen(function* () {
+export const motd = Effect.fn("motd")(function* (host: string, port: number) {
     const result = yield* Deferred.make<string, StatusFailed>();
     const fail = (message: string) => {
-      Deferred.doneUnsafe(result, Effect.fail(new StatusFailed({ message })));
+      Deferred.doneUnsafe(result, Effect.fail(StatusFailed.make({ message })));
     };
     let buffer = new Uint8Array(0);
     const hostBytes = [...new TextEncoder().encode(host)];
@@ -68,16 +67,16 @@ export const motd = (host: string, port: number): Effect.Effect<string, StatusFa
               const size = id === undefined ? undefined : readVarint(buffer, id.next);
               if (size === undefined) return;
               const json = new TextDecoder().decode(buffer.subarray(size.next, size.next + size.value));
-              Deferred.doneUnsafe(result, Schema.decodeEffect(Status)(json).pipe(
-                Effect.map(({ description }) => plain(description)),
-                Effect.mapError((error) => new StatusFailed({ message: String(error) })),
-              ));
+              Deferred.doneUnsafe(result, Schema.decodeEffect(Status)(json).pipe(Effect.mapBoth({
+                onSuccess: ({ description }) => plain(description),
+                onFailure: (error) => StatusFailed.make({ message: String(error) }),
+              })));
             },
             error: (_s, error) => fail(String(error)),
             close: () => fail("status connection closed"),
           },
         }),
-      catch: (error) => new StatusFailed({ message: String(error) }),
+      catch: (error) => StatusFailed.make({ message: String(error) }),
     });
     return yield* Deferred.await(result).pipe(Effect.ensuring(Effect.sync(() => socket.end())));
-  });
+});
