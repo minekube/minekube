@@ -25,7 +25,7 @@ minekube({
 - Joint jemand auf einen schlafenden Server, wartet er im Wartesaal des Relays, bis der Server wach ist. Ein leerer Server schläft nach `sleepAfter`, mit seiner Welt.
 - Ohne weitere Angabe läuft das auf Cloud Games, also auf Kapazität, die wir stellen: kein Cluster, keine Karte, ein kleines Kontingent (Login mit echtem Minecraft-Konto statt Kreditkarte, Limits gegen Missbrauch).
 - `mk dev` startet dieselbe Konfiguration lokal, Server auf Abruf als Prozesse oder in Docker. Lokal funktioniert wie entfernt.
-- Aus Code lassen sich Server steuern, wie eine Binding bei Cloudflare: `Servers.start("bedwars", { labels })`, dann `sessions.route(players, Route.To({ instance }))`. So wird ein Matchmaker zu ein paar Zeilen.
+- Aus Code lassen sich Server steuern, wie eine Binding bei Cloudflare: `Instances.allocate({ template: "bedwars", selector })`, dann `sessions.route(players, Route.To({ instance }))`. So wird ein Matchmaker zu ein paar Zeilen.
 - **Der Funnel:** lokal, dann Cloud Games, dann eigene Kapazität auf Akua (verifiziert, eigenes Cluster) mit einer Zeile (`on: "akua:mein-cluster"`), ohne dass sich Spielcode ändert.
 
 ## Die Ebenen
@@ -38,6 +38,57 @@ minekube({
 | Eingang | Den Spieler halten, während ein Server aufwacht, dann hinschicken | Relay und Wartesaal | wir |
 
 Alchemy ist das Werkzeug für Kapazität (selten, beim Deploy, Plan und Apply), nicht für die Steuerung (bei jedem Join, ereignisgesteuert, viele Abläufe gleichzeitig). So trennt es auch Cloudflare: Wrangler oder Alchemy legen die Container-Klasse an, zur Laufzeit ruft das Durable Object `start()` auf.
+
+## Starten ist eine Entscheidung im Code
+
+Ein Server startet nicht automatisch, weil jemand joint. Das Network entscheidet in Code, wann ein Server startet, und der Join ist nur einer der Anlässe:
+
+```ts
+// network routing code: the question "where does this player go?"
+Join: ({ player }) =>
+  Effect.gen(function* () {
+    if (!(yield* whitelist.has(player))) return Route.Kick("Closed beta")
+    const lobby = yield* Instances.allocate({ template: "lobby", key: "lobby" })  // or not, or only during opening hours, …
+    return Route.Hold.until(lobby.ready, { then: Route.To({ instance: lobby.instance }) })
+  })
+```
+
+`Instances` (`allocate`, `release`, `watch`) ist ein Effect-Service, lokal und deployt mit demselben Code, so wie die Bindings eines Cloudflare Containers. Es ist zugleich die Instanz-API der Minekube API, nur von zwei Seiten gesehen:
+
+- **In der Minekube API** liegen der Lebenszyklus und der Zustand, im Durable Object des Networks. Dort läuft auch der Routing-Code des Networks und ruft `Instances` direkt auf.
+- **Überall sonst** ist `Instances` ein typisierter Client derselben HTTP-API: in einem Bundle mit dem Token seiner Instanz, in einem Worker per Cron, in einem Matchmaker, in `mk`. Wer aufrufen darf, regeln Besitzer und Trust-Regeln des Networks; wie viel, regelt die Kapazität (Kontingente bei Cloud Games, Hardware bei eigener).
+
+**Allocation statt Start.** Wer aufruft, sagt, was er braucht, nicht wie es entsteht; ob der Anbieter eine warme Instanz aus dem Pool gibt, eine schlafende weckt oder kalt startet, entscheidet er:
+
+```ts
+const allocation = yield* Instances.allocate({
+  template: "bedwars",                      // or a full template
+  key: "match-4711",                        // optional: same key = same instance (an SMP and its world), get-or-wake
+  selector: { labels: { map: "castle" } },  // pick among ready or sleeping ones
+  placement: { region: "eu" },
+  native: { kubernetes: { runtimeClassName: "gvisor" } },  // for the provider, typed by its capabilities
+})
+// Pending, then Ready with the instance; Instances.release(instance) when done
+```
+
+- `key` ist Cloudflares `getContainer(name)`: derselbe Name, dieselbe Instanz, ob sie läuft oder schläft. Ohne Key irgendeine passende, für Minispiele.
+- Was ein Anbieter nicht kann, ist ein typisierter Fehler, nie still ignoriert.
+- `release` statt `stop`: ob die Instanz danach schläft, verworfen wird oder warm bleibt, entscheiden Vorlage oder Code.
+- Der Name ist Instance, nicht Container: Ein Container ist nur eine Umsetzung (daneben Prozess, MicroVM, Pod, eingebettet in Paper), und Instanzen gibt es schon (Tokens, `mk instances`, `Route.To({ instance })`). Eine Instanz muss kein Minecraft-Server sein, nur dem Network beitreten.
+
+„Allocate beim Join, schlafen nach Leerlauf“ ist nur die mitgelieferte Standardlösung.
+
+## Wie die Minekube API einen Anbieter erreicht
+
+**Ein Host-Agent, der sich nach außen verbindet, wie der Connector.** In der Kapazität läuft ein kleiner Agent: im Kubernetes-Cluster, auf der Hetzner-VM, auf dem Rechner. Er verbindet sich ausgehend mit der Minekube API, als Mitglied des Networks mit `role=host`, also mit derselben Identität und denselben Trust-Regeln wie jede Instanz. Er bekommt Allocations und Releases, führt sie mit den Mitteln seiner Umgebung aus (Pod, Docker, Prozess, Firecracker, Agones-Allocation) und meldet den Zustand zurück.
+
+- Keine offenen Ports, auch hinter NAT; selbst gehostet genauso.
+- Wir speichern keine Cloud-Zugangsdaten unserer Kunden.
+- Lokal ist das `mk daemon`, der heute schon Clients startet: `mk dev` geht denselben Weg wie die Produktion.
+
+Wo nichts dauerhaft läuft (Fly Machines ohne laufende Maschine), ruft die Minekube API die HTTP-API des Anbieters direkt auf, mit einem eng begrenzten Token des Betreibers. Beide Wege stehen hinter derselben Schnittstelle.
+
+Ein Join auf einen schlafenden Server: Das Relay nimmt den Spieler an; der Routing-Code antwortet `Hold.until` mit einer Allocation; die Minekube API schickt den Befehl an den Host-Agent; die Instanz startet, ihr Connector tritt dem Network bei; die Minekube API meldet „bereit“; der Spieler geht aus dem Wartesaal per `Transfer` hinein.
 
 ## Die Primitive darf nichts einschränken
 
