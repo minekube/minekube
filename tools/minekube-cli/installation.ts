@@ -1,5 +1,4 @@
 import { Clock, Config, Console, Effect, FileSystem, Option, Path, Schema, Stream, String } from "effect";
-import { SecureRandom } from "effect/crypto";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { homedir } from "node:os";
@@ -127,8 +126,6 @@ export const fetchVerified = Effect.fn("fetchVerified")(function* (what: string,
   const path = yield* Path.Path;
   if (yield* fs.exists(file)) return file;
   yield* fs.makeDirectory(path.dirname(file), { recursive: true });
-  const random = yield* SecureRandom.SecureRandom;
-  const partial = `${file}.${yield* random.uuidV4()}.part`;
   const client = (yield* HttpClient.HttpClient).pipe(
     HttpClient.mapRequest(HttpClientRequest.setHeader("User-Agent", "minekube-cli")),
     HttpClient.filterStatusOk,
@@ -136,7 +133,9 @@ export const fetchVerified = Effect.fn("fetchVerified")(function* (what: string,
   const started = yield* Clock.currentTimeMillis;
   yield* Console.log(`Downloading ${what} (${megabytes(size)})`);
   const hasher = new Bun.CryptoHasher("sha256");
+  // Written beside its final place, in a directory of its own that goes when the download ends, however it ends.
   yield* Effect.gen(function* () {
+    const partial = yield* fs.makeTempFileScoped({ directory: path.dirname(file), prefix: ".download-" });
     yield* client.get(url).pipe(
       Effect.flatMap((response) => response.stream.pipe(Stream.tap((chunk) => Effect.sync(() => hasher.update(chunk))), Stream.run(fs.sink(partial)))),
       Effect.mapError((cause) => DownloadFailed.make({ what, reason: `${url}: ${globalThis.String(cause)}` })),
@@ -144,7 +143,7 @@ export const fetchVerified = Effect.fn("fetchVerified")(function* (what: string,
     const actual = hasher.digest("hex");
     if (actual !== sha256) return yield* DownloadFailed.make({ what, reason: `${url} has SHA-256 ${actual}, expected ${sha256}` });
     yield* fs.rename(partial, file);
-  }).pipe(Effect.ensuring(Effect.ignore(fs.remove(partial, { force: true }))));
+  }).pipe(Effect.scoped);
   const took = yield* secondsSince(started);
   yield* Console.log(`Downloaded ${what} in ${took}`);
   return file;
