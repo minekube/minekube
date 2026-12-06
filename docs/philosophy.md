@@ -4,6 +4,21 @@
 
 Minekube ist **die Cloudflare für Minecraft**. Schon die erste Website von Minekube Connect hat das gesagt; mit Connect, Games und Minekube Cloud stimmt es jetzt für den ganzen Stack. Wir ändern, wie Entwickler Minecraft-Netzwerke bauen: Server sind Hosts für Spiele, Netzwerke sind Code, und der Weg von der Idee zum Spiel, das Spieler joinen, ist so kurz wie ein Speichern.
 
+## Nimm, so viel du willst, bring mit, was du willst
+
+Man muss nichts mitbringen, aber man kann alles mitbringen. Die Plattform, so wie wir sie betreiben, ist sofort nutzbar: Server dazunehmen, eigene Spiele entwickeln, Networks, Relays, API und Hub von uns. Auf jeder Ebene kann man stattdessen sein Eigenes nehmen, je nachdem, wie viel Kontrolle, Anpassung oder Bequemlichkeit ein Projekt will:
+
+| Ebene | Von Minekube | Selbst |
+|---|---|---|
+| Spieler und Auffindbarkeit | Das Minekube-Network mit Hub, Freunden und Login | Ein eigenes Network mit eigenem Einstieg |
+| Server | Minekube Cloud (auf Akua, auf unserer Hardware) | Eigene Server, zu Hause, beim Hoster, im eigenen Cluster (Akua auf eigener Hardware) |
+| Spiel- und Proxy-Code | Fertige Bundles und Beispiele | Eigene Bundles mit den SDKs |
+| Backends | Unsere Dienste (Freunde, Partys, Matchmaking) | Ein eigenes Workers-Projekt im eigenen Cloudflare-Konto |
+| Erreichbarkeit | Unsere Relays an vielen Orten | Ein eigenes Relay |
+| Plattform | Unsere API und Registry | Der ganze Stack als Fork, selbst deployt |
+
+Die Ebenen sind unabhängig: Wer eigene Server und eigene Backends nutzt, kann trotzdem unsere Relays und unseren Hub nehmen. Wir hoffen, dass die meisten sich integrieren statt den Stack selbst aufzusetzen, und dass das Minekube-Network so das größte Network mit den meisten Spielern wird; jedes Network, das sich anschließt, bringt Spieler zu allen anderen. Die Möglichkeit, alles selbst zu betreiben, ist aber echt und kein Versprechen auf dem Papier, und genau sie macht das Mitmachen leicht: Niemand ist eingesperrt.
+
 ## Grundsätze
 
 1. **Primitive statt Vorgaben.** Wir garantieren, was allein schwer ist und worauf sich alle verlassen müssen: Erreichbarkeit, Identität, die Grenze eines Networks, geprüfte Fakten. Die Regeln schreibt jedes Network selbst, in Code. Wo wir eine Vorgabe eingebaut haben (wie das Entry-Label), wird sie ein Standardwert, den man ersetzen kann.
