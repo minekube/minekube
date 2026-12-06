@@ -46,6 +46,8 @@ Die User Stories der ersten Version stehen in [docs/minekube-games.md](docs/mine
 
 - **Updates der Plattform** ([docs/projects.md](docs/projects.md#updates-der-plattform)): `mk update` nach dem Vorbild der Akua-CLI (neueste Version über `releases/latest`, SHA-256 aus dem Manifest, `bun add -g`), `/minekube update` für die Runtime auf jedem Setup über `plugins/update/` und einen Neustart, der auf die Holds der Spiele wartet.
 - **Vite+** für Lint und Tests in `vite.config.ts`, sobald `vp lint` die `effecttsgo`-Regeln lädt.
+- **Eigene Backends** ([docs/backends.md](docs/backends.md)): Instanz-Tokens für Bundles, ein Worker als Mitglied eines Networks, `cloudflare()` neben `minekube()` in einer Konfiguration, `examples/friends` (Grundlage für den Hub), Docs-Seite „Backends on Cloudflare“, `examples/matchmaking`.
+- **Philosophie auf der Website** aus [docs/philosophy.md](docs/philosophy.md).
 - **Dev-Instanzen mit Namen** ([docs/projects.md](docs/projects.md#mehrere-dev-instanzen-namen-statt-ports)), direkt nach dem Vite-Plugin: `dev.name` (Standard: Ordnername), portless für die HTTP-Dienste, ein gemeinsames lokales Relay auf 25565 routet `<name>.localhost` nach Handshake-Hostname, keine festen Ports, Tests lesen Adressen von der Instanz.
 - **Routen statt Entry-Label** ([docs/projects.md](docs/projects.md#der-eingang-ein-selektor-statt-eines-festen-labels)): Eingang als Selektor pro Netzwerk, Hostnamen als Routen, `network.routes` in der Konfiguration; später das Routing-Bundle in Effect.
 - **`dev.join` und `registry`** in der Konfiguration: lokal als Standard, ein echtes Netzwerk als Opt-in.
