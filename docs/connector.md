@@ -60,6 +60,8 @@ Cache der Registry: Antworten pro Hostname 1 s gültig, danach im Hintergrund er
 
 **QUIC-Zeiten** gelten für Relay und Connector gleich (`minekube_connector::transport()`): Keep-alive alle 2 s, eine Verbindung ohne Lebenszeichen ist nach 10 s tot (iroh: 5 s und 30 s). Kommt ein Endpunkt unter neuen direkten Adressen zurück, öffnet der Pool für neue Spieler eine neue Verbindung, statt die alte, womöglich tote zu nehmen; wer auf der alten spielt, bleibt dort.
 
+Kein Beitritt bleibt still hängen: Fragen an die Registry geben nach 5 s ohne Antwort auf (`registry::TIMEOUT`, für Verbindung und jedes Lesen), das Relay warnt, wenn eine Instanz einem Spieler 10 s lang nicht antwortet, der Connector, wenn die Plattform es nicht tut (`ANSWER_WARNING`), und das Relay schreibt zu jedem beendeten Beitritt eine Zeile mit Dauer und Bytes.
+
 Ein dummes Relay soll einige zehn MB RAM brauchen. Keine Allokation pro Byte, Puffer pro Stream begrenzt, `mimalloc` nur, wenn eine Messung es rechtfertigt.
 
 ### Connector (`packages/connector`)

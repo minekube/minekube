@@ -40,6 +40,10 @@ pub use directory::{Directory, Instance, InstanceExt, Load, Route};
 /// Player streams one peer (a relay, a proxy) may have open to this instance at once.
 const MAX_PLAYERS_PER_PEER: u32 = 10_000;
 
+/// How long a server may take to first answer a player before the side waiting on it warns: a Minecraft server
+/// answers a login or a ping at once, so a longer silence is a join that hangs.
+pub const ANSWER_WARNING: Duration = Duration::from_secs(10);
+
 /// QUIC settings for every Minekube endpoint (connectors and relays). One stream per player on one
 /// connection per peer: QUIC's default of 100 open streams is too few. A peer that went away without
 /// closing (a crash) is noticed after 10 s of silence instead of 30 s, so players reach its restart
@@ -442,7 +446,9 @@ async fn forward(shared: &Shared, selector: &str, mut stream: tokio::net::TcpStr
         network,
         handshake: Default::default(),
     };
-    let (send, recv) = shared.pool.open(&instance.endpoint_addr()?, &preamble).await?;
+    let (send, recv) = tokio::time::timeout(dial::OPEN_TIMEOUT, shared.pool.open(&instance.endpoint_addr()?, &preamble))
+        .await
+        .with_context(|| format!("opening a stream to {} took longer than {:?}", *instance.id, dial::OPEN_TIMEOUT))??;
     debug!(%selector, instance = %*instance.id, "forwarded stream open");
     let mut remote = tokio::io::join(recv, send);
     stream.set_nodelay(true)?;

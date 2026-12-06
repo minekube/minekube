@@ -13,6 +13,9 @@ use iroh::{
 };
 use tokio::sync::Mutex;
 
+/// How long opening a stream to a peer may take, connecting included, before the caller gives up on it.
+pub const OPEN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// The connection to one peer with the direct addresses it was dialed at, behind its own lock.
 type Slot = Arc<Mutex<Option<(BTreeSet<std::net::SocketAddr>, Connection)>>>;
 

@@ -4,7 +4,7 @@
 use std::{
     path::PathBuf,
     sync::{Arc, OnceLock},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result, bail};
@@ -37,6 +37,11 @@ pub fn tls() -> Arc<rustls::ClientConfig> {
         .clone()
 }
 
+/// How long the registry may take to accept a connection, and then each read of its answer. Players wait on
+/// some of its answers (a route, the peers of a new connection, a backend for a proxy): one that never comes
+/// fails with this, and the caller's warning names it, instead of holding the player for good.
+pub const TIMEOUT: Duration = Duration::from_secs(5);
+
 /// The HTTP client for the registry.
 pub fn http() -> reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
@@ -44,6 +49,8 @@ pub fn http() -> reqwest::Client {
         .get_or_init(|| {
             reqwest::Client::builder()
                 .tls_backend_preconfigured(Arc::unwrap_or_clone(tls()))
+                .connect_timeout(TIMEOUT)
+                .read_timeout(TIMEOUT)
                 .build()
                 .expect("the registry's HTTP client")
         })
@@ -230,5 +237,16 @@ mod tests {
         assert_eq!(hello[5], 0x01, "not a ClientHello");
         drop(stream);
         assert!(asking.await.unwrap().is_err());
+    }
+
+    #[tokio::test]
+    async fn gives_up_on_a_registry_that_never_answers() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1/route", listener.local_addr().unwrap());
+        let asking = tokio::spawn(async move { super::http().get(url).send().await.map(|_| ()) });
+        // Takes the request and says nothing, as a registry that hangs.
+        let (_stream, _) = listener.accept().await.unwrap();
+        let failed = tokio::time::timeout(super::TIMEOUT + Duration::from_secs(2), asking).await;
+        assert!(failed.expect("still waiting on the registry").unwrap().is_err());
     }
 }

@@ -145,7 +145,7 @@ async fn session(shared: Arc<Shared>, kind: Peer, send: SendStream, mut recv: Re
     if !preamble.handshake.is_empty() {
         events.data(id, &preamble.handshake);
     }
-    tokio::spawn(write(id, send, queue, queued, full, events.clone()));
+    tokio::spawn(write(id, preamble.client, send, queue, queued, full, events.clone()));
 
     let reason = loop {
         if resumed.wait_for(|paused| !paused).await.is_err() {
@@ -170,13 +170,22 @@ async fn session(shared: Arc<Shared>, kind: Peer, send: SendStream, mut recv: Re
 
 async fn write(
     id: u64,
+    client: std::net::SocketAddr,
     mut send: SendStream,
     mut queue: mpsc::UnboundedReceiver<Bytes>,
     queued: Arc<AtomicUsize>,
     full: Arc<AtomicBool>,
     events: Arc<dyn crate::Events>,
 ) {
-    while let Some(bytes) = queue.recv().await {
+    // The platform answers a login or a ping at once; a session it stays silent on is a join that hangs on its side.
+    let mut next = match tokio::time::timeout(crate::ANSWER_WARNING, queue.recv()).await {
+        Ok(next) => next,
+        Err(_) => {
+            warn!(id, %client, "the platform has not answered the player within {:?}", crate::ANSWER_WARNING);
+            queue.recv().await
+        }
+    };
+    while let Some(bytes) = next {
         if send.write_all(&bytes).await.is_err() {
             return;
         }
@@ -184,6 +193,7 @@ async fn write(
         if left <= LOW_WATER && full.swap(false, Ordering::AcqRel) {
             events.writable(id);
         }
+        next = queue.recv().await;
     }
     let _ = send.finish();
     // Keep the stream until the peer has everything, so a close right after a write still delivers it.

@@ -11,7 +11,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -25,11 +25,12 @@ use connect_wire::{
 use iroh::{Endpoint, EndpointId, RelayMode, RelayUrl, endpoint::presets};
 use iroh_relay::server::{self as relay_server, RelayUrls};
 use minekube_connector::{
-    dial::Pool,
+    ANSWER_WARNING,
+    dial::{OPEN_TIMEOUT, Pool},
     directory::{self, InstanceExt, Route},
 };
 use tokio::{
-    io::AsyncWriteExt,
+    io::{AsyncRead, AsyncWriteExt, ReadBuf},
     net::{TcpListener, TcpStream},
 };
 use tracing::{debug, info, warn};
@@ -39,8 +40,6 @@ use tracing::{debug, info, warn};
 const ROUTE_FRESH: Duration = Duration::from_secs(1);
 /// How long a route that places nobody is trusted: a restarting instance is back within this long.
 const EMPTY_ROUTE_FRESH: Duration = Duration::from_millis(250);
-/// How long opening a stream to an instance may take before the next one is tried.
-const OPEN_TIMEOUT: Duration = Duration::from_secs(3);
 /// The most hosts the route cache holds. When it is full, routes nobody used for [`ROUTE_IDLE`] and
 /// stale answers that placed nobody make room; a host that still finds none is looked up uncached.
 const MAX_ROUTES: usize = 10_000;
@@ -336,10 +335,38 @@ async fn player(shared: Arc<Shared>, mut stream: TcpStream, client: SocketAddr) 
         match tokio::time::timeout(OPEN_TIMEOUT, shared.pool.open(&addr, &preamble)).await {
             Ok(Ok((send, recv))) => {
                 debug!(%client, host = %handshake.host, instance = %*instance.id, "stream open");
+                let opened = Instant::now();
                 shared.streams.fetch_add(1, Ordering::Relaxed);
-                let mut remote = tokio::io::join(recv, send);
-                let copied = tokio::io::copy_bidirectional(&mut stream, &mut remote).await;
+                let answered = Arc::new(AtomicBool::new(false));
+                let mut remote = tokio::io::join(
+                    Answered {
+                        inner: recv,
+                        answered: answered.clone(),
+                    },
+                    send,
+                );
+                let copying = tokio::io::copy_bidirectional(&mut stream, &mut remote);
+                tokio::pin!(copying);
+                let copied = tokio::select! {
+                    copied = &mut copying => copied,
+                    () = tokio::time::sleep(ANSWER_WARNING) => {
+                        if !answered.load(Ordering::Relaxed) {
+                            warn!(%client, host = %handshake.host, instance = %*instance.id, "the instance has not answered the player within {ANSWER_WARNING:?}");
+                        }
+                        copying.await
+                    }
+                };
                 shared.streams.fetch_sub(1, Ordering::Relaxed);
+                // Every join ends here, also one the instance turns away at once without a word in its own log.
+                if handshake.intent != Intent::Status {
+                    let after = opened.elapsed();
+                    match &copied {
+                        Ok((from_player, to_player)) => {
+                            info!(%client, host = %handshake.host, instance = %*instance.id, from_player, to_player, "a player left after {after:?}")
+                        }
+                        Err(error) => info!(%client, host = %handshake.host, instance = %*instance.id, "a player left after {after:?}: {error}"),
+                    }
+                }
                 copied?;
                 return Ok(());
             }
@@ -355,6 +382,23 @@ async fn player(shared: Arc<Shared>, mut stream: TcpStream, client: SocketAddr) 
         &format!("No server of {} is reachable right now. Try again in a moment.", *route.network),
     )
     .await
+}
+
+/// The instance's side of a player stream, noting when its first bytes come.
+struct Answered<R> {
+    inner: R,
+    answered: Arc<AtomicBool>,
+}
+
+impl<R: AsyncRead + Unpin> AsyncRead for Answered<R> {
+    fn poll_read(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>, buf: &mut ReadBuf<'_>) -> std::task::Poll<std::io::Result<()>> {
+        let before = buf.filled().len();
+        let polled = std::pin::Pin::new(&mut self.inner).poll_read(cx, buf);
+        if buf.filled().len() > before {
+            self.answered.store(true, Ordering::Relaxed);
+        }
+        polled
+    }
 }
 
 /// Answers without an instance: "offline" in the server list, a disconnect message for a join. A player
