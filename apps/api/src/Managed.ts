@@ -9,7 +9,7 @@ import { defaultStartWithin, instanceCeiling, Spec as SpecSchema } from "@mineku
 import type { Assigned, Capabilities, Change, Desired, EnsureRequest, FailReason, Grant, Managed, Observed, Phase, Spec, Wake } from "@minekube/network/Instances";
 import * as LabelSelector from "@minekube/network/LabelSelector";
 import { instanceLabel, type Instance, platformLabel, versionLabel } from "@minekube/network/Registry";
-import { Array, Effect, Order, Record, Schema } from "effect";
+import { Array, Effect, Order, Predicate, Record, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { dual } from "effect/Function";
 import type { Place } from "./Membership.ts";
@@ -58,8 +58,13 @@ export interface Slot {
   readonly observed?: Observed;
   /** Unix ms: when this generation or its last change of `desired` began, from which `startWithin` counts. */
   readonly since: number;
-  /** Unix ms: when it was first `Ready` since `since` (`markReady`). Once it was, it never fails for not joining. */
+  /** Unix ms: when it was first `Ready` since `since` (`shown`). Once it was, it never fails for not joining. */
   readonly readyAt?: number;
+  /**
+   * How the API last showed it, as the network hashes its record (`shown`): when the record would show
+   * otherwise, its phase, member or bundles changed, and the network stamps a new `resourceVersion`.
+   */
+  readonly shown?: number;
 }
 
 /** What is left of a deleted instance once its host saw it gone, so the next one by its name has a later generation. */
@@ -88,22 +93,32 @@ export interface Hosting {
 
 /**
  * A host as the network keeps it (`host:<id>`): the network's grant to it, what it serves once it said so on its
- * socket, and when its socket last closed. Whether a socket is open now is never stored: the network asks the runtime
- * for its sockets, which outlast a restart of the object, where a stored flag would say open after the socket went.
+ * socket, and when its socket last opened and closed. Whether a socket is open now is never stored: the network asks
+ * the runtime for its sockets, which outlast a restart of the object, where a stored flag would say open after the
+ * socket went, and a close the object never heard.
  */
 export interface HostRecord {
   readonly grant: Grant;
   readonly capabilities?: Capabilities;
-  /** Unix ms: when its socket last closed; `phase` says `HostLost` once it stayed closed long enough. */
+  /** Unix ms: when a socket of it last opened. */
+  readonly openedAt?: number;
+  /** Unix ms: when a socket of it last closed. */
   readonly closedAt?: number;
 }
 
-/** How a host is for `phase`, by its record and whether a socket of it is open now (`open`). */
+/**
+ * How a host is for `phase`, by its record and whether a socket of it is open now (`open`). Without one, it is away
+ * from the later of when one last opened and closed: a socket that went while the object was not running closed
+ * no later than that, as far as the network knows.
+ */
 export const hostSeen: {
   (open: boolean, now: number): (record: HostRecord | undefined) => Seen["host"];
   (record: HostRecord | undefined, open: boolean, now: number): Seen["host"];
-} = dual(3, (record: HostRecord | undefined, open: boolean, now: number): Seen["host"] =>
-  open ? { connected: true, since: now } : record?.closedAt === undefined ? undefined : { connected: false, since: record.closedAt });
+} = dual(3, (record: HostRecord | undefined, open: boolean, now: number): Seen["host"] => {
+  if (open) return { connected: true, since: now };
+  const times = Array.filter([record?.openedAt, record?.closedAt], Predicate.isNotUndefined);
+  return Array.isReadonlyArrayNonEmpty(times) ? { connected: false, since: Math.max(...times) } : undefined;
+});
 
 /**
  * The host the network runs new instances on, among the hosts it granted (by id): the first by id. v0 has one host per
@@ -146,8 +161,12 @@ const present = (stored: Stored | undefined): stored is Slot => live(stored) && 
 
 const sameSpec = Schema.toEquivalence(SpecSchema);
 
-const sameLabels = (a: LabelSelector.Labels, b: LabelSelector.Labels) =>
-  Record.keys(a).length === Record.keys(b).length && Array.every(Record.toEntries(a), ([key, value]) => Record.has(b, key) && b[key] === value);
+/** Whether two sets of labels are the same, in any order. */
+export const sameLabels: {
+  (b: LabelSelector.Labels): (a: LabelSelector.Labels) => boolean;
+  (a: LabelSelector.Labels, b: LabelSelector.Labels): boolean;
+} = dual(2, (a: LabelSelector.Labels, b: LabelSelector.Labels): boolean =>
+  Record.keys(a).length === Record.keys(b).length && Array.every(Record.toEntries(a), ([key, value]) => Record.has(b, key) && b[key] === value));
 
 /**
  * The labels a managed instance is selected by, as its member shows them: its own, its name as `minekube.com/instance`,
@@ -614,15 +633,46 @@ export const phase: {
 });
 
 /**
- * The slot once it is `Ready` for the first time since its start, for the network to store, so it never fails for
- * not joining after; `undefined` when nothing changes. The network calls it whenever it derives the phase, as on
- * each report of the member.
+ * Whether the slot must be stored again as the API shows it now (`view`, the network's fingerprint of its record):
+ * it shows otherwise than last time, or it is `Ready` for the first time since its start.
  */
-export const markReady: {
-  (phased: Phased, at: At): (slot: Slot) => Slot | undefined;
-  (slot: Slot, phased: Phased, at: At): Slot | undefined;
-} = dual(3, (slot: Slot, phased: Phased, at: At): Slot | undefined =>
-  phased.phase === "Ready" && slot.readyAt === undefined ? { ...slot, readyAt: at.now, resourceVersion: at.version } : undefined);
+export const unshown: {
+  (phased: Phased, view: number): (slot: Slot) => boolean;
+  (slot: Slot, phased: Phased, view: number): boolean;
+} = dual(3, (slot: Slot, phased: Phased, view: number): boolean => slot.shown !== view || (phased.phase === "Ready" && slot.readyAt === undefined));
+
+/**
+ * The slot as the API shows it now (`view`), for the network to store with a new `resourceVersion`, so a long-poll
+ * hears every change of what `get` and `list` show, as of its phase, its member's load and its bundles; and once it
+ * is `Ready` for the first time since its start, so it never fails for not joining after. `undefined` when nothing
+ * changes. The network calls it whenever it shows a slot.
+ */
+export const shown: {
+  (phased: Phased, view: number, at: At): (slot: Slot) => Slot | undefined;
+  (slot: Slot, phased: Phased, view: number, at: At): Slot | undefined;
+} = dual(4, (slot: Slot, phased: Phased, view: number, at: At): Slot | undefined => {
+  if (!unshown(slot, phased, view)) return undefined;
+  const ready = phased.phase === "Ready" && slot.readyAt === undefined;
+  return { ...slot, shown: view, resourceVersion: at.version, ...(ready ? { readyAt: at.now } : {}) };
+});
+
+/**
+ * When the phase of the slot may change by time alone, as nothing else happens: it fails for not joining
+ * (`NeverJoined`), or its host is lost (`HostLost`). `undefined` when no such time lies ahead. A long-poll looks
+ * again then, as no write wakes it.
+ */
+export const changesAt: {
+  (seen: Seen, now: number): (slot: Slot) => number | undefined;
+  (slot: Slot, seen: Seen, now: number): number | undefined;
+} = dual(3, (slot: Slot, seen: Seen, now: number): number | undefined => {
+  const observed = slot.observed?.generation === slot.generation ? slot.observed : undefined;
+  if (slot.desired !== "Running" || observed?.state === "Failed") return undefined;
+  const times = Array.filter([
+    slot.readyAt === undefined ? slot.since + (slot.spec.startWithin ?? defaultStartWithin) * 1000 + 1 : undefined,
+    seen.host !== undefined && !seen.host.connected ? seen.host.since + hostLostAfter : undefined,
+  ], (time): time is number => time !== undefined && time > now);
+  return Array.isReadonlyArrayNonEmpty(times) ? Math.min(...times) : undefined;
+});
 
 /** The instance as the API shows it, in its phase, with its member. */
 export const view: {

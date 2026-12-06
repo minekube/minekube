@@ -57,6 +57,8 @@ const ROUTE_IDLE: Duration = Duration::from_secs(600);
 pub const MAX_LOOKUPS: usize = 64;
 /// How long a player waits for a turn to look up a host before hearing to try again.
 const LOOKUP_WAIT: Duration = Duration::from_secs(2);
+/// How long a login waits for another login's wake of the same host before hearing to try again.
+const WAKE_WAIT: Duration = Duration::from_secs(10);
 /// How often the relay says how many players left normally: one line for all of them, not one each.
 const SUMMARY: Duration = Duration::from_secs(60);
 
@@ -172,9 +174,9 @@ struct Shared {
     lookups: tokio::sync::Semaphore,
     /// Joins held while an instance starts.
     holds: Arc<Holds>,
-    /// One turn per host to ask the directory to wake an instance: logins that find the host asleep at once wait
-    /// for the one that asks, and take its answer.
-    waking: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// One turn per host to ask the directory to wake an instance, with the last answer and when it came: logins
+    /// that find the host asleep at once wait for the one that asks, and take its answer.
+    waking: Mutex<HashMap<String, Arc<Waking>>>,
 }
 
 /// A DNS label, as network names are.
@@ -234,32 +236,60 @@ impl Shared {
 
     /// The route for `host` for a login that found no instance to go to, on a route that says an instance
     /// would wake (`sleeping`): from the directory, never the cache, asking it to wake that instance. One login
-    /// per host asks at a time; one that waited for it takes the answer it cached, unless that still says
-    /// `sleeping`. The answer replaces the cached route.
+    /// per host asks at a time; one that waited for it takes the answer it got, whatever that says, so logins
+    /// never ask one after another, as when the network may not start more. It waits at most [`WAKE_WAIT`]. The
+    /// answer replaces the cached route.
     async fn wake(self: &Arc<Self>, host: &str) -> Result<Option<Route>> {
         let asked = Instant::now();
-        let turn = self.waking.lock().expect("waking lock").entry(host.to_string()).or_default().clone();
-        let route = {
-            let _waking = turn.lock().await;
-            match self.routes.get(host) {
-                Some((at, route)) if at > asked && route.as_ref().is_none_or(|route| route.sleeping != Some(true)) => route,
-                _ => {
-                    let _turn = tokio::time::timeout(LOOKUP_WAIT, self.lookups.acquire())
-                        .await
-                        .context("too many lookups at once")?
-                        .context("the relay is stopping")?;
-                    let route = self.directory.route(host, true).await?;
-                    self.routes.put(host, route.clone(), Instant::now());
-                    route
-                }
-            }
-        };
-        // The last login done with the host's turn lets it go: only hosts being woken hold one.
-        let mut waking = self.waking.lock().expect("waking lock");
-        if Arc::strong_count(&turn) == 2 {
-            waking.remove(host);
+        let turn = WakeTurn::take(self, host);
+        let mut last = tokio::time::timeout(WAKE_WAIT, turn.waking.last.lock())
+            .await
+            .context("another login's wake did not end in time")?;
+        if let Some((at, route)) = last.as_ref()
+            && *at > asked
+        {
+            return Ok(route.clone());
         }
+        let _lookup = tokio::time::timeout(LOOKUP_WAIT, self.lookups.acquire())
+            .await
+            .context("too many lookups at once")?
+            .context("the relay is stopping")?;
+        let route = self.directory.route(host, true).await?;
+        let now = Instant::now();
+        self.routes.put(host, route.clone(), now);
+        *last = Some((now, route.clone()));
         Ok(route)
+    }
+}
+
+/// A host's turn to wake an instance: the last answer, and when it came.
+#[derive(Default)]
+struct Waking {
+    last: tokio::sync::Mutex<Option<(Instant, Option<Route>)>>,
+}
+
+/// A login's share of the turn to wake a host's instance ([`Shared::wake`]). The last share to go, however its
+/// login ended, takes the host's turn out of the map: only hosts being woken hold one.
+struct WakeTurn<'a> {
+    shared: &'a Shared,
+    host: &'a str,
+    waking: Arc<Waking>,
+}
+
+impl<'a> WakeTurn<'a> {
+    fn take(shared: &'a Shared, host: &'a str) -> Self {
+        let waking = shared.waking.lock().expect("waking lock").entry(host.to_string()).or_default().clone();
+        Self { shared, host, waking }
+    }
+}
+
+impl Drop for WakeTurn<'_> {
+    fn drop(&mut self) {
+        let mut waking = self.shared.waking.lock().expect("waking lock");
+        // This share and the map's: nobody else waits.
+        if Arc::strong_count(&self.waking) == 2 {
+            waking.remove(self.host);
+        }
     }
 }
 

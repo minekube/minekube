@@ -7,7 +7,7 @@
 import { BunServices } from "@effect/platform-bun";
 import { type Spec, ToHost } from "@minekube/network/Instances";
 import { MinekubeApi } from "@minekube/network/MinekubeApi";
-import { proof, proofHeaders, Route } from "@minekube/network/Registry";
+import { FromConnector, proof, proofHeaders, Route } from "@minekube/network/Registry";
 import { describe, expect, test } from "bun:test";
 import * as net from "node:net";
 import { Array, Clock, ConfigProvider, Effect, Fiber, FileSystem, Layer, Option, Order, Path, Random, Redacted, Schedule, Schema, Scope, String } from "effect";
@@ -64,22 +64,38 @@ const instance = (api: string) =>
           Effect.flatMap((response) => Effect.map(response.text, (body) => ({ status: response.status, retryAfter: response.headers["retry-after"], body }))),
           Effect.orDie,
         );
-    /** Its control channel, open until the scope closes, after a `Hello` as Paper 26.3. */
-    const hello = Effect.flatMap(signed, (headers) =>
-      Effect.acquireRelease(
-        Effect.callback<WebSocket>((resume) => {
-          // Bun's WebSocket takes headers; the DOM's type, which wins here, knows only protocols.
-          const options: Bun.WebSocketOptions = { headers };
-          const socket: WebSocket = Reflect.construct(WebSocket, [`${String.replace(/^http/u, "ws")(api)}/v1/connect`, options]);
-          socket.addEventListener("open", () => {
-            socket.send(`{"_tag":"Hello","labels":{},"platform":"paper","version":"26.3","load":{"ready":true,"players":0,"maxPlayers":20},"addrs":[]}`);
-            resume(Effect.succeed(socket));
-          });
-        }),
-        (socket) => Effect.sync(() => socket.close()),
-      ));
-    return { id, client, get, hello };
+    /**
+     * Its control channel, open until the scope closes, after a `Hello` as Paper 26.3 with `labels`: `say` sends it
+     * another message, as a `Hello` with other labels or a `Report` with another load.
+     */
+    const connect = (labels: Record<string, string> = {}) =>
+      Effect.flatMap(signed, (headers) =>
+        Effect.acquireRelease(
+          Effect.callback<WebSocket>((resume) => {
+            // Bun's WebSocket takes headers; the DOM's type, which wins here, knows only protocols.
+            const options: Bun.WebSocketOptions = { headers };
+            const socket: WebSocket = Reflect.construct(WebSocket, [`${String.replace(/^http/u, "ws")(api)}/v1/connect`, options]);
+            socket.addEventListener("open", () => resume(Effect.succeed(socket)));
+          }),
+          (socket) => Effect.sync(() => socket.close()),
+        )).pipe(
+          Effect.map((socket) => ({
+            say: (message: FromConnector) => Effect.flatMap(Effect.orDie(encodeFromConnector(message)), (text) => Effect.sync(() => socket.send(text))),
+          })),
+          Effect.tap((channel) => channel.say(helloOf(labels, true))),
+        );
+    const hello = connect();
+    return { id, client, get, hello, connect };
   });
+
+const encodeFromConnector = Schema.encodeEffect(Schema.fromJsonString(FromConnector));
+
+/** A `Hello` as Paper 26.3 with `labels`, ready to take players or not. */
+const helloOf = (labels: Record<string, string>, ready: boolean): FromConnector =>
+  ({ _tag: "Hello", labels, platform: "paper", version: "26.3", load: { ready, players: 0, maxPlayers: 20 }, addrs: [] });
+
+/** A `Report` with this load. */
+const reportOf = (ready: boolean, players: number): FromConnector => ({ _tag: "Report", load: { ready, players, maxPlayers: 20 }, addrs: [] });
 
 /** What a host's socket heard, and the socket. */
 interface HostSocket {
@@ -298,6 +314,54 @@ describe("managed instances", () => {
       expect(Array.map(hosts, ({ host, grant: granted, connected }) => [host, granted.maxInstances, connected])).toEqual([["host", 2, false]]);
     })), 120_000);
 
+  test("long-polls hear every change of what they show: a phase by time alone, a joined server's load and labels", () =>
+    run(Effect.gen(function* () {
+      const { api, admin, invited, alpha } = yield* setup;
+      yield* admin.grant.grant({ params: { network: alpha, host: "host" }, payload: grant });
+
+      // Nothing joins for it: it fails NeverJoined after startWithin, and a get waiting on it hears so then.
+      const created = yield* admin.instances.ensure({ params: { network: alpha, ref: "late" }, payload: { spec: { ...spec, startWithin: 10 } } });
+      const asked = yield* Clock.currentTimeMillis;
+      const failing = yield* admin.instances.get({ params: { network: alpha, ref: "late" }, query: { after: created.resourceVersion, wait: 25 } });
+      const answered = (yield* Clock.currentTimeMillis) - asked;
+      expect(failing._tag === "Managed" ? [failing.phase, failing.reason, failing.resourceVersion > created.resourceVersion] : []).toEqual(["Failed", "NeverJoined", true]);
+      expect(answered).toBeLessThan(15_000);
+
+      // A server joins by itself, not ready yet: a list watching for a label it does not show yet hears it say it.
+      const hub = yield* instance(api);
+      yield* invited(hub, alpha);
+      const lobby = { matchLabels: { stage: "lobby" } };
+      const quiet = yield* admin.instances.list({ params: { network: alpha }, query: { selector: lobby } });
+      expect(quiet.instances).toEqual([]);
+      const lobbies = yield* Effect.forkChild(admin.instances.list({ params: { network: alpha }, query: { selector: lobby, after: quiet.resourceVersion, wait: 25 } }));
+      yield* Effect.sleep("300 millis");
+      const channel = yield* hub.connect();
+      yield* channel.say(helloOf({ stage: "lobby" }, false));
+      const heard = yield* Fiber.join(lobbies);
+      expect(Array.map(heard.instances, (record) => (record._tag === "Joined" ? [record.member.id, record.member.load.ready] : []))).toEqual([[hub.id, false]]);
+
+      // A get waiting on it hears it become ready, at once.
+      const readying = yield* Effect.forkChild(admin.instances.get({ params: { network: alpha, ref: hub.id }, query: { after: heard.resourceVersion, wait: 25 } }));
+      yield* Effect.sleep("300 millis");
+      const readyAt = yield* Clock.currentTimeMillis;
+      yield* channel.say(reportOf(true, 0));
+      const ready = yield* Fiber.join(readying);
+      expect(ready._tag === "Joined" ? ready.member.load.ready : false).toBe(true);
+      expect((yield* Clock.currentTimeMillis) - readyAt).toBeLessThan(5_000);
+
+      // And a list watching the lobbies hears it leave them when it says another label.
+      const now = yield* admin.instances.list({ params: { network: alpha }, query: { selector: lobby } });
+      const leaving = yield* Effect.forkChild(admin.instances.list({ params: { network: alpha }, query: { selector: lobby, after: now.resourceVersion, wait: 25 } }));
+      yield* Effect.sleep("300 millis");
+      const movedAt = yield* Clock.currentTimeMillis;
+      yield* channel.say(helloOf({ stage: "game" }, true));
+      const left = yield* Fiber.join(leaving);
+      expect([left.instances, (yield* Clock.currentTimeMillis) - movedAt < 5_000]).toEqual([[], true]);
+      // The failed instance shows as it did: nothing stamped it again.
+      const late = yield* admin.instances.get({ params: { network: alpha, ref: "late" }, query: {} });
+      expect(late._tag === "Managed" && failing._tag === "Managed" ? late.resourceVersion : undefined).toBe(failing._tag === "Managed" ? failing.resourceVersion : 0);
+    })), 120_000);
+
   test("a host hears of nothing it was not granted, and its socket closes when the grant goes", () =>
     run(Effect.gen(function* () {
       const { api, admin, hostToken, hostStatus, alpha } = yield* setup;
@@ -353,6 +417,11 @@ describe("managed instances", () => {
       expect([own.network, own.starting]).toEqual([alpha, true]);
       const arena = yield* admin.instances.get({ params: { network: alpha, ref: "arena" }, query: {} });
       expect(arena._tag === "Managed" ? arena.desired : undefined).toBe("Running");
+      // Two run, all the grant lets run: another would not wake, so its route says neither sleeping nor starting.
+      yield* admin.instances.ensure({ params: { network: alpha, ref: "spare" }, payload: { spec, initially: "Stopped" } });
+      const full = yield* route(`spare.${alpha}.localhost`);
+      const fullWake = yield* route(`spare.${alpha}.localhost`, true);
+      expect([full.sleeping, full.starting, fullWake.sleeping, fullWake.starting]).toEqual([undefined, undefined, undefined, undefined]);
       const asked = yield* route(`manual.${alpha}.localhost`, true);
       expect([asked.starting, asked.sleeping]).toEqual([undefined, undefined]);
       const unknown = yield* route(`nothing.${alpha}.localhost`, true);

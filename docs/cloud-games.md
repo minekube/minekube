@@ -132,7 +132,7 @@ yield* instances.set(self.name, { desired: "Stopped" })
 
 Die HTTP-API unter `/v1/networks/<netz>/instances`:
 - `PUT …/:ref`: `ensure`;
-- `GET …/:ref`: mit `after` und `wait` als Long-Poll für `watch`;
+- `GET …/:ref`: mit `after` und `wait` als Long-Poll für `watch`; er antwortet, sobald sich ändert, was die Instanz zeigt: Phase (auch eine, die nur mit der Zeit kommt, wie `NeverJoined`), Last und Bundles ihres Mitglieds, online oder nicht;
 - `GET …`: `list` mit Selektor, als `{ resourceVersion, instances }` mit dem Zähler des Networks; mit `after` und `wait` (höchstens 25 s) ein Long-Poll, der antwortet, sobald sich eine Instanz, die der Selektor trifft, nach `after` ändert oder eine getroffene das Network verlässt;
 - `PATCH …/:ref`: `set`;
 - `DELETE …/:ref`: löschen.
@@ -141,7 +141,7 @@ Wer fragt: eine Instanz des Networks, signiert über ihren Connector (ein Bundle
 
 Für Hosts gibt es den WebSocket `GET /v1/networks/<netz>/host` (erst `Capabilities` vom Host, dann `Snapshot` und `Changed` von der API), `POST …/:ref/enrollments` und `POST /v1/networks/<netz>/observations`, für Admins die Freigaben unter `/v1/networks/<netz>/hosts/<host>` und ihre Liste unter `GET /v1/networks/<netz>/hosts` (mit `connected`). Ein Host weist sich mit einem Token aus, das ein Operator mit der Rolle `host` abdeckt; sein Subject ist die Host-ID.
 
-Eine verwaltete Instanz ist auch unter ihrem eigenen Hostnamen erreichbar, `<name>.<netz>.<domain>`. Findet ein Login keine Instanz, fragt das Relay die Route einmal am Cache vorbei mit `wake=true`: Eine schlafende Instanz mit `wake: "onRoute"`, die die Route trifft, wacht, und die Route sagt `starting`, bis sie `Ready` ist. Eine Route ohne `wake` sagt `sleeping`, wenn sie eine solche Instanz wecken würde; nur dann fragt das Relay mit `wake`. Mitglieder verwalteter Instanzen erscheinen in einer Route und in `select` erst, wenn ihre Instanz `Ready` ist.
+Eine verwaltete Instanz ist auch unter ihrem eigenen Hostnamen erreichbar, `<name>.<netz>.<domain>`. Findet ein Login keine Instanz, fragt das Relay die Route einmal am Cache vorbei mit `wake=true`: Eine schlafende Instanz mit `wake: "onRoute"`, die die Route trifft, wacht, und die Route sagt `starting`, bis sie `Ready` ist. Eine Route ohne `wake` sagt `sleeping`, wenn sie eine solche Instanz wecken würde und die Freigabe das Wecken zuließe (Host, laufende Instanzen, Speicher); nur dann fragt das Relay mit `wake`. Mitglieder verwalteter Instanzen erscheinen in einer Route und in `select` erst, wenn ihre Instanz `Ready` ist.
 
 `Instances` ist ein Effect-Service mit genau einer Implementierung, dem HTTP-Client. Was sich unterscheidet, ist nur, wer sich ausweist:
 - in einem Bundle die Instanz über ihren Connector;

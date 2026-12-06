@@ -742,6 +742,30 @@ async fn a_login_asks_to_wake_only_a_route_that_says_sleeping_and_one_at_a_time(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn logins_at_once_take_one_wake_that_starts_nothing_and_never_ask_one_after_another() {
+    let mut setup = setup("wake-refused").await;
+    let relay = setup.relay.as_ref().unwrap().listen;
+    // The route says one would wake, but asked to, nothing starts, as when the network may not run more by then.
+    stopped(&setup, true);
+    setup.waking.asleep.store(false, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let start = Instant::now();
+    let players: Vec<_> = (0..5).map(|_| tokio::spawn(join_held(relay, login_start("Alex")))).collect();
+    for player in players {
+        let (refused, _, _) = tokio::time::timeout(Duration::from_secs(5), player).await.expect("answered in time").unwrap();
+        assert_eq!(refused.id, 0, "a login was not refused");
+    }
+    // One wake of 300 ms for all of them, not one after another.
+    assert_eq!(setup.waking.wakes.load(Ordering::SeqCst), 1);
+    assert!(
+        start.elapsed() < Duration::from_millis(1_000),
+        "logins waited one after another: {:?}",
+        start.elapsed()
+    );
+    setup.relay.take().unwrap().stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn holds_so_many_joins_for_so_long() {
     let setup = setup_with(
         "hold-limits",

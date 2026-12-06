@@ -276,7 +276,11 @@ export class InstancesApi extends HttpApiGroup.make("instances")
     success: Managed,
     error: [Conflict, OverQuota, NoHost, Unsupported, Forbidden],
   }))
-  /** Long-poll: with `after`, answers once `resourceVersion` > `after`, or after `wait` seconds (at most 25). */
+  /**
+   * Long-poll: with `after`, answers once what the instance shows changed past it (a managed one's `resourceVersion`
+   * grows with its phase, its member's load and bundles; a joined one by the list's `resourceVersion`), or after
+   * `wait` seconds (at most 25).
+   */
   .add(HttpApiEndpoint.get("get", "/v1/networks/:network/instances/:ref", {
     params: at,
     query: poll,

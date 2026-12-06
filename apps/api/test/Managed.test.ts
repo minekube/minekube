@@ -329,7 +329,7 @@ describe("enrollment", () => {
   });
 
   test("a re-key starts the instance over: not Ready with the new key yet, and startWithin from now", () => {
-    const ready = Managed.markReady(bound(created("round", { spec }, 1_000)), { phase: "Ready" }, at(2_000));
+    const ready = Managed.shown(bound(created("round", { spec }, 1_000)), { phase: "Ready" }, 1, at(2_000));
     if (ready === undefined) throw new Error("not marked ready");
     const later = 1_000 + 10 * 60_000;
     const rekeyed = Managed.enroll(ready, 1, host, "d1", at(later, 50));
@@ -523,12 +523,15 @@ describe("phase", () => {
 
   test("never NeverJoined once this start was Ready: a restart is Starting, new bundles Joined", () => {
     const up = observed(running, "Running");
-    const ready = Managed.markReady(up, Managed.phase(up, seen({ member: member() }), 2_000), at(2_000, 20));
+    const ready = Managed.shown(up, Managed.phase(up, seen({ member: member() }), 2_000), 1, at(2_000, 20));
     if (ready === undefined) throw new Error("not marked ready");
     expect([ready.readyAt, ready.resourceVersion]).toEqual([2_000, 20]);
-    // Marked once.
-    expect(Managed.markReady(ready, { phase: "Ready" }, at(3_000))).toBeUndefined();
-    expect(Managed.markReady(up, { phase: "Joined" }, at(3_000))).toBeUndefined();
+    // Marked once; shown again only when it shows otherwise, with a new resourceVersion but its first readyAt.
+    expect(Managed.shown(ready, { phase: "Ready" }, 1, at(3_000))).toBeUndefined();
+    const joined = Managed.shown({ ...up, shown: 2 }, { phase: "Joined" }, 2, at(3_000));
+    expect(joined).toBeUndefined();
+    const players = Managed.shown(ready, { phase: "Ready" }, 3, at(3_000, 30));
+    expect(players === undefined ? [] : [players.readyAt, players.resourceVersion, players.shown]).toEqual([2_000, 30, 3]);
     const late = 1_000 + 10 * 60_000;
     // Offline for a moment, long after its start.
     expect(Managed.phase(ready, seen({ member: member({ online: false }) }), late)).toEqual({ phase: "Starting" });
@@ -677,12 +680,33 @@ describe("hostingOf", () => {
 });
 
 describe("hostSeen", () => {
-  test("a host is connected while a socket of it is open, whatever its record says, and lost from when it last closed", () => {
-    expect(Managed.hostSeen({ grant, closedAt: 1_000 }, true, 5_000)).toEqual({ connected: true, since: 5_000 });
-    expect(Managed.hostSeen({ grant, closedAt: 1_000 }, false, 5_000)).toEqual({ connected: false, since: 1_000 });
+  test("a host is connected while a socket of it is open, whatever its record says, and away from when one last opened or closed", () => {
+    expect(Managed.hostSeen({ grant, openedAt: 500, closedAt: 1_000 }, true, 5_000)).toEqual({ connected: true, since: 5_000 });
+    expect(Managed.hostSeen({ grant, openedAt: 500, closedAt: 1_000 }, false, 5_000)).toEqual({ connected: false, since: 1_000 });
+    // Its socket went while the object was not running, so it never heard the close: away from the open.
+    expect(Managed.hostSeen({ grant, openedAt: 2_000, closedAt: 1_000 }, false, 5_000)).toEqual({ connected: false, since: 2_000 });
+    expect(Managed.hostSeen({ grant, openedAt: 2_000 }, false, 5_000)).toEqual({ connected: false, since: 2_000 });
     // Never connected, or not granted: nothing to say, so nothing is lost for it.
     expect(Managed.hostSeen({ grant }, false, 5_000)).toBeUndefined();
     expect(Managed.hostSeen(undefined, false, 5_000)).toBeUndefined();
+  });
+});
+
+describe("changesAt", () => {
+  test("says when the phase changes by time alone: NeverJoined, HostLost, and nothing for an instance that is not starting", () => {
+    const fresh = created("main", { spec }, 1_000);
+    const unseen = { member: undefined, bundles: undefined, desired: [], host: undefined };
+    const neverJoined = 1_000 + 300 * 1000 + 1;
+    expect(Managed.changesAt(fresh, unseen, 2_000)).toBe(neverJoined);
+    expect(Managed.phase(fresh, unseen, neverJoined - 1).phase).toBe("Pending");
+    expect(Managed.phase(fresh, unseen, neverJoined)).toEqual({ phase: "Failed", reason: "NeverJoined" });
+    // Its host went away at 1 500: lost sooner than it would fail.
+    const away = { ...unseen, host: { connected: false, since: 1_500 } };
+    const lost = Managed.changesAt(fresh, away, 2_000);
+    expect(lost !== undefined && lost < neverJoined && Managed.phase(fresh, away, lost).reason === "HostLost").toBe(true);
+    expect(Managed.changesAt({ ...fresh, readyAt: 1_500 }, unseen, 2_000)).toBeUndefined();
+    expect(Managed.changesAt(fresh, unseen, neverJoined)).toBeUndefined();
+    expect(Managed.changesAt(created("idle", { spec, initially: "Stopped" }), unseen, 2_000)).toBeUndefined();
   });
 });
 
