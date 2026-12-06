@@ -151,6 +151,7 @@ const games = [
       {label: 'Game structure', link: '/games/write/game-structure'},
       {label: 'Games as Effect components', link: '/games/write/effect-model'},
       {label: 'Paper from TypeScript', link: '/games/write/paper-api'},
+      {label: 'Games on Minestom', link: '/games/write/minestom', badge: preview},
       {label: 'Proxy bundles', link: '/games/write/proxy-bundles'},
     ],
   },

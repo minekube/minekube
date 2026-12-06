@@ -46,5 +46,6 @@ Your game is TypeScript and Effect UI that runs inside a Paper server. The Minek
 - [references/testing.md](references/testing.md): Stories, `explore`, recordings and replays, devtools and MCP.
 - [references/dev-loop.md](references/dev-loop.md): the commands, the server log, and what each runtime message means.
 - [references/proxy-bundles.md](references/proxy-bundles.md): proxy bundles: the dev network (`mk server --network`) and its ports, how a save swaps the bundle, `Velocity.command`, `Velocity.event` and its `result`, threads.
+- [references/minestom.md](references/minestom.md): games on Minestom: the project, worlds as the game's own Instances, the SDK, threads, collections and constants, running it.
 - [references/deploy.md](references/deploy.md): `vite.config.ts`, `mk build`, and deploying to a network: `mk deploy`, versions, deployments, rollback, against the local Minekube API first.
 - [references/production.md](references/production.md): running the game on a real server: an Akua cluster, the `akua-paper-server/` Package as the starting point, making it yours, and where the game's bundle goes.

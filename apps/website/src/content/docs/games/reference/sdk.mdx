@@ -1,12 +1,12 @@
 ---
 title: SDK packages
 type: reference
-description: The Minekube SDK packages, one per platform - @minekube/paper for Paper, @minekube/velocity for Velocity, @minekube/client for test players, @minekube/runtime under them, and @minekube/network for the Minekube API - with every entry point and what it exports.
+description: The Minekube SDK packages, one per platform - @minekube/paper for Paper, @minekube/minestom for Minestom, @minekube/velocity for Velocity, @minekube/client for test players, @minekube/runtime under them, and @minekube/network for the Minekube API - with every entry point and what it exports.
 ---
 
 The SDKs are TypeScript packages on [Effect](https://effect.website) 4. Components, Commands and Stories come from Effect itself, `effect/ui` and `effect/ui/testing`. The Minekube packages add the platform: one package per platform, named after it, with the platform's own API as a typed service and the glue that mounts a component into it. There is no layer across platforms: what makes rules portable is code that imports no platform, such as `logic` components, Schemas and Commands.
 
-The release ships `@minekube/runtime`, `@minekube/paper`, `@minekube/velocity` and `@minekube/network` as packages. `@minekube/client` is in the repository and not in the release yet.
+The release ships `@minekube/runtime`, `@minekube/paper`, `@minekube/minestom`, `@minekube/velocity` and `@minekube/network` as packages. `@minekube/client` is in the repository and not in the release yet.
 
 ## @minekube/paper
 
@@ -29,6 +29,25 @@ Games on Paper. Import in `src/game.ts` and the files it uses.
 | `@minekube/paper/testing` | `decodeRecording(text)` | Decodes a recording file into its entries, for replay in `bun test`. |
 
 The Paper API's types come from `@minekube/paper-types`, which the CLI generates. Its `schemas` entry point holds the Schemas for Java values in messages.
+
+## @minekube/minestom
+
+Games on Minestom. Import in `minestom/game.ts` and the files it uses; see [Games on Minestom](/games/write/minestom).
+
+| Entry point | Export | What |
+| --- | --- | --- |
+| `@minekube/minestom` | `Minestom.make(program)` | Defines the game's bundle, run once per revision on the runtime's thread. |
+| | `Minestom.mount`, `Minestom.component`, `Minestom.vocabulary` | Mount a component into the server and record its session. |
+| | `Minestom.on(eventClass, handler)` | Handles a Minestom event while the scope is open, on the runtime's thread inside Minestom's dispatch. |
+| | `Minestom.event(eventClass, toMessage, options?)` | A Subscription that turns a Minestom event into a component message. `options` adds `cancel` and `key`. |
+| | `Minestom.command(name, toMessage, options?)` | A Subscription that registers the command `/<name>` and turns each run into a message. |
+| | `Minestom.register(command)` | Registers any Minestom `Command` while the scope is open. |
+| | `Minestom.future(value)` | A Java `CompletableFuture` as an Effect. |
+| | `MinestomServer` | The service with `process` (Minestom's `ServerProcess`) and `host`. |
+| | `fromJava`, `toJava`, `Jvm`, `Instance` | As in `@minekube/paper`. |
+| `@minekube/minestom/prelude`, `/testing` | | As in `@minekube/paper`. |
+
+Minestom's types come from `@minekube/minestom-types`, which the CLI generates.
 
 ## @minekube/velocity
 

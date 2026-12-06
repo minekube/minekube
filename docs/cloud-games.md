@@ -238,6 +238,8 @@ Welten sind Minestoms eigene `Instance`s, gesteuert vom Code des Spiels; wie vie
 
 ## Reihenfolge
 
+Minestom als Plattform ist erledigt (6. Dezember): Runtime, Typen, `mk server`, `mk dev`, Image. Offen: Minecraft 26.3 (Minestom spricht noch 26.2) und `mk deploy` mit Minestom Ende zu Ende.
+
 Jeder Schritt ist einzeln mergebar und getestet.
 - **[2D]:** neue Methoden der Durable Objects, also zwei Deploys.
 - **[R]:** Identität, Relay oder Produktions-Infrastruktur, mit unabhängigem Review.
