@@ -10,7 +10,7 @@ export const replay = {
   /** Who placed each block in that session, in order: Sam's 12 and your 4. */
   placed: ['sam', 'sam', 'alex', 'sam', 'sam', 'sam', 'alex', 'sam', 'sam', 'sam', 'alex', 'sam', 'sam', 'sam', 'sam', 'alex'],
   /** The start of each player's offline id, as the Model keys them (the same ids as the template's tests). */
-  ids: {sam: '77bfcc1c', alex: 'b2fd8387'},
+  ids: {sam: '77bfcc1c', alex: '36532b5e'},
   /** The first entries: SessionStarted, Mounted, SubscriptionStarted; then three per block (Update, the Command's start and end). */
   firstUpdate: 4,
   perBlock: 3,

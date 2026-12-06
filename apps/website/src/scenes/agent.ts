@@ -7,8 +7,8 @@ export const agent = {
   /** The tool calls, each with the one line the agent shows of its result. */
   calls: [
     {id: 'sessions', tool: 'list_sessions', args: '', result: '2 sessions: Round a41f09c2, ended 14:02:51 · Round 5d2e7b18, live'},
-    {id: 'state', tool: 'get_state', args: 'a41f09c2 #51', result: 'scores: { "77bfcc1c…": 12, "b2fd8387…": 4 }'},
-    {id: 'entries', tool: 'list_entries', args: '5d2e7b18', result: '#2 Mounted scores: {} · #4 Update PlacedBlock (b2fd8387…) · #5 CommandStarted round/ShowScore'},
+    {id: 'state', tool: 'get_state', args: 'a41f09c2 #51', result: 'scores: { "77bfcc1c…": 12, "36532b5e…": 4 }'},
+    {id: 'entries', tool: 'list_entries', args: '5d2e7b18', result: '#2 Mounted scores: {} · #4 Update PlacedBlock (36532b5e…) · #5 CommandStarted round/ShowScore'},
   ],
   answer:
     "Not a bug. Saving made a new revision, 5d2e7b18, and a new revision starts with a fresh Model from init, so every score began at 0. The world kept its blocks. Sam's 12 points (player 77bfcc1c…) are in the last state of the previous session, a41f09c2.",
@@ -25,7 +25,7 @@ export const agent = {
     {seq: 51, kind: 'CommandEnded', what: 'round/ShowScore'},
     {seq: 52, kind: 'Unmounted', what: '/Minekube/Round[0]'},
   ],
-  oldModel: ['scores: {', '  "77bfcc1c…": 12,', '  "b2fd8387…": 4', '}'],
+  oldModel: ['scores: {', '  "77bfcc1c…": 12,', '  "36532b5e…": 4', '}'],
   now: [
     {seq: 2, kind: 'Mounted', what: '/Minekube/Round[0]'},
     {seq: 3, kind: 'SubscriptionStarted', what: 'BlockPlaceEvent'},
@@ -35,7 +35,7 @@ export const agent = {
   ],
   nowModel: ['scores: {}'],
   /** The live session's Model at its newest entry, before the agent looks: your one point since the save. */
-  latestModel: ['scores: {', '  "b2fd8387…": 1', '}'],
+  latestModel: ['scores: {', '  "36532b5e…": 1', '}'],
 } as const
 
 /** What the scene shows, in words: for screen readers, and for the page's Markdown twin. */
