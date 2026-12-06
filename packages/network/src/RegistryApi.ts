@@ -37,6 +37,7 @@ import {
   RefreshRequest,
   Revision,
   Revisions,
+  RollbackRequest,
   Route,
   Session,
   SessionRequest,
@@ -194,10 +195,12 @@ export class AdminApi extends HttpApiGroup.make("admin")
     success: HttpApiSchema.NoContent,
     error: [NotFoundText, ForbiddenText],
   }))
-  /** Assigns new bundles, or an earlier revision, to a selector of the network (`mk publish`). */
+  /** Stores new bundles as a revision, and assigns them or an earlier revision to a selector of the network (`mk deploy`). */
   .add(HttpApiEndpoint.post("publish", "/v1/revisions", { payload: PublishRequest, success: Revision, error: [BadRequestText, NotFoundText, ForbiddenText] }))
   .add(HttpApiEndpoint.get("revisions", "/v1/revisions", { query: network, success: Revisions, error: ForbiddenText }))
-  /** Ends a selector's assignment (`mk unpublish`): the instances it picked keep what other assignments give them. */
+  /** Points a selector back at the revision it ran before, or the one named (`mk rollback`). */
+  .add(HttpApiEndpoint.post("rollback", "/v1/rollbacks", { payload: RollbackRequest, success: Revision, error: [BadRequestText, NotFoundText, ForbiddenText] }))
+  /** Ends a selector's assignment (`mk undeploy`): the instances it picked keep what other assignments give them. */
   .add(HttpApiEndpoint.delete("unpublish", "/v1/revisions", {
     // The selector as it was published; empty for every instance.
     query: { ...network, selector: Schema.String },

@@ -66,7 +66,7 @@ export const BundleBucket = Cloudflare.R2.Bucket("Bundles");
 /** Where a bundle of `network` with `digest` lies in `BundleBucket`. */
 const bundleKey = (network: string, digest: string) => `networks/${network}/bundles/${digest}`;
 
-/** The largest bundle `mk publish` uploads. */
+/** The largest bundle `mk deploy` uploads. */
 const maxBundleBytes = 25 * 1024 * 1024;
 
 /** How long a claim code is good for; a new one follows. */
@@ -702,10 +702,12 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
     // Locally on a fixed port for `mk`, the relay and connectors, without a domain and workers.dev.
     // `infra/network.run.ts` deploys it at registry.<domain> per stage.
     const domain = yield* Config.option(Config.String("MINEKUBE_REGISTRY_DOMAIN"));
+    // Another port for a second registry on one machine: `mk registry --port`.
+    const port = yield* Config.Int("MINEKUBE_REGISTRY_PORT").pipe(Config.withDefault(4776));
     return {
       main: import.meta.url,
       workersDev: false,
-      dev: { port: 4776, strictPort: true },
+      dev: { port, strictPort: true },
       // Deployed, it answers relays, instances and everyone on the internet; the account makes Workers private
       // to the team by default, so Access lets everyone through here. The registry checks every caller itself.
       ...(Option.isSome(domain)
@@ -874,8 +876,8 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
       manager._tag === "Admin" ? networks.getByName(network).use() : Effect.void;
 
     /** Stores new bundles of `network` (each once) and returns their revision, not yet assigned. */
-    const upload = Effect.fn(function* (network: string, sources: ReadonlyArray<BundleSource>, by: string) {
-      if (sources.length === 0) return yield* BadRequest.make({ reason: "No bundles to publish" });
+    const upload = Effect.fn(function* (network: string, sources: ReadonlyArray<BundleSource>, by: string, description: Pick<Revision, "message" | "tag">) {
+      if (sources.length === 0) return yield* BadRequest.make({ reason: "No bundles to upload" });
       const names = new Set(Array.map(sources, ({ name, platform }) => `${platform} ${name}`));
       if (names.size !== sources.length) return yield* BadRequest.make({ reason: "Two bundles of one platform have the same name" });
       const stored = yield* Effect.forEach(sources, ({ name, platform, source }) =>
@@ -889,8 +891,30 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
         }), { concurrency: 1 });
       const id = yield* Revisions.id(stored);
       const now = yield* Clock.currentTimeMillis;
-      return { id, bundles: Revisions.sorted(stored), createdAt: now, by } satisfies Revision;
+      return { id, bundles: Revisions.sorted(stored), createdAt: now, by, ...description } satisfies Revision;
     }, withWebCrypto);
+
+    /** A selector as the network keeps it: parsed and written back, so equal selectors are one key. */
+    const normalized = (selector: string) =>
+      Schema.decodeEffect(LabelSelector.FromString)(selector).pipe(
+        Effect.mapBoth({ onSuccess: LabelSelector.format, onFailure: (error) => BadRequest.make({ reason: `Invalid selector: ${error.message}` }) }),
+      );
+
+    /** The revision of `network` that `ref` names: its whole id, or the start of one of the latest revisions' ids. */
+    const resolveRevision = Effect.fn(function* (network: string, ref: string) {
+      const stub = networks.getByName(network);
+      if (ref.length === 64) {
+        const revision = yield* stub.revision(ref);
+        if (revision === undefined) return yield* NotFound.make({ reason: `${network} has no revision ${ref}` });
+        return revision;
+      }
+      const { revisions } = yield* stub.revisions();
+      const matching = Array.filter(revisions, (revision) => String.startsWith(revision.id, ref));
+      const [only, ...others] = matching;
+      if (only === undefined) return yield* NotFound.make({ reason: `${network} has no recent revision ${ref}; name an older one by its whole id` });
+      if (others.length > 0) return yield* BadRequest.make({ reason: `More than one revision of ${network} starts with ${ref}; name more of it` });
+      return only;
+    });
 
     const admin = HttpApiBuilder.group(RegistryApi, "admin", (handlers) =>
       handlers
@@ -906,7 +930,7 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
         .handle("admit", ({ payload }) =>
           Effect.gen(function* () {
             const manager = yield* manage(payload.network);
-            // A network's owner runs code on its servers (`mk publish`), so a server joins only by showing something
+            // A network's owner runs code on its servers (`mk deploy`), so a server joins only by showing something
             // only its operator has: the code it logs (`claim`), an invite, or a token a trust rule covers. A key
             // alone is public, so only admins put one into a network.
             if (manager._tag === "Owner") {
@@ -932,19 +956,35 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
           Effect.gen(function* () {
             const manager = yield* manage(payload.network);
             const by = manager._tag === "Admin" ? "admin" : manager.player.name;
-            const selector = yield* Schema.decodeEffect(LabelSelector.FromString)(payload.selector).pipe(
-              Effect.mapError((error) => BadRequest.make({ reason: `Invalid selector: ${error.message}` })),
-            );
+            const selector = payload.selector === undefined ? undefined : yield* normalized(payload.selector);
             const network = networks.getByName(payload.network);
-            const revision = yield* (payload.revision === undefined
-              ? upload(payload.network, payload.bundles ?? [], by)
-              : network.revision(payload.revision).pipe(
-                Effect.filterOrFail(
-                  (revision): revision is Revision => revision !== undefined,
-                  () => NotFound.make({ reason: `${payload.network} has no revision ${payload.revision}` }),
-                ),
-              ));
-            return yield* network.publish(revision, LabelSelector.format(selector), by);
+            if (payload.revision !== undefined) {
+              if (selector === undefined) return yield* BadRequest.make({ reason: `Name the selector to assign revision ${payload.revision} to` });
+              const revision = yield* resolveRevision(payload.network, payload.revision);
+              return yield* network.publish(revision, selector, by);
+            }
+            const description = { ...(payload.message === undefined ? {} : { message: payload.message }), ...(payload.tag === undefined ? {} : { tag: payload.tag }) };
+            const revision = yield* upload(payload.network, payload.bundles ?? [], by, description);
+            // Stored without an assignment by a method the Network got in the deploy before this one.
+            return selector === undefined ? yield* network.store(revision) : yield* network.publish(revision, selector, by);
+          }))
+        .handle("rollback", ({ payload }) =>
+          Effect.gen(function* () {
+            const manager = yield* manage(payload.network);
+            const by = manager._tag === "Admin" ? "admin" : manager.player.name;
+            const selector = yield* normalized(payload.selector);
+            const network = networks.getByName(payload.network);
+            if (payload.revision !== undefined) {
+              const named = yield* resolveRevision(payload.network, payload.revision);
+              return yield* network.publish(named, selector, by);
+            }
+            const { assignments } = yield* network.revisions();
+            const current = Array.findFirst(assignments, (assignment) => assignment.selector === selector);
+            if (Option.isNone(current)) return yield* NotFound.make({ reason: `${payload.network} assigns nothing to that selector, so there is nothing to roll back` });
+            const { previous, revision: running } = current.value;
+            if (previous === undefined) return yield* NotFound.make({ reason: `That selector ran no revision before ${String.slice(running, 0, 12)}; name one` });
+            const before = yield* resolveRevision(payload.network, previous);
+            return yield* network.publish(before, selector, by);
           }))
         .handle("invite", ({ payload }) =>
           Effect.gen(function* () {
@@ -963,10 +1003,8 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
         .handle("unpublish", ({ query }) =>
           Effect.gen(function* () {
             yield* manage(query.network);
-            const selector = yield* Schema.decodeEffect(LabelSelector.FromString)(query.selector).pipe(
-              Effect.mapError((error) => BadRequest.make({ reason: `Invalid selector: ${error.message}` })),
-            );
-            const ended = yield* networks.getByName(query.network).unpublish(LabelSelector.format(selector));
+            const selector = yield* normalized(query.selector);
+            const ended = yield* networks.getByName(query.network).unpublish(selector);
             if (ended === undefined) return yield* NotFound.make({ reason: `${query.network} assigns nothing to that selector` });
             return ended;
           }))

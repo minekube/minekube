@@ -316,17 +316,37 @@ export const VersionMessage = Schema.String.check(Schema.isMaxLength(100)).annot
 export const VersionTag = Schema.String.check(Schema.isMaxLength(25)).annotate({ identifier: "VersionTag" });
 
 /**
- * `POST /v1/revisions`: new bundles, or an earlier revision again (rolling back), for the instances of `network` the
- * selector picks. The selector's previous revision gives way; other selectors keep theirs.
+ * `POST /v1/revisions`: new bundles (`mk deploy`, `mk versions upload`), or an earlier revision again (`mk versions
+ * deploy`, `mk rollback`). With a selector, the instances of `network` it picks run the revision from then on, in
+ * place of the selector's previous one; other selectors keep theirs. Without one, new bundles are only stored, to
+ * assign later.
  */
+/** A revision by its id, or the id's start as `mk` prints it (12 characters or more), among the latest revisions. */
+export const RevisionRef = Schema.String.check(Schema.isPattern(/^[0-9a-f]{12,64}$/u)).annotate({ identifier: "RevisionRef" });
+
 export const PublishRequest = Schema.Struct({
   network: NetworkName,
-  /** A label selector; empty for every instance. */
-  selector: Schema.String,
+  /** A label selector; empty for every instance. Without it, nothing is assigned. */
+  selector: Schema.optionalKey(Schema.String),
   bundles: Schema.optionalKey(Schema.Array(BundleSource)),
-  revision: Schema.optionalKey(BundleDigest),
+  revision: Schema.optionalKey(RevisionRef),
+  /** Describes new bundles; a revision uploaded before keeps its own. */
+  message: Schema.optionalKey(VersionMessage),
+  tag: Schema.optionalKey(VersionTag),
 }).annotate({ identifier: "PublishRequest" });
 export type PublishRequest = typeof PublishRequest.Type;
+
+/**
+ * Points a selector back at an earlier revision (`mk rollback`): the one it ran before (its assignment's `previous`),
+ * or the one named. Rolling back twice goes forward again.
+ */
+export const RollbackRequest = Schema.Struct({
+  network: NetworkName,
+  /** The selector as it was published; empty for every instance. */
+  selector: Schema.String,
+  revision: Schema.optionalKey(RevisionRef),
+}).annotate({ identifier: "RollbackRequest" });
+export type RollbackRequest = typeof RollbackRequest.Type;
 
 /** Immutable bundles, addressed by the digest of their list. */
 export const Revision = Schema.Struct({
