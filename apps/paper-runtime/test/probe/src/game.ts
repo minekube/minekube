@@ -1,6 +1,7 @@
 import { fromJava, Game, Jvm, Minecraft, Paper, toJava } from "@minekube/games";
 import { Cause, Effect, Exit, Layer, Schema } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import { HttpApi, HttpApiClient, HttpApiEndpoint, HttpApiGroup } from "effect/http-api";
 import { Command, Component, UiSchema, View } from "effect/ui";
 import { CompletableFuture, Thread } from "./jdk.ts";
 
@@ -18,6 +19,12 @@ const Paths = Java.type("java.nio.file.Paths");
 const Sound = Java.type("org.bukkit.Sound");
 
 const thread = () => Thread.currentThread().getName();
+
+/** A typed API as a game declares one, such as the registry's: one POST with a JSON payload. */
+const Login = Schema.Struct({ player: Schema.String });
+class ProbeApi extends HttpApi.make("probe").add(
+  HttpApiGroup.make("logins").add(HttpApiEndpoint.post("login", "/v1/logins", { payload: Login, success: Schema.Struct({ code: Schema.String }) })),
+) {}
 
 const dust = new DustOptions(Color.RED, 1.4).getSize().toFixed(1);
 
@@ -114,8 +121,9 @@ export default Game.make(Effect.gen(function* () {
   };
 
   // HTTP through Effect's FetchHttpClient on the prelude's fetch, as a game calls an API: a GET with query
-  // parameters, a POST of JSON with a bearer token read from a file, and a request that takes too long and
-  // is abandoned. What came back, with the thread each answer arrived on.
+  // parameters, a POST of JSON with a bearer token read from a file, a POST through a typed HttpApiClient, a
+  // FormData POST, and a request that takes too long and is abandoned. What came back, with the thread each
+  // answer arrived on.
   let fetched = "none";
   // The requests outlive the command that starts them, and end with the revision.
   const scope = yield* Effect.scope;
@@ -130,11 +138,22 @@ export default Game.make(Effect.gen(function* () {
       );
       const echo = (yield* echoed.json) as { readonly player: string; readonly authorization: string };
       const posted = `post:${echo.player}:${echo.authorization}:${thread()}`;
+      const api = yield* HttpApiClient.make(ProbeApi, { baseUrl: base });
+      const login = yield* api.logins.login({ payload: { player: "Alex" } });
+      const typed = `api:${login.code}:${thread()}`;
+      const form = new FormData();
+      form.append("player", "Sam");
+      form.append("note", "two\nlines");
+      const formed = (yield* (yield* client.execute(HttpClientRequest.post(`${base}/form`).pipe(HttpClientRequest.bodyFormData(form)))).json) as {
+        readonly player: string;
+        readonly note: string;
+      };
+      const sentForm = `form:${formed.player}:${JSON.stringify(formed.note)}`;
       const abandoned = yield* client.get(`${base}/hang`).pipe(
         Effect.as("answered"),
         Effect.timeoutOrElse({ duration: "500 millis", orElse: () => Effect.succeed("abandoned") }),
       );
-      fetched = `${got} ${posted} hang:${abandoned}`;
+      fetched = `${got} ${posted} ${typed} ${sentForm} hang:${abandoned}`;
     }).pipe(
       Effect.provide(FetchHttpClient.layer),
       Effect.catchCause((cause) => Effect.sync(() => (fetched = `failed:${Cause.pretty(cause)}`))),

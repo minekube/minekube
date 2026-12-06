@@ -818,18 +818,23 @@ const origin = (url: UrlRecord): string => {
 
 type Pairs = Array<[string, string]>;
 
-const parseForm = (input: string): Pairs => {
+/** The application/x-www-form-urlencoded parser, on bytes as the standard has it: `formData()` reads a body with it. */
+export const parseUrlencoded = (input: Uint8Array): Pairs => {
   const pairs: Pairs = [];
-  for (const sequence of input.split("&")) {
-    if (sequence === "") continue;
-    const equals = sequence.indexOf("=");
-    const name = equals === -1 ? sequence : sequence.slice(0, equals);
-    const value = equals === -1 ? "" : sequence.slice(equals + 1);
-    const text = (part: string) => decode(percentDecode(encode(part.replaceAll("+", " "))));
-    pairs.push([text(name), text(value)]);
+  const text = (part: Uint8Array) => decode(percentDecode(part.map((byte) => (byte === 0x2b ? 0x20 : byte))));
+  let start = 0;
+  for (let end = 0; end <= input.length; end++) {
+    if (end < input.length && input[end] !== 0x26) continue;
+    const sequence = input.subarray(start, end);
+    start = end + 1;
+    if (sequence.length === 0) continue;
+    const equals = sequence.indexOf(0x3d);
+    pairs.push(equals === -1 ? [text(sequence), ""] : [text(sequence.subarray(0, equals)), text(sequence.subarray(equals + 1))]);
   }
   return pairs;
 };
+
+const parseForm = (input: string): Pairs => parseUrlencoded(encode(input));
 
 const serializeForm = (pairs: Pairs) =>
   pairs.map(([name, value]) => `${encodeString(name, formSet, true)}=${encodeString(value, formSet, true)}`).join("&");

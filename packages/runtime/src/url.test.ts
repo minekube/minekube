@@ -4,6 +4,7 @@
 // (`test/harness.ts`). The classes are imported, so Bun's native ones are not what is tested.
 import { describe, expect, test } from "bun:test";
 import { run } from "../test/harness.ts";
+import { FormData, Request, Response } from "./fetch.ts";
 import { URL, URLSearchParams } from "./url.ts";
 
 const wpt = `${import.meta.dir}/../test/wpt/url`;
@@ -69,5 +70,5 @@ describe("domain to ASCII (toascii.json)", async () => {
   }
 });
 
-// `formData()` needs FormData, which this runtime has not: its cases run Bun's own classes, so they are left out.
-run(wpt, { URL, URLSearchParams }, (name) => name.includes("formData()"));
+// urlencoded-parser.any.js reads bodies with `formData()`: our Request, Response and FormData stand in for Bun's.
+run(wpt, { URL, URLSearchParams, FormData, Request, Response });

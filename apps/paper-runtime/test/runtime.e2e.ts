@@ -121,6 +121,14 @@ describe("Paper runtime", () => {
             const body = (await request.json()) as { readonly player: string };
             return Response.json({ player: body.player, authorization: request.headers.get("authorization") });
           },
+          "/v1/logins": async (request) => {
+            const body = (await request.json()) as { readonly player: string };
+            return Response.json({ code: `code-for-${body.player}` });
+          },
+          "/form": async (request) => {
+            const form = await request.formData();
+            return Response.json({ player: form.get("player"), note: form.get("note") });
+          },
           // Never answers: the probe gives up, and its abort must close the connection.
           "/hang": (request) =>
             new Promise<Response>((resolve) =>
@@ -133,7 +141,7 @@ describe("Paper runtime", () => {
       yield* Effect.addFinalizer(() => Effect.promise(() => api.stop(true)));
       yield* send(`probe-fetch http://127.0.0.1:${api.port} ${tokenFile}`);
       expect(yield* send("probe-fetch-result", (reply) => reply !== "fetch=none")).toBe(
-        "fetch=get:Alex:Server thread post:Sam:Bearer secret-token:Server thread hang:abandoned",
+        'fetch=get:Alex:Server thread post:Sam:Bearer secret-token:Server thread api:code-for-Alex:Server thread form:Sam:"two\\r\\nlines" hang:abandoned',
       );
       yield* Effect.sync(() => hangAborted).pipe(
         Effect.filterOrFail((aborted) => aborted, () => new Unexpected({ message: "the abandoned request still held its connection" })),

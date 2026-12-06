@@ -8,16 +8,18 @@
  * no cache; `redirect: "manual"` hands over the redirect response itself; headers the JDK sets itself
  * (`connection`, `content-length`, `expect`, `host`, `upgrade`) are dropped from a request. Redirects are
  * followed here, as the Fetch Standard says, so `url` and `redirected` are right and a 303 becomes a GET.
- * Bodies are whole byte arrays both ways: `body` is null, since there is no `ReadableStream`, and `blob()` and
- * `formData()` are not supported. Plain `http:` speaks HTTP/1.1, `https:` HTTP/2 where the server offers it.
+ * Bodies are whole byte arrays both ways: `body` is null, since there is no `ReadableStream`, and `blob()` is not
+ * supported. `FormData` has string entries only (`formData.ts`), sent as multipart/form-data. Plain `http:`
+ * speaks HTTP/1.1, `https:` HTTP/2 where the server offers it.
  */
 import { AbortSignal, DOMException, onAbort } from "./abort.ts";
 import { type JavaHttpClient, java } from "./java.ts";
+import { encodeMultipart, FormData, parseFormData } from "./formData.ts";
 import { URL, URLSearchParams } from "./url.ts";
 import { decode, encode } from "./utf8.ts";
 
 type HeadersInit = Headers | Iterable<readonly [string, string]> | Record<string, string>;
-type BodyInit = string | ArrayBuffer | ArrayBufferView | URLSearchParams | null;
+type BodyInit = string | ArrayBuffer | ArrayBufferView | URLSearchParams | FormData | null;
 
 const token = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const httpWhitespace = /^[\t\n\r ]+|[\t\n\r ]+$/g;
@@ -185,10 +187,11 @@ class Headers {
 const extract = (body: BodyInit | undefined): { readonly bytes: Uint8Array | null; readonly type: string | null } => {
   if (body === undefined || body === null) return { bytes: null, type: null };
   if (typeof body === "string") return { bytes: encode(body), type: "text/plain;charset=UTF-8" };
+  if (body instanceof FormData) return encodeMultipart(body);
   if (body instanceof URLSearchParams) return { bytes: encode(body.toString()), type: "application/x-www-form-urlencoded;charset=UTF-8" };
   if (body instanceof ArrayBuffer) return { bytes: new Uint8Array(body.slice(0)), type: null };
   if (ArrayBuffer.isView(body)) return { bytes: new Uint8Array(body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength)), type: null };
-  throw new TypeError("This runtime's fetch takes a string, bytes or URLSearchParams as a body: no streams, Blob or FormData");
+  throw new TypeError("This runtime's fetch takes a string, bytes, URLSearchParams or FormData as a body: no streams or Blob");
 };
 
 /** The body half of `Request` and `Response`: read once, whole. */
@@ -244,8 +247,13 @@ class Body {
     return Promise.reject(new TypeError("This runtime has no Blob"));
   }
 
-  formData(): Promise<never> {
-    return Promise.reject(new TypeError("This runtime has no FormData"));
+  /** multipart/form-data or application/x-www-form-urlencoded, by the Content-Type of the request or response. */
+  formData(): Promise<FormData> {
+    return this.#consume().then((bytes) => parseFormData(bytes, this.contentType()));
+  }
+
+  protected contentType(): string | null {
+    return null;
   }
 }
 
@@ -291,6 +299,10 @@ class Request extends Body {
     if (type !== null && !this.headers.has("content-type")) this.headers.set("content-type", type);
     this.signal = AbortSignal.any(given === null ? [] : [given]);
     this.redirect = init.redirect ?? from?.redirect ?? "follow";
+  }
+
+  protected override contentType(): string | null {
+    return this.headers.get("content-type");
   }
 
   /** The bytes to send. */
@@ -357,6 +369,10 @@ class Response extends Body {
     this.redirected = own?.redirected ?? false;
     this.#internal = own;
     if (own !== null) guardHeaders(this.headers, "immutable");
+  }
+
+  protected override contentType(): string | null {
+    return this.headers.get("content-type");
   }
 
   get ok(): boolean {
@@ -511,6 +527,8 @@ const fetch = (input: string | URL | Request, init?: RequestInit): Promise<Respo
     next();
   });
 
-if (globalThis.fetch === undefined) Object.assign(globalThis, { fetch, Headers, Request, Response });
+for (const [name, value] of Object.entries({ fetch, FormData, Headers, Request, Response })) {
+  if (!(name in globalThis)) Object.assign(globalThis, { [name]: value });
+}
 
-export { DOMException, fetch, Headers, Request, Response };
+export { DOMException, fetch, FormData, Headers, Request, Response };

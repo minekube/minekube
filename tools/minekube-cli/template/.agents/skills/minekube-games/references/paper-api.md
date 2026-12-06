@@ -69,7 +69,7 @@ If a Java type you want in a message has no Schema, report it to Minekube.
 Available: the timers above, `performance.now()`, `console` (goes to the server log), `TextEncoder`/`TextDecoder` (UTF-8), `URL` and `URLSearchParams` (the URL Standard), `AbortController`, `AbortSignal`, `Event`, `EventTarget`, `DOMException`, and the JDK (for example `java.nio.file.Files` with `plugin.getDataFolder().toPath()`). Two are backed by the JDK's `java.net.http`, their results on the server thread, at the next tick at the latest:
 
 - `WebSocket`: use it through Effect's `Socket.makeWebSocket` with `Socket.layerWebSocketConstructorGlobal` from `effect/socket`.
-- `fetch`, with `Headers`, `Request` and `Response`: use it through Effect's `HttpClient` with `FetchHttpClient.layer` from `effect/http`. As in Node: no CORS, cookies or cache, and redirects are followed unless `redirect` says otherwise. Bodies are whole byte arrays, so `response.body` is null: read with `text`, `json` or `arrayBuffer` (Effect's `response.json`), not a stream, and send strings, bytes or `URLSearchParams`, not `FormData` or a stream. Interrupting the Effect aborts the request and closes its connection.
+- `fetch`, with `Headers`, `Request` and `Response`: use it through Effect's `HttpClient` with `FetchHttpClient.layer` from `effect/http`. As in Node: no CORS, cookies or cache, and redirects are followed unless `redirect` says otherwise. Bodies are whole byte arrays, so `response.body` is null: read with `text`, `json`, `arrayBuffer` or `formData` (Effect's `response.json`), not a stream, and send strings, bytes, `URLSearchParams` or `FormData` (string entries only, as multipart/form-data), not a stream. Typed clients from `HttpApiClient.make` work the same way. Interrupting the Effect aborts the request and closes its connection.
 
 ```ts
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
@@ -90,7 +90,7 @@ const login = Effect.gen(function* () {
 }).pipe(Effect.provide(FetchHttpClient.layer));
 ```
 
-Not available: `crypto`, `Blob`, `FormData`, `ReadableStream`. If your game needs one, report it to Minekube as a missing capability.
+Not available: `crypto`, `Blob`, `File`, `ReadableStream`. If your game needs one, report it to Minekube as a missing capability.
 
 ## What the runtime adds
 
