@@ -324,9 +324,20 @@ describe("Paper runtime", () => {
       const token = yield* send("probe-token https://backend.example", String.startsWith("token="));
       const network = Option.getOrElse(Option.map(String.match(decodeJwt(String.slice(token, "token=".length)).iss ?? "", /\/n\/([a-z0-9-]+)$/), (match) => match[1] ?? ""), () => "");
       expect(network).not.toBe("");
-      // Its own network's instances: the API gets the request, signed. Until the API serves the path it answers 404.
-      const own = yield* ask("GET", `/v1/networks/${network}/instances?selector=game%3Dprobe`);
-      expect(own).toMatch(/^api=(200|404):Server thread$/);
+      // Its own network's instances: the API gets the request, signed, and answers on the server thread. They list this
+      // server, with the bundles it reported: the probe's whole digest.
+      const own = yield* ask("GET", `/v1/networks/${network}/instances?selector=minekube.com%2Fplatform%3Dpaper`);
+      expect(own).toBe("api=200:Server thread");
+      const id = yield* instanceId(`${server}/plugins/Minekube/instance.key`);
+      const shows = (text: string) => send(`probe-api-body ${text}`, String.startsWith("contains="));
+      const listsItself = yield* shows(id);
+      expect(listsItself).toBe("contains=true");
+      // The report of the bundles may still be on its way: ask again until the list shows it.
+      const reported = yield* Effect.andThen(ask("GET", `/v1/networks/${network}/instances`), shows(digest)).pipe(
+        Effect.filterOrFail((reply) => reply === "contains=true", (reply) => Unexpected.make({ message: `the list lacks the probe's digest: ${reply}` })),
+        Effect.retry(Schedule.spaced("500 millis").pipe(Schedule.upTo({ duration: "10 seconds" }))),
+      );
+      expect(reported).toBe("contains=true");
       // Anything else never leaves the connector.
       for (const target of [
         "/v1/networks/other-network/instances",

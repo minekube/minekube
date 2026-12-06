@@ -143,6 +143,8 @@ export default Paper.make(Effect.gen(function* () {
   let fetched = "none";
   // The answer to the last request the connector signed for the probe (`probe-api`), with the thread it came on.
   let asked = "none";
+  // And the body of that answer, which `probe-api-body` searches.
+  let answeredBody = "";
   // The requests outlive the command that starts them, and end with the revision.
   const scope = yield* Effect.scope;
   const httpCalls = (base: string, tokenFile: string) =>
@@ -200,6 +202,12 @@ export default Paper.make(Effect.gen(function* () {
       event.setCancelled(true);
       return Effect.sync(() => event.getSender().sendMessage(`api=${asked}`));
     }
+    // Whether the body of the last answer contains the text after the command.
+    if (String.startsWith(command, "probe-api-body ")) {
+      event.setCancelled(true);
+      const needle = String.slice(command, "probe-api-body ".length);
+      return Effect.sync(() => event.getSender().sendMessage(`contains=${String.includes(needle)(answeredBody)}`));
+    }
     // A request to the Minekube API that the connector signs: its status (or why there is none) in `probe-api-result`.
     if (String.startsWith(command, "probe-api ")) {
       event.setCancelled(true);
@@ -207,7 +215,9 @@ export default Paper.make(Effect.gen(function* () {
       const method = Array.findFirst(methods, (known) => known === word);
       if (method._tag === "None") return Effect.sync(() => event.getSender().sendMessage(`api=no method ${word}`));
       asked = "waiting";
+      answeredBody = "";
       const asking = Instance.apiRequest({ method: method.value, path }).pipe(
+        Effect.tap((answer) => Effect.sync(() => void (answeredBody = answer.body))),
         Effect.match({ onFailure: (failure) => failure._tag, onSuccess: (answer) => `${answer.status}:${thread()}` }),
         Effect.map((answer) => {
           asked = answer;
