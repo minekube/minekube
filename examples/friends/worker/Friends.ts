@@ -41,21 +41,34 @@ const where = (caller: Caller): Where => {
   return stage === undefined ? { server: caller.instance } : { server: caller.instance, stage };
 };
 
+/** An online player: where, and the connection of that server that announced them, which takes them along when it ends. */
+interface Online {
+  readonly at: Where;
+  readonly connection: number;
+}
+
 export type Backend = ReturnType<typeof make>;
+
+/**
+ * One connection of a server: the RPC handlers it is served by, and `disconnected`, after which its players are
+ * offline, unless a newer connection, of this server or another, announced them since.
+ */
+export type Connection = ReturnType<Backend["connect"]>;
 
 /** The backend over `storage`; online players are kept in memory, since they leave when their server's connection does. */
 export const make = (storage: Storage) => {
-  const online = MutableHashMap.empty<PlayerId, Where>();
+  const online = MutableHashMap.empty<PlayerId, Online>();
+  let connections = 0;
   const friendsOf = (player: PlayerId): ReadonlyArray<PlayerId> => Option.getOrElse(decodeFriends(storage.get(`friends:${player}`)), () => []);
   const nameOf = (player: PlayerId) => Option.getOrElse(decodeName(storage.get(`player:${player}`)), () => player);
   const friend = (player: PlayerId): Friend =>
     Option.match(MutableHashMap.get(online, player), {
       onNone: () => ({ name: nameOf(player) }),
-      onSome: (at) => ({ name: nameOf(player), online: at }),
+      onSome: ({ at }) => ({ name: nameOf(player), online: at }),
     });
   /** `player`, if they play on the server of `caller`: what that server says about them, the backend believes. */
   const here = (caller: Caller, player: PlayerId) =>
-    Option.exists(MutableHashMap.get(online, player), (at) => at.server === caller.instance)
+    Option.exists(MutableHashMap.get(online, player), ({ at }) => at.server === caller.instance)
       ? Effect.succeed(player)
       : Effect.fail(NotHere.make({ player }));
   /**
@@ -74,45 +87,50 @@ export const make = (storage: Storage) => {
     if (!Array.contains(current, other)) storage.put(`friends:${player}`, [...current, other]);
   };
 
+  /** The RPC handlers for one connection of the server of `caller`. */
+  const handlers = (caller: Caller, connection: number) =>
+    FriendsApi.toLayer({
+      Joined: ({ player, name: given }) =>
+        Effect.sync(() => {
+          name(player, given);
+          MutableHashMap.set(online, player, { at: where(caller), connection });
+          return Array.map(Array.filter(friendsOf(player), (other) => MutableHashMap.has(online, other)), friend);
+        }),
+      Left: ({ player }) =>
+        Effect.sync(() => {
+          if (Option.exists(MutableHashMap.get(online, player), ({ at }) => at.server === caller.instance)) MutableHashMap.remove(online, player);
+        }),
+      Add: ({ player, name: asked }) =>
+        Effect.andThen(here(caller, player), () =>
+          Option.match(decodePlayer(storage.get(`name:${String.toLowerCase(asked)}`)), {
+            onNone: () => Effect.fail(UnknownPlayer.make({ asked })),
+            onSome: (other) =>
+              Effect.sync(() => {
+                befriend(player, other);
+                befriend(other, player);
+                return friend(other);
+              }),
+          })),
+      List: ({ player }) => Effect.map(here(caller, player), () => Array.map(friendsOf(player), friend)),
+    });
+
   return {
     /**
-     * The RPC handlers for one server's connection. The backend believes what the server says about its players (a
-     * member server vouches for them), but only about those it said joined it.
+     * A new connection of the server of `caller`. The backend believes what the server says about its players (a
+     * member server vouches for them), but reads and changes friends only of those it said joined it. The server
+     * announces its players again on each connection, so they stay online across one that ends after the next began.
      */
-    handlers: (caller: Caller) =>
-      FriendsApi.toLayer({
-        Joined: ({ player, name: given }) =>
-          Effect.sync(() => {
-            name(player, given);
-            MutableHashMap.set(online, player, where(caller));
-            return Array.map(Array.filter(friendsOf(player), (other) => MutableHashMap.has(online, other)), friend);
-          }),
-        Left: ({ player }) =>
-          Effect.sync(() => {
-            const at = MutableHashMap.get(online, player);
-            if (Option.isSome(at) && at.value.server === caller.instance) MutableHashMap.remove(online, player);
-          }),
-        Add: ({ player, name: asked }) =>
-          Effect.andThen(here(caller, player), () =>
-            Option.match(decodePlayer(storage.get(`name:${String.toLowerCase(asked)}`)), {
-              onNone: () => Effect.fail(UnknownPlayer.make({ asked })),
-              onSome: (other) =>
-                Effect.sync(() => {
-                  befriend(player, other);
-                  befriend(other, player);
-                  return friend(other);
-                }),
-            })),
-        List: ({ player }) => Effect.map(here(caller, player), () => Array.map(friendsOf(player), friend)),
-      }),
-
-    /** The server's connection ended: its players are offline, unless they moved to another server meanwhile. */
-    disconnected: (caller: Caller) =>
-      Effect.sync(() => {
-        for (const [player, at] of Array.fromIterable(online)) {
-          if (at.server === caller.instance) MutableHashMap.remove(online, player);
-        }
-      }),
+    connect: (caller: Caller) => {
+      const connection = ++connections;
+      return {
+        handlers: handlers(caller, connection),
+        disconnected: Effect.sync(() => {
+          for (const [player, { connection: by }] of Array.fromIterable(online)) {
+            if (by === connection) MutableHashMap.remove(online, player);
+          }
+        }),
+      };
+    },
   };
 };
 
@@ -122,24 +140,27 @@ export const make = (storage: Storage) => {
  * server starts reading, so no message comes before it listens: a Worker's socket holds them until `accept()`.
  */
 export const serve = (backend: Backend, caller: Caller, accept: Effect.Effect<Socket.WebSocketLike>) =>
-  Effect.gen(function* () {
-    const closed = yield* Deferred.make<void>();
-    const connection = yield* Socket.fromWebSocket(accept, { disableReconnects: true });
-    // A socket server with this one connection: the RPC protocol takes its sockets from one.
-    const server = SocketServer.SocketServer.of({
-      address: NetAddress.unixPathAddress(`friends/${caller.instance}`),
-      run: (handler) => handler(connection).pipe(Effect.exit, Effect.andThen(Deferred.succeed(closed, undefined)), Effect.andThen(Effect.never)),
-    });
-    yield* Layer.build(RpcServer.layer(FriendsApi).pipe(
-      Layer.provide(backend.handlers(caller)),
-      Layer.provide(RpcServer.layerProtocolSocketServer),
-      Layer.provide([RpcSerialization.layerJson, Layer.succeed(SocketServer.SocketServer, server)]),
-    ));
-    // Until the server goes, or its token runs out: it connects again then, with a new token, which the Worker checks.
-    const remaining = caller.expiresAt - (yield* Clock.currentTimeMillis);
-    const expired = yield* Effect.raceFirst(Deferred.await(closed).pipe(Effect.as(false)), Effect.sleep(Duration.millis(Math.max(0, remaining))).pipe(Effect.as(true)));
-    if (expired) {
-      const writer = yield* connection.writer;
-      yield* Effect.ignore(writer.write(new Socket.CloseEvent(4001, "The token ran out: connect again with a new one")));
-    }
-  }).pipe(Effect.scoped, Effect.ensuring(backend.disconnected(caller)));
+  Effect.suspend(() => {
+    const connection = backend.connect(caller);
+    return Effect.gen(function* () {
+      const closed = yield* Deferred.make<void>();
+      const socket = yield* Socket.fromWebSocket(accept, { disableReconnects: true });
+      // A socket server with this one connection: the RPC protocol takes its sockets from one.
+      const server = SocketServer.SocketServer.of({
+        address: NetAddress.unixPathAddress(`friends/${caller.instance}`),
+        run: (handler) => handler(socket).pipe(Effect.exit, Effect.andThen(Deferred.succeed(closed, undefined)), Effect.andThen(Effect.never)),
+      });
+      yield* Layer.build(RpcServer.layer(FriendsApi).pipe(
+        Layer.provide(connection.handlers),
+        Layer.provide(RpcServer.layerProtocolSocketServer),
+        Layer.provide([RpcSerialization.layerJson, Layer.succeed(SocketServer.SocketServer, server)]),
+      ));
+      // Until the server goes, or its token runs out: it connects again then, with a new token, which the Worker checks.
+      const remaining = caller.expiresAt - (yield* Clock.currentTimeMillis);
+      const expired = yield* Effect.raceFirst(Deferred.await(closed).pipe(Effect.as(false)), Effect.sleep(Duration.millis(Math.max(0, remaining))).pipe(Effect.as(true)));
+      if (expired) {
+        const writer = yield* socket.writer;
+        yield* Effect.ignore(writer.write(new Socket.CloseEvent(4001, "The token ran out: connect again with a new one")));
+      }
+    }).pipe(Effect.scoped, Effect.ensuring(connection.disconnected));
+  });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { Clock, Effect, Fiber, Layer } from "effect";
+import { Clock, Effect, Fiber, Layer, Schedule } from "effect";
 import { RpcTest } from "effect/rpc";
 import { Socket } from "effect/socket";
 import { Backend, layerAt } from "../src/Backend.ts";
@@ -90,13 +90,13 @@ describe("a server's connection to the Worker", () => {
         yield* friends.Joined({ player: sam, name: "Sam" });
         const added = yield* friends.Add({ player: alex, name: "Sam" });
         expect(added).toEqual({ name: "Sam", online: { server: lobby.instance, stage: "lobby" } });
-      }).pipe(Effect.provide(layerAt("http://memory", Effect.succeed("signed")).pipe(Layer.provide(constructor))));
+      }).pipe(Effect.provide(layerAt("http://memory", Effect.succeed("signed"), Effect.succeed([])).pipe(Layer.provide(constructor))));
       // The token goes as a protocol, never in the URL.
       expect(offered).toEqual([["ws://memory/servers", ["friends", "signed"]]]);
 
       // The lobby's client is gone, so its connection closed: the backend serves it no more, and its players are offline.
       yield* Fiber.join(served);
-      const check = yield* RpcTest.makeClient(FriendsApi).pipe(Effect.provide(backend.handlers(lobby)));
+      const check = yield* RpcTest.makeClient(FriendsApi).pipe(Effect.provide(backend.connect(lobby).handlers));
       // A server reads the friends only of players on it, so Alex joins again: Sam is offline, still a friend.
       const greeted = yield* check.Joined({ player: alex, name: "Alex" });
       expect(greeted).toEqual([]);
@@ -121,5 +121,34 @@ describe("a server's connection to the Worker", () => {
       yield* Effect.sleep("20 millis");
       expect(closed).toEqual([4001]);
     }))));
-});
 
+  it("announces the server's players again on each new connection, as after its token ran out", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      const backend = Friends.make(memory());
+      const now = yield* Clock.currentTimeMillis;
+      let connections = 0;
+      const services = yield* Effect.context<never>();
+      // Each connection is a new pair, served by the backend; the first one's token runs out in 300 ms.
+      const constructor = Layer.succeed(Socket.WebSocketConstructor, () => {
+        const { server, client } = pair();
+        client.accept();
+        const caller: Friends.Caller = { ...lobby, expiresAt: connections++ === 0 ? now + 300 : Number.MAX_SAFE_INTEGER };
+        Effect.runForkWith(services)(Friends.serve(backend, caller, Effect.sync(() => {
+          server.accept();
+          return server;
+        })));
+        return client;
+      });
+      // The players on the server now, as Paper has them.
+      const online = Effect.succeed([{ player: alex, name: "Alex" }, { player: sam, name: "Sam" }]);
+      yield* Effect.gen(function* () {
+        const friends = yield* Backend;
+        yield* friends.Add({ player: alex, name: "Sam" }).pipe(Effect.retry({ times: 50, schedule: Schedule.spaced("20 millis") }));
+        // The client connects again on its own after the close, and announces Alex and Sam on the new connection.
+        yield* Effect.sleep("50 millis").pipe(Effect.repeat({ until: () => connections > 1, times: 200 }));
+        expect(connections).toBeGreaterThan(1);
+        const ofAlex = yield* friends.List({ player: alex }).pipe(Effect.retry({ times: 50, schedule: Schedule.spaced("20 millis") }));
+        expect(ofAlex).toEqual([{ name: "Sam", online: { server: lobby.instance, stage: "lobby" } }]);
+      }).pipe(Effect.provide(layerAt("http://memory", Effect.succeed("signed"), online).pipe(Layer.provide(constructor))));
+    }))));
+});

@@ -5,8 +5,9 @@
  *
  * Who calls is not in any payload: the Worker learns the server from its instance token, so a server can speak only
  * for itself. What it says about its players the backend believes: a member server vouches for the players on it, as
- * it alone knows who joined it (in online mode, as Mojang checked them). It speaks only for those, though: `Add` and
- * `List` are for players it said joined it, and a name stays with the player who has it.
+ * it alone knows who joined it (in online mode, as Mojang checked them). `Add` and `List` are for players it said
+ * joined it, and a name stays with the player who has it until that player joins under another. That is no guard
+ * against a dishonest member: it can say any player joined it, and then act for them or rename them.
  */
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";

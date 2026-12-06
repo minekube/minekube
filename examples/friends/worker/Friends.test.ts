@@ -16,8 +16,11 @@ const memory = (): Friends.Storage => {
   return { get: (key) => values.get(key), put: (key, value) => void values.set(key, value) };
 };
 
-/** A client of the backend as `caller` calls it. */
-const clientOf = (backend: Friends.Backend, caller: Friends.Caller) => RpcTest.makeClient(FriendsApi).pipe(Effect.provide(backend.handlers(caller)));
+/** A client of the backend over one connection of `caller`. */
+const connected = (connection: Friends.Connection) => RpcTest.makeClient(FriendsApi).pipe(Effect.provide(connection.handlers));
+
+/** A client of the backend over a new connection of `caller`. */
+const clientOf = (backend: Friends.Backend, caller: Friends.Caller) => connected(backend.connect(caller));
 
 const run = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) => Effect.runPromise(Effect.scoped(effect));
 
@@ -68,11 +71,12 @@ describe("the friends backend", () => {
     run(Effect.gen(function* () {
       const backend = Friends.make(memory());
       const fromLobby = yield* clientOf(backend, lobby);
-      const fromArena = yield* clientOf(backend, arena);
+      const arenaConnection = backend.connect(arena);
+      const fromArena = yield* connected(arenaConnection);
       yield* fromLobby.Joined({ player: alex, name: "Alex" });
       yield* fromArena.Joined({ player: sam, name: "Sam" });
       yield* fromLobby.Add({ player: alex, name: "Sam" });
-      yield* backend.disconnected(arena);
+      yield* arenaConnection.disconnected;
       const ofAlex = yield* fromLobby.List({ player: alex });
       expect(ofAlex).toEqual([{ name: "Sam" }]);
     })));
@@ -104,5 +108,28 @@ describe("the friends backend", () => {
       yield* fromArena.Joined({ player: steve, name: "Alex" });
       const steveAdded = yield* fromArena.Add({ player: sam, name: "alex" });
       expect(steveAdded.online).toEqual({ server: arena.instance, stage: "arena" });
+    })));
+
+  it("keeps the players a server announced on its new connection when its old one ends after", () =>
+    run(Effect.gen(function* () {
+      const backend = Friends.make(memory());
+      const first = backend.connect(lobby);
+      const before = yield* connected(first);
+      yield* before.Joined({ player: alex, name: "Alex" });
+      yield* before.Joined({ player: sam, name: "Sam" });
+      yield* before.Add({ player: alex, name: "Sam" });
+      // The token ran out: the server connects again and announces its players, and only then the old connection ends.
+      const second = backend.connect(lobby);
+      const after = yield* connected(second);
+      yield* after.Joined({ player: alex, name: "Alex" });
+      yield* first.disconnected;
+      const ofAlex = yield* after.List({ player: alex });
+      expect(ofAlex).toEqual([{ name: "Sam" }]);
+      // Sam was not announced again, so Sam is offline with the old connection.
+      const ofSam = yield* Effect.flip(after.List({ player: sam }));
+      expect(ofSam).toEqual(NotHere.make({ player: sam }));
+      yield* second.disconnected;
+      const gone = yield* Effect.flip(after.List({ player: alex }));
+      expect(gone).toEqual(NotHere.make({ player: alex }));
     })));
 });

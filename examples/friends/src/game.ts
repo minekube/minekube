@@ -1,5 +1,5 @@
 import { fromJava, Paper, PaperServer, toJava } from "@minekube/paper";
-import { Effect, Layer } from "effect";
+import { Array, Effect, Layer } from "effect";
 import type { RpcClientError } from "effect/rpc";
 import { View } from "effect/ui";
 import { Backend, layer } from "./Backend.ts";
@@ -34,15 +34,14 @@ const LobbyGame = Paper.component(Lobby).make({
   view: () => View.text(""),
 });
 
-/** What the backend could not do, as the player reads it. */
 /** Why a request failed, in words for the player. */
 const reasonOf = (error: RpcClientError.RpcClientError | UnknownPlayer | NotHere) => {
   switch (error._tag) {
     case "UnknownPlayer":
       return `nobody named ${error.asked} played here yet`;
-    // The backend missed this server's word that the player joined, as after its connection dropped: joining again tells it.
+    // The backend has not heard that the player is here yet: the server tells it again as soon as it connects.
     case "NotHere":
-      return "the backend does not know you are here yet, join again";
+      return "the backend does not know you are here yet, try again in a moment";
     default:
       return "the backend is unreachable, try again";
   }
@@ -80,8 +79,12 @@ const Commands = Layer.mergeAll(
       });
   })),
 ).pipe(
-  // The Worker's URL, from the mode's .env file (`envPrefix` in vite.config.ts); the audience its tokens name.
-  Layer.provide(layer(import.meta.env.FRIENDS_BACKEND ?? "")),
+  // The Worker's URL, from the mode's .env file (`envPrefix` in vite.config.ts); the audience its tokens name. Each
+  // connection announces the players on the server now.
+  Layer.provide(layer(import.meta.env.FRIENDS_BACKEND ?? "", Effect.gen(function* () {
+    const { server } = yield* PaperServer;
+    return Array.map(Java.from(server.getOnlinePlayers()), (player) => ({ player: playerId(player), name: player.getName() }));
+  }))),
 );
 
 export default Paper.make(Paper.mount(LobbyGame, {}).pipe(Effect.provide(Commands)));
