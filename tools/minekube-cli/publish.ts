@@ -48,7 +48,8 @@ export const publishCommand = Command.make("publish", {
     if (Option.isSome(revision)) {
       // The id as `mk revisions` prints it, or whole.
       const { revisions } = yield* refused(client.admin.revisions({ query: { network } }));
-      const matching = revisions.filter(({ id }) => id.startsWith(revision.value));
+      // The list holds the newest revisions; a full id reaches an older one too.
+      const matching = /^[0-9a-f]{64}$/u.test(revision.value) ? [{ id: revision.value }] : revisions.filter(({ id }) => id.startsWith(revision.value));
       if (matching.length !== 1) {
         return yield* new NothingToPublish({ message: `${network} has ${matching.length === 0 ? "no" : "more than one"} revision ${revision.value}; mk revisions --network ${network} lists them.` });
       }
