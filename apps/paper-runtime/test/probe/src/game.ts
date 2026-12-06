@@ -1,5 +1,5 @@
-import { fromJava, Instance, Jvm, Paper, PaperServer, toJava } from "@minekube/paper";
-import { Array, Cause, Effect, Exit, Layer, Schema, String } from "effect";
+import { fromJava, Instance, Instances, Jvm, Paper, PaperServer, toJava } from "@minekube/paper";
+import { Array, Cause, Effect, Exit, Fiber, Layer, Schema, String } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApi, HttpApiClient, HttpApiEndpoint, HttpApiGroup } from "effect/http-api";
 import { Command, Component, UiSchema, View } from "effect/ui";
@@ -145,6 +145,8 @@ export default Paper.make(Effect.gen(function* () {
   let asked = "none";
   // And the body of that answer, which `probe-api-body` searches.
   let answeredBody = "";
+  /** What the last `probe-instances` found: the network, then the instances listed through `Instances.layerSelf`. */
+  let listed = "none";
   // The requests outlive the command that starts them, and end with the revision.
   const scope = yield* Effect.scope;
   const httpCalls = (base: string, tokenFile: string) =>
@@ -207,6 +209,62 @@ export default Paper.make(Effect.gen(function* () {
       event.setCancelled(true);
       const needle = String.slice(command, "probe-api-body ".length);
       return Effect.sync(() => event.getSender().sendMessage(`contains=${String.includes(needle)(answeredBody)}`));
+    }
+    if (command === "probe-instances-result") {
+      event.setCancelled(true);
+      return Effect.sync(() => event.getSender().sendMessage(`instances=${listed}`));
+    }
+    // The network's instances through the Instances service, as a game lists them: the network the connector names, and
+    // how many instances the API listed, with the server's own key id among them.
+    if (String.startsWith(command, "probe-instances ")) {
+      event.setCancelled(true);
+      const own = String.slice(command, "probe-instances ".length);
+      listed = "waiting";
+      const listing = Effect.gen(function* () {
+        const network = yield* Instance.network;
+        const instances = yield* Instances;
+        const records = yield* instances.list({ matchLabels: { "minekube.com/platform": "paper" } });
+        const itself = Array.some(records.instances, (record) => record.member?.id === own);
+        return `${network}:${itself ? "itself" : "not itself"}:${thread()}`;
+      }).pipe(
+        Effect.provide(Instances.layerSelf),
+        Effect.match({ onFailure: (failure) => failure._tag, onSuccess: (found) => found }),
+        Effect.map((found) => {
+          listed = found;
+        }),
+      );
+      return Effect.andThen(Effect.forkIn(listing, scope), Effect.sync(() => event.getSender().sendMessage("instances=sent")));
+    }
+    // Long-polls of the network's list: eight at once take every place for them, a ninth is refused. Interrupted, they
+    // give their places back at once, so eight more go out: how many of those were refused, then the ninth's failure.
+    if (command === "probe-long-polls") {
+      event.setCancelled(true);
+      listed = "waiting";
+      const polls = Effect.gen(function* () {
+        const network = yield* Instance.network;
+        const instances = yield* Instances;
+        // A selector that picks nothing: no change of the network ends these polls before their 25 s.
+        const { resourceVersion } = yield* instances.list({ matchLabels: { probe: "none" } });
+        const poll = Instance.apiRequest({ method: "GET", path: `/v1/networks/${network}/instances?selector=probe%3Dnone&after=${resourceVersion}&wait=25` });
+        const eight = () => Effect.forEach(Array.range(1, 8), () => Effect.forkChild(poll), { concurrency: 1 });
+        const first = yield* eight();
+        yield* Effect.sleep("200 millis");
+        yield* Effect.forEach(first, Fiber.interrupt, { concurrency: 1 });
+        const second = yield* eight();
+        yield* Effect.sleep("200 millis");
+        // A refused one ended at once; the others still wait for the API.
+        const ended = Array.filter(second, (fiber) => fiber.pollUnsafe() !== undefined);
+        const ninth = yield* Effect.match(poll, { onFailure: (failure) => `${failure._tag}:${failure.message}`, onSuccess: (answer) => `answered ${answer.status}` });
+        yield* Effect.forEach(second, Fiber.interrupt, { concurrency: 1 });
+        return `${ended.length}:${ninth}`;
+      }).pipe(
+        Effect.provide(Instances.layerSelf),
+        Effect.match({ onFailure: (failure) => failure._tag, onSuccess: (found) => found }),
+        Effect.map((found) => {
+          listed = found;
+        }),
+      );
+      return Effect.andThen(Effect.forkIn(polls, scope), Effect.sync(() => event.getSender().sendMessage("instances=sent")));
     }
     // A request to the Minekube API that the connector signs: its status (or why there is none) in `probe-api-result`.
     if (String.startsWith(command, "probe-api ")) {

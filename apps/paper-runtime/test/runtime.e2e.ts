@@ -296,7 +296,7 @@ describe("Paper runtime", () => {
       expect(forApi).toBe("token=TokenFailed");
     })));
 
-  test("the connector reports the bundles that run, knows a joined server is no managed instance, and signs a bundle's requests for its own network's instances only", () =>
+  test("the connector reports the bundles that run, knows a joined server is no managed instance, names its network, and signs a bundle's requests for its own network's instances only, as the Instances service makes them", () =>
     run(Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const { server, probe } = yield* setup;
@@ -309,9 +309,17 @@ describe("Paper runtime", () => {
           send(`probe-api ${method} ${target}`, (reply) => reply === "api=sent"),
           send("probe-api-result", (reply) => reply !== "api=waiting"),
         );
+      // The Instances service, as a game uses it: through the connector, for the network it names now.
+      const listInstances = (own: string) =>
+        Effect.andThen(
+          send(`probe-instances ${own}`, (reply) => reply === "instances=sent"),
+          send("probe-instances-result", (reply) => reply !== "instances=waiting"),
+        );
       if (!(yield* fs.exists(`${server}/plugins/Minekube/connector.json`))) {
         const none = yield* ask("GET", "/v1/networks/dev/instances");
-        return expect(none).toBe("api=NoNetwork");
+        expect(none).toBe("api=NoNetwork");
+        const noInstances = yield* listInstances("none");
+        return expect(noInstances).toBe("instances=NoNetwork");
       }
       // The connector told the API which bundles run: the probe's whole digest among them.
       const digest = new Bun.CryptoHasher("sha256").update(probe).digest("hex");
@@ -332,6 +340,12 @@ describe("Paper runtime", () => {
       const shows = (text: string) => send(`probe-api-body ${text}`, String.startsWith("contains="));
       const listsItself = yield* shows(id);
       expect(listsItself).toBe("contains=true");
+      const listed = yield* listInstances(id);
+      expect(listed).toBe(`instances=${network}:itself:Server thread`);
+      // Interrupted long-polls give their places back at once; a server has eight of them.
+      yield* send("probe-long-polls", (reply) => reply === "instances=sent");
+      const polls = yield* send("probe-instances-result", (reply) => reply !== "instances=waiting");
+      expect(polls).toBe("instances=0:ApiRefused:The connector refused the request: too many long-polls in flight: at most 8 at once");
       // The report of the bundles may still be on its way: ask again until the list shows it.
       const reported = yield* Effect.andThen(ask("GET", `/v1/networks/${network}/instances`), shows(digest)).pipe(
         Effect.filterOrFail((reply) => reply === "contains=true", (reply) => Unexpected.make({ message: `the list lacks the probe's digest: ${reply}` })),
@@ -355,7 +369,7 @@ describe("Paper runtime", () => {
       }
       const posted = yield* ask("DELETE", `/v1/networks/${network}/instances`);
       expect(posted).toBe("api=ApiRefused");
-    })));
+    })), 20_000);
 
   test("deleting the bundle uninstalls the game and its listeners", () =>
     run(Effect.gen(function* () {
