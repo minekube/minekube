@@ -79,12 +79,31 @@ const reachable = (issuer: string) => {
 };
 
 /**
+ * Whether `issuer` reads as a Minekube network's, on any host and in any spelling: its path, decoded, lowercased and
+ * with repeated and trailing slashes dropped, ends in `/n/<name>`. A third party's issuer with such a path is taken
+ * for one too; it uses another path.
+ */
+const namesNetwork = (issuer: string) => {
+  const url = URL.parse(issuer);
+  if (url === null) return false;
+  // A malformed escape stays as written.
+  const decoded = Option.getOrElse(Option.liftThrowable(decodeURIComponent)(url.pathname), () => url.pathname);
+  const path = String.replace(String.replace(String.toLowerCase(decoded), /\/{2,}/gu, "/"), /\/$/u, "");
+  return /\/n\/[^/]+$/u.test(path);
+};
+
+/**
  * Why the registry does not keep `rule`, or `undefined` when it does. A network's rule names the issuer exactly as
  * its registry writes it, since that rule alone binds a token to the key that signed it, and takes its keys from there:
- * a key set given with it would keep trusting servers that network let go.
+ * a key set given with it would keep trusting servers that network let go. Any other rule must not read as a
+ * network's (`namesNetwork`): it would take any member's token for any subject.
  */
 export const invalidRule = (rule: TrustRule) => {
-  if (rule.kind !== "network") return undefined;
+  if (rule.kind !== "network") {
+    return namesNetwork(rule.issuer)
+      ? `${rule.issuer} reads as a Minekube network's issuer: trust it with --network-issuer, so its tokens let in only the server that signed them`
+      : undefined;
+  }
   if (rule.jwks !== undefined) return "a network's keys come from its registry: leave out the key set";
   const url = URL.parse(rule.issuer);
   const name = url === null ? undefined : String.slice(url.pathname, "/n/".length);

@@ -116,11 +116,11 @@ describe("trusted, for another Minekube network's tokens", () => {
       expect(trusted.subject).toBe(b.id);
     })));
 
-  it("binds subject and key only for a rule written as a network's, whatever the issuer's path looks like", () =>
+  it("binds subject and key only for a rule written as a network's", () =>
     run(Effect.gen(function* () {
       const a = yield* member;
-      // An OpenID Connect issuer whose path happens to read /n/a: its key ids name keys, not subjects.
-      const lookalike = "https://issuer.example/n/a";
+      // An OpenID Connect issuer whose key ids happen to be instance ids: they name keys, not subjects.
+      const lookalike = "https://issuer.example/tenants/a";
       const rules = [rule({ keys: [Identity.memberKey(a.id)] }, { issuer: lookalike, subject: "service-1", match: "exact" })];
       const token = yield* a.sign({ iss: lookalike, sub: "service-1" });
       const trusted = yield* Identity.trusted(token, rules);
@@ -136,7 +136,15 @@ describe("trusted, for another Minekube network's tokens", () => {
     }
     expect(Identity.invalidRule(network(networkA, { jwks: { keys: [] } }))).toContain("from its registry");
     // Any other issuer's rule is kept as given.
-    expect(Identity.invalidRule({ issuer: "https://issuer.example/n/a/", audience: "minekube", subject: "x", match: "exact", jwks: { keys: [] } })).toBeUndefined();
+    const plain = (issuer: string): TrustRule => ({ issuer, audience: "minekube", subject: "x", match: "exact", jwks: { keys: [] } });
+    expect(Identity.invalidRule(plain("https://issuer.example/tenants/a"))).toBeUndefined();
+    expect(Identity.invalidRule(plain("https://issuer.example/n"))).toBeUndefined();
+    expect(Identity.invalidRule(plain("https://token.actions.githubusercontent.com"))).toBeUndefined();
+    // Except one whose path ends in /n/<name>, in any spelling, on any host: written without the kind, a network's
+    // rule would take any member's token for any subject.
+    for (const issuer of [networkA, `${networkA}/`, "https://registry.example/N/a", "https://registry.example/n/%61", "https://registry.example//n/a", "https://registry.example/prefix/n/a", "https://issuer.example/n/a/", "http://localhost:4776/n/dev"]) {
+      expect(`${issuer}: ${Identity.invalidRule(plain(issuer)) ?? "kept"}`).toContain("--network-issuer");
+    }
   });
 
   it("knows a network's issuer by its path under the registry", () => {

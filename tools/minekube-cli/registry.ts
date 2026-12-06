@@ -90,7 +90,7 @@ const removeInstance = Command.make("remove", {
       return yield* RegistryRefused.make({ status: 404, reason: only === undefined ? `No instance of ${network} starts with ${id}` : `${id} names ${matching.length} instances of ${network}: give more of the id` });
     }
     const removal = yield* refused(client.admin.remove({ query: { network, id: only } }));
-    yield* Console.log(`${String.slice(only, 0, 12)} is out of ${network}: its tokens no longer verify, and it waits for a network again`);
+    yield* Console.log(`${String.slice(only, 0, 12)} is out of ${network} and waits for a network again. Backends that cache ${network}'s key set, as jose's createRemoteJWKSet does for 10 minutes, accept its tokens until they read it again`);
     if (removal.rule !== undefined) {
       // Its environment gives it a new token, and the rule lets it in again.
       const { issuer, subject } = removal.rule;

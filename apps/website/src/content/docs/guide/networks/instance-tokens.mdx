@@ -42,7 +42,7 @@ const connect = Effect.gen(function* () {
 Ask for a new token for each connection: it is valid for 5 minutes, and the server's network or labels may have changed. `Instance.token` fails with:
 
 - **`Instance.NoNetwork`** on a server in no network: it has no `connector.json`, waits to be claimed, or its connector reads a file instead of a registry.
-- **`Instance.TokenFailed`** when the connector gives none, with its reason: the audience is blank, names the registry itself or one of its networks (also as `localhost` for `127.0.0.1`), or is `minekube`, the audience trust rules take by default. The connector signs its own calls to the registry, and a bundle cannot make a token that would let its server into another network.
+- **`Instance.TokenFailed`** when the connector gives none, with its reason: the audience is blank, names the registry itself or one of its networks (also as `localhost` for `127.0.0.1`), or is `minekube`, the audience trust rules take by default. The connector signs its own calls to the registry. Any other audience a bundle may ask for, and a trust rule with that audience takes the token. What keeps another network safe is the signer binding: a rule for a network's tokens (`mk trust add --network-issuer`) lets in only the server whose key signed the token, so a bundle's token can move at most its own server, never bring in another. Keep such a rule on the default audience `minekube` unless the other network's bundles should join with their own tokens.
 
 ## Verify it in your backend
 

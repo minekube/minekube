@@ -27,7 +27,7 @@ An invite is a one-time token for one server. The owner makes it, and the server
 - **It works once, and it runs out.** After one server has used it, or after its lifetime, it lets nobody in. A leaked unused invite brings in at most one server, and only until it runs out.
 - **The registry keeps only its hash,** so a copy of the registry's storage contains no usable invite.
 - **It can carry labels.** Every server it lets in gets these labels from the registry, over its own.
-- **After that, the key is the identity.** A restart with the same, now used invite stays in the network, because a key that is in a network stays in it.
+- **After that, the key is the identity.** A restart with the same, now used invite stays in the network, because a key that is in a network stays in it. Once the server is removed (`mk instances remove`), the used invite lets it in no more: it needs a new code, invite or token.
 
 Invites fit any server whose environment gives it no token of its own: a plain VPS, a hosting panel, or a cluster without a public token issuer.
 

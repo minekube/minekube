@@ -8,7 +8,7 @@ import { BunServices } from "@effect/platform-bun";
 import { proof, proofHeaders } from "@minekube/network/Registry";
 import { RegistryApi } from "@minekube/network/RegistryApi";
 import { describe, expect, test } from "bun:test";
-import { Array, Clock, ConfigProvider, Effect, FileSystem, Layer, Path, Random, Schedule, Schema, Scope, Stream, String } from "effect";
+import { Array, Clock, ConfigProvider, Effect, FileSystem, Layer, Order, Path, Random, Schedule, Schema, Scope, Stream, String } from "effect";
 import { SecureRandom, Signature } from "effect/crypto";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
@@ -222,9 +222,14 @@ describe("network membership", () => {
       const inBeta = yield* keysOf(beta);
       expect(inBeta.includes(server.id)).toBe(false);
 
-      // Joining two networks at once still ends in one of them, the one the channel is in.
+      // Joining two networks at once still ends in one of them, the one the channel is in; a join another one overtook
+      // is refused, and says so.
       for (let round = 0; round < 5; round++) {
-        yield* Effect.all([invited(server, alpha), invited(server, beta)], { concurrency: 2 });
+        const joins = yield* Effect.all([Effect.result(invited(server, alpha)), Effect.result(invited(server, beta))], { concurrency: 2 });
+        for (const join of joins) {
+          if (join._tag === "Failure") expect(join.failure.pipe(refusal)).toContain("joined another network at the same time");
+        }
+        expect(Array.some(joins, (join) => join._tag === "Success")).toBe(true);
         const [inAlpha, inBeta] = yield* Effect.all([keysOf(alpha), keysOf(beta)], { concurrency: 2 });
         const listed = Array.filter([inAlpha.includes(server.id) ? alpha : "", inBeta.includes(server.id) ? beta : ""], (name) => name !== "");
         expect(listed.length).toBe(1);
@@ -242,11 +247,23 @@ describe("network membership", () => {
       const listed = yield* mk("instances", "--network", alpha);
       expect(listed.output).toContain(String.slice(lobby.id, 0, 12));
       const removed = yield* mk("instances", "remove", String.slice(lobby.id, 0, 12), "--network", alpha);
-      expect(removed).toEqual({ code: 0, output: `${String.slice(lobby.id, 0, 12)} is out of ${alpha}: its tokens no longer verify, and it waits for a network again\n` });
+      expect(removed).toEqual({ code: 0, output: `${String.slice(lobby.id, 0, 12)} is out of ${alpha} and waits for a network again. Backends that cache ${alpha}'s key set, as jose's createRemoteJWKSet does for 10 minutes, accept its tokens until they read it again\n` });
       yield* until(alpha, lobby.id, false);
       yield* eventually(lobby.where, (where) => where === "unclaimed", "it does not wait for a network");
       const again = yield* Effect.flip(admin.admin.remove({ query: { network: alpha, id: lobby.id } }));
       expect(again._tag).toBe("NotFound");
+
+      // The invite it joined with is used up: it does not let the removed server in again.
+      const kept = yield* instance(registry);
+      const invite = yield* admin.admin.invite({ payload: { network: alpha, lifetime: 3600 } });
+      yield* kept.client.join.join({ payload: { network: alpha, token: invite.token } });
+      // While it is a member, showing it again changes nothing, as a server that restarts does.
+      yield* kept.client.join.join({ payload: { network: alpha, token: invite.token } });
+      yield* admin.admin.remove({ query: { network: alpha, id: kept.id } });
+      const rejoined = yield* Effect.flip(kept.client.join.join({ payload: { network: alpha, token: invite.token } }));
+      expect(rejoined._tag).toBe("Forbidden");
+      expect(rejoined.pipe(refusal)).toContain("the invite is unknown, used or ran out");
+      expect((yield* keysOf(alpha)).includes(kept.id)).toBe(false);
       // An empty prefix names no instance, even when there is only one.
       const other = yield* instance(registry);
       yield* invited(other, gamma);
@@ -271,6 +288,73 @@ describe("network membership", () => {
       expect(warned.output).toContain(`mk trust remove --network ${alpha} --issuer https://cluster.example --subject system:serviceaccount:games:arena`);
     })), 180_000);
 
+  test("mk instances lists every member, also those that never connected, and only members read the network", () =>
+    run(Effect.gen(function* () {
+      const { registry, admin, keysOf, invited, alpha, beta } = yield* setup;
+      const servers = yield* Effect.forEach(Array.range(1, 5), () => Effect.tap(instance(registry), (server) => invited(server, alpha)), { concurrency: 5 });
+      const listed = yield* admin.admin.instances({ query: { network: alpha } });
+      const kids = yield* keysOf(alpha);
+      expect(Array.sort(Array.map(listed, (instance) => instance.id), Order.String)).toEqual(Array.sort(kids, Order.String));
+      expect(kids.length).toBe(5);
+      // A member reads its network's instances and peers; a server that was one does not.
+      const [first] = servers;
+      if (first === undefined) return;
+      const peers = yield* first.client.instance.peers();
+      expect(peers.instances.length).toBe(5);
+      yield* admin.admin.remove({ query: { network: alpha, id: first.id } });
+      const refused = yield* Effect.flip(first.client.instance.peers());
+      expect(refused._tag).toBe("Forbidden");
+      const selected = yield* Effect.flip(first.client.instance.select({ query: {} }));
+      expect(selected._tag).toBe("Forbidden");
+      void beta;
+    })), 180_000);
+
+  test("under racing removals, joins and rule changes, a key is in at most one key set, and reads its network only while it is in it", () =>
+    run(Effect.gen(function* () {
+      const { registry, admin, keysOf, alpha, beta } = yield* setup;
+      const environment = yield* cluster;
+      /** In which key sets the server is, and whether it may read a network as a member. */
+      const state = (server: Instance) =>
+        Effect.gen(function* () {
+          const [a, b] = yield* Effect.all([keysOf(alpha), keysOf(beta)], { concurrency: 2 });
+          const sets = Array.filter([a.includes(server.id), b.includes(server.id)], (listed) => listed).length;
+          const reads = yield* Effect.result(server.client.instance.peers());
+          return { sets, reads: reads._tag === "Success" };
+        });
+      // A rule in each network for one subject, whose token any server may show.
+      const subject = "system:serviceaccount:games:racer";
+      for (const network of [alpha, beta]) {
+        yield* admin.admin.trust({ payload: { network, rule: { issuer: environment.issuer, audience: "minekube", subject, match: "exact", jwks: environment.jwks } } });
+      }
+      const ticket = yield* environment.token(subject);
+      for (let trial = 0; trial < 24; trial++) {
+        // An owner's removal racing the server joining again, and joining another network.
+        const server = yield* instance(registry);
+        yield* server.client.join.join({ payload: { network: alpha, token: ticket } });
+        yield* Effect.all([
+          Effect.result(Effect.andThen(Effect.sleep(`${trial % 12} millis`), admin.admin.remove({ query: { network: alpha, id: server.id } }))),
+          Effect.result(server.client.join.join({ payload: { network: alpha, token: ticket } })),
+          Effect.result(Effect.andThen(Effect.sleep(`${trial % 5} millis`), server.client.join.join({ payload: { network: beta, token: ticket } }))),
+        ], { concurrency: 3 });
+        const removed = yield* state(server);
+        expect(removed.sets <= 1 && removed.reads === (removed.sets === 1)).toBe(true);
+
+        // A move into beta racing the removal of the rule that would let it in.
+        const mover = yield* instance(registry);
+        const moverInvite = yield* admin.admin.invite({ payload: { network: alpha, lifetime: 3600 } });
+        yield* mover.client.join.join({ payload: { network: alpha, token: moverInvite.token } });
+        const moving = `system:serviceaccount:games:s${trial}`;
+        yield* admin.admin.trust({ payload: { network: beta, rule: { issuer: environment.issuer, audience: "minekube", subject: moving, match: "exact", jwks: environment.jwks } } });
+        const token = yield* environment.token(moving);
+        yield* Effect.all([
+          Effect.result(Effect.andThen(Effect.sleep(`${trial % 15} millis`), admin.admin.distrust({ query: { network: beta, issuer: environment.issuer, subject: moving } }))),
+          Effect.result(mover.client.join.join({ payload: { network: beta, token } })),
+        ], { concurrency: 2 });
+        const moved = yield* state(mover);
+        expect(moved.sets <= 1 && moved.reads === (moved.sets === 1)).toBe(true);
+      }
+    })), 180_000);
+
   test("another network's token lets in only the server that signed it, and only for a rule written as that network", () =>
     run(Effect.gen(function* () {
       const { registry, admin, until, invited, alpha, beta } = yield* setup;
@@ -285,6 +369,12 @@ describe("network membership", () => {
       for (const variant of variants) {
         const refused = yield* Effect.flip(admin.admin.trust({ payload: { network: beta, rule: { kind: "network", issuer: variant, audience: "beta", subject: arena.id, match: "exact" } } }));
         expect(`${variant}: ${refused._tag}`).toBe(`${variant}: BadRequest`);
+      }
+      // Without the kind, a rule for a network's issuer, in any spelling, is refused and names --network-issuer: it
+      // would let any member of that network in under another's subject.
+      for (const variant of [issuer, ...variants]) {
+        const plain = yield* Effect.flip(admin.admin.trust({ payload: { network: beta, rule: { issuer: variant, audience: "minekube", subject: arena.id, match: "exact" } } }));
+        expect(`${variant}: ${plain.pipe(refusal)}`).toContain("--network-issuer");
       }
       const withKeys = yield* Effect.flip(admin.admin.trust({ payload: { network: beta, rule: { kind: "network", issuer, audience: "beta", subject: arena.id, match: "exact", jwks: { keys: [] } } } }));
       expect(withKeys.pipe(refusal)).toContain("from its registry");
