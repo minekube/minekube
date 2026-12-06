@@ -190,9 +190,8 @@ export const instanceId = Effect.fn("instanceId")(function* (file: string) {
   }
   const seed = (yield* fs.readFileString(file)).trim();
   const pkcs8 = Uint8Array.from((pkcs8Prefix + seed).match(/../g) ?? [], (pair) => Number.parseInt(pair, 16));
-  const jwk = yield* Effect.promise(async () =>
-    crypto.subtle.exportKey("jwk", await crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, true, ["sign"]))
-  );
+  const key = yield* Effect.promise(() => crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, true, ["sign"]));
+  const jwk = yield* Effect.promise(() => crypto.subtle.exportKey("jwk", key));
   if (jwk.x === undefined) return yield* Effect.die(new Error("An Ed25519 key without its public half"));
   return hex(Uint8Array.from(atob(jwk.x.replace(/-/g, "+").replace(/_/g, "/")), (char) => char.charCodeAt(0)));
 });
