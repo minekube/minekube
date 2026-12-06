@@ -76,11 +76,13 @@ impl Reader {
             if let Some(frame) = self.take()? {
                 return Ok(Some(frame));
             }
-            // Never more than one frame's worth: what follows stays in the socket.
-            if self.buf.len() >= self.max {
+            // Never more than one frame's worth: what follows stays in the socket. With no room left at all, one byte
+            // still tells whether the connection ended or sent more than fits.
+            let room = self.max.saturating_sub(self.buf.len());
+            if room == 0 && !self.buf.is_empty() {
                 return Err(Error::TooLarge);
             }
-            let mut limited = (&mut *reader).take((self.max - self.buf.len()) as u64);
+            let mut limited = (&mut *reader).take(room.max(1) as u64);
             match limited.read_buf(&mut self.buf).await {
                 Ok(0) if self.buf.is_empty() => return Ok(None),
                 Ok(0) => return Err(Error::Io(std::io::ErrorKind::UnexpectedEof)),
@@ -91,7 +93,8 @@ impl Reader {
     }
 
     /// Takes frames of at most `max` bytes from now on, counting what is read and not taken yet, so a caller that keeps
-    /// frames bounds them and what follows together.
+    /// frames bounds them and what follows together. With `max` 0 the reader still sees the connection end; any byte
+    /// is too much.
     pub fn limit(&mut self, max: usize) {
         self.max = max;
     }
@@ -192,6 +195,16 @@ mod tests {
         let waited = tokio::time::timeout(std::time::Duration::from_millis(50), reader.frame(&mut relay)).await;
         assert!(waited.is_err(), "a partial frame came out");
         assert_eq!(reader.into_remaining().as_ref(), &start[..4]);
+    }
+
+    #[tokio::test]
+    async fn without_room_sees_the_end_and_refuses_any_byte() {
+        let mut reader = Reader::new(64);
+        reader.limit(0);
+        assert_eq!(reader.frame(&mut [].as_slice()).await, Ok(None));
+        let mut reader = Reader::new(64);
+        reader.limit(0);
+        assert_eq!(reader.frame(&mut [0x01u8, 0x00].as_slice()).await, Err(Error::TooLarge));
     }
 
     proptest! {

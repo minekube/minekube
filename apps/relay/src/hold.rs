@@ -35,8 +35,11 @@ pub const ANSWER_WITHIN: Duration = Duration::from_secs(5);
 /// answer may come from an API that has not caught up with an instance it just woke.
 pub const STOPPED_AFTER: u32 = 3;
 /// The protocol of 1.13, the first whose clients answer a Login Plugin Request. Older ones are held without queries,
-/// as long as their own 30 s allow.
+/// for at most [`UNASKED_DEADLINE`].
 const PLUGIN_QUERIES: i32 = 393;
+/// How long a client older than 1.13 is held: it gives up after its own 30 s read timeout anyway, and a connection
+/// that only claims such a protocol must not sit silent until the deadline.
+pub const UNASKED_DEADLINE: Duration = Duration::from_secs(30);
 
 /// How the relay holds joins.
 #[derive(Debug, Clone)]
@@ -45,7 +48,8 @@ pub struct Holding {
     pub deadline: Duration,
     /// The most players held for one network at once.
     pub per_network: usize,
-    /// The most joins held from one address at once.
+    /// The most joins held from one address at once, IPv6 counted by its /64. Players share addresses (carrier NAT,
+    /// a LAN party, a Geyser proxy whose Bedrock players all come from one), so this stays well above one.
     pub per_client: usize,
     /// The most joins the relay holds at once.
     pub total: usize,
@@ -60,7 +64,7 @@ impl Default for Holding {
         Self {
             deadline: Duration::from_secs(120),
             per_network: 200,
-            per_client: 4,
+            per_client: 8,
             total: 2000,
             query_every: Duration::from_secs(10),
             poll_every: Duration::from_millis(500),
@@ -92,6 +96,15 @@ fn release<K: std::hash::Hash + Eq>(counts: &mut HashMap<K, usize>, key: &K) {
         if *count == 0 {
             counts.remove(key);
         }
+    }
+}
+
+/// What a client's address counts as for [`Holding::per_client`]: an IPv4 address (also when mapped into IPv6) as
+/// itself, an IPv6 address as its /64, the block one subscriber usually gets.
+pub fn address_of(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V6(v6) => IpAddr::V6(std::net::Ipv6Addr::from_bits(v6.to_bits() & !u128::from(u64::MAX))),
+        v4 => v4,
     }
 }
 
@@ -130,6 +143,7 @@ impl Holds {
 
     /// A place among the held players, unless the network, the address or the relay has as many as it may.
     pub fn enter(&self, network: &str, client: IpAddr) -> Result<Turn<'_>, Full> {
+        let client = address_of(client);
         let mut counts = self.counts.lock().expect("holds lock");
         if counts.total >= self.config.total {
             return Err(Full::Relay);
@@ -295,6 +309,7 @@ pub async fn hold(
     let mut next_message = 0;
     let mut queries = tokio::time::interval_at(started + config.query_every, config.query_every);
     let ask = protocol >= PLUGIN_QUERIES;
+    let deadline = started + if ask { config.deadline } else { config.deadline.min(UNASKED_DEADLINE) };
     let mut ready: Option<Route> = None;
     // The route as it is now counts too, not only what changes after: a hold that joins a poll that found an instance
     // already goes on at once.
@@ -314,7 +329,7 @@ pub async fn hold(
         // Once an instance takes players only the last answer is waited for.
         let until = match (&ready, overdue) {
             (Some(_), Some(overdue)) => overdue,
-            (_, overdue) => overdue.map_or(started + config.deadline, |overdue| overdue.min(started + config.deadline)),
+            (_, overdue) => overdue.map_or(deadline, |overdue| overdue.min(deadline)),
         };
         tokio::select! {
             frame = reader.frame(stream) => match frame {
@@ -434,6 +449,37 @@ mod tests {
         assert!(holds.enter("dev", one).is_ok());
     }
 
+    #[test]
+    fn counts_ipv6_by_its_64() {
+        let holds = Holds::new(quick());
+        let ip = |text: &str| text.parse::<IpAddr>().unwrap();
+        let _first = holds.enter("dev", ip("2001:db8:1:2::1")).unwrap();
+        let _second = holds.enter("dev", ip("2001:db8:1:2:ffff::9")).unwrap();
+        assert_eq!(holds.enter("other", ip("2001:db8:1:2::77")).err(), Some(Full::Client));
+        assert!(holds.enter("other", ip("2001:db8:1:3::1")).is_ok());
+        assert_eq!(address_of(ip("::ffff:192.0.2.7")), ip("192.0.2.7"));
+        assert_eq!(address_of(ip("192.0.2.7")), ip("192.0.2.7"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn holds_a_login_start_of_the_whole_buffer() {
+        let (mut client, mut relay) = tokio::io::duplex(16 << 10);
+        // A Login Start of exactly MAX_BUFFER bytes, length prefix included.
+        let start = frame(0, &vec![7; MAX_BUFFER - 3]);
+        assert_eq!(start.len(), MAX_BUFFER);
+        client.write_all(&start).await.unwrap();
+        let login = login_start(&mut relay).await.unwrap().unwrap();
+        let (routes, watching) = watch::channel(Some(route(false, true)));
+        let held = tokio::spawn(async move { hold(&mut relay, login, 340, watching, &quick()).await });
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert!(!held.is_finished(), "refused a Login Start that fits");
+        routes.send_replace(Some(route(true, false)));
+        let Held::Ready { replay, .. } = held.await.unwrap().unwrap() else {
+            panic!("not ready")
+        };
+        assert_eq!(replay.as_ref(), start.as_slice());
+    }
+
     #[tokio::test(start_paused = true)]
     async fn waits_for_a_login_start_only_so_long() {
         let (_client, mut relay) = tokio::io::duplex(4096);
@@ -494,12 +540,26 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn gives_up_at_the_deadline_and_when_the_start_is_off() {
+        // A client that answers every query waits until the deadline.
+        let (mut client, mut relay, login) = started().await;
+        let (_routes, watching) = watch::channel(Some(route(false, true)));
+        tokio::spawn(async move {
+            let mut reader = login::Reader::new(1024);
+            while let Ok(Some(query)) = reader.frame(&mut client).await {
+                let message = varint::get(&mut query.body()).unwrap();
+                client.write_all(&frame(login::PLUGIN_RESPONSE, &[message as u8, 0])).await.unwrap();
+            }
+        });
+        let begun = Instant::now();
+        assert!(matches!(hold(&mut relay, login, 775, watching, &quick()).await.unwrap(), Held::Deadline));
+        assert_eq!(begun.elapsed().as_secs(), 60);
+
+        // A client older than 1.13 is asked nothing, so it gets no more than its own 30 s.
         let (_client, mut relay, login) = started().await;
         let (_routes, watching) = watch::channel(Some(route(false, true)));
         let begun = Instant::now();
-        // A client older than 1.13: nothing to answer, so the deadline decides.
         assert!(matches!(hold(&mut relay, login, 340, watching, &quick()).await.unwrap(), Held::Deadline));
-        assert_eq!(begun.elapsed().as_secs(), 60);
+        assert_eq!(begun.elapsed(), UNASKED_DEADLINE);
 
         let (_client, mut relay, login) = started().await;
         let (routes, watching) = watch::channel(Some(route(false, true)));
