@@ -420,6 +420,20 @@ export class Network extends Cloudflare.DurableObject<Network>()(
             return kept;
           }),
 
+        /**
+         * Ends the assignment of `selector` (normalized), if there is one, and tells every connected instance what it
+         * runs now: what the other assignments give it. The revision stays, to assign again.
+         */
+        unpublish: (selector: string) =>
+          Effect.gen(function* () {
+            const assignment = yield* storage.get<Assignment>(`assignment:${selector}`);
+            if (assignment === undefined) return undefined;
+            yield* storage.delete(`assignment:${selector}`);
+            const current = yield* assigned;
+            for (const socket of yield* state.getWebSockets()) yield* offer(socket, current);
+            return assignment;
+          }),
+
         /** A revision of the network, to assign again. */
         revision: (id: string) => storage.get<Revision>(`revision:${id}`),
 
