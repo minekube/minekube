@@ -36,6 +36,10 @@ export const gamesSidebar = [
     label: 'Testing',
     items: [
       {label: 'Overview', link: '/games/testing/'},
+      {label: 'Test rules with Stories', link: '/games/testing/rules'},
+      {label: 'Recordings and replay', link: '/games/testing/recordings'},
+      {label: 'Test with bot clients', link: '/games/testing/bots'},
+      {label: 'The agent loop', link: '/games/testing/agent-loop'},
       {label: 'Devtools and message logs', link: '/games/testing/devtools'},
     ],
   },
@@ -81,6 +85,7 @@ export const gamesSidebar = [
     items: [
       {label: 'Overview', link: '/games/reference/'},
       {label: 'CLI', link: '/games/reference/cli'},
+      {label: 'Runtime messages', link: '/games/reference/runtime-messages'},
     ],
   },
   {

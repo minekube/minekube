@@ -1,12 +1,27 @@
 ---
-title: Devtools and agents
+title: Devtools and message logs
 type: how-to
-description: Watch a Minekube game's messages, cause chains and state live in the Effect UI devtools, let coding agents read them through MCP, and read what the runtime's messages mean.
+description: Watch every message, Command and Model change of a Minekube game live in the Effect UI devtools, and let a coding agent read the same message logs through MCP.
 ---
 
 import AgentScene from '../../../../components/scenes/AgentScene.astro'
 
-Every Minekube project is set up for you and your coding agent to work on together. You both see the same thing: the game's sessions in the Effect UI devtools, live, with every message, why it happened and what it changed.
+A game that behaves strangely is hard to debug from the server log. A Minekube game records every message it handles, with the Model after it and the Commands it issued. The devtools show that message log live, and your coding agent reads the same log through MCP. You both look at the same facts.
+
+## What a message log holds
+
+Each running bundle writes its log as Effect UI `MessageLog` entries, one per line of its [recording](/games/testing/recordings). The devtools read the same entries.
+
+| Entry | Means |
+| --- | --- |
+| `SessionStarted` | A revision started. Each start is one session. |
+| `Mounted`, `Unmounted` | A component instance started or stopped, with its props, its first Model and the Commands of `init`. |
+| `Update` | A message arrived. The entry has the message, its source (such as a Subscription or a Command), the Model after it and the Commands it issued. |
+| `CommandStarted`, `CommandEnded`, `CommandInterrupted` | A Command ran. Each entry points to the `Update` that issued it. |
+| `SubscriptionStarted` | A Subscription began to deliver messages, such as a Paper event. |
+| `Failed` | A component failed in `update`, a Command, a Subscription or `init`. |
+
+Every entry has a sequence number and points to the entry that caused it. That is how the devtools answer why something happened.
 
 ## The devtools
 
@@ -42,49 +57,18 @@ Every project has the server configured in `.mcp.json`:
 | `get_state`, `diff_state` | The Model at any entry, and what changed between two. |
 | `count_entries` | A summary of a session's entries. |
 
-`dispatch` is off: an agent can inspect the game, not send it messages.
+`get_entry` returns one entry in full, as its Wire frame. `list_entries` lists entries oldest first, filtered by instance, message tag or field, and with or without Command runs.
+
+`dispatch` is off: an agent can inspect the game, not send it messages. To act in the game, an agent starts a [bot client](/games/testing/bots), which plays like a person.
 
 ## The skill and `AGENTS.md`
 
-`mk init` gives every project what an agent needs to work on it without guessing:
-
-- **`AGENTS.md`**, read by most coding agents, and **`CLAUDE.md`**, which imports it. Short: where the game and the network live, which checks to run, and to read the skill first.
-- **The `minekube-games` skill** in `.agents/skills/minekube-games/`: the rules of a Minekube game, the game structure with a complete example, Paper and Velocity from TypeScript, testing and recordings, and the dev loop. It is the same material as these docs, written for an agent.
-- **A strict check:** `bun run check` runs Oxlint with Effect's strict rules and type-aware checks in one go, so an agent's mistakes fail fast.
-
-:::agent-prompt[Give this to your coding agent]
-Works in a project created with `mk init`, with `mk server` running.
-
-```text
-Read AGENTS.md and the minekube-games skill it points to.
-Then make placing a diamond block score 5 points instead of 1, and keep every other block at 1 point.
-Carry the block type in the message with its generated Schema, change the rules in src/Round.ts and src/game.ts, add a Story test, and run `bun run check` and `bun test`.
-Install it with `mk dev .`. If something behaves unexpectedly, find out why through the effect-ui MCP server before changing code.
-```
-:::
+Every project comes with `AGENTS.md`, the `minekube-games` skill and one strict check, so an agent knows the rules before it reads a session. See [Build with a coding agent](/games/get-started/coding-agent#the-skill-and-agents-md).
 
 ## Runtime messages
 
-The runtime reports in the server log, the `mk server` terminal (or `logs/latest.log` in the server directory). Operators also see its messages in chat, prefixed `[games]`.
-
-| Message | Meaning | What to do |
-| --- | --- | --- |
-| `Installed <id> (<revision>)`, `Reloaded <id> (<revision>)` | The bundle loaded and started. The revision is the first 8 hex digits of the bundle's SHA-256. | Play it. |
-| `<id>: bundle rejected, keeping the previous revision. <error>` | Evaluating the bundle failed: a top-level error, a missing global, a bad Java call at module level. The old revision keeps running. | Fix the error. A missing Web global is a [missing capability](/games/write/paper-api#other-globals). |
-| `<id>: start failed. <error>` | The bundle loaded, but starting the game threw. | Read the error; it is usually the game's own code. |
-| `<path> failed in <phase>: <cause>` (red, in chat) | A component failed in `update`, a Command, a Subscription or `init`. The recording has it as `Failed` too. | Look it up in the devtools with `get_chain`. |
-| `<id>: the game failed and started over from init (restart <n>)` | The line above it says what failed. The game runs again with a fresh Model. | Fix the bug; the recording shows the entries before the failure. |
-| `<id>: the game failed more than 3 times in a minute and stays off until its next revision` | The game fails right away, often in `init`. | Fix it and save; the next revision starts it. |
-| `[<id>] <label> took N ms on the main thread (...)` | A handler or task held the server tick over 10 ms. The parentheses explain it: `first call in this revision, cold`; `usually M ms`, the label's median; the garbage collection pauses inside it; `revision N s old` while new code still runs cold. | A first call or a one-off: repeat it. A call near its usual time is slow work: split it or move it out of the tick. |
-| `[<id>] <label> skipped: <label> from <thread> waited over a second for the bundle thread` | An event from another thread could not reach the game. | The server is overloaded or blocked. |
+The runtime also reports in the server log and, for operators, in chat with the prefix `[games]`. The [runtime messages reference](/games/reference/runtime-messages) lists each message, what it means and what to do.
 
 ## Real clients
 
-An agent can also play. `mk daemon` runs the Minekube daemon on `127.0.0.1:4775`, an HTTP API that starts Minecraft clients, installs their bundles and streams what happens in them; its OpenAPI document is at `/openapi.json`. `mk client` starts one there:
-
-```sh
-mk daemon
-mk client --name Bot
-```
-
-The client joins the dev server as the offline player `Bot`, with its window hidden, and its log and recordings stream to your terminal and into the devtools. See the [CLI reference](/games/reference/cli#mk-daemon) for the options.
+Clients started with `mk client` stream their recordings into the same devtools, one session per bundle. A test or an agent can then read the server's side and the player's side of the same moment. See [Test with bot clients](/games/testing/bots).
