@@ -10,12 +10,13 @@
   },
   "dependencies": {
     "@effect/platform-bun": "catalog:",
-    "effect": "catalog:",
-    "@effect/ui-devtools": "catalog:",
     "@effect/platform-node": "catalog:",
+    "@effect/ui-devtools": "catalog:",
     "@minekube/network": "workspace:*",
     "@minekube/view": "workspace:*",
-    "@minekube/vite": "workspace:*"
+    "@minekube/vite": "workspace:*",
+    "effect": "catalog:",
+    "smol-toml": "1.9.1"
   },
   "exports": {
     "./api": "./api.ts",

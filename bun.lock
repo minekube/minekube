@@ -310,6 +310,7 @@
         "@minekube/view": "workspace:*",
         "@minekube/vite": "workspace:*",
         "effect": "catalog:",
+        "smol-toml": "1.9.1",
       },
       "devDependencies": {
         "@minekube/client": "workspace:*",
