@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { Array, Effect } from "effect";
+import { Array, Effect, References } from "effect";
 import * as Joins from "../src/Joins.ts";
 import * as Membership from "../src/Membership.ts";
 
@@ -24,18 +24,25 @@ class Crash {
 /**
  * The Directory and the Networks of one key, `server`, as their records in memory, with the steps the Worker calls.
  * Each step yields a few times first, as a call to another object does, and fails with `Crash` as often as `crashes`
- * says (in percent), as a Worker that dies there. The invariant is checked at every step: at most one network counts
- * the key as a member.
+ * says (in percent), as a Worker that dies there. The invariants are checked at every step: at most one network
+ * counts the key as a member; an invite admits it at most once; a network that took it out (`remove`, `distrust`)
+ * admits it again only by a new invite or a trust rule.
  */
 const world = (seed: number) => {
   const roll = dice(seed);
   let crashes = 0;
   /** Invites a network admitted the key by. */
   const admittedBy = new Set<string>();
+  /** Networks that took the key out, since which they admitted it by no new invite or trust rule, and when. */
+  const out = new Set<string>();
+  const outAt = new Map<string, number>();
   let pointer = Membership.nowhere;
   const seats = new Map<string, Membership.Seat>();
   const rules = new Set<string>();
-  const invites = new Map<string, { usedBy?: string }>();
+  const invites = new Map<string, Membership.Invite>();
+  /** Invites by the times they were made, which `remove` compares to admit a key only by a newer one. */
+  const made = new Map<string, number>();
+  let clock = 0;
   /** A channel the directory holds, by the admission it was located with: sent on by `admitted`. */
   let parked = false;
   const violations: Array<string> = [];
@@ -58,6 +65,7 @@ const world = (seed: number) => {
   };
 
   const directory: Joins.Directory<Crash, never> = {
+    locate: () => step("locate", () => pointer),
     begin: (_, network, invite) =>
       step("begin", () => {
         const begun = Membership.begin(pointer, network, invite);
@@ -93,29 +101,55 @@ const world = (seed: number) => {
 
   const network = (name: string): Joins.Network<Crash, never> => ({
     admit: (_, grant, epoch) =>
-      step(`admit ${name}`, (): Joins.Admission => {
+      step(`admit ${name}`, () => {
         const seat = seatOf(name);
-        if (!Membership.admits(seat, epoch)) return { _tag: "Stale", floor: Membership.floor(seat) };
         const rule = grant.rule === undefined ? undefined : `${grant.rule.issuer} ${grant.rule.subject}`;
-        if (rule !== undefined && !rules.has(`${name} ${rule}`)) return { _tag: "NoRule" };
-        if (pointer.invite !== undefined && pointer.network === name && pointer.epoch === epoch) admittedBy.add(pointer.invite);
-        seats.set(name, { left: seat.left, member: { epoch, labels: grant.labels, ...(rule === undefined ? {} : { rule }) } });
-        return { _tag: "Admitted" };
+        const invite = grant.invite;
+        const admission = Membership.admission(seat, { epoch, invite, ruleGone: rule !== undefined && !rules.has(`${name} ${rule}`) });
+        if (admission._tag !== "Admitted") return admission;
+        if (seat.member === undefined && invite !== undefined) {
+          if (admittedBy.has(invite)) violations.push(`admit ${name}: by ${invite} again`);
+          admittedBy.add(invite);
+        }
+        if (seat.member === undefined && out.has(name)) {
+          if (rule === undefined && (invite === undefined || (made.get(invite) ?? 0) < (outAt.get(name) ?? 0))) violations.push(`admit ${name}: taken out, in again by nothing new`);
+          out.delete(name);
+        }
+        seats.set(name, { ...seat, member: { epoch, labels: grant.labels, ...(rule === undefined ? {} : { rule }), ...(invite === undefined ? {} : { invite }) } });
+        return admission;
       }),
     leave: (_, epoch) => step(`leave ${name}`, () => void seats.set(name, Membership.leave(seatOf(name), epoch))),
+    standing: (_, epoch) => step(`standing ${name}`, () => Membership.standing(seatOf(name), epoch)),
   });
 
   const joins = Joins.make({ directory: () => directory, network });
 
-  /** A join with an invite, as the Worker's join route does: the invite first, then `enter`. */
+  /** Makes an invite to `network`. */
+  const invite = (network: string, digest: string) => {
+    invites.set(digest, { network, expiresAt: Number.POSITIVE_INFINITY });
+    made.set(digest, ++clock);
+  };
+
+  /** A join with an invite, as the Worker's join route does: where the key is first, then the invite, then `enter`. */
   const joinWithInvite = (network: string, digest: string) =>
     Effect.gen(function* () {
-      const invite = yield* step("useInvite", () => invites.get(digest));
-      const mine = invite !== undefined && (invite.usedBy === undefined || invite.usedBy === "server");
-      if (!mine) return pointer.network === network ? { _tag: "Entered" as const } : { _tag: "Refused" as const };
-      invites.set(digest, { usedBy: "server" });
-      return yield* joins.enter("server", network, { labels: {} }, digest);
+      const { quiet } = yield* joins.ahead("server", network);
+      const shown = yield* step("useInvite", () => {
+        const stored = invites.get(digest);
+        if (stored === undefined || !Membership.usable(stored, "server", network, 0)) return false;
+        invites.set(digest, { ...stored, usedBy: "server" });
+        return true;
+      });
+      if (!shown) return quiet ? { _tag: "Entered" as const } : { _tag: "Refused" as const };
+      return yield* joins.enter("server", network, { labels: {}, invite: digest });
     });
+
+  /** The network takes the key out: from now on, it admits it only by a new invite or trust rule. */
+  const takeOut = (name: string, seat: Membership.Seat) => {
+    seats.set(name, Membership.leave(seat, Membership.floor(seat)));
+    out.add(name);
+    outAt.set(name, ++clock);
+  };
 
   /** The owner removes the key from `name`, as `mk instances remove`. */
   const remove = (name: string) =>
@@ -123,7 +157,7 @@ const world = (seed: number) => {
       const member = yield* step(`remove ${name}`, () => {
         const seat = seatOf(name);
         if (seat.member === undefined) return undefined;
-        seats.set(name, { left: Membership.floor(seat) });
+        takeOut(name, seat);
         return seat.member.epoch;
       });
       if (member !== undefined) yield* joins.release("server", name, member);
@@ -136,7 +170,7 @@ const world = (seed: number) => {
         rules.delete(`${name} issuer ${subject}`);
         const seat = seatOf(name);
         if (seat.member?.rule !== `issuer ${subject}`) return undefined;
-        seats.set(name, { left: Membership.floor(seat) });
+        takeOut(name, seat);
         return seat.member.epoch;
       });
       if (evicted !== undefined) yield* joins.release("server", name, evicted);
@@ -144,15 +178,19 @@ const world = (seed: number) => {
 
   /**
    * The key's control channel connects, as the Worker's `connect` does: finishes its leaving list, then goes to its
-   * network, which takes it as a member, or the directory holds it while its admission is pending, or the network let
-   * it go and the directory follows. Answers where the channel ends up.
+   * network, which takes it as a member (and the directory hears it admitted it, if it missed that), or the directory
+   * holds it while its admission is pending, or the network let it go and the directory follows. Answers where the
+   * channel ends up.
    */
   const connect = Effect.gen(function* () {
     const located = yield* step("locate", () => pointer);
     yield* joins.settled("server", located.leaving);
     if (located.network !== undefined) {
       const standing = yield* step(`fetch ${located.network}`, () => Membership.standing(seatOf(located.network ?? ""), located.epoch));
-      if (standing === "member") return located.network;
+      if (standing === "member") {
+        yield* joins.confirm("server", located);
+        return located.network;
+      }
       if (standing === "gone") yield* joins.release("server", located.network, located.epoch);
     }
     return yield* step("directory fetch", () => {
@@ -164,6 +202,7 @@ const world = (seed: number) => {
 
   const state = () => ({ pointer, parked, admittedBy, members: members(), violations });
   return {
+    invite,
     joinWithInvite,
     remove,
     distrust,
@@ -185,7 +224,7 @@ type World = ReturnType<typeof world>;
 /** The key in `network` by an invite, with nothing failing. */
 const member = (w: World, network: string, digest: string) =>
   Effect.gen(function* () {
-    w.invites.set(digest, {});
+    w.invite(network, digest);
     const joined = yield* w.joinWithInvite(network, digest);
     expect(joined._tag).toBe("Entered");
   });
@@ -205,7 +244,9 @@ const repaired = (w: World) =>
 
 const seeds = Array.range(1, 400);
 
-const run = <A>(effect: Effect.Effect<A, Crash>) => Effect.runPromise(effect);
+/** Runs a test, without the warnings of the steps that fail on purpose. */
+const run = <A>(effect: Effect.Effect<A, Crash>) =>
+  Effect.runPromise(effect.pipe(Effect.provideService(References.MinimumLogLevel, "Error")));
 
 /** Several flows at once, each ending as it ends, a crash included. */
 const together = (flows: ReadonlyArray<Effect.Effect<unknown, Crash>>) => Effect.all(Array.map(flows, (flow) => Effect.exit(flow)), { concurrency: "unbounded" });
@@ -225,7 +266,7 @@ describe("joins", () => {
         const w = world(seed);
         yield* member(w, "alpha", "first");
         w.rules.add("beta issuer racer");
-        w.invites.set("to-gamma", {});
+        w.invite("gamma", "to-gamma");
         w.crashing(seed % 3 === 0 ? 0 : 15);
         yield* together([
           w.joinWithInvite("gamma", "to-gamma"),
@@ -245,12 +286,16 @@ describe("joins", () => {
     run(Effect.gen(function* () {
       for (const seed of seeds) {
         const w = world(seed);
-        w.invites.set("to-alpha", {});
-        w.invites.set("to-beta", {});
+        w.invite("alpha", "to-alpha");
+        w.invite("beta", "to-beta");
         w.crashing(seed % 2 === 0 ? 0 : 15);
         yield* together([w.joinWithInvite("alpha", "to-alpha"), w.joinWithInvite("beta", "to-beta"), w.connect]);
         w.crashing(0);
-        yield* repaired(w);
+        // A member's connection tells the directory its network admitted it, if a failed join did not.
+        if ((yield* repaired(w)) !== "waits") {
+          const { pointer } = w.state();
+          expect(`${seed}: ${pointer.admitted === true} ${pointer.invite ?? "used up"}`).toBe(`${seed}: true used up`);
+        }
         yield* Effect.all([w.remove("alpha"), w.remove("beta")], { concurrency: 1 });
         yield* repaired(w);
         for (const digest of w.state().admittedBy) {
@@ -261,12 +306,32 @@ describe("joins", () => {
       }
     })));
 
+  it("keep a key a network took out from coming back by the invite it joined with, whatever failed in between", () =>
+    run(Effect.gen(function* () {
+      for (const seed of seeds) {
+        const w = world(seed);
+        w.invite("alpha", "to-alpha");
+        w.crashing(seed % 4 === 0 ? 0 : 30);
+        yield* Effect.exit(w.joinWithInvite("alpha", "to-alpha"));
+        yield* together([w.remove("alpha"), w.joinWithInvite("alpha", "to-alpha")]);
+        yield* together([w.joinWithInvite("alpha", "to-alpha"), w.connect]);
+        w.crashing(0);
+        yield* w.joinWithInvite("alpha", "to-alpha");
+        yield* repaired(w);
+        yield* w.joinWithInvite("alpha", "to-alpha");
+        // In alpha still, or out and waiting for a network: not pointed at alpha, which never admits it again.
+        const where = yield* repaired(w);
+        expect(`${seed}: ${where} ${w.state().pointer.network ?? "nowhere"}`).toBe(`${seed}: ${where === "alpha" ? "alpha alpha" : "waits nowhere"}`);
+        consistent(w, seed);
+      }
+    })));
+
   it("finish a move while the key's channel connects again in the middle of it", () =>
     run(Effect.gen(function* () {
       for (const seed of seeds) {
         const w = world(seed);
         yield* member(w, "alpha", "first");
-        w.invites.set("to-beta", {});
+        w.invite("beta", "to-beta");
         const [joined] = yield* Effect.all([w.joinWithInvite("beta", "to-beta"), w.connect, w.connect, w.connect], { concurrency: "unbounded" });
         expect(`${seed}: ${joined._tag}`).toBe(`${seed}: Entered`);
         const where = yield* repaired(w);
@@ -294,7 +359,7 @@ describe("joins", () => {
     run(Effect.gen(function* () {
       for (const seed of seeds) {
         const w = world(seed);
-        w.invites.set("to-alpha", {});
+        w.invite("alpha", "to-alpha");
         const [, where] = yield* Effect.all([w.joinWithInvite("alpha", "to-alpha"), w.connect], { concurrency: "unbounded" });
         const { parked, pointer } = w.state();
         expect(`${seed}: ${where} ${parked && pointer.admitted === true ? "waits though admitted" : "ok"}`).toBe(`${seed}: ${where} ok`);
@@ -308,7 +373,7 @@ describe("joins", () => {
       yield* w.remove("alpha");
       yield* member(w, "alpha", "second");
       w.forget();
-      w.invites.set("third", {});
+      w.invite("alpha", "third");
       const joined = yield* w.joinWithInvite("alpha", "third");
       expect(joined._tag).toBe("Entered");
       // The network let the key go by 1 and admitted it by 2: the directory, back at 1, goes past it.

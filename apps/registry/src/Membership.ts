@@ -120,23 +120,52 @@ export const waits: {
 
 /**
  * A key's membership of a network (`membership:<id>` in the `Network`), the record that makes it a member: the
- * admission it is by, the labels the invite or trust rule it joined by gave it, and that rule's key, so removing the
- * rule takes the key out with it.
+ * admission it is by, the labels the invite or trust rule it joined by gave it, that rule's key, so removing the
+ * rule takes the key out with it, and the digest of the invite it joined by.
  */
 export interface Membership {
   readonly epoch: number;
   readonly labels: Record.ReadonlyRecord<string, string>;
   readonly rule?: string;
+  readonly invite?: string;
 }
 
 /**
- * A key's seat in a network: its membership, if any, and the latest admission the network let go (`left:<id>`), which
- * never admits it again, nor any older one. Kept after the key is gone, for an admission's late step.
+ * A key's seat in a network: its membership, if any, the latest admission the network let go, which never admits it
+ * again, nor any older one, and the invite the membership it let go was by (`spent`), which never admits it again
+ * either. Kept after the key is gone (`left:<id>`, as `Gone`), for an admission's late step.
  */
 export interface Seat {
   readonly member?: Membership | undefined;
   readonly left: number;
+  readonly spent?: string | undefined;
 }
+
+/** What a network keeps of a key it let go (`left:<id>`): the seat's `left` and `spent`. */
+export interface Gone {
+  readonly epoch: number;
+  readonly invite?: string;
+}
+
+/** The seat of a key, by its membership and what the network kept of it once it let it go. */
+export const seat = ({ member, gone }: { readonly member: Membership | undefined; readonly gone: Gone | undefined }): Seat => ({
+  member,
+  left: gone?.epoch ?? 0,
+  spent: gone?.invite,
+});
+
+/** What the network keeps of a key it let go, by its seat. */
+export const gone = (seat: Seat): Gone => ({ epoch: seat.left, ...(seat.spent === undefined ? {} : { invite: seat.spent }) });
+
+/**
+ * What a network answers an admission: admitted, no trust rule any more, an invite it let the key go by already
+ * (`Spent`), or older than one it knows (`floor`).
+ */
+export type Admission =
+  | { readonly _tag: "Admitted" }
+  | { readonly _tag: "NoRule" }
+  | { readonly _tag: "Spent" }
+  | { readonly _tag: "Stale"; readonly floor: number };
 
 /** The latest admission the network knows of the key: one after it is the least that may admit it. */
 export const floor = (seat: Seat) => Math.max(seat.left, seat.member?.epoch ?? 0);
@@ -147,14 +176,39 @@ export const admits: {
   (seat: Seat, epoch: number): boolean;
 } = dual(2, (seat: Seat, epoch: number) => epoch > seat.left && (seat.member === undefined || seat.member.epoch <= epoch));
 
-/** The seat once the network let the key go by `epoch`: a member by it or an older one is out. */
+/** An admission of the key a network is asked for: its epoch, the invite it was asked with, and whether the trust rule it was asked by is gone. */
+export interface Asked {
+  readonly epoch: number;
+  readonly invite?: string | undefined;
+  readonly ruleGone: boolean;
+}
+
+/**
+ * What a network answers an admission of the key: `Stale` for one it let go or older than its member's, `Spent` for
+ * the invite of a membership it let go, unless the key is a member still (a server that restarts shows its invite
+ * again), `NoRule` when the trust rule that let it in is gone, else `Admitted`.
+ */
+export const admission: {
+  (asked: Asked): (seat: Seat) => Admission;
+  (seat: Seat, asked: Asked): Admission;
+} = dual(2, (seat: Seat, { epoch, invite, ruleGone }: Asked): Admission => {
+  if (!admits(seat, epoch)) return { _tag: "Stale", floor: floor(seat) };
+  if (seat.member === undefined && invite !== undefined && invite === seat.spent) return { _tag: "Spent" };
+  return ruleGone ? { _tag: "NoRule" } : { _tag: "Admitted" };
+});
+
+/**
+ * The seat once the network let the key go by `epoch`: a member by it or an older one is out, and the invite it was
+ * by spent.
+ */
 export const leave: {
   (epoch: number): (seat: Seat) => Seat;
   (seat: Seat, epoch: number): Seat;
-} = dual(2, (seat: Seat, epoch: number): Seat => ({
-  member: seat.member !== undefined && seat.member.epoch <= epoch ? undefined : seat.member,
-  left: Math.max(seat.left, epoch),
-}));
+} = dual(2, (seat: Seat, epoch: number): Seat => {
+  const out = seat.member !== undefined && seat.member.epoch <= epoch;
+  const spent = out ? seat.member?.invite ?? seat.spent : seat.spent;
+  return { member: out ? undefined : seat.member, left: Math.max(seat.left, epoch), ...(spent === undefined ? {} : { spent }) };
+});
 
 /**
  * What a network answers a control channel, or a request as a member, by the admission the directory names: `member`
@@ -170,3 +224,36 @@ export const standing: {
 });
 
 export type Standing = "member" | "pending" | "gone";
+
+/** An invite as the `Directory` keeps it, by its token's digest. */
+export interface Invite {
+  readonly network: string;
+  readonly expiresAt: number;
+  readonly labels?: Record.ReadonlyRecord<string, string>;
+  /**
+   * The key that showed it: only that key may show it again, as a join that failed before its network admitted it is
+   * asked again. Once a network admitted a key by it, or that admission ended, the invite is gone (`Pointer.invite`).
+   */
+  readonly usedBy?: string;
+}
+
+/** Whether the key `id` may join `network` with `invite` at `now`. */
+export const usable: {
+  (id: string, network: string, now: number): (invite: Invite | undefined) => boolean;
+  (invite: Invite | undefined, id: string, network: string, now: number): boolean;
+} = dual(4, (invite: Invite | undefined, id: string, network: string, now: number) =>
+  invite !== undefined && invite.network === network && invite.expiresAt > now && (invite.usedBy === undefined || invite.usedBy === id));
+
+/**
+ * How a join of `network` treats where the key is, by its standing there if the pointer names it: a member asks
+ * again (a server that restarts shows its used invite or a stale token), so a refusal leaves it as it is (`quiet`);
+ * one the network let go but the pointer still names is first taken out (`release`), so nothing of that admission,
+ * such as its invite, lets it in again.
+ */
+export const rejoin = (standing: Standing | undefined) => ({ quiet: standing === "member", release: standing === "gone" });
+
+/**
+ * The `Network` records that make a network taken, so no account takes it (`Network.create`): its members, those it
+ * let go, what they reported, its rules, revisions and assignments, and an admin's mark (`used`).
+ */
+export const taken = ["membership:", "left:", "instance:", "trust:", "revision:", "assignment:", "used"] as const;

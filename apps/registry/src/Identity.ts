@@ -182,7 +182,8 @@ export const trusted = Effect.fn("Identity.trusted")(function* (token: string, r
   const uncovered = Untrusted.make({ reason: "no rule covers the token's subject" });
   if (sub === undefined) return yield* uncovered;
   // A network's key set has a key per member: any of them verifies, so only the `kid` says whose key signed, and a
-  // member that names another as `sub` would pass for it. Only rules written as a network's say its issuer is one.
+  // member that names another as `sub` would pass for it. A rule binds the signer when it is written as a network's or
+  // its issuer names one (`bindsSigner`), however the rule was written.
   if (Array.some(candidates, bindsSigner) && verified.protectedHeader.kid !== sub) {
     return yield* Untrusted.make({ reason: "the token's subject is not the key that signed it" });
   }

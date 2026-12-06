@@ -39,14 +39,14 @@ import {
   Unauthorized,
 } from "@minekube/network/RegistryApi";
 import { RuntimeContext } from "alchemy/RuntimeContext";
-import { Array, Clock, Config, Effect, Layer, Option, Path, Record, Redacted, Schema, String } from "effect";
+import { Array, Clock, Config, Effect, Layer, Option, Path, Redacted, Schema, String } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import { Etag, HttpPlatform, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { HttpApiBuilder, HttpApiMiddleware } from "effect/http-api";
 import * as Accounts from "./Accounts.ts";
 import * as Identity from "./Identity.ts";
 import * as Instances from "./Instances.ts";
-import { type Admission, type Grant } from "./Joins.ts";
+import { type Grant } from "./Joins.ts";
 import * as Joins from "./Joins.ts";
 import * as Membership from "./Membership.ts";
 import * as Migrate from "./Migrate.ts";
@@ -86,16 +86,7 @@ const networkHeader = "x-minekube-network";
 const epochHeader = "x-minekube-epoch";
 
 /** An invite to a network as the directory keeps it, under the digest of its token. */
-interface StoredInvite {
-  readonly network: string;
-  readonly expiresAt: number;
-  readonly labels?: Record.ReadonlyRecord<string, string>;
-  /**
-   * The key that showed it: only that key may show it again, as a join that failed before its network admitted it is
-   * asked again. Once the network admitted it, the invite is gone (`admitted`).
-   */
-  readonly usedBy?: string;
-}
+type StoredInvite = Membership.Invite;
 
 /** How long an invite works when `mk network invite` names no time. */
 const inviteLifetime = 3600_000;
@@ -188,9 +179,9 @@ export class Directory extends Cloudflare.DurableObject<Directory>()(
          */
         locate: (id: string) =>
           Effect.gen(function* () {
-            const { network, epoch, leaving } = yield* pointer(id);
+            const { network, epoch, leaving, admitted } = yield* pointer(id);
             const relays = [...(yield* storage.list<RelayInfo>({ prefix: "relay:" })).values()];
-            return { network, epoch, leaving, relays };
+            return { network, epoch, leaving, admitted: admitted === true, relays };
           }),
 
         relays: () => Effect.map(storage.list<RelayInfo>({ prefix: "relay:" }), (relays) => [...relays.values()]),
@@ -242,8 +233,7 @@ export class Directory extends Cloudflare.DurableObject<Directory>()(
           Effect.gen(function* () {
             const now = yield* Clock.currentTimeMillis;
             const invite = yield* storage.get<StoredInvite>(`invite:${digest}`);
-            if (invite === undefined || invite.network !== network || !(invite.expiresAt > now)) return { _tag: "UnknownInvite" as const };
-            if (invite.usedBy !== undefined && invite.usedBy !== id) return { _tag: "UnknownInvite" as const };
+            if (invite === undefined || !Membership.usable(invite, id, network, now)) return { _tag: "UnknownInvite" as const };
             yield* storage.put(`invite:${digest}`, { ...invite, usedBy: id });
             yield* storage.delete(`networkInvite:${network}:${digest}`);
             return { _tag: "Invited" as const, labels: invite.labels ?? {} };
@@ -441,9 +431,10 @@ export class Network extends Cloudflare.DurableObject<Network>()(
        * `reason`, and that admission never admits it again.
        */
       const remove = Effect.fn(function* (id: string, epoch: number, reason: string) {
-        const left = (yield* storage.get<number>(`left:${id}`)) ?? 0;
+        const current = yield* seat(id);
+        const next = Membership.leave(current, epoch);
         yield* storage.delete([`membership:${id}`, `instance:${id}`]);
-        yield* storage.put(`left:${id}`, Math.max(left, epoch));
+        yield* storage.put(`left:${id}`, Membership.gone(next));
         for (const socket of yield* state.getWebSockets(id)) {
           // One let go already, by a removal at the same time, is closing.
           if (socket.deserializeAttachment<string>() === null) continue;
@@ -452,11 +443,11 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         }
       });
 
-      /** The key's seat: its membership, if any, and the latest admission the network let go. */
+      /** The key's seat: its membership, if any, and what the network kept of it once it let it go. */
       const seat = Effect.fn(function* (id: string) {
         const member = yield* storage.get<Membership.Membership>(`membership:${id}`);
-        const left = (yield* storage.get<number>(`left:${id}`)) ?? 0;
-        return { member, left } satisfies Membership.Seat;
+        const gone = yield* storage.get<Membership.Gone>(`left:${id}`);
+        return Membership.seat({ member, gone });
       });
 
       /** Tells the instance on `socket` which bundles it runs, by the labels it said hello with. */
@@ -532,15 +523,22 @@ export class Network extends Cloudflare.DurableObject<Network>()(
          * Admits the key `id` by the admission `epoch`, in place of an older one: a member from now on, its channel
          * welcomed and told its bundles. `Stale`, with the latest admission the network knows, for one it let go
          * already or older than the member's. With a trust rule, only while the rule is there (`NoRule`), so a rule
-         * removed while a key joined by it lets nobody in.
+         * removed while a key joined by it lets nobody in. With an invite, not the one of a membership it let go
+         * (`Spent`), so a server taken out stays out however its join's steps interleaved with the removal.
          */
         admit: (id: string, grant: Grant, epoch: number) =>
           Effect.gen(function* () {
             const current = yield* seat(id);
-            if (!Membership.admits(current, epoch)) return { _tag: "Stale", floor: Membership.floor(current) } satisfies Admission;
             const rule = grant.rule === undefined ? undefined : ruleKey(grant.rule.issuer, grant.rule.subject);
-            if (rule !== undefined && (yield* storage.get<TrustRule>(`trust:${rule}`)) === undefined) return { _tag: "NoRule" } satisfies Admission;
-            yield* storage.put(`membership:${id}`, { epoch, labels: grant.labels, ...(rule === undefined ? {} : { rule }) } satisfies Membership.Membership);
+            const ruleGone = rule !== undefined && (yield* storage.get<TrustRule>(`trust:${rule}`)) === undefined;
+            const admission = Membership.admission(current, { epoch, invite: grant.invite, ruleGone });
+            if (admission._tag !== "Admitted") return admission;
+            yield* storage.put(`membership:${id}`, {
+              epoch,
+              labels: grant.labels,
+              ...(rule === undefined ? {} : { rule }),
+              ...(grant.invite === undefined ? {} : { invite: grant.invite }),
+            } satisfies Membership.Membership);
             const assignments = yield* assigned;
             const network = yield* storage.get<string>("name");
             for (const socket of yield* state.getWebSockets(id)) {
@@ -548,7 +546,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
               if (network !== undefined) yield* send(socket, { _tag: "Welcome", network, labels: grant.labels });
               yield* offer(socket, assignments);
             }
-            return { _tag: "Admitted" } satisfies Admission;
+            return admission;
           }),
 
         /**
@@ -574,11 +572,14 @@ export class Network extends Cloudflare.DurableObject<Network>()(
             const current = yield* seat(id);
             const next = Membership.leave(current, epoch);
             if (current.member !== undefined && next.member === undefined) return yield* remove(id, epoch, reason);
-            if (next.left !== current.left) yield* storage.put(`left:${id}`, next.left);
+            if (next.left !== current.left) yield* storage.put(`left:${id}`, Membership.gone(next));
           }),
 
         /** Whether `id` is a member by the admission `epoch`, the directory's, or one before it that it replaces. */
         member: (id: string, epoch: number) => Effect.map(seat(id), (current) => Membership.standing(current, epoch) === "member"),
+
+        /** Where `id` stands by the admission `epoch` ([`Membership.standing`]). */
+        standing: (id: string, epoch: number) => Effect.map(seat(id), (current) => Membership.standing(current, epoch)),
 
         /** The rules by which tokens of other issuers let a key in ([`Identity.trusted`]). */
         rules: () => Effect.map(storage.list<TrustRule>({ prefix: "trust:" }), (rules) => [...rules.values()]),
@@ -618,7 +619,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
           Effect.gen(function* () {
             const owner = yield* storage.get<Player>("owner");
             if (owner !== undefined) return false;
-            for (const prefix of ["membership:", "instance:", "trust:", "revision:", "assignment:", "used"]) {
+            for (const prefix of Membership.taken) {
               if ((yield* storage.list({ prefix, limit: 1 })).size > 0) return false;
             }
             yield* storage.put("owner", player);
@@ -972,13 +973,15 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
     const domain = yield* Config.String("MINEKUBE_NETWORK_DOMAIN").pipe(Config.withDefault("localhost"));
 
     // Joining and leaving networks, one object per step (`Joins.ts`).
-    const { settled, release, enter } = Joins.make({ directory, network: (network) => networks.getByName(network) });
+    const { settled, release, enter, ahead, confirm } = Joins.make({ directory, network: (network) => networks.getByName(network) });
 
     /** Why `enter` did not put the key into `network`, for a refusal. */
-    const notEntered = (network: string, result: { readonly _tag: "NoRule" | "Stale" }) =>
+    const notEntered = (network: string, result: { readonly _tag: "NoRule" | "Spent" | "Stale" }) =>
       Forbidden.make({
         reason: result._tag === "NoRule"
           ? `Not let into ${network}: the trust rule was just removed`
+          : result._tag === "Spent"
+          ? `Not let into ${network}: the invite is unknown, used or ran out`
           : `Not let into ${network}: another join of this server came at the same time; try again`,
       });
 
@@ -1071,14 +1074,14 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
       handlers.handle("join", ({ payload }) =>
         Effect.gen(function* () {
           const { id } = yield* Signer;
-          // A key in the network stays there: a server that restarts shows its used invite, or a token gone stale.
-          const known = yield* directory().locate(id);
+          // A member stays in: a server that restarts shows its used invite, or a token gone stale (`Membership.rejoin`).
+          const { quiet } = yield* ahead(id, payload.network);
           const refuse = (reason: string) =>
-            known.network === payload.network ? Effect.undefined : Effect.fail(Forbidden.make({ reason: `Not let into ${payload.network}: ${reason}` }));
+            quiet ? Effect.undefined : Effect.fail(Forbidden.make({ reason: `Not let into ${payload.network}: ${reason}` }));
           const invite = String.startsWith(payload.token, invitePrefix) ? yield* withWebCrypto(Accounts.digest(payload.token)) : undefined;
           const grant: Grant | undefined = invite !== undefined
             ? yield* Effect.flatMap(directory().useInvite(invite, id, payload.network), (used) =>
-              used._tag === "Invited" ? Effect.succeed({ labels: used.labels }) : refuse("the invite is unknown, used or ran out"))
+              used._tag === "Invited" ? Effect.succeed({ labels: used.labels, invite }) : refuse("the invite is unknown, used or ran out"))
             : yield* Effect.flatMap(networks.getByName(payload.network).rules(), (rules) =>
               Identity.trusted(payload.token, rules).pipe(
                 Effect.matchEffect({
@@ -1092,7 +1095,7 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
                 }),
               ));
           if (grant !== undefined) {
-            const entered = yield* enter(id, payload.network, grant, invite);
+            const entered = yield* enter(id, payload.network, grant);
             if (entered._tag !== "Entered") return yield* notEntered(payload.network, entered);
           }
           return { id, network: payload.network };
@@ -1121,6 +1124,13 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
       if (owner?.id !== manager.player.id) return yield* Forbidden.make({ reason: `${manager.player.name} does not own ${network}` });
       return manager;
     });
+
+    /**
+     * Before an admin lets servers into `network`: marks it, so no account takes it while those servers have not
+     * connected yet. An owner's network is taken anyway.
+     */
+    const used = (manager: typeof Manager.Service, network: string) =>
+      manager._tag === "Admin" ? networks.getByName(network).use() : Effect.void;
 
     /** Stores new bundles of `network` (each once) and returns their revision, not yet assigned. */
     const upload = Effect.fn(function* (network: string, sources: ReadonlyArray<BundleSource>, by: string, description: Pick<Revision, "message" | "tag">) {
@@ -1163,9 +1173,10 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
       handlers
         .handle("claim", ({ payload }) =>
           Effect.gen(function* () {
-            yield* manage(payload.network);
+            const manager = yield* manage(payload.network);
             const id = yield* directory().waiting(payload.code);
             if (id === undefined) return yield* NotFound.make({ reason: "No instance waits with this code; it may have expired" });
+            yield* used(manager, payload.network);
             const entered = yield* enter(id, payload.network, { labels: {} });
             if (entered._tag !== "Entered") return yield* notEntered(payload.network, entered);
             return { id, network: payload.network };
@@ -1181,6 +1192,7 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
                 reason: "Owners add a server with the code it logs (mk claim), an invite (mk network invite) or a trust rule (mk trust add)",
               });
             }
+            yield* used(manager, payload.network);
             const entered = yield* enter(payload.id, payload.network, { labels: {} });
             if (entered._tag !== "Entered") return yield* notEntered(payload.network, entered);
             return { id: payload.id, network: payload.network };
@@ -1252,7 +1264,7 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
           Effect.gen(function* () {
             const manager = yield* manage(payload.network);
             // An admin's invite marks the network, so no account takes it before the invited server joins.
-            if (manager._tag === "Admin") yield* networks.getByName(payload.network).use();
+            yield* used(manager, payload.network);
             const token = yield* Accounts.newToken("mki");
             const now = yield* Clock.currentTimeMillis;
             const expiresAt = now + (payload.lifetime === undefined ? inviteLifetime : payload.lifetime * 1000);
@@ -1321,7 +1333,8 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
         if (upgrade === undefined || String.toLowerCase(upgrade) !== "websocket") return text(426, "Expected a WebSocket");
         const id = yield* instanceOf(request);
         if (id === undefined) return text(401, unsigned);
-        const { network, epoch, leaving, relays } = yield* directory().locate(id);
+        const located = yield* directory().locate(id);
+        const { network, epoch, leaving, relays } = located;
         yield* settled(id, leaving);
         // The directory holds the channel only while the pointer is as located here (`Membership.waits`).
         const waiting = request.modify({ headers: { ...request.headers, [epochHeader]: `${epoch}` } });
@@ -1331,6 +1344,7 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
         const response = yield* networks.getByName(network).fetch(request.modify({ headers }));
         // Its admission is yet to admit it: it waits in the directory, which sends it on once the network did.
         if (response.status === admitting) return yield* directory().fetch(waiting);
+        if (response.status === 101) yield* confirm(id, located);
         if (response.status !== notMember) return response;
         // The network let the key go and the directory did not follow yet: it does now, and the key waits for a network.
         yield* release(id, network, epoch);

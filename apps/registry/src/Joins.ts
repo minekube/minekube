@@ -4,19 +4,23 @@
  * interleaved and failing at any step.
  */
 import { Cause, Clock, Effect, type Record } from "effect";
-import type { Leaving } from "./Membership.ts";
+import * as Membership from "./Membership.ts";
+import type { Admission, Leaving, Standing } from "./Membership.ts";
 
-/** What a network admits a key with: the labels it gives, and the trust rule that let it in, if one did. */
+/**
+ * What a network admits a key with: the labels it gives, and the trust rule that let it in or the digest of the
+ * invite it showed, if either did.
+ */
 export interface Grant {
   readonly labels: Record.ReadonlyRecord<string, string>;
   readonly rule?: { readonly issuer: string; readonly subject: string };
+  readonly invite?: string;
 }
 
-/** What a network answers an admission: admitted, no rule any more, or an older admission than one it knows (`floor`). */
-export type Admission = { readonly _tag: "Admitted" } | { readonly _tag: "NoRule" } | { readonly _tag: "Stale"; readonly floor: number };
 
 /** The `Directory` steps of a join, by key (`Membership` says what each does). */
 export interface Directory<E, R> {
+  readonly locate: (id: string) => Effect.Effect<{ readonly network?: string | undefined; readonly epoch: number; readonly admitted?: boolean | undefined }, E, R>;
   readonly begin: (id: string, network: string, invite?: string) => Effect.Effect<{ readonly epoch: number; readonly leaving: ReadonlyArray<Leaving>; readonly same: boolean }, E, R>;
   readonly rebase: (id: string, network: string, epoch: number, floor: number) => Effect.Effect<number | undefined, E, R>;
   readonly admitted: (id: string, network: string, epoch: number) => Effect.Effect<boolean, E, R>;
@@ -28,6 +32,7 @@ export interface Directory<E, R> {
 export interface Network<E, R> {
   readonly admit: (id: string, grant: Grant, epoch: number) => Effect.Effect<Admission, E, R>;
   readonly leave: (id: string, epoch: number, reason: string) => Effect.Effect<void, E, R>;
+  readonly standing: (id: string, epoch: number) => Effect.Effect<Standing, E, R>;
 }
 
 /** Whether a failure is more than an interruption, which a best-effort step lets through. */
@@ -35,6 +40,9 @@ const failed = <E>(cause: Cause.Cause<E>) => !Cause.hasInterruptsOnly(cause);
 
 /** How often a network that keeps failing to let a key go is logged, per network and key. */
 const warnEvery = 60_000;
+
+/** How many networks and keys the warnings remember; past it, the oldest is forgotten. */
+const warnedAtMost = 1024;
 
 /** The steps over `directory`, and `network` by its name. */
 export const make = <E, R>({ directory, network }: { readonly directory: () => Directory<E, R>; readonly network: (name: string) => Network<E, R> }) => {
@@ -46,7 +54,13 @@ export const make = <E, R>({ directory, network }: { readonly directory: () => D
       const now = yield* Clock.currentTimeMillis;
       const key = `${name} ${id}`;
       if (now - (warned.get(key) ?? Number.NEGATIVE_INFINITY) < warnEvery) return;
+      // Latest last, so the first is the oldest.
+      warned.delete(key);
       warned.set(key, now);
+      for (const oldest of warned.keys()) {
+        if (warned.size <= warnedAtMost) break;
+        warned.delete(oldest);
+      }
       yield* Effect.logWarning(`The network ${name} failed to let ${id} go; ${id} joins no network until it does, on its next connection or join`, cause);
     });
 
@@ -78,12 +92,13 @@ export const make = <E, R>({ directory, network }: { readonly directory: () => D
    * Puts the key `id` into `network` with `grant`, out of any network it was in. The directory points it there by a
    * new admission first, the commit point; then every network it was in lets it go, and only then the new one admits
    * it, so it is in at most one key set; then the directory sends a waiting instance on and uses up the invite it
-   * showed (its digest). A step that fails leaves the rest on the key's leaving list, finished by its next connection,
-   * request or join. `NoRule` when the trust rule that let it in was removed in the meantime, `Stale` when a join of
-   * the same key at the same time came after this one.
+   * showed (`grant.invite`). A step that fails leaves the rest on the key's leaving list, finished by its next
+   * connection, request or join. `NoRule` when the trust rule that let it in was removed in the meantime, `Spent` when
+   * the network let the key go by that invite already, `Stale` when a join of the same key at the same time came after
+   * this one.
    */
-  const enter = Effect.fnUntraced(function* (id: string, name: string, grant: Grant, invite?: string) {
-    const begun = yield* directory().begin(id, name, invite);
+  const enter = Effect.fnUntraced(function* (id: string, name: string, grant: Grant) {
+    const begun = yield* directory().begin(id, name, grant.invite);
     yield* settle(id, begun.leaving);
     let epoch = begun.epoch;
     let admission = yield* network(name).admit(id, grant, epoch);
@@ -97,12 +112,39 @@ export const make = <E, R>({ directory, network }: { readonly directory: () => D
       }
     }
     if (admission._tag !== "Admitted") {
-      // A failed join of the network the key is in keeps it there, by its earlier admission.
-      if (!begun.same) yield* release(id, name, epoch);
+      // A failed join of the network the key is in keeps it there, by its earlier admission, unless the network let
+      // it go by the invite it showed: then the key is out, and so is the invite.
+      if (!begun.same || admission._tag === "Spent") yield* release(id, name, epoch);
       return { _tag: admission._tag };
     }
     return (yield* directory().admitted(id, name, epoch)) ? { _tag: "Entered" as const } : { _tag: "Stale" as const };
   });
 
-  return { settle, settled, release, enter };
+  /**
+   * Before a join of `name` by the key `id`, as `Membership.rejoin` says for where the directory points it: a key the
+   * network let go, which the directory still points there, is taken out first, so nothing of that admission (its
+   * invite) lets it in again. Whether a refusal of the join leaves the key as it is (`quiet`), as it is a member.
+   */
+  const ahead = Effect.fnUntraced(function* (id: string, name: string) {
+    const located = yield* directory().locate(id);
+    if (located.network !== name) return { quiet: false };
+    const standing = yield* network(name).standing(id, located.epoch);
+    const decided = Membership.rejoin(standing);
+    if (decided.release) yield* release(id, name, located.epoch);
+    return { quiet: decided.quiet };
+  });
+
+  /**
+   * The key's channel is with its network as a member by the admission it was located by. If the directory never
+   * heard that the network admitted it, as when a join failed at its last step, it does now: its invite is used up.
+   */
+  const confirm = (id: string, located: { readonly network?: string | undefined; readonly epoch: number; readonly admitted?: boolean | undefined }) =>
+    located.network === undefined || located.admitted === true
+      ? Effect.void
+      : directory().admitted(id, located.network, located.epoch).pipe(
+        Effect.asVoid,
+        Effect.catchCauseIf(failed, (cause) => Effect.logWarning(`The directory missed that ${located.network} admitted ${id}; it hears it on the key's next connection`, cause)),
+      );
+
+  return { settle, settled, release, enter, ahead, confirm };
 };

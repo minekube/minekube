@@ -27,6 +27,7 @@ describe("the one-off migration to admissions by epoch", () => {
         "invite:unused": { network: "alpha", expiresAt: 1 },
         "networkInvite:alpha:unused": 1,
         "key:abc": "alpha",
+        "invited:abc": "alpha",
         "key:def": "beta",
         "relay:r1": { id: "r1" },
       });
@@ -36,6 +37,27 @@ describe("the one-off migration to admissions by epoch", () => {
       directory.values.set("invite:new", { network: "alpha", expiresAt: 1, usedBy: "abc" });
       yield* Migrate.directory(directory.store);
       expect(directory.values.has("invite:new")).toBe(true);
+    })));
+
+  it("keeps a network as deployed main left it taken, also when it stops between marking and sweeping", () =>
+    Effect.runPromise(Effect.gen(function* () {
+      // An admin claimed it before networks had owners: what main stored of it.
+      const main = memory({ "instance:abc": { id: "abc" }, "granted:abc": { labels: {} }, name: "alpha" });
+      // The object stops after its first write, as when it is evicted midway.
+      let writes = 0;
+      const stopping: Migrate.Store<never> = {
+        ...main.store,
+        delete: (keys) => (writes++ === 0 ? Effect.die("evicted") : main.store.delete(keys)),
+      };
+      const stopped = yield* Effect.exit(Migrate.network(stopping));
+      expect(stopped._tag).toBe("Failure");
+      expect(main.values.get("used")).toBe(true);
+      yield* Migrate.network(main.store);
+      expect(main.keys()).toEqual(["name", "storage", "used"]);
+      // A network a new key left only (`left:`) is taken too.
+      const left = memory({ "left:abc": 3 });
+      yield* Migrate.network(left.store);
+      expect(left.values.get("used")).toBe(true);
     })));
 
   it("forgets a network's old members, and keeps a network that had any from being taken", () =>
