@@ -31,21 +31,28 @@ const jarsIn = Effect.fn("jarsIn")(function* (directory: string) {
 
 /**
  * Everything a Paper build loads, as its server does: Paper's own launcher (Paperclip, with `paperclip.patchonly`)
- * downloads Mojang's server, checks it and every library against the hashes it carries, and patches the server, into
- * `directory`. The patched server first, as its classes come before the libraries' (Paper patches Brigadier).
+ * downloads Mojang's server, checks it and every library against the hashes it carries, and patches the server. It
+ * runs in a folder of its own and becomes `directory` only when it finished, so `directory` is always complete.
+ * The patched server first, as its classes come before the libraries' (Paper patches Brigadier).
  */
-const paperJars = Effect.fn("paperJars")(function* (java: string, jar: string, directory: string) {
+export const paperJars = Effect.fn("paperJars")(function* (java: string, jar: string, directory: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  let servers = yield* jarsIn(path.join(directory, "versions"));
-  if (servers.length === 0) {
-    yield* fs.makeDirectory(directory, { recursive: true });
-    const code = yield* spawner.exitCode(ChildProcess.make(java, ["-Dpaperclip.patchonly=true", "-jar", jar], { cwd: directory, stdin: "ignore", stdout: "ignore", stderr: "inherit" }));
+  if (!(yield* fs.exists(directory))) {
+    yield* fs.makeDirectory(path.dirname(directory), { recursive: true });
+    const partial = yield* fs.makeTempDirectory({ directory: path.dirname(directory), prefix: `.${path.basename(directory)}-` });
+    const code = yield* spawner.exitCode(ChildProcess.make(java, ["-Dpaperclip.patchonly=true", "-jar", jar], { cwd: partial, stdin: "ignore", stdout: "ignore", stderr: "inherit" })).pipe(
+      Effect.onExit((exit) => (exit._tag === "Success" && exit.value === 0 ? Effect.void : fs.remove(partial, { recursive: true, force: true }).pipe(Effect.ignore))),
+    );
     if (code !== 0) return yield* TypesFailed.make({ reason: `Paperclip could not set up ${path.basename(jar)} (exit code ${code})` });
-    servers = yield* jarsIn(path.join(directory, "versions"));
+    // Another run that finished first set up the same build: keep its folder.
+    yield* fs.rename(partial, directory).pipe(
+      Effect.catch((error) =>
+        Effect.flatMap(fs.exists(directory), (there) => (there ? fs.remove(partial, { recursive: true, force: true }) : Effect.fail(error)))),
+    );
   }
-  return [...servers, ...(yield* jarsIn(path.join(directory, "libraries")))];
+  return [...(yield* jarsIn(path.join(directory, "versions"))), ...(yield* jarsIn(path.join(directory, "libraries")))];
 });
 
 /** Where the types of a build are kept for every project: `types/<platform>/<version>-<build>` in the Minekube home. */

@@ -3,8 +3,9 @@
  * build's jar with its SHA-256. The dev servers run these jars and `mk types` generates a project's types from them,
  * for the version the project names (docs/projects.md, "Plattform-Versionen").
  */
+import { PlatformVersion } from "@minekube/network/Registry";
 import type { PlatformRelease } from "@minekube/vite/Config";
-import { Array, Console, Effect, FileSystem, Option, Order, Path, Schema, String } from "effect";
+import { Array, Console, Effect, FileSystem, Option, Order, Path, Random, Schema, String } from "effect";
 import { Digest } from "effect/crypto";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
@@ -53,17 +54,25 @@ const client = Effect.map(HttpClient.HttpClient, (http) =>
 /** The jar a build is kept as. */
 export const jarName = (pinned: Pinned) => `${pinned.project}-${pinned.version}-${pinned.build}.jar`;
 
-/** The builds of `version` whose jars lie in `directories`, newest first: what `mk` can run without PaperMC. */
+/** The file next to a cached jar with the SHA-256 PaperMC published for it. */
+const hashFile = (jar: string) => `${jar}.sha256`;
+
+/**
+ * The builds of `version` whose jars lie in `directories` with the hash they were downloaded with, newest first: what
+ * `mk` can run without PaperMC.
+ */
 const cachedBuilds = Effect.fn("cachedBuilds")(function* (project: Project, version: string, directories: ReadonlyArray<string>) {
   const fs = yield* FileSystem.FileSystem;
   const prefix = `${project}-${version}-`;
   const builds = yield* Effect.forEach(directories, (directory) =>
     fs.readDirectory(directory).pipe(
       Effect.orElseSucceed((): ReadonlyArray<string> => []),
-      Effect.map(Array.flatMap((file) => {
-        const build = String.startsWith(file, prefix) && String.endsWith(file, ".jar") ? String.slice(file, prefix.length, -".jar".length) : "";
-        return /^[0-9]+$/.test(build) ? [Number(build)] : [];
-      })),
+      Effect.map((files) =>
+        Array.flatMap(files, (file) => {
+          const build = String.startsWith(file, prefix) && String.endsWith(file, ".jar") ? String.slice(file, prefix.length, -".jar".length) : "";
+          return /^[0-9]+$/.test(build) && files.includes(hashFile(file)) ? [Number(build)] : [];
+        })
+      ),
     ), { concurrency: 1 });
   return Array.sort(Array.dedupe(Array.flatten(builds)), Order.flip(Order.Number));
 });
@@ -100,22 +109,54 @@ export const resolve = Effect.fn("resolve")(function* (project: Project, release
 export const newestStable = Effect.fn("newestStable")(function* (project: Project) {
   const http = yield* client;
   const { versions } = yield* http.get(`${fill}/${project}/versions`).pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(Versions)));
-  // Newest first; release candidates and snapshots have no stable builds.
-  for (const { version } of Array.take(versions, 10)) {
-    const stable = yield* http.get(`${fill}/${project}/versions/${version.id}/builds?channel=STABLE`).pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(Builds)));
-    if (stable.length > 0) return version.id;
+  // Newest first; release candidates and snapshots have no stable builds. An id that is no version as a project
+  // names one is skipped: it would go into vite.config.ts, URLs and paths.
+  const named = Array.filter(Array.map(Array.take(versions, 10), ({ version }) => version.id), Schema.is(PlatformVersion));
+  for (const version of named) {
+    const stable = yield* http.get(`${fill}/${project}/versions/${version}/builds?channel=STABLE`).pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(Builds)));
+    if (stable.length > 0) return version;
   }
   return yield* PlatformUnavailable.make({ reason: `PaperMC lists no stable ${names[project]} version` });
 }, (effect, project) => Effect.mapError(effect, (error) => (isUnavailable(error) ? error : PlatformUnavailable.make({ reason: `Asking PaperMC for the newest ${names[project]} version: ${error.message}` }))));
 
-/** Downloads a PaperMC project's build into `directory` unless it is there, checked by its SHA-256, and returns the jar's name. */
+/** Whether the jar at `file` is the one its `.sha256` names: a jar cut short or changed since is not. */
+const intact = Effect.fn("intact")(function* (file: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const digest = yield* Digest.Digest;
+  const expected = yield* fs.readFileString(hashFile(file)).pipe(Effect.option);
+  if (Option.isNone(expected)) return false;
+  const bytes = yield* fs.readFile(file).pipe(Effect.option);
+  if (Option.isNone(bytes)) return false;
+  return (yield* digest.digestHex(Digest.sha256, bytes.value)) === String.trim(expected.value);
+});
+
+/**
+ * Writes `bytes` to `destination` through a file of its own beside it, so a file at the final name is whole and two
+ * writers at once never share a partial file. On a system whose rename does not replace, a destination another writer
+ * put there first is the same content (both are checked against one hash), so it counts as written.
+ */
+const writeWhole = Effect.fn("writeWhole")(function* (destination: string, bytes: Uint8Array) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const partial = path.join(path.dirname(destination), `.${path.basename(destination)}.${(yield* Random.nextIntBetween(0, 2 ** 40)).toString(36)}.download`);
+  yield* fs.writeFile(partial, bytes);
+  yield* fs.rename(partial, destination).pipe(
+    Effect.catch((error) =>
+      Effect.flatMap(fs.exists(destination), (there) => (there ? fs.remove(partial, { force: true }) : Effect.fail(error)))),
+  );
+});
+
+/**
+ * Downloads a PaperMC project's build into `directory` unless an intact copy is there, checked by its SHA-256, and
+ * returns the jar's name. The hash stays next to the jar, so a cached jar is checked again on every use.
+ */
 export const download = Effect.fn("download")(function* (pinned: Pinned, directory: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const digest = yield* Digest.Digest;
   const name = jarName(pinned);
   const destination = path.join(directory, name);
-  if (yield* fs.exists(destination)) return name;
+  if (yield* intact(destination)) return name;
   const http = yield* client;
   const build = yield* http.get(`${fill}/${pinned.project}/versions/${pinned.version}/builds/${pinned.build}`).pipe(
     Effect.flatMap(HttpClientResponse.schemaBodyJson(Build)),
@@ -127,9 +168,8 @@ export const download = Effect.fn("download")(function* (pinned: Pinned, directo
   const sha256 = yield* digest.digestHex(Digest.sha256, bytes);
   if (sha256 !== file.checksums.sha256) return yield* PlatformUnavailable.make({ reason: `Checksum mismatch for ${file.name}` });
   yield* fs.makeDirectory(directory, { recursive: true });
-  // Written beside its final name, so a jar that exists is whole.
-  const partial = path.join(directory, `.${name}.download`);
-  yield* fs.writeFile(partial, bytes);
-  yield* fs.rename(partial, destination);
+  // The hash first: a jar at its name always has the hash it is checked against.
+  yield* writeWhole(hashFile(destination), new TextEncoder().encode(`${sha256}\n`));
+  yield* writeWhole(destination, bytes);
   return name;
 });
