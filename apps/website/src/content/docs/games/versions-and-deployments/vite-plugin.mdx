@@ -36,6 +36,7 @@ export default defineConfig({
 | `bundles.<name>.platform` | Yes | Where the bundle runs: `paper` (a game on a Paper server), `velocity` (a proxy bundle on the Velocity proxy) or `client` (a bundle in a Minecraft client, which never goes to a network). |
 | `bundles.<name>.entry` | Yes | The module whose default export is the bundle (`Paper.make`, `Velocity.make`, `Client.make`), from the project folder. |
 | `paper` | With a `paper` bundle | The [Paper version](/games/concepts/platform-version) the project's games are built for: `{ version: "26.3" }`, the Minecraft version as PaperMC names it, and `build` to pin one build of it (`build: 273`); without it the newest stable build. `mk types` generates `types/paper` for it, `mk server` runs it, and `dist/minekube.json` records it. |
+| `paper.plugins`, `velocity.plugins` | No | The APIs of other plugins on the server the bundles call, typed with the platform: Maven artifacts, `"net.luckperms:api:5.5"` from Maven Central or `{ maven, repository }`. See [Other plugins' APIs](/games/write/paper-api#other-plugins-apis). |
 | `velocity` | With a `velocity` bundle | The Velocity version the proxy bundles are built for, the same way: `{ version: "4.3.1" }`. |
 | `targets` | No | Where `mk deploy` goes, by name, like Wrangler's environments. With one target, `mk deploy` needs no argument. |
 | `targets.<name>.network` | Yes | The network's name, as `mk network create` made it. |

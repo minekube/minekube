@@ -27,7 +27,7 @@ export default defineConfig({
 | Field | Means |
 |---|---|
 | `bundles.<name>` | One bundle: `platform` is `paper`, `velocity` or `client`; `entry` is the module whose default export is the bundle. `<name>` is its file on a server (`<name>.js`): lowercase letters, digits, `-`, `_`; not `client` or `ssr`. |
-| `paper`, `velocity` | The platform version the project's bundles of that platform are built for, required when it has one: `{ version: "26.3" }` as PaperMC names it, optional `build: 273` to pin a build. `mk types` generates `types/` for it, `mk server` runs it, `dist/minekube.json` records it. One per platform, not per bundle. |
+| `paper`, `velocity` | The platform version the project's bundles of that platform are built for, required when it has one: `{ version: "26.3" }` as PaperMC names it, optional `build: 273` to pin a build, optional `plugins: ["net.luckperms:api:5.5"]` to type other plugins' APIs ([Paper API](paper-api.md)). `mk types` generates `types/` for it, `mk server` runs it, `dist/minekube.json` records it. One per platform, not per bundle. |
 | `targets.<name>` | Where `mk deploy` goes: a `network` and a required `selector`, `"*"` for every server of it or a label selector like `channel=canary`. `strictVersions: true` refuses to deploy while a server it picks runs another platform version. |
 | `registry` | The registry's URL. Default: the local one, `http://localhost:4776` (`mk registry`). `MINEKUBE_REGISTRY` and `--registry` go before it. |
 | `dev.join` | A network the dev server joins when `mk server` starts in this folder, as `mk server --join` does. Without it everything stays on this machine. |

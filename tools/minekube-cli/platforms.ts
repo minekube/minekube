@@ -120,7 +120,7 @@ export const newestStable = Effect.fn("newestStable")(function* (project: Projec
 }, (effect, project) => Effect.mapError(effect, (error) => (isUnavailable(error) ? error : PlatformUnavailable.make({ reason: `Asking PaperMC for the newest ${names[project]} version: ${error.message}` }))));
 
 /** Whether the jar at `file` is the one its `.sha256` names: a jar cut short or changed since is not. */
-const intact = Effect.fn("intact")(function* (file: string) {
+export const intact = Effect.fn("intact")(function* (file: string) {
   const fs = yield* FileSystem.FileSystem;
   const digest = yield* Digest.Digest;
   const expected = yield* fs.readFileString(hashFile(file)).pipe(Effect.option);
@@ -151,7 +151,6 @@ const writeWhole = Effect.fn("writeWhole")(function* (destination: string, bytes
  * returns the jar's name. The hash stays next to the jar, so a cached jar is checked again on every use.
  */
 export const download = Effect.fn("download")(function* (pinned: Pinned, directory: string) {
-  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const digest = yield* Digest.Digest;
   const name = jarName(pinned);
@@ -167,9 +166,21 @@ export const download = Effect.fn("download")(function* (pinned: Pinned, directo
   const bytes = new Uint8Array(body);
   const sha256 = yield* digest.digestHex(Digest.sha256, bytes);
   if (sha256 !== file.checksums.sha256) return yield* PlatformUnavailable.make({ reason: `Checksum mismatch for ${file.name}` });
-  yield* fs.makeDirectory(directory, { recursive: true });
-  // The hash first: a jar at its name always has the hash it is checked against.
+  yield* keep(destination, bytes);
+  return name;
+});
+
+/**
+ * Keeps a jar that was checked against what its source published at `destination`, with its SHA-256 next to it
+ * (`intact` checks it on every later use): the hash first, so a jar at its name always has the hash it is checked
+ * against.
+ */
+export const keep = Effect.fn("keep")(function* (destination: string, bytes: Uint8Array) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const digest = yield* Digest.Digest;
+  const sha256 = yield* digest.digestHex(Digest.sha256, bytes);
+  yield* fs.makeDirectory(path.dirname(destination), { recursive: true });
   yield* writeWhole(hashFile(destination), new TextEncoder().encode(`${sha256}\n`));
   yield* writeWhole(destination, bytes);
-  return name;
 });

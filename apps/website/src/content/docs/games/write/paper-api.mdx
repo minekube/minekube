@@ -83,6 +83,26 @@ Available: the timers above, `performance.now()`, `console` (goes to the server 
 
 Not available: `crypto`. If your game needs it, report it to Minekube as a missing capability.
 
+## Other plugins' APIs
+
+A game can call any plugin on the server, such as LuckPerms. To type it, name the plugin's API in `vite.config.ts`, as its developers publish it on Maven for Java plugins:
+
+```ts title="vite.config.ts"
+paper: {
+  version: "26.3",
+  plugins: ["net.luckperms:api:5.5"],
+},
+```
+
+`mk types` downloads the API jar from Maven Central, checked by the checksum the repository publishes, and types every class of it with Paper's, into `types/paper`. A plugin that publishes elsewhere names its repository: `{ maven: "me.clip:placeholderapi:2.11.6", repository: "https://repo.extendedclip.com/releases" }`. Then call it like Paper:
+
+```ts
+const LuckPermsProvider = Java.type("net.luckperms.api.LuckPermsProvider");
+const groups = Effect.sync(() => LuckPermsProvider.get().getGroupManager().getLoadedGroups().size());
+```
+
+The types are only the API: the plugin itself runs on the server, so install it there (on the dev server, its jar in `plugins/`). Name the API version that matches the plugin your servers run. The API jar, not the plugin's own jar, because a plugin jar carries its implementation and the libraries it shades, often packed in a jar of its own.
+
 ## What the runtime adds
 
 The `PaperServer` service gives `server`, `plugin` and `host`. `host` is the runtime's small API: `getId()`, `getRevision()`, `getPreviousState()`, `listen(...)`, `schedule(...)`, `log(...)` and `report(...)`, which shows red in the chat of operators. `Paper.event`, `Paper.on`, the timers and the recording are built on it; a game rarely needs it directly.

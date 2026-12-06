@@ -4,6 +4,7 @@ import {
   type Config,
   decodeConfig,
   defaultRegistry,
+  describeRelease,
   environmentName,
   registryOf,
   registrySelector,
@@ -64,6 +65,18 @@ describe("the configuration", () => {
       for (const version of ["26.3", "1.21.11-rc3", "26.3-rc-3", "4.3.1", "3.4.0-SNAPSHOT"]) {
         const said = yield* problems({ bundles: { arena }, paper: { version } });
         expect(said).toBe("valid");
+      }
+    })));
+
+  it("takes the APIs of other plugins as Maven artifacts, and nothing that leaves its folder", () =>
+    check(Effect.gen(function* () {
+      const plugins = ["net.luckperms:api:5.5", { maven: "me.clip:placeholderapi:2.11.6", repository: "https://repo.extendedclip.com/releases" }];
+      const config = yield* Effect.orDie(decodeConfig({ bundles: { arena }, paper: { version: "26.3", plugins } }));
+      expect(releaseOf(config, "paper")).toEqual({ version: "26.3", plugins });
+      expect(describeRelease({ version: "26.3", build: 273, plugins })).toBe("26.3 build 273 with net.luckperms:api:5.5, me.clip:placeholderapi:2.11.6");
+      for (const plugin of ["LuckPerms", "net.luckperms:api", "..:api:5.5", "net.luckperms:api:../5.5", { maven: "net.luckperms:api:5.5", repository: "file:///etc" }]) {
+        const said = yield* problems({ bundles: { arena }, paper: { version: "26.3", plugins: [plugin] } });
+        expect(said).toContain("paper.plugins.0");
       }
     })));
 

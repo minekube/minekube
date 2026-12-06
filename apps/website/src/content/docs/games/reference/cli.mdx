@@ -19,7 +19,7 @@ It keeps the dev servers, the Java it runs them on, your sessions and its downlo
 | --- | --- |
 | [`init`](#mk-init) | Create a standalone Effect project in a new directory: a game, a proxy bundle, or both. |
 | [`check`](#mk-check) | Run the project's Bun check script. |
-| [`types`](#mk-types) | Generate the project's platform types for the versions its vite.config.ts names (paper.version, velocity.version) into types/, without a server: from that build's jars, downloaded from PaperMC once, with the generator the runtimes use. Kept in the Minekube home for every project. mk dev runs it first. |
+| [`types`](#mk-types) | Generate the project's platform types for the versions its vite.config.ts names (paper.version, velocity.version), with the APIs of other plugins it names (plugins), into types/, without a server: from that build's jars, downloaded from PaperMC once, with the generator the runtimes use. Kept in the Minekube home for every project. mk dev runs it first. |
 | [`dev`](#mk-dev) | Generate the project's platform types as mk types does, then build the bundles vite.config.ts names, install each where its platform runs on this machine (Paper bundles on the dev server, Velocity bundles on the dev proxy, client bundles in the daemon's clients), and again on every save of a file they import, as vite dev does. The runtimes swap them in, players connected. |
 | [`build`](#mk-build) | Build the bundles vite.config.ts names into dist/, with minekube.json naming each with its platform and SHA-256, as vite build does. mk deploy uploads what it holds. |
 | [`server`](#mk-server) | Set up and run the single local Paper dev server (or with --network, the dev network) with the Minekube runtimes and the Effect UI devtools. Started in a project folder, it runs the Paper (and Velocity) version the project's vite.config.ts names; else the one this CLI pins. |
@@ -78,7 +78,7 @@ Run the project's Bun check script.
 minekube types [flags] [<root>]
 ```
 
-Generate the project's platform types for the versions its vite.config.ts names (paper.version, velocity.version) into types/, without a server: from that build's jars, downloaded from PaperMC once, with the generator the runtimes use. Kept in the Minekube home for every project. mk dev runs it first.
+Generate the project's platform types for the versions its vite.config.ts names (paper.version, velocity.version), with the APIs of other plugins it names (plugins), into types/, without a server: from that build's jars, downloaded from PaperMC once, with the generator the runtimes use. Kept in the Minekube home for every project. mk dev runs it first.
 
 | Argument | Is |
 | --- | --- |

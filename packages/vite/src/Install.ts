@@ -8,7 +8,7 @@ import { Array, Config, Effect, FileSystem, Option, Order, Path, Schema } from "
 import { dual } from "effect/Function";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { homedir } from "node:os";
-import { type Platform, PlatformRelease, type Versioned } from "./Config.ts";
+import { mavenOf, type Platform, PlatformRelease, type Versioned } from "./Config.ts";
 
 /** Writes the bundle next to its final name, then renames it, so the runtime never reads half a file. */
 export const install = Effect.fn("install")(function* (directory: string, name: string, source: string) {
@@ -108,6 +108,15 @@ export const satisfies: {
   (held: PlatformRelease, wanted: PlatformRelease): boolean;
 } = dual(2, (held: PlatformRelease, wanted: PlatformRelease) => held.version === wanted.version && (wanted.build === undefined || held.build === wanted.build));
 
+/** The plugin APIs a release types, by their coordinates in a fixed order. */
+const pluginsOf = (release: PlatformRelease) => Array.sort(Array.map(release.plugins ?? [], mavenOf), Order.String);
+
+/** Whether types generated for `held` are those `wanted` names: its version, its build if it names one, and the same plugin APIs. */
+export const typesFor: {
+  (wanted: PlatformRelease): (held: PlatformRelease) => boolean;
+  (held: PlatformRelease, wanted: PlatformRelease): boolean;
+} = dual(2, (held: PlatformRelease, wanted: PlatformRelease) => satisfies(held, wanted) && Array.join(pluginsOf(held), "\n") === Array.join(pluginsOf(wanted), "\n"));
+
 /**
  * The platform type packages of a project, `types/<platform>` with a committed `package.json` (a `file:` dependency
  * of its own) to receive them: `mk` generates them for the version the project names. Nothing of Paper's or
@@ -148,7 +157,7 @@ export const copyTypes = Effect.fn("copyTypes")(function* (project: string, gene
       changed = true;
     }
     const held = yield* readRelease(target);
-    if (Option.isNone(held) || held.value.version !== release.version || held.value.build !== release.build) yield* writeRelease(target, release);
+    if (Option.isNone(held) || held.value.build !== release.build || !typesFor(held.value, release)) yield* writeRelease(target, release);
     if (changed) updated.push(platform);
   }
   return updated;

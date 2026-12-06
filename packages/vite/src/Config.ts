@@ -155,18 +155,44 @@ const Routes = Schema.Record(Schema.String, Selector).check(Schema.makeFilter((r
  * `dist/minekube.json` records it with each bundle, and `mk deploy` warns about servers that run another. Without a
  * build, the newest stable build of the version.
  */
+/**
+ * A Maven artifact as `group:artifact:version`, such as `net.luckperms:api:5.5`. Each part starts with a letter or digit,
+ * so none of them leaves the folder it names in a repository or in the Minekube home.
+ */
+export const MavenCoordinate = Schema.String.check(
+  Schema.isMaxLength(200),
+  Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9_.-]*:[A-Za-z0-9][A-Za-z0-9_.-]*:[A-Za-z0-9][A-Za-z0-9_.+-]*$/u),
+).annotate({ identifier: "MavenCoordinate" });
+
+/**
+ * The API of another plugin on the server that the project's bundles call, typed with the platform's: its API jar as
+ * the plugin publishes it on Maven, `net.luckperms:api:5.5` from Maven Central, or `{ maven, repository }` from
+ * another repository. Every class of that jar is typed; the plugin itself runs on the server.
+ */
+export const PluginApi = Schema.Union([
+  MavenCoordinate,
+  Schema.Struct({ maven: MavenCoordinate, repository: Schema.String.check(Schema.isMaxLength(200), Schema.isPattern(/^https?:\/\/[^\s?#]+[^/\s?#]$/u)) }),
+]).annotate({ identifier: "PluginApi" });
+export type PluginApi = typeof PluginApi.Type;
+
 export const PlatformRelease = Schema.Struct({
   version: PlatformVersion,
   build: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+  /** Opt-in: the APIs of other plugins the bundles call, typed with the platform (`mk types`). */
+  plugins: Schema.optionalKey(Schema.Array(PluginApi)),
 }).annotate({ identifier: "PlatformRelease" });
 export type PlatformRelease = typeof PlatformRelease.Type;
+
+/** A plugin API's coordinate, as `mk` prints it and compares it. */
+export const mavenOf = (plugin: PluginApi) => (typeof plugin === "string" ? plugin : plugin.maven);
 
 /** The platforms a project names a version for: those a network's servers run. */
 export const versioned = ["paper", "velocity"] as const;
 export type Versioned = typeof versioned[number];
 
 /** `26.3` or `26.3 build 273`, as `mk` prints a release. */
-export const describeRelease = ({ version, build }: PlatformRelease) => (build === undefined ? version : `${version} build ${build}`);
+export const describeRelease = ({ version, build, plugins }: PlatformRelease) =>
+  `${build === undefined ? version : `${version} build ${build}`}${plugins === undefined || plugins.length === 0 ? "" : ` with ${Array.join(Array.map(plugins, mavenOf), ", ")}`}`;
 
 /** The platforms' names as people write them. */
 export const platformNames: { readonly [P in Platform]: string } = { paper: "Paper", velocity: "Velocity", client: "the client" };

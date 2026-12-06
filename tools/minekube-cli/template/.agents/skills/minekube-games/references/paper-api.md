@@ -95,6 +95,10 @@ const login = Effect.gen(function* () {
 
 Not available: `crypto`, `Blob`, `File`, `ReadableStream`. If your game needs one, report it to Minekube as a missing capability.
 
+## Other plugins' APIs
+
+To call another plugin on the server (LuckPerms, PlaceholderAPI), name its API artifact in `vite.config.ts`: `paper: { version: "26.3", plugins: ["net.luckperms:api:5.5"] }` (Maven Central), or `{ maven: "me.clip:placeholderapi:2.11.6", repository: "https://repo.extendedclip.com/releases" }`. `mk types` types every class of that jar with Paper's in `types/paper`; then `Java.type("net.luckperms.api.LuckPermsProvider")` is typed like Paper. The plugin itself must run on the server (on the dev server, its jar in `plugins/`). Use the API artifact the plugin publishes for Java developers, not the plugin's jar.
+
 ## What the runtime adds
 
 `PaperServer` (the Effect service) gives `server`, `plugin`, and `host`. `host` is the runtime's small API: `getId()`, `getRevision()`, `getPreviousState()`, `listen(...)`, `command(...)`, `schedule(...)`, `log(...)`, `report(...)` (red in the chat of operators). `Paper.event`, `Paper.on`, `Paper.command`, the timers, and the recording are built on it; a game rarely needs it directly.

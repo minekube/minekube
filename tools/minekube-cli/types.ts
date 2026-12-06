@@ -5,12 +5,14 @@
  * per build into the Minekube home (`types/<platform>/<version>-<build>`), shared by every project, and copied from
  * there into the project's `types/<platform>`.
  */
-import { describeRelease, platformNames, type PlatformRelease, releases, type Versioned } from "@minekube/vite/Config";
+import { describeRelease, mavenOf, platformNames, type PlatformRelease, type PluginApi, releases, type Versioned } from "@minekube/vite/Config";
 import { type GeneratedTypes, syncTypes, typesFolder } from "@minekube/vite/Install";
-import { Array, Console, Effect, FileSystem, Option, Order, Path, Schema, String } from "effect";
+import { Array, Console, Effect, FileSystem, Option, Order, Path, Schema, Stream, String } from "effect";
 import { Argument, Command } from "effect/cli";
+import { Digest } from "effect/crypto";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { home, javaExecutable, runtimeJar } from "./installation.ts";
+import { pluginJar } from "./maven.ts";
 import { download, jarName, type Pinned, resolve } from "./platforms.ts";
 import * as Project from "./project.ts";
 
@@ -55,8 +57,18 @@ export const paperJars = Effect.fn("paperJars")(function* (java: string, jar: st
   return [...(yield* jarsIn(path.join(directory, "versions"))), ...(yield* jarsIn(path.join(directory, "libraries")))];
 });
 
-/** Where the types of a build are kept for every project: `types/<platform>/<version>-<build>` in the Minekube home. */
-const typesDirectory = (root: string, pinned: Pinned) => `${root}/types/${pinned.project}/${pinned.version}-${pinned.build}`;
+/**
+ * Where the types of a build are kept for every project: `types/<platform>/<version>-<build>` in the Minekube home, and
+ * with plugin APIs `<version>-<build>-<hash>`, the hash of their coordinates.
+ */
+const typesDirectory = Effect.fn("typesDirectory")(function* (root: string, pinned: Pinned, plugins: ReadonlyArray<PluginApi>) {
+  const digest = yield* Digest.Digest;
+  const build = `${root}/types/${pinned.project}/${pinned.version}-${pinned.build}`;
+  if (plugins.length === 0) return build;
+  const coordinates = Array.join(Array.sort(Array.map(plugins, mavenOf), Order.String), "\n");
+  const hash = yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(coordinates));
+  return `${build}-${String.slice(hash, 0, 12)}`;
+});
 
 /** What generating runs on: the Java `mk` manages, and the generator's jar. */
 interface Generator {
@@ -84,11 +96,20 @@ const generateWith = Effect.fn("generate")(function* ({ java, typegen }: Generat
   const jar = path.join(cache, downloaded);
   const loads = platform === "paper" ? paperJars(java, jar, path.join(cache, String.replace(jarName(pinned), /\.jar$/, ""))) : Effect.succeed([jar]);
   const jars = yield* loads;
-  const directory = typesDirectory(root, pinned);
-  const output = yield* spawner.string(ChildProcess.make(java, ["-cp", typegen, "com.minekube.typegen.PlatformTypes", platform, directory, ...jars], { stdin: "ignore", stderr: "inherit" })).pipe(
-    Effect.mapError((error) => TypesFailed.make({ reason: `Generating the ${platformNames[platform]} types: ${error.message}` })),
+  const plugins = release.plugins ?? [];
+  const pluginJars = yield* Effect.forEach(plugins, (plugin) => pluginJar(plugin, path.join(root, "cache", "maven")), { concurrency: 1 });
+  const directory = yield* typesDirectory(root, pinned, plugins);
+  const args = ["-cp", typegen, "com.minekube.typegen.PlatformTypes", platform, directory, ...jars, ...Array.flatMap(pluginJars, (plugin) => ["--plugin", plugin])];
+  const output = yield* Effect.scoped(Effect.gen(function* () {
+    const handle = yield* spawner.spawn(ChildProcess.make(java, args, { stdin: "ignore", stderr: "inherit" }));
+    const printed = yield* Stream.mkString(Stream.decodeText(handle.stdout));
+    const code = yield* handle.exitCode;
+    if (code !== 0) return yield* TypesFailed.make({ reason: `Generating the ${platformNames[platform]} types failed (exit code ${code})` });
+    return printed;
+  })).pipe(
+    Effect.mapError((error) => (Schema.is(TypesFailed)(error) ? error : TypesFailed.make({ reason: `Generating the ${platformNames[platform]} types: ${error.message}` }))),
   );
-  const resolved = { version: pinned.version, build: Number(pinned.build) };
+  const resolved = { version: pinned.version, build: Number(pinned.build), ...(plugins.length === 0 ? {} : { plugins }) };
   if (!String.includes(output, "up to date")) yield* Console.log(`Generated the types of ${platformNames[platform]} ${describeRelease(resolved)} into ${directory}`);
   return { platform, release: resolved, directory } satisfies GeneratedTypes;
 });
@@ -128,6 +149,6 @@ export const typesCommand = Command.make("types", {
     yield* Console.log(`The project is typed for ${Array.join(Array.map(generated, ({ platform, release }) => `${platformNames[platform]} ${describeRelease(release)}`), " and ")}`);
   })
 ).pipe(Command.withDescription(
-  "Generate the project's platform types for the versions its vite.config.ts names (paper.version, velocity.version) into types/, without a server: from that build's jars, " +
+  "Generate the project's platform types for the versions its vite.config.ts names (paper.version, velocity.version), with the APIs of other plugins it names (plugins), into types/, without a server: from that build's jars, " +
     "downloaded from PaperMC once, with the generator the runtimes use. Kept in the Minekube home for every project. mk dev runs it first.",
 ));

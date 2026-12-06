@@ -26,7 +26,7 @@ import {
   releases,
   supportedForDev,
 } from "./Config.ts";
-import { type DevServers, installBundle, readRelease, satisfies, typesFolder } from "./Install.ts";
+import { type DevServers, installBundle, readRelease, satisfies, typesFolder, typesFor } from "./Install.ts";
 import * as Manifest from "./Manifest.ts";
 
 export class BuildFailed extends Schema.TaggedError<BuildFailed, { readonly brand: unique symbol }>()("BuildFailed", { reason: Schema.String }) {
@@ -310,7 +310,7 @@ const checkReleases = Effect.fn("checkReleases")(function* (root: string, config
     if (yield* fs.exists(path.join(types, "package.json"))) {
       const held = yield* readRelease(types);
       if (Option.isNone(held)) yield* Console.error(`${types} has no ${name} types yet: run \`mk types\` (mk dev does it first).`);
-      else if (!satisfies(held.value, wanted)) {
+      else if (!typesFor(held.value, wanted)) {
         yield* Console.error(`${types} holds the types of ${name} ${describeRelease(held.value)}, vite.config.ts names ${describeRelease(wanted)}: run \`mk types\` (mk dev does it first).`);
       }
     }

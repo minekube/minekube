@@ -33,27 +33,31 @@ object PlatformTypes {
     )
 
     /**
-     * Generates a platform's types without its server: `<platform> <directory> <jar>...`, the jars being everything
-     * the platform loads (for Paper the libraries its server jar carries, for Velocity its jar). Scans those the
-     * platform's [Selection] names, loads them with the others, and writes into `directory` as a runtime does.
+     * Generates a platform's types without its server: `<platform> <directory> <jar>... [--plugin <jar>]...`, the jars
+     * being everything the platform loads (for Paper the libraries its server jar carries, for Velocity its jar).
+     * Scans those the platform's [Selection] names, and every class of each `--plugin` jar (the API another plugin on
+     * the server publishes), loads them with the others, and writes into `directory` as a runtime does.
      */
     @JvmStatic
     fun main(args: Array<String>) {
         val selection = platforms[args.getOrNull(0)]
         if (selection == null || args.size < 3) {
-            System.err.println("Usage: PlatformTypes <${platforms.keys.joinToString("|")}> <directory> <jar>...")
+            System.err.println("Usage: PlatformTypes <${platforms.keys.joinToString("|")}> <directory> <jar>... [--plugin <jar>]...")
             exitProcess(2)
         }
-        val jars = args.drop(2).map(Path::of)
+        val rest = args.drop(2)
+        val plugins = rest.zipWithNext().filter { (flag, _) -> flag == "--plugin" }.map { (_, jar) -> Path.of(jar) }
+        val jars = rest.filterIndexed { index, arg -> arg != "--plugin" && rest.getOrNull(index - 1) != "--plugin" }.map(Path::of)
         val scanned = jars.filter(selection::scans)
         if (scanned.isEmpty()) {
             System.err.println("None of the jars is ${args[0]}'s API")
             exitProcess(1)
         }
-        // Only the platform's jars and the JDK: none of the generator's own libraries are visible to its classes.
-        URLClassLoader(jars.map { it.toUri().toURL() }.toTypedArray(), ClassLoader.getPlatformClassLoader()).use { loader ->
+        val pluginClasses = plugins.flatMap(::classNames).toSet()
+        // Only the platform's jars, the plugins' and the JDK: none of the generator's own libraries are visible to its classes.
+        URLClassLoader((jars + plugins).map { it.toUri().toURL() }.toTypedArray(), ClassLoader.getPlatformClassLoader()).use { loader ->
             val directory = Path.of(args[1])
-            val took = write(directory, selection.declarations, scanned, selection::includes, loader)
+            val took = write(directory, selection.declarations, scanned + plugins, { selection.includes(it) || it in pluginClasses }, loader)
             println(if (took == null) "The types in $directory are up to date" else "Wrote the types to $directory in $took ms")
         }
     }

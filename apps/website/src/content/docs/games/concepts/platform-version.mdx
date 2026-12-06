@@ -9,6 +9,7 @@ A project names the version of each platform its bundles run on, in `vite.config
 ## What the version decides
 
 - **The types.** `mk types` (and `mk dev` first) downloads exactly that build from PaperMC and generates `types/paper` and `types/velocity` from its own jars, with the generator the [Minekube plugin](/games/concepts/runtime) uses on a running server. A game sees the API of that version: its classes, overloads and nullability, nothing newer.
+- **Other plugins' APIs.** `plugins: ["net.luckperms:api:5.5"]` next to the version adds the API of another plugin on the server to the same types, from its API jar on Maven. See [Other plugins' APIs](/games/write/paper-api#other-plugins-apis).
 - **The dev server.** `mk server`, started in the project folder, runs that version, so what the types promise is what the server has.
 - **Each build.** `dist/minekube.json` records every bundle with its platform and version, and the registry keeps it with the [version](/games/concepts/versions-and-deployments) you deploy.
 - **Deploys.** `mk deploy` compares it with the version each server of the target runs, which the registry knows as the label `minekube.com/version`, and lists the servers that run another one.
