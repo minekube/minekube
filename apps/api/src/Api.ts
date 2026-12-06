@@ -1030,6 +1030,21 @@ export class Network extends Cloudflare.DurableObject<Network>()(
           })
         ).pipe(Effect.orDie);
 
+      /**
+       * Changes what the network grants `host`, or what the host serves, as a change of the network (`commit`): an
+       * `ensure`, `set` or wake that read the host before commits `Stale` and reads it again. `change` answers the
+       * record to store, or `undefined` to store nothing; whether it stored one.
+       */
+      const changeHost = (host: string, change: (record: Managed.HostRecord | undefined) => Managed.HostRecord | undefined) =>
+        atomically(Effect.gen(function* () {
+          const time = yield* at;
+          const record = yield* storage.get<Managed.HostRecord>(`host:${host}`);
+          const next = change(record);
+          if (next === undefined) return false;
+          yield* commit(time.version, { [`host:${host}`]: next });
+          return true;
+        }));
+
       /** The revision whose id is or starts with `ref`: the keys are sorted, so two of them say whether it is the only one. */
       const find = (ref: string) => Effect.map(storage.list<Revision>({ prefix: `revision:${ref}`, limit: 2 }), (matching) => Revisions.lookup([...matching.values()]));
 
@@ -1113,7 +1128,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
       /** A host's socket said what the host serves: kept for `ensure`, and the host gets every instance it runs. */
       const hostSaid = Effect.fn(function* (socket: Cloudflare.WebSocket, host: string, text: string) {
         const capabilities = yield* decodeCapabilities(text);
-        const granted = yield* updateHost(host, (record) => ({ ...record, capabilities }));
+        const granted = yield* changeHost(host, (record) => (record === undefined ? undefined : { ...record, capabilities }));
         if (!granted) return yield* socket.close(revoked, "The network no longer grants this host");
         socket.serializeAttachment(hostTag(host));
         const network = (yield* storage.get<string>("name")) ?? "";
@@ -1363,13 +1378,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         /**
          * Lets the host `host` run instances for the network within `grant`, in place of an earlier grant to it.
          */
-        grant: (host: string, grant: Wire.Grant) =>
-          storage.transaction((txn) =>
-            Effect.gen(function* () {
-              const record = yield* txn.get<Managed.HostRecord>(`host:${host}`);
-              yield* txn.put(`host:${host}`, { ...record, grant } satisfies Managed.HostRecord);
-            })
-          ).pipe(Effect.orDie),
+        grant: (host: string, grant: Wire.Grant) => Effect.asVoid(changeHost(host, (record) => ({ ...record, grant }))),
 
         /** The hosts the network grants, with their grants and whether a socket of theirs is open. */
         hosts: () =>
@@ -1385,7 +1394,14 @@ export class Network extends Cloudflare.DurableObject<Network>()(
          */
         revoke: (host: string) =>
           Effect.gen(function* () {
-            if (!(yield* storage.delete(`host:${host}`))) return false;
+            // A change of the network, as a grant is: what read the grant before reads again.
+            const granted = yield* atomically(Effect.gen(function* () {
+              const time = yield* at;
+              if ((yield* storage.get<Managed.HostRecord>(`host:${host}`)) === undefined) return false;
+              yield* commit(time.version, {}, [`host:${host}`]);
+              return true;
+            }));
+            if (!granted) return false;
             for (const socket of yield* state.getWebSockets(hostTag(host))) {
               socket.serializeAttachment(null);
               yield* socket.close(revoked, "The network no longer grants this host");

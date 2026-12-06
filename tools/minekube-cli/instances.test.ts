@@ -379,10 +379,18 @@ describe("managed instances", () => {
       const forged = yield* hostSocket(api, alpha, "not-a-token");
       yield* eventually(Effect.sync(() => forged.closed.code), (code) => code !== undefined, "a socket without a host token stays open");
 
+      // A grant, what the host serves and a revoke each move the network's version, so a change that read the host
+      // before them (an ensure, a set, a wake) computes again rather than commit by the old grant.
+      const version = Effect.map(admin.instances.list({ params: { network: alpha }, query: {} }), (list) => list.resourceVersion);
+      const before = yield* version;
       yield* admin.grant.grant({ params: { network: alpha, host: "host" }, payload: grant });
+      const granted = yield* version;
       const host = yield* hostSocket(api, alpha, hostToken);
       yield* eventually(Effect.sync(() => host.heard), (heard) => heard.length > 0, "no Snapshot");
+      const served = yield* version;
       yield* admin.grant.revoke({ params: { network: alpha, host: "host" } });
+      const revokedAt = yield* version;
+      expect([granted > before, served > granted, revokedAt > served]).toEqual([true, true, true]);
       yield* eventually(Effect.sync(() => host.closed.code), (code) => code === 4003, "the socket stays open after the revoke");
       const again = yield* Effect.flip(admin.grant.revoke({ params: { network: alpha, host: "host" } }));
       expect(again._tag).toBe("NotFound");
