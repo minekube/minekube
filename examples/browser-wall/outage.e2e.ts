@@ -7,6 +7,7 @@
 // (`src/game.ts`) and Docker. Run with `bun run test:e2e`. Local only.
 import { BunServices } from "@effect/platform-bun";
 import { buildBundle, defaultNetwork, installGame } from "@minekube/cli/dev";
+import { devNetwork } from "@minekube/cli/server";
 import { expect, test } from "bun:test";
 import { Array, Clock, Effect, FileSystem, Layer, Path, Schedule, String } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
@@ -55,7 +56,8 @@ const outage = Effect.gen(function* () {
   yield* installGame(lobby, id, game);
   yield* Effect.addFinalizer(() => fs.remove(path.join(lobby, "plugins/Minekube/games", `${id}.js`)).pipe(Effect.ignore));
 
-  const { bundle, join, settled, changedFrom, told, act, look } = yield* players("localhost:25577");
+  const { proxy } = yield* devNetwork;
+  const { bundle, join, settled, changedFrom, told, act, look } = yield* players(`localhost:${proxy.port}`);
   const click = yield* bundle("click.ts");
 
   const kai = yield* join("Kai");

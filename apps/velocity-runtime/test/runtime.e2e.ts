@@ -4,7 +4,7 @@
 import { BunServices } from "@effect/platform-bun";
 import { buildBundle, defaultProxy, installProxyBundle } from "@minekube/cli/dev";
 import { preludes } from "@minekube/vite/Config";
-import { network } from "@minekube/cli/server";
+import { devNetwork } from "@minekube/cli/server";
 import { motd } from "@minekube/cli/status";
 import { describe, expect, test } from "bun:test";
 import { Effect, FileSystem, Path, Schedule, Schema, String } from "effect";
@@ -38,7 +38,7 @@ const log = Effect.flatMap(setup, ({ proxy }) => Effect.flatMap(FileSystem.FileS
 
 /** Pings the proxy until its description satisfies `accept`, for up to five seconds. */
 const ping = (accept: (reply: string) => boolean) =>
-  motd("127.0.0.1", network.proxy.port).pipe(
+  Effect.flatMap(devNetwork, (network) => motd("127.0.0.1", network.proxy.port)).pipe(
     Effect.filterOrElse(accept, (reply) =>
       Effect.flatMap(stringLiteral(reply), (quoted) => Effect.fail(Unexpected.make({ message: `unexpected description: ${quoted}` })))),
     Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 50 }),

@@ -14,7 +14,7 @@ import * as Daemon from "@minekube/cli/daemon";
 import { buildBundle, defaultNetwork, installProxyBundle, projectBundle } from "@minekube/cli/dev";
 import { preludes } from "@minekube/vite/Config";
 import { rcon } from "@minekube/cli/rcon";
-import { network, readProperties } from "@minekube/cli/server";
+import { devNetwork, readProperties } from "@minekube/cli/server";
 import { afterAll, expect, test } from "bun:test";
 import { Array, Clock, Config, Console, Effect, FileSystem, Layer, Option, Path, Schedule, Schema, String } from "effect";
 import { Digest } from "effect/crypto";
@@ -54,6 +54,7 @@ const until = <A, E, R>(waitingFor: string, check: Effect.Effect<A | undefined, 
 const setup = Effect.runSync(Effect.cached(Effect.gen(function* () {
   const path = yield* Path.Path;
   const root = yield* defaultNetwork;
+  const network = yield* devNetwork;
   const proxy = path.join(root, network.proxy.name);
   const lobby = yield* projectBundle(import.meta.dir, "lobby");
   yield* installProxyBundle(proxy, "lobby", lobby);
@@ -68,6 +69,7 @@ const plays = (version: string) =>
     const path = yield* Path.Path;
     const proxy = yield* setup;
     const root = yield* defaultNetwork;
+    const network = yield* devNetwork;
     const proxyLog = path.join(proxy, "logs/latest.log");
     const read = (file: string) => fs.readFileString(file).pipe(Effect.orElseSucceed(() => ""));
     const found = Array.findFirst(network.servers, (server) => server.name === "arena");

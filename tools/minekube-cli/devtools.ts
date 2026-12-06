@@ -69,15 +69,15 @@ const relay = (fixed: ReadonlyArray<Recordings>, clients: string | undefined, en
   });
 
 /**
- * Runs the Effect UI devtools for the dev servers: the read-only inspector page, `/mcp` for agents, and
+ * Runs the Effect UI devtools for the dev servers on `port`: the read-only inspector page, `/mcp` for agents, and
  * the relay. When another `mk` already serves them (the dev server next to a network), the relay feeds
  * that one, so one page and one MCP endpoint show every part.
  */
-export const devtools = Effect.fn("devtools")(function* (roots: ReadonlyArray<Recordings>, clients?: string) {
+export const devtools = Effect.fn("devtools")(function* (port: number, roots: ReadonlyArray<Recordings>, clients?: string) {
     // oxlint-disable-next-line effecttsgo/experimental-api-usage -- the devtools server ships only as experimental, and it is what this command runs.
-    const url = DevToolsServer.url();
+    const url = DevToolsServer.url({ port });
     // oxlint-disable-next-line effecttsgo/experimental-api-usage -- the devtools server ships only as experimental, and it is what this command runs.
-    const started = yield* Layer.build(DevToolsServer.layer()).pipe(Effect.as(true), Effect.orElseSucceed(() => false));
+    const started = yield* Layer.build(DevToolsServer.layer({ port })).pipe(Effect.as(true), Effect.orElseSucceed(() => false));
     yield* Console.log(started
       ? `Effect UI devtools: ${url} (read-only), MCP for agents: ${url}/mcp`
       : `Effect UI devtools already run at ${url}; sending ${Array.join(Array.map(roots, ({ label }) => label), ", ")} there`);

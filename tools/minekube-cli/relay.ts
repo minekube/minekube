@@ -1,7 +1,7 @@
 import { Config, Console, Effect, FileSystem, Option, Path, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { checkout, home } from "./installation.ts";
+import { checkout, home, portOffset } from "./installation.ts";
 import { relayTokenFile } from "./operator.ts";
 import { defaultRegistry } from "./registry.ts";
 
@@ -11,8 +11,11 @@ class RelayBuildFailed extends Schema.TaggedError<RelayBuildFailed, { readonly b
   }
 }
 
-/** Where the iroh relay server inside the relay listens, and the URL connectors use for it. */
-export const irohRelay = { listen: "127.0.0.1:3340", url: "http://127.0.0.1:3340" } as const;
+/** Where the iroh relay server inside the local relay listens, and the URL connectors use for it; MINEKUBE_PORT_OFFSET moves it. */
+export const irohRelayOf = Effect.map(portOffset, (offset) => {
+  const listen = `127.0.0.1:${3340 + offset}`;
+  return { listen, url: `http://${listen}` } as const;
+});
 
 export interface RelayOptions {
   /** Where Java players connect. */
@@ -42,6 +45,7 @@ export const buildRelay = Effect.gen(function* () {
 export const relayCommandLine = Effect.fn("relayCommandLine")(function* (options: RelayOptions, directory: string) {
   const path = yield* Path.Path;
   yield* relayTokenFile(path.join(directory, "registry.token"), options.registry);
+  const irohRelay = yield* irohRelayOf;
   const args = [
     "--listen", options.listen,
     "--relay-listen", irohRelay.listen,

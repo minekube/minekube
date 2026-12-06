@@ -79,6 +79,12 @@ export const home: Effect.Effect<string, never, FileSystem.FileSystem | Path.Pat
   return current._tag === "Checkout" ? path.join(current.root, ".dev") : path.join(homedir(), ".minekube");
 }).pipe(Effect.orDie);
 
+/**
+ * How far every port the dev setup listens on moves: the dev server, the dev network with its registry and relay, and
+ * the devtools. MINEKUBE_PORT_OFFSET, 0 by default; a second dev setup on this machine sets one next to its own MINEKUBE_HOME.
+ */
+export const portOffset: Effect.Effect<number> = Config.Int("MINEKUBE_PORT_OFFSET").pipe(Config.withDefault(0), Effect.orDie);
+
 /** The versions a checkout pins: Gradle properties for the platforms, `mise.toml` for GraalVM. */
 export const checkoutVersions = Effect.fn("checkoutVersions")(function* (root: string) {
   const fs = yield* FileSystem.FileSystem;

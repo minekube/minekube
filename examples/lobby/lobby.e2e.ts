@@ -10,7 +10,7 @@ import * as Daemon from "@minekube/cli/daemon";
 import { buildBundle, defaultNetwork, installProxyBundle, projectBundle } from "@minekube/cli/dev";
 import { gradleProperties } from "@minekube/cli/properties";
 import { rcon } from "@minekube/cli/rcon";
-import { network, readProperties } from "@minekube/cli/server";
+import { devNetwork, readProperties } from "@minekube/cli/server";
 import { describe, expect, test } from "bun:test";
 import { Array, Clock, Console, Effect, FileSystem, Layer, Option, Order, Path, Record, Schedule, Schema, String } from "effect";
 import { Digest } from "effect/crypto";
@@ -54,6 +54,7 @@ const plays = (version: string) =>
     const path = yield* Path.Path;
     const started = yield* Clock.currentTimeMillis;
     const root = yield* defaultNetwork;
+    const network = yield* devNetwork;
     const proxy = path.join(root, network.proxy.name);
     const proxyLog = path.join(proxy, "logs/latest.log");
     const read = (file: string) => fs.readFileString(file).pipe(Effect.orElseSucceed(() => ""));
