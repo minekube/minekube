@@ -1,4 +1,4 @@
-import type { MemberKey, OpenIdConfiguration, TrustRule } from "@minekube/network/Registry";
+import { isNetworkIssuer, type MemberKey, type OpenIdConfiguration, type TrustRule } from "@minekube/network/Registry";
 import { Array, Effect, Layer, Option, Schema, String } from "effect";
 import { SecureRandom, Signature } from "effect/crypto";
 import { Base64Url } from "effect/encoding";
@@ -125,6 +125,11 @@ export const trusted = Effect.fn("Identity.trusted")(function* (token: string, r
   const audiences = typeof aud === "string" ? [aud] : (aud ?? []);
   const uncovered = Untrusted.make({ reason: "no rule covers the token's subject" });
   if (sub === undefined) return yield* uncovered;
+  // A network's key set has a key per member: any of them verifies, so only the `kid` says whose key signed, and a
+  // member that names another as `sub` would pass for it.
+  if (isNetworkIssuer(issuer) && verified.protectedHeader.kid !== sub) {
+    return yield* Untrusted.make({ reason: "the token's subject is not the key that signed it" });
+  }
   const rule = Array.findFirst(candidates, (rule) => audiences.includes(rule.audience) && covers(rule, sub));
   if (Option.isNone(rule)) return yield* uncovered;
   return { rule: rule.value, subject: sub };

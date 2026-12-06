@@ -18,6 +18,7 @@ import {
   BundleDigest,
   ClaimRequest,
   Claimed,
+  InstanceId,
   Instances,
   Invite,
   InviteRequest,
@@ -188,9 +189,19 @@ export class AdminApi extends HttpApiGroup.make("admin")
   .add(HttpApiEndpoint.post("admit", "/v1/admissions", { payload: Admission, success: Claimed, error: ForbiddenText }))
   /** Every instance of a network, online or not. */
   .add(HttpApiEndpoint.get("instances", "/v1/instances", { query: { ...network, ...selector }, success: Instances, error: ForbiddenText }))
+  /**
+   * Takes an instance out of its network (`mk instances remove`): out of the network's key set, its channel closed,
+   * waiting for a network again. Joining again needs a new code, invite or token.
+   */
+  .add(HttpApiEndpoint.delete("remove", "/v1/instances", {
+    query: { ...network, id: InstanceId },
+    success: HttpApiSchema.NoContent,
+    error: [NotFoundText, ForbiddenText],
+  }))
   /** Adds a trust rule, replacing the one for the same issuer and subject. */
   .add(HttpApiEndpoint.post("trust", "/v1/trust", { payload: TrustRequest, success: HttpApiSchema.NoContent, error: ForbiddenText }))
   .add(HttpApiEndpoint.get("rules", "/v1/trust", { query: network, success: TrustRules, error: ForbiddenText }))
+  /** Removes a trust rule, and the instances it let in with it. */
   .add(HttpApiEndpoint.delete("distrust", "/v1/trust", {
     query: { ...network, issuer: Schema.String, subject: Schema.String },
     success: HttpApiSchema.NoContent,

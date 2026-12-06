@@ -74,6 +74,25 @@ export const claimCommand = Command.make("claim", {
   })
 ).pipe(Command.withDescription("Add a new instance to a network with the code it logs. As the owner of the network (mk login), or an admin: MINEKUBE_REGISTRY_TOKEN, a token of the registry's issuer; at the local registry mk is the admin."));
 
+const removeInstance = Command.make("remove", {
+  id: Argument.String("id").pipe(Argument.withDescription("The instance id, or its first characters as mk instances shows them.")),
+  network: networkFlag,
+  registry: registryFlag,
+}, ({ id, network, registry }) =>
+  Effect.gen(function* () {
+    const client = yield* api(registry);
+    // A prefix names the one instance of the network whose id starts with it.
+    const listed = /^[0-9a-f]{64}$/u.test(id) ? [{ id }] : yield* refused(client.admin.instances({ query: { network } }));
+    const matching = Array.filter(Array.map(listed, (instance) => instance.id), String.startsWith(id));
+    const [only, ...others] = matching;
+    if (only === undefined || others.length > 0) {
+      return yield* RegistryRefused.make({ status: 404, reason: only === undefined ? `No instance of ${network} starts with ${id}` : `${id} names ${matching.length} instances of ${network}: give more of the id` });
+    }
+    yield* refused(client.admin.remove({ query: { network, id: only } }));
+    yield* Console.log(`${String.slice(only, 0, 12)} is out of ${network}: its tokens no longer verify, and it waits for a network again`);
+  })
+).pipe(Command.withDescription("Take an instance out of a network: out of the network's key set, so backends stop trusting its tokens once their cached keys expire, its control channel closed, waiting for a network again. Joining again needs a new code, invite or token."));
+
 export const instancesCommand = Command.make("instances", {
   network: networkFlag,
   selector: Flag.String("selector").pipe(
@@ -94,7 +113,10 @@ export const instancesCommand = Command.make("instances", {
       yield* Console.log(`${String.slice(instance.id, 0, 12)}  ${instance.online ? "online " : "offline"}  ${String.padEnd(load, 7)}  ${labels}`);
     }
   })
-).pipe(Command.withDescription("List a network's instances, with their labels, players and whether they are online. As the owner of the network (mk login), or an admin: MINEKUBE_REGISTRY_TOKEN, a token of the registry's issuer; at the local registry mk is the admin."));
+).pipe(
+  Command.withDescription("List a network's instances, with their labels, players and whether they are online. As the owner of the network (mk login), or an admin: MINEKUBE_REGISTRY_TOKEN, a token of the registry's issuer; at the local registry mk is the admin."),
+  Command.withSubcommands([removeInstance]),
+);
 
 const issuerFlag = Flag.String("issuer").pipe(Flag.withDescription("The token issuer, exactly as its tokens' iss claim says."));
 const subjectFlag = Flag.String("subject").pipe(Flag.withDescription("The subject the rule covers (sub claim)."));
@@ -168,9 +190,9 @@ const listTrust = Command.make("list", { network: networkFlag, registry: registr
 const removeTrust = Command.make("remove", { network: networkFlag, issuer: issuerFlag, subject: subjectFlag, registry: registryFlag }, ({ network, issuer, subject, registry }) =>
   Effect.gen(function* () {
     yield* refused(Effect.flatMap(api(registry), (registry) => registry.admin.distrust({ query: { network, issuer, subject } })));
-    yield* Console.log(`${network} no longer trusts ${issuer} for ${subject}`);
+    yield* Console.log(`${network} no longer trusts ${issuer} for ${subject}, and the servers it let in are out`);
   })
-).pipe(Command.withDescription("Stop trusting a token issuer for a subject. Servers already in the network stay."));
+).pipe(Command.withDescription("Stop trusting a token issuer for a subject. The servers the rule let in leave the network with it."));
 
 export const trustCommand = Command.make("trust").pipe(
   Command.withDescription("Which token issuers let servers join a network (OpenID Connect federation). As the owner of the network (mk login), or an admin: MINEKUBE_REGISTRY_TOKEN, a token of the registry's issuer; at the local registry mk is the admin."),

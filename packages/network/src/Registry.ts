@@ -19,6 +19,16 @@ export const issuerOf: {
   (origin: string, network: string): string;
 } = dual(2, (origin: string, network: string) => `${origin}/n/${network}`);
 
+/**
+ * Whether `issuer` is a Minekube network's (`issuerOf`): a registry's origin and `/n/<network>`. Its keys are its
+ * members' instance keys, each with its instance id as `kid`, so a token of it is only the server whose key signed
+ * it: `sub` must be that `kid`.
+ */
+export const isNetworkIssuer = (issuer: string) => {
+  const url = URL.parse(issuer);
+  return url !== null && url.search === "" && url.hash === "" && /^\/n\/[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/u.test(url.pathname);
+};
+
 export const NetworkName = Schema.String.check(Schema.isPattern(/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/u)).annotate({ identifier: "NetworkName" });
 
 /** What an instance reports about itself. */

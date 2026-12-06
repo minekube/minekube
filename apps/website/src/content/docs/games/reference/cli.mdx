@@ -223,7 +223,7 @@ Add a new instance to a network with the code it logs. As the owner of the netwo
 ## `mk instances`
 
 ```sh
-minekube instances [flags]
+minekube instances <subcommand> [flags]
 ```
 
 List a network's instances, with their labels, players and whether they are online. As the owner of the network (mk login), or an admin: MINEKUBE_REGISTRY_TOKEN, a token of the registry's issuer; at the local registry mk is the admin.
@@ -233,6 +233,23 @@ List a network's instances, with their labels, players and whether they are onli
 | `--network <string>` | The network's name: players join it at &lt;network&gt;.&lt;domain&gt;, as &lt;network&gt;.g.minekube.net. Required. |
 | `--selector <string>`, `-l` | A label selector, as kubectl's -l: stage=lobby,region in (eu,us). |
 | `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. Defaults to the local one (mk registry), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
+
+### `mk instances remove`
+
+```sh
+minekube instances remove [flags] <id>
+```
+
+Take an instance out of a network: out of the network's key set, so backends stop trusting its tokens once their cached keys expire, its control channel closed, waiting for a network again. Joining again needs a new code, invite or token.
+
+| Argument | Is |
+| --- | --- |
+| `<id>` | The instance id, or its first characters as mk instances shows them. |
+
+| Flag | Does |
+| --- | --- |
+| `--network <string>` | The network's name: players join it at &lt;network&gt;.&lt;domain&gt;, as &lt;network&gt;.g.minekube.net. Required. |
+| `--registry <string>` | The registry's URL; or MINEKUBE_REGISTRY. |
 
 ## `mk trust`
 
@@ -280,7 +297,7 @@ List the token issuers a network trusts.
 minekube trust remove [flags]
 ```
 
-Stop trusting a token issuer for a subject. Servers already in the network stay.
+Stop trusting a token issuer for a subject. The servers the rule let in leave the network with it.
 
 | Flag | Does |
 | --- | --- |

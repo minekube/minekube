@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { issuerOf, type TrustRule } from "@minekube/network/Registry";
+import { isNetworkIssuer, issuerOf, type TrustRule } from "@minekube/network/Registry";
 import { Array, DateTime, Effect, Layer, Redacted, Schema, String } from "effect";
 import { SecureRandom, Signature } from "effect/crypto";
 import { Base64Url } from "effect/encoding";
@@ -83,6 +83,45 @@ describe("trusted", () => {
       const plain = yield* reason(Identity.trusted(signed, [rule(undefined, { issuer: "http://cluster.example" })]));
       expect(plain).toContain("not HTTPS");
     })));
+});
+
+/** A server of a network: its Ed25519 key, its id (the public key in hex), and tokens it signs as `sub` with `kid`. */
+const member = Effect.gen(function* () {
+  const pair = yield* Jwk.generateKeyPair({ algorithm: "EdDSA" });
+  if (pair.publicKey.kty !== "OKP") return yield* Effect.die("not an Ed25519 key");
+  const raw = Base64Url.decode(pair.publicKey.x);
+  if (raw._tag !== "Success") return yield* Effect.die("not base64url");
+  const id = Array.join(Array.map(Array.fromIterable(raw.success), (byte) => String.padStart(byte.toString(16), 2, "0")), "");
+  const key = yield* Jwk.importPrivate(pair.privateKey, "EdDSA");
+  const sign = (claims: { readonly iss: string; readonly sub?: string; readonly kid?: string }) =>
+    Jwt.sign(Claims, { iss: claims.iss, sub: claims.sub ?? id, aud: "minekube", exp: now() + 60 }, key, { kid: claims.kid ?? id }).pipe(Effect.map(Redacted.value));
+  return { id, sign };
+});
+
+describe("trusted, for another Minekube network's tokens", () => {
+  const networkA = issuerOf("https://registry.example", "a");
+
+  it("refuses a member that signs as another member", () =>
+    run(Effect.gen(function* () {
+      const a = yield* member;
+      const b = yield* member;
+      const jwks = { keys: [Identity.memberKey(a.id), Identity.memberKey(b.id)] };
+      // B may join: an exact rule for B's id. A signs with its own key, but says it is B.
+      const rules = [rule(jwks, { issuer: networkA, subject: b.id, match: "exact" })];
+      const forged = yield* a.sign({ iss: networkA, sub: b.id });
+      const refused = yield* reason(Identity.trusted(forged, rules));
+      expect(refused).toBe("the token's subject is not the key that signed it");
+      const own = yield* b.sign({ iss: networkA });
+      const trusted = yield* Identity.trusted(own, rules);
+      expect(trusted.subject).toBe(b.id);
+    })));
+
+  it("knows a network's issuer by its path under the registry", () => {
+    expect(isNetworkIssuer(networkA)).toBe(true);
+    expect(isNetworkIssuer("http://localhost:4776/n/dev")).toBe(true);
+    expect(isNetworkIssuer(issuer)).toBe(false);
+    expect(isNetworkIssuer("https://token.actions.githubusercontent.com")).toBe(false);
+  });
 });
 
 describe("a network's key set", () => {
