@@ -12,8 +12,8 @@
  */
 import { Context, Schema, SchemaTransformation } from "effect";
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchema, HttpApiSecurity } from "effect/http-api";
-import { BadRequestText, Forbidden, ForbiddenText, NotFoundText, TooManyRequests, UnauthorizedText } from "./Errors.ts";
-import { GrantApi, InstancesApi } from "./Instances.ts";
+import { BadRequestText, Forbidden, ForbiddenText, NotFoundText, TooManyRequests, TooManyRequestsText, UnauthorizedText } from "./Errors.ts";
+import { GrantApi, HostApi, InstancesApi } from "./Instances.ts";
 import * as LabelSelector from "./LabelSelector.ts";
 import {
   Admission,
@@ -179,9 +179,12 @@ export class InstanceApi extends HttpApiGroup.make("instance")
   }))
   .middleware(NetworkMember) {}
 
-/** An instance shows a token another issuer gave it, and a trust rule of the network lets its key in. */
+/**
+ * An instance shows a token to join a network: an invite, a token another issuer gave it that a trust rule covers, or
+ * a managed instance's enrollment token (`mke_`), whose tries are counted per address (429).
+ */
 export class JoinApi extends HttpApiGroup.make("join")
-  .add(HttpApiEndpoint.post("join", "/v1/joins", { payload: JoinRequest, success: Claimed, error: ForbiddenText }))
+  .add(HttpApiEndpoint.post("join", "/v1/joins", { payload: JoinRequest, success: Claimed, error: [ForbiddenText, TooManyRequestsText] }))
   .middleware(SignedByInstance) {}
 
 /** `true` or `false` in a query. */
@@ -292,5 +295,5 @@ export class IssuerApi extends HttpApiGroup.make("issuer")
 
 export class MinekubeApi extends HttpApi.make("minekube")
   .add(InstanceApi, JoinApi, RelayApi, AdminApi, IssuerApi, LoginApi, SessionApi, AccountApi)
-  .add(InstancesApi.middleware(MemberOrOwner), GrantApi.middleware(AdminToken))
+  .add(InstancesApi.middleware(MemberOrOwner), HostApi.middleware(HostToken), GrantApi.middleware(AdminToken))
   .middleware(Refusals) {}

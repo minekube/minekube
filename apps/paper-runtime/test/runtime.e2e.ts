@@ -19,8 +19,11 @@ const stringLiteral = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 
 const id = "runtime-probe";
 
-/** What the test reads of a server's `connector.json`: the Minekube API its connector uses. */
-const ConnectorConfig = Schema.Struct({ directory: Schema.Struct({ api: Schema.String }) });
+/** What the test reads of a server's `connector.json`: the Minekube API its connector uses, and the token it joins with. */
+const ConnectorConfig = Schema.Struct({
+  directory: Schema.Struct({ api: Schema.String }),
+  join: Schema.optional(Schema.Struct({ token: Schema.String })),
+});
 
 /** A line of a recording, as far as the tests read it. */
 const RecordedEntry = Schema.Struct({
@@ -50,6 +53,24 @@ const log = Effect.flatMap(setup, ({ server }) => Effect.flatMap(FileSystem.File
 /** The server's MOTD, which the probe sets from an event Paper fires off the server thread. */
 const status = Effect.flatMap(setup, ({ port }) => motd("127.0.0.1", port));
 
+/**
+ * Whether the server is a managed instance: its connector joined with the enrollment token its host wrote (`mke_`), not
+ * an invite or a token a trust rule covers.
+ */
+const enrolled = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const { server } = yield* setup;
+  const plugin = path.join(server, "plugins/Minekube");
+  if (!(yield* fs.exists(path.join(plugin, "connector.json")))) return false;
+  const { join } = yield* fs.readFileString(path.join(plugin, "connector.json")).pipe(Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(ConnectorConfig))));
+  if (join === undefined) return false;
+  const token = path.resolve(plugin, join.token);
+  if (!(yield* fs.exists(token))) return false;
+  const shown = yield* fs.readFileString(token);
+  return String.startsWith(shown, "mke_");
+});
+
 /** Sends `command` to the probe over RCON until its reply satisfies `accept`, for up to five seconds. */
 const send = (command: string, accept: (reply: string) => boolean = () => true) =>
   Effect.flatMap(setup, ({ target }) => rcon(target, command)).pipe(
@@ -73,7 +94,8 @@ describe("Paper runtime", () => {
       yield* install(probe);
       const reply = yield* ask(String.includes(revision(probe)));
       expect(reply).toBe(expected(probe));
-    })));
+      // The first bundle a fresh server loads compiles cold, which takes several seconds on a busy machine.
+    })), 30_000);
 
   test("a new revision replaces the old one and releases its listeners", () =>
     run(Effect.gen(function* () {
@@ -296,14 +318,17 @@ describe("Paper runtime", () => {
       expect(forApi).toBe("token=TokenFailed");
     })));
 
-  test("the connector reports the bundles that run, knows a joined server is no managed instance, names its network, and signs a bundle's requests for its own network's instances only, as the Instances service makes them", () =>
+  test("the connector reports the bundles that run, knows which managed instance it is, if any, names its network, and signs a bundle's requests for its own network's instances only, as the Instances service makes them", () =>
     run(Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const { server, probe } = yield* setup;
       yield* install(probe);
       const self = yield* send("probe-self", String.startsWith("self="));
-      // A server that joined its network itself (here an invite, or no network at all) never hears `Self`.
-      expect(self).toBe("self=NotManaged");
+      const managed = yield* enrolled;
+      // A managed instance (its host enrolled it) knows its name and generation from `Self`; a server that joined its
+      // network itself (an invite, a trust rule, or no network at all) never hears it.
+      if (managed) expect(self).toMatch(/^self=[a-z0-9-]+:[1-9][0-9]*$/u);
+      else expect(self).toBe("self=NotManaged");
       const ask = (method: string, target: string) =>
         Effect.andThen(
           send(`probe-api ${method} ${target}`, (reply) => reply === "api=sent"),
@@ -346,6 +371,14 @@ describe("Paper runtime", () => {
       yield* send("probe-long-polls", (reply) => reply === "instances=sent");
       const polls = yield* send("probe-instances-result", (reply) => reply !== "instances=waiting");
       expect(polls).toBe("instances=0:ApiRefused:The connector refused the request: too many long-polls in flight: at most 8 at once");
+      if (managed) {
+        // The instance `Self` names is this server's, at the generation it said: its record names this key.
+        const [name, generation = ""] = String.split(String.slice(self, "self=".length), ":");
+        const record = yield* ask("GET", `/v1/networks/${network}/instances/${name}`);
+        expect(record).toBe("api=200:Server thread");
+        const named = yield* Effect.forEach([`"_tag":"Managed"`, `"name":"${name}"`, `"generation":${generation},`, `"id":"${id}"`], shows, { concurrency: 1 });
+        expect(named).toEqual(["contains=true", "contains=true", "contains=true", "contains=true"]);
+      }
       // The report of the bundles may still be on its way: ask again until the list shows it.
       const reported = yield* Effect.andThen(ask("GET", `/v1/networks/${network}/instances`), shows(digest)).pipe(
         Effect.filterOrFail((reply) => reply === "contains=true", (reply) => Unexpected.make({ message: `the list lacks the probe's digest: ${reply}` })),

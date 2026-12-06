@@ -483,7 +483,7 @@ const removalLog = 1000;
 /**
  * The record of what left the list at the change `version`, by labels a selector no longer finds; versions sort as
  * text with a fixed width. Whatever leaves the list writes one: a member let go, an instance whose labels changed, and
- * (with S7, once its host saw it gone) a slot that becomes a tombstone, which also deletes its `input:<name>`.
+ * a slot that becomes a tombstone once its host saw it gone (`observe`), which also deletes its `input:<name>`.
  */
 const removedKey = (version: number) => `removed:${String.padStart(`${version}`, 15, "0")}`;
 
@@ -2142,7 +2142,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           : result._tag === "Spent"
           ? `Not let into ${network}: the invite is unknown, used or ran out`
           : result._tag === "Fenced"
-          ? `Not let into ${network}: the token is for another generation or another server of this instance`
+          ? `Not let into ${network}: the token is for another generation of its instance or another server holds it, or this server is a managed instance's, which joins with its own token only`
           : `Not let into ${network}: another join of this server came at the same time; try again`,
       });
 
@@ -2284,13 +2284,30 @@ export default class Api extends Cloudflare.Worker<Api>()(
         Effect.gen(function* () {
           const { id } = yield* Signer;
           // A member stays in: a server that restarts shows its used invite, or a token gone stale (`Membership.rejoin`).
-          const { quiet } = yield* ahead(id, payload.network);
+          const enrolling = String.startsWith(payload.token, Managed.tokenPrefix);
+          // Anyone with a key may show a token: the guesses of one address are counted, before any object is asked.
+          if (enrolling) {
+            const request = yield* HttpServerRequest.HttpServerRequest;
+            yield* throttled(`enrollment ${request.headers["cf-connecting-ip"] ?? id}`);
+          }
+          const { quiet, bound, owner } = yield* ahead(id, payload.network);
+          if (owner !== undefined) {
+            return yield* Forbidden.make({ reason: `Not let into ${payload.network}: this server is a managed instance's in ${owner}, and stays there` });
+          }
+          // A managed instance's key stays its instance's, whatever else it shows: no invite is used up, no rule moves it.
+          if (bound && !enrolling) return { id, network: payload.network };
           const refuse = (reason: string) =>
             quiet ? Effect.undefined : Effect.fail(Forbidden.make({ reason: `Not let into ${payload.network}: ${reason}` }));
           const invite = String.startsWith(payload.token, invitePrefix) ? yield* withWebCrypto(Accounts.digest(payload.token)) : undefined;
+          // A managed instance's token (`mke_`), which its host asked for: the network names the instance and its
+          // generation, which its admission fences (`Network.admit`), and spends it there.
+          const enrollment = enrolling ? yield* withWebCrypto(Accounts.digest(payload.token)) : undefined;
           const grant: Grant | undefined = invite !== undefined
             ? yield* Effect.flatMap(directory().useInvite(invite, id, payload.network), (used) =>
               used._tag === "Invited" ? Effect.succeed({ labels: used.labels, invite }) : refuse("the invite is unknown, used or ran out"))
+            : enrollment !== undefined
+            ? yield* Effect.flatMap(networks.getByName(payload.network).enrollment(enrollment, id), (enrolled) =>
+              enrolled._tag === "Enrolled" ? Effect.succeed(enrolled.grant) : refuse("the token is unknown, used, replaced or ran out"))
             : yield* Effect.flatMap(networks.getByName(payload.network).rules(), (rules) =>
               Identity.trusted(payload.token, rules).pipe(
                 Effect.matchEffect({
@@ -2401,6 +2418,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 reason: "Owners add a server with the code it logs (mk claim), an invite (mk network invite) or a trust rule (mk trust add)",
               });
             }
+            const { owner } = yield* ahead(payload.id, payload.network);
+            if (owner !== undefined) return yield* Forbidden.make({ reason: `${payload.id} is a managed instance's key in ${owner}: delete or replace that instance first` });
             yield* used(manager, payload.network);
             const entered = yield* enter(payload.id, payload.network, { labels: {} });
             if (entered._tag !== "Entered") return yield* notEntered(payload.network, entered);
@@ -2560,6 +2579,42 @@ export default class Api extends Cloudflare.Worker<Api>()(
             }
           })));
 
+    const hosts = HttpApiBuilder.group(MinekubeApi, "host", (handlers) =>
+      handlers
+        .handle("enroll", ({ params, payload }) =>
+          Effect.gen(function* () {
+            const { id: host } = yield* Host;
+            // Made here and handed to the host alone: the network keeps its digest, and nothing logs it.
+            const token = yield* Managed.newToken;
+            const digest = yield* Accounts.digest(token);
+            const enrolled = yield* networks.getByName(params.network).enroll(params.ref, payload.generation, host, digest, payload.rekey);
+            switch (enrolled._tag) {
+              case "NotAssigned":
+                return yield* Forbidden.make({ reason: `${params.network} runs no instance ${params.ref} on ${host}` });
+              case "Fenced":
+                return yield* Wire.Conflict.make({ reason: `${params.ref} is not at generation ${payload.generation}` });
+              case "Bound":
+                return yield* Wire.Conflict.make({
+                  reason: `${params.ref} has the key ${enrolled.member}; a new token takes it out only when asked for with rekey: ${enrolled.member}`,
+                });
+            }
+            // A re-key let the instance's key go: the directory follows, now or when the key next connects.
+            if (enrolled.retired !== undefined) yield* release(enrolled.retired.id, params.network, enrolled.retired.epoch);
+            return { token, expiresAt: enrolled.expiresAt };
+          }).pipe(withWebCrypto))
+        .handle("observe", ({ params, payload }) =>
+          Effect.gen(function* () {
+            const { id: host } = yield* Host;
+            const observed = yield* networks.getByName(params.network).observe(host, payload);
+            if (observed._tag === "NotGranted") return yield* Wire.NotGranted.make({ network: params.network });
+            // Keys the network may forget: the directory forgets their pointers, unless they moved on meanwhile, then
+            // the network, which keeps what it knows of a key the directory still points; a failure between leaves
+            // them to the host's next observation.
+            const forgotten = yield* Effect.forEach(observed.forget, (retiree) =>
+              Effect.map(directory().forget(retiree.id, params.network, retiree.epoch), (answer) => ({ ...retiree, directory: answer })), { concurrency: 1 });
+            if (forgotten.length > 0) yield* networks.getByName(params.network).forgotten(forgotten);
+          })));
+
     const issuer = HttpApiBuilder.group(MinekubeApi, "issuer", (handlers) =>
       handlers
         // The issuer is the origin the caller reached the API at.
@@ -2644,7 +2699,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const routes = yield* HttpApiBuilder.layer(MinekubeApi).pipe(
       Layer.merge(connect),
       Layer.merge(hostSocket),
-      Layer.provide([instance, join, relay, admin, instances, grants, issuer, login, session, account]),
+      Layer.provide([instance, join, relay, admin, instances, hosts, grants, issuer, login, session, account]),
       Layer.provide(middleware),
       Layer.provide([Etag.layer, platform, Path.layer]),
       HttpRouter.toHttpEffect,

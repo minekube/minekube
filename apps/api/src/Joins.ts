@@ -33,7 +33,7 @@ export interface Directory<E, R> {
 export interface Network<E, R> {
   readonly admit: (id: string, grant: Grant, epoch: number) => Effect.Effect<Admission, E, R>;
   readonly leave: (id: string, epoch: number, reason: string) => Effect.Effect<void, E, R>;
-  readonly standing: (id: string, epoch: number) => Effect.Effect<Standing, E, R>;
+  readonly held: (id: string, epoch: number) => Effect.Effect<{ readonly standing: Standing; readonly bound: boolean }, E, R>;
 }
 
 /** Whether a failure is more than an interruption, which a best-effort step lets through. */
@@ -124,15 +124,20 @@ export const make = <E, R>({ directory, network }: { readonly directory: () => D
   /**
    * Before a join of `name` by the key `id`, as `Membership.rejoin` says for where the directory points it: a key the
    * network let go, which the directory still points there, is taken out first, so nothing of that admission (its
-   * invite) lets it in again. Whether a refusal of the join leaves the key as it is (`quiet`), as it is a member.
+   * invite) lets it in again. Whether a refusal of the join leaves the key as it is (`quiet`), as it is a member, and
+   * whether it is a member as a managed instance's key (`bound`), which only its instance's token moves: the join
+   * route leaves it as it is for anything else it shows, before that uses up an invite or gives it a new admission.
+   * The network a key is a managed instance's key in, if another (`owner`): it belongs to that network, so the join
+   * route refuses it before it moves anything, and its instance never loses it that way.
    */
   const ahead = Effect.fnUntraced(function* (id: string, name: string) {
     const located = yield* directory().locate(id);
-    if (located.network !== name) return { quiet: false };
-    const standing = yield* network(name).standing(id, located.epoch);
-    const decided = Membership.rejoin(standing);
+    if (located.network === undefined) return { quiet: false, bound: false, owner: undefined };
+    const held = yield* network(located.network).held(id, located.epoch);
+    if (located.network !== name) return { quiet: false, bound: false, owner: held.bound ? located.network : undefined };
+    const decided = Membership.rejoin(held.standing);
     if (decided.release) yield* release(id, name, located.epoch);
-    return { quiet: decided.quiet };
+    return { quiet: decided.quiet, bound: held.bound, owner: undefined };
   });
 
   /**

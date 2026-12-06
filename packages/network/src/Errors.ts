@@ -45,3 +45,4 @@ export const BadRequestText = asText(BadRequest);
 export const UnauthorizedText = asText(Unauthorized);
 export const ForbiddenText = asText(Forbidden);
 export const NotFoundText = asText(NotFound);
+export const TooManyRequestsText = asText(TooManyRequests);

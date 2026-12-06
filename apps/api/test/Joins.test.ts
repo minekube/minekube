@@ -174,7 +174,11 @@ const world = (seed: number) => {
         return admission;
       }),
     leave: (id, epoch) => step(`leave ${name}`, () => letGo(name, id, epoch)),
-    standing: (id, epoch) => step(`standing ${name}`, () => Membership.standing(seatOf(name, id), epoch)),
+    held: (id, epoch) =>
+      step(`held ${name}`, () => {
+        const standing = Membership.standing(seatOf(name, id), epoch);
+        return { standing, bound: standing === "member" && seatOf(name, id).member?.instance !== undefined };
+      }),
   });
 
   const joins = Joins.make({ directory: () => directory, network });
@@ -185,11 +189,16 @@ const world = (seed: number) => {
     made.set(digest, ++clock);
   };
 
-  /** A join with an invite, as the Worker's join route does: where the key is first, then the invite, then `enter`. */
+  /**
+   * A join with an invite, as the Worker's join route does: where the key is first, then the invite, then `enter`. A
+   * managed instance's key stays as it is.
+   */
   const joinWithInvite = (network: string, digest: string, id = "server") =>
     Effect.gen(function* () {
       keys.add(id);
-      const { quiet } = yield* joins.ahead(id, network);
+      const { quiet, bound, owner } = yield* joins.ahead(id, network);
+      if (owner !== undefined) return { _tag: "Refused" as const };
+      if (bound) return { _tag: "Entered" as const };
       const shown = yield* step("useInvite", () => {
         const stored = invites.get(digest);
         if (stored === undefined || !Membership.usable(stored, id, network, 0)) return false;
@@ -403,7 +412,8 @@ const world = (seed: number) => {
   const joinWithToken = (network: string, name: string, token: string, id: string, now = 0) =>
     Effect.gen(function* () {
       keys.add(id);
-      const { quiet } = yield* joins.ahead(id, network);
+      const { quiet, owner } = yield* joins.ahead(id, network);
+      if (owner !== undefined) return { _tag: "Refused" as const };
       const enrolled = yield* step(`enrollment ${name}`, () => Managed.enrollment(slots.get(`${network} ${name}`), token, now, seatOf(network, id).member?.instance?.name));
       if (enrolled._tag === "Unknown") return quiet ? { _tag: "Entered" as const } : { _tag: "Refused" as const };
       return yield* joins.enter(id, network, enrolled.grant);
@@ -925,8 +935,13 @@ describe("enrollments", () => {
       w.ensure("alpha", "round");
       const token = yield* w.enroll("alpha", "round");
       expect((yield* w.joinWithToken("alpha", "round", token, "k1"))._tag).toBe("Entered");
+      // The join route leaves it as it is: the invite stays unused, and the directory keeps its admission.
+      const before = w.state("k1").pointer;
       w.invite("alpha", "hub");
-      expect((yield* w.joinWithInvite("alpha", "hub", "k1"))._tag).toBe("Fenced");
+      expect((yield* w.joinWithInvite("alpha", "hub", "k1"))._tag).toBe("Entered");
+      expect([w.invites.get("hub")?.usedBy, w.state("k1").pointer]).toEqual([undefined, before]);
+      // A join that came past that check, as `bound` was read before the key was bound, is refused at admission.
+      expect((yield* w.joins.enter("k1", "alpha", { labels: {}, invite: "hub" }))._tag).toBe("Fenced");
       w.rules.add("alpha issuer k1");
       expect((yield* w.joins.enter("k1", "alpha", { labels: { stage: "lobby" }, rule: { issuer: "issuer", subject: "k1" } }))._tag).toBe("Fenced");
       // Still the instance's one key, as the instance it was admitted as.
@@ -980,16 +995,34 @@ describe("enrollments", () => {
       expect([w.forgotten.has("k1"), w.seats.has("alpha k1"), w.state("k1").pointer]).toEqual([true, false, Membership.nowhere]);
     })));
 
+  it("keep a managed instance's key in its network: another network's invite or token never takes it out of its instance", () =>
+    run(Effect.gen(function* () {
+      const w = world(1);
+      w.ensure("alpha", "round");
+      w.ensure("beta", "round");
+      const token = yield* w.enroll("alpha", "round");
+      yield* w.joinWithToken("alpha", "round", token, "k1");
+      const before = w.state("k1").pointer;
+      w.invite("beta", "to-beta");
+      expect((yield* w.joinWithInvite("beta", "to-beta", "k1"))._tag).toBe("Refused");
+      const betas = yield* w.enroll("beta", "round");
+      expect((yield* w.joinWithToken("beta", "round", betas, "k1"))._tag).toBe("Refused");
+      // Nothing moved: still round's key in alpha, the invite and beta's token unused, for other servers.
+      expect([w.state("k1").pointer, slot(w)?.member?.id, memberOf(w, "alpha", "k1"), w.invites.get("to-beta")?.usedBy]).toEqual([before, "k1", true, undefined]);
+      expect((yield* w.joinWithToken("beta", "round", betas, "k2"))._tag).toBe("Entered");
+      consistent(w, 1, "k1");
+      consistent(w, 1, "k2");
+    })));
+
   it("unbind the instance when its network lets the key go, so its host can enroll a new one", () =>
     run(Effect.gen(function* () {
       const w = world(1);
       w.ensure("alpha", "round");
       const token = yield* w.enroll("alpha", "round");
       yield* w.joinWithToken("alpha", "round", token, "k1");
-      w.invite("beta", "to-beta");
-      // The server moves to another network: alpha lets it go, and round is free.
-      const moved = yield* w.joinWithInvite("beta", "to-beta", "k1");
-      expect(moved._tag).toBe("Entered");
+      // Taken out by its id (`mk instances delete <id>` refuses a managed instance's key; a network's removal, as
+      // when it distrusts the rule, is the same step): round is free, for the host to enroll a new key.
+      yield* w.remove("alpha", "k1");
       expect(slot(w)?.member).toBeUndefined();
       const next = yield* w.enroll("alpha", "round");
       expect((yield* w.joinWithToken("alpha", "round", next, "k2"))._tag).toBe("Entered");

@@ -4,7 +4,7 @@
  * a trust rule, a code) and has none of that. Both are listed under the network. Here are the wire records of both,
  * the protocol between the API and the hosts that run managed instances, and the API's groups for them.
  */
-import { Array, Option, Record, Schema } from "effect";
+import { Array, ErrorReporter, Option, Record, Schema } from "effect";
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api";
 import { Forbidden, NotFound } from "./Errors.ts";
 import * as LabelSelector from "./LabelSelector.ts";
@@ -208,7 +208,10 @@ export const Assigned = Schema.Struct({
     return rest;
   }),
   desired: Schema.Literals(["Running", "Stopped", "Gone"]),
-  /** No key is bound for this generation: ask `POST …/enrollments` before starting. */
+  /**
+   * No key is bound for this generation: ask `POST …/enrollments` before starting, unless the host holds a token of
+   * this generation that has not run out. Never true while a key is bound, so it never asks a re-key.
+   */
   enroll: Schema.Boolean,
 }).annotate({ identifier: "Assigned" });
 export type Assigned = typeof Assigned.Type;
@@ -336,19 +339,43 @@ export class InstancesApi extends HttpApiGroup.make("instances")
     error: [Conflict, NotFound, Forbidden],
   })) {}
 
-/** For hosts: an operator with the role `host`. */
+/**
+ * For hosts: an operator with the role `host` (401 otherwise), as the network grants it. Refusals are JSON with their
+ * tag, as for `InstancesApi`.
+ */
+/**
+ * The network neither grants the host nor runs an instance on it (403): the host's instances of that network are
+ * orphans, to delete. The host acts on this tag only, never on a bare 403, which a proxy in between may answer too.
+ */
+export class NotGranted extends Schema.TaggedError<NotGranted, { readonly brand: unique symbol }>()("NotGranted", { network: NetworkName }, { httpApiStatus: 403 }) {
+  readonly [ErrorReporter.ignore] = true;
+}
+
 export class HostApi extends HttpApiGroup.make("host")
+  /**
+   * A token for `generation` of the instance, which its key shows to join (`connector.json` `join.token`, a file):
+   * one at a time per instance, a new one voids the last, good for 15 minutes and until a key was admitted with it.
+   * An instance with a key gets one only as a re-key of that key (`rekey`, its key id, compared and set), as after
+   * the instance lost it: that key is out at once. 409 `Conflict` for another generation (wait for its `Changed`), and
+   * for an instance with a key, without `rekey` or with another key (the reason names its key); 403 `Forbidden` for
+   * an instance this host does not run (deleted, another host's) or a network that no longer grants the host.
+   */
   .add(HttpApiEndpoint.post("enroll", "/v1/networks/:network/instances/:ref/enrollments", {
     params: named,
-    payload: Schema.Struct({ generation: Schema.Int }),
+    payload: Schema.Struct({ generation: Schema.Int, rekey: Schema.optional(InstanceId) }),
     success: Enrollment,
     error: [Conflict, Forbidden],
   }))
+  /**
+   * What the host saw of its instances, in the order it saw it: only the instance's current generation counts, and a
+   * deleted instance seen `Gone` is gone for good. 403 `NotGranted` (`{ "_tag": "NotGranted", "network": … }`) for a
+   * network that neither grants the host nor has an instance on it: its instances there are orphans.
+   */
   .add(HttpApiEndpoint.post("observe", "/v1/networks/:network/observations", {
     params: { network: NetworkName },
     payload: Schema.Array(Observed),
     success: HttpApiSchema.NoContent,
-    error: Forbidden,
+    error: NotGranted,
   })) {}
 
 /** Admins only in v0: which host serves which network, with limits. */
