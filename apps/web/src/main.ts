@@ -3,7 +3,7 @@ import { Effect, Layer } from "effect";
 import { BrowserHost } from "effect/ui/html";
 
 const root = document.getElementById("app");
-if (!root) throw new Error("Missing #app mount point");
+if (root === null) throw new Error("Missing #app mount point");
 
 // Each page loads its own code: the gallery and the world view need the renderer, the start page does not.
 const mount = location.pathname === "/blocks"

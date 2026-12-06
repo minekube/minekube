@@ -1,5 +1,5 @@
 import { Schemas } from "@minekube/paper/schemas";
-import { Schema } from "effect";
+import { Array, Schema } from "effect";
 import { Command, Component, UiSchema } from "effect/ui";
 
 // The hub's rules, with no server in sight: this module imports no Java, so Stories and replays run in Bun.
@@ -63,9 +63,9 @@ export const Hub = Component.define({
         ? $
         : $.evolve({ loggingIn: [...$.model.loggingIn, player] }).run(IssueLoginCode.make({ player, name })),
     LoginIssued: ($, { player, code, expiresAt }) =>
-      $.evolve({ loggingIn: $.model.loggingIn.filter((waiting) => waiting !== player) }).run(ShowLoginCode.make({ player, code, expiresAt })),
+      $.evolve({ loggingIn: Array.filter($.model.loggingIn, (waiting) => waiting !== player) }).run(ShowLoginCode.make({ player, code, expiresAt })),
     LoginFailed: ($, { player, reason }) =>
-      $.evolve({ loggingIn: $.model.loggingIn.filter((waiting) => waiting !== player) })
+      $.evolve({ loggingIn: Array.filter($.model.loggingIn, (waiting) => waiting !== player) })
         .run(Tell.make({ player, text: `No login code right now: ${reason}` })),
   },
 });

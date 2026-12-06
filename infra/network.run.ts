@@ -1,7 +1,7 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Kubernetes from "@alchemy.run/kubernetes";
 import * as Alchemy from "alchemy";
-import { ConfigProvider, Effect, Layer } from "effect";
+import { ConfigProvider, Effect, Layer, Schema } from "effect";
 import * as Cluster from "./src/Cluster.ts";
 import Registry from "@minekube/registry/Registry";
 import { Hub } from "./src/Hub.ts";
@@ -41,10 +41,11 @@ export default Alchemy.Stack(
           const registry = `registry.${domain}`;
           // Prod runs no relay yet: until it does, no token lets anyone act as relay or admin there.
           const operators = stage === "staging" ? yield* Cluster.operators(namespace, `https://${registry}`) : [];
+          const operatorsJson = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(operators).pipe(Effect.orDie);
           return ConfigProvider.fromUnknown({
             MINEKUBE_NETWORK_DOMAIN: domain,
             MINEKUBE_REGISTRY_DOMAIN: registry,
-            MINEKUBE_OPERATORS: JSON.stringify(operators),
+            MINEKUBE_OPERATORS: operatorsJson,
           });
         }),
       ),

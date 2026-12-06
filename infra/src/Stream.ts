@@ -1,7 +1,7 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import type * as cf from "@cloudflare/workers-types";
 import * as Snapshot from "@minekube/view/Snapshot";
-import { Effect } from "effect";
+import { Array, Effect, String } from "effect";
 import { HttpServerRequest } from "effect/http";
 
 /** workerd's pair for answering a WebSocket message without waking the object. */
@@ -36,7 +36,7 @@ export class Stream extends Cloudflare.DurableObject<Stream>()(
           for (const publisher of yield* state.getWebSockets("publisher")) yield* publisher.send(message);
         });
       const viewersBesides = (socket?: Cloudflare.WebSocket) =>
-        Effect.map(state.getWebSockets("viewer"), (viewers) => viewers.filter((viewer) => viewer.ws !== socket?.ws).length);
+        Effect.map(state.getWebSockets("viewer"), (viewers) => Array.filter(viewers, (viewer) => viewer.ws !== socket?.ws).length);
       const left = Effect.fn(function* (socket: Cloudflare.WebSocket) {
         if ((yield* state.getTags(socket.ws)).includes("viewer") && (yield* viewersBesides(socket)) === 0) yield* tell("unwatched");
       });
@@ -44,7 +44,7 @@ export class Stream extends Cloudflare.DurableObject<Stream>()(
       return {
         fetch: Effect.gen(function* () {
           const request = yield* HttpServerRequest.HttpServerRequest;
-          const publishing = new URL(request.url, "http://stream").pathname.endsWith("/publish");
+          const publishing = String.endsWith(new URL(request.url, "http://stream").pathname, "/publish");
           if (publishing) {
             for (const earlier of yield* state.getWebSockets("publisher")) yield* earlier.close(1000, "Another publisher took over");
             const [response, socket] = yield* Cloudflare.upgrade({ tags: ["publisher"] });
@@ -63,7 +63,7 @@ export class Stream extends Cloudflare.DurableObject<Stream>()(
           const text = typeof message === "string" ? message : new TextDecoder().decode(message);
           if (text === "ping") return;
           live = true;
-          for (const line of text.split("\n")) if (line !== "") snapshot.add(line);
+          for (const line of String.split(text, "\n")) if (line !== "") snapshot.add(line);
           for (const viewer of yield* state.getWebSockets("viewer")) yield* viewer.send(text);
         }),
         webSocketClose: Effect.fn(function* (socket: Cloudflare.WebSocket, code: number, reason: string) {

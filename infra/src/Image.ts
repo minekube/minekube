@@ -1,18 +1,18 @@
-import { Data, Effect, Schema } from "effect";
+import { Array, Effect, Schema } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 /** What a registry answers for an anonymous pull token. */
 const PullToken = Schema.Struct({ token: Schema.String });
 
 /** Every kind of manifest a tag may name, a multi-platform index first. */
-const manifests = [
+const manifests = Array.join([
   "application/vnd.oci.image.index.v1+json",
   "application/vnd.docker.distribution.manifest.list.v2+json",
   "application/vnd.oci.image.manifest.v1+json",
   "application/vnd.docker.distribution.manifest.v2+json",
-].join(", ");
+], ", ");
 
-class NoDigest extends Data.TaggedError("NoDigest")<{ readonly image: string }> {
+class NoDigest extends Schema.TaggedError<NoDigest, { readonly brand: unique symbol }>()("NoDigest", { image: Schema.String }) {
   override get message() {
     return `${this.image} answered without a digest`;
   }
@@ -35,6 +35,7 @@ export const pinned = Effect.fn("Image.pinned")(function* (repository: string, t
     ),
   );
   const digest = response.headers["docker-content-digest"];
-  if (digest === undefined) return yield* new NoDigest({ image: `ghcr.io/${repository}:${tag}` });
+  if (digest === undefined) return yield* NoDigest.make({ image: `ghcr.io/${repository}:${tag}` });
   return `ghcr.io/${repository}@${digest}`;
+  // oxlint-disable-next-line effecttsgo/strict-effect-provide -- a deploy-time lookup on its own: its entry point, with the HTTP client it asks the image registry on.
 }, Effect.provide(FetchHttpClient.layer));

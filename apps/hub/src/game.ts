@@ -1,6 +1,6 @@
 import { fromJava, Game, Jvm, Minecraft, Paper, toJava } from "@minekube/games";
 import { RegistryApi } from "@minekube/network/RegistryApi";
-import { Effect, Layer } from "effect";
+import { Clock, Effect, Layer, String } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import { View } from "effect/ui";
@@ -43,7 +43,7 @@ const HubGame = Minecraft.component(Hub).make({
       });
     }),
     Game.event("org.bukkit.event.player.PlayerCommandPreprocessEvent", (event) => {
-      if (event.getMessage().trim().toLowerCase() !== "/login") return undefined;
+      if (String.toLowerCase(String.trim(event.getMessage())) !== "/login") return undefined;
       const player = event.getPlayer();
       return HubMessage.LoginRequested({ player: fromJava("java.util.UUID", player.getUniqueId()), name: player.getName() });
     }, { cancel: true }),
@@ -105,7 +105,8 @@ const Commands = Layer.mergeAll(
     const login = loginServer();
     if (login === undefined) return Effect.succeed(HubMessage.LoginFailed({ player, reason: "this server gives no login codes" }));
     return Effect.gen(function* () {
-      const token = (yield* Jvm.attempt(Files, (files) => files.readString(JavaPath.of(login.token)))).trim();
+      const file = yield* Jvm.attempt(Files, (files) => files.readString(JavaPath.of(login.token)));
+      const token = String.trim(file);
       const registry = yield* HttpApiClient.make(RegistryApi, {
         baseUrl: login.registry,
         transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(token)),
@@ -122,17 +123,17 @@ const Commands = Layer.mergeAll(
   ShowLoginCode.toLayer(Effect.gen(function* () {
     const { server } = yield* Paper;
     return ({ player: id, code, expiresAt }) =>
-      Effect.sync(() => {
+      Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.sync(() => {
         const player = server.getPlayer(toJava("java.util.UUID", id));
         if (player === null) return;
-        const minutes = Math.max(1, Math.round((expiresAt - Date.now()) / 60_000));
+        const minutes = Math.max(1, Math.round((expiresAt - now) / 60_000));
         player.sendMessage(
           Component.text(`Your login code, once, for ${minutes} min: `, NamedTextColor.GRAY).append(copyable(code, NamedTextColor.GREEN)),
         );
         player.sendMessage(
           Component.text("Paste it into mk login, or give your agent ", NamedTextColor.GRAY).append(copyable(`mk login --code ${code}`, NamedTextColor.AQUA)),
         );
-      });
+      }));
   })),
   Tell.toLayer(Effect.gen(function* () {
     const { server } = yield* Paper;

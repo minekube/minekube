@@ -5,7 +5,7 @@ import type { TrustRule } from "@minekube/network/Registry";
 import { RegistryApi } from "@minekube/network/RegistryApi";
 import * as Alchemy from "alchemy";
 import * as Output from "alchemy/Output";
-import { Data, Effect, Hash, Path } from "effect";
+import { Array, Effect, Hash, Path, Schema } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import * as Cluster from "./Cluster.ts";
@@ -15,7 +15,7 @@ import * as Image from "./Image.ts";
 /** Where the projected service account token lies, which the connector shows the registry to join. */
 const tokenDirectory = "/var/run/secrets/minekube/registry";
 
-class NoRegistry extends Data.TaggedError("NoRegistry")<{}> {
+class NoRegistry extends Schema.TaggedError<NoRegistry, { readonly brand: unique symbol }>()("NoRegistry", {}) {
   override get message() {
     return "The registry has no URL to set the hub's trust rule at";
   }
@@ -28,7 +28,7 @@ class NoRegistry extends Data.TaggedError("NoRegistry")<{}> {
 const Trust = Alchemy.Action(
   "HubTrust",
   Effect.fn(function* (input: { readonly registry: string | undefined; readonly namespace: string; readonly network: string; readonly rule: TrustRule }) {
-    if (input.registry === undefined) return yield* new NoRegistry();
+    if (input.registry === undefined) return yield* NoRegistry.make({});
     const token = yield* Cluster.token(input.namespace, "mk-admin", input.rule.audience);
     const registry = yield* HttpApiClient.make(RegistryApi, {
       baseUrl: input.registry,
@@ -36,6 +36,7 @@ const Trust = Alchemy.Action(
     });
     yield* registry.admin.trust({ payload: { network: input.network, rule: input.rule } });
     return { network: input.network, subject: input.rule.subject };
+    // oxlint-disable-next-line effecttsgo/strict-effect-provide -- an Alchemy Action runs on its own at deploy: its entry point, with the HTTP client it calls the registry on.
   }, Effect.provide(FetchHttpClient.layer)),
 );
 
@@ -47,7 +48,7 @@ const Trust = Alchemy.Action(
 const Release = Alchemy.Action(
   "HubRelease",
   Effect.fn(function* (input: { readonly registry: string | undefined; readonly namespace: string; readonly network: string; readonly audience: string; readonly bundle: string }) {
-    if (input.registry === undefined) return yield* new NoRegistry();
+    if (input.registry === undefined) return yield* NoRegistry.make({});
     const token = yield* Cluster.token(input.namespace, "mk-admin", input.audience);
     const registry = yield* HttpApiClient.make(RegistryApi, {
       baseUrl: input.registry,
@@ -57,6 +58,7 @@ const Release = Alchemy.Action(
       payload: { network: input.network, selector: "", bundles: [{ name: "hub", platform: "paper", source: input.bundle }] },
     });
     return { network: input.network, revision: revision.id };
+    // oxlint-disable-next-line effecttsgo/strict-effect-provide -- an Alchemy Action runs on its own at deploy: its entry point, with the HTTP client it calls the registry on.
   }, Effect.provide(FetchHttpClient.layer)),
 );
 
@@ -84,7 +86,9 @@ export const Hub = Effect.fn(function* (options: {
   // The hub's game, `apps/hub`: an Effect bundle like anyone's.
   const game = yield* Effect.gen(function* () {
     const path = yield* Path.Path;
-    return yield* buildGame(yield* path.fromFileUrl(new URL("../../apps/hub", import.meta.url)));
+    const hub = yield* path.fromFileUrl(new URL("../../apps/hub", import.meta.url));
+    return yield* buildGame(hub);
+    // oxlint-disable-next-line effecttsgo/strict-effect-provide -- bundling the hub at deploy is a build of its own, on the Bun services it brings.
   }).pipe(Effect.provide(BunServices.layer), Effect.orDie);
   const namespace = options.namespace;
   const labels = { "app.kubernetes.io/name": "minekube-hub" };
@@ -122,8 +126,14 @@ export const Hub = Effect.fn(function* (options: {
     join: { network: options.network, token: `${tokenDirectory}/token` },
     labels: { "minekube.com/entry": "true" },
   };
+  const json = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+  const generatorSettings = yield* json({
+    layers: [{ block: "minecraft:bedrock", height: 1 }, { block: "minecraft:stone", height: 2 }, { block: "minecraft:grass_block", height: 1 }],
+    biome: "minecraft:plains",
+  }).pipe(Effect.orDie);
+  const connectorJson = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown, { space: 2 }))(connector).pipe(Effect.orDie);
   const config = {
-    "server.properties": [
+    "server.properties": Array.join([
       "motd=Minekube hub",
       // Players come through the connector, inside the process; the port only answers the pod itself.
       "server-ip=127.0.0.1",
@@ -132,23 +142,21 @@ export const Hub = Effect.fn(function* (options: {
       "white-list=false",
       "max-players=200",
       "level-type=minecraft\\:flat",
-      `generator-settings=${JSON.stringify({
-        layers: [{ block: "minecraft:bedrock", height: 1 }, { block: "minecraft:stone", height: 2 }, { block: "minecraft:grass_block", height: 1 }],
-        biome: "minecraft:plains",
-      })}`,
+      `generator-settings=${generatorSettings}`,
       "generate-structures=false",
       "view-distance=8",
       "simulation-distance=6",
       "",
-    ].join("\n"),
-    "connector.json": `${JSON.stringify(connector, null, 2)}\n`,
+    ], "\n"),
+    "connector.json": `${connectorJson}\n`,
   };
   yield* Kubernetes.Manifest("HubConfig", {
     cluster,
     manifest: { apiVersion: "v1", kind: "ConfigMap", metadata: { name: "hub-config", namespace, labels }, data: config },
   });
   // The config is mounted by subPath, which the kubelet never updates: a change to it restarts the server.
-  const revision = (Hash.string(JSON.stringify(config)) >>> 0).toString(16);
+  const configJson = yield* json(config).pipe(Effect.orDie);
+  const revision = (Hash.string(configJson) >>> 0).toString(16);
   yield* Release({ registry: options.deployed, namespace, network: options.network, audience: options.registry, bundle: game });
 
   const plugin = "/data/plugins/MinekubeGames";

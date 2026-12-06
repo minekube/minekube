@@ -1,5 +1,5 @@
 import { Animation, Assets, Atlas, Clock, Clouds, Entities, Gallery, Particles, Renderer, Sky, Terrain, Weather, World } from "@minekube/view";
-import { Cause, Effect, Queue, Schedule, Schema, Stream } from "effect";
+import { Cause, Effect, Queue, Schedule, Schema, Stream, String } from "effect";
 import { Socket } from "effect/socket";
 import { FetchHttpClient, HttpClient, type HttpClientError } from "effect/http";
 import { Mount, UiSchema } from "effect/ui";
@@ -71,7 +71,7 @@ const ShowWorld = Mount.makeStream("ShowWorld", { args: { source: Source, fly: S
         Stream.runForEach((line) =>
           decode(line).pipe(
             Effect.flatMap((frame) => Queue.offer(frames, frame)),
-            Effect.catch((error) => Effect.logWarning(`Skipped a line of the world stream: ${error.message}`, line.slice(0, 200))),
+            Effect.catch((error) => Effect.logWarning(`Skipped a line of the world stream: ${error.message}`, String.slice(line, 0, 200))),
           )),
         Effect.catchCause((cause) => Queue.failCause(frames, cause)),
         Effect.forkScoped,
@@ -82,7 +82,8 @@ const ShowWorld = Mount.makeStream("ShowWorld", { args: { source: Source, fly: S
       yield* say(Status.Loading({ step: `Reading the Minecraft ${hello.version} client JAR from Mojang` }));
       const assets = yield* Assets.load(hello.version);
       yield* say(Status.Loading({ step: "Preparing textures" }));
-      const atlas = Atlas.stitch(yield* Gallery.sprites(assets));
+      const sprites = yield* Gallery.sprites(assets);
+      const atlas = Atlas.stitch(sprites);
       const celestials = yield* Sky.celestials(assets);
       const cloudImage = yield* Clouds.texture(assets);
       const weatherTextures = yield* Weather.textures(assets);
@@ -168,10 +169,12 @@ const ShowWorld = Mount.makeStream("ShowWorld", { args: { source: Source, fly: S
     }).pipe(
       Effect.catchCause((cause) => say(Status.Failed({ message: Cause.pretty(cause) }))),
       Effect.scoped,
+      // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the canvas mount is this view's entry point: its stream runs when the element mounts.
       Effect.provide(FetchHttpClient.layer),
     );
   }));
 
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- an Effect UI component, `(h, options) => Child`, whose signature effect/ui defines.
 export const Watch = Html.component({
   name: "Watch",
   model: Status,

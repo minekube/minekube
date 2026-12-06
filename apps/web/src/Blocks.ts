@@ -1,5 +1,5 @@
 import { Assets, Atlas, Environment, Gallery, Mesh, Renderer } from "@minekube/view";
-import { Cause, Effect, Queue, Schema, Stream } from "effect";
+import { Array, Cause, Effect, Queue, Schema, Stream, String } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -22,7 +22,8 @@ const ShowBlocks = Mount.makeStream("ShowBlocks", { args: { version: Schema.Stri
       yield* say(Status.Loading({ step: "Reading the client JAR from Mojang" }));
       const assets = yield* Assets.load(version === "latest" ? undefined : version);
       yield* say(Status.Loading({ step: "Preparing textures" }));
-      const atlas = Atlas.stitch(yield* Gallery.sprites(assets));
+      const sprites = yield* Gallery.sprites(assets);
+      const atlas = Atlas.stitch(sprites);
       yield* say(Status.Loading({ step: "Baking models" }));
       const environment = Environment.noon;
       const { blocks } = yield* Gallery.layout(assets, environment.shades);
@@ -34,15 +35,17 @@ const ShowBlocks = Mount.makeStream("ShowBlocks", { args: { version: Schema.Stri
         seconds: Math.round((performance.now() - started) / 100) / 10,
       }));
       // Above the first rows, looking across the field, unless the URL names a camera.
-      const [x = -6, y = 10, z = -6, yaw = -45, pitch = 30] = (new URLSearchParams(location.search).get("camera") ?? "").split(",").filter((part) => part !== "").map(Number);
+      const [x = -6, y = 10, z = -6, yaw = -45, pitch = 30] = Array.map(Array.filter(String.split(new URLSearchParams(location.search).get("camera") ?? "", ","), (part) => part !== ""), Number);
       const camera = { x, y, z, yaw, pitch };
       return yield* Renderer.run(canvas, { atlas, meshes: () => [placed], environment: () => environment, eye: camera });
     }).pipe(
       Effect.catchCause((cause) => say(Status.Failed({ message: Cause.pretty(cause) }))),
+      // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the canvas mount is this view's entry point: its stream runs when the element mounts.
       Effect.provide(FetchHttpClient.layer),
     );
   }));
 
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- an Effect UI component, `(h, options) => Child`, whose signature effect/ui defines.
 export const Blocks = Html.component({
   name: "Blocks",
   model: Status,

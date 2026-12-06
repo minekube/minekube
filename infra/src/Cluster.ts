@@ -1,6 +1,6 @@
 import { BunServices } from "@effect/platform-bun";
 import type { Operator, TrustRule } from "@minekube/network/Registry";
-import { Config, ConfigProvider, Effect, Schema } from "effect";
+import { Config, ConfigProvider, Effect, Schema, String } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 /**
@@ -33,6 +33,7 @@ const raw = <S extends Schema.Top>(path: string, schema: S) =>
 export const issuer = Effect.gen(function* () {
   const { issuer } = yield* raw("/.well-known/openid-configuration", Discovery);
   return { issuer, jwks: yield* raw("/openid/v1/jwks", KeySet) };
+  // oxlint-disable-next-line effecttsgo/strict-effect-provide -- a deploy-time read of the cluster on its own: its entry point, with the Bun services kubectl runs on.
 }).pipe(Effect.provide(BunServices.layer));
 
 /** The rule that trusts the projected tokens of the service account `account` in `namespace`, made for `audience`. */
@@ -55,5 +56,7 @@ export const operators = Effect.fn("Cluster.operators")(function* (namespace: st
 
 /** A token of the service account `account` in `namespace` for `audience`, valid for ten minutes. */
 export const token = Effect.fn("Cluster.token")(function* (namespace: string, account: string, audience: string) {
-  return (yield* kubectl("create", "token", account, "-n", namespace, "--audience", audience, "--duration", "10m")).trim();
+  const output = yield* kubectl("create", "token", account, "-n", namespace, "--audience", audience, "--duration", "10m");
+  return String.trim(output);
+  // oxlint-disable-next-line effecttsgo/strict-effect-provide -- a deploy-time kubectl call on its own: its entry point, with the Bun services kubectl runs on.
 }, Effect.provide(BunServices.layer));

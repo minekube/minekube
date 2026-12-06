@@ -1,5 +1,5 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import { Config, Effect, Redacted } from "effect";
+import { Config, Effect, Redacted, String } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { Stream } from "./Stream.ts";
 
@@ -30,7 +30,8 @@ export default class Web extends Cloudflare.Worker<Web>()(
         const request = yield* HttpServerRequest.HttpServerRequest;
         const match = /^\/streams\/([\w-]{1,64})(\/publish)?$/.exec(new URL(request.url, "http://web").pathname);
         if (match === null) return HttpServerResponse.text("Not found", { status: 404 });
-        if (request.headers.upgrade?.toLowerCase() !== "websocket") return HttpServerResponse.text("Expected a WebSocket", { status: 426 });
+        const upgrade = request.headers.upgrade;
+        if (upgrade === undefined || String.toLowerCase(upgrade) !== "websocket") return HttpServerResponse.text("Expected a WebSocket", { status: 426 });
         if (match[2] !== undefined && request.headers.authorization !== `Bearer ${Redacted.value(key)}`) {
           return HttpServerResponse.text("Unauthorized", { status: 401 });
         }
