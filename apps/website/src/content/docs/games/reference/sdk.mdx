@@ -24,7 +24,7 @@ Games on Paper. Import in `src/game.ts` and the files it uses.
 | | `Recording.kept`, `Recording.hello` | How many recordings are kept, and the header of a server recording. |
 | | `fromJava`, `toJava` | Convert between Java values and their data form in messages. |
 | | `Jvm` | Java calls with checked exceptions as typed failures (`Jvm.attempt`), and Java resources closed with the scope (`Jvm.acquire`). |
-| | `Instance.token({ audience })` | A short-lived JWT signed with the server's instance key and issued by its network, for a backend to verify. Fails with `Instance.NoNetwork` on a server in no network. See [Authenticate servers to your backend](/guide/networks/instance-tokens). |
+| | `Instance.token({ audience })` | A short-lived JWT signed with the server's instance key and issued by its network, for a backend to verify. Fails with `Instance.NoNetwork` on a server in no network, and with `Instance.TokenFailed` for a blank audience or one at the registry itself. See [Authenticate servers to your backend](/guide/networks/instance-tokens). |
 | `@minekube/paper/prelude` | | Web globals for the bundle: timers on server ticks, `fetch`, `WebSocket`, `URL`, `AbortController`, `TextEncoder`, `console` and more. |
 | `@minekube/paper/testing` | `decodeRecording(text)` | Decodes a recording file into its entries, for replay in `bun test`. |
 

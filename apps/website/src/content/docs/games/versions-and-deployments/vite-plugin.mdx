@@ -93,19 +93,22 @@ import { cloudflare } from "@cloudflare/vite-plugin";
 import { issuer, minekube, type Options } from "@minekube/vite";
 import { defineConfig } from "vite";
 
-const project = { bundles: { lobby: { platform: "paper", entry: "src/game.ts" } } } satisfies Options;
+const project = {
+  bundles: { lobby: { platform: "paper", entry: "src/game.ts" } },
+  registry: "https://registry.g.minekube.net",
+} satisfies Options;
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [
-    cloudflare({ config: { vars: { ISSUER: issuer(project, "play"), AUDIENCE: "https://friends.example.workers.dev" } } }),
+    cloudflare({ config: { vars: { ISSUER: issuer(project, { network: "play", mode }), AUDIENCE: "https://friends.example.workers.dev" } } }),
     minekube(project),
   ],
-});
+}));
 ```
 
 - **`vite build` builds both:** the bundles into `dist/` with `minekube.json`, then the Worker into `dist/<worker>/` for `wrangler deploy`.
 - **`vite dev` runs both:** the Worker in `workerd`, as Cloudflare's plugin does, and the bundles installed on every save. Run it with Node (`bun run dev` with `"dev": "vite dev"` in `package.json`): Cloudflare's plugin cannot start `workerd` from Bun, so `mk dev` installs the bundles but leaves the Worker out.
-- **`issuer(options, network)`** is the issuer of the network's [instance tokens](/guide/networks/instance-tokens) at the registry the project uses: `MINEKUBE_REGISTRY`, else `registry`, else the one on your machine. A Worker that trusts it knows which server of the network calls it.
+- **`issuer(options, { network, mode })`** is the issuer of the network's [instance tokens](/guide/networks/instance-tokens) at the registry the project uses: `MINEKUBE_REGISTRY`, else `registry`, else, in the `development` mode only, the one on your machine. A Worker that trusts it knows which server of the network calls it. It throws in any other mode without a registry, and for a registry over plain HTTP that is not on your machine. The issuer is the registry's origin and `/n/<network>`, so write the registry URL as the servers' `connector.json` does: `localhost` and `127.0.0.1` are two issuers.
 
 The [friends example](https://github.com/minekube/minekube/tree/main/examples/friends) is a complete project: a Worker with a Durable Object, and a lobby bundle that calls it with Effect RPC over a WebSocket.
 

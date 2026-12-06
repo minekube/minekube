@@ -73,9 +73,9 @@ In practice: [The agent loop](/games/testing/agent-loop), [Build with a coding a
 
 Code outside the servers, such as matchmaking, friends or a shop, is a normal Cloudflare Workers project in your own account. We provide the primitives for it to talk safely with servers and networks, and examples to copy, not a closed backend of our own.
 
-This is designed and in progress. Bundles already reach a Worker with `fetch` and `WebSocket`, and every network already publishes its members' keys. Instance tokens, with which a server proves to your Worker which server of which network it is, are being built now. Examples and a docs page follow.
+This is in progress. Bundles reach a Worker with `fetch` and `WebSocket`, every network publishes its members' keys, and with an instance token a server proves to your Worker which server of which network it is. The friends example is the first backend to copy; more follow.
 
-In practice: [Every network is an OpenID Connect issuer](/guide/networks/connectivity#every-network-is-an-openid-connect-issuer), [SDK packages](/games/reference/sdk).
+In practice: [Authenticate servers to your backend](/guide/networks/instance-tokens), [Friends](/games/examples/friends), [SDK packages](/games/reference/sdk).
 
 ## We build on the same base as everyone
 
