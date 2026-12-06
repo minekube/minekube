@@ -1,9 +1,10 @@
 ---
 title: Devtools and agents
+type: how-to
 description: Watch a Minekube game's messages, cause chains and state live in the Effect UI devtools, let coding agents read them through MCP, and read what the runtime's messages mean.
 ---
 
-import AgentScene from '../../../components/scenes/AgentScene.astro'
+import AgentScene from '../../../../components/scenes/AgentScene.astro'
 
 Every Minekube project is set up for you and your coding agent to work on together. You both see the same thing: the game's sessions in the Effect UI devtools, live, with every message, why it happened and what it changed.
 
@@ -69,7 +70,7 @@ The runtime reports in the server log, the `mk server` terminal (or `logs/latest
 | Message | Meaning | What to do |
 | --- | --- | --- |
 | `Installed <id> (<revision>)`, `Reloaded <id> (<revision>)` | The bundle loaded and started. The revision is the first 8 hex digits of the bundle's SHA-256. | Play it. |
-| `<id>: bundle rejected, keeping the previous revision. <error>` | Evaluating the bundle failed: a top-level error, a missing global, a bad Java call at module level. The old revision keeps running. | Fix the error. A missing Web global is a [missing capability](/games/paper-api#other-globals). |
+| `<id>: bundle rejected, keeping the previous revision. <error>` | Evaluating the bundle failed: a top-level error, a missing global, a bad Java call at module level. The old revision keeps running. | Fix the error. A missing Web global is a [missing capability](/games/write/paper-api#other-globals). |
 | `<id>: start failed. <error>` | The bundle loaded, but starting the game threw. | Read the error; it is usually the game's own code. |
 | `<path> failed in <phase>: <cause>` (red, in chat) | A component failed in `update`, a Command, a Subscription or `init`. The recording has it as `Failed` too. | Look it up in the devtools with `get_chain`. |
 | `<id>: the game failed and started over from init (restart <n>)` | The line above it says what failed. The game runs again with a fresh Model. | Fix the bug; the recording shows the entries before the failure. |
@@ -86,4 +87,4 @@ mk daemon
 mk client --name Bot
 ```
 
-The client joins the dev server as the offline player `Bot`, with its window hidden, and its log and recordings stream to your terminal and into the devtools. See the [CLI reference](/games/cli#mk-daemon) for the options.
+The client joins the dev server as the offline player `Bot`, with its window hidden, and its log and recordings stream to your terminal and into the devtools. See the [CLI reference](/games/reference/cli#mk-daemon) for the options.

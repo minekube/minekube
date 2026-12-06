@@ -1,5 +1,6 @@
 ---
 title: Game structure
+type: concept
 description: How a Minekube game is built - rules that run without a server, a server half that talks to Paper, Commands, events in the same tick, and what happens on a reload or a failure.
 ---
 
@@ -62,7 +63,7 @@ export const Launcher = Component.define({
 ```
 
 - **Name messages after what happened in the game** (`ClickedSign`), not after the Paper event.
-- **Messages, the Model and Command args are data with Schemas.** They are recorded, replayed and shown in the devtools. Never put a Java object in them; convert at the edge with `fromJava` and `toJava`. For Java values such as UUIDs and enums, use the [generated Schemas](/games/paper-api#data-for-messages-generated-schemas).
+- **Messages, the Model and Command args are data with Schemas.** They are recorded, replayed and shown in the devtools. Never put a Java object in them; convert at the edge with `fromJava` and `toJava`. For Java values such as UUIDs and enums, use the [generated Schemas](/games/write/paper-api#data-for-messages-generated-schemas).
 - **A Command without `success` is silent**: its body returns nothing to `update`. To get a result back in `update`, declare `success: SomeMessage` and return that message from the body.
 - **`update` reads only its arguments.** The clock, random numbers and globals belong in a Command or in the message, or a replay can no longer reproduce the session.
 
@@ -152,7 +153,7 @@ const Commands = Layer.mergeAll(
 export default Game.make(Game.mount(LauncherGame, {}).pipe(Effect.provide(Commands)));
 ```
 
-`Launch` changes the player right away, in the same tick, and returns an Effect that keeps spawning particles for a second. [Paper from TypeScript](/games/paper-api) explains `Java.type`, `null` and the other rules at the Java boundary.
+`Launch` changes the player right away, in the same tick, and returns an Effect that keeps spawning particles for a second. [Paper from TypeScript](/games/write/paper-api) explains `Java.type`, `null` and the other rules at the Java boundary.
 
 ## Events
 
@@ -177,4 +178,4 @@ export default Game.make(Game.mount(LauncherGame, {}).pipe(Effect.provide(Comman
 
 - **A bug fails the component.** A defect in `update`, a Command or a Subscription, such as a Java exception, fails it. `Game.mount` then starts the game over from `init`, as on a reload, and reports it in chat. A game that fails more than 3 times in a minute stays off until its next revision. In recordings and the devtools, its instance path is `/Minekube/<Name>[<restart>]`.
 - **Every child component is a failure boundary.** When a child fails, it shows its `fallback` and the parent hears of it through `onFailure`, while the rest of the game keeps running. Give per-player or per-arena state its own child, so one player's bug does not restart everyone's round. Restart a failed child by changing its key.
-- **Expected failures are not bugs.** A checked Java exception through [`Jvm.attempt`](/games/paper-api#exceptions-and-resources-jvm) is a typed failure. Handle it inside the Command with `Effect.catch`. When the rules must react, declare a Schema `error` on the Command, map the Java exception to it, and turn it into a message with `match`.
+- **Expected failures are not bugs.** A checked Java exception through [`Jvm.attempt`](/games/write/paper-api#exceptions-and-resources-jvm) is a typed failure. Handle it inside the Command with `Effect.catch`. When the rules must react, declare a Schema `error` on the Command, map the Java exception to it, and turn it into a message with `match`.

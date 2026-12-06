@@ -1,0 +1,11 @@
+---
+title: Networks
+type: navigation
+description: A Minekube network is a name players join and the servers that belong to it, wherever they run. Learn the model, how servers are picked by labels, and how they join without an open port.
+---
+
+import DirectoryListing from '../../../../components/DirectoryListing.astro'
+
+A network is a name players join, such as `my-network.g.minekube.net`, and the servers that belong to it. A server belongs to a network by its key, not by its address. It needs no open port, because players reach it through Minekube's relays. The network picks its servers by labels, as Kubernetes picks pods.
+
+<DirectoryListing />

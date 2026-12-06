@@ -1,5 +1,6 @@
 ---
 title: Networks by design
+type: concept
 description: "How Minekube networks are designed: three questions with three answers, labels and selectors as in Kubernetes, one routing question with data for answers, revisions assigned to selectors, and primitives instead of policy: identity, the network boundary and verified facts."
 ---
 
@@ -13,7 +14,7 @@ An early draft mixed three questions. They have different answers:
 
 | Question | Answered by | Status |
 | --- | --- | --- |
-| How does a player get to a server? | The **connector**, the same in every endpoint, inside the platform's own process. See [Connector, relay and registry](/games/how-it-works/connectivity). | Built, not yet in production |
+| How does a player get to a server? | The **connector**, the same in every endpoint, inside the platform's own process. See [Connector, relay and registry](/games/networks/connectivity). | Built, not yet in production |
 | Who holds the session when a server goes away? | Whoever is the proxy: Velocity today. Without a proxy, a waiting room in the relay. | Velocity built; waiting room planned |
 | Where does programmable code run? | The **runtime of each platform**, with types from its real API. | Paper and Velocity built |
 
@@ -30,7 +31,7 @@ Every instance has **labels**, which say what it is, and a **status**, which say
 
 You select with a `LabelSelector` as in Kubernetes: `matchLabels` and `matchExpressions` with `In`, `NotIn`, `Exists` and `DoesNotExist`, and the same text form for the CLI (`game=bedwars,mode in (solo,duo),!beta`). Among the matches, status decides, for example the instance with the most free slots. There is deliberately no shorthand without `matchLabels`, because a free label key could collide with it, and no annotations: what changes is status.
 
-The same selectors pick everywhere: where a player goes, where a revision goes, what a list shows. Velocity keeps its server names; each name resolves through a selector. This part is built: see [Labels and selectors](/games/labels).
+The same selectors pick everywhere: where a player goes, where a revision goes, what a list shows. Velocity keeps its server names; each name resolves through a selector. This part is built: see [Labels and selectors](/games/networks/labels).
 
 ## One routing question, answers as data
 
@@ -42,18 +43,18 @@ Wherever the network does not know where a player should go (a join, a server go
 | `Route.Hold` | Hold the player until something happens, with a time limit and a next answer. |
 | `Route.Kick(message)` | Disconnect, with a message. |
 
-Because answers are data, a proxy can cache the answers a routing bundle gives for when it cannot reach it, and no separate rule language is needed. Today, network bundles in Velocity handle `/lobby` and kicks with Velocity's own events; see [Network bundles](/games/network-bundles).
+Because answers are data, a proxy can cache the answers a routing bundle gives for when it cannot reach it, and no separate rule language is needed. Today, network bundles in Velocity handle `/lobby` and kicks with Velocity's own events; see [Network bundles](/games/write/network-bundles).
 
 ## Revisions, assigned to selectors
 
-A **revision** is immutable, content-addressed code assigned to a selector. Every matching instance converges to it, as desired state rather than a push, and an instance started later gets the current revision of its selector by itself. Rolling back is assigning the previous revision; unpublishing ends an assignment. Built: `mk publish`, `mk revisions`, `--revision` and `mk unpublish`, see [Publish to a network](/games/deploy). A canary is `channel=canary` first, then a share, then everyone; shares, waves and updates a game holds until its round ends are planned. Our own features reach operators the same way: an opt-in channel is just a label.
+A **revision** is immutable, content-addressed code assigned to a selector. Every matching instance converges to it, as desired state rather than a push, and an instance started later gets the current revision of its selector by itself. Rolling back is assigning the previous revision; unpublishing ends an assignment. Built: `mk publish`, `mk revisions`, `--revision` and `mk unpublish`, see [Publish to a network](/games/versions-and-deployments/). A canary is `channel=canary` first, then a share, then everyone; shares, waves and updates a game holds until its round ends are planned. Our own features reach operators the same way: an opt-in channel is just a label.
 
 ## Primitives, not policy
 
 Who may route whom where is not ours to decide. Each network writes its own rules as code; Minekube only guarantees what nobody can build alone:
 
 1. **Identity.** Every instance has a key, and the registry says with authority which network it belongs to. Labels grant no rights.
-   Every network is also an OpenID Connect issuer that publishes its members' keys, so a token an instance signs can be checked anywhere with standard tools, and servers can join with their environment's own token instead of a code. See [Connector, relay and registry](/games/how-it-works/connectivity#every-network-is-an-openid-connect-issuer).
+   Every network is also an OpenID Connect issuer that publishes its members' keys, so a token an instance signs can be checked anywhere with standard tools, and servers can join with their environment's own token instead of a code. See [Connector, relay and registry](/games/networks/connectivity#every-network-is-an-openid-connect-issuer).
 2. **The network boundary.** A connector accepts streams only from Minekube relays and from instances of its own network. This is the one fixed rule; without it, no other rule would be safe. A transfer to a public hostname always works, like a link; whether the target takes the player is the target's decision.
 3. **Verified facts in the question.** The routing question carries only what is true: UUID and name after Mojang's check, the client address from the relay, the hostname the player typed, and where they came from.
 4. **An origin that cannot be forged.** An instance that sends a player on signs a cookie with its key; the target checks the signature through the registry. Without a valid signature, the origin is empty, never guessed. No central service hands out tickets.

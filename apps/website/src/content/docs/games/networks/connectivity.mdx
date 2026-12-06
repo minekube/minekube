@@ -1,12 +1,13 @@
 ---
 title: Connector, relay and registry
+type: concept
 description: "How Minekube makes every server reachable without an open port: a Rust connector with iroh inside the server's process through Java's FFM API, relays that only pass bytes, a registry on Cloudflare Durable Objects that makes every network an OpenID Connect issuer, and what we measured."
 ---
 
 Every endpoint, a Paper server or a Velocity proxy, at home behind NAT or in a cluster, should be reachable for players without an open port and without Minekube running anything per server. Three parts do that.
 
 :::note[Status]
-Built, with the measurements below from one machine. The registry on Cloudflare and a first relay run on staging, where the hub and [published games](/games/deploy) run; production at `g.minekube.net` and relays in several regions come next.
+Built, with the measurements below from one machine. The registry on Cloudflare and a first relay run on staging, where the hub and [published games](/games/versions-and-deployments/) run; production at `g.minekube.net` and relays in several regions come next.
 :::
 
 ## The connector, inside the server's process
@@ -40,7 +41,7 @@ A relay needs a few tens of megabytes of memory, so relays are small virtual ser
 
 The registry is a Worker with two kinds of Durable Objects: one directory that maps every key to its network and holds pending claim codes and the relays, and one object per network with its instances, their labels, load and home relay. A request goes from the Worker to exactly one object; no object calls another in a player's path.
 
-- **Joining a network.** Always with the server's consent: an invite it shows once (`mk network invite`), a token its environment gives it that a trust rule covers ([as below](#every-network-is-an-openid-connect-issuer)), or the code a new connector logs while it belongs to no network (`mk claim <code> --network <name>`; 8 characters without look-alikes, valid for 15 minutes). An owner cannot add a key without the server, since a key alone is public. [Publish to a network](/games/deploy#let-servers-in) shows each way.
+- **Joining a network.** Always with the server's consent: an invite it shows once (`mk network invite`), a token its environment gives it that a trust rule covers ([as below](#every-network-is-an-openid-connect-issuer)), or the code a new connector logs while it belongs to no network (`mk claim <code> --network <name>`; 8 characters without look-alikes, valid for 15 minutes). An owner cannot add a key without the server, since a key alone is public. [Publish to a network](/games/networks/let-servers-in) shows each way.
 - **System labels** such as platform and version are set by the registry, not by the connector.
 - **A signed control channel.** Each instance keeps a WebSocket to its network's object, signed with its key, and reports its load every 10 seconds. Hibernation keeps an idle channel almost free.
 - **One source for types.** The messages between Cloudflare and Rust are one Effect Schema, turned into JSON Schema and from there into Rust types; CI fails if they drift.

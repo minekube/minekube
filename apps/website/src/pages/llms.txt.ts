@@ -47,7 +47,7 @@ Minekube Games: a runtime plugin on Paper (and on Velocity for networks) hosts y
 - Get started: ${site}/games/quick-start.md
 - Install the CLI with \`bun add -g https://github.com/minekube/minekube/releases/latest/download/minekube-cli.tgz\`, create a project with \`mk init my-game\`, start the dev server with \`mk server\` and install the game on every save with \`mk dev .\`
 - Requirements: Bun 1.4.4 or newer, Java 25 and Minecraft: Java Edition 26.3
-- Overview: ${site}/games/overview.md, CLI reference: ${site}/games/cli.md
+- Overview: ${site}/games/overview.md, CLI reference: ${site}/games/reference/cli.md
 
 Every docs page as Markdown: append \`.md\` to its URL. All docs in one file: ${site}/llms-full.txt
 `

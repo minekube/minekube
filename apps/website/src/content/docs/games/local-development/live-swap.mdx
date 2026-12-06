@@ -1,5 +1,6 @@
 ---
 title: Live swap and lifetime
+type: concept
 description: "Why a Minekube game changes on save while players stay connected, and how it works: one dev server, a new revision per content hash, swaps that never replace a working game with a broken one, a fresh Model per revision, and restarts after a bug."
 ---
 
@@ -13,7 +14,7 @@ The moment Minekube Games is built around: someone has an idea while playing and
 
 - **One dev server.** Changes go onto the running server, on the same connection you play on. There is no second server to keep in step and no restart for a game change: a save reaches the server you are standing on, and nobody reconnects.
 - **Others keep playing.** A restart throws everyone out. A swap changes the rules under them; your friend keeps building while the new revision installs.
-- **The same move in production.** [`mk publish`](/games/deploy) rolls a revision out to the servers a selector picks, and each swaps it in the same way `mk dev` does. Planned: at a point the game says is safe, such as the end of a round.
+- **The same move in production.** [`mk publish`](/games/versions-and-deployments/) rolls a revision out to the servers a selector picks, and each swaps it in the same way `mk dev` does. Planned: at a point the game says is safe, such as the end of a round.
 
 ## A revision is its content
 
@@ -26,11 +27,11 @@ The runtime evaluates the new bundle in a fresh context, on a thread of its own,
 ## What survives a swap
 
 - **The world does.** Blocks and entities belong to the server, so a new revision finds them where the old one left them. Make `init` idempotent: the launcher example places its sign only if it is not there.
-- **The game's Model does not.** A new revision starts with a fresh Model from `init`. The previous session stays in its recording: the [agent scene on Devtools](/games/devtools#mcp-for-coding-agents) finds a friend's points there after a save.
+- **The game's Model does not.** A new revision starts with a fresh Model from `init`. The previous session stays in its recording: the [agent scene on Devtools](/games/testing/devtools#mcp-for-coding-agents) finds a friend's points there after a save.
 - **What the old revision registered does not.** Its scope closes: listeners, tasks, fibers and long-running Commands end. Things it created in the world, such as boss bars or teams, are its own to remove; pair them with their removal in `Effect.acquireRelease`.
 
 ## When a game fails
 
 A bug in a running game, such as a Java exception in a Command, fails the component. Left alone, a failed root would stay dead until the next save while its other listeners kept running. Instead the game starts over from `init`, like a reload, and the runtime reports what failed. A game that fails more than three times in a minute stays off until its next revision, so a crash in `init` cannot loop on the server thread. Every child component is its own failure boundary: give each player or arena its own child, and one player's bug does not restart everyone's round.
 
-The details, with every runtime message, are in [Game structure](/games/game-structure#lifetime) and [Devtools and agents](/games/devtools#runtime-messages).
+The details, with every runtime message, are in [Game structure](/games/write/game-structure#lifetime) and [Devtools and agents](/games/reference/runtime-messages).

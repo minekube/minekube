@@ -13,6 +13,8 @@ export const collections = {
     loader: docsLoader(),
     schema: docsSchema({
       extend: z.object({
+        // the page's content type, as in Cloudflare's docs: every page has one shape (Games docs set it on every page)
+        type: z.enum(['overview', 'get-started', 'how-to', 'concept', 'reference', 'tutorial', 'example', 'navigation', 'troubleshooting', 'faq']).optional(),
         // shown next to the page title
         titleBadge: z.object({text: z.string(), type: z.string().default('tip')}).optional(),
         // blog posts

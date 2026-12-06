@@ -1,5 +1,6 @@
 ---
 title: TypeScript and Effect
+type: concept
 description: "Why Minekube games are TypeScript with Effect: rules that run without Java, a scope per revision, Stories and replays in Bun, devtools and MCP from the same data, Java's failures as typed Effects, and one strict check."
 ---
 
@@ -22,11 +23,11 @@ Because the rules never touch Java, they run in Bun. That is what makes the rest
 - **Recordings** are the Messages of a real session, encoded with the game's Schemas. `Story.fromLog` replays one through today's rules; the first Message that comes out differently is the failure.
 - **Devtools and MCP** read the same entries: a timeline, the cause chain behind each entry, and what each Message changed in the Model. You see them in the browser, your agent reads them over MCP.
 
-The [replay scene on Testing](/games/testing#replays) shows one session go through this.
+The [replay scene on Testing](/games/testing/recordings#replays) shows one session go through this.
 
 ## A scope per revision
 
-Everything a revision of your game starts, it starts inside its scope: listeners, timers, fibers and Commands. When the revision is replaced or uninstalled, the scope closes and all of it goes. There is no `onDisable` to forget and no listener left from the version before, which is what makes [swapping on save](/games/how-it-works/live-swap) safe.
+Everything a revision of your game starts, it starts inside its scope: listeners, timers, fibers and Commands. When the revision is replaced or uninstalled, the scope closes and all of it goes. There is no `onDisable` to forget and no listener left from the version before, which is what makes [swapping on save](/games/local-development/live-swap) safe.
 
 The same model pays off on the network side, where decisions wait on players:
 
@@ -42,7 +43,7 @@ Wrapping every Java call in an Effect would cost a `yield*` on every getter of m
 - A call that **hands you something to close** returns a `Resource`. `Jvm.acquire` opens it and closes it with the scope, at the latest when the revision stops.
 - Anything else Java throws is a defect, a bug. The game starts over from `init` and the runtime reports it; one that fails more than three times in a minute stays off until its next revision, so a crash in `init` cannot loop on the server thread.
 
-Nullability is in the types too: a `@Nullable` method returns `T | null`, and the strict check makes you handle it. See [Paper from TypeScript](/games/paper-api) for the rules at the boundary.
+Nullability is in the types too: a `@Nullable` method returns `T | null`, and the strict check makes you handle it. See [Paper from TypeScript](/games/write/paper-api) for the rules at the boundary.
 
 ## One strict check
 

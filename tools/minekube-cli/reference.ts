@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Writes the website's CLI reference (`apps/website/src/content/docs/games/cli.mdx`) from the commands themselves:
+// Writes the website's CLI reference (`apps/website/src/content/docs/games/reference/cli.mdx`) from the commands themselves:
 // every command's description, usage, arguments and flags as `mk <command> --help` shows them. CI runs it and
 // fails when the page differs, so the reference never drifts from the CLI. Run it after changing a command.
 import { BunRuntime, BunServices, BunSocket } from "@effect/platform-bun";
@@ -105,6 +105,8 @@ const page = (all: ReadonlyArray<Documented>) => {
   return Array.join([
     "---",
     "title: CLI reference",
+    "type: reference",
+    "sidebar: {label: CLI}",
     `description: "Every command and flag of the Minekube CLI (minekube, or mk): ${Array.join(Array.map(top, ({ path }) => path[0]!), ", ")}, with ports and environment variables."`,
     "---",
     "",
@@ -145,7 +147,7 @@ Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const all = yield* commandsUnder([]);
-  const file = path.join(import.meta.dirname, "../../apps/website/src/content/docs/games/cli.mdx");
+  const file = path.join(import.meta.dirname, "../../apps/website/src/content/docs/games/reference/cli.mdx");
   yield* fs.writeFileString(file, page(all));
   yield* Effect.log(`Wrote ${path.relative(process.cwd(), file)}: ${all.length - 1} commands`);
 }).pipe(

@@ -1,5 +1,6 @@
 ---
 title: Architecture
+type: concept
 description: "How Minekube Games is built: a small runtime core hosts each bundle in GraalJS inside the server's own process, a thin adapter per platform, types from the platform's jars, swaps on save, and a recording of every session."
 ---
 
@@ -16,7 +17,7 @@ Minekube Games rests on one idea: your code runs inside the server process, agai
 | CLI | Your machine | `mk server` runs the one dev server, `mk dev` bundles your project with Bun on every save and installs it. |
 | Devtools | Your machine | The Effect UI devtools show every recording as a session; your coding agent reads the same data over MCP. |
 
-The same core runs in three places today: [Paper for games, Velocity for network bundles, and the Minecraft client for test players](/games/platforms).
+The same core runs in three places today: [Paper for games, Velocity for network bundles, and the Minecraft client for test players](/games/platform/supported-platforms).
 
 ## From a save to running code
 
@@ -26,7 +27,7 @@ The same core runs in three places today: [Paper for games, Velocity for network
 4. Only then does the old revision stop. Its scope closes, which removes its listeners, tasks and fibers, and its recording ends.
 5. The new revision starts in the same task on the server thread, so no event reaches the game between the two: `Reloaded <id> (<revision>)`.
 
-Players stay connected throughout: the server, the proxy and their connections never restart. [Live swap and lifetime](/games/how-it-works/live-swap) covers what that means for state and failures.
+Players stay connected throughout: the server, the proxy and their connections never restart. [Live swap and lifetime](/games/local-development/live-swap) covers what that means for state and failures.
 
 ## One thread
 
@@ -34,7 +35,7 @@ GraalJS contexts are single-threaded, so JS runs only on the platform's main thr
 
 ## Every session recorded
 
-Each revision writes its message log to `plugins/MinekubeGames/recordings/<game>/<start>-<revision>.ndjson`, encoded with the component's Schemas; the newest 50 per game are kept. `mk server` streams each recording into the devtools as a session, your coding agent reads them over MCP, and a recording copied into your project becomes a test: `bun test` replays it through today's rules. Client bundles are recorded the same way, so a test can read the server's and the player's side of one session next to each other. See [Testing and recordings](/games/testing) and [Devtools and agents](/games/devtools).
+Each revision writes its message log to `plugins/MinekubeGames/recordings/<game>/<start>-<revision>.ndjson`, encoded with the component's Schemas; the newest 50 per game are kept. `mk server` streams each recording into the devtools as a session, your coding agent reads them over MCP, and a recording copied into your project becomes a test: `bun test` replays it through today's rules. Client bundles are recorded the same way, so a test can read the server's and the player's side of one session next to each other. See [Testing and recordings](/games/testing/) and [Devtools and agents](/games/testing/devtools).
 
 ## Speed
 

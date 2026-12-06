@@ -1,9 +1,10 @@
 ---
 title: Labels and selectors
+type: concept
 description: How a Minekube network picks its servers - labels on every instance, Kubernetes-style label selectors in text and Schema form, system labels, how Velocity finds its backends by selector, and mk instances and mk claim.
 ---
 
-import RouteScene from '../../../components/scenes/RouteScene.astro'
+import RouteScene from '../../../../components/scenes/RouteScene.astro'
 
 Every server and proxy in a Minekube network is an **instance** with **labels**: `stage=lobby`, `game=arena`, `mode=solo`. Where code needs a server, it names a **selector** instead of an address, the way Kubernetes picks pods. A server can restart under a new key, move to another host or sit behind NAT, and the selector still finds it.
 

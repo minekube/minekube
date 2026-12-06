@@ -9,6 +9,7 @@ import {connectorRelease, remarkConnectorMeta} from './src/plugins/connector-rel
 import {rehypeInlineCode} from './src/plugins/inline-code'
 import {indexPages} from './src/plugins/index-pages'
 import sitemap from '@astrojs/sitemap'
+import {gamesRedirects, gamesSidebar} from './src/games-sidebar.mjs'
 
 // Directories that hold an index page are served with a trailing slash (/guide/, /blog/). Astro loads this file
 // synchronously from the project root, so Bun's synchronous glob reads the docs tree.
@@ -101,66 +102,13 @@ const connectSidebar = [
   },
 ]
 
-// Games docs: start, build a game, then networks, the CLI reference, and hosting for players (Akua and Connect).
-const gamesSidebar = [
-  {
-    label: 'Get started',
-    items: [
-      {label: 'Overview', link: '/games/overview'},
-      {label: 'Quick start', link: '/games/quick-start'},
-    ],
-  },
-  {
-    label: 'Build a game',
-    items: [
-      {label: 'Game structure', link: '/games/game-structure'},
-      {label: 'Paper from TypeScript', link: '/games/paper-api'},
-      {label: 'Testing and recordings', link: '/games/testing'},
-      {label: 'Devtools and agents', link: '/games/devtools'},
-    ],
-  },
-  {
-    label: 'Networks',
-    items: [
-      {label: 'Network bundles', link: '/games/network-bundles'},
-      {label: 'Labels and selectors', link: '/games/labels'},
-      {label: 'Publish to a network', link: '/games/deploy'},
-    ],
-  },
-  {
-    label: 'How it works',
-    items: [
-      {label: 'Architecture', link: '/games/how-it-works/architecture'},
-      {label: 'The real API', link: '/games/how-it-works/real-api'},
-      {label: 'TypeScript and Effect', link: '/games/how-it-works/typescript-and-effect'},
-      {label: 'Live swap and lifetime', link: '/games/how-it-works/live-swap'},
-      {label: 'Networks by design', link: '/games/how-it-works/networks'},
-      {label: 'Connector, relay and registry', link: '/games/how-it-works/connectivity'},
-      {label: 'Platforms', link: '/games/platforms'},
-      {label: 'Decisions', link: '/games/how-it-works/decisions'},
-    ],
-  },
-  {
-    label: 'Reference',
-    items: [{label: 'CLI', link: '/games/cli'}],
-  },
-  {
-    label: 'Hosting',
-    items: [
-      {label: 'Overview', link: '/games/hosting'},
-      {label: 'Host on a cluster', link: '/games/hosting/network'},
-      {label: 'Run on your own Kubernetes', link: '/games/hosting/kubernetes'},
-      {label: 'Package your game', link: '/games/hosting/packaging'},
-      {label: 'Share your game', link: '/games/hosting/share'},
-      {label: 'Get players', link: '/games/hosting/get-players'},
-      {label: 'Paper quick start', link: '/games/hosting/paper-quickstart'},
-    ],
-  },
-]
+// Games docs: the Workers-style layout and the redirects of moved pages live in src/games-sidebar.mjs.
 
 export default defineConfig({
   site,
   trailingSlash: 'ignore',
+  // Moved Games pages: a page at each old URL sends the reader on (worker.mjs owns the other redirects).
+  redirects: gamesRedirects,
   // Load pages on hover/focus so moving through the docs feels instant.
   prefetch: {prefetchAll: true, defaultStrategy: 'hover'},
   // guide/quick-start.md -> guide/quick-start.html, guide/index.md -> guide/index.html,

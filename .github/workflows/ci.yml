@@ -53,7 +53,7 @@ jobs:
           cd "$RUNNER_TEMP/both" && bun run check && bun test
       - run: bun packages/network/scripts/registry-schema.ts
       - run: bun tools/minekube-cli/reference.ts
-      - run: git diff --exit-code packages/connect-wire/registry.schema.json apps/website/src/content/docs/games/cli.mdx apps/paper-runtime/src/main/resources apps/fabric-runtime/src/main/resources apps/velocity-runtime/src/main/resources
+      - run: git diff --exit-code packages/connect-wire/registry.schema.json apps/website/src/content/docs/games/reference/cli.mdx apps/paper-runtime/src/main/resources apps/fabric-runtime/src/main/resources apps/velocity-runtime/src/main/resources
       - run: bun run build
       # The website's own checks against the site the build just wrote: docs contracts, links and anchors through the
       # Worker's routing, the search crawler's records, and the changelog layout in Chrome.

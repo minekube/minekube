@@ -1,5 +1,6 @@
 ---
 title: Publish to a network
+type: how-to
 description: "Take a game from your machine to players: log in with your Minecraft account, create a network, let servers in with an invite or a trust rule, publish revisions to the servers a selector picks, roll back and unpublish, and how each server gets its bundles."
 ---
 
@@ -75,7 +76,7 @@ A server in Kubernetes already has a token from its environment: a projected ser
 mk trust add --network my-network --issuer https://kubernetes.example --subject system:serviceaccount:games: --prefix --audience minekube --labels game=parkour
 ```
 
-In `connector.json`, `"join": {"network": "my-network", "token": "/var/run/secrets/minekube/token"}` names the token file. The registry checks the token against the issuer's published keys; no Minekube secret is stored on the server. [Connector, relay and registry](/games/how-it-works/connectivity#every-network-is-an-openid-connect-issuer) explains how.
+In `connector.json`, `"join": {"network": "my-network", "token": "/var/run/secrets/minekube/token"}` names the token file. The registry checks the token against the issuer's published keys; no Minekube secret is stored on the server. [Connector, relay and registry](/games/networks/connectivity#every-network-is-an-openid-connect-issuer) explains how.
 
 `mk instances --network my-network` lists the servers, with their labels and whether they are online.
 
@@ -88,7 +89,7 @@ mk publish --network my-network
 mk publish --network my-network -l channel=canary
 ```
 
-`mk publish` builds the project as `mk dev` does and uploads its bundles as a **revision**, named by the hash of its bundles. It assigns the revision to a [selector](/games/labels#selectors): every server whose labels match runs it. Without `-l`, every server of the network does. A server runs the bundles of every assignment that picks it; where two have a bundle of the same name, the newer one wins. Each server takes the bundles for its own platform: a Paper server the game, a Velocity proxy the network bundle.
+`mk publish` builds the project as `mk dev` does and uploads its bundles as a **revision**, named by the hash of its bundles. It assigns the revision to a [selector](/games/networks/labels#selectors): every server whose labels match runs it. Without `-l`, every server of the network does. A server runs the bundles of every assignment that picks it; where two have a bundle of the same name, the newer one wins. Each server takes the bundles for its own platform: a Paper server the game, a Velocity proxy the network bundle.
 
 A label a server sets itself, such as `channel=canary` in its `connector.json`, or one an invite or trust rule gives it, decides what it runs. The project names the labels it wants; the server says what it is.
 

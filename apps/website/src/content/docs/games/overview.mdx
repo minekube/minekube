@@ -1,5 +1,6 @@
 ---
 title: Minekube Games overview
+type: overview
 description: "What Minekube Games is: Minecraft games and networks in TypeScript and Effect against Paper's and Velocity's real API, swapped on save while players stay connected, recorded, replayable in tests, and readable by coding agents."
 sidebar: {label: Overview}
 ---
@@ -10,7 +11,7 @@ import '../../../styles/games-pages.css'
 
 Minekube Games lets you write Minecraft games in TypeScript and Effect against the server's real API, and change them while you play. Save, and the running Paper server swaps your game on the next tick while players stay connected. Every session is recorded as data: the devtools show it live, your coding agent reads it through MCP, and your tests replay it.
 
-<div class="mk-ctas"><LinkButton href="/games/quick-start" icon="right-arrow">Quick start</LinkButton> <LinkButton href="/games/game-structure" variant="minimal" icon="right-arrow">Game structure</LinkButton></div>
+<div class="mk-ctas"><LinkButton href="/games/quick-start" icon="right-arrow">Quick start</LinkButton> <LinkButton href="/games/write/game-structure" variant="minimal" icon="right-arrow">Game structure</LinkButton></div>
 
 <div class="mk-stage not-content"><GamesStage /></div>
 
@@ -53,18 +54,18 @@ Then `mk init` creates a project with everything above. Its SDK packages, `@mine
 
 ## Networks
 
-The proxy in front of your servers is code too. A [network bundle](/games/network-bundles) runs in Velocity with the same runtime model: `/lobby`, kick fallback and routing between servers, swapped on save. Velocity finds its servers by [labels and selectors](/games/labels), so a server can restart under a new key or run on another host and stay reachable.
+The proxy in front of your servers is code too. A [network bundle](/games/write/network-bundles) runs in Velocity with the same runtime model: `/lobby`, kick fallback and routing between servers, swapped on save. Velocity finds its servers by [labels and selectors](/games/networks/labels), so a server can restart under a new key or run on another host and stay reachable.
 
 ## <a id="games"></a><a id="get-started"></a><a id="choose-how-far-your-game-goes"></a>Run it for players
 
-You develop on your own machine. [Publish to a network](/games/deploy) rolls your game out to servers anywhere, which players join at your network's address. To run servers for players, [host them on a Kubernetes cluster](/games/hosting) with Akua, from a free trial server to your own cluster, [package and share](/games/hosting/packaging) them, and let players join at your network's address through [Minekube's relays](/games/how-it-works/connectivity), with no open port.
+You develop on your own machine. [Publish to a network](/games/versions-and-deployments/) rolls your game out to servers anywhere, which players join at your network's address. To run servers for players, [host them on a Kubernetes cluster](/games/hosting) with Akua, from a free trial server to your own cluster, [package and share](/games/hosting/packaging) them, and let players join at your network's address through [Minekube's relays](/games/networks/connectivity), with no open port.
 
 ## Where to go next
 
 - [Quick start](/games/quick-start): a running game in a few minutes, changed while you play.
-- [Game structure](/games/game-structure): the two halves of a game, Commands, events, reloads and failures.
-- [Paper from TypeScript](/games/paper-api): the rules at the Java boundary.
-- [Testing and recordings](/games/testing): Stories, `Story.explore` and replays.
-- [Devtools and agents](/games/devtools): the devtools, MCP and the skill.
-- [How it works](/games/how-it-works/architecture): how Minekube Games is built and why, down to the [decisions](/games/how-it-works/decisions).
-- [CLI reference](/games/cli): every `mk` command.
+- [Game structure](/games/write/game-structure): the two halves of a game, Commands, events, reloads and failures.
+- [Paper from TypeScript](/games/write/paper-api): the rules at the Java boundary.
+- [Testing and recordings](/games/testing/): Stories, `Story.explore` and replays.
+- [Devtools and agents](/games/testing/devtools): the devtools, MCP and the skill.
+- [How it works](/games/platform/architecture): how Minekube Games is built and why, down to the [decisions](/games/platform/decisions).
+- [CLI reference](/games/reference/cli): every `mk` command.
