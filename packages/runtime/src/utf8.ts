@@ -2,24 +2,12 @@
  * UTF-8 as the WHATWG Encoding Standard defines it, for the prelude's `TextEncoder` and `TextDecoder` and
  * for URL parsing. Decoding replaces each maximal invalid subpart with U+FFFD, as browsers do.
  */
-import { String } from "effect";
-
-/**
- * The first code point of `text`, undefined if it is empty. Encoding and URL parsing read one for every code point,
- * so it is the native number, not effect/String's Option.
- */
-// oxlint-disable-next-line effecttsgo/prefer-effect-string -- read once per code point on the encoder's and URL parser's path: a number, not an Option each.
-export const codePoint = (text: string): number | undefined => text.codePointAt(0);
-
-/** The UTF-16 code unit at `index` of `text`, NaN past its end; native for the same reason as `codePoint`. */
-// oxlint-disable-next-line effecttsgo/prefer-effect-string, effecttsgo/missing-pipeable-signature -- read once per code unit on the URL parser's path: a number, not an Option each, and no curried form.
-export const codeUnitAt = (text: string, index: number): number => text.charCodeAt(index);
 
 /** The UTF-8 bytes of `input`, a lone surrogate encoded as U+FFFD. */
 export const encode = (input: string): Uint8Array => {
-  const bytes: number[] = [];
+  const bytes: Array<number> = [];
   for (const char of input) {
-    let code = codePoint(char) ?? 0xfffd;
+    let code = char.codePointAt(0) ?? 0xfffd;
     if (code >= 0xd800 && code <= 0xdfff) code = 0xfffd;
     if (code < 0x80) bytes.push(code);
     else if (code < 0x800) bytes.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f));
@@ -31,7 +19,7 @@ export const encode = (input: string): Uint8Array => {
 
 /** The UTF-8 decoder of the Encoding Standard, without BOM handling. */
 export const decode = (bytes: ArrayLike<number>): string => {
-  const out: number[] = [];
+  const out: Array<number> = [];
   let code = 0;
   let needed = 0;
   let seen = 0;
@@ -76,10 +64,10 @@ export const decode = (bytes: ArrayLike<number>): string => {
   }
   if (needed !== 0) out.push(0xfffd);
   let text = "";
-  for (let i = 0; i < out.length; i += 4096) text += String.String.fromCodePoint(...out.slice(i, i + 4096));
+  for (let i = 0; i < out.length; i += 4096) text += String.fromCodePoint(...out.slice(i, i + 4096));
   return text;
 };
 
 /** `input` with every lone surrogate replaced by U+FFFD: the Web IDL `USVString` conversion. */
 export const toUSVString = (input: string): string =>
-  String.replace(input, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "\uFFFD");
+  input.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "\uFFFD");

@@ -12,47 +12,42 @@
  * supported. `FormData` has string entries only (`formData.ts`), sent as multipart/form-data. Plain `http:`
  * speaks HTTP/1.1, `https:` HTTP/2 where the server offers it.
  */
-import { Array, Option, Record, String } from "effect";
 import { AbortSignal, DOMException, onAbort } from "./abort.ts";
 import { type JavaHttpClient, java } from "./java.ts";
 import { encodeMultipart, FormData, parseFormData } from "./formData.ts";
-import { hex, URL, URLSearchParams } from "./url.ts";
-import { codeUnitAt, decode, encode } from "./utf8.ts";
+import { URL, URLSearchParams } from "./url.ts";
+import { decode, encode } from "./utf8.ts";
 
-type HeadersInit = Headers | Iterable<readonly [string, string]> | Record.ReadonlyRecord<string, string>;
+type HeadersInit = Headers | Iterable<readonly [string, string]> | Record<string, string>;
 type BodyInit = string | ArrayBuffer | ArrayBufferView | URLSearchParams | FormData | null;
 
 const token = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const httpWhitespace = /^[\t\n\r ]+|[\t\n\r ]+$/g;
 
-/** `text` quoted for an error message. */
-// oxlint-disable-next-line effecttsgo/global-json -- quotes a string for a TypeError's message; JSON.stringify of a string cannot throw.
-const quoted = (text: string) => JSON.stringify(text);
-
 /** Web IDL's ByteString conversion: a Symbol, or a character above U+00FF, throws. */
 const byteString = (value: unknown): string => {
   if (typeof value === "symbol") throw new TypeError("A Symbol is not a string");
-  const text = String.String(value);
-  for (let i = 0; i < text.length; i++) if (codeUnitAt(text, i) > 0xff) throw new TypeError(`Not a ByteString: ${quoted(text)}`);
+  const text = String(value);
+  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) > 0xff) throw new TypeError(`Not a ByteString: ${JSON.stringify(text)}`);
   return text;
 };
 
 const headerName = (name: unknown): string => {
-  const text = String.String(name);
+  const text = String(name);
   if (!token.test(text)) throw new TypeError(`Invalid header name: ${text}`);
-  return String.toLowerCase(text);
+  return text.toLowerCase();
 };
 
 const headerValue = (value: unknown): string => {
-  const text = String.replace(String.String(value), httpWhitespace, "");
+  const text = String(value).replace(httpWhitespace, "");
   // A ByteString without NUL, CR or LF.
-  if (/[\0\n\r]|[^\0-ÿ]/.test(text)) throw new TypeError(`Invalid header value: ${quoted(text)}`);
+  if (/[\0\n\r]|[^\0-ÿ]/.test(text)) throw new TypeError(`Invalid header value: ${JSON.stringify(text)}`);
   return text;
 };
 
 type Guard = "none" | "response" | "immutable";
 let guardHeaders: (headers: Headers, guard: Guard) => void;
-let sortedHeaders: (headers: Headers) => [string, string][];
+let sortedHeaders: (headers: Headers) => Array<[string, string]>;
 
 /** Web IDL's pair iterator: live over the headers, `next` on a prototype that inherits `%IteratorPrototype%`. */
 const iterators = new WeakMap<object, { readonly headers: Headers; readonly kind: "key" | "value" | "key+value"; index: number }>();
@@ -81,7 +76,7 @@ const iterate = <A>(headers: Headers, kind: "key" | "value" | "key+value"): Iter
 
 class Headers {
   /** Names lowercased, in the order they were added. */
-  #list: [string, string][] = [];
+  #list: Array<[string, string]> = [];
   #guard: Guard = "none";
 
   constructor(init?: HeadersInit) {
@@ -101,7 +96,7 @@ class Headers {
       const descriptor = Reflect.getOwnPropertyDescriptor(init, key);
       if (descriptor === undefined || descriptor.enumerable !== true) continue;
       const name = byteString(key);
-      this.append(name, byteString((init as Record.ReadonlyRecord<string | symbol, unknown>)[key]));
+      this.append(name, byteString((init as Record<PropertyKey, unknown>)[key]));
     }
   }
 
@@ -118,34 +113,33 @@ class Headers {
 
   delete(name: string): void {
     const key = headerName(name);
-    if (this.#allows(key)) this.#list = Array.filter(this.#list, ([n]) => n !== key);
+    if (this.#allows(key)) this.#list = this.#list.filter(([n]) => n !== key);
   }
 
   get(name: string): string | null {
     const key = headerName(name);
-    const values = Array.map(Array.filter(this.#list, ([n]) => n === key), ([, v]) => v);
-    return values.length === 0 ? null : Array.join(values, ", ");
+    const values = this.#list.filter(([n]) => n === key).map(([, v]) => v);
+    return values.length === 0 ? null : values.join(", ");
   }
 
-  getSetCookie(): string[] {
-    return Array.map(Array.filter(this.#list, ([n]) => n === "set-cookie"), ([, v]) => v);
+  getSetCookie(): Array<string> {
+    return this.#list.filter(([n]) => n === "set-cookie").map(([, v]) => v);
   }
 
   has(name: string): boolean {
     const key = headerName(name);
-    return Array.some(this.#list, ([n]) => n === key);
+    return this.#list.some(([n]) => n === key);
   }
 
   set(name: string, value: string): void {
     const key = headerName(name);
     const text = headerValue(value);
     if (!this.#allows(key)) return;
-    const found = Array.findFirstIndex(this.#list, ([n]) => n === key);
-    if (Option.isNone(found)) this.#list.push([key, text]);
+    const index = this.#list.findIndex(([n]) => n === key);
+    if (index === -1) this.#list.push([key, text]);
     else {
-      const index = found.value;
       this.#list[index] = [key, text];
-      this.#list = Array.filter(this.#list, ([n], i) => i <= index || n !== key);
+      this.#list = this.#list.filter(([n], i) => i <= index || n !== key);
     }
   }
 
@@ -182,12 +176,10 @@ class Headers {
       headers.#guard = guard;
     };
     // Sorted by name, a name's values combined, but each `set-cookie` on its own.
-    sortedHeaders = (headers) => {
-      const names = [...new Set(Array.map(headers.#list, ([n]) => n))].sort();
-      return Array.flatMap(names, (name): [string, string][] =>
-        name === "set-cookie" ? Array.map(headers.getSetCookie(), (value): [string, string] => [name, value]) : [[name, headers.get(name) ?? ""]],
+    sortedHeaders = (headers) =>
+      [...new Set(headers.#list.map(([n]) => n))].sort().flatMap((name): Array<[string, string]> =>
+        name === "set-cookie" ? headers.getSetCookie().map((value) => [name, value]) : [[name, headers.get(name) ?? ""]],
       );
-    };
   }
 }
 
@@ -248,7 +240,6 @@ class Body {
   }
 
   json(): Promise<unknown> {
-    // oxlint-disable-next-line effecttsgo/global-json -- the Fetch Standard's json() parses with JSON.parse and rejects with its SyntaxError.
     return this.text().then((text) => JSON.parse(text) as unknown);
   }
 
@@ -295,8 +286,8 @@ class Request extends Body {
     if (parsed.username !== "" || parsed.password !== "") throw new TypeError("A request URL must not include credentials");
     let method = init.method ?? from?.method ?? "GET";
     if (!token.test(method)) throw new TypeError(`Invalid method: ${method}`);
-    if (forbiddenMethods.has(String.toUpperCase(method))) throw new TypeError(`Forbidden method: ${method}`);
-    if (normalizedMethods.has(String.toUpperCase(method))) method = String.toUpperCase(method);
+    if (forbiddenMethods.has(method.toUpperCase())) throw new TypeError(`Forbidden method: ${method}`);
+    if (normalizedMethods.has(method.toUpperCase())) method = method.toUpperCase();
     const { bytes, type } = init.body !== undefined ? extract(init.body) : { bytes: from?.peek() ?? null, type: null };
     if (bytes !== null && (method === "GET" || method === "HEAD")) throw new TypeError(`A ${method} request has no body`);
     if (from?.bodyUsed === true && init.body === undefined) throw new TypeError("The request's body was already read");
@@ -404,11 +395,10 @@ class Response extends Body {
 
   static redirect(url: string | URL, status = 302): Response {
     if (!redirectStatuses.has(status)) throw new RangeError(`Invalid redirect status: ${status}`);
-    return new Response(null, { status, headers: { location: new URL(String.String(url)).href } });
+    return new Response(null, { status, headers: { location: new URL(String(url)).href } });
   }
 
   static json(data: unknown, init: ResponseInit = {}): Response {
-    // oxlint-disable-next-line effecttsgo/global-json -- the Fetch Standard's Response.json() serializes with JSON.stringify and throws its TypeError.
     const response = new Response(JSON.stringify(data), init);
     response.headers.set("content-type", "application/json");
     return response;
@@ -434,25 +424,18 @@ const httpClient = () => {
   return client;
 };
 
-/** What `java.net.URI` takes unescaped in a path and query. */
-const uriChar = /^[A-Za-z0-9\-._~!$&'()*+,;=:@/?%]$/;
-
 /** A URL as `java.net.URI` takes it: characters the URL Standard leaves in paths and queries escaped. */
 const toJavaUri = (url: string) => {
   const parsed = new URL(url);
-  // The URL Standard has percent-encoded everything but ASCII here already, so this goes by code unit as by code point.
-  const rest = Array.join(
-    Array.map(Array.fromIterable(`${parsed.pathname}${parsed.search}`), (char) =>
-      uriChar.test(char) ? char : Array.join(Array.map(Array.fromIterable(encode(char)), hex), ""),
-    ),
-    "",
+  const rest = `${parsed.pathname}${parsed.search}`.replace(/[^A-Za-z0-9\-._~!$&'()*+,;=:@/?%]/g, (char) =>
+    Array.from(encode(char), (byte) => `%${byte.toString(16).toUpperCase().padStart(2, "0")}`).join(""),
   );
   return java().type("java.net.URI").create(`${parsed.protocol}//${parsed.host}${rest}`);
 };
 
 interface Sent {
   readonly status: number;
-  readonly headers: [string, string][];
+  readonly headers: Array<[string, string]>;
   readonly bytes: Uint8Array;
 }
 
@@ -460,27 +443,25 @@ interface Sent {
 const send = (method: string, url: string, headers: Headers, body: Uint8Array | null, done: (result: Sent | Error) => void) => {
   const BodyPublishers = java().type("java.net.http.HttpRequest$BodyPublishers");
   const builder = java().type("java.net.http.HttpRequest").newBuilder(toJavaUri(url));
-  if (String.startsWith(url, "http:")) builder.version(java().type("java.net.http.HttpClient$Version").HTTP_1_1);
+  if (url.startsWith("http:")) builder.version(java().type("java.net.http.HttpClient$Version").HTTP_1_1);
   for (const [name, value] of headers) if (!restricted.has(name)) builder.header(name, value);
-  builder.method(method, body === null ? BodyPublishers.noBody() : BodyPublishers.ofByteArray(java().to(Array.Array.from(body, signed), "byte[]")));
+  builder.method(method, body === null ? BodyPublishers.noBody() : BodyPublishers.ofByteArray(java().to(Array.from(body, signed), "byte[]")));
   const exchange = httpClient().sendAsync(builder.build(), java().type("java.net.http.HttpResponse$BodyHandlers").ofByteArray());
   exchange.whenComplete((response, failure) => {
     if (response === null || response === undefined) {
-      done(new TypeError(`fetch failed: ${String.String(failure)}`));
+      done(new TypeError(`fetch failed: ${String(failure)}`));
       return;
     }
-    const received: [string, string][] = [];
+    const received: Array<[string, string]> = [];
     response.headers().map().forEach((name, values) => {
-      if (!String.startsWith(name, ":")) values.forEach((value) => received.push([name, value]));
+      if (!name.startsWith(":")) values.forEach((value) => received.push([name, value]));
     });
     done({ status: response.statusCode(), headers: received, bytes: Uint8Array.from(response.body()) });
   });
   return () => exchange.cancel(true);
 };
 
-// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- the Fetch Standard's signature, which bundles and Effect's FetchHttpClient call.
 const fetch = (input: string | URL | Request, init?: RequestInit): Promise<Response> =>
-  // oxlint-disable-next-line effecttsgo/new-promise -- fetch returns a Promise, as the Fetch Standard has it; it settles from the JDK's callback.
   new Promise((resolve, reject) => {
     const request = new Request(input, init);
     const { signal } = request;
@@ -515,13 +496,13 @@ const fetch = (input: string | URL | Request, init?: RequestInit): Promise<Respo
       try {
         cancel = send(method, url, headers, body, received);
       } catch (error) {
-        fail(new TypeError(`fetch failed: ${String.String(error)}`));
+        fail(new TypeError(`fetch failed: ${String(error)}`));
       }
     };
     const received = (result: Sent | Error): void => {
         if (settled) return;
         if (result instanceof Error) return fail(result);
-        const location = Option.getOrUndefined(Option.map(Array.findFirst(result.headers, ([name]) => name === "location"), ([, value]) => value));
+        const location = result.headers.find(([name]) => name === "location")?.[1];
         if (redirectStatuses.has(result.status) && location !== undefined && request.redirect !== "manual") {
           if (request.redirect === "error") return fail(new TypeError(`fetch got a redirect from ${url}, and redirect is "error"`));
           const target = URL.parse(location, url);
@@ -546,7 +527,7 @@ const fetch = (input: string | URL | Request, init?: RequestInit): Promise<Respo
     next();
   });
 
-for (const [name, value] of Record.toEntries({ fetch, FormData, Headers, Request, Response })) {
+for (const [name, value] of Object.entries({ fetch, FormData, Headers, Request, Response })) {
   if (!(name in globalThis)) Object.assign(globalThis, { [name]: value });
 }
 

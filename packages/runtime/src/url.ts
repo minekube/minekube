@@ -9,8 +9,7 @@
  * reduced to Unicode properties (`disallowed`, `joinersAllowed`, `bidiAllowed`). Punycode follows RFC 3492.
  * Domains that are ASCII, as almost every API's are, follow the standard exactly.
  */
-import { Array, Option, pipe, Record, String } from "effect";
-import { codePoint, codeUnitAt, decode, encode, toUSVString } from "./utf8.ts";
+import { decode, encode, toUSVString } from "./utf8.ts";
 
 interface UrlRecord {
   scheme: string;
@@ -20,7 +19,7 @@ interface UrlRecord {
   host: string | null;
   port: number | null;
   /** Segments, or one string for an opaque path. */
-  path: string[] | string;
+  path: Array<string> | string;
   query: string | null;
   fragment: string | null;
 }
@@ -48,8 +47,8 @@ type State =
   | "query"
   | "fragment";
 
-const specialSchemes: Record.ReadonlyRecord<string, number | null> = { ftp: 21, file: null, http: 80, https: 443, ws: 80, wss: 443 };
-const isSpecialScheme = (scheme: string) => Record.has(specialSchemes, scheme);
+const specialSchemes: Record<string, number | null> = { ftp: 21, file: null, http: 80, https: 443, ws: 80, wss: 443 };
+const isSpecialScheme = (scheme: string) => Object.hasOwn(specialSchemes, scheme);
 const isSpecial = (url: UrlRecord) => isSpecialScheme(url.scheme);
 const defaultPort = (scheme: string) => (isSpecialScheme(scheme) ? specialSchemes[scheme] : null);
 
@@ -65,11 +64,11 @@ const userinfoSet: EncodeSet = (c) =>
 const componentSet: EncodeSet = (c) => userinfoSet(c) || (c >= 0x24 && c <= 0x26) || c === 0x2b || c === 0x2c;
 const formSet: EncodeSet = (c) => componentSet(c) || c === 0x21 || (c >= 0x27 && c <= 0x29) || c === 0x7e;
 
-export const hex = (byte: number) => `%${String.padStart(String.toUpperCase(byte.toString(16)), 2, "0")}`;
+const hex = (byte: number) => `%${byte.toString(16).toUpperCase().padStart(2, "0")}`;
 
 /** `char`, one code point, percent-encoded as UTF-8 when it is in `set`. */
 const encodeChar = (char: string, set: EncodeSet): string => {
-  if (!set(codePoint(char) ?? 0)) return char;
+  if (!set(char.codePointAt(0) ?? 0)) return char;
   let out = "";
   for (const byte of encode(char)) out += hex(byte);
   return out;
@@ -85,11 +84,11 @@ const isHexDigit = (code: number | undefined) =>
 
 /** The bytes of `input` as UTF-8 with each `%XX` decoded. */
 const percentDecode = (input: Uint8Array): Uint8Array => {
-  const out: number[] = [];
+  const out: Array<number> = [];
   for (let i = 0; i < input.length; i++) {
     const byte = input[i] ?? 0;
     if (byte === 0x25 && isHexDigit(input[i + 1]) && isHexDigit(input[i + 2])) {
-      out.push(Number.parseInt(String.String.fromCharCode(input[i + 1] ?? 0, input[i + 2] ?? 0), 16));
+      out.push(Number.parseInt(String.fromCharCode(input[i + 1] ?? 0, input[i + 2] ?? 0), 16));
       i += 2;
     } else out.push(byte);
   }
@@ -104,11 +103,11 @@ const startsWithWindowsDriveLetter = (chars: ReadonlyArray<string>, at: number) 
   chars.length - at >= 2 &&
   isWindowsDriveLetter((chars[at] ?? "") + (chars[at + 1] ?? "")) &&
   (chars.length - at === 2 || ["/", "\\", "?", "#"].includes(chars[at + 2] ?? ""));
-const isSingleDot = (s: string) => s === "." || String.toLowerCase(s) === "%2e";
-const isDoubleDot = (s: string) => ["..", ".%2e", "%2e.", "%2e%2e"].includes(String.toLowerCase(s));
+const isSingleDot = (s: string) => s === "." || s.toLowerCase() === "%2e";
+const isDoubleDot = (s: string) => ["..", ".%2e", "%2e.", "%2e%2e"].includes(s.toLowerCase());
 
 const hasOpaquePath = (url: UrlRecord) => typeof url.path === "string";
-const segments = (url: UrlRecord): string[] => (typeof url.path === "string" ? [] : url.path);
+const segments = (url: UrlRecord): Array<string> => (typeof url.path === "string" ? [] : url.path);
 const includesCredentials = (url: UrlRecord) => url.username !== "" || url.password !== "";
 const cannotHaveCredentialsOrPort = (url: UrlRecord) => url.host === null || url.host === "" || url.scheme === "file";
 
@@ -121,20 +120,20 @@ const shorten = (url: UrlRecord) => {
 // Hosts.
 
 /** Whether `text` has a code point no host may contain. */
-const hasForbiddenHostCodePoint = (text: string) => Array.some(Array.fromIterable(text), (char) => String.includes("\0\t\n\r #/:<>?@[\\]^|", char));
+const hasForbiddenHostCodePoint = (text: string) => Array.from(text).some((char) => "\0\t\n\r #/:<>?@[\\]^|".includes(char));
 /** Whether `text` has a code point no domain may contain: those of hosts, C0 controls, `%` and DEL. */
 const hasForbiddenDomainCodePoint = (text: string) =>
-  Array.some(Array.fromIterable(text), (char) => hasForbiddenHostCodePoint(char) || (codePoint(char) ?? 0) <= 0x1f || char === "%" || codePoint(char) === 0x7f);
+  Array.from(text).some((char) => hasForbiddenHostCodePoint(char) || (char.codePointAt(0) ?? 0) <= 0x1f || char === "%" || char.codePointAt(0) === 0x7f);
 
 const parseIPv4Number = (input: string): number | undefined => {
   if (input === "") return undefined;
   let radix = 10;
   let digits = input;
   if (/^0[xX]/.test(digits)) {
-    digits = String.slice(digits, 2);
+    digits = digits.slice(2);
     radix = 16;
-  } else if (digits.length >= 2 && String.startsWith(digits, "0")) {
-    digits = String.slice(digits, 1);
+  } else if (digits.length >= 2 && digits.startsWith("0")) {
+    digits = digits.slice(1);
     radix = 8;
   }
   if (digits === "") return 0;
@@ -143,7 +142,7 @@ const parseIPv4Number = (input: string): number | undefined => {
 };
 
 const endsInANumber = (input: string) => {
-  const parts = String.split(input, ".");
+  const parts = input.split(".");
   if (parts.at(-1) === "") {
     if (parts.length === 1) return false;
     parts.pop();
@@ -153,33 +152,30 @@ const endsInANumber = (input: string) => {
 };
 
 const parseIPv4 = (input: string): number | undefined => {
-  const parts = String.split(input, ".");
+  const parts = input.split(".");
   if (parts.at(-1) === "" && parts.length > 1) parts.pop();
   if (parts.length > 4) return undefined;
-  const numbers: number[] = [];
+  const numbers: Array<number> = [];
   for (const part of parts) {
     const number = parseIPv4Number(part);
     if (number === undefined) return undefined;
     numbers.push(number);
   }
   const last = numbers.pop() ?? 0;
-  if (Array.some(numbers, (number) => number > 255) || last >= 256 ** (4 - numbers.length)) return undefined;
-  return Array.reduce(numbers, last, (address, number, index) => address + number * 256 ** (3 - index));
+  if (numbers.some((number) => number > 255) || last >= 256 ** (4 - numbers.length)) return undefined;
+  return numbers.reduce((address, number, index) => address + number * 256 ** (3 - index), last);
 };
 
 const serializeIPv4 = (address: number) =>
-  Array.join(Array.map([3, 2, 1, 0], (shift) => `${Math.floor(address / 256 ** shift) % 256}`), ".");
+  [3, 2, 1, 0].map((shift) => Math.floor(address / 256 ** shift) % 256).join(".");
 
-const parseIPv6 = (input: string): number[] | undefined => {
+const parseIPv6 = (input: string): Array<number> | undefined => {
   const address = [0, 0, 0, 0, 0, 0, 0, 0];
   let pieceIndex = 0;
   let compress: number | null = null;
-  const chars = Array.fromIterable(input);
+  const chars = Array.from(input);
   let pointer = 0;
-  const at = (i: number) => {
-    const char = chars[i];
-    return char === undefined ? undefined : codePoint(char);
-  };
+  const at = (i: number) => chars[i]?.codePointAt(0);
   if (chars[0] === ":") {
     if (chars[1] !== ":") return undefined;
     pointer += 2;
@@ -290,11 +286,11 @@ const adapt = (delta: number, points: number, first: boolean) => {
   }
   return k + Math.floor(((base - tMin + 1) * d) / (d + 38));
 };
-const digit = (d: number) => String.String.fromCharCode(d + 22 + 75 * (d < 26 ? 1 : 0));
+const digit = (d: number) => String.fromCharCode(d + 22 + 75 * (d < 26 ? 1 : 0));
 
 const punycodeEncode = (label: string): string => {
-  const input = Array.map(Array.fromIterable(label), (char) => codePoint(char) ?? 0);
-  let out = Array.join(Array.map(Array.filter(input, (code) => code < 0x80), (code) => String.String.fromCharCode(code)), "");
+  const input = Array.from(label, (char) => char.codePointAt(0) ?? 0);
+  let out = input.filter((code) => code < 0x80).map((code) => String.fromCharCode(code)).join("");
   const basic = out.length;
   let handled = basic;
   if (basic > 0) out += "-";
@@ -302,7 +298,7 @@ const punycodeEncode = (label: string): string => {
   let delta = 0;
   let bias = 72;
   while (handled < input.length) {
-    const m = Math.min(...Array.filter(input, (code) => code >= n));
+    const m = Math.min(...input.filter((code) => code >= n));
     delta += (m - n) * (handled + 1);
     n = m;
     for (const code of input) {
@@ -327,10 +323,10 @@ const punycodeEncode = (label: string): string => {
 };
 
 const punycodeDecode = (input: string): string | undefined => {
-  const out: number[] = [];
-  const dash = Option.getOrElse(String.lastIndexOf(input, "-"), () => -1);
+  const out: Array<number> = [];
+  const dash = input.lastIndexOf("-");
   for (let i = 0; i < Math.max(dash, 0); i++) {
-    const code = codeUnitAt(input, i);
+    const code = input.charCodeAt(i);
     if (code >= 0x80) return undefined;
     out.push(code);
   }
@@ -342,7 +338,7 @@ const punycodeDecode = (input: string): string | undefined => {
     let w = 1;
     for (let k = base; ; k += base) {
       if (index >= input.length) return undefined;
-      const code = codeUnitAt(input, index++);
+      const code = input.charCodeAt(index++);
       const d = code >= 0x30 && code <= 0x39 ? code - 22 : code >= 0x41 && code <= 0x5a ? code - 0x41 : code >= 0x61 && code <= 0x7a ? code - 0x61 : base;
       if (d >= base) return undefined;
       i += d * w;
@@ -356,7 +352,7 @@ const punycodeDecode = (input: string): string | undefined => {
     if (n > 0x10ffff) return undefined;
     out.splice(i++, 0, n);
   }
-  return String.String.fromCodePoint(...out);
+  return String.fromCodePoint(...out);
 };
 
 /** Code points UTS #46 maps to nothing. */
@@ -365,13 +361,10 @@ const ignoredCodePoints: ReadonlyArray<readonly [number, number]> = [
   [0xfe00, 0xfe0f], [0xfeff, 0xfeff], [0x1bca0, 0x1bca3], [0xe0100, 0xe01ef],
 ];
 const removeIgnored = (text: string) =>
-  Array.join(
-    Array.filter(Array.fromIterable(text), (char) => {
-      const code = codePoint(char) ?? 0;
-      return !Array.some(ignoredCodePoints, ([from, to]) => code >= from && code <= to);
-    }),
-    "",
-  );
+  Array.from(text).filter((char) => {
+    const code = char.codePointAt(0) ?? 0;
+    return !ignoredCodePoints.some(([from, to]) => code >= from && code <= to);
+  }).join("");
 
 /**
  * Code points UTS #46 disallows: controls, format characters (the joiners aside, see `joinersAllowed`),
@@ -388,28 +381,27 @@ const rightToLeft = /[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Scri
 
 /** CheckBidi, reduced: a label with right-to-left letters starts with one and has no letters of other scripts. */
 const bidiAllowed = (label: string) =>
-  !rightToLeft.test(label) || (rightToLeft.test(String.String.fromCodePoint(codePoint(label) ?? 0)) && !/(?![\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Samaritan}\p{Script=Mandaic}\p{Script=Adlam}\p{Script=Hanifi_Rohingya}])\p{L}/u.test(label));
+  !rightToLeft.test(label) || (rightToLeft.test(String.fromCodePoint(label.codePointAt(0) ?? 0)) && !/(?![\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Samaritan}\p{Script=Mandaic}\p{Script=Adlam}\p{Script=Hanifi_Rohingya}])\p{L}/u.test(label));
 
-const isAscii = (text: string) => Array.every(Array.fromIterable(text), (char) => (codePoint(char) ?? 0) < 0x80);
+const isAscii = (text: string) => Array.from(text).every((char) => (char.codePointAt(0) ?? 0) < 0x80);
 
 /**
  * Domain to ASCII. An ASCII domain is lowercased, as the standard does. Any other is mapped (see the top),
  * and its labels Punycode-encoded; a label already in Punycode must decode to a mapped, non-ASCII label.
  */
 const domainToAscii = (domain: string): string | undefined => {
-  if (isAscii(domain)) return String.toLowerCase(domain);
-  const mapped = pipe(removeIgnored(domain), String.normalize("NFKC"), String.toLowerCase, String.normalize("NFC"), String.replace(/[\u3002\uFF0E\uFF61]/g, "."));
+  if (isAscii(domain)) return domain.toLowerCase();
+  const mapped = removeIgnored(domain).normalize("NFKC").toLowerCase().normalize("NFC").replace(/[\u3002\uFF0E\uFF61]/g, ".");
   if (disallowed.test(removeIgnored(domain)) || disallowed.test(mapped)) return undefined;
-  const labels = Array.map(String.split(mapped, "."), (label) => {
+  const labels = mapped.split(".").map((label) => {
     if (!joinersAllowed(label) || !bidiAllowed(label)) return undefined;
-    if (!String.startsWith(label, "xn--")) return isAscii(label) ? label : `xn--${punycodeEncode(label)}`;
-    const decoded = punycodeDecode(String.slice(label, 4));
+    if (!label.startsWith("xn--")) return isAscii(label) ? label : `xn--${punycodeEncode(label)}`;
+    const decoded = punycodeDecode(label.slice(4));
     if (decoded === undefined || decoded === "" || isAscii(decoded) || disallowed.test(decoded)) return undefined;
-    return String.toLowerCase(String.normalize("NFC")(decoded)) === decoded && !hasForbiddenDomainCodePoint(decoded) ? label : undefined;
+    return decoded.normalize("NFC").toLowerCase() === decoded && !hasForbiddenDomainCodePoint(decoded) ? label : undefined;
   });
-  const valid = Array.filter(labels, (label) => label !== undefined);
-  if (valid.length !== labels.length) return undefined;
-  const ascii = Array.join(valid, ".");
+  if (labels.includes(undefined)) return undefined;
+  const ascii = labels.join(".");
   return ascii === "" ? undefined : ascii;
 };
 
@@ -417,9 +409,9 @@ const parseOpaqueHost = (input: string): string | undefined =>
   hasForbiddenHostCodePoint(input) ? undefined : encodeString(input, c0Control);
 
 const parseHost = (input: string, isOpaque: boolean): string | undefined => {
-  if (String.startsWith(input, "[")) {
-    if (!String.endsWith(input, "]")) return undefined;
-    const address = parseIPv6(String.slice(input, 1, -1));
+  if (input.startsWith("[")) {
+    if (!input.endsWith("]")) return undefined;
+    const address = parseIPv6(input.slice(1, -1));
     return address === undefined ? undefined : `[${serializeIPv6(address)}]`;
   }
   if (isOpaque) return parseOpaqueHost(input);
@@ -437,12 +429,12 @@ const parseHost = (input: string, isOpaque: boolean): string | undefined => {
 
 /** `input` without leading and trailing C0 controls and spaces. */
 const trimControlAndSpace = (input: string) => {
-  const kept = (char: string | undefined) => char !== undefined && codeUnitAt(char, 0) > 0x20;
+  const kept = (char: string | undefined) => char !== undefined && char.charCodeAt(0) > 0x20;
   let start = 0;
   let end = input.length;
   while (start < end && !kept(input[start])) start++;
   while (end > start && !kept(input[end - 1])) end--;
-  return String.slice(input, start, end);
+  return input.slice(start, end);
 };
 
 const emptyRecord = (): UrlRecord => ({
@@ -462,15 +454,15 @@ const emptyRecord = (): UrlRecord => ({
  */
 const parse = (input: string, base: UrlRecord | null, url?: UrlRecord, override?: State): UrlRecord | undefined => {
   let text = url === undefined ? trimControlAndSpace(input) : input;
-  text = String.replace(text, /[\t\n\r]/g, "");
+  text = text.replace(/[\t\n\r]/g, "");
   const record = url ?? emptyRecord();
-  const chars = Array.fromIterable(text);
+  const chars = Array.from(text);
   let state: State = override ?? "schemeStart";
   let buffer = "";
   let atSignSeen = false;
   let insideBrackets = false;
   let passwordTokenSeen = false;
-  const remainingStartsWith = (pointer: number, prefix: string) => Array.join(chars.slice(pointer + 1, pointer + 1 + prefix.length), "") === prefix;
+  const remainingStartsWith = (pointer: number, prefix: string) => chars.slice(pointer + 1, pointer + 1 + prefix.length).join("") === prefix;
 
   for (let pointer = 0; ; pointer++) {
     const c = chars[pointer];
@@ -478,7 +470,7 @@ const parse = (input: string, base: UrlRecord | null, url?: UrlRecord, override?
     switch (state) {
       case "schemeStart":
         if (isAsciiAlpha(c)) {
-          buffer += c === undefined ? undefined : String.toLowerCase(c);
+          buffer += c?.toLowerCase();
           state = "scheme";
         } else if (override === undefined) {
           state = "noScheme";
@@ -486,7 +478,7 @@ const parse = (input: string, base: UrlRecord | null, url?: UrlRecord, override?
         } else return undefined;
         break;
       case "scheme":
-        if (c !== undefined && /^[A-Za-z0-9+\-.]$/.test(c)) buffer += String.toLowerCase(c);
+        if (c !== undefined && /^[A-Za-z0-9+\-.]$/.test(c)) buffer += c.toLowerCase();
         else if (c === ":") {
           if (override !== undefined) {
             if (isSpecialScheme(record.scheme) !== isSpecialScheme(buffer)) return record;
@@ -613,7 +605,7 @@ const parse = (input: string, base: UrlRecord | null, url?: UrlRecord, override?
           buffer = "";
         } else if (c === undefined || c === "/" || c === "?" || c === "#" || (special && c === "\\")) {
           if (atSignSeen && buffer === "") return undefined;
-          pointer -= Array.fromIterable(buffer).length + 1;
+          pointer -= Array.from(buffer).length + 1;
           buffer = "";
           state = "host";
         } else buffer += c;
@@ -790,7 +782,7 @@ const parse = (input: string, base: UrlRecord | null, url?: UrlRecord, override?
 };
 
 const serializePath = (url: UrlRecord) =>
-  typeof url.path === "string" ? url.path : Array.join(Array.map(url.path, (segment) => `/${segment}`), "");
+  typeof url.path === "string" ? url.path : url.path.map((segment) => `/${segment}`).join("");
 
 const serialize = (url: UrlRecord, excludeFragment = false): string => {
   let out = `${url.scheme}:`;
@@ -824,7 +816,7 @@ const origin = (url: UrlRecord): string => {
 
 // application/x-www-form-urlencoded.
 
-type Pairs = [string, string][];
+type Pairs = Array<[string, string]>;
 
 /** The application/x-www-form-urlencoded parser, on bytes as the standard has it: `formData()` reads a body with it. */
 export const parseUrlencoded = (input: Uint8Array): Pairs => {
@@ -845,7 +837,7 @@ export const parseUrlencoded = (input: Uint8Array): Pairs => {
 const parseForm = (input: string): Pairs => parseUrlencoded(encode(input));
 
 const serializeForm = (pairs: Pairs) =>
-  Array.join(Array.map(pairs, ([name, value]) => `${encodeString(name, formSet, true)}=${encodeString(value, formSet, true)}`), "&");
+  pairs.map(([name, value]) => `${encodeString(name, formSet, true)}=${encodeString(value, formSet, true)}`).join("&");
 
 const usv = (value: unknown) => toUSVString(typeof value === "string" ? value : value instanceof URL ? value.href : `${value as string}`);
 
@@ -859,7 +851,7 @@ class URLSearchParams {
   /** The URL whose query these are, kept in step. */
   #url: URL | null = null;
 
-  constructor(init: string | URLSearchParams | Iterable<readonly [string, string]> | Record.ReadonlyRecord<string, string> = "") {
+  constructor(init: string | URLSearchParams | Iterable<readonly [string, string]> | Record<string, string> = "") {
     if ((typeof init === "object" && init !== null) || typeof init === "function") {
       if (typeof (init as Partial<Iterable<unknown>>)[Symbol.iterator] === "function") {
         for (const pair of init as Iterable<ReadonlyArray<unknown>>) {
@@ -869,13 +861,12 @@ class URLSearchParams {
         }
       } else {
         const entries = new Map<string, string>();
-        const record = init as Record.ReadonlyRecord<string, unknown>;
-        for (const name of Record.keys(record)) entries.set(usv(name), usv(record[name]));
+        for (const name of Object.keys(init)) entries.set(usv(name), usv((init as Record<string, unknown>)[name]));
         this.#pairs = [...entries];
       }
     } else {
       const text = usv(init);
-      this.#pairs = parseForm(String.startsWith(text, "?") ? String.slice(text, 1) : text);
+      this.#pairs = parseForm(text.startsWith("?") ? text.slice(1) : text);
     }
   }
 
@@ -911,43 +902,43 @@ class URLSearchParams {
   delete(name: string, value?: string): void {
     const key = usv(name);
     const only = value === undefined ? undefined : usv(value);
-    this.#pairs = Array.filter(this.#pairs, ([n, v]) => n !== key || (only !== undefined && v !== only));
+    this.#pairs = this.#pairs.filter(([n, v]) => n !== key || (only !== undefined && v !== only));
     this.#update();
   }
 
   get(name: string): string | null {
     const key = usv(name);
-    return Option.getOrNull(Option.map(Array.findFirst(this.#pairs, ([n]) => n === key), ([, v]) => v));
+    return this.#pairs.find(([n]) => n === key)?.[1] ?? null;
   }
 
-  getAll(name: string): string[] {
+  getAll(name: string): Array<string> {
     const key = usv(name);
-    return Array.map(Array.filter(this.#pairs, ([n]) => n === key), ([, v]) => v);
+    return this.#pairs.filter(([n]) => n === key).map(([, v]) => v);
   }
 
   has(name: string, value?: string): boolean {
     const key = usv(name);
     const only = value === undefined ? undefined : usv(value);
-    return Array.some(this.#pairs, ([n, v]) => n === key && (only === undefined || v === only));
+    return this.#pairs.some(([n, v]) => n === key && (only === undefined || v === only));
   }
 
   set(name: string, value: string): void {
     const key = usv(name);
-    const found = Array.findFirstIndex(this.#pairs, ([n]) => n === key);
-    if (Option.isNone(found)) this.#pairs.push([key, usv(value)]);
+    const index = this.#pairs.findIndex(([n]) => n === key);
+    if (index === -1) this.#pairs.push([key, usv(value)]);
     else {
-      const index = found.value;
       this.#pairs[index] = [key, usv(value)];
-      this.#pairs = Array.filter(this.#pairs, ([n], i) => i <= index || n !== key);
+      this.#pairs = this.#pairs.filter(([n], i) => i <= index || n !== key);
     }
     this.#update();
   }
 
   /** Sorts by name in code units, stably. */
   sort(): void {
-    const indexed = Array.map(this.#pairs, (pair, index) => ({ pair, index }));
-    indexed.sort((a, b) => (a.pair[0] < b.pair[0] ? -1 : a.pair[0] > b.pair[0] ? 1 : a.index - b.index));
-    this.#pairs = Array.map(indexed, ({ pair }) => pair);
+    this.#pairs = this.#pairs
+      .map((pair, index) => ({ pair, index }))
+      .sort((a, b) => (a.pair[0] < b.pair[0] ? -1 : a.pair[0] > b.pair[0] ? 1 : a.index - b.index))
+      .map(({ pair }) => pair);
     this.#update();
   }
 
@@ -1092,7 +1083,7 @@ class URL {
 
   get port(): string {
     const { port } = this.#record;
-    return port === null ? "" : `${port}`;
+    return port === null ? "" : String(port);
   }
 
   set port(value: string) {
@@ -1129,7 +1120,7 @@ class URL {
       return;
     }
     record.query = "";
-    parse(String.startsWith(text, "?") ? String.slice(text, 1) : text, null, record, "query");
+    parse(text.startsWith("?") ? text.slice(1) : text, null, record, "query");
     replaceParams(this.#params, record.query);
   }
 
@@ -1150,7 +1141,7 @@ class URL {
       return;
     }
     record.fragment = "";
-    parse(String.startsWith(text, "#") ? String.slice(text, 1) : text, null, record, "fragment");
+    parse(text.startsWith("#") ? text.slice(1) : text, null, record, "fragment");
   }
 
   #change(value: string, state: State) {
