@@ -1,13 +1,14 @@
 //! Relay and connector together, with a fake Minecraft server behind the connector: what a player sends
 //! arrives unchanged, many players share one connection, a restarted relay reaches the connector again,
-//! only the relay and the network's own instances get in, and a join waits while an instance starts.
+//! only the relay and the network's own instances get in, a join waits while an instance starts, and a login
+//! that finds no instance wakes one.
 
 use std::{
     net::SocketAddr,
     path::PathBuf,
     sync::{
         Arc, RwLock,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -37,6 +38,7 @@ use tokio::{
 
 struct Setup {
     directory: Arc<RwLock<Recorded>>,
+    waking: Arc<Waking>,
     relay: Option<Relay>,
     relay_listen: SocketAddr,
     relay_key: PathBuf,
@@ -60,7 +62,12 @@ async fn setup_with(name: &str, holding: Holding) -> Setup {
     let directory = Arc::new(RwLock::new(Recorded::default()));
     let relay_listen = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
     let relay_key = scratch.join("relay.key");
-    let relay = start_relay_with(directory.clone(), relay_listen, relay_key.clone(), holding).await;
+    let waking = Arc::new(Waking {
+        recorded: directory.clone(),
+        asleep: AtomicBool::new(false),
+        wakes: AtomicUsize::new(0),
+    });
+    let relay = start_relay_with(waking.clone(), relay_listen, relay_key.clone(), holding).await;
     let bridge = Arc::new(Bridge::default());
     bridge.server.set(server).unwrap();
     let connector = start_connector(bridge.clone(), &scratch, "paper", &relay, directory.clone()).await;
@@ -79,6 +86,7 @@ async fn setup_with(name: &str, holding: Holding) -> Setup {
     }
     Setup {
         directory,
+        waking,
         relay: Some(relay),
         relay_listen,
         relay_key,
@@ -86,6 +94,34 @@ async fn setup_with(name: &str, holding: Holding) -> Setup {
         bridge,
         handshakes,
         scratch,
+    }
+}
+
+/// The relay's directory: the recorded one, which also counts the lookups that ask to wake an instance and, while
+/// the network's instance is `asleep`, starts it on the first, as the API does.
+struct Waking {
+    recorded: Arc<RwLock<Recorded>>,
+    asleep: AtomicBool,
+    wakes: AtomicUsize,
+}
+
+impl Directory for Waking {
+    fn route<'a>(&'a self, host: &'a str, wake: bool) -> BoxFuture<'a, anyhow::Result<Option<Route>>> {
+        if wake {
+            self.wakes.fetch_add(1, Ordering::SeqCst);
+            if self.asleep.swap(false, Ordering::SeqCst) {
+                self.recorded.write().unwrap().routes.get_mut("dev").unwrap().starting = Some(true);
+            }
+        }
+        self.recorded.route(host, wake)
+    }
+
+    fn select<'a>(&'a self, selector: &'a str) -> BoxFuture<'a, anyhow::Result<Vec<Instance>>> {
+        self.recorded.select(selector)
+    }
+
+    fn peers(&self) -> BoxFuture<'_, anyhow::Result<Peers>> {
+        self.recorded.peers()
     }
 }
 
@@ -140,9 +176,10 @@ async fn passes_status_and_login_unchanged() {
     assert_eq!(read_packet(&mut ping).await, vec![1, 1, 2, 3, 4, 5, 6, 7, 8]);
     assert_eq!(setup.handshakes.recv().await.unwrap(), status);
 
-    // A login: the handshake arrives as typed (Forge marker included), then every byte after it.
+    // A login: the handshake arrives as typed (Forge marker included), then every byte after it. Its host is outside
+    // the relay's domain, so the default network takes it.
     let mut join = TcpStream::connect(relay).await.unwrap();
-    let login = handshake::encode(775, "Dev.Play.Localhost.\0FML3\0", 25565, Intent::Login);
+    let login = handshake::encode(775, "Dev.Play.Example.\0FML3\0", 25565, Intent::Login);
     let start = login_start("Steve");
     join.write_all(&[login.as_ref(), &start].concat()).await.unwrap();
     assert_eq!(setup.handshakes.recv().await.unwrap(), login);
@@ -289,7 +326,7 @@ struct Slow {
 }
 
 impl Directory for Slow {
-    fn route<'a>(&'a self, _host: &'a str) -> BoxFuture<'a, anyhow::Result<Option<Route>>> {
+    fn route<'a>(&'a self, _host: &'a str, _wake: bool) -> BoxFuture<'a, anyhow::Result<Option<Route>>> {
         Box::pin(async move {
             let asking = self.asking.fetch_add(1, Ordering::SeqCst) + 1;
             self.most.fetch_max(asking, Ordering::SeqCst);
@@ -611,6 +648,49 @@ async fn holds_a_join_until_an_instance_has_started() {
     }
     assert!(waited < Duration::from_secs(27), "joined {waited:?} after the start");
     eprintln!("held a join for {waited:?}, {} queries", queries.len());
+    setup.relay.take().unwrap().stop().await;
+}
+
+/// Makes the network's only instance one that sleeps: it takes no players, and nothing says it is starting.
+fn asleep(setup: &Setup) {
+    let mut recorded = setup.directory.write().unwrap();
+    let route = recorded.routes.get_mut("dev").unwrap();
+    route.instances[0].load.ready = false;
+    route.starting = None;
+    setup.waking.asleep.store(true, Ordering::SeqCst);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_login_that_finds_no_instance_wakes_one_and_waits_for_it() {
+    let mut setup = setup("wake").await;
+    let relay = setup.relay.as_ref().unwrap().listen;
+    asleep(&setup);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    // A server list's ping wakes nothing.
+    let mut ping = TcpStream::connect(relay).await.unwrap();
+    ping.write_all(&handshake::encode(775, "localhost", 25565, Intent::Status)).await.unwrap();
+    ping.write_all(&status_request()).await.unwrap();
+    let _ = read_packet(&mut ping).await;
+    assert_eq!(setup.waking.wakes.load(Ordering::SeqCst), 0, "a ping woke the network");
+
+    // A login asks once, past the cache, and is held while the instance starts.
+    let start = login_start("Steve");
+    let player = tokio::spawn(join_held(relay, start.clone()));
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(!player.is_finished(), "the player was answered while the instance was starting");
+    assert_eq!(setup.waking.wakes.load(Ordering::SeqCst), 1);
+    started(&setup);
+    let (echo, _, _) = tokio::time::timeout(Duration::from_secs(15), player).await.expect("joined in time").unwrap();
+    assert_eq!(echo.raw.as_ref(), start.as_slice());
+    assert_eq!(
+        setup.handshakes.recv().await.unwrap(),
+        handshake::encode(775, "localhost", 25565, Intent::Login)
+    );
+    // A login that finds the instance asks nothing more.
+    let (again, _, _) = join_held(relay, start.clone()).await;
+    assert_eq!(again.raw.as_ref(), start.as_slice());
+    assert_eq!(setup.waking.wakes.load(Ordering::SeqCst), 1);
     setup.relay.take().unwrap().stop().await;
 }
 

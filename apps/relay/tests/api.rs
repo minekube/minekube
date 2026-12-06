@@ -213,7 +213,7 @@ async fn admits_relays_and_its_network_only() {
     // The API routes the network's address to its entry, with the labels it sets itself.
     let host = format!("{alpha}.localhost");
     let route = eventually("a route", async || {
-        client.route(&host).await.ok().flatten().filter(|route| !route.instances.is_empty())
+        client.route(&host, false).await.ok().flatten().filter(|route| !route.instances.is_empty())
     })
     .await;
     let entry: &Instance = &route.instances[0];
@@ -259,7 +259,7 @@ async fn admits_relays_and_its_network_only() {
     let (restarted, _) = instance(&dir, "restarted", &api, &relay, &lobby, &[]).await;
     claim(&api, &restarted, &alpha).await;
     let selected = eventually("the old server offline", async || {
-        let route = client.route(&host).await.ok().flatten()?;
+        let route = client.route(&host, false).await.ok().flatten()?;
         (route.instances.len() == 1).then_some(route.instances[0].id.to_string())
     })
     .await;

@@ -81,8 +81,8 @@ pub struct Config {
     /// The relay's key file, made on first start; its public key is how connectors recognize it.
     pub key: PathBuf,
     pub directory: directory::Shared,
-    /// The domain networks are addressed under: players reach network `n` at `n.<domain>`. The relay
-    /// asks the directory about no other host.
+    /// The domain networks are addressed under: players reach network `n` at `n.<domain>`, and its managed
+    /// instance `i` at `i.n.<domain>`. The relay asks the directory about no other host.
     pub domain: String,
     /// The network whose entry answers every host outside the domain (`localhost`, IPs). Development only.
     pub default_network: Option<String>,
@@ -182,11 +182,12 @@ fn is_label(text: &str) -> bool {
         && !text.ends_with('-')
 }
 
-/// What to ask the directory for a typed host: the host itself when it names a network under
-/// `domain`, the default network for any other host in development, and nothing otherwise.
+/// What to ask the directory for a typed host: the host itself when it names a network under `domain`
+/// (`<network>.<domain>`) or a managed instance of one (`<instance>.<network>.<domain>`), the default network
+/// for any other host in development, and nothing otherwise.
 fn target<'a>(domain: &str, default_network: Option<&'a str>, host: &'a str) -> Option<&'a str> {
     match host.strip_suffix(domain).and_then(|rest| rest.strip_suffix('.')) {
-        Some(network) if is_label(network) => Some(host),
+        Some(names) if names.split('.').count() <= 2 && names.split('.').all(is_label) => Some(host),
         _ => default_network,
     }
 }
@@ -203,7 +204,7 @@ impl Shared {
                     let shared = self.clone();
                     let host = host.to_string();
                     tokio::spawn(async move {
-                        match shared.directory.route(&host).await {
+                        match shared.directory.route(&host, false).await {
                             Ok(route) => shared.routes.put(&host, route, Instant::now()),
                             Err(error) => {
                                 if let Some(held) = shared.warnings.allow("renew", Instant::now()) {
@@ -221,11 +222,23 @@ impl Shared {
                     .await
                     .context("too many lookups at once")?
                     .context("the relay is stopping")?;
-                let route = self.directory.route(host).await?;
+                let route = self.directory.route(host, false).await?;
                 self.routes.put(host, route.clone(), Instant::now());
                 Ok(route)
             }
         }
+    }
+
+    /// The route for `host` for a login that found no instance to go to: from the directory, never the cache,
+    /// asking it to wake a stopped instance the host leads to. The answer replaces the cached route.
+    async fn wake(self: &Arc<Self>, host: &str) -> Result<Option<Route>> {
+        let _turn = tokio::time::timeout(LOOKUP_WAIT, self.lookups.acquire())
+            .await
+            .context("too many lookups at once")?
+            .context("the relay is stopping")?;
+        let route = self.directory.route(host, true).await?;
+        self.routes.put(host, route.clone(), Instant::now());
+        Ok(route)
     }
 }
 
@@ -394,6 +407,23 @@ async fn player(shared: Arc<Shared>, mut stream: TcpStream, client: SocketAddr) 
             return refuse(stream, &handshake, LOOKUP_FAILED).await;
         }
     };
+    // A login that finds no instance, while none starts, may wake one: the network's instances may sleep until a
+    // player comes. Only logins wake, never a server list's ping.
+    let route =
+        if directory::candidates(&route.instances).is_empty() && route.starting != Some(true) && matches!(handshake.intent, Intent::Login | Intent::Transfer) {
+            match shared.wake(target).await {
+                Ok(Some(woken)) => woken,
+                Ok(None) => route,
+                Err(error) => {
+                    if let Some(held) = shared.warnings.allow("lookup", Instant::now()) {
+                        warn!(host = %handshake.host, "waking an instance failed: {error:#}{}", silence::held_back(held));
+                    }
+                    route
+                }
+            }
+        } else {
+            route
+        };
     // What the client sent while held, passed on before anything else.
     let mut replay = bytes::Bytes::new();
     let route = if directory::candidates(&route.instances).is_empty() && route.starting == Some(true) {
@@ -789,10 +819,16 @@ mod tests {
         let domain = "play.example";
         assert_eq!(target(domain, None, "lobby.play.example"), Some("lobby.play.example"));
         assert_eq!(target(domain, Some("dev"), "lobby.play.example"), Some("lobby.play.example"));
+        // A managed instance's own hostname, under its network's.
+        assert_eq!(target(domain, None, "round-1.lobby.play.example"), Some("round-1.lobby.play.example"));
+        assert_eq!(target(domain, Some("dev"), "main.dev.play.example"), Some("main.dev.play.example"));
         for host in [
             "random.example.com",
             "127.0.0.1",
-            "a.b.play.example",
+            "a.b.c.play.example",
+            "a..play.example",
+            "-a.b.play.example",
+            "a.-b.play.example",
             "play.example",
             "-x.play.example",
             "xplay.example",

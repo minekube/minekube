@@ -39,7 +39,7 @@ struct Args {
     /// Where this relay runs, a label on the instances homed here.
     #[arg(long, env = "MINEKUBE_RELAY_REGION", default_value = "local")]
     region: String,
-    /// Networks are reached at <network>.<domain>; other hosts are refused.
+    /// Networks are reached at <network>.<domain>, their managed instances at <instance>.<network>.<domain>; other hosts are refused.
     #[arg(long, env = "MINEKUBE_NETWORK_DOMAIN", default_value = "localhost")]
     domain: String,
     /// Development: hosts outside the domain (localhost, IPs) go to this network's entry.

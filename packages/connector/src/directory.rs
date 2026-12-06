@@ -67,8 +67,9 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// The lookups relays and connectors make.
 pub trait Directory: Send + Sync + 'static {
-    /// The network and instances behind a host a player typed; `None` for an unknown host.
-    fn route<'a>(&'a self, host: &'a str) -> BoxFuture<'a, Result<Option<Route>>>;
+    /// The network and instances behind a host a player typed; `None` for an unknown host. With `wake`, for a login
+    /// that found no instance to go to, a stopped instance the host leads to starts, and the route says `starting`.
+    fn route<'a>(&'a self, host: &'a str, wake: bool) -> BoxFuture<'a, Result<Option<Route>>>;
     /// Instances of the own network matching a label selector in text form.
     fn select<'a>(&'a self, selector: &'a str) -> BoxFuture<'a, Result<Vec<Instance>>>;
     /// Who may open player streams to this instance: Minekube relays and the network's own instances.
@@ -106,7 +107,7 @@ impl Recorded {
 
 /// A [`Recorded`] directory kept in memory, for tests.
 impl Directory for std::sync::RwLock<Recorded> {
-    fn route<'a>(&'a self, host: &'a str) -> BoxFuture<'a, Result<Option<Route>>> {
+    fn route<'a>(&'a self, host: &'a str, _wake: bool) -> BoxFuture<'a, Result<Option<Route>>> {
         let route = self.read().expect("directory lock").route(host);
         Box::pin(async move { Ok(route) })
     }
@@ -136,7 +137,7 @@ impl File {
 }
 
 impl Directory for File {
-    fn route<'a>(&'a self, host: &'a str) -> BoxFuture<'a, Result<Option<Route>>> {
+    fn route<'a>(&'a self, host: &'a str, _wake: bool) -> BoxFuture<'a, Result<Option<Route>>> {
         Box::pin(async move { Ok(self.load().await?.route(host)) })
     }
 

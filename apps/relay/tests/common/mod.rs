@@ -209,10 +209,10 @@ impl Flaky {
 }
 
 impl Directory for Flaky {
-    fn route<'a>(&'a self, host: &'a str) -> BoxFuture<'a, anyhow::Result<Option<Route>>> {
+    fn route<'a>(&'a self, host: &'a str, wake: bool) -> BoxFuture<'a, anyhow::Result<Option<Route>>> {
         Box::pin(async move {
             self.check()?;
-            self.recorded.route(host).await
+            self.recorded.route(host, wake).await
         })
     }
 

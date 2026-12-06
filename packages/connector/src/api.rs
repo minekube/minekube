@@ -191,7 +191,7 @@ impl InstanceClient {
 }
 
 impl Directory for InstanceClient {
-    fn route<'a>(&'a self, _host: &'a str) -> BoxFuture<'a, Result<Option<Route>>> {
+    fn route<'a>(&'a self, _host: &'a str, _wake: bool) -> BoxFuture<'a, Result<Option<Route>>> {
         Box::pin(async { bail!("only relays route hosts") })
     }
 
@@ -407,11 +407,14 @@ impl RelayClient {
 }
 
 impl Directory for RelayClient {
-    fn route<'a>(&'a self, host: &'a str) -> BoxFuture<'a, Result<Option<Route>>> {
+    fn route<'a>(&'a self, host: &'a str, wake: bool) -> BoxFuture<'a, Result<Option<Route>>> {
         Box::pin(async move {
             let mut query = vec![("host", host)];
             if let Some(network) = &self.default_network {
                 query.push(("default", network));
+            }
+            if wake {
+                query.push(("wake", "true"));
             }
             read(self.http.get(url(&self.base, "v1/route", &query)?).bearer_auth(self.token().await?), "a route").await
         })
