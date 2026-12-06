@@ -26,7 +26,71 @@ minekube({
 - Ohne weitere Angabe läuft das auf Cloud Games, also auf Kapazität, die wir stellen: kein Cluster, keine Karte, ein kleines Kontingent (Login mit echtem Minecraft-Konto statt Kreditkarte, Limits gegen Missbrauch).
 - `mk dev` startet dieselbe Konfiguration lokal, Server auf Abruf als Prozesse oder in Docker. Lokal funktioniert wie entfernt.
 - Aus Code lassen sich Server steuern, wie eine Binding bei Cloudflare: `Instances.allocate({ template: "bedwars", selector })`, dann `sessions.route(players, Route.To({ instance }))`. So wird ein Matchmaker zu ein paar Zeilen.
-- **Der Funnel:** lokal, dann Cloud Games, dann eigene Kapazität auf Akua (verifiziert, eigenes Cluster) mit einer Zeile (`on: "akua:mein-cluster"`), ohne dass sich Spielcode ändert.
+- **Der Funnel:** lokal, dann Cloud Games, dann eigene Kapazität auf Akua (verifiziert, eigenes Cluster) mit einer Einstellung des Networks, ohne dass sich Spielcode ändert.
+
+## User Journeys
+
+1. **Das erste Spiel, ohne Konfiguration.** `mk init`, `mk dev`, `mk deploy`, live unter `mein-spiel.g.minekube.net`. Ein `servers`-Block ist nicht nötig: Aus den Bundles folgt eine Standard-Vorlage pro Plattform (`paper` führt alle Paper-Bundles aus). Der erste Join löst die Standard-Regel aus, `allocate({ template: "paper", key: "main" })`; der Spieler wartet kurz im Wartesaal; nach 10 Minuten ohne Spieler schläft der Server. Der Entwickler sieht nie die Wörter Server oder Container.
+2. **SMP mit Freunden.** `smp: { platform: "paper", world: "persistent", sleepAfter: "15 minutes", resources: { memory: "4G" } }`. Ein Join um 3 Uhr nachts: Das Relay hält den Spieler („Server startet…“), die Allocation mit `key: "smp"` findet die schlafende Instanz, der Host weckt sie mit ihrer Welt, der Spieler geht per Transfer hinein. Leer: `release`, Welt gesichert, Schlaf.
+3. **Minispiele mit eigenem Matchmaker.**
+   ```ts
+   // src/network.ts: the network's code
+   export default Network.make({
+     join: ({ player }) => Route.to(Instances.allocate({ template: "lobby", key: "lobby" })),
+   })
+   // lobby bundle, /play bedwars
+   const match = yield* Instances.allocate({ template: "bedwars", selector: { labels: { mode: "solo" } } })
+   yield* Sessions.route(party, Route.To({ instance: match.instance }))
+   // bedwars bundle, end of the round
+   yield* Instances.release(Instance.self)
+   ```
+   Mit `warm: 2` hält der Host leere Server bereit; sie gehören erst ab der Allocation zu einem Network.
+4. **Selbst entscheiden, wann gestartet wird.** Normaler Effect-Code um `allocate`: Wartung, Closed Beta, Kontingente, ein Cron, der Event-Server um 19:55 weckt. Kein Sonderfall in der Primitive.
+5. **Größer werden.** `mk host --network mein-netz` auf einer Hetzner-Maschine oder per Klick in einem Akua-Cluster, dann `mk network set mein-netz --capacity mein-host`. Kein Bundle ändert sich.
+6. **Lokal wie entfernt.** `mk dev` startet den Prozess-Host in `mk daemon`; Routing, `allocate` und Wecken laufen wie in der Produktion.
+
+**Kapazität gehört nicht in die Vorlage.** Spielcode soll nicht wissen, wo er läuft: Die Kapazität ist eine Einstellung des Networks (API, `mk`, deklarierbar auf Ebene des Networks). Vorlagen äußern höchstens Wünsche wie `placement: { region: "eu" }`.
+
+## Hosts sind Controller, und jeder kann einen schreiben
+
+Programmierbar sind zwei Stellen: **entscheiden** (der Code des Networks ruft `Instances.allocate`) und **umsetzen** (ein Host erfüllt Allocations). Unsere Hosts (Prozess, Docker, Kubernetes, Agones, Fly) sind mitgelieferte Implementierungen auf demselben SDK, das jeder nutzen kann.
+
+Ein Host ist ein Controller, keine aufgerufene Funktion: Die Minekube API hält den Soll-Zustand (welche Allocations, Vorlage, Key, ob sie laufen, schlafen oder weg sein sollen), der Host beobachtet ihn und gleicht seine Welt ab. Nach einem Absturz macht er weiter; doppelte Durchläufe schaden nicht.
+
+```ts
+// my-host.ts: implements allocations on Fly Machines, for example
+import { Host } from "@minekube/host"
+
+export default Host.make({
+  capabilities: { snapshot: "memory", warmPool: false },
+  // for each allocation assigned to this host; idempotent
+  reconcile: (allocation) =>
+    Effect.gen(function* () {
+      const machine = yield* Fly.machines.findOrCreate(allocation.id, {
+        image: allocation.template.image,
+        env: { MINEKUBE_ENROLL: Redacted.value(allocation.enroll) },  // one-time, for this allocation only
+        ...allocation.native.fly,
+      })
+      if (allocation.desired === "running") yield* Fly.machines.start(machine)
+      if (allocation.desired === "asleep") yield* Fly.machines.suspend(machine)
+      if (allocation.desired === "gone") yield* Fly.machines.destroy(machine)
+    }),
+})
+```
+
+`mk host ./my-host.ts --network mein-netz` läuft als Prozess, der sich nach außen verbindet; für Anbieter mit HTTP-API reicht auch ein Worker, der dem Network als `role=host` beitritt.
+
+Die Minekube API bleibt in der Mitte, weil ein Host Instanzen starten, aber nicht für bereit erklären darf:
+
+- **Identität:** Pro Allocation ein Enroll-Token, einmalig und an das Network gebunden; ein Host kann keine fremden Instanzen einschleusen.
+- **Bereit ist, wer beitritt:** Ready heißt, der Connector der Instanz ist dem Network beigetreten; erst dann holt das Relay den Spieler aus dem Wartesaal.
+- **Ein Zustand für alle Hosts:** Kontingente, Keys und `watch` funktionieren gleich, egal wer erfüllt.
+
+## Offen
+
+- Wo läuft der Code des Networks: im Durable Object der Minekube API (isoliert pro Network, wie Workers for Platforms) oder als eigener Worker, der Mitglied ist? Hängt an den Routen.
+- Kapazität voll: typisierter Fehler, den der Code behandelt, mit einer Warteschlange im Wartesaal als Standard-Regel obendrauf?
+- Die Felder einer Vorlage: so wenig wie möglich, `native` als Ausweg, aber `world` und `resources` von Anfang an richtig.
 
 ## Die Ebenen
 
@@ -78,7 +142,7 @@ const allocation = yield* Instances.allocate({
 
 „Allocate beim Join, schlafen nach Leerlauf“ ist nur die mitgelieferte Standardlösung.
 
-## Wie die Minekube API einen Anbieter erreicht
+## Wie die Minekube API einen Host erreicht
 
 **Ein Host-Agent, der sich nach außen verbindet, wie der Connector.** In der Kapazität läuft ein kleiner Agent: im Kubernetes-Cluster, auf der Hetzner-VM, auf dem Rechner. Er verbindet sich ausgehend mit der Minekube API, als Mitglied des Networks mit `role=host`, also mit derselben Identität und denselben Trust-Regeln wie jede Instanz. Er bekommt Allocations und Releases, führt sie mit den Mitteln seiner Umgebung aus (Pod, Docker, Prozess, Firecracker, Agones-Allocation) und meldet den Zustand zurück.
 
