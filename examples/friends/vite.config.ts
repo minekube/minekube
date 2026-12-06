@@ -31,7 +31,7 @@ export default defineConfig(({ mode }) => {
     envPrefix: "FRIENDS_",
     plugins: [
       // The Worker trusts the network's issuer, at the registry the project uses, and its own URL as the audience.
-      cloudflare({ config: { vars: { ISSUER: issuer(project, network), AUDIENCE: backend } } }),
+      cloudflare({ config: { vars: { ISSUER: issuer(project, { network, mode }), AUDIENCE: backend } } }),
       minekube(project),
     ],
   };

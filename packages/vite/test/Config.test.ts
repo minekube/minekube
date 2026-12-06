@@ -125,9 +125,17 @@ describe("the configuration", () => {
   it("names a network's token issuer at the project's registry, for a backend beside the bundles", () => {
     // MINEKUBE_REGISTRY goes first, as for mk; the tests run without it.
     const local = Effect.runSync(registryOf({ bundles: { arena }, paper }, Option.none()));
-    expect(issuer({ bundles: { arena }, paper }, "play")).toBe(`${local}/n/play`);
-    expect(issuer({ bundles: { arena }, paper, registry: "https://registry.example.com/some/path" }, "play")).toBe("https://registry.example.com/n/play");
-    expect(issuer("play")({ bundles: { arena }, paper, registry: "http://localhost:4790" })).toBe("http://localhost:4790/n/play");
+    expect(issuer({ bundles: { arena }, paper }, { network: "play", mode: "development" })).toBe(`${local}/n/play`);
+    expect(issuer({ bundles: { arena }, paper, registry: "https://registry.example.com/some/path" }, { network: "play", mode: "production" })).toBe("https://registry.example.com/n/play");
+    expect(issuer({ network: "play", mode: "production" })({ bundles: { arena }, paper, registry: "http://localhost:4790" })).toBe("http://localhost:4790/n/play");
+    expect(issuer({ bundles: { arena }, paper, registry: "http://127.0.0.1:4790" }, { network: "play", mode: "staging" })).toBe("http://127.0.0.1:4790/n/play");
+  });
+
+  it("names no issuer it would only guess: the local registry outside development, or one over plain HTTP elsewhere", () => {
+    // A Worker built for production that trusted the local registry would refuse every server; one that trusted a
+    // registry over plain HTTP would take keys anyone on the way could swap.
+    expect(() => issuer({ bundles: { arena }, paper }, { network: "play", mode: "production" })).toThrow("no registry for production");
+    expect(() => issuer({ bundles: { arena }, paper, registry: "http://registry.example.com" }, { network: "play", mode: "development" })).toThrow("over https");
   });
 
   it("names each bundle's Vite environment apart from Vite's own and other plugins'", () => {
