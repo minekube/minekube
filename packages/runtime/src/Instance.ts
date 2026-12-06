@@ -154,8 +154,17 @@ export interface ApiResponse {
 
 /**
  * Asks the Minekube API for this server's own network's instances, as the server: the connector signs the request
- * with the instance's key, which never leaves it, so the bundle holds no credential. The connector sends nothing else:
- * no other path, network, origin or query key (`ApiRefused`). The answer comes on the server thread.
+ * with the instance's key, which never leaves it, so the bundle holds no credential. The answer comes on the server
+ * thread, whatever its status.
+ *
+ * What the connector sends, and nothing else (anything else fails with `ApiRefused`, unsent):
+ * - `GET /v1/networks/<this network>/instances`, with the query key `selector`;
+ * - `GET /v1/networks/<this network>/instances/<name or id>`, with `after` and `wait` (a long-poll of up to 25 s);
+ * - `PUT` and `PATCH` there with a JSON `body` of at most 256 KiB, and `DELETE` there with `ifGeneration`.
+ *
+ * A server has at most 16 requests in flight, shared by all its bundles: one more fails at once with `ApiRefused`
+ * ("too many requests in flight"), so wait for an answer before asking again. An answer is at most 8 MiB. Fails with
+ * `NoNetwork` on a server in no network, and with `ApiUnreachable` when no answer came.
  *
  * ```ts
  * const { status, body } = yield* Instance.apiRequest({ method: "GET", path: "/v1/networks/my-network/instances" });

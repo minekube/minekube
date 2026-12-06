@@ -860,6 +860,18 @@ mod tests {
         say.send(serde_json::json!({ "_tag": "Self", "name": "lobby", "generation": 1 })).unwrap();
         until("Self", || managed(&connector)["_tag"] == "Managed").await;
         assert_eq!(managed(&connector), serde_json::json!({ "_tag": "Managed", "name": "lobby", "generation": 1 }));
+        // A later Welcome on the same channel starts over: its bundles without a Self say it is not managed.
+        say.send(serde_json::json!({ "_tag": "Welcome", "network": "dev", "labels": { "game": "lobby" } }))
+            .unwrap();
+        say.send(serde_json::json!({ "_tag": "Bundles", "bundles": [] })).unwrap();
+        until("Bundles after Welcome", || managed(&connector)["_tag"] == "NotManaged").await;
+        // And with a Self between them, it stays managed.
+        say.send(serde_json::json!({ "_tag": "Welcome", "network": "dev" })).unwrap();
+        say.send(serde_json::json!({ "_tag": "Self", "name": "lobby", "generation": 2 })).unwrap();
+        say.send(serde_json::json!({ "_tag": "Bundles", "bundles": [] })).unwrap();
+        until("Self", || managed(&connector)["generation"] == 2).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(managed(&connector), serde_json::json!({ "_tag": "Managed", "name": "lobby", "generation": 2 }));
         connector.stop().await;
         let _ = std::fs::remove_dir_all(&directory);
     }

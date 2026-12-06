@@ -120,6 +120,7 @@ internal class Native private constructor(symbols: SymbolLookup) {
         when {
             // A large input: once more, with room for it.
             len <= -2L && capacity < -2L - len -> self(handle, -2L - len)
+            len == -1L -> throw IllegalStateException("The connector stopped")
             len < 0 -> throw IllegalStateException("the connector's answer did not fit")
             else -> String(buffer.asSlice(0, len).toArray(JAVA_BYTE))
         }

@@ -26,8 +26,8 @@ pub struct Instance {
     pub input: Option<serde_json::Value>,
 }
 
-/// Whether this is a managed instance, as far as the API said. The API sends `Self` after `Welcome` and before the
-/// session's first `Bundles`: only that `Bundles` without a `Self` before it says the instance is not managed.
+/// Whether this is a managed instance, as far as the API said. The API sends `Self` after each `Welcome` and before
+/// the `Bundles` that follow it: only those `Bundles` without a `Self` before them say the instance is not managed.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
 #[serde(tag = "_tag")]
 pub enum Management {
@@ -39,7 +39,7 @@ pub enum Management {
     Managed(Instance),
 }
 
-/// What one session of the control channel heard so far, for [`Management`].
+/// What the control channel heard since its last `Welcome`, for [`Management`].
 #[derive(Debug, Default)]
 struct Heard {
     welcomed: bool,
@@ -212,7 +212,7 @@ fn heard(shared: &Shared, session: &mut Heard, message: FromRegistry) {
         }
         FromRegistry::Joined { network } => info!(network = %*network, "claimed into network"),
         FromRegistry::Bundles { bundles } => {
-            // The session's first bundles after its Welcome, with no Self before them: not a managed instance.
+            // The first bundles after a Welcome, with no Self before them: not a managed instance.
             if session.welcomed && !session.told && !session.offered {
                 *shared.managed.write().expect("managed lock") = Management::NotManaged;
             }
@@ -236,7 +236,11 @@ fn heard(shared: &Shared, session: &mut Heard, message: FromRegistry) {
         }
         FromRegistry::Welcome { network, labels } => {
             info!(network = %*network, "in network");
-            session.welcomed = true;
+            // Each Welcome starts over: the API sends Self after it, before the next Bundles, if the instance is managed.
+            *session = Heard {
+                welcomed: true,
+                ..Heard::default()
+            };
             // What the API said of this instance in another network says nothing about it in this one.
             if shared.network.read().expect("network lock").as_deref() != Some(network.as_str()) {
                 *shared.managed.write().expect("managed lock") = Management::Unknown;
