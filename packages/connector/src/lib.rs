@@ -275,8 +275,12 @@ impl Shared {
 /// How many of the bundles' requests to the API may be in flight at once ([`Connector::api_request`]).
 pub const MAX_PROXIED_IN_FLIGHT: usize = 16;
 
-/// A bundle's request to the API on its way ([`Connector::api_request`]): the API's status and body.
-pub type Asking = directory::BoxFuture<'static, Result<(u16, Vec<u8>)>>;
+/// How many of those may be long-polls (`wait`), which the API holds for up to 25 s: the rest stay for other requests.
+pub const MAX_PROXIED_LONG_POLLS: usize = 8;
+
+/// A bundle's request to the API on its way ([`Connector::api_request`]): the API's answer. Dropping it ends the
+/// request and frees its place.
+pub type Asking = directory::BoxFuture<'static, Result<api::Answer>>;
 
 /// A running connector.
 pub struct Connector {
@@ -292,6 +296,8 @@ pub struct Connector {
     tasks: Mutex<Vec<tokio::task::AbortHandle>>,
     /// Bundles' requests to the API in flight ([`Connector::api_request`]), at most [`MAX_PROXIED_IN_FLIGHT`].
     proxied: Arc<tokio::sync::Semaphore>,
+    /// Those of them that are long-polls, at most [`MAX_PROXIED_LONG_POLLS`], shared by every bundle of the server.
+    long_polls: Arc<tokio::sync::Semaphore>,
 }
 
 impl Connector {
@@ -382,6 +388,7 @@ impl Connector {
             about: (config.labels.clone(), config.platform.clone(), config.version.clone()),
             tasks: Mutex::new(tasks),
             proxied: Arc::new(tokio::sync::Semaphore::new(MAX_PROXIED_IN_FLIGHT)),
+            long_polls: Arc::new(tokio::sync::Semaphore::new(MAX_PROXIED_LONG_POLLS)),
         };
         for (name, selector) in &config.servers {
             let port = connector.forward(selector)?;
@@ -521,10 +528,19 @@ impl Connector {
             .clone()
             .try_acquire_owned()
             .map_err(|_| anyhow::anyhow!("too many requests in flight: at most {MAX_PROXIED_IN_FLIGHT} at once"))?;
+        let long_poll = match request.long_poll {
+            true => Some(
+                self.long_polls
+                    .clone()
+                    .try_acquire_owned()
+                    .map_err(|_| anyhow::anyhow!("too many long-polls in flight: at most {MAX_PROXIED_LONG_POLLS} at once"))?,
+            ),
+            false => None,
+        };
         let key = self.endpoint.secret_key().clone();
         Ok(Some(Box::pin(async move {
             let answer = request.send(&key).await;
-            drop(permit);
+            drop((permit, long_poll));
             answer
         })))
     }
@@ -827,7 +843,8 @@ mod tests {
             .api_request("GET", "/v1/networks/dev/instances?selector=game%3Dbedwars", None)
             .unwrap()
             .unwrap();
-        assert_eq!(asking.await.unwrap(), (200, b"[]".to_vec()));
+        let answer = asking.await.unwrap();
+        assert_eq!((answer.status, answer.body), (200, b"[]".to_vec()));
         let Heard::Request(head) = next(&mut hearing, Duration::from_secs(2)).await else {
             panic!("no request")
         };
@@ -919,11 +936,23 @@ mod tests {
             panic!("one more request than may be in flight went out")
         };
         assert!(format!("{refused:#}").contains("too many requests in flight"), "{refused:#}");
-        assert_eq!(asking.pop().unwrap().await.unwrap().0, 200);
+        assert_eq!(asking.pop().unwrap().await.unwrap().status, 200);
         let again = ask().unwrap().unwrap();
-        assert_eq!(again.await.unwrap().0, 200);
+        assert_eq!(again.await.unwrap().status, 200);
         drop(asking);
         assert!(ask().unwrap().is_some());
+
+        // Long-polls have half of the places, so the other requests always have some.
+        let poll = || connector.api_request("GET", "/v1/networks/dev/instances?after=1&wait=25", None);
+        let polling: Vec<Asking> = (0..MAX_PROXIED_LONG_POLLS).map(|_| poll().unwrap().unwrap()).collect();
+        let Err(refused) = poll() else {
+            panic!("one more long-poll than may be in flight went out")
+        };
+        assert!(format!("{refused:#}").contains("too many long-polls in flight"), "{refused:#}");
+        let other = ask().unwrap().unwrap();
+        drop(polling);
+        assert!(poll().unwrap().is_some());
+        drop(other);
         connector.stop().await;
         let _ = std::fs::remove_dir_all(&directory);
     }

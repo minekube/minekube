@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { Effect, Fiber } from "effect";
+import type { EnsureRequest } from "@minekube/network/Instances";
+import { Instances } from "@minekube/network/InstancesClient";
+import { Effect, Fiber, Layer, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import type { ApiAnswer, Host, JavaFuture } from "./host.ts";
 import * as Instance from "./Instance.ts";
@@ -39,11 +41,12 @@ const hostSigning = (signed: string | null | Error) => {
 };
 
 /** A future as GraalJS hands over a `CompletableFuture`, completed with `answer` (or failed) once asked. */
-const completed = (answer: { readonly status: number; readonly body: string } | Error): JavaFuture<ApiAnswer> => ({
+const completed = (answer: { readonly status: number; readonly body: string; readonly retryAfter?: number } | Error): JavaFuture<ApiAnswer> => ({
   whenComplete: (action) =>
     answer instanceof Error
       ? action(null, answer)
-      : action({ getStatus: () => answer.status, getBody: () => answer.body }, null),
+      : action({ getStatus: () => answer.status, getRetryAfter: () => answer.retryAfter ?? -1, getBody: () => answer.body }, null),
+  cancel: () => false,
 });
 
 afterEach(() => {
@@ -185,6 +188,23 @@ describe("Instance.apiRequest", () => {
       host({ apiRequest: () => completed({ status: 403, body: "Forbidden" }) });
       const answer = yield* Instance.apiRequest({ method: "DELETE", path: "/v1/networks/dev/instances/round-7" });
       expect(answer.status).toBe(403);
+      host({ apiRequest: () => completed({ status: 429, retryAfter: 3, body: "{}" }) });
+      const tooMany = yield* Instance.apiRequest({ method: "GET", path: "/v1/networks/dev/instances" });
+      expect(tooMany).toEqual({ status: 429, retryAfter: 3, body: "{}" });
+    })));
+
+  test("cancels the request in the connector when its fiber is interrupted, freeing its place", () =>
+    Effect.runPromise(Effect.gen(function* () {
+      const cancelled: Array<boolean> = [];
+      host({
+        // A long-poll the API holds: no answer comes.
+        apiRequest: () => ({ whenComplete: () => undefined, cancel: (mayInterrupt) => cancelled.push(mayInterrupt) > 0 }),
+      });
+      const polling = yield* Effect.forkChild(Instance.apiRequest({ method: "GET", path: "/v1/networks/dev/instances/round-7?after=3&wait=25" }));
+      yield* Effect.yieldNow;
+      expect(cancelled).toEqual([]);
+      yield* Fiber.interrupt(polling);
+      expect(cancelled).toEqual([false]);
     })));
 
   test("fails with ApiRefused when the connector refuses to send it", () =>
@@ -208,5 +228,97 @@ describe("Instance.apiRequest", () => {
       const lost = yield* Effect.flip(Instance.apiRequest({ method: "GET", path: "/v1/networks/dev/instances" }));
       expect(lost._tag).toBe("ApiUnreachable");
       expect(lost.message).toContain("connection refused");
+    })));
+});
+
+describe("Instance.define", () => {
+  const Bedwars = Instance.define("bedwars", {
+    input: Schema.Struct({ map: Schema.Literals(["castle", "desert"]), teams: Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: 8 })) }),
+    spec: { platform: "minestom", version: "2026.12.05a-26.2", resources: { memoryMiB: 1024 }, startWithin: 60 },
+    labels: { game: "bedwars" },
+  });
+
+  /** Instances that answer every ensure with a record of what they were asked, and record the requests. */
+  const instances = () => {
+    const asked: Array<readonly [string, EnsureRequest]> = [];
+    const layer = Layer.succeed(Instances, Instances.of({
+      ensure: (name, request) =>
+        Effect.sync(() => {
+          asked.push([name, request]);
+          return {
+            _tag: "Managed" as const,
+            name,
+            generation: 1,
+            resourceVersion: 1,
+            revision: 1,
+            spec: request.spec,
+            labels: request.labels ?? {},
+            desired: request.initially ?? "Running",
+            wake: request.wake ?? "onRoute",
+            phase: "Pending" as const,
+          };
+        }),
+      get: () => Effect.die("unused"),
+      list: () => Effect.die("unused"),
+      set: () => Effect.die("unused"),
+      delete: () => Effect.die("unused"),
+      watch: () => Stream.die("unused"),
+      ready: () => Effect.die("unused"),
+    }));
+    return { asked, layer };
+  };
+
+  test("ensures an instance of the kind with its input encoded, its default spec and labels, and the overrides", () => {
+    const { asked, layer } = instances();
+    return Effect.runPromise(Effect.gen(function* () {
+      const created = yield* Bedwars.ensure("bedwars-1", { map: "castle", teams: 4 });
+      expect(created.spec.definition).toBe("bedwars");
+      yield* Bedwars.ensure("bedwars-2", { map: "desert", teams: 2 }, { spec: { resources: { memoryMiB: 2048 } }, labels: { mode: "duo" }, initially: "Stopped" });
+      expect(asked).toEqual([
+        ["bedwars-1", {
+          spec: { platform: "minestom", version: "2026.12.05a-26.2", resources: { memoryMiB: 1024 }, startWithin: 60, definition: "bedwars", input: { map: "castle", teams: 4 } },
+          labels: { game: "bedwars" },
+        }],
+        ["bedwars-2", {
+          spec: { platform: "minestom", version: "2026.12.05a-26.2", resources: { memoryMiB: 2048 }, startWithin: 60, definition: "bedwars", input: { map: "desert", teams: 2 } },
+          labels: { game: "bedwars", mode: "duo" },
+          initially: "Stopped",
+        }],
+      ]);
+    }).pipe(Effect.provide(layer)));
+  });
+
+  test("refuses an input its schema does not take, before anything is sent", () => {
+    const { asked, layer } = instances();
+    return Effect.runPromise(Effect.gen(function* () {
+      // The type allows any number of teams; the schema allows 2 to 8.
+      const failure = yield* Effect.flip(Bedwars.ensure("bedwars-1", { map: "castle", teams: 12 }));
+      expect(failure._tag).toBe("InvalidInput");
+      expect(failure.message).toContain("The input of bedwars does not fit its schema");
+      expect(asked).toEqual([]);
+    }).pipe(Effect.provide(layer)));
+  });
+
+  test("decodes the input its instance was ensured with, in the instance's bundle", () =>
+    Effect.runPromise(Effect.gen(function* () {
+      host({ instanceSelf: () => '{"_tag":"Managed","name":"bedwars-1","generation":1,"definition":"bedwars","input":{"map":"castle","teams":4}}' });
+      const input = yield* Bedwars.input;
+      expect(input).toEqual({ map: "castle", teams: 4 });
+
+      host({ instanceSelf: () => '{"_tag":"Managed","name":"skywars-1","generation":1,"definition":"skywars","input":{}}' });
+      const other = yield* Effect.flip(Bedwars.input);
+      expect([other._tag, other.message]).toEqual(["WrongDefinition", "This instance is a skywars, not a bedwars"]);
+
+      host({ instanceSelf: () => '{"_tag":"Managed","name":"lobby","generation":1}' });
+      const none = yield* Effect.flip(Bedwars.input);
+      expect(none.message).toBe("This instance is of no kind, not a bedwars");
+
+      host({ instanceSelf: () => '{"_tag":"Managed","name":"bedwars-1","generation":1,"definition":"bedwars","input":{"map":"jungle","teams":4}}' });
+      const invalid = yield* Effect.flip(Bedwars.input);
+      expect(invalid._tag).toBe("InvalidInput");
+
+      host({ instanceSelf: () => '{"_tag":"NotManaged"}' });
+      const joined = yield* Effect.flip(Bedwars.input);
+      expect(joined._tag).toBe("NotManaged");
     })));
 });

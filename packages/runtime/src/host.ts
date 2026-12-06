@@ -41,15 +41,18 @@ export interface Host {
   apiRequest(method: string, path: string, body: string | null): JavaFuture<ApiAnswer> | null;
 }
 
-/** `com.minekube.runtime.ApiAnswer`: the API's status and body. */
+/** `com.minekube.runtime.ApiAnswer`: the API's status, `Retry-After` in seconds (-1 without one) and body. */
 export interface ApiAnswer {
   getStatus(): number;
+  getRetryAfter(): number;
   getBody(): string;
 }
 
 /** A `java.util.concurrent.CompletableFuture` as GraalJS hands it over: `whenComplete` runs on the bundle thread. */
 export interface JavaFuture<A> {
   whenComplete(action: (value: A | null, failure: unknown) => void): unknown;
+  /** Gives up on the value: for `apiRequest`, ends the request in the connector and frees its place. */
+  cancel(mayInterruptIfRunning: boolean): boolean;
 }
 
 declare global {

@@ -1,4 +1,5 @@
 /// <reference types="@minekube/minestom-types" />
+import type { Connector } from "@minekube/network/Connector";
 import { Bundle, Mount } from "@minekube/runtime";
 import { Context, Effect, type Scope } from "effect";
 import { dual } from "effect/Function";
@@ -174,7 +175,8 @@ export const mount: {
 
 /**
  * Defines a game from an Effect program, run once per revision on the runtime's thread. Everything it acquires in its
- * Scope (listeners, commands, instances it registers, fibers, Layers) is released when the revision stops.
+ * Scope (listeners, commands, instances it registers, fibers, Layers) is released when the revision stops. It has the
+ * server's `Connector`, for `Instances.layerSelf`.
  */
-export const make = <E>(program: Effect.Effect<unknown, E, MinestomServer | Scope.Scope>): Bundle.Bundle =>
+export const make = <E>(program: Effect.Effect<unknown, E, MinestomServer | Connector | Scope.Scope>): Bundle.Bundle =>
   Bundle.make((host: MinestomHost) => Context.make(MinestomServer, MinestomServer.of({ host, process: host.getProcess() })), program);

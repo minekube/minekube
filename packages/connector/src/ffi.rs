@@ -8,9 +8,11 @@
 //! `error_capacity`), cut between characters to fit, and signalled by the return value.
 
 use std::{
+    collections::HashMap,
     ffi::c_void,
+    future::Future,
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::Arc,
+    sync::{Arc, Mutex, PoisonError},
 };
 
 use connect_wire::preamble::Preamble;
@@ -30,9 +32,10 @@ pub type OnWritable = extern "C" fn(u64);
 pub type OnClosed = extern "C" fn(u64, *const u8, usize);
 /// `on_log(level, message, len)`: a log line; level 1 error, 2 warn, 3 info, 4 debug, 5 trace.
 pub type OnLog = extern "C" fn(i32, *const u8, usize);
-/// `on_answer(request, status, body, len)`: the API's answer to `mk_api`'s `request`; status 0 when none came, with the
-/// reason as the body.
-pub type OnAnswer = extern "C" fn(u64, i32, *const u8, usize);
+/// `on_answer(request, status, retry_after, body, len)`: the API's answer to `mk_api`'s `request`, with its
+/// `Retry-After` in seconds or -1; status 0 when none came, with the reason as the body. Never for a request
+/// `mk_api_cancel` ended.
+pub type OnAnswer = extern "C" fn(u64, i32, i32, *const u8, usize);
 
 struct Callbacks {
     session: OnSession,
@@ -68,6 +71,44 @@ impl Events for Callbacks {
 pub struct Handle {
     runtime: tokio::runtime::Runtime,
     connector: Connector,
+    asking: InFlight,
+}
+
+/// The bundles' requests on their way, by the number the JVM gave each, so `mk_api_cancel` can end one.
+#[derive(Clone, Default)]
+struct InFlight(Arc<Mutex<HashMap<u64, tokio::task::AbortHandle>>>);
+
+impl InFlight {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<u64, tokio::task::AbortHandle>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Runs `asking` on `runtime` as `request`, then `answer` with what it gave, unless it was cancelled first.
+    fn spawn<T: Send + 'static>(
+        &self,
+        runtime: &tokio::runtime::Handle,
+        request: u64,
+        asking: impl Future<Output = T> + Send + 'static,
+        answer: impl FnOnce(T) + Send + 'static,
+    ) {
+        // Held until the task is in the map, so the task cannot finish before it is there.
+        let mut tasks = self.lock();
+        let registry = self.clone();
+        let task = runtime.spawn(async move {
+            let answered = asking.await;
+            // Gone from the map: cancelled meanwhile, and its answer is no one's.
+            if registry.lock().remove(&request).is_some() {
+                answer(answered);
+            }
+        });
+        tasks.insert(request, task.abort_handle());
+    }
+
+    /// Ends `request` and frees its place: dropping it drops its permits. False when it is no longer on its way.
+    fn cancel(&self, request: u64) -> bool {
+        let task = self.lock().remove(&request);
+        task.map(|task| task.abort()).is_some()
+    }
 }
 
 /// Sends log lines to the platform's logger.
@@ -185,7 +226,11 @@ pub unsafe extern "C" fn mk_start(
             closed: on_closed,
         });
         let connector = runtime.block_on(Connector::start(config, events)).map_err(|error| format!("{error:#}"))?;
-        Ok(Box::into_raw(Box::new(Handle { runtime, connector })) as *mut c_void)
+        Ok(Box::into_raw(Box::new(Handle {
+            runtime,
+            connector,
+            asking: InFlight::default(),
+        })) as *mut c_void)
     });
     started.unwrap_or_else(|message| {
         report(message, error, error_capacity);
@@ -416,13 +461,17 @@ pub unsafe extern "C" fn mk_api(
         let Some(sending) = handle.connector.api_request(method, target, body).map_err(|failure| format!("{failure:#}"))? else {
             return Ok(false);
         };
-        handle.runtime.spawn(async move {
-            let (status, body) = match sending.await {
-                Ok((status, body)) => (i32::from(status), body),
-                Err(failure) => (0, format!("{failure:#}").into_bytes()),
+        handle.asking.spawn(handle.runtime.handle(), request, sending, move |answered| {
+            let (status, retry_after, body) = match answered {
+                Ok(answer) => (
+                    i32::from(answer.status),
+                    answer.retry_after.and_then(|seconds| i32::try_from(seconds).ok()).unwrap_or(-1),
+                    answer.body,
+                ),
+                Err(failure) => (0, -1, format!("{failure:#}").into_bytes()),
             };
             // A panic here would only end this task; the JVM's side catches its own.
-            on_answer(request, status, body.as_ptr(), body.len());
+            on_answer(request, status, retry_after, body.as_ptr(), body.len());
         });
         Ok(true)
     });
@@ -436,6 +485,21 @@ pub unsafe extern "C" fn mk_api(
     }
 }
 
+/// Ends a bundle's request `mk_api` sent as `request`, whose answer no one waits for any more: its place among the
+/// requests in flight is free at once, and `on_answer` never comes for it. Returns 0 when it ended it, -2 when it was
+/// no longer on its way, -1 once the connector stopped.
+///
+/// # Safety
+/// `handle` must come from `mk_start` and not be stopped concurrently.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mk_api_cancel(handle: *mut c_void, request: u64) -> i32 {
+    guarded(-1, || match unsafe { self::handle(handle) } {
+        None => -1,
+        Some(handle) if handle.asking.cancel(request) => 0,
+        Some(_) => -2,
+    })
+}
+
 /// Stops the connector and frees the handle. Sessions end.
 ///
 /// # Safety
@@ -446,7 +510,7 @@ pub unsafe extern "C" fn mk_stop(handle: *mut c_void) {
         if handle.is_null() {
             return;
         }
-        let Handle { runtime, connector } = *unsafe { Box::from_raw(handle as *mut Handle) };
+        let Handle { runtime, connector, .. } = *unsafe { Box::from_raw(handle as *mut Handle) };
         runtime.block_on(async {
             let _ = tokio::time::timeout(std::time::Duration::from_secs(3), connector.stop()).await;
         });
@@ -493,7 +557,46 @@ pub unsafe extern "C" fn mk_report(handle: *mut c_void, ready: i32, players: i32
 
 #[cfg(test)]
 mod tests {
-    use super::report;
+    use std::{sync::Arc, time::Duration};
+
+    use super::{InFlight, report};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_cancelled_request_frees_its_place_and_is_never_answered() {
+        let places = Arc::new(tokio::sync::Semaphore::new(1));
+        let in_flight = InFlight::default();
+        let (answered, mut answers) = tokio::sync::mpsc::unbounded_channel();
+        // A request that holds its place until the API answers, which it never does.
+        let permit = places.clone().try_acquire_owned().unwrap();
+        let waiting = {
+            let answered = answered.clone();
+            move |_: ()| answered.send("hanging").unwrap()
+        };
+        in_flight.spawn(
+            &tokio::runtime::Handle::current(),
+            1,
+            async move {
+                let _held = permit;
+                std::future::pending::<()>().await
+            },
+            waiting,
+        );
+        assert_eq!(places.available_permits(), 0);
+        assert!(in_flight.cancel(1));
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while places.available_permits() == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the cancelled request kept its place");
+        assert!(!in_flight.cancel(1), "it is no longer on its way");
+        // One that is answered is answered once, and is then no longer on its way.
+        in_flight.spawn(&tokio::runtime::Handle::current(), 2, async {}, move |()| answered.send("answered").unwrap());
+        assert_eq!(answers.recv().await, Some("answered"));
+        assert!(!in_flight.cancel(2));
+        assert!(answers.try_recv().is_err(), "the cancelled request was answered");
+    }
 
     fn reported(text: &str, capacity: usize) -> Vec<u8> {
         let mut buffer = vec![0xff; capacity];

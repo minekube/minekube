@@ -84,5 +84,5 @@ object Instance {
     }
 }
 
-/** The API's answer to a bundle's request: its status and body. */
-class ApiAnswer(val status: Int, val body: String)
+/** The API's answer to a bundle's request: its status, its `Retry-After` in seconds (-1 without one) and its body. */
+class ApiAnswer(val status: Int, val retryAfter: Int, val body: String)

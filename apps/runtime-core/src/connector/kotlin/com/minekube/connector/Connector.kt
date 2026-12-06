@@ -77,12 +77,16 @@ class Connector private constructor(
 
     /**
      * A bundle's request to the API, signed by the connector; null while the instance belongs to no network or the
-     * connector stopped. Throws with the connector's reason for a request a bundle may not make.
+     * connector stopped. Throws with the connector's reason for a request a bundle may not make. Cancelling the future
+     * (a bundle that no longer waits, its fiber interrupted) ends the request in the connector and frees its place.
      */
     fun api(method: String, path: String, body: String?): CompletableFuture<ApiAnswer>? {
         val request = requests.incrementAndGet()
         val answer = CompletableFuture<ApiAnswer>()
         answers[request] = answer
+        answer.whenComplete { _, _ ->
+            if (answer.isCancelled && answers.remove(request) != null) native(Unit) { lib.cancel(it, request) }
+        }
         val sent = try {
             native(false) { lib.api(it, request, method, path, body) }
         } catch (failure: RuntimeException) {
@@ -339,16 +343,16 @@ class Connector private constructor(
             }
         }
 
-        /** The API's answer to a bundle's request; status 0 when none came, with the reason as the body. */
+        /** The API's answer to a bundle's request, with its `Retry-After` or -1; status 0 when none came, the reason as the body. */
         @JvmStatic
-        fun onAnswer(request: Long, status: Int, body: MemorySegment, len: Long) {
+        fun onAnswer(request: Long, status: Int, retryAfter: Int, body: MemorySegment, len: Long) {
             try {
                 val answer = current?.answers?.remove(request) ?: return
                 val text = String(body.reinterpret(len).toArray(JAVA_BYTE))
                 if (status == 0) {
                     answer.completeExceptionally(IllegalStateException(text))
                 } else {
-                    answer.complete(ApiAnswer(status, text))
+                    answer.complete(ApiAnswer(status, retryAfter, text))
                 }
             } catch (failure: Throwable) {
                 logger.log(Level.WARNING, "Passing the API's answer failed", failure)

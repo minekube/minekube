@@ -229,6 +229,7 @@
       "name": "@minekube/minestom",
       "version": "0.1.0",
       "dependencies": {
+        "@minekube/network": "workspace:*",
         "@minekube/runtime": "workspace:*",
         "effect": "catalog:",
       },
@@ -260,6 +261,7 @@
       "name": "@minekube/paper",
       "version": "0.1.0",
       "dependencies": {
+        "@minekube/network": "workspace:*",
         "@minekube/runtime": "workspace:*",
         "effect": "catalog:",
       },

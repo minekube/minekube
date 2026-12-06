@@ -36,8 +36,9 @@ internal class Native private constructor(symbols: SymbolLookup) {
     private val self = downcall(symbols, "mk_self", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG))
     private val network = downcall(symbols, "mk_network", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG))
     private val api = downcall(symbols, "mk_api", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG))
+    private val cancel = downcall(symbols, "mk_api_cancel", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG))
     // One stub for every answer, made once: each answer names its request.
-    private val onAnswer = upcall("onAnswer", FunctionDescriptor.ofVoid(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG))
+    private val onAnswer = upcall("onAnswer", FunctionDescriptor.ofVoid(JAVA_LONG, JAVA_INT, JAVA_INT, ADDRESS, JAVA_LONG))
 
     /** Starts the connector with `config` (JSON), its paths relative to `directory`; fails with the connector's message. */
     fun start(config: String, directory: Path, platform: String, version: String): MemorySegment = Arena.ofConfined().use { arena ->
@@ -125,6 +126,11 @@ internal class Native private constructor(symbols: SymbolLookup) {
             len < 0 -> throw IllegalStateException("the connector's answer did not fit")
             else -> String(buffer.asSlice(0, len).toArray(JAVA_BYTE))
         }
+    }
+
+    /** Ends a bundle's request [api] sent as `request`, whose answer no one waits for: its place is free, no answer comes. */
+    fun cancel(handle: MemorySegment, request: Long) {
+        cancel.invokeExact(handle, request) as Int
     }
 
     /** The network the instance is in now, which its bundles' tokens and API requests are for; null while it is in none. */

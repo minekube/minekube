@@ -4,19 +4,15 @@
  * which network calls, with no secret in the bundle. It signs the bundle's requests for its network's instances in
  * the Minekube API too, and knows which managed instance the server is.
  */
-import { NetworkName } from "@minekube/network/Registry";
+import { ApiRefused, type ApiRequest, type ApiResponse, ApiUnreachable, Connector, NoNetwork } from "@minekube/network/Connector";
+import type { Conflict, Desired, Managed, NoHost, OverQuota, Spec, Unsupported, Wake } from "@minekube/network/Instances";
+import { type ApiError, Instances } from "@minekube/network/InstancesClient";
+import type { Labels } from "@minekube/network/LabelSelector";
+import type { NetworkName } from "@minekube/network/Registry";
 import { Clock, Duration, Effect, Schema, String } from "effect";
-import { currentHost } from "./host.ts";
+import { type ApiAnswer, currentHost } from "./host.ts";
 
-/**
- * The server belongs to no network: it runs no connector (no `connector.json`, a client, Java older than 22), its
- * instance waits to be claimed, or its connector reads a file instead of a Minekube API, so no issuer lists its key.
- */
-export class NoNetwork extends Schema.TaggedError<NoNetwork, { readonly brand: unique symbol }>()("NoNetwork", {}) {
-  override get message() {
-    return "This server belongs to no network: start it with a connector and claim it, or admit it to one";
-  }
-}
+export { ApiRefused, type ApiRequest, type ApiResponse, ApiUnreachable, NoNetwork };
 
 /**
  * The connector gave no token: the audience is blank, names the Minekube API itself or is `minekube`, or signing failed. `reason` is the
@@ -124,8 +120,6 @@ export const self: Effect.Effect<Self, NotManaged | SelfUnknown> = Effect.gen(fu
   }
 });
 
-const decodeNetwork = Schema.decodeUnknownEffect(NetworkName);
-
 /**
  * The network this server is in now, as its connector knows it: the one its tokens are issued by and its
  * `apiRequest`s go to. Fails with `NoNetwork` while it is in none. Asks the connector each time, since a server that
@@ -137,39 +131,16 @@ const decodeNetwork = Schema.decodeUnknownEffect(NetworkName);
  * ```
  */
 export const network: Effect.Effect<typeof NetworkName.Type, NoNetwork> = Effect.suspend(() => {
+  // The network the API welcomed the connector into, by its name.
   const name = currentHost().instanceNetwork();
-  // The connector names the network the API welcomed it into, a NetworkName: anything else is a defect.
-  return name === null ? Effect.fail(NoNetwork.make({})) : Effect.orDie(decodeNetwork(name));
+  return name === null ? Effect.fail(NoNetwork.make({})) : Effect.succeed(name);
 });
 
-/** The connector refused a request before sending it: a bundle may ask only for its own network's instances. */
-export class ApiRefused extends Schema.TaggedError<ApiRefused, { readonly brand: unique symbol }>()("ApiRefused", { reason: Schema.String }) {
-  override get message() {
-    return `The connector refused the request: ${this.reason}`;
-  }
-}
-
-/** The request went out, but no answer came: the API was unreachable or too slow, or the connector stopped. */
-export class ApiUnreachable extends Schema.TaggedError<ApiUnreachable, { readonly brand: unique symbol }>()("ApiUnreachable", { reason: Schema.String }) {
-  override get message() {
-    return `No answer from the Minekube API: ${this.reason}`;
-  }
-}
-
-/** A request to the instances of this server's own network in the Minekube API. */
-export interface ApiRequest {
-  readonly method: "GET" | "PUT" | "PATCH" | "DELETE";
-  /** The path with its query, `/v1/networks/<this network>/instances[/<name or id>][?…]`. */
-  readonly path: string;
-  /** JSON, for `PUT` and `PATCH`. */
-  readonly body?: string;
-}
-
-/** The API's answer, whatever its status: what the status means is the caller's to read. */
-export interface ApiResponse {
-  readonly status: number;
-  readonly body: string;
-}
+/** What the runtime's answer says, as a bundle reads it. */
+const response = (answer: ApiAnswer): ApiResponse => {
+  const retryAfter = answer.getRetryAfter();
+  return { status: answer.getStatus(), ...(retryAfter >= 0 ? { retryAfter } : {}), body: answer.getBody() };
+};
 
 /**
  * Asks the Minekube API for this server's own network's instances, as the server: the connector signs the request
@@ -177,13 +148,15 @@ export interface ApiResponse {
  * thread, whatever its status.
  *
  * What the connector sends, and nothing else (anything else fails with `ApiRefused`, unsent):
- * - `GET /v1/networks/<this network>/instances`, with the query key `selector`;
- * - `GET /v1/networks/<this network>/instances/<name or id>`, with `after` and `wait` (a long-poll of up to 25 s);
+ * - `GET /v1/networks/<this network>/instances`, with the query keys `selector`, `after` and `wait`;
+ * - `GET /v1/networks/<this network>/instances/<name or id>`, with `after` and `wait`;
  * - `PUT` and `PATCH` there with a JSON `body` of at most 256 KiB, and `DELETE` there with `ifGeneration`.
  *
- * A server has at most 16 requests in flight, shared by all its bundles: one more fails at once with `ApiRefused`
- * ("too many requests in flight"), so wait for an answer before asking again. An answer is at most 8 MiB. Fails with
- * `NoNetwork` on a server in no network, and with `ApiUnreachable` when no answer came.
+ * `wait` makes a long-poll of at most 25 s. A server has at most 16 requests in flight, shared by all its bundles, and
+ * at most 8 of them long-polls: one more fails at once with `ApiRefused` ("too many requests in flight", "too many
+ * long-polls in flight"), so wait for an answer before asking again. Interrupting the request ends it in the connector
+ * and frees its place. An answer is at most 8 MiB, with `retryAfter` when the API named one. Fails with `NoNetwork`
+ * on a server in no network, and with `ApiUnreachable` when no answer came.
  *
  * ```ts
  * const { status, body } = yield* Instance.apiRequest({ method: "GET", path: "/v1/networks/my-network/instances" });
@@ -203,8 +176,122 @@ export const apiRequest = (request: ApiRequest): Effect.Effect<ApiResponse, NoNe
             resume(
               answer === null
                 ? Effect.fail(ApiUnreachable.make({ reason: failure instanceof Error ? failure.message : globalThis.String(failure) }))
-                : Effect.succeed({ status: answer.getStatus(), body: answer.getBody() }),
+                : Effect.succeed(response(answer)),
             ));
+          // An interrupted fiber no longer waits: the connector ends the request and frees its place.
+          return Effect.sync(() => void future.cancel(false));
         })
     ),
   );
+
+/**
+ * This server's connector as `Instances.layerSelf` reaches it: `network` and `apiRequest`. Every bundle has it
+ * (`Paper.make`, `Minestom.make`).
+ */
+export const connector = Connector.of({ network, request: apiRequest });
+
+/** An input that does not fit its kind's schema: in `ensure`, before anything is sent; in `input`, as the instance got it. */
+export class InvalidInput extends Schema.TaggedError<InvalidInput, { readonly brand: unique symbol }>()("InvalidInput", {
+  definition: Schema.String,
+  reason: Schema.String,
+}) {
+  override get message() {
+    return `The input of ${this.definition} does not fit its schema: ${this.reason}`;
+  }
+}
+
+/** The instance was ensured as another kind, or as none, than the one whose input is asked for. */
+export class WrongDefinition extends Schema.TaggedError<WrongDefinition, { readonly brand: unique symbol }>()("WrongDefinition", {
+  expected: Schema.String,
+  actual: Schema.optionalKey(Schema.String),
+}) {
+  override get message() {
+    return `This instance is ${this.actual === undefined ? "of no kind" : `a ${this.actual}`}, not a ${this.expected}`;
+  }
+}
+
+/** A kind's spec: everything but its kind and input, which `define` sets. */
+export type KindSpec = Omit<Spec, "definition" | "input">;
+
+/** What `ensure` of a kind changes for one instance: its spec, labels, and whether it starts and wakes. */
+export interface KindOverrides {
+  readonly spec?: Partial<KindSpec>;
+  readonly labels?: Labels;
+  readonly initially?: Desired;
+  readonly wake?: Wake;
+}
+
+/** A kind of instance as `define` makes it. */
+export interface Kind<D extends string, A> {
+  /** The kind's name, which the spec of each of its instances carries (`spec.definition`). */
+  readonly definition: D;
+  /**
+   * Ensures the managed instance `name` of this kind with `input`, checked by the kind's schema before anything is
+   * sent: its default spec and labels, with `overrides` over them. Runs from the start unless `initially` says
+   * otherwise.
+   */
+  readonly ensure: (
+    name: string,
+    input: A,
+    overrides?: KindOverrides,
+  ) => Effect.Effect<Managed, InvalidInput | Conflict | NoHost | OverQuota | Unsupported | ApiError, Instances>;
+  /**
+   * In the instance's own bundle: the input it was ensured with, decoded by the kind's schema. Fails with
+   * `NotManaged` on a server that is no managed instance, `WrongDefinition` on one of another kind, and `InvalidInput`
+   * for an input the schema refuses.
+   */
+  readonly input: Effect.Effect<A, NotManaged | SelfUnknown | WrongDefinition | InvalidInput>;
+}
+
+/**
+ * A kind of instance as code, shared by the bundles that ensure its instances and the bundle that runs on them: its
+ * name, the schema of its input, and the default spec and labels of its instances. The labels pick the bundles its
+ * instances run (a deployment's selector), and the input reaches only the instance itself, over its control channel.
+ *
+ * ```ts
+ * export const Bedwars = Instance.define("bedwars", {
+ *   input: Schema.Struct({ map: Schema.Literals(["castle", "desert"]) }),
+ *   spec: { platform: "minestom", version: "2026.12.05a-26.2", resources: { memoryMiB: 1024 }, startWithin: 60 },
+ *   labels: { game: "bedwars" },
+ * });
+ *
+ * // In the lobby: a round.
+ * yield* Bedwars.ensure("bedwars-7f3a", { map: "castle" });
+ * // In the bedwars bundle, on that round's server.
+ * const { map } = yield* Bedwars.input;
+ * ```
+ */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- a kind is made from its name and options; there is no subject to pipe.
+export const define = <const D extends string, A, I extends Schema.Json>(
+  definition: D,
+  options: {
+    readonly input: Schema.Codec<A, I>;
+    readonly spec: KindSpec;
+    readonly labels?: Labels;
+  },
+): Kind<D, A> => {
+  const invalid = (error: Schema.SchemaError) => InvalidInput.make({ definition, reason: error.message });
+  const encode = Schema.encodeEffect(options.input);
+  const decode = Schema.decodeUnknownEffect(options.input);
+  return {
+    definition,
+    ensure: (name, input, overrides) =>
+      Effect.gen(function* () {
+        const encoded = yield* Effect.mapError(encode(input), invalid);
+        const instances = yield* Instances;
+        return yield* instances.ensure(name, {
+          spec: { ...options.spec, ...overrides?.spec, definition, input: encoded },
+          labels: { ...options.labels, ...overrides?.labels },
+          ...(overrides?.initially === undefined ? {} : { initially: overrides.initially }),
+          ...(overrides?.wake === undefined ? {} : { wake: overrides.wake }),
+        });
+      }),
+    input: Effect.gen(function* () {
+      const instance = yield* self;
+      if (instance.definition !== definition) {
+        return yield* WrongDefinition.make({ expected: definition, ...(instance.definition === undefined ? {} : { actual: instance.definition }) });
+      }
+      return yield* Effect.mapError(decode(instance.input), invalid);
+    }),
+  };
+};

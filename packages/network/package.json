@@ -5,9 +5,12 @@
   "private": true,
   "description": "A Minekube network as the registry has it: names, instances, members, routes and deployments, the Minekube API (its HttpApi), and label selectors. Read by the mk CLI, the Vite plugin, the API, the hub and the infrastructure.",
   "type": "module",
+  "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
+    "./Connector": "./src/Connector.ts",
     "./Instances": "./src/Instances.ts",
+    "./InstancesClient": "./src/InstancesClient.ts",
     "./LabelSelector": "./src/LabelSelector.ts",
     "./Registry": "./src/Registry.ts",
     "./MinekubeApi": "./src/MinekubeApi.ts"

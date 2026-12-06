@@ -86,22 +86,28 @@ const mountPaths = Schema.makeFilter((volumes: { readonly [path: string]: unknow
 
 /** What a managed instance runs. A different spec is a new generation: its host replaces the instance. */
 export const Spec = Schema.Struct({
-  platform: InstancePlatform,
-  version: PlatformVersion,
+  platform: InstancePlatform.annotate({ description: "The server it runs: paper or minestom." }),
+  version: PlatformVersion.annotate({ description: "The platform's version, as an image of it is named: 26.3 for Paper, 2026.12.05a-26.2 for Minestom." }),
   resources: Schema.Struct({
-    memoryMiB: Schema.Int.check(Schema.isBetween({ minimum: 256, maximum: 65_536 })),
-    cpuMilli: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 64_000 }))),
+    memoryMiB: Schema.Int.check(Schema.isBetween({ minimum: 256, maximum: 65_536 })).annotate({ description: "Memory in MiB, 256 to 65536: the server's limit, and what counts against the network's grant." }),
+    cpuMilli: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 64_000 })).annotate({ description: "CPU in thousandths of a core, 1 to 64000." })),
   }),
   /** A host-defined class (like a StorageClass), which the host announces in its `Capabilities`. */
-  class: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(63))),
+  class: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(63)).annotate({ description: "A class of the host's, like a storage class: one the network's host offers." })),
   /** Mount path to volume, e.g. `{ "/data": { name: "main", sizeMiB: 5120 } }`; at most `maxVolumes`. */
-  volumes: Schema.optionalKey(Schema.Record(Schema.String, Volume).check(Schema.isMaxProperties(maxVolumes), mountPaths)),
+  volumes: Schema.optionalKey(
+    Schema.Record(Schema.String, Volume).check(Schema.isMaxProperties(maxVolumes), mountPaths).annotate({
+      description: `Named volumes by mount path, at ${volumeRoot} or under it, at most ${maxVolumes}: they keep the world across stops and new specs.`,
+    }),
+  ),
   /** The `Instance.define` kind, so a bundle refuses input meant for another kind. */
-  definition: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128))),
+  definition: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)).annotate({ description: "The kind it is (Instance.define), so a bundle of another kind refuses its input." })),
   /** Encoded by the kind's schema. Sent to the instance over its control channel only, never to its host. */
-  input: Schema.optionalKey(Input),
+  input: Schema.optionalKey(Input.annotate({ description: `The kind's input as JSON, at most ${maxInputBytes} bytes: only the instance itself gets it.` })),
   /** Seconds from (re)start until Ready, else Failed with `NeverJoined`. Default `defaultStartWithin`. */
-  startWithin: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 10, maximum: 3600 }))),
+  startWithin: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 10, maximum: 3600 })).annotate({ description: "Seconds from a start until it is Ready, 10 to 3600, else it failed (NeverJoined). Default 300." }),
+  ),
 }).annotate({ identifier: "Spec" });
 export type Spec = typeof Spec.Type;
 
@@ -163,11 +169,13 @@ export type InstanceList = typeof InstanceList.Type;
 export const EnsureRequest = Schema.Struct({
   spec: Spec,
   /** Only when it creates; `set` changes them. None of the registry's but `minekube.com/entry`. */
-  labels: Schema.optionalKey(GrantableLabels),
+  labels: Schema.optionalKey(GrantableLabels.annotate({
+    description: "Its labels, which pick the bundles it runs (a deployment's selector); minekube.com/entry=true makes it an entry of the network. None other of minekube.com/.",
+  })),
   /** Only when it creates. Default Running; `mk deploy` passes Stopped for fixed instances. */
-  initially: Schema.optionalKey(Desired),
+  initially: Schema.optionalKey(Desired.annotate({ description: "Running or Stopped when it is created. Default Running." })),
   /** Only when it creates. Default `onRoute`. */
-  wake: Schema.optionalKey(Wake),
+  wake: Schema.optionalKey(Wake.annotate({ description: "onRoute: a player's login wakes it when stopped; manual: only a start does. Default onRoute." })),
 }).annotate({ identifier: "EnsureRequest" });
 export type EnsureRequest = typeof EnsureRequest.Type;
 
@@ -180,9 +188,11 @@ export const Change = Schema.Struct({
   spec: Schema.optionalKey(Spec),
   wake: Schema.optionalKey(Wake),
   /** Stop or replace even with players online. */
-  force: Schema.optionalKey(Schema.Boolean),
+  force: Schema.optionalKey(Schema.Boolean.annotate({ description: "Stop or replace it even with players on; without it that is refused (Occupied)." })),
   /** Only if the instance is still at this `revision`, else `Conflict`: status that moves meanwhile does not matter. */
-  ifRevision: Schema.optionalKey(Schema.Int),
+  ifRevision: Schema.optionalKey(Schema.Int.annotate({
+    description: "Only if the instance is still at this revision (mk instances get shows it), else Conflict: compare-and-set against a change made meanwhile.",
+  })),
 }).annotate({ identifier: "Change" });
 export type Change = typeof Change.Type;
 
@@ -266,7 +276,11 @@ export class Occupied extends Schema.TaggedError<Occupied, { readonly brand: uni
 /** Past what the network's grant allows. */
 export class OverQuota extends Schema.TaggedError<OverQuota, { readonly brand: unique symbol }>()("OverQuota", { reason: Schema.String }, { httpApiStatus: 403 }) {}
 /** The network granted no host, so nothing of it can start: an admin grants one (`PUT …/hosts/:host`). */
-export class NoHost extends Schema.TaggedError<NoHost, { readonly brand: unique symbol }>()("NoHost", { network: NetworkName, reason: Schema.String }, { httpApiStatus: 403 }) {}
+export class NoHost extends Schema.TaggedError<NoHost, { readonly brand: unique symbol }>()("NoHost", { network: NetworkName, reason: Schema.String }, { httpApiStatus: 403 }) {
+  override get message() {
+    return `${this.network} has no host for instances yet: an admin grants one (mk hosts grant --network ${this.network} <host> ...)`;
+  }
+}
 /** No host of the network serves this platform version or class. */
 export class Unsupported extends Schema.TaggedError<Unsupported, { readonly brand: unique symbol }>()("Unsupported", { reason: Schema.String }, { httpApiStatus: 422 }) {}
 

@@ -1,4 +1,5 @@
 /// <reference types="@minekube/paper-types" />
+import type { Connector } from "@minekube/network/Connector";
 import { Bundle, Mount } from "@minekube/runtime";
 import { Context, Effect, type Scope } from "effect";
 import { dual } from "effect/Function";
@@ -184,7 +185,7 @@ export const mount: {
 /**
  * Defines a game from an Effect program. The program runs once per revision, until it ends or
  * the revision stops. Everything it acquires in its Scope (listeners, fibers, Layers) is
- * released when the revision stops.
+ * released when the revision stops. It has the server's `Connector`, for `Instances.layerSelf`.
  */
-export const make = <E>(program: Effect.Effect<unknown, E, PaperServer | Scope.Scope>): Bundle.Bundle =>
+export const make = <E>(program: Effect.Effect<unknown, E, PaperServer | Connector | Scope.Scope>): Bundle.Bundle =>
   Bundle.make((host: PaperHost) => Context.make(PaperServer, PaperServer.of({ host, server: host.getServer(), plugin: host.getPlugin() })), program);

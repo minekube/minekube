@@ -238,12 +238,26 @@ pub struct Proxied {
     pub method: reqwest::Method,
     pub url: Url,
     pub body: Option<Vec<u8>>,
+    /// A long-poll: it names `wait`, so the API may hold it for up to 25 s.
+    pub long_poll: bool,
 }
 
+/// The API's answer to a bundle's request: its status, its `Retry-After` in seconds if it named one, and its body.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Answer {
+    pub status: u16,
+    pub retry_after: Option<u32>,
+    pub body: Vec<u8>,
+}
+
+/// The longest a long-poll of a bundle may wait, as the API takes `wait`.
+const MAX_WAIT: u32 = 25;
+
 impl Proxied {
-    /// Signs the request with `key` now and sends it: the answer's status and body, at most [`MAX_PROXIED_ANSWER`].
-    /// Only the API's origin ever sees the key's headers: the URL is under it, and no redirect is followed.
-    pub async fn send(self, key: &SecretKey) -> Result<(u16, Vec<u8>)> {
+    /// Signs the request with `key` now and sends it: the answer's status, `Retry-After` and body, at most
+    /// [`MAX_PROXIED_ANSWER`]. Only the API's origin ever sees the key's headers: the URL is under it, and no redirect
+    /// is followed.
+    pub async fn send(self, key: &SecretKey) -> Result<Answer> {
         let mut request = proxy_http().request(self.method, self.url).header("accept", "application/json");
         if let Some(body) = self.body {
             request = request.header("content-type", "application/json").body(body);
@@ -253,6 +267,12 @@ impl Proxied {
         }
         let mut response = request.send().await.context("asking the API")?;
         let status = response.status().as_u16();
+        // Only delta-seconds: the API never sends a date.
+        let retry_after = response
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.trim().parse::<u32>().ok());
         let mut body = Vec::new();
         while let Some(chunk) = response.chunk().await.context("reading the API's answer")? {
             if body.len() + chunk.len() > MAX_PROXIED_ANSWER {
@@ -260,7 +280,7 @@ impl Proxied {
             }
             body.extend_from_slice(&chunk);
         }
-        Ok((status, body))
+        Ok(Answer { status, retry_after, body })
     }
 }
 
@@ -279,7 +299,7 @@ fn instance_ref(segment: &str) -> bool {
 /// Checks a request a bundle asks the connector to sign, and rebuilds it under `base`, the API's URL. A bundle may
 /// ask only for the instances of its own `network`, exactly as `InstancesApi` serves them:
 ///
-/// - `GET /v1/networks/<network>/instances`, with `selector`;
+/// - `GET /v1/networks/<network>/instances`, with `selector`, `after` and `wait`;
 /// - `GET /v1/networks/<network>/instances/<ref>`, with `after` and `wait`;
 /// - `PUT` and `PATCH` there, with a JSON body;
 /// - `DELETE` there, with `ifGeneration`.
@@ -315,7 +335,7 @@ pub fn proxied(base: &Url, network: &str, method: &str, target: &str, body: Opti
         }
     };
     let (method, keys, with_body): (reqwest::Method, &[&str], bool) = match (method, instance) {
-        ("GET", None) => (reqwest::Method::GET, &["selector"], false),
+        ("GET", None) => (reqwest::Method::GET, &["selector", "after", "wait"], false),
         ("GET", Some(_)) => (reqwest::Method::GET, &["after", "wait"], false),
         ("PUT", Some(_)) => (reqwest::Method::PUT, &[], true),
         ("PATCH", Some(_)) => (reqwest::Method::PATCH, &[], true),
@@ -342,7 +362,11 @@ pub fn proxied(base: &Url, network: &str, method: &str, target: &str, body: Opti
         if value.len() > 4096 {
             return Err(refuse(&format!("{key} is over 4096 bytes")));
         }
+        if key == "wait" && value.parse::<u32>().map_or(true, |seconds| seconds > MAX_WAIT) {
+            return Err(refuse(&format!("wait is at most {MAX_WAIT} seconds")));
+        }
     }
+    let long_poll = decoded.iter().any(|(key, _)| key == "wait");
     let body = match (with_body, body) {
         (true, Some(body)) if body.len() > MAX_PROXIED_BODY => return Err(refuse(&format!("its body is over {MAX_PROXIED_BODY} bytes"))),
         (true, Some(body)) if serde_json::from_slice::<serde::de::IgnoredAny>(body).is_err() => return Err(refuse("its body is not JSON")),
@@ -364,7 +388,7 @@ pub fn proxied(base: &Url, network: &str, method: &str, target: &str, body: Opti
     if url.origin() != base.origin() {
         bail!("the request for {target} left the API's origin");
     }
-    Ok(Proxied { method, url, body })
+    Ok(Proxied { method, url, body, long_poll })
 }
 
 /// The API as a relay sees it: routes for every network, with a relay token.
@@ -476,6 +500,13 @@ mod tests {
             allowed("GET", "/v1/networks/dev/instances/round-7?after=12&wait=25", None),
             "https://api.example/v1/networks/dev/instances/round-7?after=12&wait=25"
         );
+        // The list long-polls too, as `watch({ selector })` asks for it.
+        assert_eq!(
+            allowed("GET", "/v1/networks/dev/instances?selector=game%3Dbedwars&after=12&wait=25", None),
+            "https://api.example/v1/networks/dev/instances?selector=game%3Dbedwars&after=12&wait=25"
+        );
+        assert!(ask("GET", "/v1/networks/dev/instances?after=3&wait=0", None).unwrap().long_poll);
+        assert!(!ask("GET", "/v1/networks/dev/instances?after=3", None).unwrap().long_poll);
         assert_eq!(
             allowed("GET", &format!("/v1/networks/dev/instances/{ID}"), None),
             format!("https://api.example/v1/networks/dev/instances/{ID}")
@@ -583,7 +614,6 @@ mod tests {
         for target in [
             "/v1/networks/dev/instances?network=other",
             "/v1/networks/dev/instances?selector=a&selector=b",
-            "/v1/networks/dev/instances?selector=a&after=1",
             "/v1/networks/dev/instances?/../../v1/joins",
             "/v1/networks/dev/instances?selector=a#/../../joins",
             "/v1/networks/dev/instances#?selector=a",
@@ -595,6 +625,11 @@ mod tests {
             "/v1/networks/dev/instances/round-7?ifGeneration=1",
             "/v1/networks/dev/instances/round-7?selector=a",
             "/v1/networks/dev/instances/round-7?%77ait=1&wait=2",
+            "/v1/networks/dev/instances/round-7?wait=26",
+            "/v1/networks/dev/instances?wait=26",
+            "/v1/networks/dev/instances?wait=99999999999",
+            "/v1/networks/dev/instances?after=1&after=2",
+            "/v1/networks/dev/instances?ifGeneration=1",
         ] {
             refused("GET", target, None);
         }
@@ -660,8 +695,8 @@ mod tests {
         let key = SecretKey::from_bytes(&[7; 32]);
         let request = proxied(&base, "dev", "GET", "/v1/networks/dev/instances?selector=game%3Dbedwars", None).unwrap();
         assert_eq!(request.method, Method::GET);
-        let (status, body) = request.send(&key).await.unwrap();
-        assert_eq!((status, body.as_slice()), (200, b"[]".as_slice()));
+        let answer = request.send(&key).await.unwrap();
+        assert_eq!((answer.status, answer.body.as_slice()), (200, b"[]".as_slice()));
         let head = head.await.unwrap().to_ascii_lowercase();
         assert!(
             head.starts_with("get /v1/networks/dev/instances?selector=game%3dbedwars http/1.1\r\n"),
@@ -682,6 +717,15 @@ mod tests {
         let signature = iroh::Signature::from_bytes(&signature.try_into().unwrap());
         let signed = format!("minekube-registry/v1 {id} {}", header(super::AT_HEADER));
         key.public().verify(signed.as_bytes(), &signature).unwrap();
+    }
+
+    #[tokio::test]
+    async fn passes_on_how_long_to_wait_before_asking_again() {
+        let too_many = "HTTP/1.1 429 Too Many Requests\r\nretry-after: 7\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}";
+        let (base, _head) = one_answer(too_many.into()).await;
+        let request = proxied(&base, "dev", "GET", "/v1/networks/dev/instances", None).unwrap();
+        let answer = request.send(&SecretKey::from_bytes(&[7; 32])).await.unwrap();
+        assert_eq!((answer.status, answer.retry_after), (429, Some(7)));
     }
 
     #[tokio::test]
@@ -708,8 +752,8 @@ mod tests {
         );
         let (base, _head) = one_answer(redirect).await;
         let request = proxied(&base, "dev", "GET", "/v1/networks/dev/instances", None).unwrap();
-        let (status, _) = request.send(&SecretKey::from_bytes(&[7; 32])).await.unwrap();
-        assert_eq!(status, 307, "the bundle gets the redirect itself");
+        let answer = request.send(&SecretKey::from_bytes(&[7; 32])).await.unwrap();
+        assert_eq!(answer.status, 307, "the bundle gets the redirect itself");
         let followed = tokio::time::timeout(Duration::from_millis(500), elsewhere.accept()).await;
         assert!(followed.is_err(), "the redirect was followed");
     }
