@@ -3,6 +3,7 @@
 // (`toascii.json`), and the testharness files for `URLSearchParams` and the statics, run as they are
 // (`test/harness.ts`). The classes are imported, so Bun's native ones are not what is tested.
 import { describe, expect, test } from "bun:test";
+import { Effect } from "effect";
 import { run } from "../test/harness.ts";
 import { FormData, Request, Response } from "./fetch.ts";
 import { URL, URLSearchParams } from "./url.ts";
@@ -18,8 +19,8 @@ interface Expected {
 
 const properties = ["href", "origin", "protocol", "username", "password", "host", "hostname", "port", "pathname", "search", "hash"] as const;
 
-describe("URL parsing (urltestdata.json)", async () => {
-  const data = (await Bun.file(`${wpt}/urltestdata.json`).json()) as ReadonlyArray<Expected | string>;
+describe("URL parsing (urltestdata.json)", () => Effect.runPromise(Effect.gen(function* () {
+  const data = (yield* Effect.promise(() => Bun.file(`${wpt}/urltestdata.json`).json())) as ReadonlyArray<Expected | string>;
   for (const expected of data) {
     if (typeof expected === "string") continue;
     const name = `<${expected.input}> against <${expected.base}>`;
@@ -37,10 +38,10 @@ describe("URL parsing (urltestdata.json)", async () => {
       if ("searchParams" in expected) expect(url.searchParams.toString()).toBe(expected.searchParams as string);
     });
   }
-});
+})));
 
-describe("URL setters (setters_tests.json)", async () => {
-  const data = (await Bun.file(`${wpt}/setters_tests.json`).json()) as Record<
+describe("URL setters (setters_tests.json)", () => Effect.runPromise(Effect.gen(function* () {
+  const data = (yield* Effect.promise(() => Bun.file(`${wpt}/setters_tests.json`).json())) as Record<
     string,
     ReadonlyArray<{ readonly href: string; readonly new_value: string; readonly expected: Record<string, string>; readonly comment?: string }>
   >;
@@ -56,10 +57,10 @@ describe("URL setters (setters_tests.json)", async () => {
       });
     }
   }
-});
+})));
 
-describe("domain to ASCII (toascii.json)", async () => {
-  const data = (await Bun.file(`${wpt}/toascii.json`).json()) as ReadonlyArray<{ readonly input: string; readonly output: string | null } | string>;
+describe("domain to ASCII (toascii.json)", () => Effect.runPromise(Effect.gen(function* () {
+  const data = (yield* Effect.promise(() => Bun.file(`${wpt}/toascii.json`).json())) as ReadonlyArray<{ readonly input: string; readonly output: string | null } | string>;
   for (const expected of data) {
     if (typeof expected === "string") continue;
     test(`<${expected.input}>`, () => {
@@ -68,7 +69,7 @@ describe("domain to ASCII (toascii.json)", async () => {
       expect(url?.hostname ?? null).toBe(expected.output);
     });
   }
-});
+})));
 
 // urlencoded-parser.any.js reads bodies with `formData()`: our Request, Response and FormData stand in for Bun's.
 run(wpt, { URL, URLSearchParams, FormData, Request, Response });

@@ -3,7 +3,10 @@
   "extends": ["./node_modules/@effect/tsgo/oxlint-presets/strict.json"],
   "rules": {
     // The platform is built on Effect UI, the CLI, HTTP, process and platform modules, all marked unstable. package.json pins effect's version.
-    "effecttsgo/unstable-api-usage": "off"
+    "effecttsgo/unstable-api-usage": "off",
+    // This is Effect, not promises: no async functions or await. A boundary to a promise API uses Effect.promise or Effect.tryPromise.
+    "oxc/no-async-await": "error",
+    "effecttsgo/async-function": "error"
   },
   "overrides": [
     {

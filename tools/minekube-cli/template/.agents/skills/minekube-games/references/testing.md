@@ -39,11 +39,16 @@ Every revision writes its message log to `plugins/MinekubeGames/recordings/<game
 ```ts
 import { decodeRecording } from "@minekube/games/testing";
 
-const frames = await Effect.runPromise(decodeRecording(await Bun.file(path).text()));
-const replay = Story.fromLog(Launcher, frames);
-expect(replay.divergence).toBeUndefined();
-expect(replay.replayed).toBeGreaterThan(0);
+test(path, () =>
+  Effect.runPromise(Effect.gen(function* () {
+    const frames = yield* decodeRecording(yield* Effect.promise(() => Bun.file(path).text()));
+    const replay = Story.fromLog(Launcher, frames);
+    expect(replay.divergence).toBeUndefined();
+    expect(replay.replayed).toBeGreaterThan(0);
+  })));
 ```
+
+- Tests are Effects too: no `async` or `await` (`bun run check` refuses them). A test returns `Effect.runPromise(Effect.gen(...))`, and a promise API is reached through `Effect.promise` or `Effect.tryPromise`.
 
 - A recording holds one instance per start of the game: `/Minekube/<Name>[0]`, and `[1]` after a restart. `Story.fromLog` replays the first; pass `{ path }` for another.
 - Keep a recording that shows the behavior in `recordings/`, and replay every file there in a test. Pick one with `Update` entries: a revision nobody played only has `Mounted`.

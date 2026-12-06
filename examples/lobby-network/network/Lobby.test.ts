@@ -68,11 +68,12 @@ describe("recorded sessions replay through today's rules", () => {
   test("there is at least one recording", () => expect(recordings.length).toBeGreaterThan(0));
 
   for (const recording of recordings) {
-    test(recording, async () => {
-      const frames = await Effect.runPromise(decodeRecording(await Bun.file(`${root}/${recording}`).text()));
-      const replay = Story.fromLog(Lobby, frames);
-      expect(replay.divergence).toBeUndefined();
-      expect(replay.replayed).toBeGreaterThan(0);
-    });
+    test(recording, () =>
+      Effect.runPromise(Effect.gen(function* () {
+        const frames = yield* decodeRecording(yield* Effect.promise(() => Bun.file(`${root}/${recording}`).text()));
+        const replay = Story.fromLog(Lobby, frames);
+        expect(replay.divergence).toBeUndefined();
+        expect(replay.replayed).toBeGreaterThan(0);
+      })));
   }
 });

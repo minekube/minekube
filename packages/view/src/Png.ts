@@ -16,9 +16,10 @@ export interface Image {
 }
 
 const inflate = (data: Uint8Array<ArrayBuffer>) =>
-  Effect.promise(async () =>
-    new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer())
-  );
+  Effect.tryPromise({
+    try: () => new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer(),
+    catch: () => new PngError({ message: "the image data does not inflate" }),
+  }).pipe(Effect.map((buffer) => new Uint8Array(buffer)));
 
 const channels: Record<number, number> = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
 

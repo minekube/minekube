@@ -2,6 +2,7 @@
 // becomes a Bun test. `run` evaluates a WPT file with the given globals in place of the runtime's own, so the
 // polyfills are what is tested, not Bun's built-in classes.
 import { describe, expect, test } from "bun:test";
+import { Effect } from "effect";
 
 interface Test {
   step_func<A extends Array<unknown>>(body: (...args: A) => unknown): (...args: A) => unknown;
@@ -57,15 +58,15 @@ const harness = {
       }
     }),
   async_test: (body: (this: Test, t: Test) => void, name: string) =>
-    test(name, async () => {
+    test(name, () => {
       const { t, finished, cleanup } = context();
       body.call(t, t);
-      await finished.finally(cleanup);
+      return Effect.runPromise(Effect.promise(() => finished).pipe(Effect.ensuring(Effect.sync(cleanup))));
     }),
   promise_test: (body: (this: Test, t: Test) => Promise<unknown>, name: string) =>
-    test(name, async () => {
+    test(name, () => {
       const { t, cleanup } = context();
-      await body.call(t, t).finally(cleanup);
+      return Effect.runPromise(Effect.promise(() => body.call(t, t)).pipe(Effect.ensuring(Effect.sync(cleanup))));
     }),
   assert_equals: (actual: unknown, expected: unknown, description?: string) => expect(actual, description).toBe(expected),
   assert_not_equals: (actual: unknown, expected: unknown, description?: string) => expect(actual, description).not.toBe(expected),
@@ -115,8 +116,8 @@ export const run = (folder: string, globals: Record<string, unknown>, skip: (nam
       return skip(named) ? test.skip(named, () => {}) : define(body, named);
     };
   for (const file of [...new Bun.Glob("*.any.js").scanSync(folder)].sort()) {
-    describe(file, async () => {
-      const source = await Bun.file(`${folder}/${file}`).text();
+    describe(file, () => Effect.runPromise(Effect.gen(function* () {
+      const source = yield* Effect.promise(() => Bun.file(`${folder}/${file}`).text());
       const scope = {
         ...harness,
         test: unless(harness.test),
@@ -126,6 +127,6 @@ export const run = (folder: string, globals: Record<string, unknown>, skip: (nam
       };
       // oxlint-disable-next-line typescript/no-implied-eval -- runs the WPT file as it is, with our classes as its globals
       new Function(...Object.keys(scope), source)(...Object.values(scope));
-    });
+    })));
   }
 };

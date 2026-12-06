@@ -169,6 +169,7 @@
         "effect": "catalog:",
       },
       "devDependencies": {
+        "@effect/platform-bun": "catalog:",
         "@minekube/velocity": "workspace:*",
       },
       "peerDependencies": {

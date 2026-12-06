@@ -11,7 +11,7 @@ import { buildBundle, buildNetwork, defaultNetwork, installNetwork } from "@mine
 import { gradleProperties } from "@minekube/cli/properties";
 import { rcon } from "@minekube/cli/rcon";
 import { network, readProperties } from "@minekube/cli/server";
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { Console, Data, Effect, FileSystem, Layer, Path, Schedule } from "effect";
 import { Digest } from "effect/crypto";
 import { FetchHttpClient, HttpRouter } from "effect/http";
@@ -147,9 +147,12 @@ const plays = (version: string) =>
     });
   }).pipe(Effect.scoped);
 
-const { minecraftVersion: pinned } = await Effect.runPromise(gradleProperties("fabric-runtime", ["minecraftVersion"]).pipe(Effect.provide(BunServices.layer)));
-
-for (const version of [pinned]) {
-  test(`a ${version} client keeps its connection through /lobby, a hot swap and a kick`, () =>
-    Effect.runPromise(plays(version).pipe(Effect.provide(daemon.pipe(Layer.provideMerge(BunServices.layer))))), 600_000);
-}
+describe("the lobby network", () =>
+  Effect.runPromise(Effect.gen(function* () {
+    const { minecraftVersion: pinned } = yield* gradleProperties("fabric-runtime", ["minecraftVersion"]);
+    const run = Effect.runPromiseWith(yield* Effect.context<BunServices.BunServices>());
+    for (const version of [pinned]) {
+      test(`a ${version} client keeps its connection through /lobby, a hot swap and a kick`, () =>
+        run(plays(version).pipe(Effect.provide(daemon))), 600_000);
+    }
+  }).pipe(Effect.provide(BunServices.layer))));

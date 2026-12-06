@@ -41,10 +41,11 @@ describe("Round rules", () => {
 const root = `${import.meta.dir}/..`;
 describe("recorded sessions", () => {
   for (const recording of new Glob("recordings/*.ndjson").scanSync(root)) {
-    test(recording, async () => {
-      const frames = await Effect.runPromise(decodeRecording(await Bun.file(`${root}/${recording}`).text()));
-      const replay = Story.fromLog(Round, frames);
-      expect(replay.divergence).toBeUndefined();
-    });
+    test(recording, () =>
+      Effect.runPromise(Effect.gen(function* () {
+        const frames = yield* decodeRecording(yield* Effect.promise(() => Bun.file(`${root}/${recording}`).text()));
+        const replay = Story.fromLog(Round, frames);
+        expect(replay.divergence).toBeUndefined();
+      })));
   }
 });

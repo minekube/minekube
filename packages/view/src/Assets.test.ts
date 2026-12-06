@@ -6,66 +6,70 @@ import * as Model from "./Model.ts";
 import { present } from "../test/present.ts";
 
 // Read once, and only when the JAR is there.
-let loaded: ReturnType<typeof Effect.runPromise<Effect.Success<typeof loadAssets>, Effect.Error<typeof loadAssets>>> | undefined;
-const load = () => (loaded ??= Effect.runPromise(loadAssets));
+const load = Effect.runSync(Effect.cached(loadAssets));
 
 describe.skipIf(!hasJar)("assets from the 26.3 client JAR", () => {
-  test("are read from one download", async () => {
-    const { assets, requests } = await load();
-    expect(assets.blockstates.size).toBeGreaterThan(1000);
-    expect(assets.models.size).toBeGreaterThan(2000);
-    expect(assets.sprites.has("block/stone")).toBe(true);
-    expect(assets.sprites.has("entity/bell/bell_body")).toBe(true);
-    expect(assets.sprites.get("block/water_still")?.mcmeta?.animation?.frametime).toBe(2);
-    expect([...assets.colormaps.keys()].sort()).toEqual(["dry_foliage", "foliage", "grass"]);
-    expect(requests).toBe(1);
-  });
+  test("are read from one download", () =>
+    Effect.runPromise(Effect.gen(function* () {
+      const { assets, requests } = yield* load;
+      expect(assets.blockstates.size).toBeGreaterThan(1000);
+      expect(assets.models.size).toBeGreaterThan(2000);
+      expect(assets.sprites.has("block/stone")).toBe(true);
+      expect(assets.sprites.has("entity/bell/bell_body")).toBe(true);
+      expect(assets.sprites.get("block/water_still")?.mcmeta?.animation?.frametime).toBe(2);
+      expect([...assets.colormaps.keys()].sort()).toEqual(["dry_foliage", "foliage", "grass"]);
+      expect(requests).toBe(1);
+    })));
 
-  test("sends only headers a browser allows without asking Mojang first (no CORS preflight)", async () => {
-    const { headers } = await load();
-    // What Bun adds on its own (a browser sets these itself).
-    const allowed = new Set(["accept", "accept-encoding", "connection", "host", "user-agent"]);
-    expect([...headers].filter((name) => !allowed.has(name))).toEqual([]);
-  });
+  test("sends only headers a browser allows without asking Mojang first (no CORS preflight)", () =>
+    Effect.runPromise(Effect.gen(function* () {
+      const { headers } = yield* load;
+      // What Bun adds on its own (a browser sets these itself).
+      const allowed = new Set(["accept", "accept-encoding", "connection", "host", "user-agent"]);
+      expect([...headers].filter((name) => !allowed.has(name))).toEqual([]);
+    })));
 
-  test("every model of every blockstate bakes, and every face finds its sprite", async () => {
-    const { assets } = await load();
-    const missing = new Set<string>();
-    let quads = 0;
-    for (const [block, definition] of assets.blockstates) {
-      const parts = [...Object.values(definition.variants ?? {}), ...(definition.multipart ?? []).map((entry) => entry.apply)];
-      for (const json of parts) for (const raw of Array.isArray(json) ? json : [json]) {
-        const variant = BlockState.parts({ variants: { "": raw } }, {})[0][0];
-        const baked = Model.bake(Model.resolve(assets.models, variant.model), variant);
-        for (const quad of baked.quads) {
-          quads++;
-          expect(quad.positions.every(Number.isFinite)).toBe(true);
-          if (!assets.sprites.has(quad.material.sprite)) missing.add(`${block}: ${quad.material.sprite}`);
+  test("every model of every blockstate bakes, and every face finds its sprite", () =>
+    Effect.runPromise(Effect.gen(function* () {
+      const { assets } = yield* load;
+      const missing = new Set<string>();
+      let quads = 0;
+      for (const [block, definition] of assets.blockstates) {
+        const parts = [...Object.values(definition.variants ?? {}), ...(definition.multipart ?? []).map((entry) => entry.apply)];
+        for (const json of parts) for (const raw of Array.isArray(json) ? json : [json]) {
+          const variant = BlockState.parts({ variants: { "": raw } }, {})[0][0];
+          const baked = Model.bake(Model.resolve(assets.models, variant.model), variant);
+          for (const quad of baked.quads) {
+            quads++;
+            expect(quad.positions.every(Number.isFinite)).toBe(true);
+            if (!assets.sprites.has(quad.material.sprite)) missing.add(`${block}: ${quad.material.sprite}`);
+          }
         }
       }
-    }
-    expect([...missing]).toEqual([]);
-    expect(quads).toBeGreaterThan(10_000);
-  });
+      expect([...missing]).toEqual([]);
+      expect(quads).toBeGreaterThan(10_000);
+    })));
 
-  test("a full block has six faces, each culled by the neighbour it faces", async () => {
-    const { assets } = await load();
-    const [stone] = BlockState.parts(present(assets.blockstates.get("stone"), "stone"), {});
-    const baked = Model.bake(Model.resolve(assets.models, stone[0].model), stone[0]);
-    expect(baked.quads.map((q) => [q.direction, q.cullface, q.material.sprite])).toEqual(
-      Model.directions.map((d) => [d, d, "block/stone"]),
-    );
-    expect(baked.ambientOcclusion).toBe(true);
-    for (const quad of baked.quads) expect([...quad.uvs]).toEqual([0, 0, 0, 1, 1, 1, 1, 0]);
-  });
+  test("a full block has six faces, each culled by the neighbour it faces", () =>
+    Effect.runPromise(Effect.gen(function* () {
+      const { assets } = yield* load;
+      const [stone] = BlockState.parts(present(assets.blockstates.get("stone"), "stone"), {});
+      const baked = Model.bake(Model.resolve(assets.models, stone[0].model), stone[0]);
+      expect(baked.quads.map((q) => [q.direction, q.cullface, q.material.sprite])).toEqual(
+        Model.directions.map((d) => [d, d, "block/stone"]),
+      );
+      expect(baked.ambientOcclusion).toBe(true);
+      for (const quad of baked.quads) expect([...quad.uvs]).toEqual([0, 0, 0, 1, 1, 1, 1, 0]);
+    })));
 
-  test("multipart picks parts by condition, with | and !", async () => {
-    const { assets } = await load();
-    const fence = present(assets.blockstates.get("oak_fence"), "oak_fence");
-    const models = (properties: BlockState.Properties) => BlockState.parts(fence, properties).map((part) => [part[0].model, part[0].y]);
-    expect(models({ north: "false", east: "false", south: "false", west: "false", waterlogged: "false" })).toEqual([["block/oak_fence_post", 0]]);
-    expect(models({ north: "true", east: "true", south: "false", west: "false", waterlogged: "false" })).toEqual([
-      ["block/oak_fence_post", 0], ["block/oak_fence_side", 0], ["block/oak_fence_side", 1],
-    ]);
-  });
+  test("multipart picks parts by condition, with | and !", () =>
+    Effect.runPromise(Effect.gen(function* () {
+      const { assets } = yield* load;
+      const fence = present(assets.blockstates.get("oak_fence"), "oak_fence");
+      const models = (properties: BlockState.Properties) => BlockState.parts(fence, properties).map((part) => [part[0].model, part[0].y]);
+      expect(models({ north: "false", east: "false", south: "false", west: "false", waterlogged: "false" })).toEqual([["block/oak_fence_post", 0]]);
+      expect(models({ north: "true", east: "true", south: "false", west: "false", waterlogged: "false" })).toEqual([
+        ["block/oak_fence_post", 0], ["block/oak_fence_side", 0], ["block/oak_fence_side", 1],
+      ]);
+    })));
 });

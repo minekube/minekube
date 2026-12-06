@@ -50,20 +50,21 @@ describe("Launcher rules", () => {
 const root = `${import.meta.dir}/..`;
 const recordings = [...new Glob("recordings/*.ndjson").scanSync(root)];
 const frames = (recording: string) =>
-  Bun.file(`${root}/${recording}`).text().then((text) => Effect.runPromise(decodeRecording(text)));
+  Effect.promise(() => Bun.file(`${root}/${recording}`).text()).pipe(Effect.flatMap((text) => decodeRecording(text)));
 
 describe("recorded sessions replay through today's rules", () => {
   test("there is at least one recording", () => expect(recordings.length).toBeGreaterThan(0));
 
   for (const recording of recordings) {
-    test(recording, async () => {
-      const replay = Story.fromLog(Launcher, await frames(recording));
-      expect(replay.divergence).toBeUndefined();
-      expect(replay.replayed).toBeGreaterThan(0);
-    });
+    test(recording, () =>
+      Effect.runPromise(Effect.gen(function* () {
+        const replay = Story.fromLog(Launcher, yield* frames(recording));
+        expect(replay.divergence).toBeUndefined();
+        expect(replay.replayed).toBeGreaterThan(0);
+      })));
   }
 
-  test("a changed rule shows up as a divergence", async () => {
+  test("a changed rule shows up as a divergence", () => {
     // The same component, except that a click counts twice.
     const Changed = Component.define({
       name: "Launcher",
@@ -79,7 +80,9 @@ describe("recorded sessions replay through today's rules", () => {
         },
       },
     });
-    const replay = Story.fromLog(Changed, await frames(recordings[0]));
-    expect(replay.divergence?.message).toMatchObject({ _tag: "ClickedSign" });
+    return Effect.runPromise(Effect.gen(function* () {
+      const replay = Story.fromLog(Changed, yield* frames(recordings[0]));
+      expect(replay.divergence?.message).toMatchObject({ _tag: "ClickedSign" });
+    }));
   });
 });

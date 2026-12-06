@@ -158,16 +158,17 @@ describe("the wall's rules", () => {
 const root = `${import.meta.dir}/..`;
 const recordings = [...new Glob("recordings/*.ndjson").scanSync(root)];
 const frames = (recording: string) =>
-  Bun.file(`${root}/${recording}`).text().then((text) => Effect.runPromise(decodeRecording(text)));
+  Effect.promise(() => Bun.file(`${root}/${recording}`).text()).pipe(Effect.flatMap((text) => decodeRecording(text)));
 
 describe("recorded sessions replay through today's rules", () => {
   test("there is at least one recording", () => expect(recordings.length).toBeGreaterThan(0));
 
   for (const recording of recordings) {
-    test(recording, async () => {
-      const replay = Story.fromLog(BrowserWall, await frames(recording));
-      expect(replay.divergence).toBeUndefined();
-      expect(replay.replayed).toBeGreaterThan(0);
-    });
+    test(recording, () =>
+      Effect.runPromise(Effect.gen(function* () {
+        const replay = Story.fromLog(BrowserWall, yield* frames(recording));
+        expect(replay.divergence).toBeUndefined();
+        expect(replay.replayed).toBeGreaterThan(0);
+      })));
   }
 });

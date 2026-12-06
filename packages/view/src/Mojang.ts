@@ -46,7 +46,9 @@ export const clientJar = Effect.fn("Mojang.clientJar")(function* (version?: stri
 const cacheName = "minecraft-client-jars";
 
 const sha1 = (bytes: Uint8Array<ArrayBuffer>) =>
-  Effect.promise(async () => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-1", bytes)), (byte) => byte.toString(16).padStart(2, "0")).join(""));
+  Effect.promise(() => crypto.subtle.digest("SHA-1", bytes)).pipe(
+    Effect.map((digest) => Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("")),
+  );
 
 /**
  * The bytes of a client JAR, checked against its SHA-1. A browser downloads it once and keeps it in
@@ -64,10 +66,9 @@ export const download = Effect.fn("Mojang.download")(function* (jar: ClientJar) 
   if ((yield* sha1(bytes)) !== jar.sha1) return yield* new CorruptJar({ url: jar.url, sha1: jar.sha1 });
   if (cache !== undefined) {
     // Only the newest version is kept: a JAR is 40 MB.
-    yield* Effect.promise(async () => {
-      for (const request of await cache.keys()) await cache.delete(request);
-      await cache.put(jar.url, new Response(bytes, { headers: { "content-type": "application/java-archive" } }));
-    });
+    const requests = yield* Effect.promise(() => cache.keys());
+    yield* Effect.forEach(requests, (request) => Effect.promise(() => cache.delete(request)), { discard: true });
+    yield* Effect.promise(() => cache.put(jar.url, new Response(bytes, { headers: { "content-type": "application/java-archive" } })));
   }
   return bytes;
 });

@@ -112,23 +112,27 @@ describe("Paper runtime", () => {
       const tokenFile = `${yield* fs.makeTempDirectoryScoped()}/token`;
       yield* fs.writeFileString(tokenFile, "secret-token\n");
       let hangAborted = false;
+      const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
       const api = Bun.serve({
         port: 0,
         hostname: "127.0.0.1",
         routes: {
           "/hello": (request) => Response.json({ player: new URL(request.url).searchParams.get("player") }),
-          "/echo": async (request) => {
-            const body = (await request.json()) as { readonly player: string };
-            return Response.json({ player: body.player, authorization: request.headers.get("authorization") });
-          },
-          "/v1/logins": async (request) => {
-            const body = (await request.json()) as { readonly player: string };
-            return Response.json({ code: `code-for-${body.player}` });
-          },
-          "/form": async (request) => {
-            const form = await request.formData();
-            return Response.json({ player: form.get("player"), note: form.get("note") });
-          },
+          "/echo": (request) =>
+            runPromise(Effect.gen(function* () {
+              const body = (yield* Effect.promise(() => request.json())) as { readonly player: string };
+              return Response.json({ player: body.player, authorization: request.headers.get("authorization") });
+            })),
+          "/v1/logins": (request) =>
+            runPromise(Effect.gen(function* () {
+              const body = (yield* Effect.promise(() => request.json())) as { readonly player: string };
+              return Response.json({ code: `code-for-${body.player}` });
+            })),
+          "/form": (request) =>
+            runPromise(Effect.gen(function* () {
+              const form = yield* Effect.promise(() => request.formData());
+              return Response.json({ player: form.get("player"), note: form.get("note") });
+            })),
           // Never answers: the probe gives up, and its abort must close the connection.
           "/hang": (request) =>
             new Promise<Response>((resolve) =>

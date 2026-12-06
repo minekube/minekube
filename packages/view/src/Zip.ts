@@ -56,9 +56,10 @@ export const open = Effect.fn("Zip.open")(function* (bytes: Uint8Array<ArrayBuff
 });
 
 const inflate = (data: Uint8Array<ArrayBuffer>) =>
-  Effect.promise(async () =>
-    new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer())
-  );
+  Effect.tryPromise({
+    try: () => new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer(),
+    catch: () => new ZipError({ message: "a deflated entry does not inflate" }),
+  }).pipe(Effect.map((buffer) => new Uint8Array(buffer)));
 
 /** The contents of `names`; missing names are skipped. */
 export const read = Effect.fn("Zip.read")(function* (archive: Archive, names: Iterable<string>) {

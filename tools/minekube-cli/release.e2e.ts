@@ -67,11 +67,13 @@ test("a released mk creates a game, runs the dev server and installs the game, o
     yield* run("bun run dist", [process.execPath, "tools/minekube-cli/release.ts", dist], root, { ...process.env });
     const [build] = yield* fs.readDirectory(dist);
 
+    const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
     const server = yield* Effect.acquireRelease(
-      Effect.sync(() => Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: async (request) => {
-        const file = Bun.file(path.join(dist, decodeURIComponent(new URL(request.url).pathname)));
-        return (await file.exists()) ? new Response(file) : new Response("Not found", { status: 404 });
-      } })),
+      Effect.sync(() => Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (request) =>
+        runPromise(Effect.gen(function* () {
+          const file = Bun.file(path.join(dist, decodeURIComponent(new URL(request.url).pathname)));
+          return (yield* Effect.promise(() => file.exists())) ? new Response(file) : new Response("Not found", { status: 404 });
+        })) })),
       (served) => Effect.promise(() => served.stop(true)),
     );
     const home = path.join(temporary, "home");

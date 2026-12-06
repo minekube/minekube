@@ -3,7 +3,10 @@
   "extends": ["./node_modules/@effect/tsgo/oxlint-presets/strict.json"],
   "rules": {
     // A Minekube game is Effect UI throughout, and all of Effect UI is unstable. package.json pins its version.
-    "effecttsgo/unstable-api-usage": "off"
+    "effecttsgo/unstable-api-usage": "off",
+    // This is Effect, not promises: no async functions or await. A boundary to a promise API uses Effect.promise or Effect.tryPromise.
+    "oxc/no-async-await": "error",
+    "effecttsgo/async-function": "error"
   },
   "ignorePatterns": ["**/node_modules/**", "**/build/**", "**/dist/**", "**/coverage/**"]
 }
