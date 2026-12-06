@@ -1,3 +1,4 @@
+import { Array, Option } from "effect";
 import * as World from "../src/World.ts";
 import { classOf, copyNumbers, field, instance, number } from "./jdk.ts";
 
@@ -60,7 +61,8 @@ export const make = (minecraft: $net.minecraft.client.Minecraft) => {
       }
       atlases.set(atlas, sprites);
     }
-    return sprites.cells.get(cell(u, v))?.find(([u0, v0, u1, v1]) => u >= u0 && u <= u1 && v >= v0 && v <= v1);
+    const candidates = sprites.cells.get(cell(u, v));
+    return candidates === undefined ? undefined : Option.getOrUndefined(Array.findFirst(candidates, ([u0, v0, u1, v1]) => u >= u0 && u <= u1 && v >= v0 && v <= v1));
   };
 
   /** The particles of every quad group, by layer, at `partial`: 12 floats and 2 ints each. */
@@ -110,7 +112,7 @@ export const make = (minecraft: $net.minecraft.client.Minecraft) => {
     },
     tick: (time: number): World.Particles | undefined => {
       const start = extract(0), end = extract(1);
-      const count = end.reduce((sum, layer) => sum + layer.floats.length / 12, 0);
+      const count = Array.reduce(end, 0, (sum, layer) => sum + layer.floats.length / 12);
       if (count === 0) {
         if (sentEmpty) return undefined;
         sentEmpty = true;
@@ -125,7 +127,7 @@ export const make = (minecraft: $net.minecraft.client.Minecraft) => {
       const bytes = new DataView(new ArrayBuffer(count * size));
       const named: Array<string> = [];
       let written = 0;
-      end.forEach((layer, index) => {
+      Array.forEach(end, (layer, index) => {
         const before = start[index];
         // The same particles in the same order, unless one went out of view in between.
         const moved = before !== undefined && before.atlas === layer.atlas && before.floats.length === layer.floats.length ? before.floats : layer.floats;
@@ -147,18 +149,19 @@ export const make = (minecraft: $net.minecraft.client.Minecraft) => {
           }
           const [qx, qy, qz, qw] = [layer.floats[f + 3], layer.floats[f + 4], layer.floats[f + 5], layer.floats[f + 6]];
           // conjugate(camera) * particle
-          const relative = [
-            cw * qx + cx * qw + cy * qz - cz * qy,
-            cw * qy - cx * qz + cy * qw + cz * qx,
-            cw * qz + cx * qy - cy * qx + cz * qw,
-            cw * qw - cx * qx - cy * qy - cz * qz,
-          ];
-          relative.forEach((value, part) => bytes.setInt16(at + 24 + part * 2, Math.round(Math.max(-1, Math.min(1, value)) * 32767), true));
+          const turned = (part: number, value: number) => bytes.setInt16(at + 24 + part * 2, Math.round(Math.max(-1, Math.min(1, value)) * 32767), true);
+          turned(0, cw * qx + cx * qw + cy * qz - cz * qy);
+          turned(1, cw * qy - cx * qz + cy * qw + cz * qx);
+          turned(2, cw * qz + cx * qy - cy * qx + cz * qw);
+          turned(3, cw * qw - cx * qx - cy * qy - cz * qz);
           bytes.setFloat32(at + 32, moved[f + 7], true);
           bytes.setFloat32(at + 36, layer.floats[f + 7], true);
           const [su0, sv0, su1, sv1] = sprite;
-          [(u0 - su0) / (su1 - su0), (u1 - su0) / (su1 - su0), (v0 - sv0) / (sv1 - sv0), (v1 - sv0) / (sv1 - sv0)]
-            .forEach((value, part) => bytes.setUint16(at + 40 + part * 2, Math.round(Math.max(0, Math.min(1, value)) * 65535), true));
+          const within = (part: number, value: number) => bytes.setUint16(at + 40 + part * 2, Math.round(Math.max(0, Math.min(1, value)) * 65535), true);
+          within(0, (u0 - su0) / (su1 - su0));
+          within(1, (u1 - su0) / (su1 - su0));
+          within(2, (v0 - sv0) / (sv1 - sv0));
+          within(3, (v1 - sv0) / (sv1 - sv0));
           bytes.setUint16(at + 48, number | (layer.translucent ? 0x8000 : 0), true);
           const light = layer.ints[particle * 2 + 1];
           bytes.setUint8(at + 50, light & 0xff);
@@ -169,7 +172,7 @@ export const make = (minecraft: $net.minecraft.client.Minecraft) => {
       });
       const particles = new Uint8Array(bytes.buffer).slice(0, written * size);
       const eyeAt = [eye.x, eye.y, eye.z] as const;
-      const same = named.length === 0 && particles.length === last.length && particles.every((byte, index) => byte === last[index]) && eyeAt.every((value, axis) => value === lastEye[axis]);
+      const same = named.length === 0 && particles.length === last.length && particles.every((byte, index) => byte === last[index]) && Array.every(eyeAt, (value, axis) => value === lastEye[axis]);
       last = particles;
       lastEye = eyeAt;
       if (same) return undefined;

@@ -5,6 +5,8 @@
  * and calls methods the client keeps private: what reflection hands back is `unknown` until
  * `instance` or `number` checks it.
  */
+import { Array, Option } from "effect";
+import { dual } from "effect/Function";
 
 interface Field {
   setAccessible(on: boolean): void;
@@ -72,19 +74,25 @@ const reflected = (owner: { readonly class: unknown }): Reflected => {
 };
 
 /** The field `name` declared by `owner` (a type from `Java.type`, or `classOf` a value), made accessible. */
-export const field = (owner: { readonly class: unknown }, name: string): Field => {
+export const field: {
+  (name: string): (owner: { readonly class: unknown }) => Field;
+  (owner: { readonly class: unknown }, name: string): Field;
+} = dual(2, (owner: { readonly class: unknown }, name: string): Field => {
   const found = reflected(owner).getDeclaredField(name);
   found.setAccessible(true);
   return found;
-};
+});
 
 /** The method `name` with `parameters` parameters declared by `owner`, made accessible. */
-export const method = (owner: { readonly class: unknown }, name: string, parameters: number): Method => {
-  const found = [...reflected(owner).getDeclaredMethods()].find((candidate) => candidate.getName() === name && candidate.getParameterCount() === parameters);
-  if (found === undefined) throw new Error(`${String(owner.class)}.${name} with ${parameters} parameters is missing`);
-  found.setAccessible(true);
-  return found;
-};
+export const method: {
+  (name: string, parameters: number): (owner: { readonly class: unknown }) => Method;
+  (owner: { readonly class: unknown }, name: string, parameters: number): Method;
+} = dual(3, (owner: { readonly class: unknown }, name: string, parameters: number): Method => {
+  const found = Array.findFirst(reflected(owner).getDeclaredMethods(), (candidate) => candidate.getName() === name && candidate.getParameterCount() === parameters);
+  if (Option.isNone(found)) throw new Error(`${String(owner.class)}.${name} with ${parameters} parameters is missing`);
+  found.value.setAccessible(true);
+  return found.value;
+});
 
 /** A new instance of the class of `value`, made with its constructor without parameters. */
 export const fresh = (value: unknown): unknown => {
@@ -100,20 +108,28 @@ export const weakMap = <K, V>(): $java.util.Map<K, V> => new WeakHashMap<K, V>()
 export const superOf = <T>(value: T): T => Java.super(value);
 
 /** `value` as an instance of `type`, which `what` names in the error when it is not. */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- per draw and per value the camera reads each frame, where dual's dispatch is not wanted
 export const instance = <T>(type: JavaType<T>, value: unknown, what: string): T => {
   if (!(value instanceof type)) throw new TypeError(`${what} is ${String(value)}, not the expected type`);
   return value;
 };
 
 /** `value` as a number (a Java number arrives as one), which `what` names in the error when it is not. */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- per vertex the camera captures each frame, where dual's dispatch is not wanted
 export const number = (value: unknown, what: string): number => {
   if (typeof value !== "number") throw new TypeError(`${what} is ${String(value)}, not a number`);
   return value;
 };
 
 /** The elements of a Java collection the generated types leave opaque (Guava's, fastutil's). */
-export const elements = (collection: unknown, what: string): Array<unknown> => [...instance(Collection, collection, what)];
+export const elements: {
+  (what: string): (collection: unknown) => Array<unknown>;
+  (collection: unknown, what: string): Array<unknown>;
+} = dual(2, (collection: unknown, what: string): Array<unknown> => [...instance(Collection, collection, what)]);
 
 /** The first `length` numbers of a Java array of numbers, as a JS array. */
-export const copyNumbers = (array: unknown, length: number, what: string): Array<number> =>
-  Java.from(Arrays.copyOf(array, length)).map((value) => number(value, what));
+export const copyNumbers: {
+  (length: number, what: string): (array: unknown) => Array<number>;
+  (array: unknown, length: number, what: string): Array<number>;
+} = dual(3, (array: unknown, length: number, what: string): Array<number> =>
+  Array.map(Java.from(Arrays.copyOf(array, length)), (value) => number(value, what)));

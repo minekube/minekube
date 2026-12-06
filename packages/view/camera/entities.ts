@@ -1,5 +1,5 @@
 import { Jvm } from "@minekube/client";
-import { Effect, Exit, Scope } from "effect";
+import { Array, Effect, Equal, Exit, MutableHashMap, Option, Record, Scope, String } from "effect";
 import * as World from "../src/World.ts";
 import type * as Environment from "../src/Environment.ts";
 import { ByteBuffer, type Bytes, classOf, field, fresh, instance, method, number, superOf, weakMap } from "./jdk.ts";
@@ -136,11 +136,11 @@ const recorder = (() => {
       // `addVertex(x, y, z, color, u, v, overlay, light, nx, ny, nz)`, or a position, after a pose
       // that is the identity here.
       if (args.length === 11) {
-        const [x, y, z, color, u, v] = args.map((arg) => number(arg, "a vertex"));
+        const [x, y, z, color, u, v] = Array.map(args, (arg) => number(arg, "a vertex"));
         out.push({ x, y, z, color, u, v });
         return;
       }
-      const [x, y, z] = args.slice(-3).map((arg) => number(arg, "a vertex"));
+      const [x, y, z] = Array.map(args.slice(-3), (arg) => number(arg, "a vertex"));
       out.push({ x, y, z, color: -1, u: 0, v: 0 });
       return self;
     },
@@ -239,7 +239,7 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
    * creeper's swirl, a breeze's wind), which only differ in their texture transform. The ones seen
    * are remembered weakly, so those can go.
    */
-  let renderTypes = new Map<string, number>();
+  let renderTypes = MutableHashMap.empty<World.RenderType, number>();
   let renderTypesSeen = weakMap<unknown, number>();
   let newModels: Array<World.Model> = [];
   let newRenderTypes: Array<World.RenderType> = [];
@@ -248,11 +248,13 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
   let cleared = 0;
   /** Meshes by the quads (and the render type of a block model) they hold. */
   let meshes = new Map<string, number>();
+  /** Text meshes by their groups. */
+  let texts = MutableHashMap.empty<ReadonlyArray<unknown>, number>();
   let newMeshes: Array<World.Mesh> = [];
   /** Every quad seen, numbered, to name a mesh by its quads. */
   let quads = new Map<unknown, number>();
-  /** What the browser has of each entity, as the line it was sent in. */
-  let shown = new Map<string, string>();
+  /** What the browser has of each entity, as it was sent. */
+  let shown = new Map<string, World.Entity>();
   const blockEntities = new Map<string, ReadonlyArray<$net.minecraft.world.level.block.entity.BlockEntity>>();
 
   const model = (root: $net.minecraft.client.model.geom.ModelPart): Known => {
@@ -264,9 +266,9 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
     const at = (path: string): number => {
       const found = byPath.get(path);
       if (found !== undefined) return found;
-      const cut = path.lastIndexOf("/");
-      const parent = path === "" ? -1 : at(path.slice(0, cut));
-      const part = parent === -1 ? root : parts[parent].part.getChild(path.slice(cut + 1));
+      const cut = Option.getOrElse(String.lastIndexOf(path, "/"), () => -1);
+      const parent = path === "" ? -1 : at(String.slice(path, 0, cut));
+      const part = parent === -1 ? root : parts[parent].part.getChild(String.slice(path, cut + 1));
       parts.push({ part, parent, initial: pose(part.getInitialPose()), faces: [] });
       byPath.set(path, parts.length - 1);
       return parts.length - 1;
@@ -282,7 +284,7 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
     known = { number: models.size, parts };
     models.set(root, known);
     newModels.push({
-      parts: parts.map(({ parent, initial, faces }) => ({ parent, pose: initial, faces: new Uint8Array(new Float32Array(faces).buffer) })),
+      parts: Array.map(parts, ({ parent, initial, faces }) => ({ parent, pose: initial, faces: new Uint8Array(new Float32Array(faces).buffer) })),
     });
     return known;
   };
@@ -293,7 +295,7 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
     let name = textureNames.get(type);
     if (name !== null && name !== undefined) return name;
     const binding: unknown = instance(JavaMap, setupTextures.get(renderSetup.get(type)), "RenderSetup.textures").get("Sampler0");
-    name = binding === null || binding === undefined ? "" : String(field(classOf(binding), "location").get(binding));
+    name = binding === null || binding === undefined ? "" : globalThis.String(field(classOf(binding), "location").get(binding));
     textureNames.put(type, name);
     return name;
   };
@@ -337,22 +339,22 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
     }
     const texture = location(binding);
     const glint = location(textures.get("GlintSampler"));
-    const samplers = Object.fromEntries([...textures.entrySet()].flatMap((entry) => {
-      const name = String(entry.getKey()), at = location(entry.getValue());
-      return name === "Sampler0" || name === "GlintSampler" || at === null ? [] : [[name, String(at)] as const];
+    const samplers = Record.fromEntries(Array.flatMap([...textures.entrySet()], (entry) => {
+      const name = globalThis.String(entry.getKey()), at = location(entry.getValue());
+      return name === "Sampler0" || name === "GlintSampler" || at === null ? [] : [[name, globalThis.String(at)] as const];
     }));
-    const equation = (side: $com.mojang.renderpearl.api.pipeline.BlendEquation) => [String(side.sourceFactor().name()), String(side.destFactor().name()), String(side.op().name())] as const;
+    const equation = (side: $com.mojang.renderpearl.api.pipeline.BlendEquation) => [globalThis.String(side.sourceFactor().name()), globalThis.String(side.destFactor().name()), globalThis.String(side.op().name())] as const;
     const described: World.RenderType = {
-      name: String(type).replace(/^RenderType\[([^:]*):.*$/s, "$1"),
-      texture: texture === null ? null : String(texture),
-      ...(glint === null ? {} : { glint: String(glint) }),
-      ...(Object.keys(samplers).length === 0 ? {} : { samplers }),
-      shader: String(pipeline.getShaders().get(Java.type("com.mojang.renderpearl.api.pipeline.ShaderType").VERTEX)),
-      defines: Object.fromEntries([...defines.values().entrySet()].map((entry) => [String(entry.getKey()), String(entry.getValue())])),
-      flags: [...defines.flags()].map(String).sort(),
+      name: String.replace(globalThis.String(type), /^RenderType\[([^:]*):.*$/s, "$1"),
+      texture: texture === null ? null : globalThis.String(texture),
+      ...(glint === null ? {} : { glint: globalThis.String(glint) }),
+      ...(Record.isEmptyRecord(samplers) ? {} : { samplers }),
+      shader: globalThis.String(pipeline.getShaders().get(Java.type("com.mojang.renderpearl.api.pipeline.ShaderType").VERTEX)),
+      defines: Record.fromEntries(Array.map([...defines.values().entrySet()], (entry) => [globalThis.String(entry.getKey()), globalThis.String(entry.getValue())])),
+      flags: Array.map([...defines.flags()], (flag) => globalThis.String(flag)).sort(),
       cull: pipeline.isCull(),
       blend: blend === undefined || blend === null ? null : { color: equation(blend.color()), alpha: equation(blend.alpha()) },
-      depthTest: depth === null ? null : String(depth.depthTest().name()),
+      depthTest: depth === null ? null : globalThis.String(depth.depthTest().name()),
       depthWrite: depth === null ? false : depth.writeDepth(),
       depthBias: depth === null ? [0, 0] : [depth.depthBiasScaleFactor(), depth.depthBiasConstant()],
       lightmap: setupLightmap.get(setup) === true,
@@ -360,18 +362,17 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
       layering: matrix4(layering),
       ...(type.sortOnUpload() ? { sort: true } : {}),
     };
-    const key = JSON.stringify(described);
-    let number = renderTypes.get(key);
+    let number = Option.getOrUndefined(MutableHashMap.get(renderTypes, described));
     if (number === undefined) {
-      number = renderTypes.size;
-      renderTypes.set(key, number);
+      number = MutableHashMap.size(renderTypes);
+      MutableHashMap.set(renderTypes, described, number);
       newRenderTypes.push(described);
       // A texture the client made, a downloaded skin say, is not in the JAR: its pixels go along.
       const made = texture === null ? null : minecraft.getTextureManager().getTexture(texture);
       if (made instanceof DynamicTexture) {
         const image = (made).getPixels();
         if (image !== null) {
-          newTextures.push({ name: String(texture), width: image.getWidth(), height: image.getHeight(), pixels: new Uint8Array(new Uint32Array(image.getPixels()).buffer) });
+          newTextures.push({ name: globalThis.String(texture), width: image.getWidth(), height: image.getHeight(), pixels: new Uint8Array(new Uint32Array(image.getPixels()).buffer) });
         }
       }
     }
@@ -384,12 +385,12 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
    * or each quad's own item render type, with the glint when `foil` is `STANDARD` or `SPECIAL`.
    */
   const mesh = (list: ReadonlyArray<$net.minecraft.client.resources.model.geometry.BakedQuad>, type: $net.minecraft.client.renderer.rendertype.RenderType | undefined, foil = "NONE") => {
-    const ids = list.map((quad) => {
+    const ids = Array.map(list, (quad) => {
       let id = quads.get(quad);
       if (id === undefined) quads.set(quad, (id = quads.size));
       return id;
     });
-    const key = `${type === undefined ? foil : renderType(type)} ${ids.join(",")}`;
+    const key = `${type === undefined ? foil : renderType(type)} ${Array.join(Array.map(ids, (id) => `${id}`), ",")}`;
     let number = meshes.get(key);
     if (number !== undefined) return number;
     const groups = new Map<string, { renderType: number; sprite: string; tintIndex: number; emission: number; atlas: readonly [number, number, number, number]; faces: Array<number> }>();
@@ -398,12 +399,13 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
       const sprite = material.sprite();
       const group = {
         renderType: renderType(type ?? (foil === "SPECIAL" ? material.itemGlintSpecialRenderType() : foil === "STANDARD" ? material.itemGlintRenderType() : material.itemRenderType())),
-        sprite: String(sprite.contents().name()),
+        sprite: globalThis.String(sprite.contents().name()),
         tintIndex: material.tintIndex(),
         emission: material.lightEmission(),
         atlas: [sprite.getU0(), sprite.getV0(), sprite.getU1(), sprite.getV1()] as const,
       };
-      const groupKey = JSON.stringify(group);
+      // Sprite names are resource locations: no spaces.
+      const groupKey = `${group.renderType} ${group.sprite} ${group.tintIndex} ${group.emission} ${group.atlas[0]} ${group.atlas[1]} ${group.atlas[2]} ${group.atlas[3]}`;
       let found = groups.get(groupKey);
       if (found === undefined) groups.set(groupKey, (found = { ...group, faces: [] }));
       const normal = quad.direction().getUnitVec3f();
@@ -414,9 +416,9 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
         found.faces.push(x, y, z, (u - u0) / width, (v - v0) / height);
       }
     }
-    number = meshes.size;
+    number = meshes.size + MutableHashMap.size(texts);
     meshes.set(key, number);
-    newMeshes.push({ groups: [...groups.values()].map(({ faces, ...group }) => ({ ...group, faces: new Uint8Array(new Float32Array(faces).buffer) })) });
+    newMeshes.push({ groups: Array.map(Array.fromIterable(groups.values()), ({ faces, ...group }) => ({ ...group, faces: new Uint8Array(new Float32Array(faces).buffer) })) });
     return number;
   };
 
@@ -473,12 +475,13 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
       for (let at = 0; at + 4 <= vertices.length; at += 4) {
         const quad = vertices.slice(at, at + 4);
         const group = { renderType: number, sprite: page, tintIndex: -1, emission: 0, color: quad[0].color };
-        const key = JSON.stringify(group);
+        // Page names are resource locations: no spaces.
+        const key = `${group.renderType} ${group.sprite} ${group.tintIndex} ${group.emission} ${group.color}`;
         let found = groups.get(key);
         if (found === undefined) groups.set(key, (found = { ...group, faces: [] }));
         found.faces.push(0, 0, 0);
         for (const { x, y, z, u, v } of quad) found.faces.push(x, y, z, u, v);
-        const us = quad.map((vertex) => vertex.u * width), vs = quad.map((vertex) => vertex.v * height);
+        const us = Array.map(quad, (vertex) => vertex.u * width), vs = Array.map(quad, (vertex) => vertex.v * height);
         const x0 = Math.max(0, Math.floor(Math.min(...us))), y0 = Math.max(0, Math.floor(Math.min(...vs)));
         readBack(page, texture, x0, y0, Math.min(width, Math.ceil(Math.max(...us))) - x0, Math.min(height, Math.ceil(Math.max(...vs))) - y0);
       }
@@ -501,13 +504,12 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
       const background = content;
       visitor.acceptRenderable(font.prepareBackground(background.x0(), background.y0(), background.x1(), background.y1(), background.color()));
     }
-    const list = [...groups.values()];
-    const key = `text ${JSON.stringify(list)}`;
-    let number = meshes.get(key);
+    const list = Array.fromIterable(groups.values());
+    let number = Option.getOrUndefined(MutableHashMap.get(texts, list));
     if (number === undefined) {
-      number = meshes.size;
-      meshes.set(key, number);
-      newMeshes.push({ groups: list.map(({ faces, ...group }) => ({ ...group, faces: new Uint8Array(new Float32Array(faces).buffer) })) });
+      number = meshes.size + MutableHashMap.size(texts);
+      MutableHashMap.set(texts, list, number);
+      newMeshes.push({ groups: Array.map(list, ({ faces, ...group }) => ({ ...group, faces: new Uint8Array(new Float32Array(faces).buffer) })) });
     }
     return number;
   };
@@ -571,13 +573,13 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
     if (sprites === undefined) {
       const texture = minecraft.getTextureManager().getTexture(Identifier.parse(atlas));
       const byName = texture instanceof TextureAtlas ? instance(JavaMap, field(TextureAtlas, "texturesByName").get(texture), "TextureAtlas.texturesByName") : null;
-      sprites = byName === null ? [] : [...byName.values()].map((value) => {
+      sprites = byName === null ? [] : Array.map([...byName.values()], (value) => {
         const sprite = instance(TextureAtlasSprite, value, "a sprite of TextureAtlas.texturesByName");
-        return [sprite.getU0(), sprite.getV0(), sprite.getU1(), sprite.getV1(), String(sprite.contents().name())] as const;
+        return [sprite.getU0(), sprite.getV0(), sprite.getU1(), sprite.getV1(), globalThis.String(sprite.contents().name())] as const;
       });
       atlases.set(atlas, sprites);
     }
-    return sprites.find(([u0, v0, u1, v1]) => u >= u0 && u <= u1 && v >= v0 && v <= v1);
+    return Option.getOrUndefined(Array.findFirst(sprites, ([u0, v0, u1, v1]) => u >= u0 && u <= u1 && v >= v0 && v <= v1));
   };
 
   /** What the client's feature renderer writes for `node`, as quads by render type and sprite. */
@@ -610,21 +612,21 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
             const [a, b, c] = [written[at], written[at + 1], written[at + 2]];
             // As OpenGL draws a strip: the last corner gives the triangle its flat color.
             const flat = (vertex: Written) => ({ ...vertex, color: c.color, light: c.light });
-            quads.push(...(at % 2 === 0 ? [a, b, c, c] : [b, a, c, c]).map(flat));
+            quads.push(...Array.map(at % 2 === 0 ? [a, b, c, c] : [b, a, c, c], flat));
           }
         } else continue;
         const number = renderType(type);
         const texture = textureName(type);
-        const atlas = texture.includes("textures/atlas/");
+        const atlas = String.includes(texture, "textures/atlas/");
         for (let at = 0; at + 4 <= quads.length; at += 4) {
           let corners = quads.slice(at, at + 4);
           let sprite: string | undefined;
           if (atlas) {
-            const found = spriteAt(texture, corners.reduce((sum, vertex) => sum + vertex.u, 0) / 4, corners.reduce((sum, vertex) => sum + vertex.v, 0) / 4);
+            const found = spriteAt(texture, Array.reduce(corners, 0, (sum, vertex) => sum + vertex.u) / 4, Array.reduce(corners, 0, (sum, vertex) => sum + vertex.v) / 4);
             if (found === undefined) continue;
             const [u0, v0, u1, v1, name] = found;
             sprite = name;
-            corners = corners.map((vertex) => ({ ...vertex, u: (vertex.u - u0) / (u1 - u0), v: (vertex.v - v0) / (v1 - v0) }));
+            corners = Array.map(corners, (vertex) => ({ ...vertex, u: (vertex.u - u0) / (u1 - u0), v: (vertex.v - v0) / (v1 - v0) }));
           }
           const key = `${number} ${sprite ?? ""}`;
           let group = out.get(key);
@@ -636,9 +638,9 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
     }
     renderer.finishExecute(context);
     staged.endDraw();
-    return [...out.values()].map(({ vertices, ...group }) => {
+    return Array.map(Array.fromIterable(out.values()), ({ vertices, ...group }) => {
       const bytes = new DataView(new ArrayBuffer(vertices.length * 44));
-      vertices.forEach((vertex, index) => {
+      Array.forEach(vertices, (vertex, index) => {
         const at = index * 44;
         bytes.setFloat32(at, vertex.x, true);
         bytes.setFloat32(at + 4, vertex.y, true);
@@ -668,7 +670,7 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
           if (submit.outlineColor() !== 0) return;
           const list = [...submit.quads()];
           // With the glint over it: `SPECIAL` (compass, clock) places it by the quad's position (`GLINT_SPECIAL`).
-          const foil = list.length === 0 ? "NONE" : String(submit.foilType().name());
+          const foil = list.length === 0 ? "NONE" : globalThis.String(submit.foilType().name());
           const material = list[0]?.materialInfo();
           const matrix = material === undefined || foil === "NONE" ? undefined : textureMatrix(foil === "SPECIAL" ? material.itemGlintSpecialRenderType() : material.itemGlintRenderType());
           meshSubmits.push({
@@ -727,9 +729,9 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
         target.setupAnim(submit.state());
         const known = model(target.root());
         const poses: Array<Array<number>> = [], hidden: Array<number> = [], skipped: Array<number> = [];
-        known.parts.forEach(({ part, initial }, index) => {
+        Array.forEach(known.parts, ({ part, initial }, index) => {
           const now = [part.x, part.y, part.z, part.xRot, part.yRot, part.zRot, part.xScale, part.yScale, part.zScale];
-          if (now.some((value, at) => value !== initial[at])) poses.push([index, ...now]);
+          if (Array.some(now, (value, at) => value !== initial[at])) poses.push([index, ...now]);
           if (!part.visible) hidden.push(index);
           if (part.skipDraw) skipped.push(index);
         });
@@ -740,7 +742,7 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
           model: known.number,
           renderType: renderType(type),
           ...(matrix === undefined ? {} : { textureMatrix: matrix }),
-          ...(mapping instanceof TextureAtlasSprite ? { sprite: String((mapping).contents().name()) } : {}),
+          ...(mapping instanceof TextureAtlasSprite ? { sprite: globalThis.String((mapping).contents().name()) } : {}),
           pose: matrix4(submit.pose().pose()),
           normal: matrix3(submit.pose().normal()),
           light: submit.lightCoords(),
@@ -754,13 +756,6 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
     return { submits: out, meshes: meshSubmits, geometry };
   };
 
-  // Geometry bytes as one string each to compare: as JSON, a typed array is an object with a key per byte.
-  const unchanged = (_key: string, value: unknown) => {
-    if (!(value instanceof Uint8Array)) return value;
-    let text = "";
-    for (let at = 0; at < value.length; at += 4096) text += String.fromCharCode(...value.subarray(at, at + 4096));
-    return text;
-  };
   const tick = (level: $net.minecraft.client.multiplayer.ClientLevel, camera: $net.minecraft.client.renderer.state.level.CameraRenderState, time: number, drawn: (pos: $net.minecraft.core.BlockPos) => boolean) => {
     const seen = new Map<string, World.Entity>();
     const eye = camera.pos;
@@ -799,12 +794,11 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
     }
     const changed: Array<World.Entity> = [];
     for (const [id, entity] of seen) {
-      const line = JSON.stringify(entity, unchanged);
-      if (shown.get(id) === line) continue;
-      shown.set(id, line);
+      if (Equal.equals(shown.get(id), entity)) continue;
+      shown.set(id, entity);
       changed.push(entity);
     }
-    const removed = [...shown.keys()].filter((id) => !seen.has(id));
+    const removed = Array.filter(shown.keys(), (id) => !seen.has(id));
     for (const id of removed) shown.delete(id);
     const frames: Array<World.Frame> = [];
     if (newModels.length > 0 || newRenderTypes.length > 0 || newMeshes.length > 0 || newTextures.length > 0) {
@@ -832,11 +826,12 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
     unload: (key) => void blockEntities.delete(key),
     clear: () => {
       models = new Map();
-      renderTypes = new Map();
+      renderTypes = MutableHashMap.empty();
       renderTypesSeen = weakMap<unknown, number>();
       newModels = [];
       newRenderTypes = [];
       meshes = new Map();
+      texts = MutableHashMap.empty();
       newMeshes = [];
       newTextures = [];
       read.clear();

@@ -1,5 +1,5 @@
 import { Client, Jvm, make } from "@minekube/client";
-import { Effect, Schedule, Schema } from "effect";
+import { Array, Clock, Effect, Equal, Record, Schedule, Schema, String } from "effect";
 import * as Environment from "../src/Environment.ts";
 import * as World from "../src/World.ts";
 import * as Animations from "./animations.ts";
@@ -38,10 +38,17 @@ const matrix = (value: $org.joml.Matrix4f) => {
   return out;
 };
 const vector3 = (vector: $org.joml.Vector3fc) => [vector.x(), vector.y(), vector.z()] as const;
-const encode = Schema.encodeSync(World.FrameJson);
+const encode = Schema.encodeEffect(World.FrameJson);
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null;
+/** `value` with every number in 255ths: what the browser can tell apart. */
+const rounded = (value: unknown): unknown =>
+  typeof value === "number" ? Math.round(value * 255)
+    : Array.isArray(value) ? Array.map(value, rounded)
+    : isRecord(value) ? Record.map(value, rounded)
+    : value;
 /** A section's position from its key, `x,y,z`. */
 const position = (key: string): readonly [number, number, number] => {
-  const [x, y, z] = key.split(",").map(Number);
+  const [x, y, z] = Array.map(String.split(key, ","), Number);
   return [x, y, z];
 };
 
@@ -51,9 +58,11 @@ export default make(Effect.gen(function* () {
   yield* Jvm.attempt(Files, (files) => files.createDirectories(directory));
   const writer = yield* Jvm.acquire(Files, (files) =>
     files.newBufferedWriter(directory.resolve("stream.ndjson"), StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE));
-  // Lines of the current tick, written together at its end.
-  const lines: Array<string> = [];
-  const write = (frame: World.Frame) => lines.push(`${encode(frame)}\n`);
+  const clock = yield* Clock.Clock;
+  const now = () => clock.currentTimeMillisUnsafe();
+  // Frames of the current tick, written together at its end.
+  const frames: Array<World.Frame> = [];
+  const write = (frame: World.Frame) => frames.push(frame);
 
   // Block states by number, in order of first appearance.
   let numbers = new Map<unknown, number>();
@@ -71,7 +80,7 @@ export default make(Effect.gen(function* () {
       tinted.set(state, colors.getTintSources(state).size());
       const fluid = fluids.facts(state);
       pending.push({
-        state: String(state),
+        state: globalThis.String(state),
         lightEmission: state.getLightEmission(),
         emissiveRendering: state.emissiveRendering(),
         solidRender: state.isSolidRender(),
@@ -116,7 +125,7 @@ export default make(Effect.gen(function* () {
     const offsets: Array<Array<number>> = [];
     const fluidBytes = new DataView(new ArrayBuffer(Fluids.size * 4096));
     let fluidCount = 0;
-    const blockEntities = [...chunk.getBlockEntities().values()].filter((blockEntity) => blockEntity.getBlockPos().getY() >> 4 === sy);
+    const blockEntities = Array.filter(chunk.getBlockEntities().values(), (blockEntity) => blockEntity.getBlockPos().getY() >> 4 === sy);
     entities.section(key(sx, sy, sz), blockEntities);
     const pos = new BlockPos.MutableBlockPos();
     const neighbor = new BlockPos.MutableBlockPos();
@@ -145,7 +154,7 @@ export default make(Effect.gen(function* () {
           const tintCount = tinted.get(state) ?? 0;
           if (tintCount > 0) {
             const sources = colors.getTintSources(state);
-            tints.push([at, ...Array.from({ length: tintCount }, (_, tint) => sources.get(tint).colorInWorld(state, level, pos))]);
+            tints.push([at, ...Array.makeBy(tintCount, (tint) => sources.get(tint).colorInWorld(state, level, pos))]);
           }
           if (!state.getFluidState().isEmpty() && fluids.write(level, pos, state, at, fluidBytes, fluidCount * Fluids.size)) fluidCount++;
           if (state.hasOffsetFunction()) {
@@ -168,7 +177,7 @@ export default make(Effect.gen(function* () {
   let around = "";
   let age = 0;
   const dirty = new Set<string>();
-  let lastView = "", lastLook = "";
+  let lastView: unknown, lastLook: unknown;
   /** The environment as the browser has it. */
   let shown: Environment.Environment | undefined;
   let ticks = 0;
@@ -201,8 +210,8 @@ export default make(Effect.gen(function* () {
       dirty.clear();
       wanted = [];
       around = "";
-      lastView = "";
-      lastLook = "";
+      lastView = undefined;
+      lastLook = undefined;
       shown = undefined;
       // The browser forgets every state and model with the world.
       numbers = new Map();
@@ -213,7 +222,7 @@ export default make(Effect.gen(function* () {
       weather = Weather.make();
       particles.clear();
       lastRate = undefined;
-      write(World.Hello.make({ version: String(SharedConstants.getCurrentVersion().name()), dimension: String(level.dimension().identifier()), minY: level.getMinY(), height: level.getHeight() }));
+      write(World.Hello.make({ version: globalThis.String(SharedConstants.getCurrentVersion().name()), dimension: globalThis.String(level.dimension().identifier()), minY: level.getMinY(), height: level.getHeight() }));
     }
 
     const view = {
@@ -223,10 +232,9 @@ export default make(Effect.gen(function* () {
       projection: matrix(camera.projectionMatrix),
       viewRotation: matrix(camera.viewRotationMatrix),
     };
-    const viewLine = JSON.stringify(view);
-    if (viewLine !== lastView && view.projection.every(Number.isFinite)) {
-      lastView = viewLine;
-      write(World.View.make({ ...view, time: Date.now() }));
+    if (!Equal.equals(view, lastView) && Array.every(view.projection, (value) => Number.isFinite(value))) {
+      lastView = view;
+      write(World.View.make({ ...view, time: now() }));
     }
 
     const lightmap = state.lightmapRenderState;
@@ -268,10 +276,10 @@ export default make(Effect.gen(function* () {
     const texels = Environment.lightmap(environment.lightmap).filter((_, at) => ((at >> 2) & 15) <= blockLight);
     // Angles of the sun, moon and stars to a twentieth of a degree: the sun moves less than a pixel.
     const { sunAngle, moonAngle, starAngle, ...skyRest } = environment.sky;
-    const angles = [sunAngle, moonAngle, starAngle].map((angle) => Math.round((angle * 180 * 20) / Math.PI));
-    const lookLine = String(texels) + JSON.stringify([environment.fog, environment.shades, environment.lights, environment.globals, skyRest, environment.clouds], (_, value) => (typeof value === "number" ? Math.round(value * 255) : value)) + String(angles);
-    if (lookLine !== lastLook) {
-      lastLook = lookLine;
+    const angles = Array.map([sunAngle, moonAngle, starAngle], (angle) => Math.round((angle * 180 * 20) / Math.PI));
+    const look = [Array.fromIterable(texels), rounded([environment.fog, environment.shades, environment.lights, environment.globals, skyRest, environment.clouds]), angles];
+    if (!Equal.equals(look, lastLook)) {
+      lastLook = look;
       write(World.Look.make({ change: Environment.change(shown, environment) }));
       shown = environment;
     }
@@ -297,7 +305,7 @@ export default make(Effect.gen(function* () {
         }
       }
       found.sort((a, b) => a[3] - b[3]);
-      wanted = found.map(([x, y, z]) => [x, y, z] as const);
+      wanted = Array.map(found, ([x, y, z]) => [x, y, z] as const);
       // Sections the client let go of, or that left the render distance.
       for (const k of sent.keys()) {
         const [x, y, z] = position(k);
@@ -311,9 +319,9 @@ export default make(Effect.gen(function* () {
     const queue: Array<readonly [number, number, number]> = [];
     for (const k of dirty) queue.push(position(k));
     queue.push(...wanted);
-    const started = Date.now();
+    const started = now();
     for (const [x, y, z] of queue) {
-      if (Date.now() - started >= budget) break;
+      if (now() - started >= budget) break;
       const k = key(x, y, z);
       dirty.delete(k);
       const encoded = section(level, x, y, z);
@@ -324,23 +332,26 @@ export default make(Effect.gen(function* () {
       for (const value of encoded.light) highest = Math.max(highest, value & 15);
       sent.set(k, highest);
     }
-    wanted = wanted.filter(([x, y, z]) => !sent.has(key(x, y, z)));
-    for (const frame of entities.tick(level, camera, Date.now(), (pos) => sent.has(key(pos.getX() >> 4, pos.getY() >> 4, pos.getZ() >> 4)))) write(frame);
-    for (const frame of animations.tick(Date.now())) write(frame);
-    const particleFrame = particles.tick(Date.now());
+    wanted = Array.filter(wanted, ([x, y, z]) => !sent.has(key(x, y, z)));
+    for (const frame of entities.tick(level, camera, now(), (pos) => sent.has(key(pos.getX() >> 4, pos.getY() >> 4, pos.getZ() >> 4)))) write(frame);
+    for (const frame of animations.tick(now())) write(frame);
+    const particleFrame = particles.tick(now());
     if (particleFrame !== undefined) write(particleFrame);
     const weatherFrame = weather.tick(minecraft);
     if (weatherFrame !== undefined) write(weatherFrame);
     // The game time, and how fast it goes on: clouds move with it.
     const tickRate = level.tickRateManager();
     const rate = tickRate.runsNormally() ? tickRate.tickrate() / 1000 : 0;
-    if (ticks++ % 20 === 0 || rate !== lastRate) write(World.Tick.make({ gameTime: level.getGameTime(), dayTime: level.getOverworldClockTime(), time: Date.now(), rate }));
+    if (ticks++ % 20 === 0 || rate !== lastRate) write(World.Tick.make({ gameTime: level.getGameTime(), dayTime: level.getOverworldClockTime(), time: now(), rate }));
     lastRate = rate;
   };
   // Every tick: what changed, then the lines to the file.
   return yield* Effect.gen(function* () {
     yield* Effect.sync(tick);
-    for (const line of lines.splice(0)) yield* Jvm.attempt(writer, (out) => out.write(line));
+    for (const frame of frames.splice(0)) {
+      const line = yield* encode(frame);
+      yield* Jvm.attempt(writer, (out) => out.write(`${line}\n`));
+    }
     yield* Jvm.attempt(writer, (out) => out.flush());
   }).pipe(Effect.repeat(Schedule.spaced("50 millis")));
 }));

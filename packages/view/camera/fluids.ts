@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Array, Schema } from "effect";
 import * as World from "../src/World.ts";
 import { method, number } from "./jdk.ts";
 
@@ -75,15 +75,15 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Fluids => {
     const fluid = state.getFluidState();
     const type = fluid.getType();
     const fluids = renderer();
-    const around = [Direction.DOWN, Direction.UP, Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST].map((direction) => {
+    const around = Array.map([Direction.DOWN, Direction.UP, Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST], (direction) => {
       const neighborState = level.getBlockState(neighbor.setWithOffset(pos, direction));
       return { direction, state: neighborState, fluid: neighborState.getFluidState() };
     });
     const [down, up, north, south, west, east] = around;
     const renderUp = !up.fluid.getType().isSame(type);
     const renderDown = FluidRenderer.shouldRenderFace(fluid, state, Direction.DOWN, down.fluid) && !occluded(Direction.DOWN, f(0.8888889), down.state);
-    const sides = [north, south, west, east].map((side) => FluidRenderer.shouldRenderFace(fluid, state, side.direction, side.fluid));
-    if (!renderUp && !renderDown && !sides.some((shows) => shows)) return false;
+    const sides = Array.map([north, south, west, east], (side) => FluidRenderer.shouldRenderFace(fluid, state, side.direction, side.fluid));
+    if (!renderUp && !renderDown && !Array.some(sides, (shows) => shows)) return false;
 
     const model = minecraft.getModelManager().getFluidStateModelSet().get(fluid);
     const tintSource = model.tintSource();
@@ -119,7 +119,7 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Fluids => {
     const corners = { north: [lowered(northWest), lowered(northEast)], south: [lowered(southEast), lowered(southWest)], west: [lowered(southWest), lowered(northWest)], east: [lowered(northEast), lowered(southEast)] };
     let faces = (renderDown ? 1 : 0) | (top ? 2 : 0);
     let flags = 0;
-    [north, south, west, east].forEach((side, at) => {
+    Array.forEach([north, south, west, east], (side, at) => {
       const [h0, h1] = [corners.north, corners.south, corners.west, corners.east][at];
       if (!sides[at] || occluded(side.direction, Math.max(h0, h1), side.state)) return;
       faces |= 4 << at;

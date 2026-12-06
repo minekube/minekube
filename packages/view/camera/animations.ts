@@ -1,3 +1,4 @@
+import { Array } from "effect";
 import * as World from "../src/World.ts";
 import { classOf, field, instance, number } from "./jdk.ts";
 
@@ -49,7 +50,7 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Animations => 
 
   /** Sprite names by their animation (`AnimatedTexture`), which a state and its sprite share. */
   const names = new Map<unknown, string>();
-  const statesNow = () => atlases.flatMap((location) => {
+  const statesNow = () => Array.flatMap(atlases, (location) => {
     const atlas = minecraft.getTextureManager().getTexture(location);
     return atlas instanceof TextureAtlas ? [...instance(List, statesOf.get(atlas), "TextureAtlas.animatedTexturesStates")] : [];
   });
@@ -69,11 +70,11 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Animations => 
   const timesOf = (state: unknown) => {
     const info = stateInfo.get(state);
     const frames = instance(List, field(classOf(info), "frames").get(info), "AnimatedTexture.frames");
-    return [...frames].map((frame) => number(field(classOf(frame), "time").get(frame), "FrameInfo.time"));
+    return Array.map([...frames], (frame) => number(field(classOf(frame), "time").get(frame), "FrameInfo.time"));
   };
   const position = (state: unknown, times: ReadonlyArray<number>) => {
     const frame = number(stateFrame.get(state), "AnimationState.frame");
-    return times.slice(0, frame).reduce((sum, time) => sum + time, 0) + number(stateSubFrame.get(state), "AnimationState.subFrame");
+    return Array.reduce(times.slice(0, frame), 0, (sum, time) => sum + time) + number(stateSubFrame.get(state), "AnimationState.subFrame");
   };
 
   return {
@@ -85,18 +86,17 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Animations => 
         ticks += (((at - reference.at) % reference.cycle) + reference.cycle) % reference.cycle;
         reference.at = at;
       }
-      if (states.length !== seen.length || states.some((state, index) => state !== seen[index])) {
+      if (states.length !== seen.length || Array.some(states, (state, index) => state !== seen[index])) {
         seen = states;
         readNames();
-        const timed = states.map((state) => ({ state, times: timesOf(state) }));
-        const longest = timed.reduce<(typeof timed)[number] | undefined>((best, next) => {
-          const length = (entry: (typeof timed)[number]) => entry.times.reduce((sum, time) => sum + time, 0);
-          return best === undefined || length(next) > length(best) ? next : best;
-        }, undefined);
-        reference = longest === undefined ? undefined : { ...longest, cycle: longest.times.reduce((sum, time) => sum + time, 0), at: position(longest.state, longest.times) };
+        const timed = Array.map(states, (state) => ({ state, times: timesOf(state) }));
+        const length = (times: ReadonlyArray<number>) => Array.reduce(times, 0, (sum, time) => sum + time);
+        let longest: (typeof timed)[number] | undefined;
+        for (const next of timed) if (longest === undefined || length(next.times) > length(longest.times)) longest = next;
+        reference = longest === undefined ? undefined : { ...longest, cycle: length(longest.times), at: position(longest.state, longest.times) };
         out.push(World.Animations.make({
           tick: ticks,
-          sprites: states.flatMap((state) => {
+          sprites: Array.flatMap(states, (state) => {
             const name = names.get(stateInfo.get(state));
             return name === undefined ? [] : [[name, number(stateFrame.get(state), "AnimationState.frame"), number(stateSubFrame.get(state), "AnimationState.subFrame")] as const];
           }),
@@ -109,7 +109,7 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Animations => 
       if (ticks !== lastTicks) moved = now;
       lastTicks = ticks;
       history.push([now, ticks]);
-      history = history.filter(([time]) => time >= now - window);
+      history = Array.filter(history, ([time]) => time >= now - window);
       const [firstTime, firstTicks] = history[0];
       const rate = now - moved >= still || now === firstTime ? 0 : (ticks - firstTicks) / (now - firstTime);
       const expected = sent === undefined ? undefined : sent.tick + (now - sent.time) * sent.rate;

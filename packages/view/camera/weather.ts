@@ -1,3 +1,4 @@
+import { Array, String } from "effect";
 import * as World from "../src/World.ts";
 
 // Rain and snow as the client extracted them for its last frame (`WeatherRenderState`): how strong,
@@ -16,7 +17,7 @@ const column = /x=(-?\d+), z=(-?\d+), bottomY=(-?\d+), topY=(-?\d+), uOffset=[^,
 export const make = () => {
   let last: { intensity: number; radius: number; columns: string } | undefined;
   /** The columns read last, where the camera was then, and how many ticks ago. */
-  let read: { found: Array<Array<RegExpExecArray>>; columns: string; where: string; age: number } | undefined;
+  let read: { found: Array<Array<RegExpMatchArray>>; columns: string; where: string; age: number } | undefined;
   return {
     tick: (minecraft: $net.minecraft.client.Minecraft): World.Weather | undefined => {
       const level = minecraft.gameRenderer.gameRenderState().levelRenderState;
@@ -28,10 +29,11 @@ export const make = () => {
       const where = `${Math.floor(eye.x)} ${Math.floor(eye.y)} ${Math.floor(eye.z)} ${state.radius} ${intensity > 0}`;
       if (read === undefined || read.where !== where || read.age++ >= 20) {
         // oxlint-disable-next-line typescript/no-base-to-string -- a Java List's toString lists its records, which `column` reads.
-        const listed = intensity > 0 ? [String(state.rainColumns.toString()), String(state.snowColumns.toString())] : ["", ""];
-        const found = listed.map((text) => [...text.matchAll(column)]);
+        const listed = intensity > 0 ? [`${state.rainColumns.toString()}`, `${state.snowColumns.toString()}`] : ["", ""];
+        const found = Array.map(listed, (text) => Array.fromIterable(String.matchAll(text, column)));
         // What the browser needs of the columns, without the offsets that move every frame.
-        read = { found, columns: found.map((matches) => matches.map((match) => match.slice(1).join(" ")).join(",")).join("|"), where, age: 0 };
+        const joined = Array.map(found, (matches) => Array.join(Array.map(matches, (match) => Array.join(match.slice(1), " ")), ","));
+        read = { found, columns: Array.join(joined, "|"), where, age: 0 };
       }
       const { found, columns } = read;
       const radius = intensity > 0 ? state.radius : 0;
@@ -46,7 +48,7 @@ export const make = () => {
       const bytes = new Uint8Array((found[0].length + found[1].length) * size);
       const view = new DataView(bytes.buffer);
       let at = 0;
-      found.forEach((matches, kind) => {
+      Array.forEach(found, (matches, kind) => {
         for (const [, x, z, bottom, top, light] of matches) {
           const packed = Number(light);
           view.setInt32(at, Number(x), true);
