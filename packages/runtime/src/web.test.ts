@@ -4,12 +4,13 @@
 import { AbortController, AbortSignal, DOMException, Event, EventTarget } from "./abort.ts";
 import { FormData, Headers, Request, Response } from "./fetch.ts";
 import { describe, expect, test } from "bun:test";
+import { Cause, Effect, Exit, String } from "effect";
 import { run } from "../test/harness.ts";
 
 const wpt = `${import.meta.dir}/../test/wpt`;
 const web = { AbortController, AbortSignal, DOMException, Event, EventTarget, FormData, Headers, Request, Response };
 /** Cases that need `Blob` or `File`, which this runtime has not. (`xhr/formdata/foreach.any.js` makes a File up front, so it is not vendored.) */
-const needsBlob = (name: string) => name.includes("Blob") || name === "Consume multipart/form-data headers case-insensitively";
+const needsBlob = (name: string) => String.includes(name, "Blob") || name === "Consume multipart/form-data headers case-insensitively";
 
 run(`${wpt}/fetch`, web, needsBlob);
 run(`${wpt}/xhr`, web, needsBlob);
@@ -25,32 +26,39 @@ describe("multipart/form-data", () => {
     formData.append("player", "");
     return formData;
   };
-  const expected: Array<[string, string]> = [
+  const expected: [string, string][] = [
     ["player", "Alex"],
     ['quote"d\r\nname', "line\r\nbreak\r\nand é"],
     ["player", ""],
   ];
 
-  test("Bun's parser reads what a FormData body sends", async () => {
-    // Bun leaves HTML's escapes in names (`%22`, `%0D%0A`) as they are, so it gets names that need none.
-    const formData = new FormData();
-    formData.append("player", "Alex");
-    formData.append("text", "line\nbreak\rand é");
-    const response = new Response(formData);
-    const contentType = response.headers.get("content-type") ?? "";
-    const parsed = await new globalThis.Response(await response.arrayBuffer(), { headers: { "content-type": contentType } }).formData();
-    expect([...parsed.entries()]).toEqual([["player", "Alex"], ["text", "line\r\nbreak\r\nand é"]]);
-  });
+  test("Bun's parser reads what a FormData body sends", () =>
+    Effect.runPromise(Effect.gen(function* () {
+      // Bun leaves HTML's escapes in names (`%22`, `%0D%0A`) as they are, so it gets names that need none.
+      const formData = new FormData();
+      formData.append("player", "Alex");
+      formData.append("text", "line\nbreak\rand é");
+      const response = new Response(formData);
+      const contentType = response.headers.get("content-type") ?? "";
+      const bytes = yield* Effect.promise(() => response.arrayBuffer());
+      const parsed = yield* Effect.promise(() => new globalThis.Response(bytes, { headers: { "content-type": contentType } }).formData());
+      expect([...parsed.entries()]).toEqual([["player", "Alex"], ["text", "line\r\nbreak\r\nand é"]]);
+    })));
 
-  test("formData() reads it back", async () => {
-    expect([...(await new Response(form()).formData())]).toEqual(expected);
-  });
+  test("formData() reads it back", () =>
+    Effect.runPromise(Effect.gen(function* () {
+      const parsed = yield* Effect.promise(() => new Response(form()).formData());
+      expect([...parsed]).toEqual(expected);
+    })));
 
-  test("a file part is refused: there is no File", async () => {
-    const native = new globalThis.FormData();
-    native.append("upload", new Blob(["x"]), "x.txt");
-    const body = new globalThis.Response(native);
-    const ours = new Response(await body.arrayBuffer(), { headers: { "content-type": body.headers.get("content-type") ?? "" } });
-    expect(ours.formData()).rejects.toThrow(TypeError);
-  });
+  test("a file part is refused: there is no File", () =>
+    Effect.runPromise(Effect.gen(function* () {
+      const native = new globalThis.FormData();
+      native.append("upload", new Blob(["x"]), "x.txt");
+      const body = new globalThis.Response(native);
+      const bytes = yield* Effect.promise(() => body.arrayBuffer());
+      const ours = new Response(bytes, { headers: { "content-type": body.headers.get("content-type") ?? "" } });
+      const exit = yield* Effect.exit(Effect.promise(() => ours.formData()));
+      expect(Exit.isFailure(exit) ? Cause.squash(exit.cause) : exit.value).toBeInstanceOf(TypeError);
+    })));
 });

@@ -4,6 +4,7 @@
  * a plain call; inside an Effect, what it throws is a defect, as any bug.
  */
 import { Effect, type Scope } from "effect";
+import { dual } from "effect/Function";
 import { java } from "./java.ts";
 
 // The marks as `@minekube/paper` and `@minekube/minecraft` declare them; types only, the values are the Java objects.
@@ -44,8 +45,11 @@ const call = <A, E>(run: () => Throwing<A, E> | Owned<A> | Throwing<Owned<A>, E>
  * const created = Jvm.attempt(Files, (files) => files.createDirectories(directory)); // Effect<Path, IOException>
  * ```
  */
-export const attempt = <T, A, E>(receiver: T, run: (guarded: T & Guarded) => Throwing<A, E>): Effect.Effect<A, E> =>
-  call(() => run(guarded(receiver)));
+export const attempt: {
+  <T, A, E>(run: (guarded: T & Guarded) => Throwing<A, E>): (receiver: T) => Effect.Effect<A, E>;
+  <T, A, E>(receiver: T, run: (guarded: T & Guarded) => Throwing<A, E>): Effect.Effect<A, E>;
+} = dual(2, <T, A, E>(receiver: T, run: (guarded: T & Guarded) => Throwing<A, E>): Effect.Effect<A, E> =>
+  call(() => run(guarded(receiver))));
 
 /**
  * Opens a Java resource the caller owns, on `receiver` as for `attempt`, and closes it when the Scope
@@ -56,14 +60,16 @@ export const attempt = <T, A, E>(receiver: T, run: (guarded: T & Guarded) => Thr
  * const lines = yield* Jvm.acquire(Files, (files) => files.lines(file)); // closed with the Scope
  * ```
  */
-export function acquire<T, A, E>(receiver: T, open: (guarded: T & Guarded) => Throwing<Owned<A>, E>): Effect.Effect<A, E, Scope.Scope>;
-export function acquire<T, A>(receiver: T, open: (guarded: T & Guarded) => Owned<A>): Effect.Effect<A, never, Scope.Scope>;
-export function acquire<T, A, E>(receiver: T, open: (guarded: T & Guarded) => Throwing<Owned<A>, E> | Owned<A>): Effect.Effect<A, E, Scope.Scope> {
-  return Effect.acquireRelease(
+export const acquire: {
+  <T, A, E>(open: (guarded: T & Guarded) => Throwing<Owned<A>, E>): (receiver: T) => Effect.Effect<A, E, Scope.Scope>;
+  <T, A>(open: (guarded: T & Guarded) => Owned<A>): (receiver: T) => Effect.Effect<A, never, Scope.Scope>;
+  <T, A, E>(receiver: T, open: (guarded: T & Guarded) => Throwing<Owned<A>, E>): Effect.Effect<A, E, Scope.Scope>;
+  <T, A>(receiver: T, open: (guarded: T & Guarded) => Owned<A>): Effect.Effect<A, never, Scope.Scope>;
+} = dual(2, <T, A, E>(receiver: T, open: (guarded: T & Guarded) => Throwing<Owned<A>, E> | Owned<A>): Effect.Effect<A, E, Scope.Scope> =>
+  Effect.acquireRelease(
     call<A, E>(() => open(guarded(receiver))),
     // A failing close is a defect: the resource is gone either way, and the failure is reported.
     (resource) => Effect.sync(() => {
       if (resource instanceof java().type("java.lang.AutoCloseable")) resource.close();
     }),
-  );
-}
+  ));

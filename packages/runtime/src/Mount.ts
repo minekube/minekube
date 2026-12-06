@@ -1,4 +1,4 @@
-import { Effect, Layer, type Scope } from "effect";
+import { Effect, type Scope } from "effect";
 import { type Command, type Component, Renderer, type View } from "effect/ui";
 import type { Host } from "./host.ts";
 import * as Recording from "./Recording.ts";
@@ -35,9 +35,10 @@ export const mount = <E extends View.Elements, Props, Events, R>(
     Renderer.mount(Supervisor.around(options.define, options.component, options.props), {}, Tree.container()),
     Effect.never,
   )).pipe(
-    Effect.provide(Layer.mergeAll(
+    // oxlint-disable-next-line effecttsgo/strict-effect-provide -- mount is a bundle's entry point: the revision's whole program, with what its component runs on.
+    Effect.provide([
       Renderer.layer(Tree.host(options.elements)),
       Recording.layer({ host: options.host, directory: options.recordings, wireHost: options.wireHost }),
       Supervisor.reportRestart(options.host),
-    )),
+    ]),
   );

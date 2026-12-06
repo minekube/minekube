@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect";
+import { Array, DateTime, Effect, Schema } from "effect";
 import { Command, Component, UiSchema, View } from "effect/ui";
 import type { Host } from "./host.ts";
 
@@ -20,6 +20,7 @@ export class ReportRestart extends Command.Service<ReportRestart>()("minekube/Re
   args: { restarts: Schema.Int, stopped: Schema.Boolean },
 }) {}
 
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- an Effect UI component, `(h, options) => Child`, whose signature effect/ui defines.
 export const Supervisor = Component.define({
   name: "Minekube",
   model: Schema.Struct({
@@ -32,7 +33,7 @@ export const Supervisor = Component.define({
   init: ($) => $.set({ restarts: 0, recent: [], stopped: false }),
   update: {
     FailedGame: ($, { at }) => {
-      const recent = [...$.model.recent.filter((time) => at - time < 60_000), at];
+      const recent = [...Array.filter($.model.recent, (time) => at - time < 60_000), at];
       const stopped = recent.length > restartsPerMinute;
       const restarts = stopped ? $.model.restarts : $.model.restarts + 1;
       return $.set({ restarts, recent, stopped }).run(ReportRestart.make({ restarts, stopped }));
@@ -52,6 +53,7 @@ export const reportRestart = (host: Host) =>
   ));
 
 /** The supervisor around `game`, in the platform's vocabulary: its child, keyed by restart. */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- Mount's one call wraps a component for a platform's define; there is no subject to pipe.
 export const around = <E extends View.Elements, Props, Events, R>(
   define: Component.Define<E>,
   game: Component.Mountable<Props, Events, R>,
@@ -64,6 +66,6 @@ export const around = <E extends View.Elements, Props, Events, R>(
         : game(h, {
           key: String(model.restarts),
           props,
-          onFailure: () => SupervisorMessage.FailedGame({ at: Date.now() }),
+          onFailure: () => SupervisorMessage.FailedGame({ at: DateTime.toEpochMillis(DateTime.nowUnsafe()) }),
         }),
   });

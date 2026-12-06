@@ -3,7 +3,7 @@
 // (`toascii.json`), and the testharness files for `URLSearchParams` and the statics, run as they are
 // (`test/harness.ts`). The classes are imported, so Bun's native ones are not what is tested.
 import { describe, expect, test } from "bun:test";
-import { Effect } from "effect";
+import { Array, Effect, Record, String } from "effect";
 import { run } from "../test/harness.ts";
 import { FormData, Request, Response } from "./fetch.ts";
 import { URL, URLSearchParams } from "./url.ts";
@@ -32,8 +32,9 @@ describe("URL parsing (urltestdata.json)", () => Effect.runPromise(Effect.gen(fu
         return;
       }
       const url = new URL(expected.input, base);
-      const actual = Object.fromEntries(properties.filter((key) => key in expected).map((key) => [key, url[key]]));
-      const wanted = Object.fromEntries(properties.filter((key) => key in expected).map((key) => [key, String(expected[key])]));
+      const given = Array.filter(properties, (key) => key in expected);
+      const actual = Record.fromEntries(Array.map(given, (key) => [key, url[key]] as const));
+      const wanted = Record.fromEntries(Array.map(given, (key) => [key, String.String(expected[key])] as const));
       expect(actual).toEqual(wanted);
       if ("searchParams" in expected) expect(url.searchParams.toString()).toBe(expected.searchParams as string);
     });
@@ -41,18 +42,20 @@ describe("URL parsing (urltestdata.json)", () => Effect.runPromise(Effect.gen(fu
 })));
 
 describe("URL setters (setters_tests.json)", () => Effect.runPromise(Effect.gen(function* () {
-  const data = (yield* Effect.promise(() => Bun.file(`${wpt}/setters_tests.json`).json())) as Record<
+  const data = (yield* Effect.promise(() => Bun.file(`${wpt}/setters_tests.json`).json())) as Record.ReadonlyRecord<
     string,
-    ReadonlyArray<{ readonly href: string; readonly new_value: string; readonly expected: Record<string, string>; readonly comment?: string }>
+    ReadonlyArray<{ readonly href: string; readonly new_value: string; readonly expected: Record.ReadonlyRecord<string, string>; readonly comment?: string }>
   >;
-  for (const [setter, cases] of Object.entries(data)) {
+  for (const [setter, cases] of Record.toEntries(data)) {
     if (setter === "comment") continue;
     for (const { href, new_value, expected, comment } of cases) {
       const name = `${setter} = <${new_value}> on <${href}>`;
       test(comment === undefined ? name : `${name}: ${comment}`, () => {
         const url = new URL(href);
-        (url as unknown as Record<string, string>)[setter] = new_value;
-        const actual = Object.fromEntries(Object.keys(expected).map((key) => [key, (url as unknown as Record<string, string>)[key]]));
+        // The setter's name comes from the data: URL's properties by name, as the WPT file reads and writes them.
+        const properties = url as unknown as { [property: string]: string };
+        properties[setter] = new_value;
+        const actual = Record.fromEntries(Array.map(Record.keys(expected), (key) => [key, properties[key]] as const));
         expect(actual).toEqual(expected);
       });
     }

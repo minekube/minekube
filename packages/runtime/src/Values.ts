@@ -24,6 +24,7 @@ export interface Registry {
  * Schemas of their data forms. `registry` returns the registry a `RegistryKey` field names; platforms without
  * registries omit it.
  */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- builds a platform's converters from its generated tables; there is no subject to pipe.
 export const make = <Values, S extends { readonly [K in keyof Values]: Schema.ConstraintDecoder<string> }>(
   conversions: { readonly [K in keyof Values]: Conversion },
   schemas: S,
@@ -50,6 +51,7 @@ export const make = <Values, S extends { readonly [K in keyof Values]: Schema.Co
             return registryOf(conversion.field).getKeyOrThrow(value).asString();
         }
       })();
+      // oxlint-disable-next-line effecttsgo/schema-sync -- fromJava is synchronous for games' event handlers; data that fails its generated Schema is a defect.
       return Schema.decodeSync(schemas[className])(data);
     },
     /** The Java value `data` stands for, for a Command. */

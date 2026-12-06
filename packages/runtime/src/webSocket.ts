@@ -4,6 +4,7 @@
  * at the platform's next tick at the latest. Text and binary messages, subprotocols and the close handshake
  * work as in a browser; `binaryType` is always `"arraybuffer"`, since there is no `Blob`.
  */
+import { Array, String } from "effect";
 import { java } from "./java.ts";
 
 // The JDK objects this module calls, as GraalJS gives them.
@@ -68,14 +69,14 @@ class JdkWebSocket {
 
   #client = java().type("java.net.http.HttpClient").newHttpClient();
   #socket: JdkSocket | undefined;
-  #handlers = new Map<EventType, Array<{ readonly handler: Handler; readonly once: boolean }>>();
+  #handlers = new Map<EventType, { readonly handler: Handler; readonly once: boolean }[]>();
   #text = "";
-  #binary: Array<number> = [];
+  #binary: number[] = [];
   /** A close asked for while connecting: sent once the socket opens. */
   #closeOnOpen: { readonly code: number; readonly reason: string } | undefined;
 
   constructor(url: string | URL, protocols?: string | ReadonlyArray<string>) {
-    this.url = String(url);
+    this.url = String.String(url);
     const offered = protocols === undefined ? [] : typeof protocols === "string" ? [protocols] : [...protocols];
     let builder = this.#client.newWebSocketBuilder();
     const [first, ...rest] = offered;
@@ -135,7 +136,7 @@ class JdkWebSocket {
       return;
     }
     const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-    socket.sendBinary(java().type("java.nio.ByteBuffer").wrap(java().to(Array.from(bytes, signed), "byte[]")), true);
+    socket.sendBinary(java().type("java.nio.ByteBuffer").wrap(java().to(Array.Array.from(bytes, signed), "byte[]")), true);
   }
 
   close(code?: number, reason?: string): void {
@@ -157,7 +158,7 @@ class JdkWebSocket {
   addEventListener(type: EventType, handler: Handler | null, options?: boolean | { readonly once?: boolean }): void {
     if (handler === null) return;
     const handlers = this.#handlers.get(type) ?? [];
-    if (handlers.some((entry) => entry.handler === handler)) return;
+    if (Array.some(handlers, (entry) => entry.handler === handler)) return;
     handlers.push({ handler, once: typeof options === "object" && options.once === true });
     this.#handlers.set(type, handlers);
   }
@@ -165,7 +166,7 @@ class JdkWebSocket {
   removeEventListener(type: EventType, handler: Handler | null): void {
     const handlers = this.#handlers.get(type);
     if (handlers === undefined) return;
-    this.#handlers.set(type, handlers.filter((entry) => entry.handler !== handler));
+    this.#handlers.set(type, Array.filter(handlers, (entry) => entry.handler !== handler));
   }
 
   dispatchEvent(event: SocketEvent): boolean {
@@ -197,6 +198,7 @@ class JdkWebSocket {
     const already = this.readyState === JdkWebSocket.CLOSED && wasClean;
     this.readyState = JdkWebSocket.CLOSED;
     // After the JDK has answered a close from the server, which it does once this listener call returns.
+    // oxlint-disable-next-line effecttsgo/global-timers -- WebSocket is a Web API with no Effect runtime; the prelude's setTimeout runs on the host's scheduler.
     setTimeout(() => this.#client.shutdownNow(), 1000);
     if (!already) this.#dispatch({ type: "close", target: this, code, reason, wasClean });
   }

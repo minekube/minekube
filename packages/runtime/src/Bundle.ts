@@ -12,6 +12,7 @@ export interface Bundle {
  * Everything it acquires in its Scope (listeners, fibers, Layers) is released when the revision
  * stops. `services` turns the platform's host into the services the program needs.
  */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- builds the runtime's entry object from the platform's services and the program; there is no subject to pipe.
 export const make = <H extends Host, R, E>(
   services: (host: H) => Context.Context<R>,
   program: Effect.Effect<unknown, E, R | Scope.Scope>,

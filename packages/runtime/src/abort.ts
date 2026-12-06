@@ -3,8 +3,10 @@
  * as far as a page-less runtime has them: no event paths or capture, since there is no tree. `fetch` aborts
  * through these, and so does Effect (`Effect.tryPromise` with a signal, `HttpClient`).
  */
+import { Array, Option, Record, String } from "effect";
+import { dual } from "effect/Function";
 
-const legacyCodes: Record<string, number> = {
+const legacyCodes: Record.ReadonlyRecord<string, number> = {
   IndexSizeError: 1,
   HierarchyRequestError: 3,
   WrongDocumentError: 4,
@@ -28,6 +30,7 @@ const legacyCodes: Record<string, number> = {
   DataCloneError: 25,
 };
 
+// oxlint-disable-next-line effecttsgo/extends-native-error -- Web IDL makes DOMException an Error: `instanceof Error`, `stack`, and what code that catches it expects.
 class DOMException extends Error {
   readonly #name: string;
 
@@ -56,7 +59,11 @@ const constructing = Symbol("AbortSignal");
  * Runs `algorithm` when `signal` aborts, before its `abort` event and before listeners added later; returns
  * what stops that. For `fetch`, which must reject before user code hears of the abort.
  */
-export let onAbort: (signal: AbortSignal, algorithm: () => void) => () => void;
+export const onAbort: {
+  (algorithm: () => void): (signal: AbortSignal) => () => void;
+  (signal: AbortSignal, algorithm: () => void): () => void;
+} = dual(2, (signal: AbortSignal, algorithm: () => void) => addAlgorithm(signal, algorithm));
+let addAlgorithm: (signal: AbortSignal, algorithm: () => void) => () => void;
 
 interface EventInit {
   readonly bubbles?: boolean;
@@ -83,7 +90,7 @@ class Event {
   #dispatching = false;
 
   constructor(type: string, init: EventInit = {}) {
-    this.type = String(type);
+    this.type = String.String(type);
     this.bubbles = init.bubbles === true;
     this.cancelable = init.cancelable === true;
     this.composed = init.composed === true;
@@ -124,7 +131,7 @@ class Event {
     this.#stopped = true;
   }
 
-  composedPath(): Array<EventTarget> {
+  composedPath(): EventTarget[] {
     return this.#dispatching && this.#currentTarget !== null ? [this.#currentTarget] : [];
   }
 
@@ -163,17 +170,18 @@ interface ListenerOptions {
 }
 
 /** An error a listener threw: reported, as a browser reports it, without stopping the other listeners. */
-const report = (error: unknown) => console.error(error instanceof Error ? (error.stack ?? String(error)) : String(error));
+// oxlint-disable-next-line effecttsgo/global-console -- the DOM reports the exception to the console, which the prelude routes to the host's log; no Effect runs here.
+const report = (error: unknown) => console.error(error instanceof Error ? (error.stack ?? String.String(error)) : String.String(error));
 
 class EventTarget {
-  readonly #listeners = new Map<string, Array<Registration>>();
+  readonly #listeners = new Map<string, Registration[]>();
 
   addEventListener(type: string, listener: Listener | null, options: boolean | ListenerOptions = {}): void {
     if (listener === null || listener === undefined) return;
     const { once = false, signal } = typeof options === "boolean" ? {} : options;
     if (signal?.aborted === true) return;
     const registrations = this.#listeners.get(type) ?? [];
-    if (registrations.some((registration) => registration.listener === listener)) return;
+    if (Array.some(registrations, (registration) => registration.listener === listener)) return;
     registrations.push({ listener, once, removed: false });
     this.#listeners.set(type, registrations);
     signal?.addEventListener("abort", () => this.removeEventListener(type, listener));
@@ -181,9 +189,10 @@ class EventTarget {
 
   removeEventListener(type: string, listener: Listener | null): void {
     const registrations = this.#listeners.get(type);
-    const index = registrations?.findIndex((registration) => registration.listener === listener) ?? -1;
-    if (registrations === undefined || index === -1) return;
-    const [removed] = registrations.splice(index, 1);
+    if (registrations === undefined) return;
+    const index = Array.findFirstIndex(registrations, (registration) => registration.listener === listener);
+    if (Option.isNone(index)) return;
+    const [removed] = registrations.splice(index.value, 1);
     if (removed !== undefined) removed.removed = true;
   }
 
@@ -255,6 +264,7 @@ class AbortSignal extends EventTarget {
 
   static timeout(milliseconds: number): AbortSignal {
     const signal = new AbortSignal(constructing);
+    // oxlint-disable-next-line effecttsgo/global-timers -- the DOM's timeout() is a platform timer; the prelude's setTimeout runs it on the host's scheduler.
     setTimeout(() => signal.#abort(new DOMException("The operation timed out", "TimeoutError")), milliseconds);
     return signal;
   }
@@ -262,14 +272,14 @@ class AbortSignal extends EventTarget {
   static any(signals: Iterable<AbortSignal>): AbortSignal {
     const signal = new AbortSignal(constructing);
     const given = [...signals];
-    const aborted = given.find((source) => source.aborted);
-    if (aborted !== undefined) {
+    const aborted = Array.findFirst(given, (source) => source.aborted);
+    if (Option.isSome(aborted)) {
       signal.#aborted = true;
-      signal.#reason = aborted.reason;
+      signal.#reason = aborted.value.reason;
       return signal;
     }
     // A dependent signal follows the sources of the signals it was given, never other dependents.
-    for (const source of given.flatMap((one) => (one.#sources.size === 0 ? [one] : [...one.#sources]))) {
+    for (const source of Array.flatMap(given, (one) => (one.#sources.size === 0 ? [one] : [...one.#sources]))) {
       signal.#sources.add(source);
       source.#dependents.add(signal);
     }
@@ -281,7 +291,7 @@ class AbortSignal extends EventTarget {
     if (this.#aborted) return;
     this.#aborted = true;
     this.#reason = reason === undefined ? new DOMException("This operation was aborted", "AbortError") : reason;
-    const dependents = [...this.#dependents].filter((dependent) => !dependent.#aborted);
+    const dependents = Array.filter(this.#dependents, (dependent) => !dependent.#aborted);
     for (const dependent of dependents) {
       dependent.#aborted = true;
       dependent.#reason = this.#reason;
@@ -300,7 +310,7 @@ class AbortSignal extends EventTarget {
   static {
     abortSignal = (signal, reason) => signal.#abort(reason);
     newSignal = () => new AbortSignal(constructing);
-    onAbort = (signal, algorithm) => {
+    addAlgorithm = (signal, algorithm) => {
       signal.#algorithms.add(algorithm);
       return () => signal.#algorithms.delete(algorithm);
     };

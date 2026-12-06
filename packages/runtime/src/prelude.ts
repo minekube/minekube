@@ -5,6 +5,7 @@
  * are the JDK's, their events and results on the main thread too. `URL` and `URLSearchParams` follow the
  * URL Standard, `AbortController` and `EventTarget` the DOM Standard.
  */
+import { Array, Record, String } from "effect";
 import { AbortController, AbortSignal, DOMException, Event, EventTarget } from "./abort.ts";
 import { currentHost, type Subscription } from "./host.ts";
 import { URL, URLSearchParams } from "./url.ts";
@@ -13,7 +14,7 @@ import { decode, encode } from "./utf8.ts";
 import "./webSocket.ts";
 import "./fetch.ts";
 
-for (const [name, value] of Object.entries({ AbortController, AbortSignal, DOMException, Event, EventTarget, URL, URLSearchParams })) {
+for (const [name, value] of Record.toEntries({ AbortController, AbortSignal, DOMException, Event, EventTarget, URL, URLSearchParams })) {
   if (!(name in globalThis)) Object.assign(globalThis, { [name]: value });
 }
 
@@ -57,7 +58,9 @@ Object.assign(globalThis, {
 });
 
 if (globalThis.performance === undefined) {
+  // oxlint-disable-next-line effecttsgo/global-date -- the polyfill for the Web's performance clock, which Effect's Clock itself reads.
   const origin = Date.now();
+  // oxlint-disable-next-line effecttsgo/global-date -- the polyfill's now(), on the same platform clock.
   Object.assign(globalThis, { performance: { now: () => Date.now() - origin, timeOrigin: origin } });
 }
 
@@ -81,5 +84,6 @@ class Utf8Decoder {
 
 if (globalThis.TextEncoder === undefined) Object.assign(globalThis, { TextEncoder: Utf8Encoder, TextDecoder: Utf8Decoder });
 
-const print = (...values: unknown[]) => host.log(values.map((value) => typeof value === "string" ? value : String(value)).join(" "));
+const print = (...values: unknown[]) =>
+  host.log(Array.join(Array.map(values, (value) => typeof value === "string" ? value : String.String(value)), " "));
 Object.assign(globalThis, { console: { log: print, info: print, warn: print, error: print, debug: print, trace: print } });

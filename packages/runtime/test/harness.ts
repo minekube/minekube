@@ -2,11 +2,11 @@
 // becomes a Bun test. `run` evaluates a WPT file with the given globals in place of the runtime's own, so the
 // polyfills are what is tested, not Bun's built-in classes.
 import { describe, expect, test } from "bun:test";
-import { Effect } from "effect";
+import { Array, Deferred, Effect, Exit, Record } from "effect";
 
 interface Test {
-  step_func<A extends Array<unknown>>(body: (...args: A) => unknown): (...args: A) => unknown;
-  step_func_done<A extends Array<unknown>>(body?: (...args: A) => unknown): (...args: A) => unknown;
+  step_func<A extends unknown[]>(body: (...args: A) => unknown): (...args: A) => unknown;
+  step_func_done<A extends unknown[]>(body?: (...args: A) => unknown): (...args: A) => unknown;
   step_timeout(body: () => void, milliseconds: number): void;
   unreached_func(message: string): () => void;
   add_cleanup(cleanup: () => void): void;
@@ -15,15 +15,13 @@ interface Test {
 
 /** One WPT test's context; `finished` settles when an async test calls `done`, or a step throws. */
 const context = () => {
-  const cleanups: Array<() => void> = [];
-  let resolve: () => void = () => {};
-  let reject: (error: unknown) => void = () => {};
-  const finished = new Promise<void>((ok, fail) => {
-    resolve = ok;
-    reject = fail;
-  });
+  const cleanups: (() => void)[] = [];
+  // The first of `done` and a failing step settles the test.
+  const finished = Deferred.makeUnsafe<void>();
+  const resolve = () => void Deferred.doneUnsafe(finished, Exit.void);
+  const reject = (error: unknown) => void Deferred.doneUnsafe(finished, Exit.die(error));
   const step =
-    <A extends Array<unknown>>(body: (...args: A) => unknown, then?: () => void) =>
+    <A extends unknown[]>(body: (...args: A) => unknown, then?: () => void) =>
     (...args: A) => {
       try {
         const result = body(...args);
@@ -37,12 +35,12 @@ const context = () => {
   const t: Test = {
     step_func: (body) => step(body),
     step_func_done: (body) => step(body ?? (() => undefined), resolve),
-    step_timeout: (body, milliseconds) => void setTimeout(step(body), milliseconds),
+    step_timeout: (body, milliseconds) => void Effect.runFork(Effect.andThen(Effect.sleep(milliseconds), Effect.sync(step(body)))),
     unreached_func: (message) => () => reject(new Error(message)),
     add_cleanup: (cleanup) => void cleanups.push(cleanup),
     done: () => resolve(),
   };
-  const cleanup = () => cleanups.forEach((run) => run());
+  const cleanup = () => Array.forEach(cleanups, (run) => run());
   return { t, finished, cleanup };
 };
 
@@ -61,7 +59,7 @@ const harness = {
     test(name, () => {
       const { t, finished, cleanup } = context();
       body.call(t, t);
-      return Effect.runPromise(Effect.promise(() => finished).pipe(Effect.ensuring(Effect.sync(cleanup))));
+      return Effect.runPromise(Deferred.await(finished).pipe(Effect.ensuring(Effect.sync(cleanup))));
     }),
   promise_test: (body: (this: Test, t: Test) => Promise<unknown>, name: string) =>
     test(name, () => {
@@ -73,9 +71,9 @@ const harness = {
   assert_true: (actual: unknown, description?: string) => expect(actual, description).toBe(true),
   assert_false: (actual: unknown, description?: string) => expect(actual, description).toBe(false),
   assert_array_equals: (actual: ArrayLike<unknown>, expected: ArrayLike<unknown>, description?: string) =>
-    expect(Array.from(actual), description).toEqual(Array.from(expected)),
+    expect(Array.Array.from(actual), description).toEqual(Array.Array.from(expected)),
   assert_nested_array_equals: (actual: unknown, expected: unknown, description?: string) => expect(actual, description).toEqual(expected),
-  assert_throws_js: (type: new (...args: Array<never>) => Error, body: () => void) => expect(body).toThrow(type),
+  assert_throws_js: (type: new (...args: never[]) => Error, body: () => void) => expect(body).toThrow(type),
   assert_throws_dom: (name: string, body: () => void) => {
     let thrown: unknown;
     try {
@@ -97,7 +95,7 @@ const harness = {
   assert_unreached: (message: string) => {
     throw new Error(message);
   },
-  promise_rejects_js: (_t: Test, type: new (...args: Array<never>) => Error, promise: Promise<unknown>) =>
+  promise_rejects_js: (_t: Test, type: new (...args: never[]) => Error, promise: Promise<unknown>) =>
     expect(promise).rejects.toThrow(type),
   // File-level setup runs at once; `done` ends a file, which here ends by itself.
   setup: (body: unknown) => (typeof body === "function" ? (body as () => void)() : undefined),
@@ -107,7 +105,8 @@ const harness = {
 };
 
 /** Runs every `*.any.js` of `folder` with `globals`, each file a `describe`; tests whose name `skip` matches are skipped. */
-export const run = (folder: string, globals: Record<string, unknown>, skip: (name: string) => boolean = () => false) => {
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- a test file's entry: it defines bun:test suites, with nothing to pipe.
+export const run = (folder: string, globals: Record.ReadonlyRecord<string, unknown>, skip: (name: string) => boolean = () => false) => {
   const unless =
     <F extends (body: never, name: string) => unknown>(define: F) =>
     (body: Parameters<F>[0], name: string | undefined) => {
@@ -126,7 +125,7 @@ export const run = (folder: string, globals: Record<string, unknown>, skip: (nam
         ...globals,
       };
       // oxlint-disable-next-line typescript/no-implied-eval -- runs the WPT file as it is, with our classes as its globals
-      new Function(...Object.keys(scope), source)(...Object.values(scope));
+      new Function(...Record.keys(scope), source)(...Record.values(scope));
     })));
   }
 };
