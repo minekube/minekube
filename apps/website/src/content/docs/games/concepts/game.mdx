@@ -4,7 +4,7 @@ type: concept
 description: "A Minekube game is an Effect UI component tree - rules that turn messages into a new Model and Commands, a server half that connects them to Paper, a scope per revision that cleans up after it, and child components as failure boundaries."
 ---
 
-A Minekube game is an [Effect UI](https://github.com/Effect-TS/effect/tree/main/packages/ui) component, mounted in Paper by the Minekube plugin. Its state changes only through messages, and everything it wants to happen in the world is data, a Command, until the server half carries it out. The same shape runs a network bundle on Velocity and a bot in a client.
+A Minekube game is an [Effect UI](https://github.com/Effect-TS/effect/tree/main/packages/ui) component, mounted in Paper by the Minekube plugin. Its state changes only through messages, and everything it wants to happen in the world is data, a Command, until the server half carries it out. The same shape runs a proxy bundle on Velocity and a bot in a client.
 
 ## The parts
 
@@ -62,4 +62,4 @@ Minecraft games are full of state that changes on events, and plugins usually sc
 
 - [Games as Effect components](/games/write/effect-model): the programming model in depth.
 - [Game structure](/games/write/game-structure): the rules and the server half in code, with events, lifetime and failures.
-- [Network bundles](/games/write/network-bundles): the same model on Velocity.
+- [Proxy bundles](/games/write/network-bundles): the same model on Velocity.

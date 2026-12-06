@@ -36,7 +36,7 @@ When no entry instance takes the player, the server list shows the network as of
 
 What happens after the entry instance depends on the network's shape.
 
-- **With Velocity,** the proxy is the entry instance. It knows its backends by name, and each name stands for a [label selector](/guide/networks/labels). When the proxy connects a player to `lobby`, its connector asks the registry for the instances that match, picks a ready one with the most free slots and opens a stream to it, connector to connector. A [network bundle](/games/write/network-bundles) decides `/lobby` and where kicked players go, with Velocity's own events.
+- **With Velocity,** the proxy is the entry instance. It knows its backends by name, and each name stands for a [label selector](/guide/networks/labels). When the proxy connects a player to `lobby`, its connector asks the registry for the instances that match, picks a ready one with the most free slots and opens a stream to it, connector to connector. A [proxy bundle](/games/write/network-bundles) decides `/lobby` and where kicked players go, with Velocity's own events.
 - **Without a proxy,** each Paper server labelled as an entry is a way in, and players stay on the server they entered. Moving players between Paper servers by a transfer through Minekube host names is planned.
 
 ## What the network decides and what Minekube guarantees
@@ -53,9 +53,9 @@ Who may go where is not Minekube's decision. A whitelist, bans, a lobby that onl
 
 | The network decides | Where, today |
 | --- | --- |
-| Who may join, and who is banned | In the entry instance: a network bundle on Velocity, or a game on Paper |
-| Which server a player lands on | Velocity's server names and their selectors, and the network bundle |
-| Where a player goes after a kick or when a server stops | The network bundle on Velocity |
+| Who may join, and who is banned | In the entry instance: a proxy bundle on Velocity, or a game on Paper |
+| Which server a player lands on | Velocity's server names and their selectors, and the proxy bundle |
+| Where a player goes after a kick or when a server stops | The proxy bundle on Velocity |
 | Queues, parties, and anything shared between servers | Network code |
 
 Why primitives and not policy: any rule Minekube built in would be wrong for some network, and a network could not change it. A few guarantees that cannot be faked are enough for every rule above to be a few lines of a network's own code. Minekube's own network features are planned the same way, as Effect bundles on the same public SDKs, with no private path.
@@ -70,7 +70,7 @@ Wherever a network does not know where a player should go, such as a join, a ser
 | `Route.Hold` | Hold the player until something happens, with a time limit and a next answer. |
 | `Route.Kick(message)` | Disconnect the player, with a message. |
 
-Because the answers are data, a proxy can keep the last answers for when it cannot reach the network's code, and no separate rule language is needed. A waiting room in the relay, which holds a player while no entry instance is ready, is planned with it. Today, entry needs an online entry instance.
+The network's answers are planned to come from a routing bundle, Effect code that runs on Cloudflare. Because the answers are data, the relay can cache them, a proxy can keep the last ones for when it cannot reach the network's code, and no separate rule language is needed. A waiting room in the relay, which holds a player while no entry instance is ready, is planned with it. Today, entry needs an online entry instance.
 
 ## Related
 

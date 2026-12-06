@@ -1,7 +1,7 @@
 ---
 title: Bundles
 type: concept
-description: "A bundle is one JavaScript file that a Minekube runtime loads: a game on Paper, a network bundle on Velocity, or a client bundle in a Minecraft client - named by its content's hash, installed by writing the file."
+description: "A bundle is one JavaScript file that a Minekube runtime loads: a game on Paper, a proxy bundle on Velocity, or a client bundle in a Minecraft client - named by its content's hash, installed by writing the file."
 ---
 
 A bundle is your built code as one JavaScript file. A Minekube runtime loads it from a folder, gives it a context of its own, and runs it against the platform's real API. Everything you write with Minekube Games reaches a server or client as a bundle.
@@ -13,11 +13,11 @@ The kind of a bundle is the platform it runs on. Each platform's runtime loads e
 | Bundle | Runs on | Written with | Loaded from |
 | --- | --- | --- | --- |
 | **Game** | Paper, in the Minekube plugin | `@minekube/games` | `plugins/Minekube/games/<id>.js` |
-| **Network bundle** | Velocity, in the Minekube plugin | `@minekube/network` | `plugins/minekube/bundles/<id>.js` |
+| **Proxy bundle** | Velocity, in the Minekube plugin | The Velocity SDK | `plugins/minekube/bundles/<id>.js` |
 | **Client bundle** | A Minecraft client with the Fabric runtime | `@minekube/client` | `minekube/bundles/<id>.js` in the client's game directory |
 
 - **A game** is a game's rules and its server half: arenas, launchers, minigames, a hub's spawn. See [Game components](/games/concepts/game).
-- **A network bundle** programs the proxy in front of your servers: `/lobby`, where kicked players go, routing between servers. It is unrelated to a Minekube network as such; see [Four things called "network"](/guide/networks/concepts/network#four-things-called-network).
+- **A proxy bundle** programs the proxies in front of your servers: `/lobby`, where kicked players go, moving players between servers. A network can have one proxy, several or none, and a deployment by selector, such as `role=proxy`, runs the bundle on every matching proxy. [Network bundles](/games/write/network-bundles) shows how to write one; that page still uses the older name. See also [What is and is not a network](/guide/networks/concepts/network#what-is-and-is-not-a-network).
 - **A client bundle** plays the game as a player would: bots, test players, and the camera that streams a world to the browser.
 
 ## Why one file
@@ -42,7 +42,7 @@ A server can mix them. The connector removes only the bundles it wrote itself, a
 
 - **Not a plugin.** A bundle cannot add Java classes or replace the runtime. It uses the platform's public API through the runtime, and a missing capability belongs in the Minekube plugin, not in the bundle.
 - **Not a version.** A [version](/games/concepts/versions-and-deployments) is a set of bundles, and what a network deploys.
-- **Not shared between platforms.** A game cannot run on Velocity, and a network bundle cannot run on Paper: each is typed against its own platform's API.
+- **Not shared between platforms.** A game cannot run on Velocity, and a proxy bundle cannot run on Paper: each is typed against its own platform's API.
 
 ## Related
 

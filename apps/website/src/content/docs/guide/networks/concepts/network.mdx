@@ -21,7 +21,7 @@ The network is the unit everything else in Connect hangs on. The registry stores
 - **Deployments.** Which version of which bundles runs on which members, picked by labels.
 - **An issuer.** Every network is an OpenID Connect issuer that publishes its members' keys.
 
-A network is not a machine, a cluster or a proxy. It owns no hardware and runs no process of its own. It is a record in the registry that says which keys belong together.
+A network is data in the registry: its name and address, its owner, its members, its entry, and its deployments. It is not a program, not a machine and not a proxy, and it runs no process of its own. Proxies, like servers, are members.
 
 ## Why networks exist
 
@@ -69,7 +69,7 @@ You set the label in the instance's `connector.json`; it is the only label under
 Inside a network, code and configuration name servers by [label selectors](/guide/networks/labels), such as `stage=lobby`, never by IP address, port or key.
 
 - **A server can change underneath.** It can restart under a new key, move to another host or sit behind NAT, and the selector still finds it.
-- **Velocity keeps its server names.** Each name resolves to a selector, so `/server arena` and a network bundle's `getServer("lobby")` keep working.
+- **Velocity keeps its server names.** Each name resolves to a selector, so `/server arena` and a proxy bundle's `getServer("lobby")` keep working.
 - **The same selectors pick everywhere:** which server a player goes to, which servers a deployment reaches, and what a list of instances shows.
 
 ## Versions and deployments per network
@@ -86,6 +86,42 @@ A member's identity should be checkable outside Minekube, with standard tools an
 - **It trusts other issuers in return.** A trust rule lets a server join with the token its environment already gives it, such as a Kubernetes service account token.
 
 [Connector, relay and registry](/guide/networks/connectivity#every-network-is-an-openid-connect-issuer) describes the issuer in detail.
+
+## Network shapes
+
+Because a network is data and its members are found by label, it takes whatever shape suits it. Each member that players may enter through carries the entry label.
+
+| Shape | Entry | Status |
+| --- | --- | --- |
+| **One server** | The Paper server itself | Built |
+| **A proxy and servers** | The Velocity proxy, which finds its servers by label, on any host | Built |
+| **Several servers without a proxy** | Each server players may enter through. Moving players between them by a transfer through Minekube host names is planned. | Entry built; transfer planned |
+| **Several proxies,** for example one per region | Each proxy. The relay picks among them by free slots today. | Built |
+
+[Networks by design](/guide/networks/network-model#network-shapes) weighs the shapes against each other.
+
+## Where a network's logic runs
+
+A network has no code of its own to run; its members run code, and each kind runs where it belongs.
+
+| Code | Runs on | Status |
+| --- | --- | --- |
+| **Game bundles** | The Paper servers a deployment's selector matches, next to the world | Built |
+| **Proxy bundles** | The proxies a deployment's selector matches, such as `role=proxy`, so a network with several proxies runs the same code on each. See [Bundles](/games/concepts/bundle). | Built, on Velocity |
+| **A routing bundle** | Cloudflare, answering "where does this player go?" as data that the relay caches | Planned. See [Entry and routing](/guide/networks/concepts/entry-and-routing#the-planned-routing-question) |
+
+## Like a zone on Cloudflare
+
+If you know Cloudflare, the model will look familiar:
+
+| Cloudflare | Minekube |
+| --- | --- |
+| A zone | A network |
+| Origins, connected by Cloudflare Tunnel | Members, connected by the connector |
+| The edge | The relays |
+| A Worker on a route | A routing bundle (planned) |
+
+The difference is where the code runs. Game code runs where the world is, on your servers, in the same tick as the game.
 
 ## A player's path
 
@@ -140,16 +176,16 @@ In words:
 4. The entry instance logs the player in. With Velocity, the proxy then sends the player to a backend: each server name stands for a label selector, and the proxy's connector opens a stream to a matching server.
 5. Without Velocity, the player stays on the Paper server they entered.
 
-## Four things called "network"
+## What is and is not a network
 
 The word means different things in different places. On this site, "network" alone means a Minekube network.
 
-| Term | What it is | Where it lives |
-| --- | --- | --- |
-| **A Minekube network** | The registry's record described on this page: a name, an owner, members, deployments | In the registry |
-| **A network bundle** | Effect TypeScript code that programs a Velocity proxy, such as `/lobby` and where kicked players go. See [Network bundles](/games/write/network-bundles). | A file in the proxy's `plugins/minekube/bundles/`, installed by `mk dev` or by a deployment of a Minekube network |
-| **A Velocity network** | A Velocity proxy and its backend servers, the classic Minecraft setup | On your machines. Inside a Minekube network, it is one possible shape: the proxy is the entry instance and finds its backends by label |
-| **A Connect endpoint** | Today's Connect: one server's public address, `<endpoint>.play.minekube.net`, from the Connect plugin or Gate. See [Connect](/guide/). | Connect's production service. An endpoint is not a Minekube network |
+| Term | What it is |
+| --- | --- |
+| **A Minekube network** | Data in the registry, described on this page: a name and address, an owner, members, an entry, deployments. Not a program and not a proxy. |
+| **A proxy bundle** | Effect TypeScript code that runs on a network's proxies, Velocity today, such as `/lobby` and where kicked players go. A network can have one proxy, several or none. [Network bundles](/games/write/network-bundles) shows how to write one, under its older name. |
+| **A Velocity network** | A Velocity proxy and its backend servers, the classic Minecraft setup. Inside a Minekube network it is one shape: the proxy is a member and the entry, and it finds the other members by label. |
+| **A Connect endpoint** | Today's Connect: one server's public address, `<endpoint>.play.minekube.net`, from the Connect plugin or Gate. See [Connect](/guide/). An endpoint is not a Minekube network. |
 
 The dev network that `mk server --network` runs on your machine is a Minekube network named `dev`, with a local registry and relay, and Velocity in front of two Paper servers. See [Run the dev network](/games/local-development/dev-network).
 
