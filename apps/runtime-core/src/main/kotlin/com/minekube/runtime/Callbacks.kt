@@ -17,8 +17,9 @@ import java.util.concurrent.ConcurrentHashMap
  * JS context runs on one thread at a time. A call on the bundle thread runs right away. A call from
  * another thread without a result is queued onto the bundle thread and returns at once, and so does one
  * whose result is a future, with a future of what the JS returns; any other call with a result runs there
- * and waits for it, up to a second. The interfaces are the ones `generateTypes`
- * listed for the platform's API in `minekube/interfaces.txt`.
+ * and waits for it, up to a second, as one without a result does on a platform that waits for callbacks
+ * (`Platform.waitsForCallbacks`, Minestom). The interfaces are the ones `generateTypes` listed for the
+ * platform's API in `minekube/interfaces.txt`.
  */
 internal class Callbacks(loader: ClassLoader) {
     private val hosts = ConcurrentHashMap<Context, Host>()
@@ -86,7 +87,7 @@ private class Implementation(private val type: Class<*>, private val value: Valu
         val label = "${type.simpleName}.${method.name}"
         return when {
             host.isBundleThread() -> call()
-            method.returnType == Void.TYPE -> host.queue(label) { call() }.let { null }
+            method.returnType == Void.TYPE && !host.waitsForCallbacks -> host.queue(label) { call() }.let { null }
             returnsFuture(method) -> later(label, call)
             else -> host.call(label, call)
         }

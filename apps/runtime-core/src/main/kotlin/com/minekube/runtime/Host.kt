@@ -86,6 +86,9 @@ abstract class Host(val id: String, private val platform: Platform<*>, private v
 
     internal fun isBundleThread(): Boolean = platform.isBundleThread()
 
+    /** Whether calls into JS from other threads wait for the bundle thread even without a result ([Platform.waitsForCallbacks]). */
+    internal val waitsForCallbacks: Boolean get() = platform.waitsForCallbacks
+
     /** Runs [task] on the bundle thread: right away when already on it, else queued. */
     internal fun later(task: () -> Unit) = if (platform.isBundleThread()) task() else platform.runOnBundleThread(task)
 

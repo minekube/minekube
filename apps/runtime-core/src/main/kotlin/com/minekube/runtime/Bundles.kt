@@ -24,6 +24,14 @@ interface Platform<H : Host> {
 
     /** Runs [task] on the bundle thread soon; called from any other thread. */
     fun runOnBundleThread(task: () -> Unit)
+
+    /**
+     * Whether a JS function or object the platform calls from another thread holds that thread until the call ran on
+     * the bundle thread (up to a second, as a call with a result does), also when it returns nothing. Without, such a
+     * call is queued and returns at once. A platform whose threads go on with what the call did, such as Minestom
+     * filling a chunk with a generator, waits.
+     */
+    val waitsForCallbacks: Boolean get() = false
 }
 
 /**
