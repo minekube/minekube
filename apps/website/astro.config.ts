@@ -9,7 +9,7 @@ import {connectorRelease, remarkConnectorMeta} from './src/plugins/connector-rel
 import {rehypeInlineCode} from './src/plugins/inline-code'
 import {indexPages} from './src/plugins/index-pages'
 import sitemap from '@astrojs/sitemap'
-import {gamesRedirects, gamesSidebar} from './src/games-sidebar.mjs'
+import {cloud, cloudSidebar, connectNetworks, gamesSidebar} from './src/sidebars'
 
 // Directories that hold an index page are served with a trailing slash (/guide/, /blog/). Astro loads this file
 // synchronously from the project root, so Bun's synchronous glob reads the docs tree.
@@ -51,6 +51,8 @@ const connectSidebar = [
       {label: 'Java plugin connector', link: '/guide/connectors/plugin'},
     ],
   },
+  // the next generation of Connect, inside the Minekube plugin: one labelled group, in preview
+  connectNetworks,
   {
     label: 'Concepts',
     items: [
@@ -102,13 +104,12 @@ const connectSidebar = [
   },
 ]
 
-// Games docs: the Workers-style layout and the redirects of moved pages live in src/games-sidebar.mjs.
+// Games docs and Connect's networks in the Minekube plugin: the Cloudflare-style layout lives in src/sidebars.ts,
+// with the redirects of moved pages for the Worker's redirect map.
 
 export default defineConfig({
   site,
   trailingSlash: 'ignore',
-  // Moved Games pages: a page at each old URL sends the reader on (worker.mjs owns the other redirects).
-  redirects: gamesRedirects,
   // Load pages on hover/focus so moving through the docs feels instant.
   prefetch: {prefetchAll: true, defaultStrategy: 'hover'},
   // guide/quick-start.md -> guide/quick-start.html, guide/index.md -> guide/index.html,
@@ -192,7 +193,8 @@ const mkPh=()=>posthog.init('phc_h17apkvCV2aUlSQA4BB7WP7AmZHaU14AKnAe9f3ij5S',{a
       plugins: [sidebarTopics([
         {id: 'connect', label: 'Minekube Connect', link: '/connect/', items: connectSidebar},
         {id: 'games', label: 'Minekube Games', link: '/games/', items: gamesSidebar},
-      ], {topics: {connect: ['/guide/**'], games: ['/games/']}, exclude: ['/', '/connect/', '/blog/**', '/changelog/**', '/404', '/team', '/plans']})],
+        {id: 'cloud', label: cloud.label, link: '/cloud/', items: cloudSidebar},
+      ], {topics: {connect: ['/guide/**'], games: ['/games/'], cloud: ['/cloud/']}, exclude: ['/', '/overview', '/connect/', '/blog/**', '/changelog/**', '/404', '/team', '/plans']})],
     }),
     vue(),
   ],

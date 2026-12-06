@@ -9,6 +9,7 @@ import {agentLabel} from '../scenes/agent'
 import {replayLabel} from '../scenes/replay'
 import {routeLabel} from '../scenes/route'
 import {swapLabel} from '../scenes/swap'
+import {cloud, cloudSidebar, connectNetworks, gamesSidebar} from '../sidebars'
 
 // A scene on a page is a short film; its Markdown twin says in words what it shows.
 const sceneLabels: Record.ReadonlyRecord<string, string> = {SwapScene: swapLabel, ReplayScene: replayLabel, AgentScene: agentLabel, RouteScene: routeLabel}
@@ -83,6 +84,30 @@ const aside = (kind: string, title: string | undefined, inner: string) =>
   `> **${title === undefined || title === '' ? String.capitalize(kind) : title}:**\n` +
   lines(Array.map(String.split(String.trimEnd(inner), '\n'), (l) => (l !== '' ? `> ${l}` : '>')))
 
+interface SidebarItem {
+  readonly label: string
+  readonly link?: string
+  readonly badge?: {readonly text: string}
+  readonly items?: ReadonlyArray<SidebarItem>
+}
+
+const sidebarGroups: ReadonlyArray<SidebarItem> = Array.filter(
+  [connectNetworks, ...gamesSidebar, {label: cloud.label, items: cloudSidebar}] as ReadonlyArray<SidebarItem>,
+  (group) => group.items !== undefined,
+)
+
+const cleanLink = (link: string) => String.replace(/^\/|\/$/g, '')(link)
+
+/** A Connect, Games or Cloud section's pages, as the DirectoryListing component shows them: a link list from the sidebar. */
+const directoryListing = (id: string, section: string | undefined) => {
+  const page = String.replace(/\/index$/, '')(id)
+  const group = Array.findFirst(sidebarGroups, (g) =>
+    section !== undefined ? g.label === section : Array.some(g.items ?? [], (i) => cleanLink(i.link ?? '') === page))
+  const items = Option.match(group, {onNone: () => [], onSome: (g) => g.items ?? []})
+  const listed = Array.filter(items, (i) => i.link !== undefined && cleanLink(i.link) !== page && i.label !== 'Overview')
+  return lines(Array.map(listed, (i) => `- [${i.label}](${i.link})${i.badge !== undefined ? ` (${i.badge.text})` : ''}`))
+}
+
 /** Plain markdown for LLM routes: includes expanded, components flattened. */
 export const toMarkdown = Effect.fn('toMarkdown')(function* (e: CollectionEntry<'docs'>) {
   // the Games landing is a component; its twin is written from the same words
@@ -91,6 +116,13 @@ export const toMarkdown = Effect.fn('toMarkdown')(function* (e: CollectionEntry<
   const expanded = yield* expandIncludes(e.body ?? '', path.resolve(e.filePath ?? ''))
   const body = pipe(
     flattenHtml(expanded),
+    // a section's listing becomes its link list
+    replaceWith(/^<DirectoryListing(?:\s+section="([^"]+)")?\s*\/>$/gm, (_, section) => directoryListing(e.id, section)),
+    // link cards become a link with their description; card grids, tabs and tab items lose their wrappers
+    replaceWith(/^<LinkCard\s+title="([^"]+)"\s+href="([^"]+)"(?:\s+description="([^"]*)")?\s*\/>$/gm, (_, title, href, d) =>
+      `- [${title}](${href})${d !== undefined && d !== '' ? `: ${d}` : ''}`),
+    String.replace(/^<TabItem\s+label="([^"]+)"[^>]*>$/gm, '**$1**'),
+    String.replace(/^<\/?(CardGrid|Tabs|TabItem)[^>]*>$/gm, ''),
     String.replace(/^import .*$/gm, ''),
     String.replace(/^<[A-Z]\w*[^>]*\/>$/gm, ''),
     String.replace(/<Badge(?:\s+type="\w+")?\s*>([\s\S]*?)<\/Badge>/g, '**$1**'),

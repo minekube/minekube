@@ -1,7 +1,7 @@
 // The Minekube docs sidebars, laid out like the Cloudflare developer docs: Connect (identity, networks, relays and
 // reachability) and Games (the SDKs, bundles, the dev loop, testing and publishing) are sibling areas, as Cloudflare
 // Tunnel sits beside Workers. Games has one group per section folder, each opening on its own index page, in the order a
-// developer needs them; Connect gets one group for its networks in the Minekube plugin. astro.config.mjs passes them to
+// developer needs them; Connect gets one group for its networks in the Minekube plugin. astro.config.ts passes them to
 // Starlight, and the DirectoryListing component lists a section's pages from them, so sidebars and listings never drift.
 // A page that is designed but not built carries a Planned badge here and a status note on the page.
 
@@ -9,7 +9,7 @@ const planned = {text: 'Planned', variant: 'caution'}
 const preview = {text: 'Preview', variant: 'note'}
 
 // Connect's networks in the Minekube plugin: the next generation of Connect, in preview. One clearly labelled group in
-// the Connect sidebar (astro.config.mjs), beside the pages of today's Connect plugin, which stay as they are.
+// the Connect sidebar (astro.config.ts), beside the pages of today's Connect plugin, which stay as they are.
 export const connectNetworks = {
   label: 'Networks in the Minekube plugin',
   items: [
@@ -133,7 +133,7 @@ export const gamesSidebar = [
 // Pages that moved when the docs took the Cloudflare layout, for the site's redirect map (real 301s), so every old
 // URL keeps working. Each points at the page's final address, with no chains. The Worker's older entries for
 // /games/{network,kubernetes,packaging,share,get-players,paper-quickstart} should now point at /cloud/<page>.
-export const docsRedirects = {
+export const docsRedirects: Readonly<Record<string, string>> = {
   '/games/game-structure': '/games/write/game-structure',
   '/games/paper-api': '/games/write/paper-api',
   '/games/network-bundles': '/games/write/network-bundles',

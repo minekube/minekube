@@ -1,6 +1,7 @@
 {
   "name": "@minekube/website",
   "private": true,
+  "license": "MIT",
   "author": "Minekube",
   "type": "module",
   "exports": {

@@ -109,14 +109,14 @@ describe("redirects", () => {
         ["/discord/", 302, invite],
         ["/guide/games/", 301, "/games/"],
         ["/guide/games.md", 301, "/games.md"],
-        ["/games/network", 301, "/games/hosting/network"],
-        ["/games/network/", 301, "/games/hosting/network"],
-        ["/games/network.html", 301, "/games/hosting/network"],
-        ["/games/kubernetes", 301, "/games/hosting/kubernetes"],
-        ["/games/packaging.md", 301, "/games/hosting/packaging.md"],
-        ["/games/share/index.html", 301, "/games/hosting/share"],
-        ["/games/get-players", 301, "/games/hosting/get-players"],
-        ["/games/paper-quickstart", 301, "/games/hosting/paper-quickstart"],
+        ["/games/network", 301, "/cloud/network"],
+        ["/games/network/", 301, "/cloud/network"],
+        ["/games/network.html", 301, "/cloud/network"],
+        ["/games/kubernetes", 301, "/cloud/kubernetes"],
+        ["/games/packaging.md", 301, "/cloud/packaging.md"],
+        ["/games/share/index.html", 301, "/cloud/share"],
+        ["/games/get-players", 301, "/cloud/get-players"],
+        ["/games/paper-quickstart", 301, "/cloud/paper-quickstart"],
         ["/guide/changelog", 301, "/changelog/"],
         ["/guide/changelog/", 301, "/changelog/"],
         ["/guide/changelog.html", 301, "/changelog/"],
@@ -202,6 +202,26 @@ describe("redirects", () => {
     })));
 });
 
+describe("minekube.dev", () => {
+  it("sends every path to the same page on minekube.com in one hop", () =>
+    run(Effect.gen(function* () {
+      const assets = unreachable("requests on minekube.dev must not reach the asset binding");
+      const cases = [
+        ["minekube.dev", "/", 301, `${origin}/`],
+        ["minekube.dev", "/games/?ref=x", 301, `${origin}/games/?ref=x`],
+        ["www.minekube.dev", "/guide/quick-start.html", 301, `${origin}/guide/quick-start`],
+        ["minekube.dev", "/games/cli", 301, `${origin}/games/reference/cli`],
+        ["minekube.dev", "/discord", 302, invite],
+        ["minekube.dev", "//evil.example/x", 301, `${origin}/evil.example/x`],
+      ] as const;
+      for (const [host, path, status, location] of cases) {
+        const response = yield* respond(new Request(`https://${host}${path}`), assets);
+        expect(response.status, path).toBe(status);
+        expect(response.headers.get("location"), path).toBe(location);
+      }
+    })));
+});
+
 describe("connect.minekube.com", () => {
   it("redirects every path to the same page on minekube.com in one hop", () =>
     run(Effect.gen(function* () {
@@ -225,7 +245,7 @@ describe("connect.minekube.com", () => {
         ["/guide/quick-start.html", 301, `${origin}/guide/quick-start`],
         ["/guide/connectors/index.html", 301, `${origin}/guide/connectors/`],
         ["/guide/games", 301, `${origin}/games/`],
-        ["/games/network", 301, `${origin}/games/hosting/network`],
+        ["/games/network", 301, `${origin}/cloud/network`],
         ["/sitemap.xml", 301, `${origin}/sitemap-index.xml`],
         ["/plans.md?ref=x", 301, `${origin}/plans?ref=x`],
         // off-site and interim redirects keep their own status and target

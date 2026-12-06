@@ -52,7 +52,7 @@ const RecordProp = Schema.Struct({ defaultValue: Schema.String });
 const knownGroups: ReadonlyMap<string, string> = new Map([
   ["/games/", "Minekube Games"],
   ["/games/quick-start", "Minekube Games / Get started"],
-  ["/games/hosting/paper-quickstart", "Minekube Games / Hosting"],
+  ["/cloud/paper-quickstart", "Minekube Cloud"],
   ["/guide/quick-start", "Get started"],
   ["/blog/", "Blog"],
   ["/changelog/", "Changelog"],
@@ -105,13 +105,15 @@ Effect.gen(function* () {
     // An overview card outside the article must never become a heading or content hit.
     const card = fromHtml("<aside><h2>Overview card</h2><p>Card summary</p></aside>", { fragment: true });
     main.children.push(...Array.filter(card.children, (node): node is ElementContent => node.type !== "doctype"));
-    const expectedProduct = String.split(path, "/")[1] === "games" ? "games" : "connect";
+    const area = String.split(path, "/")[1];
+    const expectedProduct = area === "games" ? "games" : area === "cloud" ? "cloud" : "connect";
+    const productName = expectedProduct === "games" ? "Minekube Games" : expectedProduct === "cloud" ? "Minekube Cloud" : "";
     const title = select("main h1", tree);
     const group = select('details:has(a[aria-current="page"]) summary span', tree);
     const label = group === undefined ? "" : String.trim(toString(group));
     const section = String.startsWith("/blog")(path) ? "Blog" : String.startsWith("/changelog")(path) ? "Changelog" : "Documentation";
-    const expectedGroup = expectedProduct === "games"
-      ? Array.join(Array.filter(["Minekube Games", label], (part) => part !== ""), " / ")
+    const expectedGroup = productName !== ""
+      ? Array.join(Array.filter([productName, label], (part) => part !== ""), " / ")
       : label !== "" ? label : section;
 
     // Cheerio's $(selector).find(child)...first().text(), as the record extractor uses it.

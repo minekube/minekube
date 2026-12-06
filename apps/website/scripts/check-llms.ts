@@ -22,7 +22,7 @@ const required: readonly (readonly [string, readonly string[]])[] = [
   ["guide/offline-mode.md", ["cracked.minekube.com", "allowOfflineModePlayers: true"]],
   ["games.md", ["# Minekube Games: Change your game while you play", "## Start in three commands", "bun add -g https://github.com/minekube/minekube/releases/latest/download/minekube-cli.tgz", "mk init my-game", "## How it works"]],
   ["games/overview.md", ["# Minekube Games overview", "> Diagram: You or your coding agent save src/game.ts", "[Quick start](https://minekube.com/games/quick-start)"]],
-  ["games/hosting/network.md", ["# Host your network", "akua clusters get-credentials"]],
+  ["cloud/network.md", ["# Host your network", "akua clusters get-credentials"]],
 ];
 
 /** The first line of `content` with a heading that has no space after its hashes, outside code fences. */

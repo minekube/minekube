@@ -16,7 +16,9 @@ const placement = (stage: string) => {
     // connect.minekube.com serves the Worker rather than a domain redirect: the Worker sends each old path to its final
     // page in one hop (the old home to /connect/, moved pages to their new path) and keeps serving the Bedrock
     // verifier metadata there, which the Connect plugin pins. A zone redirect would forward every path as it is.
-    return { name: "connect-minekube-worker", domain: { name: "minekube.com", aliases: ["connect.minekube.com"] } };
+    // minekube.dev and www.minekube.dev are Minekube's, so nobody else can put a developer site there; the Worker
+    // sends every path to the same page on minekube.com.
+    return { name: "connect-minekube-worker", domain: { name: "minekube.com", aliases: ["connect.minekube.com", "minekube.dev", "www.minekube.dev"] } };
   }
   if (stage === "staging") return { domain: "website.staging.minekube.net" };
   return undefined;

@@ -1,4 +1,5 @@
-import { Array, Context, Effect, Schema, String } from "effect";
+import { Array, Context, Effect, Record, Schema, String } from "effect";
+import { docsRedirects } from "../src/sidebars";
 
 /**
  * What minekube.com answers before its files: every request reaches the Worker first (`runWorkerFirst: true` in
@@ -16,17 +17,22 @@ export interface Redirect {
 const moved = (destination: string): Redirect => ({ status: 301, destination });
 const discord: Redirect = { status: 302, destination: "https://discord.com/invite/6vMDqWE" };
 
+/** A page that moved: its old path in every form the site served it (clean, slash, .html, index.html, .md) goes to its new one. */
+const movedPage = (from: string, to: string) => [
+  ...Array.map(["", "/", ".html", "/index.html"], (suffix) => [`${from}${suffix}`, moved(to)] as const),
+  [`${from}.md`, moved(`${String.replace(/\/$/, "")(to)}.md`)] as const,
+];
+
 /** Every redirect of the site, by path. A removed or renamed page gets a 301 here. */
 export const redirects: ReadonlyMap<string, Redirect> = new Map<string, Redirect>([
   ["/discord", discord],
   ["/discord/", discord],
   ...Array.map(["/guide/games", "/guide/games/", "/guide/games.html", "/guide/games/index.html"], (path) => [path, moved("/games/")] as const),
   ["/guide/games.md", moved("/games.md")],
-  // The Akua hosting guides moved under /games/hosting/ when the Games docs became the TypeScript runtime's.
-  ...Array.flatMap(["network", "kubernetes", "packaging", "share", "get-players", "paper-quickstart"], (page) => [
-    ...Array.map(["", "/", ".html", "/index.html"], (suffix) => [`/games/${page}${suffix}`, moved(`/games/hosting/${page}`)] as const),
-    [`/games/${page}.md`, moved(`/games/hosting/${page}.md`)] as const,
-  ]),
+  // The Akua hosting guides were at /games/<page>, then /games/hosting/<page>; they are Minekube Cloud's now.
+  ...Array.flatMap(["network", "kubernetes", "packaging", "share", "get-players", "paper-quickstart"], (page) => movedPage(`/games/${page}`, `/cloud/${page}`)),
+  // Pages moved when the docs took the Cloudflare layout (src/sidebars.ts).
+  ...Array.flatMap(Record.toEntries(docsRedirects), ([from, to]) => movedPage(from, to)),
   // Published URLs the build no longer emits.
   ["/.well-known/llms.txt", moved("/llms.txt")],
   ["/.well-known/llms-full.txt", moved("/llms-full.txt")],
@@ -70,14 +76,23 @@ const canonicalPath = (rawPathname: string) => {
     : String.slice(0, -".html".length)(pathname);
 };
 
-/** Where a path on the old host goes on minekube.com. */
-export const legacyRedirect = (pathname: string): Redirect => {
+/** Where a path on another of Minekube's hosts goes on minekube.com, its home page going to `home`. */
+const hostRedirect = (pathname: string, home: string): Redirect => {
   const own = isBrowserPath(pathname) ? browserRedirect : redirects.get(pathname);
   if (own !== undefined && !String.startsWith("/")(own.destination)) return own;
   const path = own?.destination
-    ?? (legacyHomes.has(pathname) ? "/connect/" : String.endsWith(".html")(pathname) ? canonicalPath(pathname) : collapseSlashes(pathname));
+    ?? (legacyHomes.has(pathname) ? home : String.endsWith(".html")(pathname) ? canonicalPath(pathname) : collapseSlashes(pathname));
   return { status: own?.status ?? 301, destination: siteOrigin + path };
 };
+
+/** Where a path on the old host goes on minekube.com. */
+export const legacyRedirect = (pathname: string): Redirect => hostRedirect(pathname, "/connect/");
+
+/**
+ * minekube.dev is Minekube's too, so nobody else can put a developer site there. Every path goes to the same page on
+ * minekube.com, in one hop like the old host's, and its home page to minekube.com's.
+ */
+export const devHosts: ReadonlySet<string> = new Set(["minekube.dev", "www.minekube.dev"]);
 
 const pagesHeaders = {
   "access-control-allow-origin": "*",
@@ -184,12 +199,16 @@ const notFoundResponse = Effect.fn(function* (request: Request) {
   return normalizePagesResponse(new Response(body, { status: 404, headers }));
 });
 
-/** The answer to a request for minekube.com (or its old host). */
+/** The answer to a request for minekube.com (or its old host, or minekube.dev). */
 export const respond = Effect.fn("Website.respond")(function* (request: Request) {
   const url = new URL(request.url);
   if (url.hostname === legacyHost && !String.startsWith(verifierMetadata)(url.pathname)) {
     const redirect = legacyRedirect(url.pathname);
     // a destination with its own #fragment keeps it last; the query would land inside the fragment
+    return redirectResponse(request, redirect, String.includes("#")(redirect.destination) ? "" : url.search);
+  }
+  if (devHosts.has(url.hostname)) {
+    const redirect = hostRedirect(url.pathname, "/");
     return redirectResponse(request, redirect, String.includes("#")(redirect.destination) ? "" : url.search);
   }
   if (isBrowserPath(url.pathname)) return redirectResponse(request, browserRedirect, "");
