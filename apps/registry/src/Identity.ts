@@ -1,7 +1,8 @@
 import type { MemberKey, OpenIdConfiguration, TrustRule } from "@minekube/network/Registry";
-import { Data, Effect, Layer, Schema } from "effect";
+import { Array, Effect, Layer, Option, Schema, String } from "effect";
 import { SecureRandom, Signature } from "effect/crypto";
 import { Base64Url } from "effect/encoding";
+import { dual } from "effect/Function";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import { JoseError, Jwks, Jwt } from "effect/jose";
 
@@ -10,7 +11,10 @@ import { JoseError, Jwks, Jwt } from "effect/jose";
 // to let a server's key in (federated joins).
 
 /** A network's issuer: under the registry, so one HTTPS origin serves every network. */
-export const issuerOf = (origin: string, network: string) => `${origin}/n/${network}`;
+export const issuerOf: {
+  (network: string): (origin: string) => string;
+  (origin: string, network: string): string;
+} = dual(2, (origin: string, network: string) => `${origin}/n/${network}`);
 
 /** The discovery document of a network's issuer: tokens only, no sign-in, like a Kubernetes cluster's issuer. */
 export const discovery = (issuer: string): OpenIdConfiguration => ({
@@ -21,17 +25,20 @@ export const discovery = (issuer: string): OpenIdConfiguration => ({
   id_token_signing_alg_values_supported: ["EdDSA"],
 });
 
-const bytes = (hex: string) => Uint8Array.from(hex.match(/../g) ?? [], (pair) => Number.parseInt(pair, 16));
+const bytes = (hex: string) => Uint8Array.from(Option.getOrElse(String.match(hex, /../g), () => []), (pair) => Number.parseInt(pair, 16));
 
 /** An instance's key in its network's key set: the id is the Ed25519 public key, and also the `kid`. */
 export const memberKey = (id: string): MemberKey => ({ kty: "OKP", crv: "Ed25519", x: Base64Url.encode(bytes(id)), kid: id, alg: "EdDSA", use: "sig" });
 
 /** Whether `rule` covers a token's subject. */
-export const covers = (rule: TrustRule, subject: string) =>
-  rule.match === "exact" ? subject === rule.subject : subject.startsWith(rule.subject);
+export const covers: {
+  (subject: string): (rule: TrustRule) => boolean;
+  (rule: TrustRule, subject: string): boolean;
+} = dual(2, (rule: TrustRule, subject: string) =>
+  rule.match === "exact" ? subject === rule.subject : String.startsWith(subject, rule.subject));
 
 /** Why a token does not let a key in. The reason goes back to the instance, so it names no secret. */
-export class Untrusted extends Data.TaggedError("Untrusted")<{ readonly reason: string }> {}
+export class Untrusted extends Schema.TaggedError<Untrusted, { readonly brand: unique symbol }>()("Untrusted", { reason: Schema.String }) {}
 
 /** Foreign tokens are signed asymmetrically; a shared secret would let anyone who checks tokens make them. */
 const algorithms = ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"] as const;
@@ -72,13 +79,13 @@ const ForeignConfiguration = Schema.Struct({ issuer: Schema.String, jwks_uri: Sc
 const remoteKeys = (issuer: string) =>
   Layer.unwrap(
     Effect.gen(function* () {
-      if (!issuer.startsWith("https://")) return yield* new Untrusted({ reason: `the issuer ${issuer} is not HTTPS; give the rule its key set` });
+      if (!String.startsWith(issuer, "https://")) return yield* Untrusted.make({ reason: `the issuer ${issuer} is not HTTPS; give the rule its key set` });
       const client = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
-      const found = yield* client.get(`${issuer.replace(/\/$/, "")}/.well-known/openid-configuration`).pipe(
+      const found = yield* client.get(`${String.replace(issuer, /\/$/, "")}/.well-known/openid-configuration`).pipe(
         Effect.flatMap(HttpClientResponse.schemaBodyJson(ForeignConfiguration)),
-        Effect.mapError(() => new Untrusted({ reason: `the issuer ${issuer} has no readable OpenID configuration` })),
+        Effect.mapError(() => Untrusted.make({ reason: `the issuer ${issuer} has no readable OpenID configuration` })),
       );
-      if (found.issuer !== issuer) return yield* new Untrusted({ reason: `the issuer ${issuer} names itself ${found.issuer}` });
+      if (found.issuer !== issuer) return yield* Untrusted.make({ reason: `the issuer ${issuer} names itself ${found.issuer}` });
       return Jwks.layerRemote({ url: found.jwks_uri });
     }),
   ).pipe(
@@ -90,8 +97,10 @@ const remoteKeys = (issuer: string) =>
 const localKeys = (jwks: NonNullable<TrustRule["jwks"]>) =>
   Layer.unwrap(
     Schema.decodeUnknownEffect(Jwks.KeySet)(jwks).pipe(
-      Effect.map(Jwks.layerLocal),
-      Effect.mapError(() => new Untrusted({ reason: "the rule's key set is not a valid public key set" })),
+      Effect.mapBoth({
+        onSuccess: Jwks.layerLocal,
+        onFailure: () => Untrusted.make({ reason: "the rule's key set is not a valid public key set" }),
+      }),
     ),
   );
 
@@ -100,28 +109,29 @@ const localKeys = (jwks: NonNullable<TrustRule["jwks"]>) =>
  * time, issuer, audience and subject. Fails with the reason otherwise.
  */
 export const trusted = Effect.fn("Identity.trusted")(function* (token: string, rules: ReadonlyArray<TrustRule>) {
-  const unverified = yield* Jwt.decodeUnverified(token).pipe(Effect.mapError(() => new Untrusted({ reason: "the token is not a signed JWT" })));
+  const unverified = yield* Jwt.decodeUnverified(token).pipe(Effect.mapError(() => Untrusted.make({ reason: "the token is not a signed JWT" })));
   const issuer = unverified.claims.iss;
-  const candidates = rules.filter((rule) => rule.issuer === issuer);
-  if (typeof issuer !== "string" || candidates.length === 0) return yield* new Untrusted({ reason: "no rule trusts tokens of this issuer" });
-  const jwks = candidates.find((rule) => rule.jwks !== undefined)?.jwks;
+  const candidates = Array.filter(rules, (rule) => rule.issuer === issuer);
+  if (typeof issuer !== "string" || candidates.length === 0) return yield* Untrusted.make({ reason: "no rule trusts tokens of this issuer" });
+  const jwks = Option.getOrUndefined(Option.flatMapNullishOr(Array.findFirst(candidates, (rule) => rule.jwks !== undefined), (rule) => rule.jwks));
   const verified = yield* Jwt.verifyWithKeySet(Schema.Struct({}), token, {
     issuer,
-    audience: candidates.map((rule) => rule.audience),
+    audience: Array.map(candidates, (rule) => rule.audience),
     algorithms,
     clockTolerance: "30 seconds",
     requiredClaims: ["exp", "sub", "aud"],
   }).pipe(
+    // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the key set is the matching rule's, chosen per token, and verifies this one token.
     Effect.provide((jwks === undefined ? remoteKeys(issuer) : localKeys(jwks)).pipe(
       Layer.provideMerge(Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto))),
     )),
-    Effect.mapError((error) => (error instanceof Untrusted ? error : new Untrusted({ reason: why(error) }))),
+    Effect.mapError((error) => (Schema.is(Untrusted)(error) ? error : Untrusted.make({ reason: why(error) }))),
   );
   const { sub, aud } = verified.registeredClaims;
   const audiences = typeof aud === "string" ? [aud] : (aud ?? []);
-  const uncovered = new Untrusted({ reason: "no rule covers the token's subject" });
+  const uncovered = Untrusted.make({ reason: "no rule covers the token's subject" });
   if (sub === undefined) return yield* uncovered;
-  const rule = candidates.find((rule) => audiences.includes(rule.audience) && covers(rule, sub));
-  if (rule === undefined) return yield* uncovered;
-  return { rule, subject: sub };
+  const rule = Array.findFirst(candidates, (rule) => audiences.includes(rule.audience) && covers(rule, sub));
+  if (Option.isNone(rule)) return yield* uncovered;
+  return { rule: rule.value, subject: sub };
 });

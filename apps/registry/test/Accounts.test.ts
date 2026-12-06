@@ -1,10 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import { Effect, Layer } from "effect";
+import { Array, Effect, Schema } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import * as Accounts from "../src/Accounts.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SecureRandom.SecureRandom | Digest.Digest>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(Layer.mergeAll(SecureRandom.layerWebCrypto, Digest.layerWebCrypto))));
+  Effect.runPromise(effect.pipe(Effect.provide([SecureRandom.layerWebCrypto, Digest.layerWebCrypto])));
 
 const alex = { id: "b2fd8387-c4d5-3f70-bdad-86ce5faea46a", name: "Alex" };
 const now = Date.UTC(2026, 11, 5);
@@ -12,7 +12,7 @@ const now = Date.UTC(2026, 11, 5);
 describe("login codes", () => {
   it("are ten unambiguous characters in two groups", () =>
     run(Effect.gen(function* () {
-      const codes = yield* Effect.all(Array.from({ length: 50 }, () => Accounts.newCode));
+      const codes = yield* Effect.all(Array.makeBy(50, () => Accounts.newCode), { concurrency: 1 });
       for (const code of codes) expect(code).toMatch(/^[A-HJKMNP-Z2-9]{5}-[A-HJKMNP-Z2-9]{5}$/u);
       expect(new Set(codes).size).toBe(codes.length);
     })));
@@ -29,10 +29,13 @@ describe("sessions", () => {
       const { stored, given } = yield* Accounts.start(alex, "mk on a laptop", now);
       expect(given.access).toStartWith("mka_");
       expect(given.refresh).toStartWith("mkr_");
-      expect(stored.access).toBe(yield* Accounts.digest(given.access));
-      expect(stored.refresh).toBe(yield* Accounts.digest(given.refresh));
-      expect(JSON.stringify(stored)).not.toContain(given.access);
-      expect(JSON.stringify(stored)).not.toContain(given.refresh);
+      const access = yield* Accounts.digest(given.access);
+      const refresh = yield* Accounts.digest(given.refresh);
+      expect(stored.access).toBe(access);
+      expect(stored.refresh).toBe(refresh);
+      const json = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(stored);
+      expect(json).not.toContain(given.access);
+      expect(json).not.toContain(given.refresh);
     })));
 
   it("give access for an hour and last until 30 days without a refresh", () =>

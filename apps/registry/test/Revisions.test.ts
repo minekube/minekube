@@ -16,8 +16,11 @@ describe("revisions", () => {
     run(Effect.gen(function* () {
       const a = yield* bundle("bedwars", "paper", "a");
       const b = yield* bundle("lobby", "velocity", "b");
-      expect(yield* Revisions.id([a, b])).toBe(yield* Revisions.id([b, a]));
-      expect(yield* Revisions.id([a])).not.toBe(yield* Revisions.id([a, b]));
+      const ab = yield* Revisions.id([a, b]);
+      const ba = yield* Revisions.id([b, a]);
+      const onlyA = yield* Revisions.id([a]);
+      expect(ab).toBe(ba);
+      expect(onlyA).not.toBe(ab);
     })));
 
   it("give each instance its platform's bundles of every selector that picks it, the later assignment winning", () =>

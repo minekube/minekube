@@ -1,7 +1,11 @@
 import * as LabelSelector from "@minekube/network/LabelSelector";
 import type { Assignment, Bundle, Revision } from "@minekube/network/Registry";
-import { Effect, Option, Schema } from "effect";
+import { Array, Effect, Option, Schema, String } from "effect";
 import { Digest } from "effect/crypto";
+import { dual } from "effect/Function";
+
+/** What a revision's id digests: its bundles as `[platform, name, digest]`, as JSON. */
+const Fingerprint = Schema.fromJsonString(Schema.Array(Schema.Tuple([Schema.String, Schema.String, Schema.String])));
 
 // Revisions (docs/network.md, "Revision: alles, was ausgerollt wird"): the rules, apart from the Durable Object
 // that stores them, so they are tested in Bun.
@@ -11,22 +15,29 @@ export const digest = (bytes: Uint8Array) => Effect.flatMap(Digest.Digest, (dige
 
 /** A revision's id: the digest of its bundles, in a fixed order, so the same bundles are the same revision. */
 export const id = (bundles: ReadonlyArray<Bundle>) =>
-  digest(new TextEncoder().encode(JSON.stringify(sorted(bundles).map(({ name, platform, digest }) => [platform, name, digest]))));
+  Schema.encodeEffect(Fingerprint)(Array.map(sorted(bundles), ({ name, platform, digest }) => [platform, name, digest] as const)).pipe(
+    // Strings always encode.
+    Effect.orDie,
+    Effect.flatMap((text) => digest(new TextEncoder().encode(text))),
+  );
 
 /** Bundles by platform, then name. */
 export const sorted = (bundles: ReadonlyArray<Bundle>) =>
-  [...bundles].sort((a, b) => a.platform.localeCompare(b.platform) || a.name.localeCompare(b.name));
+  [...bundles].sort((a, b) => String.localeCompare(a.platform, b.platform) || String.localeCompare(a.name, b.name));
 
 /**
  * The bundles an instance with `labels` on `platform` runs: those of every revision whose selector picks it. Where
  * two revisions have a bundle of the same name, the one assigned later wins.
  */
-export const desired = (
+export const desired: {
+  (revisions: ReadonlyMap<string, Revision>, labels: LabelSelector.Labels, platform: string): (assignments: ReadonlyArray<Assignment>) => Bundle[];
+  (assignments: ReadonlyArray<Assignment>, revisions: ReadonlyMap<string, Revision>, labels: LabelSelector.Labels, platform: string): Bundle[];
+} = dual(4, (
   assignments: ReadonlyArray<Assignment>,
   revisions: ReadonlyMap<string, Revision>,
-  labels: Readonly<Record<string, string>>,
+  labels: LabelSelector.Labels,
   platform: string,
-) => {
+): Bundle[] => {
   const bundles = new Map<string, Bundle>();
   for (const assignment of [...assignments].sort((a, b) => a.at - b.at)) {
     const selector = Schema.decodeOption(LabelSelector.FromString)(assignment.selector);
@@ -36,4 +47,4 @@ export const desired = (
     }
   }
   return sorted([...bundles.values()]);
-};
+});

@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { Array, Record, String } from "effect";
 import * as Instances from "../src/Instances.ts";
 
 const stored = (overrides: Partial<Instances.Stored> = {}): Instances.Stored => ({
-  id: "a".repeat(64),
+  id: String.repeat("a", 64),
   labels: { stage: "lobby" },
   platform: "paper",
   version: "26.3",
@@ -12,7 +13,7 @@ const stored = (overrides: Partial<Instances.Stored> = {}): Instances.Stored => 
   seenAt: 1_000,
   ...overrides,
 });
-const relays = [{ id: "b".repeat(64), url: "http://127.0.0.1:3340", region: "eu" }];
+const relays = [{ id: String.repeat("b", 64), url: "http://127.0.0.1:3340", region: "eu" }];
 
 describe("view", () => {
   test("adds platform, version and the home relay's region", () => {
@@ -57,7 +58,8 @@ describe("view", () => {
 });
 
 describe("entries and select", () => {
-  const view = (labels: Record<string, string>, connected = true) => Instances.view(stored({ labels, id: JSON.stringify(labels) }), connected, 2_000, relays);
+  const view = (labels: Record.ReadonlyRecord<string, string>, connected = true) =>
+    Instances.view(stored({ labels, id: Array.join(Array.map(Record.toEntries(labels), ([key, value]) => `${key}=${value}`), ",") }), connected, 2_000, relays);
   const proxy = view({ "minekube.com/entry": "true" });
   const lobby = view({ stage: "lobby" });
   const offline = view({ "minekube.com/entry": "true", stage: "lobby" }, false);
@@ -90,7 +92,7 @@ test("claim codes avoid look-alike characters", () => {
 });
 
 describe("codesDue", () => {
-  const code = (id: string, expiresAt: number) => ({ id, code: id.toUpperCase(), expiresAt });
+  const code = (id: string, expiresAt: number) => ({ id, code: String.toUpperCase(id), expiresAt });
 
   test("expired codes are due and the alarm wakes for the earliest one left", () => {
     expect(Instances.codesDue([code("a", 100), code("b", 300), code("c", 200)], 150)).toEqual({ due: [code("a", 100)], next: 200 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import type { TrustRule } from "@minekube/network/Registry";
-import { Effect, Layer, Redacted, Schema } from "effect";
+import { Array, DateTime, Effect, Layer, Redacted, Schema, String } from "effect";
 import { SecureRandom, Signature } from "effect/crypto";
 import { Base64Url } from "effect/encoding";
 import { Jwk, Jwks, Jwt } from "effect/jose";
@@ -11,7 +11,7 @@ const run = <A, E>(effect: Effect.Effect<A, E, Signature.Signature | SecureRando
   Effect.runPromise(effect.pipe(Effect.provide(crypto)));
 
 const Claims = Schema.Struct({ iss: Schema.String, sub: Schema.String, aud: Schema.String, exp: Schema.Finite });
-const now = () => Math.floor(Date.now() / 1000);
+const now = () => Math.floor(DateTime.toEpochMillis(DateTime.nowUnsafe()) / 1000);
 const issuer = "https://cluster.example/issuer";
 
 /** An issuer with one ES256 key, and a token it signed. */
@@ -35,6 +35,9 @@ const rule = (jwks: TrustRule["jwks"], overrides: Partial<TrustRule> = {}): Trus
 });
 
 const reason = <A, R>(effect: Effect.Effect<A, Identity.Untrusted, R>) => effect.pipe(Effect.flip, Effect.map((error) => error.reason));
+/** Why the rules refuse the token `signed` makes. */
+const refusal = <E, R>(signed: Effect.Effect<string, E, R>, rules: ReadonlyArray<TrustRule>) =>
+  Effect.flatMap(signed, (token) => reason(Identity.trusted(token, rules)));
 
 describe("trusted", () => {
   it("lets in a token a rule covers, by prefix or exactly", () =>
@@ -50,27 +53,35 @@ describe("trusted", () => {
   it("refuses what no rule covers", () =>
     run(Effect.gen(function* () {
       const { jwks, token } = yield* cluster;
-      expect(yield* reason(Identity.trusted(yield* token({ sub: "system:serviceaccount:other:paper" }), [rule(jwks)]))).toContain("subject");
-      expect(yield* reason(Identity.trusted(yield* token({ aud: "someone-else" }), [rule(jwks)]))).toBe("the token's aud claim does not match the rules");
-      expect(yield* reason(Identity.trusted(yield* token({ exp: now() - 120 }), [rule(jwks)]))).toBe("the token's exp claim has expired");
-      expect(yield* reason(Identity.trusted(yield* token({ iss: "https://elsewhere.example" }), [rule(jwks)]))).toContain("no rule trusts tokens of this issuer");
-      expect(yield* reason(Identity.trusted("not-a-token", [rule(jwks)]))).toContain("not a signed JWT");
+      const subject = yield* refusal(token({ sub: "system:serviceaccount:other:paper" }), [rule(jwks)]);
+      expect(subject).toContain("subject");
+      const audience = yield* refusal(token({ aud: "someone-else" }), [rule(jwks)]);
+      expect(audience).toBe("the token's aud claim does not match the rules");
+      const expired = yield* refusal(token({ exp: now() - 120 }), [rule(jwks)]);
+      expect(expired).toBe("the token's exp claim has expired");
+      const issuedElsewhere = yield* refusal(token({ iss: "https://elsewhere.example" }), [rule(jwks)]);
+      expect(issuedElsewhere).toContain("no rule trusts tokens of this issuer");
+      const garbage = yield* refusal(Effect.succeed("not-a-token"), [rule(jwks)]);
+      expect(garbage).toContain("not a signed JWT");
       // An exact rule does not cover a longer subject.
-      expect(yield* reason(Identity.trusted(yield* token(), [rule(jwks, { subject: "system:serviceaccount:games:", match: "exact" })]))).toContain("subject");
+      const longer = yield* refusal(token(), [rule(jwks, { subject: "system:serviceaccount:games:", match: "exact" })]);
+      expect(longer).toContain("subject");
     })));
 
   it("refuses a token signed by another key of the same issuer name", () =>
     run(Effect.gen(function* () {
       const { jwks } = yield* cluster;
       const forger = yield* cluster;
-      expect(yield* reason(Identity.trusted(yield* forger.token(), [rule(jwks)]))).toBe("the token's signature does not check out");
+      const forged = yield* refusal(forger.token(), [rule(jwks)]);
+      expect(forged).toBe("the token's signature does not check out");
     })));
 
   it("asks only HTTPS issuers for their keys", () =>
     run(Effect.gen(function* () {
       const { token } = yield* cluster;
       const signed = yield* token({ iss: "http://cluster.example" });
-      expect(yield* reason(Identity.trusted(signed, [rule(undefined, { issuer: "http://cluster.example" })]))).toContain("not HTTPS");
+      const plain = yield* reason(Identity.trusted(signed, [rule(undefined, { issuer: "http://cluster.example" })]));
+      expect(plain).toContain("not HTTPS");
     })));
 });
 
@@ -82,13 +93,14 @@ describe("a network's key set", () => {
       if (pair.publicKey.kty !== "OKP") throw new Error("not an Ed25519 key");
       const raw = Base64Url.decode(pair.publicKey.x);
       if (raw._tag !== "Success") throw new Error("not base64url");
-      const id = [...raw.success].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+      const id = Array.join(Array.map(Array.fromIterable(raw.success), (byte) => String.padStart(byte.toString(16), 2, "0")), "");
       const key = yield* Jwk.importPrivate(pair.privateKey, "EdDSA");
       const networkIssuer = Identity.issuerOf("https://registry.example", "dev");
       const token = yield* Jwt.sign(Claims, { iss: networkIssuer, sub: id, aud: "my-api", exp: now() + 60 }, key, { kid: id });
 
       const keySet = yield* Schema.decodeEffect(Jwks.KeySet)({ keys: [Identity.memberKey(id)] });
       const verified = yield* Jwt.verifyWithKeySet(Claims, token, { issuer: networkIssuer, audience: "my-api", algorithms: ["EdDSA"] }).pipe(
+        // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the network's key set this test built, for the one verification it checks.
         Effect.provide(Jwks.layerLocal(keySet).pipe(Layer.provideMerge(crypto))),
       );
       expect(verified.claims.sub).toBe(id);

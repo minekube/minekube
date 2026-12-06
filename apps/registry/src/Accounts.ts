@@ -1,7 +1,8 @@
 import type { Player, Session } from "@minekube/network/Registry";
-import { Effect } from "effect";
+import { Effect, String } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import { Base64Url } from "effect/encoding";
+import { dual } from "effect/Function";
 
 // Accounts (docs/network.md, "Konten"): the rules, apart from the Durable Object that stores them, so they are
 // tested in Bun. Nothing secret is stored: codes and tokens only as their SHA-256, so a copy of the storage
@@ -28,11 +29,11 @@ export const newCode = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   let code = "";
   for (let index = 0; index < codeLength; index++) code += alphabet[yield* random.intBetween(0, alphabet.length, { halfOpen: true })];
-  return `${code.slice(0, 5)}-${code.slice(5)}`;
+  return `${String.slice(code, 0, 5)}-${String.slice(code, 5)}`;
 });
 
 /** A code as typed or pasted: case, spaces and dashes do not matter. */
-export const normalizeCode = (code: string) => code.toUpperCase().replace(/[\s-]/gu, "");
+export const normalizeCode = (code: string) => String.replace(String.toUpperCase(code), /[\s-]/gu, "");
 
 /**
  * A token: a prefix that says what it is (so secret scanners and people recognize a leaked one) and 32 random
@@ -80,19 +81,29 @@ const issue = Effect.fn("Accounts.issue")(function* (session: Omit<Stored, "acce
 /** A session for `account`, who just redeemed a login code on `device`. */
 export const start = Effect.fn("Accounts.start")(function* (account: Player, device: string, now: number) {
   const random = yield* SecureRandom.SecureRandom;
-  const id = Base64Url.encode(yield* random.randomBytes(16));
+  const bytes = yield* random.randomBytes(16);
+  const id = Base64Url.encode(bytes);
   return yield* issue({ id, account, device, createdAt: now, expiresAt: now + sessionLifetime, rotated: [] }, now);
 });
 
 /** The session after its refresh token was used at `now`: the next pair, the used token remembered. */
-export const rotate = (session: Stored, now: number) =>
-  issue({ ...session, rotated: [session.refresh, ...session.rotated].slice(0, rememberedRotations) }, now);
+export const rotate: {
+  (now: number): (session: Stored) => ReturnType<typeof issue>;
+  (session: Stored, now: number): ReturnType<typeof issue>;
+} = dual(2, (session: Stored, now: number) =>
+  issue({ ...session, rotated: [session.refresh, ...session.rotated].slice(0, rememberedRotations) }, now));
 
 /** Whether a refresh token of `session` still works at `now`. */
-export const refreshable = (session: Stored, now: number) => now < session.refreshExpiresAt && now < session.expiresAt;
+export const refreshable: {
+  (now: number): (session: Stored) => boolean;
+  (session: Stored, now: number): boolean;
+} = dual(2, (session: Stored, now: number) => now < session.refreshExpiresAt && now < session.expiresAt);
 
 /** Whether the access token of `session` still works at `now`. */
-export const accessible = (session: Stored, now: number) => now < session.accessExpiresAt && now < session.expiresAt;
+export const accessible: {
+  (now: number): (session: Stored) => boolean;
+  (session: Stored, now: number): boolean;
+} = dual(2, (session: Stored, now: number) => now < session.accessExpiresAt && now < session.expiresAt);
 
 /** When the store should next look for what ran out: the earliest end among sessions and codes. */
 export const nextExpiry = (times: ReadonlyArray<number>) => (times.length === 0 ? undefined : Math.min(...times));

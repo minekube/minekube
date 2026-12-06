@@ -38,7 +38,7 @@ import {
   Unauthorized,
 } from "@minekube/network/RegistryApi";
 import { RuntimeContext } from "alchemy/RuntimeContext";
-import { Config, Effect, Layer, Option, Path, Redacted, Schema } from "effect";
+import { Array, Clock, Config, Effect, Layer, Option, Path, Record, Redacted, Schema, String } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import { Etag, HttpPlatform, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { HttpApiBuilder, HttpApiMiddleware } from "effect/http-api";
@@ -51,9 +51,11 @@ import * as Revisions from "./Revisions.ts";
 // See docs/connector.md. The Worker holds no state and checks who is asking; each Durable Object owns its
 // state alone, and the Worker calls each one directly, never one object through another.
 
-const encodeMessage = Schema.encodeSync(Schema.fromJsonString(FromRegistry));
+const encodeMessage = Schema.encodeEffect(Schema.fromJsonString(FromRegistry));
 const decodeMessage = Schema.decodeUnknownEffect(Schema.fromJsonString(FromConnector));
-const send = (socket: Cloudflare.WebSocket, message: FromRegistry) => socket.send(encodeMessage(message));
+// What the registry sends is its own Schema's type, so encoding it cannot fail.
+const send = (socket: Cloudflare.WebSocket, message: FromRegistry) =>
+  Effect.flatMap(Effect.orDie(encodeMessage(message)), (text) => socket.send(text));
 
 /**
  * The bundles of every network's revisions, content-addressed per network (`bundleKey`): an instance reads only its
@@ -72,7 +74,7 @@ const codeLifetime = 15 * 60_000;
 
 /** The header the Worker passes a checked instance id in, and the network's relays to `Network`. */
 const relaysHeader = "x-minekube-relays";
-/** The relays the Worker passes a network's control channel, as `JSON.stringify` writes them. */
+/** The relays the Worker passes a network's control channel, as JSON. */
 const RelaysJson = Schema.fromJsonString(Schema.Array(RelayInfo));
 const networkHeader = "x-minekube-network";
 
@@ -80,7 +82,7 @@ const networkHeader = "x-minekube-network";
 interface StoredInvite {
   readonly network: string;
   readonly expiresAt: number;
-  readonly labels?: Readonly<Record<string, string>>;
+  readonly labels?: Record.ReadonlyRecord<string, string>;
 }
 
 /** How long an invite works when `mk network invite` names no time. */
@@ -93,7 +95,7 @@ const maxInvites = 100;
 const inviteCleanup = 100;
 
 /** The key under which an invite is found by when it runs out: times sort as text with a fixed width. */
-const inviteExpiry = (expiresAt: number, digest: string) => `inviteExpiry:${String(expiresAt).padStart(15, "0")}:${digest}`;
+const inviteExpiry = (expiresAt: number, digest: string) => `inviteExpiry:${String.padStart(`${expiresAt}`, 15, "0")}:${digest}`;
 
 interface Pending {
   readonly id: string;
@@ -119,7 +121,8 @@ export class Directory extends Cloudflare.DurableObject<Directory>()(
 
       /** Gives a waiting instance a fresh code and wakes the object when it runs out. */
       const issue = Effect.fn(function* (socket: Cloudflare.WebSocket, id: string) {
-        const pending: Pending = { id, code: Instances.newCode(), expiresAt: Date.now() + codeLifetime };
+        const now = yield* Clock.currentTimeMillis;
+        const pending: Pending = { id, code: Instances.newCode(), expiresAt: now + codeLifetime };
         yield* storage.put(`code:${pending.code}`, pending);
         socket.serializeAttachment(pending);
         yield* send(socket, { _tag: "Unclaimed", code: pending.code, expiresAt: pending.expiresAt });
@@ -156,7 +159,7 @@ export class Directory extends Cloudflare.DurableObject<Directory>()(
             const network = yield* storage.get<string>(`key:${id}`);
             const relays = [...(yield* storage.list<RelayInfo>({ prefix: "relay:" })).values()];
             /** The labels of the invite the key joined its network by, if it did. */
-            const invited = yield* storage.get<Readonly<Record<string, string>>>(`invited:${id}`);
+            const invited = yield* storage.get<Record.ReadonlyRecord<string, string>>(`invited:${id}`);
             return { network, relays, invited };
           }),
 
@@ -167,8 +170,9 @@ export class Directory extends Cloudflare.DurableObject<Directory>()(
         /** Puts the instance waiting with `code` into `network`. */
         claim: (code: string, network: string) =>
           Effect.gen(function* () {
-            const pending = yield* storage.get<Pending>(`code:${code.toUpperCase()}`);
-            if (pending === undefined || pending.expiresAt < Date.now()) return { _tag: "UnknownCode" as const };
+            const now = yield* Clock.currentTimeMillis;
+            const pending = yield* storage.get<Pending>(`code:${String.toUpperCase(code)}`);
+            if (pending === undefined || pending.expiresAt < now) return { _tag: "UnknownCode" as const };
             return yield* admit(pending.id, network);
           }),
 
@@ -178,7 +182,7 @@ export class Directory extends Cloudflare.DurableObject<Directory>()(
          */
         invite: (digest: string, invite: StoredInvite) =>
           Effect.gen(function* () {
-            const now = Date.now();
+            const now = yield* Clock.currentTimeMillis;
             const due = yield* storage.list<{ readonly network: string; readonly digest: string }>({
               prefix: "inviteExpiry:",
               end: inviteExpiry(now, ""),
@@ -202,8 +206,9 @@ export class Directory extends Cloudflare.DurableObject<Directory>()(
          */
         redeem: (digest: string, id: string, network: string) =>
           Effect.gen(function* () {
+            const now = yield* Clock.currentTimeMillis;
             const invite = yield* storage.get<StoredInvite>(`invite:${digest}`);
-            if (invite === undefined || invite.network !== network || !(invite.expiresAt > Date.now())) return { _tag: "UnknownInvite" as const };
+            if (invite === undefined || invite.network !== network || !(invite.expiresAt > now)) return { _tag: "UnknownInvite" as const };
             const labels = invite.labels ?? {};
             yield* storage.delete([`invite:${digest}`, `networkInvite:${network}:${digest}`, inviteExpiry(invite.expiresAt, digest)]);
             const result = yield* admit(id, network);
@@ -230,11 +235,13 @@ export class Directory extends Cloudflare.DurableObject<Directory>()(
         /** New codes for the instances whose code ran out; then wakes again for the earliest code left. */
         alarm: () =>
           Effect.gen(function* () {
-            const waiting = (yield* state.getWebSockets()).flatMap((socket) => {
+            const sockets = yield* state.getWebSockets();
+            const waiting = Array.flatMap(sockets, (socket) => {
               const pending = socket.deserializeAttachment<Pending>();
               return pending === null ? [] : [{ socket, ...pending }];
             });
-            const { due, next } = Instances.codesDue(waiting, Date.now());
+            const now = yield* Clock.currentTimeMillis;
+            const { due, next } = Instances.codesDue(waiting, now);
             for (const { socket, id } of due) {
               yield* forget(socket);
               yield* issue(socket, id);
@@ -273,10 +280,14 @@ export class Network extends Cloudflare.DurableObject<Network>()(
       const all = Effect.gen(function* () {
         const stored = yield* storage.list<Instances.Stored>({ prefix: "instance:" });
         const relays = (yield* storage.get<ReadonlyArray<RelayInfo>>("relays")) ?? [];
-        const connected = new Set((yield* state.getWebSockets()).flatMap((socket) => socket.deserializeAttachment<string>() ?? []));
-        const now = Date.now();
-        const granted = yield* storage.list<Readonly<Record<string, string>>>({ prefix: "granted:" });
-        return [...stored.values()].map((instance) => Instances.view(instance, connected.has(instance.id), now, relays, granted.get(`granted:${instance.id}`)));
+        const sockets = yield* state.getWebSockets();
+        const connected = new Set(Array.flatMap(sockets, (socket) => {
+          const id = socket.deserializeAttachment<string>();
+          return id === null ? [] : [id];
+        }));
+        const now = yield* Clock.currentTimeMillis;
+        const granted = yield* storage.list<Record.ReadonlyRecord<string, string>>({ prefix: "granted:" });
+        return Array.map([...stored.values()], (instance) => Instances.view(instance, connected.has(instance.id), now, relays, granted.get(`granted:${instance.id}`)));
       });
 
       /** Which revision runs where, and those revisions. */
@@ -296,8 +307,9 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         const stored = id === null ? undefined : yield* storage.get<Instances.Stored>(`instance:${id}`);
         if (stored === undefined) return;
         const relays = (yield* storage.get<ReadonlyArray<RelayInfo>>("relays")) ?? [];
-        const granted = yield* storage.get<Readonly<Record<string, string>>>(`granted:${stored.id}`);
-        const { labels } = Instances.view(stored, true, Date.now(), relays, granted);
+        const granted = yield* storage.get<Record.ReadonlyRecord<string, string>>(`granted:${stored.id}`);
+        const now = yield* Clock.currentTimeMillis;
+        const { labels } = Instances.view(stored, true, now, relays, granted);
         yield* send(socket, { _tag: "Bundles", bundles: Revisions.desired(current.assignments, current.revisions, labels, stored.platform) });
       });
 
@@ -307,11 +319,13 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         const message = yield* decodeMessage(text);
         const key = `instance:${id}`;
         const earlier = yield* storage.get<Instances.Stored>(key);
-        const seen = { load: message.load, addrs: message.addrs, seenAt: Date.now(), ...(message.relay === undefined ? {} : { relay: message.relay }) };
+        const now = yield* Clock.currentTimeMillis;
+        const seen = { load: message.load, addrs: message.addrs, seenAt: now, ...(message.relay === undefined ? {} : { relay: message.relay }) };
         if (message._tag === "Hello") {
           yield* storage.put(key, { id, labels: message.labels, platform: message.platform, version: message.version, ...seen } satisfies Instances.Stored);
           // Hello says the labels and platform its bundles depend on.
-          yield* offer(socket, yield* assigned);
+          const current = yield* assigned;
+          yield* offer(socket, current);
         } else if (earlier !== undefined) {
           const { relay: _, ...kept } = earlier;
           yield* storage.put(key, { ...kept, ...seen } satisfies Instances.Stored);
@@ -332,7 +346,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
 
         /** Every instance, online or not, for `mk instances`. */
         instances: (selector: LabelSelector.LabelSelector) =>
-          Effect.map(all, (instances) => instances.filter((instance) => LabelSelector.matches(selector)(instance.labels))),
+          Effect.map(all, (instances) => Array.filter(instances, (instance) => LabelSelector.matches(selector)(instance.labels))),
 
         /** Lets go of an instance whose key moved to another network: it is no member, and its channel closes. */
         leave: (id: string) =>
@@ -357,9 +371,9 @@ export class Network extends Cloudflare.DurableObject<Network>()(
          * Gives the instance `id` the labels of the rule or invite it joined by, in place of earlier ones, and tells it
          * its bundles again, as they may depend on them.
          */
-        grant: (id: string, labels: Readonly<Record<string, string>>) =>
+        grant: (id: string, labels: Record.ReadonlyRecord<string, string>) =>
           Effect.gen(function* () {
-            if (Object.keys(labels).length === 0) yield* storage.delete(`granted:${id}`);
+            if (Record.keys(labels).length === 0) yield* storage.delete(`granted:${id}`);
             else yield* storage.put(`granted:${id}`, labels);
             const current = yield* assigned;
             for (const socket of yield* state.getWebSockets(id)) yield* offer(socket, current);
@@ -396,9 +410,10 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         publish: (revision: Revision, selector: string, by: string) =>
           Effect.gen(function* () {
             const kept = (yield* storage.get<Revision>(`revision:${revision.id}`)) ?? revision;
+            const now = yield* Clock.currentTimeMillis;
             yield* storage.put({
               [`revision:${revision.id}`]: kept,
-              [`assignment:${selector}`]: { selector, revision: revision.id, at: Date.now(), by } satisfies Assignment,
+              [`assignment:${selector}`]: { selector, revision: revision.id, at: now, by } satisfies Assignment,
             });
             const current = yield* assigned;
             for (const socket of yield* state.getWebSockets()) yield* offer(socket, current);
@@ -420,7 +435,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
           }),
 
         /** The ids of the network's instances, which may open streams to each other. */
-        members: () => Effect.map(storage.list({ prefix: "instance:" }), (stored) => [...stored.keys()].map((key) => key.slice("instance:".length))),
+        members: () => Effect.map(storage.list({ prefix: "instance:" }), (stored) => Array.map([...stored.keys()], (key) => String.slice(key, "instance:".length))),
 
         /** A control channel (its id checked by the Worker, which also passes the relays). */
         fetch: Effect.gen(function* () {
@@ -454,6 +469,9 @@ export class Network extends Cloudflare.DurableObject<Network>()(
 
 /** Codes and tokens are random and stored as digests; both on Web Crypto. */
 const webCrypto = Layer.mergeAll(SecureRandom.layerWebCrypto, Digest.layerWebCrypto);
+const withWebCrypto = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  // oxlint-disable-next-line effecttsgo/strict-effect-provide -- each Durable Object method and HTTP handler that uses Web Crypto is an entry point of its own.
+  Effect.provide(effect, webCrypto);
 
 /** Why a session request is refused, in words for the player. */
 type Refused = { readonly _tag: "Refused"; readonly reason: string };
@@ -501,27 +519,31 @@ export class AccountStore extends Cloudflare.DurableObject<AccountStore>()(
         login: (player: Player) =>
           Effect.gen(function* () {
             const code = yield* Accounts.newCode;
-            const expiresAt = Date.now() + Accounts.codeLifetime;
-            yield* storage.put(`code:${yield* Accounts.digest(Accounts.normalizeCode(code))}`, { account: player, expiresAt });
+            const now = yield* Clock.currentTimeMillis;
+            const expiresAt = now + Accounts.codeLifetime;
+            const digest = yield* Accounts.digest(Accounts.normalizeCode(code));
+            yield* storage.put(`code:${digest}`, { account: player, expiresAt });
             const known = yield* storage.get<{ readonly createdAt: number }>(`account:${player.id}`);
-            yield* storage.put(`account:${player.id}`, { ...player, createdAt: known?.createdAt ?? Date.now() });
+            yield* storage.put(`account:${player.id}`, { ...player, createdAt: known?.createdAt ?? now });
             yield* wakeBy(expiresAt);
             return { code, expiresAt };
-          }).pipe(Effect.provide(webCrypto)),
+          }).pipe(withWebCrypto),
 
         /** Redeems a code, once, for a session on `device`. */
         start: (code: string, device: string) =>
           Effect.gen(function* () {
-            const key = `code:${yield* Accounts.digest(Accounts.normalizeCode(code))}`;
+            const digest = yield* Accounts.digest(Accounts.normalizeCode(code));
+            const key = `code:${digest}`;
             const pending = yield* storage.get<{ readonly account: Player; readonly expiresAt: number }>(key);
-            if (pending === undefined || pending.expiresAt < Date.now()) {
+            const now = yield* Clock.currentTimeMillis;
+            if (pending === undefined || pending.expiresAt < now) {
               return refused("This login code is unknown or ran out. Join the hub again for a new one");
             }
             yield* storage.delete(key);
-            const { stored, given } = yield* Accounts.start(pending.account, device, Date.now());
+            const { stored, given } = yield* Accounts.start(pending.account, device, now);
             yield* keep(stored);
             return { _tag: "Started" as const, session: given };
-          }).pipe(Effect.provide(webCrypto)),
+          }).pipe(withWebCrypto),
 
         /** The next token pair. A refresh token used a second time ends its session: someone else has it. */
         refresh: (token: string) =>
@@ -535,7 +557,7 @@ export class AccountStore extends Cloudflare.DurableObject<AccountStore>()(
               return refused("This refresh token was used before, so its session ended. Log in again");
             }
             const session = yield* storage.get<Accounts.Stored>(`session:${id}`);
-            const now = Date.now();
+            const now = yield* Clock.currentTimeMillis;
             if (session === undefined || !Accounts.refreshable(session, now)) {
               yield* revoke(id);
               return refused("The session ran out. Log in again");
@@ -544,19 +566,21 @@ export class AccountStore extends Cloudflare.DurableObject<AccountStore>()(
             yield* storage.delete(`access:${session.access}`);
             yield* storage.delete(`refresh:${session.refresh}`);
             yield* storage.put(`rotated:${session.refresh}`, id);
-            for (const forgotten of session.rotated.filter((used) => !stored.rotated.includes(used))) yield* storage.delete(`rotated:${forgotten}`);
+            for (const forgotten of Array.filter(session.rotated, (used) => !stored.rotated.includes(used))) yield* storage.delete(`rotated:${forgotten}`);
             yield* keep(stored);
             return { _tag: "Started" as const, session: given };
-          }).pipe(Effect.provide(webCrypto)),
+          }).pipe(withWebCrypto),
 
         /** The account and session of an access token that still works. */
         authenticate: (token: string) =>
           Effect.gen(function* () {
-            const id = yield* storage.get<string>(`access:${yield* Accounts.digest(token)}`);
+            const digest = yield* Accounts.digest(token);
+            const id = yield* storage.get<string>(`access:${digest}`);
             const session = id === undefined ? undefined : yield* storage.get<Accounts.Stored>(`session:${id}`);
-            if (session === undefined || !Accounts.accessible(session, Date.now())) return undefined;
+            const now = yield* Clock.currentTimeMillis;
+            if (session === undefined || !Accounts.accessible(session, now)) return undefined;
             return { player: session.account, session: session.id };
-          }).pipe(Effect.provide(webCrypto)),
+          }).pipe(withWebCrypto),
 
         logout: (id: string) => revoke(id),
 
@@ -565,13 +589,13 @@ export class AccountStore extends Cloudflare.DurableObject<AccountStore>()(
 
         /** The networks `player` owns. */
         owned: (player: string) =>
-          Effect.map(storage.list({ prefix: `owns:${player}:` }), (owned) => [...owned.keys()].map((key) => key.slice(`owns:${player}:`.length))),
+          Effect.map(storage.list({ prefix: `owns:${player}:` }), (owned) => Array.map([...owned.keys()], (key) => String.slice(key, `owns:${player}:`.length))),
 
         /** Forgets the codes and sessions that ran out, and wakes again for the next. */
         alarm: () =>
           Effect.gen(function* () {
-            const now = Date.now();
-            const later: Array<number> = [];
+            const now = yield* Clock.currentTimeMillis;
+            const later: number[] = [];
             for (const [key, code] of yield* storage.list<{ readonly expiresAt: number }>({ prefix: "code:" })) {
               if (code.expiresAt <= now) yield* storage.delete(key);
               else later.push(code.expiresAt);
@@ -588,16 +612,22 @@ export class AccountStore extends Cloudflare.DurableObject<AccountStore>()(
   }),
 ) {}
 
-const hex = (text: string) => Uint8Array.from(text.match(/../g) ?? [], (pair) => Number.parseInt(pair, 16));
+const hex = (text: string) => Uint8Array.from(Option.getOrElse(String.match(text, /../g), () => []), (pair) => Number.parseInt(pair, 16));
 
 /** The instance id of a request whose proof headers check out: a fresh signature by that key. */
 const instanceOf = Effect.fn(function* (request: HttpServerRequest.HttpServerRequest) {
   const id = request.headers[proofHeaders.id] ?? "";
   const at = Number(request.headers[proofHeaders.at]);
   const signature = request.headers[proofHeaders.signature] ?? "";
-  if (!/^[0-9a-f]{64}$/.test(id) || !/^[0-9a-f]{128}$/.test(signature) || !(Math.abs(Date.now() - at) < 60_000)) return undefined;
-  const valid = yield* Effect.tryPromise(() => crypto.subtle.importKey("raw", hex(id), { name: "Ed25519" }, false, ["verify"])).pipe(
-    Effect.flatMap((key) => Effect.tryPromise(() => crypto.subtle.verify({ name: "Ed25519" }, key, hex(signature), new TextEncoder().encode(proof(id, at))))),
+  const now = yield* Clock.currentTimeMillis;
+  if (!/^[0-9a-f]{64}$/.test(id) || !/^[0-9a-f]{128}$/.test(signature) || !(Math.abs(now - at) < 60_000)) return undefined;
+  // A key or signature Web Crypto refuses verifies nothing.
+  const valid = yield* Effect.tryPromise({ try: () => crypto.subtle.importKey("raw", hex(id), { name: "Ed25519" }, false, ["verify"]), catch: () => "unverifiable" as const }).pipe(
+    Effect.flatMap((key) =>
+      Effect.tryPromise({
+        try: () => crypto.subtle.verify({ name: "Ed25519" }, key, hex(signature), new TextEncoder().encode(proof(id, at))),
+        catch: () => "unverifiable" as const,
+      })),
     Effect.orElseSucceed(() => false),
   );
   return valid ? id : undefined;
@@ -607,7 +637,7 @@ const unsigned = "Sign the request with the instance key";
 
 /** The id of the instance that signed the current request, or the 401 that refuses it. */
 const signer = Effect.flatMap(HttpServerRequest.HttpServerRequest, instanceOf).pipe(
-  Effect.filterOrFail((id) => id !== undefined, () => new Unauthorized({ reason: unsigned })),
+  Effect.filterOrFail((id) => id !== undefined, () => Unauthorized.make({ reason: unsigned })),
 );
 
 /**
@@ -674,10 +704,10 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
 
     /** Lets a request through if an operator with `role` covers its bearer token. */
     const operator = (role: Operator["role"], refusal: string) => {
-      const rules = operators.filter((operator) => operator.role === role);
+      const rules = Array.filter(operators, (operator) => operator.role === role);
       return <A, E, R>(httpEffect: Effect.Effect<A, E, R>, { credential }: { readonly credential: Redacted.Redacted<string> }) =>
         Identity.trusted(Redacted.value(credential), rules).pipe(
-          Effect.mapError(({ reason }) => new Unauthorized({ reason: `${refusal}: ${reason}` })),
+          Effect.mapError(({ reason }) => Unauthorized.make({ reason: `${refusal}: ${reason}` })),
           Effect.andThen(httpEffect),
         );
     };
@@ -691,7 +721,7 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
           Effect.gen(function* () {
             const id = yield* signer;
             const { network, relays } = yield* inRuntime(directory().lookup(id));
-            if (network === undefined) return yield* new Forbidden({ reason: "This instance belongs to no network yet" });
+            if (network === undefined) return yield* Forbidden.make({ reason: "This instance belongs to no network yet" });
             return yield* Effect.provideService(httpEffect, Member, { id, network, relays });
           }),
       }),
@@ -699,10 +729,10 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
       Layer.succeed(AdminToken, {
         // An account's access token says what it is by its prefix; anything else must be an admin's token.
         bearer: (httpEffect, { credential }) =>
-          Redacted.value(credential).startsWith("mka_")
+          String.startsWith(Redacted.value(credential), "mka_")
             ? Effect.gen(function* () {
               const account = yield* inRuntime(accounts().authenticate(Redacted.value(credential)));
-              if (account === undefined) return yield* new Unauthorized({ reason: "Not signed in, or the access token ran out. Run mk login" });
+              if (account === undefined) return yield* Unauthorized.make({ reason: "Not signed in, or the access token ran out. Run mk login" });
               return yield* Effect.provideService(httpEffect, Manager, { _tag: "Owner", player: account.player });
             })
             : operator("admin", "Admins only")(Effect.provideService(httpEffect, Manager, { _tag: "Admin" }), { credential }),
@@ -712,7 +742,7 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
         bearer: (httpEffect, { credential }) =>
           Effect.gen(function* () {
             const account = yield* inRuntime(accounts().authenticate(Redacted.value(credential)));
-            if (account === undefined) return yield* new Unauthorized({ reason: "Not signed in, or the access token ran out. Run mk login" });
+            if (account === undefined) return yield* Unauthorized.make({ reason: "Not signed in, or the access token ran out. Run mk login" });
             return yield* Effect.provideService(httpEffect, Account, account);
           }),
       }),
@@ -720,11 +750,11 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
         switch (error.kind) {
           // A path that names no network is a path the registry does not serve.
           case "Params":
-            return Effect.fail(new NotFound({ reason: "Not found" }));
+            return Effect.fail(NotFound.make({ reason: "Not found" }));
           case "Query":
           case "Headers":
           case "Payload":
-            return Effect.fail(new BadRequest({ reason: error.cause.message }));
+            return Effect.fail(BadRequest.make({ reason: error.cause.message }));
           default:
             return Effect.fail(error);
         }
@@ -742,13 +772,13 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
           Effect.gen(function* () {
             const caller = yield* Member;
             const instances = yield* networks.getByName(caller.network).members();
-            return { relays: caller.relays.map((relay) => relay.id), instances };
+            return { relays: Array.map(caller.relays, (relay) => relay.id), instances };
           }))
         .handle("bundle", ({ params }) =>
           Effect.gen(function* () {
             const caller = yield* Member;
             const object = yield* bundles.get(bundleKey(caller.network, params.digest)).pipe(Effect.orDie);
-            if (object === null) return yield* new NotFound({ reason: `No bundle ${params.digest} in ${caller.network}` });
+            if (object === null) return yield* NotFound.make({ reason: `No bundle ${params.digest} in ${caller.network}` });
             return yield* object.text().pipe(Effect.orDie);
           })));
 
@@ -761,21 +791,23 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
           const known = yield* directory().lookup(id);
           const member = known.network === payload.network;
           const refuse = (reason: string) =>
-            member ? Effect.undefined : Effect.fail(new Forbidden({ reason: `Not let into ${payload.network}: ${reason}` }));
-          const joined = payload.token.startsWith(invitePrefix)
-            ? yield* directory().redeem(yield* Accounts.digest(payload.token).pipe(Effect.provide(webCrypto)), id, payload.network).pipe(
+            member ? Effect.undefined : Effect.fail(Forbidden.make({ reason: `Not let into ${payload.network}: ${reason}` }));
+          const invited = String.startsWith(payload.token, invitePrefix);
+          const joined = invited
+            ? yield* Effect.flatMap(withWebCrypto(Accounts.digest(payload.token)), (digest) => directory().redeem(digest, id, payload.network)).pipe(
               Effect.filterOrElse((result) => result._tag !== "UnknownInvite", () => refuse("the invite is unknown, used or ran out")),
             )
-            : yield* Identity.trusted(payload.token, yield* network.rules()).pipe(
-              Effect.matchEffect({
-                onFailure: (untrusted) => refuse(untrusted.reason),
-                onSuccess: ({ rule }) => Effect.map(directory().admit(id, payload.network), (result) => ({ ...result, labels: rule.labels ?? {} })),
-              }),
-            );
+            : yield* Effect.flatMap(network.rules(), (rules) =>
+              Identity.trusted(payload.token, rules).pipe(
+                Effect.matchEffect({
+                  onFailure: (untrusted) => refuse(untrusted.reason),
+                  onSuccess: ({ rule }) => Effect.map(directory().admit(id, payload.network), (result) => ({ ...result, labels: rule.labels ?? {} })),
+                }),
+              ));
           if (joined !== undefined) {
             yield* moved(joined);
             yield* network.grant(id, joined.labels);
-          } else if (payload.token.startsWith(invitePrefix) && known.invited !== undefined) {
+          } else if (invited && known.invited !== undefined) {
             // Again, in case giving them failed when it joined: the invite is used, its labels are not lost.
             yield* network.grant(id, known.invited);
           }
@@ -786,10 +818,10 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
       handlers
         .handle("route", ({ query }) =>
           Effect.gen(function* () {
-            const host = query.host.toLowerCase();
+            const host = String.toLowerCase(query.host);
             const network = Instances.networkOf(host, domain, query.default);
             const answer = network === undefined ? undefined : yield* networks.getByName(network).route();
-            if (answer === undefined) return yield* new NotFound({ reason: `No network for ${host}` });
+            if (answer === undefined) return yield* NotFound.make({ reason: `No network for ${host}` });
             return answer;
           }))
         .handle("announce", ({ payload }) => directory().announceRelay(payload)));
@@ -802,7 +834,7 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
       const manager = yield* Manager;
       if (manager._tag === "Admin") return manager;
       const owner = yield* networks.getByName(network).owner();
-      if (owner?.id !== manager.player.id) return yield* new Forbidden({ reason: `${manager.player.name} does not own ${network}` });
+      if (owner?.id !== manager.player.id) return yield* Forbidden.make({ reason: `${manager.player.name} does not own ${network}` });
       return manager;
     });
 
@@ -815,28 +847,31 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
 
     /** Stores new bundles of `network` (each once) and returns their revision, not yet assigned. */
     const upload = Effect.fn(function* (network: string, sources: ReadonlyArray<BundleSource>, by: string) {
-      if (sources.length === 0) return yield* new BadRequest({ reason: "No bundles to publish" });
-      const names = new Set(sources.map(({ name, platform }) => `${platform} ${name}`));
-      if (names.size !== sources.length) return yield* new BadRequest({ reason: "Two bundles of one platform have the same name" });
+      if (sources.length === 0) return yield* BadRequest.make({ reason: "No bundles to publish" });
+      const names = new Set(Array.map(sources, ({ name, platform }) => `${platform} ${name}`));
+      if (names.size !== sources.length) return yield* BadRequest.make({ reason: "Two bundles of one platform have the same name" });
       const stored = yield* Effect.forEach(sources, ({ name, platform, source }) =>
         Effect.gen(function* () {
           const bytes = new TextEncoder().encode(source);
-          if (bytes.length > maxBundleBytes) return yield* new BadRequest({ reason: `${name} is larger than ${maxBundleBytes / 1024 / 1024} MB` });
+          if (bytes.length > maxBundleBytes) return yield* BadRequest.make({ reason: `${name} is larger than ${maxBundleBytes / 1024 / 1024} MB` });
           const digest = yield* Revisions.digest(bytes);
           const key = bundleKey(network, digest);
           if ((yield* bundles.head(key).pipe(Effect.orDie)) === null) yield* bundles.put(key, bytes).pipe(Effect.orDie);
           return { name, platform, digest } satisfies Bundle;
-        }));
-      return { id: yield* Revisions.id(stored), bundles: Revisions.sorted(stored), createdAt: Date.now(), by } satisfies Revision;
-    }, Effect.provide(webCrypto));
+        }), { concurrency: 1 });
+      const id = yield* Revisions.id(stored);
+      const now = yield* Clock.currentTimeMillis;
+      return { id, bundles: Revisions.sorted(stored), createdAt: now, by } satisfies Revision;
+    }, withWebCrypto);
 
     const admin = HttpApiBuilder.group(RegistryApi, "admin", (handlers) =>
       handlers
         .handle("claim", ({ payload }) =>
           Effect.gen(function* () {
-            yield* used(yield* manage(payload.network), payload.network);
+            const manager = yield* manage(payload.network);
+            yield* used(manager, payload.network);
             const result = yield* directory().claim(payload.code, payload.network);
-            if (result._tag === "UnknownCode") return yield* new NotFound({ reason: "No instance waits with this code; it may have expired" });
+            if (result._tag === "UnknownCode") return yield* NotFound.make({ reason: "No instance waits with this code; it may have expired" });
             yield* moved(result);
             return { id: result.id, network: result.network };
           }))
@@ -847,7 +882,7 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
             // only its operator has: the code it logs (`claim`), an invite, or a token a trust rule covers. A key
             // alone is public, so only admins put one into a network.
             if (manager._tag === "Owner") {
-              return yield* new Forbidden({
+              return yield* Forbidden.make({
                 reason: "Owners add a server with the code it logs (mk claim), an invite (mk network invite) or a trust rule (mk trust add)",
               });
             }
@@ -863,14 +898,14 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
           Effect.gen(function* () {
             yield* manage(query.network);
             const removed = yield* networks.getByName(query.network).distrust(query.issuer, query.subject);
-            if (!removed) return yield* new NotFound({ reason: "No such rule" });
+            if (!removed) return yield* NotFound.make({ reason: "No such rule" });
           }))
         .handle("publish", ({ payload }) =>
           Effect.gen(function* () {
             const manager = yield* manage(payload.network);
             const by = manager._tag === "Admin" ? "admin" : manager.player.name;
             const selector = yield* Schema.decodeEffect(LabelSelector.FromString)(payload.selector).pipe(
-              Effect.mapError((error) => new BadRequest({ reason: `Invalid selector: ${error.message}` })),
+              Effect.mapError((error) => BadRequest.make({ reason: `Invalid selector: ${error.message}` })),
             );
             const network = networks.getByName(payload.network);
             const revision = yield* (payload.revision === undefined
@@ -878,22 +913,25 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
               : network.revision(payload.revision).pipe(
                 Effect.filterOrFail(
                   (revision): revision is Revision => revision !== undefined,
-                  () => new NotFound({ reason: `${payload.network} has no revision ${payload.revision}` }),
+                  () => NotFound.make({ reason: `${payload.network} has no revision ${payload.revision}` }),
                 ),
               ));
             return yield* network.publish(revision, LabelSelector.format(selector), by);
           }))
         .handle("invite", ({ payload }) =>
           Effect.gen(function* () {
-            yield* used(yield* manage(payload.network), payload.network);
+            const manager = yield* manage(payload.network);
+            yield* used(manager, payload.network);
             const token = yield* Accounts.newToken("mki");
-            const expiresAt = Date.now() + (payload.lifetime === undefined ? inviteLifetime : payload.lifetime * 1000);
-            const kept = yield* directory().invite(yield* Accounts.digest(token), { network: payload.network, expiresAt, ...(payload.labels === undefined ? {} : { labels: payload.labels }) });
+            const now = yield* Clock.currentTimeMillis;
+            const expiresAt = now + (payload.lifetime === undefined ? inviteLifetime : payload.lifetime * 1000);
+            const digest = yield* Accounts.digest(token);
+            const kept = yield* directory().invite(digest, { network: payload.network, expiresAt, ...(payload.labels === undefined ? {} : { labels: payload.labels }) });
             if (kept?._tag === "TooManyInvites") {
-              return yield* new Forbidden({ reason: `${payload.network} has ${kept.max} unused invites; use them or wait until they run out` });
+              return yield* Forbidden.make({ reason: `${payload.network} has ${kept.max} unused invites; use them or wait until they run out` });
             }
             return { network: payload.network, token, expiresAt };
-          }).pipe(Effect.provide(webCrypto)))
+          }).pipe(withWebCrypto))
         .handle("revisions", ({ query }) => Effect.andThen(manage(query.network), networks.getByName(query.network).revisions())));
 
     const issuer = HttpApiBuilder.group(RegistryApi, "issuer", (handlers) =>
@@ -902,13 +940,13 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
         .handle("discovery", ({ request, params }) =>
           Effect.succeed(Identity.discovery(Identity.issuerOf(new URL(request.originalUrl).origin, params.network))))
         .handle("jwks", ({ params }) =>
-          Effect.map(networks.getByName(params.network).members(), (members) => ({ keys: members.map(Identity.memberKey) }))));
+          Effect.map(networks.getByName(params.network).members(), (members) => ({ keys: Array.map(members, Identity.memberKey) }))));
 
     const login = HttpApiBuilder.group(RegistryApi, "login", (handlers) => handlers.handle("login", ({ payload }) => accounts().login(payload)));
 
     /** A started session, or the reason it was refused. */
     const started = (result: { readonly _tag: "Started"; readonly session: Session } | { readonly _tag: "Refused"; readonly reason: string }) =>
-      result._tag === "Started" ? Effect.succeed(result.session) : Effect.fail(new Unauthorized({ reason: result.reason }));
+      result._tag === "Started" ? Effect.succeed(result.session) : Effect.fail(Unauthorized.make({ reason: result.reason }));
 
     const session = HttpApiBuilder.group(RegistryApi, "session", (handlers) =>
       handlers
@@ -921,9 +959,9 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
         .handle("create", ({ payload }) =>
           Effect.gen(function* () {
             const { player } = yield* Account;
-            if (reservedNetworks.has(payload.network)) return yield* new Forbidden({ reason: `${payload.network} is kept for Minekube; choose another name` });
+            if (reservedNetworks.has(payload.network)) return yield* Forbidden.make({ reason: `${payload.network} is kept for Minekube; choose another name` });
             if (!(yield* networks.getByName(payload.network).create(player))) {
-              return yield* new Forbidden({ reason: `${payload.network} is taken; choose another name` });
+              return yield* Forbidden.make({ reason: `${payload.network} is taken; choose another name` });
             }
             yield* accounts().own(player.id, payload.network);
             return { network: payload.network, owner: player };
@@ -934,12 +972,14 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
     /** An instance's control channel: to its network, or to the directory while it belongs to none. */
     const connect = HttpRouter.add("GET", "/v1/connect", (request) =>
       Effect.gen(function* () {
-        if (request.headers.upgrade?.toLowerCase() !== "websocket") return text(426, "Expected a WebSocket");
+        const upgrade = request.headers.upgrade;
+        if (upgrade === undefined || String.toLowerCase(upgrade) !== "websocket") return text(426, "Expected a WebSocket");
         const id = yield* instanceOf(request);
         if (id === undefined) return text(401, unsigned);
         const { network, relays } = yield* directory().lookup(id);
         if (network === undefined) return yield* directory().fetch(request);
-        const headers = { ...request.headers, [networkHeader]: network, [relaysHeader]: JSON.stringify(relays) };
+        const relaysJson = yield* Schema.encodeEffect(RelaysJson)(relays).pipe(Effect.orDie);
+        const headers = { ...request.headers, [networkHeader]: network, [relaysHeader]: relaysJson };
         return yield* networks.getByName(network).fetch(request.modify({ headers }));
       }));
 
@@ -963,5 +1003,6 @@ export default class Registry extends Cloudflare.Worker<Registry>()(
           )),
       ),
     };
+  // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the Worker's entry point, where its bucket binding is provided.
   }).pipe(Effect.provide(Cloudflare.R2.ReadWriteBucketBinding)),
 ) {}
