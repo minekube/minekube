@@ -4,7 +4,9 @@
  */
 import { BunServices } from "@effect/platform-bun";
 import { describe, expect, test } from "bun:test";
-import { Array, ConfigProvider, Effect, FileSystem, Layer, Option, Path, Random, Stream, String } from "effect";
+import { FromConnector, proof, proofHeaders } from "@minekube/network/Registry";
+import { Array, Clock, ConfigProvider, Effect, FileSystem, Layer, Option, Path, Random, Schedule, Schema, Stream, String } from "effect";
+import { Hex } from "effect/encoding";
 import { SecureRandom, Signature } from "effect/crypto";
 import { FetchHttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -23,6 +25,7 @@ export default defineConfig({
         lobby: { platform: "velocity", entry: "network.ts" },
         bot: { platform: "client", entry: "bot.ts" },
       },
+      velocity: { version: "4.3.1" },
       targets: {
         prod: { network: "${network}", selector: "*" },
         canary: { network: "${network}", selector: "channel=canary" },
@@ -60,6 +63,7 @@ type Mk = ReturnType<typeof mkIn>;
  */
 interface Context {
   readonly mk: Mk;
+  readonly registryUrl: string;
   readonly project: string;
   readonly network: string;
   readonly registry: Effect.Success<ReturnType<typeof api>>;
@@ -87,8 +91,44 @@ const run = <E>(effect: (context: Context) => Effect.Effect<void, E, BunServices
         ConfigProvider.layer(ConfigProvider.fromEnvRecord({ MINEKUBE_HOME: home })),
       ]),
     );
-    yield* effect({ mk: mkIn(project, { MINEKUBE_HOME: home, MINEKUBE_REGISTRY: registry }), project, network, registry: client });
+    yield* effect({ mk: mkIn(project, { MINEKUBE_HOME: home, MINEKUBE_REGISTRY: registry }), registryUrl: registry, project, network, registry: client });
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer)));
+
+class InstanceFailed extends Schema.TaggedError<InstanceFailed, { readonly brand: unique symbol }>()("InstanceFailed", { reason: Schema.String }) {}
+
+/**
+ * An instance of `network` on Velocity at `version`, as its connector makes it: a key the registry admits, and a
+ * control channel that said hello. Connected until the scope closes; returns its id once the registry lists it.
+ */
+const instanceOn = (registryUrl: string, registry: Context["registry"], network: string, version: string) =>
+  Effect.gen(function* () {
+    const pair = yield* Effect.promise(() => crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]));
+    const raw = yield* Effect.promise(() => crypto.subtle.exportKey("raw", pair.publicKey));
+    const id = Hex.encode(new Uint8Array(raw));
+    yield* registry.admin.admit({ payload: { id, network } });
+    const at = yield* Clock.currentTimeMillis;
+    const signed = yield* Effect.promise(() => crypto.subtle.sign({ name: "Ed25519" }, pair.privateKey, new TextEncoder().encode(proof(id, at))));
+    const headers = { [proofHeaders.id]: id, [proofHeaders.at]: `${at}`, [proofHeaders.signature]: Hex.encode(new Uint8Array(signed)) };
+    const socket = yield* Effect.acquireRelease(
+      Effect.callback<WebSocket, InstanceFailed>((resume) => {
+        // Bun's WebSocket takes headers, which the DOM's constructor type does not know; checked as a WebSocket below.
+        const made: unknown = Reflect.construct(WebSocket, [`${String.replace(registryUrl, /^http/, "ws")}/v1/connect`, { headers }]);
+        if (!(made instanceof WebSocket)) return resume(Effect.fail(InstanceFailed.make({ reason: "No WebSocket" })));
+        made.addEventListener("open", () => resume(Effect.succeed(made)));
+        made.addEventListener("error", () => resume(Effect.fail(InstanceFailed.make({ reason: "The control channel did not open" }))));
+      }),
+      (opened) => Effect.sync(() => opened.close()),
+    );
+    const hello = yield* Schema.encodeEffect(Schema.fromJsonString(FromConnector))({
+      _tag: "Hello", labels: {}, platform: "velocity", version, load: { ready: true, players: 0, maxPlayers: 0 }, addrs: [],
+    });
+    socket.send(hello);
+    yield* registry.admin.instances({ query: { network } }).pipe(
+      Effect.filterOrFail((instances) => Array.some(instances, (instance) => instance.id === id && instance.online), () => InstanceFailed.make({ reason: "Not listed yet" })),
+      Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 50 }),
+    );
+    return id;
+  });
 
 /** The first group `pattern` matches in `output`, or "". */
 const group = (output: string, pattern: RegExp) =>
@@ -130,7 +170,7 @@ describe("mk deploy and versions", () => {
         const two = versionIn(uploaded.output, "Uploaded");
         expect(two).not.toBe(one);
         const versions = yield* mk("versions", "list");
-        expect(versions.output).toMatch(new RegExp(`${two}.*lobby \\(velocity\\)`));
+        expect(versions.output).toMatch(new RegExp(`${two}.*lobby \\(velocity 4\\.3\\.1\\)`));
         expect(versions.output).toMatch(new RegExp(`${one}.*"First"\\s+v1\\s+<- \\*`));
         // Without --message and --tag, the version is described by the project's git commit.
         expect(group(versions.output, new RegExp(`${two}.*  (\\S+)$`, "m"))).not.toBe("");
@@ -221,6 +261,32 @@ describe("mk deploy and versions", () => {
         });
         expect(Array.filter(outcomes, (outcome) => outcome !== "y after w" && outcome !== "x after y")).toEqual([]);
       })), 180_000);
+
+  test("warns about servers of another platform version, and refuses with --strict-versions", () =>
+    run(({ mk, network, registry, registryUrl }) =>
+      Effect.gen(function* () {
+        // Velocity says its commit and build after the version; the project builds for 4.3.1.
+        const id = yield* instanceOn(registryUrl, registry, network, "3.4.0-SNAPSHOT (git-8f8b3b2e-b500)");
+        const strict = yield* mk("deploy", "prod", "--strict-versions");
+        expect(strict.code).not.toBe(0);
+        expect(strict.output).toContain(`A server of prod (every server in ${network}) runs another platform version than the bundles were built for:`);
+        expect(strict.output).toContain(`${String.slice(id, 0, 12)}  online   velocity 3.4.0-SNAPSHOT: lobby is built for 4.3.1`);
+        expect(strict.output).toContain("Not deployed (strict versions)");
+
+        const warned = yield* mk("deploy", "prod");
+        expect(warned.code).toBe(0);
+        expect(warned.output).toContain("Warning: A server of prod");
+        expect(warned.output).toContain("--strict-versions refuses instead");
+        const deployed = versionIn(warned.output, "Deployed");
+        // The version keeps the platform version, and mk versions deploy checks it as well.
+        const versions = yield* mk("versions", "list");
+        expect(versions.output).toMatch(new RegExp(`${deployed}.*lobby \\(velocity 4\\.3\\.1\\)`));
+        const again = yield* mk("versions", "deploy", deployed, "--target", "canary", "--strict-versions");
+        expect(again.code).toBe(0);
+        const everyServer = yield* mk("versions", "deploy", deployed, "--target", "prod", "--strict-versions");
+        expect(everyServer.code).not.toBe(0);
+        expect(everyServer.output).toContain("lobby is built for 4.3.1");
+      }).pipe(Effect.scoped)), 180_000);
 
   test("tags a version with its commit, not with the release tag before it", () =>
     run(({ mk, project }) =>

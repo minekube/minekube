@@ -13,8 +13,20 @@ import { Array, Console, Effect, FileSystem, Layer, Option, Path, Queue, Record,
 import { Digest } from "effect/crypto";
 import type { ConfigEnv, EnvironmentOptions, InlineConfig, Plugin, PluginOption, Rolldown, UserConfig, ViteBuilder } from "vite";
 import { createBuilder, loadConfigFromFile } from "vite";
-import { type Config, decodeConfig, environmentName, type Platform, preludes, registryOf, supportedForDev } from "./Config.ts";
-import { type DevServers, installBundle, platformTypes, syncTypes, typeSources } from "./Install.ts";
+import {
+  type Config,
+  decodeConfig,
+  describeRelease,
+  environmentName,
+  type Platform,
+  platformNames,
+  preludes,
+  registryOf,
+  releaseOf,
+  releases,
+  supportedForDev,
+} from "./Config.ts";
+import { type DevServers, installBundle, readRelease, satisfies, typesFolder } from "./Install.ts";
 import * as Manifest from "./Manifest.ts";
 
 export class BuildFailed extends Schema.TaggedError<BuildFailed, { readonly brand: unique symbol }>()("BuildFailed", { reason: Schema.String }) {
@@ -155,7 +167,8 @@ export const buildApp = Effect.fn("buildApp")(function* (builder: ViteBuilder, c
       if (built === undefined) return yield* BuildFailed.make({ reason: `Vite has no environment ${environmentName(name)} for the bundle ${name}` });
       yield* vite(`Building ${name}`, () => builder.build(built));
       const directory = path.resolve(builder.config.root, built.config.build.outDir);
-      return yield* Manifest.describeBundle(outDir, name, bundle.platform, path.relative(outDir, path.join(directory, `${name}.js`)));
+      const version = releaseOf(config, bundle.platform)?.version;
+      return yield* Manifest.describeBundle(outDir, name, bundle.platform, version, path.relative(outDir, path.join(directory, `${name}.js`)));
     }), { concurrency: 1 });
   yield* fs.makeDirectory(outDir, { recursive: true });
   yield* Manifest.write(outDir, { bundles, targets: config.targets ?? {} });
@@ -284,28 +297,39 @@ const installBuilt = (servers: DevServers) => (built: Built) =>
     yield* Console.log(`${built.name} (${built.platform}): installed ${size} in ${built.duration} ms (${Array.join(files, ", ")})`);
   }).pipe(Effect.catch((error) => Console.error(`${built.name}: install failed: ${error.message}`)));
 
-/** Tells where the project's platform types come from, or that a dev server has not written them yet. */
-const reportTypes = Effect.fn("reportTypes")(function* (root: string, updated: ReadonlyArray<string>) {
+/**
+ * Tells where the project's types or dev servers are not the platform version it names: `mk types` (which `mk dev`
+ * runs first) generates the types, and `mk server` started in the project runs its version.
+ */
+const checkReleases = Effect.fn("checkReleases")(function* (root: string, config: Config, servers: DevServers) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  for (const { name } of platformTypes) {
-    const types = path.join(root, "types", name);
-    if (updated.includes(name)) yield* Console.log(`Copied the ${name === "paper" ? "dev server's" : "dev proxy's"} types into ${types}`);
-    else if ((yield* fs.exists(path.join(types, "package.json"))) && !(yield* fs.exists(path.join(types, `${name}.d.ts`)))) {
-      yield* Console.error(`${types} has no types yet: the ${name === "paper" ? "dev server (`mk server`)" : "dev network (`mk server --network`)"} writes them when it starts. Start it, then run \`mk dev\` again.`);
+  for (const [platform, wanted] of releases(config)) {
+    const name = platformNames[platform];
+    const types = typesFolder(root, platform);
+    if (yield* fs.exists(path.join(types, "package.json"))) {
+      const held = yield* readRelease(types);
+      if (Option.isNone(held)) yield* Console.error(`${types} has no ${name} types yet: run \`mk types\` (mk dev does it first).`);
+      else if (!satisfies(held.value, wanted)) {
+        yield* Console.error(`${types} holds the types of ${name} ${describeRelease(held.value)}, vite.config.ts names ${describeRelease(wanted)}: run \`mk types\` (mk dev does it first).`);
+      }
+    }
+    const server = platform === "paper" ? servers.server : servers.proxy;
+    const running = yield* readRelease(server);
+    if (Option.isSome(running) && !satisfies(running.value, wanted)) {
+      const command = platform === "paper" ? "mk server" : "mk server --network";
+      yield* Console.error(`The dev ${platform === "paper" ? "server" : "proxy"} last started with ${name} ${describeRelease(running.value)}, vite.config.ts names ${describeRelease(wanted)}: start \`${command}\` again in the project to run it.`);
     }
   }
 });
 
 /**
- * `vite dev` and `mk dev`: copies the dev servers' platform types into the project, then builds every bundle in
- * Vite's watch mode (into `.minekube/dev`, so `dist/` keeps what `vite build` made) and installs each build on the
- * dev servers, where the runtimes swap it in with players connected. Rolldown watches every module a bundle
+ * `vite dev` and `mk dev`: says where the project's types or dev servers are not the platform version it names, then
+ * builds every bundle in Vite's watch mode (into `.minekube/dev`, so `dist/` keeps what `vite build` made) and
+ * installs each build on the dev servers, where the runtimes swap it in with players connected. Rolldown watches every module a bundle
  * imports, the SDKs' sources in a Minekube checkout included. Runs until interrupted.
  */
 export const develop = Effect.fn("develop")(function* (options: DevOptions) {
-  const updated = yield* syncTypes(options.root, typeSources(options.servers));
-  yield* reportTypes(options.root, updated);
   const builder = yield* vite("Vite", () => createBuilder({
     root: options.root,
     ...(options.configFile === undefined ? {} : { configFile: options.configFile }),
@@ -315,6 +339,7 @@ export const develop = Effect.fn("develop")(function* (options: DevOptions) {
   }));
   const config = yield* configIn(options.root, builder.config.plugins);
   yield* supportedForDev(config);
+  yield* checkReleases(options.root, config, options.servers);
   if (config.dev?.join !== undefined) yield* Console.log(`The dev server joins ${config.dev.join} at ${registryOf(config, Option.none())} when mk server starts it here (dev.join).`);
   const builds = Stream.mergeAll(Array.map(Record.toEntries(config.bundles), ([name, { platform }]) => watch(builder, options.root, name, platform)), { concurrency: "unbounded" });
   yield* Console.log(`Building ${Array.join(Record.keys(config.bundles), ", ")} again on every save of a file they import.`);

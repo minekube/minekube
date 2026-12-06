@@ -3,6 +3,6 @@
 /dist/
 /coverage/
 /.minekube/
-# The platform types the dev servers write (`mk dev` copies them); only the package stubs are the project's.
+# The platform types `mk types` generates for the versions vite.config.ts names; only the package stubs are the project's.
 /types/*/*
 !/types/*/package.json

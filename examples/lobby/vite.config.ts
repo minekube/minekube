@@ -7,6 +7,7 @@ export default defineConfig({
       bundles: {
         "lobby": { platform: "velocity", entry: "proxy/velocity.ts" },
       },
+      velocity: { version: "4.3.1" },
     }),
   ],
 });

@@ -5,7 +5,7 @@
  * `vite.config.ts` and upload exactly what its build left in `dist/`, each bundle checked against `minekube.json`.
  */
 import * as LabelSelector from "@minekube/network/LabelSelector";
-import type { Assignment, BundleSource, Revision, Revisions } from "@minekube/network/Registry";
+import { type Assignment, type Bundle, type BundleSource, type Revision, type Revisions, platformLabel, runningVersion, runsVersion, versionLabel } from "@minekube/network/Registry";
 import {
   type Config,
   deployable,
@@ -137,11 +137,73 @@ const built = Effect.fn("built")(function* (root: string) {
   yield* Console.log(`Built ${summary(sources)} into ${path.relative(process.cwd(), outDir) || "."}`);
   if (client.length > 0) yield* Console.log(`Not uploaded: ${summary(client)}, which runs in clients, not on a network's servers`);
   if (server.length === 0) return yield* NoVersion.make({ reason: "No bundle to upload: vite.config.ts names only client bundles" });
-  const bundles = Array.flatMap(server, ({ name, platform, source }) => (deployable(platform) ? [{ name, platform, source } satisfies BundleSource] : []));
+  const bundles = Array.flatMap(server, ({ name, platform, source, version }) =>
+    deployable(platform) ? [{ name, platform, source, ...(version === undefined ? {} : { version }) } satisfies BundleSource] : []);
   return { manifest, bundles, uploaded: summary(server) };
 });
 
-const versionOf = (revision: Revision) => `${short(revision.id)}: ${Array.join(Array.map(revision.bundles, ({ name, platform }) => `${name} (${platform})`), ", ")}`;
+const strictFlag = Flag.Boolean("strict-versions").pipe(
+  Flag.withDefault(false),
+  Flag.withDescription(
+    "Refuse to deploy while a server the target picks runs another version of a bundle's platform than the bundle was built for (paper.version, velocity.version); " +
+      "without it mk only warns. Or strictVersions: true on the target.",
+  ),
+);
+
+class OtherVersions extends Schema.TaggedError<OtherVersions, { readonly brand: unique symbol }>()("OtherVersions", { reason: Schema.String }) {
+  override get message() {
+    return this.reason;
+  }
+}
+
+/** A bundle as the version check sees it: its platform and the version it was built for, if it names one. */
+type Versioned = Pick<Bundle, "name" | "platform" | "version">;
+
+/**
+ * The servers `target` picks that run another version of a bundle's platform than the bundle was built for, by the
+ * system labels the registry gives them (`minekube.com/platform`, `/version`), each with the bundles it concerns.
+ * Servers that say no version, and bundles uploaded without one, are not compared.
+ */
+const otherVersions = Effect.fn("otherVersions")(function* (registry: string, target: { readonly network: string; readonly selector: string }, bundles: ReadonlyArray<Versioned>) {
+  const client = yield* api(registry);
+  const selector = registrySelector(target.selector);
+  const query = selector === "" ? { network: target.network } : { network: target.network, selector: yield* LabelSelector.parse(selector) };
+  const instances = yield* refused(client.admin.instances({ query }));
+  return Array.flatMap(instances, (instance) => {
+    const platform = instance.labels[platformLabel];
+    const running = instance.labels[versionLabel];
+    if (platform === undefined || running === undefined) return [];
+    const concerned = Array.filter(bundles, (bundle) => bundle.platform === platform && bundle.version !== undefined && !runsVersion(running, bundle.version));
+    return concerned.length === 0 ? [] : [{ instance, platform, running: runningVersion(running), concerned }];
+  });
+});
+
+/**
+ * Says which servers of `target` run another platform version than `bundles` were built for, before they are deployed
+ * there; refuses then if `strict`. A warning by default: a platform's API rarely breaks between versions, and a network
+ * that updates its servers one by one deploys in between.
+ */
+const checkVersions = Effect.fn("checkVersions")(function* (
+  registry: string,
+  target: { readonly name: string; readonly network: string; readonly selector: string; readonly strictVersions?: boolean },
+  bundles: ReadonlyArray<Versioned>,
+  flag: boolean,
+) {
+  const found = yield* otherVersions(registry, target, bundles);
+  if (found.length === 0) return;
+  const lines = Array.map(found, ({ instance, platform, running, concerned }) =>
+    `  ${String.slice(instance.id, 0, 12)}  ${instance.online ? "online " : "offline"}  ${platform} ${running}: ${Array.join(Array.map(concerned, ({ name, version }) => `${name} is built for ${version}`), ", ")}`);
+  const head = `${found.length === 1 ? "A server" : `${found.length} servers`} of ${where(target)} ${found.length === 1 ? "runs" : "run"} another platform version than the bundles were built for:`;
+  if (flag || target.strictVersions === true) {
+    return yield* OtherVersions.make({ reason: Array.join([head, ...lines, "Not deployed (strict versions). Build for their version, or update them first."], "\n") });
+  }
+  yield* Console.error(Array.join([`Warning: ${head}`, ...lines, "They get the bundles anyway and their connectors warn; --strict-versions refuses instead."], "\n"));
+});
+
+/** A bundle of a version as `mk` lists it: `arena (paper 26.3)`. */
+const bundleOf = ({ name, platform, version }: Versioned) => `${name} (${platform}${version === undefined ? "" : ` ${version}`})`;
+
+const versionOf = (revision: Revision) => `${short(revision.id)}: ${Array.join(Array.map(revision.bundles, bundleOf), ", ")}`;
 
 /** Points `target`'s selector at the version `id`, whole or as `mk` prints it. */
 const assign = Effect.fn("assign")(function* (registry: string, target: { readonly network: string; readonly selector: string }, id: string) {
@@ -155,12 +217,14 @@ export const deployCommand = Command.make("deploy", {
   message: messageFlag,
   tag: tagFlag,
   registry: registryFlag,
-}, ({ target: name, root, message, tag, registry }) =>
+  strict: strictFlag,
+}, ({ target: name, root, message, tag, registry, strict }) =>
   Effect.gen(function* () {
     const { config: project, registry: at } = yield* projectAt(root, registry);
     const target = yield* Effect.flatMap(findTarget(project.targets, name), supported);
     const path = yield* Path.Path;
     const { bundles, uploaded } = yield* built(root);
+    yield* checkVersions(at, target, bundles, strict);
     const described = yield* description(path.resolve(root), message, tag);
     const client = yield* api(at);
     const version = yield* refused(client.admin.publish({
@@ -201,7 +265,7 @@ const shownSelector = (selector: string) => (selector === "" ? "*" : selector);
 
 const describeVersion = (revision: Revision) =>
   Array.join([
-    Array.join(Array.map(revision.bundles, ({ name, platform }) => `${name} (${platform})`), ", "),
+    Array.join(Array.map(revision.bundles, bundleOf), ", "),
     ...(revision.message === undefined ? [] : [`"${revision.message}"`]),
     ...(revision.tag === undefined ? [] : [revision.tag]),
   ], "  ");
@@ -251,10 +315,17 @@ const deployVersion = Command.make("deploy", {
   target: targetFlag,
   root: rootFlag,
   registry: registryFlag,
-}, ({ version, target: name, root, registry }) =>
+  strict: strictFlag,
+}, ({ version, target: name, root, registry, strict }) =>
   Effect.gen(function* () {
     const { config: project, registry: at } = yield* projectAt(root, registry);
     const target = yield* Effect.flatMap(findTarget(project.targets, name), supported);
+    // The version's bundles as the network lists them, to compare before the registry assigns it; one it no longer
+    // lists among its newest is assigned without the check.
+    const client = yield* api(at);
+    const { revisions } = yield* refused(client.admin.revisions({ query: { network: target.network } }));
+    const listed = Array.filter(revisions, (revision) => String.startsWith(revision.id, version));
+    if (listed.length === 1) yield* checkVersions(at, target, Array.flatMap(listed, ({ bundles }) => bundles), strict);
     const deployed = yield* assign(at, target, version);
     yield* Console.log(`Deployed version ${versionOf(deployed)} to ${where(target)}`);
   })

@@ -1,10 +1,10 @@
 /**
  * `dist/minekube.json`, which `vite build` (and `mk build`) writes next to the bundles: each bundle with its name,
- * platform, file and SHA-256, and the targets of `vite.config.ts`. Like the `wrangler.json` Cloudflare's plugin
- * writes into its output, it makes `dist/` the unit `mk deploy` uploads: what was built and tested is what goes up,
+ * platform, the platform's version it was built for, file and SHA-256, and the targets of `vite.config.ts`. Like the
+ * `wrangler.json` Cloudflare's plugin writes into its output, it makes `dist/` the unit `mk deploy` uploads: what was built and tested is what goes up,
  * each file checked against its hash first. Free of Vite, so `mk` reads it without loading the project's Vite.
  */
-import { BundleDigest, BundleName } from "@minekube/network/Registry";
+import { BundleDigest, BundleName, PlatformVersion } from "@minekube/network/Registry";
 import { Array, Effect, FileSystem, Path, Record, Schema } from "effect";
 import { Digest } from "effect/crypto";
 import { Platform, Target } from "./Config.ts";
@@ -15,6 +15,8 @@ export const manifestFile = "minekube.json";
 export const BuiltBundle = Schema.Struct({
   name: BundleName,
   platform: Platform,
+  /** The version of its platform it was built for (`paper.version`, `velocity.version`); client bundles have none. */
+  version: Schema.optionalKey(PlatformVersion),
   /** The bundle's file, relative to the manifest. */
   file: Schema.String,
   /** The SHA-256 of the file, hex: the digest the registry stores it under. */
@@ -35,11 +37,11 @@ const ManifestJson = Schema.fromJsonString(Manifest, { space: 2 });
 export const sha256 = (bytes: Uint8Array) => Effect.flatMap(Digest.Digest, (digest) => digest.digestHex(Digest.sha256, bytes));
 
 /** Describes the bundle `name` built into `file` (relative to `directory`). */
-export const describeBundle = Effect.fn("describeBundle")(function* (directory: string, name: string, platform: Platform, file: string) {
+export const describeBundle = Effect.fn("describeBundle")(function* (directory: string, name: string, platform: Platform, version: string | undefined, file: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const bytes = yield* fs.readFile(path.join(directory, file));
-  return { name, platform, file, sha256: yield* sha256(bytes), bytes: bytes.length } satisfies BuiltBundle;
+  return { name, platform, ...(version === undefined ? {} : { version }), file, sha256: yield* sha256(bytes), bytes: bytes.length } satisfies BuiltBundle;
 });
 
 /** Writes `manifest` into `directory`. */
@@ -87,9 +89,9 @@ export const read = Effect.fn("readManifest")(function* (directory: string) {
   return { manifest, sources };
 });
 
-/** `bundles` as `mk` prints them: `arena (paper, 652 KB)`. */
-export const summary = (bundles: ReadonlyArray<Pick<BuiltBundle, "name" | "platform" | "bytes">>) =>
-  Array.join(Array.map(bundles, ({ name, platform, bytes }) => `${name} (${platform}, ${(bytes / 1024).toFixed(0)} KB)`), ", ");
+/** `bundles` as `mk` prints them: `arena (paper 26.3, 652 KB)`. */
+export const summary = (bundles: ReadonlyArray<Pick<BuiltBundle, "name" | "platform" | "version" | "bytes">>) =>
+  Array.join(Array.map(bundles, ({ name, platform, version, bytes }) => `${name} (${platform}${version === undefined ? "" : ` ${version}`}, ${(bytes / 1024).toFixed(0)} KB)`), ", ");
 
 /** The targets as the manifest keeps them. */
 export const targetsOf = (targets: Record.ReadonlyRecord<string, Target> | undefined) => targets ?? {};

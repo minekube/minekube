@@ -1,11 +1,13 @@
 import { registryOf, supportedForDev } from "@minekube/vite/Config";
+import { writeRelease } from "@minekube/vite/Install";
 import { Array, Config, Console, Effect, FileSystem, Option, Path, Record, Schema, String } from "effect";
 import { Command, Flag } from "effect/cli";
 import { Digest, SecureRandom } from "effect/crypto";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientRequest } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { defaultNetwork, defaultServer } from "./dev.ts";
 import { checkout, javaExecutable, portOffset, runtimeJar, versions } from "./installation.ts";
+import { download, type Pinned, resolve } from "./platforms.ts";
 import { devtools } from "./devtools.ts";
 import * as Project from "./project.ts";
 import { admit, api, defaultRegistry, instanceId, localRegistry, refused, spawnLogged } from "./registry.ts";
@@ -20,17 +22,6 @@ type Labels = { readonly [key: string]: string };
 
 /** A flat world: bedrock, two layers of dirt and grass on top, in plains. */
 const flatWorld = `{"layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:dirt","height":2},{"block":"minecraft:grass_block","height":1}],"biome":"minecraft:plains"}`;
-
-const Build = Schema.Struct({
-  id: Schema.Finite,
-  downloads: Schema.Struct({
-    "server:default": Schema.Struct({
-      name: Schema.String,
-      url: Schema.String,
-      checksums: Schema.Struct({ sha256: Schema.String }),
-    }),
-  }),
-});
 
 interface PaperOptions {
   readonly port: number;
@@ -61,44 +52,23 @@ const properties = (options: PaperOptions, rconPassword: string) => Array.join([
   "",
 ], "\n");
 
-/** The Paper build the dev servers run: pinned once in `apps/paper-runtime/gradle.properties`, and in a release's manifest. */
-const pinnedPaper = Effect.map(versions, ({ paper }) => ({ project: "paper", ...paper }));
-
-/** The Velocity build the dev network runs: pinned once in `apps/velocity-runtime/gradle.properties`, and in a release's manifest. */
-const pinnedVelocity = Effect.map(versions, ({ velocity }) => ({ project: "velocity", ...velocity }));
-
-interface Pinned {
-  readonly project: string;
-  readonly version: string;
-  readonly build: string;
-}
-
-/** Downloads a PaperMC project's pinned build into `directory` unless it is there, and returns the jar's name. */
-const download = Effect.fn("download")(function* (pinned: Pinned, directory: string) {
-  const fs = yield* FileSystem.FileSystem;
+/**
+ * The build of `project` a dev server runs: the version the project in the current directory names (`paper.version`,
+ * `velocity.version` in its vite.config.ts), so the server matches the project's types; else the one this CLI pins
+ * (`apps/*-runtime/gradle.properties`, a release's manifest). A version without a build is its newest stable build,
+ * or without PaperMC the newest one in `jars`.
+ */
+const platformBuild = Effect.fn("platformBuild")(function* (project: "paper" | "velocity", jars: string) {
   const path = yield* Path.Path;
-  const digest = yield* Digest.Digest;
-  const jarName = `${pinned.project}-${pinned.version}-${pinned.build}.jar`;
-  const destination = path.join(directory, jarName);
-  if (yield* fs.exists(destination)) return jarName;
-  const client = (yield* HttpClient.HttpClient).pipe(
-    HttpClient.mapRequest(HttpClientRequest.setHeader("User-Agent", "minekube-cli")),
-    HttpClient.filterStatusOk,
-  );
-  const build = yield* client.get(`https://fill.papermc.io/v3/projects/${pinned.project}/versions/${pinned.version}/builds/${pinned.build}`).pipe(
-    Effect.flatMap(HttpClientResponse.schemaBodyJson(Build)),
-  );
-  const file = build.downloads["server:default"];
-  yield* Console.log(`Downloading ${pinned.project} ${pinned.version} build ${build.id}`);
-  const body = yield* client.get(file.url).pipe(Effect.flatMap((response) => response.arrayBuffer));
-  const bytes = new Uint8Array(body);
-  const sha256 = yield* digest.digestHex(Digest.sha256, bytes);
-  if (sha256 !== file.checksums.sha256) {
-    return yield* ServerSetupFailed.make({ message: `Checksum mismatch for ${file.name}` });
-  }
-  yield* fs.writeFile(destination, bytes);
-  return jarName;
+  const config = yield* Project.configIfAny(path.resolve("."));
+  const release = Option.flatMapNullishOr(config, (named) => named[project]);
+  if (Option.isSome(release)) return yield* resolve(project, release.value, [jars]);
+  const pinned = yield* versions;
+  return { project, ...pinned[project] } satisfies Pinned;
 });
+
+/** Records the build a dev server in `directory` runs, for `mk dev` to compare with a project's version. */
+const recordBuild = (directory: string, pinned: Pinned) => writeRelease(directory, { version: pinned.version, build: Number(pinned.build) });
 
 /**
  * The plugins every dev network backend runs next to the Minekube runtime: ViaVersion and ViaBackwards,
@@ -178,9 +148,10 @@ const preparePaper = Effect.fn("preparePaper")(function* (directory: string, opt
     }
   }
   yield* fs.copyFile(runtimeJar, path.join(directory, "plugins/minekube-paper-runtime.jar"));
-  // A new pin downloads its jar; the world upgrades on the next start.
-  const paper = yield* pinnedPaper;
+  // A new version downloads its jar; the world upgrades on the next start.
+  const paper = yield* platformBuild("paper", jars);
   const jar = yield* download(paper, jars);
+  yield* recordBuild(directory, paper);
   return path.join(jars, jar);
 });
 
@@ -311,8 +282,9 @@ const runNetwork = Effect.fn("runNetwork")(function* (javaFlag: Option.Option<st
   const paperRuntime = yield* runtimeJar("paper-runtime");
   const velocityRuntime = yield* runtimeJar("velocity-runtime");
   yield* fs.copyFile(velocityRuntime, path.join(proxy, "plugins/minekube-velocity-runtime.jar"));
-  const velocity = yield* pinnedVelocity;
+  const velocity = yield* platformBuild("velocity", proxy);
   const velocityJar = yield* download(velocity, proxy);
+  yield* recordBuild(proxy, velocity);
   const plugins = yield* Effect.forEach(backendPlugins, (plugin) => downloadPlugin(plugin, path.join(root, "plugins")), { concurrency: 1 });
 
   for (const server of network.servers) {

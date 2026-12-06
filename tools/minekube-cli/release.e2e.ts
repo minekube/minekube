@@ -1,8 +1,9 @@
 // The Minekube CLI as someone outside this repo gets it: the distribution built from this checkout
 // (`bun run dist`), served over HTTP as MINEKUBE_DIST, the CLI installed from it with `bun add -g` into a
-// temporary HOME, then `mk init`, `mk server --accept-eula` until Paper is done, `mk dev .` until the game
-// is installed, and the project's check with the types the server wrote. Nothing comes from the checkout but
-// the distribution: GraalVM, Paper and the runtime are downloaded and verified as for any user.
+// temporary HOME, then `mk init` (which generates the types of the newest Paper with the distribution's generator),
+// `mk server --accept-eula` until Paper is done, `mk dev .` until the game is installed, and the project's check
+// with those types. Nothing comes from the checkout but the distribution: GraalVM, Paper and the runtime are
+// downloaded and verified as for any user.
 // Local only, `bun run test:release`: it runs the dev server's ports (25569, RCON 25575), so stop `mk server`
 // first. Downloads about 1 GB into a fresh temporary HOME: GraalVM (338 MB), Paper and its libraries, and
 // the project's npm packages.

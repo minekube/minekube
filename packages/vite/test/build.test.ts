@@ -19,9 +19,10 @@ describe("vite build", () => {
       const { outDir, manifest } = yield* buildProject(fixture, { logLevel: "silent" });
       expect(outDir).toBe(path.join(fixture, "dist"));
       expect(manifest.targets).toEqual({ prod: { network: "fixture", selector: "*" } });
-      expect(Array.map(manifest.bundles, ({ name, platform, file }) => [name, platform, file])).toEqual([
-        ["game", "paper", "game.js"],
-        ["lobby-proxy", "velocity", "lobby-proxy.js"],
+      // Each bundle with the platform version it was built for, the version without the build the project pins.
+      expect(Array.map(manifest.bundles, ({ name, platform, version, file }) => [name, platform, version, file])).toEqual([
+        ["game", "paper", "26.3", "game.js"],
+        ["lobby-proxy", "velocity", "4.3.1", "lobby-proxy.js"],
       ]);
       const game = yield* fs.readFileString(path.join(outDir, "game.js"));
       // One IIFE that hands the entry's default export to the runtime, with no imports or process left.

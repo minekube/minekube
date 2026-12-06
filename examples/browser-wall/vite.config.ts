@@ -7,6 +7,7 @@ export default defineConfig({
       bundles: {
         "browser-wall": { platform: "paper", entry: "src/game.ts" },
       },
+      paper: { version: "26.3" },
     }),
   ],
 });

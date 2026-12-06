@@ -1,18 +1,23 @@
-import { Array, Console, Effect, FileSystem, Path, Record, Runtime, Schema, String } from "effect";
+import { Array, Console, Effect, FileSystem, Option, Path, Record, Runtime, Schema, String } from "effect";
 import { Argument, CliError, Command, Flag } from "effect/cli";
 import { Digest } from "effect/crypto";
+import type { HttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { clientCommand } from "./client.ts";
 import { daemonCommand } from "./daemon.ts";
-import { copyTypes, platformTypes } from "@minekube/vite/Install";
-import { buildCommand, defaultNetwork, defaultServer, devCommand } from "./dev.ts";
+import { PlatformVersion } from "@minekube/network/Registry";
+import { describeRelease, platformNames, type PlatformRelease, versioned, type Versioned } from "@minekube/vite/Config";
+import { copyTypes } from "@minekube/vite/Install";
+import { buildCommand, devCommand } from "./dev.ts";
 import { deployCommand, deploymentsCommand, rollbackCommand, undeployCommand, versionsCommand } from "./deploy.ts";
 import { distribution, installation, sdkPackages } from "./installation.ts";
+import { newestStable, type PlatformUnavailable } from "./platforms.ts";
 import { serverCommand } from "./server.ts";
 import { loginCommand, logoutCommand, whoamiCommand } from "./login.ts";
 import { claimCommand, instancesCommand, networkCommand, registryCommand, trustCommand } from "./registry.ts";
 import { relayCommand } from "./relay.ts";
 import { shareCommand } from "./share.ts";
+import { generateAll, typesCommand } from "./types.ts";
 
 type Part = "game" | "proxy";
 
@@ -28,12 +33,12 @@ const templateFiles: { readonly [P in Part | "project"]: ReadonlyArray<string> }
 };
 
 /**
- * The platform types of each part, `file:./types/<name>`: no package ships them. The project gets the types
- * its dev servers write (`mk dev` copies them), or, from a checkout, those `bun run types` generated.
+ * The platform of each part and its types, `file:./types/<platform>`: no package ships them. `mk` generates them for
+ * the version the project names (`mk types`).
  */
-const partTypes: { readonly [P in Part]: { readonly name: string; readonly types: typeof platformTypes[number]["name"] } } = {
-  game: { name: "@minekube/paper-types", types: "paper" },
-  proxy: { name: "@minekube/velocity-types", types: "velocity" },
+const partTypes: { readonly [P in Part]: { readonly name: string; readonly platform: Versioned } } = {
+  game: { name: "@minekube/paper-types", platform: "paper" },
+  proxy: { name: "@minekube/velocity-types", platform: "velocity" },
 };
 
 /** A bundle name from the project's directory: lowercase letters, digits and -, so it names a network too. */
@@ -46,8 +51,12 @@ const bundleName = (directory: string) => {
  * The project's `vite.config.ts`: its parts' bundles, named after the project, and a target to fill in. The name
  * holds no quote, so it goes into the source as it is.
  */
-const viteConfig = (directory: string, parts: ReadonlyArray<Part>) => {
+const viteConfig = (directory: string, parts: ReadonlyArray<Part>, versions: Partial<Record<Versioned, string>>) => {
   const name = bundleName(directory);
+  const pinned = Array.flatMap(versioned, (platform) => {
+    const version = versions[platform];
+    return version === undefined ? [] : [`      ${platform}: { version: "${version}" },`];
+  });
   const bundles = Array.map(parts, (part) =>
     part === "game"
       ? `        "${name}": { platform: "paper", entry: "src/game.ts" },`
@@ -63,6 +72,9 @@ const viteConfig = (directory: string, parts: ReadonlyArray<Part>) => {
     "      bundles: {",
     ...bundles,
     "      },",
+    "      // The platform versions the bundles are built for: types/ has their API (mk types), the dev server runs them,",
+    "      // and mk deploy warns about servers that run another. Change one on purpose, then let bun run check show what broke.",
+    ...pinned,
     "      // Where `mk deploy` rolls the bundles out: a network (mk network create) and the servers a selector picks",
     "      // there, \"*\" for every one. The registry is the local one (mk registry) unless `registry` names another.",
     "      // targets: {",
@@ -89,7 +101,9 @@ const init = Command.make("init", {
   directory: Argument.String("directory"),
   game: Flag.Boolean("game").pipe(Flag.withDefault(false), Flag.withDescription("A game for the Paper server, in src/. The default when neither part is named.")),
   proxy: Flag.Boolean("proxy").pipe(Flag.withDefault(false), Flag.withDescription("A proxy bundle for Velocity, in proxy/: a lobby with /lobby and kick fallback.")),
-}, ({ directory, game, proxy }) =>
+  paper: Flag.String("paper").pipe(Flag.optional, Flag.withDescription("The Paper version the game is built for, such as 1.21.8. Defaults to the newest with a stable build.")),
+  velocity: Flag.String("velocity").pipe(Flag.optional, Flag.withDescription("The Velocity version the proxy bundle is built for, such as 4.3.1. Defaults to the newest with a stable build.")),
+}, ({ directory, game, proxy, paper, velocity }) =>
   Effect.gen(function* () {
     const parts: ReadonlyArray<Part> = [...(game || !proxy ? ["game" as const] : []), ...(proxy ? ["proxy" as const] : [])];
     const fs = yield* FileSystem.FileSystem;
@@ -158,30 +172,30 @@ const init = Command.make("init", {
       manifest = String.replaceAll(manifest, `file:./vendor/${sdk.tarball}`, specifier);
     }
     yield* fs.writeFileString(manifestFile, manifest);
-    yield* fs.writeFileString(path.join(staged, "vite.config.ts"), viteConfig(path.basename(destination), parts));
-    // The dev servers' types if they ran already; from a checkout, else the ones `bun run types` generated.
-    const server = yield* defaultServer;
-    const network = yield* defaultNetwork;
-    const sources = {
-      paper: path.join(server, platformTypes[0].plugin),
-      velocity: path.join(network, "velocity", platformTypes[1].plugin),
-    };
-    let copied = yield* copyTypes(staged, sources);
-    if (current._tag === "Checkout") {
-      const missing = Array.filter(Array.map(parts, (part) => partTypes[part].types), (name) => !copied.includes(name));
-      const generated = yield* copyTypes(staged, Record.fromEntries(Array.map(missing, (name) => [name, path.join(current.root, "packages", `${name}-types`)] as const)));
-      copied = [...copied, ...generated];
-    }
+    // Each platform's version named explicitly, the newest stable one unless given, so an update is a deliberate edit.
+    const given: Record<Versioned, Option.Option<string>> = { paper, velocity };
+    const named = yield* Effect.forEach(parts, (part) => {
+      const { platform } = partTypes[part];
+      const version = given[platform];
+      const checked: Effect.Effect<string, PlatformUnavailable | CliError.UserError, HttpClient.HttpClient> = Option.match(version, {
+        onNone: () => newestStable(platform),
+        onSome: (text) => Schema.decodeEffect(PlatformVersion)(text).pipe(
+          Effect.mapError(() => CliError.UserError.make({ cause: `${text} is no ${platform} version: write it as PaperMC does, such as ${platform === "paper" ? "1.21.8" : "4.3.1"}` })),
+        ),
+      });
+      return Effect.map(checked, (checkedVersion): readonly [Versioned, PlatformRelease] => [platform, { version: checkedVersion }]);
+    }, { concurrency: 1 });
+    yield* fs.writeFileString(path.join(staged, "vite.config.ts"), viteConfig(path.basename(destination), parts, Record.fromEntries(Array.map(named, ([platform, { version }]) => [platform, version] as const))));
+    // The types of exactly those versions, generated once per build into the Minekube home.
+    const generated = yield* generateAll(named);
+    yield* copyTypes(staged, generated);
     yield* run("bun install", ["install"], staged);
     yield* fs.rename(staged, destination);
     const servers = Array.join(Array.map(parts, (part) => part === "game" ? "`mk server`" : "`mk server --network`"), " and ");
     const source = current._tag === "Checkout" ? "this checkout" : `build ${current.manifest.build}`;
-    const missing = Array.filter(parts, (part) => !copied.includes(partTypes[part].types));
-    yield* Console.log(`Created ${destination} (${Array.join(parts, " and ")}) with the Minekube SDK from ${source}.`);
-    yield* Console.log(missing.length === 0
-      ? `Run \`bun run check\` and \`bun test\` there, and \`mk dev .\` with ${servers} running to play it.`
-      // The platform types come from the servers, so a project made from a release checks once one ran.
-      : `Start ${servers}, then run \`mk dev .\` there: it installs the ${Array.join(parts, " and ")} and copies the ${Array.join(Array.map(missing, (part) => partTypes[part].name), " and ")} types the server${missing.length > 1 ? "s write" : " writes"} into types/. From then on \`bun run check\` and \`bun test\` work.`);
+    const typed = Array.join(Array.map(generated, ({ platform, release }) => `${platformNames[platform]} ${describeRelease(release)}`), " and ");
+    yield* Console.log(`Created ${destination} (${Array.join(parts, " and ")}) with the Minekube SDK from ${source}, typed for ${typed}.`);
+    yield* Console.log(`Run \`bun run check\` and \`bun test\` there, and \`mk dev .\` with ${servers} started there to play it.`);
   }).pipe(Effect.scoped),
 ).pipe(Command.withDescription("Create a standalone Effect project in a new directory: a game, a proxy bundle, or both."));
 
@@ -230,7 +244,7 @@ const check = Command.make("check", {
 export const command = Command.make("minekube").pipe(
   Command.withDescription("Minekube project tools."),
   Command.withSubcommands([
-    init, check, devCommand, buildCommand, serverCommand, daemonCommand, clientCommand, shareCommand, registryCommand, relayCommand, claimCommand, instancesCommand,
+    init, check, typesCommand, devCommand, buildCommand, serverCommand, daemonCommand, clientCommand, shareCommand, registryCommand, relayCommand, claimCommand, instancesCommand,
     trustCommand, loginCommand, logoutCommand, whoamiCommand, networkCommand, deployCommand, versionsCommand, deploymentsCommand, rollbackCommand, undeployCommand,
   ]),
 );

@@ -2,7 +2,7 @@
   "name": "@minekube/paper-types",
   "version": "0.0.0",
   "private": true,
-  "description": "The Paper API's types as the dev server has it: its runtime writes them, `mk dev` copies them here.",
+  "description": "The Paper API's types for the version vite.config.ts names (paper.version): `mk types` generates them here.",
   "types": "./index.d.ts",
   "exports": {
     ".": {

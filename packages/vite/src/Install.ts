@@ -5,9 +5,10 @@
  * when its file changes. Free of Vite, so `mk` and the tests use it as it is.
  */
 import { Array, Config, Effect, FileSystem, Option, Order, Path, Schema } from "effect";
+import { dual } from "effect/Function";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { homedir } from "node:os";
-import type { Platform } from "./Config.ts";
+import { type Platform, PlatformRelease, type Versioned } from "./Config.ts";
 
 /** Writes the bundle next to its final name, then renames it, so the runtime never reads half a file. */
 export const install = Effect.fn("install")(function* (directory: string, name: string, source: string) {
@@ -78,48 +79,77 @@ export const home = Effect.gen(function* () {
 export const devServersIn = (root: string): DevServers => ({ server: `${root}/server`, proxy: `${root}/network/velocity`, clients: `${root}/clients` });
 
 /**
- * The platform type packages a project gets from the servers it runs on: each runtime writes the types of its
- * server into `types` in its plugin folder, and a project has `types/<package>/package.json` (a `file:`
- * dependency of its own) to receive them. Nothing of Paper's or Velocity's API ships with Minekube.
+ * The file that says which release of its platform a folder holds: the types in a project's `types/<platform>`, and a
+ * dev server (`mk server` writes it on start), so a project sees when either is not the version it names.
  */
-export const platformTypes = [
-  { name: "paper", plugin: "plugins/Minekube/types" },
-  { name: "velocity", plugin: "plugins/minekube/types" },
-] as const;
+export const releaseFile = "minekube-platform.json";
 
-/** The files a runtime writes for a platform's types. */
-const typeFiles = (name: string) => [`${name}.d.ts`, "index.d.ts", "schemas.ts"];
+const ReleaseJson = Schema.fromJsonString(PlatformRelease, { space: 2 });
 
-export type TypeSources = Partial<Record<typeof platformTypes[number]["name"], string>>;
-
-/** Where the dev servers keep their types. */
-export const typeSources = (servers: DevServers): TypeSources => ({
-  paper: `${servers.server}/${platformTypes[0].plugin}`,
-  velocity: `${servers.proxy}/${platformTypes[1].plugin}`,
-});
-
-/**
- * Copies the platform types from `sources` (the folders holding them, by package) into the project's
- * `types/<package>/` where the project has one, and returns the packages it updated.
- */
-export const copyTypes = Effect.fn("copyTypes")(function* (project: string, sources: TypeSources) {
+/** The release `directory` holds, if it says. */
+export const readRelease = Effect.fn("readRelease")(function* (directory: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const updated: string[] = [];
-  for (const { name } of platformTypes) {
-    const source = sources[name];
-    const target = path.join(project, "types", name);
-    if (source === undefined || !(yield* fs.exists(path.join(target, "package.json")))) continue;
-    if (!(yield* fs.exists(path.join(source, `${name}.d.ts`)))) continue;
+  const text = yield* fs.readFileString(path.join(directory, releaseFile)).pipe(Effect.option);
+  return Option.flatMap(text, Schema.decodeOption(ReleaseJson));
+});
+
+/** Records that `directory` holds `release`. */
+export const writeRelease = Effect.fn("writeRelease")(function* (directory: string, release: PlatformRelease) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const json = yield* Schema.encodeEffect(ReleaseJson)(release);
+  yield* fs.writeFileString(path.join(directory, releaseFile), `${json}\n`);
+});
+
+/** Whether `held`, a resolved release with its build, is what `wanted` names: its version, and its build if it names one. */
+export const satisfies: {
+  (wanted: PlatformRelease): (held: PlatformRelease) => boolean;
+  (held: PlatformRelease, wanted: PlatformRelease): boolean;
+} = dual(2, (held: PlatformRelease, wanted: PlatformRelease) => held.version === wanted.version && (wanted.build === undefined || held.build === wanted.build));
+
+/**
+ * The platform type packages of a project, `types/<platform>` with a committed `package.json` (a `file:` dependency
+ * of its own) to receive them: `mk` generates them for the version the project names. Nothing of Paper's or
+ * Velocity's API ships with Minekube.
+ */
+export const typesFolder: {
+  (platform: Versioned): (project: string) => string;
+  (project: string, platform: Versioned): string;
+} = dual(2, (project: string, platform: Versioned) => `${project}/types/${platform}`);
+
+/** The files the generator writes for a platform's types. */
+const typeFiles = (platform: Versioned) => [`${platform}.d.ts`, "index.d.ts", "schemas.ts"];
+
+/** Types generated for a release of a platform, in `directory`. */
+export interface GeneratedTypes {
+  readonly platform: Versioned;
+  readonly release: PlatformRelease;
+  readonly directory: string;
+}
+
+/**
+ * Copies the generated types into the project's `types/<platform>/` where the project has one, with the release they
+ * are of, and returns the platforms it updated.
+ */
+export const copyTypes = Effect.fn("copyTypes")(function* (project: string, generated: ReadonlyArray<GeneratedTypes>) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const updated: Versioned[] = [];
+  for (const { platform, release, directory } of generated) {
+    const target = typesFolder(project, platform);
+    if (!(yield* fs.exists(path.join(target, "package.json")))) continue;
     let changed = false;
-    for (const file of typeFiles(name)) {
-      const content = yield* fs.readFile(path.join(source, file));
+    for (const file of typeFiles(platform)) {
+      const content = yield* fs.readFile(path.join(directory, file));
       const existing = yield* fs.readFile(path.join(target, file)).pipe(Effect.orElseSucceed(() => undefined));
       if (existing !== undefined && Buffer.from(existing).equals(Buffer.from(content))) continue;
       yield* fs.writeFile(path.join(target, file), content);
       changed = true;
     }
-    if (changed) updated.push(name);
+    const held = yield* readRelease(target);
+    if (Option.isNone(held) || held.value.version !== release.version || held.value.build !== release.build) yield* writeRelease(target, release);
+    if (changed) updated.push(platform);
   }
   return updated;
 });
@@ -131,8 +161,8 @@ export class TypesInstallFailed extends Schema.TaggedError<TypesInstallFailed, {
 }
 
 /** Copies the platform types into the project (`copyTypes`) and reinstalls when they changed, so `node_modules` has them. */
-export const syncTypes = Effect.fn("syncTypes")(function* (project: string, sources: TypeSources) {
-  const updated = yield* copyTypes(project, sources);
+export const syncTypes = Effect.fn("syncTypes")(function* (project: string, generated: ReadonlyArray<GeneratedTypes>) {
+  const updated = yield* copyTypes(project, generated);
   if (updated.length > 0) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     // Bun, also when Vite runs on Node.

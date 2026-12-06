@@ -5,7 +5,7 @@
  * here. Free of Vite, so `mk` reads it without loading the project's Vite.
  */
 import * as LabelSelector from "@minekube/network/LabelSelector";
-import { BundleName, NetworkName } from "@minekube/network/Registry";
+import { BundleName, NetworkName, PlatformVersion } from "@minekube/network/Registry";
 import { Array, Effect, Option, Record, Schema, SchemaIssue, String } from "effect";
 import { dual } from "effect/Function";
 
@@ -52,6 +52,11 @@ export const Target = Schema.Struct({
   /** The network's name, as `mk network create` made it. */
   network: NetworkName,
   selector: Selector,
+  /**
+   * Refuse to deploy while a server the selector picks runs another version of a bundle's platform than the one the
+   * project names (`paper.version`, `velocity.version`); `mk deploy` only warns without it, as `--strict-versions` does.
+   */
+  strictVersions: Schema.optionalKey(Schema.Boolean),
   /** Planned: names under the network (`arena` for `arena.<network>.<domain>`) that lead to this target's servers. */
   hostnames: Schema.optionalKey(Schema.Array(Hostname)),
   /** Planned: domains of your own, by CNAME to a hostname of the network, after the registry checked they are yours. */
@@ -143,6 +148,29 @@ const Routes = Schema.Record(Schema.String, Selector).check(Schema.makeFilter((r
   return Option.isNone(invalid) || `${invalid.value} is no hostname label: lowercase letters, digits and -, or "" for the network's own address`;
 }));
 
+/**
+ * The version of a platform a project's bundles are built for, as PaperMC names it: Paper's Minecraft version
+ * (`26.3`, `1.21.8`) or Velocity's (`4.3.1`), and a build of it if the project pins one. Like Cloudflare's
+ * `compatibility_date`: `mk` generates the project's types from that version's API jars, the dev server runs it,
+ * `dist/minekube.json` records it with each bundle, and `mk deploy` warns about servers that run another. Without a
+ * build, the newest stable build of the version.
+ */
+export const PlatformRelease = Schema.Struct({
+  version: PlatformVersion,
+  build: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+}).annotate({ identifier: "PlatformRelease" });
+export type PlatformRelease = typeof PlatformRelease.Type;
+
+/** The platforms a project names a version for: those a network's servers run. */
+export const versioned = ["paper", "velocity"] as const;
+export type Versioned = typeof versioned[number];
+
+/** `26.3` or `26.3 build 273`, as `mk` prints a release. */
+export const describeRelease = ({ version, build }: PlatformRelease) => (build === undefined ? version : `${version} build ${build}`);
+
+/** The platforms' names as people write them. */
+export const platformNames: { readonly [P in Platform]: string } = { paper: "Paper", velocity: "Velocity", client: "the client" };
+
 /** The network's own configuration, for the project that holds its proxy bundles. */
 export const NetworkConfig = Schema.Struct({
   /**
@@ -155,6 +183,10 @@ export const NetworkConfig = Schema.Struct({
 export const Config = Schema.Struct({
   /** Required: the bundles the project builds, by name. The name is the file a server runs, `<name>.js`. */
   bundles: Bundles,
+  /** Required with a `paper` bundle: the Paper version its bundles are built for, such as `{ version: "26.3" }`. */
+  paper: Schema.optionalKey(PlatformRelease),
+  /** Required with a `velocity` bundle: the Velocity version its bundles are built for, such as `{ version: "4.3.1" }`. */
+  velocity: Schema.optionalKey(PlatformRelease),
   /**
    * The registry `mk deploy` and `dev.join` go to: the local one (`mk registry`) by default, Minekube's
    * (`https://registry.g.minekube.net`) or a self-hosted one by its URL. MINEKUBE_REGISTRY and `--registry` override it.
@@ -168,7 +200,31 @@ export const Config = Schema.Struct({
     const invalid = Array.findFirst(names, (name): boolean => !isTargetName(name));
     return Option.isNone(invalid) || `${invalid.value} is no target name: lowercase letters, digits, - and _`;
   }))),
-}).annotate({ identifier: "Config" });
+}).check(Schema.makeFilter((config) => {
+  // A platform's version belongs to the project, not to each bundle: its bundles share the types in types/<platform>,
+  // the one dev server, and the servers a version is deployed to.
+  for (const platform of versioned) {
+    if (config[platform] !== undefined) continue;
+    const bundles = Array.filter(Record.toEntries(config.bundles), ([, bundle]) => bundle.platform === platform);
+    if (bundles.length === 0) continue;
+    const example = platform === "paper" ? "26.3" : "4.3.1";
+    return `${Array.join(Array.map(bundles, ([name]) => name), ", ")} run${bundles.length === 1 ? "s" : ""} on ${platformNames[platform]}: name the version the project is built for, such as ${platform}: { version: "${example}" }`;
+  }
+  return true;
+})).annotate({ identifier: "Config" });
+
+/** The release of `platform` the project names, for a bundle of that platform. */
+export const releaseOf: {
+  (platform: Platform): (config: Pick<Config, Versioned>) => PlatformRelease | undefined;
+  (config: Pick<Config, Versioned>, platform: Platform): PlatformRelease | undefined;
+} = dual(2, (config: Pick<Config, Versioned>, platform: Platform): PlatformRelease | undefined => (platform === "client" ? undefined : config[platform]));
+
+/** The platforms the project's bundles run on that it names a version for, with that version. */
+export const releases = (config: Config): ReadonlyArray<readonly [Versioned, PlatformRelease]> =>
+  Array.flatMap(versioned, (platform) => {
+    const release = config[platform];
+    return release !== undefined && Array.some(Record.values(config.bundles), (bundle) => bundle.platform === platform) ? [[platform, release] as const] : [];
+  });
 export type Config = typeof Config.Type;
 /** What `minekube()` takes, before it is checked. */
 export type Options = typeof Config.Encoded;

@@ -4,6 +4,7 @@ import { Array, Console, Effect, FileSystem, Path, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { home } from "./installation.ts";
 import * as Project from "./project.ts";
+import { projectTypes } from "./types.ts";
 
 export { buildBundle } from "./project.ts";
 
@@ -62,6 +63,8 @@ const proxyFlag = Flag.String("proxy").pipe(
 export const devCommand = Command.make("dev", { root: rootArgument, server: serverFlag, proxy: proxyFlag }, ({ root, server, proxy }) =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
+    // The types of the versions the project names, so the editor and `bun run check` see what its servers run.
+    yield* projectTypes(root);
     yield* Project.dev(root, {
       server: server._tag === "Some" ? path.resolve(server.value) : yield* defaultServer,
       proxy: proxy._tag === "Some" ? path.resolve(proxy.value) : yield* defaultProxy,
@@ -69,7 +72,7 @@ export const devCommand = Command.make("dev", { root: rootArgument, server: serv
     });
   }),
 ).pipe(Command.withDescription(
-  "Build the bundles vite.config.ts names, install each where its platform runs on this machine (Paper bundles on the dev server, Velocity bundles on the dev proxy, " +
+  "Generate the project's platform types as mk types does, then build the bundles vite.config.ts names, install each where its platform runs on this machine (Paper bundles on the dev server, Velocity bundles on the dev proxy, " +
     "client bundles in the daemon's clients), and again on every save of a file they import, as vite dev does. The runtimes swap them in, players connected.",
 ));
 

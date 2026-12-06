@@ -7,6 +7,7 @@ import {
   environmentName,
   registryOf,
   registrySelector,
+  releaseOf,
   supportedForDeploy,
   supportedForDev,
   supportedTarget,
@@ -19,12 +20,15 @@ const problems = (options: unknown) => Effect.match(decodeConfig(options), { onF
 const check = (effect: Effect.Effect<void>) => Effect.runPromise(effect);
 
 const arena = { platform: "paper", entry: "src/game.ts" } as const;
+const paper = { version: "26.3" } as const;
 
 describe("the configuration", () => {
   it("takes bundles, targets, a registry, dev and network as the docs show them", () =>
     check(Effect.gen(function* () {
       const config = yield* decodeConfig({
         bundles: { arena, lobby: { platform: "velocity", entry: "proxy/velocity.ts" }, bot: { platform: "client", entry: "client/bot.ts" } },
+        paper: { version: "1.21.8", build: 60 },
+        velocity: { version: "3.4.0-SNAPSHOT" },
         targets: {
           canary: { network: "play", selector: "channel=canary" },
           prod: { network: "play", selector: "*", hostnames: ["arena"], domains: ["arena.example.com"] },
@@ -36,6 +40,8 @@ describe("the configuration", () => {
       expect(Record.keys(config.bundles)).toEqual(["arena", "lobby", "bot"]);
       expect(config.targets?.prod?.hostnames).toEqual(["arena"]);
       expect(config.dev?.join).toBe("my-net");
+      expect(releaseOf(config, "paper")).toEqual({ version: "1.21.8", build: 60 });
+      expect(releaseOf(config, "client")).toBeUndefined();
     }).pipe(Effect.orDie)));
 
   it("needs a bundle: nothing is built by convention", () =>
@@ -46,15 +52,30 @@ describe("the configuration", () => {
       expect(said102).toContain("bundles: Name at least one bundle");
     })));
 
+  it("needs the version of each platform the bundles run on, as PaperMC names it", () =>
+    check(Effect.gen(function* () {
+      const missing = yield* problems({ bundles: { arena, lobby: { platform: "velocity", entry: "proxy/velocity.ts" } }, paper });
+      expect(missing).toBe("minekube() in vite.config.ts: lobby runs on Velocity: name the version the project is built for, such as velocity: { version: \"4.3.1\" }");
+      const invalid = yield* problems({ bundles: { arena }, paper: { version: "latest", build: 0 } });
+      expect(invalid).toContain("paper.version: Expected a string matching");
+      expect(invalid).toContain("paper.build: Expected a value greater than 0");
+      const clientOnly = yield* problems({ bundles: { bot: { platform: "client", entry: "client/bot.ts" } } });
+      expect(clientOnly).toBe("valid");
+      for (const version of ["26.3", "1.21.11-rc3", "26.3-rc-3", "4.3.1", "3.4.0-SNAPSHOT"]) {
+        const said = yield* problems({ bundles: { arena }, paper: { version } });
+        expect(said).toBe("valid");
+      }
+    })));
+
   it("needs a selector, and \"*\" for every server", () =>
     check(Effect.gen(function* () {
-      const said103 = yield* problems({ bundles: { arena }, targets: { prod: { network: "play" } } });
+      const said103 = yield* problems({ bundles: { arena }, paper, targets: { prod: { network: "play" } } });
       expect(said103).toContain("targets.prod.selector: Missing key");
-      const said104 = yield* problems({ bundles: { arena }, targets: { prod: { network: "play", selector: "" } } });
+      const said104 = yield* problems({ bundles: { arena }, paper, targets: { prod: { network: "play", selector: "" } } });
       expect(said104).toContain("targets.prod.selector: Name the servers");
-      const said105 = yield* problems({ bundles: { arena }, targets: { prod: { network: "play", selector: "channel in (" } } });
+      const said105 = yield* problems({ bundles: { arena }, paper, targets: { prod: { network: "play", selector: "channel in (" } } });
       expect(said105).toContain("targets.prod.selector: \"channel in (\" is no label selector");
-      const said112 = yield* problems({ bundles: { arena }, targets: { prod: { network: "play", selector: "*" } } });
+      const said112 = yield* problems({ bundles: { arena }, paper, targets: { prod: { network: "play", selector: "*" } } });
       expect(said112).toBe("valid");
     })));
 
@@ -69,7 +90,7 @@ describe("the configuration", () => {
           "targets.prod.selector: Missing key",
         ], "\n"),
       );
-      const said107 = yield* problems({ bundles: { arena }, registry: "registry.example.com", network: { routes: { "Arena!": "*" } } });
+      const said107 = yield* problems({ bundles: { arena }, paper, registry: "registry.example.com", network: { routes: { "Arena!": "*" } } });
       expect(said107).toBe(
         Array.join([
           "minekube() in vite.config.ts: registry: \"registry.example.com\" is no registry URL; write it as https://registry.example.com",
@@ -86,7 +107,7 @@ describe("the configuration", () => {
       expect(said109).toContain("client is the name of one of Vite's own environments");
       const said110 = yield* problems({ bundles: { "a-b": arena, a_b: arena } });
       expect(said110).toContain("a-b and a_b would share the Vite environment a_b");
-      const said111 = yield* problems({ bundles: { arena }, targets: { Prod: { network: "play", selector: "*" } } });
+      const said111 = yield* problems({ bundles: { arena }, paper, targets: { Prod: { network: "play", selector: "*" } } });
       expect(said111).toContain("Prod is no target name");
     })));
 
@@ -101,7 +122,7 @@ describe("what is planned", () => {
 
   it("is refused where it would be used, not ignored", () =>
     check(Effect.gen(function* () {
-      const planned = yield* config({ bundles: { arena }, dev: { name: "feature-x" }, network: { routes: { "": "role=proxy" } } });
+      const planned = yield* config({ bundles: { arena }, paper, dev: { name: "feature-x" }, network: { routes: { "": "role=proxy" } } });
       const said1 = yield* refused(supportedForDev(planned));
       expect(said1).toBe("dev.name in vite.config.ts is not yet supported: planned, not built. Remove it to develop.");
       const said2 = yield* refused(supportedForDeploy(planned));
@@ -110,7 +131,7 @@ describe("what is planned", () => {
       expect(said3).toBe(
         "targets.prod.hostnames and targets.prod.domains in vite.config.ts are not yet supported: planned, not built. Remove them to deploy to prod.",
       );
-      const built = yield* config({ bundles: { arena }, dev: { join: "my-net" } });
+      const built = yield* config({ bundles: { arena }, paper, dev: { join: "my-net" } });
       const said4 = yield* refused(supportedForDev(built));
       expect(said4).toBe("supported");
       const said5 = yield* refused(supportedForDeploy(built));
@@ -119,7 +140,7 @@ describe("what is planned", () => {
 });
 
 describe("the registry", () => {
-  const config = (registry?: string): Config => ({ bundles: { arena }, ...(registry === undefined ? {} : { registry }) });
+  const config = (registry?: string): Config => ({ bundles: { arena }, paper, ...(registry === undefined ? {} : { registry }) });
 
   it("is the local one unless the project, MINEKUBE_REGISTRY or --registry names another", () => {
     expect(registryOf(config(), Option.none())).toBe(defaultRegistry);
