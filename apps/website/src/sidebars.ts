@@ -4,6 +4,9 @@
 // developer needs them; Connect gets one group for its networks in the Minekube plugin. astro.config.ts passes them to
 // Starlight, and the DirectoryListing component lists a section's pages from them, so sidebars and listings never drift.
 // A page that is designed but not built carries a Planned badge here and a status note on the page.
+// Each area has a Concepts group, in the Cloudflare sense: one term per page, what it is and why, no steps.
+
+import {Array, Option, String} from 'effect'
 
 const planned = {text: 'Planned', variant: 'caution'}
 const preview = {text: 'Preview', variant: 'note'}
@@ -15,11 +18,25 @@ export const connectNetworks = {
   items: [
     {label: 'Overview', link: '/guide/networks/', badge: preview},
     {label: 'Get started', link: '/guide/networks/get-started', badge: preview},
+    {
+      label: 'Concepts',
+      items: [
+        {label: 'Overview', link: '/guide/networks/concepts/', badge: preview},
+        {label: 'Network', link: '/guide/networks/concepts/network', badge: preview},
+        {label: 'Instance and identity', link: '/guide/networks/concepts/instance', badge: preview},
+        {label: 'Entry and routing', link: '/guide/networks/concepts/entry-and-routing', badge: preview},
+        {label: 'Labels and selectors', link: '/guide/networks/labels', badge: preview},
+        {label: 'Joining with consent', link: '/guide/networks/concepts/joining', badge: preview},
+        {label: 'Account', link: '/guide/networks/concepts/account', badge: preview},
+        {label: 'Connector', link: '/guide/networks/concepts/connector', badge: preview},
+        {label: 'Relay', link: '/guide/networks/concepts/relay', badge: preview},
+        {label: 'Registry', link: '/guide/networks/concepts/registry', badge: preview},
+        {label: 'Connector, relay and registry', link: '/guide/networks/connectivity', badge: preview},
+        {label: 'Network model', link: '/guide/networks/network-model', badge: preview},
+      ],
+    },
     {label: 'Create a network', link: '/guide/networks/create-a-network', badge: preview},
     {label: 'Let servers in', link: '/guide/networks/let-servers-in', badge: preview},
-    {label: 'Labels and selectors', link: '/guide/networks/labels', badge: preview},
-    {label: 'Network model', link: '/guide/networks/network-model', badge: preview},
-    {label: 'Connector, relay and registry', link: '/guide/networks/connectivity', badge: preview},
     {label: 'Self-host the registry and relay', link: '/guide/networks/self-host', badge: preview},
     {label: 'connector.json', link: '/guide/networks/connector-json', badge: preview},
   ],
@@ -31,6 +48,7 @@ export const cloud = {label: 'Minekube Cloud', name: 'Cloud', text: 'Your server
 
 export const cloudSidebar = [
   {label: 'Overview', link: '/cloud/'},
+  {label: 'Servers and clusters', link: '/cloud/concepts'},
   {label: 'Paper quick start', link: '/cloud/paper-quickstart'},
   {label: 'Host on a cluster', link: '/cloud/network'},
   {label: 'Run on your own Kubernetes', link: '/cloud/kubernetes'},
@@ -49,6 +67,17 @@ export const gamesSidebar = [
       {label: 'Quick start', link: '/games/quick-start'},
       {label: 'Build your first game', link: '/games/get-started/first-game'},
       {label: 'Build with a coding agent', link: '/games/get-started/coding-agent'},
+    ],
+  },
+  {
+    label: 'Concepts',
+    items: [
+      {label: 'Overview', link: '/games/concepts/'},
+      {label: 'Bundle', link: '/games/concepts/bundle'},
+      {label: 'Game', link: '/games/concepts/game'},
+      {label: 'Runtime and live swap', link: '/games/concepts/runtime'},
+      {label: 'Recording and replay', link: '/games/concepts/recording'},
+      {label: 'Versions and deployments', link: '/games/concepts/versions-and-deployments'},
     ],
   },
   {
@@ -129,6 +158,43 @@ export const gamesSidebar = [
   },
   {label: 'Glossary', link: '/games/glossary'},
 ]
+
+export interface SidebarItem {
+  readonly label: string
+  readonly link?: string
+  readonly badge?: {readonly text: string}
+  readonly items?: ReadonlyArray<SidebarItem>
+}
+
+/** A page's link as a page id: no leading or trailing slash. */
+export const pageId = (link: string) => String.replace(/^\/|\/$/g, '')(link)
+
+/** Every group of the Connect, Games and Cloud sidebars that has pages, nested groups after their parent. */
+const groups = (items: ReadonlyArray<SidebarItem>): ReadonlyArray<SidebarItem> =>
+  Array.flatMap(items, (item) => (item.items === undefined ? [] : [item, ...groups(item.items)]))
+const sidebarGroups = groups([connectNetworks, ...gamesSidebar, {label: cloud.label, items: cloudSidebar}])
+
+/** A group's own page: its Overview, where a listing of the group stands. */
+const overview = (group: SidebarItem) => Array.findFirst(group.items ?? [], (item) => item.label === 'Overview' && item.link !== undefined)
+
+/**
+ * What a DirectoryListing lists, like Cloudflare's: the pages of the section whose Overview is `of` (by default the page
+ * it stands on), in sidebar order. A nested group is one entry, linking to its Overview. When `of` is a page of its
+ * own, the listing is that page. `None` when no Connect, Games or Cloud sidebar has the page.
+ */
+export const directoryListing = (of: string): Option.Option<ReadonlyArray<SidebarItem>> => {
+  const id = pageId(of)
+  const group = Array.findFirst(sidebarGroups, (g) => Array.some(g.items ?? [], (item) => item.link !== undefined && pageId(item.link) === id))
+  return Option.map(group, (g) => {
+    const items = g.items ?? []
+    const own = Array.filter(items, (item) => item.link !== undefined && pageId(item.link) === id)
+    if (Array.some(own, (item) => item.label !== 'Overview')) return own
+    return Array.flatMap(items, (item) => {
+      if (item.items !== undefined) return Option.match(overview(item), {onNone: () => [], onSome: (o): ReadonlyArray<SidebarItem> => [{...o, label: item.label}]})
+      return item.link === undefined || pageId(item.link) === id || item.label === 'Overview' ? [] : [item]
+    })
+  })
+}
 
 // Pages that moved when the docs took the Cloudflare layout, for the site's redirect map (real 301s), so every old
 // URL keeps working. Each points at the page's final address, with no chains. The Worker's older entries for

@@ -529,7 +529,13 @@ main > .content-panel:last-child > .sl-container > :nth-last-child(2) { margin-b
   font-weight: 550;
   box-shadow: none;
 }
-.sidebar-content .sl-badge { border-radius: 999px; }
+.sidebar-content .sl-badge { border-radius: 999px; flex: none; white-space: nowrap; }
+/* A group inside a group, such as the Concepts of Connect's networks: its label reads like a page, and its pages sit
+   indented under it, so the pages after it do not look like its own. */
+.sidebar-content ul ul details > summary .group-label .large {
+  font-size: 0.8125rem; font-weight: 450; letter-spacing: 0; text-transform: none; color: var(--sl-color-gray-2);
+}
+.sidebar-content ul ul details > ul { padding-inline-start: 0.75rem; }
 
 /* On-this-page column */
 starlight-toc nav h2, mobile-starlight-toc nav h2 { font-size: 0.8125rem; font-weight: 600; color: var(--sl-color-gray-3); }

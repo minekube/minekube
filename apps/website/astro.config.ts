@@ -194,7 +194,7 @@ const mkPh=()=>posthog.init('phc_h17apkvCV2aUlSQA4BB7WP7AmZHaU14AKnAe9f3ij5S',{a
         {id: 'connect', label: 'Minekube Connect', link: '/connect/', items: connectSidebar},
         {id: 'games', label: 'Minekube Games', link: '/games/', items: gamesSidebar},
         {id: 'cloud', label: cloud.label, link: '/cloud/', items: cloudSidebar},
-      ], {topics: {connect: ['/guide/**'], games: ['/games/'], cloud: ['/cloud/']}, exclude: ['/', '/overview', '/connect/', '/blog/**', '/changelog/**', '/404', '/team', '/plans']})],
+      ], {topics: {connect: ['/guide/**'], games: ['/games/'], cloud: ['/cloud/']}, exclude: ['/', '/overview', '/concepts', '/connect/', '/blog/**', '/changelog/**', '/404', '/team', '/plans']})],
     }),
     vue(),
   ],

@@ -1,7 +1,7 @@
 ---
 title: Limits
 type: reference
-description: The fixed limits of the Minekube plugin, the connector and the registry - recordings kept, restarts, slow-call reports, invites, claim codes and connections - each with where it is set.
+description: The fixed limits of the Minekube plugin, the connector, the relay and the registry - recordings kept, restarts, slow-call reports, invites, claim codes, status reports, login sessions and connections - each with where it is set.
 ---
 
 These limits are constants in the source code. Each row names the file, so you can check it, and change it if you run your own build.
@@ -25,6 +25,12 @@ These belong to [Connect's networks](/guide/networks/), in preview.
 | Unused invites per network | 100 | `apps/registry/src/Registry.ts` |
 | Invite lifetime | 1 hour by default. `mk network invite --hours` takes 1 to 168 hours, one week. | `apps/registry/src/Registry.ts`, `packages/network/src/Registry.ts` |
 | Claim code | 8 characters, valid for 15 minutes | `apps/registry/src/Registry.ts` |
+| Status report | The connector reports its load every 10 seconds | `packages/connector/src/control.rs` |
+| Offline | An instance whose control channel is silent for 30 seconds is offline | `apps/registry/src/Instances.ts` |
+| Route cache in the relay | An answer that places players is fresh for 1 second, one that places nobody for 250 ms; stale answers serve joins while the registry is unreachable | `apps/relay/src/lib.rs` |
+| Opening a stream to an instance | 3 seconds, then the relay tries the next instance | `apps/relay/src/lib.rs` |
+| Login code | Works once, for 5 minutes | `apps/registry/src/Accounts.ts` |
+| Account session | An access token lasts 1 hour; the session ends after 30 days without use, and 90 days after the login at the latest | `apps/registry/src/Accounts.ts` |
 | Players per connection between two instances | 10,000 | `packages/connector/src/lib.rs` |
 | Idle timeout of a connection between two instances | 10 seconds | `packages/connector/src/lib.rs` |
 
