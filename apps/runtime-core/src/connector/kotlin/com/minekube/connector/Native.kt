@@ -113,15 +113,14 @@ internal class Native private constructor(symbols: SymbolLookup) {
         check(result == 0) { error.getString(0) }
     }
 
-    /** Which managed instance this is, as JSON; null for a joined instance, or before the API said. */
-    fun self(handle: MemorySegment, capacity: Long = 64 * 1024): String? = Arena.ofConfined().use { arena ->
+    /** Whether this is a managed instance and which, as JSON tagged by `_tag`: `Managed`, `NotManaged` or `Unknown`. */
+    fun self(handle: MemorySegment, capacity: Long = 64 * 1024): String = Arena.ofConfined().use { arena ->
         val buffer = arena.allocate(capacity)
         val len = self.invokeExact(handle, buffer, buffer.byteSize()) as Long
         when {
-            len == -2L -> null
             // A large input: once more, with room for it.
-            len <= -3L && capacity < -3L - len -> self(handle, -3L - len)
-            len < 0 -> throw IllegalStateException("the connector stopped")
+            len <= -2L && capacity < -2L - len -> self(handle, -2L - len)
+            len < 0 -> throw IllegalStateException("the connector's answer did not fit")
             else -> String(buffer.asSlice(0, len).toArray(JAVA_BYTE))
         }
     }

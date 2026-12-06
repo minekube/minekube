@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { Effect } from "effect";
+import { Effect, Fiber } from "effect";
+import { TestClock } from "effect/testing";
 import type { ApiAnswer, Host, JavaFuture } from "./host.ts";
 import * as Instance from "./Instance.ts";
 
@@ -95,28 +96,47 @@ describe("Instance.token", () => {
 describe("Instance.self", () => {
   test("is the managed instance the API said, with its kind and input", () =>
     Effect.runPromise(Effect.gen(function* () {
-      host({ instanceSelf: () => '{"name":"round-7","generation":3,"definition":"bedwars","input":{"map":"castle"}}' });
+      host({ instanceSelf: () => '{"_tag":"Managed","name":"round-7","generation":3,"definition":"bedwars","input":{"map":"castle"}}' });
       const self = yield* Instance.self;
       expect(self).toEqual({ name: "round-7", generation: 3, definition: "bedwars", input: { map: "castle" } });
     })));
 
-  test("fails with NotManaged on a server that joined its network itself", () =>
+  test("fails with NotManaged on a server that joined its network itself, or runs no connector", () =>
     Effect.runPromise(Effect.gen(function* () {
+      host({ instanceSelf: () => '{"_tag":"NotManaged"}' });
+      const joined = yield* Effect.flip(Instance.self);
+      expect(joined._tag).toBe("NotManaged");
       host({});
-      const failure = yield* Effect.flip(Instance.self);
-      expect(failure._tag).toBe("NotManaged");
+      const alone = yield* Effect.flip(Instance.self);
+      expect(alone._tag).toBe("NotManaged");
     })));
 
-  test("reads the connector again each time, as Self may come after the bundle started", () =>
+  test("waits while the connector has not heard yet, as a woken server's bundles start before its control channel is up", () =>
     Effect.runPromise(Effect.gen(function* () {
-      let said: string | null = null;
-      host({ instanceSelf: () => said });
-      const before = yield* Effect.flip(Instance.self);
-      expect(before._tag).toBe("NotManaged");
-      said = '{"name":"lobby","generation":1}';
-      const after = yield* Instance.self;
-      expect(after).toEqual({ name: "lobby", generation: 1 });
-    })));
+      let asked = 0;
+      host({
+        instanceSelf: () => {
+          asked++;
+          return asked < 4 ? '{"_tag":"Unknown"}' : '{"_tag":"Managed","name":"lobby","generation":1}';
+        },
+      });
+      const waiting = yield* Effect.forkChild(Instance.self);
+      yield* TestClock.adjust("1 second");
+      const self = yield* Fiber.join(waiting);
+      expect(self).toEqual({ name: "lobby", generation: 1 });
+      expect(asked).toBe(4);
+    }).pipe(Effect.provide(TestClock.layer()))));
+
+  test("fails with SelfUnknown when the connector has not heard within 10 seconds", () =>
+    Effect.runPromise(Effect.gen(function* () {
+      host({ instanceSelf: () => '{"_tag":"Unknown"}' });
+      const waiting = yield* Effect.forkChild(Effect.flip(Instance.self));
+      yield* TestClock.adjust("9 seconds");
+      expect(waiting.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust("2 seconds");
+      const failure = yield* Fiber.join(waiting);
+      expect(failure._tag).toBe("SelfUnknown");
+    }).pipe(Effect.provide(TestClock.layer()))));
 });
 
 describe("Instance.apiRequest", () => {

@@ -24,7 +24,10 @@ export interface Host {
   report(message: string): void;
   /** A short-lived JWT for `audience` signed with the instance's key, or null while it belongs to no network (`Instance.token`). */
   instanceToken(audience: string): string | null;
-  /** Which managed instance this is, as JSON (`name`, `generation`, `definition`, `input`), or null (`Instance.self`). */
+  /**
+   * Whether this is a managed instance and which, as JSON tagged by `_tag`: `Managed` (with `name`, `generation`,
+   * `definition`, `input`), `NotManaged`, or `Unknown` until the API said; null without a connector (`Instance.self`).
+   */
   instanceSelf(): string | null;
   /**
    * A request to the Minekube API that the connector signs with the instance's key: only its own network's instances

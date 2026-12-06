@@ -26,6 +26,27 @@ pub struct Instance {
     pub input: Option<serde_json::Value>,
 }
 
+/// Whether this is a managed instance, as far as the API said. The API sends `Self` after `Welcome` and before the
+/// session's first `Bundles`: only that `Bundles` without a `Self` before it says the instance is not managed.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+#[serde(tag = "_tag")]
+pub enum Management {
+    /// The API has not said yet: no session got as far as its bundles, or the network changed since.
+    #[default]
+    Unknown,
+    /// A joined instance (an invite, a claim, a trust rule), or one in no network.
+    NotManaged,
+    Managed(Instance),
+}
+
+/// What one session of the control channel heard so far, for [`Management`].
+#[derive(Debug, Default)]
+struct Heard {
+    welcomed: bool,
+    told: bool,
+    offered: bool,
+}
+
 /// How often the instance reports its load and addresses.
 pub const REPORT_EVERY: Duration = Duration::from_secs(10);
 
@@ -136,6 +157,7 @@ async fn session(base: &Url, key: &SecretKey, endpoint: &Endpoint, shared: &Shar
     // Right after start the home relay is not known yet; report it as soon as it is.
     let mut homed = endpoint.addr().relay_urls().next().is_some();
     let mut codes = 0;
+    let mut session = Heard::default();
     loop {
         tokio::select! {
             _ = ticks.tick() => socket.send(report(endpoint, shared, None)?).await?,
@@ -159,7 +181,7 @@ async fn session(base: &Url, key: &SecretKey, endpoint: &Endpoint, shared: &Shar
                             }
                             codes += 1;
                         }
-                        heard(shared, message);
+                        heard(shared, &mut session, message);
                     }
                     Err(error) => warn!("the API said something this connector does not know: {error}"),
                 },
@@ -177,7 +199,7 @@ async fn session(base: &Url, key: &SecretKey, endpoint: &Endpoint, shared: &Shar
     }
 }
 
-fn heard(shared: &Shared, message: FromRegistry) {
+fn heard(shared: &Shared, session: &mut Heard, message: FromRegistry) {
     match message {
         FromRegistry::Unclaimed { code, expires_at } => {
             let minutes = ((expires_at - now_ms()).max(0) + 59_999) / 60_000;
@@ -186,10 +208,15 @@ fn heard(shared: &Shared, message: FromRegistry) {
             // Waiting to be claimed, it is in no network (any more): it signs no tokens and dials no backends.
             shared.network.write().expect("network lock").take();
             shared.granted.write().expect("granted lock").clear();
-            shared.instance.write().expect("instance lock").take();
+            *shared.managed.write().expect("managed lock") = Management::NotManaged;
         }
         FromRegistry::Joined { network } => info!(network = %*network, "claimed into network"),
         FromRegistry::Bundles { bundles } => {
+            // The session's first bundles after its Welcome, with no Self before them: not a managed instance.
+            if session.welcomed && !session.told && !session.offered {
+                *shared.managed.write().expect("managed lock") = Management::NotManaged;
+            }
+            session.offered = true;
             shared.bundles.send_replace(Some(bundles));
         }
         FromRegistry::Self_ {
@@ -199,7 +226,8 @@ fn heard(shared: &Shared, message: FromRegistry) {
             input,
         } => {
             info!(instance = %name, generation, "the managed instance");
-            *shared.instance.write().expect("instance lock") = Some(Instance {
+            session.told = true;
+            *shared.managed.write().expect("managed lock") = Management::Managed(Instance {
                 name,
                 generation,
                 definition,
@@ -208,6 +236,11 @@ fn heard(shared: &Shared, message: FromRegistry) {
         }
         FromRegistry::Welcome { network, labels } => {
             info!(network = %*network, "in network");
+            session.welcomed = true;
+            // What the API said of this instance in another network says nothing about it in this one.
+            if shared.network.read().expect("network lock").as_deref() != Some(network.as_str()) {
+                *shared.managed.write().expect("managed lock") = Management::Unknown;
+            }
             shared.claim.lock().expect("claim lock").take();
             *shared.granted.write().expect("granted lock") = labels
                 .map(|labels| labels.iter().map(|(key, value)| (key.clone(), value.clone())).collect())

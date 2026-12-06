@@ -4,7 +4,7 @@
  * which network calls, with no secret in the bundle. It signs the bundle's requests for its network's instances in
  * the Minekube API too, and knows which managed instance the server is.
  */
-import { Effect, Schema, String } from "effect";
+import { Clock, Duration, Effect, Schema, String } from "effect";
 import { currentHost } from "./host.ts";
 
 /**
@@ -55,13 +55,17 @@ export const token = (options: TokenOptions): Effect.Effect<string, NoNetwork | 
       Effect.filterOrFail((signed): signed is string => signed !== null, () => NoNetwork.make({})),
     );
 
-/**
- * The server is no managed instance: it joined its network itself (an invite, a claim, a trust rule), runs no
- * connector, or the API has not said yet which instance it is.
- */
+/** The server is no managed instance: it joined its network itself (an invite, a claim, a trust rule), or runs no connector. */
 export class NotManaged extends Schema.TaggedError<NotManaged, { readonly brand: unique symbol }>()("NotManaged", {}) {
   override get message() {
     return "This server is no managed instance: it joined its network itself, or runs no connector";
+  }
+}
+
+/** The API did not say within 10 s whether the server is a managed instance: its control channel is not up. */
+export class SelfUnknown extends Schema.TaggedError<SelfUnknown, { readonly brand: unique symbol }>()("SelfUnknown", {}) {
+  override get message() {
+    return "The Minekube API has not said within 10 s whether this server is a managed instance: its connector has not reached it";
   }
 }
 
@@ -76,21 +80,47 @@ export const Self = Schema.Struct({
 }).annotate({ identifier: "Self" });
 export type Self = typeof Self.Type;
 
-const decodeSelf = Schema.decodeEffect(Schema.fromJsonString(Self));
+/** What the connector knows: which managed instance this is, that it is none, or nothing yet. */
+const Management = Schema.Union([
+  Schema.TaggedStruct("Managed", Self.fields),
+  Schema.TaggedStruct("NotManaged", {}),
+  Schema.TaggedStruct("Unknown", {}),
+]);
+
+const decodeManagement = Schema.decodeEffect(Schema.fromJsonString(Management));
+
+/** How long `self` waits for the API to say, and how often it asks the connector meanwhile. */
+const selfWithin = Duration.seconds(10);
+const selfEvery = Duration.millis(100);
+
+/** The connector's answer now; without a connector, never managed. */
+const management = Effect.suspend(() => {
+  const json = currentHost().instanceSelf();
+  // The connector writes what the API sent, checked against the same schema: anything else is a defect.
+  return json === null ? Effect.succeed({ _tag: "NotManaged" as const }) : Effect.orDie(decodeManagement(json));
+});
 
 /**
- * Which managed instance this server is: its name, generation, and the kind and input it was ensured with. The API
- * says so before it sends the network's bundles, so a bundle the network assigns finds it from its start. Fails with
- * `NotManaged` on a server that joined its network itself.
+ * Which managed instance this server is: its name, generation, and the kind and input it was ensured with. Fails with
+ * `NotManaged` on a server that joined its network itself. Until its connector heard from the API (a woken server's
+ * bundles start before that), it waits, up to 10 s, then fails with `SelfUnknown`.
  *
  * ```ts
  * const { name, input } = yield* Instance.self;
  * ```
  */
-export const self: Effect.Effect<Self, NotManaged> = Effect.suspend(() => {
-  const json = currentHost().instanceSelf();
-  // The connector writes what the API sent, checked against the same schema: anything else is a defect.
-  return json === null ? Effect.fail(NotManaged.make({})) : Effect.orDie(decodeSelf(json));
+export const self: Effect.Effect<Self, NotManaged | SelfUnknown> = Effect.gen(function* () {
+  const deadline = (yield* Clock.currentTimeMillis) + Duration.toMillis(selfWithin);
+  while (true) {
+    const known = yield* management;
+    if (known._tag === "Managed") {
+      const { _tag, ...instance } = known;
+      return instance;
+    }
+    if (known._tag === "NotManaged") return yield* NotManaged.make({});
+    if ((yield* Clock.currentTimeMillis) >= deadline) return yield* SelfUnknown.make({});
+    yield* Effect.sleep(selfEvery);
+  }
 });
 
 /** The connector refused a request before sending it: a bundle may ask only for its own network's instances. */

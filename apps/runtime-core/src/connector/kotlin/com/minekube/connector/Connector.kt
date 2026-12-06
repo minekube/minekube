@@ -57,8 +57,8 @@ class Connector private constructor(
     /** A short-lived token for `audience`, signed with the instance's key; null while it belongs to no network or the connector stopped. */
     fun token(audience: String): String? = native(null) { lib.token(it, audience) }
 
-    /** Which managed instance this is, as JSON; null for a joined instance, before the API said, or once stopped. */
-    fun self(): String? = native(null, lib::self)
+    /** Whether this is a managed instance and which, as JSON tagged by `_tag`; null once stopped. */
+    fun self(): String? = native(null) { lib.self(it) }
 
     /** Tells the connector the digests of the bundles that run; it reports them to the API when they changed. */
     fun running(digests: List<String>) {
@@ -69,8 +69,7 @@ class Connector private constructor(
         }
     }
 
-    // Bundles' requests to the API, by the number the connector answers them with.
-    private val requests = AtomicLong()
+    // Bundles' requests to the API, by the number the connector answers them with (`requests`, one per process).
     private val answers = ConcurrentHashMap<Long, CompletableFuture<ApiAnswer>>()
 
     /**
@@ -113,7 +112,7 @@ class Connector private constructor(
      */
     override fun close(): Unit = synchronized(Companion) {
         if (current !== this) return
-        Instance.link = null
+        Instance.disconnect()
         reports.shutdownNow()
         reports.awaitTermination(10, TimeUnit.SECONDS)
         val stamp = calls.writeLock()
@@ -245,6 +244,9 @@ class Connector private constructor(
     }
 
     companion object {
+        /** Numbers bundles' requests to the API: never the same twice in this process, whichever connector sends them. */
+        private val requests = AtomicLong()
+
         /** Set while a connector runs; the native callbacks go here. One per process. */
         @Volatile
         private var current: Connector? = null
@@ -275,17 +277,17 @@ class Connector private constructor(
                 try {
                     val load = platform.load()
                     connector.native(Unit) { lib.report(it, load.ready, load.players, load.maxPlayers) }
-                    connector.running(Instance.running())
                 } catch (failure: Exception) {
                     logger.log(Level.FINE, "Reading the platform's players failed", failure)
                 }
             }, 0, 5, TimeUnit.SECONDS)
-            Instance.link = object : Instance.Link {
+            // From now on the runtime tells the connector each change of the bundles that run, the first right away.
+            Instance.connect(object : Instance.Link {
                 override fun token(audience: String) = connector.token(audience)
                 override fun self() = connector.self()
                 override fun api(method: String, path: String, body: String?) = connector.api(method, path, body)
                 override fun running(digests: List<String>) = connector.running(digests)
-            }
+            })
             return connector
         }
 

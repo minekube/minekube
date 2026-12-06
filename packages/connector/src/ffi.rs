@@ -344,9 +344,9 @@ pub unsafe extern "C" fn mk_running(handle: *mut c_void, digests: *const u8, len
     )
 }
 
-/// Writes which managed instance this is (JSON: `name`, `generation`, `definition`, `input`) into `buffer`. Returns its
-/// length; -2 for a joined instance or before the API said; -1 for a stopped connector; and -3 - n for n bytes that do
-/// not fit `capacity`, to ask again with room for them.
+/// Writes whether this is a managed instance and which into `buffer`, as JSON tagged by `_tag`: `Managed` (with `name`,
+/// `generation`, `definition`, `input`), `NotManaged`, or `Unknown` until the API said. Returns its length; -1 for a
+/// stopped connector; and -2 - n for n bytes that do not fit `capacity`, to ask again with room for them.
 ///
 /// # Safety
 /// `handle` must come from `mk_start` and `buffer` must have `capacity` writable bytes.
@@ -354,14 +354,12 @@ pub unsafe extern "C" fn mk_running(handle: *mut c_void, digests: *const u8, len
 pub unsafe extern "C" fn mk_self(handle: *mut c_void, buffer: *mut u8, capacity: usize) -> i64 {
     guarded(-1, || {
         let Some(handle) = (unsafe { self::handle(handle) }) else { return -1 };
-        match handle.connector.instance() {
-            None => -2,
-            Some(json) if json.len() <= capacity => {
-                unsafe { std::ptr::copy_nonoverlapping(json.as_ptr(), buffer, json.len()) };
-                json.len() as i64
-            }
-            Some(json) => -3 - json.len() as i64,
+        let json = handle.connector.instance();
+        if json.len() > capacity {
+            return -2 - json.len() as i64;
         }
+        unsafe { std::ptr::copy_nonoverlapping(json.as_ptr(), buffer, json.len()) };
+        json.len() as i64
     })
 }
 

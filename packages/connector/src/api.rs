@@ -49,7 +49,8 @@ pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long downloading a bundle may take, which can be megabytes over a slow link. No player waits on it.
 const BUNDLE_TIMEOUT: Duration = Duration::from_secs(300);
 
-/// The HTTP client for the API.
+/// The HTTP client for the API. It follows no redirect, which would carry the key's proof headers to wherever the
+/// answer points: reqwest drops only its own sensitive headers on the way.
 pub fn http() -> reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT
@@ -59,6 +60,7 @@ pub fn http() -> reqwest::Client {
                 .connect_timeout(TIMEOUT)
                 .read_timeout(TIMEOUT)
                 .timeout(REQUEST_TIMEOUT)
+                .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .expect("the API's HTTP client")
         })
@@ -677,6 +679,21 @@ mod tests {
         let signature = iroh::Signature::from_bytes(&signature.try_into().unwrap());
         let signed = format!("minekube-registry/v1 {id} {}", header(super::AT_HEADER));
         key.public().verify(signed.as_bytes(), &signature).unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_connectors_own_requests_follow_no_redirect_either() {
+        let elsewhere = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let redirect = format!(
+            "HTTP/1.1 307 Temporary Redirect\r\nlocation: http://{}/v1/peers\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+            elsewhere.local_addr().unwrap()
+        );
+        let (base, _head) = one_answer(redirect).await;
+        let client = super::InstanceClient::new(base, SecretKey::from_bytes(&[7; 32]));
+        let error = crate::Directory::peers(&client).await.unwrap_err();
+        assert!(format!("{error:#}").contains("307"), "{error:#}");
+        let followed = tokio::time::timeout(Duration::from_millis(500), elsewhere.accept()).await;
+        assert!(followed.is_err(), "the redirect was followed");
     }
 
     #[tokio::test]

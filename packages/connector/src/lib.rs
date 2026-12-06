@@ -215,8 +215,8 @@ pub(crate) struct Shared {
     pub bundles: tokio::sync::watch::Sender<Option<Vec<connect_wire::registry::Bundle>>>,
     /// The digests of the bundles the runtime runs ([`Connector::running`]), sorted; `None` until it says.
     pub running: tokio::sync::watch::Sender<Option<Vec<BundleDigest>>>,
-    /// Which managed instance this is, from the API's last `Self`; `None` for a joined instance.
-    pub instance: RwLock<Option<control::Instance>>,
+    /// Whether this is a managed instance and which, as far as the API said (`Self`, [`control::Management`]).
+    pub managed: RwLock<control::Management>,
 }
 
 impl Shared {
@@ -272,6 +272,9 @@ impl Shared {
     }
 }
 
+/// How many of the bundles' requests to the API may be in flight at once ([`Connector::api_request`]).
+pub const MAX_PROXIED_IN_FLIGHT: usize = 16;
+
 /// A bundle's request to the API on its way ([`Connector::api_request`]): the API's status and body.
 pub type Asking = directory::BoxFuture<'static, Result<(u16, Vec<u8>)>>;
 
@@ -287,6 +290,8 @@ pub struct Connector {
     about: (BTreeMap<String, String>, String, String),
     /// What runs for the connector's lifetime (accepting, the control channel, forwarded ports), ended by [`Connector::stop`].
     tasks: Mutex<Vec<tokio::task::AbortHandle>>,
+    /// Bundles' requests to the API in flight ([`Connector::api_request`]), at most [`MAX_PROXIED_IN_FLIGHT`].
+    proxied: Arc<tokio::sync::Semaphore>,
 }
 
 impl Connector {
@@ -344,7 +349,7 @@ impl Connector {
             warnings: silence::Limiter::default(),
             bundles: tokio::sync::watch::Sender::new(None),
             running: tokio::sync::watch::Sender::new(None),
-            instance: RwLock::default(),
+            managed: RwLock::default(),
         });
         let mut tasks = vec![tokio::spawn(sessions::accept(endpoint.clone(), shared.clone())).abort_handle()];
         if let Some(url) = &api_url {
@@ -376,6 +381,7 @@ impl Connector {
             api: api_url,
             about: (config.labels.clone(), config.platform.clone(), config.version.clone()),
             tasks: Mutex::new(tasks),
+            proxied: Arc::new(tokio::sync::Semaphore::new(MAX_PROXIED_IN_FLIGHT)),
         };
         for (name, selector) in &config.servers {
             let port = connector.forward(selector)?;
@@ -483,11 +489,14 @@ impl Connector {
         Ok(())
     }
 
-    /// Which managed instance this is, as JSON (`{ name, generation, definition?, input? }`), once the API said
-    /// (`Self`); `None` for a joined instance, or before the API said.
-    pub fn instance(&self) -> Option<String> {
-        let instance = self.shared.instance.read().expect("instance lock");
-        instance.as_ref().map(|instance| serde_json::to_string(instance).expect("an instance as JSON"))
+    /// Whether this is a managed instance and which, as JSON tagged by `_tag`: `Managed` with `name`, `generation`,
+    /// `definition` and `input`, `NotManaged`, or `Unknown` until the API said. Without an API, never managed.
+    pub fn instance(&self) -> String {
+        let managed = match self.api {
+            None => control::Management::NotManaged,
+            Some(_) => self.shared.managed.read().expect("managed lock").clone(),
+        };
+        serde_json::to_string(&managed).expect("an instance as JSON")
     }
 
     /// A request a bundle asks for, checked against what a bundle may ask ([`api::proxied`]): sending it signs it with
@@ -498,8 +507,19 @@ impl Connector {
             return Ok(None);
         };
         let request = api::proxied(api, &network, method, target, body)?;
+        // Each request may hold an answer of up to MAX_PROXIED_ANSWER for as long as a long-poll: a bundle that asks in a
+        // loop gets refused instead of holding the connector's memory.
+        let permit = self
+            .proxied
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| anyhow::anyhow!("too many requests in flight: at most {MAX_PROXIED_IN_FLIGHT} at once"))?;
         let key = self.endpoint.secret_key().clone();
-        Ok(Some(Box::pin(async move { request.send(&key).await })))
+        Ok(Some(Box::pin(async move {
+            let answer = request.send(&key).await;
+            drop(permit);
+            answer
+        })))
     }
 
     /// Opens a loopback port; each connection to it becomes a stream to an instance `selector` picks.
@@ -743,35 +763,45 @@ mod tests {
         panic!("{what} never happened");
     }
 
-    #[tokio::test]
-    async fn keeps_its_self_reports_the_bundles_it_runs_and_signs_a_bundles_request_to_its_own_network() {
-        let (base, mut hearing, say) = fake_api().await;
-        let directory = std::env::temp_dir().join(format!("minekube-connector-self-{}", std::process::id()));
+    /// A connector of its own against `base`, with its key in a folder named after `name`.
+    async fn connector(name: &str, base: &str) -> (Connector, PathBuf) {
+        let directory = std::env::temp_dir().join(format!("minekube-connector-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
         let config: Config = serde_json::from_value(serde_json::json!({
             "key": directory.join("instance.key"), "relays": [], "directory": { "api": base }, "platform": "paper", "version": "26.3",
         }))
         .unwrap();
-        let connector = Connector::start(config, Arc::new(NoPlayers)).await.unwrap();
+        (Connector::start(config, Arc::new(NoPlayers)).await.unwrap(), directory)
+    }
+
+    fn managed(connector: &Connector) -> serde_json::Value {
+        serde_json::from_str(&connector.instance()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn keeps_its_self_reports_the_bundles_it_runs_and_signs_a_bundles_request_to_its_own_network() {
+        let (base, mut hearing, say) = fake_api().await;
+        let (connector, directory) = connector("self", &base).await;
         let Heard::Message(hello) = next(&mut hearing, Duration::from_secs(5)).await else {
             panic!("no Hello")
         };
         assert_eq!(hello["_tag"], "Hello");
-        // In no network yet: nothing to ask the API for, and no Self.
+        // In no network yet: nothing to ask the API for, and not known yet whether it is managed.
         assert!(connector.api_request("GET", "/v1/networks/dev/instances", None).unwrap().is_none());
-        assert_eq!(connector.instance(), None);
+        assert_eq!(managed(&connector), serde_json::json!({ "_tag": "Unknown" }));
 
         say.send(serde_json::json!({ "_tag": "Welcome", "network": "dev" })).unwrap();
         say.send(
             serde_json::json!({ "_tag": "Self", "name": "round-7", "generation": 3, "definition": "bedwars", "input": { "map": "castle", "teams": [2, 2] } }),
         )
         .unwrap();
-        until("Self", || connector.instance().is_some()).await;
-        let instance: serde_json::Value = serde_json::from_str(&connector.instance().unwrap()).unwrap();
-        assert_eq!(
-            instance,
-            serde_json::json!({ "name": "round-7", "generation": 3, "definition": "bedwars", "input": { "map": "castle", "teams": [2, 2] } })
-        );
+        until("Self", || managed(&connector)["_tag"] == "Managed").await;
+        let round = serde_json::json!({ "_tag": "Managed", "name": "round-7", "generation": 3, "definition": "bedwars", "input": { "map": "castle", "teams": [2, 2] } });
+        assert_eq!(managed(&connector), round);
+        // The bundles that follow Self leave it as it is.
+        say.send(serde_json::json!({ "_tag": "Bundles", "bundles": [] })).unwrap();
+        until("Bundles", || connector.shared.bundles.borrow().is_some()).await;
+        assert_eq!(managed(&connector), round);
 
         // The runtime says what it runs: reported at once, sorted and once each, not at the next 10 s tick.
         let (a, b) = ("ab".repeat(32), "01".repeat(32));
@@ -801,11 +831,58 @@ mod tests {
         assert!(connector.api_request("GET", "/v1/networks/other/instances", None).is_err());
         assert!(connector.api_request("GET", "/v1/peers", None).is_err());
 
+        // In another network, what the API said in this one no longer holds.
+        say.send(serde_json::json!({ "_tag": "Welcome", "network": "other" })).unwrap();
+        until("Welcome", || connector.network().as_deref() == Some("other")).await;
+        assert_eq!(managed(&connector), serde_json::json!({ "_tag": "Unknown" }));
+
         // Waiting to be claimed again, it is in no network and no managed instance.
         say.send(serde_json::json!({ "_tag": "Unclaimed", "code": "ABCD-EFGH", "expiresAt": 0 }))
             .unwrap();
-        until("Unclaimed", || connector.instance().is_none()).await;
+        until("Unclaimed", || managed(&connector)["_tag"] == "NotManaged").await;
         assert!(connector.api_request("GET", "/v1/networks/dev/instances", None).unwrap().is_none());
+        connector.stop().await;
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[tokio::test]
+    async fn is_no_managed_instance_once_the_first_bundles_after_welcome_came_without_self() {
+        let (base, mut hearing, say) = fake_api().await;
+        let (connector, directory) = connector("joined", &base).await;
+        next(&mut hearing, Duration::from_secs(5)).await;
+        say.send(serde_json::json!({ "_tag": "Welcome", "network": "dev" })).unwrap();
+        until("Welcome", || connector.network().is_some()).await;
+        // Self may still come: the bundles have not.
+        assert_eq!(managed(&connector), serde_json::json!({ "_tag": "Unknown" }));
+        say.send(serde_json::json!({ "_tag": "Bundles", "bundles": [] })).unwrap();
+        until("Bundles", || managed(&connector)["_tag"] == "NotManaged").await;
+        // A Self later in the session, as when the API makes it a managed instance, still counts.
+        say.send(serde_json::json!({ "_tag": "Self", "name": "lobby", "generation": 1 })).unwrap();
+        until("Self", || managed(&connector)["_tag"] == "Managed").await;
+        assert_eq!(managed(&connector), serde_json::json!({ "_tag": "Managed", "name": "lobby", "generation": 1 }));
+        connector.stop().await;
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[tokio::test]
+    async fn refuses_a_bundles_request_while_too_many_are_in_flight() {
+        let (base, mut hearing, say) = fake_api().await;
+        let (connector, directory) = connector("in-flight", &base).await;
+        next(&mut hearing, Duration::from_secs(5)).await;
+        say.send(serde_json::json!({ "_tag": "Welcome", "network": "dev" })).unwrap();
+        until("Welcome", || connector.network().is_some()).await;
+        let ask = || connector.api_request("GET", "/v1/networks/dev/instances", None);
+        // Each request holds its place until its answer came or it was dropped.
+        let mut asking: Vec<Asking> = (0..MAX_PROXIED_IN_FLIGHT).map(|_| ask().unwrap().unwrap()).collect();
+        let Err(refused) = ask() else {
+            panic!("one more request than may be in flight went out")
+        };
+        assert!(format!("{refused:#}").contains("too many requests in flight"), "{refused:#}");
+        assert_eq!(asking.pop().unwrap().await.unwrap().0, 200);
+        let again = ask().unwrap().unwrap();
+        assert_eq!(again.await.unwrap().0, 200);
+        drop(asking);
+        assert!(ask().unwrap().is_some());
         connector.stop().await;
         let _ = std::fs::remove_dir_all(&directory);
     }

@@ -5,9 +5,9 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * This process as an instance of a network: the connector, while it runs, signs tokens and the bundles' requests to
- * the Minekube API with the instance's key, which never leaves it. One per process, like the connector, which sets
- * [link] when it starts and clears it when it stops. Without a connector (a client, a server without
- * `connector.json`) it stays null.
+ * the Minekube API with the instance's key, which never leaves it. One per process, like the connector, which
+ * [connect]s when it starts and [disconnect]s when it stops. Without a connector (a client, a server without
+ * `connector.json`) [link] stays null.
  */
 object Instance {
     /** What the connector does for the bundles. */
@@ -15,7 +15,10 @@ object Instance {
         /** Signs a short-lived token for an audience; null while the instance belongs to no network. */
         fun token(audience: String): String?
 
-        /** Which managed instance this is, as JSON (`name`, `generation`, `definition`, `input`); null for a joined one. */
+        /**
+         * Whether this is a managed instance and which, as JSON tagged by `_tag`: `Managed` (with `name`, `generation`,
+         * `definition`, `input`), `NotManaged`, or `Unknown` until the API said; null once the connector stopped.
+         */
         fun self(): String?
 
         /**
@@ -31,6 +34,7 @@ object Instance {
 
     @Volatile
     var link: Link? = null
+        private set
 
     /** The SHA-256 (hex) of each bundle that runs, by bundle; [Bundles] keeps it. */
     private val bundles = ConcurrentHashMap<String, String>()
@@ -38,7 +42,7 @@ object Instance {
     /** A token for [audience], or null when this process belongs to no network. */
     fun token(audience: String): String? = link?.token(audience)
 
-    /** Which managed instance this is, as JSON, or null for a joined instance or one in no network. */
+    /** Whether this is a managed instance and which, as JSON tagged by `_tag`; null without a connector. */
     fun self(): String? = link?.self()
 
     /** A request to the API through the connector, or null when this process belongs to no network. */
@@ -47,10 +51,27 @@ object Instance {
     /** The digests of the bundles that run now, which the connector reports to the API. */
     fun running(): List<String> = bundles.values.toSortedSet().toList()
 
-    /** Records that [bundle] runs [digest] now, or nothing for null, and tells the connector right away. */
+    /**
+     * Records that [bundle] runs [digest] now, or nothing for null, and tells the connector right away. Changes and what
+     * the connector hears go one at a time, so an older set never follows a newer one.
+     */
+    @Synchronized
     internal fun running(bundle: String, digest: String?) {
         if (digest == null) bundles.remove(bundle) else bundles[bundle] = digest
         link?.running(running())
+    }
+
+    /** The connector started: it does what [link] says from now on, told first which bundles run. */
+    @Synchronized
+    fun connect(link: Link) {
+        this.link = link
+        link.running(running())
+    }
+
+    /** The connector stopped. */
+    @Synchronized
+    fun disconnect() {
+        link = null
     }
 }
 
