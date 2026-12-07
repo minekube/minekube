@@ -38,10 +38,25 @@ Hosts without Kubernetes keep the key elsewhere. The [process host](/cloud/hosts
 A stopped instance has no server and costs no memory: only its volume is kept.
 
 1. A player logs in to a stopped instance, or your game calls `Instances.start`. The Minekube API sets the instance to running and holds the player at the relay.
-2. Cloud Games starts the server, about as fast as a server starts on your machine plus the time to pull its image the first time.
-3. Once the server has joined the network, the player is let in.
+2. Cloud Games starts the server, which joins the network and loads your game's bundles.
+3. Once the server runs them, the player is let in.
 
 `mk instances stop`, or `Instances.stop` in your game, puts it to sleep again. The server gets a minute to save its world and stop.
+
+## How long a start takes
+
+From a player's login to the player in the world, measured in December 2026 with the game of a new `mk init` project (a bundle of about 900 KB):
+
+| Server | Woken, its world on a volume | First start, or without a volume |
+| --- | --- | --- |
+| Paper 26.3, 2 GiB | about 40 s | about 45 to 55 s |
+| Minestom, 1 GiB | about 15 s | about 15 to 25 s |
+
+- **Paper makes its world on the first start** and on every start without a volume. With its world on a volume it starts sooner, though mounting the volume takes a few seconds, and making a new one a few more.
+- **A new image is downloaded once per machine:** the first start of a platform version after Minekube publishes a new runtime for it takes about 12 s more for Paper and 4 s more for Minestom.
+- **Your bundles load on every start.** The template's game takes about 7 s of a start; a smaller bundle starts sooner.
+- **Memory:** with the template's game, a Paper server uses about 1.1 GiB of its 2 GiB with nobody on and 1.5 GiB with a few players; a Minestom server about 450 MiB of its 1 GiB.
+- **The relay holds the player for up to 120 s** at "Logging in…", then tells them to try again. An instance that is not ready within its `startWithin`, by default 180 s, fails with `NeverJoined`. Set a shorter `startWithin` only with room for the slowest start above.
 
 ## Limits
 
@@ -51,7 +66,7 @@ A stopped instance has no server and costs no memory: only its volume is kept.
 | Instances running at once | as granted, and at most what the network's share of the machines allows |
 | Memory | as granted; each server gets exactly what its spec asks for |
 | Volumes | as granted; one volume belongs to one running server at a time |
-| CPU | shared; at most 2 cores per server and 4 per network. A spec that asks for more fails with `Unschedulable` |
+| CPU | shared; at most 4 cores per server and 8 per network. A spec that asks for more fails with `Unschedulable` |
 | Scratch space | 6 GiB per server for its logs, `/tmp` and a `/data` without a volume (4 GiB of it) |
 | Priority | below Minekube's own services, which take a server's room when they need it |
 | Inbound connections | none: players come in through the relay only |
