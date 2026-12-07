@@ -63,8 +63,13 @@ What the renderer does per commit (`minestom.ts`, `writeChunk` and `sendChunk`),
   and the game's own timers run between slices, and a section not reached yet shows what it showed before. The hub's
   first render on one CPU, in the runtime's image under Docker `--cpus=1`: slices of 30-50 ms of the thread's CPU
   time, 80-115 ms of wall time while the JIT compiler and GC take the CPU, and the hall whole 11-13 s after the bundle
-  installed. The longest tasks left are the mount's own, cold code once, about 400 ms each (the hall and the hub show
-  a part a task, `kit/Reveal.ts`). Built at once, the first render was one task of 8-18 s.
+  installed. The longest tasks left are the mount's own, cold code once, about 400 ms each (the hall shows a part a
+  task, `kit/Reveal.ts`). Built at once, the first render was one task of 8-18 s.
+- A render for something else builds none of the hall's parts again: each is an `h.lazy` called in the hall's own
+  render, which counts the parts it shows in its model. Called in a headless child's `view` instead, the parts ran
+  after the hall's render had dropped what `h.lazy` kept, so each turn of the board's flaps (60 ms apart while they
+  turn) and each clock tick built the whole hall again: 11-23 ms a flap warm on an M-series Mac, tasks of 90-150 ms
+  between the slices on staging's first seconds. Now a flap is under 10 ms cold.
 - A solid box of one block is written as whole sections where it covers them (`Raster.Writer.fill`, shared arrays),
   composed with one `set`, and a section made one block whose palette has that block already is not written at all
   (`palette.singleValue()`); one that has another block without a block entity is one `palette.fill`. The hub's

@@ -3,7 +3,7 @@ import { Component, UiSchema, type View } from "effect/ui";
 import * as Block from "./world/Block.ts";
 import { Portal } from "./kit/Area.ts";
 import * as Board from "./kit/Board.ts";
-import { Reveal } from "./kit/Reveal.ts";
+import * as Reveal from "./kit/Reveal.ts";
 import { Door } from "./kit/Door.ts";
 import type * as Scene from "./scene/minestom.ts";
 import { departureBoard } from "./styles/board.ts";
@@ -36,10 +36,13 @@ const tracks = [-8, 8] as const;
 export const Message = UiSchema.TaggedEnum({
   DoorToggled: { open: Schema.Boolean },
   Departed: { player: World.PlayerId, platform: Schema.Int },
+  /** One more of the hall's parts shows (`Reveal`). */
+  Revealed: {},
 });
 export type Message = typeof Message.Type;
 
-export const Model = Schema.Struct({ door: Schema.Boolean, departures: Schema.Int });
+/** The station doors, the trains boarded, and how many of the hall's parts show (`Reveal`). */
+export const Model = Schema.Struct({ door: Schema.Boolean, departures: Schema.Int, shown: Schema.Int });
 
 /** What the hub gives the hall: its departure board's flaps (`kit/Board.ts`), and the time ("HH:MM UTC"). */
 export const Props = Schema.Struct({ board: Board.State, time: Schema.String });
@@ -262,11 +265,12 @@ const parts: ReadonlyArray<Part> = [
  * built at once, the hall would hold a cold server's thread for seconds, and players joining then would wait for it.
  */
 export const Hall = Component.withElements(Place.vocabulary<Scene.Platform>())({ name: "Hall", props: Props, model: Model, message: Message }).make({
-  init: () => ({ door: false, departures: 0 }),
+  init: () => ({ door: false, departures: 0, shown: 0 }),
   update: {
     DoorToggled: ($, { open }) => $.evolve({ door: open }),
     Departed: ($) => $.evolve({ departures: $.model.departures + 1 }),
+    Revealed: ($) => $.evolve({ shown: Reveal.next($.model.shown, parts.length) }),
   },
-  view: (h, model) =>
-    Reveal(h, { props: { count: parts.length }, view: ({ shown }) => h.region(...Array.map(Array.take(parts, shown), (part) => part(h, model, h.props))) }),
+  subscriptions: ($) => [Reveal.revealing($.model.shown, parts.length, Message.Revealed())],
+  view: (h, model) => h.region(...Array.map(Array.take(parts, model.shown), (part) => part(h, model, h.props))),
 });

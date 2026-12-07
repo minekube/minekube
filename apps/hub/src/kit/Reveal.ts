@@ -1,14 +1,20 @@
-import { Effect, Schema, Stream } from "effect";
-import { Component, Subscription, UiSchema } from "effect/ui";
+import { Effect, Stream } from "effect";
+import { Subscription } from "effect/ui";
 
 // A view shown a part at a time. A large one's first render, built in one flush, holds the thread it runs on for as
 // long as all of its parts take, and on a server that thread also lets players in. Shown a part a task, other tasks
-// run between the parts. Headless: it counts, the consumer draws the first `shown` of its parts:
+// run between the parts.
 //
-//   Reveal(h, { props: { count: parts.length }, view: ({ shown }) => h.region(...Array.map(Array.take(parts, shown), (part) => part(h))) })
+// The consumer owns how many parts it shows, in its model, as with `Board`: `revealing` sends its message a task until
+// all show, `next` counts one more, and its own view draws the first `shown` of its parts, each an `h.lazy` of its own:
 //
-// A part not shown yet is best not built either, and each one an `h.lazy` of its own: a part shown already is not
-// built again when the next one comes.
+//   subscriptions: ($) => [Reveal.revealing($.model.shown, parts.length, Message.Revealed())],
+//   update: { Revealed: ($) => $.evolve({ shown: Reveal.next($.model.shown, parts.length) }) },
+//   view: (h, model) => h.region(...Array.map(Array.take(parts, model.shown), (part) => part(h, model))),
+//
+// The parts are built in the consumer's own render, so `h.lazy` keeps them between its renders: a part shown already is
+// not built again when the view renders for something else. Built in a headless child's `view` instead, they ran after
+// the consumer's render had dropped what `h.lazy` kept, and every part was built again on every render.
 
 /**
  * Gives the thread back until the tasks queued on it ran: a timer of no delay, where `Effect.yieldNow` (and
@@ -20,22 +26,12 @@ export const nextTask: Effect.Effect<void> = Effect.callback<void>((resume) => {
   return Effect.sync(() => clearTimeout(timer));
 });
 
-const Message = UiSchema.TaggedEnum({ Revealed: {} });
+/** Sends `message` a task while fewer than `count` parts show, and nothing once all do. */
+export const revealing = <Msg>(shown: number, count: number, message: Msg) =>
+  shown < count && Subscription.make("reveal", Stream.fromEffectRepeat(Effect.as(nextTask, message)));
 
-/** `count` parts, one more shown a task from none. */
-export const Reveal = Component.define({
-  name: "Reveal",
-  props: Schema.Struct({ count: Schema.Int }),
-  model: Schema.Struct({ shown: Schema.Int }),
-  message: Message,
-}).make({
-  init: () => ({ shown: 0 }),
-  update: { Revealed: ($) => $.evolve({ shown: Math.min($.props.count, $.model.shown + 1) }) },
-  subscriptions: ({ model, props }) => [
-    model.shown < props.count && Subscription.make("reveal", Stream.fromEffectRepeat(Effect.as(nextTask, Message.Revealed()))),
-  ],
-  parts: (_p, model) => ({ shown: model.shown }),
-});
+/** One part more shown, up to `count`. */
+export const next = (shown: number, count: number): number => Math.min(count, shown + 1);
 
 /**
  * Waits until a view revealing its parts shows them all, for a test without a server: until `changes`, a count of

@@ -315,17 +315,15 @@ const HubGame = (login: boolean) => {
       Minestom.command("help", (sender) =>
         sender instanceof Player ? HubMessage.HelpRequested({ player: fromJava("java.util.UUID", sender.getUuid()) }) : undefined),
     ],
-    view: (h, model) => {
-      // A part a task at first (`Reveal`), as the hall's own parts: each is cold code on a fresh server.
-      const parts = [
-        () => h.lazy(cleared),
-        () => Hall(h, { props: { board: model.board, time: model.time } }),
-        () => login && h.lazy(key),
-        () => h.lazy(tabList, model.online),
-        () => h.lazy(dialogs, model.open, model.codes, model.loggingIn, model.where),
-      ];
-      return Reveal.Reveal(h, { props: { count: parts.length }, view: ({ shown }) => h.region(...Array.map(Array.take(parts, shown), (part) => part())) });
-    },
+    // The hall shows its own parts a task at first (`Reveal`); the rest is little.
+    view: (h, model) =>
+      h.region(
+        h.lazy(cleared),
+        Hall(h, { props: { board: model.board, time: model.time } }),
+        login && h.lazy(key),
+        h.lazy(tabList, model.online),
+        h.lazy(dialogs, model.open, model.codes, model.loggingIn, model.where),
+      ),
   });
 };
 
