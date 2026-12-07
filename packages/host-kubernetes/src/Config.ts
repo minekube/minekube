@@ -1,4 +1,5 @@
 /** The Kubernetes host's setup, as a file: what `main.ts` reads and a deploy writes. */
+import { isIP } from "node:net";
 import { Schema } from "effect";
 
 const Versions = Schema.Array(Schema.String);
@@ -29,5 +30,11 @@ export const HostConfig = Schema.Struct({
   /** The PriorityClass of the servers, which the deploy declares. */
   priorityClassName: Schema.String,
   storageClass: Schema.optionalKey(Schema.String),
+  /** The RuntimeClass every server runs in, such as gVisor's, and the memory it adds to a pod; none for the default. */
+  runtimeClass: Schema.optionalKey(Schema.Struct({ name: Schema.String, overheadMiB: Schema.Int })),
+  /** The DNS servers the servers ask, by IPv4 or IPv6 address, instead of the cluster's; at most 3, as in a pod's. */
+  nameservers: Schema.optionalKey(
+    Schema.Array(Schema.String.check(Schema.makeFilter((address: string) => isIP(address) !== 0, { description: "an IPv4 or IPv6 address" }))).check(Schema.isMaxLength(3)),
+  ),
 }).annotate({ identifier: "HostConfig" });
 export type HostConfig = typeof HostConfig.Type;

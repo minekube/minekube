@@ -8,6 +8,7 @@ import { Digest } from "effect/crypto";
 import { FetchHttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { kubeconfig } from "./Cluster.ts";
+import * as Gvisor from "./Gvisor.ts";
 
 /** The runtime the host runs on: Bun's distroless image, by digest, with the host bundled at deploy. */
 const runtime = "oven/bun:1.4.4-distroless";
@@ -27,13 +28,24 @@ export const hostNamespaceOf = (stage: string) => `cloud-games-${stage}`;
  */
 const cpu = { requestMilli: 100, limitMilli: 4000 };
 /**
+ * The sandbox every server runs in: gVisor (`src/Gvisor.ts`, the cluster stack), on staging and prod alike, as their
+ * code is anyone's. The pod policy refuses a server outside it, and each network's quota has room for its overhead.
+ */
+const sandbox = { name: Gvisor.runtimeClass, overheadMiB: Gvisor.overheadMiB };
+/**
+ * The DNS servers the servers ask: Cloudflare's, on the internet. A server has no business with the cluster's names, so
+ * its traffic policy lets it reach no cluster DNS; and in gVisor it reaches no Service address in this cluster, whose
+ * Cilium translates those only in the kernel's connect (socket load balancing in every pod: `bpf-lb-sock-hostns-only`
+ * is unset), which the sandbox's own network stack never calls.
+ */
+const nameservers = ["1.1.1.1", "1.0.0.1"];
+/**
  * Where no server connects: the private and link-local ranges (the cluster's pods and services, the cloud's metadata
  * service and private networks among them). The nodes are no CIDR to Cilium: they are fenced by leaving them out.
  */
 const privateRanges = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16", "127.0.0.0/8", "0.0.0.0/8", "224.0.0.0/4", "240.0.0.0/4"];
 
 const Versions = Schema.Array(Schema.Struct({ version: Schema.String }));
-const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeConfig = Schema.encodeEffect(Schema.fromJsonString(HostConfig, { space: 2 }));
 
 /** The versions a runtime's images exist for, from its `versions.json`. */
@@ -67,9 +79,11 @@ const bundle = Effect.gen(function* () {
  * - Two ValidatingAdmissionPolicies hold the host to that: it may make, change and delete only namespaces of its
  *   prefix and labels, Pod Security `restricted` included, bind only the instance role to itself, there, and set
  *   ResourceQuotas and LimitRanges no higher than the ceilings here; and pods in its namespaces get no host access, no
- *   token, no other node, priority or runtime, no more than a server's resources, and run only its images.
+ *   token, no other node or priority, no runtime but gVisor's sandbox, no more than a server's resources, and run only
+ *   its images.
  * - What the instances may reach is fenced here, not by the host: a CiliumClusterwideNetworkPolicy on its namespaces'
- *   labels lets them out to DNS, the internet and the relay's port on the nodes, and nobody in.
+ *   labels lets them out to the internet, DNS by Cloudflare's servers included, and the relay's port on the nodes, and
+ *   nobody in.
  * - Its servers run at a low PriorityClass that never preempts: they wait for room rather than take it from what the
  *   cluster runs besides, which preempts them when it needs theirs to be scheduled.
  * - Pods and claims are made only in a namespace whose ResourceQuota holds it to the ceilings, and only the networks
@@ -130,6 +144,8 @@ export const CloudGames = Effect.fn(function* (options: {
     limits: options.limits,
     cpu,
     priorityClassName: priorityClass,
+    runtimeClass: sandbox,
+    nameservers,
   }).pipe(Effect.orDie);
 
   const hostNamespace = yield* Kubernetes.Manifest("CloudGamesNamespace", {
@@ -223,7 +239,7 @@ export const CloudGames = Effect.fn(function* (options: {
   const atMost = (value: string, ceiling: string) => `quantity(${value}).compareTo(quantity('${ceiling}')) <= 0`;
   const within = (map: string, ceilings: Readonly<Record<string, string>>) =>
     Array.join(Array.map(Record.toEntries(ceilings), ([key, ceiling]) => `('${key}' in ${map} && ${atMost(`${map}['${key}']`, ceiling)})`), " && ");
-  const quotaCeilings = Objects.quotaOf(options.limits);
+  const quotaCeilings = Objects.quotaOf({ limits: options.limits, overheadMiB: sandbox.overheadMiB });
   const [containerLimits, claimLimits] = Objects.limitsOf({ limits: options.limits, cpu });
   if (containerLimits?.max === undefined || claimLimits?.max === undefined) return yield* Effect.die("the LimitRange of a network names no ceilings");
   const containerCeilings = containerLimits.max;
@@ -318,8 +334,8 @@ export const CloudGames = Effect.fn(function* (options: {
             message: "No host paths for Cloud Games servers",
           },
           {
-            expression: "!has(object.spec.runtimeClassName)",
-            message: "Cloud Games servers run on the default runtime",
+            expression: `has(object.spec.runtimeClassName) && object.spec.runtimeClassName == '${sandbox.name}'`,
+            message: `Cloud Games servers run in the sandbox of the RuntimeClass ${sandbox.name}`,
           },
           {
             expression: "object.spec.containers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged) && " +
@@ -425,8 +441,9 @@ export const CloudGames = Effect.fn(function* (options: {
     },
   });
 
-  // Where the servers of its namespaces connect, on their namespaces' labels, which the host policy holds: DNS, the
-  // internet and the relay's port on the nodes; nothing else of the cluster or the cloud, and nobody connects to them.
+  // Where the servers of its namespaces connect, on their namespaces' labels, which the host policy holds: the internet
+  // (DNS included, `nameservers`) and the relay's port on the nodes; nothing of the cluster or the cloud besides, and
+  // nobody connects to them.
   // Cilium adds up what policies allow: the host can make none, so this is all they get.
   yield* Kubernetes.Manifest("CloudGamesTraffic", {
     cluster,
@@ -444,10 +461,6 @@ export const CloudGames = Effect.fn(function* (options: {
         // An empty rule: ingress is denied, and nothing is allowed.
         ingress: [{}],
         egress: [
-          {
-            toEndpoints: [{ matchLabels: { "k8s:io.kubernetes.pod.namespace": "kube-system", "k8s:k8s-app": "kube-dns" } }],
-            toPorts: [{ ports: [{ port: "53", protocol: "UDP" }, { port: "53", protocol: "TCP" }] }],
-          },
           { toCIDRSet: [{ cidr: "0.0.0.0/0", except: privateRanges }] },
           { toEntities: ["host", "remote-node"], toPorts: [{ ports: [{ port: `${options.relayPort}`, protocol: "TCP" }] }] },
         ],
@@ -455,17 +468,30 @@ export const CloudGames = Effect.fn(function* (options: {
     },
   });
 
+  // Named by their content and never changed: a new program or config is a new ConfigMap, so the host's pod that
+  // mounts it restarts with it and never starts on the one before, which a ConfigMap changed in place may still be
+  // when the pod starts.
+  const revision = (text: string) => (Hash.string(text) >>> 0).toString(16);
   const configMap = yield* Kubernetes.Manifest("CloudGamesConfig", {
     cluster,
-    manifest: { apiVersion: "v1", kind: "ConfigMap", metadata: { name: "cloud-games-host", namespace: hostNamespace.name, labels }, data: { "config.json": `${config}\n` } },
+    manifest: {
+      apiVersion: "v1",
+      kind: "ConfigMap",
+      metadata: { name: `cloud-games-host-${revision(config)}`, namespace: hostNamespace.name, labels },
+      immutable: true,
+      data: { "config.json": `${config}\n` },
+    },
   });
   const programMap = yield* Kubernetes.Manifest("CloudGamesProgram", {
     cluster,
-    manifest: { apiVersion: "v1", kind: "ConfigMap", metadata: { name: "cloud-games-host-program", namespace: hostNamespace.name, labels }, data: { "main.js": deployed.program } },
+    manifest: {
+      apiVersion: "v1",
+      kind: "ConfigMap",
+      metadata: { name: `cloud-games-host-program-${revision(deployed.program)}`, namespace: hostNamespace.name, labels },
+      immutable: true,
+      data: { "main.js": deployed.program },
+    },
   });
-  // A new program or config restarts the host.
-  const revisionJson = yield* encodeJson([deployed.program, config]).pipe(Effect.orDie);
-  const revision = (Hash.string(revisionJson) >>> 0).toString(16);
   const deployment = yield* Kubernetes.Manifest("CloudGamesHost", {
     cluster,
     manifest: {
@@ -477,7 +503,7 @@ export const CloudGames = Effect.fn(function* (options: {
         replicas: 1,
         selector: { matchLabels: labels },
         template: {
-          metadata: { labels, annotations: { "minekube.com/revision": revision } },
+          metadata: { labels },
           spec: {
             serviceAccountName: account.name,
             // Its token for the Kubernetes API, which it manages its namespaces with.

@@ -69,6 +69,24 @@ export interface Setup {
   readonly priorityClassName: string;
   /** The StorageClass of the volumes; the cluster's default without one. */
   readonly storageClass?: string;
+  /**
+   * The RuntimeClass every server runs in, such as gVisor's sandbox, and the memory it adds to each pod (its
+   * `overhead`), which the network's quota holds on top of its servers'. None runs them on the node's default runtime.
+   */
+  readonly runtimeClass?: RuntimeClass;
+  /**
+   * The DNS servers the servers ask, by address, instead of the cluster's: a server needs no cluster name, and in a
+   * sandbox such as gVisor's it reaches no Service address where Cilium translates those only in the kernel's connect,
+   * which the sandbox's own network stack never calls (its socket load balancing in every pod, `bpf-lb-sock-hostns-only`
+   * unset, so no translation of the packets themselves).
+   */
+  readonly nameservers?: ReadonlyArray<string>;
+}
+
+/** A RuntimeClass and the memory it adds to a pod. */
+export interface RuntimeClass {
+  readonly name: string;
+  readonly overheadMiB: number;
 }
 
 /** A network's ceiling: its servers, their memory and CPU together, and its volumes. */
@@ -85,11 +103,20 @@ export interface Limits {
  */
 export const scratch = { requestMiB: 1024, limitMiB: 6144, tmpMiB: 1024, dataMiB: 4096 } as const;
 
-/** The hard limits of a network's ResourceQuota for `limits`: what a deploy also holds the host to. */
-export const quotaOf = (limits: Limits) => ({
+/**
+ * The connector's log filter in a server: its default, and its watch of the routes only on errors, since a sandbox such
+ * as gVisor's has no route netlink, which it would otherwise warn of every 30 s.
+ */
+const connectorLog = "info,iroh=warn,noq=warn,noq_proto=warn,netwatch::netmon::linux=error";
+
+/**
+ * The hard limits of a network's ResourceQuota for `limits`: what a deploy also holds the host to. Its memory has room
+ * for the overhead of every server's pod, `overheadMiB` each, which the quota counts as the pod's.
+ */
+export const quotaOf = ({ limits, overheadMiB }: { readonly limits: Limits; readonly overheadMiB: number }) => ({
   pods: `${limits.instances}`,
-  "requests.memory": `${limits.memoryMiB}Mi`,
-  "limits.memory": `${limits.memoryMiB}Mi`,
+  "requests.memory": `${limits.memoryMiB + limits.instances * overheadMiB}Mi`,
+  "limits.memory": `${limits.memoryMiB + limits.instances * overheadMiB}Mi`,
   "requests.cpu": `${limits.cpuMilli}m`,
   "limits.cpu": `${limits.cpuMilli}m`,
   "requests.ephemeral-storage": `${limits.instances * scratch.limitMiB}Mi`,
@@ -188,7 +215,7 @@ export const make = (setup: Setup) => {
   });
 
   /** A network's ceiling in the cluster: its servers, their memory, CPU and scratch space, and its volumes. */
-  const quota = (metadata: Manifest["metadata"]): Manifest => ({ apiVersion: "v1", kind: "ResourceQuota", metadata, spec: { hard: quotaOf(setup.limits) } });
+  const quota = (metadata: Manifest["metadata"]): Manifest => ({ apiVersion: "v1", kind: "ResourceQuota", metadata, spec: { hard: quotaOf({ limits: setup.limits, overheadMiB: setup.runtimeClass?.overheadMiB ?? 0 }) } });
   /** The most one container may have: a server's memory within the network's, its CPU and scratch space. */
   const limitRange = (metadata: Manifest["metadata"]): Manifest => ({
     apiVersion: "v1",
@@ -325,6 +352,8 @@ export const make = (setup: Setup) => {
             enableServiceLinks: false,
             // Low and never preempting: a game waits for room rather than take it from what the cluster runs besides.
             priorityClassName: setup.priorityClassName,
+            ...(setup.runtimeClass === undefined ? {} : { runtimeClassName: setup.runtimeClass.name }),
+            ...(setup.nameservers === undefined ? {} : { dnsPolicy: "None", dnsConfig: { nameservers: setup.nameservers } }),
             // Time to save the world.
             terminationGracePeriodSeconds: 60,
             securityContext: {
@@ -346,7 +375,7 @@ export const make = (setup: Setup) => {
             containers: [{
               name: "server",
               image: options.image,
-              env: [{ name: "JAVA_TOOL_OPTIONS", value: java }],
+              env: [{ name: "JAVA_TOOL_OPTIONS", value: java }, { name: "MINEKUBE_CONNECTOR_LOG", value: connectorLog }],
               volumeMounts: [...volumeMounts, { name: "tmp", mountPath: "/tmp" }, { name: "secret", mountPath: secretFolder, readOnly: true }],
               resources: {
                 requests: { cpu: `${cpuRequest}m`, memory, "ephemeral-storage": `${scratch.requestMiB}Mi` },

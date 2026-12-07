@@ -10,6 +10,7 @@ import { Array, Clock, Context, Effect, Exit, Fiber, Latch, Layer, Option, Queue
 import { Digest, SecureRandom, Signature } from "effect/crypto";
 import { Base64 } from "effect/encoding";
 import { FetchHttpClient } from "effect/http";
+import { HostConfig } from "../src/Config.ts";
 import * as Images from "../src/Images.ts";
 import * as Kubernetes from "../src/Kubernetes.ts";
 import * as KubernetesHost from "../src/KubernetesHost.ts";
@@ -127,6 +128,32 @@ describe("Objects", () => {
       },
     });
     expect(encode(limitRange?.["spec"])).toContain('"max":{"memory":"4096Mi","cpu":"2000m","ephemeral-storage":"6144Mi"}');
+  });
+
+  test("servers run in the RuntimeClass of the setup, ask its DNS servers, and the quota has room for the overhead of every server's pod", () => {
+    const sandboxed = Objects.make({ ...setup, runtimeClass: { name: "gvisor", overheadMiB: 64 } });
+    const [, , quota, limitRange] = sandboxed.network("play", "cg-test-play");
+    expect(field(Option.getOrUndefined(Schema.decodeUnknownOption(Schema.Json)(quota)), "spec", "hard", "requests.memory")).toBe("4224Mi");
+    expect(field(Option.getOrUndefined(Schema.decodeUnknownOption(Schema.Json)(quota)), "spec", "hard", "limits.memory")).toBe("4224Mi");
+    // A server's own memory stays within the network's: the overhead is the pod's, not its container's.
+    expect(encode(limitRange?.["spec"])).toContain('"max":{"memory":"4096Mi"');
+    const instance = { network: "play", namespace: "cg-test-play", object: "i-1", name: "main", generation: 1, spec };
+    const pod = (made: typeof objects) => field(Option.getOrUndefined(Schema.decodeUnknownOption(Schema.Json)(made.statefulSet(instance, { replicas: 1, image: "x", claims: {} }))), "spec", "template", "spec");
+    expect(field(pod(sandboxed), "runtimeClassName")).toBe("gvisor");
+    expect(field(pod(objects), "runtimeClassName")).toBeUndefined();
+    expect(field(pod(objects), "dnsPolicy")).toBeUndefined();
+    const resolving = pod(Objects.make({ ...setup, nameservers: ["1.1.1.1", "1.0.0.1"] }));
+    expect(field(resolving, "dnsPolicy")).toBe("None");
+    expect(field(resolving, "dnsConfig")).toEqual({ nameservers: ["1.1.1.1", "1.0.0.1"] });
+    // The connector logs the sandbox's missing route netlink only on errors.
+    expect(encode(field(pod(sandboxed), "containers"))).toContain('{"name":"MINEKUBE_CONNECTOR_LOG","value":"info,iroh=warn,noq=warn,noq_proto=warn,netwatch::netmon::linux=error"}');
+  });
+
+  test("a config names at most 3 DNS servers, each by its IPv4 or IPv6 address", () => {
+    const nameservers = Schema.decodeUnknownOption(HostConfig.fields.nameservers);
+    expect(Option.isSome(nameservers(["1.1.1.1", "2606:4700:4700::1111", "8.8.8.8"]))).toBe(true);
+    expect(Option.isNone(nameservers(["1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4"]))).toBe(true);
+    expect(Option.isNone(nameservers(["one.one.one.one"]))).toBe(true);
   });
 
   test("a network name too long for a namespace keeps a hash of it", () => {
