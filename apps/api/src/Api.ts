@@ -51,7 +51,7 @@ import {
 } from "@minekube/network/MinekubeApi";
 import { renamedFrom } from "alchemy/Rename";
 import { RuntimeContext } from "alchemy/RuntimeContext";
-import { Array, Clock, Config, Deferred, Effect, Equal, Hash, Layer, Option, Path, Predicate, Record, Redacted, Schema, String } from "effect";
+import { Array, Clock, Config, Context, Deferred, Effect, Equal, ErrorReporter, Hash, Layer, Option, Path, Predicate, Record, Redacted, Schema, String } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import { Etag, HttpPlatform, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { HttpApiBuilder, HttpApiMiddleware } from "effect/http-api";
@@ -2434,6 +2434,19 @@ const platform = Layer.succeed(HttpPlatform.HttpPlatform, {
 });
 
 /**
+ * Writes what failed to the Worker's log when the API answers 500, a defect or an error no endpoint declares, as a
+ * storage call that failed: the response says nothing, and Alchemy's own line after it names only the error schema
+ * that did not match (`HTTP handler failed SchemaError: Expected …`). Locally the log is `logs/api-<port>.log` of the
+ * API `mk` runs. A refusal an endpoint declares is an answer, marked `ErrorReporter.ignore`, and never reported.
+ */
+const serverErrors = ErrorReporter.make(({ error, fiber }) => {
+  const request = Context.getOption(fiber.context, HttpServerRequest.HttpServerRequest);
+  const what = Option.match(request, { onNone: () => "a request", onSome: ({ method, url }) => `${method} ${String.split(url, "?")[0] ?? url}` });
+  // oxlint-disable-next-line effecttsgo/global-console -- an ErrorReporter reports synchronously, outside any Effect; the Worker's console is its log.
+  console.error(`500 for ${what}: ${error.stack ?? error.message}`);
+});
+
+/**
  * The Minekube API: `MinekubeApi` (`packages/network/src/MinekubeApi.ts`) and, next to it, `GET /v1/connect`, an
  * instance's control channel, a WebSocket the Worker hands to the instance's `Network` (or, without one,
  * the `Directory`).
@@ -3251,6 +3264,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
     return {
       // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- Alchemy's MainRpc index signature types every member's error as `any`; this one fails with HttpServerError.
       fetch: routes.pipe(
+        Effect.provideService(ErrorReporter.CurrentErrorReporters, new Set([serverErrors])),
         // A caller past its limit learns when to ask again.
         Effect.map((response) => (response.status === 429 ? HttpServerResponse.setHeader(response, "retry-after", `${throttlePeriod}`) : response)),
         // Plain text for paths the API does not serve, as for every other refusal.

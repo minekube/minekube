@@ -350,11 +350,17 @@ export type GrantedNetworks = typeof GrantedNetworks.Type;
 // it), so a client tells them apart by the tag, never by the status alone.
 
 /** The instance is not as the request expects: another spec, another version, being deleted. */
-export class Conflict extends Schema.TaggedError<Conflict, { readonly brand: unique symbol }>()("Conflict", { reason: Schema.String }, { httpApiStatus: 409 }) {}
+export class Conflict extends Schema.TaggedError<Conflict, { readonly brand: unique symbol }>()("Conflict", { reason: Schema.String }, { httpApiStatus: 409 }) {
+  readonly [ErrorReporter.ignore] = true;
+}
 /** Players are on the instance: stopping or replacing it needs `force`. */
-export class Occupied extends Schema.TaggedError<Occupied, { readonly brand: unique symbol }>()("Occupied", { reason: Schema.String }, { httpApiStatus: 423 }) {}
+export class Occupied extends Schema.TaggedError<Occupied, { readonly brand: unique symbol }>()("Occupied", { reason: Schema.String }, { httpApiStatus: 423 }) {
+  readonly [ErrorReporter.ignore] = true;
+}
 /** Past what the network's grant allows. */
-export class OverQuota extends Schema.TaggedError<OverQuota, { readonly brand: unique symbol }>()("OverQuota", { reason: Schema.String }, { httpApiStatus: 403 }) {}
+export class OverQuota extends Schema.TaggedError<OverQuota, { readonly brand: unique symbol }>()("OverQuota", { reason: Schema.String }, { httpApiStatus: 403 }) {
+  readonly [ErrorReporter.ignore] = true;
+}
 /**
  * The network has no host for managed instances. `full` when the API would give it its default host for free, but the
  * free networks there hold all the host keeps for them: it gets one once that has room again, or an admin grants one.
@@ -364,6 +370,8 @@ export class NoHost extends Schema.TaggedError<NoHost, { readonly brand: unique 
   reason: Schema.String,
   full: Schema.optionalKey(Schema.Literal(true)),
 }, { httpApiStatus: 403 }) {
+  readonly [ErrorReporter.ignore] = true;
+
   override get message() {
     return this.full === true
       ? this.reason
@@ -371,7 +379,9 @@ export class NoHost extends Schema.TaggedError<NoHost, { readonly brand: unique 
   }
 }
 /** No host of the network serves this platform version or class. */
-export class Unsupported extends Schema.TaggedError<Unsupported, { readonly brand: unique symbol }>()("Unsupported", { reason: Schema.String }, { httpApiStatus: 422 }) {}
+export class Unsupported extends Schema.TaggedError<Unsupported, { readonly brand: unique symbol }>()("Unsupported", { reason: Schema.String }, { httpApiStatus: 422 }) {
+  readonly [ErrorReporter.ignore] = true;
+}
 
 const at = { network: NetworkName, ref: InstanceRef };
 /** Only a managed instance's name: a key id names no instance to create or enroll. */
