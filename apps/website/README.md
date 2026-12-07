@@ -25,7 +25,7 @@ are reflected live without having to restart the server.
 ### Where things live
 
 - `src/content/docs/` - every page: one folder per product, its first URL
-  segment (`guide/` is Connect's docs, `games/` the Games landing and docs, then
+  segment (`connect/` is Connect's landing and docs, `games/` the Games landing and docs, then
   `networks/`, `relays/`, `identity/`, `accounts/`, `deployments/`, `clients/`,
   `cloud/`, `fundamentals/`, `api/`, `cli/`), `blog/`, `changelog/`, plus the
   Minekube home page (`index.mdx`), the Connect landing (`connect/index.mdx`),
@@ -64,20 +64,10 @@ with an optional title in brackets (`:::tip[Title]`).
 
 ### Docs structure
 
-The sidebar (`astro.config.ts`) follows the order a reader needs things, the same split
-Cloudflare Docs and VitePress use:
-
-- **Get started** - overview, quick start, downloads, joining. Enough to go from zero to a
-  running server.
-- **Connectors** - one page per Connector (Gate, Java plugin) plus an overview to choose.
-- **Concepts** - how Connect works: tunnels, edge locations, protection. Explains, no steps.
-- **Guides** - one task per page, titled by what the reader wants to do ("Use a custom
-  domain"). Steps first, background after.
-- **Reference** - lookup material: compatibility matrix, integration and API details.
-- **About Connect** - background and plans (why, use cases, roadmap).
-
-Page titles are short and in sentence case. URLs never change when a page moves group; if
-a page must be renamed, keep the old URL working.
+Each product's sidebar is in `src/sidebars.ts`, whose header says how its groups are ordered: the Cloudflare developer
+docs' order (overview, get started, concepts, how-to guides, configuration, platform, reference, troubleshooting,
+FAQ), one group per section folder. Page titles are short and in sentence case. URLs never change when a page moves
+group; if a page must be renamed, keep the old URL working (`src/redirects.ts`).
 
 ### Build and check
 
@@ -129,12 +119,10 @@ pages and dashboard move, and a path this site does not have answers 302 to the
 same path there, as every `minekube.com` link did before. The Worker's
 old-host redirects (the old home to `/connect/`, the Bedrock verifier metadata
 kept on the old host, which the Connect plugin pins) are for the day it takes
-that name over too; it must never serve both. The first production deploy
-adopts the developers Worker Wrangler deployed before and the zone route
-`minekube.com/*` (`--adopt`), which it points from the Worker that sent
-`minekube.com` to `connect.minekube.com` to this one in one update. The same
-stack deploys the
-old developers site's redirect (`worker/Developers.ts`,
+that name over too; it must never serve both. The stack adopted the developers Worker Wrangler
+deployed before and the zone route `minekube.com/*`, which used to send
+`minekube.com` to `connect.minekube.com`. The same stack deploys the old
+developers site's redirect (`worker/Developers.ts`,
 `redirect-minekube-developers` on `developers.minekube.com`): the Connect
 plugin's older releases still download through
 `developers.minekube.com/connect/download`. Deploys authenticate with the
