@@ -1,4 +1,4 @@
-import { decodeRecording } from "@minekube/velocity/testing";
+import { decodeRecording, story } from "@minekube/velocity/testing";
 import { Schemas } from "@minekube/velocity-types/schemas";
 import { Glob } from "bun";
 import { describe, expect, test } from "bun:test";
@@ -13,33 +13,37 @@ const sam = PlayerId.make("77bfcc1c-1831-3a3c-84d6-63015aaf34af");
 
 describe("Lobby rules", () => {
   test("/lobby from another server sends the player to the lobby", () => {
-    Story.start(Lobby, {})
-      .send(LobbyMessage.AskedForLobby({ player: alex, from: "arena" }))
-      .expectExact(Tell.make({ player: alex, text: "Sending you to the lobby." }), Connect.make({ player: alex, server: "lobby" }));
+    story(Lobby, (s) =>
+      s.send(LobbyMessage.AskedForLobby({ player: alex, from: "arena" }))
+        .expectExact(Tell.make({ player: alex, text: "Sending you to the lobby." }), Connect.make({ player: alex, server: "lobby" }))
+        .resolve(Tell, Component.noop)
+        .resolve(Connect, LobbyMessage.Connected({ player: alex, server: "lobby", ok: true })));
   });
 
   test("/lobby in the lobby only says so", () => {
-    Story.start(Lobby, {})
-      .send(LobbyMessage.AskedForLobby({ player: alex, from: "lobby" }))
-      .expectExact(Tell.make({ player: alex, text: "You are already in the lobby." }));
+    story(Lobby, (s) =>
+      s.send(LobbyMessage.AskedForLobby({ player: alex, from: "lobby" }))
+        .expectExact(Tell.make({ player: alex, text: "You are already in the lobby." }))
+        .resolve(Tell, Component.noop));
   });
 
   test("a failed connection is explained", () => {
-    Story.start(Lobby, {})
-      .send(LobbyMessage.Connected({ player: alex, server: "lobby", ok: false }))
-      .expectExact(Tell.make({ player: alex, text: "lobby is not reachable right now." }));
+    story(Lobby, (s) =>
+      s.send(LobbyMessage.Connected({ player: alex, server: "lobby", ok: false }))
+        .expectExact(Tell.make({ player: alex, text: "lobby is not reachable right now." }))
+        .resolve(Tell, Component.noop));
   });
 
   test("kicks are counted per player and explained", () => {
-    const story = Story.start(Lobby, {})
-      .send(LobbyMessage.Kicked({ player: alex, from: "arena", reason: "restarting" }))
-      .expectExact(Tell.make({ player: alex, text: "arena kicked you (restarting). You are back in the lobby." }))
-      .resolve(Tell, Component.noop)
-      .send(LobbyMessage.Kicked({ player: sam, from: "arena", reason: "afk" }))
-      .resolve(Tell, Component.noop)
-      .send(LobbyMessage.Kicked({ player: alex, from: "arena", reason: "afk" }))
-      .resolve(Tell, Component.noop);
-    expect(story.model.kicks).toEqual({ [alex]: 2, [sam]: 1 });
+    const end = story(Lobby, (s) =>
+      s.send(LobbyMessage.Kicked({ player: alex, from: "arena", reason: "restarting" }))
+        .expectExact(Tell.make({ player: alex, text: "arena kicked you (restarting). You are back in the lobby." }))
+        .resolve(Tell, Component.noop)
+        .send(LobbyMessage.Kicked({ player: sam, from: "arena", reason: "afk" }))
+        .resolve(Tell, Component.noop)
+        .send(LobbyMessage.Kicked({ player: alex, from: "arena", reason: "afk" }))
+        .resolve(Tell, Component.noop));
+    expect(end.model.kicks).toEqual({ [alex]: 2, [sam]: 1 });
   });
 
   test("every kick counts exactly once, in any order", () => {

@@ -28,6 +28,22 @@
       "rules": { "effecttsgo/missing-pipeable-signature": "off", "effecttsgo/strict-effect-provide": "off" }
     },
     {
+      // Game code as a project writes it, and the examples that show how: no `any`, no type assertion (`as`, `<T>`, `!`)
+      // to talk the checker out of what it knows, and Stories that end with their end check. A value the types get
+      // wrong is narrowed (`instanceof`, a Schema) or reported; `as const` stays allowed.
+      "files": ["src/**", "proxy/**", "minestom/**", "examples/**"],
+      "rules": {
+        "typescript/no-explicit-any": "error",
+        "typescript/consistent-type-assertions": ["error", { "assertionStyle": "never" }],
+        "typescript/no-non-null-assertion": "error",
+        "no-restricted-properties": ["error", {
+          "object": "Story",
+          "property": "start",
+          "message": "Story.start skips the end check, so a Command the last step issued passes unseen: use story(Component, (s) => ...) from @minekube/paper/testing."
+        }]
+      }
+    },
+    {
       // The runtime's Web platform: the prelude installs TextEncoder, URL, fetch and the rest before any bundle code,
       // Effect's included, runs, and Effect reads some of them as its modules load. So these files cannot import
       // Effect, and they follow the Web standards' own shapes (Promises, Errors, the platform's clock and timers).

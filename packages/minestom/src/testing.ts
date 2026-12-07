@@ -1,1 +1,1 @@
-export { decodeRecording } from "@minekube/runtime/testing";
+export { decodeRecording, type Start, story } from "@minekube/runtime/testing";

@@ -1,4 +1,4 @@
-import { decodeRecording } from "@minekube/paper/testing";
+import { decodeRecording, story } from "@minekube/paper/testing";
 import { Schemas } from "@minekube/paper-types/schemas";
 import { Glob } from "bun";
 import { describe, expect, test } from "bun:test";
@@ -48,17 +48,24 @@ const wall: Placement = { facing: "SOUTH", topLeft: { x: -1, y: -58, z: -4 } };
 const button = { x: 128, y: 74 };
 const buttonOnWall = onWall(button);
 
-/** A Story past `init` with the wall built and nobody online. */
-const built = () =>
-  Story.start(BrowserWall, {})
-    .expectExact(BuildWall.make())
+type Steps = Story.Steps<typeof BrowserWall>;
+
+/** Past `init`, with the wall built and nobody online. */
+const built = (s: Steps) =>
+  s.expectExact(BuildWall.make())
     .resolve(BuildWall, WallMessage.BuiltWall({ wall, online: [] }));
 
 /** `built` with `player` joined: their page shows, and they were told how to use the wall. */
-const joined = (player: typeof alex) =>
-  built()
+const joined = (player: typeof alex) => (s: Steps) =>
+  built(s)
     .send(WallMessage.Joined(player))
     .expectExact(ShowPage.make({ ...player, url: home }), Tell.make({ player: player.player, text: help }))
+    .resolve(Tell, Component.noop);
+
+/** The end of a story: `player`'s page, which shows for as long as they watch, breaks off, and they are told. */
+const closed = (player: typeof alex) => (s: Steps) =>
+  s.resolve(ShowPage.make({ ...player, url: home }), WallMessage.LostPage({ player: player.player, reason: "the test ends" }))
+    .expectHas(Tell.make({ player: player.player, text: lostText("the test ends") }))
     .resolve(Tell, Component.noop);
 
 describe("the wall's geometry", () => {
@@ -141,97 +148,121 @@ describe("the wall's geometry", () => {
 
 describe("the wall's rules", () => {
   test("shows every player online when the wall goes up a page of their own", () => {
-    const story = Story.start(BrowserWall, {})
-      .expectExact(BuildWall.make())
-      .resolve(BuildWall, WallMessage.BuiltWall({ wall, online: [alex, sam] }))
-      .expectExact(ShowPage.make({ ...alex, url: home }), ShowPage.make({ ...sam, url: home }));
-    expect(story.model.wall).toEqual(wall);
-    expect(Record.keys(story.model.viewers)).toEqual([alex.player, sam.player]);
+    const end = story(BrowserWall, (s) =>
+      s.expectExact(BuildWall.make())
+        .resolve(BuildWall, WallMessage.BuiltWall({ wall, online: [alex, sam] }))
+        .expectExact(ShowPage.make({ ...alex, url: home }), ShowPage.make({ ...sam, url: home }))
+        .check(({ model }) => {
+          expect(model.wall).toEqual(wall);
+          expect(Record.keys(model.viewers)).toEqual([alex.player, sam.player]);
+        })
+        .pipe(closed(alex), closed(sam)));
+    expect(end.model.wall).toEqual(wall);
   });
 
   test("a click on the page clicks the clicking player's page there", () => {
-    joined(alex)
-      .send(WallMessage.Pressed({ player: alex.player, at: buttonOnWall }))
-      .expectExact(ShowPage.make({ ...alex, url: home }), Click.make({ player: alex.player, at: button }));
+    story(BrowserWall, (s) =>
+      s.pipe(joined(alex))
+        .send(WallMessage.Pressed({ player: alex.player, at: buttonOnWall }))
+        .expectExact(ShowPage.make({ ...alex, url: home }), Click.make({ player: alex.player, at: button }))
+        .resolve(Click, Component.noop)
+        .pipe(closed(alex)));
   });
 
   test("a click on the toolbar goes back, forward, reloads, or asks for an address", () => {
     const bar = toolbar.tabs + 10;
-    joined(alex)
-      .send(WallMessage.Pressed({ player: alex.player, at: { x: toolbar.back.x + 1, y: bar } }))
-      .expectHas(Go.make({ player: alex.player, to: "back" }))
-      .resolve(Go, Component.noop)
-      .send(WallMessage.Pressed({ player: alex.player, at: { x: toolbar.forward.x + 1, y: bar } }))
-      .expectHas(Go.make({ player: alex.player, to: "forward" }))
-      .resolve(Go, Component.noop)
-      .send(WallMessage.Pressed({ player: alex.player, at: { x: toolbar.reload.x + 1, y: bar } }))
-      .expectHas(Go.make({ player: alex.player, to: "reload" }))
-      .resolve(Go, Component.noop)
-      .send(WallMessage.Pressed({ player: alex.player, at: { x: 600, y: bar } }))
-      .expectHas(AskAddress.make({ player: alex.player }))
-      .resolve(AskAddress, Component.noop)
-      // The tab strip does nothing; nor does the hotbar while aiming at the toolbar.
-      .send(WallMessage.Pressed({ player: alex.player, at: { x: 600, y: 5 } }))
-      .send(WallMessage.ChangedSlot({ player: alex.player, from: 0, to: 1, at: { x: 600, y: bar } }))
-      .expectExact(ShowPage.make({ ...alex, url: home }));
+    story(BrowserWall, (s) =>
+      s.pipe(joined(alex))
+        .send(WallMessage.Pressed({ player: alex.player, at: { x: toolbar.back.x + 1, y: bar } }))
+        .expectHas(Go.make({ player: alex.player, to: "back" }))
+        .resolve(Go, Component.noop)
+        .send(WallMessage.Pressed({ player: alex.player, at: { x: toolbar.forward.x + 1, y: bar } }))
+        .expectHas(Go.make({ player: alex.player, to: "forward" }))
+        .resolve(Go, Component.noop)
+        .send(WallMessage.Pressed({ player: alex.player, at: { x: toolbar.reload.x + 1, y: bar } }))
+        .expectHas(Go.make({ player: alex.player, to: "reload" }))
+        .resolve(Go, Component.noop)
+        .send(WallMessage.Pressed({ player: alex.player, at: { x: 600, y: bar } }))
+        .expectHas(AskAddress.make({ player: alex.player }))
+        .resolve(AskAddress, Component.noop)
+        // The tab strip does nothing; nor does the hotbar while aiming at the toolbar.
+        .send(WallMessage.Pressed({ player: alex.player, at: { x: 600, y: 5 } }))
+        .send(WallMessage.ChangedSlot({ player: alex.player, from: 0, to: 1, at: { x: 600, y: bar } }))
+        .expectExact(ShowPage.make({ ...alex, url: home }))
+        .pipe(closed(alex)));
   });
 
   test("a hotbar step scrolls the player's page by one step a slot", () => {
-    joined(alex)
-      .send(WallMessage.ChangedSlot({ player: alex.player, from: 8, to: 0, at: buttonOnWall }))
-      .expectExact(ShowPage.make({ ...alex, url: home }), Scroll.make({ player: alex.player, at: button, deltaY: 64 }))
-      .resolve(Scroll, Component.noop)
-      .send(WallMessage.ChangedSlot({ player: alex.player, from: 0, to: 7, at: buttonOnWall }))
-      .expectExact(ShowPage.make({ ...alex, url: home }), Scroll.make({ player: alex.player, at: button, deltaY: -128 }));
+    story(BrowserWall, (s) =>
+      s.pipe(joined(alex))
+        .send(WallMessage.ChangedSlot({ player: alex.player, from: 8, to: 0, at: buttonOnWall }))
+        .expectExact(ShowPage.make({ ...alex, url: home }), Scroll.make({ player: alex.player, at: button, deltaY: 64 }))
+        .resolve(Scroll, Component.noop)
+        .send(WallMessage.ChangedSlot({ player: alex.player, from: 0, to: 7, at: buttonOnWall }))
+        .expectExact(ShowPage.make({ ...alex, url: home }), Scroll.make({ player: alex.player, at: button, deltaY: -128 }))
+        .resolve(Scroll, Component.noop)
+        .pipe(closed(alex)));
   });
 
   test("a player who leaves closes their page only", () => {
-    const story = built()
-      .send(WallMessage.Joined(alex))
-      .resolve(Tell, Component.noop)
-      .send(WallMessage.Joined(sam))
-      .resolve(Tell, Component.noop)
-      .send(WallMessage.Left({ player: alex.player }))
-      // Alex's page is interrupted: only Sam's is still showing.
-      .expectExact(ShowPage.make({ ...sam, url: home }));
-    expect(Record.keys(story.model.viewers)).toEqual([sam.player]);
+    const end = story(BrowserWall, (s) =>
+      s.pipe(built)
+        .send(WallMessage.Joined(alex))
+        .resolve(Tell, Component.noop)
+        .send(WallMessage.Joined(sam))
+        .resolve(Tell, Component.noop)
+        .send(WallMessage.Left({ player: alex.player }))
+        // Alex's page is interrupted: only Sam's is still showing.
+        .expectExact(ShowPage.make({ ...sam, url: home }))
+        .check(({ model }) => expect(Record.keys(model.viewers)).toEqual([sam.player]))
+        .pipe(closed(sam)));
+    expect(Record.keys(end.model.viewers)).toEqual([sam.player]);
   });
 
   test("a lost page says so, and a click opens it again", () => {
-    const story = joined(alex)
-      .resolve(ShowPage, WallMessage.LostPage({ player: alex.player, reason: "connect: refused" }))
-      .expectExact(Tell.make({ player: alex.player, text: lostText("connect: refused") }))
-      .resolve(Tell, Component.noop)
-      .send(WallMessage.ChangedSlot({ player: alex.player, from: 0, to: 1, at: buttonOnWall }))
-      .expectNone()
-      .send(WallMessage.Pressed({ player: alex.player, at: buttonOnWall }))
-      .expectExact(ShowPage.make({ ...alex, url: home }));
-    expect(story.model.viewers[alex.player]?.page).toBe("showing");
+    story(BrowserWall, (s) =>
+      s.pipe(joined(alex))
+        .resolve(ShowPage, WallMessage.LostPage({ player: alex.player, reason: "connect: refused" }))
+        .expectExact(Tell.make({ player: alex.player, text: lostText("connect: refused") }))
+        .resolve(Tell, Component.noop)
+        .send(WallMessage.ChangedSlot({ player: alex.player, from: 0, to: 1, at: buttonOnWall }))
+        .expectNone()
+        .send(WallMessage.Pressed({ player: alex.player, at: buttonOnWall }))
+        .expectExact(ShowPage.make({ ...alex, url: home }))
+        .check(({ model }) => expect(model.viewers[alex.player]?.page).toBe("showing"))
+        .pipe(closed(alex)));
   });
 
   test("/browse takes the player's page to a web page, and refuses what is none", () => {
-    joined(alex)
-      .send(WallMessage.Browsed({ player: alex.player, url: "https://example.com" }))
-      .expectExact(ShowPage.make({ ...alex, url: home }), Navigate.make({ ...alex, url: "https://example.com" }))
-      .resolve(Navigate, Component.noop)
-      .send(WallMessage.Browsed({ player: alex.player, url: "file:///etc/passwd" }))
-      .expectHas(Tell.make({ player: alex.player, text: notAPage("file:///etc/passwd") }));
+    story(BrowserWall, (s) =>
+      s.pipe(joined(alex))
+        .send(WallMessage.Browsed({ player: alex.player, url: "https://example.com" }))
+        .expectExact(ShowPage.make({ ...alex, url: home }), Navigate.make({ ...alex, url: "https://example.com" }))
+        .resolve(Navigate, Component.noop)
+        .send(WallMessage.Browsed({ player: alex.player, url: "file:///etc/passwd" }))
+        .expectHas(Tell.make({ player: alex.player, text: notAPage("file:///etc/passwd") }))
+        .resolve(Tell, Component.noop)
+        .pipe(closed(alex)));
   });
 
   test("/browse opens a lost page anew, at the page asked for", () => {
-    joined(alex)
-      .resolve(ShowPage, WallMessage.LostPage({ player: alex.player, reason: "connect: refused" }))
-      .resolve(Tell, Component.noop)
-      .send(WallMessage.Browsed({ player: alex.player, url: "https://example.com" }))
-      .expectExact(ShowPage.make({ ...alex, url: "https://example.com" }));
+    story(BrowserWall, (s) =>
+      s.pipe(joined(alex))
+        .resolve(ShowPage, WallMessage.LostPage({ player: alex.player, reason: "connect: refused" }))
+        .resolve(Tell, Component.noop)
+        .send(WallMessage.Browsed({ player: alex.player, url: "https://example.com" }))
+        .expectExact(ShowPage.make({ ...alex, url: "https://example.com" }))
+        .resolve(ShowPage, WallMessage.LostPage({ player: alex.player, reason: "the test ends" }))
+        .resolve(Tell, Component.noop));
   });
 
   test("players who are not watching are ignored", () => {
-    built()
-      .send(WallMessage.Pressed({ player: alex.player, at: buttonOnWall }))
-      .send(WallMessage.ChangedSlot({ player: alex.player, from: 0, to: 1, at: buttonOnWall }))
-      .send(WallMessage.Left({ player: alex.player }))
-      .expectNone();
+    story(BrowserWall, (s) =>
+      s.pipe(built)
+        .send(WallMessage.Pressed({ player: alex.player, at: buttonOnWall }))
+        .send(WallMessage.ChangedSlot({ player: alex.player, from: 0, to: 1, at: buttonOnWall }))
+        .send(WallMessage.Left({ player: alex.player }))
+        .expectNone());
   });
 });
 

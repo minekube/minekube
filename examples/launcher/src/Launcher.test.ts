@@ -1,4 +1,4 @@
-import { decodeRecording } from "@minekube/paper/testing";
+import { decodeRecording, story } from "@minekube/paper/testing";
 import { Schemas } from "@minekube/paper-types/schemas";
 import { Glob } from "bun";
 import { describe, expect, test } from "bun:test";
@@ -11,26 +11,28 @@ const PlayerId = Schemas["java.util.UUID"];
 const alex = { player: PlayerId.make("36532b5e-c442-3dbb-a24c-c7e55d0f979a"), name: "Alex" };
 const sam = { player: PlayerId.make("77bfcc1c-1831-3a3c-84d6-63015aaf34af"), name: "Sam" };
 
-/** A Story past `init`, whose sign placement is done. */
-const started = () => Story.start(Launcher, {}).expectExact(PlaceSign.make()).resolve(PlaceSign, Component.noop);
+/** Past `init`, whose sign placement is done. */
+const started = (s: Story.Steps<typeof Launcher>) => s.expectExact(PlaceSign.make()).resolve(PlaceSign, Component.noop);
 
 describe("Launcher rules", () => {
   test("greets a player who joins", () => {
-    started().send(LauncherMessage.Joined(alex)).expectExact(Greet.make({ player: alex.player }));
+    story(Launcher, (s) =>
+      started(s).send(LauncherMessage.Joined(alex)).expectExact(Greet.make({ player: alex.player })).resolve(Greet, Component.noop));
   });
 
   test("counts launches per player", () => {
-    const story = started()
-      .send(LauncherMessage.ClickedSign(alex))
-      .expectExact(Launch.make({ player: alex.player, count: 1 }))
-      .resolve(Launch, Component.noop)
-      .send(LauncherMessage.ClickedSign(sam))
-      .expectExact(Launch.make({ player: sam.player, count: 1 }))
-      .resolve(Launch, Component.noop)
-      .send(LauncherMessage.ClickedSign(alex))
-      .expectExact(Launch.make({ player: alex.player, count: 2 }))
-      .resolve(Launch, Component.noop);
-    expect(story.model.launches).toEqual({ [alex.player]: 2, [sam.player]: 1 });
+    const end = story(Launcher, (s) =>
+      started(s)
+        .send(LauncherMessage.ClickedSign(alex))
+        .expectExact(Launch.make({ player: alex.player, count: 1 }))
+        .resolve(Launch, Component.noop)
+        .send(LauncherMessage.ClickedSign(sam))
+        .expectExact(Launch.make({ player: sam.player, count: 1 }))
+        .resolve(Launch, Component.noop)
+        .send(LauncherMessage.ClickedSign(alex))
+        .expectExact(Launch.make({ player: alex.player, count: 2 }))
+        .resolve(Launch, Component.noop));
+    expect(end.model.launches).toEqual({ [alex.player]: 2, [sam.player]: 1 });
   });
 
   test("every click adds exactly one launch, in any order", () => {
