@@ -62,6 +62,29 @@ jobs:
       - run: bun run check:docs && bun run check:links && bun run check:crawler-records && bun run check:changelog-layout
         working-directory: apps/website
 
+  # mk on Windows: what differs there (paths, line endings, stopping a server, folder links, tab completion,
+  # install.ps1), and tab completion in PowerShell 7 and Windows PowerShell as a person gets it, from their profiles.
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - run: bun test ./tools/minekube-cli/completions.test.ts ./tools/minekube-cli/start.test.ts ./tools/minekube-cli/line-endings.test.ts ./tools/minekube-cli/stop.test.ts ./tools/minekube-cli/links.test.ts ./tools/minekube-cli/install.test.ts
+      - name: Tab completion in PowerShell 7 and Windows PowerShell
+        shell: pwsh
+        run: |
+          bun tools/minekube-cli/cli.ts completions install --shell powershell
+          if ($LASTEXITCODE -ne 0) { throw "mk completions install failed with exit code $LASTEXITCODE" }
+          foreach ($shell in 'pwsh', 'powershell') {
+            $offered = & $shell -NoLogo -NonInteractive -Command "(TabExpansion2 -inputScript 'mk complet' -cursorColumn 10).CompletionMatches.CompletionText"
+            if ($offered -ne 'completions') { throw "$shell completed 'mk complet' with: $offered" }
+          }
+          bun tools/minekube-cli/cli.ts completions uninstall --shell powershell
+          if ($LASTEXITCODE -ne 0) { throw "mk completions uninstall failed with exit code $LASTEXITCODE" }
+
   # The connector's native library for every platform the plugin jars support (docs/connector.md, step 6), and the
   # relay `mk dev` runs on each, which the distribution carries. Linux against glibc 2.17 with cargo-zigbuild, so old
   # distributions load them; macOS and Windows on their own runners.
@@ -348,7 +371,7 @@ jobs:
   # downloads exactly the runtimes of its own build. Made with the workflow's own short-lived token.
   release:
     if: github.event_name == 'push'
-    needs: [check, distribution]
+    needs: [check, windows, distribution]
     # The release's files get a signed build provenance (Sigstore, through GitHub's OIDC token): `gh attestation
     # verify <file> --repo minekube/minekube` shows they were built by this workflow from this commit.
     permissions:

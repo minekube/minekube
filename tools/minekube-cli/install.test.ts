@@ -1,7 +1,7 @@
 /**
  * install.sh, as the site serves it and `curl -fsSL <site>/install | bash` runs it: in an empty home, with Bun on PATH (this one, its global
  * folder in that home) and a release served from here, it installs `mk`, sets up tab completion and says what to run
- * next. shellcheck finds nothing in it.
+ * next. shellcheck finds nothing in it. install.ps1 the same in Windows PowerShell, as `irm <site>/install.ps1 | iex` runs it.
  */
 import { describe, expect, test } from "bun:test";
 import { Array, Effect, FileSystem, Path, Stream, type Scope } from "effect";
@@ -78,7 +78,7 @@ const install = Effect.fn("install")(function* (given: { readonly home: string; 
   }));
 });
 
-describe("install.sh", () => {
+describe.skipIf(process.platform === "win32")("install.sh", () => {
   test("shellcheck finds nothing in it", () =>
     run(Effect.gen(function* () {
       const checked = yield* ran(ChildProcess.make("shellcheck", [script], { stdin: "ignore" }));
@@ -129,4 +129,32 @@ describe("install.sh", () => {
       expect(failed.code).toBe(1);
       expect(failed.output).toBe("error: no releases to install from: set MINEKUBE_RELEASES\n");
     })));
+});
+
+// install.ps1 puts Bun's global bin folder on the user's PATH in the registry, so it runs only where that is thrown
+// away with the machine: on Windows in CI.
+// oxlint-disable-next-line effecttsgo/process-env -- which tests run is decided before any Effect runs.
+describe.if(process.platform === "win32" && process.env.CI === "true")("install.ps1", () => {
+  test("installs mk with the Bun on PATH, sets up tab completion and says what to run next", () =>
+    run(Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const work = yield* fs.makeTempDirectoryScoped({ prefix: "mk-install-" }).pipe(Effect.flatMap(fs.realPath));
+      const { releases } = yield* release(work);
+      const home = path.join(work, "home");
+      yield* fs.makeDirectory(home);
+      const global = path.join(work, "bun");
+      const source = yield* fs.readFileString(path.join(import.meta.dir, "install.ps1"));
+      const served = path.join(work, "install.ps1");
+      yield* fs.writeFileString(served, renderInstaller({ source, releases, version: "latest" }));
+      const env = { HOME: home, BUN_INSTALL: global };
+      const installed = yield* ran(ChildProcess.make("powershell", ["-NoProfile", "-NonInteractive", "-Command", `Get-Content -Raw '${served}' | iex`], { env, extendEnv: true, stdin: "ignore" }));
+      expect(installed.code).toBe(0);
+      expect(installed.output).toContain(`Installing mk from ${releases}/latest/download/minekube-cli.tgz`);
+      expect(installed.output).toContain("Done.");
+      const version = yield* ran(ChildProcess.make(path.join(global, "bin", "mk.exe"), ["--version"], { env, extendEnv: true, stdin: "ignore" }));
+      expect(version.output).toBe("1.2.3 (build test)\n");
+      const completions = yield* fs.readFileString(path.join(home, "completions-installed"));
+      expect(completions).toBe("completions install --shell powershell");
+    })), 120_000);
 });
