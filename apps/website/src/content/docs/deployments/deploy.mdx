@@ -46,7 +46,9 @@ Built my-game (paper 26.3, 652 KB) into dist
 Deployed version 536a8f9a9253 to canary (the servers channel=canary picks in my-network): my-game (paper 26.3, 652 KB)
 ```
 
-The version is named by the hash of its bundles, so deploying the same code twice makes no new version. Every server whose labels match runs it. A label comes from the server itself, in its `connector.json`, or from the invite or trust rule that let it in. A canary is a set of servers labelled `channel=canary`: try a version there first, then deploy it to `prod`.
+The version holds every bundle of the project that runs on servers, or only those the target names in `bundles`; see [Run different games on different servers](/deployments/different-servers). The version is named by the hash of its bundles, so deploying the same code twice makes no new version. Every server whose labels match runs it. A label comes from the server itself, in its `connector.json`, or from the invite or trust rule that let it in. A canary is a set of servers labelled `channel=canary`: try a version there first, then deploy it to `prod`.
+
+`--bundle <name>`, once per bundle, deploys only those bundles, and `--selector` names the servers in place of the target's selector, as in `mk deploy prod --bundle arena --selector game=arena`. The network still comes from the target.
 
 `--message` and `--tag` describe the version, up to 100 and 25 characters. Without them, `mk deploy` takes the subject of the project's last git commit and its hash, 12 characters with `-dirty` for uncommitted changes.
 
@@ -76,6 +78,7 @@ mk deployments list
 
 ## Related
 
+- [Run different games on different servers](/deployments/different-servers): bundles per target, a canary, and how deployments combine.
 - [Roll back and undeploy](/deployments/rollback): go back to an earlier version.
 - [Vite plugin and configuration](/games/configuration/vite-plugin): every field of `minekube()`.
 - [How servers get their bundles](/deployments/bundle-delivery): what happens between `mk deploy` and the swap.

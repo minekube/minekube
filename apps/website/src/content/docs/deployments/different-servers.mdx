@@ -1,0 +1,188 @@
+---
+title: Run different games on different servers
+type: how-to
+description: "Deploy every bundle of a project to every server, or each bundle to the servers that should run it: targets with a selector and bundles in vite.config.ts, mk deploy --bundle and --selector, a canary, how overlapping deployments combine, and how to take a game off servers it reached by mistake."
+---
+
+One project can hold several bundles: a lobby game, an arena game, a proxy bundle. `mk deploy` can put all of them on every server of a network, or each one on the servers that should run it. The servers say what they are with [labels](/networks/labels). The project's targets say which servers get which bundles.
+
+**Before you start:** you need a network whose servers carry labels. See [Create a network](/networks/create-a-network) and [Let servers in](/networks/let-servers-in). `mk server --network` runs one on your machine with a Paper server labelled `stage=lobby`, one labelled `game=arena`, and a Velocity proxy in front of them.
+
+## Label your servers
+
+A server's labels are in its `connector.json`, set by whoever runs the server:
+
+```json title="arena/plugins/Minekube/connector.json"
+{
+  "labels": { "game": "arena" }
+}
+```
+
+The keys are yours to name. `game`, `stage`, `server` or `mode` mean nothing to Minekube; use the words your network already uses. Only keys under `minekube.com/` are Minekube's: the registry sets the platform and its version on every server, so a selector can also pick by those.
+
+## Every bundle on every server
+
+The simplest target is every server of the network, written out as `"*"`:
+
+```ts title="vite.config.ts"
+minekube({
+  bundles: {
+    lobby: { platform: "paper", entry: "src/lobby.ts" },
+    arena: { platform: "paper", entry: "src/arena.ts" },
+  },
+  paper: { version: "26.3" },
+  targets: {
+    prod: { network: "my-network", selector: "*" },
+  },
+});
+```
+
+```sh
+mk deploy prod
+```
+
+```txt
+Built lobby (paper 26.3, 656 KB), arena (paper 26.3, 656 KB) into dist
+Deployed version 1a0ec034917b to prod (every server in my-network): lobby (paper 26.3, 656 KB), arena (paper 26.3, 656 KB)
+```
+
+Both bundles are one version, and every server runs both. Each server takes only the bundles for its platform: with a `velocity` bundle in the project, the proxy runs that one and the Paper servers run the games.
+
+## Each bundle on its own servers
+
+Give a target `bundles`, and `mk deploy` uploads only those. Each target is then a version of its own, on the servers its selector picks:
+
+```ts title="vite.config.ts"
+targets: {
+  lobby: {
+    network: "my-network",
+    selector: "stage=lobby",
+    bundles: ["lobby"],
+  },
+  arena: {
+    network: "my-network",
+    selector: "game=arena",
+    bundles: ["arena"],
+  },
+},
+```
+
+```sh
+mk deploy lobby
+mk deploy arena
+```
+
+```txt
+Built lobby (paper 26.3, 656 KB), arena (paper 26.3, 656 KB) into dist
+Not uploaded: arena (paper 26.3, 656 KB), which target lobby leaves out
+Deployed version 2f902fcd2579 to lobby (the servers stage=lobby picks in my-network): lobby (paper 26.3, 656 KB)
+```
+
+The build always builds every bundle, so the project stays checked as a whole; only the upload picks. Without `bundles`, a target deploys every bundle of the project that runs on servers. A name the project has no bundle for, a client bundle, or an empty list is an error when Vite loads the configuration:
+
+```txt
+minekube() in vite.config.ts: targets.arena.bundles: arnea is no bundle of the project; it has lobby, arena
+```
+
+A version is named by the hash of its bundles, so the same bundles from two targets are the same version, uploaded once.
+
+## From the command line
+
+`--bundle` picks bundles for one run, in place of the target's, and `--selector` names the servers, in place of the target's selector. The network still comes from the target:
+
+```sh
+mk deploy prod --bundle arena --selector game=arena
+mk versions upload --bundle lobby --bundle arena
+```
+
+`--bundle` can be given more than once and works on `mk deploy` and `mk versions upload`. `--selector` works on `mk deploy`, `mk versions deploy`, `mk rollback` and `mk undeploy`, and takes the same [selector text](/networks/labels#selectors) as `kubectl -l`. Use the flags to try something once; put what you deploy again and again in a target, where the next person finds it.
+
+A selector has one deployment in a network. A `--selector` that has a deployment already replaces it, whichever target or command made it, and `mk` says which:
+
+```txt
+Warning: stage=lobby has a deployment already: this replaces version 2f902fcd2579 (deployed 12/7/2026, 2:02:09 PM by Notch), the deployment of target lobby.
+```
+
+### When bundles would leave servers
+
+Before a selector gets a new version, `mk` compares it with the version the selector's servers run now. A bundle that is in the old version and not in the new one leaves those servers, unless another deployment gives it to them, and `mk` names each one:
+
+```txt
+A bundle of version 2f902fcd2579, which runs there now, is not in this one:
+  lobby (paper 26.3) leaves every server * picks in my-network (no other deployment gives it to them)
+```
+
+At a terminal, `mk` asks before it deploys. Anywhere else, such as CI or a coding agent, it refuses. Deploy the bundle too, with `--bundle` or the target's `bundles`, or pass `--yes` to take it off those servers. The same check runs when a target's `bundles` list gets shorter, and for `mk versions deploy`.
+
+## A canary
+
+A canary is a label, not a feature. Label a few servers `channel=canary` and add a target for them:
+
+```ts title="vite.config.ts"
+targets: {
+  arena: {
+    network: "my-network",
+    selector: "game=arena",
+    bundles: ["arena"],
+  },
+  canary: {
+    network: "my-network",
+    selector: "game=arena,channel=canary",
+    bundles: ["arena"],
+  },
+},
+```
+
+`mk deploy canary` puts the new arena on the canary servers only. The other arena servers keep the version of `arena`. Once it holds, `mk deploy arena` takes it everywhere, and the canary servers get the same version, because it is the same build. Then `mk undeploy canary` ends the canary deployment; the canary servers keep the arena from `arena`.
+
+## How deployments combine
+
+A server runs the bundles of every deployment whose selector matches its labels:
+
+- **The newer deployment wins per bundle name.** Where two matching deployments have a bundle of the same name, the server runs the one from the deployment made last, the first in `mk deployments list`.
+- **A selector has one deployment.** Deploying to a selector again replaces its version and remembers the one before, for `mk rollback`. Selectors that differ only in order are one selector: `b=2,a=1` is `a=1,b=2`.
+- **Ending a deployment gives a bundle back.** A server that ran a bundle from the ended deployment runs that bundle from an older matching deployment again, or stops it if none has it.
+
+With the lobby and arena targets above, plus a later `mk deploy prod --bundle arena` of a new arena to every server (`*`):
+
+| Deployments, oldest first | The `stage=lobby` server runs | The `game=arena` server runs |
+| --- | --- | --- |
+| `stage=lobby`: lobby v1 | lobby v1 | nothing |
+| and `game=arena`: arena v1 | lobby v1 | arena v1 |
+| and `*`: arena v2 | lobby v1, arena v2 | arena v2 |
+| `mk undeploy prod` ends `*` | lobby v1 | arena v1 |
+
+Each change reaches the servers in seconds, and each server swaps its bundles while players stay connected.
+
+## Take a game off servers it reached by mistake
+
+Say `mk deploy prod` with `selector: "*"` put the arena game on the lobby servers too.
+
+1. **See what runs where:**
+
+   ```sh
+   mk deployments list
+   ```
+
+   It lists each deployment, newest first, with its selector, version, when and by whom, and the target it belongs to. Here the newest is `*`, from target `prod`.
+
+2. **End the deployment that should not be there:**
+
+   ```sh
+   mk undeploy prod
+   ```
+
+   Each server keeps what the other deployments give it. The lobby servers stop the arena; the arena servers go back to the arena from `game=arena`. The version stays in the network, should you want it again.
+
+3. **Or go back, if the selector ran a good version before.** `mk rollback --target prod` points `*` back at that version. When `*` never ran anything before, there is nothing to go back to, and `mk undeploy` is the way.
+
+4. **Then give the target the bundles it should deploy,** `bundles: ["lobby"]`, or a narrower selector, so the next `mk deploy prod` goes where you meant. If `*` still runs the arena, that deploy names the arena as leaving and asks first.
+
+Every target names its selector, and every server of the network is `"*"`, written out, so a forgotten selector is a configuration error and never a deploy to every server.
+
+## Related
+
+- [Versions and deployments](/deployments/concepts): versions, deployments, and what is built and planned.
+- [Labels and selectors](/networks/labels): label keys, system labels, and the selector syntax.
+- [Roll back and undeploy](/deployments/rollback): go back to a version, or end a deployment.
+- [Vite plugin and configuration](/games/configuration/vite-plugin#the-configuration): every field of a target.

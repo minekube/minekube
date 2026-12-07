@@ -43,6 +43,7 @@ export default defineConfig({
 | `targets` | No | Where `mk deploy` goes, by name, like Wrangler's environments. With one target, `mk deploy` needs no argument. |
 | `targets.<name>.network` | Yes | The network's name, as `mk network create` made it. |
 | `targets.<name>.selector` | Yes | The servers the target runs on: `"*"` for every server of the network, or a [label selector](/networks/labels#selectors) such as `channel=canary`. |
+| `targets.<name>.bundles` | No | The bundles `mk deploy` uploads for the target, by name, such as `["arena"]`: only they go to the servers its selector picks. Without it, every bundle of the project that runs on servers. See [Run different games on different servers](/deployments/different-servers). |
 | `targets.<name>.strictVersions` | No | `true` refuses to deploy while a server the target picks runs another platform version than the bundles are built for, as `--strict-versions` does. Without it, `mk deploy` lists those servers and deploys. |
 | `api` | No | The Minekube API `mk deploy` and `dev.join` talk to: its URL, or `local` for the one on your machine (`mk api`, `http://localhost:4776`). By default the one this release of `mk` and the plugin was built for, Minekube's; `vite build` alone uses the same. `MINEKUBE_API` and `--api` go before it. |
 | `dev.join` | No | A network the dev server joins when `mk server` starts in the project folder, as `mk server --join` does: players reach your local game through the network, and every save swaps it live. Without it the dev server stays on your machine. |

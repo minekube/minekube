@@ -36,9 +36,21 @@ mk undeploy canary
 
 `mk undeploy` ends the target's deployment. The servers its selector picked stop those bundles and keep what other deployments give them. The version stays in the network, to deploy again with `mk versions deploy`.
 
+`--selector` ends the deployment of another selector in the target's network, as `mk undeploy prod --selector channel=canary`.
+
 The deployment's history goes with it. From then on, also once you deploy to the target again, `mk rollback` without a version has nothing before to go back to: name the version, as `mk undeploy` prints it.
+
+## Take a game off servers it reached by mistake
+
+A deploy to `"*"` that should have gone to a few servers put the game on all of them. `mk deployments list` shows that deployment, with its target. Then:
+
+- **`mk undeploy <target>`** ends it. Each server keeps what other deployments give it: a server that ran the same bundle from another deployment before runs that one again, and the others stop the game. This works whether or not the selector ran anything before.
+- **`mk rollback --target <target>`** helps only when the selector ran a good version before: it points the selector back at it.
+
+Then name the bundles or a narrower selector in the target, so the next `mk deploy` goes where you meant. [Run different games on different servers](/deployments/different-servers#take-a-game-off-servers-it-reached-by-mistake) walks through it with the output.
 
 ## Related
 
 - [Deploy a version](/deployments/deploy)
+- [Run different games on different servers](/deployments/different-servers)
 - [CLI reference](/cli/#mk-rollback)

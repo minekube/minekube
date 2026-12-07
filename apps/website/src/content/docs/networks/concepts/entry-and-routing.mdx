@@ -1,7 +1,7 @@
 ---
 title: Entry and routing
 type: concept
-description: "How a player's connection finds a server in a Minekube network - the relay reads the typed address and picks an entry instance that takes players - and why the network decides where players go while Minekube only guarantees identity, the boundary and verified facts."
+description: "How a player's connection finds a server in a Minekube network - the relay reads the typed address and picks an entry instance that takes players, by a fixed label today and by a selector the network chooses in the plan - and why the network decides where players go while Minekube only guarantees identity, the boundary and verified facts."
 ---
 
 Entry is how a player's connection gets into a [network](/networks/concepts/network): from the address they typed to one instance. Routing is everything after that: which server they play on, where they go after a kick, who may join at all.
@@ -41,6 +41,30 @@ When the registry knows why no [managed instance](/games/write/instances) takes 
 | Its host is gone (`HostLost`) | "The server of `my-network` lost its host. Try again in a minute." |
 | Its host has not accepted the Minecraft EULA (`EulaNotAccepted`) | "The server of `my-network` cannot start: its host has not accepted the Minecraft EULA." |
 
+## Planned: the entry as a selector
+
+One fixed label is a choice Minekube made for every network, and a network should make it. What it decides is narrow: only which instance takes a player's first connection when they type the network's address. Everything after that is already the network's own code.
+
+The plan replaces the fixed label with **routes**: each hostname of the network leads to a selector, and the entry is the route of the bare address.
+
+```ts title="vite.config.ts"
+minekube({
+  network: {
+    routes: {
+      "": "role=proxy,region=eu", // my-network.g.minekube.net
+      arena: "game=arena",        // arena.my-network.g.minekube.net
+    },
+  },
+});
+```
+
+- **Any selector can be the entry,** with as many labels as it needs, such as `role=proxy,region=eu` or `stage=lobby`.
+- **Without routes, nothing changes:** the entry stays `minekube.com/entry=true`.
+- **Routes belong to the network,** not to each game: they go in the project with the network's proxy bundles, or are set with `mk`. The [hostnames of a target](/deployments/hostnames) are routes a project claims; the Minekube API refuses one that another project holds.
+- **The relay caches the routes** as it caches the entry instances today.
+
+`vite.config.ts` already takes `network.routes`. Until routes are built, `mk deploy` stops with `not yet supported` for a project that has them, instead of ignoring them.
+
 ## Behind the entry
 
 What happens after the entry instance depends on the network's shape.
@@ -79,7 +103,9 @@ Wherever a network does not know where a player should go, such as a join, a ser
 | `Route.Hold` | Hold the player until something happens, with a time limit and a next answer. |
 | `Route.Kick(message)` | Disconnect the player, with a message. |
 
-The network's answers are planned to come from a routing bundle, Effect code that runs on Cloudflare. Because the answers are data, the relay can cache them, a proxy can keep the last ones for when it cannot reach the network's code, and no separate rule language is needed. A waiting room in the relay, which holds a player while no entry instance is ready, is planned with it. Today, entry needs an online entry instance.
+This is where a network writes its players' lifecycle in Effect: join, a server that went away, a kick, the way back after it. With it, queues, parties and the way back after a kick work without Velocity too.
+
+The network's answers are planned to come from a routing bundle, Effect code that runs on Cloudflare. Because the answers are data, the relay can cache them, a proxy can keep the last ones for when it cannot reach the network's code, and no separate rule language is needed. The relay runs no code of its own: it asks, caches, and falls back to the static routes when the routing bundle cannot be reached, so entry stays fast and keeps working. A waiting room in the relay, which holds a player while no entry instance is ready, is planned with it. Today, entry needs an online entry instance.
 
 ## Related
 

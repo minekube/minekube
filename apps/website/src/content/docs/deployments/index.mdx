@@ -23,7 +23,7 @@ The model follows [Cloudflare Workers versions and deployments](https://develope
 | A version key keeps a user on one version. | A server runs exactly one version per bundle, so all players on a server see the same game. |
 | `wrangler deploy`, `wrangler rollback` | `mk deploy`, `mk rollback` |
 
-A server runs the bundles of every deployment whose selector matches its labels. Where two deployments have a bundle of the same name, the newer one wins. Each server takes the bundles for its own platform: a Paper server the game, a Velocity proxy the proxy bundle.
+A server runs the bundles of every deployment whose selector matches its labels. Where two deployments have a bundle of the same name, the newer one wins. A target can deploy all of a project's bundles or only those it names, so one project can put its lobby on some servers and its arena on others. Each server takes the bundles for its own platform: a Paper server the game, a Velocity proxy the proxy bundle.
 
 ## Who decides what
 
@@ -45,6 +45,7 @@ Every command talks to the Minekube API: Minekube's, `https://api.minekube.com`,
 - <a id="let-servers-in"></a><a id="your-dev-server"></a><a id="with-an-invite"></a><a id="with-a-trust-rule"></a>**Let servers in** with an invite, a trust rule, or your dev server: [Let servers in](/networks/let-servers-in), in Connect.
 - <a id="configure"></a>**Name your bundles and targets** in `vite.config.ts`: [Vite plugin and configuration](/games/configuration/vite-plugin).
 - <a id="deploy"></a>**Deploy a version** to the servers a target's selector picks: [Deploy a version](/deployments/deploy).
+- <a id="different-servers"></a>**Run different games on different servers**, every bundle everywhere or each on its own servers: [Run different games on different servers](/deployments/different-servers).
 - <a id="roll-back-and-undeploy"></a>**Roll back and undeploy**: [Roll back and undeploy](/deployments/rollback).
 - <a id="how-a-server-gets-its-bundles"></a>**How a server gets its bundles**: [How servers get their bundles](/deployments/bundle-delivery).
 - <a id="what-comes-next"></a>**What comes next**: the planned pages below.

@@ -1,7 +1,7 @@
 ---
 title: Labels and selectors
 type: concept
-description: How a Minekube network picks its servers - labels on every instance, Kubernetes-style label selectors in text and Schema form, system labels, how Velocity finds its backends by selector, and mk instances list and mk claim.
+description: How a Minekube network picks its servers - labels you name freely on every instance, Kubernetes label selectors in text and Schema form, system labels, the servers a deploy target picks, how Velocity finds its backends by selector, and mk instances list and mk claim.
 ---
 
 import RouteScene from '../../../components/scenes/RouteScene.astro'
@@ -23,9 +23,17 @@ An instance is a running server or proxy with the Minekube plugin and its connec
 - **Labels give no rights.** Only an instance whose key belongs to the network is part of it.
 - The instance's **status** (online, players, free slots) is not a label. Selectors pick by labels, and the status decides among the matches.
 
+### Name labels as you like
+
+No label key is special to Minekube except those under `minekube.com/`. `server=lobby`, `game=arena` and `stage=lobby` are names someone chose; `server` is a label like any other, and a network that says `game` or `mode` or `map` uses those. There is no server name as a concept of its own, and no shorthand that favors one key: you always write the selector, such as `game=arena,mode=solo`.
+
+- **Labels say what an instance is.** The status says how it is doing. "Exactly this instance" is its id, not a label.
+- **The same labels serve everything.** `mk deploy` picks the servers a version goes to by them, Velocity picks its backends by them, and `mk instances list -l` filters by them.
+- **Typed label keys are planned:** a project describing its keys and values once as a Schema, so `gmae=arena` is an error in the editor and in `mk`.
+
 ## Selectors
 
-A selector is a Kubernetes [`LabelSelector`](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/#label-selectors): `matchLabels` and `matchExpressions` with the operators `In`, `NotIn`, `Exists` and `DoesNotExist`. The same selector has a text form, as in `kubectl -l`:
+A selector is a Kubernetes [`LabelSelector`](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/#label-selectors): `matchLabels` and `matchExpressions` with the operators `In`, `NotIn`, `Exists` and `DoesNotExist`. It is named and works exactly as in Kubernetes, so what you know from `kubectl` and Kubernetes applies here. The same selector has a text form, as in `kubectl -l`:
 
 | Text | Means | Becomes |
 | --- | --- | --- |
@@ -57,6 +65,27 @@ const lobbies = Effect.gen(function* () {
 ```
 
 `parse` fails with `InvalidSelector` and a message such as `a requirement is missing after the last ","`. `format` turns a selector back into its text form.
+
+## Selectors for deployments
+
+A deploy target names a selector, and every server whose labels match runs the target's version. `"*"` is every server of the network; a target has to write it out, so a forgotten selector never reaches every server.
+
+```ts title="vite.config.ts"
+targets: {
+  arena: {
+    network: "my-network",
+    selector: "game=arena",
+    bundles: ["arena"],
+  },
+  canary: {
+    network: "my-network",
+    selector: "game=arena,channel=canary",
+    bundles: ["arena"],
+  },
+},
+```
+
+`mk deploy --selector` takes the same text for one run. See [Run different games on different servers](/deployments/different-servers).
 
 ## How Velocity finds its servers
 

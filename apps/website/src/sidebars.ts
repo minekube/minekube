@@ -278,6 +278,7 @@ const deployments = [
     label: 'How-to guides',
     items: [
       {label: 'Deploy a version', link: '/deployments/deploy'},
+      {label: 'Run different games on different servers', link: '/deployments/different-servers'},
       {label: 'Roll back and undeploy', link: '/deployments/rollback'},
     ],
   },
