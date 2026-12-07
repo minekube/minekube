@@ -14,15 +14,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } fr
 import { HttpApiClient } from "effect/http-api";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
-import { localApi, managerClient, membersOf } from "./minekube-api.ts";
-
-/** A port nothing listens on now, for the test's own api. */
-const freePort = Effect.sync(() => {
-  const listener = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data: () => undefined } });
-  const { port } = listener;
-  listener.stop(true);
-  return port;
-});
+import { managerClient, membersOf, throwawayApi } from "./minekube-api.ts";
 
 const hex = (bytes: Uint8Array) => Array.join(Array.map(Array.fromIterable(bytes), (byte) => String.padStart(byte.toString(16), 2, "0")), "");
 
@@ -126,10 +118,9 @@ const setup = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const home = yield* fs.makeTempDirectoryScoped();
-  const port = yield* freePort;
   // mk is the local API's admin, with a key of its own in this home.
   const asMk = Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({ MINEKUBE_HOME: home })));
-  const api = yield* asMk(localApi(path.join(home, "api.log"), port));
+  const api = yield* asMk(throwawayApi(path.join(home, "api.log")));
   const admin = yield* asMk(managerClient(api));
   const http = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
   const keysOf = (network: string) =>

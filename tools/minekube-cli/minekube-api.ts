@@ -1,12 +1,12 @@
 import * as LabelSelector from "@minekube/network/LabelSelector";
-import { Operators, TrustRule } from "@minekube/network/Registry";
+import { issuerOf, OpenIdConfiguration, Operators, TrustRule } from "@minekube/network/Registry";
 import { defaults, devAddresses, apiStage } from "@minekube/vite/DevSlot";
 import { BadRequest, Forbidden, NotFound, MinekubeApi, TooManyRequests, Unauthorized } from "@minekube/network/MinekubeApi";
 import { Conflict, type InstanceList, NoHost, Occupied, OverQuota, Unsupported } from "@minekube/network/Instances";
 import type { Instance } from "@minekube/network/Registry";
-import { Array, Config, Console, DateTime, Effect, FileSystem, Option, Path, Record, Redacted, Schedule, Schema, Stream, String } from "effect";
+import { Array, Config, Console, DateTime, Effect, Exit, FileSystem, Option, Path, Record, Redacted, Schedule, Schema, Scope, Stream, String } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import { Base64Url, Hex } from "effect/encoding";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -213,24 +213,34 @@ export const spawnLogged = Effect.fn("spawnLogged")(function* (name: string, com
   yield* Effect.forkScoped(handle.exitCode.pipe(Effect.tap((code) => Console.error(`${name} exited with code ${code}; see ${log}`))));
 });
 
-const reachable = (api: string) =>
-  Effect.flatMap(HttpClient.HttpClient, (client) => client.get(`${api}/v1/peers`)).pipe(
-    Effect.timeout("2 seconds"),
-    Effect.as(true),
-    Effect.orElseSucceed(() => false),
-  );
+/** What answers at a local API's URL: the Minekube API, something else that took its port, or nothing yet. */
+type Listener = "Api" | "Other" | "None";
 
 /**
- * The local API: the one already listening on `port` (this dev slot's by default), or one started here in
- * workerd (`bun run dev` in `apps/api`), until the scope closes. Its output goes to `log`.
+ * What answers at `api`. The Minekube API serves every network's discovery document, which names the issuer at the
+ * origin it was reached at; any other answer is another server's, as a process that took the port before the API
+ * could bind it. A port another server holds is never the API's, however it answers.
  */
-export const localApi = Effect.fn("localApi")(function* (log: string, port?: number) {
-  const listen = port ?? (yield* devAddresses).api;
-  const url = `http://localhost:${listen}`;
-  if (yield* reachable(url)) {
-    yield* Console.log(`Using the API at ${url}`);
-    return url;
+const listenerAt = (api: string): Effect.Effect<Listener, never, HttpClient.HttpClient> =>
+  Effect.gen(function* () {
+    const client = yield* HttpClient.HttpClient;
+    const response = yield* client.get(`${api}/n/mk/.well-known/openid-configuration`).pipe(Effect.timeout("2 seconds"), Effect.option);
+    if (Option.isNone(response)) return "None";
+    if (response.value.status !== 200) return "Other";
+    const discovery = yield* HttpClientResponse.schemaBodyJson(OpenIdConfiguration)(response.value).pipe(Effect.option);
+    return Option.exists(discovery, ({ issuer }) => issuer === issuerOf(new URL(api).origin, "mk")) ? "Api" : "Other";
+  });
+
+/** Another server answers where a local API should: it holds the port. */
+export class PortTaken extends Schema.TaggedError<PortTaken, { readonly brand: unique symbol }>()("PortTaken", { url: Schema.String }) {
+  override get message() {
+    return `Something other than the Minekube API answers on ${this.url}: stop it, or run the API on another port`;
   }
+}
+
+/** Starts the API in workerd on `port` until the scope closes, its output in `log`; returns once it answers there. */
+const startApi = Effect.fn("startApi")(function* (log: string, port: number) {
+  const url = `http://localhost:${port}`;
   const path = yield* Path.Path;
   const root = yield* checkout("The local API");
   yield* Console.log(`Starting the API in workerd on ${url}; log in ${log}`);
@@ -239,12 +249,12 @@ export const localApi = Effect.fn("localApi")(function* (log: string, port?: num
   const env = {
     DO_NOT_TRACK: "1",
     MINEKUBE_OPERATORS: yield* Schema.encodeEffect(Schema.fromJsonString(Operators))(operators),
-    MINEKUBE_API_PORT: `${listen}`,
+    MINEKUBE_API_PORT: `${port}`,
   };
   // Alchemy keeps its state in .alchemy where it runs: a dev slot's api in apps/api, under the slot's
   // stage; one on a port of no slot (a test's) in a directory of its own, removed when it stops.
   const app = path.join(root, "apps/api");
-  const stage = apiStage(listen);
+  const stage = apiStage(port);
   const cwd = Option.isSome(stage) ? app : yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({ prefix: "minekube-api-" });
   const alchemy = ChildProcess.make(
     path.join(app, "node_modules/.bin/alchemy"),
@@ -252,12 +262,52 @@ export const localApi = Effect.fn("localApi")(function* (log: string, port?: num
     { cwd, env, extendEnv: true },
   );
   yield* spawnLogged("api", alchemy, log);
-  yield* reachable(url).pipe(
-    Effect.filterOrFail((up) => up, () => ApiRefused.make({ status: 0, reason: "not up yet" })),
-    Effect.retry(Schedule.spaced("500 millis").pipe(Schedule.upTo({ duration: "60 seconds" }))),
-    Effect.mapError(() => ApiRefused.make({ status: 0, reason: `not reachable after 60 s, see ${log}` })),
+  // Until the API answers, or another server does: one that took the port first, which the API then cannot bind.
+  const up = Effect.gen(function* () {
+    const listener = yield* listenerAt(url);
+    if (listener === "Other") return yield* PortTaken.make({ url });
+    return listener === "Api";
+  });
+  const answered = yield* up.pipe(
+    Effect.repeat({ until: (answers) => answers, schedule: Schedule.spaced("500 millis").pipe(Schedule.upTo({ duration: "60 seconds" })) }),
   );
+  if (!answered) return yield* ApiRefused.make({ status: 0, reason: `not reachable after 60 s, see ${log}` });
   return url;
+});
+
+/**
+ * The local API: the one already listening on `port` (this dev slot's by default), or one started here in
+ * workerd (`bun run dev` in `apps/api`), until the scope closes. Its output goes to `log`.
+ */
+export const localApi = Effect.fn("localApi")(function* (log: string, port?: number) {
+  const listen = port ?? (yield* devAddresses).api;
+  const url = `http://localhost:${listen}`;
+  const listener = yield* listenerAt(url);
+  if (listener === "Other") return yield* PortTaken.make({ url });
+  if (listener === "Api") {
+    yield* Console.log(`Using the API at ${url}`);
+    return url;
+  }
+  return yield* startApi(log, listen);
+});
+
+/**
+ * A local API of its own on a port of no slot, so with a throwaway state, until the scope closes: one per test. The
+ * port is free when picked, but another process may bind it before the API does, as anything asking the system for
+ * a free port at that moment may get the same one; then the API starts on another.
+ */
+export const throwawayApi = Effect.fn("throwawayApi")(function* (log: string) {
+  const outer = yield* Effect.scope;
+  const attempt = Effect.gen(function* () {
+    const scope = yield* Scope.fork(outer);
+    const port = yield* Effect.sync(() => {
+      const probe = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data: () => undefined } });
+      probe.stop(true);
+      return probe.port;
+    });
+    return yield* startApi(log, port).pipe(Scope.provide(scope), Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))));
+  });
+  return yield* attempt.pipe(Effect.retry({ while: (error) => error._tag === "PortTaken", times: 4 }));
 });
 
 export const apiCommand = Command.make("api", {

@@ -13,7 +13,7 @@ import { FetchHttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { InstanceRecord } from "@minekube/network/Instances";
 import { deleteTarget } from "./instances.ts";
-import { localApi, managerClient, membersOf } from "./minekube-api.ts";
+import { managerClient, membersOf, throwawayApi } from "./minekube-api.ts";
 
 const cli = `${import.meta.dir}/cli.ts`;
 
@@ -38,14 +38,6 @@ export default defineConfig({
   ],
 });
 `;
-
-/** A port nothing listens on now, for the test's own api. */
-const freePort = Effect.sync(() => {
-  const listener = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data: () => undefined } });
-  const { port } = listener;
-  listener.stop(true);
-  return port;
-});
 
 /** `mk` as a developer runs it in `project`: its output, both streams, and its exit code. */
 const mkIn = (project: string, env: Record<string, string>) => (...args: ReadonlyArray<string>) =>
@@ -83,9 +75,8 @@ const run = <E>(effect: (context: Context) => Effect.Effect<void, E, BunServices
     yield* fs.writeFileString(path.join(project, "vite.config.ts"), configOf(network));
     yield* fs.writeFileString(path.join(project, "network.ts"), "export default { says: \"one\" };\n");
     yield* fs.writeFileString(path.join(project, "bot.ts"), "export default { bot: true };\n");
-    const port = yield* freePort;
     const { api, client } = yield* Effect.gen(function* () {
-      const api = yield* localApi(path.join(home, "api.log"), port);
+      const api = yield* throwawayApi(path.join(home, "api.log"));
       return { api, client: yield* managerClient(api) };
     }).pipe(
       Effect.provide([

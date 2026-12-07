@@ -11,18 +11,10 @@ import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { createRemoteJWKSet, decodeProtectedHeader, jwtVerify } from "jose";
 import { checkout } from "./installation.ts";
-import { instanceId, localApi, managerClient } from "./minekube-api.ts";
+import { instanceId, managerClient, throwawayApi } from "./minekube-api.ts";
 
 const network = "tokens";
 const audience = "https://friends.example";
-
-/** A port nothing listens on now, for the test's own api. */
-const freePort = Effect.sync(() => {
-  const listener = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data: () => undefined } });
-  const { port } = listener;
-  listener.stop(true);
-  return port;
-});
 
 const Discovery = Schema.Struct({ issuer: Schema.String, jwks_uri: Schema.String });
 const KeySet = Schema.Struct({ keys: Schema.Array(Schema.Struct({ kid: Schema.String })) });
@@ -47,10 +39,9 @@ describe("instance tokens", () => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const home = yield* fs.makeTempDirectoryScoped();
-      const port = yield* freePort;
       // mk is the local API's admin, with a key of its own in this home.
       const asMk = Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({ MINEKUBE_HOME: home })));
-      const api = yield* asMk(localApi(path.join(home, "api.log"), port));
+      const api = yield* asMk(throwawayApi(path.join(home, "api.log")));
 
       // A connector that joins with an invite giving it a label, as `mk network invite --labels game=parkour` makes one.
       const plugin = path.join(home, "plugin");
