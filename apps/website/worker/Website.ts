@@ -36,6 +36,8 @@ export const redirects: ReadonlyMap<string, Redirect> = new Map<string, Redirect
   ["/.well-known/llms-full.txt", moved("/llms-full.txt")],
   ["/sitemap.xml", moved("/sitemap-index.xml")],
   ["/plans.md", moved("/plans")],
+  // the downloads page is its buttons and has no Markdown of its own
+  ["/guide/downloads.md", moved("/connect/downloads")],
   ["/credits", moved("/blog/minekube-and-akua")],
   ["/credits.md", moved("/blog/minekube-and-akua")],
   ["/guide/changelog", moved("/changelog/")],

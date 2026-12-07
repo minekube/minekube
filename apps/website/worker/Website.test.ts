@@ -132,7 +132,7 @@ describe("redirects", () => {
         ["/guide/", 301, "/connect/overview"],
         ["/guide/index.html", 301, "/connect/overview"],
         ["/guide/quick-start", 301, "/connect/quick-start"],
-        ["/guide/downloads.md", 301, "/connect/downloads.md"],
+        ["/guide/downloads.md", 301, "/connect/downloads"],
         ["/guide/connectors/plugin.html", 301, "/connect/connectors/plugin"],
         ["/guide/connectors/", 301, "/connect/connectors/"],
         // a path under /guide/ that was never a page there lands on Connect's docs overview, not a 404
