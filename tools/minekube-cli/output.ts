@@ -3,9 +3,9 @@
  * to the window; a pipe or CI gets plain text; a coding agent gets plain text with every detail, never a prompt. The
  * help (`help.ts`), the errors (`cli.ts`) and the commands' own output all read the `Output` service.
  */
-import { Array, Config, Context, Effect, Layer, Option, Stdio, String, Terminal } from "effect";
+import { Array, Config, Console, Context, Effect, Layer, Option, Schema, Stdio, String, Terminal } from "effect";
 import { identity } from "effect/Function";
-import { CliOutput, TerminalCapabilities } from "effect/cli";
+import { CliOutput, Flag, TerminalCapabilities } from "effect/cli";
 
 /** A person (at a terminal, or reading a pipe or a CI log), or a coding agent. */
 export type Audience = "human" | "agent";
@@ -221,3 +221,10 @@ export const table = (options: {
     return [index === 0 && options.header !== undefined && options.styles !== undefined ? options.styles.dim(line) : line];
   });
 };
+
+/** `--json` of the commands that list or show: what the API answered, as JSON on one line, for scripts and agents. */
+export const jsonFlag = Flag.Boolean("json").pipe(Flag.withDefault(false), Flag.withDescription("Print it as JSON, as the API answers it."));
+
+/** `value` as JSON on one line, by `schema`. */
+export const printJson = <S extends Schema.Top>(schema: S) => (value: S["Type"]) =>
+  Effect.flatMap(Schema.encodeEffect(Schema.fromJsonString(schema))(value), Console.log);

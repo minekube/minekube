@@ -43,7 +43,7 @@ export default defineConfig({
 const mkIn = (project: string, env: Record<string, string>) => (...args: ReadonlyArray<string>) =>
   Effect.scoped(Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const handle = yield* spawner.spawn(ChildProcess.make(process.execPath, [cli, ...args], { cwd: project, env, extendEnv: true, stdin: "ignore" }));
+    const handle = yield* spawner.spawn(ChildProcess.make(process.execPath, [cli, ...args], { cwd: project, env: { ...env, MK_OUTPUT: "human" }, extendEnv: true, stdin: "ignore" }));
     const output = yield* Stream.mkString(Stream.decodeText(handle.all));
     const code: number = yield* handle.exitCode;
     return { code, output };

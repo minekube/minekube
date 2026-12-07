@@ -4,7 +4,7 @@
  * Minekube API through the same `Instances` service bundles use (`@minekube/network/InstancesClient`); its flags and
  * their checks come from the API's own schemas.
  */
-import { Change, Desired, EnsureRequest, Grant, instanceCeiling, type InstanceList, InstancePlatform, InstanceRecord, type Managed, Spec, Wake } from "@minekube/network/Instances";
+import { Change, Desired, EnsureRequest, Grant, GrantedHost, instanceCeiling, InstanceList as InstanceListSchema, type InstanceList, InstancePlatform, InstanceRecord, type Managed, Spec, Wake } from "@minekube/network/Instances";
 import { bearer, Instances, layer as instancesLayer } from "@minekube/network/InstancesClient";
 import type { Config } from "@minekube/vite/Config";
 import * as Fixed from "@minekube/vite/Fixed";
@@ -13,6 +13,7 @@ import { Argument, Command, Flag } from "effect/cli";
 import { unreachable } from "./apis.ts";
 import { apiFlag, asOwner, labelsOf, managerClient, managerToken, networkFlag, refused, selectorOf, whichToken } from "./minekube-api.ts";
 import { docsUrl } from "./help.ts";
+import { jsonFlag, printJson } from "./output.ts";
 
 /** None of a flag one may repeat: one given no times is no required flag. */
 const noValues: ReadonlyArray<string> = [];
@@ -205,12 +206,14 @@ const listInstances = Command.make("list", {
     Flag.withDefault(false),
     Flag.withDescription("List them again on every change of what the list shows, until Ctrl-C, as kubectl's -w."),
   ),
+  json: jsonFlag,
   api: apiFlag,
-}, ({ network, selector, watch, api }) =>
+}, ({ network, selector, watch, json, api }) =>
   Effect.gen(function* () {
     const query = yield* selectorOf(selector);
     const picked = "selector" in query ? query.selector : undefined;
-    const show = (list: InstanceList) => Console.log(table(list, network, selector));
+    // With --json and --watch, one list per line.
+    const show = (list: InstanceList) => (json ? printJson(InstanceListSchema)(list) : Console.log(table(list, network, selector)));
     yield* withInstances(api, network, using((instances) =>
       watch
         ? Stream.runForEach(instances.watch(picked === undefined ? {} : { selector: picked }), show)
@@ -413,10 +416,11 @@ const hostArgument = Argument.String("host").pipe(Argument.withDescription("The 
 const limits = (grant: Grant) =>
   `at most ${grant.maxInstances ?? instanceCeiling} instances, ${grant.maxRunning} running at once, ${grant.maxMemoryMiB} MiB of memory, ${grant.maxVolumeMiB} MiB of volumes`;
 
-const listHosts = Command.make("list", { network: networkFlag, api: apiFlag }, ({ network, api }) =>
+const listHosts = Command.make("list", { network: networkFlag, json: jsonFlag, api: apiFlag }, ({ network, json, api }) =>
   Effect.gen(function* () {
     const client = yield* managerClient(api);
     const hosts = yield* refused(client.grant.hosts({ params: { network } }));
+    if (json) return yield* printJson(Schema.Array(GrantedHost))(hosts);
     if (hosts.length === 0) return yield* Console.log(`No host runs ${network}'s instances: mk hosts grant --network ${network} <host> ... grants one`);
     for (const { host, grant, connected } of hosts) yield* Console.log(`${host}  ${connected ? "connected" : "not connected"}  ${limits(grant)}`);
   })

@@ -5,7 +5,7 @@
  * `vite.config.ts` and upload exactly what its build left in `dist/`, each bundle checked against `minekube.json`.
  */
 import * as LabelSelector from "@minekube/network/LabelSelector";
-import { type Assignment, type Bundle, type BundleSource, type Revision, type Revisions, platformLabel, runningVersion, runsVersion, versionLabel } from "@minekube/network/Registry";
+import { type Assignment, type Bundle, type BundleSource, type Revision, type Revisions, Revisions as RevisionsSchema, platformLabel, runningVersion, runsVersion, versionLabel } from "@minekube/network/Registry";
 import {
   type Config,
   deployable,
@@ -24,6 +24,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Project from "./project.ts";
 import { ensureFixed, replaceInstancesFlag } from "./instances.ts";
 import { asOwner, localTime, managerClient, membersOf, refused } from "./minekube-api.ts";
+import { jsonFlag, printJson } from "./output.ts";
 
 class NoVersion extends Schema.TaggedError<NoVersion, { readonly brand: unique symbol }>()("NoVersion", { reason: Schema.String }) {
   override get message() {
@@ -324,10 +325,14 @@ const fullFlag = Flag.Boolean("full").pipe(
   Flag.withDescription("Shows each version's whole id rather than its first 12 characters, for a version that shares them with another."),
 );
 
-const listVersions = Command.make("list", { target: targetFlag, root: rootFlag, api: apiFlag, full: fullFlag }, ({ target, root, api, full }) =>
+/** `--json` of versions list and deployments list: each network's versions and deployments, as the API answers them. */
+const ListedJson = Schema.Record(Schema.String, RevisionsSchema);
+
+const listVersions = Command.make("list", { target: targetFlag, root: rootFlag, api: apiFlag, full: fullFlag, json: jsonFlag }, ({ target, root, api, full, json }) =>
   Effect.gen(function* () {
     const id = full ? (revision: Revision) => revision.id : (revision: Revision) => short(revision.id);
     const { listed } = yield* listing(root, target, api);
+    if (json) return yield* printJson(ListedJson)(Record.fromEntries(listed));
     for (const [network, { assignments, revisions }] of listed) {
       if (revisions.length === 0) {
         yield* Console.log(`${network} has no versions yet: mk deploy uploads one`);
@@ -374,9 +379,10 @@ export const versionsCommand = Command.make("versions").pipe(
   Command.withSubcommands([upload, listVersions, deployVersion]),
 );
 
-const listDeployments = Command.make("list", { target: targetFlag, root: rootFlag, api: apiFlag }, ({ target, root, api }) =>
+const listDeployments = Command.make("list", { target: targetFlag, root: rootFlag, api: apiFlag, json: jsonFlag }, ({ target, root, api, json }) =>
   Effect.gen(function* () {
     const { targets, listed } = yield* listing(root, target, api);
+    if (json) return yield* printJson(ListedJson)(Record.fromEntries(listed));
     for (const [network, { assignments }] of listed) {
       if (assignments.length === 0) {
         yield* Console.log(`${network} runs nothing: mk deploy deploys a version`);

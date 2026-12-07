@@ -264,6 +264,7 @@ Run it as the owner of the network (mk login), or as an admin with MINEKUBE_API_
 | `--root <dir>` | The project: the directory with its vite.config.ts. Default: `.`. |
 | `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in vite.config.ts, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 | `--full` | Shows each version's whole id rather than its first 12 characters, for a version that shares them with another. |
+| `--json` | Print it as JSON, as the API answers it. |
 
 ### `mk versions deploy`
 
@@ -307,6 +308,7 @@ List what runs where in the targets' networks: each selector and the version it 
 | `-t, --target <target>` | The target in vite.config.ts; not needed when there is only one. |
 | `--root <dir>` | The project: the directory with its vite.config.ts. Default: `.`. |
 | `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in vite.config.ts, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
+| `--json` | Print it as JSON, as the API answers it. |
 
 ## `mk rollback`
 
@@ -392,6 +394,7 @@ List the networks your account owns.
 
 | Flag | Does |
 | --- | --- |
+| `--json` | Print it as JSON, as the API answers it. |
 | `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in the vite.config.ts of this directory, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ### `mk network invite`
@@ -439,6 +442,7 @@ List a network's instances: managed ones by name with their phase, servers that 
 | `--network <name>` | The network's name: players join it at &lt;network&gt;.&lt;domain&gt;, as &lt;network&gt;.g.minekube.net. Required. |
 | `-l, --selector <selector>` | A label selector, as kubectl's -l: stage=lobby,region in (eu,us). |
 | `-w, --watch` | List them again on every change of what the list shows, until Ctrl-C, as kubectl's -w. |
+| `--json` | Print it as JSON, as the API answers it. |
 | `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in the vite.config.ts of this directory, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ```sh
@@ -625,6 +629,7 @@ List the hosts a network granted, whether each is connected, and their limits. A
 | Flag | Does |
 | --- | --- |
 | `--network <name>` | The network's name: players join it at &lt;network&gt;.&lt;domain&gt;, as &lt;network&gt;.g.minekube.net. Required. |
+| `--json` | Print it as JSON, as the API answers it. |
 | `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in the vite.config.ts of this directory, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ### `mk hosts grant`
@@ -710,6 +715,7 @@ List the token issuers a network trusts, with the subjects and labels of each ru
 | Flag | Does |
 | --- | --- |
 | `--network <name>` | The network's name: players join it at &lt;network&gt;.&lt;domain&gt;, as &lt;network&gt;.g.minekube.net. Required. |
+| `--json` | Print it as JSON, as the API answers it. |
 | `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in the vite.config.ts of this directory, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ### `mk trust remove`
@@ -797,6 +803,7 @@ Show the Minecraft account mk is logged in as at the API.
 
 | Flag | Does |
 | --- | --- |
+| `--json` | Print it as JSON, as the API answers it. |
 | `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in the vite.config.ts of this directory, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ## `mk server`

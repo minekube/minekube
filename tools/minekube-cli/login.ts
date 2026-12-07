@@ -2,7 +2,11 @@ import { Console, DateTime, Effect, Option, Schema } from "effect";
 import { Command, Flag, Prompt } from "effect/cli";
 import { accountApi, client, readSessions, save } from "./account.ts";
 import { refused, apiFlag } from "./minekube-api.ts";
-import { Output } from "./output.ts";
+import { jsonFlag, Output, printJson } from "./output.ts";
+import { Player } from "@minekube/network/Registry";
+
+/** `mk whoami --json`: the account, and the API it is logged in at. */
+const WhoAmI = Schema.Struct({ ...Player.fields, api: Schema.String });
 import { afterLogin } from "./start.ts";
 
 // Accounts (docs/network.md, "Konten"): `mk login` redeems a one-time code a Minekube login server gave the
@@ -80,9 +84,10 @@ export const logoutCommand = Command.make("logout", { api: apiFlag }, ({ api }) 
   Command.withDescription("End this machine's session at the API and forget it here."),
 );
 
-export const whoamiCommand = Command.make("whoami", { api: apiFlag }, ({ api }) =>
+export const whoamiCommand = Command.make("whoami", { json: jsonFlag, api: apiFlag }, ({ json, api }) =>
   Effect.gen(function* () {
     const me = yield* refused(Effect.flatMap(accountApi(api), (client) => client.account.me()));
+    if (json) return yield* printJson(WhoAmI)({ ...me, api });
     yield* Console.log(`${me.name} (${me.id}) at ${api}`);
   })
 ).pipe(

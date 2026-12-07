@@ -1,5 +1,5 @@
 import * as LabelSelector from "@minekube/network/LabelSelector";
-import { issuerOf, OpenIdConfiguration, Operators, TrustRule } from "@minekube/network/Registry";
+import { issuerOf, OpenIdConfiguration, Operators, TrustRule, TrustRules } from "@minekube/network/Registry";
 import { apiSlot, defaults, devAddresses, directoriesOf } from "@minekube/vite/DevSlot";
 import { BadRequest, Forbidden, NotFound, MinekubeApi, TooManyRequests, Unauthorized } from "@minekube/network/MinekubeApi";
 import { Conflict, type InstanceList, NoHost, Occupied, OverQuota, Unsupported } from "@minekube/network/Instances";
@@ -45,6 +45,7 @@ class ApiRefused extends Schema.TaggedError<ApiRefused, { readonly brand: unique
 
 import { apiFlag } from "./apis.ts";
 import { addressOf, afterNetworkCreate, networkDomain, printNext } from "./next.ts";
+import { jsonFlag, printJson } from "./output.ts";
 
 export { apiFlag };
 
@@ -159,9 +160,10 @@ const addTrust = Command.make("add", {
   Command.withDescription("Let servers join a network with a token their environment gives them (a cluster's service account, a CI job), instead of a claim code."),
 );
 
-const listTrust = Command.make("list", { network: networkFlag, api: apiFlag }, ({ network, api }) =>
+const listTrust = Command.make("list", { network: networkFlag, json: jsonFlag, api: apiFlag }, ({ network, json, api }) =>
   Effect.gen(function* () {
     const rules = yield* refused(Effect.flatMap(managerClient(api), (client) => client.admin.rules({ query: { network } })));
+    if (json) return yield* printJson(TrustRules)(rules);
     if (rules.length === 0) return yield* Console.log(`${network} trusts no token issuer`);
     for (const rule of rules) {
       const keys = rule.jwks === undefined ? "keys by discovery" : `${rule.jwks.keys.length === 1 ? "1 key" : `${rule.jwks.keys.length} keys`} given`;
@@ -387,9 +389,10 @@ const createNetwork = Command.make("create", {
   Command.withDescription("Create a network your account owns (mk login first). The name must be free."),
 );
 
-const listNetworks = Command.make("list", { api: apiFlag }, ({ api }) =>
+const listNetworks = Command.make("list", { json: jsonFlag, api: apiFlag }, ({ json, api }) =>
   Effect.gen(function* () {
     const owned = yield* refused(Effect.flatMap(accountApi(api), (client) => client.account.networks()));
+    if (json) return yield* printJson(Schema.Array(Schema.String))(owned);
     yield* Console.log(owned.length === 0 ? "You own no network yet: mk network create <name>" : Array.join(owned, "\n"));
   })
 ).pipe(

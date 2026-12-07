@@ -134,7 +134,8 @@ const setup = Effect.gen(function* () {
   const mk = (...args: ReadonlyArray<string>) =>
     Effect.scoped(Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const env = { MINEKUBE_HOME: home, MINEKUBE_API: api };
+      // What a person sees, whoever runs the tests: an agent would get its own output.
+      const env = { MINEKUBE_HOME: home, MINEKUBE_API: api, MK_OUTPUT: "human" };
       const handle = yield* spawner.spawn(ChildProcess.make(process.execPath, [`${import.meta.dir}/cli.ts`, ...args], { env, extendEnv: true, stdin: "ignore" }));
       const output = yield* Stream.mkString(Stream.decodeText(handle.all));
       const code: number = yield* handle.exitCode;
