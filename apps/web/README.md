@@ -1,3 +1,3 @@
 # Games web tools
 
-Local Effect UI web app. [Minekube Website](https://github.com/minekube/website) remains the public entry point and dashboard for Connect. A Games surface can move there when it is ready.
+The Games web tools, an Effect UI app: `/blocks` and `/watch?client=<name>` (see [AGENTS.md](AGENTS.md)). The public site is minekube.com, [`apps/website`](../website).
