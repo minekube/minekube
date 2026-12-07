@@ -92,7 +92,7 @@ export interface FakeKubernetes {
   readonly setStatus: (path: string, status: JsonObject) => void;
   /** Removes `path`, as an admin might. */
   readonly drop: (path: string) => void;
-  /** The status a request to a path that starts with the key answers instead, once. */
+  /** The status a request whose path, or method and path (`POST /api/…`), starts with the key answers instead, once. */
   readonly failures: Map<string, number>;
   /** Requests whose method and path (`PUT /apis/…`) start with one of these are never answered, as on a dead connection. */
   readonly hang: Set<string>;
@@ -186,7 +186,7 @@ export const fakeKubernetes = Effect.acquireRelease(
       const { collection, name } = parse(url.pathname);
       log.push({ method: request.method, path: url.pathname, query: url.search, body });
       for (const [prefix, code] of failures) {
-        if (!String.startsWith(prefix)(url.pathname)) continue;
+        if (!String.startsWith(prefix)(url.pathname) && !String.startsWith(prefix)(`${request.method} ${url.pathname}`)) continue;
         failures.delete(prefix);
         return statusOf(code, "Injected", `injected for ${prefix}`);
       }
@@ -280,7 +280,11 @@ export const fakeKubernetes = Effect.acquireRelease(
       hostname: "127.0.0.1",
       fetch: (request) => {
         const target = `${request.method} ${new URL(request.url).pathname}`;
-        if (Array.some(Array.fromIterable(hang), (prefix) => String.startsWith(prefix)(target))) return Effect.runPromise(Effect.never);
+        if (Array.some(Array.fromIterable(hang), (prefix) => String.startsWith(prefix)(target))) {
+          const url = new URL(request.url);
+          log.push({ method: request.method, path: url.pathname, query: url.search, body: undefined });
+          return Effect.runPromise(Effect.never);
+        }
         return request.text().then((raw) => handle(request, raw === "" ? undefined : Option.getOrUndefined(decodeJson(raw))));
       },
     });

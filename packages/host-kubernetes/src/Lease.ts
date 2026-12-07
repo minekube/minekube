@@ -73,7 +73,10 @@ export const whileLeading = (options: LeaseOptions) => <A, E, R>(effect: Effect.
     // The lease as last seen, and when this process first saw it so, by its own clock.
     let seen: { readonly resourceVersion: string | undefined; readonly at: number } = { resourceVersion: undefined, at: 0 };
 
-    /** Takes the lease if it is free, expired or this process's own: its resourceVersion then. */
+    /**
+     * Takes the lease if it is free, expired or this process's own: its resourceVersion then, and the time before it
+     * was written, which the holder counts its half duration from.
+     */
     const tryAcquire = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
       const current = yield* read;
@@ -83,7 +86,7 @@ export const whileLeading = (options: LeaseOptions) => <A, E, R>(effect: Effect.
         const created = yield* kube.create(manifest(undefined, { ...ours, acquireTime: time, leaseTransitions: 0 }));
         if (!created) return Option.none();
         const made = yield* read;
-        return Option.flatMap(made, (value) => Option.fromUndefinedOr(value.metadata.resourceVersion));
+        return Option.map(Option.flatMap(made, (value) => Option.fromUndefinedOr(value.metadata.resourceVersion)), (resourceVersion) => ({ resourceVersion, at: now }));
       }
       const { metadata, spec } = current.value;
       if (metadata.resourceVersion !== seen.resourceVersion) seen = { resourceVersion: metadata.resourceVersion, at: now };
@@ -99,22 +102,24 @@ export const whileLeading = (options: LeaseOptions) => <A, E, R>(effect: Effect.
       const written = yield* kube.replace(taken).pipe(Effect.asSome, Effect.catchIf(conflict, () => Effect.succeedNone));
       if (Option.isNone(written)) return Option.none();
       const decoded = yield* Effect.option(decodeLease(written.value));
-      return Option.map(decoded, (value) => value.metadata.resourceVersion ?? "");
+      return Option.map(decoded, (value) => ({ resourceVersion: value.metadata.resourceVersion ?? "", at: now }));
     });
 
     let resourceVersion = "";
+    let renewed = 0;
     while (true) {
-      const attempt = yield* Effect.result(tryAcquire);
+      // Bounded as a renewal is: an answer that comes late leaves too little of the half duration to hold it by.
+      const attempt = yield* Effect.result(Effect.map(within(tryAcquire), Option.flatten));
       if (attempt._tag === "Failure") yield* Effect.logWarning(`The lease ${lease} could not be read: ${attempt.failure.message}`);
       else if (Option.isSome(attempt.success)) {
-        resourceVersion = attempt.success.value;
+        resourceVersion = attempt.success.value.resourceVersion;
+        renewed = attempt.success.value.at;
         break;
       }
       yield* Effect.sleep(retryEvery);
     }
     yield* Effect.logInfo(`Holding the lease ${lease} as ${options.identity}`);
 
-    let renewed = yield* Clock.currentTimeMillis;
     /**
      * Renews the lease until it is lost: by another holder, or by not renewing it for half its duration, which a
      * waiting replica only takes over after a whole one. Every request is bounded, so the check never waits on one.

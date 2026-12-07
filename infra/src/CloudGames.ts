@@ -4,6 +4,7 @@ import { HostConfig } from "@minekube/host-kubernetes/Config";
 import * as Images from "@minekube/host-kubernetes/Images";
 import * as Objects from "@minekube/host-kubernetes/Objects";
 import { Array, Effect, FileSystem, Hash, Path, Record, Schema } from "effect";
+import { Digest } from "effect/crypto";
 import { FetchHttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { kubeconfig } from "./Cluster.ts";
@@ -64,7 +65,9 @@ const bundle = Effect.gen(function* () {
  * - What the instances may reach is fenced here, not by the host: a CiliumClusterwideNetworkPolicy on its namespaces'
  *   labels lets them out to DNS, the internet and the relay's port on the nodes, and nobody in.
  * - Its servers run at a low PriorityClass that never preempts: they wait for room rather than take it from what the
- *   cluster runs besides, which preempts them when it needs theirs.
+ *   cluster runs besides, which preempts them when it needs theirs to be scheduled.
+ * - Pods and claims are made only in a namespace whose ResourceQuota holds it to the ceilings, and only the networks
+ *   it serves get a namespace.
  */
 export const CloudGames = Effect.fn(function* (options: {
   readonly stage: string;
@@ -97,9 +100,13 @@ export const CloudGames = Effect.fn(function* (options: {
     const minestom = yield* versionsOf("minestom-runtime");
     const resolve = yield* Images.resolver(0);
     const image = yield* resolve(runtime);
-    return { program, versions: { paper, minestom }, image };
-    // oxlint-disable-next-line effecttsgo/strict-effect-provide -- a deploy-time build and lookup on its own: its entry point, with the Bun services and the HTTP client it runs on.
-  }).pipe(Effect.provide([BunServices.layer, FetchHttpClient.layer]), Effect.orDie);
+    // The namespaces of the networks it serves, named as the host names them: the only ones it may make or change.
+    const digest = yield* Digest.Digest;
+    const networkNamespaces = yield* Effect.forEach(options.networks, (network) =>
+      Effect.map(digest.digestHex(Digest.sha256, new TextEncoder().encode(network)), (hash) => Objects.namespaceOf({ prefix, network, hash })), { concurrency: 1 });
+    return { program, versions: { paper, minestom }, image, networkNamespaces };
+    // oxlint-disable-next-line effecttsgo/strict-effect-provide -- a deploy-time build and lookup on its own: its entry point, with the Bun services, the HTTP client and the digests it runs on.
+  }).pipe(Effect.provide([BunServices.layer, FetchHttpClient.layer, Digest.layerWebCrypto]), Effect.orDie);
 
   const config = yield* encodeConfig({
     api: options.api,
@@ -212,8 +219,9 @@ export const CloudGames = Effect.fn(function* (options: {
     Array.join(Array.map(Record.toEntries(ceilings), ([key, ceiling]) => `('${key}' in ${map} && ${atMost(`${map}['${key}']`, ceiling)})`), " && ");
   const quotaCeilings = Objects.quotaOf(options.limits);
   const [containerLimits, claimLimits] = Objects.limitsOf({ limits: options.limits, cpu });
-  const containerCeilings = containerLimits?.max ?? {};
-  const claimCeilings = claimLimits?.max ?? {};
+  if (containerLimits?.max === undefined || claimLimits?.max === undefined) return yield* Effect.die("the LimitRange of a network names no ceilings");
+  const containerCeilings = containerLimits.max;
+  const claimCeilings = claimLimits.max;
   yield* Kubernetes.Manifest("CloudGamesHostPolicy", {
     cluster,
     manifest: {
@@ -233,9 +241,10 @@ export const CloudGames = Effect.fn(function* (options: {
         validations: [
           {
             expression: `request.resource.resource != 'namespaces' || ((request.operation == 'DELETE' || (${ownNamespace("object")} && ` +
+              `object.metadata.name in [${Array.join(Array.map(deployed.networkNamespaces, (name) => `'${name}'`), ", ")}] && ` +
               `${label("object", "pod-security.kubernetes.io/enforce", "restricted")} && ${label("object", "pod-security.kubernetes.io/enforce-version", "latest")})) && ` +
               `(request.operation == 'CREATE' || (${ownNamespace("oldObject")})))`,
-            message: `The Cloud Games host makes and changes only namespaces named ${prefix}* with its labels and Pod Security restricted at the latest version`,
+            message: `The Cloud Games host makes and changes only the namespaces of the networks it serves, ${prefix}*, with its labels and Pod Security restricted at the latest version`,
           },
           {
             expression: `request.resource.resource != 'rolebindings' || (namespaceObject != null && ${ownNamespace("namespaceObject")} && ` +
@@ -331,8 +340,11 @@ export const CloudGames = Effect.fn(function* (options: {
             message: "Cloud Games servers run as the namespace's default account, with no token for the Kubernetes API",
           },
           {
-            expression: containers((c) => `has(${c}.resources) && has(${c}.resources.limits) && ${within(`${c}.resources.limits`, containerCeilings)}`),
-            message: "Cloud Games servers are limited to at most a server's CPU, memory and scratch space",
+            expression: containers((c) =>
+              `has(${c}.resources) && has(${c}.resources.limits) && ${within(`${c}.resources.limits`, containerCeilings)} && ` +
+              `has(${c}.resources.requests) && 'memory' in ${c}.resources.requests && ` +
+              `quantity(${c}.resources.requests['memory']).compareTo(quantity(${c}.resources.limits['memory'])) == 0`),
+            message: "Cloud Games servers are limited to at most a server's CPU, memory and scratch space, and request all the memory they may use",
           },
           {
             expression: containers(runtimeImage),
@@ -352,7 +364,48 @@ export const CloudGames = Effect.fn(function* (options: {
     },
   });
 
-  // Low, and never preempting: the servers wait for room, and give theirs up to what the cluster runs besides.
+  // Pods and claims only where the network's ResourceQuota is: one the host leaves out bounds nothing, so nothing runs.
+  const quotaPolicy = `cloud-games-quota-${options.stage}`;
+  yield* Kubernetes.Manifest("CloudGamesQuotaPolicy", {
+    cluster,
+    manifest: {
+      apiVersion: "admissionregistration.k8s.io/v1",
+      kind: "ValidatingAdmissionPolicy",
+      metadata: { name: quotaPolicy, labels },
+      spec: {
+        failurePolicy: "Fail",
+        paramKind: { apiVersion: "v1", kind: "ResourceQuota" },
+        matchConstraints: {
+          resourceRules: [{ apiGroups: [""], apiVersions: ["v1"], operations: ["CREATE"], resources: ["pods", "persistentvolumeclaims"] }],
+          namespaceSelector: { matchLabels: { "minekube.com/managed-by": "cloud-games", "minekube.com/host": namespace } },
+        },
+        validations: [
+          {
+            expression: `has(params.spec.hard) && ${within("params.spec.hard", quotaCeilings)} && !has(params.spec.scopes) && !has(params.spec.scopeSelector)`,
+            message: "Cloud Games servers and volumes are made only in a namespace whose ResourceQuota holds it to the ceilings",
+          },
+        ],
+      },
+    },
+  });
+  yield* Kubernetes.Manifest("CloudGamesQuotaPolicyBinding", {
+    cluster,
+    manifest: {
+      apiVersion: "admissionregistration.k8s.io/v1",
+      kind: "ValidatingAdmissionPolicyBinding",
+      metadata: { name: quotaPolicy, labels },
+      spec: {
+        policyName: quotaPolicy,
+        // The network's own ResourceQuota, in the namespace of what is made; none there is a refusal.
+        paramRef: { name: "cloud-games", parameterNotFoundAction: "Deny" },
+        validationActions: ["Deny"],
+      },
+    },
+  });
+
+  // Low, and never preempting: the servers wait for room to be scheduled, and what the cluster runs besides preempts
+  // them when it waits for theirs. Under memory pressure the kubelet evicts by use over requests, which a server's
+  // memory never is: this orders scheduling, not eviction.
   yield* Kubernetes.Manifest("CloudGamesPriority", {
     cluster,
     manifest: {

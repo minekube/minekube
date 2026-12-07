@@ -4,9 +4,7 @@
  *
  * - A network is a namespace, `<prefix><network>`, labeled for the host that made it and enforcing the `restricted`
  *   Pod Security Standard; the host's rights in it come from one RoleBinding to the instance role; a ResourceQuota
- *   and a LimitRange bound what it may run; a NetworkPolicy denies all ingress and lets it reach only DNS and the
- *   internet, no address of the cluster or of a private network. Where the cluster's CNI is Cilium, which leaves
- *   the nodes out of CIDR rules, a CiliumNetworkPolicy lets it reach the ports of the nodes a relay listens on.
+ *   and a LimitRange bound what it may run. What it may reach is the deploy's to fence, not the host's.
  * - An instance is `i-<16 hex of sha256(name)>`: a ConfigMap with its `connector.json`, `server.properties` and the
  *   script that puts them in place; a Secret with its key and join token; a StatefulSet of 0 or 1 replicas; and a
  *   PersistentVolumeClaim `v-<16 hex of sha256(volume)>` per volume, ReadWriteOncePod, which the host never deletes.
@@ -67,7 +65,7 @@ export interface Setup {
    * that asks for more does not run here.
    */
   readonly cpu: { readonly requestMilli: number; readonly limitMilli: number };
-  /** The PriorityClass of the servers: a low one, so they never keep what the cluster runs besides from a node. */
+  /** The PriorityClass of the servers: a low one, so they never keep what the cluster runs besides from being scheduled. */
   readonly priorityClassName: string;
   /** The StorageClass of the volumes; the cluster's default without one. */
   readonly storageClass?: string;
@@ -342,7 +340,7 @@ export const make = (setup: Setup) => {
               image: options.image,
               command: ["sh", `${configFolder}/prepare.sh`],
               volumeMounts: [...volumeMounts, { name: "config", mountPath: configFolder, readOnly: true }],
-              resources: { requests: { cpu: "10m", memory: "32Mi", "ephemeral-storage": "16Mi" }, limits: { cpu: "200m", memory: "64Mi", "ephemeral-storage": "64Mi" } },
+              resources: { requests: { cpu: "10m", memory: "64Mi", "ephemeral-storage": "16Mi" }, limits: { cpu: "200m", memory: "64Mi", "ephemeral-storage": "64Mi" } },
               securityContext: hardened,
             }],
             containers: [{

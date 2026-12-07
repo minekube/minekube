@@ -9,11 +9,11 @@
  *   ReadWriteOncePod besides). A running server is left alone: a reconcile of the generation it runs changes nothing
  *   of its pod, so a host restart or a moved image tag never restarts it.
  * - The key is in the instance's Secret, which only `Gone` deletes, not on a volume: a server that stops and starts,
- *   with or without volumes, starts with its key and joins quietly. The host knows the key's id, so it knows exactly
- *   when the key the API has bound is lost (the Secret gone, or holding another key): only then does it re-key
- *   (`rekey`, the bound key's id).
+ *   with or without volumes, starts with its key and joins quietly. The host derives the key's id from it, so it knows
+ *   exactly when the key the API has bound is lost (the Secret gone, or holding no key or another one): only then
+ *   does it re-key (`rekey`, the bound key's id).
  * - A token is asked for only when the API has no key bound for the generation (`enroll`) or for a re-key, and only
- *   when the Secret holds none of this generation that is still good. A token written while the server runs restarts
+ *   when the Secret holds no key with a token of this generation that is still good. A token written while the server runs restarts
  *   its pod, which then reads it.
  * - What pods do comes from a watch of each namespace's pods (`Pods.ts`); `Stopped` once the pod of a stopped
  *   instance is gone.
@@ -73,15 +73,16 @@ const tokenMargin = 60_000;
 const generationOf = (metadata: Metadata) => Option.filter(Option.some(Number.parseInt(metadata.labels?.[labels.generation] ?? "", 10)), Number.isInteger);
 
 /**
- * Which token an instance needs now: a re-key of the bound key when the Secret's key is not it (`Rekey`), its key
- * lost, whatever token the Secret holds, as that one was spent by the lost key; none while the bound key is the
- * Secret's; while the API has no key bound, a token for the Secret's key (`Enroll`) unless the Secret holds one of
- * this generation that is still good. Never a re-key of the key the Secret holds.
+ * Which token an instance needs now: none while the Secret holds a key and a token for it of this generation that is
+ * still good; a token for a new key while the API has none bound (`Enroll`); a re-key of the bound key when the
+ * Secret's key is not it (`Rekey`), its key lost. Never a re-key of the key the Secret holds, and never a second one
+ * for a message older than the re-key: the token the first wrote is held.
  */
 export const tokenFor = (instance: { readonly enroll: boolean; readonly member: string | undefined; readonly keyId: string | undefined; readonly holdsToken: boolean }) => {
-  if (instance.member !== undefined) return instance.keyId === instance.member ? ({ _tag: "None" } as const) : ({ _tag: "Rekey", key: instance.member } as const);
-  if (instance.enroll && !instance.holdsToken) return { _tag: "Enroll" } as const;
-  return { _tag: "None" } as const;
+  if (instance.holdsToken) return { _tag: "None" } as const;
+  if (instance.enroll) return { _tag: "Enroll" } as const;
+  if (instance.member === undefined || instance.keyId === instance.member) return { _tag: "None" } as const;
+  return { _tag: "Rekey", key: instance.member } as const;
 };
 
 const decodeText = (value: string | undefined) =>
@@ -89,15 +90,17 @@ const decodeText = (value: string | undefined) =>
 
 /**
  * What an instance's Secret holds now: its key (the seed; its id is derived from it, never taken from an annotation)
- * and the generation and end of its token.
+ * and the key, generation and end of its token.
  */
 export const heldIn = (secret: Option.Option<Secret>) =>
   Option.match(secret, {
-    onNone: () => ({ key: undefined, token: "", tokenGeneration: -1, tokenExpiresAt: 0, tokenWrittenAt: 0, resourceVersion: undefined }),
+    onNone: () => ({ key: undefined, tokenKeyId: undefined, token: "", tokenGeneration: -1, tokenExpiresAt: 0, tokenWrittenAt: 0, resourceVersion: undefined }),
     onSome: ({ metadata, data }) => {
       const key = decodeText(data?.["instance.key"]);
       return {
         key: key === "" ? undefined : key,
+        /** The id of the key the token was written with: only to tell whether the token is still the key's. */
+        tokenKeyId: metadata.annotations?.[annotations.keyId],
         token: decodeText(data?.["join.token"]),
         tokenGeneration: Number.parseInt(metadata.annotations?.[annotations.tokenGeneration] ?? "-1", 10),
         tokenExpiresAt: Number.parseInt(metadata.annotations?.[annotations.tokenExpiresAt] ?? "0", 10),
@@ -135,6 +138,22 @@ export const make = Effect.fn("KubernetesHost.make")(function* (options: Kuberne
       if (existing === undefined) locks.set(network, lock);
       return lock.withPermits(1)(effect);
     });
+  /**
+   * How many reconciles of each network that may make an instance there run now: its namespace is not removed
+   * meanwhile, though the instance they make has no ConfigMap yet to keep it.
+   */
+  const making = new Map<string, number>();
+  const counted = (network: string) => <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => void making.set(network, (making.get(network) ?? 0) + 1)),
+      () => effect,
+      () =>
+        Effect.sync(() => {
+          const left = (making.get(network) ?? 1) - 1;
+          if (left > 0) making.set(network, left);
+          else making.delete(network);
+        }),
+    );
   /** What the host last said of each instance, so the pod watch says only what changed. */
   const last = new Map<string, string>();
   const saidOf = (observed: Observed) => `${observed.generation}/${observed.state}/${observed.reason ?? ""}`;
@@ -241,7 +260,7 @@ export const make = Effect.fn("KubernetesHost.make")(function* (options: Kuberne
     const id = yield* Signature.toBytes(pair.publicKey);
     return { key: Hex.encode(seed), keyId: Hex.encode(id) };
   });
-  /** The id of the key with this hex seed: its public key, hex. A seed that is no key fails, rather than count as lost. */
+  /** The id of the key with this hex seed: its public key, hex; none for a seed that is no key, which is lost. */
   const keyIdOf = (seed: string) =>
     Effect.gen(function* () {
       const bytes = yield* Effect.fromResult(Hex.decode(String.trim(seed)));
@@ -249,7 +268,7 @@ export const make = Effect.fn("KubernetesHost.make")(function* (options: Kuberne
       const publicKey = yield* signature.publicKeyOf(privateKey);
       const id = yield* Signature.toBytes(publicKey);
       return Hex.encode(id);
-    }).pipe(Effect.mapError(() => fail("the instance's Secret holds a key that is no Ed25519 seed")));
+    }).pipe(Effect.option);
 
   /**
    * Makes sure the instance's Secret has a key and the token it needs to join now, asking the API for one if it needs
@@ -261,10 +280,13 @@ export const make = Effect.fn("KubernetesHost.make")(function* (options: Kuberne
       const now = yield* Clock.currentTimeMillis;
       const stored = yield* secretOf(instance.namespace, instance.object);
       const current = heldIn(stored);
-      const keyId = current.key === undefined ? undefined : yield* keyIdOf(current.key);
-      const holdsToken = current.tokenGeneration === instance.generation && current.tokenExpiresAt > now + tokenMargin;
+      const derived = current.key === undefined ? Option.none() : yield* keyIdOf(current.key);
+      if (current.key !== undefined && Option.isNone(derived)) yield* Effect.logWarning(`${instance.network}/${instance.name}: its Secret holds a key that is no Ed25519 seed, lost`);
+      const keyId = Option.getOrUndefined(derived);
+      // A token is held only together with the key it was written with: a Secret that lost that key lost its token.
+      const holdsToken = keyId !== undefined && current.tokenKeyId === keyId && current.tokenGeneration === instance.generation && current.tokenExpiresAt > now + tokenMargin;
       const decision = tokenFor({ enroll: wanted.enroll, member: wanted.member, keyId, holdsToken });
-      if (decision._tag === "None" && current.key !== undefined) return current.tokenWrittenAt;
+      if (decision._tag === "None" && keyId !== undefined) return current.tokenWrittenAt;
       // A Secret without a key gets one; a key the API has not bound stays (a token lets it in).
       const fresh = current.key === undefined || keyId === undefined ? yield* newKey : { key: current.key, keyId };
       let token = { token: current.token, expiresAt: current.tokenExpiresAt, generation: current.tokenGeneration, writtenAt: current.tokenWrittenAt };
@@ -351,6 +373,7 @@ export const make = Effect.fn("KubernetesHost.make")(function* (options: Kuberne
       yield* kube.remove("Secret", namespace, object);
       yield* kube.remove("ConfigMap", namespace, object);
       yield* Effect.gen(function* () {
+        if (making.has(network)) return;
         const instances = yield* kube.list("ConfigMap", namespace, managedSelector);
         const claims = yield* kube.list("PersistentVolumeClaim", namespace);
         if (instances.items.length > 0 || claims.items.length > 0) return;
@@ -365,6 +388,14 @@ export const make = Effect.fn("KubernetesHost.make")(function* (options: Kuberne
       const namespace = yield* namespaceOf(network);
       const object = yield* objectOf(instance.name);
       if (instance.desired === "Gone") return yield* remove(network, namespace, object, instance);
+      return yield* ensure(network, namespace, object, instance, enroll).pipe(counted(network));
+    }).pipe(
+      Effect.mapError((error): Host.HostError => (error._tag === "HostError" ? error : fail(`${network}/${instance.name}: ${error.message}`))),
+    );
+
+  /** An instance that runs or is stopped, as `instance` wants it. */
+  const ensure = (network: string, namespace: string, object: string, instance: Host.Wanted & { readonly desired: "Running" | "Stopped" }, enroll: Host.Enroll) =>
+    Effect.gen(function* () {
       const { spec, generation, name } = instance;
       const input: Objects.InstanceInput = { network, namespace, object, name, generation, spec };
       yield* ensureNetwork(network, namespace).pipe(exclusive(network));
@@ -415,9 +446,7 @@ export const make = Effect.fn("KubernetesHost.make")(function* (options: Kuberne
         yield* ensureSecret(input, wanted, enroll);
         yield* kube.apply(objects.statefulSet(input, { replicas: 1, image, claims }));
       }).pipe(exclusive(network));
-    }).pipe(
-      Effect.mapError((error): Host.HostError => (error._tag === "HostError" ? error : fail(`${network}/${instance.name}: ${error.message}`))),
-    );
+    });
 
   /** Every instance the host holds, by its ConfigMap, which is made first and removed last. */
   const inventory = Effect.gen(function* () {

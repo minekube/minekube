@@ -68,8 +68,8 @@ Each network runs in a namespace of its own, so one network's servers cannot rea
 The fences around the servers are set when Cloud Games is deployed, not by its host:
 
 - **Traffic.** A policy of the whole cluster lets the servers out only to DNS, the internet and the relay's port, and lets nobody in. The host cannot change it or add to it.
-- **Ceilings.** The host may set a network's quota and limits no higher than the deployed ceilings, and cannot remove them.
-- **Pods.** A server's pod runs only Minekube's runtime images, by digest, at the low priority, with no Kubernetes token and no more than a server's resources.
+- **Ceilings.** The host makes namespaces only for the networks it serves. It may set a network's quota and limits no higher than the deployed ceilings, and cannot remove them. Without the quota, no server or volume is made there.
+- **Pods.** A server's pod runs only Minekube's runtime images, by digest, at the low priority, with no Kubernetes token and no more than a server's resources. It reserves all the memory it may use.
 
 :::caution
 Servers of different networks still share machines. Until Cloud Games runs every server in a sandbox, it is granted only to networks Minekube trusts.

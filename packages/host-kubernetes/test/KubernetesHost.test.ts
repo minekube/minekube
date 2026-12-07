@@ -6,7 +6,7 @@
 import type { Host } from "@minekube/host";
 import type { Assigned, Observed } from "@minekube/network/Instances";
 import { describe, expect, test } from "bun:test";
-import { Array, Clock, Context, Effect, Exit, Fiber, Layer, Option, Queue, Redacted, Schedule, Schema, type Scope, Stream, String } from "effect";
+import { Array, Clock, Context, Effect, Exit, Fiber, Latch, Layer, Option, Queue, Redacted, Schedule, Schema, type Scope, Stream, String } from "effect";
 import { Digest, SecureRandom, Signature } from "effect/crypto";
 import { Base64 } from "effect/encoding";
 import { FetchHttpClient } from "effect/http";
@@ -170,8 +170,8 @@ describe("tokenFor", () => {
     expect(KubernetesHost.tokenFor({ enroll: false, member: "a", keyId: "a", holdsToken: false })._tag).toBe("None");
     expect(KubernetesHost.tokenFor({ enroll: false, member: "a", keyId: undefined, holdsToken: false })).toEqual({ _tag: "Rekey", key: "a" });
     expect(KubernetesHost.tokenFor({ enroll: false, member: "a", keyId: "b", holdsToken: false })).toEqual({ _tag: "Rekey", key: "a" });
-    // A token the Secret holds was spent by the key it lost.
-    expect(KubernetesHost.tokenFor({ enroll: false, member: "a", keyId: "b", holdsToken: true })).toEqual({ _tag: "Rekey", key: "a" });
+    // A token the Secret holds for its key, of a re-key newer than the message that still names the lost key.
+    expect(KubernetesHost.tokenFor({ enroll: false, member: "a", keyId: "b", holdsToken: true })._tag).toBe("None");
     expect(KubernetesHost.tokenFor({ enroll: false, member: undefined, keyId: undefined, holdsToken: false })._tag).toBe("None");
   });
 });
@@ -369,9 +369,13 @@ describe("the Kubernetes host", () => {
       // Gone and made by someone else between the host's read and its create.
       yield* reconcile({ ...running(1), desired: "Stopped" });
       fake.drop(at.secret);
-      fake.failures.set(`${namespace}/secrets`, 409);
+      fake.failures.set(`POST ${namespace}/secrets`, 409);
+      const before = fake.log.length;
       const exit = yield* Effect.exit(reconcile(running(1, { enroll: true })));
       expect(Exit.isFailure(exit)).toBe(true);
+      // Created or nothing: never applied over the Secret the other made.
+      const after = Array.filter(fake.log.slice(before), (entry) => entry.path === at.secret || entry.path === `${namespace}/secrets`);
+      expect(Array.map(after, (entry) => entry.method)).toEqual(["GET", "POST"]);
     })), 20_000);
 
   test("the key's id comes from its seed: an annotation that says otherwise changes nothing, another seed is a lost key", () =>
@@ -394,18 +398,57 @@ describe("the Kubernetes host", () => {
       fake.put(at.secret, { ...fake.at(at.secret), data: { ...(isRecord(data) ? data : {}), "instance.key": btoa(String.repeat(32)("11")) } });
       yield* reconcile(running(1, { member: bound }));
       expect(enrollments).toEqual([{}, { rekey: bound }]);
+      // A message older than the re-key still names the lost key: the re-key's token is held, there is no second one.
+      yield* reconcile(running(1, { member: bound }));
+      expect(enrollments).toEqual([{}, { rekey: bound }]);
+      // A seed that is no key is a lost key too.
+      const rekeyed = annotation(fake, at.secret, "minekube.com/key-id");
+      const current = typeof rekeyed === "string" ? rekeyed : "";
+      expect(current).not.toBe(bound);
+      yield* reconcile({ ...running(1), desired: "Stopped" });
+      const held = field(fake.at(at.secret), "data");
+      fake.put(at.secret, { ...fake.at(at.secret), data: { ...(isRecord(held) ? held : {}), "instance.key": btoa("not a seed") } });
+      yield* reconcile(running(1, { member: current }));
+      expect(enrollments).toEqual([{}, { rekey: bound }, { rekey: current }]);
     })), 20_000);
 
   test("two instances of one network that start at once never both pass its ceiling", () =>
     run(Effect.gen(function* () {
       const fake = yield* Fake;
-      const { host, enrollments } = yield* hostOn(fake, { limits: { memoryMiB: 4096, instances: 1, cpuMilli: 4000, storageMiB: 10_240 } });
+      // Both reach the ceiling check together: neither resolves its image before the other asked for its own.
+      const together = yield* Latch.make(false);
+      let asked = 0;
+      const resolveImage = (image: string) =>
+        Effect.gen(function* () {
+          asked += 1;
+          if (asked === 2) yield* together.open;
+          yield* together.await;
+          return `${String.replace(/:.*$/u, "")(image)}@sha256:abc`;
+        });
+      const { host, enrollments } = yield* hostOn(fake, { limits: { memoryMiB: 4096, instances: 1, cpuMilli: 4000, storageMiB: 10_240 }, resolveImage });
       const enroll: Host.Enroll = () => Effect.succeed({ token: "mke_x", expiresAt: 4102444800000 });
       const both = yield* Effect.forEach(["a", "b"], (name) => host.reconcile("play", running(1, { name, enroll: true, spec: { platform: "paper", version: "26.3", resources: { memoryMiB: 1024 } } }), enroll), { concurrency: 2 });
       expect(both.length).toBe(2);
       const sets = Array.filter(Array.fromIterable(fake.objects.keys()), (key) => String.includes("/statefulsets/")(key));
       expect(sets.length).toBe(1);
       expect(enrollments.length).toBe(0);
+    })), 20_000);
+
+  test("the namespace stays while another instance of the network is being made, though it has no ConfigMap yet", () =>
+    run(Effect.gen(function* () {
+      const fake = yield* Fake;
+      const { reconcile } = yield* hostOn(fake);
+      // No volumes: nothing but the instances keeps the namespace.
+      const bare = { platform: "paper", version: "26.3", resources: { memoryMiB: 1024 } } as const;
+      yield* reconcile(running(1, { enroll: true, spec: bare }));
+      // other's reconcile has made sure of the network and waits on its StatefulSet, before its ConfigMap.
+      const other = yield* Effect.map(Effect.flatMap(Digest.Digest, (digest) => digest.digestHex(Digest.sha256, new TextEncoder().encode("other"))), Objects.instanceObject);
+      fake.hang.add(`GET /apis/apps/v1/namespaces/cg-test-play/statefulsets/${other}`);
+      const making = yield* Effect.forkScoped(reconcile(running(1, { name: "other", enroll: true, spec: bare })));
+      yield* eventually(() => Array.some(fake.log, (entry) => entry.path === `/apis/apps/v1/namespaces/cg-test-play/statefulsets/${other}`), "other never got to its StatefulSet");
+      yield* reconcile({ name: "main", generation: 1, desired: "Gone" });
+      expect(fake.at("/api/v1/namespaces/cg-test-play")).toBeDefined();
+      yield* Fiber.interrupt(making);
     })), 20_000);
 
   test("a removal of an older generation leaves the newer one there", () =>
