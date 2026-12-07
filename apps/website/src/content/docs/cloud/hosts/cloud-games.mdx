@@ -54,7 +54,8 @@ From a player's login to the player in the world, measured in December 2026 with
 
 - **Paper makes its world on the first start** and on every start without a volume. With its world on a volume it starts sooner, though mounting the volume takes a few seconds, and making a new one a few more.
 - **A new image is downloaded once per machine:** the first start of a platform version after Minekube publishes a new runtime for it takes about 12 s more for Paper and 4 s more for Minestom.
-- **Your bundles load on every start.** The template's game takes about 7 s of a start; a smaller bundle starts sooner.
+- **Your bundles load on every start,** while Paper makes or loads its world, so they share its cores. The template's game took about 7 s of a start when they loaded one after the other; a smaller bundle starts sooner.
+- **The first player on a new world waits for its spawn to be generated:** Paper makes the chunks around a new world's spawn when the first player comes, a few seconds on Cloud Games. With the world on a volume, it only loads them.
 - **Memory:** with the template's game, a Paper server uses about 1.1 GiB of its 2 GiB with nobody on and 1.5 GiB with a few players; a Minestom server about 450 MiB of its 1 GiB.
 - **The relay holds the player for up to 120 s** at "Logging in…", then tells them to try again. An instance that is not ready within its `startWithin`, by default 180 s, fails with `NeverJoined`. Set a shorter `startWithin` only with room for the slowest start above.
 

@@ -132,6 +132,9 @@ dependencies {
     testImplementation(minestom)
     testImplementation("io.netty:netty-transport:$nettyVersion")
     testImplementation("org.graalvm.polyglot:polyglot:$graalVersion")
+    // JS for the bundles BundlesTest loads.
+    testRuntimeOnly("org.graalvm.js:js-language:$graalVersion")
+    testRuntimeOnly("org.graalvm.truffle:truffle-runtime:$graalVersion")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     testRuntimeOnly(files(layout.buildDirectory.dir("test-natives")).builtBy(testNatives))
 }

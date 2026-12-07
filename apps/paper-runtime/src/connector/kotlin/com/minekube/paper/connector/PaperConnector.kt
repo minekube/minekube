@@ -5,6 +5,7 @@ import com.minekube.connector.Dial
 import com.minekube.connector.Load
 import com.minekube.connector.Platform
 import com.minekube.connector.PlayerServerChannel
+import com.minekube.paper.ServerConnector
 import io.netty.bootstrap.ServerBootstrap
 import io.netty.channel.Channel
 import io.netty.channel.ChannelFuture
@@ -22,20 +23,25 @@ import java.nio.file.Path
  * own channel initializer (so ViaVersion and anything else hooked into it applies), and the connector
  * bridging each player stream to it. Compiled to Java 22, the first with FFM; the plugin loads it only
  * there.
+ *
+ * It starts before Paper loads its worlds, so the network's bundles arrive while it does, and says the server takes no
+ * players until the plugin calls [listening]: once the server ticks and its bundles started.
  */
-class PaperConnector(plugin: Plugin, config: Path) : AutoCloseable {
+class PaperConnector(plugin: Plugin, config: Path) : ServerConnector {
     private val group = DefaultEventLoopGroup(0, DefaultThreadFactory("Minekube Connector Paper", true))
     private val serverChannel: Channel
     private val connector: Connector
+    @Volatile private var listens = false
 
     init {
-        val initializer = serverInitializer()
         val initChannel = ChannelInitializer::class.java.getDeclaredMethod("initChannel", Channel::class.java).apply { isAccessible = true }
+        // Paper's, found on its listening channel when the first player comes: a player comes only once it takes them.
+        val initializer = lazy(::serverInitializer)
         serverChannel = ServerBootstrap()
             .channel(PlayerServerChannel::class.java)
             .childHandler(object : ChannelInitializer<Channel>() {
                 override fun initChannel(channel: Channel) {
-                    initChannel.invoke(initializer, channel)
+                    initChannel.invoke(initializer.value, channel)
                 }
             })
             .group(group)
@@ -45,7 +51,7 @@ class PaperConnector(plugin: Plugin, config: Path) : AutoCloseable {
             .channel()
         connector = try {
             // Read off the server thread: a size and a setting, which a report may see a moment late.
-            val platform = Platform("paper", plugin.server.minecraftVersion) { Load(true, plugin.server.onlinePlayers.size, plugin.server.maxPlayers) }
+            val platform = Platform("paper", plugin.server.minecraftVersion) { Load(listens, plugin.server.onlinePlayers.size, plugin.server.maxPlayers) }
             Connector.start(plugin.dataFolder.toPath(), Files.readString(config), platform, Dial.local(serverChannel.localAddress()), group, plugin.logger)
         } catch (failure: Exception) {
             serverChannel.close()
@@ -53,6 +59,11 @@ class PaperConnector(plugin: Plugin, config: Path) : AutoCloseable {
             throw failure
         }
         plugin.logger.info("Connector started: instance ${connector.id}")
+    }
+
+    override fun listening() {
+        listens = true
+        connector.report()
     }
 
     override fun close() {

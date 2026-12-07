@@ -25,6 +25,7 @@
 |---|---|---|
 | `Installed <id> (<revision>)`, `Reloaded <id> (<revision>)` | The bundle loaded and started. The revision is the first 8 hex digits of the bundle's SHA-256. | Play it. |
 | `<id>: bundle rejected, keeping the previous revision. <error>` | Evaluating the bundle failed: a top-level error, a missing global, a bad Java call at module level. The old revision keeps running. | Fix the error. A missing Web global is a missing capability (see `paper-api.md`). |
+| `<id>: evaluating revision <revision> took longer than 60 s, stopped` | The bundle's top-level code did not return within a minute, often a loop that never ends. Its revision is rejected (the line after it), and a later one loads as usual. | Find the loop or wait at module level; top-level code only defines the game. |
 | `<id>: start failed. <error>` | The bundle loaded but starting the game threw. | Read the error; it is usually the game's own code. |
 | `<path> failed in <phase>: <cause>` (red, in chat) | A component failed in `update`, a Command, a Subscription, or `init`. It is in the recording as `Failed` too. | Look it up in the devtools with `get_chain`. |
 | `<id>: the game failed and started over from init (restart <n>)` | The line above it says what failed. The game runs again with a fresh Model. | Fix the bug; the recording shows the entries before the failure. |

@@ -5,6 +5,7 @@ Your game sees the server's public JVM through GraalJS, typed by `@minekube/pape
 ## Classes
 
 - `Java.type("org.bukkit.Material")` returns the class: static fields and methods, enum constants, and `new` for constructors. Nested classes use `$`: `Java.type("org.bukkit.Particle$DustOptions")`. The name is checked against `JavaClasses`.
+- At module level, only look classes up. When the server starts, the bundle evaluates while Paper still loads its worlds; use the server (worlds, players, Bukkit calls) in the program you pass to `Paper.make`, which runs once the server ticks.
 - Instances are typed by namespace: `org.bukkit.entity.Player`, `org.bukkit.World`. Use these in signatures.
 - `value instanceof Sign` narrows, with `Sign = Java.type("org.bukkit.block.Sign")`.
 - Getters are methods: `player.getName()`, never `player.name`. The same holds for the runtime's `PaperHost` (`host.getServer()`).

@@ -43,6 +43,11 @@ internal class Bundle<H : Host>(
         exported = bundle
     }
 
+    /** Stops an evaluation that runs on another thread now ([load]), which then fails; from any thread. */
+    fun cancel() {
+        context.close(true)
+    }
+
     fun start(previousState: String?) {
         host.previousState = previousState
         checkNotNull(exported).invokeMember("start")

@@ -19,6 +19,7 @@ import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.StampedLock
@@ -99,6 +100,32 @@ class Connector private constructor(
 
     // Reports the platform's players to the connector, which tells the registry.
     private val reports = Executors.newSingleThreadScheduledExecutor { task -> Thread(task, "Minekube Connector Report").apply { isDaemon = true } }
+
+    // What the platform says of itself, read for each report; set once the connector started.
+    @Volatile private var platform: Platform? = null
+
+    /**
+     * Reports the platform's load now, instead of with the next report every 5 s: a platform that starts taking players
+     * says so, and the connector tells the API at once. On the reports' thread, as every report, so an older reading
+     * never overwrites a newer one.
+     */
+    fun report() {
+        try {
+            reports.execute(::reportNow)
+        } catch (_: RejectedExecutionException) {
+            // Closed: nothing to report to.
+        }
+    }
+
+    private fun reportNow() {
+        val load = try {
+            platform?.load?.invoke() ?: return
+        } catch (failure: Exception) {
+            logger.log(Level.FINE, "Reading the platform's players failed", failure)
+            return
+        }
+        native(Unit) { lib.report(it, load.ready, load.players, load.maxPlayers) }
+    }
 
     /** Calls into the connector with its handle, or answers `stopped` once it stopped. */
     private inline fun <T> native(stopped: T, call: (MemorySegment) -> T): T {
@@ -280,14 +307,10 @@ class Connector private constructor(
                 current = null
                 throw failure
             }
-            connector.reports.scheduleWithFixedDelay({
-                try {
-                    val load = platform.load()
-                    connector.native(Unit) { lib.report(it, load.ready, load.players, load.maxPlayers) }
-                } catch (failure: Exception) {
-                    logger.log(Level.FINE, "Reading the platform's players failed", failure)
-                }
-            }, 0, 5, TimeUnit.SECONDS)
+            connector.platform = platform
+            // At once: a platform that takes no players yet (a server loading its worlds) says so right away.
+            connector.report()
+            connector.reports.scheduleWithFixedDelay(connector::reportNow, 5, 5, TimeUnit.SECONDS)
             // From now on the runtime tells the connector each change of the bundles that run, the first right away.
             Instance.connect(object : Instance.Link {
                 override fun token(audience: String) = connector.token(audience)

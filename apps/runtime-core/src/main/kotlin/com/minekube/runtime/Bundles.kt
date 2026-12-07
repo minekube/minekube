@@ -5,6 +5,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.security.MessageDigest
+import java.time.Duration
 import java.util.HexFormat
 import java.util.concurrent.Executors
 import kotlin.io.path.extension
@@ -48,8 +49,14 @@ interface Platform<H : Host> {
  * main thread, which is the only thread bundles run on: [Callbacks] brings Java's calls into JS there.
  * Evaluating a bundle, which takes seconds for a large one on a small CPU, happens on a thread of its own
  * first; only starting it, and the swap, take the main thread, so players do not freeze while it loads.
+ * An evaluation that takes longer than [evaluationLimit], as top-level code that never returns, is stopped and its
+ * revision rejected, so it holds up no later one.
  */
-class Bundles<H : Host>(private val platform: Platform<H>, val directory: Path) : AutoCloseable {
+class Bundles<H : Host>(
+    private val platform: Platform<H>,
+    val directory: Path,
+    private val evaluationLimit: Duration = Duration.ofSeconds(60),
+) : AutoCloseable {
     val engine: Engine = Engine.newBuilder("js").build()
     private val callbacks = Callbacks(platform.bundleClassLoader)
     private val bundles = mutableMapOf<String, Bundle<H>>()
@@ -57,12 +64,21 @@ class Bundles<H : Host>(private val platform: Platform<H>, val directory: Path) 
     private val loading = mutableMapOf<String, String>()
     private val loader = Executors.newSingleThreadExecutor { task -> Thread(task, "minekube-bundle-loader").apply { isDaemon = true } }
     @Volatile private var closed = false
+    /** The evaluation on the loader thread now, if any. */
+    @Volatile private var evaluating: Evaluation<H>? = null
+
+    /**
+     * The bundles that [sync] found and that still evaluate or wait to start (or to be rejected) on the main thread, by
+     * id, at their revision. Read on the main thread, as [sync].
+     */
+    fun pending(): Map<String, String> = loading.toMap()
 
     init {
         Files.createDirectories(directory)
     }
 
     fun sync() {
+        stopOverdue()
         val files = Files.list(directory).use { stream ->
             stream.filter { it.extension == "js" }.toList().associateBy { it.nameWithoutExtension }
         }
@@ -85,26 +101,45 @@ class Bundles<H : Host>(private val platform: Platform<H>, val directory: Path) 
                 continue
             }
             if (loading[id] == revision) continue
-            loading[id] = revision
+            // Marked as loading only once its context exists: a sync that fails to make one tries again next time.
             val next = Bundle(platform, engine, callbacks, id, source, modified)
+            loading[id] = revision
             val digest = digestOf(source)
             loader.execute {
-                val failure = try {
+                val evaluation = Evaluation(next, System.nanoTime())
+                evaluating = evaluation
+                // Any Throwable, an Error too: its revision is rejected and no longer loading.
+                var failure = try {
                     next.load()
                     null
-                } catch (failure: Exception) {
+                } catch (failure: Throwable) {
                     failure
                 }
+                evaluating = null
+                if (!evaluation.finish()) failure = failure ?: IllegalStateException("its evaluation took longer than ${evaluationLimit.seconds} s")
                 platform.runOnBundleThread { install(id, next, digest, failure) }
             }
         }
     }
 
     /**
+     * Stops the evaluation on the loader thread once it took longer than [evaluationLimit]: GraalJS cancels a context
+     * closed from another thread while it runs, and its revision is rejected. The close runs on a thread of its own:
+     * it waits until the loader leaves the context, which a Java call in progress (a `get()` on a future the main
+     * thread would complete) may never do, so the main thread never waits for it.
+     */
+    private fun stopOverdue() {
+        val evaluation = evaluating ?: return
+        if (System.nanoTime() - evaluation.since < evaluationLimit.toNanos() || !evaluation.cancel()) return
+        platform.notify("${evaluation.bundle.id}: evaluating revision ${evaluation.bundle.revision} took longer than ${evaluationLimit.seconds} s, stopped", true)
+        Thread(evaluation.bundle::cancel, "minekube-bundle-cancel").apply { isDaemon = true }.start()
+    }
+
+    /**
      * On the main thread, once [next] evaluated (or failed to): swaps it in, unless a newer file or a delete came since.
      * The connector reports [digest] as running once it started ([Instance.running]).
      */
-    private fun install(id: String, next: Bundle<H>, digest: String, failure: Exception?) {
+    private fun install(id: String, next: Bundle<H>, digest: String, failure: Throwable?) {
         if (closed || loading[id] != next.revision) {
             next.stop()
             return
@@ -138,6 +173,27 @@ class Bundles<H : Host>(private val platform: Platform<H>, val directory: Path) 
         bundles.keys.forEach { Instance.running(it, null) }
         bundles.clear()
         engine.close()
+    }
+}
+
+/** One evaluation on the loader thread: it either finishes or is cancelled, never both. */
+private class Evaluation<H : Host>(val bundle: Bundle<H>, val since: Long) {
+    private var finished = false
+    private var cancelled = false
+
+    /** The evaluation returned; false when it was cancelled first, so its result does not count. */
+    @Synchronized
+    fun finish(): Boolean {
+        finished = true
+        return !cancelled
+    }
+
+    /** Whether to cancel it: only one that has not finished, and only once. */
+    @Synchronized
+    fun cancel(): Boolean {
+        if (finished || cancelled) return false
+        cancelled = true
+        return true
     }
 }
 

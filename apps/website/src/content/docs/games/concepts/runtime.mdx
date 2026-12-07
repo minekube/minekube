@@ -16,6 +16,12 @@ The same runtime core runs on Paper and Velocity, as the Minekube plugin, and in
 
 On a GraalVM JDK, the Truffle compiler compiles your code; on other JDKs, GraalJS only interprets it. Run servers on GraalVM.
 
+## When the server starts
+
+The Minekube plugin loads before Paper loads its worlds. With a `connector.json`, its connector joins the network and fetches the network's bundles meanwhile, and each bundle evaluates on a thread of its own while Paper makes or loads the worlds. The bundles start on the server's first tick, and the connector says the server takes players only once the bundles it found by then have started (or were rejected), so a player who joins finds the game running. If they have not after 60 s, the server takes players all the same and logs which bundles are still loading. An evaluation that takes longer than 60 s is stopped and its revision rejected.
+
+A bundle's top-level code therefore runs before the worlds exist. Use the server in the program you pass to `Paper.make`, which runs when the bundle starts.
+
 ## Live swap
 
 Live swap replaces a running bundle with its new content while the server keeps running and players stay connected. The runtime notices a changed file in its folder and:

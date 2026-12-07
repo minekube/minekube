@@ -6,6 +6,13 @@ import com.minekube.typegen.PlatformTypes
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.format.NamedTextColor
 import org.bukkit.plugin.java.JavaPlugin
+import org.bukkit.scheduler.BukkitTask
+import java.time.Duration
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+import java.util.function.Consumer
+import java.util.logging.Level
 
 /**
  * The Minekube plugin on Paper. It hosts game bundles: each `games/<id>.js` file is one installed game with
@@ -13,20 +20,89 @@ import org.bukkit.plugin.java.JavaPlugin
  *
  * With a `connector.json` in the plugin folder, the server is also reachable through Minekube's relays
  * (the connector, `PaperConnector`), once it listens.
+ *
+ * Both start before Paper loads its worlds ([onLoad]): the connector joins its network and fetches the network's
+ * bundles, and the bundles evaluate, while Paper loads the worlds, which takes seconds of a start on a few cores. The
+ * bundles start on the first tick; once they did, the connector says the server takes players.
  */
 class Minekube : JavaPlugin(), Platform<PaperHost> {
     private lateinit var bundles: Bundles<PaperHost>
-    private var connector: AutoCloseable? = null
+    private var connector: ServerConnector? = null
+    /** Syncs the bundles until the server ticks, which then does. */
+    private var early: ScheduledExecutorService? = null
+    /** What the bundle thread is to run once the server ticks; null from then on. */
+    private var waiting: MutableList<() -> Unit>? = mutableListOf()
+    private val waitingLock = Any()
+    /** How long the server waits for the bundles pending at its first tick before it takes players all the same. */
+    private val readyWithin = Duration.ofSeconds(60)
 
     override val bundleClassLoader: ClassLoader get() = javaClass.classLoader
 
+    override fun onLoad() {
+        bundles = Bundles(this, dataFolder.toPath().resolve("games"))
+        startConnector()
+        // Until onEnable, only this thread syncs; the main thread loads worlds meanwhile.
+        early = Executors.newSingleThreadScheduledExecutor { task -> Thread(task, "minekube-bundle-sync").apply { isDaemon = true } }
+            .apply { scheduleWithFixedDelay(::syncEarly, 0, 250, TimeUnit.MILLISECONDS) }
+    }
+
+    /** A sync before the server ticks; one that fails (a file gone while read) leaves the next to try again. */
+    private fun syncEarly() {
+        try {
+            bundles.sync()
+        } catch (failure: Exception) {
+            logger.log(Level.WARNING, "Syncing the game bundles failed", failure)
+        }
+    }
+
     override fun onEnable() {
         writeTypes()
-        bundles = Bundles(this, dataFolder.toPath().resolve("games"))
+        // The main thread syncs from now on: once the early syncs are done, never at the same time as one.
+        early?.let {
+            it.shutdown()
+            it.awaitTermination(1, TimeUnit.MINUTES)
+        }
+        early = null
         server.scheduler.runTaskTimer(this, Runnable(bundles::sync), 0L, 5L)
         logger.info("Watching ${bundles.directory} for game bundles (JS engine: ${bundles.engine.implementationName})")
-        // The first tick: the server listens by then, and the connector takes its channel initializer.
-        server.scheduler.runTask(this, Runnable(::startConnector))
+        // The first tick: the bundles that evaluated meanwhile start, each on its own, so one that fails stops none
+        // of the others; from now on tasks go to the scheduler.
+        server.scheduler.runTask(this, Runnable {
+            val tasks = synchronized(waitingLock) { waiting.also { waiting = null } }
+            try {
+                tasks?.forEach { task ->
+                    try {
+                        task()
+                    } catch (failure: Exception) {
+                        logger.log(Level.SEVERE, "A task for the game bundles failed", failure)
+                    }
+                }
+            } finally {
+                listenOnceStarted()
+            }
+        })
+    }
+
+    /**
+     * Says the server takes players once the bundles that were pending at the first tick started or were rejected,
+     * checked every tick, so a player who joins finds its game running; a bundle saved later delays nothing. After
+     * [readyWithin] it says so anyway, with a warning naming the bundles still loading.
+     */
+    private fun listenOnceStarted() {
+        val connector = connector ?: return
+        val waitingFor = bundles.pending()
+        val since = System.nanoTime()
+        server.scheduler.runTaskTimer(this, Consumer<BukkitTask> { task ->
+            val pending = bundles.pending()
+            val left = waitingFor.filter { (id, revision) -> pending[id] == revision }.keys
+            val overdue = System.nanoTime() - since >= readyWithin.toNanos()
+            if (left.isNotEmpty() && !overdue) return@Consumer
+            task.cancel()
+            if (left.isNotEmpty()) {
+                logger.warning("Taking players although the game bundles ${left.sorted().joinToString()} have not started after ${readyWithin.seconds} s")
+            }
+            connector.listening()
+        }, 0L, 1L)
     }
 
     /**
@@ -49,6 +125,7 @@ class Minekube : JavaPlugin(), Platform<PaperHost> {
         }
     }
 
+    /** Paper listens already when it loads plugins; the connector says it takes players only once [ServerConnector.listening]. */
     private fun startConnector() {
         val config = dataFolder.toPath().resolve("connector.json")
         if (!config.toFile().exists()) return
@@ -59,7 +136,7 @@ class Minekube : JavaPlugin(), Platform<PaperHost> {
         connector = try {
             Class.forName("com.minekube.paper.connector.PaperConnector", true, javaClass.classLoader)
                 .getConstructor(org.bukkit.plugin.Plugin::class.java, java.nio.file.Path::class.java)
-                .newInstance(this, config) as AutoCloseable
+                .newInstance(this, config) as ServerConnector
         } catch (failure: Exception) {
             logger.severe("The connector did not start: ${(failure as? java.lang.reflect.InvocationTargetException)?.targetException ?: failure}")
             null
@@ -67,6 +144,7 @@ class Minekube : JavaPlugin(), Platform<PaperHost> {
     }
 
     override fun onDisable() {
+        early?.shutdownNow()
         connector?.close()
         bundles.close()
     }
@@ -76,6 +154,7 @@ class Minekube : JavaPlugin(), Platform<PaperHost> {
     override fun isBundleThread(): Boolean = server.isPrimaryThread
 
     override fun runOnBundleThread(task: () -> Unit) {
+        synchronized(waitingLock) { waiting?.let { return it.plusAssign(task) } }
         if (isEnabled) server.scheduler.runTask(this, Runnable(task))
     }
 
@@ -85,4 +164,10 @@ class Minekube : JavaPlugin(), Platform<PaperHost> {
             .append(Component.text(message, if (failure) NamedTextColor.RED else NamedTextColor.GREEN))
         server.onlinePlayers.filter { it.hasPermission("minekube.dev") }.forEach { it.sendMessage(text) }
     }
+}
+
+/** The connector as the plugin drives it (`PaperConnector`, which loads only on Java 22 and newer). */
+interface ServerConnector : AutoCloseable {
+    /** The server takes players now: it ticks, and the bundles it found by then started. */
+    fun listening()
 }
