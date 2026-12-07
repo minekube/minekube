@@ -1,7 +1,7 @@
 /**
  * `mk init`: a new project from the template, in a new or empty folder.
  */
-import { Array, Console, Effect, FileSystem, Option, Path, Record, Schema, String } from "effect";
+import { Array, Console, Effect, FileSystem, Option, Path, Record, Schema, Stream, String } from "effect";
 import { Argument, CliError, Command, Flag, Prompt } from "effect/cli";
 import { Digest } from "effect/crypto";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -168,6 +168,38 @@ export const writeProject = Effect.fn("writeProject")(function* (project: {
   for (const [part, version] of project.parts) yield* writePart({ directory, name: project.name, part, version });
 });
 
+/** Git's variables that point it at another repository than the folder's own. */
+const gitPointers: ReadonlyArray<string> = ["GIT_DIR", "GIT_WORK_TREE"];
+
+/**
+ * Makes `directory` a git repository, with `git init`, only when git says it is in none; it never fails. A folder
+ * in a repository, one git does not trust (dubious ownership), or no git (the command `git` names) leave it as it is.
+ * Git runs in `environment`, this process's by default, without GIT_DIR and GIT_WORK_TREE, which would point it at
+ * another repository, and in English (LC_ALL=C), so its answer can be read. Whether it made one.
+ */
+export const initGitRepository = Effect.fn("initGitRepository")(function* ({ directory, git = "git", environment = process.env }: {
+  readonly directory: string;
+  readonly git?: string;
+  readonly environment?: { readonly [name: string]: string | undefined };
+}) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const env = {
+    ...Record.filter(environment, (value, name) => value !== undefined && !Array.contains(gitPointers, name)),
+    LC_ALL: "C",
+  };
+  const ran = (args: ReadonlyArray<string>) =>
+    Effect.scoped(Effect.gen(function* () {
+      const handle = yield* spawner.spawn(ChildProcess.make(git, args, { cwd: directory, env, extendEnv: false, stdin: "ignore", stdout: "ignore" }));
+      const said = yield* Stream.mkString(Stream.decodeText(handle.stderr));
+      const code = yield* handle.exitCode;
+      return { code, said };
+    })).pipe(Effect.option);
+  const asked = yield* ran(["rev-parse", "--is-inside-work-tree"]);
+  if (Option.isNone(asked) || asked.value.code === 0 || !String.includes("not a git repository")(asked.value.said)) return false;
+  const made = yield* ran(["init", "--quiet"]);
+  return Option.exists(made, ({ code }) => code === 0);
+});
+
 /** Creates the project, as `mk init` does, and remembers it for `mk` to offer it again. */
 export const createProject = Effect.fn("createProject")(function* (project: NewProject) {
   const { parts, paper, velocity, api: projectApi, network } = project;
@@ -202,10 +234,11 @@ export const createProject = Effect.fn("createProject")(function* (project: NewP
       // Into the folder the person is in, entry by entry: renaming over it would leave their shell in a deleted folder.
       for (const entry of yield* fs.readDirectory(staged)) yield* renameSettled(path.join(staged, entry), path.join(destination, entry));
     } else yield* renameSettled(staged, destination);
+    const repository = yield* initGitRepository({ directory: destination });
     yield* rememberProject(destination);
     const current = yield* installation;
     const source = current._tag === "Checkout" ? "this checkout" : `build ${current.manifest.build}`;
-    yield* done({ title: `Created ${path.basename(destination)}`, detail: `${Array.join(parts, " and ")}, Minekube SDK from ${source}` });
+    yield* done({ title: `Created ${path.basename(destination)}`, detail: `${Array.join(parts, " and ")}, Minekube SDK from ${source}${repository ? ", a git repository" : ""}` });
     return destination;
 }, Effect.scoped);
 
@@ -258,7 +291,7 @@ export const initCommand = Command.make("init", {
   Command.withDescription(
     "Create a standalone Effect project in a new or empty folder: a game for the Paper server in src/, a proxy bundle for Velocity in proxy/, or both.\n\n" +
       "The project gets the Minekube SDK, a vite.config.ts that names its bundles and the newest stable platform versions (or those --paper and --velocity name), " +
-      "the platform types of those versions, an AGENTS.md and the Minekube Games skill; then mk runs bun install there. Generating the types needs Java, and PaperMC or a build in the cache.",
+      "the platform types of those versions, an AGENTS.md and the Minekube Games skill; then mk runs bun install there, and git init unless the folder is in a git repository already or git is missing. Generating the types needs Java, and PaperMC or a build in the cache.",
   ),
   Command.withExamples([
     { command: "mk init", description: "In an empty folder: a game there" },

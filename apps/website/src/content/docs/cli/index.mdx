@@ -109,7 +109,7 @@ mk init [flags] [<directory>]
 
 Create a standalone Effect project in a new or empty folder: a game for the Paper server in src/, a proxy bundle for Velocity in proxy/, or both.
 
-The project gets the Minekube SDK, a vite.config.ts that names its bundles and the newest stable platform versions (or those --paper and --velocity name), the platform types of those versions, an AGENTS.md and the Minekube Games skill; then mk runs bun install there. Generating the types needs Java, and PaperMC or a build in the cache.
+The project gets the Minekube SDK, a vite.config.ts that names its bundles and the newest stable platform versions (or those --paper and --velocity name), the platform types of those versions, an AGENTS.md and the Minekube Games skill; then mk runs bun install there, and git init unless the folder is in a git repository already or git is missing. Generating the types needs Java, and PaperMC or a build in the cache.
 
 | Argument | Is |
 | --- | --- |
