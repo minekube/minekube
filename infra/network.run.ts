@@ -61,7 +61,7 @@ const freeGrant = { grant: { maxRunning: 1, maxMemoryMiB: 1536, maxVolumeMiB: 20
  * "Deploy runbook"). A deploy that turns it on fails unless the cluster's Cilium runs its bandwidth manager: a plan
  * reads its config, the deploy asks its agent (`Cluster.BandwidthChecked`).
  */
-const freeHosting: Readonly<Record<string, boolean>> = { staging: false, prod: false };
+const freeHosting: Readonly<Record<string, boolean>> = { staging: true, prod: true };
 
 /**
  * What a server of a network whose egress is limited gets, every free network's: 2 cores at most, and 10 Mbit/s out
