@@ -20,7 +20,7 @@ Connect runs our open source Gate proxy as an edge network for Minecraft. It is 
 | [Minekube Games](/games/) | Available | Build Minecraft games and networks in TypeScript, changed live while you play. |
 | [Minekube Cloud](/cloud/) | Available; Cloud Games in preview | Run servers on Akua, on your machines or ours, and on Cloud Games, which wakes them when players join. |
 | Minekube Analytics | Planned | Learn who your players are and what they want to play next. |
-| Minekube Developer Platform | Planned | Server search, reviews and votes, a marketplace and ads. |
+| Discovery | Planned | A public directory that networks opt into, with live player counts, for players to browse in the hub. |
 
 General-purpose CDNs don't carry Minecraft connections for free. Connect does, with Gate deployed at every edge:
 
