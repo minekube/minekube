@@ -12,10 +12,11 @@ Minekube handles entry the same way for every network. Routing belongs to the ne
 
 A Minecraft client sends the address the player typed in its first packet, the handshake, much like a browser sends the host name in HTTPS. The [relay](/relays/) reads that packet and nothing after it.
 
-- **The first label of the address names the network.** `my-network.g.minekube.net` leads to the network `my-network`.
+- **The label before the domain names the network.** `my-network.g.minekube.net` leads to one of the entry instances of the network `my-network`.
+- **A label before that names a managed instance.** `smp.my-network.g.minekube.net` leads to the managed instance `smp`, which the relay wakes if it sleeps.
 - **Any other address leads nowhere.** The relay turns the player away with "This address does not lead to a Minekube network."
 
-Hostnames under a network, such as `arena.my-network.g.minekube.net`, and custom domains that point at a network are planned.
+Hostnames a deploy target names, which lead to the servers of a selector, and custom domains are planned. See [Hostnames and custom domains](/deployments/hostnames).
 
 ## Picking an entry instance
 

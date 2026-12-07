@@ -2,19 +2,11 @@
 title: "AuthSession API"
 description: "The planned AuthSession API for custom Minecraft authentication on Minekube Connect. Currently unavailable; see the draft specification."
 titleBadge:
-  text: "Coming soon"
-  type: danger
+  text: "Planned"
+  type: caution
 ---
 
-> This feature is currently unavailable.
-> You can view a draft of the custom Mojang AuthSession API here: https://github.com/minekube/mojang-multiauth.
-> For support requests, join our Discord community. https://minekube.com/discord
-
-This page explains the planned Connect AuthSession API and what it does not support today.
-
-:::tip[Help build it]
-This is still being built. Minekube is open source and we welcome developers who want to work on it: [join the team](/team).
-:::
+The AuthSession API is planned, not built: it would let an online-mode server behind Connect authenticate players the Connect edge has already authenticated. Its draft is [minekube/mojang-multiauth](https://github.com/minekube/mojang-multiauth); questions go to the [Minekube Discord](https://minekube.com/discord).
 
 :::note[Requirements]
 -> Requires a public IP address
@@ -24,8 +16,7 @@ This is still being built. Minekube is open source and we welcome developers who
 
 ## Current status
 
-The AuthSession API is not available in production yet. The example commands on this page are placeholders and should
-not be used as working setup instructions.
+The AuthSession API is not available. The commands on this page show the shape of the configuration; `<authsession-api-url>` has no value yet.
 
 Today, Connect supports online-mode players through connectors that integrate with Connect's current auth/session
 handling, such as standard Gate with Connect enabled or the Connect Java Plugin on supported platforms.
@@ -60,7 +51,7 @@ once AuthSession support is released.
 :::code-group
 
 ```shell title="Terminal"
-java -Dmojang.sessionserver=[MINEKUBE AUTHSESSION API COMING SOON] -jar velocity.jar
+java -Dmojang.sessionserver=<authsession-api-url> -jar velocity.jar
 ```
 
 :::
@@ -75,7 +66,7 @@ available yet.
 :::code-group
 
 ```shell title="Terminal"
-java -Dwaterfall.auth.url="[MINEKUBE AUTHSESSION API COMING SOON]?username=%s&serverId=%s%s" -jar waterfall.jar
+java -Dwaterfall.auth.url="<authsession-api-url>?username=%s&serverId=%s%s" -jar waterfall.jar
 ```
 
 :::
@@ -89,10 +80,10 @@ java -Dwaterfall.auth.url="[MINEKUBE AUTHSESSION API COMING SOON]?username=%s&se
 Add the following CLI flags to your start script:
 
 ```shell
--Dminecraft.api.auth.host=[MINEKUBE AUTHSESSION API COMING SOON]
--Dminecraft.api.account.host=[MINEKUBE AUTHSESSION API COMING SOON]
--Dminecraft.api.services.host=[MINEKUBE AUTHSESSION API COMING SOON]
--Dminecraft.api.session.host=[MINEKUBE AUTHSESSION API COMING SOON]
+-Dminecraft.api.auth.host=<authsession-api-url>
+-Dminecraft.api.account.host=<authsession-api-url>
+-Dminecraft.api.services.host=<authsession-api-url>
+-Dminecraft.api.session.host=<authsession-api-url>
 ```
 
 When you are done, your script may look something like the following:
@@ -100,10 +91,10 @@ When you are done, your script may look something like the following:
 :::code-group
 
 ```shell title="Terminal"
-java -Dminecraft.api.auth.host=[MINEKUBE AUTHSESSION API COMING SOON] \
-     -Dminecraft.api.account.host=[MINEKUBE AUTHSESSION API COMING SOON] \
-     -Dminecraft.api.services.host=[MINEKUBE AUTHSESSION API COMING SOON] \
-     -Dminecraft.api.session.host=[MINEKUBE AUTHSESSION API COMING SOON] \
+java -Dminecraft.api.auth.host=<authsession-api-url> \
+     -Dminecraft.api.account.host=<authsession-api-url> \
+     -Dminecraft.api.services.host=<authsession-api-url> \
+     -Dminecraft.api.session.host=<authsession-api-url> \
      -jar paper.jar
 ```
 
@@ -116,7 +107,7 @@ your `server.properties` file.
 
 Set the following environment variable:
 
-`LILYPAD_MOJANG_SESSIONSERVER_URL` to `[MINEKUBE AUTHSESSION API COMING SOON]`
+`LILYPAD_MOJANG_SESSIONSERVER_URL` to `<authsession-api-url>`
 
 ### BungeeCord
 

@@ -335,7 +335,7 @@ Effect.gen(function* () {
   ])
 
   yield* assertAll('src/content/docs/connect/auth-api.md', [
-    'The AuthSession API is not available in production yet',
+    'The AuthSession API is planned, not built',
     'Gate Lite behind Connect is different',
     'Use standard Gate with Connect enabled or the Connect Java Plugin',
   ])

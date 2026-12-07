@@ -74,7 +74,7 @@ Common ways to run the Connect plugin as the Connector.
 
 ### Connect `passthrough` + AuthSession API
 
-Passthrough mode and AuthSession API are <Badge type="caution">Coming soon</Badge>.
+Passthrough mode and the [AuthSession API](/connect/auth-api) are planned, not built.
 
 <div class="mk-arch-wrap not-content soon">
 <div class="mk-arch" role="img" aria-label="Planned: players join the Connect edge, which passes them through Gate Lite to an online-mode backend that authenticates them with the AuthSession API.">
@@ -82,7 +82,7 @@ Passthrough mode and AuthSession API are <Badge type="caution">Coming soon</Badg
 <div class="a-link"><span>join</span></div>
 <div class="a-node a-edge"><img src="/images/logos/minekube-96.webp" alt="" width="28" height="28"><strong>Connect edge</strong><small>name.play.minekube.net</small></div>
 <div class="a-link a-tunnel"><span>tunnel</span></div>
-<div class="a-zone"><p class="a-zone-label">Coming soon</p><div class="a-stack"><div class="a-node"><img src="/images/logos/minekube-96.webp" alt="" width="28" height="28"><strong>Gate Lite</strong><small>passthrough</small></div><div class="a-link a-inner"></div><div class="a-node"><img src="/images/logos/paper-96.webp" alt="" width="28" height="28"><strong>Backend</strong><small>online mode</small><em class="a-chip">AuthSession API</em></div></div></div>
+<div class="a-zone"><p class="a-zone-label">Planned</p><div class="a-stack"><div class="a-node"><img src="/images/logos/minekube-96.webp" alt="" width="28" height="28"><strong>Gate Lite</strong><small>passthrough</small></div><div class="a-link a-inner"></div><div class="a-node"><img src="/images/logos/paper-96.webp" alt="" width="28" height="28"><strong>Backend</strong><small>online mode</small><em class="a-chip">AuthSession API</em></div></div></div>
 </div>
 </div>
 

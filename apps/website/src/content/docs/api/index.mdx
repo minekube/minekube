@@ -50,9 +50,10 @@ What the API says to connectors and relays is declared once, as an Effect Schema
 
 ## Built and planned
 
-The API is built, runs on staging, and can run on your own Cloudflare account or locally in workerd. Production at `api.minekube.com`, for networks at `g.minekube.net`, comes next. Planned: tokens for players, a signing key of each network's own, and hostnames and custom domains per network.
+The API is built, runs on staging, and can run on your own Cloudflare account or locally in workerd. Production at `api.minekube.com`, for networks at `g.minekube.net`, comes next. It routes `<instance>.<network>.<domain>` to a managed instance. Planned: tokens for players, a signing key of each network's own, and custom domains and hostnames of a deploy target.
 
 ## Related
 
+- [Limits and errors](/api/limits): the rate limit, long-polls and every error with its status.
 - [Connector, relay and API](/relays/connectivity#the-minekube-api-on-cloudflare): the API in depth.
 - [Self-host the Minekube API and relay](/relays/self-host): run your own.

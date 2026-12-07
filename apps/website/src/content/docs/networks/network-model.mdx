@@ -17,7 +17,7 @@ An early draft mixed three questions. They have different answers:
 | --- | --- | --- |
 | How does a player get to a server? | The **connector**, the same in every endpoint, inside the platform's own process. See [Connector, relay and API](/relays/connectivity). | Built, not yet in production |
 | Who holds the session when a server goes away? | Whoever is the proxy: Velocity today. Without a proxy, a waiting room in the relay. | Velocity built; waiting room planned |
-| Where does programmable code run? | The **runtime of each platform**, with types from its real API. | Paper and Velocity built |
+| Where does programmable code run? | The **runtime of each platform**, with types from its real API. | Paper, Minestom and Velocity built |
 
 A Velocity network is then as reachable as a single Paper server; what differs is only which endpoint players enter through.
 
@@ -66,7 +66,7 @@ The test of whether these are enough: a whitelist, bans, "only players from the 
 
 ## We build on the same base
 
-Minekube's own network features, such as routing into the waiting room, the way back after a kick, waking a sleeping server and queues, are planned as Effect bundles against the same public SDKs and runtimes every network gets. They are open, can be changed or replaced, and there is no private path for us. If we miss something, that is a gap in the platform, closed for everyone.
+Minekube's own network features, such as routing into the waiting room, the way back after a kick and queues, are planned as Effect bundles against the same public SDKs and runtimes every network gets. They are open, can be changed or replaced, and there is no private path for us. Sleeping is one already: a game stops its own instance with `sleepWhenEmpty`, and the relay wakes it on the next login. If we miss something, that is a gap in the platform, closed for everyone.
 
 What we roll out ourselves stays off operators' servers. An operator runs a small, stable core (the connector and the runtime) that negotiates capabilities, so old versions keep working for a long time. Code in an operator's process changes only when they deploy, or opt in to a channel with signed revisions.
 

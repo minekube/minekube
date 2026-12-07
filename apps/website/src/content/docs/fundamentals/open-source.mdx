@@ -22,8 +22,10 @@ Minekube provides primitives: an identity for every server, a boundary around ev
 
 | Folder | What |
 | --- | --- |
-| `apps/paper-runtime`, `apps/velocity-runtime`, `apps/fabric-runtime`, `apps/runtime-core` | The Minekube plugin for Paper and Velocity, the client runtime for Fabric, and their shared core |
-| `packages/paper`, `packages/velocity`, `packages/client`, `packages/runtime` | The SDKs: `@minekube/paper`, `@minekube/velocity`, `@minekube/client`, and the runtime they share |
+| `apps/paper-runtime`, `apps/minestom-runtime`, `apps/velocity-runtime`, `apps/fabric-runtime`, `apps/runtime-core` | The Minekube plugin for Paper and Velocity, the Minestom runtime, the client runtime for Fabric, and their shared core |
+| `packages/paper`, `packages/minestom`, `packages/velocity`, `packages/client`, `packages/runtime` | The SDKs: `@minekube/paper`, `@minekube/minestom`, `@minekube/velocity`, `@minekube/client`, and the runtime they share |
+| `packages/vite` | `@minekube/vite`: the `minekube()` plugin of `vite.config.ts` |
+| `packages/host`, `packages/host-kubernetes` | `@minekube/host`, the SDK for hosts of managed instances, and the Kubernetes host Cloud Games runs on |
 | `packages/network` | `@minekube/network`: the registry's messages, the Minekube API, label selectors |
 | `packages/connector`, `apps/relay`, `apps/api` | Connect's connector and relay, and the Minekube API |
 | `tools/minekube-cli` | The `mk` CLI |
