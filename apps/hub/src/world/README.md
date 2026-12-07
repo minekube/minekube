@@ -43,7 +43,7 @@ Four layers, kept apart as in `effect/ui/kit`:
 
 ## Seeing it
 
-`bun apps/hub/test/world/preview.ts hall` draws the hall into `.dev/world/`: from above and isometric in Bun, and in perspective from its cameras with `@minekube/view` in headless Chrome, from the world stream a client would send for the composed sections (needs Google Chrome and the 26.3 client JAR). `test/world/hall.bench.ts` and `test/world.bench.ts` measure the renderer in Bun and on a dev server; `test/world.e2e.ts` has a real client click a block and see the view's answer.
+`bun apps/hub/test/world/preview.ts hall` draws the hall into `.dev/world/`: from above and isometric in Bun, and in perspective from its cameras with `@minekube/view` in headless Chrome, from the world stream a client would send for the composed sections (needs Google Chrome and the 26.3 client JAR). `test/world/hall.bench.ts` measures the renderer in Bun. `test/world.e2e.ts` runs on a dev server: a real client clicks a block and sees the view's answer, the surface's cases that need Minestom (`test/world/minestom/checks.ts`) pass, and the bench (`test/world/minestom/bench.ts`) stays within ten times PERF.md's numbers. `test/world/screenshots.ts` takes the preview's views in a real client.
 
 ## Builds made by others
 

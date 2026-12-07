@@ -18,7 +18,15 @@ import { HttpApiClient } from "effect/http-api";
 
 class NotYet extends Schema.TaggedError<NotYet, { readonly brand: unique symbol }>()("NotYet", { waitingFor: Schema.String }) {}
 
-const Entry = Schema.Struct({ message: Schema.optional(Schema.Struct({ _tag: Schema.String })) });
+const Entry = Schema.Struct({
+  message: Schema.optional(Schema.Struct({
+    _tag: Schema.String,
+    name: Schema.optional(Schema.String),
+    ok: Schema.optional(Schema.Boolean),
+    saw: Schema.optional(Schema.String),
+    median: Schema.optional(Schema.Finite),
+  })),
+});
 const decodeEntry = Schema.decodeUnknownOption(Schema.fromJsonString(Entry));
 
 const id = "world-e2e";
@@ -75,3 +83,81 @@ test("a player sees the world view's blocks, clicks one, and sees the view's ans
       Array.flatMap(String.split(text, "\n"), (line) => Option.toArray(Option.flatMap(decodeEntry(line), (entry) => Option.fromUndefinedOr(entry.message?._tag)))));
     expect(Array.contains(tags, "Clicked")).toBe(true);
   }).pipe(Effect.scoped, Effect.provide(daemon.pipe(Layer.provideMerge(BunServices.layer))))), 900_000);
+
+/** The messages of `id`'s newest recording made of `bundle`, from the dev server's `server` directory. */
+const installed = (server: string, id: string, bundle: string, path: Path.Path, fs: FileSystem.FileSystem) =>
+  Effect.gen(function* () {
+    const recordings = path.join(server, "minekube/recordings", id);
+    const listed = fs.readDirectory(recordings).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    const before = yield* listed;
+    yield* installMinestomBundle(server, id, bundle);
+    yield* Effect.addFinalizer(() => fs.remove(path.join(server, "minekube/bundles", `${id}.js`), { force: true }).pipe(Effect.ignore));
+    const recording = yield* until(
+      "the bundle's revision",
+      Effect.map(listed, (files) =>
+        Option.getOrUndefined(Array.findFirst(files, (file) => String.endsWith(file, `-${revision(bundle)}.ndjson`) && !Array.contains(before, file)))),
+      60,
+    );
+    return {
+      messages: Effect.map(fs.readFileString(path.join(recordings, recording)).pipe(Effect.orElseSucceed(() => "")), (text) =>
+        Array.flatMap(String.split(text, "\n"), (line) => Option.toArray(Option.flatMap(decodeEntry(line), (entry) => Option.fromUndefinedOr(entry.message))))),
+    };
+  });
+
+const checks = ["block entity", "chunk loaded after a live change", "chunk generated during a live change", "beyond the height", "the instance's own generator"];
+
+test("the world surface on Minestom: block entities, chunks loaded late, the dimension's height, another generator", () =>
+  Effect.runPromise(Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const server = yield* defaultMinestom;
+    const bundle = yield* buildBundle(path.join(import.meta.dir, ".."), "test/world/minestom/checks.ts", preludes.minestom);
+    const { messages } = yield* installed(server, "world-checks", bundle, path, fs);
+    const checked = yield* until(
+      "every check",
+      Effect.map(messages, (all) => {
+        const reports = Array.filter(all, (message) => message._tag === "Checked");
+        return reports.length >= checks.length ? reports : undefined;
+      }),
+      120,
+    );
+    for (const name of checks) {
+      const report = Array.findFirst(checked, (message) => message.name === name);
+      expect(Option.map(report, (message) => ({ name: message.name, ok: message.ok, saw: message.saw }))).toEqual(Option.some({ name, ok: true, saw: expect.any(globalThis.String) }));
+    }
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer))), 300_000);
+
+/**
+ * The renderer's numbers on Minestom, each bound about ten times what PERF.md measured on an M-series Mac, so a
+ * regression of an order of magnitude fails and a busy machine does not.
+ */
+const bounds: ReadonlyArray<readonly [string, number]> = [
+  ["swap: whole flush (view, diff, host)", 80],
+  ["re-render, nothing changed: whole flush", 5],
+  ["renderer: palette writes under the chunk locks", 20],
+  ["renderer: packets", 5],
+  // A tick is 50 ms: the swap must not hold one up.
+  ["renderer: longest server tick around the swap", 50],
+];
+
+test("the renderer's numbers on Minestom stay within an order of magnitude of PERF.md's", () =>
+  Effect.runPromise(Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const server = yield* defaultMinestom;
+    const bundle = yield* buildBundle(path.join(import.meta.dir, ".."), "test/world/minestom/bench.ts", preludes.minestom);
+    const { messages } = yield* installed(server, "world-bench", bundle, path, fs);
+    const measured = yield* until(
+      "the bench",
+      Effect.map(messages, (all) => {
+        const found = Array.filter(all, (message) => message._tag === "Measured");
+        return Array.some(found, (message) => message.name === "generate renderer, generate") ? found : undefined;
+      }),
+      600,
+    );
+    const median = (name: string) => Option.flatMap(Array.findFirst(measured, (message) => message.name === name), (message) => Option.fromUndefinedOr(message.median));
+    for (const [name, bound] of bounds) expect({ name, within: Option.exists(median(name), (value) => value < bound) }).toEqual({ name, within: true });
+    // The first world as fast as a generator alone: relative, as both slow down alike on a busy machine.
+    const ratio = Option.zipWith(median("generate renderer, generate"), median("generate alone"), (renderer, alone) => renderer / alone);
+    expect({ generate: Option.exists(ratio, (value) => value < 5) }).toEqual({ generate: true });
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer))), 900_000);

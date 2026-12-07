@@ -1,22 +1,32 @@
 import { Minestom, MinestomServer } from "@minekube/minestom";
-import { Array, Clock, Effect } from "effect";
-import { Renderer } from "effect/ui";
+import { Array, Clock, Effect, Schema, Stream, String } from "effect";
+import { Renderer, Subscription, UiSchema } from "effect/ui";
 import * as Block from "../../../src/world/Block.ts";
 import * as Host from "../../../src/world/Host.ts";
 import { now } from "../../../src/world/jdk.ts";
 import * as Raster from "../../../src/world/Raster.ts";
-import { Hall, Message } from "../hall.ts";
+import { Hall, Message as HallMessage } from "../hall.ts";
 import * as WorldSurface from "../../../src/world/minestom.ts";
 
-// Measures the world renderer on a real Minestom server (`test/world.bench.ts` installs it and reads its log): a hall of
-// about 100k blocks made by a generator alone and by the renderer's, and a live change of 10k blocks in loaded chunks
-// by every way Minestom offers: Instance.setBlock, AbsoluteBlockBatch, Chunk.setBlock under the chunk's lock, and the
-// renderer's palette writes. Each line it logs starts with `world-bench`.
+// Measures the world renderer on a real Minestom server (`test/world.e2e.ts` installs it and reads its recording): a
+// hall of about 100k blocks made by a generator alone and by the renderer's, and a live change of 10k blocks in loaded
+// chunks by every way Minestom offers: Instance.setBlock, AbsoluteBlockBatch, Chunk.setBlock under the chunk's lock,
+// and the renderer's palette writes, with the server's tick times while the renderer's runs. It logs each number on a
+// line starting with `world-bench`, and sends it as `Measured`.
 
 const LightingChunk = Java.type("net.minestom.server.instance.LightingChunk");
 const AbsoluteBlockBatch = Java.type("net.minestom.server.instance.batch.AbsoluteBlockBatch");
 const BlockClass = Java.type("net.minestom.server.instance.block.Block");
 const Vec = Java.type("net.minestom.server.coordinate.Vec");
+const EventListener = Java.type("net.minestom.server.event.EventListener");
+const EventNode = Java.type("net.minestom.server.event.EventNode");
+const ServerTickMonitorEvent = Java.type("net.minestom.server.event.server.ServerTickMonitorEvent");
+
+export const Message = UiSchema.TaggedEnum({
+  /** A measurement in milliseconds: the median of its rounds, and the first. */
+  Measured: { name: Schema.String, median: Schema.Finite, first: Schema.Finite },
+});
+type Message = typeof Message.Type;
 
 type Instance = net.minestom.server.instance.Instance;
 
@@ -48,11 +58,26 @@ const nanoClock = (base: Clock.Clock): Clock.Clock => ({
 const median = (values: ReadonlyArray<number>) => Array.sort(values, (a: number, b: number) => (a < b ? -1 : a > b ? 1 : 0))[Math.floor(values.length / 2)] ?? 0;
 const ms = (value: number) => `${value.toFixed(2)} ms`;
 
-export default Minestom.make(Effect.gen(function* () {
+const measure = Effect.gen(function* () {
   const { process } = yield* MinestomServer;
   const instances = process.instance();
   const log = (line: string) => Effect.log(`world-bench ${line}`);
   yield* Effect.sleep("2 seconds");
+  // The server's tick times, from a listener queued on the bundle's thread: the ticks never wait for it.
+  const ticks: Array<number> = [];
+  const events = process.eventHandler();
+  if (events instanceof EventNode) {
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        const listener = EventListener.of(ServerTickMonitorEvent.class, (event: net.minestom.server.event.server.ServerTickMonitorEvent) => {
+          ticks.push(event.getTickMonitor().getTickTime());
+        });
+        events.addListener(listener);
+        return listener;
+      }),
+      (listener) => Effect.sync(() => events.removeListener(listener)),
+    );
+  }
 
   // The hall as the renderer sees it: mounted on a host that keeps what each commit changes.
   let pending: ReadonlyArray<Host.SectionChange> = [];
@@ -134,7 +159,7 @@ export default Minestom.make(Effect.gen(function* () {
   // A live change: the carpet swaps, 10k blocks, in chunks already loaded.
   const swap = Effect.gen(function* () {
     const at = now();
-    root.send(Message.Swap());
+    root.send(HallMessage.Swap());
     yield* Effect.sleep("1 millis");
     while (pending.length === 0) yield* Effect.sleep("1 millis");
     const changes = pending;
@@ -143,7 +168,7 @@ export default Minestom.make(Effect.gen(function* () {
   });
   const nothing = Effect.gen(function* () {
     const before = flushes.length;
-    root.send(Message.Nothing());
+    root.send(HallMessage.Nothing());
     while (flushes.length === before) yield* Effect.sleep("1 millis");
     return flushes.at(-1) ?? 0;
   });
@@ -233,10 +258,15 @@ export default Minestom.make(Effect.gen(function* () {
       const live = yield* Renderer.mount(Hall, {}, surface.container).pipe(Effect.provide(Renderer.layer(surface.renderer)));
       yield* Effect.sleep("1 millis");
       yield* loadAll(instance);
+      yield* Effect.sleep("500 millis");
+      const before = ticks.length;
       const at = now();
-      live.send(Message.Swap());
+      live.send(HallMessage.Swap());
       while (reports.length < 2) yield* Effect.sleep("1 millis");
       record("renderer: send to patched", now() - at);
+      // The ticks while it ran and just after, its light and packets going out.
+      yield* Effect.sleep("300 millis");
+      record("renderer: longest server tick around the swap", Math.max(0, ...ticks.slice(before)));
       const report = reports[1];
       if (report !== undefined) {
         record("renderer: palette writes under the chunk locks", report.write);
@@ -246,8 +276,24 @@ export default Minestom.make(Effect.gen(function* () {
     instances.unregisterInstance(instance);
     yield* log(`round ${round}: ${blocks} blocks in ${changes.length} sections`);
   }
+  // By name without the round or the mount's own numbers: "generate renderer, generate", "generate alone".
+  for (const [name, time] of generators) record(`generate ${String.replace(/ \(.*\)$/, "")(String.replace(/ \d+(?=,|$)/, "")(name))}`, time);
   for (const [name, values] of results) yield* log(`${name}: median ${ms(median(values))}, first ${ms(values[0] ?? 0)}, all ${Array.join(Array.map(values, (value) => value.toFixed(1)), " ")}`);
   yield* log("done");
-  return yield* Effect.never;
+  return Array.map(Array.fromIterable(results), ([name, values]) => Message.Measured({ name, median: median(values), first: values[0] ?? 0 }));
+}).pipe(Effect.scoped);
+
+const Bench = WorldSurface.component({ name: "WorldBench", model: Schema.Struct({ measured: Schema.Int }), message: Message }).make({
+  init: () => ({ measured: 0 }),
+  update: { Measured: ($) => $.evolve({ measured: $.model.measured + 1 }) },
+  subscriptions: () => [Subscription.make("bench", Stream.fromEffect(Effect.orDie(measure)).pipe(Stream.flatMap(Stream.fromIterable)))],
+  view: (h) => h.region(),
+});
+
+export default Minestom.make(Effect.gen(function* () {
+  const { process } = yield* MinestomServer;
+  const instance = fresh(process.instance());
+  yield* Effect.addFinalizer(() => Effect.sync(() => process.instance().unregisterInstance(instance)));
+  return yield* WorldSurface.mount(instance, Bench, {});
 }));
 

@@ -42,7 +42,10 @@ export interface SectionChange {
   readonly x: number;
   readonly y: number;
   readonly z: number;
-  /** The whole section as now composed: interned states (`Block.keyOf`), air where nothing is. */
+  /**
+   * The whole section as now composed: interned states (`Block.keyOf`); `Block.none` where neither a shape nor the
+   * base places anything, so the platform keeps what it has there.
+   */
   readonly blocks: Uint16Array;
   /** The cells that changed since the last commit. */
   readonly changed: Uint16Array;
@@ -51,7 +54,7 @@ export interface SectionChange {
 export interface Options {
   /**
    * The world under the tree, by section: what shows where no shape places a block, and what a removed shape gives
-   * back. Air where it gives nothing.
+   * back. Where it gives nothing (`Block.none`, or no section), a removed shape leaves air.
    */
   readonly base?: ((key: number) => Uint16Array | undefined) | undefined;
   /** Milliseconds, for `stats`: `performance.now` by default. */
@@ -64,8 +67,16 @@ export interface WorldHost {
   readonly container: Node;
   /** The state at a block (`Block.keyOf` names it): air where the tree placed nothing. */
   readonly blockAt: (x: number, y: number, z: number) => number;
-  /** The composed section `key`, or undefined where the tree places nothing. */
+  /**
+   * The composed section `key`, `Block.none` where nothing is placed, or undefined where the tree places nothing.
+   * A commit that changes it makes a new array, so a platform can tell by identity which one it last wrote.
+   */
   readonly section: (key: number) => Uint16Array | undefined;
+  /**
+   * Composes section `key` again on a base that changed (`Options.base`), without sending it: the platform already
+   * holds that base, as when its generator just made it.
+   */
+  readonly rebase: (key: number) => void;
   /** Every section the tree places blocks in. */
   readonly sections: () => Iterable<number>;
   /** The element that placed the block, its innermost: undefined where none did. */
@@ -143,6 +154,18 @@ export const make = (apply: (changes: ReadonlyArray<SectionChange>) => void, opt
   const inside = new Map<string, Set<Node>>();
   let lastStats: Stats = { rasterized: 0, composed: 0, sections: 0, blocks: 0, millis: 0 };
 
+  /** Forgets the zones in a removed subtree: no player is in them any more, and none hears from them again. */
+  const forgetZones = (at: Node) => {
+    if (at.tag === "zone") {
+      zones.delete(at);
+      for (const [player, within] of inside) {
+        within.delete(at);
+        if (within.size === 0) inside.delete(player);
+      }
+    }
+    for (const child of at.children) forgetZones(child);
+  };
+
   const eachShape = (at: Node, f: (shape: Node) => void) => {
     if (isShape(at)) f(at);
     for (const child of at.children) eachShape(child, f);
@@ -186,6 +209,7 @@ export const make = (apply: (changes: ReadonlyArray<SectionChange>) => void, opt
       at.parent = undefined;
       reordered = true;
       eachShape(at, (shape) => dirty.add(shape));
+      forgetZones(at);
     },
     parentOf: (at) => at.parent,
     nextOf: (at) => at.parent?.children[at.parent.children.indexOf(at) + 1],
@@ -278,27 +302,22 @@ export const make = (apply: (changes: ReadonlyArray<SectionChange>) => void, opt
         }
       }
     }
-    for (let cell = 0; cell < Raster.cells; cell++) if (blocks[cell] === Block.none) blocks[cell] = Block.air;
     const previous = committed.get(key);
-    let count = 0;
-    for (let cell = 0; cell < Raster.cells; cell++) if (blocks[cell] !== (previous === undefined ? Block.air : previous[cell])) count++;
+    const change = difference(key, previous, blocks);
     if (shapes.length === 0 && base === undefined) {
       committed.delete(key);
       owners.delete(key);
       index.delete(key);
     } else {
-      committed.set(key, blocks);
+      // Unchanged blocks keep their array, so the platform can tell by identity that it wrote them already.
+      if (change !== undefined || previous === undefined) committed.set(key, blocks);
       owners.set(key, owner);
     }
-    if (count === 0) return undefined;
-    const changed = new Uint16Array(count);
-    let at = 0;
-    for (let cell = 0; cell < Raster.cells; cell++) if (blocks[cell] !== (previous === undefined ? Block.air : previous[cell])) changed[at++] = cell;
-    const [x, y, z] = Raster.sectionOf(key);
-    return { key, x, y, z, blocks, changed };
+    return change;
   };
 
   const elementAt = (x: number, y: number, z: number): Node | undefined => {
+    if (y < Raster.minY || y > Raster.maxY) return undefined;
     const owner = owners.get(Raster.keyOfBlock(x, y, z))?.[Raster.cellOf(x, y, z)];
     return owner === undefined || owner === 0 ? undefined : byId.get(owner);
   };
@@ -306,8 +325,14 @@ export const make = (apply: (changes: ReadonlyArray<SectionChange>) => void, opt
   return {
     host,
     container,
-    blockAt: (x, y, z) => committed.get(Raster.keyOfBlock(x, y, z))?.[Raster.cellOf(x, y, z)] ?? Block.air,
+    blockAt: (x, y, z) => {
+      const state = y < Raster.minY || y > Raster.maxY ? Block.none : committed.get(Raster.keyOfBlock(x, y, z))?.[Raster.cellOf(x, y, z)] ?? Block.none;
+      return state === Block.none ? Block.air : state;
+    },
     section: (key) => committed.get(key),
+    rebase: (key) => {
+      if (index.has(key)) compose(key);
+    },
     sections: () => committed.keys(),
     elementAt,
     fire: (x, y, z, event, payload) => {
@@ -340,6 +365,22 @@ export const make = (apply: (changes: ReadonlyArray<SectionChange>) => void, opt
     },
     stats: () => lastStats,
   };
+};
+
+/**
+ * What changed in section `key` from `before` to `after` (undefined: nothing placed, `Block.none` throughout), or
+ * undefined when nothing did. Cells that became `Block.none` count: what was placed there went.
+ */
+export const difference = (key: number, before: Uint16Array | undefined, after: Uint16Array | undefined): SectionChange | undefined => {
+  if (before === after) return undefined;
+  let count = 0;
+  for (let cell = 0; cell < Raster.cells; cell++) if ((after?.[cell] ?? Block.none) !== (before?.[cell] ?? Block.none)) count++;
+  if (count === 0) return undefined;
+  const changed = new Uint16Array(count);
+  let at = 0;
+  for (let cell = 0; cell < Raster.cells; cell++) if ((after?.[cell] ?? Block.none) !== (before?.[cell] ?? Block.none)) changed[at++] = cell;
+  const [x, y, z] = Raster.sectionOf(key);
+  return { key, x, y, z, blocks: after ?? new Uint16Array(Raster.cells), changed };
 };
 
 /** Whether the block `at` is in `zone`, its corners moved and turned by the regions around it. */

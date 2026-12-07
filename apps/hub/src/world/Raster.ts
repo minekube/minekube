@@ -8,7 +8,15 @@ import * as Block from "./Block.ts";
 const offset = 1 << 20;
 const span = 1 << 21;
 
-export const sectionKey = (sx: number, sy: number, sz: number): number => ((sx + offset) * span + (sz + offset)) * 64 + (sy + 32);
+/** The blocks a world may have on the y axis: 32 sections either side of 0, more than any dimension allows. */
+export const minY = -32 * 16;
+export const maxY = 32 * 16 - 1;
+
+/** The key of a section; a section outside the y range (`minY`, `maxY`) has none. */
+export const sectionKey = (sx: number, sy: number, sz: number): number => {
+  if (sy < -32 || sy > 31) throw new RangeError(`section y ${sy} is outside -32 to 31`);
+  return ((sx + offset) * span + (sz + offset)) * 64 + (sy + 32);
+};
 
 /** The section coordinates of `key`. */
 export const sectionOf = (key: number): readonly [number, number, number] => {
@@ -110,7 +118,8 @@ export class Writer {
 
   /** Places `state`, already in the world's orientation, at the world position `x`, `y`, `z`. */
   put(x: number, y: number, z: number, state: number): void {
-    if (state === Block.none) return;
+    // Beyond the y range nothing is placed: a box reaching past it stops there.
+    if (state === Block.none || y < minY || y > maxY) return;
     const key = sectionKey(x >> 4, y >> 4, z >> 4);
     let section = this.lastKey === key ? this.last : this.dense.get(key);
     if (section === undefined) {

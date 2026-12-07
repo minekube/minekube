@@ -1,6 +1,6 @@
 import { fromJava, Minestom, MinestomServer } from "@minekube/minestom";
 import { Mount } from "@minekube/runtime";
-import { Array, Effect, Queue, type Scope } from "effect";
+import { Array, Effect, Queue, Result, type Scope } from "effect";
 import { Component, type Renderer } from "effect/ui";
 import * as Block from "./Block.ts";
 import * as Host from "./Host.ts";
@@ -21,11 +21,24 @@ const MultiBlockChangePacket = Java.type("net.minestom.server.network.packet.ser
 const PlayerHand = Java.type("net.minestom.server.entity.PlayerHand");
 const SectionModifier = Java.type("net.minestom.server.instance.generator.GeneratorImpl$SectionModifierImpl");
 const AreaModifier = Java.type("net.minestom.server.instance.generator.GeneratorImpl$AreaModifierImpl");
+const EventListenerClass = Java.type("net.minestom.server.event.EventListener");
+const ListenerResult = Java.type("net.minestom.server.event.EventListener$Result");
+const InstanceChunkLoadEvent = Java.type("net.minestom.server.event.instance.InstanceChunkLoadEvent");
+const RemoveEntityFromInstanceEvent = Java.type("net.minestom.server.event.instance.RemoveEntityFromInstanceEvent");
+const PlayerBlockInteractEvent = Java.type("net.minestom.server.event.player.PlayerBlockInteractEvent");
+const PlayerStartDiggingEvent = Java.type("net.minestom.server.event.player.PlayerStartDiggingEvent");
+const PlayerBlockBreakEvent = Java.type("net.minestom.server.event.player.PlayerBlockBreakEvent");
+const PlayerMoveEvent = Java.type("net.minestom.server.event.player.PlayerMoveEvent");
+const PlayerClass = Java.type("net.minestom.server.entity.Player");
 
 type Instance = net.minestom.server.instance.Instance;
 type Chunk = net.minestom.server.instance.Chunk;
 type JBlock = net.minestom.server.instance.block.Block;
 type GenerationUnit = net.minestom.server.instance.generator.GenerationUnit;
+type Generator = net.minestom.server.instance.generator.Generator;
+type InstanceEvent = net.minestom.server.event.trait.InstanceEvent;
+type EventListener<E> = net.minestom.server.event.EventListener<E>;
+type JClass<E> = java.lang.Class<E>;
 
 export interface Options {
   /**
@@ -34,6 +47,11 @@ export interface Options {
    */
   readonly load?: boolean | undefined;
   readonly margin?: number | undefined;
+  /**
+   * The world under the view, by section (`Host.Options.base`), where the instance's own generator does not say it:
+   * what a removed shape gives back. By default, what that generator made, and air where there is none.
+   */
+  readonly base?: ((key: number) => Uint16Array | undefined) | undefined;
   /** What a commit cost on the server thread, for measurements. */
   readonly onPatch?: ((report: PatchReport) => void) | undefined;
 }
@@ -57,29 +75,51 @@ export interface WorldSurface {
   readonly loaded: Effect.Effect<void>;
 }
 
-/** The Minestom blocks of interned states, looked up once each. */
+/** The Minestom blocks of interned states, looked up once each, and what a write must know of the states it replaces. */
 const blocks = (air: JBlock) => {
   const byId: Array<JBlock | undefined> = [];
   const stateIds: Array<number> = [];
   const special: Array<boolean> = [];
   const unknown = new Set<string>();
+  /** Blocks a palette cannot hold alone: a block entity, a handler or NBT, which the chunk keeps beside the palette. */
+  const isSpecial = (block: JBlock) => block.blockEntityType() !== null || block.handler() !== null || block.hasNbt();
   const lookup = (id: number): JBlock => {
     const known = byId[id];
     if (known !== undefined) return known;
-    const key = Block.keyOf(id);
+    // Nothing placed, written, is air: what a removed shape leaves where no base says otherwise.
+    const key = id === Block.none ? "minecraft:air" : Block.keyOf(id);
     const found = BlockClass.fromState(key) ?? BlockClass.fromKey(Block.stateOf(id).id);
     if (found === null && !unknown.has(key)) unknown.add(key);
     const block = found ?? air;
     byId[id] = block;
     stateIds[id] = block.stateId();
-    // Blocks with a block entity go through the chunk's setBlock, which keeps the entity for the chunk packet.
-    special[id] = block.blockEntityType() !== null || block.handler() !== null;
+    special[id] = isSpecial(block);
     return block;
   };
+  const specialStates = new Map<number, boolean>();
+  const interned = new Map<number, number>();
   return {
     block: lookup,
     stateId: (id: number): number => stateIds[id] ?? lookup(id).stateId(),
     special: (id: number): boolean => special[id] ?? (lookup(id), special[id] === true),
+    /** Whether the state Minestom numbers `stateId` may have a block entity, which only the chunk's setBlock removes. */
+    specialState: (stateId: number): boolean => {
+      const known = specialStates.get(stateId);
+      if (known !== undefined) return known;
+      const block = BlockClass.fromStateId(stateId);
+      const answer = block !== null && isSpecial(block);
+      specialStates.set(stateId, answer);
+      return answer;
+    },
+    /** The interned state of the one Minestom numbers `stateId`, to read what another generator made. */
+    intern: (stateId: number): number => {
+      const known = interned.get(stateId);
+      if (known !== undefined) return known;
+      const block = BlockClass.fromStateId(stateId);
+      const id = block === null ? Block.air : Block.internKey(block.state());
+      interned.set(stateId, id);
+      return id;
+    },
     unknown,
   };
 };
@@ -99,14 +139,16 @@ const byChunk = (changes: ReadonlyArray<Host.SectionChange>) => {
 };
 
 /**
- * Writes changed sections into a loaded chunk: straight into its palettes under its write lock, a block with a block
- * entity through the chunk's `setBlock`; then the chunk's light, heightmaps and packet caches, once.
+ * Writes changed sections into a loaded chunk: straight into its palettes under its write lock; through the chunk's
+ * `setBlock` where the new block or the one it replaces has a block entity, a handler or NBT, so the chunk adds or
+ * drops it. Then the chunk's light, the heightmaps of the changed columns and its packet caches, once.
  */
 const writeChunk = (chunk: Chunk, sections: ReadonlyArray<Host.SectionChange>, table: Table) => {
   chunk.lockWriteLock();
   try {
     let poke: readonly [number, number, number, number] | undefined;
-    let top = Number.NEGATIVE_INFINITY;
+    /** Per column (z * 16 + x), the highest block changed in it. */
+    const tops = new Map<number, number>();
     for (const change of sections) {
       const palette = chunk.getSection(change.y).blockPalette();
       const { blocks: states, changed } = change;
@@ -115,19 +157,25 @@ const writeChunk = (chunk: Chunk, sections: ReadonlyArray<Host.SectionChange>, t
         const cell = changed[at];
         const id = states[cell];
         const x = cell & 15, y = cell >> 8, z = (cell >> 4) & 15;
-        if (table.special(id)) chunk.setBlock(x, baseY + y, z, table.block(id));
+        if (table.special(id) || table.specialState(palette.get(x, y, z))) chunk.setBlock(x, baseY + y, z, table.block(id));
         else palette.set(x, y, z, table.stateId(id));
+        const column = (z << 4) | x;
+        tops.set(column, Math.max(tops.get(column) ?? Number.NEGATIVE_INFINITY, baseY + y));
       }
       const first = changed[0];
       poke ??= first === undefined ? undefined : [first & 15, baseY + (first >> 8), (first >> 4) & 15, states[first]];
-      top = Math.max(top, baseY + 15);
     }
     // One setBlock with the block now there: the chunk forgets its sky occlusion, and the light of the sections
     // around it is computed again and sent after the platform's short delay. The other changed sections the same.
     if (poke !== undefined) chunk.setBlock(poke[0], poke[1], poke[2], table.block(poke[3]));
     if (chunk instanceof LightingChunk) for (const change of sections) chunk.invalidateNeighborsSection(change.y);
-    chunk.motionBlockingHeightmap().refresh(top);
-    chunk.worldSurfaceHeightmap().refresh(top);
+    // A heightmap is refreshed down from where a column may now be highest: its old height or its highest change.
+    for (const heightmap of [chunk.motionBlockingHeightmap(), chunk.worldSurfaceHeightmap()]) {
+      for (const [column, top] of tops) {
+        const x = column & 15, z = column >> 4;
+        heightmap.refresh(x, z, Math.max(top, heightmap.getHeight(x, z)));
+      }
+    }
     chunk.invalidate();
   } finally {
     chunk.unlockWriteLock();
@@ -149,58 +197,54 @@ const sendChunk = (chunk: Chunk, sections: ReadonlyArray<Host.SectionChange>, ta
   }
 };
 
-/**
- * Fills a generation unit from the composed world: section by section, straight into the palettes the generator gives
- * (a whole section of one block as a fill), blocks with a block entity through the modifier.
- */
-const generate = (world: Host.WorldHost, table: Table) => (unit: GenerationUnit) => {
-  const start = unit.absoluteStart();
-  const modifier = unit.modifier();
-  const units = modifier instanceof AreaModifier ? Array.fromIterable(modifier.sections()) : [unit];
-  for (const section of units) {
-    const sectionStart = section === unit ? start : section.absoluteStart();
-    const sx = sectionStart.blockX() >> 4, sy = sectionStart.blockY() >> 4, sz = sectionStart.blockZ() >> 4;
-    const composed = world.section(Raster.sectionKey(sx, sy, sz));
-    if (composed === undefined) continue;
-    const sectionModifier = section.modifier();
-    const palette = sectionModifier instanceof SectionModifier ? sectionModifier.genSection().blocks() : undefined;
-    for (let cell = 0; cell < Raster.cells; cell++) {
-      const id = composed[cell];
-      if (id === Block.air) continue;
-      const x = cell & 15, y = cell >> 8, z = (cell >> 4) & 15;
-      if (palette !== undefined && !table.special(id)) palette.set(x, y, z, table.stateId(id));
-      else sectionModifier.setBlock(sectionStart.blockX() + x, sectionStart.blockY() + y, sectionStart.blockZ() + z, table.block(id));
-    }
-  }
-};
-
 const faces: Readonly<Record<string, World.Face>> = { BOTTOM: "down", TOP: "up", NORTH: "north", SOUTH: "south", WEST: "west", EAST: "east" };
 
 /**
- * The world surface on `instance`: its generator makes chunks from the view's world, commits patch loaded chunks,
- * and events on its blocks go to the view. Everything is released with the Scope: the generator, the listeners, and
- * the chunks it loaded stay as they are.
+ * The world surface on `instance`: its generator makes chunks from the view's world, drawn over what the instance's
+ * own generator makes; commits patch loaded chunks; events on its blocks go to the view. Everything is released with
+ * the Scope: the instance gets its own generator back, the listeners go, and the chunks it loaded stay as they are.
  */
-export const surface = (instance: Instance, options?: Options): Effect.Effect<WorldSurface, never, Scope.Scope | MinestomServer> =>
+export const surface = (instance: Instance, options?: Options): Effect.Effect<WorldSurface, never, Scope.Scope> =>
   Effect.gen(function* () {
     const air = BlockClass.fromKey("minecraft:air");
     if (air === null) return yield* Effect.die("Minestom has no minecraft:air");
     const table = blocks(air);
     const margin = options?.margin ?? 1;
     const load = options?.load ?? true;
+    /** The sections the instance's dimension has, `minSection` up to, not including, `maxSection`. */
+    const dimension = instance.getCachedDimensionType();
+    const minSection = dimension.minY() >> 4;
+    const maxSection = minSection + (dimension.height() >> 4);
+    const inDimension = (change: Host.SectionChange) => change.y >= minSection && change.y < maxSection;
     /** Chunks to load, which the loader below takes one commit at a time. */
     const wanted = yield* Queue.unbounded<ReadonlyArray<readonly [number, number]>>();
     const requested = new Set<string>();
+    /** Chunks a commit could not write, said once the commit is done. */
+    const failures = yield* Queue.unbounded<string>();
+    /** What the instance's own generator made under the view's sections, read as it made them. */
+    const bases = new Map<number, Uint16Array>();
+    /** The composed section each section was generated from, by identity, until its chunk has loaded. */
+    const generated = new Map<number, Uint16Array | undefined>();
 
-    const apply = (changes: ReadonlyArray<Host.SectionChange>) => {
+    /** Writes sections into a loaded chunk and sends them: false, and the reason queued, when the chunk refused. */
+    const patch = (chunk: Chunk, sections: ReadonlyArray<Host.SectionChange>) => {
+      const written = Result.try(() => writeChunk(chunk, sections, table));
+      if (Result.isFailure(written)) {
+        Queue.offerUnsafe(failures, `Writing chunk ${chunk.getChunkX()}, ${chunk.getChunkZ()} failed: ${String(written.failure)}`);
+        return false;
+      }
+      return true;
+    };
+
+    const apply = (all: ReadonlyArray<Host.SectionChange>) => {
       const started = now();
       let written = 0, chunksTouched = 0, sent = 0;
       const toLoad: Array<readonly [number, number]> = [];
       const ready: Array<readonly [Chunk, ReadonlyArray<Host.SectionChange>]> = [];
-      for (const { x, z, sections } of byChunk(changes).values()) {
+      // Chunk by chunk, so a chunk that refuses keeps no other from its blocks.
+      for (const { x, z, sections } of byChunk(Array.filter(all, inDimension)).values()) {
         const chunk = instance.getChunk(x, z);
-        if (chunk !== null && chunk.isLoaded()) {
-          writeChunk(chunk, sections, table);
+        if (chunk !== null && chunk.isLoaded() && patch(chunk, sections)) {
           ready.push([chunk, sections]);
           chunksTouched++;
           for (const section of sections) written += section.changed.length;
@@ -224,14 +268,86 @@ export const surface = (instance: Instance, options?: Options): Effect.Effect<Wo
       options?.onPatch?.({ sections: sent, blocks: written, chunks: chunksTouched, write: writeDone - started, send: now() - writeDone });
     };
 
-    const world = Host.make(apply, { clock: now });
+    const world = Host.make(apply, { clock: now, base: (key) => bases.get(key) ?? options?.base?.(key) });
+
+    /**
+     * Fills a generation unit: the instance's own generator first, then the composed world over it, section by
+     * section, straight into the palettes the generator gives, blocks a palette cannot hold alone through the
+     * modifier. Where the view places nothing, what the other generator made stays, and is the base a removed shape
+     * gives back.
+     */
+    const generate = (previous: Generator | null) => (unit: GenerationUnit) => {
+      previous?.generate(unit);
+      const start = unit.absoluteStart();
+      const modifier = unit.modifier();
+      const units = modifier instanceof AreaModifier ? Array.fromIterable(modifier.sections()) : [unit];
+      for (const section of units) {
+        const sectionStart = section === unit ? start : section.absoluteStart();
+        const sx = sectionStart.blockX() >> 4, sy = sectionStart.blockY() >> 4, sz = sectionStart.blockZ() >> 4;
+        const key = Raster.sectionKey(sx, sy, sz);
+        const sectionModifier = section.modifier();
+        const palette = sectionModifier instanceof SectionModifier ? sectionModifier.genSection().blocks() : undefined;
+        if (previous !== null && palette !== undefined && world.section(key) !== undefined) {
+          const base = new Uint16Array(Raster.cells);
+          for (let cell = 0; cell < Raster.cells; cell++) base[cell] = table.intern(palette.get(cell & 15, cell >> 8, (cell >> 4) & 15));
+          bases.set(key, base);
+          world.rebase(key);
+        }
+        const composed = world.section(key);
+        generated.set(key, composed);
+        if (composed === undefined) continue;
+        for (let cell = 0; cell < Raster.cells; cell++) {
+          const id = composed[cell];
+          if (id === Block.none) continue;
+          const x = cell & 15, y = cell >> 8, z = (cell >> 4) & 15;
+          if (palette !== undefined && !table.special(id)) palette.set(x, y, z, table.stateId(id));
+          else sectionModifier.setBlock(sectionStart.blockX() + x, sectionStart.blockY() + y, sectionStart.blockZ() + z, table.block(id));
+        }
+      }
+    };
     yield* Effect.acquireRelease(
-      Effect.sync(() => instance.setGenerator(generate(world, table))),
-      () => Effect.sync(() => instance.setGenerator(null)),
+      Effect.sync(() => {
+        const previous = instance.generator();
+        instance.setGenerator(generate(previous));
+        return previous;
+      }),
+      (previous) => Effect.sync(() => instance.setGenerator(previous)),
     );
     const loadAll = (chunks: ReadonlyArray<readonly [number, number]>) =>
       Effect.forEach(chunks, ([x, z]) => Effect.ignore(Minestom.future(instance.loadChunk(x, z))), { concurrency: "unbounded", discard: true });
     yield* Effect.forkScoped(Effect.forever(Effect.flatMap(Queue.take(wanted), loadAll)));
+    yield* Effect.forkScoped(Effect.forever(Effect.flatMap(Queue.take(failures), Effect.logWarning)));
+
+    // Listeners on the instance's own events, never the server's: a world in one instance holds up no other. Those
+    // that answer the event (cancel a break, block an item's use) hold it up while they run on the bundle's thread;
+    // the others are queued there and the event goes on.
+    const node = instance.eventNode();
+    const listen = <E extends InstanceEvent>(type: JClass<E>, run: (event: E) => void, waits: boolean) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const listener: EventListener<E> = waits
+            ? { eventType: () => type, run: (event) => (run(event), ListenerResult.SUCCESS) }
+            : EventListenerClass.of(type, run);
+          node.addListener(listener);
+          return listener;
+        }),
+        (listener) => Effect.sync(() => node.removeListener(listener)),
+      );
+
+    // A chunk made from a section a commit has changed since gets the change once it is loaded, as loaded chunks do.
+    yield* listen(InstanceChunkLoadEvent.class, (e) => {
+      const chunk = e.getChunk();
+      const stale: Array<Host.SectionChange> = [];
+      for (let sy = Math.max(chunk.getMinSection(), -32); sy < Math.min(chunk.getMaxSection(), 32); sy++) {
+        const key = Raster.sectionKey(chunk.getChunkX(), sy, chunk.getChunkZ());
+        if (!generated.has(key)) continue;
+        const drawn = generated.get(key);
+        generated.delete(key);
+        const change = Host.difference(key, drawn, world.section(key));
+        if (change !== undefined) stale.push(change);
+      }
+      if (stale.length > 0 && patch(chunk, stale)) sendChunk(chunk, stale, table);
+    }, false);
 
     const player = (value: net.minestom.server.entity.Player): World.PlayerId => fromJava("java.util.UUID", value.getUuid());
     const event = (who: net.minestom.server.entity.Player, x: number, y: number, z: number, face: World.Face, hand: "main" | "off"): World.BlockEvent => ({
@@ -240,55 +356,48 @@ export const surface = (instance: Instance, options?: Options): Effect.Effect<Wo
       face,
       hand,
     });
-    const inWorld = (target: Instance) => target === instance;
-    yield* Minestom.on("net.minestom.server.event.player.PlayerBlockInteractEvent", (e) =>
-      Effect.sync(() => {
-        if (!inWorld(e.getInstance())) return;
-        const at = e.getBlockPosition();
-        const handled = world.fire(at.blockX(), at.blockY(), at.blockZ(), "click", event(e.getPlayer(), at.blockX(), at.blockY(), at.blockZ(), faces[e.getBlockFace().name()] ?? "up", e.getHand() === PlayerHand.OFF ? "off" : "main"));
-        if (handled) e.setBlockingItemUse(true);
-      }));
-    yield* Minestom.on("net.minestom.server.event.player.PlayerStartDiggingEvent", (e) =>
-      Effect.sync(() => {
-        if (!inWorld(e.getInstance())) return;
-        const at = e.getBlockPosition();
-        world.fire(at.blockX(), at.blockY(), at.blockZ(), "break", event(e.getPlayer(), at.blockX(), at.blockY(), at.blockZ(), faces[e.getBlockFace().name()] ?? "up", "main"));
-      }));
+    yield* listen(PlayerBlockInteractEvent.class, (e) => {
+      const at = e.getBlockPosition();
+      const handled = world.fire(at.blockX(), at.blockY(), at.blockZ(), "click", event(e.getPlayer(), at.blockX(), at.blockY(), at.blockZ(), faces[e.getBlockFace().name()] ?? "up", e.getHand() === PlayerHand.OFF ? "off" : "main"));
+      if (handled) e.setBlockingItemUse(true);
+    }, true);
+    yield* listen(PlayerStartDiggingEvent.class, (e) => {
+      const at = e.getBlockPosition();
+      world.fire(at.blockX(), at.blockY(), at.blockZ(), "break", event(e.getPlayer(), at.blockX(), at.blockY(), at.blockZ(), faces[e.getBlockFace().name()] ?? "up", "main"));
+    }, false);
     // The world is the view's: a player breaks none of its blocks.
-    yield* Minestom.on("net.minestom.server.event.player.PlayerBlockBreakEvent", (e) =>
-      Effect.sync(() => {
-        const at = e.getBlockPosition();
-        if (inWorld(e.getInstance()) && world.elementAt(at.blockX(), at.blockY(), at.blockZ()) !== undefined) e.setCancelled(true);
-      }));
+    yield* listen(PlayerBlockBreakEvent.class, (e) => {
+      const at = e.getBlockPosition();
+      if (world.elementAt(at.blockX(), at.blockY(), at.blockZ()) !== undefined) e.setCancelled(true);
+    }, true);
     /** The block each player's feet were last in, and the block they last stood on, to send only changes. */
     const feet = new Map<string, string>();
     const standing = new Map<string, string>();
-    yield* Minestom.on("net.minestom.server.event.player.PlayerMoveEvent", (e) =>
-      Effect.sync(() => {
-        const who = e.getPlayer();
-        const id = player(who);
-        if (!inWorld(e.getInstance())) return;
-        const to = e.getNewPosition();
-        const x = Math.floor(to.x()), y = Math.floor(to.y()), z = Math.floor(to.z());
-        const here = `${x},${y},${z}`;
-        if (feet.get(id) !== here) {
-          feet.set(id, here);
-          world.move(id, { x, y, z });
-        }
-        if (!e.isOnGround()) return;
-        const below = Math.floor(to.y() - 0.001);
-        const on = `${x},${below},${z}`;
-        if (standing.get(id) === on) return;
-        standing.set(id, on);
-        world.fire(x, below, z, "step", event(who, x, below, z, "up", "main"));
-      }));
-    yield* Minestom.on("net.minestom.server.event.player.PlayerDisconnectEvent", (e) =>
-      Effect.sync(() => {
-        const id = player(e.getPlayer());
-        feet.delete(id);
-        standing.delete(id);
-        world.move(id, undefined);
-      }));
+    yield* listen(PlayerMoveEvent.class, (e) => {
+      const id = player(e.getPlayer());
+      const to = e.getNewPosition();
+      const x = Math.floor(to.x()), y = Math.floor(to.y()), z = Math.floor(to.z());
+      const here = `${x},${y},${z}`;
+      if (feet.get(id) !== here) {
+        feet.set(id, here);
+        world.move(id, { x, y, z });
+      }
+      if (!e.isOnGround()) return;
+      const below = Math.floor(to.y() - 0.001);
+      const on = `${x},${below},${z}`;
+      if (standing.get(id) === on) return;
+      standing.set(id, on);
+      world.fire(x, below, z, "step", event(e.getPlayer(), x, below, z, "up", "main"));
+    }, false);
+    // A player who leaves the instance, for another or the server, leaves every zone they were in.
+    yield* listen(RemoveEntityFromInstanceEvent.class, (e) => {
+      const entity = e.getEntity();
+      if (!(entity instanceof PlayerClass)) return;
+      const id = player(entity);
+      feet.delete(id);
+      standing.delete(id);
+      world.move(id, undefined);
+    }, false);
     yield* Effect.addFinalizer(() =>
       table.unknown.size === 0 ? Effect.void : Effect.logWarning(`The world names blocks Minestom does not know, placed as air: ${Array.join(Array.fromIterable(table.unknown), ", ")}`));
 
@@ -299,7 +408,8 @@ export const surface = (instance: Instance, options?: Options): Effect.Effect<Wo
       loaded: Effect.suspend(() => {
         const chunks: Array<readonly [number, number]> = [];
         for (const key of world.sections()) {
-          const [x, , z] = Raster.sectionOf(key);
+          const [x, sy, z] = Raster.sectionOf(key);
+          if (sy < minSection || sy >= maxSection) continue;
           for (let dx = -margin; dx <= margin; dx++) {
             for (let dz = -margin; dz <= margin; dz++) {
               const id = `${x + dx},${z + dz}`;

@@ -18,18 +18,20 @@ const Message = UiSchema.TaggedEnum({
   Pressed: {},
   Entered: { player: World.PlayerId },
   Left: { player: World.PlayerId },
+  Closed: {},
 });
 type Message = typeof Message.Type;
 
-const Model = Schema.Struct({ open: Schema.Boolean, presses: Schema.Int, inside: Schema.Array(World.PlayerId) });
+const Model = Schema.Struct({ open: Schema.Boolean, presses: Schema.Int, inside: Schema.Array(World.PlayerId), area: Schema.Boolean, heard: Schema.Int });
 
 const Station = Component.withElements(World.vocabulary)({ name: "Station", model: Model, message: Message }).make({
-  init: () => ({ open: false, presses: 0, inside: [] }),
+  init: () => ({ open: false, presses: 0, inside: [], area: true, heard: 0 }),
   update: {
     Toggled: ($, { open }) => $.evolve({ open }),
     Pressed: ($) => $.evolve({ presses: $.model.presses + 1 }),
-    Entered: ($, { player }) => $.evolve({ inside: [...$.model.inside, player] }),
-    Left: ($, { player }) => $.evolve({ inside: Array.filter($.model.inside, (p) => p !== player) }),
+    Entered: ($, { player }) => $.evolve({ inside: [...$.model.inside, player], heard: $.model.heard + 1 }),
+    Left: ($, { player }) => $.evolve({ inside: Array.filter($.model.inside, (p) => p !== player), heard: $.model.heard + 1 }),
+    Closed: ($) => $.evolve({ area: false }),
   },
   view: (h, model) =>
     h.region(
@@ -43,7 +45,7 @@ const Station = Component.withElements(World.vocabulary)({ name: "Station", mode
           ),
       }),
       Pressable({ onPress: (): Message => Message.Pressed(), view: (plate) => plate.plate(h.block.at(10, 63, 10).block("minecraft:polished_tuff")) }),
-      h.region.at(20, 0, 0).turn(1).children(
+      model.area && h.region.at(20, 0, 0).turn(1).children(
         Area({
           onEnter: ({ player }): Message => Message.Entered({ player }),
           onLeave: ({ player }): Message => Message.Left({ player }),
@@ -104,5 +106,20 @@ describe("kit", () => {
         world.move(alex, undefined);
         yield* settle;
         expect(root.model()?.inside).toEqual([]);
+      })));
+
+  test("an area that is gone hears from nobody, whoever was in it", () =>
+    run((root, world) =>
+      Effect.gen(function* () {
+        world.move(alex, { x: 16, y: 65, z: 1 });
+        yield* settle;
+        expect(root.model()?.heard).toBe(1);
+        root.send(Message.Closed());
+        yield* settle;
+        world.move(alex, { x: 30, y: 65, z: 1 });
+        world.move(alex, { x: 16, y: 65, z: 1 });
+        world.move(alex, undefined);
+        yield* settle;
+        expect(root.model()?.heard).toBe(1);
       })));
 });

@@ -131,6 +131,58 @@ describe("World host", () => {
         expect(changedCount(commits[1] ?? [])).toBe(4);
       })));
 
+  test("a removed shape gives back the base, and a base the platform made is taken in without a patch", () => {
+    const commits: Host.SectionChange[][] = [];
+    const key = Raster.keyOfBlock(1, 65, 1);
+    const bases = new Map<number, Uint16Array>();
+    const world = Host.make((changes) => commits.push([...changes]), { base: (at) => bases.get(at) });
+    return Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      const root = yield* Renderer.mount(Demo, {}, world.container);
+      yield* settle;
+      // Cells nothing places are none, so a platform keeps what it has there.
+      expect(world.section(key)?.[Raster.cellOf(5, 65, 5)]).toBe(Block.none);
+      const before = world.section(key);
+      // A generator made the section: dirt where the pillar stands. Taking it in sends nothing.
+      const base = new Uint16Array(Raster.cells);
+      base[Raster.cellOf(1, 65, 1)] = Block.intern("minecraft:dirt");
+      bases.set(key, base);
+      world.rebase(key);
+      expect(commits.length).toBe(1);
+      expect(world.section(key)).toBe(before);
+      yield* send(root, Message.Hide());
+      expect(at(world, 1, 65, 1)).toBe("minecraft:dirt");
+      expect(at(world, 1, 66, 1)).toBe("minecraft:air");
+      expect(world.section(key)?.[Raster.cellOf(1, 66, 1)]).toBe(Block.none);
+      // oxlint-disable-next-line effecttsgo/strict-effect-provide -- an entry point: the demo, mounted on its own host.
+    }).pipe(Effect.provide(Renderer.layer(world.host)))));
+  });
+
+  test("a section's array changes only when its blocks do, and the difference of two is the cells that differ", () =>
+    run((root, world) =>
+      Effect.gen(function* () {
+        const key = Raster.keyOfBlock(0, 63, 0);
+        const first = world.section(key);
+        yield* send(root, Message.Tick());
+        expect(world.section(key)).toBe(first);
+        yield* send(root, Message.Paint({ block: "minecraft:dirt" }));
+        const second = world.section(key);
+        expect(second).not.toBe(first);
+        // What a generator wrote from `first`, now stale: the floor changed, 16 cells less the one the pillar covers.
+        expect(Host.difference(key, first, second)?.changed.length).toBe(15);
+        expect(Host.difference(key, second, second)).toBeUndefined();
+        expect(Host.difference(key, undefined, second)?.changed.length).toBe(Array.filter(Array.fromIterable(second ?? []), (cell) => cell !== Block.none).length);
+      })));
+
+  test("a shape reaching past the world's height places what is within it, and section keys end there", () => {
+    const raster = Shapes.rasterize("box", { from: { x: 0, y: 500, z: 0 }, to: { x: 0, y: 520, z: 0 }, block: "minecraft:stone" }, Raster.identity);
+    expect(Raster.size(raster)).toBe(Raster.maxY - 500 + 1);
+    expect(() => Raster.sectionKey(0, 32, 0)).toThrow(RangeError);
+    expect(() => Raster.sectionKey(0, -33, 0)).toThrow(RangeError);
+    const world = Host.make(() => {});
+    expect(world.blockAt(0, 4000, 0)).toBe(Block.air);
+    expect(world.elementAt(0, -4000, 0)).toBeUndefined();
+  });
+
   test("sends a click on a block to the shape that shows it", () =>
     run((root, world) =>
       Effect.gen(function* () {

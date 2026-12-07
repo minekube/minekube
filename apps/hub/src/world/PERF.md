@@ -1,8 +1,12 @@
 # World renderer performance
 
 How the world host writes Minestom 26.3's chunks, what it costs, and where a baked world fits. Numbers come from
-`test/world/minestom/bench.ts` (installed by `test/world.bench.ts` on a dev server, Apple M-series, GraalJS JIT warm
-unless noted) and `test/world/hall.bench.ts` (Bun). The bench hall is 110,608 blocks in 198 sections over 80 chunks:
+`test/world/minestom/bench.ts` (which `test/world.e2e.ts` installs on a dev server and holds to about ten times these
+numbers; Apple M-series, GraalJS JIT warm unless noted) and `test/world/hall.bench.ts` (Bun).
+
+The server must run on GraalVM: `mk server` in a checkout takes `java` from the PATH, and on a JDK without Graal's
+compiler GraalJS only interprets, 10 to 50 times slower (a 10k swap's flush 116 ms, the first hall's mount 1.4 s).
+Give it `--java` with Oracle GraalVM 25 when the PATH has another JDK. The bench hall is 110,608 blocks in 198 sections over 80 chunks:
 a three-block floor of a stone-brick mix, two tuff walls, a smoothed copper vault, and a 10,000-block carpet that swaps.
 
 ## Targets and results
@@ -10,7 +14,7 @@ a three-block floor of a stone-brick mix, two tuff walls, a smoothed copper vaul
 | Target | Result |
 | --- | --- |
 | Initial hall (~100k blocks) as fast as a generator alone | Generating 80 chunks: renderer 12-14 ms, plain column generator 15-19 ms (warm). Cold (first run of a revision): 189 ms vs 88 ms. Rasterize and compose before it: 23-80 ms warm, 550 ms cold in GraalJS; 16-30 ms in Bun. |
-| Live change of 10k blocks under one tick of main-thread work | 0 ms on Minestom's tick thread. On the runtime thread: flush (view, diff, raster, compose) 3-7 ms, palette writes under the chunk locks 1.5 ms, 54 multi-block packets 0.1 ms. |
+| Live change of 10k blocks under one tick of main-thread work | On the runtime thread: flush (view, diff, raster, compose) 3-7 ms, palette writes under the chunk locks 1.5-6 ms, 54 multi-block packets 0.1-0.3 ms. Minestom's ticks around the swap, by `ServerTickMonitorEvent`: longest 1-10 ms per round (median 4.6 ms on a loaded machine), against a 50 ms budget; a tick that reaches a chunk while its lock is held waits for that chunk only. |
 | Re-render with nothing changed < 1 ms | 0.46 ms median on GraalJS (whole flush); 0.03 ms in Bun. The host gets no calls: equal props are skipped, `h.lazy` skips the subtree. |
 
 ## Ways to change many blocks in loaded chunks (10k blocks, 54 sections, median of 6)
@@ -20,27 +24,37 @@ a three-block floor of a stone-brick mix, two tuff walls, a smoothed copper vaul
 | `Instance.setBlock` per block | 18-23 ms, 10k `BlockChangePacket`s, placement rules, neighbor updates, one event each |
 | `AbsoluteBlockBatch.apply` | 60-120 ms until its callback (async on the batch pool), then multi-block packets |
 | `Chunk.setBlock` under the chunk's write lock, light invalidation frozen, then once per section | 2-3 ms, packets still to send |
-| Renderer: `Palette.set` under the chunk's write lock, one `Chunk.setBlock` per chunk, per-section light invalidation, one `MultiBlockChangePacket` per section | 1.5 ms writes + 0.1 ms packets |
+| Renderer: `Palette.set` under the chunk's write lock, one `Chunk.setBlock` per chunk, per-section light invalidation, one `MultiBlockChangePacket` per section | 1.5-6 ms writes (6 with the block-entity check and per-column heightmaps, on a loaded machine) + 0.1-0.3 ms packets |
 
 What the renderer does per commit (`minestom.ts`, `writeChunk` and `sendChunk`), and why each step:
 
 - Changed sections arrive already diffed (the host composes each touched section in document order and compares it with
   the last commit), so only changed cells are written.
 - Writes go straight into `section.blockPalette()` under `chunk.lockWriteLock()`, the same lock `ChunkBatch` takes, so
-  the tick thread never reads a half-written section. Blocks with a block entity or handler go through `Chunk.setBlock`
-  so the chunk keeps the entity for its packet.
+  the tick thread never reads a half-written section. Where the new block or the one it replaces has a block entity, a
+  handler or NBT, the write goes through `Chunk.setBlock`, so the chunk adds or drops the entity it keeps beside the
+  palette (a palette write would leave a chest's entity behind stone).
 - One `Chunk.setBlock` per chunk with the block now there: `LightingChunk` forgets its sky occlusion, invalidates its 3x3
   neighbors' light, and restarts the resend delay. `invalidateNeighborsSection` for every other changed section. Light
   is then computed by Minestom's own engine and sent after `SEND_LIGHT_AFTER_BLOCK_PLACEMENT_DELAY` ticks, as for any
   block placement.
-- Heightmaps refreshed from the highest changed section down, packet caches invalidated (`chunk.invalidate()`).
+- Heightmaps refreshed per changed column, `refresh(x, z, startY)` from the higher of its old height and its highest
+  change (`refresh(int)` only fills a heightmap that was never computed: on a loaded chunk it does nothing), and packet
+  caches invalidated (`chunk.invalidate()`).
+- Sections outside the instance's dimension are dropped, and chunks are written one by one: a chunk that refuses a write
+  is logged and keeps no other chunk of the commit from its blocks.
 - One `MultiBlockChangePacket` per changed section to the chunk's viewers, entries `stateId << 12 | x << 8 | z << 4 | y`.
-- Unloaded chunks are not touched: the instance's generator (the surface installs it) fills them from the composed
-  sections when they load, palette by palette (`GeneratorImpl$SectionModifierImpl.genSection().blocks()`), and the
-  surface loads the chunks the world reaches plus a ring of one around them (a client draws a chunk only when its eight
-  neighbors are loaded).
-- Everything runs on the Minekube runtime's thread, not Minestom's tick thread: a 10k change never stalls a tick, and
-  one commit is applied atomically per chunk (no tear inside a chunk; chunks of one commit may show a tick apart).
+- Unloaded chunks are not touched: the surface's generator fills them from the composed sections when they load,
+  palette by palette (`GeneratorImpl$SectionModifierImpl.genSection().blocks()`), drawn over what the instance's own
+  generator makes, which it runs first and reads back as the base a removed shape restores. The surface remembers which
+  composed section it generated each section from; a chunk generated before a commit and loaded after it gets the
+  difference on `InstanceChunkLoadEvent`. It loads the chunks the world reaches plus a ring of one around them (a client
+  draws a chunk only when its eight neighbors are loaded).
+- Commits run on the Minekube runtime's thread, not Minestom's tick thread, and one commit is applied atomically per
+  chunk (no tear inside a chunk; chunks of one commit may show a tick apart).
+- Its listeners are on the instance's event node, never the server's: a world in one instance holds up no other.
+  Moves, chunk loads and players leaving are queued to the runtime's thread (a `Consumer`) and the event goes on; only
+  clicks and breaks, which the view may cancel, wait for it.
 
 ## Compared with FAWE
 
@@ -74,6 +88,11 @@ The same host serves Paper: the initial world from a `ChunkGenerator` filling `C
 live changes as batched `Block.setBlockData(data, false)` (physics off) on the main thread, spread across ticks by chunk
 with a per-tick budget, or NMS-free section writes if Paper ever exposes them. A Paper adapter must not tear: apply one
 commit's chunks within one tick when they fit the budget, else hold the next commit until the previous one is out.
+
+## Later
+
+- Owners as 16-bit indexes into a table of elements instead of 32-bit node ids: half the memory per composed section.
+- `BlockId` from `@minekube/minecraft-types` rather than Minestom's block list, before the Paper adapter.
 
 ## Not measured yet
 
