@@ -22,7 +22,7 @@ export default defineConfig({
       bundles: {
         "flat": { platform: "minestom", entry: "minestom/game.ts" },
       },
-      minestom: { version: "2026.12.05a-26.2" },
+      minestom: { version: "2026.12.07a-26.3" },
     }),
   ],
 });
@@ -108,7 +108,7 @@ For production, `ghcr.io/minekube/minekube-minestom:<release>` is Minestom with 
 
 ## Things to know
 
-- **One Minecraft version.** Each Minestom release speaks one Minecraft version, the one after the dash: `2026.12.05a-26.2` speaks 26.2. Players need a client of that version; a network's Velocity translates for other clients.
+- **One Minecraft version.** Each Minestom release speaks one Minecraft version, the one after the dash: `2026.12.07a-26.3` speaks 26.3. Players need a client of that version; a network's Velocity translates for other clients.
 - **No world, no join.** Minestom turns away a player that no game gave an `Instance` to spawn in. The runtime disconnects them with a message, and its log names the event a game must handle: `AsyncPlayerConfigurationEvent` with `setSpawningInstance`.
 - **One thread.** Every event handler, task and JS function Minestom calls runs on the runtime's thread. An event handler, and a function handed to one of Minestom's own interfaces, such as a chunk generator or a command's executor, holds Minestom's thread until it ran there, so many chunks generated at once wait in line: keep generators small. Don't make the runtime's thread wait for Minestom (`join()` on a future, `setBlock` in a chunk that is not loaded): while it waits it runs no generator, and after a second Minestom goes on without one. Use `Minestom.future` instead.
 - **Constants of hidden interfaces.** Some of Minestom's constants, such as `Block.GRASS_BLOCK`, are declared in interfaces that are not public, and GraalJS does not reach them through `Block`. Look them up by key instead, as `Block.fromKey("minecraft:grass_block")`; the generated types only show what a bundle can reach.

@@ -27,7 +27,7 @@ The free quota is part of the Minekube API's deployment configuration, not of th
 
 | Limit | Value | Where |
 | --- | --- | --- |
-| Platforms | Paper 1.21.11, 26.1.2, 26.2 and 26.3; Minestom 2026.12.05a-26.2. Another version fails with `Unsupported` | `apps/paper-runtime/versions.json`, `apps/minestom-runtime/versions.json` |
+| Platforms | Paper 1.21.11, 26.1.2, 26.2 and 26.3; Minestom 2026.12.05a-26.2 and 2026.12.07a-26.3. Another version fails with `Unsupported` | `apps/paper-runtime/versions.json`, `apps/minestom-runtime/versions.json` |
 | CPU per server | At most 4 cores (`cpuMilli` 4000); 0.1 core is reserved. A spec that asks for more fails with `Unschedulable` | `infra/src/CloudGames.ts`, `packages/host-kubernetes/src/KubernetesHost.ts` |
 | Memory per server | Exactly `resources.memoryMiB`, reserved; the JVM heap is 75% of it | `packages/host-kubernetes/src/Objects.ts` |
 | Sandbox | Every server runs in gVisor, whose pod reserves 64 MiB more; a network's memory has room for it | `infra/src/Gvisor.ts`, `infra/src/CloudGames.ts` |

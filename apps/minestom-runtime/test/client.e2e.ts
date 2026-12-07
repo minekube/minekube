@@ -22,7 +22,7 @@ import { HttpApiClient } from "effect/http-api";
 class NotYet extends Schema.TaggedError<NotYet, { readonly brand: unique symbol }>()("NotYet", { waitingFor: Schema.String }) {}
 
 /** The Minecraft version Minestom speaks, as its runtime's `gradle.properties` pins Minestom (`minestomVersion`). */
-const minecraft = "26.2";
+const minecraft = "26.3";
 const id = "runtime-probe";
 const player = "MinestomProbe";
 

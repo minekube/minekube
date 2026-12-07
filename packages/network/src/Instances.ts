@@ -94,7 +94,7 @@ export const defaultStartWithin = 180;
 /** What a managed instance runs. A different spec is a new generation: its host replaces the instance. */
 export const Spec = Schema.Struct({
   platform: InstancePlatform.annotate({ description: "The server it runs: paper or minestom." }),
-  version: PlatformVersion.annotate({ description: "The platform's version, as an image of it is named: 26.3 for Paper, 2026.12.05a-26.2 for Minestom." }),
+  version: PlatformVersion.annotate({ description: "The platform's version, as an image of it is named: 26.3 for Paper, 2026.12.07a-26.3 for Minestom." }),
   resources: Schema.Struct({
     memoryMiB: Schema.Int.check(Schema.isBetween({ minimum: 256, maximum: 65_536 })).annotate({ description: "Memory in MiB, 256 to 65536: the server's limit, and what counts against the network's grant." }),
     cpuMilli: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 64_000 })).annotate({ description: "CPU in thousandths of a core, 1 to 64000." })),

@@ -174,7 +174,7 @@ export type PluginApi = typeof PluginApi.Type;
 /**
  * The version of a platform a project's bundles are built for, as the platform names it: Paper's Minecraft version
  * (`26.3`, `1.21.8`) or Velocity's (`4.3.1`), as PaperMC does, with a build of it if the project pins one; Minestom's
- * release on Maven Central (`2026.12.05a-26.2`), which has no builds. Like Cloudflare's `compatibility_date`: `mk`
+ * release on Maven Central (`2026.12.07a-26.3`), which has no builds. Like Cloudflare's `compatibility_date`: `mk`
  * generates the project's types from that version's API jars, the dev server runs it, `dist/minekube.json` records it
  * with each bundle, and `mk deploy` warns about servers that run another. Without a build, the newest stable build of
  * the version.
@@ -202,7 +202,7 @@ export const describeRelease = ({ version, build, plugins }: PlatformRelease) =>
 export const platformNames: { readonly [P in Platform]: string } = { paper: "Paper", minestom: "Minestom", velocity: "Velocity", client: "the client" };
 
 /** A version of each platform, as the messages that ask for one show it. */
-export const exampleVersions: { readonly [P in Versioned]: string } = { paper: "26.3", minestom: "2026.12.05a-26.2", velocity: "4.3.1" };
+export const exampleVersions: { readonly [P in Versioned]: string } = { paper: "26.3", minestom: "2026.12.07a-26.3", velocity: "4.3.1" };
 
 /**
  * A fixed instance of the project's network: a server that is always there, like a lobby or an SMP world, which
@@ -248,7 +248,7 @@ export const Config = Schema.Struct({
   paper: Schema.optionalKey(PlatformRelease),
   /**
    * Required with a `minestom` bundle: the Minestom release its bundles are built for, as Maven Central names it, such
-   * as `{ version: "2026.12.05a-26.2" }`.
+   * as `{ version: "2026.12.07a-26.3" }`.
    */
   minestom: Schema.optionalKey(PlatformRelease),
   /** Required with a `velocity` bundle: the Velocity version its bundles are built for, such as `{ version: "4.3.1" }`. */

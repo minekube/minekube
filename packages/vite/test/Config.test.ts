@@ -74,7 +74,7 @@ describe("the configuration", () => {
     check(Effect.gen(function* () {
       const flat = { platform: "minestom", entry: "minestom/game.ts" } as const;
       const missing = yield* problems({ bundles: { flat } });
-      expect(missing).toBe("minekube() in vite.config.ts: flat runs on Minestom: name the version the project is built for, such as minestom: { version: \"2026.12.05a-26.2\" }");
+      expect(missing).toBe("minekube() in vite.config.ts: flat runs on Minestom: name the version the project is built for, such as minestom: { version: \"2026.12.07a-26.3\" }");
       const config = yield* Effect.orDie(decodeConfig({ bundles: { flat }, minestom: { version: "2026.12.05a-26.2" } }));
       expect(releaseOf(config, "minestom")).toEqual({ version: "2026.12.05a-26.2" });
       const built = yield* problems({ bundles: { flat }, minestom: { version: "2026.12.05a-26.2", build: 3 } });
