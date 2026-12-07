@@ -76,13 +76,18 @@ jobs:
       - name: Tab completion in PowerShell 7 and Windows PowerShell
         shell: pwsh
         run: |
-          bun tools/minekube-cli/cli.ts completions install --shell powershell
+          # PowerShell completes for a command it finds: mk on PATH, this checkout's.
+          $stub = Join-Path $env:RUNNER_TEMP 'mk-on-path'
+          New-Item -ItemType Directory -Force -Path $stub | Out-Null
+          Set-Content -Path (Join-Path $stub 'mk.cmd') -Encoding ascii -Value "@bun `"$env:GITHUB_WORKSPACE\tools\minekube-cli\cli.ts`" %*"
+          $env:Path = "$stub;$env:Path"
+          mk completions install --shell powershell
           if ($LASTEXITCODE -ne 0) { throw "mk completions install failed with exit code $LASTEXITCODE" }
           foreach ($shell in 'pwsh', 'powershell') {
             $offered = & $shell -NoLogo -NonInteractive -Command "(TabExpansion2 -inputScript 'mk complet' -cursorColumn 10).CompletionMatches.CompletionText"
             if ($offered -ne 'completions') { throw "$shell completed 'mk complet' with: $offered" }
           }
-          bun tools/minekube-cli/cli.ts completions uninstall --shell powershell
+          mk completions uninstall --shell powershell
           if ($LASTEXITCODE -ne 0) { throw "mk completions uninstall failed with exit code $LASTEXITCODE" }
 
   # The connector's native library for every platform the plugin jars support (docs/connector.md, step 6), and the
