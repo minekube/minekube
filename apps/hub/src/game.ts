@@ -130,8 +130,11 @@ const Commands = Layer.mergeAll(
         player.sendMessage(
           Component.text(`Your login code, once, for ${minutes} min: `, NamedTextColor.GRAY).append(copyable(code, NamedTextColor.GREEN)),
         );
+        // The command names this hub's API: mk's default is the local one, where a code from here is unknown.
+        const api = loginServer()?.api;
+        const command = api === undefined ? `mk login --code ${code}` : `mk login --api ${api} --code ${code}`;
         player.sendMessage(
-          Component.text("Paste it into mk login, or give your agent ", NamedTextColor.GRAY).append(copyable(`mk login --code ${code}`, NamedTextColor.AQUA)),
+          Component.text("Run it, or give it to your coding agent: ", NamedTextColor.GRAY).append(copyable(command, NamedTextColor.AQUA)),
         );
       }));
   })),
