@@ -12,6 +12,7 @@
     "allowImportingTsExtensions": true,
     "strict": true,
     "exactOptionalPropertyTypes": true,
+    "noUncheckedIndexedAccess": true,
     "noEmit": true,
     "skipLibCheck": true
   },

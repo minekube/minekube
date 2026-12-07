@@ -31,7 +31,7 @@ Bundles in a [bot client](/clients/bots) are recorded the same way, to `minekube
 To turn a session into a test:
 
 1. Play the behavior on the dev server, or find the session where a player hit it.
-2. Copy its file from `plugins/Minekube/recordings/<game>/` into your project's `recordings/` folder.
+2. Copy its file from `plugins/Minekube/recordings/<game>/` into your project's `recordings/` folder. When `mk dev` stops, it names the newest recording someone played in.
 3. Run `bun test`.
 
 From then on, `bun test` replays it through your current rules, message by message:
@@ -50,14 +50,19 @@ import { Round } from "./Round.ts";
 
 // Sessions recorded on the server, copied into recordings/, replay through today's rules.
 const root = `${import.meta.dir}/..`;
+const recordings = [...new Glob("recordings/*.ndjson").scanSync(root)];
 describe("recorded sessions", () => {
-  for (const recording of new Glob("recordings/*.ndjson").scanSync(root)) {
+  // When `mk dev` stops, it names the newest recording someone played: copy that one here.
+  if (recordings.length === 0) test.todo("a played session in recordings/");
+  for (const recording of recordings) {
     test(recording, () =>
       Effect.runPromise(Effect.gen(function* () {
         const log = yield* Effect.promise(() => Bun.file(`${root}/${recording}`).text());
         const frames = yield* decodeRecording(log);
         const replay = Story.fromLog(Round, frames);
         expect(replay.divergence).toBeUndefined();
+        // A recording nobody played has no messages, and would prove nothing.
+        expect(replay.replayed).toBeGreaterThan(0);
       })));
   }
 });
@@ -69,7 +74,7 @@ describe("recorded sessions", () => {
 
 - **A divergence names the first message** whose `update` produced another Model or other Commands than the recording. If you changed the rule on purpose, record a new session and replace the file. Never edit a recording by hand.
 - **A divergence on an unchanged rule** means that `update` read something outside its arguments: the clock, a random number, a global. Move that value into a Command or into the message.
-- **Check that something was replayed.** A revision nobody played only has `Mounted`. `expect(replay.replayed).toBeGreaterThan(0)` makes sure the test checked real messages.
+- **Something must be replayed.** A revision nobody played only has `Mounted`; `expect(replay.replayed).toBeGreaterThan(0)` fails on it. Until `recordings/` holds a recording, the test is a `test.todo`, so `bun test` lists it as work left.
 - **`Story.fromLog` replays the first instance.** Pass `{ path }` for another one, such as the instance after a restart.
 
 ## What is planned

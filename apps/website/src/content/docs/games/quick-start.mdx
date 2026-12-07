@@ -32,7 +32,9 @@ Start the server in its own terminal and keep it running:
 mk server --accept-eula
 ```
 
-It runs Paper on `localhost:25569` with the Minekube plugin: a flat creative world in offline mode, and the Effect UI devtools on `127.0.0.1:4774`. `--accept-eula` accepts the [Minecraft EULA](https://aka.ms/MinecraftEULA) for the new server, so pass it only if you agree. Use one dev server for all your games.
+It runs Paper on `localhost:25569` with the Minekube plugin: a flat creative world in offline mode, and the Effect UI devtools on `127.0.0.1:4774`. Use one dev server for all your games.
+
+Mojang's server software runs only for someone who accepted the [Minecraft EULA](https://aka.ms/MinecraftEULA), so `mk server` asks for `--accept-eula` once, when it creates the server. Read the EULA and pass the flag only if you agree; the server remembers it. If your coding agent starts the server, it asks you first. Its first start downloads Java, Paper and the runtime, about 500 MB.
 
 ## Install your game
 
@@ -42,13 +44,17 @@ In a second terminal, in `my-game`:
 mk dev .
 ```
 
-`mk init` already generated the Paper types of the version `vite.config.ts` names into `types/paper`, and `mk dev` brings them up to date first. Then it builds the bundle `vite.config.ts` names, `src/game.ts`, with Vite, installs it on the dev server and reinstalls it on every save. The server log says `Installed my-game` with the revision, the first 8 hex digits of the bundle's SHA-256.
+It prints where to join. `mk init` already generated the Paper types of the version `vite.config.ts` names into `types/paper`, and `mk dev` brings them up to date first. Then it builds the bundle `vite.config.ts` names, `src/game.ts`, with Vite, installs it on the dev server and reinstalls it on every save. The server log says `Installed my-game` with the revision, the first 8 hex digits of the bundle's SHA-256.
 
 ## Join and play
 
-In Minecraft, choose **Multiplayer**, then **Direct Connection**, and join `localhost:25569`. Place a block: the action bar shows `Score: 1`, then `Score: 2`.
+In Minecraft, choose **Multiplayer**, then **Direct Connection**, and join `localhost:25569`, the dev server. Place a block: the action bar shows `Score: 1`, then `Score: 2`.
 
-To see the runtime's messages in chat, prefixed `[games]`, make yourself an operator: type `op <your name>` in the `mk server` terminal.
+No Minecraft launcher? Run `mk daemon` in a terminal and `mk client --show-window` in another: the CLI downloads Minecraft and joins the dev server as the offline player `Bot`, an operator there.
+
+`mk dev` may print a second address, the local relay's (`localhost`, Minecraft's default port 25565). That is the local dev network, where the project's fixed instance `main` runs as it will in production: a login wakes it, and each save is deployed to it. Use the dev server to iterate, and the relay to see the game as players will.
+
+To see the runtime's messages in chat, prefixed `[games]`, make yourself an operator: type `op <your name>` in the `mk server` terminal, or run `mk server exec op <your name>` from any terminal.
 
 ## Change it while you play
 

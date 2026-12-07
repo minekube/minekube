@@ -82,7 +82,7 @@ WalkTo.toLayer(Effect.gen(function* () {
 The bundle mounts the component with the Commands provided:
 
 ```ts title="client/bot.ts"
-const Player = Client.component(LauncherBot).make({ view: () => View.text("") });
+const Player = Client.component(LauncherBot).make({});
 
 export default Client.make(Client.mount(Player, {}).pipe(Effect.provide(Commands)));
 ```

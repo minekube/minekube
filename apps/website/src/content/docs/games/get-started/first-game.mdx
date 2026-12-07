@@ -53,7 +53,9 @@ import { Schema } from "effect";
 import { Command, Component, UiSchema } from "effect/ui";
 
 // Players are what Paper identifies them by, `Player.getUniqueId()`, in its generated data form.
-const PlayerId = Schemas["java.util.UUID"];
+export const PlayerId = Schemas["java.util.UUID"];
+/** A player's id, for signatures in game.ts and the tests. */
+export type PlayerId = typeof PlayerId.Type;
 
 export const LauncherMessage = UiSchema.TaggedEnum({
   Joined: { player: PlayerId, name: Schema.String },
@@ -96,32 +98,32 @@ export const Launcher = Component.define({
 Create `src/Launcher.test.ts` with a Story. It sends messages to the component and checks every Command it issues:
 
 ```ts title="src/Launcher.test.ts"
-import { Schemas } from "@minekube/paper-types/schemas";
+import { story } from "@minekube/paper/testing";
 import { describe, expect, test } from "bun:test";
 import { Component } from "effect/ui";
-import { Story } from "effect/ui/testing";
-import { Launch, Launcher, LauncherMessage, PlaceSign } from "./Launcher.ts";
+import { type Story } from "effect/ui/testing";
+import { Launch, Launcher, LauncherMessage, PlaceSign, PlayerId } from "./Launcher.ts";
 
-const PlayerId = Schemas["java.util.UUID"];
 const alex = { player: PlayerId.make("36532b5e-c442-3dbb-a24c-c7e55d0f979a"), name: "Alex" };
 const sam = { player: PlayerId.make("77bfcc1c-1831-3a3c-84d6-63015aaf34af"), name: "Sam" };
 
-/** A Story past `init`, whose sign placement is done. */
-const started = () => Story.start(Launcher, {}).expectExact(PlaceSign.make()).resolve(PlaceSign, Component.noop);
+/** The steps past `init`, whose sign placement is done. */
+const started = (s: Story.Steps<typeof Launcher>) => s.expectExact(PlaceSign.make()).resolve(PlaceSign, Component.noop);
 
 describe("Launcher rules", () => {
   test("counts launches per player", () => {
-    const story = started()
-      .send(LauncherMessage.ClickedSign(alex))
-      .expectExact(Launch.make({ player: alex.player, count: 1 }))
-      .resolve(Launch, Component.noop)
-      .send(LauncherMessage.ClickedSign(sam))
-      .expectExact(Launch.make({ player: sam.player, count: 1 }))
-      .resolve(Launch, Component.noop)
-      .send(LauncherMessage.ClickedSign(alex))
-      .expectExact(Launch.make({ player: alex.player, count: 2 }))
-      .resolve(Launch, Component.noop);
-    expect(story.model.launches).toEqual({ [alex.player]: 2, [sam.player]: 1 });
+    const end = story(Launcher, (s) =>
+      started(s)
+        .send(LauncherMessage.ClickedSign(alex))
+        .expectExact(Launch.make({ player: alex.player, count: 1 }))
+        .resolve(Launch, Component.noop)
+        .send(LauncherMessage.ClickedSign(sam))
+        .expectExact(Launch.make({ player: sam.player, count: 1 }))
+        .resolve(Launch, Component.noop)
+        .send(LauncherMessage.ClickedSign(alex))
+        .expectExact(Launch.make({ player: alex.player, count: 2 }))
+        .resolve(Launch, Component.noop));
+    expect(end.model.launches).toEqual({ [alex.player]: 2, [sam.player]: 1 });
   });
 });
 ```
@@ -132,7 +134,7 @@ Run it:
 bun test
 ```
 
-The test needs no server. It proves the rules before any player ever clicks the sign. [Test rules with Stories](/games/testing/rules) shows `Story.explore`, which tries every order of a set of messages.
+`story` checks at the end that no Command is left pending, so a Command your rules issue but the test does not expect fails it. The test needs no server. It proves the rules before any player ever clicks the sign. [Test rules with Stories](/games/testing/rules) shows `Story.explore`, which tries every order of a set of messages.
 
 ## 4. Write the server half
 
@@ -141,11 +143,11 @@ The server half connects the rules to Paper. It turns Paper events into messages
 ```ts title="src/game.ts"
 import { fromJava, Paper, PaperServer, toJava } from "@minekube/paper";
 import { Effect, Layer, Schedule } from "effect";
-import { View } from "effect/ui";
 import { Greet, Launch, Launcher, LauncherMessage, PlaceSign } from "./Launcher.ts";
 
 const Action = Java.type("org.bukkit.event.block.Action");
-const Component = Java.type("net.kyori.adventure.text.Component");
+// Adventure's text component, named so it does not shadow effect/ui's `Component`.
+const Text = Java.type("net.kyori.adventure.text.Component");
 const EquipmentSlot = Java.type("org.bukkit.inventory.EquipmentSlot");
 const Material = Java.type("org.bukkit.Material");
 const NamedTextColor = Java.type("net.kyori.adventure.text.format.NamedTextColor");
@@ -169,7 +171,6 @@ const LauncherGame = Paper.component(Launcher).make({
       return LauncherMessage.ClickedSign(who(event.getPlayer()));
     }, { cancel: true }),
   ],
-  view: () => View.text(""),
 });
 
 const Commands = Layer.mergeAll(
@@ -184,8 +185,8 @@ const Commands = Layer.mergeAll(
         const state = block.getState();
         if (!(state instanceof Sign)) return;
         const front = state.getSide(Side.FRONT);
-        front.line(1, Component.text("LAUNCH", NamedTextColor.AQUA));
-        front.line(2, Component.text("right-click", NamedTextColor.GRAY));
+        front.line(1, Text.text("LAUNCH", NamedTextColor.AQUA));
+        front.line(2, Text.text("right-click", NamedTextColor.GRAY));
         state.update();
       });
   })),
@@ -193,7 +194,7 @@ const Commands = Layer.mergeAll(
     const { server } = yield* PaperServer;
     return ({ player }) =>
       Effect.sync(() => {
-        server.getPlayer(toJava("java.util.UUID", player))?.sendMessage(Component.text("Right-click the sign to launch.", NamedTextColor.AQUA));
+        server.getPlayer(toJava("java.util.UUID", player))?.sendMessage(Text.text("Right-click the sign to launch.", NamedTextColor.AQUA));
       });
   })),
   Launch.toLayer(Effect.gen(function* () {
@@ -204,7 +205,7 @@ const Commands = Layer.mergeAll(
         if (player === null) return;
         player.setVelocity(player.getVelocity().setY(LAUNCH_SPEED));
         player.playSound(player.getLocation(), Sound.ENTITY_FIREWORK_ROCKET_LAUNCH, 1, 1.2);
-        player.sendActionBar(Component.text(`Launch #${count}`, NamedTextColor.AQUA));
+        player.sendActionBar(Text.text(`Launch #${count}`, NamedTextColor.AQUA));
       });
   })),
 );
@@ -227,7 +228,7 @@ bun run check
 
 ## 5. Play and change it while you play
 
-Join `localhost:25569` in Minecraft. You see the greeting in chat and a sign next to spawn. Right-click the sign: you fly up, and the action bar says `Launch #1`.
+Join `localhost:25569` in Minecraft, the address `mk dev` prints (no launcher? `mk daemon` and `mk client` run a client for you). You see the greeting in chat and a sign next to spawn. Right-click the sign: you fly up, and the action bar says `Launch #1`.
 
 Stay on the server. In `src/game.ts`, change `LAUNCH_SPEED` to `3` and save. The server swaps the game within a tick or two, and your next launch goes much higher. You did not reconnect.
 
@@ -237,19 +238,20 @@ The launch counts start again after the swap, because a new revision starts with
 
 The server recorded everything you just did. Open the devtools at [http://127.0.0.1:4774](http://127.0.0.1:4774) to see each click as a message, the `Launch` Command it issued and the Model after it.
 
-Copy the recording into the project:
+Stop `mk dev` with Ctrl+C: it names the newest recording someone played in. Copy it into the project:
 
 ```sh
 mkdir -p recordings
-cp ~/.minekube/server/plugins/Minekube/recordings/launcher/*.ndjson recordings/
+cp <the file mk dev named> recordings/
 ```
 
-Add the replay test to `src/Launcher.test.ts`: the three imports at the top, and the test at the end.
+Add the replay test to `src/Launcher.test.ts`: the imports at the top (`Story` as a value now, not only a type), and the test at the end.
 
 ```ts title="src/Launcher.test.ts"
 import { decodeRecording } from "@minekube/paper/testing";
 import { Glob } from "bun";
 import { Effect } from "effect";
+import { Story } from "effect/ui/testing";
 
 const root = `${import.meta.dir}/..`;
 describe("recorded sessions", () => {
@@ -260,6 +262,8 @@ describe("recorded sessions", () => {
         const frames = yield* decodeRecording(log);
         const replay = Story.fromLog(Launcher, frames);
         expect(replay.divergence).toBeUndefined();
+        // A recording nobody played has no messages, and would prove nothing.
+        expect(replay.replayed).toBeGreaterThan(0);
       })));
   }
 });

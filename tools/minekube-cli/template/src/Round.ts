@@ -3,7 +3,10 @@ import { Schema } from "effect";
 import { Command, Component, UiSchema } from "effect/ui";
 
 // The rules of the game. No Java here, so `bun test` runs them without a server.
-const PlayerId = Schemas["java.util.UUID"]; // generated from Paper: Player.getUniqueId()
+
+/** A player's id in messages: Paper's `Player.getUniqueId()`, as its generated Schema checks it. */
+export const PlayerId = Schemas["java.util.UUID"];
+export type PlayerId = typeof PlayerId.Type;
 
 export const RoundMessage = UiSchema.TaggedEnum({
   PlacedBlock: { player: PlayerId },

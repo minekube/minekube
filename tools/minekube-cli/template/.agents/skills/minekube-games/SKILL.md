@@ -10,10 +10,12 @@ Your game is TypeScript and Effect UI that runs inside a Paper server. The Minek
 ## Rules
 
 - **Paper's API as it is.** Use its classes, names, and overloads directly. Don't wrap or rename them.
-- **Rules without the server.** The rules module imports no Java, so it runs in Bun under Stories and replays. Paper appears only in `src/game.ts`.
+- **The Effect way.** Game code is plain Effect code; the SDK only adds what Effect has no concept for (Paper events, commands, permissions). Time is a `Schedule` in a Subscription the Model asks for only while it matters ([timers](references/game-structure.md#timers-and-countdowns)); things to clean up (entities, boss bars, tasks) are `Effect.acquireRelease` in the revision's `Scope`; data is `Schema`, settings `Config`, services `Layer`, expected failures typed errors. Tests drive time with `TestClock` or a Story's `subscription` step.
+- **Rules without the server.** The rules module imports no Java, so it runs in Bun under Stories and replays. Paper appears only in `src/game.ts`, which reads the world and calls Paper, nothing more: areas, distances, thresholds and every other decision are pure functions in the rules module, tested in Bun ([game structure](references/game-structure.md#decisions-belong-to-the-rules)).
 - **Messages are data.** Use the generated Schemas from `@minekube/paper-types/schemas` for Java values such as player UUIDs and enums. Never write your own Schema for a Paper type.
 - **No plugin code.** If something cannot be done through the server's API from TypeScript, name the missing capability and report it to Minekube instead of working around it.
-- **One dev server.** Reuse the running one; your game reloads on save.
+- **One dev server.** Reuse the running one; your game reloads on save. Its ports depend on the dev slot ([dev loop](references/dev-loop.md#ports-and-dev-slots)): read them from what `mk server` and `mk dev` print, never assume 25569.
+- **Only the world survives.** A save, a restart after a failure and a sleeping server each start the game from `init` with a fresh Model; blocks and entities stay ([what survives](references/game-structure.md#what-survives)).
 - **Config, CLI or API, the same thing.** Whatever you do with `mk` is a call to the Minekube API, and what belongs to the project is declared in `vite.config.ts` (bundles, platform versions, targets, `api`, `dev.join`). Prefer the config for what should stay true; use `mk` or the API for one-off actions.
 - **Local first.** `mk dev` talks to a Minekube API only for the fixed `instances` of `vite.config.ts` (the local one, unless `dev.join` names a network), and every deploy command goes to the Minekube API on this machine (`mk api`) unless `api` in `vite.config.ts`, `MINEKUBE_API` or `--api` names another, such as Minekube's, `https://api.minekube.com`. Try a deploy against the local registry before pointing it at Minekube's.
 
@@ -34,10 +36,10 @@ Your game is TypeScript and Effect UI that runs inside a Paper server. The Minek
 ## Workflow
 
 1. **Start the dev server** with `mk server` in its own terminal, unless one is already running ([dev loop](references/dev-loop.md)).
-2. **Write the rules**: Model, messages, `update`, Commands as declarations. Test them with `Story` and `Story.explore` ([testing](references/testing.md)).
-3. **Write the server half**: `Paper.component(logic).make({ subscriptions })` with `Paper.event(...)`, and a layer per Command that calls Paper ([game structure](references/game-structure.md), [Paper from TypeScript](references/paper-api.md)).
-4. **Install and play**: `mk dev .` reinstalls on every save. Read what happened in the devtools at `http://127.0.0.1:4774`, or through the `effect-ui` MCP server: `list_sessions`, `list_entries`, `get_chain`, `get_state`, `diff_state`.
-5. **Keep the evidence**: copy a recording that shows the behavior into `recordings/`. From then on the tests replay it through your current rules.
+2. **Write the rules**: Model, messages, `update`, Commands as declarations. Test them with `story` from `@minekube/paper/testing` and `Story.explore` ([testing](references/testing.md)).
+3. **Write the server half**: `Paper.component(logic).make({ subscriptions })` with `Paper.event(...)` and `Paper.command(...)`, and a layer per Command that calls Paper ([game structure](references/game-structure.md), [Paper from TypeScript](references/paper-api.md)).
+4. **Install and play**: `mk dev .` reinstalls on every save and prints where to join. Read what happened in the devtools (the address `mk server` prints), or through the `effect-ui` MCP server of `.mcp.json`: `list_sessions`, `list_entries`, `get_chain`, `get_state`, `diff_state`. Run server commands (`op`, `tp`, `time set day`) with `mk server exec <command>`.
+5. **Keep the evidence**: copy a recording that shows the behavior into `recordings/` (`mk dev` names the newest played one when it stops). From then on the tests replay it through your current rules.
 6. **Verify**: `bun run check` and `bun test`.
 
 ## References
@@ -50,4 +52,4 @@ Your game is TypeScript and Effect UI that runs inside a Paper server. The Minek
 - [references/minestom.md](references/minestom.md): games on Minestom: the project, worlds as the game's own Instances, the SDK, threads, collections and constants, running it.
 - [references/deploy.md](references/deploy.md): `vite.config.ts`, `mk build`, and deploying to a network: `mk deploy`, versions, deployments, rollback, against the local Minekube API first.
 - [references/instances.md](references/instances.md): servers on demand: `Instance.define`, `Instances` (ensure, ready, watch, stop), fixed instances in `vite.config.ts`, sleeping when empty (`sleepWhenEmpty`), refusals, `mk instances` and `mk hosts`.
-- [references/production.md](references/production.md): running the game on a real server: an Akua cluster, the `akua-paper-server/` Package as the starting point, making it yours, and where the game's bundle goes.
+- [references/production.md](references/production.md): running the game for players: a network at `<network>.g.minekube.net`, where its servers run (Minekube Cloud, your machine, your own servers), and `mk deploy`.

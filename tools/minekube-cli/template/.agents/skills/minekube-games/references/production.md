@@ -1,42 +1,31 @@
-# Running on a real server
+# Running for players
 
-The dev server runs on your machine. For players, your game runs on a server you own: a Kubernetes cluster from Akua (a free trial server, your own Linux server, or your own cluster). Everything there is code too: an Akua Package describes the server in typed KCL, and you change it like your game.
+The dev server is for you. Players play in a network: Minekube's relays put them on its servers, which need no open port, at `<network>.g.minekube.net`. The same commands work against the Minekube API on your machine (`mk api`) and against Minekube's (`https://api.minekube.com`), which `mk` uses by default; pass `--api local` (or set `api` in `vite.config.ts`) to work against the local one.
 
-## The cluster
+## The network
 
 ```sh
-akua auth login
-akua clusters create            # or create it in the dashboard at akua.dev/clusters
-akua clusters get-credentials   # kubectl and helm work on it as cluster admin
+mk login                     # your Minecraft account: join the hub at play.g.minekube.net for a code
+mk network create <network>  # players join it at <network>.g.minekube.net
 ```
 
-A free trial server has 2 vCPU and 4 GB and pauses after 7 days. Your own Linux server joins with the command `akua clusters create-join-token` prints. `akua --help` lists the rest.
+## Where the servers run
 
-## The starting point: `akua-paper-server/`
+- **Minekube Cloud (Cloud Games).** The fixed `instances` of `vite.config.ts` (a project from `mk init` has `main`) run there as managed instances: `mk deploy` ensures them, a player's login wakes one, and `sleepWhenEmpty` in `src/sleep.ts` stops it again. Hosting is included up to a free quota; the [limits](https://minekube.com/cloud/limits) say what one network may run. Without a host for the network, `mk deploy` fails with `NoHost` ([managed instances](instances.md)).
+- **Your own machine as the host.** `mk daemon --host` runs a network's managed instances as processes, once the network grants it (`mk hosts grant`). That is what `mk dev` does locally.
+- **A server you run yourself.** Any Paper or Velocity server with the Minekube plugin joins the network with an invite (`mk network invite`), then deployments reach it by its labels.
 
-[akua-paper-server/](akua-paper-server/) is a complete Akua Package for a Paper server. Read its [README](akua-paper-server/README.md) first: it explains every input, the resources, and why each limit is there. In short:
+`references/akua-paper-server/` is an older Akua Package for a Paper server; its server is reachable through legacy Minekube Connect (`<endpoint>.play.minekube.net`), not in a network. Use it only if the user asks for it.
 
-- `akua.toml` names the Package and its dependencies, pinned in `akua.lock`: the itzg `minecraft` Helm chart, typed Kubernetes schemas and the Gateway API's `HTTPRoute`. `.akua/crds/` is generated from them; don't edit it.
-- `package.k` is the Package in KCL: typed inputs with checks (`Input`), the chart's values, and the resources it writes itself. A misspelled field or a wrong type fails the render with file and line.
-- `inputs.example.yaml` holds sample inputs for a render.
-- The server runs in online mode. Players join through Minekube Connect at `<endpoint>.play.minekube.net`, so it needs no open port. The Install's HTTPS address serves that address, and `<url>/address.txt` returns it alone, for agents.
-- The person who installs the Package accepts the Minecraft EULA (`accept_minecraft_eula`). Never prefill or lock that input.
+## Deploying
 
-## Make it yours
+`mk deploy [target]` builds the project, ensures its fixed instances, uploads `dist/` as a version, and deploys it to the target's servers, which swap it in with players connected. `mk rollback` goes back. The targets, versions and every command: [building and deploying](deploy.md).
 
-1. Copy `akua-paper-server/` into your project, for example as `deploy/`, and give the Package your own name in `akua.toml`.
-2. Change what your game needs: inputs and their checks, defaults, memory, plugins (`plugin_urls` takes https URLs of plugin jars). Keep the guarantees the README lists (EULA, online mode, the refused `chart_values` keys) unless you know why you drop one.
-3. `akua pkg check`, then render it with the sample inputs (`akua pkg render --help`) and read what it writes.
-4. `akua pkg publish` publishes a version; `akua installs create` installs it on your cluster; `akua installs get <install>` shows its address.
-
-## Your game on it
-
-On a server, the Minekube plugin for Paper (`minekube-paper-runtime.jar`) loads a game the same way `mk dev` installs it: the bundle at `plugins/Minekube/games/<id>.js`, where `<id>` is the bundle's name in `vite.config.ts`. So the Package needs two things: the plugin's jar among the server's plugins, and your game's bundle (`mk build .` writes it to `dist/<id>.js`) at that path, for example rendered into a ConfigMap and mounted there in `package.k`. After the Install starts, the server log says `Installed <id> (<revision>)`.
-
-Test the same revision you played locally: the revision in the log is the first 8 hex digits of the bundle's SHA-256, so equal revisions are equal bundles.
+Test the revision you played: the revision in a server's log (`Installed <id> (<revision>)`) is the first 8 hex digits of the bundle's SHA-256, so equal revisions are equal bundles.
 
 ## Rules
 
-- **Code, not clicks.** Change the server through the Package and its inputs, never by hand on the cluster: a new version of the Package is the change, and installs update to it.
-- **Ask before you spend.** Creating a cluster or a paid server, publishing, and installing are the user's decisions. Show what you will run and wait for a yes.
-- **No Mojang assets.** Neither the Package nor your game ships Minecraft's jars, textures or logos; the server downloads them at its first start.
+- **Local first.** Deploy with `--api local` to the dev network before deploying to Minekube's API.
+- **Ask before you deploy or spend.** Deploying to a network people play on, creating a network, and asking for a host are the user's decisions. Show what you will run and wait for a yes.
+- **The EULA is the user's.** Paper servers need the Minecraft EULA accepted; never accept it for the user.
+- **No Mojang assets.** Neither your game nor anything you deploy ships Minecraft's jars, textures or logos.

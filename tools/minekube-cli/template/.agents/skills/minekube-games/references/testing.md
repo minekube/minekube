@@ -2,35 +2,64 @@
 
 | Level | Tool | Proves | Needs |
 |---|---|---|---|
-| Rules | `Story`, `Story.explore` | what each message does to the Model and which Commands it issues, in every order up to a depth | Bun |
+| Rules | `story`, `Story.explore` | what each message does to the Model and which Commands it issues, in every order up to a depth | Bun |
 | Recorded sessions | `Story.fromLog` over `recordings/*.ndjson` | a real session on the server still follows today's rules | Bun |
 | Play | `mk dev .` and the devtools | the game on a real server, with you or a player in it | the dev server and a Minecraft client |
 
 ## Stories
 
 ```ts
+import { story } from "@minekube/paper/testing";
 import { Component } from "effect/ui";
-import { Story } from "effect/ui/testing";
+import type { Story } from "effect/ui/testing";
 
 // `init` issues PlaceSign; acknowledge it before the first message.
-const started = () => Story.start(Launcher, {}).expectExact(PlaceSign.make()).resolve(PlaceSign, Component.noop);
+const started = (s: Story.Steps<typeof Launcher>) => s.expectExact(PlaceSign.make()).resolve(PlaceSign, Component.noop);
 
 test("counts launches per player", () => {
-  const story = started()
-    .send(LauncherMessage.ClickedSign(alex))
-    .expectExact(Launch.make({ player: alex.player, count: 1 }))
-    .resolve(Launch, Component.noop)
-    .send(LauncherMessage.ClickedSign(alex))
-    .expectExact(Launch.make({ player: alex.player, count: 2 }))
-    .resolve(Launch, Component.noop);
-  expect(story.model.launches).toEqual({ [alex.player]: 2 });
+  const end = story(Launcher, (s) =>
+    started(s)
+      .send(LauncherMessage.ClickedSign(alex))
+      .expectExact(Launch.make({ player: alex.player, count: 1 }))
+      .resolve(Launch, Component.noop)
+      .send(LauncherMessage.ClickedSign(alex))
+      .expectExact(Launch.make({ player: alex.player, count: 2 }))
+      .resolve(Launch, Component.noop));
+  expect(end.model.launches).toEqual({ [alex.player]: 2 });
+});
+
+test("a player at the limit is not launched again", () => {
+  // Start from any Model instead of what init returns; init's Commands are skipped then.
+  story(Launcher, { model: { launches: { [alex.player]: MAX_LAUNCHES } } }, (s) =>
+    s.send(LauncherMessage.ClickedSign(alex)).expectNone());
 });
 ```
 
-- Every step throws while an earlier Command is unresolved: a Story is the full account of what the component did. Resolve a silent Command with `Component.noop`, one with `success` with the message it would return.
-- `Story.start` has no end check; `Story.make` (scoped) also fails on anything left pending when the test ends.
-- `Story.explore(component, props, { messages, transition, invariant, depth })` tries every order of the given messages. Silent Commands settle by themselves. Use `transition: ({ before, after, message }) => …` to state a rule for every step.
-- Build checked ids with `Schemas["java.util.UUID"].make("…")`.
+- `story(component, steps)` (from `@minekube/paper/testing`, also in `@minekube/velocity/testing` and `@minekube/minestom/testing`) runs the steps, then the end check: a Command still pending, such as one the last message issued, fails the test. So every Command the rules issue is expected and resolved, the last one too: an extra broadcast or announcement cannot slip through. It returns the last record (`.model`).
+- `story(component, { model, props }, steps)` starts from that Model, typed by the component, instead of `init`'s. Props are required only when the component has some.
+- Every step throws while an earlier Command is unresolved. Resolve a silent Command with `Component.noop`, one with `success` with the message it would return.
+- Don't use `Story.start`: it has no end check (`bun run check` refuses it).
+- `Story.explore(component, props, { messages, transition, invariant, depth })` tries every order of the given messages, from `init`. Silent Commands settle by themselves. Use `transition: ({ before, after, message }) => …` to state a rule for every step. It cannot start from another Model; reach that state with messages, or test it with `story` and `{ model }`.
+- Build checked ids with `PlayerId.make("…")` (`Schemas["java.util.UUID"]`).
+- Test the rules' pure functions (areas, thresholds) directly, at their edges.
+
+### Timers in Stories
+
+A Story never runs a Subscription's Stream, so it needs no clock. `s.subscriptions` lists the keys the Model asks for, and `s.subscription(key, message)` delivers a message from that Subscription, and throws when the Model does not ask for it. So a test shows both when a timer runs and what each tick does ([timers](game-structure.md#timers-and-countdowns)):
+
+```ts
+story(Countdown, { model: { remaining: 2 } }, (s) =>
+  s.subscription("countdown", CountdownMessage.Ticked())
+    .expectExact(Announce.make({ text: "1" }))
+    .resolve(Announce, Component.noop)
+    .subscription("countdown", CountdownMessage.Ticked())
+    .expectExact(Announce.make({ text: "Go!" }))
+    .resolve(Announce, Component.noop)
+    // At 0 the Model asks for no timer.
+    .check(() => expect(s.subscriptions).toEqual([])));
+```
+
+Code that waits in an Effect (a Command with `Effect.sleep`, a `Schedule`) is tested with Effect's `TestClock` from `effect/testing`: provide `TestClock.layer()` and move time with `TestClock.adjust("10 seconds")`.
 
 ## Recordings and replays
 
@@ -52,7 +81,7 @@ test(path, () =>
 - Tests are Effects too: no `async` or `await` (`bun run check` refuses them). A test returns `Effect.runPromise(Effect.gen(...))`, and a promise API is reached through `Effect.promise` or `Effect.tryPromise`.
 
 - A recording holds one instance per start of the game: `/Minekube/<Name>[0]`, and `[1]` after a restart. `Story.fromLog` replays the first; pass `{ path }` for another.
-- Keep a recording that shows the behavior in `recordings/`, and replay every file there in a test. Pick one with `Update` entries: a revision nobody played only has `Mounted`.
+- Keep a recording that shows the behavior in `recordings/`, and replay every file there in a test. Pick one with `Update` entries: a revision nobody played only has `Mounted`, and `expect(replay.replayed).toBeGreaterThan(0)` fails on it. When `mk dev` stops, it names the newest recording someone played. With no recording yet, the project's test is a `test.todo`.
 - A divergence names the first message whose `update` produced another Model or other Commands. If the rule change was intended, record a new session and replace the file. Never edit a recording by hand.
 - A divergence on an unchanged rule means `update` read something outside its arguments (the clock, a random number, a global). Move it into a Command or the message.
 

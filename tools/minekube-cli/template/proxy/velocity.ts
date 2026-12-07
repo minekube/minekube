@@ -1,11 +1,11 @@
 import { fromJava, toJava, Velocity, VelocityServer } from "@minekube/velocity";
 import { Effect, Layer } from "effect";
-import { View } from "effect/ui";
 import { Connect, Lobby, LobbyMessage, Tell } from "./Lobby.ts";
 
 // The proxy half: Velocity's events and commands become Lobby messages, and the Lobby's Commands call Velocity.
 // `mk dev .` installs this on the dev network's proxy (`mk server --network`) and swaps it on every save.
-const Component = Java.type("net.kyori.adventure.text.Component");
+// Adventure's text component, named so it does not shadow effect/ui's `Component`.
+const Text = Java.type("net.kyori.adventure.text.Component");
 const NamedTextColor = Java.type("net.kyori.adventure.text.format.NamedTextColor");
 const PlainText = Java.type("net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer");
 const Player = Java.type("com.velocitypowered.api.proxy.Player");
@@ -35,11 +35,10 @@ const LobbyProxy = Velocity.component(Lobby).make({
       // The event's result: where Velocity sends the player. An empty message, because `Kicked` tells them.
       result: (event, { proxy }) => {
         const lobby = proxy.getServer($.model.lobby);
-        return lobby.isPresent() ? RedirectPlayer.create(lobby.get(), Component.empty()) : event.getResult();
+        return lobby.isPresent() ? RedirectPlayer.create(lobby.get(), Text.empty()) : event.getResult();
       },
     }),
   ],
-  view: () => View.text(""),
 });
 
 const Commands = Layer.mergeAll(
@@ -48,7 +47,7 @@ const Commands = Layer.mergeAll(
     return ({ player, text }) =>
       Effect.sync(() => {
         const target = proxy.getPlayer(toJava("java.util.UUID", player));
-        if (target.isPresent()) target.get().sendMessage(Component.text(text, NamedTextColor.GOLD));
+        if (target.isPresent()) target.get().sendMessage(Text.text(text, NamedTextColor.GOLD));
       });
   })),
   Connect.toLayer(Effect.gen(function* () {

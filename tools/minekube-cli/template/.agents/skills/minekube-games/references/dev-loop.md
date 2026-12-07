@@ -4,20 +4,40 @@
 |---|---|
 | `mk types` | Generates `types/paper` and `types/velocity` for the versions `vite.config.ts` names (`paper.version`, `velocity.version`), from those builds' jars, without a server. Cached in `~/.minekube` per build. |
 | `mk server [--accept-eula]` | Runs the local Paper dev server, on the Paper version the project names when started in its folder, on port 25569 (flat creative world, offline mode) with the Minekube runtime and the Effect UI devtools on port 4774. `--accept-eula` accepts the Minecraft EULA when the server is created; ask the user before passing it. |
-| `mk dev .` (or `bun run dev`) | Runs `mk types`, then builds every bundle `vite.config.ts` names, installs each where its platform runs (a `paper` bundle on the dev server as `<name>.js`), and builds and installs again on every save of a file a bundle imports. Talks to a Minekube API only to ensure the fixed `instances` of `vite.config.ts`, and only warns when it cannot. |
+| `mk server exec <command>` | Runs a server command on the running dev server, as its console does (over its RCON), and prints the answer: `mk server exec op Steve`, `mk server exec tp Bot 0 64 0`. |
+| `mk dev .` (or `bun run dev`) | Runs `mk types`, then builds every bundle `vite.config.ts` names, installs each where its platform runs (a `paper` bundle on the dev server as `<name>.js`), and builds and installs again on every save of a file a bundle imports. Prints where to join; when it stops, names the newest recording someone played in. Talks to a Minekube API only to ensure the fixed `instances` of `vite.config.ts`, and only warns when it cannot. |
+| `mk client [--name Bot]` | A Minecraft client without a launcher, run by `mk daemon`: it joins the dev server as an offline player, who is made an operator there. |
 | `mk build .` (or `bun run build`, or `vite build`) | Builds the bundles into `dist/` with `dist/minekube.json`, which names each with its platform, platform version and SHA-256. `mk deploy` uploads that ([deploying](deploy.md)). |
 | `mk check` | Runs the project's `check` script. |
 
 `mk` is also called `minekube`; `mk <command> --help` lists the options.
 
-- Use one dev server. Before starting one, check whether port 25569 is already listening.
+- Use one dev server per [dev slot](#ports-and-dev-slots). Before starting one, check whether its port is already listening.
 - Stopping `mk dev` leaves the game installed. Reinstalling replaces it.
 - A bundle is installed under its name in `vite.config.ts` (`mk init` takes it from the project folder). That name is the `<id>` in the runtime messages below.
 - A mistake in `vite.config.ts` stops `mk dev` and `mk build` with one line per wrong field, such as `targets.prod.selector: Missing key`.
-- Join with a Minecraft client of the server's version at `localhost:25569`. Operators see the runtime's messages in chat, prefixed `[games]`.
+- Join with a Minecraft client of the server's version at `localhost:25569`, or run `mk client`. Operators see the runtime's messages in chat, prefixed `[games]`.
+- With fixed `instances` in `vite.config.ts`, `mk dev` also runs them in the local dev network, as production does, and prints the relay's address to join them. The dev server is where you iterate; the instances are how players will reach the game.
+- Spawn protection is off, on the dev server and on every managed instance alike: which blocks players may change is the game's to say (cancel the event).
 - The server log is the `mk server` terminal, or `logs/latest.log` in the server directory.
 - The dev server lives in `~/.minekube/server` (`MINEKUBE_HOME` moves the whole folder). Its first start downloads Java (GraalVM), Paper, Minecraft's server and the Minekube runtime matching the CLI, about 500 MB.
 - The Paper and Velocity types are not a package: `mk types` (and `mk dev .` first) generates them for the versions `vite.config.ts` names into `types/paper` and `types/velocity` and runs `bun install`; never edit them. `vite dev` alone does not generate them and only warns when they are another version. To move to another version, change `paper.version` (or `velocity.version`), run `mk types` and `bun run check`, and restart `mk server` in the project folder; `mk dev` warns while the dev server runs another version.
+
+## Ports and dev slots
+
+Several dev setups can run on one machine, one per dev slot (0 to 99). Slot `N` adds `N × 100` to every port and gives the server directories of its own (`server-N` in `~/.minekube`). Choose it with `--slot N` on `mk server` and `mk dev`, with `MINEKUBE_DEV_SLOT=N` for every `mk` command, or with `dev: { slot: N }` in `vite.config.ts`. `mk dev` points the project's `.mcp.json` at its slot's devtools.
+
+| Port in slot 0 | Slot N | What |
+|---|---|---|
+| 25569 | 25569 + 100N | the dev server, where players join (`--port` or `dev.port` sets another) |
+| 25575 | 25575 + 100N | its RCON (`mk server exec`) |
+| 4774 | 4774 + 100N | the Effect UI devtools and their MCP server |
+| 4775 | 4775 + 100N | the daemon (`mk daemon`, `mk client`) |
+| 4776 | 4776 + 100N | the local Minekube API |
+| 25565 | 25565 + 100N | the local relay, where players join the project's fixed instances |
+| 25577 | 25577 + 100N | the dev network's relay (`mk server --network`), in front of its proxy |
+
+`mk server` prints its slot and ports when it starts. A command in another terminal (`mk client`, `mk server exec`) reaches slot `N` with `--slot N` where it has the flag, else `MINEKUBE_DEV_SLOT=N`.
 
 ## Runtime messages
 
