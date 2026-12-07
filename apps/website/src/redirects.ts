@@ -40,7 +40,6 @@ const byProduct: Readonly<Record<string, string>> = {
   '/games/local-development/watch-and-share': '/clients/watch-and-share',
   '/games/reference/cli': '/cli/',
   '/games/glossary': '/fundamentals/glossary',
-  '/games/platform/limits': '/fundamentals/limits',
   '/games/platform/performance': '/fundamentals/performance',
   '/games/platform/open-source': '/fundamentals/open-source',
   '/games/platform/decisions': '/games/design/runtimes',

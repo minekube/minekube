@@ -61,17 +61,7 @@ From a player's login to the player in the world, measured in December 2026 with
 
 ## Limits
 
-| Limit | Value |
-| --- | --- |
-| Platforms | Paper and Minestom, the versions of Minekube's runtime images |
-| Instances running at once | as granted, and at most what the network's share of the machines allows |
-| Memory | as granted; each server gets exactly what its spec asks for |
-| Volumes | as granted; one volume belongs to one running server at a time |
-| CPU | shared; at most 4 cores per server and 8 per network. A spec that asks for more fails with `Unschedulable` |
-| Scratch space | 6 GiB per server for its logs, `/tmp` and a `/data` without a volume (4 GiB of it) |
-| Priority | below Minekube's own services, which take a server's room when they need it |
-| Inbound connections | none: players come in through the relay only |
-| Outbound connections | DNS, the internet and the relay; never Minekube's own machines or private addresses |
+Each server gets at most 4 cores, the memory its spec asks for and 6 GiB of scratch space; a network runs at most 2 servers at once, with 8 cores, 3072 MiB of memory and 10 GiB of volumes. [Cloud limits](/cloud/limits) has every limit with where it is set.
 
 A network's [grant](/cli/#mk-hosts-grant) sets how many instances may run, and how much memory and volume space they may use. The Minekube API refuses an `ensure` over a limit with `OverQuota`, and a player whose login would wake an instance past it reads "`my-network` is full right now. Try again in a minute.", as one does whose instance no machine has room for (`Unschedulable`). Cloud Games holds every network to its share of the machines as well.
 

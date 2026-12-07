@@ -1,0 +1,50 @@
+---
+title: Limits
+type: reference
+description: The limits of the hosts that run managed instances - Cloud Games' CPU, memory, scratch space, per-network ceilings and platform versions, and the process host on your machine - and of Akua's trial servers, each with where it is set.
+---
+
+What a network may run in total is its grant: running instances, memory, volume space and instances, set with [`mk hosts grant`](/cli/#mk-hosts-grant). The limits of every managed instance, such as 256 to 65536 MiB of memory and at most 4 volumes, are in [Games limits](/games/platform/limits#managed-instances). This page has what each host adds.
+
+## Cloud Games
+
+Cloud Games is in early access: a Minekube admin grants it to a network. See [How Cloud Games runs instances](/cloud/hosts/cloud-games).
+
+| Limit | Value | Where |
+| --- | --- | --- |
+| Platforms | Paper 1.21.11, 26.1.2, 26.2 and 26.3; Minestom 2026.12.05a-26.2. Another version fails with `Unsupported` | `apps/paper-runtime/versions.json`, `apps/minestom-runtime/versions.json` |
+| CPU per server | At most 4 cores (`cpuMilli` 4000); 0.1 core is reserved. A spec that asks for more fails with `Unschedulable` | `infra/src/CloudGames.ts`, `packages/host-kubernetes/src/KubernetesHost.ts` |
+| Memory per server | Exactly `resources.memoryMiB`, reserved; the JVM heap is 75% of it | `packages/host-kubernetes/src/Objects.ts` |
+| Scratch space per server | 6 GiB for logs, `/tmp` (1 GiB) and a `/data` without a volume (4 GiB) | `packages/host-kubernetes/src/Objects.ts` (`scratch`) |
+| Servers per network | 2 running at once | `infra/network.run.ts` (`limits`) |
+| CPU per network | 8 cores: every running server counts with its 4 | `infra/network.run.ts` |
+| Memory per network | 3072 MiB | `infra/network.run.ts` |
+| Volume space per network | 10240 MiB | `infra/network.run.ts` |
+| Volumes | One running server at a time per volume (`ReadWriteOncePod`) | `packages/host-kubernetes/src/Objects.ts` |
+| Stop | A server gets a minute to save its world | `packages/host-kubernetes/src/Objects.ts` |
+| Connections | No inbound connections: players come in through the relay. Outbound only to DNS, the internet and the relay | `infra/src/CloudGames.ts` |
+
+A network's grant may allow more than these ceilings; the lower of the two applies.
+
+## The process host on your machine
+
+`mk dev` and `mk daemon --host` run managed instances as processes. See [Hosts](/cloud/hosts/).
+
+| Limit | Value | Where |
+| --- | --- | --- |
+| Hosts per Minekube home | One at a time; `mk dev` leaves the instances to a running `mk daemon --host` | `tools/minekube-cli/host.ts` |
+| Grant of `mk dev` | 4 running, 8192 MiB of memory, 20480 MiB of volumes, when the dev network has none yet | `tools/minekube-cli/host.ts` |
+| Heap | 75% of `resources.memoryMiB`, at least 128 MiB | `tools/minekube-cli/host.ts` |
+| Port | A free port on `127.0.0.1` per server, RCON off: players come in through the relay | `tools/minekube-cli/host.ts` |
+| Stop | `SIGTERM`, then `SIGKILL` after 60 s | `tools/minekube-cli/host.ts` |
+| CPU, scratch space | Not limited: the process uses what the machine has | |
+| Volumes | Directories in `volumes/<network>/<volume>/` of the Minekube home, never deleted by the host | `tools/minekube-cli/host.ts` |
+
+## Akua servers
+
+Akua's trial server has 2 vCPU and 4 GiB of memory and runs for 7 days; Akua keeps a snapshot of its disk for 90 days. Akua sets these limits, not Minekube: see [Akua servers](https://docs.akua.dev/compute/overview).
+
+## Related
+
+- [Cloud troubleshooting](/cloud/troubleshooting): why an instance fails, and what to do.
+- [Plans](/plans): what Minekube's products cost.

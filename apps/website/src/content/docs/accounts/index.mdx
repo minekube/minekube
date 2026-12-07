@@ -28,13 +28,22 @@ A session is a pair of tokens: an access token for requests, which runs out soon
 - **A refresh token used twice ends its session,** because then someone else has it.
 - **The Minekube API stores only hashes** of codes and tokens, so a copy of its storage signs nobody in.
 - **Every request is checked against the store,** so a session that ended stops working at once. The API needs no signing key for sessions.
-- **A session ends** after a long time without use, or a fixed time after the login at the latest. Then you join the hub again. [Limits](/fundamentals/limits#networks-in-the-minekube-plugin) lists both times.
+- **A session ends** after a long time without use, or a fixed time after the login at the latest. Then you join the hub again. [Limits](#limits) lists both times.
 
 ## What an account can do
 
 An account creates networks and owns them. As the owner, it lets servers in, keeps trust rules, lists the members and deploys code to them, for its own networks only.
 
 The Minekube API's admins are not accounts. They are operators of an API, such as Minekube for its own or you for one you [host yourself](/relays/self-host), and they act with short-lived tokens from an issuer the API trusts.
+
+## Limits
+
+| Limit | Value | Where |
+| --- | --- | --- |
+| Login code | 10 characters, shown as `ABCDE-FGHJK`. Works once, for 5 minutes | `apps/api/src/Accounts.ts` |
+| Access token | 1 hour; `mk` refreshes it by itself | `apps/api/src/Accounts.ts` |
+| Session | Ends after 30 days without a refresh, and 90 days after the login at the latest | `apps/api/src/Accounts.ts` |
+| Network names an account cannot take | `play`, `hub`, `registry`, `relay`, `relays`, `www`, `api`, `app`, `login`, `auth`, `admin`, `minekube`, `status`, `docs`, `mail`, `default` | `packages/network/src/Registry.ts` |
 
 ## Built and planned
 

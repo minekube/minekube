@@ -19,4 +19,14 @@ Minekube gives every server and every network an identity that anyone can check 
 
 Planned: tokens for players, and a signing key of each network's own.
 
+## Limits
+
+| Limit | Value | Where |
+| --- | --- | --- |
+| Instance token | Valid 5 minutes; a bundle asks for a new one | `packages/connector/src/token.rs` |
+| Signed request of an instance | Accepted within 60 s of the time it carries | `apps/api/src/Api.ts` |
+| Clock tolerance for tokens of a trusted issuer | 30 s | `apps/api/src/Identity.ts` |
+| Enrollment token of a managed instance (`mke_`) | Valid 15 minutes, one at a time per instance | `apps/api/src/Managed.ts` |
+| Claim code | 8 characters, valid 15 minutes | `apps/api/src/Instances.ts` |
+
 <DirectoryListing />
