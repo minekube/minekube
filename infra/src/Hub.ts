@@ -1,14 +1,11 @@
 import * as Kubernetes from "@alchemy.run/kubernetes";
 import { BunServices } from "@effect/platform-bun";
 import * as Project from "@minekube/cli/project";
-import type { BundleSource, TrustRule } from "@minekube/network/Registry";
+import type { TrustRule } from "@minekube/network/Registry";
 import { MinekubeApi } from "@minekube/network/MinekubeApi";
-import { apiSelector, deployable } from "@minekube/vite/Config";
-import { read } from "@minekube/vite/Manifest";
 import * as Alchemy from "alchemy";
 import * as Output from "alchemy/Output";
 import { Array, Effect, Hash, Path, Schema } from "effect";
-import { Digest } from "effect/crypto";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import * as Cluster from "./Cluster.ts";
@@ -56,40 +53,14 @@ class OtherNetwork extends Schema.TaggedError<OtherNetwork, { readonly brand: un
 }
 
 /**
- * Deploys the hub's game as a version of its network, as `mk deploy` does for anyone: each hub server's connector
- * fetches it from the Minekube API, and the runtime swaps it in, players connected. Runs when the bundles change, with a
- * ten-minute token of `mk-admin`.
- */
-const Release = Alchemy.Action(
-  "HubRelease",
-  Effect.fn(function* (input: {
-    readonly api: string | undefined;
-    readonly namespace: string;
-    readonly network: string;
-    readonly selector: string;
-    readonly audience: string;
-    readonly bundles: ReadonlyArray<BundleSource>;
-  }) {
-    if (input.api === undefined) return yield* NoApi.make({});
-    const token = yield* Cluster.token(input.namespace, "mk-admin", input.audience);
-    const api = yield* HttpApiClient.make(MinekubeApi, {
-      baseUrl: input.api,
-      transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(token)),
-    });
-    const revision = yield* api.admin.publish({ payload: { network: input.network, selector: input.selector, bundles: input.bundles } });
-    return { network: input.network, revision: revision.id };
-    // oxlint-disable-next-line effecttsgo/strict-effect-provide -- an Alchemy Action runs on its own at deploy: its entry point, with the HTTP client it calls the Minekube API on.
-  }, Effect.provide(FetchHttpClient.layer)),
-);
-
-/**
- * The Minekube hub: a network like any other, here one Minestom server with the Minekube runtime
+ * The Minekube hub's server: a network like any other, here one Minestom server with the Minekube runtime
  * (`ghcr.io/minekube/minekube-minestom:<release>`, the image CI publishes from main for the Minestom release
- * `apps/hub/vite.config.ts` names, by digest) running `apps/hub` as its game, which builds its world in code: nothing
- * of it is kept but the instance key.
+ * `apps/hub/vite.config.ts` names, by digest) and no game of its own: nothing of it is kept but the instance key.
  * Its connector dials out to the relay and joins the network with its service account's projected token, which the
- * network trusts (`Trust`); nothing listens outside the pod. Players reach it at `<network>.<domain>`. The game is a
- * version of the network (`Release`): a deploy that changes only the game swaps it live, with players connected.
+ * network trusts (`Trust`); nothing listens outside the pod. Players reach it at `<network>.<domain>`.
+ *
+ * The game, `apps/hub`, is not deployed here: it goes up as anyone's does, `mk deploy` from its folder, as a version
+ * of the network that the server's connector fetches and the runtime swaps in, players connected (`apps/hub/AGENTS.md`).
  */
 export const Hub = Effect.fn(function* (options: {
   /** The namespace the stage's relay made. */
@@ -106,21 +77,18 @@ export const Hub = Effect.fn(function* (options: {
   readonly relay: string;
 }) {
   const cluster = Kubernetes.KubeConfig({ path: yield* kubeconfig, architecture: "arm64" });
-  // The hub's game, `apps/hub`: a project like anyone's, built by its vite.config.ts into dist/, which goes up as it is,
-  // on the image of the Minestom release that vite.config.ts names.
+  // What the server runs is `apps/hub`'s to say: the image of the Minestom release its vite.config.ts names, in the
+  // network its target `hub` deploys to.
   const game = yield* Effect.gen(function* () {
     const path = yield* Path.Path;
     const hub = yield* path.fromFileUrl(new URL("../../apps/hub", import.meta.url));
-    const { outDir } = yield* Project.build(hub);
-    const { manifest, sources } = yield* read(outDir);
-    const { minestom } = yield* Project.config(hub);
+    const { minestom, targets } = yield* Project.config(hub);
     if (minestom === undefined) return yield* NoMinestom.make({});
-    const target = manifest.targets.hub;
+    const target = targets?.["hub"];
     if (target === undefined || target.network !== options.network) return yield* OtherNetwork.make({ configured: target?.network ?? "no network", network: options.network });
-    const bundles = Array.flatMap(sources, ({ name, platform, source }) => (deployable(platform) ? [{ name, platform, source } satisfies BundleSource] : []));
-    return { selector: apiSelector(target.selector), bundles, minestom: minestom.version };
-    // oxlint-disable-next-line effecttsgo/strict-effect-provide -- building the hub at deploy is a build of its own, on the Bun services it brings.
-  }).pipe(Effect.provide([BunServices.layer, Digest.layerWebCrypto]), Effect.orDie);
+    return { minestom: minestom.version };
+    // oxlint-disable-next-line effecttsgo/strict-effect-provide -- reading the hub's config at deploy runs on the Bun services it brings.
+  }).pipe(Effect.provide(BunServices.layer), Effect.orDie);
   const image = yield* Image.pinned("minekube/minekube-minestom", game.minestom).pipe(Effect.orDie);
   const namespace = options.namespace;
   const labels = { "app.kubernetes.io/name": "minekube-hub" };
@@ -178,7 +146,6 @@ export const Hub = Effect.fn(function* (options: {
   // The config is mounted by subPath, which the kubelet never updates: a change to it restarts the server.
   const configJson = yield* json(config).pipe(Effect.orDie);
   const revision = (Hash.string(configJson) >>> 0).toString(16);
-  yield* Release({ api: options.deployed, namespace, network: options.network, audience: options.api, ...game });
 
   const runtime = "/data/minekube";
   const deployment = yield* Kubernetes.Manifest("Hub", {

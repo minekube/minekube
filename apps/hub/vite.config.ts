@@ -9,8 +9,8 @@ export default defineConfig({
       },
       // The Minestom release of the hub's image (`infra`): the one the monorepo pins, which apps/minestom-runtime/versions.json lists.
       minestom: { version: "2026.12.07a-26.3" },
-      // Minekube's hub, play.<domain>: every server of the network play. `infra/src/Hub.ts` deploys it to each stage's
-      // API, which it names itself; here, mk dev and mk deploy talk to the Minekube API on this machine.
+      // Minekube's hub, play.<domain>: every server of the network play, the one `infra/src/Hub.ts` runs at each stage.
+      // mk dev and mk deploy talk to the Minekube API on this machine; mk deploy --api <url> to a stage's (AGENTS.md).
       targets: {
         hub: { network: "play", selector: "*" },
       },

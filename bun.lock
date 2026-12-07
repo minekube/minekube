@@ -202,7 +202,6 @@
         "@minekube/host-kubernetes": "workspace:*",
         "@minekube/network": "workspace:*",
         "@minekube/view": "workspace:*",
-        "@minekube/vite": "workspace:*",
         "@minekube/website": "workspace:*",
         "alchemy": "catalog:",
         "effect": "catalog:",

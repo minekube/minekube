@@ -1,6 +1,6 @@
 # Hub
 
-The Minekube hub, `play.<domain>`: a game like any other, on the public SDK (`@minekube/minestom`), deployed by `infra/src/Hub.ts` onto the stock Minestom image with the Minekube runtime. No code of its own on the server side.
+The Minekube hub, `play.<domain>`: a game like any other, on the public SDK (`@minekube/minestom`), deployed with `mk deploy` as anyone deploys theirs, onto a server `infra/src/Hub.ts` runs from the stock Minestom image with the Minekube runtime. No code of its own on the server side.
 
 - `src/Hub.ts` holds the rules and imports no Java, so `src/Hub.test.ts` runs them in Bun; `src/game.ts` binds them to Minestom: the world, the welcome, the login key and `/login`, the server list, and the view.
 - `src/World.ts` is the world as data: a white plane with a water channel and a black door, generated in code, no map files. `src/World.test.ts` checks the spawn, the view to the door and that every block lies in the loaded chunks. Change it and save: the running hub builds the world again (`World.design` differs), players stay on it. The world is found again after a swap by its `Tag`.
@@ -21,4 +21,16 @@ A bot can't join in online mode. To test with `mk client`, run the server offlin
 
 ## Deployed
 
-`bun run staging:deploy --yes` in `infra` bundles it and swaps it live on staging. The first deploy after the switch from Paper replaces the server's image, so check it on staging before prod: a login code end to end through `mk login`, and that the server joins `play` (the trust rule `HubTrust` comes before the Deployment `Hub`, which names its subject).
+Infra runs the server; the game goes up as anyone's, with `mk deploy`.
+
+1. **The server:** `bun run staging:deploy --yes` in `infra`. It makes the server from the stock image of the Minestom release `vite.config.ts` names, with no game in it, its service account, and the trust rule `HubTrust` that lets that account into `play` (before the Deployment `Hub`, which names its subject). It changes only with the image, the server's config or the rule, never with the game.
+2. **The game:** from this folder, as an admin of the stage's API (`infra/AGENTS.md`), with the cluster's kubeconfig; in a fresh checkout `mise exec -- bun run types` first, as the hub imports the generated Minestom types:
+
+   ```sh
+   MINEKUBE_API_TOKEN=$(kubectl --kubeconfig ~/.kube/minekube-prod create token mk-admin -n minekube-staging --audience https://api.staging.minekube.com) \
+     bun run deploy --api https://api.staging.minekube.com
+   ```
+
+   `bun run deploy` is `mk deploy`: it builds the hub by `vite.config.ts`, uploads it as a version of `play` and assigns it to the target `hub`, every server of the network. The server's connector fetches it and the runtime swaps it in, players connected. `mk versions list` and `mk rollback`, with the same `--api`, show what ran and go back. Prod is the same with `minekube-prod` and `https://api.minekube.com`.
+
+A server that joins `play` before any Minestom version of it runs no game: after the switch from the Paper hub, deploy the game right after the server. Check it on staging before prod: a login code end to end through `mk login`, and that the server joins `play`.
