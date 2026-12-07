@@ -215,7 +215,7 @@ export const Hub = Effect.fn(function* (options: {
                 image,
                 command: ["mkdir", "-p", plugin],
                 volumeMounts: [{ name: "data", mountPath: "/data" }],
-                resources: { requests: { cpu: "10m", memory: "16Mi" }, limits: { memory: "64Mi" } },
+                resources: { requests: { cpu: "10m", memory: "16Mi" }, limits: { cpu: "100m", memory: "64Mi" } },
                 securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } },
               },
             ],
@@ -236,8 +236,8 @@ export const Hub = Effect.fn(function* (options: {
                   { name: "config", mountPath: `${plugin}/connector.json`, subPath: "connector.json", readOnly: true },
                   { name: "api-token", mountPath: tokenDirectory, readOnly: true },
                 ],
-                // The node is shared with other workloads.
-                resources: { requests: { cpu: "250m", memory: "1536Mi" }, limits: { memory: "2Gi" } },
+                // The node is shared with other workloads, and with another stage's hub.
+                resources: { requests: { cpu: "250m", memory: "1536Mi" }, limits: { cpu: "2", memory: "2Gi" } },
                 securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } },
               },
             ],

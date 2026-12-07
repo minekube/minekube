@@ -2138,8 +2138,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const directory = () => directories.getByName("directory");
     const networks = yield* Network;
     const bundles = yield* Cloudflare.R2.ReadWriteBucket(BundleBucket);
-    // Requests to the instance endpoints per caller (`throttled`); locally too, as workerd runs the binding.
-    const throttle = yield* Cloudflare.RateLimit("InstanceRequests", { namespaceId: 4776, simple: { limit: throttleLimit, period: throttlePeriod } });
+    // Requests to the instance endpoints per caller (`throttled`); locally too, as workerd runs the binding. Workers of
+    // one account that name the same namespace share its counters, so each deployment of the API names its own.
+    const throttleNamespace = yield* Config.Int("MINEKUBE_API_THROTTLE_NAMESPACE").pipe(Config.withDefault(4776));
+    const throttle = yield* Cloudflare.RateLimit("InstanceRequests", { namespaceId: throttleNamespace, simple: { limit: throttleLimit, period: throttlePeriod } });
     const accountStores = yield* AccountStore;
     const accounts = () => accountStores.getByName("accounts");
     // Who runs relays and manages networks: issuers of short-lived tokens, never a static one. Without any, only

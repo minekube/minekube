@@ -39,3 +39,6 @@ export const pinned = Effect.fn("Image.pinned")(function* (repository: string, t
   return `ghcr.io/${repository}@${digest}`;
   // oxlint-disable-next-line effecttsgo/strict-effect-provide -- a deploy-time lookup on its own: its entry point, with the HTTP client it asks the image registry on.
 }, Effect.provide(FetchHttpClient.layer));
+
+/** Alpine, by digest: the shell and `ip` of the small helpers that look at a node's network. */
+export const alpine = "alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc";
