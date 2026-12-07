@@ -351,7 +351,10 @@ export const buildRuntime = Effect.fn("buildRuntime")(function* (root: string, r
 /** A runtime's jar matching this CLI: built in a checkout, downloaded for a release. */
 export const runtimeJar = Effect.fn("runtimeJar")(function* (runtime: Runtime) {
   const current = yield* installation;
-  return current._tag === "Checkout" ? yield* buildRuntime(current.root, runtime) : yield* releaseFile(current.manifest, runtimes[runtime].jar);
+  if (current._tag === "Checkout") return yield* buildRuntime(current.root, runtime);
+  // A release carries the type generator in its own package, next to cli.js: no download before mk init's types.
+  if (runtime === "typegen") return (yield* Path.Path).join(import.meta.dirname, runtimes.typegen.jar);
+  return yield* releaseFile(current.manifest, runtimes[runtime].jar);
 });
 
 /** Where an unpacked GraalVM keeps `java`. */

@@ -88,11 +88,14 @@ const release = Command.make("release", {
 
     const nativesArgs = Option.match(natives, { onNone: () => [], onSome: (dir) => [`-PconnectorNatives=${path.resolve(dir)}`] });
     for (const runtime of Record.keys(runtimes)) {
+      // The type generator goes into the CLI's package, below: mk init needs it before any download.
+      if (runtime === "typegen") continue;
       // The connector's natives go into the server runtimes only.
-      const jar = yield* buildRuntime(root, runtime, runtime === "typegen" || runtime === "fabric-runtime" ? [] : nativesArgs);
+      const jar = yield* buildRuntime(root, runtime, runtime === "fabric-runtime" ? [] : nativesArgs);
       yield* fs.copyFile(jar, path.join(directory, runtimes[runtime].jar));
       yield* add(runtimes[runtime].jar);
     }
+    const typegen = yield* buildRuntime(root, "typegen");
     for (const sdk of sdkPackages) {
       const exitCode = yield* spawner.exitCode(ChildProcess.make(process.execPath, ["pm", "pack", "--quiet", "--ignore-scripts", "--filename", path.join(directory, sdk.tarball)], {
         cwd: path.join(root, sdk.directory), stdin: "ignore", stdout: "ignore", stderr: "inherit",
@@ -160,6 +163,7 @@ const release = Command.make("release", {
     // Projects lint as this checkout does (`mk init` copies it).
     yield* fs.copyFile(path.join(root, ".oxlintrc.json"), path.join(stage, "template/.oxlintrc.json"));
     yield* fs.writeFileString(path.join(stage, "manifest.json"), manifestJson);
+    yield* fs.copyFile(typegen, path.join(stage, runtimes.typegen.jar));
     const packageJson = yield* Schema.encodeEffect(PackageJsonOut)({
       name: "@minekube/cli",
       version,
