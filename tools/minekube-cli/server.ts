@@ -20,7 +20,7 @@ import { tokenFile, writeSecret } from "./operator.ts";
 import { devServerMarker, notePid } from "./processes.ts";
 import { irohRelayOf, relayBinary, relayCommandLine, slotRelay } from "./relay.ts";
 import { rcon, type RconTarget } from "./rcon.ts";
-import { runUntilStopped, stopOverRcon } from "./stop.ts";
+import { loggedReady, runUntilStopped, stopOverRcon } from "./stop.ts";
 import { updateVelocityConfig, velocityConfig } from "./velocity.ts";
 import { commandApi, resolveApi } from "./apis.ts";
 import { ensureEula, eulaMissing } from "./eula.ts";
@@ -368,6 +368,7 @@ const runNetwork = Effect.fn("runNetwork")(function* (javaFlag: Option.Option<st
       }),
       stop: stopOverRcon(rconOf(directory)),
       within: stopWithin,
+      ready: (since) => loggedReady({ log: path.join(directory, "logs/latest.log"), since, platform: "paper" }),
     }).pipe(Effect.tap((code) => Console.error(`${server.name} exited with code ${code}`))));
   }
 
@@ -660,6 +661,8 @@ export const preparedPaper = Effect.fn("preparedPaper")(function* (options: {
       stop: stopOverRcon(rconOf(directory)),
       within: stopWithin,
       started: (handle) => notePid({ directory, pid: handle.pid }),
+      // One that has not loaded its worlds yet never exits by itself: killed after 5 s, as it has nothing to save.
+      ready: (since) => loggedReady({ log: path.join(directory, "logs/latest.log"), since, platform: "paper" }),
     }),
   };
 });

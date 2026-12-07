@@ -25,6 +25,7 @@ Bundle size, names, platform versions and versions per project are limits of [De
 | Input of an instance | 64 KiB of JSON | `packages/network/src/Instances.ts` |
 | `startWithin` | 10 to 3600 s, default 180 s. An instance not ready by then fails with `NeverJoined` | `packages/network/src/Instances.ts`, `apps/api/src/Managed.ts` |
 | Host gone | An instance whose host has been away for 60 s waits as `Pending` with the reason `HostLost` | `apps/api/src/Managed.ts` |
+| Stopping a server | 60 s to save and exit, then it is killed. A server that has not logged its ready line yet (Paper's `Done (`, Minestom's `listens on`) has nothing to save: it gets 5 s | `tools/minekube-cli/stop.ts` |
 | Platforms | `paper` and `minestom`. Velocity runs as a joined server, not as a managed instance | `packages/network/src/Instances.ts` |
 
 ## Minekube API

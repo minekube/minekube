@@ -42,6 +42,7 @@ describe("the token an instance needs to start", () => {
 const fakeJava = `#!/bin/sh
 trap 'echo stopping; kill $console 2>/dev/null; exit 0' TERM
 echo "started MINEKUBE_DEV=$MINEKUBE_DEV MINEKUBE_DEV_OPS=$MINEKUBE_DEV_OPS $*"
+echo 'Done (0.1s)! For help, type "help"'
 exec 3<&0
 while read -r line; do [ "$line" = stop ] && kill -TERM $$; done <&3 >/dev/null 2>&1 &
 console=$!
@@ -234,7 +235,7 @@ describe("the process host", () => {
       const grandchild = path.join(dir, "..", "grandchild.pid");
       // A server that starts a process of its own, which keeps its output open after the server is gone. Its console
       // reads a copy of stdin (fd 3), as the fake java does: dash gives a background job /dev/null before its own <&0.
-      yield* fs.writeFileString(java, `#!/bin/sh\ntrap 'echo stopping; kill $console 2>/dev/null; exit 0' TERM\nexec 3<&0\nwhile read -r line; do [ "$line" = stop ] && kill -TERM $$; done <&3 >/dev/null 2>&1 &\nconsole=$!\nexec 3<&-\nsleep 60 &\necho $! > "${grandchild}"\necho started\nwhile :; do sleep 0.05; done\n`, { mode: 0o755 });
+      yield* fs.writeFileString(java, `#!/bin/sh\ntrap 'echo stopping; kill $console 2>/dev/null; exit 0' TERM\nexec 3<&0\nwhile read -r line; do [ "$line" = stop ] && kill -TERM $$; done <&3 >/dev/null 2>&1 &\nconsole=$!\nexec 3<&-\nsleep 60 &\necho $! > "${grandchild}"\necho started\necho 'Done (0.1s)!'\nwhile :; do sleep 0.05; done\n`, { mode: 0o755 });
       const stoppedWithin = yield* Effect.scoped(Effect.gen(function* () {
         const { host } = yield* make;
         yield* host.reconcile("dev", running(1, true), enroll);
@@ -249,6 +250,24 @@ describe("the process host", () => {
       // What it said while it stopped is in its log.
       yield* expectThat(Effect.map(fs.readFileString(path.join(dir, "console.log")), String.includes("stopping")), true);
     })), 60_000);
+
+  test("kills a server stopped before it said it was ready after 5 s: Paper loading its worlds answers neither stop nor SIGTERM", () =>
+    run(Effect.gen(function* () {
+      const { fs, path, java, make, enroll, dir, pidOf } = yield* fixture;
+      // As Paper while it loads its worlds: it ignores SIGTERM and its console, and never says Done.
+      yield* fs.writeFileString(java, "#!/bin/sh\ntrap '' TERM\necho 'Preparing level \"world\"'\nwhile :; do sleep 0.05; done\n", { mode: 0o755 });
+      const { pid, since } = yield* Effect.scoped(Effect.gen(function* () {
+        const { host } = yield* make;
+        yield* host.reconcile("dev", running(1, true), enroll);
+        yield* eventually("the server did not start", Effect.map(fs.readFileString(path.join(dir, "console.log")).pipe(Effect.orElseSucceed(() => "")), String.includes("Preparing level")));
+        const pid = yield* Effect.map(pidOf, Option.getOrThrow);
+        return { pid, since: yield* Clock.currentTimeMillis };
+      }));
+      const took = (yield* Clock.currentTimeMillis) - since;
+      expect(took).toBeGreaterThanOrEqual(4_500);
+      expect(took).toBeLessThan(15_000);
+      yield* expectThat(alive(pid), false);
+    })), 30_000);
 
   test("a server that crashes starts again with the command made anew, its ports among it", () =>
     run(Effect.gen(function* () {

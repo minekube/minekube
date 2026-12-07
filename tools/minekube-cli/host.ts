@@ -40,7 +40,7 @@ import { irohRelayOf, listening, slotRelay } from "./relay.ts";
 import { localServer, nativeAccess, prepareMinestom, runtimeData, setLine } from "./server.ts";
 import { developmentEnvironment } from "./development.ts";
 import { paperJars } from "./types.ts";
-import { stopped, stopOverStdin } from "./stop.ts";
+import { killedStarting, readiness, stopped, stopOverStdin } from "./stop.ts";
 import { linkDirectory, pointsAt } from "./links.ts";
 
 /** What the process host needs to know besides what each instance's spec says. */
@@ -407,6 +407,9 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
           const logged = yield* Deferred.make<void>();
           let reader = Option.none<Fiber.Fiber<void>>();
           let stopping = Option.none<number>();
+          // Whether it stopped before it said it was ready: then nothing was saved, and it was killed unless it exited within `startingGrace`.
+          let unready = false;
+          const watched = yield* readiness(platform);
           // Added before the server starts, so it runs once the server is gone: what it said while it stopped is in
           // its log, then the pid file goes (not sooner: a host killed while the server stops leaves it to the next
           // host), and how long the stop took is told.
@@ -420,7 +423,8 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
               yield* Effect.ignore(fs.remove(pidFile, { force: true }));
               if (Option.isNone(stopping)) return;
               const now = yield* Clock.currentTimeMillis;
-              yield* Console.log(`✓ ${name} stopped (${((now - stopping.value) / 1000).toFixed(1)} s)`);
+              const took = `${((now - stopping.value) / 1000).toFixed(1)} s`;
+              yield* Console.log(`✓ ${name} stopped${unready ? " before it was ready" : ""} (${took})`);
             })
           );
           // In this host's process group, not its own: a terminal that closes (SIGHUP) stops the server too. A host
@@ -434,18 +438,24 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
           // In no scope: the log keeps all the server says, also while it stops, until its output ends.
           // Its output is read to the end even when the log cannot take it (a full disk): a server whose output nobody
           // reads blocks as it writes, also while it saves.
-          const reading = yield* Effect.forkDetach(Stream.run(handle.all, fs.sink(log, { flag: "a" })).pipe(
-            Effect.catch(() => Stream.runDrain(handle.all)),
+          const output = Stream.tap(handle.all, watched.see);
+          const reading = yield* Effect.forkDetach(Stream.run(output, fs.sink(log, { flag: "a" })).pipe(
+            Effect.catch(() => Stream.runDrain(output)),
             Effect.ignore,
             Effect.ensuring(Deferred.done(logged, Exit.void)),
           ));
           reader = Option.some(reading);
           // Added after the server starts, so it runs before the spawner stops it (SIGTERM): the stop starts here and
-          // takes as long as the server does. Paper is asked over its stdin, which saves its worlds, also on Windows.
+          // takes as long as the server does. Paper is asked over its stdin, which saves its worlds, also on Windows. A
+          // server that has not said it is ready has no world to save: it is killed after `startingGrace`, 5 s.
           yield* Effect.addFinalizer((exit) =>
             Effect.gen(function* () {
               const now = yield* Clock.currentTimeMillis;
               if (Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)) stopping = Option.some(now);
+              if (!(yield* watched.ready) && (yield* handle.isRunning.pipe(Effect.orElseSucceed(() => false)))) {
+                unready = true;
+                return yield* killedStarting(handle);
+              }
               if (platform === "paper") yield* stopped({ handle, stop: stopOverStdin, within: stopWithin });
             })
           );
