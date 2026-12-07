@@ -171,6 +171,7 @@ pub async fn start_connector(bridge: Arc<Bridge>, scratch: &std::path::Path, nam
         directory: DirectoryConfig::File(scratch.join("unused.json")),
         servers: Default::default(),
         bundles: None,
+        load: None,
         platform: "test".into(),
         version: "0".into(),
     };

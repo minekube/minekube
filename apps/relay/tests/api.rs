@@ -111,6 +111,7 @@ async fn joining(
         platform: "paper".into(),
         version: "1".into(),
         bundles: Some(dir.join(format!("{name}-bundles"))),
+        load: None,
     };
     let connector = Arc::new(Connector::start(config, bridge.clone()).await.unwrap());
     bridge.connector.set(connector.clone()).map_err(|_| ()).unwrap();

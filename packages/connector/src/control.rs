@@ -146,6 +146,9 @@ async fn connect(base: &Url, key: &SecretKey) -> Result<Socket> {
 
 /// One connection, until it closes. `Ok` when the API closed it on purpose (the instance joined a network).
 async fn session(base: &Url, key: &SecretKey, endpoint: &Endpoint, shared: &Shared, about: &About, join: Option<&JoinConfig>) -> Result<()> {
+    // Whether the platform takes players, reported as soon as that changes: watched before `Hello` says it, so that no
+    // change slips in between.
+    let mut readiness = shared.load.subscribe();
     let mut socket = connect(base, key).await?;
     socket.send(report(endpoint, shared, Some(about))?).await?;
     let mut ticks = tokio::time::interval(REPORT_EVERY);
@@ -164,6 +167,10 @@ async fn session(base: &Url, key: &SecretKey, endpoint: &Endpoint, shared: &Shar
             _ = ticks.tick() => socket.send(report(endpoint, shared, None)?).await?,
             Ok(()) = running.changed() => {
                 running.borrow_and_update();
+                socket.send(report(endpoint, shared, None)?).await?;
+            }
+            Ok(()) = readiness.changed() => {
+                readiness.borrow_and_update();
                 socket.send(report(endpoint, shared, None)?).await?;
             }
             _ = endpoint.online(), if !homed => {

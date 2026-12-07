@@ -105,6 +105,11 @@ pub struct Config {
     /// sets it unless the config does: `games` on Paper, `bundles` elsewhere. Without it (the relay), none are written.
     #[serde(default)]
     pub bundles: Option<PathBuf>,
+    /// The platform's load until it reports one ([`Connector::report`]), which `Hello` carries. The C ABI starts a
+    /// platform as taking no players, so a server that still loads its worlds never says it does. Without (the relay),
+    /// ready, with its sessions as players.
+    #[serde(skip)]
+    pub load: Option<Load>,
 }
 
 fn default_key() -> PathBuf {
@@ -200,8 +205,8 @@ pub(crate) struct Shared {
     pub claim: Mutex<Option<String>>,
     /// The labels the registry gave the instance when it joined (`Welcome`), over its own.
     pub granted: RwLock<BTreeMap<String, String>>,
-    /// What the platform last reported ([`Connector::report`]).
-    load: Mutex<Option<Load>>,
+    /// What the platform last reported ([`Connector::report`]); its receivers hear only when its readiness changed.
+    load: tokio::sync::watch::Sender<Option<Load>>,
     peers: Mutex<KnownPeers>,
     pub pool: dial::Pool,
     /// The last answer for each selector a forwarded port asks about, used while the API does not answer.
@@ -221,11 +226,7 @@ pub(crate) struct Shared {
 
 impl Shared {
     fn load(&self) -> Load {
-        self.load
-            .lock()
-            .expect("load lock")
-            .clone()
-            .unwrap_or_else(|| control::default_load(self.sessions.len()))
+        self.load.borrow().clone().unwrap_or_else(|| control::default_load(self.sessions.len()))
     }
 
     /// What `peer` is, if it may open player streams here: a relay or an instance of this network.
@@ -347,7 +348,7 @@ impl Connector {
             network: RwLock::new(config.network.clone()),
             claim: Mutex::default(),
             granted: RwLock::default(),
-            load: Mutex::default(),
+            load: tokio::sync::watch::Sender::new(config.load.clone()),
             peers: Mutex::default(),
             pool: dial::Pool::new(endpoint.clone()),
             selections: Mutex::default(),
@@ -473,9 +474,15 @@ impl Connector {
         token::sign(self.endpoint.secret_key(), &issuer, audience, labels, std::time::SystemTime::now()).map(Some)
     }
 
-    /// The platform's own count of players and slots, reported to the API from now on.
+    /// The platform's own count of players and slots, reported to the API from now on: at once when it now takes
+    /// players or no longer does (a server that started while it loaded its worlds), else with the next report.
     pub fn report(&self, load: Load) {
-        *self.shared.load.lock().expect("load lock") = Some(load);
+        self.shared.load.send_if_modified(|current| {
+            let was = current.as_ref().map_or(control::default_load(0).ready, |current| current.ready);
+            let changed = was != load.ready;
+            *current = Some(load);
+            changed
+        });
     }
 
     /// The digests of the bundles the runtime runs now (the SHA-256 of each file, hex), reported to the API at once
@@ -869,6 +876,69 @@ mod tests {
         until("Unclaimed", || managed(&connector)["_tag"] == "NotManaged").await;
         assert_eq!(connector.bundle_network(), None);
         assert!(connector.api_request("GET", "/v1/networks/dev/instances", None).unwrap().is_none());
+        connector.stop().await;
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[tokio::test]
+    async fn reports_at_once_when_the_platform_starts_or_stops_taking_players() {
+        let (base, mut hearing, _say) = fake_api().await;
+        let directory = std::env::temp_dir().join(format!("minekube-connector-ready-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let mut config: Config = serde_json::from_value(serde_json::json!({
+            "key": directory.join("instance.key"), "relays": [], "directory": { "api": base }, "platform": "paper", "version": "26.3",
+        }))
+        .unwrap();
+        // As the C ABI starts a platform: a server still loading its worlds takes no players, from its Hello on.
+        config.load = Some(Load {
+            ready: false,
+            players: 0,
+            max_players: 0,
+        });
+        let connector = Connector::start(config, Arc::new(NoPlayers)).await.unwrap();
+        let Heard::Message(hello) = next(&mut hearing, Duration::from_secs(5)).await else {
+            panic!("no Hello")
+        };
+        assert_eq!(
+            (&hello["_tag"], &hello["load"]["ready"]),
+            (&serde_json::json!("Hello"), &serde_json::json!(false))
+        );
+        // Once it takes players, the API hears it at once.
+        connector.report(Load {
+            ready: true,
+            players: 0,
+            max_players: 20,
+        });
+        let Heard::Message(ready) = next(&mut hearing, Duration::from_secs(2)).await else {
+            panic!("no Report")
+        };
+        assert_eq!(
+            (&ready["_tag"], &ready["load"]["ready"]),
+            (&serde_json::json!("Report"), &serde_json::json!(true))
+        );
+        // Its players come with the next report, every 10 s.
+        connector.report(Load {
+            ready: true,
+            players: 3,
+            max_players: 20,
+        });
+        assert!(
+            tokio::time::timeout(Duration::from_millis(500), hearing.recv()).await.is_err(),
+            "reported at once"
+        );
+        // Once it no longer takes them, at once again.
+        connector.report(Load {
+            ready: false,
+            players: 3,
+            max_players: 20,
+        });
+        let Heard::Message(stopped) = next(&mut hearing, Duration::from_secs(2)).await else {
+            panic!("no Report")
+        };
+        assert_eq!(
+            (&stopped["load"]["ready"], &stopped["load"]["players"]),
+            (&serde_json::json!(false), &serde_json::json!(3))
+        );
         connector.stop().await;
         let _ = std::fs::remove_dir_all(&directory);
     }

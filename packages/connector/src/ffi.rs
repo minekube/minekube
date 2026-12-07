@@ -210,6 +210,12 @@ pub unsafe extern "C" fn mk_start(
         let mut config = config.within(std::path::Path::new(directory));
         config.platform = text(platform, platform_len, "platform")?;
         config.version = text(version, version_len, "version")?;
+        // No players until the platform says it takes them: its first report follows right after the start.
+        config.load = Some(crate::Load {
+            ready: false,
+            players: 0,
+            max_players: 0,
+        });
         let bundles = config
             .bundles
             .take()

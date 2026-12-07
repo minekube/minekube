@@ -87,7 +87,7 @@ Ein dummes Relay soll einige zehn MB RAM brauchen. Keine Allokation pro Byte, Pu
 | Java zu Rust | `mk_pause(session)`, `mk_resume(session)` | Gegendruck in die andere Richtung, an die Schreibbarkeit des LocalChannels gekoppelt. QUIC erlaubt bis zu 10 000 Streams pro Verbindung (iroh: 100), sonst wartet der 101. Spieler |
 | beide | `mk_close(session)`, `on_closed(session, reason)` | Ende |
 | Java zu Rust | `mk_servers(handle) -> json` | Name zu Loopback-Port für jeden Eintrag in `servers`; Velocity registriert sie |
-| Java zu Rust | `mk_report(handle, ready, players, max_players)` | Last der Plattform, alle 5 s; der Connector schickt sie mit dem nächsten `Report` |
+| Java zu Rust | `mk_report(handle, ready, players, max_players)` | Last der Plattform, beim Start und dann alle 5 s, immer auf dem Report-Thread; der Connector schickt sie mit dem nächsten `Report`, sofort, wenn `ready` wechselt. Bis zum ersten Bericht nimmt eine Plattform keine Spieler (`mk_start` startet sie so, auch im `Hello`); ein Paper-Server nimmt sie, sobald er tickt und die Bundles, die er bis dahin fand, gestartet sind |
 | Java zu Rust | `mk_id`, `mk_stop(handle)` | Instanz-ID, Herunterfahren |
 | Java zu Rust | `mk_token(handle, audience) -> jwt` | Instanz-Token für `audience`, signiert mit dem Schlüssel der Instanz; -2, solange sie in keinem Netzwerk ist ([backends.md](backends.md#2-wer-ruft-an-instanz-tokens-gebaut)) |
 
