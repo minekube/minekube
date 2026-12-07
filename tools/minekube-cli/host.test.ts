@@ -34,12 +34,18 @@ describe("the token an instance needs to start", () => {
   });
 });
 
-/** A java that says it started, and stops at `stop` on its console (stdin) or at SIGTERM, as Paper does. */
+/**
+ * A java that says it started, and stops at `stop` on its console (stdin) or at SIGTERM, as Paper does. The console
+ * reads a copy of stdin (fd 3): a POSIX sh such as Linux's dash gives a background job /dev/null as its stdin before
+ * the job's own redirections, so `<&0` there reads nothing.
+ */
 const fakeJava = `#!/bin/sh
 trap 'echo stopping; kill $console 2>/dev/null; exit 0' TERM
 echo "started MINEKUBE_DEV=$MINEKUBE_DEV MINEKUBE_DEV_OPS=$MINEKUBE_DEV_OPS $*"
-while read -r line; do [ "$line" = stop ] && kill -TERM $$; done <&0 >/dev/null 2>&1 &
+exec 3<&0
+while read -r line; do [ "$line" = stop ] && kill -TERM $$; done <&3 >/dev/null 2>&1 &
 console=$!
+exec 3<&-
 while :; do sleep 0.05; done
 `;
 
