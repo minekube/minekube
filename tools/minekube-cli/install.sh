@@ -2,13 +2,15 @@
 # The Minekube CLI installer for macOS and Linux, as a Minekube site serves it at /install:
 #
 #   curl -fsSL https://minekube.com/install | bash
+#   curl -fsSL https://minekube.com/install | bash -s -- v1.2.3    a release by its tag; --help says what it takes
 #
 # It installs Bun when it is missing (with Bun's own installer) and upgrades one too old to run mk, then installs the
 # CLI, `mk`, from a release with `bun add -g`, once its download matches the release's SHA256SUMS, and its tab
 # completion. Run it again to upgrade. No sudo: everything goes into your home.
 #
-#   MINEKUBE_VERSION   a release to install, as its tag names it; `latest` by default
+#   MINEKUBE_VERSION   a release to install, as its tag names it, like the argument; `latest` by default
 #   MINEKUBE_RELEASES  the GitHub releases the CLI comes from; the site that serves this script sets its own
+#   NO_COLOR           no colors; there are none either when the output is no terminal
 #
 # install.ps1 is the same for Windows. Everything runs from `main` on the last line, so a download cut short runs
 # nothing.
@@ -20,10 +22,35 @@ site_releases='__MINEKUBE_RELEASES__'
 bun_floor=1.4.4
 # Where the CLI's package stays once it matches SHA256SUMS: Bun's global install refers to it.
 keep="$HOME/.minekube/cli"
+# Colors only on a terminal, and never with NO_COLOR (https://no-color.org): main sets them.
+red='' green='' dim='' bold='' plain='' plain_error=''
 
 fail() {
-  printf 'error: %s\n' "$*" >&2
+  printf '%serror%s: %s\n' "$red" "$plain_error" "$*" >&2
   exit 1
+}
+
+usage() {
+  cat <<'USAGE'
+Installs mk, the Minekube CLI, into your home, and Bun, which runs it, when it is missing. Run it again to upgrade.
+
+  curl -fsSL <site>/install | bash                   the newest release
+  curl -fsSL <site>/install | bash -s -- v1.2.3      the release with this tag
+
+  MINEKUBE_VERSION   a release's tag, as the argument gives it
+  MINEKUBE_RELEASES  the GitHub releases mk comes from
+  NO_COLOR           no colors
+USAGE
+}
+
+# $1 with ~ for the home folder, as a person reads it.
+tildify() {
+  if [[ "$1" == "$HOME"/* ]]; then
+    # shellcheck disable=SC2088 # a ~ to read, not to expand.
+    printf '~/%s' "${1#"$HOME"/}"
+  else
+    printf '%s' "$1"
+  fi
 }
 
 # Whether Bun version $1 is older than $2: major.minor.patch, any -prerelease or +build left out.
@@ -58,9 +85,36 @@ sha256() {
   fi
 }
 
+# Whether the shell profile $1 puts the folder $2 on PATH: by its path, from $HOME or ~, or as $BUN_INSTALL/bin, as
+# Bun's installer writes it, when $2 is the bin folder of the Bun home $3. A line commented out does not count.
+on_path_in() {
+  [[ -f "$1" ]] || return 1
+  local forms=(-e "$2")
+  # shellcheck disable=SC2088 # $HOME and ~ as a profile has them, not expanded.
+  if [[ "$2" == "$HOME"/* ]]; then forms+=(-e "\$HOME/${2#"$HOME"/}" -e "~/${2#"$HOME"/}"); fi
+  # shellcheck disable=SC2016 # $BUN_INSTALL as Bun's installer writes it, not expanded.
+  if [[ "$2" == "$3/bin" ]]; then forms+=(-e '$BUN_INSTALL/bin'); fi
+  grep -qF "${forms[@]}" < <(grep -v '^[[:space:]]*#' "$1")
+}
+
 main() {
+  if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
+    green=$'\033[0;32m' dim=$'\033[0;2m' bold=$'\033[1m' plain=$'\033[0m'
+  fi
+  if [[ -t 2 && -z "${NO_COLOR:-}" ]]; then
+    red=$'\033[0;31m' plain_error=$'\033[0m'
+  fi
   local releases="${MINEKUBE_RELEASES:-$site_releases}"
   local version="${MINEKUBE_VERSION:-latest}"
+  case "${1:-}" in
+    -h | --help)
+      usage
+      return
+      ;;
+    -*) fail "$1 is no option of this installer; --help says what it takes" ;;
+    ?*) version="$1" ;;
+  esac
+  (($# <= 1)) || fail "it takes one argument, a release's tag, such as v1.2.3; --help says what it takes"
 
   case "$(uname -s)" in
     Darwin | Linux) ;;
@@ -76,8 +130,10 @@ main() {
   else
     fail "no releases to install from: set MINEKUBE_RELEASES"
   fi
-  [[ "$version" =~ ^[A-Za-z0-9._-]+$ ]] || fail "MINEKUBE_VERSION must be a release's tag, such as v1.2.3, or latest, not $version"
-  command -v curl >/dev/null 2>&1 || fail "curl is needed to download mk"
+  [[ "$version" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || fail "MINEKUBE_VERSION must be a release's tag, such as v1.2.3, or latest, not $version"
+  command -v curl >/dev/null 2>&1 || fail "curl is needed to download mk: install it, then run this again"
+  command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 ||
+    fail "sha256sum or shasum is needed to check the download: install coreutils, then run this again"
 
   # Bun runs mk. Use the one on PATH, else the one Bun's installer left in ~/.bun, else install it.
   local bun_home="${BUN_INSTALL:-$HOME/.bun}" bun installed_bun=false
@@ -86,9 +142,14 @@ main() {
   elif [[ -x "$bun_home/bin/bun" ]]; then
     bun="$bun_home/bin/bun"
   else
-    echo "Installing Bun, which runs mk (https://bun.com)"
-    curl --proto '=https' --tlsv1.2 -fsSL https://bun.sh/install | bash >/dev/null
+    command -v unzip >/dev/null 2>&1 || fail "unzip is needed to install Bun, which runs mk: install it, then run this again"
+    echo "${dim}Installing Bun, which runs mk (https://bun.com), with its installer:${plain}"
+    # What it says, indented: the shell profile it added Bun's bin folder to, or the lines to add yourself.
+    if ! curl --proto '=https' --tlsv1.2 -fsSL https://bun.sh/install | bash | sed 's/^/  /'; then
+      fail "Bun's installer failed; what it said is above"
+    fi
     bun="$bun_home/bin/bun"
+    [[ -x "$bun" ]] || fail "Bun's installer left no bun in $(tildify "$bun_home/bin"); what it said is above"
     installed_bun=true
   fi
   local have log
@@ -98,7 +159,7 @@ main() {
     if ! log="$("$bun" upgrade 2>&1)"; then printf '%s\n' "$log" >&2; fi
     have="$(bun_version "$bun")"
     if older_than "$have" "$bun_floor"; then
-      fail "mk needs Bun $bun_floor or newer, and $bun is $have: upgrade it, then run this again"
+      fail "mk needs Bun $bun_floor or newer, and $(tildify "$bun") is $have: upgrade it, then run this again"
     fi
   fi
 
@@ -109,7 +170,7 @@ main() {
     base="$releases/download/$version"
   fi
   local url="$base/minekube-cli.tgz"
-  echo "Installing mk from $url"
+  echo "${dim}Installing mk from $url${plain}"
   # A download every run, so a run with `latest` upgrades.
   work="$(mktemp -d)"
   trap 'rm -rf "$work"' EXIT
@@ -125,22 +186,46 @@ main() {
   # Its output only when it fails.
   if ! log="$("$bun" add -g "$keep/minekube-cli.tgz" 2>&1)"; then
     printf '%s\n' "$log" >&2
-    fail "bun add -g $keep/minekube-cli.tgz failed"
+    fail "bun add -g $(tildify "$keep/minekube-cli.tgz") failed"
   fi
 
   local bin
   bin="$("$bun" pm bin -g)"
-  # Never failing the install: tab completion is a convenience. What it says is worth reading.
-  "$bin/mk" completions install || echo "Tab completion is not set up: run mk completions install to try again."
+  # Never failing the install: tab completion is a convenience. What it says is worth reading. With Bun's folder on
+  # PATH, for mk's #!/usr/bin/env bun on a machine whose PATH has no Bun yet.
+  PATH="$(dirname "$bun"):$PATH" "$bin/mk" completions install ||
+    echo "Tab completion is not set up: run mk completions install to try again."
 
   if [[ ":$PATH:" == *":$bin:"* ]]; then
-    echo "Done. Run: mk login"
+    echo "${green}Done.${plain} Run: ${bold}mk login${plain}"
+    return
+  fi
+  # Not on PATH in this shell: the profile of the person's shell has it already, or they add it there.
+  local profile line from_home="$bin" profiles=()
+  if [[ "$bin" == "$HOME"/* ]]; then from_home="\$HOME/${bin#"$HOME"/}"; fi
+  case "$(basename "${SHELL:-sh}")" in
+    zsh) profile="$HOME/.zshrc" line="export PATH=\"$from_home:\$PATH\"" ;;
+    bash)
+      # A terminal on macOS starts a login shell, which reads ~/.bash_profile, and Bun's installer adds to it or else to
+      # ~/.bashrc, which it may source: either has it there.
+      profile="$HOME/.bashrc"
+      if [[ "$(uname -s)" == Darwin ]]; then profile="$HOME/.bash_profile" profiles=("$HOME/.bashrc"); fi
+      line="export PATH=\"$from_home:\$PATH\""
+      ;;
+    fish) profile="$HOME/.config/fish/config.fish" line="set --export PATH \"$from_home\" \$PATH" ;;
+    *) profile="$HOME/.profile" line="export PATH=\"$from_home:\$PATH\"" ;;
+  esac
+  local has=false candidate
+  for candidate in "$profile" ${profiles[@]+"${profiles[@]}"}; do
+    if on_path_in "$candidate" "$bin" "$bun_home"; then has=true; fi
+  done
+  if [[ "$has" == true ]]; then
+    echo "${green}Done.${plain} Open a new terminal, then run: ${bold}mk login${plain}"
   elif [[ "$installed_bun" == true ]]; then
-    # Bun's installer added its bin folder to your shell's profile.
-    echo "Done. Open a new terminal, then run: mk login"
+    echo "${green}Done.${plain} Add Bun's bin folder to your PATH as Bun's installer says above, open a new terminal, then run: ${bold}mk login${plain}"
   else
-    echo "Done. Add $bin to your PATH with this line in your shell's profile (~/.zshrc, ~/.bashrc), open a new terminal, then run mk login:"
-    echo "  export PATH=\"$bin:\$PATH\""
+    echo "${green}Done.${plain} Add $(tildify "$bin") to your PATH with this line in $(tildify "$profile"), open a new terminal, then run: ${bold}mk login${plain}"
+    echo "  ${bold}${line}${plain}"
   fi
 }
 

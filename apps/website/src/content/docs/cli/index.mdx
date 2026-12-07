@@ -28,7 +28,7 @@ powershell -c "irm https://minekube.com/install.ps1 | iex"
 </TabItem>
 </Tabs>
 
-The installer installs [Bun](https://bun.com), which runs the CLI, if it is missing (and upgrades one too old for it), then the CLI from the newest release once it matches the release's `SHA256SUMS`, and sets up tab completion. Run it again to upgrade, and set `MINEKUBE_VERSION` to a release's tag to install that one. A fork's website serves an installer of the fork's own releases: those of the repository GitHub Actions builds the site in, or the https URL `SITE_INSTALLER_RELEASES` names. Or, if you have Bun:
+The installer installs [Bun](https://bun.com), which runs the CLI, if it is missing (and upgrades one too old for it), then the CLI from the newest release once it matches the release's `SHA256SUMS`, and sets up tab completion. Run it again to upgrade. To install a release by its tag, add it: `curl -fsSL https://minekube.com/install | bash -s -- v1.2.3`, or `-Version v1.2.3` on Windows with `& ([scriptblock]::Create((irm https://minekube.com/install.ps1))) -Version v1.2.3`; `MINEKUBE_VERSION` does the same, and `--help` (`-Help`) says what else it takes. Without Bun's bin folder on your PATH, it says the line to add for your shell. A fork's website serves an installer of the fork's own releases: those of the repository GitHub Actions builds the site in, or the https URL `SITE_INSTALLER_RELEASES` names. Or, if you have Bun:
 
 ```sh
 bun add -g https://github.com/minekube/minekube/releases/latest/download/minekube-cli.tgz

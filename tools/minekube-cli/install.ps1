@@ -1,26 +1,48 @@
 # The Minekube CLI installer for Windows, as a Minekube site serves it at /install.ps1:
 #
 #   powershell -c "irm https://minekube.com/install.ps1 | iex"
+#   & ([scriptblock]::Create((irm https://minekube.com/install.ps1))) -Version v1.2.3    a release by its tag; -Help
 #
 # It installs Bun when it is missing (with Bun's own installer) and upgrades one too old to run mk, then installs the
 # CLI, `mk`, from a release with `bun add -g`, once its download matches the release's SHA256SUMS, and its tab
 # completion for PowerShell. Run it again to upgrade. No admin rights: everything goes into your user profile, and
 # Bun's bin folder onto your user PATH.
 #
-#   MINEKUBE_VERSION   a release to install, as its tag names it; `latest` by default
+#   MINEKUBE_VERSION   a release to install, as its tag names it, like -Version; `latest` by default
 #   MINEKUBE_RELEASES  the GitHub releases the CLI comes from; the site that serves this script sets its own
+#   NO_COLOR           no colors; there are none either when the output is no console that shows them
 #
 # install.sh is the same for macOS and Linux.
 # In a scope of its own, so `irm | iex` leaves the session it runs in as it was; `iex` parses all of it before it runs
-# any, so a download cut short runs nothing.
+# any, so a download cut short runs nothing. The arguments of a script block made from it, or of the file, reach it
+# with @args; iex runs what it reads with none, so under `irm | iex` it takes none of what ran iex.
 & {
+  [CmdletBinding()] param([string]$Version, [switch]$Help)
   $ErrorActionPreference = 'Stop'
   $ProgressPreference = 'SilentlyContinue'
   Set-StrictMode -Version Latest
 
   # The site fills this in when it serves the script (apps/website/src/pages/install.ps1.ts).
   $releases = if ($env:MINEKUBE_RELEASES) { $env:MINEKUBE_RELEASES } else { '__MINEKUBE_RELEASES__' }
-  $version = if ($env:MINEKUBE_VERSION) { $env:MINEKUBE_VERSION } else { 'latest' }
+  # PowerShell's names know no case: this is -Version itself, given or else from the environment.
+  $version = if ($Version) { $Version } elseif ($env:MINEKUBE_VERSION) { $env:MINEKUBE_VERSION } else { 'latest' }
+  if ($Help) {
+    Write-Output @'
+Installs mk, the Minekube CLI, into your user profile, and Bun, which runs it, when it is missing. Run it again to upgrade.
+
+  irm <site>/install.ps1 | iex                                                the newest release
+  & ([scriptblock]::Create((irm <site>/install.ps1))) -Version v1.2.3         the release with this tag
+
+  MINEKUBE_VERSION   a release's tag, as -Version gives it
+  MINEKUBE_RELEASES  the GitHub releases mk comes from
+  NO_COLOR           no colors
+'@
+    return
+  }
+  # Colors only on a console that shows them, and never with NO_COLOR (https://no-color.org).
+  # A host without SupportsVirtualTerminal, such as the ISE, shows none.
+  $colors = -not $env:NO_COLOR -and -not [Console]::IsOutputRedirected -and $Host.UI.PSObject.Properties['SupportsVirtualTerminal'] -and $Host.UI.SupportsVirtualTerminal
+  $done = if ($colors) { "$([char]27)[0;32mDone.$([char]27)[0m" } else { 'Done.' }
   # The oldest Bun that runs mk: engines.bun in tools/minekube-cli/package.json.
   $bunFloor = '1.4.4'
   # Where the CLI's package stays once it matches SHA256SUMS: Bun's global install refers to it.
@@ -31,7 +53,7 @@
   if ($releases -notmatch '^https://' -and $releases -notmatch '^http://(localhost|127\.0\.0\.1)(:[0-9]+)?(/|$)') {
     throw "MINEKUBE_RELEASES must be an https:// URL, not $releases"
   }
-  if ($version -cnotmatch '^[A-Za-z0-9._-]+$') { throw "MINEKUBE_VERSION must be a release's tag, such as v1.2.3, or latest, not $version" }
+  if ($version -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { throw "MINEKUBE_VERSION must be a release's tag, such as v1.2.3, or latest, not $version" }
 
   # Bun runs mk. Use the one on PATH, else the one Bun's installer left in ~\.bun, else install it.
   $bunHome = if ($env:BUN_INSTALL) { $env:BUN_INSTALL } else { Join-Path $HOME '.bun' }
@@ -43,13 +65,15 @@
   } elseif (Test-Path (Join-Path $bunBin 'bun.exe')) {
     $bun = Join-Path $bunBin 'bun.exe'
   } else {
-    Write-Output 'Installing Bun, which runs mk (https://bun.com)'
+    Write-Output 'Installing Bun, which runs mk (https://bun.com), with its installer:'
     # In a PowerShell of its own, as Bun's docs run it: its installer may end the session it runs in. TLS 1.2, which
-    # Windows PowerShell 5.1 may not offer by default.
+    # Windows PowerShell 5.1 may not offer by default. What it says, indented: why it failed, such as a Windows or a
+    # processor Bun does not run on, which it says without an exit code.
     $shell = (Get-Process -Id $PID).Path
-    & $shell -NoProfile -ExecutionPolicy Bypass -Command '[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; irm https://bun.sh/install.ps1 | iex' | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "Bun's installer failed with exit code $LASTEXITCODE" }
+    & $shell -NoProfile -ExecutionPolicy Bypass -Command '[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; irm https://bun.sh/install.ps1 | iex' | ForEach-Object { "  $_" }
+    if ($LASTEXITCODE -ne 0) { throw "Bun's installer failed with exit code $LASTEXITCODE; what it said is above" }
     $bun = Join-Path $bunBin 'bun.exe'
+    if (-not (Test-Path $bun)) { throw "Bun's installer left no bun.exe in $bunBin; what it said is above" }
     $installedBun = $true
   }
   # Its version without a -prerelease or +build.
@@ -140,8 +164,8 @@
   }
 
   if ($wasOnPath -and -not $installedBun) {
-    Write-Output 'Done. Run: mk login'
+    Write-Output "$done Run: mk login"
   } else {
-    Write-Output 'Done. Open a new terminal, then run: mk login'
+    Write-Output "$done Open a new terminal, then run: mk login"
   }
-}
+} @args

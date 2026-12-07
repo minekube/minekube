@@ -91,16 +91,52 @@ if [ "$1" = upgrade ]; then ${upgrade}; fi
   return { home, tools, bin: path.join(home, ".bun", "bin") };
 });
 
-/** `source` run as `curl … | bash` runs it, with `env` such as MINEKUBE_VERSION. */
-const piped = (given: { readonly source: string; readonly home: string; readonly path: string; readonly env?: Record<string, string> }) =>
-  ran(ChildProcess.make("bash", [], {
+/**
+ * A machine without Bun: `curl` there hands out a stand-in for Bun's installer at https://bun.sh/install, which puts
+ * the stand-in `bun` into ~/.bun/bin and, as Bun's does, adds that to ~/.zshrc when it can write it, else names the
+ * lines to add. Everything else `curl` gets goes to the real one.
+ */
+const withoutBun = Effect.fn("withoutBun")(function* (work: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const home = path.join(work, "home");
+  const tools = path.join(work, "tools");
+  yield* fs.makeDirectory(home, { recursive: true });
+  yield* fs.makeDirectory(tools, { recursive: true });
+  const bunInstaller = path.join(work, "bun-install.sh");
+  yield* fs.writeFileString(bunInstaller, `bin="$HOME/.bun/bin"
+mkdir -p "$bin"
+printf '#!/bin/sh\\nBUN_INSTALL="$HOME/.bun" exec "%s" "$@"\\n' "${process.execPath}" >"$bin/bun"
+chmod +x "$bin/bun"
+echo "bun was installed successfully to ~/.bun/bin/bun"
+if [ -w "$HOME/.zshrc" ]; then
+  printf '\\n# bun\\nexport BUN_INSTALL="$HOME/.bun"\\nexport PATH="$BUN_INSTALL/bin:$PATH"\\n' >>"$HOME/.zshrc"
+  echo 'Added "~/.bun/bin" to $PATH in "~/.zshrc"'
+else
+  echo 'Manually add the directory to ~/.zshrc (or similar):'
+  echo '  export PATH="$BUN_INSTALL/bin:$PATH"'
+fi
+`);
+  const realCurl = (yield* fs.exists("/usr/bin/curl")) ? "/usr/bin/curl" : "/bin/curl";
+  yield* fs.writeFileString(path.join(tools, "curl"), `#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = https://bun.sh/install ]; then cat "${bunInstaller}"; exit 0; fi
+done
+exec ${realCurl} "$@"
+`, { mode: 0o755 });
+  return { home, tools, bin: path.join(home, ".bun", "bin") };
+});
+
+/** `source` run as `curl … | bash -s -- <args>` runs it, with `env` such as MINEKUBE_VERSION. */
+const piped = (given: { readonly source: string; readonly home: string; readonly path: string; readonly env?: Record<string, string>; readonly args?: ReadonlyArray<string> }) =>
+  ran(ChildProcess.make("/bin/bash", given.args === undefined ? [] : ["-s", "--", ...given.args], {
     env: { HOME: given.home, PATH: given.path, ...given.env },
     extendEnv: false,
     stdin: Stream.make(new TextEncoder().encode(given.source)),
   }));
 
 /** The script as the site serves it for `releases`, run as `curl … | bash` runs it. */
-const install = Effect.fn("install")(function* (given: { readonly home: string; readonly path: string; readonly releases: string; readonly env?: Record<string, string> }) {
+const install = Effect.fn("install")(function* (given: { readonly home: string; readonly path: string; readonly releases: string; readonly env?: Record<string, string>; readonly args?: ReadonlyArray<string> }) {
   const fs = yield* FileSystem.FileSystem;
   const source = yield* fs.readFileString(script);
   return yield* piped({ ...given, source: renderInstaller({ source, releases: given.releases }) });
@@ -140,12 +176,126 @@ describe.skipIf(process.platform === "win32")("install.sh", () => {
       const work = yield* temporary();
       const { releases } = yield* release(work);
       const { home, tools, bin } = yield* machine(work);
-      const installed = yield* install({ home, path: `${tools}:/usr/bin:/bin`, releases, env: { MINEKUBE_VERSION: "v7" } });
+      const installed = yield* install({ home, path: `${tools}:/usr/bin:/bin`, releases, env: { MINEKUBE_VERSION: "v7", SHELL: "/bin/sh" } });
       expect(installed.code).toBe(0);
       expect(installed.output).toContain(`Installing mk from ${releases}/download/v7/minekube-cli.tgz\n`);
-      expect(installed.output).toContain(`export PATH="${bin}:$PATH"`);
+      expect(installed.output).toEndWith('Done. Add ~/.bun/bin to your PATH with this line in ~/.profile, open a new terminal, then run: mk login\n  export PATH="$HOME/.bun/bin:$PATH"\n');
       const there = yield* fs.exists(`${bin}/mk`);
       expect(there).toBe(true);
+    })), 60_000);
+
+  test("--help says what it takes, a tag as the argument pins a release, and anything else is refused", () =>
+    run(Effect.gen(function* () {
+      const work = yield* temporary();
+      const { releases, requested } = yield* release(work);
+      const { home, tools, bin } = yield* machine(work);
+      const path = `${bin}:${tools}:/usr/bin:/bin`;
+      const help = yield* install({ home, path, releases, args: ["--help"] });
+      expect(help.code).toBe(0);
+      expect(help.output).toContain("curl -fsSL <site>/install | bash -s -- v1.2.3      the release with this tag\n");
+      const refused = [
+        [["--bogus"], "error: --bogus is no option of this installer; --help says what it takes\n"],
+        [["v7", "v8"], "error: it takes one argument, a release's tag, such as v1.2.3; --help says what it takes\n"],
+        [["v1/../x"], "error: MINEKUBE_VERSION must be a release's tag, such as v1.2.3, or latest, not v1/../x\n"],
+        [[".."], "error: MINEKUBE_VERSION must be a release's tag, such as v1.2.3, or latest, not ..\n"],
+        [["_v1"], "error: MINEKUBE_VERSION must be a release's tag, such as v1.2.3, or latest, not _v1\n"],
+      ] as const;
+      for (const [args, error] of refused) {
+        const failed = yield* install({ home, path, releases, args });
+        expect(failed.output).toBe(error);
+        expect(failed.code).toBe(1);
+      }
+      expect(requested).toEqual([]);
+      const pinned = yield* install({ home, path, releases, args: ["v7"], env: { MINEKUBE_VERSION: "latest" } });
+      expect(pinned.code).toBe(0);
+      expect(pinned.output).toStartWith(`Installing mk from ${releases}/download/v7/minekube-cli.tgz\n`);
+    })), 60_000);
+
+  test("without Bun's bin folder on PATH, it names the line for the person's shell, or says a new terminal has it", () =>
+    run(Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const work = yield* temporary();
+      const { releases } = yield* release(work);
+      const { home, tools } = yield* machine(work);
+      const path = `${tools}:/usr/bin:/bin`;
+      const zsh = yield* install({ home, path, releases, env: { SHELL: "/bin/zsh" } });
+      expect(zsh.output).toEndWith('Done. Add ~/.bun/bin to your PATH with this line in ~/.zshrc, open a new terminal, then run: mk login\n  export PATH="$HOME/.bun/bin:$PATH"\n');
+      const fish = yield* install({ home, path, releases, env: { SHELL: "/usr/local/bin/fish" } });
+      expect(fish.output).toEndWith('Done. Add ~/.bun/bin to your PATH with this line in ~/.config/fish/config.fish, open a new terminal, then run: mk login\n  set --export PATH "$HOME/.bun/bin" $PATH\n');
+      // As Bun's installer writes it, and as a person may: either way a new terminal has it. Commented out, it does not.
+      for (const profile of ['export BUN_INSTALL="$HOME/.bun"\nexport PATH="$BUN_INSTALL/bin:$PATH"\n', 'export PATH="$HOME/.bun/bin:$PATH"\n']) {
+        yield* fs.writeFileString(`${home}/.zshrc`, profile);
+        const added = yield* install({ home, path, releases, env: { SHELL: "/bin/zsh" } });
+        expect(added.output).toEndWith("Done. Open a new terminal, then run: mk login\n");
+      }
+      yield* fs.writeFileString(`${home}/.zshrc`, '# export PATH="$HOME/.bun/bin:$PATH"\n  #export BUN_INSTALL="$HOME/.bun" PATH="$BUN_INSTALL/bin:$PATH"\n');
+      const commented = yield* install({ home, path, releases, env: { SHELL: "/bin/zsh" } });
+      expect(commented.output).toEndWith('Done. Add ~/.bun/bin to your PATH with this line in ~/.zshrc, open a new terminal, then run: mk login\n  export PATH="$HOME/.bun/bin:$PATH"\n');
+
+      // Bash: ~/.bashrc on Linux; on macOS, whose terminals start a login shell, ~/.bash_profile, and either has it
+      // where Bun's installer adds it, to the first of them there.
+      const on = Effect.fn("on")(function* (system: string) {
+        const uname = `${work}/${system}`;
+        yield* fs.makeDirectory(uname);
+        yield* fs.writeFileString(`${uname}/uname`, `#!/bin/sh\necho ${system}\n`, { mode: 0o755 });
+        return `${uname}:${path}`;
+      });
+      const linux = yield* on("Linux");
+      const darwin = yield* on("Darwin");
+      const bash = { SHELL: "/bin/bash" };
+      const onLinux = yield* install({ home, path: linux, releases, env: bash });
+      expect(onLinux.output).toEndWith('Done. Add ~/.bun/bin to your PATH with this line in ~/.bashrc, open a new terminal, then run: mk login\n  export PATH="$HOME/.bun/bin:$PATH"\n');
+      const onMac = yield* install({ home, path: darwin, releases, env: bash });
+      expect(onMac.output).toEndWith('Done. Add ~/.bun/bin to your PATH with this line in ~/.bash_profile, open a new terminal, then run: mk login\n  export PATH="$HOME/.bun/bin:$PATH"\n');
+      for (const profile of [".bash_profile", ".bashrc"]) {
+        yield* fs.writeFileString(`${home}/${profile}`, 'export BUN_INSTALL="$HOME/.bun"\nexport PATH="$BUN_INSTALL/bin:$PATH"\n');
+        const added = yield* install({ home, path: darwin, releases, env: bash });
+        expect(added.output).toEndWith("Done. Open a new terminal, then run: mk login\n");
+        yield* fs.remove(`${home}/${profile}`);
+      }
+    })), 60_000);
+
+  test("installs Bun with Bun's installer when it is missing, saying what that says, and needs unzip for it", () =>
+    run(Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const work = yield* temporary();
+      const { releases } = yield* release(work);
+      const fresh = yield* withoutBun(path.join(work, "fresh"));
+      const installed = yield* install({ home: fresh.home, path: `${fresh.tools}:/usr/bin:/bin`, releases, env: { SHELL: "/bin/zsh" } });
+      expect(installed.code).toBe(0);
+      expect(installed.output).toStartWith(`Installing Bun, which runs mk (https://bun.com), with its installer:
+  bun was installed successfully to ~/.bun/bin/bun
+  Manually add the directory to ~/.zshrc (or similar):
+    export PATH="$BUN_INSTALL/bin:$PATH"
+Installing mk from ${releases}/latest/download/minekube-cli.tgz
+`);
+      expect(installed.output).toEndWith("Done. Add Bun's bin folder to your PATH as Bun's installer says above, open a new terminal, then run: mk login\n");
+      const there = yield* fs.exists(`${fresh.bin}/mk`);
+      expect(there).toBe(true);
+      // mk runs on the Bun just installed, which is on no PATH yet.
+      const completions = yield* fs.readFileString(`${fresh.home}/completions-installed`);
+      expect(completions).toBe("completions install");
+      expect(installed.output).not.toContain("Tab completion is not set up");
+
+      const withProfile = yield* withoutBun(path.join(work, "with-profile"));
+      yield* fs.writeFileString(`${withProfile.home}/.zshrc`, "");
+      const added = yield* install({ home: withProfile.home, path: `${withProfile.tools}:/usr/bin:/bin`, releases, env: { SHELL: "/bin/zsh" } });
+      expect(added.output).toContain('  Added "~/.bun/bin" to $PATH in "~/.zshrc"\n');
+      expect(added.output).toEndWith("Done. Open a new terminal, then run: mk login\n");
+
+      // Only what the installer needs before unzip: no unzip there.
+      const bare = yield* withoutBun(path.join(work, "bare"));
+      for (const tool of ["uname", "shasum", "sha256sum"]) {
+        for (const directory of ["/usr/bin", "/bin"]) {
+          const there = yield* fs.exists(path.join(directory, tool));
+          const linked = yield* fs.exists(path.join(bare.tools, tool));
+          if (there && !linked) yield* fs.symlink(path.join(directory, tool), path.join(bare.tools, tool));
+        }
+      }
+      const failed = yield* install({ home: bare.home, path: bare.tools, releases });
+      expect(failed.output).toBe("error: unzip is needed to install Bun, which runs mk: install it, then run this again\n");
+      expect(failed.code).toBe(1);
     })), 60_000);
 
   test("installs nothing that does not match the release's SHA256SUMS", () =>
@@ -297,4 +447,50 @@ describe.if(process.platform === "win32" && process.env.CI === "true")("install.
       expect(entries).toContain("%USERPROFILE%\\minekube-install-test");
       expect(Array.filter(entries, (entry) => String.toLowerCase(entry) === String.toLowerCase(path.join(global, "bin"))).length).toBe(1);
     })), 180_000);
+
+  test("-Help says what it takes, -Version takes only a release's tag, and either leaves the session as it was", () =>
+    run(Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const work = yield* temporary();
+      const source = yield* fs.readFileString(path.join(import.meta.dir, "install.ps1"));
+      const served = path.join(work, "install.ps1");
+      yield* fs.writeFileString(served, renderInstaller({ source, releases: "https://example.com/releases" }));
+      const made = `& ([scriptblock]::Create((Get-Content -Raw '${served}')))`;
+      const help = yield* powershell(`${made} -Help`);
+      expect(help.output).toContain("-Version v1.2.3         the release with this tag");
+      expect(help.code).toBe(0);
+      const refused = yield* powershell(`try { ${made} -Version 'v1;id' } catch { "threw: $_" }; "left: $([bool](Get-Variable -Name Version -ErrorAction SilentlyContinue))"`);
+      expect(refused.output).toContain("threw: MINEKUBE_VERSION must be a release's tag, such as v1.2.3, or latest, not v1;id");
+      expect(refused.output).toContain("left: False");
+      // A tag starts with a letter or digit, so none reads as an option.
+      const dotted = yield* powershell(`try { ${made} -Version .v1 } catch { "threw: $_" }`);
+      expect(dotted.output).toContain("threw: MINEKUBE_VERSION must be a release's tag, such as v1.2.3, or latest, not .v1");
+      const unknown = yield* powershell(`try { ${made} -Bogus } catch { "threw: $_" }`);
+      expect(unknown.output).toContain("threw: A parameter cannot be found that matches parameter name 'Bogus'.");
+      // As a file it takes its arguments too.
+      const file = yield* powershell(`try { & '${served}' -Version 'v1;id' } catch { "threw: $_" }`);
+      expect(file.output).toContain("not v1;id");
+    })), 60_000);
+
+  test("under irm | iex it takes none of the arguments of the script or function that runs it", () =>
+    run(Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const work = yield* temporary();
+      const source = yield* fs.readFileString(path.join(import.meta.dir, "install.ps1"));
+      const served = path.join(work, "install.ps1");
+      yield* fs.writeFileString(served, renderInstaller({ source, releases: "https://example.com/releases" }));
+      // A script and a function of their own, with arguments the installer would act on; MINEKUBE_VERSION is refused,
+      // and says so in its own words, which tells that the installer read none of theirs.
+      const caller = path.join(work, "caller.ps1");
+      yield* fs.writeFileString(caller, `try { Get-Content -Raw '${served}' | iex } catch { "script threw: $_" }
+function Install { try { Get-Content -Raw '${served}' | iex } catch { "function threw: $_" } }
+Install -Version 'v1;fn'
+`);
+      const result = yield* powershell(`& '${caller}' -Version 'v1;id' -Help`, { MINEKUBE_VERSION: "env;id" });
+      expect(result.output).toContain("script threw: MINEKUBE_VERSION must be a release's tag, such as v1.2.3, or latest, not env;id");
+      expect(result.output).toContain("function threw: MINEKUBE_VERSION must be a release's tag, such as v1.2.3, or latest, not env;id");
+      expect(result.output).not.toContain("the release with this tag");
+    })), 60_000);
 });
