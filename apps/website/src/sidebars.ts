@@ -5,7 +5,9 @@
 // sidebars and listings never drift. A sidebar links only its own product's pages: the topic of a page is the first
 // sidebar that has it. A page that is designed but not built carries a Planned badge here and a status note on the page.
 // Each product with concepts has them on pages of their own, in the Cloudflare sense: one term per page, what it is and
-// why, no steps.
+// why, no steps. The groups come in the order of the Cloudflare docs, where a product has them: overview, get started,
+// concepts, design decisions, how-to guides, configuration, platform (limits, plans, changelog), reference,
+// troubleshooting and FAQ.
 
 import {Array, Option, Record, String} from 'effect'
 
@@ -14,7 +16,7 @@ const preview = {text: 'Preview', variant: 'note'}
 const external = {target: '_blank', rel: 'noopener noreferrer'}
 
 // Connect: today's Connect plugin and Gate, in production. Its next generation, in the Minekube plugin, is the
-// Networks and Relays products.
+// Networks and Relays products. Its landing is /connect/; its docs start at /connect/overview.
 const connect = [
   // get started, then set up a Connector, then concepts, task guides, reference, and background. New pages go in
   // the group that matches what the reader does.
@@ -43,8 +45,9 @@ const connect = [
       {label: 'DDoS and bot protection', link: '/connect/protections'},
     ],
   },
+  // Design decisions: a group of Connect's own goes here, after Concepts, as in every product below.
   {
-    label: 'Guides',
+    label: 'How-to guides',
     items: [
       {label: 'Host from your own PC', link: '/connect/localhost'},
       {label: 'Use a custom domain', link: '/connect/domains'},
@@ -60,7 +63,15 @@ const connect = [
     items: [
       {label: 'Compatibility matrix', link: '/connect/compatibility'},
       {label: 'Login plugin integration', link: '/connect/login-plugin-integration'},
-      {label: 'AuthSession API', link: '/connect/auth-api', badge: {text: 'Soon', variant: 'danger'}},
+      {label: 'AuthSession API', link: '/connect/auth-api', badge: planned},
+    ],
+  },
+  {
+    label: 'Platform',
+    items: [
+      {label: 'Plans', link: '/plans'},
+      {label: 'Changelog', link: '/changelog/'},
+      {label: 'Roadmap', link: '/connect/roadmap'},
     ],
   },
   {
@@ -69,38 +80,36 @@ const connect = [
     items: [
       {label: 'Why Connect', link: '/connect/why'},
       {label: 'Use cases', link: '/connect/use-cases'},
-      {label: 'Roadmap', link: '/connect/roadmap'},
       {label: 'Adoption plan', link: '/connect/adoption-plan'},
     ],
   },
   {
-    label: 'Minekube',
+    label: 'Resources',
     items: [
-      {label: 'Plans', link: '/plans'},
-      {label: 'Changelog', link: '/changelog/'},
-      {label: 'Blog', link: '/blog/'},
-      {label: 'Team', link: '/team'},
-      {label: 'Gate Proxy', link: 'https://gate.minekube.com', attrs: external},
       {label: 'Connect dashboard', link: 'https://app.minekube.com', attrs: external},
       {label: 'Classic Connect site', link: 'https://connect.minekube.com', attrs: external},
+      {label: 'Gate Proxy', link: 'https://gate.minekube.com', attrs: external},
+      {label: 'Blog', link: '/blog/'},
+      {label: 'Team', link: '/team'},
     ],
   },
 ]
 
-// Networks in the Minekube plugin: the next generation of Connect, in preview.
+// Networks in the Minekube plugin: the next generation of Connect. The product is in preview as a whole (its entry
+// in src/content/directory and a note on each page), so its pages carry no badge of their own.
 const networks = [
-  {label: 'Overview', link: '/networks/', badge: preview},
-  {label: 'Get started', link: '/networks/get-started', badge: preview},
+  {label: 'Overview', link: '/networks/'},
+  {label: 'Get started', link: '/networks/get-started'},
   {
     label: 'Concepts',
     items: [
-      {label: 'Overview', link: '/networks/concepts/', badge: preview},
-      {label: 'Network', link: '/networks/concepts/network', badge: preview},
-      {label: 'Entry and routing', link: '/networks/concepts/entry-and-routing', badge: preview},
-      {label: 'Labels and selectors', link: '/networks/labels', badge: preview},
-      {label: 'Joining with consent', link: '/networks/concepts/joining', badge: preview},
-      {label: 'Connector', link: '/networks/concepts/connector', badge: preview},
-      {label: 'Network model', link: '/networks/network-model', badge: preview},
+      {label: 'Overview', link: '/networks/concepts/'},
+      {label: 'Network', link: '/networks/concepts/network'},
+      {label: 'Entry and routing', link: '/networks/concepts/entry-and-routing'},
+      {label: 'Labels and selectors', link: '/networks/labels'},
+      {label: 'Joining with consent', link: '/networks/concepts/joining'},
+      {label: 'Connector', link: '/networks/concepts/connector'},
+      {label: 'Network model', link: '/networks/network-model'},
     ],
   },
   {
@@ -109,30 +118,46 @@ const networks = [
       {label: 'Networks and the relay', link: '/networks/design/relay'},
     ],
   },
-  {label: 'Create a network', link: '/networks/create-a-network', badge: preview},
-  {label: 'Let servers in', link: '/networks/let-servers-in', badge: preview},
-  {label: 'connector.json', link: '/networks/connector-json', badge: preview},
+  {
+    label: 'How-to guides',
+    items: [
+      {label: 'Create a network', link: '/networks/create-a-network'},
+      {label: 'Let servers in', link: '/networks/let-servers-in'},
+    ],
+  },
+  {label: 'Configuration', items: [{label: 'connector.json', link: '/networks/connector-json'}]},
+  {
+    label: 'Platform',
+    items: [
+      {label: 'Limits', link: '/networks/limits'},
+      {label: 'Changelog', link: '/changelog/'},
+    ],
+  },
+  {label: 'Troubleshooting', link: '/networks/troubleshooting'},
 ]
 
 const relays = [
-  {label: 'Relays', link: '/relays/', badge: preview},
-  {label: 'Connector, relay and API', link: '/relays/connectivity', badge: preview},
-  {label: 'Self-host the Minekube API and relay', link: '/relays/self-host', badge: preview},
+  {label: 'Overview', link: '/relays/'},
+  {label: 'Connector, relay and API', link: '/relays/connectivity'},
+  // Design decisions: the Relays group goes here.
+  {label: 'Self-host the Minekube API and relay', link: '/relays/self-host'},
+  {label: 'Configuration', link: '/relays/configuration'},
+  {label: 'Limits', link: '/relays/limits'},
 ]
 
 const identity = [
-  {label: 'Overview', link: '/identity/', badge: preview},
-  {label: 'Instances and identity', link: '/identity/instances', badge: preview},
+  {label: 'Overview', link: '/identity/'},
+  {label: 'Instances and identity', link: '/identity/instances'},
   {
     label: 'Design decisions',
     items: [
       {label: 'Keys and joining', link: '/identity/design/keys-and-joining'},
     ],
   },
-  {label: 'Authenticate servers to your backend', link: '/identity/instance-tokens', badge: preview},
+  {label: 'Authenticate servers to your backend', link: '/identity/instance-tokens'},
 ]
 
-const accounts = [{label: 'Minekube accounts', link: '/accounts/', badge: preview}]
+const accounts = [{label: 'Minekube accounts', link: '/accounts/'}]
 
 const games = [
   {label: 'Overview', link: '/games/overview'},
@@ -157,6 +182,7 @@ const games = [
       {label: 'Platform version', link: '/games/concepts/platform-version'},
     ],
   },
+  // Design decisions: the Games group goes here, after Concepts. It may take over /games/platform/decisions.
   {
     label: 'Design decisions',
     items: [
@@ -199,17 +225,19 @@ const games = [
     label: 'Configuration',
     items: [
       {label: 'Overview', link: '/games/configuration/'},
-      {label: 'Vite plugin and configuration', link: '/games/configuration/vite-plugin', badge: preview},
-      {label: 'Change the platform version', link: '/games/configuration/platform-version', badge: preview},
+      {label: 'Vite plugin and configuration', link: '/games/configuration/vite-plugin'},
+      {label: 'Change the platform version', link: '/games/configuration/platform-version'},
     ],
   },
   {
     label: 'Platform',
     items: [
       {label: 'Overview', link: '/games/platform/'},
+      {label: 'Limits', link: '/games/platform/limits'},
+      {label: 'Supported platforms', link: '/games/platform/supported-platforms'},
       {label: 'Architecture', link: '/games/platform/architecture'},
       {label: 'The real API', link: '/games/platform/real-api'},
-      {label: 'Supported platforms', link: '/games/platform/supported-platforms'},
+      {label: 'Changelog', link: '/changelog/'},
     ],
   },
   {
@@ -230,17 +258,37 @@ const games = [
       {label: 'Friends', link: '/games/examples/friends'},
     ],
   },
+  {label: 'Troubleshooting', link: '/games/troubleshooting'},
+  {label: 'FAQ', link: '/games/faq'},
 ]
 
 // Deployments serves every kind of bundle, games and proxy bundles alike, so it is a product of its own.
 const deployments = [
   {label: 'Overview', link: '/deployments/'},
-  {label: 'Versions and deployments', link: '/deployments/concepts'},
-  {label: 'Deploy a version', link: '/deployments/deploy', badge: preview},
-  {label: 'Roll back and undeploy', link: '/deployments/rollback', badge: preview},
-  {label: 'How servers get their bundles', link: '/deployments/bundle-delivery'},
-  {label: 'Controlled updates', link: '/deployments/controlled-updates', badge: planned},
-  {label: 'Hostnames and custom domains', link: '/deployments/hostnames', badge: planned},
+  {
+    label: 'Concepts',
+    items: [
+      {label: 'Versions and deployments', link: '/deployments/concepts'},
+      {label: 'How servers get their bundles', link: '/deployments/bundle-delivery'},
+      {label: 'Hostnames and custom domains', link: '/deployments/hostnames'},
+      {label: 'Controlled updates', link: '/deployments/controlled-updates', badge: planned},
+    ],
+  },
+  // Design decisions: the Deployments group goes here.
+  {
+    label: 'How-to guides',
+    items: [
+      {label: 'Deploy a version', link: '/deployments/deploy'},
+      {label: 'Roll back and undeploy', link: '/deployments/rollback'},
+    ],
+  },
+  {
+    label: 'Platform',
+    items: [
+      {label: 'Limits', link: '/deployments/limits'},
+      {label: 'Changelog', link: '/changelog/'},
+    ],
+  },
 ]
 
 const clients = [
@@ -250,12 +298,22 @@ const clients = [
   {label: 'Watch and share a world', link: '/clients/watch-and-share', badge: preview},
 ]
 
-// Minekube Cloud: Minecraft servers run on the Akua platform, on your machines or ours, for networks and Games bundles
-// alike. One product for now; its sections are at /cloud/servers/, /cloud/clusters/, /cloud/packages/ and /cloud/hosts/, so each can
-// become a product of its own without moving.
+// Minekube Cloud: where servers run. Managed instances run on a host a network was granted (Cloud Games, the process
+// host, a host of your own); Minecraft servers also run on the Akua platform, on your machines or ours. One product for
+// now; its sections are at /cloud/servers/, /cloud/clusters/, /cloud/packages/ and /cloud/hosts/, so each can become a
+// product of its own without moving.
 const cloud = [
   {label: 'Overview', link: '/cloud/'},
   {label: 'Servers and clusters', link: '/cloud/concepts'},
+  // Design decisions: the Cloud group goes here.
+  {
+    label: 'Hosts',
+    items: [
+      {label: 'Overview', link: '/cloud/hosts/'},
+      {label: 'Cloud Games', link: '/cloud/hosts/cloud-games', badge: preview},
+      {label: 'Write a host', link: '/cloud/hosts/write-a-host'},
+    ],
+  },
   {
     label: 'Design decisions',
     items: [
@@ -290,12 +348,14 @@ const cloud = [
     ],
   },
   {
-    label: 'Hosts',
+    label: 'Platform',
     items: [
-      {label: 'Overview', link: '/cloud/hosts/'},
-      {label: 'Write a host', link: '/cloud/hosts/write-a-host'},
+      {label: 'Limits', link: '/cloud/limits'},
+      {label: 'Plans', link: '/plans'},
+      {label: 'Changelog', link: '/changelog/'},
     ],
   },
+  {label: 'Troubleshooting', link: '/cloud/troubleshooting'},
 ]
 
 const fundamentals = [
@@ -318,7 +378,10 @@ const fundamentals = [
 
 // The Minekube API is a reference, not a product of its own capability. Its reference generated from the HttpApi
 // definitions, by product, is to come.
-const api = [{label: 'The Minekube API', link: '/api/', badge: preview}]
+const api = [
+  {label: 'The Minekube API', link: '/api/'},
+  {label: 'Limits and errors', link: '/api/limits'},
+]
 
 const cli = [{label: 'CLI reference', link: '/cli/'}]
 
@@ -345,8 +408,8 @@ const overview = (group: SidebarItem) => Array.findFirst(group.items ?? [], (ite
 
 /**
  * What a DirectoryListing lists, like Cloudflare's: the pages of the section whose Overview is `of` (by default the page
- * it stands on), in sidebar order. A nested group is one entry, linking to its Overview. When `of` is a page of its
- * own, the listing is that page. `None` when no sidebar has the page.
+ * it stands on), in sidebar order. A nested group is one entry, linking to its Overview, or its own pages when it has
+ * none. When `of` is a page of its own, the listing is that page. `None` when no sidebar has the page.
  */
 export const directoryListing = (of: string): Option.Option<ReadonlyArray<SidebarItem>> => {
   const id = pageId(of)
@@ -356,7 +419,13 @@ export const directoryListing = (of: string): Option.Option<ReadonlyArray<Sideba
     const own = Array.filter(items, (item) => item.link !== undefined && pageId(item.link) === id)
     if (Array.some(own, (item) => item.label !== 'Overview')) return own
     return Array.flatMap(items, (item) => {
-      if (item.items !== undefined) return Option.match(overview(item), {onNone: () => [], onSome: (o): ReadonlyArray<SidebarItem> => [{...o, label: item.label}]})
+      if (item.items !== undefined) {
+        return Option.match(overview(item), {
+          // a group without an Overview of its own, such as Platform, lists its pages here
+          onNone: () => Array.filter(item.items ?? [], (page) => page.link !== undefined && String.startsWith('/')(page.link)),
+          onSome: (o): ReadonlyArray<SidebarItem> => [{...o, label: item.label}],
+        })
+      }
       return item.link === undefined || pageId(item.link) === id || item.label === 'Overview' ? [] : [item]
     })
   })
