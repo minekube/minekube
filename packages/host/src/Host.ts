@@ -9,7 +9,8 @@
  * - one queue per instance, `(network, name)`, which reconciles one desired state at a time, the newest, and retries
  *   with backoff until it succeeds;
  * - what the host sees, posted in batches, in order, by one poster per network, so one network that does not answer
- *   holds up no other;
+ *   holds up no other; a batch the API refuses for good goes again one observation at a time, so only those it refuses
+ *   are dropped, each with a warning;
  * - an instance the host holds that the API no longer assigns it (an orphan) removed only when the API says so: a
  *   fresh `Snapshot` of its network leaves it out, or the network answers the host's observations with 403
  *   `NotGranted`. A 5xx, a timeout, a lost socket or any other refusal never removes anything.
@@ -210,44 +211,59 @@ export const run = <R>(host: Host<R>): Effect.Effect<never, HostError, R | HostC
 
     /**
      * Posts what the host saw in `network`, in order: `posted` once the API took it, `orphaned` when it answers 403
-     * `NotGranted` (the network neither grants the host nor runs anything on it), `dropped` for a refusal that trying
-     * again would not change (a 4xx but 408 and 429), else a `HostError` to try again: a 5xx, a timeout, and a 401 or
-     * 403 without the API's tag, as a proxy in between answers.
+     * `NotGranted` (the network neither grants the host nor runs anything on it), `refused` with the API's answer for
+     * a refusal that trying again would not change (a 4xx but 408 and 429), else a `HostError` to try again: a 5xx, a
+     * timeout, and a 401 or 403 without the API's tag, as a proxy in between answers.
      */
     const post = (network: string, observed: ReadonlyArray<Observed>) =>
       Effect.gen(function* () {
         const payload = yield* Schema.encodeEffect(ObservedList)(observed).pipe(Effect.orDie);
         const request = HttpClientRequest.post(at(`/v1/networks/${network}/observations`)).pipe(HttpClientRequest.bodyText(payload, "application/json"));
         const { status, body } = yield* send(request);
-        if (status >= 200 && status < 300) return "posted" as const;
-        if (status === 403 && isNotGranted(body)) return "orphaned" as const;
-        if (status >= 400 && status < 500 && ![401, 403, 408, 429].includes(status)) {
-          yield* Effect.logWarning(`The API refused the observations of ${network} (${status}), dropped: ${body}`);
-          return "dropped" as const;
-        }
+        if (status >= 200 && status < 300) return { _tag: "Posted" } as const;
+        if (status === 403 && isNotGranted(body)) return { _tag: "Orphaned" } as const;
+        if (status >= 400 && status < 500 && ![401, 403, 408, 429].includes(status)) return { _tag: "Refused", answer: `${status}: ${body}` } as const;
         return yield* HostError.make({ reason: `The API did not take the observations of ${network} (${status}): ${body}` });
       });
 
+    /** Posts `observed` again until the API takes it, refuses it for good, or says the network's instances are orphans. */
+    const postUntilAnswered = (network: string, observed: ReadonlyArray<Observed>) =>
+      Effect.gen(function* () {
+        let failures = 0;
+        while (true) {
+          const answer = yield* Effect.result(post(network, observed));
+          if (answer._tag === "Success") {
+            if (answer.success._tag === "Orphaned") yield* removeOrphans(network, new Set());
+            return answer.success;
+          }
+          failures += 1;
+          yield* Effect.logWarning(`${answer.failure.message}; posting again`);
+          const wait = yield* backoff(failures);
+          yield* Effect.sleep(wait);
+        }
+      });
+
+    const describeObserved = (observed: Observed) => `${observed.name} generation ${observed.generation} ${observed.state}${observed.reason === undefined ? "" : ` (${observed.reason})`}`;
+
     /**
-     * What the host saw in `network`, posted in batches in the order seen by that network's poster; a batch is posted
-     * again until the API takes it, refuses it for good, or says the network's instances are orphans.
+     * What the host saw in `network`, posted in batches in the order seen by that network's poster. A batch the API
+     * refuses for good, as one with an observation it cannot read, goes again one observation at a time, in order: only
+     * those it refuses then are dropped, each with a warning.
      */
     const poster = (network: string, queue: Queue.Queue<Observed>) =>
       Stream.fromQueue(queue).pipe(
         Stream.groupedWithin(256, "250 millis"),
         Stream.runForEach((observed) =>
           Effect.gen(function* () {
-            let failures = 0;
-            while (true) {
-              const answer = yield* Effect.result(post(network, observed));
-              if (answer._tag === "Success") {
-                if (answer.success === "orphaned") yield* removeOrphans(network, new Set());
-                return;
-              }
-              failures += 1;
-              yield* Effect.logWarning(`${answer.failure.message}; posting again`);
-              const wait = yield* backoff(failures);
-              yield* Effect.sleep(wait);
+            const answer = yield* postUntilAnswered(network, observed);
+            if (answer._tag !== "Refused") return;
+            if (observed.length === 1) {
+              return yield* Effect.logWarning(`The API refused the observation ${Array.join(Array.map(observed, describeObserved), ", ")} of ${network} (${answer.answer}), dropped`);
+            }
+            yield* Effect.logWarning(`The API refused a batch of ${observed.length} observations of ${network} (${answer.answer}); posting each on its own`);
+            for (const one of observed) {
+              const single = yield* postUntilAnswered(network, [one]);
+              if (single._tag === "Refused") yield* Effect.logWarning(`The API refused the observation ${describeObserved(one)} of ${network} (${single.answer}), dropped`);
             }
           })
         ),
@@ -413,11 +429,13 @@ export const run = <R>(host: Host<R>): Effect.Effect<never, HostError, R | HostC
           const answer = yield* Effect.result(post(network, []));
           const why = answer._tag === "Failure"
             ? `; ${answer.failure.reason}`
-            : answer.success === "orphaned"
+            : answer.success._tag === "Orphaned"
             ? `; the API answers 403 NotGranted: ${network} does not grant this host`
+            : answer.success._tag === "Refused"
+            ? `; the API answers ${answer.success.answer}`
             : "";
           yield* Effect.logWarning(`The socket to ${network} ended (${reason}${why}); connecting again`);
-          if (answer._tag === "Success" && answer.success === "orphaned") yield* removeOrphans(network, new Set());
+          if (answer._tag === "Success" && answer.success._tag === "Orphaned") yield* removeOrphans(network, new Set());
           const wait = yield* backoff(failures, 60_000);
           yield* Effect.sleep(wait);
         }

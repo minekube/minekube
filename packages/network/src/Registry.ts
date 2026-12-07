@@ -72,6 +72,28 @@ export const Instance = Schema.Struct({
 }).annotate({ identifier: "Instance" });
 export type Instance = typeof Instance.Type;
 
+/**
+ * Why a managed instance failed, or (`HostLost`, while `Pending`) why it waits. `EulaNotAccepted`: a Paper server on a
+ * host whose operator has not accepted the Minecraft EULA for it.
+ */
+export const FailReason = Schema.Literals(["NeverJoined", "Unschedulable", "Unsupported", "CrashLoop", "HostLost", "EulaNotAccepted"]).annotate({ identifier: "FailReason" });
+export type FailReason = typeof FailReason.Type;
+
+/**
+ * A `FailReason` as a client reads it from the API: one it knows, or any other text, so that a client older than the
+ * API (`mk`, an SDK) never fails on a reason added since. The API writes only `FailReason`s.
+ */
+export const AnyFailReason = Schema.Union([FailReason, Schema.String]).annotate({ identifier: "AnyFailReason" });
+export type AnyFailReason = typeof AnyFailReason.Type;
+
+/**
+ * Why a route leads a player nowhere and starts nothing: the instance it would wake stays asleep because the network is
+ * at its quota (`OverQuota`) or has no host (`NoHost`), as waking it by hand would be refused, or the instance it leads
+ * to failed (its `FailReason`, as `Unschedulable` when no host can place it).
+ */
+export const Unavailable = Schema.Literals(["OverQuota", "NoHost", ...FailReason.literals]).annotate({ identifier: "Unavailable" });
+export type Unavailable = typeof Unavailable.Type;
+
 /** The registry's answer to `GET /v1/route?host=…` (relays only). */
 export const Route = Schema.Struct({
   network: NetworkName,
@@ -87,6 +109,8 @@ export const Route = Schema.Struct({
    * may change something.
    */
   sleeping: Schema.optionalKey(Schema.Boolean),
+  /** Why no instance takes players and none starts or would wake, when the API knows: the relay tells the player. */
+  unavailable: Schema.optionalKey(Unavailable),
 }).annotate({ identifier: "Route" });
 export type Route = typeof Route.Type;
 

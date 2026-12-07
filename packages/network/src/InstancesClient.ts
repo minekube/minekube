@@ -20,7 +20,6 @@ import {
   type Change,
   type Conflict,
   type EnsureRequest,
-  FailReason,
   type InstanceList,
   InstanceRecord,
   type Managed,
@@ -31,7 +30,7 @@ import {
 } from "./Instances.ts";
 import type { LabelSelector } from "./LabelSelector.ts";
 import { MinekubeApi } from "./MinekubeApi.ts";
-import { proof, proofHeaders } from "./Registry.ts";
+import { AnyFailReason, proof, proofHeaders } from "./Registry.ts";
 
 /**
  * The API could not be asked, or refused for a reason other than the instance's own: no answer, a credential it does
@@ -51,7 +50,7 @@ export class ApiError extends Schema.TaggedError<ApiError, { readonly brand: uni
 /** The instance failed before it was ready; its phase says why (`reason`). */
 export class Failed extends Schema.TaggedError<Failed, { readonly brand: unique symbol }>()("Failed", {
   instance: Schema.String,
-  reason: Schema.optionalKey(FailReason),
+  reason: Schema.optionalKey(AnyFailReason),
 }) {
   override get message() {
     return `The instance ${this.instance} failed${this.reason === undefined ? "" : ` (${this.reason})`}`;

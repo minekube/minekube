@@ -8,8 +8,8 @@
 import { defaultStartWithin, instanceCeiling, Spec as SpecSchema } from "@minekube/network/Instances";
 import type { Assigned, Capabilities, Change, Desired, EnsureRequest, FailReason, Grant, Managed, Observed, Phase, Spec, Wake } from "@minekube/network/Instances";
 import * as LabelSelector from "@minekube/network/LabelSelector";
-import { instanceLabel, type Instance, platformLabel, versionLabel } from "@minekube/network/Registry";
-import { Array, Effect, Order, Predicate, Record, Schema } from "effect";
+import { instanceLabel, type Instance, platformLabel, type Unavailable, versionLabel } from "@minekube/network/Registry";
+import { Array, Effect, Option, Order, Predicate, Record, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { dual } from "effect/Function";
 import type { Place } from "./Membership.ts";
@@ -819,6 +819,28 @@ export const base32 = (bytes: Uint8Array) => {
 
 /** A new enrollment token: `mke_` and 32 random bytes. The network keeps only its digest. */
 export const newToken = Effect.map(Effect.flatMap(SecureRandom.SecureRandom, (random) => random.randomBytes(32)), (bytes) => `${tokenPrefix}${base32(bytes)}`);
+
+/**
+ * Why a route that leads players nowhere and starts nothing leaves them there (`Route.unavailable`): the refusal that
+ * keeps the instance it would wake asleep (`refused`), else the reason the first instance by name it picks that should
+ * run failed. `undefined` when neither says.
+ */
+export const unavailable: {
+  (selector: LabelSelector.LabelSelector, refused: "OverQuota" | "NoHost" | undefined): (slots: ReadonlyArray<{ readonly slot: Slot; readonly phased: Phased }>) => Unavailable | undefined;
+  (slots: ReadonlyArray<{ readonly slot: Slot; readonly phased: Phased }>, selector: LabelSelector.LabelSelector, refused: "OverQuota" | "NoHost" | undefined): Unavailable | undefined;
+} = dual(3, (
+  slots: ReadonlyArray<{ readonly slot: Slot; readonly phased: Phased }>,
+  selector: LabelSelector.LabelSelector,
+  refused: "OverQuota" | "NoHost" | undefined,
+): Unavailable | undefined => {
+  if (refused !== undefined) return refused;
+  const picks = LabelSelector.matches(selector);
+  const failed = Array.sort(
+    Array.filter(slots, ({ slot, phased }) => slot.desired === "Running" && phased.phase === "Failed" && picks(labelsOf(slot))),
+    Order.mapInput(Order.String, ({ slot }: { readonly slot: Slot }) => slot.name),
+  );
+  return Option.getOrUndefined(Option.flatMapNullishOr(Array.head(failed), ({ phased }) => phased.reason));
+});
 
 /** A member as a route sees it: how it looks to relays, and the name of the managed instance it is the key of, if any. */
 export interface RouteMember {

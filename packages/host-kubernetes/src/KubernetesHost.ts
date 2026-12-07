@@ -416,7 +416,7 @@ export const make = Effect.fn("KubernetesHost.make")(function* (options: Kuberne
       // Only a server that runs needs the EULA accepted; a stopped instance does not.
       if (spec.platform === "paper" && !options.acceptEula) {
         yield* Effect.logWarning(`${network}/${name} cannot run: the Minecraft EULA is not accepted for this host's Paper servers`);
-        return yield* observe(network, { name, generation, state: "Failed", reason: "Unschedulable" });
+        return yield* observe(network, { name, generation, state: "Failed", reason: "EulaNotAccepted" });
       }
       const wanted = { enroll: instance.enroll, member: instance.member };
       if (Option.isSome(runs) && runs.value === generation) {

@@ -32,6 +32,18 @@ The relay asks the registry for the network's online entry instances: the member
 
 When no entry instance takes the player, the server list shows the network as offline, and a join ends with "No server of `my-network` is reachable right now. Try again in a moment." The next player's join asks the registry again.
 
+When the registry knows why no [managed instance](/games/write/instances) takes the player or starts for them, the join ends with that reason instead:
+
+| Reason | The player reads |
+| --- | --- |
+| The network is at its grant's limit (`OverQuota`), or no host can place the instance (`Unschedulable`) | "`my-network` is full right now. Try again in a minute." |
+| No host runs instances for the network (`NoHost`) | "`my-network` has no host to start a server on. Try again later." |
+| The instance keeps crashing (`CrashLoop`) | "The server of `my-network` keeps crashing. Try again later." |
+| The instance was not ready within its `startWithin` (`NeverJoined`) | "The server of `my-network` did not start in time. Try again later." |
+| Its host does not run its platform or version (`Unsupported`) | "The server of `my-network` cannot run on its host. Try again later." |
+| Its host is gone (`HostLost`) | "The server of `my-network` lost its host. Try again in a minute." |
+| Its host has not accepted the Minecraft EULA (`EulaNotAccepted`) | "The server of `my-network` cannot start: its host has not accepted the Minecraft EULA." |
+
 ## Behind the entry
 
 What happens after the entry instance depends on the network's shape.

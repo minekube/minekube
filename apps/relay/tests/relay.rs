@@ -84,6 +84,7 @@ async fn setup_with(name: &str, holding: Holding) -> Setup {
                 instances: vec![instance(&connector, &[("stage", "lobby")])],
                 starting: None,
                 sleeping: None,
+                unavailable: None,
             },
         );
         recorded.peers.relays.push(relay.id.to_string().parse().unwrap());
@@ -315,6 +316,79 @@ async fn refuses_joins_it_cannot_place() {
     }
     assert!(answer.contains("No server of dev is reachable"), "{answer}");
     assert!(refused(Intent::Status).await.contains(r#""name":"offline""#));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn tells_a_join_why_the_network_cannot_place_it() {
+    let setup = setup("unavailable").await;
+    let relay = setup.relay.as_ref().unwrap().listen;
+    // The API's reason, when nothing takes players and nothing starts: the network at its quota, or a host that
+    // cannot place the instance, is full; one this relay does not know yet gets the plain answer.
+    for (reason, answer) in [
+        ("OverQuota", "dev is full right now. Try again in a minute."),
+        ("Unschedulable", "dev is full right now. Try again in a minute."),
+        ("NoHost", "dev has no host to start a server on."),
+        ("CrashLoop", "The server of dev keeps crashing."),
+        ("NeverJoined", "The server of dev did not start in time."),
+        ("Unsupported", "The server of dev cannot run on its host."),
+        ("HostLost", "The server of dev lost its host."),
+        ("EulaNotAccepted", "its host has not accepted the Minecraft EULA."),
+        ("SomethingNew", "No server of dev is reachable right now."),
+    ] {
+        {
+            let mut recorded = setup.directory.write().unwrap();
+            let route = recorded.routes.get_mut("dev").unwrap();
+            route.instances[0].load.ready = false;
+            route.unavailable = Some(reason.to_string());
+        }
+        // A route nobody asked for since is not cached past a moment.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let refused = refusal(relay, "localhost").await;
+        assert!(refused.contains(answer), "{reason}: {refused}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn tells_a_held_join_why_its_instance_did_not_start() {
+    let mut setup = setup("unavailable-held").await;
+    let relay = setup.relay.as_ref().unwrap().listen;
+    starting(&setup);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let player = tokio::spawn(join_held(relay, login_start("Steve")));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!player.is_finished(), "the player was answered while the instance was starting");
+    // No host could place the instance: the route no longer says starting, and says why.
+    {
+        let mut recorded = setup.directory.write().unwrap();
+        let route = recorded.routes.get_mut("dev").unwrap();
+        route.starting = None;
+        route.unavailable = Some("Unschedulable".to_string());
+    }
+    let (answer, _, _) = tokio::time::timeout(Duration::from_secs(15), player).await.expect("answered in time").unwrap();
+    assert_eq!(answer.id, 0, "not a disconnect");
+    let reason = String::from_utf8_lossy(&answer.raw).to_string();
+    assert!(reason.contains("dev is full right now. Try again in a minute."), "{reason}");
+    setup.relay.take().unwrap().stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn names_no_reason_of_a_stale_route_while_the_api_is_down() {
+    let mut setup = setup("unavailable-stale").await;
+    let relay = setup.relay.as_ref().unwrap().listen;
+    // A route the relay keeps, as one it joined a player along, that says why the network was unavailable.
+    setup.directory.write().unwrap().routes.get_mut("dev").unwrap().unavailable = Some("OverQuota".to_string());
+    let start = login_start("Steve");
+    let (echo, _, _) = tokio::time::timeout(Duration::from_secs(15), join_held(relay, start.clone()))
+        .await
+        .expect("joined in time");
+    assert_eq!(echo.raw.as_ref(), start.as_slice());
+    // Its instance is gone and the API down: the stale route is all the relay knows, and its reason may be over.
+    setup.connector.stop().await;
+    setup.waking.failing.store(true, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let refused = refusal(relay, "localhost").await;
+    assert!(refused.contains("No server of dev is reachable right now"), "{refused}");
+    setup.relay.take().unwrap().stop().await;
 }
 
 /// What the relay answers a join for `host`: the reason of its login disconnect.

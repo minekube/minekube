@@ -77,7 +77,7 @@ const fixture = Effect.gen(function* () {
   yield* fs.writeFileString(java, fakeJava, { mode: 0o755 });
   const instances = path.join(root, "instances");
   const volumes = path.join(root, "volumes");
-  const make = Effect.gen(function* () {
+  const makeWith = (eula: boolean) => Effect.gen(function* () {
     const host = yield* processHost({
       instances,
       volumes,
@@ -85,7 +85,7 @@ const fixture = Effect.gen(function* () {
       relays: ["http://127.0.0.1:2"],
       java,
       offlineMode: true,
-      eula: true,
+      eula,
       versions: { paper: ["26.3"], minestom: [] },
       serverCommand: () => Effect.succeed(["-jar", "paper.jar", "--nogui"]),
     });
@@ -93,6 +93,7 @@ const fixture = Effect.gen(function* () {
     yield* Effect.forkScoped(Stream.runForEach(host.observe, ({ observed }) => Effect.sync(() => void seen.push(observed))));
     return { host, seen };
   });
+  const make = makeWith(true);
   const enrolled: Array<{ readonly rekey?: string }> = [];
   const enroll = (options?: { readonly rekey?: string }) =>
     Effect.map(Clock.currentTimeMillis, (now) => {
@@ -101,7 +102,7 @@ const fixture = Effect.gen(function* () {
     });
   const dir = path.join(instances, "dev", "main");
   const pidOf = Effect.map(fs.readFileString(path.join(dir, "server.pid")).pipe(Effect.option), Option.map((text) => Number.parseInt(String.trim(text), 10)));
-  return { fs, path, java, instances, volumes, make, enroll, enrolled, dir, pidOf };
+  return { fs, path, java, instances, volumes, make, makeWith, enroll, enrolled, dir, pidOf };
 });
 
 const running = (generation: number, enroll: boolean) => ({ name: "main", generation, spec, desired: "Running", enroll }) as const;
@@ -168,6 +169,16 @@ describe("the process host", () => {
       yield* host.reconcile("dev", { ...running(2, false), spec: { ...spec, version: "1.8.8" } }, enroll);
       yield* expectThat(alive(first), false);
       yield* eventually("no Unsupported", Effect.sync(() => Array.some(seen, (observed) => observed.generation === 2 && observed.reason === "Unsupported")));
+    })), 30_000);
+
+  test("fails a Paper server on a host without the EULA accepted, and starts none", () =>
+    run(Effect.gen(function* () {
+      const { makeWith, enroll, pidOf } = yield* fixture;
+      const { host, seen } = yield* makeWith(false);
+      yield* host.reconcile("dev", running(1, true), enroll);
+      yield* eventually("no Failed", Effect.sync(() => Array.some(seen, (observed) => observed.state === "Failed")));
+      expect(seen).toEqual([{ name: "main", generation: 1, state: "Failed", reason: "EulaNotAccepted" }]);
+      yield* expectThat(Effect.map(pidOf, Option.isNone), true);
     })), 30_000);
 
   test("leaves a newer generation alone for a removal of an older one", () =>

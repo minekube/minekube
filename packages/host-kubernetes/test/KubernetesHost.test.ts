@@ -468,7 +468,7 @@ describe("the Kubernetes host", () => {
       yield* reconcile(running(1, { enroll: true, spec: { ...spec, version: "1.8.8" } }));
       expect((yield* Queue.take(observed)).observed).toEqual({ name: "main", generation: 1, state: "Failed", reason: "Unsupported" });
       yield* reconcile(running(2, { enroll: true }));
-      expect((yield* Queue.take(observed)).observed).toEqual({ name: "main", generation: 2, state: "Failed", reason: "Unschedulable" });
+      expect((yield* Queue.take(observed)).observed).toEqual({ name: "main", generation: 2, state: "Failed", reason: "EulaNotAccepted" });
     })), 20_000);
 
   test("holds its instances by their ConfigMaps, in its own namespaces only", () =>

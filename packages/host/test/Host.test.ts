@@ -18,6 +18,8 @@ interface Api {
   readonly granted: Set<string>;
   /** The status `POST …/observations` answers per network; 204 otherwise. */
   readonly observeStatus: Map<string, number>;
+  /** The reasons an observation may not have: a batch with one is refused with 400, as by an API older than the host. */
+  readonly unknownReasons: Set<string>;
   /** The body of a refusal of `POST …/observations` per network; "refused" otherwise. */
   readonly observeBody: Map<string, string>;
   /** The first message on each socket, by network. */
@@ -50,6 +52,7 @@ const fakeApi = Effect.acquireRelease(
       granted: new Set<string>(),
       observeStatus: new Map<string, number>(),
       observeBody: new Map<string, string>(),
+      unknownReasons: new Set<string>(),
       first: new Map<string, string>(),
       posted: [] as Array<{ readonly network: string; readonly observed: ReadonlyArray<Observed> }>,
       enrolled: [] as Array<{ readonly network: string; readonly name: string; readonly body: unknown }>,
@@ -72,7 +75,8 @@ const fakeApi = Effect.acquireRelease(
         }
         if (String.endsWith("/observations")(url.pathname)) {
           return request.json().then((observed: ReadonlyArray<Observed>) => {
-            const status = state.observeStatus.get(network) ?? 204;
+            const unreadable = Array.some(observed, ({ reason }) => reason !== undefined && state.unknownReasons.has(reason));
+            const status = unreadable ? 400 : state.observeStatus.get(network) ?? 204;
             if (status === 204) state.posted.push({ network, observed });
             return new Response(status === 204 ? null : state.observeBody.get(network) ?? "refused", { status });
           });
@@ -375,6 +379,24 @@ describe("Host.run", () => {
       yield* Queue.offer(seen, { network: "alpha", observed: { name: "main", generation: 1, state: "Running" } });
       yield* eventually(() => Array.some(api.posted, ({ network }) => network === "alpha"), "alpha's next batch was not posted");
       expect(Array.filter(api.posted, ({ network }) => network === "alpha")).toEqual([{ network: "alpha", observed: [{ name: "main", generation: 1, state: "Running" }] }]);
+    })), 30_000);
+
+  test("posts a batch the API refuses for good again one observation at a time, and drops only those it refuses", () =>
+    run(Effect.gen(function* () {
+      const api = yield* fakeApi;
+      api.granted.add("alpha");
+      api.unknownReasons.add("EulaNotAccepted");
+      const { host, seen } = yield* memoryHost();
+      yield* running(api, host, ["alpha"]);
+      yield* eventually(() => api.open.has("alpha"), "no socket");
+      const observed: ReadonlyArray<Observed> = [
+        { name: "a", generation: 1, state: "Running" },
+        { name: "b", generation: 1, state: "Failed", reason: "EulaNotAccepted" },
+        { name: "c", generation: 1, state: "Stopped" },
+      ];
+      for (const one of observed) yield* Queue.offer(seen, { network: "alpha", observed: one });
+      yield* eventually(() => api.posted.length >= 2, "the others were not posted");
+      expect(api.posted).toEqual([{ network: "alpha", observed: [observed[0]] }, { network: "alpha", observed: [observed[2]] }]);
     })), 30_000);
 
   test("counts a reconcile that takes longer than its timeout as failed, and tries it again", () =>

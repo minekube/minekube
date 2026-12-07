@@ -1227,8 +1227,12 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         return { time, woken: Managed.set(slot, { desired: "Running" }, member?.instance, time) };
       });
 
-      /** Whether the managed instance `slot` would wake for a login: within the grant, with a host. */
-      const wakeable = (slot: Managed.Slot) => Effect.flatMap(at, (time) => Effect.map(waking(slot, time), ({ woken }) => woken._tag === "Set" && woken.changed));
+      /**
+       * Whether the managed instance `slot` would wake for a login: within the grant, with a host. If not for either,
+       * which refusal it would get (`OverQuota`, `NoHost`).
+       */
+      const wakeable = (slot: Managed.Slot) => Effect.flatMap(at, (time) => Effect.map(waking(slot, time), ({ woken }) =>
+        woken._tag === "Set" ? woken.changed : woken._tag === "OverQuota" || woken._tag === "NoHost" ? woken._tag : false));
 
       /**
        * The managed instance `name` wakes (`set` to `Running`) for a login, as it is stored when it wakes; whether it
@@ -1299,8 +1303,19 @@ export class Network extends Cloudflare.DurableObject<Network>()(
             const starting = decided.coming || (wake && decided.wake !== undefined && (yield* wakeUp(decided.wake.name)));
             // Without `wake`, the route says when asking with it may help: a stopped instance would wake, within the
             // grant, so a relay asks past its cache only when that starts something.
-            const sleeping = !starting && decided.wake !== undefined && (yield* wakeable(decided.wake));
-            return { network, instances: decided.instances, ...(starting ? { starting: true } : {}), ...(sleeping ? { sleeping: true } : {}) } satisfies Route;
+            const wakes = starting || decided.wake === undefined ? false : yield* wakeable(decided.wake);
+            const sleeping = wakes === true;
+            // Nowhere to go and nothing coming: why, for the relay to tell the player.
+            const unavailable = starting || sleeping || decided.instances.length > 0
+              ? undefined
+              : Managed.unavailable(Array.map(live, (slot) => ({ slot, phased: derived.phase(slot) })), selector, typeof wakes === "string" ? wakes : undefined);
+            return {
+              network,
+              instances: decided.instances,
+              ...(starting ? { starting: true } : {}),
+              ...(sleeping ? { sleeping: true } : {}),
+              ...(unavailable === undefined ? {} : { unavailable }),
+            } satisfies Route;
           }),
 
         /**

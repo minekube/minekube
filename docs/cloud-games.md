@@ -108,7 +108,7 @@ Es gibt keine Vorlagen in der Konfiguration, kein `allocate`, kein `warm`, kein 
 - **Der Input liegt neben der Instanz,** nicht in ihr: Routen, Kontingente und `list` lesen ihn nie, `list` zeigt die Spec ohne ihn; `get` und `Self` haben ihn.
 - **Phasen werden abgeleitet, nie gespeichert:**
   - `Pending`, `Starting`, `Joined`, `Ready`, `Stopping`, `Stopped`, `Terminating`, `Failed`;
-  - `Failed` mit Grund: `NeverJoined`, `Unschedulable`, `Unsupported`, `CrashLoop`, `HostLost`.
+  - `Failed` mit Grund: `NeverJoined`, `Unschedulable`, `Unsupported`, `CrashLoop`, `HostLost`, `EulaNotAccepted` (ein Paper-Server auf einem Host, dessen Betreiber die Minecraft-EULA nicht akzeptiert hat).
 
   Gespeichert sind nur Soll-Zustand, Generation und was der Host zuletzt gemeldet hat.
 

@@ -125,6 +125,9 @@ describe("records", () => {
       member,
     };
     expect(roundTrip(InstanceRecord, managed)).toEqual(managed);
+    // A reason newer than this client still reads, as text, and an observation from a host still has to name a known one.
+    expect(roundTrip(InstanceRecord, { ...managed, reason: "SomethingNew" })).toEqual({ ...managed, reason: "SomethingNew" });
+    expect(decodes(Observed, { name: "main", generation: 1, state: "Failed", reason: "SomethingNew" })).toBe(false);
     const joined: InstanceRecord = { _tag: "Joined", member };
     expect(roundTrip(InstanceRecord, joined)).toEqual(joined);
   });

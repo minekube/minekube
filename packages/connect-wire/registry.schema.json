@@ -417,11 +417,27 @@
         },
         "sleeping": {
           "type": "boolean"
+        },
+        "unavailable": {
+          "$ref": "#/definitions/Unavailable"
         }
       },
       "required": [
         "network",
         "instances"
+      ]
+    },
+    "Unavailable": {
+      "type": "string",
+      "enum": [
+        "OverQuota",
+        "NoHost",
+        "NeverJoined",
+        "Unschedulable",
+        "Unsupported",
+        "CrashLoop",
+        "HostLost",
+        "EulaNotAccepted"
       ]
     }
   }

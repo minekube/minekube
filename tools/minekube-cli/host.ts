@@ -402,7 +402,7 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
       }
       // Only a server that runs needs the EULA accepted; a stopped instance does not.
       if (spec.platform === "paper" && !options.eula) {
-        return yield* failed("Unschedulable", "the Minecraft EULA is not accepted for the Paper servers of this host: run it with --accept-eula");
+        return yield* failed("EulaNotAccepted", "the Minecraft EULA is not accepted for the Paper servers of this host: run it with --accept-eula");
       }
       const now = yield* Clock.currentTimeMillis;
       const tokenFile = path.join(dir, "join.token");

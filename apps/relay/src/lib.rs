@@ -69,6 +69,22 @@ const LOOKUP_FAILED: &str = "Minekube cannot look up this address right now. Try
 /// What the server list shows while an instance of the network starts.
 const STARTING: &str = "Starting…";
 
+/// What a player hears when no instance of `network` takes them. A route that says why (`unavailable`, the API's
+/// reason) names it: a network at its quota, or whose instance no host can place, is full; one without a host or whose
+/// instance failed says so. A reason this relay does not know yet gets the plain answer.
+fn unreachable(network: &str, unavailable: Option<&str>) -> String {
+    match unavailable {
+        Some("OverQuota" | "Unschedulable") => format!("{network} is full right now. Try again in a minute."),
+        Some("NoHost") => format!("{network} has no host to start a server on. Try again later."),
+        Some("CrashLoop") => format!("The server of {network} keeps crashing. Try again later."),
+        Some("NeverJoined") => format!("The server of {network} did not start in time. Try again later."),
+        Some("Unsupported") => format!("The server of {network} cannot run on its host. Try again later."),
+        Some("HostLost") => format!("The server of {network} lost its host. Try again in a minute."),
+        Some("EulaNotAccepted") => format!("The server of {network} cannot start: its host has not accepted the Minecraft EULA."),
+        _ => format!("No server of {network} is reachable right now. Try again in a moment."),
+    }
+}
+
 pub struct Config {
     /// Where players connect (Java TCP).
     pub listen: SocketAddr,
@@ -541,15 +557,14 @@ async fn player(shared: Arc<Shared>, mut stream: TcpStream, client: SocketAddr) 
     let Some(route) = routed.route else {
         return refuse(&mut stream, &handshake, NOWHERE).await;
     };
-    let (network, skipped) = match join(&shared, &mut stream, &handshake, target, route.clone(), routed.stale, client).await? {
+    let (network, skipped, unavailable) = match join(&shared, &mut stream, &handshake, target, route.clone(), routed.stale, client).await? {
         Joined::Done => return Ok(()),
-        Joined::Unreachable { network, skipped } => (network, skipped),
+        Joined::Unreachable { network, skipped, unavailable } => (network, skipped, unavailable),
     };
-    let unreachable = |network: &str| format!("No server of {network} is reachable right now. Try again in a moment.");
     if !routed.stale {
         // The route may name an instance that is gone: the next player asks the API again.
         shared.routes.forget(target, routed.at);
-        return refuse(&mut stream, &handshake, &unreachable(&network)).await;
+        return refuse(&mut stream, &handshake, &unreachable(&network, unavailable.as_deref())).await;
     }
     // A route from a stale cache may name instances gone since, as one that went to sleep: once all it names failed,
     // the login asks the directory again, past the cache, as a first lookup does, and may wake and wait.
@@ -557,9 +572,9 @@ async fn player(shared: Arc<Shared>, mut stream: TcpStream, client: SocketAddr) 
         Ok(Routed { route: None, .. }) => refuse(&mut stream, &handshake, NOWHERE).await,
         Ok(Routed { route: Some(route), at, .. }) => match join(&shared, &mut stream, &handshake, target, route, false, client).await? {
             Joined::Done => Ok(()),
-            Joined::Unreachable { network, .. } => {
+            Joined::Unreachable { network, unavailable, .. } => {
                 shared.routes.forget(target, at);
-                refuse(&mut stream, &handshake, &unreachable(&network)).await
+                refuse(&mut stream, &handshake, &unreachable(&network, unavailable.as_deref())).await
             }
         },
         // The directory does not answer: the stale route is all the relay knows, and it stays. The instances it
@@ -571,16 +586,21 @@ async fn player(shared: Arc<Shared>, mut stream: TcpStream, client: SocketAddr) 
             if skipped && let Joined::Done = join(&shared, &mut stream, &handshake, target, route, false, client).await? {
                 return Ok(());
             }
-            refuse(&mut stream, &handshake, &unreachable(&network)).await
+            // Why the stale route led nowhere may be over by now: no reason the API does not say now.
+            refuse(&mut stream, &handshake, &unreachable(&network, None)).await
         }
     }
 }
 
 /// How a join along one route ended: done (joined, refused or left), or with none of its instances reachable, some
-/// of them `skipped` as closed without a try.
+/// of them `skipped` as closed without a try, and why, when the route said (`Route::unavailable`).
 enum Joined {
     Done,
-    Unreachable { network: String, skipped: bool },
+    Unreachable {
+        network: String,
+        skipped: bool,
+        unavailable: Option<String>,
+    },
 }
 
 /// Joins the player along `route`: wakes an instance that sleeps and holds the login while one starts, then opens a
@@ -708,6 +728,7 @@ async fn join(
     Ok(Joined::Unreachable {
         network: route.network.to_string(),
         skipped,
+        unavailable: route.unavailable,
     })
 }
 
@@ -792,7 +813,7 @@ async fn held(
             }
             format!("{network} did not start in time. Try again in a moment.")
         }
-        Held::Stopped(Some(_)) => format!("No server of {network} is reachable right now. Try again in a moment."),
+        Held::Stopped(Some(route)) => unreachable(&network, route.unavailable.as_deref()),
         Held::Stopped(None) => NOWHERE.to_string(),
         Held::Unanswered => {
             debug!(%client, host = %handshake.host, %network, "a held client stopped answering after {:?}", started.elapsed());

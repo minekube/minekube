@@ -9,7 +9,7 @@ import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api";
 import { Forbidden, NotFound } from "./Errors.ts";
 import * as LabelSelector from "./LabelSelector.ts";
 import { Labels } from "./LabelSelector.ts";
-import { BundleDigest, GrantableLabels, Instance, InstanceId, NetworkName, PlatformVersion, Removal } from "./Registry.ts";
+import { AnyFailReason, BundleDigest, FailReason, GrantableLabels, Instance, InstanceId, NetworkName, PlatformVersion, Removal } from "./Registry.ts";
 
 /** A managed instance's name: a DNS label, at most 63 characters, so never a 64-hex `InstanceId`. */
 export const InstanceName = Schema.String.check(Schema.isPattern(/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/u)).annotate({ identifier: "InstanceName" });
@@ -35,9 +35,8 @@ export type Wake = typeof Wake.Type;
 export const Phase = Schema.Literals(["Pending", "Starting", "Joined", "Ready", "Stopping", "Stopped", "Terminating", "Failed"]).annotate({ identifier: "Phase" });
 export type Phase = typeof Phase.Type;
 
-/** Why a managed instance failed, or (`HostLost`, while `Pending`) why it waits. */
-export const FailReason = Schema.Literals(["NeverJoined", "Unschedulable", "Unsupported", "CrashLoop", "HostLost"]).annotate({ identifier: "FailReason" });
-export type FailReason = typeof FailReason.Type;
+/** Why a managed instance failed, or (`HostLost`, while `Pending`) why it waits; a route says it too (`Route.unavailable`). */
+export { FailReason } from "./Registry.ts";
 
 /** A named volume, kept by its host until it is deleted on its own; the instances that mount it come and go. */
 export const Volume = Schema.Struct({
@@ -140,7 +139,8 @@ export const Managed = Schema.TaggedStruct("Managed", {
   desired: Desired,
   wake: Wake,
   phase: Phase,
-  reason: Schema.optionalKey(FailReason),
+  /** Why it failed: read leniently, as any text, so a reason newer than the client never breaks it. */
+  reason: Schema.optionalKey(AnyFailReason),
   host: Schema.optionalKey(Schema.String),
   /** The member key and how it looks to relays, while one is bound. */
   member: Schema.optionalKey(Instance),

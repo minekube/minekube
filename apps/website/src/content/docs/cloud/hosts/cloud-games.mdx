@@ -73,7 +73,7 @@ From a player's login to the player in the world, measured in December 2026 with
 | Inbound connections | none: players come in through the relay only |
 | Outbound connections | DNS, the internet and the relay; never Minekube's own machines or private addresses |
 
-A network's [grant](/cli/#mk-hosts-grant) sets how many instances may run, and how much memory and volume space they may use. The Minekube API refuses an `ensure` over a limit with `OverQuota`. Cloud Games holds every network to its share of the machines as well.
+A network's [grant](/cli/#mk-hosts-grant) sets how many instances may run, and how much memory and volume space they may use. The Minekube API refuses an `ensure` over a limit with `OverQuota`, and a player whose login would wake an instance past it reads "`my-network` is full right now. Try again in a minute.", as one does whose instance no machine has room for (`Unschedulable`). Cloud Games holds every network to its share of the machines as well.
 
 The servers share the machines with each other and with Minekube's own services. Their CPU is limited, but not how many processes they start.
 
@@ -100,3 +100,4 @@ Servers of different networks still share machines. Until Cloud Games runs every
 | `Unsupported` | Cloud Games does not serve the instance's platform or version. |
 | `CrashLoop` | The server keeps exiting soon after it starts, or its container cannot be made. |
 | `Unschedulable` | The server asks for more than a server or the network may have here, no machine had room for it for two minutes, or it was evicted to make room. |
+| `EulaNotAccepted` | A Paper server, on a host whose operator has not accepted the Minecraft EULA for its servers. |

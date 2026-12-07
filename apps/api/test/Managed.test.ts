@@ -1,5 +1,5 @@
 import { Change as ChangeSchema, instanceCeiling } from "@minekube/network/Instances";
-import type { Capabilities, Change, EnsureRequest, Grant, Observed, Spec } from "@minekube/network/Instances";
+import type { Capabilities, Change, EnsureRequest, FailReason, Grant, Observed, Spec } from "@minekube/network/Instances";
 import type { Instance } from "@minekube/network/Registry";
 import { describe, expect, test } from "bun:test";
 import { Array, Effect, Schema, String } from "effect";
@@ -662,6 +662,20 @@ describe("routeWake", () => {
     const shown = Instances.view(stored, true, 1_000, [], round.labels, round.name);
     expect(shown.labels["minekube.com/instance"]).toBe("round");
     expect(Managed.routeWake([{ slot: round, phase: "Starting" }], [shown], byName)).toEqual({ coming: false, wake: undefined });
+  });
+});
+
+describe("unavailable", () => {
+  const entry = { matchLabels: { "minekube.com/entry": "true" } };
+  const failed = (name: string, reason?: FailReason) => ({ slot: created(name, { spec, labels: { "minekube.com/entry": "true" } }), phased: { phase: "Failed" as const, ...(reason === undefined ? {} : { reason }) } });
+
+  test("says the refusal that keeps the instance to wake asleep, else why the first failed one it picks failed", () => {
+    expect(Managed.unavailable([failed("b", "CrashLoop")], entry, "OverQuota")).toBe("OverQuota");
+    expect(Managed.unavailable([failed("b", "CrashLoop"), failed("a", "Unschedulable")], entry, undefined)).toBe("Unschedulable");
+    // One another selector picks, one that should not run, or one that failed without a reason says nothing.
+    const other = { slot: created("other", { spec }), phased: { phase: "Failed" as const, reason: "CrashLoop" as const } };
+    const stopped = { slot: created("asleep", { spec, labels: { "minekube.com/entry": "true" }, initially: "Stopped" }), phased: { phase: "Failed" as const, reason: "CrashLoop" as const } };
+    expect(Managed.unavailable([other, stopped, failed("c")], entry, undefined)).toBeUndefined();
   });
 });
 

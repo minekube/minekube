@@ -446,10 +446,12 @@ describe("managed instances", () => {
       const full = yield* route(`spare.${alpha}.localhost`);
       const fullWake = yield* route(`spare.${alpha}.localhost`, true);
       expect([full.sleeping, full.starting, fullWake.sleeping, fullWake.starting]).toEqual([undefined, undefined, undefined, undefined]);
+      // And it says why, for the relay to tell the player.
+      expect([full.unavailable, fullWake.unavailable]).toEqual(["OverQuota", "OverQuota"]);
       const asked = yield* route(`manual.${alpha}.localhost`, true);
       expect([asked.starting, asked.sleeping]).toEqual([undefined, undefined]);
       const unknown = yield* route(`nothing.${alpha}.localhost`, true);
-      expect([unknown.instances, unknown.starting, unknown.sleeping]).toEqual([[], undefined, undefined]);
+      expect([unknown.instances, unknown.starting, unknown.sleeping, unknown.unavailable]).toEqual([[], undefined, undefined, undefined]);
     })), 120_000);
 
   test("a host enrolls an instance with a token one key joins by, which hears its labels, then Self, then its bundles, and a get waiting on it answers once it is Ready", () =>

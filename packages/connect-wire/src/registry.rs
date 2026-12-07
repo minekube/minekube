@@ -4,7 +4,7 @@
 
 // A bundle's platform version is a plain string here: it only decides a warning (`other_version` in the connector),
 // so a version a later API allows must never make the whole bundle list unreadable.
-typify::import_types!(schema = "registry.schema.json", derives = [PartialEq], replace = { PlatformVersion = String });
+typify::import_types!(schema = "registry.schema.json", derives = [PartialEq], replace = { PlatformVersion = String, Unavailable = String });
 
 #[cfg(test)]
 mod tests {

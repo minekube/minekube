@@ -69,7 +69,7 @@ const reconcileServer = (network: string, instance: Host.Wanted, enroll: Host.En
   });
 ```
 
-Fail with `HostError` when you cannot do it now. `Host.run` logs the reason and tries again. When the instance cannot run on your host at all, observe it `Failed` with a reason instead, such as `Unsupported` or `Unschedulable`.
+Fail with `HostError` when you cannot do it now. `Host.run` logs the reason and tries again. When the instance cannot run on your host at all, observe it `Failed` with a reason instead, such as `Unsupported`, `Unschedulable`, or `EulaNotAccepted` for a Paper server whose EULA you have not accepted.
 
 ## Let the server's key join
 
