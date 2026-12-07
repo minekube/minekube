@@ -19,8 +19,15 @@ interface Platform<H : Host> {
     /** The host object a bundle with [id] sees as `__minekubeHost`. */
     fun host(id: String): H
 
-    /** Tells developers about installs, reloads, and failures. */
-    fun notify(message: String, failure: Boolean)
+    /** Writes a notice to the platform's log, where developers read every one in full. */
+    fun log(message: String, failure: Boolean)
+
+    /**
+     * Shows [notice] in game ([Notices]) to the players who see notices: on a development instance ([Development])
+     * every player, elsewhere those allowed `minekube.dev`. Called from any thread; sends on the one players are
+     * sent to on the platform.
+     */
+    fun show(notice: InGame) {}
 
     /** True on the one thread bundles run on, the platform's main thread. */
     fun isBundleThread(): Boolean
@@ -56,6 +63,8 @@ class Bundles<H : Host>(
     private val platform: Platform<H>,
     val directory: Path,
     private val evaluationLimit: Duration = Duration.ofSeconds(60),
+    /** What players see in game of swaps and failures. */
+    private val notices: Notices = Notices(platform),
 ) : AutoCloseable {
     val engine: Engine = Engine.newBuilder("js").build()
     private val callbacks = Callbacks(platform.bundleClassLoader)
@@ -78,6 +87,7 @@ class Bundles<H : Host>(
     }
 
     fun sync() {
+        notices.tick()
         stopOverdue()
         val files = Files.list(directory).use { stream ->
             stream.filter { it.extension == "js" }.toList().associateBy { it.nameWithoutExtension }
@@ -86,7 +96,8 @@ class Bundles<H : Host>(
         for (id in bundles.keys - files.keys) {
             bundles.remove(id)?.stop()
             Instance.running(id, null)
-            platform.notify("Uninstalled $id", false)
+            platform.log("Uninstalled $id", false)
+            notices.swapped(id, "uninstalled")
         }
         for ((id, file) in files) {
             val modified = Files.getLastModifiedTime(file)
@@ -102,7 +113,7 @@ class Bundles<H : Host>(
             }
             if (loading[id] == revision) continue
             // Marked as loading only once its context exists: a sync that fails to make one tries again next time.
-            val next = Bundle(platform, engine, callbacks, id, source, modified)
+            val next = Bundle(platform, engine, callbacks, notices, id, source, modified)
             loading[id] = revision
             val digest = digestOf(source)
             loader.execute {
@@ -116,7 +127,8 @@ class Bundles<H : Host>(
                     failure
                 }
                 evaluating = null
-                if (!evaluation.finish()) failure = failure ?: IllegalStateException("its evaluation took longer than ${evaluationLimit.seconds} s")
+                // Cancelled: whatever it threw, the reason is the time it took.
+                if (!evaluation.finish()) failure = IllegalStateException("its evaluation took longer than ${evaluationLimit.seconds} s")
                 platform.runOnBundleThread { install(id, next, digest, failure) }
             }
         }
@@ -131,7 +143,7 @@ class Bundles<H : Host>(
     private fun stopOverdue() {
         val evaluation = evaluating ?: return
         if (System.nanoTime() - evaluation.since < evaluationLimit.toNanos() || !evaluation.cancel()) return
-        platform.notify("${evaluation.bundle.id}: evaluating revision ${evaluation.bundle.revision} took longer than ${evaluationLimit.seconds} s, stopped", true)
+        platform.log("${evaluation.bundle.id}: evaluating revision ${evaluation.bundle.revision} took longer than ${evaluationLimit.seconds} s, stopped", true)
         Thread(evaluation.bundle::cancel, "minekube-bundle-cancel").apply { isDaemon = true }.start()
     }
 
@@ -151,7 +163,8 @@ class Bundles<H : Host>(
             next.stop()
             bundles[id] = current ?: next
             current?.modified = next.modified
-            platform.notify("$id: bundle rejected, keeping the previous revision. ${failure.message}", true)
+            platform.log("$id: bundle rejected, keeping the previous revision. ${failure.message}", true)
+            notices.failed(id, "$id failed to load: ${reason(failure)}")
             return
         }
         val state = current?.stop()
@@ -159,10 +172,12 @@ class Bundles<H : Host>(
         try {
             next.start(state)
             Instance.running(id, digest)
-            platform.notify("${if (current == null) "Installed" else "Reloaded"} $id (${next.revision})", false)
+            platform.log("${if (current == null) "Installed" else "Reloaded"} $id (${next.revision})", false)
+            notices.swapped(id, if (current == null) "installed" else "reloaded", next.revision)
         } catch (failure: Exception) {
             Instance.running(id, null)
-            platform.notify("$id: start failed. ${failure.message}", true)
+            platform.log("$id: start failed. ${failure.message}", true)
+            notices.failed(id, "$id failed to start: ${reason(failure)}")
         }
     }
 
@@ -196,6 +211,9 @@ private class Evaluation<H : Host>(val bundle: Bundle<H>, val since: Long) {
         return true
     }
 }
+
+/** What a failure says, for a player: its message, else what it is. */
+internal fun reason(failure: Throwable): String = failure.message?.takeIf(String::isNotBlank) ?: failure.javaClass.simpleName
 
 /** The SHA-256 of a bundle's bytes, hex: its digest, as the API addresses it and the connector reports it. */
 private fun digestOf(source: ByteArray): String = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(source))

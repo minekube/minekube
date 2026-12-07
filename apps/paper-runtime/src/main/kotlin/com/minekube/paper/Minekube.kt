@@ -1,10 +1,15 @@
 package com.minekube.paper
 
 import com.minekube.runtime.Bundles
+import com.minekube.runtime.Development
+import com.minekube.runtime.InGame
 import com.minekube.runtime.Platform
 import com.minekube.typegen.PlatformTypes
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.format.NamedTextColor
+import org.bukkit.event.EventPriority
+import org.bukkit.event.Listener
+import org.bukkit.event.player.PlayerJoinEvent
 import org.bukkit.plugin.java.JavaPlugin
 import org.bukkit.scheduler.BukkitTask
 import java.time.Duration
@@ -57,6 +62,7 @@ class Minekube : JavaPlugin(), Platform<PaperHost> {
 
     override fun onEnable() {
         writeTypes()
+        development()
         // The main thread syncs from now on: once the early syncs are done, never at the same time as one.
         early?.let {
             it.shutdown()
@@ -103,6 +109,23 @@ class Minekube : JavaPlugin(), Platform<PaperHost> {
             }
             connector.listening()
         }, 0L, 1L)
+    }
+
+    /**
+     * On a development instance ([Development]), says so, and makes the players its host names operators as they join:
+     * the developer's own account, so they see the notices, run the game's admin commands and need no `op` first.
+     */
+    private fun development() {
+        val development = Development.current
+        development.describe()?.let(logger::info)
+        if (development.operators.isEmpty()) return
+        server.pluginManager.registerEvent(PlayerJoinEvent::class.java, object : Listener {}, EventPriority.LOWEST, { _, event ->
+            val player = (event as PlayerJoinEvent).player
+            if (player.uniqueId in development.operators && !player.isOp) {
+                player.isOp = true
+                logger.info("Made ${player.name} an operator: MINEKUBE_DEV_OPS names them")
+            }
+        }, this)
     }
 
     /**
@@ -158,11 +181,24 @@ class Minekube : JavaPlugin(), Platform<PaperHost> {
         if (isEnabled) server.scheduler.runTask(this, Runnable(task))
     }
 
-    override fun notify(message: String, failure: Boolean) {
-        logger.info(message)
-        val text = Component.text("[games] ", NamedTextColor.DARK_AQUA)
-            .append(Component.text(message, if (failure) NamedTextColor.RED else NamedTextColor.GREEN))
-        server.onlinePlayers.filter { it.hasPermission("minekube.dev") }.forEach { it.sendMessage(text) }
+    override fun log(message: String, failure: Boolean) {
+        if (failure) logger.warning(message) else logger.info(message)
+    }
+
+    /** On the server thread, where players are; before the server ticks nobody is on, so nobody misses one. */
+    override fun show(notice: InGame) {
+        if (!server.isPrimaryThread) {
+            if (isEnabled) server.scheduler.runTask(this, Runnable { show(notice) })
+            return
+        }
+        val everyone = Development.current.enabled
+        for (player in server.onlinePlayers) {
+            if (!everyone && !player.hasPermission("minekube.dev")) continue
+            when (notice) {
+                is InGame.ActionBar -> player.sendActionBar(Component.text(notice.text, NamedTextColor.GREEN))
+                is InGame.Chat -> player.sendMessage(Component.text(notice.text, NamedTextColor.RED))
+            }
+        }
     }
 }
 

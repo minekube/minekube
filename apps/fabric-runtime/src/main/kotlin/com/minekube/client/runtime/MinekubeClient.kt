@@ -50,7 +50,7 @@ class MinekubeClient : ClientModInitializer, Platform<ClientHost> {
 
     override fun runOnBundleThread(task: () -> Unit) = Minecraft.getInstance().execute(task)
 
-    override fun notify(message: String, failure: Boolean) {
+    override fun log(message: String, failure: Boolean) {
         if (failure) logger.warning(message) else logger.info(message)
     }
 }

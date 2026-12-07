@@ -13,6 +13,7 @@ internal class Bundle<H : Host>(
     private val platform: Platform<H>,
     engine: Engine,
     private val callbacks: Callbacks,
+    private val notices: Notices,
     val id: String,
     private val source: ByteArray,
     var modified: FileTime,
@@ -26,7 +27,10 @@ internal class Bundle<H : Host>(
         .allowHostClassLookup { true }
         .hostClassLoader(platform.bundleClassLoader)
         .build()
-    private val host = platform.host(id).also { callbacks.register(context, it) }
+    private val host = platform.host(id).also {
+        it.notices = notices
+        callbacks.register(context, it)
+    }
     private var exported: Value? = null
     private var started = false
     /** Evaluates the bundle without starting it, so a broken build never replaces a running one. */
@@ -60,7 +64,8 @@ internal class Bundle<H : Host>(
             try {
                 checkNotNull(exported).invokeMember("stop").takeIf(Value::isString)?.asString()
             } catch (failure: Exception) {
-                platform.notify("$id: stop failed. ${failure.message}", true)
+                platform.log("$id: stop failed. ${failure.message}", true)
+                notices.failed(id, "$id failed to stop: ${reason(failure)}")
                 null
             }
         } else null

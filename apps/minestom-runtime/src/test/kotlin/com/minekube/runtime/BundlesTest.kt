@@ -44,6 +44,21 @@ class BundlesTest {
     }
 
     @Test
+    fun `players see a rejected revision as a chat line and the fix as a recovery`() {
+        val file = directory.resolve("game.js")
+        Files.writeString(file, "throw new Error('broken at the top');")
+        platform.onThread { bundles.sync() }
+        eventually { platform.shown.isNotEmpty() }
+        Files.writeString(file, "globalThis.minekubeBundle = { start() {}, stop() {} };")
+        Files.setLastModifiedTime(file, java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() + 2_000))
+        platform.onThread { bundles.sync() }
+        eventually { platform.shown.size == 2 }
+        val revision = platform.notified.last().substringAfter("(").substringBefore(")")
+        assertTrue(platform.shown[0] is InGame.Chat && platform.shown[0].text.startsWith("✘ game failed to load: Error: broken at the top ("), "${platform.shown}")
+        assertEquals(InGame.ActionBar("✔ game recovered · $revision"), platform.shown[1])
+    }
+
+    @Test
     fun `a bundle whose context cannot be made is tried again at the next sync`() {
         platform.hostFails = true
         Files.writeString(directory.resolve("game.js"), "globalThis.minekubeBundle = { start() {}, stop() {} };")
@@ -124,8 +139,14 @@ class BundlesTest {
             check(!hostFails) { "no host for $id" }
             return TestHost(id, this)
         }
-        override fun notify(message: String, failure: Boolean) {
+        override fun log(message: String, failure: Boolean) {
             messages += message
+        }
+        private val showing: MutableList<InGame> = Collections.synchronizedList(mutableListOf())
+        /** What players saw so far, a copy. */
+        val shown: List<InGame> get() = synchronized(showing) { showing.toList() }
+        override fun show(notice: InGame) {
+            showing += notice
         }
         override fun isBundleThread() = ::thread.isInitialized && Thread.currentThread() === thread
         override fun runOnBundleThread(task: () -> Unit) = executor.execute(task)

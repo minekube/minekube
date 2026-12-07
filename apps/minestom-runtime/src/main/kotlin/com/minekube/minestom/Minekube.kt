@@ -2,6 +2,8 @@ package com.minekube.minestom
 
 import com.minekube.minestom.connector.MinestomConnector
 import com.minekube.runtime.Bundles
+import com.minekube.runtime.Development
+import com.minekube.runtime.InGame
 import com.minekube.runtime.Platform
 import com.minekube.typegen.PlatformTypes
 import net.kyori.adventure.text.Component
@@ -12,6 +14,7 @@ import net.minestom.server.MinecraftServer
 import net.minestom.server.event.Event
 import net.minestom.server.event.EventNode
 import net.minestom.server.event.player.AsyncPlayerConfigurationEvent
+import net.minestom.server.event.player.PlayerSpawnEvent
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
@@ -52,6 +55,7 @@ class Minekube private constructor(internal val dataDirectory: Path) : Platform<
     init {
         writeTypes()
         MinecraftServer.getGlobalEventHandler().addChild(unplaced())
+        development()
         executor.scheduleWithFixedDelay(seen {
             try {
                 bundles.sync()
@@ -74,6 +78,23 @@ class Minekube private constructor(internal val dataDirectory: Path) : Platform<
                 "AsyncPlayerConfigurationEvent. A Minestom game creates its own Instance and puts players in it; disconnecting them.",
         )
         event.player.kick(Component.text("This server has no world for you: no game on it gave you one to join."))
+    }
+
+    /**
+     * On a development instance ([Development]), says so, and gives the players its host names an operator's permission
+     * level (4) as they first spawn: the developer's own account. Minestom's operators are what a game makes of that level.
+     */
+    private fun development() {
+        val development = Development.current
+        development.describe()?.let(logger::info)
+        if (development.operators.isEmpty()) return
+        MinecraftServer.getGlobalEventHandler().addChild(EventNode.all("minekube:development").addListener(PlayerSpawnEvent::class.java) { event ->
+            val player = event.player
+            if (event.isFirstSpawn && player.uuid in development.operators && player.permissionLevel < 4) {
+                player.permissionLevel = 4
+                logger.info("Gave ${player.username} permission level 4: MINEKUBE_DEV_OPS names them")
+            }
+        })
     }
 
     /**
@@ -130,12 +151,21 @@ class Minekube private constructor(internal val dataDirectory: Path) : Platform<
 
     override fun host(id: String) = MinestomHost(this, id)
 
-    override fun notify(message: String, failure: Boolean) {
+    override fun log(message: String, failure: Boolean) {
         if (failure) logger.warning(message) else logger.info(message)
-        val text = Component.text("[games] ", NamedTextColor.DARK_AQUA)
-            .append(Component.text(message, if (failure) NamedTextColor.RED else NamedTextColor.GREEN))
+    }
+
+    /** From the runtime's thread, as Minestom lets any thread send to a player. */
+    override fun show(notice: InGame) {
+        val everyone = Development.current.enabled
         // Minestom's operators: the permission level a game gives a player, 2 and up as vanilla's.
-        MinecraftServer.getConnectionManager().onlinePlayers.filter { it.permissionLevel >= 2 }.forEach { it.sendMessage(text) }
+        for (player in MinecraftServer.getConnectionManager().onlinePlayers) {
+            if (!everyone && player.permissionLevel < 2) continue
+            when (notice) {
+                is InGame.ActionBar -> player.sendActionBar(Component.text(notice.text, NamedTextColor.GREEN))
+                is InGame.Chat -> player.sendMessage(Component.text(notice.text, NamedTextColor.RED))
+            }
+        }
     }
 
     /** Stops every bundle on the bundle thread, from any thread: a game may stop the server from its own command. */

@@ -35,12 +35,16 @@ abstract class Host(val id: String, private val platform: Platform<*>, private v
     private val owned = LinkedHashSet<Subscription>()
     private val timings = HashMap<String, Timing>()
     private val created = System.nanoTime()
-    private var lastError = 0L
+    /** What players see in game of this bundle's failures; set by the bundle that made this host. */
+    internal var notices: Notices? = null
 
     fun log(message: String) = logger.info("[$id] $message")
 
-    /** Shows a bundle failure to developers. */
-    fun report(message: String) = platform.notify("$id: $message", true)
+    /** Shows a bundle failure to developers: all of it in the log, its first line in game. */
+    fun report(message: String) {
+        platform.log("$id: $message", true)
+        notices?.failed(id, "$id: $message")
+    }
 
     /**
      * A short-lived JWT for [audience], signed by the connector with this instance's key and issued by its
@@ -180,12 +184,10 @@ abstract class Host(val id: String, private val platform: Platform<*>, private v
 
     protected fun warn(message: String) = logger.warning("[$id] $message")
 
+    /** Every failure in the log; in game, [Notices] keeps repeats from spamming chat. */
     private fun reportError(label: String, failure: Exception) {
         logger.warning("[$id] $label failed: ${failure.message}")
-        val now = System.currentTimeMillis()
-        if (now - lastError < 5_000) return
-        lastError = now
-        platform.notify("$id: $label failed. ${failure.message}", true)
+        notices?.failed(id, "$id: $label failed: ${reason(failure)}")
     }
 
     /** Called after everything the bundle owned is released, when the bundle stops. */

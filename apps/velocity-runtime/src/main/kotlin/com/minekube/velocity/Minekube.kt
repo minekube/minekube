@@ -1,6 +1,8 @@
 package com.minekube.velocity
 
 import com.minekube.runtime.Bundles
+import com.minekube.runtime.Development
+import com.minekube.runtime.InGame
 import com.minekube.runtime.Platform
 import com.minekube.typegen.PlatformTypes
 import com.velocitypowered.api.permission.Tristate
@@ -37,6 +39,7 @@ class Minekube(internal val plugin: Any, internal val proxy: ProxyServer, intern
 
     init {
         writeTypes()
+        Development.current.describe()?.let(logger::info)
         executor.scheduleWithFixedDelay({
             try {
                 bundles.sync()
@@ -76,12 +79,21 @@ class Minekube(internal val plugin: Any, internal val proxy: ProxyServer, intern
 
     override fun host(id: String) = VelocityHost(this, id)
 
-    override fun notify(message: String, failure: Boolean) {
+    override fun log(message: String, failure: Boolean) {
         if (failure) logger.warning(message) else logger.info(message)
-        val text = Component.text("[proxy] ", NamedTextColor.DARK_AQUA)
-            .append(Component.text(message, if (failure) NamedTextColor.RED else NamedTextColor.GREEN))
+    }
+
+    /** From the runtime's thread, as Velocity lets any thread send to a player. */
+    override fun show(notice: InGame) {
+        val everyone = Development.current.enabled
         // Velocity has no operators: without a permissions plugin that denies it, every player is a developer here.
-        proxy.allPlayers.filter { it.getPermissionValue("minekube.dev") != Tristate.FALSE }.forEach { it.sendMessage(text) }
+        for (player in proxy.allPlayers) {
+            if (!everyone && player.getPermissionValue("minekube.dev") == Tristate.FALSE) continue
+            when (notice) {
+                is InGame.ActionBar -> player.sendActionBar(Component.text(notice.text, NamedTextColor.GREEN))
+                is InGame.Chat -> player.sendMessage(Component.text(notice.text, NamedTextColor.RED))
+            }
+        }
     }
 
     override fun close() {

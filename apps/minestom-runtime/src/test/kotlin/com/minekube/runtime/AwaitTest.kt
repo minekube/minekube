@@ -84,7 +84,7 @@ class AwaitTest {
 
         override val bundleClassLoader: ClassLoader get() = javaClass.classLoader
         override fun host(id: String) = error("not used")
-        override fun notify(message: String, failure: Boolean) {}
+        override fun log(message: String, failure: Boolean) {}
         override fun isBundleThread() = ::thread.isInitialized && Thread.currentThread() === thread
         override fun waitsFor(type: Class<*>) = true
 
