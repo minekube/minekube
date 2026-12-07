@@ -46,11 +46,11 @@ No Minecraft launcher? Run `mk daemon` in a terminal and `mk client --show-windo
 
 `mk dev` may print a second address, the local relay's (`localhost`, Minecraft's default port 25565). That is the local dev network, where the project's fixed instance `main` runs as it will in production: a login wakes it, and each save is deployed to it. Use the dev server to iterate, and the relay to see the game as players will.
 
-To see the runtime's messages in chat, prefixed `[games]`, make yourself an operator: run `mk server exec op <your name>` from any terminal.
+Each save shows in the action bar, `✔ <game> reloaded · <revision>`, and a game that fails to load is one red line in chat; the terminal has the whole error. Everyone on the dev server sees these: see [What players see](/games/local-development/live-swap#what-players-see).
 
 ## Change it while you play
 
-Open `src/game.ts`, change `NamedTextColor.GOLD` to `NamedTextColor.AQUA` and save. Within a tick or two the chat says `Reloaded my-game` with the new revision, and your next score shows in aqua. You never left the server.
+Open `src/game.ts`, change `NamedTextColor.GOLD` to `NamedTextColor.AQUA` and save. Within a tick or two the action bar says `✔ my-game reloaded` with the new revision, and your next score shows in aqua. You never left the server.
 
 <SwapScene size="short" />
 

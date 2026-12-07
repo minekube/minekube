@@ -179,6 +179,7 @@ Each command is a call to the Minekube API, the same on your machine as on Minek
 | `MINEKUBE_API_TOKEN` | A token of the API's issuer, to act as its admin instead of as your account from `mk login`. |
 | `MINEKUBE_HOME` | Where `mk` keeps the dev servers, Java, your session and its downloads. Default `~/.minekube`. |
 | `MINEKUBE_DEV_SLOT` | 0 to 99: moves every dev port by N×100, for a second dev setup on the same machine. |
+| `MINEKUBE_DEV` | `0`: `mk server` and `mk dev` run their servers as production does, so only players with `minekube.dev` see the runtime's notices. The runtime reads `MINEKUBE_DEV=1`, which they set otherwise, as a development instance ([what players see](/games/local-development/live-swap#what-players-see)). |
 
 ## Related
 

@@ -16,7 +16,8 @@
 - Stopping `mk dev` leaves the game installed. Reinstalling replaces it.
 - A bundle is installed under its name in `vite.config.ts` (`mk init` takes it from the project folder). That name is the `<id>` in the runtime messages below.
 - A mistake in `vite.config.ts` stops `mk dev` and `mk build` with one line per wrong field, such as `targets.prod.selector: Missing key`.
-- Join with a Minecraft client of the server's version at `localhost:25569`, or run `mk client`. Operators see the runtime's messages in chat, prefixed `[games]`.
+- Join with a Minecraft client of the server's version at `localhost:25569`, or run `mk client`.
+- What players see of the runtime, on the dev server, the dev network and the instances `mk dev` runs (development instances, `MINEKUBE_DEV=1`, which `mk server` and `mk dev` set): every player sees each swap in the action bar for about 3 s, `✔ <id> reloaded · <revision>` (`recovered` after a failure), and each failure as one red chat line with its first line, `✘ <id> failed to load: <error> (details in the terminal)`; the same failure repeated is shown once, then counted. The account `mk login` is logged in as (at the project's API) becomes an operator as it joins. On deployed and production servers only players with `minekube.dev` (operators) see them. `MINEKUBE_DEV=0 mk server` shows the dev server as production does. The full message is always in the server log.
 - With fixed `instances` in `vite.config.ts`, `mk dev` also runs them in the local dev network, as production does, and prints the relay's address to join them. The dev server is where you iterate; the instances are how players will reach the game.
 - Spawn protection is off, on the dev server and on every managed instance alike: which blocks players may change is the game's to say (cancel the event).
 - The server log is the `mk server` terminal, or `logs/latest.log` in the server directory (where the server `mk dev` started writes it).

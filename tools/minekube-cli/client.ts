@@ -6,6 +6,7 @@ import { HttpApiClient } from "effect/http-api";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { defaults, devDirectoriesIn } from "@minekube/vite/DevSlot";
 import { Api, type ClientEvent } from "./api.ts";
+import { offlineUuid } from "./development.ts";
 import { defaultServer } from "./dev.ts";
 import { rcon } from "./rcon.ts";
 import { rconOf, readProperties } from "./server.ts";
@@ -91,15 +92,6 @@ const mavenPath = (name: string) => {
 const libraryKey = (name: string) => {
   const [group, artifact, , classifier] = String.split(name, ":");
   return `${group}:${artifact}${hasClassifier(classifier) ? `:${classifier}` : ""}`;
-};
-
-/** The UUID offline-mode servers give a name, so the client and server agree on the player. */
-const offlineUuid = (name: string) => {
-  const hash = new Bun.CryptoHasher("md5").update(`OfflinePlayer:${name}`).digest();
-  hash[6] = (hash[6] & 0x0f) | 0x30;
-  hash[8] = (hash[8] & 0x3f) | 0x80;
-  const hex = hash.toString("hex");
-  return `${String.slice(hex, 0, 8)}-${String.slice(hex, 8, 12)}-${String.slice(hex, 12, 16)}-${String.slice(hex, 16, 20)}-${String.slice(hex, 20)}`;
 };
 
 // A client for automated play: no sound, no onboarding, no pause when the window is in the background.

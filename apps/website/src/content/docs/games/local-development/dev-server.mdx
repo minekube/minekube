@@ -76,7 +76,7 @@ Start `mk server` in the project folder, and it runs the version the project nam
 
 ## Read what the runtime says
 
-The runtime reports in the `mk server` terminal and in `logs/latest.log` in the server directory. To also see its messages in chat, prefixed `[games]`, make yourself an operator: type `op <your name>` in the `mk server` terminal, or run `mk server exec op <your name>`. `mk client` makes its player an operator itself.
+The runtime reports in the `mk server` terminal and in `logs/latest.log` in the server directory. In game, every player on the dev server sees each swap in the action bar and each failure as one line in chat ([what players see](/games/local-development/live-swap#what-players-see)). The account you logged in with (`mk login`) becomes an operator when it joins; anyone else, type `op <name>` in the `mk server` terminal, or run `mk server exec op <name>`. `mk client` makes its player an operator itself.
 
 The [runtime messages reference](/games/reference/runtime-messages) lists every message and what to do about it. The [devtools](/games/testing/devtools) show the game's own messages, Commands and Models.
 

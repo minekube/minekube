@@ -22,7 +22,24 @@ A revision is named by the hash of the bundle's content: `Reloaded my-game (5d2e
 
 ## A broken bundle never replaces a working one
 
-The runtime evaluates the new bundle in a fresh context, on a thread of its own, before it touches the running one; only starting it and the swap run on the server thread, so the server keeps ticking while a bundle loads. [Performance](/fundamentals/performance#live-swap) has the measured stall. If evaluation fails, the old revision keeps running and the server says so: `my-game: bundle rejected, keeping the previous revision.` A typo while you play costs you a message in chat, not the game.
+The runtime evaluates the new bundle in a fresh context, on a thread of its own, before it touches the running one; only starting it and the swap run on the server thread, so the server keeps ticking while a bundle loads. [Performance](/fundamentals/performance#live-swap) has the measured stall. If evaluation fails, the old revision keeps running and the server says so: `my-game: bundle rejected, keeping the previous revision.` A typo while you play costs you a line in chat, not the game.
+
+## What players see
+
+The runtime tells players about swaps without taking chat from the game:
+
+- **A swap** shows in the action bar, above the hotbar, for about three seconds: `✔ my-game reloaded · 5d2e7b18`. The first swap that works after a failure says `recovered` instead.
+- **A failure** is one red line in chat with the first line of the error: `✘ my-game failed to load: TypeError: x is undefined (details in the terminal)`. The whole error is in the server log. The same failure again within 10 seconds is not shown again; once it stops, one line says how often it came, and once a minute while it goes on. At most five failure lines show in 10 seconds, and one line counts the rest.
+- **The first install** on a fresh server reaches nobody, since nobody is on yet.
+
+Who sees them depends on the server:
+
+| Server | Who sees the notices |
+| --- | --- |
+| Development: the dev server (`mk server`), the dev network, and the instances `mk dev` runs in the local dev network | Every player. The account you logged in with (`mk login`, at the project's API) becomes an operator as it joins, so you need no `op` first. |
+| Everything else: deployed and production servers | Only players with the permission `minekube.dev`, which operators have. On Minestom, players a game gives permission level 2 or more. |
+
+The host decides, nothing is guessed: a server is a development instance when it runs with `MINEKUBE_DEV=1`, which `mk server` and `mk dev` set and hosts of deployed instances never do. `MINEKUBE_DEV_OPS` names its operators by UUID. To see your dev server as players in production will, run `MINEKUBE_DEV=0 mk server`.
 
 ## What survives a swap
 

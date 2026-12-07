@@ -41,6 +41,7 @@ export const OutputSetting = GlobalFlag.Setting("output")({
 export const environment: ReadonlyArray<readonly [variable: string, what: string]> = [
   ["MINEKUBE_HOME", "Where the CLI keeps the dev servers, Java, its sessions and downloads. Default `~/.minekube`."],
   ["MINEKUBE_DEV_SLOT", `Which dev setup on this machine this is, 0 to ${slots - 1}: slot N moves every port of the dev server, the dev network, the devtools, the daemon, the local API and relay by N×100, for a second setup next to the first. Its directories in the Minekube home end in \`-N\` (\`server-N\`, \`network-N\`, \`clients-N\`), and its API keeps its own state. Default 0.`],
+  ["MINEKUBE_DEV", "`0` runs the servers of `mk server` and `mk dev` as production runs them: only players with `minekube.dev` see the runtime's notices in game, and nobody becomes an operator. Unset, they are development instances (`MINEKUBE_DEV=1` for the runtime), where every player sees them and your account (`mk login`) becomes an operator."],
   ["MINEKUBE_API", `The Minekube API's URL, instead of \`--api\`; it goes before \`api\` in vite.config.ts. Default \`http://localhost:${defaults.api}\`, the local API.`],
   ["MINEKUBE_API_TOKEN", "A token of the API's issuer, to act as its admin instead of as your account (`mk login`). Unneeded at the local API, where `mk` is the admin."],
   ["MINEKUBE_DIST", "Where a release of the CLI downloads its runtimes, SDK packages, relay and local API bundle, instead of the release it came from. Files already in the cache need none."],

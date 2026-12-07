@@ -36,9 +36,12 @@ describe("the token an instance needs to start", () => {
 /** A java that says it started, and stops at SIGTERM, as a server does. */
 const fakeJava = `#!/bin/sh
 trap 'echo stopping; exit 0' TERM
-echo "started $*"
+echo "started MINEKUBE_DEV=$MINEKUBE_DEV MINEKUBE_DEV_OPS=$MINEKUBE_DEV_OPS $*"
 while :; do sleep 0.05; done
 `;
+
+/** The developer the host makes an operator of its servers. */
+const developer = "36532b5e-c442-4dbb-a24c-c7e55d0f979a";
 
 const spec: AssignedSpec = { platform: "paper", version: "26.3", resources: { memoryMiB: 512 }, volumes: { "/data": { name: "world", sizeMiB: 64 } } };
 
@@ -87,6 +90,7 @@ const fixture = Effect.gen(function* () {
       offlineMode: true,
       eula,
       versions: { paper: ["26.3"], minestom: [] },
+      environment: { MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: developer },
       serverCommand: () => Effect.succeed(["-jar", "paper.jar", "--nogui"]),
     });
     const seen: Array<Observed> = [];
@@ -128,6 +132,8 @@ describe("the process host", () => {
       yield* eventually("no Running", Effect.sync(() => Array.contains(states(), "Running")));
       // The server is up, as a real one is before it is stopped: its handler for SIGTERM is in place.
       yield* eventually("the server did not say it started", Effect.map(fs.readFileString(path.join(dir, "console.log")), String.includes("started")));
+      // In the environment its host chose for it.
+      yield* expectThat(Effect.map(fs.readFileString(path.join(dir, "console.log")), String.includes(`MINEKUBE_DEV=1 MINEKUBE_DEV_OPS=${developer} `)), true);
       expect(states()).toEqual(["Starting", "Running"]);
 
       yield* host.reconcile("dev", { ...running(1, false), desired: "Stopped" }, enroll);

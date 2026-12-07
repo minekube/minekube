@@ -34,7 +34,7 @@ a player between servers by their labels without dropping them.
 - Show, then say. The text before a scene sets the question; the scene answers
   it; the text after it names what changed.
 - Every line on screen is what the product prints, in the form it prints it:
-  `mk dev`'s install line, `[games] Reloaded my-game (<revision>)`, `bun test`'s
+  `mk dev`'s install line, the action bar's `✔ my-game reloaded · <revision>`, `bun test`'s
   report, `mk instances list`' columns, the lobby bundle's chat lines.
 - Honest about the edges: a new revision starts with a fresh Model, so the
   scores start over, and the scenes show it.
@@ -67,8 +67,8 @@ times.
 - Beats: Sam places blocks. You place one: the action bar says `Score: 4` in
   gold. Sam types `can my score be aqua?`. You answer `one sec`, switch to the
   editor, double-click `GOLD`, type `AQUA` and save. `mk dev` prints its
-  install line; one tick later the chat says `[games] Reloaded my-game
-  (5d2e7b18)`. Sam kept building through it. Sam places a block and sees his
+  install line; one tick later the action bar says `✔ my-game reloaded ·
+  5d2e7b18` for 3 s. Sam kept building through it. Sam places a block and sees his
   own score in aqua: `aqua. nice`. You place a block: `Score: 1`, in aqua. Sam:
   `wait, where did my 12 points go?`. The action bar on screen is always yours
   (the window's title says so); Sam's 12 is on his screen.

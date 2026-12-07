@@ -33,6 +33,7 @@ import * as Operator from "./operator.ts";
 import { download, jarName, resolve } from "./platforms.ts";
 import { irohRelayOf, slotRelay } from "./relay.ts";
 import { nativeAccess, prepareMinestom, runtimeData, setLine } from "./server.ts";
+import { developmentEnvironment, productionEnvironment } from "./development.ts";
 import { paperJars } from "./types.ts";
 
 /** What the process host needs to know besides what each instance's spec says. */
@@ -53,6 +54,11 @@ export interface ProcessHostOptions {
   readonly eula: boolean;
   /** The platform versions it serves. */
   readonly versions: { readonly paper: ReadonlyArray<string>; readonly minestom: ReadonlyArray<string> };
+  /**
+   * What its servers' environment says about them, as `mk dev` makes its instances development instances
+   * (`developmentEnvironment`); production's (`productionEnvironment`) otherwise.
+   */
+  readonly environment: Readonly<Record<string, string>>;
   /**
    * The arguments of `java` that run the server of `spec` in `data`, set up there: the Paper and Minestom servers of
    * `mk server` unless given.
@@ -339,7 +345,9 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
         const code = yield* Effect.scoped(Effect.gen(function* () {
           // In this host's process group, not its own: a terminal that closes (SIGHUP) stops the server too. A host
           // killed outright leaves it running; `server.pid` lets the next host stop it.
-          const handle = yield* spawner.spawn(ChildProcess.make(options.java, [instanceMarker(dir), ...args], { cwd: data, stdin: "ignore", detached: false, forceKillAfter: stopWithin }));
+          const handle = yield* spawner.spawn(ChildProcess.make(options.java, [instanceMarker(dir), ...args], {
+            cwd: data, stdin: "ignore", detached: false, forceKillAfter: stopWithin, env: options.environment, extendEnv: true,
+          }));
           yield* fs.writeFileString(pidFile, `${handle.pid}\n`);
           yield* Effect.addFinalizer(() => Effect.ignore(fs.remove(pidFile, { force: true })));
           // In the host's scope, not this one: the log keeps what the server says while it stops, until its output ends.
@@ -534,6 +542,8 @@ export interface ServeOptions {
   readonly java: Option.Option<string>;
   /** Versions it serves besides those PaperMC lists and this CLI pins, such as the project's. */
   readonly versions?: { readonly paper?: ReadonlyArray<string>; readonly minestom?: ReadonlyArray<string> };
+  /** Its servers' environment ([ProcessHostOptions.environment]); production's unless given. */
+  readonly environment?: Readonly<Record<string, string>>;
 }
 
 class NoRelay extends Schema.TaggedError<NoRelay, { readonly brand: unique symbol }>()("NoRelay", { api: Schema.String }) {
@@ -581,6 +591,7 @@ export const serve = Effect.fn("serve")(function* (options: ServeOptions) {
     offlineMode: options.offlineMode,
     eula: options.eula,
     versions,
+    environment: options.environment ?? productionEnvironment,
   });
   const fs = yield* FileSystem.FileSystem;
   yield* Console.log(`Running the managed instances of ${Array.join(options.networks, ", ")} at ${options.api} as processes, in ${directories.instances}`);
@@ -600,7 +611,13 @@ const devGrant = { maxRunning: 4, maxMemoryMiB: 8192, maxVolumeMiB: 20_480 };
  * is there, and the process host itself unless a host of that id is connected already (`mk daemon --host`), all until
  * the scope closes. Local works as remote: the grant, the ensure and the wake all go through the API. Answers the API.
  */
-export const devHost = Effect.fn("devHost")(function* (options: { readonly eula: boolean; readonly versions: ServeOptions["versions"]; readonly instances: ReadonlyArray<string> }) {
+export const devHost = Effect.fn("devHost")(function* (options: {
+  readonly eula: boolean;
+  readonly versions: ServeOptions["versions"];
+  readonly instances: ReadonlyArray<string>;
+  /** The API whose session names the developer, who becomes an operator of the instances (`developmentEnvironment`). */
+  readonly account: string;
+}) {
   const path = yield* Path.Path;
   const root = yield* home;
   const addresses = yield* devAddresses;
@@ -616,6 +633,8 @@ export const devHost = Effect.fn("devHost")(function* (options: { readonly eula:
   if (Option.isSome(ours) && ours.value.connected) {
     yield* Console.log(`A host runs ${devNetworkName}'s instances already (mk daemon --host); mk dev leaves them to it`);
   } else {
+    // Development instances, as the dev server is: every player sees the runtime's notices, the developer is an operator.
+    const environment = yield* developmentEnvironment(options.account, false);
     yield* serve({
       api,
       networks: [devNetworkName],
@@ -624,6 +643,7 @@ export const devHost = Effect.fn("devHost")(function* (options: { readonly eula:
       offlineMode: true,
       eula: options.eula,
       java: Option.none(),
+      environment,
       ...(options.versions === undefined ? {} : { versions: options.versions }),
     }).pipe(
       Effect.flatMap((host) => Effect.forkScoped(host.run.pipe(Effect.catch((error) => Console.error(`The process host stopped: ${error.message}`))))),

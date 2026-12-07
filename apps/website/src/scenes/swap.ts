@@ -1,10 +1,8 @@
 // The swap (SCRIPT.md, scene 1): what is said, typed and printed, apart from how it is drawn (SwapScene.astro) and
 // timed (swap-plan.ts). Every line the product prints is in the form it prints it.
 
-/** A chat line as Minecraft shows it: `<name> text` from a player, or a runtime message. */
-export type ChatLine =
-  | {readonly id: string; readonly from: string; readonly text: string}
-  | {readonly id: string; readonly games: string}
+/** A chat line as Minecraft shows it: `<name> text` from a player. */
+export type ChatLine = {readonly id: string; readonly from: string; readonly text: string}
 
 export const swap = {
   you: 'alex',
@@ -40,8 +38,10 @@ export const swap = {
   /** Your score in your action bar before the change (gold) and after it (aqua): a new revision starts from `init`.
    * Sam's own score, 12 before the change, is on his screen, not yours. */
   scores: {before: 4, after: 1},
-  /** Minecraft's own colours for NamedTextColor.GOLD and AQUA, and for the runtime's `[games]` prefix and message. */
-  colours: {GOLD: '#ffaa00', AQUA: '#55ffff', prefix: '#00aaaa', message: '#55ff55'},
+  /** Minecraft's own colours for NamedTextColor.GOLD and AQUA, and GREEN, the runtime's notice of a swap. */
+  colours: {GOLD: '#ffaa00', AQUA: '#55ffff', GREEN: '#55ff55'},
+  /** What the runtime shows every player of the dev server in the action bar when it swaps the game in. */
+  reloaded: '✔ my-game reloaded · 5d2e7b18',
   /** The flat world: a 9 by 9 floor, what Sam built before the scene, the blocks placed during it (by the moment
    * they land), and where the two of you stand. Coordinates are blocks: x to the right, y towards you, z up. */
   world: {
@@ -67,14 +67,13 @@ export const swap = {
   chat: {
     ask: {id: 'ask', from: 'sam', text: 'can my score be aqua?'},
     reply: {id: 'reply', from: 'alex', text: 'one sec'},
-    reloaded: {id: 'reloaded', games: 'Reloaded my-game (5d2e7b18)'},
     nice: {id: 'nice', from: 'sam', text: 'aqua. nice'},
     points: {id: 'points', from: 'sam', text: 'wait, where did my 12 points go?'},
   },
 } as const
 
 /** What the scene shows, in words: for screen readers, and for the page's Markdown twin. */
-export const swapLabel = `You (${swap.you}) and ${swap.friend} play on your dev server; the Minecraft window is yours. ${swap.friend} asks for an aqua score; you change NamedTextColor.GOLD to AQUA in src/game.ts and save. mk dev installs the new bundle, the chat says "[games] ${swap.chat.reloaded.games}", nobody is disconnected, and your next score shows in aqua, starting over at 1 because a new revision starts from init.`
+export const swapLabel = `You (${swap.you}) and ${swap.friend} play on your dev server; the Minecraft window is yours. ${swap.friend} asks for an aqua score; you change NamedTextColor.GOLD to AQUA in src/game.ts and save. mk dev installs the new bundle, the action bar says "${swap.reloaded}", nobody is disconnected, and your next score shows in aqua, starting over at 1 because a new revision starts from init.`
 
 /** The landing's cuts, which end on Sam's reply before anyone's score starts over. */
-export const swapCutLabel = `You (${swap.you}) and ${swap.friend} play on your dev server. ${swap.friend} asks for an aqua score; you change NamedTextColor.GOLD to AQUA in src/game.ts and save. mk dev installs the new bundle, the chat says "[games] ${swap.chat.reloaded.games}", nobody is disconnected, and ${swap.friend} places a block and says "${swap.chat.nice.text}".`
+export const swapCutLabel = `You (${swap.you}) and ${swap.friend} play on your dev server. ${swap.friend} asks for an aqua score; you change NamedTextColor.GOLD to AQUA in src/game.ts and save. mk dev installs the new bundle, the action bar says "${swap.reloaded}", nobody is disconnected, and ${swap.friend} places a block and says "${swap.chat.nice.text}".`

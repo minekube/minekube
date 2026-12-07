@@ -2,7 +2,7 @@ import { summary } from "@minekube/vite/Manifest";
 import { gamesFolder, install, minestomBundlesFolder, proxyBundlesFolder } from "@minekube/vite/Install";
 import { apiOf, type Config, deployable, devInstances } from "@minekube/vite/Config";
 import { type BundleSource, instanceLabel } from "@minekube/network/Registry";
-import { Array, Clock, Console, Effect, FileSystem, Option, Order, Path, Predicate, Record, Schema, Semaphore, String } from "effect";
+import { Array, Clock, Config as EffectConfig, Console, Effect, FileSystem, Option, Order, Path, Predicate, Record, Schema, Semaphore, String } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { devAddresses, devDirectoriesIn, devNetworkName, devSlot } from "@minekube/vite/DevSlot";
 import { devHost } from "./host.ts";
@@ -113,7 +113,10 @@ const ensureDevInstances = Effect.fn("ensureDevInstances")(function* (root: stri
     const accepted = eula;
     const versions = (platform: "paper" | "minestom") =>
       Array.filter([config[platform]?.version, ...Array.map(Record.values(fixed), (instance) => (instance.platform === platform ? instance.version : undefined))], Predicate.isNotUndefined);
-    const local = yield* devHost({ eula: accepted, versions: { paper: versions("paper"), minestom: versions("minestom") }, instances: Record.keys(fixed) }).pipe(
+    // The developer is who mk is logged in as at the project's API (MINEKUBE_API, else its api, else the local one).
+    const override = yield* EffectConfig.option(EffectConfig.String("MINEKUBE_API"));
+    const account = yield* apiOf(config, override);
+    const local = yield* devHost({ eula: accepted, versions: { paper: versions("paper"), minestom: versions("minestom") }, instances: Record.keys(fixed), account }).pipe(
       Effect.asSome,
       Effect.catch((error) => Effect.as(warn("the process host does not run the instances")(error), Option.none())),
     );

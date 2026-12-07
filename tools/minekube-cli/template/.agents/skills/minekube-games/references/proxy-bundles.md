@@ -11,7 +11,7 @@ A proxy bundle is the proxy's behavior: where players land, `/lobby`, what happe
 
 - It runs beside `mk server`, on its own ports. Check whether 25577 is listening before starting one.
 - Join at `localhost:25577` with a client of the servers' version. You land on `lobby`; Velocity's `/server arena` moves you.
-- Saving swaps the bundle within a fraction of a second while everyone stays connected. Players see `[proxy] Reloaded <id> (<revision>)` in chat; without a permissions plugin every player is a developer on the dev proxy. The messages are those of [the dev loop](dev-loop.md), from the proxy's log.
+- Saving swaps the bundle within a fraction of a second while everyone stays connected. Players see `✔ <id> reloaded · <revision>` in the action bar; the dev network is a development instance, so every player sees it. The messages are those of [the dev loop](dev-loop.md), from the proxy's log.
 - Recordings land in the proxy's `plugins/minekube/recordings/<bundle>/`. Copy one into `recordings/proxy/` to have `bun test` replay it.
 
 ## The proxy half

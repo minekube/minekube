@@ -95,11 +95,11 @@ const {chat} = swap
       <div class="sw-chat" data-hold data-tail>
         <p {...at(`${chat.ask.id}..`)}>&lt;{chat.ask.from}&gt; {chat.ask.text}</p>
         <p {...at('replied..')}>&lt;{chat.reply.from}&gt; {chat.reply.text}</p>
-        <p {...at(`${chat.reloaded.id}..`)}><span style={`color:${swap.colours.prefix}`}>[games] </span><span style={`color:${swap.colours.message}`}>{chat.reloaded.games}</span></p>
         <p {...at(`${chat.nice.id}..`)}>&lt;{chat.nice.from}&gt; {chat.nice.text}</p>
         <p {...at(`${chat.points.id}..`)}>&lt;{chat.points.from}&gt; {chat.points.text}</p>
       </div>
       <p class="sw-bar" data-fade {...at('score4..score4off')} style={`color:${swap.colours.GOLD}`}>Score: {swap.scores.before}</p>
+      <p class="sw-bar" data-fade {...at('reloaded..reloadedOff')} style={`color:${swap.colours.GREEN}`}>{swap.reloaded}</p>
       <p class="sw-bar" data-fade {...at('score1..')} style={`color:${swap.colours.AQUA}`}>Score: {swap.scores.after}</p>
       <div class="sw-hotbar">{Array.from({length: 9}, (_, i) => <span class:list={{'sw-slot-on': i === 0}}>{i === 0 && <i />}</span>)}</div>
       <p class="sw-input" {...at('chatOpen..replied')}><span data-typed="reply">{chat.reply.text}</span></p>

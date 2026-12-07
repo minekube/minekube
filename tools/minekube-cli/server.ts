@@ -13,6 +13,7 @@ import { home, javaExecutable, runtimeJar, versions } from "./installation.ts";
 import { minestomJars } from "./minestom.ts";
 import { download, type Pinned, resolve } from "./platforms.ts";
 import { devtools } from "./devtools.ts";
+import { developmentEnvironment } from "./development.ts";
 import * as Project from "./project.ts";
 import { admit, instanceId, localApi, managerClient, refused, spawnLogged } from "./minekube-api.ts";
 import { irohRelayOf, relayBinary, relayCommandLine } from "./relay.ts";
@@ -209,7 +210,11 @@ const selectorOf = (labels: Labels) => Array.join(Array.map(Record.toEntries(lab
 /** The connector calls its Rust library through FFM; without this, the JVM warns on the first call. */
 export const nativeAccess = "--enable-native-access=ALL-UNNAMED";
 
-const runNetwork = Effect.fn("runNetwork")(function* (javaFlag: Option.Option<string>, eula: boolean) {
+/**
+ * The dev network, its servers development instances (`developmentEnvironment`): the developer, who `mk` is logged in
+ * as at `account`, becomes an operator by the UUID their name gives, as Velocity runs in offline mode.
+ */
+const runNetwork = Effect.fn("runNetwork")(function* (javaFlag: Option.Option<string>, eula: boolean, account: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -258,6 +263,7 @@ const runNetwork = Effect.fn("runNetwork")(function* (javaFlag: Option.Option<st
   });
   for (const server of network.servers) yield* connect(path.join(root, server.name, "plugins/Minekube"), { labels: server.labels });
 
+  const environment = yield* developmentEnvironment(account, false);
   const paperRuntime = yield* runtimeJar("paper-runtime");
   const velocityRuntime = yield* runtimeJar("velocity-runtime");
   yield* fs.copyFile(velocityRuntime, path.join(proxy, "plugins/minekube-velocity-runtime.jar"));
@@ -272,7 +278,7 @@ const runNetwork = Effect.fn("runNetwork")(function* (javaFlag: Option.Option<st
     for (const plugin of plugins) yield* fs.copyFile(plugin, path.join(directory, "plugins", path.basename(plugin)));
     yield* Console.log(`Starting ${server.name} (Paper) in ${directory} on 127.0.0.1:${server.port}, RCON ${server.rconPort}; log in logs/latest.log`);
     yield* Effect.forkScoped(spawner.exitCode(ChildProcess.make(java, ["-Xms256M", "-Xmx512M", nativeAccess, "-jar", jar, "--nogui"], {
-      cwd: directory, stdin: "ignore", stdout: "ignore", stderr: "ignore",
+      cwd: directory, stdin: "ignore", stdout: "ignore", stderr: "ignore", env: environment, extendEnv: true,
     })).pipe(Effect.tap((code) => Console.error(`${server.name} exited with code ${code}`))));
   }
 
@@ -283,7 +289,7 @@ const runNetwork = Effect.fn("runNetwork")(function* (javaFlag: Option.Option<st
   yield* Console.log(`Starting Velocity in ${proxy} on 127.0.0.1:${network.proxy.bind}; join localhost:${network.proxy.port} (the relay)`);
   // The proxy owns the console; stopping it (`end`) stops the network.
   yield* spawner.exitCode(ChildProcess.make(java, ["-Xms128M", "-Xmx512M", nativeAccess, "-jar", velocityJar], {
-    cwd: proxy, stdin: "inherit", stdout: "inherit", stderr: "inherit",
+    cwd: proxy, stdin: "inherit", stdout: "inherit", stderr: "inherit", env: environment, extendEnv: true,
   }));
 });
 
@@ -476,18 +482,20 @@ const runServer = Effect.fn("runServer")(function* (
 ) {
     // Once on this machine: the flag, a remembered acceptance, or a person's yes.
     const accepted = yield* ensureEula(eula);
-    if (network) return yield* runNetwork(javaFlag, accepted);
+    // The API of a private instance: only the local one matters.
+    const local = Option.match(project, {
+      onNone: () => Option.match(apiFlag, { onNone: () => slotApi, onSome: Effect.succeed }),
+      onSome: apiOf(apiFlag),
+    }).pipe(Effect.flatMap(resolveApi));
+    if (network) return yield* Effect.flatMap(local, (account) => runNetwork(javaFlag, accepted, account));
     const path = yield* Path.Path;
     if (Option.isSome(project)) yield* supportedForDev(project.value);
     const join = Option.orElse(joinFlag, () => Option.flatMapNullishOr(project, (config) => config.dev?.join));
     // Public in a network at the API mk deploy would use (--api, MINEKUBE_API, the project's, this build's); private
-    // otherwise, where only the local one matters.
+    // otherwise.
     const api = Option.isSome(join)
       ? yield* commandApi(apiFlag, { project: Option.flatMapNullishOr(project, (config) => config.api), fallback: "build" })
-      : yield* Option.match(project, {
-        onNone: () => Option.match(apiFlag, { onNone: () => slotApi, onSome: Effect.succeed }),
-        onSome: apiOf(apiFlag),
-      }).pipe(Effect.flatMap(resolveApi));
+      : yield* local;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const platform = serverPlatform(platformFlag, project);
     const directory = server._tag === "Some" ? path.resolve(server.value) : yield* (platform === "minestom" ? defaultMinestom : defaultServer);
@@ -502,11 +510,12 @@ const runServer = Effect.fn("runServer")(function* (
       const runtime = yield* runtimeJar("minestom-runtime");
       const classPath = yield* prepareMinestom(directory, port, version, runtime);
       const address = yield* publish(directory, runtimeData.minestom, join, api, relay);
+      const environment = yield* developmentEnvironment(api, Option.isSome(join));
       yield* Effect.forkScoped(devtools(addresses.devtools, [{ label: "server", root: path.join(directory, runtimeData.minestom, "recordings") }], path.join(directory, "../clients")));
       yield* Console.log(`Starting Minestom ${version} in ${directory} on port ${port}${address === undefined ? "" : `; players join ${address}`}`);
       yield* Console.log(`Dev slot ${slot}: join localhost:${port} (or mk client); devtools http://127.0.0.1:${addresses.devtools}.${others}`);
       yield* spawner.exitCode(ChildProcess.make(java, ["-Xms256M", "-Xmx2G", nativeAccess, "-cp", Array.join(classPath, process.platform === "win32" ? ";" : ":"), "com.minekube.minestom.Launcher"], {
-        cwd: directory, stdin: "inherit", stdout: "inherit", stderr: "inherit",
+        cwd: directory, stdin: "inherit", stdout: "inherit", stderr: "inherit", env: environment, extendEnv: true,
       }));
       return;
     }
@@ -553,10 +562,12 @@ export const preparedPaper = Effect.fn("preparedPaper")(function* (options: {
       `Dev slot ${slot}: join localhost:${port} (or mk client); devtools http://127.0.0.1:${addresses.devtools}; server commands with mk server exec <command> (RCON ${addresses.server.rconPort}).${others}`,
     );
   } else yield* Console.log(`The dev server starts on localhost:${port}${joins}; its log: ${path.join(directory, "logs/latest.log")}`);
+  // A development instance, in online mode once public (publish): every player sees the notices, the developer is an operator.
+  const environment = yield* developmentEnvironment(options.api, Option.isSome(options.join));
   const io = options.console ? "inherit" : "ignore";
   return {
     run: spawner.exitCode(ChildProcess.make(options.java, ["-Xms512M", "-Xmx2G", nativeAccess, "-jar", jar, "--nogui"], {
-      cwd: directory, stdin: io, stdout: io, stderr: io,
+      cwd: directory, stdin: io, stdout: io, stderr: io, env: environment, extendEnv: true,
     })),
   };
 });
