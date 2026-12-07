@@ -147,7 +147,7 @@ const ask = Effect.fn("ask")(function* (options: ReadonlyArray<MenuChoice>) {
 /** The addresses to join, as lines. */
 const playLines = (state: State) => [
   ...Option.match(state.hub, { onNone: () => [], onSome: (hub) => [`Minekube's hub: ${hub}`] }),
-  ...Array.map(Option.getOrElse(state.networks, (): ReadonlyArray<string> => []), (network) => `${network}: ${addressOf({ network, domain: state.domain })}`),
+  ...Array.map(Option.getOrElse(state.networks, (): ReadonlyArray<string> => []), (network) => `${network}: ${addressOf({ network, domain: state.domain, api: state.api })}`),
   ...(state.localStack ? ["Your games on this machine: the address mk dev printed"] : ["Your games on this machine: run mk dev, then join the address it prints"]),
 ];
 
@@ -202,7 +202,7 @@ export const statusLines = (state: State): ReadonlyArray<string> => [
   ...Option.match(state.project, { onNone: () => [], onSome: ({ targets }) => [`Project here${targets.length > 0 ? `, deploys to ${Array.join(targets, ", ")}` : ", no target yet"}`] }),
   ...Option.match(state.networks, {
     onNone: () => [],
-    onSome: (networks) => [networks.length === 0 ? "No network yet" : `Networks: ${Array.join(Array.map(networks, (network) => addressOf({ network, domain: state.domain })), ", ")}`],
+    onSome: (networks) => [networks.length === 0 ? "No network yet" : `Networks: ${Array.join(Array.map(networks, (network) => addressOf({ network, domain: state.domain, api: state.api })), ", ")}`],
   }),
   state.localStack ? "The local Minekube API runs (mk dev)" : "Nothing runs on this machine",
 ];

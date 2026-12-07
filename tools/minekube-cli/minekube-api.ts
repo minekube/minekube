@@ -382,7 +382,7 @@ const createNetwork = Command.make("create", {
   Effect.gen(function* () {
     const created = yield* refused(Effect.flatMap(accountApi(api), (client) => client.account.create({ payload: { network: name } })));
     const domain = yield* networkDomain(api);
-    yield* Console.log(`${created.owner.name} owns ${created.network} now. Players join it at ${addressOf({ network: created.network, domain })}.`);
+    yield* Console.log(`${created.owner.name} owns ${created.network} now. Players join it at ${addressOf({ network: created.network, domain, api })}.`);
     // The API's words, as it gives them: free hosting, or why there is none.
     if (created.hosting !== undefined) yield* Console.log(created.hosting.reason);
     yield* printNext(afterNetworkCreate(created.network));

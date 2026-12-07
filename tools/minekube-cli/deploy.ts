@@ -411,7 +411,7 @@ export const deployCommand = Command.make("deploy", {
     }));
     yield* Console.log(`Deployed version ${short(version.id)} to ${where(target)}: ${uploaded}`);
     const domain = yield* networkDomain(at);
-    yield* Console.log(`Players join ${addressOf({ network: target.network, domain })}`);
+    yield* Console.log(`Players join ${addressOf({ network: target.network, domain, api: at })}`);
     yield* printNext(afterDeploy);
   })
 ).pipe(

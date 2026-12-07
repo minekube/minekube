@@ -7,7 +7,7 @@ import { Array, type Cause, Effect, Option, Queue, Terminal } from "effect";
 import { Prompt } from "effect/cli";
 import { BunServices } from "@effect/platform-bun";
 import { errorText } from "./help.ts";
-import { afterInit, afterNetworkCreate, nextLines, type State, statusSteps } from "./next.ts";
+import { addressOf, afterInit, afterNetworkCreate, nextLines, type State, statusSteps } from "./next.ts";
 import { defaultLocation, expand, folderKind, freeName, posixPaths, projectName, tilde, windowsPaths } from "./scaffold.ts";
 import { choices, menuTitles } from "./start.ts";
 
@@ -205,5 +205,14 @@ describe("the menu", () => {
 describe("errorText", () => {
   test("a wrong command with what was meant, on one line", () => {
     expect(errorText({ message: "Unknown subcommand \"lss\" for \"mk network\"\n\n  Did you mean this?\n    ls", suggestions: ["ls"] })).toBe("Unknown subcommand \"lss\" for \"mk network\". Did you mean ls?");
+  });
+});
+
+describe("addressOf", () => {
+  test("is <network>.<domain>, with the relay's port of the dev slot whose local API it is", () => {
+    expect(addressOf({ network: "play", domain: Option.some("g.minekube.net"), api: "https://api.minekube.com" })).toBe("play.g.minekube.net");
+    expect(addressOf({ network: "play", domain: Option.some("localhost"), api: "http://localhost:4776" })).toBe("play.localhost");
+    expect(addressOf({ network: "play", domain: Option.some("localhost"), api: "http://localhost:5176" })).toBe("play.localhost:25965");
+    expect(addressOf({ network: "play", domain: Option.none(), api: "http://localhost:5176" })).toBe("play");
   });
 });

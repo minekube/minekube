@@ -4,7 +4,7 @@
  * what `mk` cannot find out it leaves out.
  */
 import { Array, Console, Duration, Effect, Option, Record, Schema, String } from "effect";
-import { localApi } from "@minekube/vite/DevSlot";
+import { addressesOf, apiSlot, localApi } from "@minekube/vite/DevSlot";
 import { accountApi, client, readSessions } from "./account.ts";
 import { Output, spaces, styles, width } from "./output.ts";
 import * as Project from "./project.ts";
@@ -36,9 +36,24 @@ export interface State {
   readonly localStack: boolean;
 }
 
-/** Where players of `network` join. */
-export const addressOf = ({ network, domain }: { readonly network: string; readonly domain: Option.Option<string> }) =>
-  Option.match(domain, { onNone: () => network, onSome: (at) => `${network}.${at}` });
+/** The dev slot whose local API `api` is, on this machine. */
+const slotOf = (api: string): Option.Option<number> => {
+  const url = URL.parse(api);
+  return url === null || !Array.contains(["localhost", "127.0.0.1"], url.hostname) ? Option.none() : apiSlot(Number(url.port));
+};
+
+/**
+ * Where players of `network` at `api` join: `<network>.<domain>`, and at a dev slot's local API on the port of the
+ * slot's relay, which is 25565 only in slot 0.
+ */
+export const addressOf = ({ network, domain, api }: { readonly network: string; readonly domain: Option.Option<string>; readonly api: string }) =>
+  Option.match(domain, {
+    onNone: () => network,
+    onSome: (at) => {
+      const relay = at === "localhost" ? Option.map(slotOf(api), (slot) => addressesOf(slot).relay) : Option.none();
+      return Option.match(Option.filter(relay, (port) => port !== 25565), { onNone: () => `${network}.${at}`, onSome: (port) => `${network}.${at}:${port}` });
+    },
+  });
 
 /** Whether players reach networks under `domain` from elsewhere: not the local API's. */
 const public_ = (domain: Option.Option<string>) => Option.exists(domain, (at) => at !== "localhost" && !String.endsWith(".localhost")(at));
