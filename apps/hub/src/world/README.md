@@ -27,7 +27,7 @@ Four layers, kept apart as in `effect/ui/kit`:
    h.region.at(-21, 64, 16).turn(3).children(Wall(h, { length: 113, height: 6, bay: 8, ...Station.wall }))
    ```
 
-4. **Composition** (`src/Hall.ts`): the hub's hall, behaviours drawn in the station style, placed where HALL.md says.
+4. **Composition** (`src/Hall.ts`): the hub's hall, behaviours drawn in the station style, placed where HALL.md says. A place (`Place.ts`): blocks for what stands, the scene's displays for what moves or reads (the board's flaps, the wordmark, the clock's hands), in one view. The hub gives it the board's state and the time as props.
 
 ## Files
 
@@ -36,7 +36,8 @@ Four layers, kept apart as in `effect/ui/kit`:
 - `Material.ts`: what a shape is made of: a block, a weighted `mix` by deterministic noise, or a `gradient` along an axis.
 - `Raster.ts`, `Shapes.ts`: each shape rasterized into sparse 16³ sections; curves sampled four by four per block, so their edges become stairs and slabs.
 - `Host.ts`: the Effect UI host. A shape whose props changed is rasterized again alone; the sections it touches are composed again in document order and compared with the last commit; only changed cells go to the platform, once per flush. `fire` sends block events to the innermost element that handles them, `move` sends zone events. `Host.test.ts` tests it against a fake platform.
-- `minestom.ts`: the Minestom surface and `mount`. Chunks not loaded yet come from the instance's generator, filled from the composed sections; loaded chunks are patched in their palettes under the chunk's lock, light invalidated once per chunk, one multi-block packet per section. A ring of chunks is loaded around the world, as clients draw a chunk only with its eight neighbors.
+- `Composite.ts`, `Place.ts`: one host made of several, one per vocabulary: each sees only its own elements, under the nearest ancestor of its own, in document order, and commits at the end of the same flush. `Place.ts` is the world's and the scene's vocabularies together, with displays in the place's world unless they name another. `Composite.test.ts` tests the routing, moves and removals, and events on both.
+- `minestom.ts`: the Minestom surface and `mount`, which shows a place: the world surface and the scene's (`scene/minestom.ts`, `surface`) under one composite, inside Mount's view Effect. Chunks not loaded yet come from the instance's generator, filled from the composed sections; loaded chunks are patched in their palettes under the chunk's lock, light invalidated once per chunk, one multi-block packet per section. A ring of chunks is loaded around the world, as clients draw a chunk only with its eight neighbors.
 - `Nbt.ts`, `Structure.ts`: an NBT reader and writer in TypeScript; structures from vanilla `.nbt` and Sponge `.schem` (2 and 3), written back as `.schem`; `capture` takes blocks between two corners.
 - `Testing.ts`: for Scenes without a server: `blockAt`, `count` and the `at` locator, which finds the element that shows a block so `fire` reaches it.
 - `PERF.md`: measurements, the fastest way to write Minestom's chunks, world formats.
@@ -51,6 +52,7 @@ A `structure` element places a builder's `.schem` or `.nbt`. Keep the file next 
 
 ## Not yet
 
-- One tree for scene displays and world blocks (a composite host routing by vocabulary): today the board's text, the wordmark and the clock's hands are the scene's, mounted beside the world view.
+- Previews draw blocks only: the displays show in a client's screenshots alone.
+- Displays farther than Minestom's entity view distance (5 chunks, the `minestom.entity-view-distance` property) are not sent: from the arrival the end wall's board, wordmark and hands are 6 chunks away.
 - Paper: a `ChunkGenerator` for the first world, batched `setBlockData` with physics off, spread across ticks.
 - Baking a world into Polar (PERF.md); `Menu`, a choice in an inventory or dialog.

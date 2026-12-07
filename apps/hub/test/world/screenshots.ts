@@ -7,7 +7,7 @@ import * as Daemon from "@minekube/cli/daemon";
 import { buildBundle, defaultMinestom, installMinestomBundle } from "@minekube/cli/dev";
 import { preludes } from "@minekube/vite/Config";
 import { devAddresses } from "@minekube/vite/DevSlot";
-import { Console, Effect, FileSystem, Layer, Path, Schedule, String } from "effect";
+import { Clock, Console, Effect, FileSystem, Layer, Option, Path, Schedule, String } from "effect";
 import { Digest } from "effect/crypto";
 import { FetchHttpClient, HttpRouter } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
@@ -32,9 +32,16 @@ const program = Effect.gen(function* () {
   const api = yield* HttpApiClient.make(Api);
   yield* api.clients.remove({ params: { name: player } }).pipe(Effect.ignore);
   const bot = yield* buildBundle(import.meta.dir, "client/screenshots.ts", preludes.client);
+  const started = yield* Clock.currentTimeMillis;
   const client = yield* api.clients.create({ payload: { name: player, server: `localhost:${port}`, bundles: { screenshots: bot } } });
   yield* Effect.addFinalizer(() => api.clients.remove({ params: { name: player } }).pipe(Effect.ignore));
-  const log = fs.readFileString(path.join(client.directory, "logs/latest.log")).pipe(Effect.orElseSucceed(() => ""));
+  // Done once the client's log, written since it was made here, says so: a client of the same name made before left
+  // its log and screenshots behind.
+  const log = Effect.gen(function* () {
+    const info = yield* fs.stat(path.join(client.directory, "logs/latest.log"));
+    const written = Option.getOrElse(Option.map(info.mtime, (at) => at.getTime()), () => 0);
+    return written >= started ? yield* fs.readFileString(path.join(client.directory, "logs/latest.log")) : "";
+  }).pipe(Effect.orElseSucceed(() => ""));
   yield* log.pipe(
     Effect.filterOrFail((text) => String.includes(text, "hall-shot done"), () => "not done"),
     Effect.retry({ schedule: Schedule.spaced("1 second"), times: 600 }),

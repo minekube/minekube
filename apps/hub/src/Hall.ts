@@ -2,18 +2,23 @@ import { Array, Schema } from "effect";
 import { Component, UiSchema } from "effect/ui";
 import * as Block from "./world/Block.ts";
 import { Portal } from "./kit/Area.ts";
+import * as Board from "./kit/Board.ts";
 import { Door } from "./kit/Door.ts";
+import type * as Scene from "./scene/minestom.ts";
+import { departureBoard } from "./styles/board.ts";
 import { Arch } from "./styles/arch.ts";
 import * as Palette from "./styles/palette.ts";
 import { Roof } from "./styles/roof.ts";
 import * as Station from "./styles/station.ts";
 import { Wall } from "./styles/wall.ts";
+import * as Place from "./world/Place.ts";
 import * as World from "./world/World.ts";
 
 // The hub's hall (HALL.md), composed: one long iron-and-glass nave from the arrival to the end wall, three platforms
 // and two tracks running into tunnels under the departure board, the logo panel and the clock in a fan window above.
-// Behaviours from `kit/`, drawn in the station style of `styles/`, on the world vocabulary of `world/`; this file only
-// says where things go.
+// Behaviours from `kit/`, drawn in the station style of `styles/`, as a place (`world/Place.ts`): blocks for what
+// stands, displays for what moves or reads, the board's flaps, the wordmark and the clock's hands. This file only says
+// where things go. The departure board's state and the time come in as props: the hub keeps them.
 
 /** The floor players stand on: its blocks are at this y. */
 export const ground = 64;
@@ -35,6 +40,21 @@ export type Message = typeof Message.Type;
 
 export const Model = Schema.Struct({ door: Schema.Boolean, departures: Schema.Int });
 
+/** What the hub gives the hall: its departure board's flaps (`kit/Board.ts`), and the time ("HH:MM UTC"). */
+export const Props = Schema.Struct({ board: Board.State, time: Schema.String });
+
+/** How far from the arrival a player sees the whole hall, in chunks: the instance's view distance should reach it. */
+export const viewDistance = Math.ceil((spawn.z - (north - 14)) / 16) + 1;
+
+/**
+ * The chunks the hall stands in, as `[x, z]`: a world that does not load chunks by itself loads these before it shows
+ * the hall, since the end wall's displays can only be placed in a loaded chunk.
+ */
+export const chunks: ReadonlyArray<readonly [number, number]> = Array.flatMap(
+  Array.range(Math.floor((-half - 8) / 16), Math.floor((half + 8) / 16)),
+  (x) => Array.map(Array.range(Math.floor((north - 16) / 16), Math.floor((south + 8) / 16)), (z) => [x, z] as const),
+);
+
 /** The floor: pale stone, the platforms' edges and inlay, the tracks in their pits. */
 const floor = (h: World.H<Message>) =>
   h.region(
@@ -42,22 +62,29 @@ const floor = (h: World.H<Message>) =>
     h.box.from(-half, ground, north).to(half, ground, south).block(Station.floor.surface),
     ...Array.flatMap([-1, 1], (side) => [
       h.box.from(side * 2, ground, north).to(side * 2, ground, south).block(Station.floor.inlay),
-      h.box.from(side * 4, ground, north).to(side * 4, ground, south).block(Station.floor.line),
+      // Each platform edge: the tactile strip a step back, then the coping, its lip over the track.
+      h.box.from(side * 4, ground, north).to(side * 4, ground, south).block(Station.floor.tactile),
       h.box.from(side * 5, ground, north).to(side * 5, ground, south).block(Station.floor.edge),
       h.box.from(side * 11, ground, north).to(side * 11, ground, south).block(Station.floor.edge),
-      h.box.from(side * 12, ground, north).to(side * 12, ground, south).block(Station.floor.line),
+      h.box.from(side * 12, ground, north).to(side * 12, ground, south).block(Station.floor.tactile),
     ]),
     ...Array.map(tracks, (x) => track(h, x, north - 14, south)),
   );
 
-/** A track at `x`: a pit two blocks either side, gravel, dark oak sleepers every other block, the rail. */
+/**
+ * A track at `x`: a pit two deep and two either side, its walls dark, the platforms' lips over it; a bed of ballast with
+ * dark oak sleepers across it every other block, and the rail on them.
+ */
 const track = (h: World.H<Message>, x: number, from: number, to: number) =>
   h.region(
-    h.box.from(x - 2, ground, from).to(x + 2, ground, to).block("minecraft:air"),
-    h.box.from(x - 2, ground - 1, from).to(x + 2, ground - 1, to).block("minecraft:gravel"),
+    h.box.from(x - 3, ground - 2, from).to(x + 3, ground - 1, to).block(Station.track.wall),
+    h.box.from(x - 2, ground - 1, from).to(x + 2, ground, to).block("minecraft:air"),
+    h.box.from(x - 2, ground - 2, from).to(x + 2, ground - 2, to).block(Station.track.ballast),
     ...Array.map(Array.filter(Array.range(from, to), (z) => (z & 1) === 0), (z) =>
-      h.box.from(x - 1, ground - 1, z).to(x + 1, ground - 1, z).block("minecraft:dark_oak_planks")),
-    h.box.from(x, ground, from).to(x, ground, to).block(Block.of("minecraft:rail", { shape: "north_south" })),
+      h.box.from(x - 1, ground - 2, z).to(x + 1, ground - 2, z).block(Station.track.sleeper)),
+    h.box.from(x, ground - 1, from).to(x, ground - 1, to).block(Block.of("minecraft:rail", { shape: "north_south" })),
+    // The platforms' lips, over the pit's edges; south of the hall's floor the track runs open.
+    ...Array.map([x - 2, x + 2], (lip) => h.box.from(lip, ground, Math.max(from, north)).to(lip, ground, to).block(Station.floor.lip)),
   );
 
 /** A side wall: tuff with blind arches to ground + 5, then glass between copper grates and pilasters to the springing. */
@@ -104,11 +131,11 @@ const endWall = (h: World.H<Message>) =>
       ...Array.map(tracks, (x) => Arch(h, { x: x + half, y: 0, width: 5, height: 5, depth: 3 })),
     ),
     ...Array.map(tracks, (x) =>
-      h.box.from(x - 3, ground - 1, north - 14).to(x + 3, ground + 8, north - 1).fill("walls").block("minecraft:blackstone")),
+      h.box.from(x - 3, ground - 2, north - 14).to(x + 3, ground + 8, north - 1).fill("walls").block("minecraft:blackstone")),
     ...Array.map(tracks, (x) => h.box.from(x - 3, ground + 9, north - 14).to(x + 3, ground + 9, north - 1).block("minecraft:blackstone")),
     // The departure board: black, framed in bright copper, proud of the wall.
-    h.box.from(-12, ground + 8, north + 1).to(12, ground + 16, north + 1).fill("walls").block(Palette.brightCopper.block),
-    h.box.from(-11, ground + 9, north + 1).to(11, ground + 15, north + 1).block("minecraft:black_concrete"),
+    h.box.from(-11, ground + 8, north + 1).to(11, ground + 16, north + 1).fill("walls").block(Palette.brightCopper.block),
+    h.box.from(-10, ground + 9, north + 1).to(10, ground + 15, north + 1).block("minecraft:black_concrete"),
     // The logo panel: a copper frame, polished deepslate, the orange hexagon; the wordmark goes right of it.
     h.box.from(-11, ground + 17, north + 1).to(11, ground + 25, north + 1).fill("walls").block(Palette.agedCopper.block),
     h.box.from(-10, ground + 18, north + 1).to(10, ground + 24, north + 1).block("minecraft:polished_deepslate"),
@@ -155,8 +182,32 @@ const entrance = (h: World.H<Message>, open: boolean) =>
     ),
   );
 
+/** Where the departure board, the wordmark and the clock face are: their middles on the end wall's front. */
+const board = { x: 0.5, y: ground + 12.5, z: north + 2.06 } as const;
+/** The flaps' size: their text, a little under the black's seven blocks tall. */
+const boardScale = 3.6;
+/**
+ * How far the displays are drawn, in the client's 64 blocks: the length of the nave. Minestom sends entities only within
+ * its entity view distance (5 chunks unless `minestom.entity-view-distance` says more), which from the arrival, 6 chunks
+ * away, it does not reach.
+ */
+const reach = 2;
+const wordmarkAt = { x: 4.5, y: ground + 21.5, z: north + 2.06 } as const;
+const clockAt = { x: 0.5, y: ground + 31.5, z: north + 3.01 } as const;
+
+/** The displays of the end wall: the board's flaps on its black, the wordmark beside the logo, the clock's hands. */
+const displays = (h: Place.H<Message, Scene.Platform>, props: typeof Props.Type) => [
+  Board.Board({
+    state: props.board,
+    view: (parts) => departureBoard(h, parts, { at: { x: board.x, y: board.y - 3.25, z: board.z, yaw: 0 }, scale: boardScale }).viewRange(reach),
+  }),
+  h.textDisplay.at(wordmarkAt.x, wordmarkAt.y - 1.05, wordmarkAt.z).facing(0).scale(8).background(0).brightness(15, 15).viewRange(reach)
+    .children(h.span.color(Station.wordmark).bold().children("Minekube")),
+  ...Array.map(Station.clockHands(h, clockAt, props.time), (hand) => hand.viewRange(reach)),
+];
+
 /** The hall. */
-export const Hall = Component.withElements(World.vocabulary)({ name: "Hall", model: Model, message: Message }).make({
+export const Hall = Component.withElements(Place.vocabulary<Scene.Platform>())({ name: "Hall", props: Props, model: Model, message: Message }).make({
   init: () => ({ door: false, departures: 0 }),
   update: {
     DoorToggled: ($, { open }) => $.evolve({ door: open }),
@@ -176,7 +227,8 @@ export const Hall = Component.withElements(World.vocabulary)({ name: "Hall", mod
       ...Array.map(tracks, (x, platform) =>
         Portal({
           onEnter: ({ player }): Message => Message.Departed({ player, platform }),
-          view: (portal) => portal.zone(h.zone.from(x - 2, ground, north - 12).to(x + 2, ground + 5, north - 10)),
+          view: (portal) => portal.zone(h.zone.from(x - 2, ground - 1, north - 12).to(x + 2, ground + 5, north - 10)),
         })),
+      ...displays(h, h.props),
     ),
 });
