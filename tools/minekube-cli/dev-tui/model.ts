@@ -15,14 +15,26 @@ export const Plan = Schema.Struct({
   api: Schema.String,
   commit: Schema.String,
   bundles: Schema.Array(Schema.String),
+  /** What the deploy takes off the target's servers, a line each: none when every bundle stays. */
+  leaving: Schema.Array(Schema.String),
 });
 export type Plan = typeof Plan.Type;
+
+/** The versions `v` lists (`versionsPlan`): the target's, newest first, the one it runs `live`. */
+export const Versions = Schema.Struct({
+  target: Schema.String,
+  where: Schema.String,
+  versions: Schema.Array(Schema.Struct({ id: Schema.String, at: Schema.Finite, by: Schema.String, about: Schema.String, live: Schema.Boolean })),
+});
+export type Versions = typeof Versions.Type;
 
 /** A dialog over the screen: the keys go to it until it closes. */
 export const Dialog = Schema.Union([
   Schema.TaggedStruct("Palette", { query: Schema.String, index: Schema.Int }),
   Schema.TaggedStruct("Planning", {}),
   Schema.TaggedStruct("Deploy", { plan: Plan }),
+  Schema.TaggedStruct("Listing", {}),
+  Schema.TaggedStruct("Versions", { versions: Versions, index: Schema.Int }),
   Schema.TaggedStruct("Editors", { index: Schema.Int, change: Schema.Boolean }),
 ]);
 export type Dialog = typeof Dialog.Type;
@@ -104,6 +116,8 @@ export const Message = UiSchema.TaggedEnum({
   Told: { text: Schema.String, bad: Schema.Boolean },
   Planned: { plan: Plan },
   PlanFailed: { reason: Schema.String },
+  Listed: { versions: Versions },
+  ListFailed: { reason: Schema.String },
 });
 export type Message = typeof Message.Type;
 
@@ -112,8 +126,12 @@ export type Message = typeof Message.Type;
  * started, then `Finished` for an action of a key.
  */
 export const Act = Schema.Union([
-  /** The action of `key`, as the lines start it (`c`, `r`, `d`, `t`, `o`). */
+  /** The action of `key`, as the lines start it (`c`, `r`, `t`, `o`). */
   Schema.TaggedStruct("Run", { key: Schema.String }),
+  /** The deploy the dialog showed, then its rollout. */
+  Schema.TaggedStruct("Deploy", {}),
+  /** The target back to `version`, then its rollout. */
+  Schema.TaggedStruct("Rollback", { version: Schema.String }),
   /** A command for a server's console. */
   Schema.TaggedStruct("Send", { target: Schema.String, command: Schema.String }),
   /** The project in an editor with a window, remembered as the one `e` opens where `remember`. */
@@ -121,6 +139,8 @@ export const Act = Schema.Union([
   /** A file in the terminal editor `$VISUAL` or `$EDITOR` names, the view giving it the terminal until it exits. */
   Schema.TaggedStruct("EditHere", { command: Schema.Array(Schema.String), file: Schema.String }),
   Schema.TaggedStruct("Plan", {}),
+  /** The target's versions, for `v`. */
+  Schema.TaggedStruct("List", {}),
   Schema.TaggedStruct("Stop", {}),
   Schema.TaggedStruct("Force", {}),
   /** A third Ctrl-C: mk ends at once. */

@@ -122,7 +122,8 @@ const ago = (at: number, now: number) => {
   const seconds = Math.max(0, Math.round((now - at) / 1000));
   if (seconds < 60) return `${seconds}s ago`;
   if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
-  return `${Math.floor(seconds / 3600)}h ago`;
+  if (seconds < 172800) return `${Math.floor(seconds / 3600)}h ago`;
+  return `${Math.floor(seconds / 86400)}d ago`;
 };
 
 const marks: { readonly [S in Shown]: { readonly mark: string; readonly tone: "good" | "warn" | "info" | "bad" | "dim" } } = {
@@ -324,7 +325,7 @@ const stepMarks: { readonly [T in Step["tone"]]: { readonly mark: string; readon
 
 /** What to do now, each step wrapped under itself. */
 export const nextRows = ({ model, columns }: Pane): ReadonlyArray<Row> =>
-  Array.flatMap(next({ state: model.dev, entry: Option.fromNullishOr(model.entry), online: Option.none() }), (step) => {
+  Array.flatMap(next({ state: model.dev, entry: Option.fromNullishOr(model.entry) }), (step) => {
     const look = stepMarks[step.tone];
     const text: Row = Array.map(step.parts, (piece): Span => ({ text: piece.text, ...(piece.code === true ? { tone: "accent", bold: true } : step.tone === "failed" ? { tone: "bad" } : {}) }));
     return Array.map(wrapSpans([{ text: `${look.mark} `, tone: look.tone, bold: true }, ...text], { columns, indent: 2 }), fit(columns));
@@ -351,11 +352,30 @@ const tabLabel = (model: Model, tab: string) => {
   return { name: ` ${tab === "all" ? "All" : tab === "build" ? "Build" : tab}`, errors: errors > 0 ? ` ${errors}✗` : "" };
 };
 
+/** What the tab row says at its end: the keys, or that only errors show. */
+const tabKeys = (model: Model) => (model.errorsOnly ? "errors only · ! all" : "←→");
+
+/**
+ * The tabs the row has room for, each with its label and width: from the first, or, where the one shown would not
+ * fit, from as far right as keeps it in, so the tab shown is always there.
+ */
+const tabWindow = (model: Model, columns: number) => {
+  const all = Array.map(tabsOf(model), (tab) => {
+    const label = tabLabel(model, tab);
+    return { tab, label, size: width(`${label.name}${label.errors} `) };
+  });
+  const room = columns - width(tabKeys(model)) - 1;
+  const chosen = Option.getOrElse(Array.findFirstIndex(all, ({ tab }) => tab === model.tab), () => 0);
+  const span = (from: number) => Array.reduce(all.slice(from, chosen + 1), 0, (sum, { size }) => sum + size);
+  let first = 0;
+  while (first < chosen && span(first) > room) first += 1;
+  return all.slice(first);
+};
+
 /** The tab row: each tab, the one shown marked, with its errors. */
 export const tabRow = ({ model, columns }: Pane): Row => {
   const row: Array<Span> = [];
-  for (const tab of tabsOf(model)) {
-    const label = tabLabel(model, tab);
+  for (const { tab, label } of tabWindow(model, columns)) {
     const chosen = tab === model.tab;
     const piece: Row = [
       { text: label.name, tone: chosen ? "accent" : "dim", bold: chosen, underline: chosen },
@@ -365,17 +385,15 @@ export const tabRow = ({ model, columns }: Pane): Row => {
     if (width(plain([...row, ...piece])) > columns) break;
     row.push(...piece);
   }
-  const keys = model.errorsOnly ? "errors only · ! all" : "←→";
+  const keys = tabKeys(model);
   const gap = columns - width(plain(row)) - width(keys);
   return gap >= 1 ? fit([...row, { text: spaces(gap) }, dim(keys)], columns) : fit(row, columns);
 };
 
-/** The tab at `column` of the tab row, for a click. */
-export const tabAt = ({ model, column }: { readonly model: Model; readonly column: number }): Option.Option<string> => {
+/** The tab at `column` of the tab row, `columns` wide, for a click. */
+export const tabAt = ({ model, column, columns }: { readonly model: Model; readonly column: number; readonly columns: number }): Option.Option<string> => {
   let at = 0;
-  for (const tab of tabsOf(model)) {
-    const label = tabLabel(model, tab);
-    const size = width(`${label.name}${label.errors} `);
+  for (const { tab, size } of tabWindow(model, columns)) {
     if (column >= at && column < at + size) return Option.some(tab);
     at += size;
   }
@@ -522,10 +540,34 @@ export const deployRows = ({ model, columns }: Pane): ReadonlyArray<Row> => {
     ...field("API", [{ text: urlOf(plan.api) }]),
     ...field("commit", [{ text: plan.commit, ...(dirty ? { tone: "warn" as const } : {}) }, dim(dirty ? "  uncommitted changes go too" : "")]),
     ...field("bundles", [{ text: plan.bundles.length === 0 ? "none to upload" : Array.join(plan.bundles, ", ") }]),
+    ...(plan.leaving.length === 0 ? [] : [
+      fit([], columns),
+      ...Array.flatMap(plan.leaving, (line, at) => Array.map(wrap(at === 0 ? line : `  ${line}`, columns), (part) => fit([{ text: part, tone: "warn" }], columns))),
+    ]),
     fit([], columns),
     ...Array.map(wrap("It leaves this machine: the network's players get it as their servers swap it in.", columns), (line) => fit([dim(line)], columns)),
     fit([], columns),
-    fit([{ text: "Enter", tone: "key", bold: true }, dim(" deploys · "), { text: "Esc", tone: "key", bold: true }, dim(" cancels")], columns),
+    fit([{ text: "Enter", tone: "key", bold: true }, dim(plan.leaving.length === 0 ? " deploys · " : " deploys, and takes them off · "), { text: "Esc", tone: "key", bold: true }, dim(" cancels")], columns),
+  ];
+};
+
+/** The target's versions, newest first: Enter rolls the target back to the chosen one. */
+export const versionRows = ({ model, columns, most }: Pane & { readonly most: number }): ReadonlyArray<Row> => {
+  const dialog = model.dialog;
+  if (dialog === null || (dialog._tag !== "Listing" && dialog._tag !== "Versions")) return [];
+  if (dialog._tag === "Listing") return [fit([dim("Reading the target's versions…")], columns), fit([], columns), fit([dim("Esc closes")], columns)];
+  const { versions, where } = dialog.versions;
+  const shown = Math.max(1, most - 4);
+  const first = Math.max(0, Math.min(dialog.index - shown + 1, versions.length - shown));
+  return [
+    fit([{ text: where, tone: "accent", bold: true }], columns),
+    fit([], columns),
+    ...(versions.length === 0 ? [fit([dim(" No version yet: d deploys the first.")], columns)] : []),
+    ...Array.map(versions.slice(first, first + shown), (version, at) =>
+      listRow({ text: ` ${version.id}  ${version.about}`, after: `${version.live ? "runs · " : ""}${ago(version.at, model.now)} `, chosen: first + at === dialog.index, columns })
+    ),
+    fit([], columns),
+    fit([{ text: "Enter", tone: "key", bold: true }, dim(" rolls back to it · ↑↓ choose · "), { text: "Esc", tone: "key", bold: true }, dim(" closes")], columns),
   ];
 };
 

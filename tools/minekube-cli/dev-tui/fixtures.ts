@@ -4,7 +4,7 @@
  */
 import { Array } from "effect";
 import type { DevEvent } from "../dev-events.ts";
-import type { Model, Plan, Props } from "./model.ts";
+import type { Model, Plan, Props, Versions } from "./model.ts";
 import { event, initial } from "./update.ts";
 
 /** 12:00:00 on a day, UTC. */
@@ -83,7 +83,33 @@ export const plan: Plan = {
   api: "https://api.minekube.com",
   commit: "3f2a91c0d1e2-dirty",
   bundles: ["game"],
+  leaving: [],
 };
+
+/** A deploy that takes a bundle off the servers, which the dialog says before it does. */
+export const leavingPlan: Plan = {
+  ...plan,
+  leaving: ["A bundle of version 0b1c2d3e4f5a, which runs there now, is not in this one:", "lobby (velocity), on every server prod picks"],
+};
+
+/** The versions of `prod`, the middle one running. */
+export const versions: Versions = {
+  target: "prod",
+  where: "prod (every server in play)",
+  versions: [
+    { id: "7d1e2f3a4b5c", at: noon - 120_000, by: "robin", about: "game (paper 1.21.8)  \"Faster rounds\"  v3", live: false },
+    { id: "0b1c2d3e4f5a", at: noon - 3_600_000 * 5, by: "robin", about: "game (paper 1.21.8)  v2", live: true },
+    { id: "5e6f7a8b9c0d", at: noon - 86_400_000 * 3, by: "robin", about: "game (paper 1.21.8)  v1", live: false },
+  ],
+};
+
+/** A deploy of `d`, built and uploaded, its rollout on its way. */
+export const deploying: ReadonlyArray<DevEvent> = [
+  ...running,
+  { _tag: "DeployProgress", target: "prod", step: "built", text: "Built game (paper, 14 KB) into dist", millis: 900 },
+  { _tag: "DeployProgress", target: "prod", step: "deployed", text: "Deployed version 7d1e2f3a4b5c to prod (every server in play): game (paper, 14 KB)", version: "7d1e2f3a4b5c", joins: "play.g.minekube.net" },
+  { _tag: "DeployProgress", target: "prod", step: "rollout", text: "lobby-1 runs it · lobby-2 swapping it in", millis: 2000, instances: [{ name: "lobby-1", state: "runs" }, { name: "lobby-2", state: "swapping" }] },
+];
 
 /** The Model the view holds after `events`, each a second after the last. */
 export const fold = ({ model, events }: { readonly model: Model; readonly events: ReadonlyArray<DevEvent> }): Model =>

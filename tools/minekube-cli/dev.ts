@@ -6,14 +6,15 @@ import { DevReport } from "@minekube/vite/DevReport";
 import { gamesFolder, install, minestomBundlesFolder, proxyBundlesFolder } from "@minekube/vite/Install";
 import { apiOf, type Config, deployable, devInstances } from "@minekube/vite/Config";
 import { type BundleSource, instanceLabel } from "@minekube/network/Registry";
-import { Array, Clock, Config as EffectConfig, Console, Deferred, Effect, Fiber, FileSystem, Option, Order, Path, Predicate, Queue, Record, Ref, Schedule, Schema, Scope, Semaphore, Stream, String } from "effect";
+import { Array, Cause, Clock, Config as EffectConfig, Console, Deferred, Effect, Fiber, FileSystem, Option, Order, Path, Predicate, Queue, Record, Ref, Schedule, Schema, Scope, Semaphore, Stream, String } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { devAddresses, devDirectoriesIn, devNetworkName, devSlot } from "@minekube/vite/DevSlot";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { presentation } from "./audience.ts";
 import { type Action, type Stopping, stoppingLine } from "./dev-session.ts";
 import { type ClientShown, clientLine, describe, devServerSource, type DevEvent, type DevServer, type Filter, filters, type InstanceStatus, type Log, type ServerStatus, type Session, stderrLevel } from "./dev-events.ts";
-import { deployPlan } from "./deploy.ts";
+import { deployPlan, followRollout, rollbackProject, rolloutOf, versionsPlan } from "./deploy.ts";
+import { DeployProgress } from "./deploy-progress.ts";
 import * as DevTui from "./dev-tui/load.ts";
 import * as Editor from "./editor.ts";
 import * as Lines from "./lines.ts";
@@ -409,18 +410,21 @@ const watchInstances = (instances: DevInstances, emit: (event: DevEvent) => void
 const log = (from: string, severity: Log["level"], text: string): DevEvent => ({ _tag: "Log", source: from, level: severity, text });
 
 /** A function as `console.log` is, that tells each line as a `Log` event of `from` at `severity`. */
-const lineTo = (from: string, emit: (event: DevEvent) => void, named: ReadonlyArray<string> = []) => (severity: Log["level"]) => (...args: ReadonlyArray<unknown>) => {
+const lineTo = (from: string, emit: (event: DevEvent) => void, named: ReadonlyArray<string> = [], ofStderr: (text: string) => Log["level"] = stderrLevel) => (severity: Log["level"]) => (...args: ReadonlyArray<unknown>) => {
   const text = format(...args);
   // A line about one of `named` (`✓ main stopped (4.2 s)`) is that one's line.
   const about = /^✓ ([\w.-]+) stopped\b/u.exec(text)?.[1];
   const source = about !== undefined && Array.contains(named, about) ? about : from;
   // What goes to stderr is an error but for warnings and cargo's progress (`stderrLevel`).
-  emit(log(source, severity === "error" ? stderrLevel(text) : severity, text));
+  emit(log(source, severity === "error" ? ofStderr(text) : severity, text));
 };
 
-/** A `Console` that tells each line as a `Log` event of `from`, or of the one of `named` it is about, instead of printing it. */
-const consoleOf = (from: string, emit: (event: DevEvent) => void, named: ReadonlyArray<string> = []): Console.Console => {
-  const to = lineTo(from, emit, named);
+/**
+ * A `Console` that tells each line as a `Log` event of `from`, or of the one of `named` it is about, instead of printing
+ * it; a line for stderr at the level `ofStderr` gives it.
+ */
+const consoleOf = (from: string, emit: (event: DevEvent) => void, named: ReadonlyArray<string> = [], ofStderr: (text: string) => Log["level"] = stderrLevel): Console.Console => {
+  const to = lineTo(from, emit, named, ofStderr);
   const nothing = () => undefined;
   return {
     assert: nothing, clear: nothing, count: nothing, countReset: nothing, group: nothing, groupCollapsed: nothing, groupEnd: nothing,
@@ -707,6 +711,96 @@ const mkLines = (label: string, args: ReadonlyArray<string>, cwd: string, pidIn?
     const exited = Stream.fromEffect(Effect.map(handle.exitCode, (code) => log(label, code === 0 ? "info" : "error", `mk ${Array.join(args, " ")} exited with code ${code}`)));
     return Stream.concat(lines, exited);
   })).pipe(Stream.catch((error) => Stream.make(log(label, "error", error.message))));
+
+/** How long mk dev follows a rollout before it says which servers still swap the version in. */
+const rolloutWithin = "90 seconds";
+
+/** What an error says: its `reason`, where it has one, else its message. */
+const whyOf = (error: { readonly message: string }) => ("reason" in error && typeof error.reason === "string" ? error.reason : error.message);
+
+/**
+ * A line of a deploy that went to stderr, where mk's notes go too ("Minekube API: …", and with `--json` every line but
+ * the steps): info, unless it says it is an error or a warning.
+ */
+const deployLevel = (line: string): Log["level"] =>
+  String.startsWith("Error: ")(line) ? "error" : String.startsWith("Warning: ")(line) ? "warn" : "info";
+
+/** Why a deploy or a rollback stopped, as its last step. */
+const failedStep = (text: string): DeployProgress => ({ _tag: "DeployProgress", target: "the target", step: "failed", text });
+
+/**
+ * What `run` tells its `progress` as events, and what it prints as `deploy` lines, until it ends; why it failed,
+ * if it did, as its last step.
+ */
+const releaseSteps = <E extends { readonly message: string }, R>(run: (progress: (step: DeployProgress) => Effect.Effect<void>) => Effect.Effect<unknown, E, R>) =>
+  Stream.callback<DevEvent, never, R>((queue) => {
+    const emit = (event: DevEvent) => void Queue.offerUnsafe(queue, event);
+    return run((step) => Effect.sync(() => emit(step))).pipe(
+      Effect.provideService(Console.Console, consoleOf("deploy", emit, [], deployLevel)),
+      Effect.catchCause((cause) => Effect.sync(() => emit(failedStep(Option.match(Cause.findErrorOption(cause), { onNone: () => Cause.pretty(cause), onSome: (error) => error.message }))))),
+      Effect.andThen(Queue.end(queue)),
+    );
+  });
+
+/**
+ * `d` once its dialog showed what goes and what leaves: `mk deploy --json --yes` in `root`, a process of its own
+ * so its build never shares mk dev's Vite and environment, its steps read as `DeployProgress` and its other lines as
+ * `deploy` lines; then the rollout of the version, followed here.
+ */
+const deployed = (root: string) =>
+  Stream.unwrap(Effect.gen(function* () {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const [command, ...rest] = mk(["deploy", "--json", "--yes"]);
+    // In mk dev's process group: a terminal that closes, or a forced stop, ends it with mk dev.
+    const handle = yield* spawner.spawn(ChildProcess.make(command, rest, { cwd: root, stdin: "ignore", detached: false, env: { NO_COLOR: "1" }, extendEnv: true }));
+    const version = yield* Ref.make(Option.none<string>());
+    const why = yield* Ref.make(Option.none<string>());
+    const decode = Schema.decodeUnknownOption(Schema.fromJsonString(DeployProgress));
+    const out = handle.stdout.pipe(
+      Stream.decodeText,
+      Stream.splitLines,
+      Stream.mapEffect((line) =>
+        Option.match(decode(line), {
+          onNone: () => Effect.succeed<DevEvent>(log("deploy", "info", line)),
+          onSome: (step) => Effect.as(step.step === "deployed" ? Ref.set(version, Option.fromUndefinedOr(step.version)) : Effect.void, step),
+        })
+      ),
+    );
+    const err = handle.stderr.pipe(
+      Stream.decodeText,
+      Stream.splitLines,
+      // The error mk prints as it fails is the step that failed.
+      Stream.tap((line) => (String.startsWith("Error: ")(line) ? Ref.set(why, Option.some(String.slice(line, 7))) : Effect.void)),
+      Stream.filter((line) => !String.startsWith("Error: ")(line)),
+      Stream.map((line) => log("deploy", deployLevel(line), line)),
+    );
+    const after = Stream.unwrap(Effect.gen(function* () {
+      const code = yield* handle.exitCode;
+      const went = yield* Ref.get(version);
+      if (code === 0 && Option.isSome(went)) return releaseSteps((progress) => rolloutOf({ root, version: went.value, within: rolloutWithin, progress }));
+      const said = yield* Ref.get(why);
+      return Stream.make(failedStep(Option.getOrElse(said, () => `mk deploy exited with code ${code}`)));
+    }));
+    return Stream.concat(Stream.merge(out, err), after);
+  })).pipe(Stream.catch((error) => Stream.make(failedStep(error.message))));
+
+/** `steps`, a swap that follows a version they deployed or rolled back to timed from it, as mk dev's own deploys are. */
+const timesSwaps = <R>(steps: Stream.Stream<DevEvent, never, R>, seen: Seen) =>
+  Stream.tap(steps, (event) =>
+    event._tag === "DeployProgress" && (event.step === "deployed" || event.step === "rolledBack")
+      ? Effect.map(Clock.currentTimeMillis, (now) => {
+        seen.deployedAt = Option.some(now);
+      })
+      : Effect.void);
+
+/** The project's target back to `version`, in this process (no build), then its rollout. */
+const rolledBack = (root: string, version: string) =>
+  releaseSteps((progress) =>
+    Effect.gen(function* () {
+      const back = yield* rollbackProject({ root, version, progress });
+      yield* followRollout({ api: back.api, target: back.target, name: back.name, version: back.version, joins: back.joins, within: rolloutWithin, progress });
+    })
+  );
 
 /**
  * `mk daemon` in `cwd` until the scope closes, its pid noted in `pidIn`, its output in `log` rather than the lines: the
@@ -1091,11 +1185,17 @@ const devSession = (options: Omit<DevOptions, "paper" | "named"> & Showing, proj
     const tui = yield* Effect.result(DevTui.load);
     if (tui._tag === "Failure") return yield* inLines(tui.failure);
     const entry = Array.head(Record.values(project.bundles)).pipe(Option.map((bundle) => bundle.entry));
-    const told = yield* tui.success.run(watched, {
+    // What reading the plan or the versions prints, as deploy lines in the view.
+    const side = yield* Queue.unbounded<DevEvent>();
+    const deployConsole = consoleOf("deploy", (event) => void Queue.offerUnsafe(side, event), [], deployLevel);
+    const told = yield* tui.success.run(Stream.merge(watched, Stream.fromQueue(side), { haltStrategy: "left" }), {
       actions,
       stopping,
       send,
-      plan: deployPlan(root).pipe(Effect.mapError((error) => ("reason" in error ? error.reason : error.message))),
+      plan: deployPlan(root).pipe(Effect.provideService(Console.Console, deployConsole), Effect.mapError(whyOf)),
+      deploy: timesSwaps(deployed(root), control.seen),
+      versions: versionsPlan(root).pipe(Effect.provideService(Console.Console, deployConsole), Effect.mapError(whyOf)),
+      rollback: (version) => timesSwaps(rolledBack(root, version), control.seen),
       editor: { found, open, remember: Editor.remember, terminal: yield* Editor.inTerminal },
       root,
       entry,

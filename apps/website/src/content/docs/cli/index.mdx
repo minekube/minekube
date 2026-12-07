@@ -279,6 +279,7 @@ Run it as the owner of the network (mk login), or as an admin with MINEKUBE_API_
 | `--strict-versions` | Refuse to deploy while a server the target picks runs another version of a bundle's platform than the bundle was built for (paper.version, minestom.version, velocity.version); without it mk only warns. Or strictVersions: true on the target. |
 | `--replace-instances` | Replace a fixed instance of vite.config.ts whose spec changed even with players on it, who are disconnected; without it that is refused (Occupied). |
 | `-y, --yes` | Deploy even when bundles the selector's servers run now leave them, without asking. Without it mk asks at a terminal and refuses elsewhere. |
+| `--json` | Print each step as a line of JSON (DeployProgress: built, then deployed), and every other line on stderr. |
 
 ```sh
 # Deploy to the only target in vite.config.ts

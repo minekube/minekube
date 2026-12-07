@@ -3,11 +3,12 @@
  * presses keys on a Model and reads what it asks of `mk dev`.
  */
 import { describe, expect, test } from "bun:test";
-import { Array, String } from "effect";
+import { Array, Option, String } from "effect";
 import type { Message, Model } from "./model.ts";
-import { buildFailed, fold, noon, plan, running, start, starting } from "./fixtures.ts";
-import { ended, event, type Next, planned, press } from "./update.ts";
-import { logRows, geometry } from "./panes.ts";
+import { buildFailed, fold, noon, plan, running, start, starting, versions } from "./fixtures.ts";
+import { ended, event, listed, listFailed, type Next, planned, press } from "./update.ts";
+import { logRows, geometry, tabAt, tabRow } from "./panes.ts";
+import { plain, wrap } from "./text.ts";
 
 const size = { columns: 100, rows: 30 };
 
@@ -80,10 +81,27 @@ describe("the keys", () => {
     expect(keys(shown, key("escape")).model.dialog).toBeNull();
     expect(keys(shown, key("escape")).out).toEqual([]);
     const confirmed = keys(shown, key("return"));
-    expect(confirmed.out).toEqual([{ _tag: "Run", key: "d" }]);
-    expect(confirmed.model.tab).toBe("deploy");
+    expect(confirmed.out).toEqual([{ _tag: "Deploy" }]);
     // Asked again the next time.
     expect(keys({ ...confirmed.model, running: [] }, key("d")).model.dialog).toEqual({ _tag: "Planning" });
+    // One deploy or rollback at a time.
+    expect(keys(keys(confirmed.model, key("d")).model, key("return")).out).toEqual([]);
+  });
+
+  test("v lists the target's versions, the one it runs chosen; Enter rolls back to another", () => {
+    const model = fold({ model: start(size), events: running });
+    const asking = keys(model, key("v"));
+    expect(asking.out).toEqual([{ _tag: "List" }]);
+    expect(asking.model.dialog).toEqual({ _tag: "Listing" });
+    const shown = listed({ model: asking.model, versions });
+    expect(shown.dialog).toEqual({ _tag: "Versions", versions, index: 1 });
+    expect(keys(shown, key("return")).model.notice?.text).toBe("prod runs 0b1c2d3e4f5a already");
+    expect(keys(shown, key("return")).out).toEqual([]);
+    const back = keys(shown, key("down"), key("return"));
+    expect(back.out).toEqual([{ _tag: "Rollback", version: "5e6f7a8b9c0d" }]);
+    expect(back.model.dialog).toBeNull();
+    expect(keys(back.model, key("v")).out).toEqual([{ _tag: "List" }]);
+    expect(listFailed({ model: asking.model, reason: "vite.config.ts has no targets" }).notice?.text).toBe("No versions: vite.config.ts has no targets");
   });
 
   test("y copies the join address", () => {
@@ -121,6 +139,27 @@ describe("the keys", () => {
 });
 
 describe("the log", () => {
+  test("wraps at a space when the word it cuts fits a row, and splits only a word longer than a row", () => {
+    expect(wrap("[Minekube] [tui-game] BiConsumer.accept took 32.4 ms on the main thread", 35)).toEqual([
+      "[Minekube] [tui-game]",
+      "BiConsumer.accept took 32.4 ms on",
+      "the main thread",
+    ]);
+    expect(wrap("see /a/very/long/path/that/is/longer/than/a/row/of/the/log", 30)).toEqual(["see /a/very/long/path/that/is/", "longer/than/a/row/of/the/log"]);
+  });
+
+  test("keeps the tab shown in the tab row, however many tabs there are", () => {
+    const sources = ["host", "relay", "client", "deploy", "devtools"];
+    const lines = Array.map(sources, (source, index) => ({ _tag: "Log" as const, source, level: "info" as const, text: `line ${index}` }));
+    const model = { ...fold({ model: start(size), events: [...running, ...lines] }), tab: "devtools" };
+    const row = plain(tabRow({ model, columns: 40 }));
+    expect(row).toContain(" devtools ");
+    expect(row).not.toContain(" All ");
+    const column = String.indexOf(" devtools")(row);
+    expect(Option.flatMap(column, (at) => tabAt({ model, column: at, columns: 40 }))).toEqual(Option.some("devtools"));
+    expect(plain(tabRow({ model: { ...model, tab: "all" }, columns: 40 }))).toContain(" All ");
+  });
+
   test("All leaves out a client's routine lines; the client's tab shows them", () => {
     const model = fold({ model: start(size), events: [...running, { _tag: "Log", source: "client", level: "info", text: "[Render thread/INFO]: Loaded 1290 recipes", detail: true }] });
     const all = Array.map(Array.filter(model.dev.log, (entry) => !entry.quiet), (entry) => entry.text);

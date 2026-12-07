@@ -14,6 +14,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { InstanceRecord } from "@minekube/network/Instances";
 import { deleteTarget } from "./instances.ts";
 import { managerClient, membersOf, throwawayApi } from "./minekube-api.ts";
+import { DeployProgress } from "./deploy-progress.ts";
 
 const cli = `${import.meta.dir}/cli.ts`;
 
@@ -429,6 +430,13 @@ describe("mk deploy and versions", () => {
         expect(accepted.output).toContain(`Deployed version ${hubVersion} to all`);
         expect([accepted.answered, accepted.code]).toEqual([true, 0]);
         yield* fs.writeFileString(config, declared);
+        // For a program (mk dev runs it so): each step a line of JSON, the rest on stderr.
+        const json = yield* mk("deploy", "all", "--json");
+        expect(json.code).toBe(0);
+        const steps = yield* Effect.forEach(Array.filter(String.split(json.output, "\n"), String.startsWith("{")), (line) => Schema.decodeEffect(Schema.fromJsonString(DeployProgress))(line), { concurrency: 1 });
+        expect(Array.map(steps, ({ step, target }) => [step, target])).toEqual([["built", "all"], ["deployed", "all"]]);
+        expect(steps[1]?.text).toMatch(new RegExp(`^Deployed version [0-9a-f]{12} to all \\(every server in ${network}\\): lobby`));
+        expect(json.output).toContain("Not uploaded: bot (client");
         yield* mk("undeploy", "all");
         const ended = yield* mk("undeploy", "all", "--selector", "channel=canary");
         expect(ended.output).toContain(`Ended the deployment of version ${hubVersion} to the servers channel=canary picks in ${network};`);

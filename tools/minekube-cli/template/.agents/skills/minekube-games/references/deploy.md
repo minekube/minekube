@@ -40,7 +40,7 @@ export default defineConfig({
 | Command | Does |
 |---|---|
 | `mk build .` | `vite build`: `dist/<name>.js` per bundle and `dist/minekube.json` with each bundle's platform, platform version and SHA-256. |
-| `mk deploy [target]` | Builds, ensures the fixed `instances` in the target's network (a changed one with players on is refused with `Occupied` unless `--replace-instances`), uploads what `dist/` holds as a version, and deploys it to the target (not needed with one target). Lists the target's servers that run another platform version than the bundles are built for, and deploys anyway; `--strict-versions` refuses instead. |
+| `mk deploy [target]` | Builds, ensures the fixed `instances` in the target's network (a changed one with players on is refused with `Occupied` unless `--replace-instances`), uploads what `dist/` holds as a version, and deploys it to the target (not needed with one target). Lists the target's servers that run another platform version than the bundles are built for, and deploys anyway; `--strict-versions` refuses instead. `--json` prints each step as a line of JSON (`built`, then `deployed` with the version and where players join) and every other line on stderr. |
 | `mk versions upload` | Builds and uploads a version without deploying it: the bundles of the only target or the one `--target` names, or those of `--bundle`. |
 | `mk versions list` | The 50 newest versions of the targets' networks and the selectors that run each; `--full` prints whole ids. |
 | `mk versions deploy <id> --target <name>` | Deploys an uploaded version; the 12-character id `mk` prints is enough. |

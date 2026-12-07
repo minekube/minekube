@@ -4,6 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { Array, Option } from "effect";
 import type { DevEvent } from "./dev-events.ts";
+import type { DeployProgress } from "./deploy-progress.ts";
 import { apply, type DevState, empty, keep, next, players, readyServers, runningClients } from "./dev-state.ts";
 
 const sha = "3f2a91c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8";
@@ -27,7 +28,7 @@ const fold = (events: ReadonlyArray<DevEvent>, state: DevState = empty) =>
 const installed = (sha256: string): DevEvent => ({ _tag: "Installed", name: "game", platform: "paper", bytes: 912_000, duration: 410, files: [], sha256 });
 const ready = (players: number, bundles: ReadonlyArray<string>): DevEvent => ({ _tag: "InstanceStatus", name: "main", phase: "Ready", desired: "Running", players, maxPlayers: 20, bundles });
 const texts = (steps: ReturnType<typeof next>) => Array.map(steps, (step) => Array.join(Array.map(step.parts, (part) => part.text), ""));
-const context = { entry: Option.some("src/game.ts"), online: Option.none<string>() };
+const context = { entry: Option.some("src/game.ts") };
 
 describe("the session's state", () => {
   test("folds the bundles, the instances, the players and the last swap", () => {
@@ -105,7 +106,22 @@ describe("what to do next", () => {
       "Press d to put it online (mk deploy).",
       "Keep editing src/game.ts; every save swaps in.",
     ]);
-    expect(texts(next({ state, entry: Option.none(), online: Option.some("play.g.minekube.net") }))[1]).toBe("Online at play.g.minekube.net.");
+  });
+
+  test("follows a deploy in place of the next steps, then says where it is online", () => {
+    const swapped = [session, installed(sha), ready(1, [sha]), installed(newer), { _tag: "Swapped", server: "main", bundle: "game", revision: "9c8b7a65", first: false, millis: 540, players: 1 }] as const;
+    const progress = (step: DeployProgress["step"], text: string, more: Partial<DeployProgress> = {}): DeployProgress => ({ _tag: "DeployProgress", target: "prod", step, text, ...more });
+    const built = progress("built", "Built game (paper, 12 KB) into dist", { millis: 800 });
+    expect(texts(next({ state: fold([...swapped, built]), ...context }))).toEqual(["Built game (paper, 12 KB) into dist", "Deploying to prod…"]);
+    const deployed = progress("deployed", "Deployed version 0123456789ab to prod: game (paper, 12 KB)", { version: "0123456789ab", joins: "play.g.minekube.net" });
+    const rollout = (text: string) => progress("rollout", text, { instances: [] });
+    const rolling = fold([...swapped, built, deployed, rollout("lobby-1 swapping it in"), rollout("lobby-1 runs it")]);
+    expect(texts(next({ state: rolling, ...context }))).toEqual(["Built game (paper, 12 KB) into dist", "Deployed version 0123456789ab to prod: game (paper, 12 KB)", "lobby-1 runs it"]);
+    const online = fold([...swapped, built, deployed, progress("done", "Online: players join play.g.minekube.net", { version: "0123456789ab", joins: "play.g.minekube.net" })]);
+    expect(texts(next({ state: online, ...context }))[1]).toBe("Online at play.g.minekube.net as version 0123456789ab.");
+    const failed = fold([...swapped, progress("failed", "Not deployed: nothing changed.")]);
+    expect(texts(next({ state: failed, ...context }))).toEqual(["Not deployed: nothing changed.", "Its lines are under ←→ (deploy); d deploys again."]);
+    expect(texts(next({ state: apply({ state: failed, event: swapped[4], at: 9 }), ...context }))[0]).toBe("Swapped game 9c8b7a65 into main in 540 ms, 1 player stayed.");
   });
 
   test("names an instance that sleeps, and one that failed", () => {

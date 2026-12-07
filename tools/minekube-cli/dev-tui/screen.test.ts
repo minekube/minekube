@@ -8,8 +8,8 @@ import { Array, Effect, Layer, Stream, String } from "effect";
 import { OpenTuiTest } from "@effect/ui-opentui/testing";
 import type { DevEvent } from "../dev-events.ts";
 import { Acts } from "./act.ts";
-import { buildFailed, noon, plan, props, running, starting } from "./fixtures.ts";
-import { Message, type Model, type Props } from "./model.ts";
+import { buildFailed, deploying, leavingPlan, noon, plan, props, running, starting, versions } from "./fixtures.ts";
+import { Message, type Model, type Plan, type Props } from "./model.ts";
 import { DevFeed, DevScreen } from "./screen.ts";
 
 type App = OpenTuiTest.MountedApp<Model, Message, Props>;
@@ -21,10 +21,11 @@ const sizes = [
 ] as const;
 
 /** The view, fed `events`, after `steps`; its frame. */
-const frame = ({ events, size, steps = () => Effect.void }: {
+const frame = ({ events, size, steps = () => Effect.void, planned = plan }: {
   readonly events: ReadonlyArray<DevEvent>;
   readonly size: { readonly columns: number; readonly rows: number };
   readonly steps?: (app: App) => Effect.Effect<void>;
+  readonly planned?: Plan;
 }) =>
   Effect.gen(function* () {
     const app = yield* OpenTuiTest.mount(DevScreen, props(size), { width: size.columns, height: size.rows });
@@ -37,7 +38,9 @@ const frame = ({ events, size, steps = () => Effect.void }: {
     // oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test is an entry point.
     Effect.provide([
       Layer.succeed(DevFeed, Stream.fromIterable(Array.map(events, (event, index) => Message.Event({ event, at: noon + index * 1000 })))),
-      Acts.toLayer(({ act }) => (act._tag === "Plan" ? Stream.make(Message.Planned({ plan })) : Stream.empty)),
+      Acts.toLayer(({ act }) =>
+        act._tag === "Plan" ? Stream.make(Message.Planned({ plan: planned })) : act._tag === "List" ? Stream.make(Message.Listed({ versions })) : Stream.empty
+      ),
     ]),
   );
 
@@ -96,6 +99,33 @@ describe.each(sizes)("the view at $columns columns, $rows rows", (size) => {
       expect(fits(text, size.columns)).toBe(true);
       expect(text).toContain("prod (every server in play)");
       expect(text).toContain("Enter deploys");
+      expect(text).toMatchSnapshot();
+    })));
+});
+
+describe("deploys and versions", () => {
+  test.each(sizes)("a deploy that takes a bundle off, at $columns columns", (size) =>
+    Effect.runPromise(Effect.gen(function* () {
+      const text = yield* frame({ events: running, size, steps: press("d"), planned: leavingPlan });
+      expect(fits(text, size.columns)).toBe(true);
+      expect(text).toContain("Enter deploys, and takes them off");
+      expect(text).toMatchSnapshot();
+    })));
+
+  test.each(sizes)("a deploy on its way, at $columns columns", (size) =>
+    Effect.runPromise(Effect.gen(function* () {
+      const text = yield* frame({ events: deploying, size });
+      expect(fits(text, size.columns)).toBe(true);
+      expect(text).toContain("Deployed version 7d1e2f3a4b5c");
+      expect(text).toMatchSnapshot();
+    })));
+
+  test.each(sizes)("the versions, at $columns columns", (size) =>
+    Effect.runPromise(Effect.gen(function* () {
+      const text = yield* frame({ events: running, size, steps: press("v") });
+      expect(fits(text, size.columns)).toBe(true);
+      expect(text).toContain("0b1c2d3e4f5a");
+      expect(text).toContain("rolls back to it");
       expect(text).toMatchSnapshot();
     })));
 });

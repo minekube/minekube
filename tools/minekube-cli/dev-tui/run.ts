@@ -15,10 +15,10 @@ import type { Editor, Found } from "../editor.ts";
 import { exitNow, givesBackOnExit } from "../processes.ts";
 import { Acts } from "./act.ts";
 import { reasonOf, TuiUnavailable } from "./load.ts";
-import { type Act, Message, type Plan } from "./model.ts";
+import { type Act, Message, type Plan, type Versions } from "./model.ts";
 import { DevFeed, DevScreen } from "./screen.ts";
 
-/** What the view drives: the keys' actions, the console, the deploy's plan, the editor, and how the session stops. */
+/** What the view drives: the keys' actions, the console, deploys and rollbacks, the editor, and how the session stops. */
 export interface Controls<R> {
   readonly actions: ReadonlyArray<Action<R>>;
   readonly stopping: Stopping<R>;
@@ -26,6 +26,12 @@ export interface Controls<R> {
   readonly send: (target: string, command: string) => Effect.Effect<string, string, R>;
   /** What `d` would deploy, or why it cannot. */
   readonly plan: Effect.Effect<Plan, string, R>;
+  /** The deploy `plan` showed, then its rollout, as `DeployProgress` and the lines it printed. */
+  readonly deploy: Stream.Stream<DevEvent, never, R>;
+  /** The target's versions, for `v`, or why there are none. */
+  readonly versions: Effect.Effect<Versions, string, R>;
+  /** The target back to a version, then its rollout. */
+  readonly rollback: (version: string) => Stream.Stream<DevEvent, never, R>;
   readonly editor: {
     readonly found: Found;
     readonly open: (editor: Editor) => Effect.Effect<string, never, R>;
@@ -125,6 +131,12 @@ export const run = Effect.fn("devTui")(function* <E, R>(events: Stream.Stream<De
           Stream.unwrap(Effect.map(Ref.get(latest), (current) => Stream.mapEffect(action.value.run(current), stamped))),
         ).pipe(Stream.concat(Stream.make(Message.Finished({ key: asked.key }))));
       }
+      case "Deploy":
+        return Stream.mapEffect(controls.deploy, stamped).pipe(Stream.concat(Stream.make(Message.Finished({ key: "d" }))));
+      case "Rollback":
+        return Stream.mapEffect(controls.rollback(asked.version), stamped).pipe(Stream.concat(Stream.make(Message.Finished({ key: "v" }))));
+      case "List":
+        return Stream.fromEffect(controls.versions.pipe(Effect.match({ onFailure: (reason) => Message.ListFailed({ reason }), onSuccess: (versions) => Message.Listed({ versions }) })));
       case "Send": {
         const line = (level: "info" | "error", text: string): DevEvent => ({ _tag: "Log", source: asked.target, level, text });
         return Stream.concat(

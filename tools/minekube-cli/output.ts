@@ -228,3 +228,26 @@ export const jsonFlag = Flag.Boolean("json").pipe(Flag.withDefault(false), Flag.
 /** `value` as JSON on one line, by `schema`. */
 export const printJson = <S extends Schema.Top>(schema: S) => (value: S["Type"]) =>
   Effect.flatMap(Schema.encodeEffect(Schema.fromJsonString(schema))(value), Console.log);
+
+/** `to` with what it logs going where it prints errors: stdout stays for what a machine reads, as JSON lines. */
+export const logsOnStderr = (to: Console.Console): Console.Console => ({
+  assert: (condition, ...args) => to.assert(condition, ...args),
+  clear: () => to.clear(),
+  count: (label) => to.count(label),
+  countReset: (label) => to.countReset(label),
+  debug: (...args) => to.error(...args),
+  dir: (item) => to.error(item),
+  dirxml: (...args) => to.error(...args),
+  error: (...args) => to.error(...args),
+  group: (...args) => to.group(...args),
+  groupCollapsed: (...args) => to.groupCollapsed(...args),
+  groupEnd: () => to.groupEnd(),
+  info: (...args) => to.error(...args),
+  log: (...args) => to.error(...args),
+  table: (data) => to.error(data),
+  time: (label) => to.time(label),
+  timeEnd: (label) => to.timeEnd(label),
+  timeLog: (label, ...args) => to.timeLog(label, ...args),
+  trace: (...args) => to.error(...args),
+  warn: (...args) => to.warn(...args),
+});

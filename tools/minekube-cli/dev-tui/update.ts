@@ -7,7 +7,7 @@ import { Array, Option, String } from "effect";
 import { devServerSource } from "../dev-events.ts";
 import { apply, empty, joinOf, readyServers, runningClients } from "../dev-state.ts";
 import type { Editor } from "../editor.ts";
-import type { Act, Message, Model, Plan, Props } from "./model.ts";
+import type { Act, Message, Model, Plan, Props, Versions } from "./model.ts";
 import { commandsMatching, geometry, logRows, passes, rowsOf, tabsOf } from "./panes.ts";
 
 /** What a message asks for besides the next Model. */
@@ -108,7 +108,7 @@ const stop = (model: Model): Next => {
 
 // The keys.
 
-const actionKeys = ["c", "r", "t", "o", "v"];
+const actionKeys = ["c", "r", "t", "o"];
 
 /** A key of the view, with no dialog, console or find taking the keys. */
 const normal = (model: Model, key: Key): Next => {
@@ -151,6 +151,8 @@ const normal = (model: Model, key: Key): Next => {
       return stop(model);
     case "d":
       return stay({ ...model, dialog: { _tag: "Planning" } }, { _tag: "Plan" });
+    case "v":
+      return stay({ ...model, dialog: { _tag: "Listing" } }, { _tag: "List" });
     case "/": {
       const target = Array.head(consoleTargets(model));
       if (Option.isNone(target)) return stay(notify({ model, text: "No server runs yet to send a command to", bad: false }));
@@ -199,13 +201,28 @@ const inDialog = (model: Model, key: Key): Next => {
   if (key.name === "escape") return stay(close);
   switch (dialog._tag) {
     case "Planning":
+    case "Listing":
       return stay(model);
     case "Deploy":
       if (key.name === "return" || key.name === "linefeed") {
-        if (Array.contains(model.running, "d")) return stay(notify({ model: close, text: "A deploy still runs; its lines are in the log", bad: false }));
-        return stay({ ...close, running: [...model.running, "d"], tab: "deploy", scroll: 0 }, { _tag: "Run", key: "d" });
+        if (releasing(model)) return stay(notify({ model: close, text: "A deploy or rollback still runs; its lines are under deploy", bad: false }));
+        return stay({ ...close, running: [...model.running, "d"] }, { _tag: "Deploy" });
       }
       return stay(model);
+    case "Versions": {
+      const count = dialog.versions.versions.length;
+      if (key.name === "up" || key.name === "down") {
+        return stay({ ...model, dialog: { ...dialog, index: (dialog.index + (key.name === "up" ? -1 : 1) + count) % Math.max(1, count) } });
+      }
+      if (key.name === "return" || key.name === "linefeed") {
+        const picked = dialog.versions.versions[dialog.index];
+        if (picked === undefined) return stay(close);
+        if (picked.live) return stay(notify({ model: close, text: `${dialog.versions.target} runs ${picked.id} already`, bad: false }));
+        if (releasing(model)) return stay(notify({ model: close, text: "A deploy or rollback still runs; its lines are under deploy", bad: false }));
+        return stay({ ...close, running: [...model.running, "v"] }, { _tag: "Rollback", version: picked.id });
+      }
+      return stay(model);
+    }
     case "Editors": {
       const count = model.editors.length;
       if (key.name === "up" || key.name === "down") {
@@ -334,6 +351,18 @@ export const ended = ({ model, why }: { readonly model: Model; readonly why: str
   if (model.stopping !== "no" && why === null) return stay(model, { _tag: "Quit" });
   return stay({ ...model, ended: why ?? "it ended", dialog: null, console: null });
 };
+
+/** Whether a deploy or a rollback runs: one at a time, as the target has one deployment. */
+const releasing = (model: Model) => Array.contains(model.running, "d") || Array.contains(model.running, "v");
+
+/** The target's versions, read: the dialog lists them, the one it runs chosen. */
+export const listed = ({ model, versions }: { readonly model: Model; readonly versions: Versions }): Model =>
+  model.dialog?._tag === "Listing"
+    ? { ...model, dialog: { _tag: "Versions", versions, index: Option.getOrElse(Array.findFirstIndex(versions.versions, (version) => version.live), () => 0) } }
+    : model;
+
+export const listFailed = ({ model, reason }: { readonly model: Model; readonly reason: string }): Model =>
+  notify({ model: model.dialog?._tag === "Listing" ? { ...model, dialog: null } : model, text: `No versions: ${reason}`, bad: true });
 
 /** What `d` would deploy, read: the dialog asks before it does. */
 export const planned = ({ model, plan }: { readonly model: Model; readonly plan: Plan }): Model => (model.dialog?._tag === "Planning" ? { ...model, dialog: { _tag: "Deploy", plan } } : model);

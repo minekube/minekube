@@ -93,14 +93,21 @@ export const fitBar: {
   return last === undefined || last.tone !== undefined || String.trim(last.text) !== "" ? fitted : [...fitted.slice(0, -1), { text: last.text, tone: "bar", bar: true }];
 });
 
-/** The first piece of `text` that fits `columns`, broken after a space where one is near its end. */
-const piece = (text: string, columns: number): string => {
+/**
+ * The first piece of `text` that fits `columns`, broken after its last space where the word it cuts fits a row of
+ * its own (`fresh` columns wide); a word longer than that, as a path or a URL, fills the row and goes on in the next.
+ */
+const piece = (text: string, columns: number, fresh: number = columns): string => {
   const out = fitting(text, columns);
   if (out.length === text.length) return out;
   if (out === "") return String.slice(0, 1)(text);
   return Option.match(String.lastIndexOf(" ")(out), {
     onNone: () => out,
-    onSome: (space) => (space >= Math.floor(out.length * 0.6) ? String.slice(0, space + 1)(out) : out),
+    onSome: (space) => {
+      const cut = String.slice(space + 1)(text);
+      const word = Option.match(String.indexOf(" ")(cut), { onNone: () => cut, onSome: (end) => String.slice(0, end)(cut) });
+      return space > 0 && width(word) <= fresh ? String.slice(0, space + 1)(out) : out;
+    },
   });
 };
 
@@ -147,7 +154,7 @@ export const wrapSpans: {
         break;
       }
       // At a space of this span where there is one; a word that would start the row anew moves there whole.
-      const head = piece(rest, room);
+      const head = piece(rest, room, columns - indent);
       const atSpace = head.length < rest.length && String.endsWith(" ")(head);
       const moves = !atSpace && used > indent && room < 12;
       if (!moves) rows[rows.length - 1]?.push({ ...part, text: String.trimEnd(head) });

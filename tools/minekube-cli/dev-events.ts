@@ -7,6 +7,7 @@
 import * as DevReport from "@minekube/vite/DevReport";
 import { Platform } from "@minekube/vite/Config";
 import { Array, Option, Schema, String } from "effect";
+import { DeployProgress } from "./deploy-progress.ts";
 
 /**
  * A line something in the session logged, and its source: `build` (Vite, the core), `dev` (`mk dev` itself), `host`,
@@ -104,7 +105,7 @@ export const Swapped = Schema.TaggedStruct("Swapped", {
 });
 export type Swapped = typeof Swapped.Type;
 
-export const DevEvent = Schema.Union([...DevReport.DevReport.members, Log, Session, Deployed, InstanceStatus, ServerStatus, Swapped, ClientStatus]);
+export const DevEvent = Schema.Union([...DevReport.DevReport.members, Log, Session, Deployed, InstanceStatus, ServerStatus, Swapped, ClientStatus, DeployProgress]);
 export type DevEvent = typeof DevEvent.Type;
 
 /** A bundle revision as the runtimes name it: the first 8 characters of its SHA-256. */
@@ -123,6 +124,8 @@ export const level = (event: DevEvent): Log["level"] => {
       return "error";
     case "InstanceStatus":
       return event.phase === "Failed" ? "error" : "info";
+    case "DeployProgress":
+      return event.step === "failed" ? "error" : "info";
     default:
       return "info";
   }
@@ -145,6 +148,7 @@ export const source = (event: DevEvent): string => {
     case "Swapped":
       return event.server;
     case "Deployed":
+    case "DeployProgress":
       return "deploy";
     default:
       return "build";
@@ -268,6 +272,8 @@ const told = (event: DevEvent): Option.Option<string> => {
     case "ClientStatus":
       // Its own lines say it.
       return Option.none();
+    case "DeployProgress":
+      return Option.some(event.text);
     case "Swapped": {
       const timing = event.millis === undefined ? "" : ` in ${event.millis} ms`;
       if (event.first) return Option.some(`started ${event.bundle} ${event.revision}${timing}`);

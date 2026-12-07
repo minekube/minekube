@@ -6,6 +6,7 @@
  * `next` says what a person does now, from the same state: join, edit and save, deploy, or fix what failed.
  */
 import { Array, Option, Record, Schema, String } from "effect";
+import { DeployProgress } from "./deploy-progress.ts";
 import { ClientStatus, describe, DevServer, devServerSource, InstanceStatus, level, Log, revision, ServerStatus, Session, shows, source, type DevEvent } from "./dev-events.ts";
 
 /** A line of the log: when it came, its source and level, and whether the default view leaves it out as routine. */
@@ -62,6 +63,8 @@ export const DevState = Schema.Struct({
   serverSwappedAt: Schema.NullOr(Schema.Finite),
   swap: Schema.NullOr(Swap),
   deployed: Schema.NullOr(Schema.Struct({ revision: Schema.String, at: Schema.Finite })),
+  /** The last deploy or rollback a key started: its newest step of each kind, in the order they came. */
+  release: Schema.NullOr(Schema.Struct({ target: Schema.String, steps: Schema.Array(DeployProgress) })),
   /** Each client a key started, by name: starting (and then playing) until it exited. */
   clients: Schema.Record(Schema.String, Schema.Struct({ state: ClientStatus.fields.state, at: Schema.Finite })),
   log: Schema.Array(Entry),
@@ -78,6 +81,7 @@ export const empty: DevState = {
   serverSwappedAt: null,
   swap: null,
   deployed: null,
+  release: null,
   clients: {},
   log: [],
   errors: {},
@@ -137,6 +141,12 @@ const fold = (state: DevState, event: DevEvent, at: number): DevState => {
       return withBundle(state, event.name, "", (bundle) => ({ ...bundle, at, outcome: { _tag: "Broken", reason: `install failed: ${event.reason}` } }));
     case "Deployed":
       return { ...state, deployed: { revision: event.revision, at } };
+    case "DeployProgress": {
+      // A build or a rollback starts a new one; a step of a kind it had (the rollout, again and again) replaces it.
+      const fresh = state.release === null || event.step === "built" || event.step === "rolledBack" || ended(state.release);
+      const steps = fresh ? [] : Array.filter(state.release?.steps ?? [], (step) => step.step !== event.step);
+      return { ...state, release: { target: event.target, steps: [...steps, event] } };
+    }
     case "InstanceStatus": {
       const before = state.instances[event.name];
       const swapped = before !== undefined && event.bundles.length > 0 && Array.join(before.status.bundles, ",") !== Array.join(event.bundles, ",");
@@ -153,12 +163,17 @@ const fold = (state: DevState, event: DevEvent, at: number): DevState => {
         serverSwappedAt: instance === undefined ? at : state.serverSwappedAt,
         instances: instance === undefined ? state.instances : { ...state.instances, [event.server]: { ...instance, swappedAt: at } },
         swap: { server: event.server, bundle: event.bundle, revision: event.revision, first: event.first, millis: event.millis ?? null, players: event.players, at },
+        // A deploy that failed is old news once the next save swapped in.
+        release: state.release !== null && Array.some(state.release.steps, (step) => step.step === "failed") ? null : state.release,
       };
     }
     default:
       return state;
   }
 };
+
+/** Whether the deploy or rollback `release` is over: online, or failed. */
+export const ended = (release: { readonly steps: ReadonlyArray<DeployProgress> }) => Array.some(release.steps, (step) => step.step === "done" || step.step === "failed");
 
 /** A bundle before its first build. */
 const pending = (name: string, platform: string): Bundle => ({ name, platform, at: 0, outcome: { _tag: "Pending" }, good: null });
@@ -233,7 +248,7 @@ const step = (tone: Step["tone"], ...parts: ReadonlyArray<string | { readonly co
  * What a person does now, from the state: at most three steps, the most pressing first. `entry` is the file of the
  * game to edit (`src/game.ts`), and `deployed` where a deploy of this session put it online, if one did.
  */
-export const next = ({ state, ...context }: { readonly state: DevState; readonly entry: Option.Option<string>; readonly online: Option.Option<string> }): ReadonlyArray<Step> => {
+export const next = ({ state, ...context }: { readonly state: DevState; readonly entry: Option.Option<string> }): ReadonlyArray<Step> => {
   const edit = Option.getOrElse(context.entry, () => "src/");
   const broken = Array.findFirst(state.bundles, (bundle) => built(bundle) && bundle.outcome._tag === "Broken");
   if (Option.isSome(broken) && broken.value.outcome._tag === "Broken") {
@@ -243,6 +258,15 @@ export const next = ({ state, ...context }: { readonly state: DevState; readonly
       step("failed", broken.value.outcome.reason),
       step("todo", "Fix it and save; e opens the editor."),
     ];
+  }
+  const release = state.release;
+  if (release !== null && !Array.some(release.steps, (each) => each.step === "done")) {
+    const shown = Array.map(release.steps, (each) => step(each.step === "failed" ? "failed" : each.step === "rollout" ? "waiting" : "done", each.text));
+    const last = Array.last(release.steps);
+    const after = Option.isSome(last) && last.value.step === "failed"
+      ? [step("todo", "Its lines are under ←→ (deploy); d deploys again.")]
+      : Option.isSome(last) && last.value.step !== "rollout" ? [step("waiting", `${last.value.step === "built" ? "Deploying" : "Swapping it in"} to ${release.target}…`)] : [];
+    return Array.takeRight([...shown, ...after], 3);
   }
   const failed = Array.findFirst(Record.values(state.instances), ({ status }) => status.phase === "Failed");
   if (Option.isSome(failed)) {
@@ -266,7 +290,9 @@ export const next = ({ state, ...context }: { readonly state: DevState; readonly
     const building = Array.some(state.bundles, (bundle) => !built(bundle));
     return [step("waiting", building ? "Building the bundles and starting the servers…" : "Starting the servers: the first start downloads them and takes a minute.")];
   }
-  const online = Option.map(context.online, (where) => step("done", "Online at ", { code: where }, state.deployed === null ? "." : ` as version ${revision(state.deployed.revision)}.`));
+  const live = Option.flatMap(Option.fromNullishOr(state.release), (release) => Array.findFirst(release.steps, (each) => each.step === "done"));
+  const online = Option.flatMap(live, (done) =>
+    Option.map(Option.fromUndefinedOr(done.joins), (where) => step("done", "Online at ", { code: where }, done.version === undefined ? "." : ` as version ${done.version}.`)));
   if (players(state) === 0 && state.swap === null) {
     return [
       step("todo", "Join ", { code: join.value }, " in Minecraft (Multiplayer → Direct Connection), or press c for a client."),
