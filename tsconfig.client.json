@@ -3,6 +3,7 @@
   "include": [
     "packages/client/src/**/*.ts",
     "examples/*/client/**/*.ts",
+    "apps/*/test/*/client/**/*.ts",
     "packages/view/test/oracle/**/*.ts", "packages/view/camera/**/*.ts"
   ],
   "exclude": []

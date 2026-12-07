@@ -45,6 +45,7 @@
     "examples/*/proxy",
     "packages/minestom",
     "apps/hub/src",
+    "apps/*/test/*/client",
     "examples/*/minestom",
     "apps/*/test/*/minestom",
     "examples/friends/vite.config.ts",

@@ -17,7 +17,7 @@ MINEKUBE_DEV_SLOT=2 bun run dev
 
 It is `mk dev` with `api` and `dev` in `vite.config.ts`: the local Minekube API (http://localhost:4976), the local relay, the Minestom dev server in online mode joined to the network `play` and the API's login server (`dev.loginServer`), its log in `minestom-2/logs/latest.log` in the Minekube home, and the hub built and installed again on every save. Join from your own launcher at `play.localhost:25765`. Use the key in the hotbar, then `mk login --api http://localhost:4976 --code <code>`. Stop it with Ctrl-C; it stops all of it.
 
-A bot can't join in online mode. To test with `mk client`, run the server offline and private instead, from the repository root, which names no `dev.join`: `MINEKUBE_DEV_SLOT=2 mk server --platform minestom --login-server`, `MINEKUBE_DEV_SLOT=2 mk dev apps/hub`, `MINEKUBE_DEV_SLOT=2 mk daemon` and `MINEKUBE_DEV_SLOT=2 mk client --name Bot`.
+A bot can't join in online mode. To test with `mk client`, run the server offline and private instead, from the repository root, which names no `dev.join`: `MINEKUBE_DEV_SLOT=2 mk server --platform minestom --login-server`, `MINEKUBE_DEV_SLOT=2 mk dev apps/hub`, `MINEKUBE_DEV_SLOT=2 mk daemon` and `MINEKUBE_DEV_SLOT=2 mk client --name Bot`. `test/hub.e2e.ts` does that end to end: a bot clicks the floating key and must get the login dialog (`bun run test:e2e:minestom`, with `mk server --platform minestom --login-server` running).
 
 ## Deployed
 

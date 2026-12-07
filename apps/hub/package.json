@@ -17,7 +17,9 @@
     "effect": "catalog:"
   },
   "devDependencies": {
+    "@effect/platform-bun": "catalog:",
     "@minekube/cli": "workspace:*",
+    "@minekube/client": "workspace:*",
     "@minekube/vite": "workspace:*",
     "vite": "catalog:"
   }
