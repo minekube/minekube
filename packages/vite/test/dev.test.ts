@@ -31,9 +31,13 @@ const recording = (handed: Array<{ readonly name: string; readonly source: strin
   return Effect.runPromise(Effect.void);
 };
 
-/** Writes over `file` the moment an install is reported, before onBuilt gets that build: as a newer build half written. */
-const overwriting = (file: string) => (report: { readonly _tag: string }) => {
-  if (report._tag === "Installed") writeFileSync(file, "// a newer build, half written");
+/**
+ * Writes over `file`, the build of the bundle `name`, the moment its install is reported, before onBuilt gets that
+ * build: as a newer build half written. Only on that bundle's report: another bundle's comes at any time, also between
+ * the write of this one's build and its read.
+ */
+const overwriting = ({ file, name }: { readonly file: string; readonly name: string }) => (report: { readonly _tag: string; readonly name?: string }) => {
+  if (report._tag === "Installed" && report.name === name) writeFileSync(file, "// a newer build, half written");
 };
 
 const run = <A, E>(effect: Effect.Effect<A, E, NodeServices.NodeServices | Scope.Scope>) =>
@@ -86,7 +90,7 @@ describe("vite dev", () => {
       const handed: Array<{ readonly name: string; readonly source: string }> = [];
       const onBuilt = recording(handed);
       // The build file changes between the install and the deploy: what onBuilt gets is still what was installed.
-      const onReport = overwriting(built);
+      const onReport = overwriting({ file: built, name: "game" });
       const controller = yield* Effect.acquireRelease(Effect.sync(() => new AbortController()), (aborting) => Effect.sync(() => aborting.abort()));
       yield* Effect.forkScoped(Effect.promise(() => dev({ root, servers: dirs, onBuilt, onReport, signal: controller.signal }).catch(() => undefined)));
       const game = Effect.sync(() => Array.findFirst(handed, (entry) => entry.name === "game"));

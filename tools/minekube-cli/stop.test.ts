@@ -99,8 +99,9 @@ describe("runUntilStopped of a server not ready", () => {
       const since = yield* Clock.currentTimeMillis;
       yield* Fiber.interrupt(running);
       const took = (yield* Clock.currentTimeMillis) - since;
-      expect(took).toBeGreaterThanOrEqual(4_500);
-      expect(took).toBeLessThan(15_000);
+      // On Windows a kill is TerminateProcess, with no signal to ignore: the server is gone at once, nothing waited for.
+      expect(took).toBeGreaterThanOrEqual(process.platform === "win32" ? 0 : 4_500);
+      expect(took).toBeLessThan(process.platform === "win32" ? 4_500 : 15_000);
       // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the test is the entry point.
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise), 30_000);
 });
