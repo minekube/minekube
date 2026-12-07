@@ -43,6 +43,7 @@ const byProduct: Readonly<Record<string, string>> = {
   '/games/platform/limits': '/fundamentals/limits',
   '/games/platform/performance': '/fundamentals/performance',
   '/games/platform/open-source': '/fundamentals/open-source',
+  '/games/platform/decisions': '/games/design/runtimes',
   '/cloud/paper-quickstart': '/cloud/servers/paper-quickstart',
   '/cloud/get-players': '/cloud/servers/get-players',
   '/cloud/network': '/cloud/clusters/network',

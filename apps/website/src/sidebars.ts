@@ -102,6 +102,12 @@ const networks = [
       {label: 'Network model', link: '/networks/network-model', badge: preview},
     ],
   },
+  {
+    label: 'Design decisions',
+    items: [
+      {label: 'Networks and the relay', link: '/networks/design/relay'},
+    ],
+  },
   {label: 'Create a network', link: '/networks/create-a-network', badge: preview},
   {label: 'Let servers in', link: '/networks/let-servers-in', badge: preview},
   {label: 'connector.json', link: '/networks/connector-json', badge: preview},
@@ -116,6 +122,12 @@ const relays = [
 const identity = [
   {label: 'Overview', link: '/identity/', badge: preview},
   {label: 'Instances and identity', link: '/identity/instances', badge: preview},
+  {
+    label: 'Design decisions',
+    items: [
+      {label: 'Keys and joining', link: '/identity/design/keys-and-joining'},
+    ],
+  },
   {label: 'Authenticate servers to your backend', link: '/identity/instance-tokens', badge: preview},
 ]
 
@@ -142,6 +154,12 @@ const games = [
       {label: 'Runtime and live swap', link: '/games/concepts/runtime'},
       {label: 'Recording and replay', link: '/games/concepts/recording'},
       {label: 'Platform version', link: '/games/concepts/platform-version'},
+    ],
+  },
+  {
+    label: 'Design decisions',
+    items: [
+      {label: 'Runtimes', link: '/games/design/runtimes'},
     ],
   },
   {
@@ -191,7 +209,6 @@ const games = [
       {label: 'Architecture', link: '/games/platform/architecture'},
       {label: 'The real API', link: '/games/platform/real-api'},
       {label: 'Supported platforms', link: '/games/platform/supported-platforms'},
-      {label: 'Decisions', link: '/games/platform/decisions'},
     ],
   },
   {
@@ -239,6 +256,15 @@ const cloud = [
   {label: 'Overview', link: '/cloud/'},
   {label: 'Servers and clusters', link: '/cloud/concepts'},
   {
+    label: 'Design decisions',
+    items: [
+      {label: 'Managed instances', link: '/cloud/design/instances'},
+      {label: 'Sleep and wake', link: '/cloud/design/sleep-and-wake'},
+      {label: 'Hosts', link: '/cloud/design/hosts'},
+      {label: 'Cloud Games isolation', link: '/cloud/design/isolation'},
+    ],
+  },
+  {
     label: 'Servers',
     items: [
       {label: 'Overview', link: '/cloud/servers/'},
@@ -274,6 +300,14 @@ const cloud = [
 const fundamentals = [
   {label: 'Overview', link: '/fundamentals/'},
   {label: 'Concepts', link: '/fundamentals/concepts'},
+  {
+    label: 'Why it works this way',
+    items: [
+      {label: 'Overview', link: '/fundamentals/design/'},
+      {label: 'Local works like remote', link: '/fundamentals/design/local-and-remote'},
+      {label: 'Domains and self-hosting', link: '/fundamentals/design/domains-and-self-hosting'},
+    ],
+  },
   {label: 'Glossary', link: '/fundamentals/glossary'},
   {label: 'Limits', link: '/fundamentals/limits'},
   {label: 'Performance', link: '/fundamentals/performance'},
