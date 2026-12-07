@@ -132,6 +132,11 @@ export const Dev = Schema.Struct({
    */
   join: Schema.optionalKey(NetworkName),
   /**
+   * Makes the dev server (`mk server`, `mk dev`) the login server of the Minekube API on this machine, as `mk server
+   * --login-server` does: a game on it can give players one-time codes for `mk login`, as Minekube's hub does.
+   */
+  loginServer: Schema.optionalKey(Schema.Boolean),
+  /**
    * The dev slot `mk server` and `mk dev` use in this project, as `--slot` does and MINEKUBE_DEV_SLOT for every
    * command: each port of the dev setup moves by 100 per slot, and its directories get their own. 0 by default.
    */

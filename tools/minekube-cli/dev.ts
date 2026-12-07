@@ -11,7 +11,7 @@ import { managerClient, refused } from "./minekube-api.ts";
 import { home, javaExecutable } from "./installation.ts";
 import { listening } from "./relay.ts";
 import { ensureEula, eulaMissing } from "./eula.ts";
-import { preparedPaper } from "./server.ts";
+import { preparedMinestom, preparedPaper, privateApi, serverPlatform } from "./server.ts";
 import { commandApi, resolveApi } from "./apis.ts";
 import { projectFor } from "./start.ts";
 import { missingParts } from "./parts.ts";
@@ -167,24 +167,33 @@ const deployToInstances = Effect.fn("deployToInstances")(function* (api: string,
 });
 
 /**
- * The dev server for the project's Paper bundles, in the background until `mk dev` ends, unless one runs in this
- * slot already (`mk server`), which then stays as it is. It starts once the Minecraft EULA is accepted.
+ * The dev server for the project's game bundles, Paper or Minestom as `mk server` picks, in the background until
+ * `mk dev` ends, unless one runs in this slot already (`mk server`), which then stays as it is, or `--server` or
+ * `--minestom` name another. A Paper server starts once the Minecraft EULA is accepted. With `dev.loginServer` it is
+ * the local API's login server, as `mk server --login-server` makes it.
  */
-const devServer = Effect.fn("devServer")(function* (root: string, eula: boolean) {
+const devServer = Effect.fn("devServer")(function* (root: string, eula: boolean, targets: DevTargets) {
   const config = yield* Project.config(root);
-  const paper = Array.some(Record.values(config.bundles), (bundle) => bundle.platform === "paper");
   const addresses = yield* devAddresses;
   const port = config.dev?.port ?? addresses.server.port;
-  if (!paper || !eula || (yield* listening(port))) return;
+  const chosen = devServerPlatform({ config, targets, eula });
+  if (Option.isNone(chosen) || (yield* listening(port))) return;
+  const platform = chosen.value;
   const join = Option.fromUndefinedOr(config.dev?.join);
-  // Public in the network dev.join names at the API mk deploy would use; private otherwise, where the API goes unused.
+  const loginServer = config.dev?.loginServer === true;
+  // Public in the network dev.join names at the API mk deploy would use; private otherwise, at the project's API, or
+  // the local one for the local API's login server.
   const api = Option.isSome(join)
     ? yield* commandApi(Option.none(), { project: Option.fromUndefinedOr(config.api), fallback: "build" })
-    : yield* apiOf(config, Option.none()).pipe(Effect.flatMap(resolveApi));
+    : yield* privateApi({ project: apiOf(config, Option.none()).pipe(Effect.flatMap(resolveApi)), loginServer });
   const java = yield* javaExecutable(Option.none());
-  const directory = yield* defaultServer;
+  const directory = yield* (platform === "minestom" ? defaultMinestom : defaultServer);
   // Set up here, its steps done before mk dev prints more; then it runs in the background.
-  yield* preparedPaper({ directory, java, eula: true, join, api, relay: Option.none(), port, project: root, console: false }).pipe(
+  const prepared = Effect.gen(function* () {
+    const { run } = platform === "minestom" ? yield* preparedMinestom({ directory, java, join, api, relay: Option.none(), port, project: Option.some(config), loginServer, console: false }) : yield* preparedPaper({ directory, java, eula: true, join, api, relay: Option.none(), port, project: root, loginServer, console: false });
+    return { run };
+  });
+  yield* prepared.pipe(
     Effect.flatMap(({ run }) =>
       run.pipe(
         Effect.flatMap((code) => Console.error(`The dev server stopped (exit code ${code}); its log: ${directory}/logs/latest.log`)),
@@ -195,6 +204,17 @@ const devServer = Effect.fn("devServer")(function* (root: string, eula: boolean)
     Effect.catch((error) => Console.error(`The dev server does not run: ${error.message}`)),
   );
 });
+
+/**
+ * Which dev server `mk dev` starts for the project `config`: the platform `mk server` picks, when the project has game
+ * bundles for it, `--server` or `--minestom` names no other server for them, and for Paper the EULA is accepted.
+ */
+export const devServerPlatform = ({ config, targets, eula }: { readonly config: Config; readonly targets: DevTargets; readonly eula: boolean }): Option.Option<"paper" | "minestom"> => {
+  const platform = serverPlatform(Option.none(), Option.some(config));
+  const games = Array.some(Record.values(config.bundles), (bundle) => bundle.platform === platform);
+  const elsewhere = platform === "minestom" ? targets.minestom : targets.server;
+  return games && Option.isNone(elsewhere) && (platform === "minestom" || eula) ? Option.some(platform) : Option.none();
+};
 
 /** Whether the Minecraft EULA was accepted for this slot's dev server (`mk server --accept-eula`). */
 const devServerAccepted = Effect.gen(function* () {
@@ -291,7 +311,7 @@ export const develop = Effect.fn("develop")(function* (
     const eula = paper && ((yield* devServerAccepted) || (yield* ensureEula(options.eula)));
     if (paper && !eula) yield* Console.log(eulaMissing);
     const deploy = yield* ensureDevInstances(root, options.replaceInstances, eula);
-    if (Option.isNone(options.server)) yield* devServer(root, eula);
+    yield* devServer(root, eula, options);
     const context = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
     const servers = {
       server: Option.isSome(options.server) ? path.resolve(options.server.value) : yield* defaultServer,

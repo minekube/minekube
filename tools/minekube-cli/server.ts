@@ -1,7 +1,7 @@
 import { apiOf, type Config as ProjectConfig, supportedForDev } from "@minekube/vite/Config";
 import { writeRelease } from "@minekube/vite/Install";
-import { type DevAddresses, defaults as defaultAddresses, devAddresses, devNetworkName, devSlot, localApi as slotApi } from "@minekube/vite/DevSlot";
-import { Array, Config, Console, Effect, FileSystem, Option, Path, Record, Schema, String } from "effect";
+import { apiSlot, type DevAddresses, defaults as defaultAddresses, devAddresses, devNetworkName, devSlot, localApi as slotApi } from "@minekube/vite/DevSlot";
+import { Array, Config, Console, Effect, FileSystem, Option, Path, Record, Schema, Stream, String } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { dual } from "effect/Function";
 import { Digest, SecureRandom } from "effect/crypto";
@@ -16,13 +16,74 @@ import { devtools } from "./devtools.ts";
 import { developmentEnvironment } from "./development.ts";
 import * as Project from "./project.ts";
 import { admit, instanceId, localApi, managerClient, refused, spawnLogged } from "./minekube-api.ts";
-import { irohRelayOf, relayBinary, relayCommandLine } from "./relay.ts";
+import { tokenFile } from "./operator.ts";
+import { irohRelayOf, relayBinary, relayCommandLine, slotRelay } from "./relay.ts";
 import { rcon, type RconTarget } from "./rcon.ts";
 import { updateVelocityConfig, velocityConfig } from "./velocity.ts";
 import { commandApi, resolveApi } from "./apis.ts";
 import { ensureEula, eulaMissing } from "./eula.ts";
 
 class ServerSetupFailed extends Schema.TaggedError<ServerSetupFailed, { readonly brand: unique symbol }>()("ServerSetupFailed", { message: Schema.String }) {}
+
+export class NotLocalApi extends Schema.TaggedError<NotLocalApi, { readonly brand: unique symbol }>()("NotLocalApi", { api: Schema.String }) {
+  override get message() {
+    return `A dev server is the login server of the Minekube API on this machine only, whose tokens mk makes; ${this.api} is another. Leave out --login-server (and dev.loginServer), or use the local API`;
+  }
+}
+
+/** The port of `api` when it is the local API of a dev slot (`mk api`), whose tokens mk makes. */
+export const localPort = (api: string) => {
+  const url = URL.parse(api);
+  if (url === null || !Array.contains(["localhost", "127.0.0.1"], url.hostname)) return Option.none<number>();
+  const port = Number(url.port);
+  return Option.map(apiSlot(port), () => port);
+};
+
+/**
+ * What a dev server in `directory` needs to run as a deployed one does. Joined to a network at the local API, it gets
+ * that API and the slot's relay, started unless they run, and players join it at `<network>.localhost:<relay port>`.
+ * As the login server of the local API (`loginServer`), as Minekube's hub is of Minekube's, it gets a token for the
+ * role `login` in `login.token` there, renewed while the scope is open, and the environment a deployed hub reads it
+ * from: `MINEKUBE_API` and `MINEKUBE_LOGIN_TOKEN`, both empty otherwise, so none comes through from mk's own
+ * environment. Gives that environment, and where players join.
+ */
+export const asDeployed = Effect.fn("asDeployed")(function* (directory: string, options: {
+  readonly join: Option.Option<string>;
+  readonly api: string;
+  readonly loginServer: boolean;
+}) {
+  const path = yield* Path.Path;
+  const addresses = yield* devAddresses;
+  const local = localPort(options.api);
+  if (options.loginServer && Option.isNone(local)) return yield* NotLocalApi.make({ api: options.api });
+  if (Option.isSome(local) && (options.loginServer || Option.isSome(options.join))) {
+    const minekubeHome = yield* home;
+    yield* localApi(path.join(minekubeHome, "logs", `api-${local.value}.log`), local.value);
+  }
+  const relayed = Option.isSome(local) && Option.isSome(options.join);
+  if (relayed && Option.isSome(options.join)) yield* slotRelay(options.api, options.join.value);
+  const env = { MINEKUBE_API: "", MINEKUBE_LOGIN_TOKEN: "" };
+  if (options.loginServer && Option.isSome(local)) {
+    // The local API trusts login tokens for its own URL, http://localhost:<port>, however --api spelled it.
+    const api = `http://localhost:${local.value}`;
+    const file = path.join(directory, "login.token");
+    yield* tokenFile("login", file, api);
+    yield* Console.log(`The dev server is the login server of ${api}: a game on it gives players codes for mk login`);
+    env.MINEKUBE_API = api;
+    env.MINEKUBE_LOGIN_TOKEN = file;
+  }
+  return {
+    env,
+    joinAt: (address: string | undefined) => (relayed && Option.isSome(options.join) ? `${options.join.value}.localhost:${addresses.relay}` : address),
+  };
+});
+
+/**
+ * The API of a dev server that joins no network: `project`'s, as `--api`, the project and the build name it; but the
+ * local one of this slot for the login server of the local API, which only the local one can have.
+ */
+export const privateApi = <E, R>({ project, loginServer }: { readonly project: Effect.Effect<string, E, R>; readonly loginServer: boolean }) =>
+  project.pipe(Effect.filterOrElse((api) => !loginServer || Option.isSome(localPort(api)), () => Effect.flatMap(slotApi, resolveApi)));
 
 /** JSON as people read it, for the files a server and its connector read. */
 const PrettyJson = Schema.fromJsonString(Schema.Unknown, { space: 2 });
@@ -375,11 +436,14 @@ export const prepareMinestom = Effect.fn("prepareMinestom")(function* (directory
 });
 
 /** Which server `mk server` runs: the one `--platform` names, else Minestom for a project of Minestom bundles only, else Paper. */
-const serverPlatform = (flag: Option.Option<"paper" | "minestom">, project: Option.Option<ProjectConfig>) =>
+export const serverPlatform: {
+  (project: Option.Option<ProjectConfig>): (flag: Option.Option<"paper" | "minestom">) => "paper" | "minestom";
+  (flag: Option.Option<"paper" | "minestom">, project: Option.Option<ProjectConfig>): "paper" | "minestom";
+} = dual(2, (flag: Option.Option<"paper" | "minestom">, project: Option.Option<ProjectConfig>): "paper" | "minestom" =>
   Option.getOrElse(flag, () => {
     const platforms = Option.match(project, { onNone: () => [], onSome: (config) => Array.map(Record.values(config.bundles), (bundle) => bundle.platform) });
     return Array.contains(platforms, "minestom") && !Array.contains(platforms, "paper") ? "minestom" : "paper";
-  });
+  }));
 
 /** The first dev slot's ports, for the help. */
 const defaults = networkOf(defaultAddresses);
@@ -446,14 +510,18 @@ export const serverCommand = Command.make("server", {
   ),
   relay: Flag.String("relay").pipe(Flag.optional, Flag.withMetavar("url"), Flag.withDescription("The relay's iroh URL for --join. Defaults to the first relay the Minekube API knows, else the local one.")),
   slot: slotFlag,
+  loginServer: Flag.Boolean("login-server").pipe(Flag.withDefault(false), Flag.withDescription(
+    "Make the dev server the login server of the local Minekube API, as Minekube's hub is of Minekube's: mk keeps a short-lived token for the role login in the server's folder (login.token) " +
+      "and gives the server MINEKUBE_API and MINEKUBE_LOGIN_TOKEN (that file), so a game on it can give players one-time codes for mk login. Defaults to dev.loginServer in the current directory's vite.config.ts.",
+  )),
   port: Flag.Int("port").pipe(Flag.optional, Flag.withMetavar("port"), Flag.withDescription(`The port players join at. Defaults to dev.port in vite.config.ts, else the slot's (${defaultAddresses.server.port} in slot 0).`)),
-}, ({ server, platform: platformFlag, java: javaFlag, eula, network, join: joinFlag, api: apiFlag, relay, slot, port: portFlag }) =>
+}, ({ server, platform: platformFlag, java: javaFlag, eula, network, join: joinFlag, api: apiFlag, relay, slot, port: portFlag, loginServer }) =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
     // A project here says where its dev server is public (dev.join) and at which API, as --join and --api do, and in
     // which slot and on which port it runs.
     const project = yield* Project.configIfAny(path.resolve("."));
-    return yield* inChosenSlot(slot, project)(runServer({ server, platformFlag, javaFlag, eula, network, joinFlag, apiFlag, relay, portFlag, project }));
+    return yield* inChosenSlot(slot, project)(runServer({ server, platformFlag, javaFlag, eula, network, joinFlag, apiFlag, relay, portFlag, project, loginServer }));
   }).pipe(Effect.scoped),
 ).pipe(
   Command.withShortDescription("Run the local dev server, or the dev network"),
@@ -480,11 +548,12 @@ interface ServerOptions {
   readonly relay: Option.Option<string>;
   readonly portFlag: Option.Option<number>;
   readonly project: Option.Option<ProjectConfig>;
+  readonly loginServer: boolean;
 }
 
 /** `mk server` in its slot. */
 const runServer = Effect.fn("runServer")(function* (
-  { server, platformFlag, javaFlag, eula, network, joinFlag, apiFlag, relay, portFlag, project }: ServerOptions,
+  { server, platformFlag, javaFlag, eula, network, joinFlag, apiFlag, relay, portFlag, project, loginServer: loginServerFlag }: ServerOptions,
 ) {
     // Once on this machine: the flag, a remembered acceptance, or a person's yes.
     const accepted = yield* ensureEula(eula);
@@ -499,33 +568,18 @@ const runServer = Effect.fn("runServer")(function* (
     const join = Option.orElse(joinFlag, () => Option.flatMapNullishOr(project, (config) => config.dev?.join));
     // Public in a network at the API mk deploy would use (--api, MINEKUBE_API, the project's, this build's); private
     // otherwise.
+    const loginServer = loginServerFlag || Option.exists(project, (config) => config.dev?.loginServer === true);
     const api = Option.isSome(join)
       ? yield* commandApi(apiFlag, { project: Option.flatMapNullishOr(project, (config) => config.api), fallback: "build" })
-      : yield* local;
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      : yield* privateApi({ project: local, loginServer });
     const platform = serverPlatform(platformFlag, project);
     const directory = server._tag === "Some" ? path.resolve(server.value) : yield* (platform === "minestom" ? defaultMinestom : defaultServer);
     const java = yield* javaExecutable(javaFlag);
     const addresses = yield* devAddresses;
-    const slot = yield* devSlot;
     const port = Option.getOrElse(Option.orElse(portFlag, () => Option.fromNullishOr(Option.getOrUndefined(project)?.dev?.port)), () => addresses.server.port);
-    // Where to go from here, once the server runs: the commands of other terminals read the slot from MINEKUBE_DEV_SLOT.
-    const others = slot === 0 ? "" : ` Other mk commands reach this slot with MINEKUBE_DEV_SLOT=${slot}.`;
-    if (platform === "minestom") {
-      const version = yield* minestomRelease(project);
-      const runtime = yield* runtimeJar("minestom-runtime");
-      const classPath = yield* prepareMinestom(directory, port, version, runtime);
-      const address = yield* publish(directory, runtimeData.minestom, join, api, relay);
-      const environment = yield* developmentEnvironment(api, { onlineMode: Option.isSome(join), host: localServer });
-      yield* Effect.forkScoped(devtools(addresses.devtools, [{ label: "server", root: path.join(directory, runtimeData.minestom, "recordings") }], path.join(directory, "../clients")));
-      yield* Console.log(`Starting Minestom ${version} in ${directory} on port ${port}${address === undefined ? "" : `; players join ${address}`}`);
-      yield* Console.log(`Dev slot ${slot}: join localhost:${port} (or mk client); devtools http://127.0.0.1:${addresses.devtools}.${others}`);
-      yield* spawner.exitCode(ChildProcess.make(java, ["-Xms256M", "-Xmx2G", nativeAccess, "-cp", Array.join(classPath, process.platform === "win32" ? ";" : ":"), "com.minekube.minestom.Launcher"], {
-        cwd: directory, stdin: "inherit", stdout: "inherit", stderr: "inherit", env: environment, extendEnv: true,
-      }));
-      return;
-    }
-    const { run } = yield* preparedPaper({ directory, java, eula: accepted, join, api, relay, port, project: ".", console: true });
+    const { run } = platform === "minestom"
+      ? yield* preparedMinestom({ directory, java, join, api, relay, port, project, loginServer, console: true })
+      : yield* preparedPaper({ directory, java, eula: accepted, join, api, relay, port, project: ".", loginServer, console: true });
     yield* run;
 });
 
@@ -544,6 +598,8 @@ export const preparedPaper = Effect.fn("preparedPaper")(function* (options: {
   readonly port: number;
   /** The project folder whose Paper version it runs. */
   readonly project: string;
+  /** Whether it is the login server of the local API (`--login-server`, `dev.loginServer`). */
+  readonly loginServer: boolean;
   readonly console: boolean;
 }) {
   const { directory, port } = options;
@@ -553,7 +609,9 @@ export const preparedPaper = Effect.fn("preparedPaper")(function* (options: {
   const slot = yield* devSlot;
   const runtime = yield* runtimeJar("paper-runtime");
   const jar = yield* preparePaper(directory, { ...addresses.server, port, motd: "Minekube Games dev server", project: options.project }, runtime, options.eula);
-  const address = yield* publish(directory, runtimeData.paper, options.join, options.api, options.relay);
+  const deployed = yield* asDeployed(directory, options);
+  const published = yield* publish(directory, runtimeData.paper, options.join, options.api, options.relay);
+  const address = deployed.joinAt(published);
   yield* Effect.forkScoped(devtools(
     addresses.devtools,
     [{ label: "server", root: path.join(directory, "plugins/Minekube/recordings") }],
@@ -573,10 +631,73 @@ export const preparedPaper = Effect.fn("preparedPaper")(function* (options: {
   const io = options.console ? "inherit" : "ignore";
   return {
     run: spawner.exitCode(ChildProcess.make(options.java, ["-Xms512M", "-Xmx2G", nativeAccess, "-jar", jar, "--nogui"], {
-      cwd: directory, stdin: io, stdout: io, stderr: io, env: environment, extendEnv: true,
+      cwd: directory, stdin: io, stdout: io, stderr: io, detached: false, env: { ...environment, ...deployed.env }, extendEnv: true,
     })),
   };
 });
+
+/**
+ * Sets up the Minestom dev server in `directory`, with the runtime and the devtools, and gives what runs it, as
+ * `preparedPaper` does for Paper: the Minestom release `project` names, else the pinned one.
+ */
+export const preparedMinestom = Effect.fn("preparedMinestom")(function* (options: {
+  readonly directory: string;
+  readonly java: string;
+  readonly join: Option.Option<string>;
+  readonly api: string;
+  readonly relay: Option.Option<string>;
+  readonly port: number;
+  readonly project: Option.Option<ProjectConfig>;
+  /** Whether it is the login server of the local API (`--login-server`, `dev.loginServer`). */
+  readonly loginServer: boolean;
+  readonly console: boolean;
+}) {
+  const { directory, port } = options;
+  const path = yield* Path.Path;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const addresses = yield* devAddresses;
+  const slot = yield* devSlot;
+  const version = yield* minestomRelease(options.project);
+  const runtime = yield* runtimeJar("minestom-runtime");
+  const classPath = yield* prepareMinestom(directory, port, version, runtime);
+  const deployed = yield* asDeployed(directory, options);
+  const published = yield* publish(directory, runtimeData.minestom, options.join, options.api, options.relay);
+  const address = deployed.joinAt(published);
+  yield* Effect.forkScoped(devtools(addresses.devtools, [{ label: "server", root: path.join(directory, runtimeData.minestom, "recordings") }], path.join(directory, "../clients")));
+  const joins = address === undefined ? "" : `; players join ${address}`;
+  if (options.console) {
+    // Where to go from here, once the server runs: the commands of other terminals read the slot from MINEKUBE_DEV_SLOT.
+    const others = slot === 0 ? "" : ` Other mk commands reach this slot with MINEKUBE_DEV_SLOT=${slot}.`;
+    yield* Console.log(`Starting Minestom ${version} in ${directory} on port ${port}${joins}`);
+    yield* Console.log(`Dev slot ${slot}: join localhost:${port} (or mk client); devtools http://127.0.0.1:${addresses.devtools}.${others}`);
+  }
+  // A development instance, in online mode once public (publish): every player sees the notices, the developer is an operator.
+  const environment = yield* developmentEnvironment(options.api, { onlineMode: Option.isSome(options.join), host: localServer });
+  const command = (io: "inherit" | "pipe") =>
+    ChildProcess.make(options.java, ["-Xms256M", "-Xmx2G", nativeAccess, "-cp", Array.join(classPath, process.platform === "win32" ? ";" : ":"), "com.minekube.minestom.Launcher"], {
+      cwd: directory, stdin: options.console ? "inherit" : "ignore", stdout: io, stderr: io, detached: false, env: { ...environment, ...deployed.env }, extendEnv: true,
+    });
+  if (options.console) return { run: spawner.exitCode(command("inherit")) };
+  // Minestom writes no log of its own: mk keeps its output, as Paper keeps logs/latest.log.
+  const fs = yield* FileSystem.FileSystem;
+  const log = path.join(directory, "logs/latest.log");
+  yield* fs.makeDirectory(path.dirname(log), { recursive: true });
+  yield* Console.log(`The Minestom dev server starts on localhost:${port}${joins}; its log: ${log}`);
+  return { run: logged({ command: command("pipe"), log }) };
+});
+
+/**
+ * Runs `command` with its output in the file `log`, until it exits, and gives its exit code once the log holds all
+ * of its output.
+ */
+export const logged = ({ command, log }: { readonly command: ChildProcess.Command; readonly log: string }) =>
+  Effect.scoped(Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const handle = yield* spawner.spawn(command);
+    const [, code] = yield* Effect.all([Stream.run(handle.all, fs.sink(log)), handle.exitCode], { concurrency: 2 });
+    return code;
+  }));
 
 /** Reads a server.properties file into key/value pairs. */
 export const readProperties = Effect.fn("readProperties")(function* (directory: string) {

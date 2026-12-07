@@ -64,14 +64,21 @@ export const writeSecret = Effect.fn("writeSecret")(function* (file: string, tex
 
 /**
  * Keeps a token for `role` at the API at `audience` in `file` (mode 600) while the scope is open, renewed well before
- * it expires: the relay reads it before each request (`--api-token-file`), a host before each request and socket.
+ * it expires: the relay reads it before each request (`--api-token-file`), a host before each request and socket, a
+ * login server (`mk server --login-server`) before it asks for a login code.
  * It never goes into an environment variable or a log.
  */
-export const tokenFile = Effect.fn("tokenFile")(function* (role: "relay" | "host", file: string, audience: string) {
+export const tokenFile = Effect.fn("tokenFile")(function* (role: "relay" | "host" | "login", file: string, audience: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   yield* fs.makeDirectory(path.dirname(file), { recursive: true });
   const write = Effect.flatMap(token(role, audience), (jwt) => writeSecret(file, Redacted.value(jwt)));
   yield* write;
-  yield* write.pipe(Effect.repeat(Schedule.spaced("4 minutes")), Effect.ignore, Effect.forkScoped);
+  // Gone with the scope, so no expired token stays behind; a renewal that fails is tried again at the next round.
+  yield* Effect.addFinalizer(() => fs.remove(file, { force: true }).pipe(Effect.ignore));
+  yield* write.pipe(
+    Effect.catchCause((cause) => Effect.logWarning(`Renewing ${file} failed; trying again in 4 minutes`, cause)),
+    Effect.repeat(Schedule.spaced("4 minutes")),
+    Effect.forkScoped,
+  );
 });

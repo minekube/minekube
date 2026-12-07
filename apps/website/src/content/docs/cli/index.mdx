@@ -860,6 +860,7 @@ Started in a project folder, it runs the Paper, Minestom or Velocity version the
 | `--api <api>` | The Minekube API for --join: local, a name this build knows, or a URL; or MINEKUBE_API. Defaults to the API the current directory's vite.config.ts names, else the API this build was made for. |
 | `--relay <url>` | The relay's iroh URL for --join. Defaults to the first relay the Minekube API knows, else the local one. |
 | `--slot <n>` | The dev slot: every dev port moves by 100 per slot. Or MINEKUBE_DEV_SLOT, or dev.slot in vite.config.ts. |
+| `--login-server` | Make the dev server the login server of the local Minekube API, as Minekube's hub is of Minekube's: mk keeps a short-lived token for the role login in the server's folder (login.token) and gives the server MINEKUBE_API and MINEKUBE_LOGIN_TOKEN (that file), so a game on it can give players one-time codes for mk login. Defaults to dev.loginServer in the current directory's vite.config.ts. |
 | `--port <port>` | The port players join at. Defaults to dev.port in vite.config.ts, else the slot's (25569 in slot 0). |
 
 ```sh
