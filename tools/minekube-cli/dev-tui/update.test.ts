@@ -1,0 +1,149 @@
+/**
+ * The full-screen view's every key and message, without a terminal: the update is pure, so each test folds events and
+ * presses keys on a Model and reads what it asks of `mk dev`.
+ */
+import { describe, expect, test } from "bun:test";
+import { Array, String } from "effect";
+import type { Message, Model } from "./model.ts";
+import { buildFailed, fold, noon, plan, running, start, starting } from "./fixtures.ts";
+import { ended, event, type Next, planned, press } from "./update.ts";
+import { logRows, geometry } from "./panes.ts";
+
+const size = { columns: 100, rows: 30 };
+
+/** `key` pressed: a name as OpenTUI gives it, and what it typed. */
+const key = (name: string, more: Partial<Omit<Message & { readonly _tag: "Pressed" }, "_tag">> = {}): Message & { readonly _tag: "Pressed" } => ({
+  _tag: "Pressed",
+  key: name,
+  sequence: name.length === 1 ? name : "",
+  ctrl: false,
+  shift: false,
+  meta: false,
+  ...more,
+});
+
+/** Each key pressed in turn, with everything they asked for. */
+const keys = (model: Model, ...pressed: ReadonlyArray<Message & { readonly _tag: "Pressed" }>): Next =>
+  Array.reduce(pressed, { model, out: [] } as Next, (last, one) => {
+    const next = press({ model: last.model, pressed: one });
+    return { model: next.model, out: [...last.out, ...next.out] };
+  });
+
+const ctrlC = key("c", { ctrl: true, sequence: "\u0003" });
+const typing = (text: string) => Array.map(Array.fromIterable(text), (char) => key(char));
+
+describe("stopping", () => {
+  test("Ctrl-C asks the session to stop, again forces it, a third time ends mk at once", () => {
+    const model = fold({ model: start(size), events: running });
+    const first = keys(model, ctrlC);
+    expect(first.out).toEqual([{ _tag: "Stop" }]);
+    expect(first.model.stopping).toBe("asked");
+    expect(keys(first.model, ctrlC).out).toEqual([{ _tag: "Force" }]);
+    expect(keys(first.model, ctrlC, ctrlC).out).toEqual([{ _tag: "Force" }, { _tag: "Exit" }]);
+  });
+
+  test("x stops too; the view closes once the session stopped as asked", () => {
+    const asked = keys(fold({ model: start(size), events: running }), key("x"));
+    expect(asked.out).toEqual([{ _tag: "Stop" }]);
+    expect(ended({ model: asked.model, why: null }).out).toEqual([{ _tag: "Quit" }]);
+  });
+
+  test("a session that ends on its own stays on screen with why, until x", () => {
+    const over = ended({ model: fold({ model: start(size), events: running }), why: "the relay exited with code 1" });
+    expect(over.out).toEqual([]);
+    expect(over.model.ended).toBe("the relay exited with code 1");
+    expect(keys(over.model, key("c")).out).toEqual([]);
+    expect(keys(over.model, key("x")).out).toEqual([{ _tag: "Quit" }]);
+  });
+});
+
+describe("the keys", () => {
+  test("c starts a client, says so while the session says it runs, and starts another once it exited", () => {
+    const model = fold({ model: start(size), events: starting });
+    const started = keys(model, key("c"));
+    expect(started.out).toEqual([{ _tag: "Run", key: "c" }]);
+    const playing = fold({ model: { ...started.model, running: [] }, events: [{ _tag: "ClientStatus", name: "Dev", state: "Starting" }] });
+    const again = keys(playing, key("c"));
+    expect(again.out).toEqual([]);
+    expect(again.model.notice?.text).toBe("The client still runs: close its window, then c starts another");
+    const exited = fold({ model: playing, events: [{ _tag: "ClientStatus", name: "Dev", state: "Exited" }] });
+    expect(keys(exited, key("c")).out).toEqual([{ _tag: "Run", key: "c" }]);
+  });
+
+  test("d asks before it deploys, every time, naming where it goes", () => {
+    const model = fold({ model: start(size), events: running });
+    const asking = keys(model, key("d"));
+    expect(asking.out).toEqual([{ _tag: "Plan" }]);
+    expect(asking.model.dialog).toEqual({ _tag: "Planning" });
+    const shown = planned({ model: asking.model, plan });
+    expect(shown.dialog).toEqual({ _tag: "Deploy", plan });
+    expect(keys(shown, key("escape")).model.dialog).toBeNull();
+    expect(keys(shown, key("escape")).out).toEqual([]);
+    const confirmed = keys(shown, key("return"));
+    expect(confirmed.out).toEqual([{ _tag: "Run", key: "d" }]);
+    expect(confirmed.model.tab).toBe("deploy");
+    // Asked again the next time.
+    expect(keys({ ...confirmed.model, running: [] }, key("d")).model.dialog).toEqual({ _tag: "Planning" });
+  });
+
+  test("y copies the join address", () => {
+    expect(keys(fold({ model: start(size), events: running }), key("y")).out).toEqual([{ _tag: "Clipboard", text: "dev.localhost:26065" }]);
+    expect(keys(start(size), key("y")).model.notice?.text).toBe("Nothing to copy yet: the session is still starting");
+  });
+
+  test("/ opens the console of a server that runs; Enter sends, ↑ recalls", () => {
+    expect(keys(fold({ model: start(size), events: starting }), key("/")).model.notice?.text).toBe("No server runs yet to send a command to");
+    const open = keys(fold({ model: start(size), events: running }), key("/"));
+    expect(open.model.console).toEqual({ target: "main", text: "", recalled: -1 });
+    const sent = keys(open.model, ...typing("/list"), key("return"));
+    expect(sent.out).toEqual([{ _tag: "Send", target: "main", command: "list" }]);
+    expect(sent.model.console?.text).toBe("");
+    expect(keys(sent.model, key("up")).model.console?.text).toBe("list");
+    expect(keys(sent.model, key("escape")).model.console).toBeNull();
+    // A key typed into the console is not a key of the view.
+    expect(keys(open.model, key("x")).out).toEqual([]);
+  });
+
+  test("? lists the commands; typing narrows them, Enter runs one", () => {
+    const palette = keys(fold({ model: start(size), events: running }), key("?"), ...typing("deploy"));
+    expect(palette.model.dialog).toEqual({ _tag: "Palette", query: "deploy", index: 0 });
+    const ran = keys(palette.model, key("return"));
+    expect(ran.out).toEqual([{ _tag: "Plan" }]);
+  });
+
+  test("e opens the terminal editor $VISUAL names in place of the view, else the editor found", () => {
+    const model = fold({ model: start(size), events: running });
+    expect(keys({ ...model, terminalEditor: ["nvim"] }, key("e")).out).toEqual([{ _tag: "EditHere", command: ["nvim"], file: "src/game.ts" }]);
+    const code = { id: "vscode", name: "Visual Studio Code", command: ["code"] };
+    expect(keys({ ...model, editors: [code] }, key("e")).out).toEqual([{ _tag: "Edit", editor: code, remember: false }]);
+    expect(keys(model, key("e")).model.notice?.text).toBe("No editor found: set $VISUAL to its command (code, cursor, zed, idea, nvim, …)");
+  });
+});
+
+describe("the log", () => {
+  test("All leaves out a client's routine lines; the client's tab shows them", () => {
+    const model = fold({ model: start(size), events: [...running, { _tag: "Log", source: "client", level: "info", text: "[Render thread/INFO]: Loaded 1290 recipes", detail: true }] });
+    const all = Array.map(Array.filter(model.dev.log, (entry) => !entry.quiet), (entry) => entry.text);
+    expect(all).not.toContain("[Render thread/INFO]: Loaded 1290 recipes");
+    const { log } = geometry(model);
+    const client = logRows({ model: { ...model, tab: "client" }, columns: log.columns, rows: log.rows });
+    expect(Array.some(client.rows, (row) => Array.some(row, (part) => String.includes("Loaded 1290 recipes")(part.text)))).toBe(true);
+  });
+
+  test("scrolled up, it keeps the rows it shows while new lines come", () => {
+    const model = keys(fold({ model: start(size), events: running }), key("pageup")).model;
+    expect(model.scroll).toBeGreaterThan(0);
+    const { log } = geometry(model);
+    const before = logRows({ model, columns: log.columns, rows: log.rows }).rows;
+    const later = event({ model, message: { _tag: "Event", event: { _tag: "Log", source: "main", level: "info", text: "a new line" }, at: noon + 99_000 } });
+    expect(logRows({ model: later, columns: log.columns, rows: log.rows }).rows).toEqual(before);
+    expect(keys(later, key("end")).model.scroll).toBe(0);
+  });
+
+  test("a failed build says what to fix, and the servers keep the last build", () => {
+    const model = fold({ model: start(size), events: buildFailed });
+    expect(model.dev.bundles[0]?.outcome).toEqual({ _tag: "Broken", reason: "src/game.ts:12:5 - error TS2322: Type 'string' is not assignable to type 'number'." });
+    // Vite's error, and mk dev's line that the build failed.
+    expect(model.dev.errors).toEqual({ build: 2 });
+  });
+});

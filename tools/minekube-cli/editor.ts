@@ -89,6 +89,27 @@ export const fromVariables = (variable: Lookup): Option.Option<Editor> => {
   return Option.none();
 };
 
+/**
+ * The editor in the terminal `$VISUAL` or `$EDITOR` names (`nvim`, `hx`, `emacs -nw`), as its words: one that is
+ * not an editor with a window (`fromVariables`). The full-screen view of `mk dev` opens a file in it in place of
+ * itself, until it exits.
+ */
+export const terminalCommand = (variable: Lookup): Option.Option<ReadonlyArray<string>> => {
+  for (const name of ["VISUAL", "EDITOR"]) {
+    const value = variable(name);
+    if (Option.isNone(value)) continue;
+    const words = Array.filter(String.split(String.trim(value.value), /\s+/u), (part) => part !== "");
+    const [binary] = words;
+    if (binary === undefined) continue;
+    const base = String.replace(String.replace(binary, /^.*[\\/]/u, ""), /\.(exe|cmd)$/iu, "");
+    return Option.isSome(byCommand(base)) ? Option.none() : Option.some(words);
+  }
+  return Option.none();
+};
+
+/** `terminalCommand` of this environment. */
+export const inTerminal = Effect.map(environment, terminalCommand);
+
 /** The editor whose terminal this runs in, if it says so. */
 export const fromTerminal = ({ variable, apps }: { readonly variable: Lookup; readonly apps: ReadonlyArray<Editor> }): Option.Option<Editor> => {
   const app = (id: string) => Array.findFirst(apps, (editor) => editor.id === id);

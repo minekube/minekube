@@ -637,3 +637,25 @@ export const undeployCommand = Command.make("undeploy", { target: targetArgument
       "The version stays, to deploy again, but the deployment's history goes with it: mk rollback then needs the version named.",
   ),
 );
+
+/**
+ * What `mk deploy` in `root` would do, said before it does, for a view that asks first: the target, where it goes, the
+ * API, the commit it records, and the bundles it uploads.
+ */
+export const deployPlan = Effect.fn("deployPlan")(function* (root: string) {
+  const { config, api } = yield* projectAt(root, Option.none());
+  const target = yield* Effect.flatMap(findTarget(config.targets, Option.none()), supported);
+  const chosen = yield* chosenBundles(config, [], Option.some(target));
+  const names = Option.match(chosen, {
+    onNone: () => Array.filter(Record.keys(config.bundles), (name) => deployable(config.bundles[name]?.platform ?? "client")),
+    onSome: ({ names }) => names,
+  });
+  const commit = yield* git(root, ["describe", "--always", "--dirty", "--abbrev=12", "--exclude=*"]);
+  return {
+    target: target.name,
+    where: where({ ...target, chosen: false }),
+    api,
+    commit: Option.getOrElse(commit, () => "no git commit"),
+    bundles: names,
+  };
+});

@@ -177,7 +177,7 @@ For Paper bundles it starts the dev server, as mk server does, unless one runs i
 
 First it generates the project's platform types, as mk types does, and ensures its fixed instances (instances), as mk deploy does: in the network dev.join names, else in the local dev network. There the local API and relay start unless they run, the process host runs the instances as processes on this machine, a player's login wakes them, and each build that changed is deployed to them, as mk deploy does.
 
-It prints what each part says as lines with its name in front: build, dev, server (the dev server's log), each instance's log by its name, api, relay and host; a swap as one line. A person at a terminal gets a bar of keys below them: c a client, r reload, d deploy, l which lines, e the editor, / a server console, t the devtools, o the docs, y copy the join address, x quit; --tui shows a full-screen dashboard instead. Ctrl-C stops what it started, each part saying when it has; a second Ctrl-C forces it, a third ends mk at once.
+It prints what each part says as lines with its name in front: build, dev, server (the dev server's log), each instance's log by its name, api, relay and host; a swap as one line. A person at a terminal gets a bar of keys below them: c a client, r reload, d deploy, l which lines, e the editor, / a server console, t the devtools, o the docs, y copy the join address, x quit; --tui shows the full-screen view instead. Ctrl-C stops what it started, each part saying when it has; a second Ctrl-C forces it, a third ends mk at once.
 
 When it stops, it names the newest recording someone played in. The dev slot (--slot, MINEKUBE_DEV_SLOT or dev.slot) picks the dev server, its ports and the devtools.
 
@@ -195,7 +195,7 @@ Without a project in the folder, mk asks a person for a name and a folder and cr
 | `--replace-instances` | Replace a fixed instance of vite.config.ts whose spec changed even with players on it, who are disconnected; without it that is refused (Occupied). |
 | `--accept-eula` | Accept the Minecraft EULA (https://aka.ms/MinecraftEULA) for the Paper servers mk dev starts, and remember it on this machine, as mk eula accept does. A person at a terminal is asked instead. |
 | `--logs <logs>` | Which lines show: default (all but the API's, the relay's and the process host's routine lines), all, server (the instances and the dev server) or build. The l key cycles them. One of `default`, `all`, `server`, `build`. Default: `default`. |
-| `--tui` | Show a full-screen dashboard instead of the lines: servers, instances, bundles and a filterable log. It needs a terminal. |
+| `--tui` | Show the full-screen view instead of the lines: each part's state, what to do next, and the log by source. It needs a terminal. |
 | `--plain` | Print the lines only, without the bar of keys, as for a pipe or a coding agent: in color only with FORCE_COLOR. |
 | `--slot <n>` | The dev slot: every dev port moves by 100 per slot. Or MINEKUBE_DEV_SLOT, or dev.slot in vite.config.ts. |
 | `--init` | Without a project in the folder, create a game there first, as mk init does, without asking: the folder must be new or empty. |

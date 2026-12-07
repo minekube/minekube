@@ -48,6 +48,7 @@ export const keys: ReadonlyArray<Key> = [
   { key: "/", label: "console", title: "Send a command to a server's console", command: "mk server exec", keep: 7 },
   { key: "←→", label: "log", title: "Show the log of another source", keep: 6 },
   { key: "f", label: "find", title: "Find in the log", keep: 2 },
+  { key: "!", label: "errors", title: "Only errors and warnings in the log, or every line again", keep: 0 },
   { key: "t", label: "devtools", title: "Open the devtools in the browser", keep: 5 },
   { key: "e", label: "editor", title: "Open the project in the editor (E picks another)", keep: 4 },
   { key: "y", label: "copy", title: "Copy the join address", keep: 0 },

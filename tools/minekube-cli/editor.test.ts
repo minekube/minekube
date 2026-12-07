@@ -24,6 +24,13 @@ describe("the editor found", () => {
     expect(Option.map(Editor.fromVariables(lookup({ VISUAL: "nvim", EDITOR: "zed --wait" })), (editor) => editor.id)).toEqual(Option.some("zed"));
   });
 
+  test("a terminal editor $VISUAL or $EDITOR names is the one mk dev's view gives the terminal to", () => {
+    expect(Editor.terminalCommand(lookup({ EDITOR: "nvim" }))).toEqual(Option.some(["nvim"]));
+    expect(Editor.terminalCommand(lookup({ VISUAL: "emacs -nw", EDITOR: "vi" }))).toEqual(Option.some(["emacs", "-nw"]));
+    expect(Editor.terminalCommand(lookup({ VISUAL: "code -w", EDITOR: "vim" }))).toEqual(Option.none());
+    expect(Editor.terminalCommand(lookup({}))).toEqual(Option.none());
+  });
+
   test("the terminal's editor is the app installed on this machine, under the name it has here", () => {
     const apps: ReadonlyArray<Editor.Editor> = [{ id: "cursor", name: "Grok Build", command: ["open", "-b", "com.todesktop.230313mzl4w4u92"] }];
     expect(Editor.fromTerminal({ variable: lookup({ __CFBundleIdentifier: "com.todesktop.230313mzl4w4u92" }), apps })).toEqual(Option.some(apps[0]));

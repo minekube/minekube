@@ -1,7 +1,7 @@
 /**
  * What a `mk dev` session tells, as typed events: one `Stream` of them, which `mk dev` prints as lines with their
- * source (`lines.ts`; with a key bar for a person, without for a pipe or a coding agent), or renders as the full-screen
- * dashboard of `--tui` (`dashboard.ts`). The core's reports (`DevReport`, built and installed bundles) are among them,
+ * source (`lines.ts`; with a key bar for a person, without for a pipe or a coding agent), or shows in the full-screen
+ * view of `--tui` (`dev-tui/`). The core's reports (`DevReport`, built and installed bundles) are among them,
  * as are the logs of the servers and instances, the API, the relay and the process host, and whatever else prints.
  */
 import * as DevReport from "@minekube/vite/DevReport";
@@ -84,6 +84,8 @@ export type InstanceStatus = typeof InstanceStatus.Type;
 export const ServerStatus = Schema.TaggedStruct("ServerStatus", {
   name: Schema.String,
   up: Schema.Boolean,
+  /** Whether `mk dev` is starting it and it does not answer yet, rather than not running. */
+  starting: Schema.Boolean,
   players: Schema.Int,
   maxPlayers: Schema.Int,
 });
@@ -111,7 +113,7 @@ export const revision = (sha256: string) => String.slice(sha256, 0, 8);
 /** `players/max`, `-` for no limit. */
 export const load = ({ players, maxPlayers }: { readonly players: number; readonly maxPlayers: number }) => `${players}/${maxPlayers === 0 ? "-" : maxPlayers}`;
 
-/** How bad an event is: what goes to stderr in plain output, and what the dashboard highlights. */
+/** How bad an event is: what goes to stderr in plain output, and what the full-screen view marks. */
 export const level = (event: DevEvent): Log["level"] => {
   switch (event._tag) {
     case "Log":

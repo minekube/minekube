@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { Array, Option } from "effect";
 import type { DevEvent } from "./dev-events.ts";
-import { apply, type DevState, empty, keep, next, players, readyServers } from "./dev-state.ts";
+import { apply, type DevState, empty, keep, next, players, readyServers, runningClients } from "./dev-state.ts";
 
 const sha = "3f2a91c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8";
 const newer = "9c8b7a65d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8";
@@ -35,7 +35,7 @@ describe("the session's state", () => {
     expect(state.bundles).toEqual([{ name: "game", platform: "paper", at: 1001, outcome: { _tag: "Built", bytes: 912_000, duration: 410, sha256: sha }, good: sha }]);
     expect(players(state)).toBe(1);
     expect(readyServers(state)).toEqual(["main"]);
-    expect(state.swap).toEqual({ server: "main", bundle: "game", revision: "3f2a91c0", millis: 540, players: 1, at: 1003 });
+    expect(state.swap).toEqual({ server: "main", bundle: "game", revision: "3f2a91c0", first: false, millis: 540, players: 1, at: 1003 });
   });
 
   test("keeps every line, the routine ones of noisy sources marked quiet, and counts errors per source", () => {
@@ -52,6 +52,12 @@ describe("the session's state", () => {
       ["main", "Steve: hi", false],
     ]);
     expect(state.errors).toEqual({ relay: 1 });
+  });
+
+  test("knows from the session which client a key started still runs", () => {
+    const started = fold([session, { _tag: "ClientStatus", name: "Dev", state: "Starting" }]);
+    expect(runningClients(started)).toEqual(["Dev"]);
+    expect(runningClients(fold([{ _tag: "ClientStatus", name: "Dev", state: "Exited" }], started))).toEqual([]);
   });
 
   test("keeps no escape sequence or control character a line carries", () => {

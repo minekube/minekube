@@ -6,7 +6,7 @@
  * `next` says what a person does now, from the same state: join, edit and save, deploy, or fix what failed.
  */
 import { Array, Option, Record, Schema, String } from "effect";
-import { describe, DevServer, InstanceStatus, level, Log, revision, ServerStatus, Session, shows, source, type DevEvent } from "./dev-events.ts";
+import { ClientStatus, describe, DevServer, devServerSource, InstanceStatus, level, Log, revision, ServerStatus, Session, shows, source, type DevEvent } from "./dev-events.ts";
 
 /** A line of the log: when it came, its source and level, and whether the default view leaves it out as routine. */
 export const Entry = Schema.Struct({
@@ -42,11 +42,12 @@ export type Bundle = typeof Bundle.Type;
 export const Instance = Schema.Struct({ status: InstanceStatus, swappedAt: Schema.NullOr(Schema.Finite) });
 export type Instance = typeof Instance.Type;
 
-/** The last swap any server reported: of which bundle, on which server, how fast, and who stayed. */
+/** The last swap any server reported: of which bundle, on which server, whether it was its first start, how fast, and who stayed. */
 export const Swap = Schema.Struct({
   server: Schema.String,
   bundle: Schema.String,
   revision: Schema.String,
+  first: Schema.Boolean,
   millis: Schema.NullOr(Schema.Int),
   players: Schema.Int,
   at: Schema.Finite,
@@ -61,6 +62,8 @@ export const DevState = Schema.Struct({
   serverSwappedAt: Schema.NullOr(Schema.Finite),
   swap: Schema.NullOr(Swap),
   deployed: Schema.NullOr(Schema.Struct({ revision: Schema.String, at: Schema.Finite })),
+  /** Each client a key started, by name: starting (and then playing) until it exited. */
+  clients: Schema.Record(Schema.String, Schema.Struct({ state: ClientStatus.fields.state, at: Schema.Finite })),
   log: Schema.Array(Entry),
   /** Errors per source since the session started, so a source whose tab is not shown still says it has some. */
   errors: Schema.Record(Schema.String, Schema.Int),
@@ -75,6 +78,7 @@ export const empty: DevState = {
   serverSwappedAt: null,
   swap: null,
   deployed: null,
+  clients: {},
   log: [],
   errors: {},
 };
@@ -140,13 +144,15 @@ const fold = (state: DevState, event: DevEvent, at: number): DevState => {
     }
     case "ServerStatus":
       return { ...state, servers: { ...state.servers, [event.name]: event } };
+    case "ClientStatus":
+      return { ...state, clients: { ...state.clients, [event.name]: { state: event.state, at } } };
     case "Swapped": {
       const instance = state.instances[event.server];
       return {
         ...state,
         serverSwappedAt: instance === undefined ? at : state.serverSwappedAt,
         instances: instance === undefined ? state.instances : { ...state.instances, [event.server]: { ...instance, swappedAt: at } },
-        swap: { server: event.server, bundle: event.bundle, revision: event.revision, millis: event.millis ?? null, players: event.players, at },
+        swap: { server: event.server, bundle: event.bundle, revision: event.revision, first: event.first, millis: event.millis ?? null, players: event.players, at },
       };
     }
     default:
@@ -186,6 +192,9 @@ export const shown = (status: InstanceStatus): Shown => {
       return "stopping";
   }
 };
+
+/** The clients a key started that still run, by name. */
+export const runningClients = (state: DevState): ReadonlyArray<string> => Array.filter(Record.keys(state.clients), (name) => state.clients[name]?.state === "Starting");
 
 /** Every player on the instances and dev servers. */
 export const players = (state: DevState) =>
@@ -275,8 +284,9 @@ export const next = ({ state, ...context }: { readonly state: DevState; readonly
   }
   const timing = swap.millis === null ? "" : ` in ${swap.millis} ms`;
   const stayed = swap.players === 0 ? "" : `, ${swap.players} ${swap.players === 1 ? "player" : "players"} stayed`;
+  const where = swap.server === devServerSource ? "the dev server" : swap.server;
   return [
-    step("done", `Swapped ${swap.bundle} ${swap.revision} into ${swap.server}${timing}${stayed}.`),
+    step("done", swap.first ? `Started ${swap.bundle} ${swap.revision} on ${where}.` : `Swapped ${swap.bundle} ${swap.revision} into ${where}${timing}${stayed}.`),
     Option.isSome(online) ? online.value : step("todo", "Press d to put it online (", { code: "mk deploy" }, ")."),
     step("todo", "Keep editing ", { code: edit }, "; every save swaps in."),
   ];
