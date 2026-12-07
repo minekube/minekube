@@ -1,10 +1,11 @@
+import { joinAddress } from "./addresses.ts";
 import * as LabelSelector from "@minekube/network/LabelSelector";
 import { issuerOf, OpenIdConfiguration, Operators, TrustRule, TrustRules } from "@minekube/network/Registry";
 import { apiSlot, defaults, devAddresses, devSlot, directoriesOf } from "@minekube/vite/DevSlot";
 import { BadRequest, Forbidden, NotFound, MinekubeApi, TooManyRequests, Unauthorized } from "@minekube/network/MinekubeApi";
 import { Conflict, type InstanceList, NoHost, Occupied, OverQuota, Unsupported } from "@minekube/network/Instances";
 import type { Instance } from "@minekube/network/Registry";
-import { Array, Config, Console, DateTime, Effect, Exit, FileSystem, Option, Path, Record, Redacted, Schedule, Schema, Scope, Stream, String } from "effect";
+import { Array, Config, Console, DateTime, type Duration, Effect, Exit, FileSystem, Option, Path, Record, Redacted, Schedule, Schema, Scope, Stream, String } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
@@ -45,7 +46,7 @@ class ApiRefused extends Schema.TaggedError<ApiRefused, { readonly brand: unique
 }
 
 import { apiFlag } from "./apis.ts";
-import { addressOf, afterNetworkCreate, networkDomain, printNext } from "./next.ts";
+import { afterNetworkCreate, networkDomain, printNext } from "./next.ts";
 import { jsonFlag, printJson } from "./output.ts";
 
 export { apiFlag };
@@ -284,8 +285,18 @@ const movedStateNote = Effect.gen(function* () {
   yield* Console.log(`The local API keeps its state in ${minekubeHome} now; ${old} is no longer read (remove it to drop this note)`);
 });
 
-/** Starts the API in workerd on `port` until the scope closes, its output in `log`; returns once it answers there. */
-const startApi = Effect.fn("startApi")(function* (log: string, port: number, settings: Readonly<Record<string, string>> = {}) {
+/**
+ * How long workerd gets to drain when its scope closes, before it is killed. It lets every open request finish, and a
+ * long-poll of a server that is gone is one of them for up to 25 s: a server killed while it waits leaves its
+ * connection half closed, which workerd does not notice, and a second SIGTERM only skips its shutdown delay.
+ */
+const drainWithin: Duration.Input = "5 seconds";
+
+/**
+ * Starts the API in workerd on `port` until the scope closes, its output in `log`; returns once it answers there.
+ * `stopWithin` bounds its drain (`drainWithin` unless given).
+ */
+const startApi = Effect.fn("startApi")(function* (log: string, port: number, settings: Readonly<Record<string, string>> = {}, stopWithin: Duration.Input = drainWithin) {
   const url = `http://localhost:${port}`;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -307,10 +318,11 @@ const startApi = Effect.fn("startApi")(function* (log: string, port: number, set
   const ipv6 = yield* ipv6Loopback;
   const text = yield* workerdConfig(bundle, { port, state, operators: operatorsJson, ipv6, settings });
   yield* fs.writeFileString(config, text, { mode: 0o600 });
-  // workerd drains its requests before it exits, a watch whose client went away among them for half a minute: after
-  // 5 s nothing is in flight that matters, and its state is SQLite's, whole after a kill.
+  // Killed after `stopWithin` of draining. A kill cuts a request where it is: each Durable Object commits its own
+  // writes whole (SQLite), and a request across several of them cut midway leaves what a crash of the host leaves,
+  // which the API is built to take, as on any host that dies.
   // In the process group of the mk that started it: a terminal that closes ends it too.
-  yield* spawnLogged("api", ChildProcess.make(workerd, ["serve", "--experimental", config], { cwd: state, stdin: "ignore", detached: false, forceKillAfter: "5 seconds" }), log, Option.isSome(slot) ? state : undefined);
+  yield* spawnLogged("api", ChildProcess.make(workerd, ["serve", "--experimental", config], { cwd: state, stdin: "ignore", detached: false, forceKillAfter: stopWithin }), log, Option.isSome(slot) ? state : undefined);
   // Until the API answers, or another server does: one that took the port first, which the API then cannot bind.
   const up = Effect.gen(function* () {
     const listener = yield* listenerAt(url);
@@ -325,16 +337,17 @@ const startApi = Effect.fn("startApi")(function* (log: string, port: number, set
 });
 
 /**
- * The local API: the one already listening on `port` (this dev slot's by default), or one started here in
- * workerd (`api-bundle.ts`), until the scope closes. Its output goes to `log`.
- */
-/**
  * The slot of the API on `port`, when it is the slot `slot` mk runs in: the only one whose API a killed mk left running
  * this mk stops. Never another slot's, which an `--api` aimed at it may name: that one is the other slot's own.
  */
 export const ownSlotApi = ({ port, slot }: { readonly port: number; readonly slot: number }) => Option.filter(apiSlot(port), (named) => named === slot);
 
-export const localApi = Effect.fn("localApi")(function* (log: string, port?: number) {
+/**
+ * The local API: the one already listening on `port` (this dev slot's by default), or one started here in
+ * workerd (`api-bundle.ts`), until the scope closes. Its output goes to `log`. `stopWithin` bounds the drain of one
+ * started here when the scope closes: `drainWithin` unless given.
+ */
+export const localApi = Effect.fn("localApi")(function* (log: string, port?: number, stopWithin: Duration.Input = drainWithin) {
   const listen = port ?? (yield* devAddresses).api;
   const current = yield* devSlot;
   const url = `http://localhost:${listen}`;
@@ -351,7 +364,7 @@ export const localApi = Effect.fn("localApi")(function* (log: string, port?: num
     yield* Console.log(`Using the API at ${url}`);
     return url;
   }
-  return yield* startApi(log, listen);
+  return yield* startApi(log, listen, {}, stopWithin);
 });
 
 /**
@@ -402,7 +415,7 @@ const createNetwork = Command.make("create", {
   Effect.gen(function* () {
     const created = yield* refused(Effect.flatMap(accountApi(api), (client) => client.account.create({ payload: { network: name } })));
     const domain = yield* networkDomain(api);
-    yield* Console.log(`${created.owner.name} owns ${created.network} now. Players join it at ${addressOf({ network: created.network, domain, api })}.`);
+    yield* Console.log(`${created.owner.name} owns ${created.network} now. Players join it at ${joinAddress({ network: created.network, domain, api })}.`);
     // The API's words, as it gives them: free hosting, or why there is none.
     if (created.hosting !== undefined) yield* Console.log(created.hosting.reason);
     yield* printNext(afterNetworkCreate(created.network));

@@ -755,6 +755,13 @@ export const visibly = Effect.fnUntraced(function* <A, E, R>(name: string, start
   return value;
 });
 
+/**
+ * How long the API mk dev started drains as mk dev stops, before it is killed. By then every client mk dev started
+ * has stopped, so what is still open is a long-poll of a server that is gone, or a request of another terminal's mk on
+ * this slot, which a kill cuts as a crash of the host would.
+ */
+const devApiStopWithin: Duration.Input = "500 millis";
+
 export const devHost = Effect.fn("devHost")(function* (options: {
   readonly eula: boolean;
   readonly versions: ServeOptions["versions"];
@@ -766,7 +773,7 @@ export const devHost = Effect.fn("devHost")(function* (options: {
   const root = yield* home;
   const addresses = yield* devAddresses;
   const apiRuns = yield* listening(addresses.api);
-  const api = yield* visibly("api", !apiRuns, localApi(path.join(root, "logs", `api-${addresses.api}.log`), addresses.api));
+  const api = yield* visibly("api", !apiRuns, localApi(path.join(root, "logs", `api-${addresses.api}.log`), addresses.api, devApiStopWithin));
   const relayRuns = yield* listening(addresses.irohRelay);
   const joins = yield* visibly("relay", !relayRuns, slotRelay(api, devNetworkName));
   const client = yield* managerClient(api);
