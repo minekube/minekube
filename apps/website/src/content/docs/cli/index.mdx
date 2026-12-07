@@ -932,8 +932,8 @@ With --host it is also the process host, which runs a network's managed instance
 | --- | --- |
 | `--port <n>` | The port on 127.0.0.1. Default: `4775, moved by MINEKUBE_DEV_SLOT`. |
 | `--java <string>` | Java executable for the clients (Java 25 for Minecraft 26) and the instances. Defaults to the pinned GraalVM, as for `mk server`. |
-| `--host` | Also run managed instances as processes on this machine (the process host), for the networks --network names that granted the host (mk hosts grant): each in instances/&lt;network&gt;/&lt;name&gt; of the Minekube home, its volumes as directories in volumes/&lt;network&gt;/&lt;volume&gt;. |
-| `--network <string>` | With --host: a network whose managed instances it runs; repeat it for more. Repeatable. |
+| `--host` | Also run managed instances as processes on this machine (the process host), for the networks that grant the host (mk hosts grant), as the API says them live, or only those --network names: each in instances/&lt;network&gt;/&lt;name&gt; of the Minekube home, its volumes as directories in volumes/&lt;network&gt;/&lt;volume&gt;. |
+| `--network <string>` | With --host: a network whose managed instances it runs; repeat it for more. Without it, every network that grants the host. Repeatable. |
 | `--api <api>` | With --host: the Minekube API whose networks it runs: local, a name this build knows, or a URL. Defaults to the local one (mk api). Env: `MINEKUBE_API`. |
 | `--host-token-file <string>` | With --host: a file with the host's token, read again for each request, such as a projected service-account token: an operator with the role host covers it, and its subject is the host's id. Not needed for an API on this machine, whose token mk makes and renews. |
 | `--relay <string>` | With --host: an iroh relay the instances' connectors pick their home relay from; repeat it for more. Defaults to the local relay's (mk relay) for an API on this machine; required for any other. Repeatable. |

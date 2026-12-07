@@ -1,12 +1,12 @@
 import * as Kubernetes from "@alchemy.run/kubernetes";
 import { BunServices } from "@effect/platform-bun";
-import { HostConfig } from "@minekube/host-kubernetes/Config";
 import * as Images from "@minekube/host-kubernetes/Images";
-import * as Objects from "@minekube/host-kubernetes/Objects";
-import { Array, Effect, FileSystem, Hash, Path, Record, Schema } from "effect";
-import { Digest } from "effect/crypto";
+import { HostConfig, statusPort } from "@minekube/host-kubernetes/Config";
+import { Array, Effect, FileSystem, Hash, Path, Schema } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as Policies from "./CloudGamesPolicies.ts";
+import * as Cluster from "./Cluster.ts";
 import { kubeconfig } from "./Cluster.ts";
 import * as Gvisor from "./Gvisor.ts";
 
@@ -14,10 +14,14 @@ import * as Gvisor from "./Gvisor.ts";
 const runtime = "oven/bun:1.4.4-distroless";
 /** Where the host's projected token for the Minekube API lies. */
 const tokenDirectory = "/var/run/secrets/minekube/api";
+/** How many days a network that no longer grants the host keeps its namespace and volumes, in case it grants it again. */
+const revokedKeptDays = 7;
 /** The account the host runs as. */
 export const hostAccount = "cloud-games-host";
 /** The namespace a stage's host runs in. */
 export const hostNamespaceOf = (stage: string) => `cloud-games-${stage}`;
+/** A stage's host as the Minekube API knows it: the subject of its service account's tokens. */
+export const hostUserOf = (stage: string) => `system:serviceaccount:${hostNamespaceOf(stage)}:${hostAccount}`;
 
 /**
  * The CPU a server gets when its spec names none, and the most one server may use, in thousandths of a core. A start
@@ -69,7 +73,9 @@ const bundle = Effect.gen(function* () {
 
 /**
  * Cloud Games' Kubernetes host (`packages/host-kubernetes`) for a stage, in the cluster of the stage's relay: it runs
- * the managed instances of the networks that granted it, each network in a namespace of its own.
+ * the managed instances of the networks that grant it, each network in a namespace of its own. Which networks those
+ * are, and each one's limits, it learns from the Minekube API as they are granted (`mk hosts grant`): a grant needs no
+ * deploy.
  *
  * - The host runs in `cloud-games-<stage>` as the service account `cloud-games-host`, which the Minekube API trusts as a
  *   host (`Cluster.operators`). Its program is bundled at deploy into a ConfigMap and runs on Bun's distroless image.
@@ -78,16 +84,22 @@ const bundle = Effect.gen(function* () {
  *   made of, and PersistentVolumeClaims it can make but never delete.
  * - Two ValidatingAdmissionPolicies hold the host to that: it may make, change and delete only namespaces of its
  *   prefix and labels, Pod Security `restricted` included, bind only the instance role to itself, there, and set
- *   ResourceQuotas and LimitRanges no higher than the ceilings here; and pods in its namespaces get no host access, no
- *   token, no other node or priority, no runtime but gVisor's sandbox, no more than a server's resources, and run only
- *   its images.
- * - What the instances may reach is fenced here, not by the host: a CiliumClusterwideNetworkPolicy on its namespaces'
- *   labels lets them out to the internet, DNS by Cloudflare's servers included, and the relay's port on the nodes, and
- *   nobody in.
+ *   ResourceQuotas and LimitRanges no higher than the ceilings here (the grant of a network may set them lower); and
+ *   pods in its namespaces get no host access, no token, no other node or priority, no runtime but gVisor's sandbox,
+ *   no more than a server's resources, and run only its images.
+ * - What the instances may reach is fenced here, not by the host (`CloudGamesPolicies.ts`): CiliumClusterwideNetworkPolicies
+ *   on its namespaces' labels let them out to the web's ports (TCP 80 and 443), DNS by Cloudflare's servers, and the
+ *   relay's port on the nodes, those of a network whose grant opens its egress to any port of the internet, and nobody
+ *   in. A server of a network whose egress is limited, every network's unless an admin opens it, has `limited`: less
+ *   CPU, and a bandwidth Cilium's bandwidth manager holds it to, which the cluster's Cilium must have on (`bandwidthManager.enabled`;
+ *   `Cluster.bandwidthManaged` says whether it is).
+ * - Every network together is held to the host's `capacity`, which it says to the API with its read of its networks.
  * - Its servers run at a low PriorityClass that never preempts: they wait for room rather than take it from what the
  *   cluster runs besides, which preempts them when it needs theirs to be scheduled.
- * - Pods and claims are made only in a namespace whose ResourceQuota holds it to the ceilings, and only the networks
- *   it serves get a namespace.
+ * - Pods and claims are made only in a namespace whose ResourceQuota holds it to the ceilings. Every rule goes by a
+ *   namespace's prefix and labels, never by a list of networks: each network is held to the ceilings, while how many
+ *   networks the host serves is the API's grants, and its servers' low priority keeps them from taking what the
+ *   cluster runs besides.
  */
 export const CloudGames = Effect.fn(function* (options: {
   readonly stage: string;
@@ -95,12 +107,14 @@ export const CloudGames = Effect.fn(function* (options: {
   readonly api: string;
   /** The iroh relays the instances' connectors pick their home relay from. */
   readonly relays: ReadonlyArray<string>;
-  /** The networks to serve: those that granted the host (`mk hosts grant`). */
-  readonly networks: ReadonlyArray<string>;
   /** Networks whose servers run offline, for tests with `mk client`. */
   readonly offlineNetworks: ReadonlyArray<string>;
-  /** Every network's ceiling in the cluster, whatever its grant says: the node is shared. */
+  /** Every network's ceiling in the cluster, whatever its grant says, which may set it lower: the node is shared. */
   readonly limits: HostConfig["limits"];
+  /** What every network's servers and volumes add up to at most: the host holds its starts to it. */
+  readonly capacity: HostConfig["capacity"];
+  /** What a server of a network whose egress is limited gets: its most CPU, and its egress bandwidth in Mbit/s. */
+  readonly limited: HostConfig["limited"];
   /** The port the relay holds on the nodes, which the instances' connectors reach it at: the one port they reach there. */
   readonly relayPort: number;
 }) {
@@ -111,7 +125,7 @@ export const CloudGames = Effect.fn(function* (options: {
   const hostRole = `cloud-games-host-${options.stage}`;
   const priorityClass = `cloud-games-${options.stage}`;
   const images = "ghcr.io/minekube/minekube-";
-  const user = `system:serviceaccount:${namespace}:${hostAccount}`;
+  const user = hostUserOf(options.stage);
   const labels = { "app.kubernetes.io/name": "cloud-games-host", "app.kubernetes.io/instance": options.stage };
 
   const deployed = yield* Effect.gen(function* () {
@@ -120,18 +134,13 @@ export const CloudGames = Effect.fn(function* (options: {
     const minestom = yield* versionsOf("minestom-runtime");
     const resolve = yield* Images.resolver(0);
     const image = yield* resolve(runtime);
-    // The namespaces of the networks it serves, named as the host names them: the only ones it may make or change.
-    const digest = yield* Digest.Digest;
-    const networkNamespaces = yield* Effect.forEach(options.networks, (network) =>
-      Effect.map(digest.digestHex(Digest.sha256, new TextEncoder().encode(network)), (hash) => Objects.namespaceOf({ prefix, network, hash })), { concurrency: 1 });
-    return { program, versions: { paper, minestom }, image, networkNamespaces };
-    // oxlint-disable-next-line effecttsgo/strict-effect-provide -- a deploy-time build and lookup on its own: its entry point, with the Bun services, the HTTP client and the digests it runs on.
-  }).pipe(Effect.provide([BunServices.layer, FetchHttpClient.layer, Digest.layerWebCrypto]), Effect.orDie);
+    return { program, versions: { paper, minestom }, image };
+    // oxlint-disable-next-line effecttsgo/strict-effect-provide -- a deploy-time build and lookup on its own: its entry point, with the Bun services and the HTTP client it runs on.
+  }).pipe(Effect.provide([BunServices.layer, FetchHttpClient.layer]), Effect.orDie);
 
   const config = yield* encodeConfig({
     api: options.api,
     apiTokenFile: `${tokenDirectory}/token`,
-    networks: options.networks,
     relays: options.relays,
     serviceAccount: hostAccount,
     instanceRole,
@@ -142,7 +151,10 @@ export const CloudGames = Effect.fn(function* (options: {
     acceptEula: true,
     offlineNetworks: options.offlineNetworks,
     limits: options.limits,
+    capacity: options.capacity,
+    revokedKeptDays,
     cpu,
+    limited: options.limited,
     priorityClassName: priorityClass,
     runtimeClass: sandbox,
     nameservers,
@@ -229,201 +241,36 @@ export const CloudGames = Effect.fn(function* (options: {
     },
   });
 
-  // The host may touch only namespaces of its own: their name has its prefix, their labels say they are its, and Pod
-  // Security stays `restricted` at the latest version. It binds only the instance role, only to itself, only in those.
-  // Its ResourceQuotas and LimitRanges there hold every network to the ceilings here, unscoped.
-  const label = (object: string, key: string, value: string) => `('${key}' in ${object}.metadata.labels) && ${object}.metadata.labels['${key}'] == '${value}'`;
-  const ownNamespace = (object: string) =>
-    `${object}.metadata.name.startsWith('${prefix}') && has(${object}.metadata.labels) && ` +
-    `${label(object, "minekube.com/managed-by", "cloud-games")} && ${label(object, "minekube.com/host", namespace)}`;
-  const atMost = (value: string, ceiling: string) => `quantity(${value}).compareTo(quantity('${ceiling}')) <= 0`;
-  const within = (map: string, ceilings: Readonly<Record<string, string>>) =>
-    Array.join(Array.map(Record.toEntries(ceilings), ([key, ceiling]) => `('${key}' in ${map} && ${atMost(`${map}['${key}']`, ceiling)})`), " && ");
-  const quotaCeilings = Objects.quotaOf({ limits: options.limits, overheadMiB: sandbox.overheadMiB });
-  const [containerLimits, claimLimits] = Objects.limitsOf({ limits: options.limits, cpu });
-  if (containerLimits?.max === undefined || claimLimits?.max === undefined) return yield* Effect.die("the LimitRange of a network names no ceilings");
-  const containerCeilings = containerLimits.max;
-  const claimCeilings = claimLimits.max;
-  yield* Kubernetes.Manifest("CloudGamesHostPolicy", {
-    cluster,
-    manifest: {
-      apiVersion: "admissionregistration.k8s.io/v1",
-      kind: "ValidatingAdmissionPolicy",
-      metadata: { name: hostRole, labels },
-      spec: {
-        failurePolicy: "Fail",
-        matchConstraints: {
-          resourceRules: [
-            { apiGroups: [""], apiVersions: ["v1"], operations: ["CREATE", "UPDATE", "DELETE"], resources: ["namespaces"] },
-            { apiGroups: ["rbac.authorization.k8s.io"], apiVersions: ["v1"], operations: ["CREATE", "UPDATE"], resources: ["rolebindings"] },
-            { apiGroups: [""], apiVersions: ["v1"], operations: ["CREATE", "UPDATE"], resources: ["resourcequotas", "limitranges"] },
-          ],
-        },
-        matchConditions: [{ name: "host", expression: `request.userInfo.username == '${user}'` }],
-        validations: [
-          {
-            expression: `request.resource.resource != 'namespaces' || ((request.operation == 'DELETE' || (${ownNamespace("object")} && ` +
-              `object.metadata.name in [${Array.join(Array.map(deployed.networkNamespaces, (name) => `'${name}'`), ", ")}] && ` +
-              `${label("object", "pod-security.kubernetes.io/enforce", "restricted")} && ${label("object", "pod-security.kubernetes.io/enforce-version", "latest")})) && ` +
-              `(request.operation == 'CREATE' || (${ownNamespace("oldObject")})))`,
-            message: `The Cloud Games host makes and changes only the namespaces of the networks it serves, ${prefix}*, with its labels and Pod Security restricted at the latest version`,
-          },
-          {
-            expression: `request.resource.resource != 'rolebindings' || (namespaceObject != null && ${ownNamespace("namespaceObject")} && ` +
-              `object.roleRef.kind == 'ClusterRole' && object.roleRef.name == '${instanceRole}' && ` +
-              `has(object.subjects) && object.subjects.all(s, s.kind == 'ServiceAccount' && s.name == '${hostAccount}' && s.namespace == '${namespace}'))`,
-            message: `The Cloud Games host binds only ${instanceRole}, to itself, in its own namespaces`,
-          },
-          {
-            expression: `request.resource.resource != 'resourcequotas' || (has(object.spec.hard) && ${within("object.spec.hard", quotaCeilings)} && ` +
-              "!has(object.spec.scopes) && !has(object.spec.scopeSelector))",
-            message: `A network's ResourceQuota holds it to at most ${Array.join(Array.map(Record.toEntries(quotaCeilings), ([key, value]) => `${key} ${value}`), ", ")}, unscoped`,
-          },
-          {
-            expression: `request.resource.resource != 'limitranges' || (has(object.spec.limits) && ` +
-              "object.spec.limits.exists(l, l.type == 'Container') && object.spec.limits.exists(l, l.type == 'PersistentVolumeClaim') && " +
-              `object.spec.limits.all(l, (l.type != 'Container' || (has(l.max) && ${within("l.max", containerCeilings)})) && ` +
-              `(l.type != 'PersistentVolumeClaim' || (has(l.max) && ${within("l.max", claimCeilings)}))))`,
-            message: "A network's LimitRange holds a server to at most the ceilings of this host",
-          },
-        ],
-      },
-    },
-  });
-  yield* Kubernetes.Manifest("CloudGamesHostPolicyBinding", {
-    cluster,
-    manifest: {
-      apiVersion: "admissionregistration.k8s.io/v1",
-      kind: "ValidatingAdmissionPolicyBinding",
-      metadata: { name: hostRole, labels },
-      spec: { policyName: hostRole, validationActions: ["Deny"] },
-    },
-  });
-  // The servers of its namespaces: no host access, no other runtime, node, priority or account, no token for the
-  // Kubernetes API, at most a server's resources, and only the images of Minekube's runtimes.
-  const platforms = ["paper", "minestom"] as const;
-  const runtimeImage = (container: string) => `(${Array.join(Array.map(platforms, (platform) => `${container}.image.startsWith('${images}${platform}@sha256:')`), " || ")})`;
-  const podPolicy = `cloud-games-pods-${options.stage}`;
-  const containers = (check: (container: string) => string) =>
-    `object.spec.containers.all(c, ${check("c")}) && (!has(object.spec.initContainers) || object.spec.initContainers.all(c, ${check("c")}))`;
-  // What the cluster gives every pod: the taints of a node that is not ready or unreachable, for five minutes.
-  const defaultTolerations = ["node.kubernetes.io/not-ready", "node.kubernetes.io/unreachable"];
-  yield* Kubernetes.Manifest("CloudGamesPodPolicy", {
-    cluster,
-    manifest: {
-      apiVersion: "admissionregistration.k8s.io/v1",
-      kind: "ValidatingAdmissionPolicy",
-      metadata: { name: podPolicy, labels },
-      spec: {
-        failurePolicy: "Fail",
-        matchConstraints: {
-          resourceRules: [{ apiGroups: [""], apiVersions: ["v1"], operations: ["CREATE", "UPDATE"], resources: ["pods"] }],
-          namespaceSelector: { matchLabels: { "minekube.com/managed-by": "cloud-games", "minekube.com/host": namespace } },
-        },
-        validations: [
-          {
-            expression: "!has(object.spec.hostNetwork) || !object.spec.hostNetwork",
-            message: "No host network for Cloud Games servers",
-          },
-          {
-            expression: "(!has(object.spec.hostPID) || !object.spec.hostPID) && (!has(object.spec.hostIPC) || !object.spec.hostIPC)",
-            message: "No host PID or IPC for Cloud Games servers",
-          },
-          {
-            expression: "!has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.hostPath))",
-            message: "No host paths for Cloud Games servers",
-          },
-          {
-            expression: `has(object.spec.runtimeClassName) && object.spec.runtimeClassName == '${sandbox.name}'`,
-            message: `Cloud Games servers run in the sandbox of the RuntimeClass ${sandbox.name}`,
-          },
-          {
-            expression: "object.spec.containers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged) && " +
-              "(!has(object.spec.initContainers) || object.spec.initContainers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged))",
-            message: "No privileged Cloud Games servers",
-          },
-          {
-            expression: `has(object.spec.priorityClassName) && object.spec.priorityClassName == '${priorityClass}'`,
-            message: `Cloud Games servers run at the PriorityClass ${priorityClass}`,
-          },
-          {
-            expression: "request.operation != 'CREATE' || !has(object.spec.nodeName) || object.spec.nodeName == ''",
-            message: "Cloud Games servers are placed by the scheduler, not on a node of their choosing",
-          },
-          {
-            expression: `!has(object.spec.tolerations) || object.spec.tolerations.all(t, has(t.key) && t.key in [${Array.join(Array.map(defaultTolerations, (key) => `'${key}'`), ", ")}] && ` +
-              "has(t.effect) && t.effect == 'NoExecute')",
-            message: "Cloud Games servers tolerate only what every pod does: a node that is not ready or unreachable, for a while",
-          },
-          {
-            expression: "(!has(object.spec.serviceAccountName) || object.spec.serviceAccountName == 'default') && " +
-              "has(object.spec.automountServiceAccountToken) && !object.spec.automountServiceAccountToken && " +
-              "(!has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.projected) || !has(v.projected.sources) || v.projected.sources.all(s, !has(s.serviceAccountToken))))",
-            message: "Cloud Games servers run as the namespace's default account, with no token for the Kubernetes API",
-          },
-          {
-            expression: containers((c) =>
-              `has(${c}.resources) && has(${c}.resources.limits) && ${within(`${c}.resources.limits`, containerCeilings)} && ` +
-              `has(${c}.resources.requests) && 'memory' in ${c}.resources.requests && ` +
-              `quantity(${c}.resources.requests['memory']).compareTo(quantity(${c}.resources.limits['memory'])) == 0`),
-            message: "Cloud Games servers are limited to at most a server's CPU, memory and scratch space, and request all the memory they may use",
-          },
-          {
-            expression: containers(runtimeImage),
-            message: `Cloud Games servers run only the images of Minekube's runtimes, by digest: ${Array.join(Array.map(platforms, (platform) => `${images}${platform}@sha256:…`), ", ")}`,
-          },
-        ],
-      },
-    },
-  });
-  yield* Kubernetes.Manifest("CloudGamesPodPolicyBinding", {
-    cluster,
-    manifest: {
-      apiVersion: "admissionregistration.k8s.io/v1",
-      kind: "ValidatingAdmissionPolicyBinding",
-      metadata: { name: podPolicy, labels },
-      spec: { policyName: podPolicy, validationActions: ["Deny"] },
-    },
-  });
-
-  // Pods and claims only where the network's ResourceQuota is: one the host leaves out bounds nothing, so nothing runs.
-  const quotaPolicy = `cloud-games-quota-${options.stage}`;
-  yield* Kubernetes.Manifest("CloudGamesQuotaPolicy", {
-    cluster,
-    manifest: {
-      apiVersion: "admissionregistration.k8s.io/v1",
-      kind: "ValidatingAdmissionPolicy",
-      metadata: { name: quotaPolicy, labels },
-      spec: {
-        failurePolicy: "Fail",
-        paramKind: { apiVersion: "v1", kind: "ResourceQuota" },
-        matchConstraints: {
-          resourceRules: [{ apiGroups: [""], apiVersions: ["v1"], operations: ["CREATE"], resources: ["pods", "persistentvolumeclaims"] }],
-          namespaceSelector: { matchLabels: { "minekube.com/managed-by": "cloud-games", "minekube.com/host": namespace } },
-        },
-        validations: [
-          {
-            expression: `has(params.spec.hard) && ${within("params.spec.hard", quotaCeilings)} && !has(params.spec.scopes) && !has(params.spec.scopeSelector)`,
-            message: "Cloud Games servers and volumes are made only in a namespace whose ResourceQuota holds it to the ceilings",
-          },
-        ],
-      },
-    },
-  });
-  yield* Kubernetes.Manifest("CloudGamesQuotaPolicyBinding", {
-    cluster,
-    manifest: {
-      apiVersion: "admissionregistration.k8s.io/v1",
-      kind: "ValidatingAdmissionPolicyBinding",
-      metadata: { name: quotaPolicy, labels },
-      spec: {
-        policyName: quotaPolicy,
-        // The network's own ResourceQuota, in the namespace of what is made; none there is a refusal.
-        paramRef: { name: "cloud-games", parameterNotFoundAction: "Deny" },
-        validationActions: ["Deny"],
-      },
-    },
-  });
+  // The host's admission policies and their bindings (`CloudGamesPolicies.ts`).
+  const fence = {
+    stage: options.stage,
+    hostNamespace: namespace,
+    prefix,
+    user,
+    hostAccount,
+    instanceRole,
+    priorityClass,
+    images,
+    sandbox,
+    ceiling: options.limits,
+    cpu,
+    limited: options.limited,
+    nameservers,
+    privateRanges,
+    relayPort: options.relayPort,
+  } satisfies Policies.Fence;
+  const policies = Policies.admission(fence);
+  if (policies === undefined) return yield* Effect.die("the LimitRange of a network names no ceilings");
+  // Checked by the cluster as the deploy applies them, before they go live: one that does not compile or type-check
+  // fails the deploy (`Cluster.PoliciesChecked`); each says it was, which makes it wait for the check.
+  const manifests = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(Array.map(policies, ([, manifest]) => manifest)).pipe(Effect.orDie);
+  const checked = yield* Cluster.PoliciesChecked({ manifests });
+  for (const [id, manifest] of policies) {
+    yield* Kubernetes.Manifest(id, {
+      cluster,
+      manifest: { ...manifest, metadata: { ...manifest.metadata, annotations: { ...manifest.metadata?.annotations, "minekube.com/checked": checked } } },
+    });
+  }
 
   // Low, and never preempting: the servers wait for room to be scheduled, and what the cluster runs besides preempts
   // them when it waits for theirs. Under memory pressure the kubelet evicts by use over requests, which a server's
@@ -441,32 +288,9 @@ export const CloudGames = Effect.fn(function* (options: {
     },
   });
 
-  // Where the servers of its namespaces connect, on their namespaces' labels, which the host policy holds: the internet
-  // (DNS included, `nameservers`) and the relay's port on the nodes; nothing of the cluster or the cloud besides, and
-  // nobody connects to them.
-  // Cilium adds up what policies allow: the host can make none, so this is all they get.
-  yield* Kubernetes.Manifest("CloudGamesTraffic", {
-    cluster,
-    manifest: {
-      apiVersion: "cilium.io/v2",
-      kind: "CiliumClusterwideNetworkPolicy",
-      metadata: { name: `cloud-games-${options.stage}`, labels },
-      spec: {
-        endpointSelector: {
-          matchLabels: {
-            "k8s:io.cilium.k8s.namespace.labels.minekube.com/managed-by": "cloud-games",
-            "k8s:io.cilium.k8s.namespace.labels.minekube.com/host": namespace,
-          },
-        },
-        // An empty rule: ingress is denied, and nothing is allowed.
-        ingress: [{}],
-        egress: [
-          { toCIDRSet: [{ cidr: "0.0.0.0/0", except: privateRanges }] },
-          { toEntities: ["host", "remote-node"], toPorts: [{ ports: [{ port: `${options.relayPort}`, protocol: "TCP" }] }] },
-        ],
-      },
-    },
-  });
+  // Where the servers of its namespaces connect (`CloudGamesPolicies.ts`): a limited network to the web's ports, an
+  // open one anywhere on the internet; the relay's port on the nodes; nothing of the cluster; nobody to them.
+  for (const [id, manifest] of Policies.traffic(fence)) yield* Kubernetes.Manifest(id, { cluster, manifest });
 
   // Named by their content and never changed: a new program or config is a new ConfigMap, so the host's pod that
   // mounts it restarts with it and never starts on the one before, which a ConfigMap changed in place may still be
@@ -530,6 +354,8 @@ export const CloudGames = Effect.fn(function* (options: {
                   { name: "tmp", mountPath: "/tmp" },
                 ],
                 resources: { requests: { cpu: "50m", memory: "128Mi" }, limits: { cpu: "500m", memory: "256Mi" } },
+                // Not ready while the API refuses its token: a rollout stops there, and kubectl shows it.
+                readinessProbe: { httpGet: { path: "/readyz", port: statusPort }, periodSeconds: 10, failureThreshold: 3 },
                 securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } },
               },
             ],

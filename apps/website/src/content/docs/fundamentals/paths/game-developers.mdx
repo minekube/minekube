@@ -13,7 +13,7 @@ You write the game. Minekube runs it inside real Minecraft servers, swaps it in 
 | [Games](/games/overview) | Your game as TypeScript and Effect, against the real API of Paper, Minestom or Velocity, with live swap, recordings and tests. |
 | [Deployments](/deployments/) | `mk deploy` uploads a version and points a label selector at it. Servers that match swap it in, players connected. |
 | [Networks](/networks/) | The name players join and the servers that belong to it. |
-| [Minekube Cloud](/cloud/) | Runs the servers your project declares or your code starts, so you need no server of your own. Every network gets [Cloud Games](/cloud/hosts/cloud-games) with a free quota. |
+| [Minekube Cloud](/cloud/) | Runs the servers your project declares or your code starts, so you need no server of your own. Each account's first network gets [Cloud Games](/cloud/hosts/cloud-games) with a free quota. |
 
 ## First steps
 
@@ -35,7 +35,7 @@ Nothing in the project depends on an agent. Your editor gets the same types, gen
 
 You choose, and you can change later without changing the game:
 
-- **On Cloud Games**, Minekube's host. Every network has it, with a free quota for a small game; a sleeping server costs nothing. See [How Cloud Games runs instances](/cloud/hosts/cloud-games) and [Cloud limits](/cloud/limits).
+- **On Cloud Games**, Minekube's host. Each account's first network has it, with a free quota for a small game; a free server sleeps after 10 minutes with no player, and a sleeping server costs nothing. See [How Cloud Games runs instances](/cloud/hosts/cloud-games) and [Cloud limits](/cloud/limits).
 - **On any Paper or Velocity server with the Minekube plugin**, at home, at a hosting company or in your own cluster. See [Let servers in](/networks/let-servers-in).
 - **On a host of your own**, written with `@minekube/host`. See [Write a host](/cloud/hosts/write-a-host).
 - **Shared as an Akua Package**, so every server owner runs their own copy. See [Share your game](/cloud/packages/share).

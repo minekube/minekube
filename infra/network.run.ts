@@ -31,12 +31,43 @@ const apiHostOf = (stage: string) => {
 };
 
 /**
- * The networks each stage's Cloud Games host serves: each granted it (`mk hosts grant`). Every server runs in gVisor
- * (`src/CloudGames.ts`); prod serves none yet, until a network is added here.
+ * The networks whose servers each stage's Cloud Games host runs offline, so `mk client` can join them in tests: never
+ * prod's. Which networks a host serves at all, and each one's limits, are their grants (`mk hosts grant`), which it
+ * learns from the API. Every server runs in gVisor (`src/CloudGames.ts`).
  */
-const cloudGamesNetworks: Readonly<Record<string, ReadonlyArray<string>>> = { staging: [], prod: [] };
-/** Of those, the ones whose servers run offline, so `mk client` can join them in tests: never prod's. */
 const cloudGamesOffline: Readonly<Record<string, ReadonlyArray<string>>> = { staging: [] };
+
+/**
+ * What each stage's Cloud Games host holds every network together to: the servers it runs at once, their memory, and
+ * the volumes of the networks that grant it; it refuses a start past them (`Unschedulable`, which the relay tells
+ * players as a full network). The free networks (`freeGrant`) share `free` of it; the rest is kept for admins'
+ * grants, which the host says to the API as its capacity, so it refuses an admin's grant past it. The node is shared,
+ * and runs much besides.
+ */
+const cloudGamesCapacity = { instances: 2, memoryMiB: 3072, volumeMiB: 10_240, free: { instances: 1, memoryMiB: 1536, volumeMiB: 6144 } };
+
+/**
+ * The free grant of each stage's default host: the API grants Cloud Games' host each account's first network with it,
+ * as the network first wants a host, while the free share of the host's volumes (`cloudGamesCapacity.free`) has room
+ * for its 2048 MiB. Its servers stop after 10 minutes with no player, whatever the game does, and a join starts them
+ * again: sleeping is the free tier's deal. Its egress is limited (`limitedServers`). A stage without free hosting
+ * (`freeHosting`) grants nothing on its own; an admin grants a host (`mk hosts grant`).
+ */
+const freeGrant = { grant: { maxRunning: 1, maxMemoryMiB: 1536, maxVolumeMiB: 2048, sleepAfterSeconds: 600 }, perAccount: 1 };
+
+/**
+ * Whether the API gives free hosting (`MINEKUBE_DEFAULT_HOST`), per stage. Off for a stage's first deploy of Cloud
+ * Games' policies: turned on by a deploy after it, once the traffic policy is seen in the cluster (infra/AGENTS.md,
+ * "Deploy runbook"). A deploy that turns it on fails unless the cluster's Cilium runs its bandwidth manager: a plan
+ * reads its config, the deploy asks its agent (`Cluster.BandwidthChecked`).
+ */
+const freeHosting: Readonly<Record<string, boolean>> = { staging: false, prod: false };
+
+/**
+ * What a server of a network whose egress is limited gets, every free network's: 2 cores at most, and 10 Mbit/s out
+ * to the internet. The web's ports only, besides DNS and the relay, by the traffic policy (`src/CloudGamesPolicies.ts`).
+ */
+const limitedServers = { cpuMilli: 2000, egressMbit: 10 };
 
 /** The namespace a stage's relay, hub and their accounts live in. */
 const namespaceOf = (stage: string) => `minekube-${stage}`;
@@ -86,11 +117,20 @@ export default Alchemy.Stack(
           const hosts = [{ namespace: CloudGames.hostNamespaceOf(stage), account: CloudGames.hostAccount }];
           const operators = yield* Cluster.operators({ namespace: namespaceOf(stage), audience: `https://${api}`, hosts });
           const operatorsJson = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(operators).pipe(Effect.orDie);
+          // Anyone's code runs on the free grant: only where it is turned on, and the cluster's Cilium is set to hold the
+          // servers' bandwidth, as its ConfigMap says (read only); the deploy asks its agent too (`BandwidthChecked`).
+          const free = freeHosting[stage] === true;
+          if (free && !(yield* Cluster.bandwidthConfigured)) {
+            return yield* Effect.die("freeHosting is on, but the cluster's Cilium has no bandwidth manager (infra/AGENTS.md says how to turn it on)");
+          }
+          const defaultHost = { host: CloudGames.hostUserOf(stage), ...freeGrant };
+          const defaultHostJson = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(defaultHost).pipe(Effect.orDie);
           return ConfigProvider.fromUnknown({
             MINEKUBE_NETWORK_DOMAIN: domain,
             MINEKUBE_API_DOMAIN: api,
             MINEKUBE_OPERATORS: operatorsJson,
             ...(stage === "prod" ? { MINEKUBE_API_THROTTLE_NAMESPACE: prodThrottleNamespace } : {}),
+            ...(free ? { MINEKUBE_DEFAULT_HOST: defaultHostJson } : {}),
             // The hub (`src/Hub.ts`) is where players get a login code; it runs where the stage has a relay.
             ...(relayAddressOf(stage) === undefined ? {} : { MINEKUBE_LOGIN_HUB: `play.${domain}` }),
           });
@@ -111,15 +151,17 @@ export default Alchemy.Stack(
     const accounts = yield* RelayAccounts({ namespace: namespaceOf(stage) });
 
     const host = `relay.${domain}`;
-    // Cloud Games: managed instances of the networks that granted its host, on the same node for now, so each
-    // network's ceiling is small.
+    yield* Cluster.BandwidthChecked({ freeHosting: freeHosting[stage] === true });
+    // Cloud Games: managed instances of the networks that grant its host, on the same node for now, so each network's
+    // ceiling is small: a grant sets it lower, never higher.
     const cloudGames = yield* CloudGames.CloudGames({
       stage,
       api: apiUrl,
       relays: [`https://${host}/`],
-      networks: cloudGamesNetworks[stage] ?? [],
       offlineNetworks: cloudGamesOffline[stage] ?? [],
       limits: { instances: 2, memoryMiB: 3072, cpuMilli: 8000, storageMiB: 10_240 },
+      capacity: cloudGamesCapacity,
+      limited: limitedServers,
       relayPort: 443,
     });
 

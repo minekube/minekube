@@ -4,9 +4,9 @@
  * networks served as their set changes.
  */
 import { BunServices, BunSocket } from "@effect/platform-bun";
-import { type Assigned, type Observed, ToHost } from "@minekube/network/Instances";
+import { type Assigned, type Grant, type Observed, ToHost } from "@minekube/network/Instances";
 import { describe, expect, test } from "bun:test";
-import { Array, Duration, Effect, Latch, Layer, Logger, Option, Order, Queue, Redacted, Schedule, Schema, Scope, Stream, String, SubscriptionRef } from "effect";
+import { Array, Duration, Effect, Latch, Layer, Logger, Option, Order, Queue, Redacted, Ref, Schedule, Schema, Scope, Stream, String, SubscriptionRef } from "effect";
 import { FetchHttpClient } from "effect/http";
 import * as Host from "../src/Host.ts";
 import { type Held, HostError, type Wanted } from "../src/Host.ts";
@@ -34,6 +34,14 @@ interface Api {
   readonly snapshots: Map<string, string>;
   /** The networks with a socket open now. */
   readonly open: Set<string>;
+  /** How many sockets each network opened. */
+  readonly opened: Map<string, number>;
+  /** How often `GET /v1/hosts/self/networks` was asked, with what, and the status its next answers have (200 once empty). */
+  readonly grantPolls: { count: number; readonly failing: Array<number>; readonly queries: Array<URLSearchParams> };
+  /** Grants `network` to the host (or changes its grant): a long-poll waiting on the set answers at once. */
+  readonly grant: (network: string, grant: Grant) => void;
+  /** Takes `network`'s grant: out of the set, and its socket refused. */
+  readonly revoke: (network: string) => void;
   readonly send: (network: string, message: ToHost) => Effect.Effect<void>;
   readonly sendText: (network: string, text: string) => void;
   readonly close: (network: string, code: number) => void;
@@ -48,6 +56,18 @@ const encodeToHost = (message: ToHost) => Effect.orDie(Schema.encodeEffect(Schem
 const fakeApi = Effect.acquireRelease(
   Effect.sync(() => {
     const sockets = new Map<string, Bun.ServerWebSocket<SocketData>>();
+    /** The networks that grant the host, their counter, and the long-polls waiting for it to move. */
+    const grants = new Map<string, Grant>();
+    const grantPolls: { count: number; failing: Array<number>; queries: Array<URLSearchParams> } = { count: 0, failing: [], queries: [] };
+    let grantsVersion = 1;
+    let waiters: Array<() => void> = [];
+    const grantsMoved = () => {
+      grantsVersion += 1;
+      const woken = waiters;
+      waiters = [];
+      for (const wake of woken) wake();
+    };
+    const grantsAnswer = () => Response.json({ resourceVersion: grantsVersion, networks: Array.map([...grants], ([network, grant]) => ({ network, grant })) });
     const state = {
       granted: new Set<string>(),
       observeStatus: new Map<string, number>(),
@@ -59,6 +79,7 @@ const fakeApi = Effect.acquireRelease(
       tokens: [] as Array<string>,
       snapshots: new Map<string, string>(),
       open: new Set<string>(),
+      opened: new Map<string, number>(),
     };
     const server = Bun.serve<SocketData>({
       port: 0,
@@ -67,6 +88,20 @@ const fakeApi = Effect.acquireRelease(
         const url = new URL(request.url);
         const token = String.replace(/^Bearer /u, "")(request.headers.get("authorization") ?? "");
         state.tokens.push(token);
+        if (url.pathname === "/v1/hosts/self/networks") {
+          grantPolls.count += 1;
+          grantPolls.queries.push(url.searchParams);
+          const failing = grantPolls.failing.shift();
+          if (failing !== undefined) return new Response("not now", { status: failing });
+          const after = url.searchParams.get("resourceVersion");
+          if (after === null || Number(after) !== grantsVersion) return grantsAnswer();
+          const wait = Number(url.searchParams.get("wait") ?? "25") * 1000;
+          // Answered on the next change, or once the wait is over.
+          return Effect.runPromise(Effect.callback<void>((resume) => void waiters.push(() => resume(Effect.void))).pipe(
+            Effect.timeoutOption(wait),
+            Effect.map(grantsAnswer),
+          ));
+        }
         const parts = String.split(url.pathname, "/");
         const network = parts[3] ?? "";
         if (String.endsWith("/host")(url.pathname)) {
@@ -93,6 +128,7 @@ const fakeApi = Effect.acquireRelease(
         open: (socket) => {
           sockets.set(socket.data.network, socket);
           state.open.add(socket.data.network);
+          state.opened.set(socket.data.network, (state.opened.get(socket.data.network) ?? 0) + 1);
         },
         message: (socket, message) => {
           const text = typeof message === "string" ? message : new TextDecoder().decode(message);
@@ -113,6 +149,17 @@ const fakeApi = Effect.acquireRelease(
     const api: Api = {
       url: `http://127.0.0.1:${server.port}`,
       ...state,
+      grantPolls,
+      grant: (network, grant) => {
+        grants.set(network, grant);
+        state.granted.add(network);
+        grantsMoved();
+      },
+      revoke: (network) => {
+        grants.delete(network);
+        state.granted.delete(network);
+        grantsMoved();
+      },
       send: (network, message) => Effect.map(encodeToHost(message), (text) => void sockets.get(network)?.send(text)),
       sendText: (network, text) => void sockets.get(network)?.send(text),
       close: (network, code) => sockets.get(network)?.close(code, "closed by the test"),
@@ -175,8 +222,11 @@ const eventually = (check: () => boolean, reason: string) =>
     Effect.retry(Schedule.spaced("25 millis").pipe(Schedule.upTo({ duration: "15 seconds" }))),
   );
 
-/** `Host.run` of `host` against `api` for `networks`, until the scope closes; counts the token reads. */
-const running = <R>(api: Api, host: Host.Host<R>, networks: ReadonlyArray<string> | Stream.Stream<ReadonlyArray<string>, HostError>) =>
+/**
+ * `Host.run` of `host` against `api` for `networks`, or the networks that grant it without them, until the scope
+ * closes; counts the token reads.
+ */
+const running = <R>(api: Api, host: Host.Host<R>, networks?: ReadonlyArray<string> | Stream.Stream<ReadonlyArray<string>, HostError>, resync?: Stream.Stream<string>) =>
   Effect.gen(function* () {
     const reads = { count: 0 };
     const token = Effect.sync(() => {
@@ -184,7 +234,7 @@ const running = <R>(api: Api, host: Host.Host<R>, networks: ReadonlyArray<string
       return Redacted.make(`token-${reads.count}`);
     });
     // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the host under test, with its own connection.
-    yield* Effect.forkScoped(Host.run(host).pipe(Effect.provide(Host.layer({ api: api.url, token, networks }))));
+    yield* Effect.forkScoped(Host.run(host).pipe(Effect.provide(Host.layer({ api: api.url, token, ...(networks === undefined ? {} : { networks }), ...(resync === undefined ? {} : { resync }) }))));
     return reads;
   });
 
@@ -424,5 +474,74 @@ describe("Host.run", () => {
       yield* eventually(() => api.open.has("alpha") && !api.open.has("beta"), "alpha alone was not served");
       yield* SubscriptionRef.set(networks, ["beta", "Not A Network"]);
       yield* eventually(() => api.open.has("beta") && !api.open.has("alpha"), "the sockets did not follow the set");
+    })), 30_000);
+
+  test("reconciles a network it serves again when told to, by a socket of its own anew; one it does not serve stays closed", () =>
+    run(Effect.gen(function* () {
+      const api = yield* fakeApi;
+      api.granted.add("alpha");
+      api.granted.add("beta");
+      const again = yield* Queue.unbounded<string>();
+      const { host } = yield* memoryHost();
+      yield* running(api, host, ["alpha"], Stream.fromQueue(again));
+      yield* eventually(() => api.opened.get("alpha") === 1, "alpha was not served");
+      yield* Queue.offer(again, "beta");
+      yield* Queue.offer(again, "alpha");
+      yield* eventually(() => api.opened.get("alpha") === 2, "alpha's socket did not open anew");
+      expect([api.open.has("alpha"), api.opened.get("beta")]).toEqual([true, undefined]);
+    })), 30_000);
+});
+
+const grant: Grant = { maxRunning: 2, maxMemoryMiB: 4096, maxVolumeMiB: 0 };
+
+describe("the networks that grant a host", () => {
+  test("Host.grants says the set with each grant, again as a grant changes, asks again after a failure, says a refused token, and the host's capacity with each read", () =>
+    run(Effect.gen(function* () {
+      const api = yield* fakeApi;
+      api.grant("alpha", grant);
+      // The first two answers fail: the stream waits them out rather than end.
+      api.grantPolls.failing.push(503, 401);
+      const seen = yield* Queue.unbounded<ReadonlyArray<{ readonly network: string; readonly grant: Grant }>>();
+      const statuses: Array<Host.GrantsStatus> = [];
+      // As an Effect, read anew for each read: a host whose room changes says so with its next one.
+      const said = yield* Ref.make({ maxRunning: 3, maxMemoryMiB: 4096, maxVolumeMiB: 8192, freeVolumeMiB: 2048 });
+      const status = (said: Host.GrantsStatus) => Effect.sync(() => void statuses.push(said));
+      yield* Effect.forkScoped(Stream.runForEach(Host.grants({ api: api.url, token: Effect.succeed(Redacted.make("token")), capacity: Ref.get(said), status }), (set) => Queue.offer(seen, set)));
+      const first = yield* Queue.take(seen);
+      expect([first, api.grantPolls.count]).toEqual([[{ network: "alpha", grant }], 3]);
+      expect(Array.map(statuses, (said) => said._tag)).toEqual(["Refused", "Answered"]);
+      expect(Array.map(api.grantPolls.queries, (query) => [query.get("maxRunning"), query.get("maxMemoryMiB"), query.get("maxVolumeMiB"), query.get("freeVolumeMiB")])).toEqual(Array.replicate(["3", "4096", "8192", "2048"], 3));
+      // A changed grant is a new set; a long-poll that waits it out is none.
+      yield* Ref.set(said, { maxRunning: 3, maxMemoryMiB: 4096, maxVolumeMiB: 6144, freeVolumeMiB: 0 });
+      api.grant("alpha", { ...grant, maxRunning: 5 });
+      const changed = yield* Queue.take(seen);
+      expect(changed).toEqual([{ network: "alpha", grant: { ...grant, maxRunning: 5 } }]);
+      yield* eventually(() => Array.some(api.grantPolls.queries, (query) => query.get("maxVolumeMiB") === "6144" && query.get("freeVolumeMiB") === "0"), "the new capacity was never said");
+      api.grant("beta", grant);
+      const both = yield* Queue.take(seen);
+      expect(Array.map(both, ({ network }) => network)).toEqual(["alpha", "beta"]);
+      api.revoke("alpha");
+      const left = yield* Queue.take(seen);
+      expect(Array.map(left, ({ network }) => network)).toEqual(["beta"]);
+    })), 30_000);
+
+  test("without networks, a host serves those that grant it: a socket opens on a grant without a restart, and a revoke its network answers NotGranted for removes its instances", () =>
+    run(Effect.gen(function* () {
+      const api = yield* fakeApi;
+      yield* snapshot(api, "alpha", [assigned("main", 1, "Running")]);
+      const { host, held } = yield* memoryHost();
+      yield* running(api, host);
+      yield* Effect.sleep("300 millis");
+      expect(api.open.size).toBe(0);
+      api.grant("alpha", grant);
+      yield* eventually(() => api.open.has("alpha") && Array.some(held, (item) => item.name === "main"), "the grant opened no socket to alpha");
+      // The revoke: alpha leaves the set and closes the socket; once it assigns the host nothing, it answers the host's
+      // observations 403 NotGranted, and the host removes what it holds there.
+      api.observeStatus.set("alpha", 403);
+      api.observeBody.set("alpha", `{"_tag":"NotGranted","network":"alpha"}`);
+      api.revoke("alpha");
+      api.close("alpha", 4003);
+      yield* eventually(() => !Array.some(held, (item) => item.name === "main"), "main stayed after the revoke");
+      expect(api.open.has("alpha")).toBe(false);
     })), 30_000);
 });

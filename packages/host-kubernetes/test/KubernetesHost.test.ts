@@ -4,13 +4,15 @@
  * pod watch observes, and the Lease.
  */
 import type { Host } from "@minekube/host";
-import type { Assigned, Observed } from "@minekube/network/Instances";
+import type { Assigned, Grant, Observed } from "@minekube/network/Instances";
 import { describe, expect, test } from "bun:test";
 import { Array, Clock, Context, Effect, Exit, Fiber, Latch, Layer, Option, Queue, Redacted, Schedule, Schema, type Scope, Stream, String } from "effect";
 import { Digest, SecureRandom, Signature } from "effect/crypto";
 import { Base64 } from "effect/encoding";
-import { FetchHttpClient } from "effect/http";
+import { FetchHttpClient, type HttpClient } from "effect/http";
+import { BunSocket } from "@effect/platform-bun";
 import { HostConfig } from "../src/Config.ts";
+import * as Main from "../src/main.ts";
 import * as Images from "../src/Images.ts";
 import * as Kubernetes from "../src/Kubernetes.ts";
 import * as KubernetesHost from "../src/KubernetesHost.ts";
@@ -18,6 +20,7 @@ import * as Lease from "../src/Lease.ts";
 import * as Objects from "../src/Objects.ts";
 import * as Pods from "../src/Pods.ts";
 import { type FakeKubernetes, fakeKubernetes, field } from "./FakeKubernetes.ts";
+import { fakeMinekube } from "./FakeMinekube.ts";
 
 const setup: Objects.Setup = {
   hostNamespace: "cloud-games-test",
@@ -30,14 +33,24 @@ const setup: Objects.Setup = {
   offlineNetworks: [],
   limits: { memoryMiB: 4096, instances: 2, cpuMilli: 4000, storageMiB: 10_240 },
   cpu: { requestMilli: 250, limitMilli: 2000 },
+  limited: { cpuMilli: 1000, egressMbit: 10 },
   priorityClassName: "cloud-games-test",
 };
+/** What the host holds every network together to, past any test's needs unless it says otherwise. */
+const capacity = { instances: 100, memoryMiB: 1_048_576, volumeMiB: 1_048_576, free: { instances: 100, memoryMiB: 1_048_576, volumeMiB: 1_048_576 } };
+/** The limits of the setup's ceiling for a network its grant opens. */
+const open: Objects.Limits = { ...setup.limits, egress: "open", serverCpuMilli: 2000 };
 const versions = { paper: ["26.3"], minestom: ["2026.12.05a-26.2"] };
 const spec = { platform: "paper", version: "26.3", resources: { memoryMiB: 1536 }, volumes: { "/data": { name: "world", sizeMiB: 2048 } } } as const;
 
+/** A grant above the setup's ceiling, with open egress: the ceiling holds. */
+const ample: Grant = { maxRunning: 100, maxMemoryMiB: 1_048_576, maxVolumeMiB: 1_048_576, egress: "open" };
+/** The networks that grant the host as the API says them: all but `revoked`, `size` of them. */
+const grantsBut = (revoked: ReadonlySet<string>, size: number) => ({ size, get: (network: string) => (revoked.has(network) ? undefined : ample) });
+
 const running = (generation: number, overrides: Partial<Assigned> = {}): Assigned => ({ name: "main", generation, spec, desired: "Running", enroll: false, ...overrides });
 
-type Services = Kubernetes.Kubernetes | Digest.Digest | Signature.Signature | Scope.Scope;
+type Services = Kubernetes.Kubernetes | Digest.Digest | Signature.Signature | Scope.Scope | HttpClient.HttpClient;
 
 /** The host against `fake`, with what it observed and every enrollment it asked for. */
 const hostOn = (fake: FakeKubernetes, overrides: Partial<KubernetesHost.KubernetesHostOptions> = {}) =>
@@ -49,6 +62,11 @@ const hostOn = (fake: FakeKubernetes, overrides: Partial<KubernetesHost.Kubernet
       resolveImage: (image) => Effect.succeed(`${String.replace(/:.*$/u, "")(image)}@sha256:abc`),
       stopWithin: "5 seconds",
       namespacesEvery: "100 millis",
+      grantOf: () => Effect.succeedSome(ample),
+      freeOf: () => Effect.succeed(false),
+      granted: Effect.succeedSome({ size: 1, get: () => ample }),
+      revokedKept: "7 days",
+      capacity,
       ...overrides,
     });
     const enrollments: Array<{ readonly rekey?: string }> = [];
@@ -109,7 +127,7 @@ const applied = (fake: FakeKubernetes, path: string) => Array.filter(fake.log, (
 describe("Objects", () => {
   const objects = Objects.make(setup);
   test("a network is a restricted namespace of this host, the host's RoleBinding, a quota and limits; no policy of the host's own", () => {
-    const manifests = objects.network("play", "cg-test-play");
+    const manifests = objects.network("play", "cg-test-play", open);
     expect(Array.map(manifests, (manifest) => manifest.kind)).toEqual(["Namespace", "RoleBinding", "ResourceQuota", "LimitRange"]);
     const [ns, binding, quota, limitRange] = manifests;
     expect(ns?.metadata.labels).toMatchObject({ "minekube.com/host": "cloud-games-test", "minekube.com/network": "play", "pod-security.kubernetes.io/enforce": "restricted" });
@@ -130,15 +148,26 @@ describe("Objects", () => {
     expect(encode(limitRange?.["spec"])).toContain('"max":{"memory":"4096Mi","cpu":"2000m","ephemeral-storage":"6144Mi"}');
   });
 
+  test("a network's limits are what its grant lets it run, each at most the host's ceiling, and the CPU of that many servers", () => {
+    const small = Objects.limitsFor({ ceiling: setup.limits, grant: { maxRunning: 1, maxMemoryMiB: 1024, maxVolumeMiB: 0 }, cpu: setup.cpu, limited: setup.limited });
+    const large = Objects.limitsFor({ ceiling: setup.limits, grant: ample, cpu: setup.cpu, limited: setup.limited });
+    expect([small, large]).toEqual([{ instances: 1, memoryMiB: 1024, cpuMilli: 1000, storageMiB: 0, egress: "limited", serverCpuMilli: 1000 }, open]);
+    // A grant that lets nothing run still makes objects the cluster takes: no default above its maximum.
+    const none = Objects.limitsFor({ ceiling: setup.limits, grant: { maxRunning: 0, maxMemoryMiB: 0, maxVolumeMiB: 0 }, cpu: setup.cpu, limited: setup.limited });
+    const [, , quota, limitRange] = objects.network("play", "cg-test-play", none);
+    expect(quota?.["spec"]).toMatchObject({ hard: { pods: "0", "requests.memory": "0Mi" } });
+    expect(encode(limitRange?.["spec"])).toContain('"default":{"memory":"0Mi"');
+  });
+
   test("servers run in the RuntimeClass of the setup, ask its DNS servers, and the quota has room for the overhead of every server's pod", () => {
     const sandboxed = Objects.make({ ...setup, runtimeClass: { name: "gvisor", overheadMiB: 64 } });
-    const [, , quota, limitRange] = sandboxed.network("play", "cg-test-play");
+    const [, , quota, limitRange] = sandboxed.network("play", "cg-test-play", open);
     expect(field(Option.getOrUndefined(Schema.decodeUnknownOption(Schema.Json)(quota)), "spec", "hard", "requests.memory")).toBe("4224Mi");
     expect(field(Option.getOrUndefined(Schema.decodeUnknownOption(Schema.Json)(quota)), "spec", "hard", "limits.memory")).toBe("4224Mi");
     // A server's own memory stays within the network's: the overhead is the pod's, not its container's.
     expect(encode(limitRange?.["spec"])).toContain('"max":{"memory":"4096Mi"');
     const instance = { network: "play", namespace: "cg-test-play", object: "i-1", name: "main", generation: 1, spec };
-    const pod = (made: typeof objects) => field(Option.getOrUndefined(Schema.decodeUnknownOption(Schema.Json)(made.statefulSet(instance, { replicas: 1, image: "x", claims: {} }))), "spec", "template", "spec");
+    const pod = (made: typeof objects) => field(Option.getOrUndefined(Schema.decodeUnknownOption(Schema.Json)(made.statefulSet(instance, { replicas: 1, image: "x", claims: {}, limits: open }))), "spec", "template", "spec");
     expect(field(pod(sandboxed), "runtimeClassName")).toBe("gvisor");
     expect(field(pod(objects), "runtimeClassName")).toBeUndefined();
     expect(field(pod(objects), "dnsPolicy")).toBeUndefined();
@@ -166,7 +195,7 @@ describe("Objects", () => {
 
   test("a server is hardened, its memory is its spec's, the EULA flag only for Paper, the key and token come from its Secret", () => {
     const instance = { network: "play", namespace: "cg-test-play", object: "i-1", name: "main", generation: 3, spec };
-    const set = objects.statefulSet(instance, { replicas: 1, image: "ghcr.io/minekube/minekube-paper@sha256:abc", claims: { "/data": "v-1" } });
+    const set = objects.statefulSet(instance, { replicas: 1, image: "ghcr.io/minekube/minekube-paper@sha256:abc", claims: { "/data": "v-1" }, limits: open });
     const pod = field(Option.getOrUndefined(Schema.decodeUnknownOption(Schema.Json)(set)), "spec", "template", "spec");
     expect(field(pod, "automountServiceAccountToken")).toBe(false);
     expect(field(pod, "securityContext", "seccompProfile", "type")).toBe("RuntimeDefault");
@@ -177,10 +206,10 @@ describe("Objects", () => {
     expect(text).toContain('"requests":{"cpu":"250m","memory":"1536Mi","ephemeral-storage":"1024Mi"}');
     expect(field(pod, "priorityClassName")).toBe("cloud-games-test");
     // A spec's CPU above a server's ceiling is clamped to it, besides failing the ceiling check.
-    const greedy = objects.statefulSet({ ...instance, spec: { ...spec, resources: { memoryMiB: 1024, cpuMilli: 8000 } } }, { replicas: 1, image: "x", claims: {} });
+    const greedy = objects.statefulSet({ ...instance, spec: { ...spec, resources: { memoryMiB: 1024, cpuMilli: 8000 } } }, { replicas: 1, image: "x", claims: {}, limits: open });
     expect(encode(greedy)).toContain('"requests":{"cpu":"2000m"');
     expect(text).toContain('"readOnlyRootFilesystem":true');
-    const minestom = objects.statefulSet({ ...instance, spec: { platform: "minestom", version: "2026.12.05a-26.2", resources: { memoryMiB: 1024 } } }, { replicas: 0, image: "x", claims: {} });
+    const minestom = objects.statefulSet({ ...instance, spec: { platform: "minestom", version: "2026.12.05a-26.2", resources: { memoryMiB: 1024 } } }, { replicas: 0, image: "x", claims: {}, limits: open });
     expect(encode(minestom)).not.toContain("eula");
     expect(encode(minestom)).toContain('"emptyDir":{"sizeLimit":"4096Mi"}');
     expect(objects.connector("play")).toEqual({ relays: ["https://relay.example.com/"], directory: { api: "https://api.example.com" }, key: "/var/run/secrets/minekube/instance.key", join: { network: "play", token: "/var/run/secrets/minekube/join.token" } });
@@ -287,6 +316,67 @@ describe("the Kubernetes host", () => {
       expect(enrollments.length).toBe(2);
     })), 20_000);
 
+  test("a network's quota and the check before a start follow its grant now; a network that grants nothing the host knows of starts nothing", () =>
+    run(Effect.gen(function* () {
+      const fake = yield* Fake;
+      const granted = { current: Option.some<Grant>({ maxRunning: 1, maxMemoryMiB: 2048, maxVolumeMiB: 4096 }) };
+      const { reconcile, observed } = yield* hostOn(fake, { grantOf: () => Effect.sync(() => granted.current) });
+      const quota = `${namespace}/resourcequotas/cloud-games`;
+      fake.podGrace = 100;
+      yield* reconcile(running(1, { enroll: true }));
+      const hard = (key: string) => field(fake.at(quota), "spec", "hard", key);
+      expect([hard("pods"), hard("requests.memory"), hard("requests.storage")]).toEqual(["1", "2048Mi", "4096Mi"]);
+      // A lower grant: the next start applies it, and a server past it fails as the cluster would refuse it.
+      granted.current = Option.some({ maxRunning: 1, maxMemoryMiB: 1024, maxVolumeMiB: 4096 });
+      yield* reconcile(running(2, { enroll: true }));
+      let next = (yield* Queue.take(observed)).observed;
+      while (next.generation !== 2 || next.state === "Stopped") next = (yield* Queue.take(observed)).observed;
+      expect([next, hard("requests.memory")]).toEqual([{ name: "main", generation: 2, state: "Failed", reason: "Unschedulable" }, "1024Mi"]);
+      // No grant it knows of: the reconcile fails, to be tried again, and changes nothing.
+      granted.current = Option.none();
+      const marker = fake.log.length;
+      const exit = yield* Effect.exit(reconcile(running(3, { enroll: true })));
+      expect(Exit.isFailure(exit)).toBe(true);
+      expect(Array.filter(Array.drop(fake.log, marker), (entry) => entry.method !== "GET")).toEqual([]);
+    })), 20_000);
+
+  test("serves a network once it grants the host, without a restart: its namespace, a quota from the grant, the instance it assigns", () =>
+    run(Effect.gen(function* () {
+      const fake = yield* Fake;
+      const api = yield* fakeMinekube;
+      const at = yield* paths;
+      const config: HostConfig = {
+        api: api.url,
+        apiTokenFile: "/unused",
+        relays: setup.relays,
+        serviceAccount: setup.serviceAccount,
+        instanceRole: setup.instanceRole,
+        namespacePrefix: setup.namespacePrefix,
+        images: "ghcr.io/minekube/minekube-",
+        versions,
+        acceptEula: true,
+        limits: setup.limits,
+        capacity,
+        revokedKeptDays: 7,
+        cpu: setup.cpu,
+        limited: setup.limited,
+        priorityClassName: setup.priorityClassName,
+      };
+      yield* Effect.forkScoped(Main.serve({
+        config,
+        hostNamespace: setup.hostNamespace,
+        token: Effect.succeed(Redacted.make("host-token")),
+        resolveImage: (image) => Effect.succeed(`${String.replace(/:.*$/u, "")(image)}@sha256:abc`),
+        // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the host under test, with the sockets it opens to the fake API.
+      }).pipe(Effect.provide(BunSocket.layerWebSocketConstructor)));
+      yield* Effect.sleep("500 millis");
+      expect([fake.at(namespace), api.open.size]).toEqual([undefined, 0]);
+      api.grant("play", { maxRunning: 1, maxMemoryMiB: 2048, maxVolumeMiB: 4096 }, [running(1, { enroll: true })]);
+      yield* eventually(() => fake.at(at.set) !== undefined, "the grant started nothing");
+      expect([api.open.has("play"), field(fake.at(`${namespace}/resourcequotas/cloud-games`), "spec", "hard", "pods")]).toEqual([true, "1"]);
+      yield* eventually(() => Array.some(api.observed, ({ observed }) => observed.state === "Starting"), "the host observed no start");
+    })), 20_000);
+
   test("a new generation stops the old pod and waits until it is gone before it applies the new one", () =>
     run(Effect.gen(function* () {
       const fake = yield* Fake;
@@ -383,6 +473,220 @@ describe("the Kubernetes host", () => {
       let third = (yield* Queue.take(observed)).observed;
       while (third.generation !== 3) third = (yield* Queue.take(observed)).observed;
       expect(third).toEqual({ name: "main", generation: 3, state: "Failed", reason: "Unschedulable" });
+    })), 20_000);
+
+  test("every network together stays within the host's capacity: a start past its servers, memory or volumes fails Unschedulable", () =>
+    run(Effect.gen(function* () {
+      const fake = yield* Fake;
+      const { host, reconcile, observed } = yield* hostOn(fake, { capacity: { instances: 1, memoryMiB: 2048, volumeMiB: 3072, free: { instances: 1, memoryMiB: 2048, volumeMiB: 3072 } } });
+      const enroll: Host.Enroll = () => Effect.succeed({ token: "mke_x", expiresAt: 4102444800000 });
+      yield* reconcile(running(1, { enroll: true }));
+      expect(fake.at((yield* paths).set)).toBeDefined();
+      // Another network's server: the host runs one already, all it may.
+      const small = { platform: "paper", version: "26.3", resources: { memoryMiB: 256 } } as const;
+      yield* host.reconcile("other", running(1, { enroll: true, spec: small }), enroll);
+      let refused = yield* Queue.take(observed);
+      while (refused.network !== "other") refused = yield* Queue.take(observed);
+      expect(refused.observed).toEqual({ name: "main", generation: 1, state: "Failed", reason: "Unschedulable" });
+      // Once the first stops, the second fits; a volume past what all of them may hold does not.
+      yield* reconcile({ ...running(1), desired: "Stopped" });
+      yield* host.reconcile("other", running(2, { enroll: true, spec: small }), enroll);
+      expect(fake.at("/apis/apps/v1/namespaces/cg-test-other/statefulsets/" + (yield* object))).toMatchObject({ spec: { replicas: 1 } });
+      yield* host.reconcile("other", { ...running(2), spec: small, desired: "Stopped" }, enroll);
+      yield* host.reconcile("other", running(3, { enroll: true, spec: { ...small, volumes: { "/data": { name: "big", sizeMiB: 2048 } } } }), enroll);
+      let last = yield* Queue.take(observed);
+      while (last.network !== "other" || last.observed.generation !== 3) last = yield* Queue.take(observed);
+      expect(last.observed).toEqual({ name: "main", generation: 3, state: "Failed", reason: "Unschedulable" });
+    })), 20_000);
+
+  test("free networks take their share of the capacity alone, so an admin's grant has room; a revoked network's volumes count against the host until they go, not against the free share", () =>
+    run(Effect.gen(function* () {
+      const fake = yield* Fake;
+      const revoked = new Set<string>();
+      const { host, observed } = yield* hostOn(fake, {
+        capacity: { instances: 3, memoryMiB: 1_048_576, volumeMiB: 6144, free: { instances: 1, memoryMiB: 1_048_576, volumeMiB: 2048 } },
+        freeOf: (network) => Effect.succeed(String.startsWith("free")(network) && !revoked.has(network)),
+        grantOf: (network) => (revoked.has(network) ? Effect.succeedNone : Effect.succeedSome(ample)),
+      });
+      const enroll: Host.Enroll = () => Effect.succeed({ token: "mke_x", expiresAt: 4102444800000 });
+      const small = { platform: "paper", version: "26.3", resources: { memoryMiB: 256 } } as const;
+      const world = { ...small, volumes: { "/data": { name: "world", sizeMiB: 2048 } } };
+      const failedIn = (network: string) =>
+        Effect.gen(function* () {
+          let next = yield* Queue.take(observed);
+          while (next.network !== network || next.observed.state === "Starting") next = yield* Queue.take(observed);
+          return next.observed.state;
+        });
+      const setOf = (network: string) => Effect.map(object, (name) => fake.at(`/apis/apps/v1/namespaces/cg-test-${network}/statefulsets/${name}`));
+      const stop = (network: string, generation: number, spec: typeof small | typeof world) => host.reconcile(network, { ...running(generation), spec, desired: "Stopped" }, enroll);
+      yield* host.reconcile("free-a", running(1, { enroll: true, spec: small }), enroll);
+      const seen1 = yield* setOf("free-a");
+      expect(seen1).toBeDefined();
+      // A second free network: their share is one server.
+      yield* host.reconcile("free-b", running(1, { enroll: true, spec: small }), enroll);
+      const seen2 = yield* failedIn("free-b");
+      expect(seen2).toBe("Failed");
+      // An admin's network has its room all the same.
+      yield* host.reconcile("paid", running(1, { enroll: true, spec: small }), enroll);
+      const seen3 = yield* setOf("paid");
+      expect(seen3).toBeDefined();
+      yield* stop("paid", 1, small);
+      yield* stop("free-a", 1, small);
+      // Volumes: free-a's 2048 MiB fill the free share; free-b's find no room there.
+      yield* host.reconcile("free-a", running(2, { enroll: true, spec: world }), enroll);
+      yield* stop("free-a", 2, world);
+      yield* host.reconcile("free-b", running(2, { enroll: true, spec: world }), enroll);
+      const seen4 = yield* failedIn("free-b");
+      expect(seen4).toBe("Failed");
+      // free-a no longer grants the host: its volumes leave the free share, so free-b's fit, but stay on the host.
+      revoked.add("free-a");
+      yield* host.reconcile("free-b", running(3, { enroll: true, spec: world }), enroll);
+      const seen5 = yield* setOf("free-b");
+      expect(seen5).toMatchObject({ spec: { replicas: 1 } });
+      yield* stop("free-b", 3, world);
+      yield* host.reconcile("paid", running(2, { enroll: true, spec: world }), enroll);
+      yield* stop("paid", 2, world);
+      // 6144 MiB held, free-a's kept ones among them: no room for another 2048.
+      yield* host.reconcile("other", running(1, { enroll: true, spec: world }), enroll);
+      const seen6 = yield* failedIn("other");
+      expect(seen6).toBe("Failed");
+    })), 20_000);
+
+  test("a revoked network's kept volumes hold back only a start that adds volumes, and come off the capacity the host says to the API", () =>
+    run(Effect.gen(function* () {
+      const fake = yield* Fake;
+      const revoked = new Set<string>();
+      const capacity = { instances: 3, memoryMiB: 1_048_576, volumeMiB: 4096, free: { instances: 1, memoryMiB: 1_048_576, volumeMiB: 2048 } };
+      const { host, observed } = yield* hostOn(fake, {
+        capacity,
+        grantOf: (network) => (revoked.has(network) ? Effect.succeedNone : Effect.succeedSome(ample)),
+        granted: Effect.sync(() => Option.some(grantsBut(revoked, 1))),
+      });
+      const enroll: Host.Enroll = () => Effect.succeed({ token: "mke_x", expiresAt: 4102444800000 });
+      const small = { platform: "paper", version: "26.3", resources: { memoryMiB: 256 } } as const;
+      const world = { ...small, volumes: { "/data": { name: "world", sizeMiB: 2048 } } };
+      yield* host.reconcile("gone", running(1, { enroll: true, spec: world }), enroll);
+      yield* host.reconcile("gone", { ...running(1, { spec: world }), desired: "Stopped" }, enroll);
+      // Its volumes and more past the host's capacity, as where the API granted room they held.
+      fake.put("/api/v1/namespaces/cg-test-gone/persistentvolumeclaims/old", {
+        apiVersion: "v1", kind: "PersistentVolumeClaim", metadata: { name: "old", namespace: "cg-test-gone" }, spec: { resources: { requests: { storage: "3Gi" } } },
+      });
+      revoked.add("gone");
+      yield* host.keptVolumeMiB.pipe(
+        Effect.filterOrFail((kept) => kept === 5120, () => Waiting.make({ reason: "the kept volumes were never counted" })),
+        Effect.retry(Schedule.spaced("20 millis").pipe(Schedule.upTo({ duration: "10 seconds" }))),
+      );
+      expect(KubernetesHost.reportedCapacity(capacity, 5120)).toEqual({ maxRunning: 2, maxMemoryMiB: 0, maxVolumeMiB: 0, freeVolumeMiB: 0 });
+      expect(KubernetesHost.reportedCapacity(capacity, 1024)).toEqual({ maxRunning: 2, maxMemoryMiB: 0, maxVolumeMiB: 1024, freeVolumeMiB: 1024 });
+      // A server that adds no volume starts; one that adds some finds no room.
+      yield* host.reconcile("paid", running(1, { enroll: true, spec: small }), enroll);
+      const set = yield* Effect.map(object, (name) => fake.at(`/apis/apps/v1/namespaces/cg-test-paid/statefulsets/${name}`));
+      expect(set).toMatchObject({ spec: { replicas: 1 } });
+      yield* host.reconcile("other", running(1, { enroll: true, spec: world }), enroll);
+      let next = yield* Queue.take(observed);
+      while (next.network !== "other" || next.observed.state === "Starting") next = yield* Queue.take(observed);
+      expect(next.observed.state).toBe("Failed");
+    })), 20_000);
+
+  test("a revoked network's namespace is marked with an ISO time, kept for a while with its volumes, then removed; a grant again keeps it", () =>
+    run(Effect.gen(function* () {
+      const fake = yield* Fake;
+      const revoked = new Set<string>();
+      const count: { now: Option.Option<number> } = { now: Option.none() };
+      const { host } = yield* hostOn(fake, {
+        grantOf: (network) => (revoked.has(network) ? Effect.succeedNone : Effect.succeedSome(ample)),
+        granted: Effect.sync(() => Option.map(count.now, (size) => grantsBut(revoked, size))),
+        revokedKept: "1 second",
+      });
+      const enroll: Host.Enroll = () => Effect.succeed({ token: "mke_x", expiresAt: 4102444800000 });
+      const world = { platform: "paper", version: "26.3", resources: { memoryMiB: 256 }, volumes: { "/data": { name: "world", sizeMiB: 512 } } } as const;
+      for (const network of ["gone", "back", "kept"]) {
+        yield* host.reconcile(network, running(1, { enroll: true, spec: world }), enroll);
+        yield* host.reconcile(network, { name: "main", generation: 1, desired: "Gone" }, enroll);
+      }
+      revoked.add("gone");
+      revoked.add("back");
+      const revokedAt = (network: string) => field(fake.at(`/api/v1/namespaces/cg-test-${network}`), "metadata", "annotations", "minekube.com/revoked-at");
+      const marked = (network: string) => revokedAt(network) !== undefined;
+      // Nothing is taken for revoked before the API said which networks grant the host.
+      yield* Effect.sleep("300 millis");
+      expect(marked("gone")).toBe(false);
+      // Two with volumes lost their grant at once: one is marked a pass, the other on a later one.
+      count.now = Option.some(1);
+      yield* eventually(() => marked("gone") || marked("back"), "no namespace was marked");
+      expect([marked("gone"), marked("back")]).not.toEqual([true, true]);
+      yield* eventually(() => marked("back"), "the second was never marked");
+      const iso = revokedAt("back");
+      expect(typeof iso === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u.test(iso)).toBe(true);
+      revoked.delete("back");
+      yield* eventually(() => fake.at("/api/v1/namespaces/cg-test-gone") === undefined, "the revoked network's namespace stayed");
+      expect([revokedAt("back"), fake.at("/api/v1/namespaces/cg-test-back") === undefined, marked("kept")]).toEqual([undefined, false, false]);
+    })), 20_000);
+
+  test("marks nothing while the API says no network grants the host and namespaces hold volumes, and deletes none whose mark is no ISO time", () =>
+    run(Effect.gen(function* () {
+      const fake = yield* Fake;
+      const revoked = new Set<string>();
+      const { host } = yield* hostOn(fake, {
+        grantOf: (network) => (revoked.has(network) ? Effect.succeedNone : Effect.succeedSome(ample)),
+        granted: Effect.succeedSome(grantsBut(revoked, 0)),
+        revokedKept: "1 millis",
+      });
+      const enroll: Host.Enroll = () => Effect.succeed({ token: "mke_x", expiresAt: 4102444800000 });
+      const world = { platform: "paper", version: "26.3", resources: { memoryMiB: 256 }, volumes: { "/data": { name: "world", sizeMiB: 512 } } } as const;
+      for (const network of ["held", "odd"]) {
+        yield* host.reconcile(network, running(1, { enroll: true, spec: world }), enroll);
+        yield* host.reconcile(network, { name: "main", generation: 1, desired: "Gone" }, enroll);
+      }
+      // As an older host wrote it, in ms: no time this host takes.
+      const odd = fake.at("/api/v1/namespaces/cg-test-odd") ?? {};
+      fake.put("/api/v1/namespaces/cg-test-odd", { ...odd, metadata: { name: "cg-test-odd", labels: field(odd, "metadata", "labels") ?? {}, annotations: { "minekube.com/revoked-at": "1700000000000" } } });
+      revoked.add("held");
+      revoked.add("odd");
+      yield* Effect.sleep("600 millis");
+      expect([
+        fake.at("/api/v1/namespaces/cg-test-held") !== undefined,
+        field(fake.at("/api/v1/namespaces/cg-test-held"), "metadata", "annotations", "minekube.com/revoked-at"),
+        fake.at("/api/v1/namespaces/cg-test-odd") !== undefined,
+      ]).toEqual([true, undefined, true]);
+      expect([Objects.revokedSince("1700000000000")._tag, Objects.revokedSince("2026-02-30T00:00:00Z")._tag, Objects.revokedSince(undefined)._tag]).toEqual(["Invalid", "Invalid", "None"]);
+      expect(Objects.revokedSince(Objects.revokedAtOf(1_765_000_000_000))).toEqual({ _tag: "Since", at: 1_765_000_000_000 });
+      expect(Objects.revokedSince("2026-12-07T13:00:00Z")).toEqual({ _tag: "Since", at: Date.UTC(2026, 11, 7, 13) });
+    })), 20_000);
+
+  test("a network's egress is its grant's: limited by default, its namespace labeled so, its servers with less CPU and a bandwidth", () =>
+    run(Effect.gen(function* () {
+      const fake = yield* Fake;
+      const grant: { current: Grant } = { current: { maxRunning: 2, maxMemoryMiB: 4096, maxVolumeMiB: 4096 } };
+      const { host, reconcile } = yield* hostOn(fake, { grantOf: () => Effect.succeedSome(grant.current) });
+      const at = yield* paths;
+      yield* reconcile(running(1, { enroll: true }));
+      const template = () => field(fake.at(at.set), "spec", "template");
+      expect(field(fake.at(namespace), "metadata", "labels", "minekube.com/egress")).toBe("limited");
+      expect(field(template(), "metadata", "annotations", "kubernetes.io/egress-bandwidth")).toBe("10M");
+      expect(encode(field(template(), "spec", "containers"))).toContain('"limits":{"cpu":"1000m"');
+      expect(field(fake.at(`${namespace}/resourcequotas/cloud-games`), "spec", "hard", "limits.cpu")).toBe("2000m");
+      // An admin opens it: its namespace and ceiling at once (`regrant`), and its running server, reconciled again as
+      // a change of the grant does (`resync`), starts again with its template as the grant says now, on its image.
+      grant.current = { ...grant.current, egress: "open" };
+      yield* host.regrant("play");
+      expect(field(fake.at(namespace), "metadata", "labels", "minekube.com/egress")).toBe("open");
+      expect(field(fake.at(`${namespace}/resourcequotas/cloud-games`), "spec", "hard", "limits.cpu")).toBe("4000m");
+      yield* reconcile(running(1));
+      expect(field(template(), "metadata", "annotations", "kubernetes.io/egress-bandwidth")).toBeUndefined();
+      expect(encode(field(template(), "spec", "containers"))).toContain('"limits":{"cpu":"2000m"');
+      expect(encode(field(template(), "spec", "containers"))).toContain("ghcr.io/minekube/minekube-paper@sha256:abc");
+      // And back: limited again, as the cluster may write the CPU (`2`), which is not a change.
+      grant.current = { ...grant.current, egress: "limited" };
+      yield* reconcile(running(1));
+      expect(field(template(), "metadata", "annotations", "kubernetes.io/egress-bandwidth")).toBe("10M");
+      const applies = Array.filter(fake.log, (entry) => entry.method === "PATCH" && entry.path === at.set).length;
+      yield* reconcile(running(1));
+      expect(Array.filter(fake.log, (entry) => entry.method === "PATCH" && entry.path === at.set).length).toBe(applies);
+      expect([Objects.cpuMilliOf("2"), Objects.cpuMilliOf("1500m"), Objects.cpuMilliOf("0.5"), Objects.cpuMilliOf("x")]).toEqual([2000, 1500, 500, undefined]);
+      // A network the host has no namespace for is left alone.
+      yield* host.regrant("elsewhere");
+      expect(fake.at("/api/v1/namespaces/cg-test-elsewhere")).toBeUndefined();
     })), 20_000);
 
   test("a new Secret is made with a create, and a Secret made meanwhile by another fails the reconcile", () =>

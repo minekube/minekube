@@ -1,7 +1,7 @@
 ---
 title: Write a host
 type: how-to
-description: Run a network's managed instances on your own infrastructure with @minekube/host - say what you serve, reconcile one instance, list what you hold and report what you see; Host.run keeps it in step with the Minekube API.
+description: Run a network's managed instances on your own infrastructure with @minekube/host - say what you serve, reconcile one instance, list what you hold and report what you see; Host.run keeps it in step with the Minekube API and serves the networks that grant it, live.
 ---
 
 A host runs the managed instances of the networks that granted it: on a hoster's API, a Kubernetes cluster, a container platform or plain processes. `@minekube/host` does the protocol. You write the four things only your host knows:
@@ -13,13 +13,13 @@ A host runs the managed instances of the networks that granted it: on a hoster's
 | `inventory` | Lists every instance you hold, running or not. |
 | `observe` | A `Stream` of what you see happen to your instances: started, running, stopped, failed. |
 
-`Host.run` does the rest. It keeps one WebSocket per network, reconciles each instance in its own queue with backoff, posts what you observe in batches for each network, and removes instances the API no longer assigns to you.
+`Host.run` does the rest. It learns which networks grant your host from the API, keeps one WebSocket per network, reconciles each instance in its own queue with backoff, posts what you observe in batches for each network, and removes instances the API no longer assigns to you.
 
 `@minekube/host` is in the [Minekube repository](https://github.com/minekube/minekube) and not on npm yet. The process host in `mk` (`tools/minekube-cli/host.ts`) is a complete example.
 
 ## Before you start
 
-- An admin of the Minekube API grants your host to each network it serves, with limits: `mk hosts grant <host> --network <network> --max-running 4 --max-memory-mib 8192`.
+- An admin of the Minekube API grants your host to each network it serves, with limits: `mk hosts grant <host> --network <network> --max-running 4 --max-memory-mib 8192`. An API can also name a default host, which it grants each account's first network on its own, with its first instance (`MINEKUBE_DEFAULT_HOST`), unless that host's grant of the network was ever changed before. Your host learns of each grant and revoke while it runs, with no restart or deploy. `mk hosts list --host <host>` shows the networks that grant it.
 - Your host shows a bearer token whose subject is the host's id, signed by an operator with the role `host`. A Kubernetes host uses a projected service-account token.
 
 ## Say what you serve
@@ -112,21 +112,45 @@ import { Effect } from "effect";
 import { host } from "./host.ts";
 
 Host.run(host).pipe(
-  Effect.provide(Host.layer({ api: "https://api.example.com", token: Host.tokenFile("/run/secrets/host-token"), networks: ["play"] })),
+  Effect.provide(Host.layer({ api: "https://api.example.com", token: Host.tokenFile("/run/secrets/host-token") })),
   Effect.provide([BunHttpClient.layer, BunSocket.layerWebSocketConstructor, BunServices.layer]),
   BunRuntime.runMain,
 );
 ```
 
 - `token` is read again for each request and socket, so a token file that rotates needs no restart.
-- `networks` is the networks to serve. Pass a `Stream` of the whole set instead of an array, and `Host.run` opens and closes sockets as it changes. It also keeps a socket to every network it still holds an instance of, until that network has said which of them are orphans.
+- Without `networks`, `Host.layer` serves the networks that grant your host, as `Host.grantedNetworks` says them. A grant opens a socket to its network while the host runs. A revoke closes it, unless your host still holds instances there: then the socket stays until that network has said which of them are orphans.
+- `networks` limits it to the networks you name: an array, or a `Stream` of the whole set each time it changes. `Host.run` opens and closes sockets as the set changes, and keeps a socket to every network it still holds an instance of.
+
+## Serve the networks that grant you
+
+`Host.grantedNetworks({ api, token })` is a `Stream` of the names of the networks that grant your host, as a whole set each time it changes. It is what `Host.layer` serves without `networks`, so you can filter it and pass the result as `networks`.
+
+`Host.grants({ api, token })` is the same with each network's grant: `{ network, grant: { maxRunning, maxMemoryMiB, maxVolumeMiB, maxInstances?, egress?, sleepAfterSeconds? } }`. It says again when a grant changes. Use it to hold each network to its grant on your side as well, such as a Kubernetes `ResourceQuota` per network. The API refuses an `ensure` past a grant with `OverQuota` anyway. `egress` is `limited` unless an admin opened it (`mk hosts grant --egress open`): a network whose code you do not trust. What each means is yours to decide; Cloud Games keeps a limited network to the web's ports at 10 Mbit/s. `sleepAfterSeconds` is the API's to hold: it stops a server no player was on for that long, and a join starts it again.
+
+Both take two more options:
+
+- `capacity: { maxRunning, maxMemoryMiB, maxVolumeMiB }` is what your host keeps for the grants of admins. It is sent with each read, and the API then refuses an admin's grant that would take the sum of those grants past it, with 409 `Conflict`. Grants the API gives on its own, a default host's, do not count: they come with `free: true`. Keep a share of your machines for them and hold them to it when you start a server, and fail the start with `Unschedulable` past it. With `freeVolumeMiB` you say the volumes of that share: the API gives free grants only while their `maxVolumeMiB` add up to at most it, and tells a new network free hosting is full past it. The relay tells the player the network is full. Pass an `Effect` as `capacity` for room that changes, such as volumes you keep for a network that left: it is read anew for each read.
+- `status` hears how the API answered each read: `Refused`, with the reason, for a token it does not take (401 or 403), which is also logged as an error, and `Answered` again after. Show it in your host's health, as Cloud Games' readiness does.
+
+`Host.layer` takes the same `capacity`, and `resync`: a `Stream` of networks to reconcile again, each as it comes. Name a network there after its grant changed, so instances past the new grant are seen to: its socket opens anew, and its `Snapshot` reconciles every instance.
+
+```ts
+const playOnly = Host.grantedNetworks({ api, token }).pipe(Stream.map((networks) => networks.filter((network) => network.startsWith("play-"))));
+
+Host.layer({ api, token, networks: playOnly });
+```
+
+Both streams never fail. A request that fails is asked again with backoff, with a warning, and the set stays as it was meanwhile.
 
 ## How it talks to the API
+
+The host learns which networks grant it from `GET /v1/hosts/self/networks`, with its token: `{ resourceVersion, networks: [{ network, grant, free? }], capacity? }`. With `?resourceVersion=<n>`, it is a long-poll: it answers once the set or a grant in it changes, or after `wait` seconds, at most 25. `resourceVersion` only grows, also across a restart of the API's state. With `maxRunning`, `maxMemoryMiB` and `maxVolumeMiB`, all three, the host says its capacity, which the answer repeats; `freeVolumeMiB` with them says the volumes of its free share. A host reads only its own networks: the host is the token's subject. It may ask 100 times in 10 seconds; past that the API answers 429 with `Retry-After`.
 
 For each network, `Host.run` opens `GET /v1/networks/<network>/host` as a WebSocket with the host's token. It sends `Capabilities` first. The API answers with a `Snapshot` of every instance it assigns to the host, then a `Changed` for each change. The host writes back over HTTP: `POST /v1/networks/<network>/instances/<name>/enrollments` for a token, and `POST /v1/networks/<network>/observations` for what it saw.
 
 ## Related
 
 - [Start servers from code](/games/write/instances): managed instances from a bundle, and fixed ones in `vite.config.ts`.
-- [`mk hosts`](/cli/#mk-hosts): grant a host to a network, list the grants, revoke one.
+- [`mk hosts`](/cli/#mk-hosts): grant a host to a network, list the grants of a network or a host, revoke one.
 - [`mk daemon`](/cli/#mk-daemon): the process host, with `--host`.

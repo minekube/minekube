@@ -19,12 +19,32 @@
  *   instance is gone.
  * - Volumes are PersistentVolumeClaims the host creates and never deletes; a namespace goes with the last instance
  *   only once no claim is left in it.
+ * - A network's ceiling is what its grant lets it run, as the API says it with the networks that grant the host
+ *   (`grantOf`), at most the host's ceiling of every network (`limits`): the namespace's ResourceQuota and
+ *   LimitRange, applied with each start and with each change of the grant (`regrant`), and the check before a start.
+ *   A network the host knows no grant of runs nothing new.
+ * - Every network together is held to the host's `capacity`: servers running, their memory, and the volumes of every
+ *   namespace it made, a revoked network's kept ones too, until they go. The networks the API granted on its own
+ *   (free) are held to their share of it, by the free networks that grant it now, so they never take the room of an
+ *   admin's grant. A start past either fails `Unschedulable`, which the relay tells the
+ *   player as a full network; one start at a time is checked. Volumes hold back only a start that adds some, and the
+ *   kept ones of revoked networks (`keptVolumeMiB`) come off the capacity the host says to the API, so it grants no
+ *   room they hold.
+ * - A server's StatefulSet whose template is not as its network's grant says now (egress, CPU) is applied again, which
+ *   starts its pod again: a change of the grant reconciles the network's instances (`resync`), and a pod the cluster
+ *   refused for an old template is healed so.
+ * - A network that no longer grants the host keeps its namespace and volumes for `revokedKept` (the namespace says
+ *   since when, `minekube.com/revoked-at`, an ISO time); then, once none of its servers is left, the namespace goes
+ *   with them. A mark it cannot read as such a time deletes nothing. It marks nothing while the API has not said which
+ *   networks grant it, or says none does while namespaces of it hold volumes; and at most one namespace with volumes
+ *   each pass, loudly when more lost their grant at once.
  */
 import { Host } from "@minekube/host";
-import type { InstancePlatform, Observed } from "@minekube/network/Instances";
-import { Array, Clock, Duration, Effect, FiberMap, Option, Queue, Record, Schedule, Schema, Scope, Semaphore, Stream, String } from "effect";
+import type { Capacity, Grant, InstancePlatform, Observed } from "@minekube/network/Instances";
+import { Array, Clock, Duration, Effect, FiberMap, Option, Queue, Record, Ref, Schedule, Schema, Scope, Semaphore, Stream, String } from "effect";
 import { Digest, Signature } from "effect/crypto";
 import { Base64, Hex } from "effect/encoding";
+import { dual } from "effect/Function";
 import { type Kind, Kubernetes, Metadata } from "./Kubernetes.ts";
 import * as Objects from "./Objects.ts";
 import { annotations, labels, managedBy } from "./Objects.ts";
@@ -42,9 +62,62 @@ export interface KubernetesHostOptions extends Objects.Setup {
   readonly stopWithin?: Duration.Input;
   /** How often the host looks for the namespaces it made, to watch their pods. Default 30 s. */
   readonly namespacesEvery?: Duration.Input;
+  /** What `network` grants the host now, as the API last said it (`Host.grants`); none for a network that grants it nothing. */
+  readonly grantOf: (network: string) => Effect.Effect<Option.Option<Grant>>;
+  /** Whether the API granted `network` on its own, a free grant (`GrantedNetwork.free`). */
+  readonly freeOf: (network: string) => Effect.Effect<boolean>;
+  /**
+   * The networks that grant the host with their grants, as the API last said it, read once for each pass over its
+   * namespaces; none before it said: until then, none is taken for one that no longer does.
+   */
+  readonly granted: Effect.Effect<Option.Option<Pick<ReadonlyMap<string, Grant>, "get" | "size">>>;
+  /**
+   * What every network's servers and volumes add up to at most here, and the share of it free networks take
+   * together (`HostConfig.capacity`).
+   */
+  readonly capacity: Pool & { readonly free: Pool };
+  /** How long the volumes of a network that no longer grants the host are kept (`HostConfig.revokedKeptDays`). */
+  readonly revokedKept: Duration.Input;
 }
 
-const StatefulSet = Schema.Struct({ metadata: Metadata, spec: Schema.optionalKey(Schema.Struct({ replicas: Schema.optionalKey(Schema.Int) })) });
+/**
+ * What the host says to the API it may be granted (`Host.grants`): its capacity but the free networks' share, which
+ * the API does not count against admins' grants, and the volumes of that share, past which it gives no free grant. The
+ * volumes revoked networks keep here (`keptVolumeMiB`) are room neither has until they go, so both shrink by them.
+ */
+export const reportedCapacity: {
+  (keptVolumeMiB: number): (capacity: Pool & { readonly free: Pool }) => Capacity;
+  (capacity: Pool & { readonly free: Pool }, keptVolumeMiB: number): Capacity;
+} = dual(2, (capacity: Pool & { readonly free: Pool }, keptVolumeMiB: number): Capacity => ({
+  maxRunning: capacity.instances - capacity.free.instances,
+  maxMemoryMiB: capacity.memoryMiB - capacity.free.memoryMiB,
+  maxVolumeMiB: Math.max(0, capacity.volumeMiB - capacity.free.volumeMiB - keptVolumeMiB),
+  freeVolumeMiB: Math.max(0, capacity.free.volumeMiB - keptVolumeMiB),
+}));
+
+/** Servers running at once, their memory, and volumes. */
+export interface Pool {
+  readonly instances: number;
+  readonly memoryMiB: number;
+  readonly volumeMiB: number;
+}
+
+const Container = Schema.Struct({
+  name: Schema.String,
+  image: Schema.optionalKey(Schema.String),
+  resources: Schema.optionalKey(Schema.Struct({ limits: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) })),
+});
+const StatefulSet = Schema.Struct({
+  metadata: Metadata,
+  spec: Schema.optionalKey(Schema.Struct({
+    replicas: Schema.optionalKey(Schema.Int),
+    template: Schema.optionalKey(Schema.Struct({
+      metadata: Schema.optionalKey(Schema.Struct({ annotations: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) })),
+      spec: Schema.optionalKey(Schema.Struct({ containers: Schema.optionalKey(Schema.Array(Container)) })),
+    })),
+  })),
+});
+type StatefulSet = typeof StatefulSet.Type;
 const Secret = Schema.Struct({ metadata: Metadata, data: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) });
 type Secret = typeof Secret.Type;
 const Named = Schema.Struct({ metadata: Metadata });
@@ -201,9 +274,15 @@ export const make = Effect.fn("KubernetesHost.make")(function* (options: Kuberne
       watched.delete(namespace);
       yield* FiberMap.remove(watches, namespace);
     });
-  /** The namespaces this host made. */
-  const namespaces = Effect.map(kube.list("Namespace", undefined, hostSelector), (list) =>
-    Array.flatMapNullishOr(list.items, (item) => Option.getOrUndefined(Option.map(decodeNamed(item), ({ metadata }) => metadata.name))));
+  /** The namespaces this host made, each with its network and since when that network no longer grants the host. */
+  const ownNamespaces = Effect.map(kube.list("Namespace", undefined, hostSelector), (list) =>
+    Array.map(Array.getSomes(Array.map(list.items, (item) => decodeNamed(item))), ({ metadata }) => ({
+      name: metadata.name,
+      network: metadata.labels?.[labels.network],
+      revokedAt: metadata.annotations?.[annotations.revokedAt],
+    })));
+  /** The names of the namespaces this host made. */
+  const namespaces = Effect.map(ownNamespaces, Array.map(({ name }) => name));
   yield* Effect.forkIn(
     Effect.repeat(
       Effect.gen(function* () {
@@ -218,11 +297,21 @@ export const make = Effect.fn("KubernetesHost.make")(function* (options: Kuberne
   );
 
   /** The network's namespace and everything in it the host decides, the RoleBinding first: its rights there. */
-  const ensureNetwork = (network: string, namespace: string) =>
+  const ensureNetwork = (network: string, namespace: string, limits: Objects.Limits) =>
     Effect.gen(function* () {
-      yield* Effect.forEach(objects.network(network, namespace), kube.apply, { concurrency: 1, discard: true });
+      yield* Effect.forEach(objects.network(network, namespace, limits), kube.apply, { concurrency: 1, discard: true });
       yield* watch(namespace);
     });
+
+  /**
+   * The network's ceiling here, from its grant now, at most the host's (`Objects.limitsFor`); a network that grants the
+   * host nothing it knows of fails the reconcile, to be tried again once it does.
+   */
+  const limitsOf = (network: string) =>
+    Effect.flatMap(options.grantOf(network), Option.match({
+      onNone: () => Effect.fail(fail(`${network} grants this host nothing it knows of (yet)`)),
+      onSome: (grant) => Effect.succeed(Objects.limitsFor({ ceiling: options.limits, grant, cpu: options.cpu, limited: options.limited })),
+    }));
 
   /**
    * The object of `kind` there, decoded: none only when it is not there. One the host cannot read fails the reconcile,
@@ -334,19 +423,25 @@ export const make = Effect.fn("KubernetesHost.make")(function* (options: Kuberne
    * Why the instance would not fit the network's ceiling in the cluster (`limits`) next to the servers that run there,
    * if it would not: the namespace's ResourceQuota and LimitRange would refuse its pod.
    */
-  const beyondCeiling = (namespace: string, object: string, spec: Objects.AssignedSpec) =>
+  const beyondCeiling = (namespace: string, object: string, spec: Objects.AssignedSpec, limits: Objects.Limits) =>
     Effect.gen(function* () {
-      const { limits } = options;
-      const sets = yield* kube.list("StatefulSet", namespace, managedSelector);
-      const others = Array.filter(Array.getSomes(Array.map(sets.items, (item) => decodeStatefulSet(item))), ({ metadata, spec: set }) => metadata.name !== object && set?.replicas !== 0);
-      const memory = Array.reduce(others, spec.resources.memoryMiB, (sum, { metadata }) => sum + Number.parseInt(metadata.annotations?.[annotations.memoryMiB] ?? "0", 10));
+      const others = yield* runningIn(namespace, object);
+      const memory = memoryOf(others) + spec.resources.memoryMiB;
       const cpu = spec.resources.cpuMilli ?? options.cpu.requestMilli;
-      if (cpu > options.cpu.limitMilli) return Option.some(`it asks for ${cpu} thousandths of a core, a server here gets at most ${options.cpu.limitMilli}`);
+      if (cpu > limits.serverCpuMilli) return Option.some(`it asks for ${cpu} thousandths of a core, a server of this network here gets at most ${limits.serverCpuMilli}`);
       if (others.length + 1 > limits.instances) return Option.some(`${others.length} of the network's servers run, its ceiling here is ${limits.instances}`);
-      if ((others.length + 1) * options.cpu.limitMilli > limits.cpuMilli) {
-        return Option.some(`its servers could use ${(others.length + 1) * options.cpu.limitMilli} thousandths of a core, the network's ceiling here is ${limits.cpuMilli}`);
+      if ((others.length + 1) * limits.serverCpuMilli > limits.cpuMilli) {
+        return Option.some(`its servers could use ${(others.length + 1) * limits.serverCpuMilli} thousandths of a core, the network's ceiling here is ${limits.cpuMilli}`);
       }
       if (memory > limits.memoryMiB) return Option.some(`its servers would use ${memory} MiB, the network's ceiling here is ${limits.memoryMiB} MiB`);
+      const { heldMiB, newMiB } = yield* claimed(namespace, spec);
+      if (heldMiB + newMiB > limits.storageMiB) return Option.some(`its volumes would hold ${heldMiB + newMiB} MiB, the network's ceiling here is ${limits.storageMiB} MiB`);
+      return Option.none<string>();
+    });
+
+  /** The MiB of the instance's volumes that are not in `namespace` yet, and those that are, of every claim there. */
+  const claimed = (namespace: string, spec: Objects.AssignedSpec) =>
+    Effect.gen(function* () {
       const claims = yield* kube.list("PersistentVolumeClaim", namespace);
       const held = Array.getSomes(Array.map(claims.items, (item) => decodeClaim(item)));
       const heldMiB = Array.reduce(held, 0, (sum, claim) => sum + mebibytes(claim.spec?.resources?.requests?.storage ?? "0"));
@@ -354,9 +449,157 @@ export const make = Effect.fn("KubernetesHost.make")(function* (options: Kuberne
       const volumes = Record.values(spec.volumes ?? {});
       const hashes = yield* Effect.forEach(volumes, (volume) => hash(volume.name), { concurrency: 1 });
       const newMiB = Array.reduce(Array.zip(volumes, hashes), 0, (sum, [volume, hashed]) => (names.has(Objects.volumeObject(hashed)) ? sum : sum + volume.sizeMiB));
-      if (heldMiB + newMiB > limits.storageMiB) return Option.some(`its volumes would hold ${heldMiB + newMiB} MiB, the network's ceiling here is ${limits.storageMiB} MiB`);
-      return Option.none<string>();
+      return { heldMiB, newMiB };
     });
+
+  /** The servers that run in `namespace`, by their StatefulSets, but the instance `object`: each with its memory. */
+  const runningIn = (namespace: string, object?: string) =>
+    Effect.map(kube.list("StatefulSet", namespace, managedSelector), (sets) =>
+      Array.filter(Array.getSomes(Array.map(sets.items, (item) => decodeStatefulSet(item))), ({ metadata, spec: set }) => metadata.name !== object && set?.replicas !== 0));
+  const memoryOf = (sets: ReadonlyArray<{ readonly metadata: Metadata }>) =>
+    Array.reduce(sets, 0, (sum, { metadata }) => sum + Number.parseInt(metadata.annotations?.[annotations.memoryMiB] ?? "0", 10));
+
+  /** One start at a time is checked against the host's capacity and made: two starts never both fit. */
+  const starting = Semaphore.makeUnsafe(1);
+
+  /** The MiB of every claim in `namespace`. */
+  const volumesIn = (namespace: string) =>
+    Effect.map(kube.list("PersistentVolumeClaim", namespace), (claims) =>
+      Array.reduce(Array.getSomes(Array.map(claims.items, (item) => decodeClaim(item))), 0, (sum, claim) => sum + mebibytes(claim.spec?.resources?.requests?.storage ?? "0")));
+
+  /**
+   * Why the instance of `network` would take the host past its `capacity`, every network together, or a free network
+   * past the share of the free ones, if it would: the servers that run in all its namespaces and their memory, and the
+   * volumes of the networks that grant it now (a revoked network's, kept a while, count no more).
+   */
+  const beyondCapacity = (network: string, namespace: string, object: string, spec: Objects.AssignedSpec) =>
+    Effect.gen(function* () {
+      const { capacity } = options;
+      const found = yield* ownNamespaces;
+      const each = yield* Effect.forEach(found, (held) =>
+        Effect.gen(function* () {
+          const running = yield* runningIn(held.name, held.name === namespace ? object : undefined);
+          const grant = held.network === undefined ? Option.none() : yield* options.grantOf(held.network);
+          const free = held.network !== undefined && Option.isSome(grant) && (yield* options.freeOf(held.network));
+          // Every namespace's volumes count against the host, a revoked network's too until they go; only those of
+          // the free networks that grant it now against the free share.
+          const volumeMiB = yield* volumesIn(held.name);
+          return { running, volumeMiB, free };
+        }), { concurrency: 4 });
+      const { newMiB } = yield* claimed(namespace, spec);
+      const past = (pool: Pool, of: ReadonlyArray<(typeof each)[number]>, what: string) => {
+        const running = Array.flatMap(of, ({ running }) => running);
+        const memory = memoryOf(running) + spec.resources.memoryMiB;
+        const volumes = Array.reduce(of, newMiB, (sum, { volumeMiB }) => sum + volumeMiB);
+        if (running.length + 1 > pool.instances) return Option.some(`${what} run ${running.length} servers, at most ${pool.instances}`);
+        if (memory > pool.memoryMiB) return Option.some(`${what} would use ${memory} MiB, at most ${pool.memoryMiB} MiB`);
+        // Volumes hold back only a start that adds some: a revoked network's kept ones never stop the others' servers.
+        if (newMiB > 0 && volumes > pool.volumeMiB) return Option.some(`${what} would hold ${volumes} MiB of volumes, at most ${pool.volumeMiB} MiB`);
+        return Option.none<string>();
+      };
+      const all = past(capacity, each, "this host's networks");
+      if (Option.isSome(all) || !(yield* options.freeOf(network))) return all;
+      return past(capacity.free, Array.filter(each, ({ free }) => free), "this host's free networks");
+    });
+
+  /**
+   * The volumes of a network that no longer grants the host are kept for `revokedKept`, then go with its namespace,
+   * once none of its servers is left there: since when is the namespace's `minekube.com/revoked-at` (`revokedSince`),
+   * which a grant again takes away; a mark that is no ISO time deletes nothing, and says so. Marking is held back
+   * where it would cost the most if the API were wrong: not before it said which networks grant the host, not at all
+   * while it says none does and namespaces hold volumes, and one namespace with volumes a pass, the others warned of.
+   */
+  const keptMillis = Duration.toMillis(Duration.fromInputUnsafe(options.revokedKept));
+  /** The volumes, in MiB, of the networks that no longer grant the host, as the last pass found them. */
+  const keptVolumes = yield* Ref.make(0);
+  const reclaim = Effect.gen(function* () {
+    const snapshot = yield* options.granted;
+    if (Option.isNone(snapshot)) return;
+    const granted = snapshot.value;
+    const now = yield* Clock.currentTimeMillis;
+    const unmarked: Array<{ readonly name: string; readonly network: string; readonly volumeMiB: number }> = [];
+    let keptMiB = 0;
+    for (const held of yield* ownNamespaces) {
+      const network = held.network;
+      if (network === undefined) continue;
+      const grant = Option.fromUndefinedOr(granted.get(network));
+      const since = Objects.revokedSince(held.revokedAt);
+      if (Option.isSome(grant)) {
+        if (since._tag !== "None") yield* kube.merge("Namespace", undefined, held.name, { metadata: { annotations: { [annotations.revokedAt]: null } } });
+        continue;
+      }
+      const volumeMiB = yield* volumesIn(held.name);
+      keptMiB += volumeMiB;
+      if (since._tag === "Invalid") {
+        yield* Effect.logWarning(`${held.name} says ${annotations.revokedAt}: ${held.revokedAt ?? ""}, no ISO time: nothing of it is deleted. Remove the annotation to have it marked anew`);
+        continue;
+      }
+      if (since._tag === "None") {
+        unmarked.push({ name: held.name, network, volumeMiB });
+        continue;
+      }
+      if (now - since.at < keptMillis) continue;
+      yield* Effect.gen(function* () {
+        // Asked again right before the namespace goes: a grant that came during this pass keeps it.
+        const again = yield* options.grantOf(network);
+        if (making.has(network) || Option.isSome(again)) return;
+        const sets = yield* kube.list("StatefulSet", held.name, managedSelector);
+        if (sets.items.length > 0) return;
+        yield* Effect.logWarning(`${network} has granted this host nothing for ${Duration.format(Duration.millis(now - since.at))}: removing ${held.name} with its volumes`);
+        yield* unwatch(held.name);
+        yield* kube.remove("Namespace", undefined, held.name);
+      }).pipe(exclusive(network));
+    }
+    yield* Ref.set(keptVolumes, keptMiB);
+    const holding = Array.filter(unmarked, ({ volumeMiB }) => volumeMiB > 0);
+    const empty = Array.filter(unmarked, ({ volumeMiB }) => volumeMiB === 0);
+    if (granted.size === 0 && holding.length > 0) {
+      return yield* Effect.logError(
+        `The API says no network grants this host, yet ${Array.join(Array.map(holding, ({ name }) => name), ", ")} hold volumes: none is marked for deletion while it says so`,
+      );
+    }
+    const kept = `kept for ${Duration.format(Duration.fromInputUnsafe(options.revokedKept))}, unless it grants it again`;
+    for (const { name, network } of empty) {
+      yield* kube.merge("Namespace", undefined, name, { metadata: { annotations: { [annotations.revokedAt]: Objects.revokedAtOf(now) } } });
+      yield* Effect.logInfo(`${network} no longer grants this host: ${name}, with no volume, is ${kept}`);
+    }
+    const first = holding[0];
+    if (first === undefined) return;
+    if (holding.length > 1) {
+      yield* Effect.logError(
+        `${holding.length} networks with volumes no longer grant this host at once (${Array.join(Array.map(holding, ({ name }) => name), ", ")}): one is marked for deletion each pass`,
+      );
+    }
+    yield* kube.merge("Namespace", undefined, first.name, { metadata: { annotations: { [annotations.revokedAt]: Objects.revokedAtOf(now) } } });
+    yield* Effect.logWarning(`${first.network} no longer grants this host: its ${first.volumeMiB} MiB of volumes in ${first.name} are ${kept}`);
+  }).pipe(Effect.catch((error) => Effect.logWarning(`The volumes of revoked networks could not be reclaimed: ${error.message}`)));
+  yield* Effect.forkIn(Effect.repeat(reclaim, { schedule: Schedule.spaced(options.namespacesEvery ?? "30 seconds") }), scope);
+
+  /** Whether the StatefulSet's template is not what a server of its network gets now (`Objects.serverLimits`). */
+  const staleTemplate = (set: StatefulSet, limits: Objects.Limits) => {
+    const wanted = objects.serverLimits(limits);
+    const server = Array.findFirst(set.spec?.template?.spec?.containers ?? [], (container) => container.name === "server");
+    const cpu = Objects.cpuMilliOf(Option.getOrUndefined(server)?.resources?.limits?.["cpu"]);
+    return set.spec?.template?.metadata?.annotations?.[Objects.egressBandwidth] !== wanted.bandwidth || cpu !== wanted.cpuMilli;
+  };
+
+  /**
+   * After a change of `network`'s grant: its ResourceQuota and LimitRange as the grant says now, if it has a namespace
+   * here, and a warning for servers that run past it, which keep running; their next start must fit.
+   */
+  const regrant = (network: string) =>
+    Effect.gen(function* () {
+      const namespace = yield* namespaceOf(network);
+      const there = yield* kube.get("Namespace", undefined, namespace);
+      if (Option.isNone(there)) return;
+      const limits = yield* limitsOf(network);
+      yield* ensureNetwork(network, namespace, limits).pipe(exclusive(network));
+      const running = yield* runningIn(namespace);
+      const memory = memoryOf(running);
+      if (running.length > limits.instances || memory > limits.memoryMiB) {
+        yield* Effect.logWarning(`${network} runs ${running.length} servers with ${memory} MiB, past its grant now (${limits.instances}, ${limits.memoryMiB} MiB): they keep running, and a start past it fails`);
+      }
+    }).pipe(Effect.mapError((error): Host.HostError => (error._tag === "HostError" ? error : fail(`${network}: ${error.message}`))));
 
   /** Removes the instance but its volumes, unless a newer generation of it is there; then its namespace if empty. */
   const remove = (network: string, namespace: string, object: string, instance: Host.Wanted) =>
@@ -398,7 +641,8 @@ export const make = Effect.fn("KubernetesHost.make")(function* (options: Kuberne
     Effect.gen(function* () {
       const { spec, generation, name } = instance;
       const input: Objects.InstanceInput = { network, namespace, object, name, generation, spec };
-      yield* ensureNetwork(network, namespace).pipe(exclusive(network));
+      const limits = yield* limitsOf(network);
+      yield* ensureNetwork(network, namespace, limits).pipe(exclusive(network));
       const current = yield* statefulSetOf(namespace, object);
       const runs = Option.flatMap(current, ({ metadata, spec: set }) => (set?.replicas === 0 ? Option.none() : generationOf(metadata)));
       if (!Array.contains(options.versions[spec.platform], spec.version)) {
@@ -419,6 +663,17 @@ export const make = Effect.fn("KubernetesHost.make")(function* (options: Kuberne
         return yield* observe(network, { name, generation, state: "Failed", reason: "EulaNotAccepted" });
       }
       const wanted = { enroll: instance.enroll, member: instance.member };
+      if (Option.isSome(runs) && runs.value === generation && Option.isSome(current) && staleTemplate(current.value, limits)) {
+        // It runs with what its network's grant said before (egress, CPU), or its pod was refused for that: applied
+        // again with its image, which starts its pod again.
+        const image = Option.getOrUndefined(Array.findFirst(current.value.spec?.template?.spec?.containers ?? [], (container) => container.name === "server"))?.image;
+        if (image !== undefined) {
+          yield* Effect.logInfo(`${network}/${name}: its server starts again, as its network's grant says now (${limits.egress} egress, ${limits.serverCpuMilli} thousandths of a core)`);
+          const claims = yield* ensureVolumes(network, namespace, spec);
+          yield* ensureSecret(input, wanted, enroll);
+          return yield* kube.apply(objects.statefulSet(input, { replicas: 1, image, claims, limits }));
+        }
+      }
       if (Option.isSome(runs) && runs.value === generation) {
         // It runs: its pod stays as it is, unless it was made before the token it needs, which it reads at start. A
         // creation time has whole seconds: a pod of the second the token was written counts as made after it.
@@ -434,9 +689,11 @@ export const make = Effect.fn("KubernetesHost.make")(function* (options: Kuberne
       }
       const image = yield* options.resolveImage(`${options.images}${spec.platform}:${spec.version}`).pipe(Effect.mapError((error) => fail(`${network}/${name}: ${error.message}`)));
       // What the cluster would refuse the pod for, it is refused here, rather than wait as Starting for a pod that never
-      // comes; the check and the start it allows are one step of the network, so two starts never both fit.
+      // comes; the check and the start it allows are one step of the network and of the host, so two starts never
+      // both fit. A host past its capacity is full for every network: the relay tells the player so.
       return yield* Effect.gen(function* () {
-        const refused = yield* beyondCeiling(namespace, object, spec);
+        const beyond = yield* beyondCeiling(namespace, object, spec, limits);
+        const refused = Option.isSome(beyond) ? beyond : yield* beyondCapacity(network, namespace, object, spec);
         if (Option.isSome(refused)) {
           yield* Effect.logWarning(`${network}/${name} cannot run here: ${refused.value}`);
           return yield* observe(network, { name, generation, state: "Failed", reason: "Unschedulable" });
@@ -444,8 +701,8 @@ export const make = Effect.fn("KubernetesHost.make")(function* (options: Kuberne
         yield* observe(network, { name, generation, state: "Starting" });
         const claims = yield* ensureVolumes(network, namespace, spec);
         yield* ensureSecret(input, wanted, enroll);
-        yield* kube.apply(objects.statefulSet(input, { replicas: 1, image, claims }));
-      }).pipe(exclusive(network));
+        yield* kube.apply(objects.statefulSet(input, { replicas: 1, image, claims, limits }));
+      }).pipe(starting.withPermits(1), exclusive(network));
     });
 
   /** Every instance the host holds, by its ConfigMap, which is made first and removed last. */
@@ -461,7 +718,7 @@ export const make = Effect.fn("KubernetesHost.make")(function* (options: Kuberne
       })));
   }).pipe(Effect.mapError((error) => fail(`The host's instances could not be read: ${error.message}`)));
 
-  return Host.make({
+  const host = Host.make({
     capabilities: { versions: { paper: options.versions.paper, minestom: options.versions.minestom }, classes: [], memorySnapshot: false },
     reconcile,
     inventory,
@@ -469,4 +726,10 @@ export const make = Effect.fn("KubernetesHost.make")(function* (options: Kuberne
     // Stopping a server waits for its pod to go, which may take its grace period.
     reconcileTimeout: "5 minutes",
   });
+  /**
+   * The volumes, in MiB, the networks that no longer grant the host keep here, as its last pass over its namespaces
+   * found them: room the host has not, whatever it is granted.
+   */
+  const keptVolumeMiB = Ref.get(keptVolumes);
+  return { ...host, regrant, keptVolumeMiB };
 });

@@ -49,7 +49,7 @@ A host runs the managed instances of the networks that grant it: Cloud Games on 
 
 **Why.** A key is in at most one network, and a member's key is a server's identity. A host is neither. Grants per network keep the decision of who runs a network's servers with the network, and the limits make a grant a budget.
 
-**What we accept.** Today only an admin of the API grants hosts; at Minekube's API, every network gets Cloud Games by default. Hosts owned by an account, which their owner grants to their own networks, are planned.
+**What we accept.** Today only an admin of the API grants hosts, besides the default host; at Minekube's API, each account's first network gets Cloud Games by default, and other networks need an admin's grant for now. Hosts owned by an account, which their owner grants to their own networks, are planned.
 
 ## A hoster needs only an API, not a marketplace
 
@@ -68,7 +68,7 @@ A host runs the managed instances of the networks that grant it: Cloud Games on 
 
 ## The default host is deployment configuration
 
-**What we chose.** Which host every new network gets, and with what quota, is configuration of an API's deployment, not code. Minekube's deployment gives every network Cloud Games, with a free quota per account. An API run by someone else gives its own host, with its own quota, or none.
+**What we chose.** Which host every new network gets, and with what quota, is configuration of an API's deployment, not code. Minekube's deployment gives each account's first network Cloud Games, with a free quota; paid tiers for more are planned. An API run by someone else gives its own host, with its own quota, or none.
 
 **Alternatives.** Grant hosts only by hand, on request. Or build Minekube's choice of host into the API's code.
 
@@ -78,7 +78,7 @@ A host runs the managed instances of the networks that grant it: Cloud Games on 
 - Whether hosting is free, on request or paid is a business decision of whoever runs the API. A hosting company running its own API decides it for its customers, as Minekube decides it for its own.
 - Built-in choices are the first thing a fork has to patch. See [Domains and self-hosting](/fundamentals/design/domains-and-self-hosting).
 
-**What we accept.** A free quota for every account invites abuse, so it is small, servers sleep when nobody plays, and every server runs in a sandbox. See [Cloud Games isolation](/cloud/design/isolation).
+**What we accept.** A free quota for every account invites abuse, so it is small, one network per account, a free server stops after 10 minutes with no player, and every server runs in a sandbox. See [Cloud Games isolation](/cloud/design/isolation).
 
 ## Orphans are removed only on the API's word
 

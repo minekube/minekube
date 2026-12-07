@@ -69,7 +69,7 @@ to capture the spirit of your games and advertise your server to new players.
 
 ### Cloud
 
-[Minekube Cloud](/cloud/) runs servers on the Akua platform, on your machines or ours, and on [Cloud Games](/cloud/hosts/cloud-games), which starts servers when players join and lets them sleep when nobody plays. Every network gets Cloud Games with a free quota; paid tiers are planned. Controlling your servers in game from the hub and a new dashboard is planned.
+[Minekube Cloud](/cloud/) runs servers on the Akua platform, on your machines or ours, and on [Cloud Games](/cloud/hosts/cloud-games), which starts servers when players join and lets them sleep when nobody plays. Each account's first network gets Cloud Games with a free quota; paid tiers are planned. Controlling your servers in game from the hub and a new dashboard is planned.
 
 ## <a id="reminders"></a>Other ideas
 

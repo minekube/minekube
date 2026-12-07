@@ -532,7 +532,8 @@ export const servedVersions = Effect.fn("servedVersions")(function* (also: { rea
 /** How a process host reaches its API and which networks it serves, as `mk daemon --host` and `mk dev` run it. */
 export interface ServeOptions {
   readonly api: string;
-  readonly networks: ReadonlyArray<string>;
+  /** The networks it serves; without them, those that grant the host, as the API says them live. */
+  readonly networks?: ReadonlyArray<string>;
   /** A file with the host's token, read for each request; none for an API on this machine, whose token mk makes. */
   readonly tokenFile: Option.Option<string>;
   /** The iroh relays of the instances' connectors; the local relay's without any. */
@@ -564,8 +565,8 @@ class NoHostToken extends Schema.TaggedError<NoHostToken, { readonly brand: uniq
 const isLoopback = (api: string) => ["localhost", "127.0.0.1", "[::1]"].includes(new URL(api).hostname);
 
 /**
- * Sets up the process host for `options.networks` at `options.api`, in this dev slot's directories, while the scope
- * is open: the lock on its instances, its token and what it serves, failing when any is missing. Answers `run`, the
+ * Sets up the process host for `options.networks` (or the networks that grant it) at `options.api`, in this dev slot's
+ * directories, while the scope is open: the lock on its instances, its token and what it serves, failing when any is missing. Answers `run`, the
  * host itself, which runs until interrupted.
  */
 export const serve = Effect.fn("serve")(function* (options: ServeOptions) {
@@ -597,10 +598,12 @@ export const serve = Effect.fn("serve")(function* (options: ServeOptions) {
     environment: options.environment,
   });
   const fs = yield* FileSystem.FileSystem;
-  yield* Console.log(`Running the managed instances of ${Array.join(options.networks, ", ")} at ${options.api} as processes, in ${directories.instances}`);
+  const serving = options.networks === undefined ? "the networks that grant this host" : Array.join(options.networks, ", ");
+  yield* Console.log(`Running the managed instances of ${serving} at ${options.api} as processes, in ${directories.instances}`);
+  const token = Effect.provideService(Host.tokenFile(file), FileSystem.FileSystem, fs);
   const run = Host.run(host).pipe(
     // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the host's connection, for this host alone.
-    Effect.provide(Host.layer({ api: options.api, token: Effect.provideService(Host.tokenFile(file), FileSystem.FileSystem, fs), networks: options.networks })),
+    Effect.provide(Host.layer({ api: options.api, token, ...(options.networks === undefined ? {} : { networks: options.networks }) })),
   );
   return { run };
 });

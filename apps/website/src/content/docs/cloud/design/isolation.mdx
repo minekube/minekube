@@ -38,7 +38,7 @@ Cloud Games runs other people's code on machines we share between networks. A ga
 
 **Why.** No server needs a port of its own: players come in through the relay, over the connection the server's connector opens. Closing the cluster's own addresses keeps a game from reaching our services or the metadata service that holds a machine's credentials. Putting the policy at the cluster level, outside the host, means the host cannot widen it.
 
-**What we accept.** Games can still reach the whole internet. Outbound traffic through a gateway with limits is planned before Cloud Games opens to everyone.
+**What we accept.** Games still reach the internet on TCP 80 and 443, at 10 Mbit/s per server, and on any port in a network an admin opened (`--egress open`). Cloud Games does not look at what they send; abuse ends the network's grant.
 
 ## The key lives in a Secret
 

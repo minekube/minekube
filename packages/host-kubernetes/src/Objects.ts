@@ -4,13 +4,16 @@
  *
  * - A network is a namespace, `<prefix><network>`, labeled for the host that made it and enforcing the `restricted`
  *   Pod Security Standard; the host's rights in it come from one RoleBinding to the instance role; a ResourceQuota
- *   and a LimitRange bound what it may run. What it may reach is the deploy's to fence, not the host's.
+ *   and a LimitRange bound what it may run: what its grant lets it run, at most the host's ceiling of every network
+ *   (`limitsFor`). What it may reach is the deploy's to fence, not the host's: the namespace's label
+ *   `minekube.com/egress` says its grant's egress, `limited` unless the grant opens it, which the deploy's traffic
+ *   policies go by; a limited network's servers also get less CPU and a bandwidth (`Setup.limited`).
  * - An instance is `i-<16 hex of sha256(name)>`: a ConfigMap with its `connector.json`, `server.properties` and the
  *   script that puts them in place; a Secret with its key and join token; a StatefulSet of 0 or 1 replicas; and a
  *   PersistentVolumeClaim `v-<16 hex of sha256(volume)>` per volume, ReadWriteOncePod, which the host never deletes.
  */
-import type { Assigned, InstancePlatform } from "@minekube/network/Instances";
-import { Array, Record, String } from "effect";
+import type { Assigned, Grant, InstancePlatform } from "@minekube/network/Instances";
+import { Array, DateTime, Option, Record, String } from "effect";
 import type { Manifest } from "./Kubernetes.ts";
 
 /** The label every object of the host's carries. */
@@ -22,7 +25,12 @@ export const labels = {
   name: "minekube.com/name",
   generation: "minekube.com/generation",
   volume: "minekube.com/volume",
+  /** A network namespace's egress, `limited` or `open`, as its grant says it. */
+  egress: "minekube.com/egress",
 } as const;
+
+/** The pod annotation Cilium's bandwidth manager limits a pod's egress by, such as `10M` for 10 Mbit/s. */
+export const egressBandwidth = "kubernetes.io/egress-bandwidth";
 /** Annotations of the instance's Secret: whose key it holds, and the generation and end of its token. */
 export const annotations = {
   keyId: "minekube.com/key-id",
@@ -32,7 +40,38 @@ export const annotations = {
   tokenWrittenAt: "minekube.com/token-written-at",
   /** The memory of a StatefulSet's server, which counts against the network's ceiling while it runs. */
   memoryMiB: "minekube.com/memory-mib",
+  /**
+   * On a network's namespace: since when the network grants the host nothing, an ISO time in UTC
+   * (`2026-12-07T13:00:00.000Z`, `KubernetesHost`'s reclaim, `revokedSince`).
+   */
+  revokedAt: "minekube.com/revoked-at",
 } as const;
+
+/**
+ * Since when a namespace's `minekube.com/revoked-at` says its network no longer grants the host, in unix ms: `None`
+ * without it, `Invalid` for anything but an ISO time in UTC, as the host writes it, which is never taken for one.
+ */
+export const revokedSince = (value: string | undefined): { readonly _tag: "None" } | { readonly _tag: "Invalid" } | { readonly _tag: "Since"; readonly at: number } => {
+  if (value === undefined) return { _tag: "None" };
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/u.test(value)) return { _tag: "Invalid" };
+  const parsed = DateTime.make(value);
+  if (Option.isNone(parsed)) return { _tag: "Invalid" };
+  const at = DateTime.toEpochMillis(parsed.value);
+  // A day or an hour past its range (`2026-02-30`) is no time either: it reads as another.
+  const iso = DateTime.formatIso(parsed.value);
+  return iso === value || iso === String.replace("Z", ".000Z")(value) ? { _tag: "Since", at } : { _tag: "Invalid" };
+};
+
+/** `minekube.com/revoked-at` for unix ms `at`. */
+export const revokedAtOf = (at: number) => DateTime.formatIso(DateTime.makeUnsafe(at));
+
+/** A CPU quantity in thousandths of a core, as the cluster may write it (`2`, `1500m`, `0.5`); none for another. */
+export const cpuMilliOf = (quantity: string | undefined) => {
+  const match = /^(\d+(?:\.\d+)?)(m?)$/u.exec(quantity ?? "");
+  if (match === null) return undefined;
+  const amount = Number(match[1]);
+  return match[2] === "m" ? amount : Math.round(amount * 1000);
+};
 
 /** The longest name of a namespace, or of a label value. */
 const maxName = 63;
@@ -58,13 +97,21 @@ export interface Setup {
   readonly acceptEula: boolean;
   /** Networks whose servers do not check players with Mojang: for test networks only. */
   readonly offlineNetworks: ReadonlyArray<string>;
-  /** What one network may hold at most in the cluster. */
-  readonly limits: Limits;
+  /**
+   * What one network may hold at most in the cluster, however much its grant lets it run: the stage's safety cap,
+   * which the deploy's policy holds every network's ResourceQuota and LimitRange to.
+   */
+  readonly limits: Ceiling;
   /**
    * The CPU a server gets when its spec names none, and the most one server may use, in thousandths of a core: a spec
    * that asks for more does not run here.
    */
   readonly cpu: { readonly requestMilli: number; readonly limitMilli: number };
+  /**
+   * What a server of a network whose egress is limited (`Grant.egress`, the default) gets: the most CPU it may use, in
+   * thousandths of a core, at most `cpu.limitMilli`, and its egress in Mbit/s, the pod's `kubernetes.io/egress-bandwidth`.
+   */
+  readonly limited: { readonly cpuMilli: number; readonly egressMbit: number };
   /** The PriorityClass of the servers: a low one, so they never keep what the cluster runs besides from being scheduled. */
   readonly priorityClassName: string;
   /** The StorageClass of the volumes; the cluster's default without one. */
@@ -90,11 +137,17 @@ export interface RuntimeClass {
 }
 
 /** A network's ceiling: its servers, their memory and CPU together, and its volumes. */
-export interface Limits {
+export interface Ceiling {
   readonly instances: number;
   readonly memoryMiB: number;
   readonly cpuMilli: number;
   readonly storageMiB: number;
+}
+
+/** A network's limits here: its ceiling, its egress, and the most CPU one of its servers may use. */
+export interface Limits extends Ceiling {
+  readonly egress: "limited" | "open";
+  readonly serverCpuMilli: number;
 }
 
 /**
@@ -113,7 +166,7 @@ const connectorLog = "info,iroh=warn,noq=warn,noq_proto=warn,netwatch::netmon::l
  * The hard limits of a network's ResourceQuota for `limits`: what a deploy also holds the host to. Its memory has room
  * for the overhead of every server's pod, `overheadMiB` each, which the quota counts as the pod's.
  */
-export const quotaOf = ({ limits, overheadMiB }: { readonly limits: Limits; readonly overheadMiB: number }) => ({
+export const quotaOf = ({ limits, overheadMiB }: { readonly limits: Ceiling; readonly overheadMiB: number }) => ({
   pods: `${limits.instances}`,
   "requests.memory": `${limits.memoryMiB + limits.instances * overheadMiB}Mi`,
   "limits.memory": `${limits.memoryMiB + limits.instances * overheadMiB}Mi`,
@@ -124,13 +177,43 @@ export const quotaOf = ({ limits, overheadMiB }: { readonly limits: Limits; read
   "requests.storage": `${limits.storageMiB}Mi`,
 });
 
-/** The LimitRange limits of a network: the most one container may have, and what one gets that names none. */
-export const limitsOf = (setup: { readonly limits: Limits; readonly cpu: { readonly limitMilli: number } }) => [
+/**
+ * A network's limits here: what its grant lets it run at once (`maxRunning`, `maxMemoryMiB`, `maxVolumeMiB`), each at
+ * most the host's `ceiling` of every network; its egress, `limited` unless the grant opens it; the CPU of one server,
+ * less where its egress is limited (`limited.cpuMilli`); and the CPU of that many servers, at most the ceiling's.
+ */
+export const limitsFor = ({ ceiling, grant, cpu, limited }: {
+  readonly ceiling: Ceiling;
+  readonly grant: Grant;
+  readonly cpu: { readonly limitMilli: number };
+  readonly limited: { readonly cpuMilli: number };
+}): Limits => {
+  const instances = Math.min(ceiling.instances, grant.maxRunning);
+  const egress = grant.egress ?? "limited";
+  const serverCpuMilli = egress === "open" ? cpu.limitMilli : Math.min(cpu.limitMilli, limited.cpuMilli);
+  return {
+    instances,
+    memoryMiB: Math.min(ceiling.memoryMiB, grant.maxMemoryMiB),
+    cpuMilli: Math.min(ceiling.cpuMilli, instances * serverCpuMilli),
+    storageMiB: Math.min(ceiling.storageMiB, grant.maxVolumeMiB),
+    egress,
+    serverCpuMilli,
+  };
+};
+
+/** The memory a container gets that names none: 256 MiB, or less where a server may have less. */
+const defaultMemory = (limits: Ceiling) => `${Math.min(256, limits.memoryMiB)}Mi`;
+
+/**
+ * The LimitRange limits of a network: the most one container may have (`serverCpuMilli` of CPU), and what one gets
+ * that names none.
+ */
+export const limitsOf = (setup: { readonly limits: Ceiling; readonly serverCpuMilli: number }) => [
   {
     type: "Container",
-    default: { memory: "256Mi", cpu: `${setup.cpu.limitMilli}m`, "ephemeral-storage": `${scratch.limitMiB}Mi` },
-    defaultRequest: { memory: "256Mi", cpu: "50m", "ephemeral-storage": `${scratch.requestMiB}Mi` },
-    max: { memory: `${setup.limits.memoryMiB}Mi`, cpu: `${setup.cpu.limitMilli}m`, "ephemeral-storage": `${scratch.limitMiB}Mi` },
+    default: { memory: defaultMemory(setup.limits), cpu: `${setup.serverCpuMilli}m`, "ephemeral-storage": `${scratch.limitMiB}Mi` },
+    defaultRequest: { memory: defaultMemory(setup.limits), cpu: "50m", "ephemeral-storage": `${scratch.requestMiB}Mi` },
+    max: { memory: `${setup.limits.memoryMiB}Mi`, cpu: `${setup.serverCpuMilli}m`, "ephemeral-storage": `${scratch.limitMiB}Mi` },
   },
   { type: "PersistentVolumeClaim", max: { storage: `${setup.limits.storageMiB}Mi` } },
 ];
@@ -199,14 +282,27 @@ export const make = (setup: Setup) => {
   const instanceLabels = (instance: InstanceInput) => ({ ...networkLabels(instance.network), [labels.name]: instance.name, [labels.generation]: `${instance.generation}` });
   const instanceAnnotations = (instance: InstanceInput) => ({ [labels.name]: instance.name, [labels.generation]: `${instance.generation}` });
 
-  /** The namespace of a network: labeled as the host's, enforcing the `restricted` Pod Security Standard. */
-  const namespace = (network: string, name: string): Manifest => ({
+  /**
+   * What a server of a network with `limits` is held to: its CPU, and its egress bandwidth (`kubernetes.io/egress-bandwidth`),
+   * none where its egress is open. A StatefulSet whose template says otherwise is applied again.
+   */
+  const serverLimits = (limits: Pick<Limits, "egress" | "serverCpuMilli">) => ({
+    cpuMilli: limits.serverCpuMilli,
+    bandwidth: limits.egress === "open" ? undefined : `${setup.limited.egressMbit}M`,
+  });
+
+  /**
+   * The namespace of a network: labeled as the host's and with its egress, which the deploy's traffic policies go by,
+   * enforcing the `restricted` Pod Security Standard.
+   */
+  const namespace = (network: string, name: string, egress: Limits["egress"]): Manifest => ({
     apiVersion: "v1",
     kind: "Namespace",
     metadata: {
       name,
       labels: {
         ...networkLabels(network),
+        [labels.egress]: egress,
         // The cluster refuses any pod here that is not hardened: non-root, no capabilities, seccomp, no host access.
         "pod-security.kubernetes.io/enforce": "restricted",
         "pod-security.kubernetes.io/enforce-version": "latest",
@@ -214,14 +310,14 @@ export const make = (setup: Setup) => {
     },
   });
 
-  /** A network's ceiling in the cluster: its servers, their memory, CPU and scratch space, and its volumes. */
-  const quota = (metadata: Manifest["metadata"]): Manifest => ({ apiVersion: "v1", kind: "ResourceQuota", metadata, spec: { hard: quotaOf({ limits: setup.limits, overheadMiB: setup.runtimeClass?.overheadMiB ?? 0 }) } });
+  /** A network's ceiling in the cluster, `limits`: its servers, their memory, CPU and scratch space, and its volumes. */
+  const quota = (metadata: Manifest["metadata"], limits: Limits): Manifest => ({ apiVersion: "v1", kind: "ResourceQuota", metadata, spec: { hard: quotaOf({ limits, overheadMiB: setup.runtimeClass?.overheadMiB ?? 0 }) } });
   /** The most one container may have: a server's memory within the network's, its CPU and scratch space. */
-  const limitRange = (metadata: Manifest["metadata"]): Manifest => ({
+  const limitRange = (metadata: Manifest["metadata"], limits: Limits): Manifest => ({
     apiVersion: "v1",
     kind: "LimitRange",
     metadata,
-    spec: { limits: limitsOf(setup) },
+    spec: { limits: limitsOf({ limits, serverCpuMilli: limits.serverCpuMilli }) },
   });
 
   /** What gives the host its rights in a network's namespace: the instance role, for its service account. */
@@ -235,12 +331,12 @@ export const make = (setup: Setup) => {
 
   /**
    * The objects of a network: its namespace first, the RoleBinding that gives the host its rights there next, then the
-   * network's ceiling: a ResourceQuota and the LimitRange of a server. Its traffic is fenced by the deploy, in a policy
-   * of the whole cluster the host can neither change nor add to.
+   * network's ceiling, `limits` (`limitsFor` its grant): a ResourceQuota and the LimitRange of a server. Its traffic is
+   * fenced by the deploy, in a policy of the whole cluster the host can neither change nor add to.
    */
-  const network = (network: string, namespaceName: string): ReadonlyArray<Manifest> => {
+  const network = (network: string, namespaceName: string, limits: Limits): ReadonlyArray<Manifest> => {
     const metadata = (name: string) => ({ name, namespace: namespaceName, labels: networkLabels(network) });
-    return [namespace(network, namespaceName), roleBinding(network, namespaceName), quota(metadata("cloud-games")), limitRange(metadata("cloud-games"))];
+    return [namespace(network, namespaceName, limits.egress), roleBinding(network, namespaceName), quota(metadata("cloud-games"), limits), limitRange(metadata("cloud-games"), limits)];
   };
 
   /** The settings the host decides in `server.properties`; the server adds its defaults for the rest. */
@@ -321,15 +417,22 @@ export const make = (setup: Setup) => {
 
   /**
    * The StatefulSet of an instance: 0 or 1 replicas of `image` (by digest), the server's memory requested and limited
-   * to the spec's, a minute to save its world when it stops, and no access to the cluster. `/data` is the claim of
-   * the volume mounted there, else an emptyDir; each claim mounted under it follows.
+   * to the spec's, its CPU limited to a server's of its network (`limits`), a minute to save its world when it stops,
+   * and no access to the cluster. A server of a network whose egress is limited sends at most `limited.egressMbit`.
+   * `/data` is the claim of the volume mounted there, else an emptyDir; each claim mounted under it follows.
    */
-  const statefulSet = (instance: InstanceInput, options: { readonly replicas: 0 | 1; readonly image: string; readonly claims: Readonly<Record<string, string>> }): Manifest => {
+  const statefulSet = (instance: InstanceInput, options: {
+    readonly replicas: 0 | 1;
+    readonly image: string;
+    readonly claims: Readonly<Record<string, string>>;
+    readonly limits: Pick<Limits, "egress" | "serverCpuMilli">;
+  }): Manifest => {
     const { spec } = instance;
     const memory = `${spec.resources.memoryMiB}Mi`;
     // A spec that asks for more CPU than a server may use does not get here (`beyondCeiling`); clamped all the same.
-    const cpuRequest = Math.min(spec.resources.cpuMilli ?? setup.cpu.requestMilli, setup.cpu.limitMilli);
-    const cpuLimit = setup.cpu.limitMilli;
+    const { cpuMilli: cpuLimit, bandwidth: sends } = serverLimits(options.limits);
+    const cpuRequest = Math.min(spec.resources.cpuMilli ?? setup.cpu.requestMilli, cpuLimit);
+    const bandwidth = sends === undefined ? {} : { [egressBandwidth]: sends };
     const java = Array.join(["-XX:MaxRAMPercentage=75", ...(spec.platform === "paper" && setup.acceptEula ? ["-Dcom.mojang.eula.agree=true"] : [])], " ");
     const under = Array.flatMapNullishOr(Record.toEntries(options.claims), ([path, claim]) => (path === "/data" ? undefined : { path, claim }));
     const data = options.claims["/data"];
@@ -349,7 +452,7 @@ export const make = (setup: Setup) => {
         serviceName: instance.object,
         selector: { matchLabels: { [labels.name]: instance.name } },
         template: {
-          metadata: { labels: podLabels, annotations: instanceAnnotations(instance) },
+          metadata: { labels: podLabels, annotations: { ...instanceAnnotations(instance), ...bandwidth } },
           spec: {
             automountServiceAccountToken: false,
             enableServiceLinks: false,
@@ -400,5 +503,6 @@ export const make = (setup: Setup) => {
     };
   };
 
-  return { namespace, roleBinding, network, serverProperties, connector, configMap, secret, volumeClaim, statefulSet };
+  return {
+    serverLimits, namespace, roleBinding, network, serverProperties, connector, configMap, secret, volumeClaim, statefulSet };
 };

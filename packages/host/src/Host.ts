@@ -15,12 +15,13 @@
  *   fresh `Snapshot` of its network leaves it out, or the network answers the host's observations with 403
  *   `NotGranted`. A 5xx, a timeout, a lost socket or any other refusal never removes anything.
  *
- * The networks it serves come from `HostConnection`, a set that may change while it runs, together with every network
- * it still holds an instance of, so that network can say whether its instances are orphans.
+ * The networks it serves come from `HostConnection`, a set that may change while it runs: by default the networks that
+ * grant the host, as the API says them live (`grantedNetworks`). Together with every network it still holds an
+ * instance of, so that network can say whether its instances are orphans.
  */
-import { Assigned, Capabilities, Enrollment, type InstanceName, NotGranted, type Observed } from "@minekube/network/Instances";
+import { Assigned, type Capacity, Capabilities, Enrollment, type GrantedNetwork, GrantedNetworks, type InstanceName, NotGranted, type Observed } from "@minekube/network/Instances";
 import { NetworkName } from "@minekube/network/Registry";
-import { Array, Cause, Context, Duration, Effect, Exit, FiberMap, FileSystem, Layer, Option, Queue, Random, Redacted, Schedule, Schema, Scope, Semaphore, Stream, String } from "effect";
+import { Array, Cause, Context, Duration, Effect, Exit, Fiber, FiberMap, FileSystem, Layer, Option, Queue, Random, Redacted, Schedule, Schema, Scope, Semaphore, Stream, String } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { Socket } from "effect/socket";
 
@@ -94,28 +95,37 @@ export class HostConnection extends Context.Service<HostConnection, {
   readonly token: Effect.Effect<Redacted.Redacted<string>, HostError>;
   /** The networks to serve, as a whole set each time it changes. */
   readonly networks: Stream.Stream<ReadonlyArray<string>, HostError>;
+  /** Networks whose instances to reconcile again, each as it comes, as after a change of its grant: its socket opens again, for a fresh `Snapshot`. */
+  readonly resync: Stream.Stream<string>;
   readonly http: HttpClient.HttpClient;
   readonly webSocket: Socket.WebSocketConstructor["Service"];
 }>()("@minekube/host/Host/HostConnection") {}
 
 /**
- * A `HostConnection` to the API at `api`. `token` is read for every request (`tokenFile` reads a file each time);
- * `networks` is a fixed list, or a stream of the whole set each time it changes.
+ * A `HostConnection` to the API at `api`. `token` is read for every request (`tokenFile` reads a file each time).
+ * `networks` is the networks to serve: without it, the networks that grant the host, live (`grantedNetworks`); else a
+ * fixed list, or a stream of the whole set each time it changes. `resync` names networks to reconcile again, each as it
+ * comes, as after a change of its grant. `capacity` is what the host says its grants may add up to, with its read of its
+ * networks (`grants`).
  */
 export const layer = <R = never>(options: {
   readonly api: string;
   readonly token: Effect.Effect<Redacted.Redacted<string>, HostError, R>;
-  readonly networks: ReadonlyArray<string> | Stream.Stream<ReadonlyArray<string>, HostError>;
+  readonly networks?: ReadonlyArray<string> | Stream.Stream<ReadonlyArray<string>, HostError, R | HttpClient.HttpClient>;
+  readonly resync?: Stream.Stream<string, never, R>;
+  readonly capacity?: Capacity | Effect.Effect<Capacity>;
 }): Layer.Layer<HostConnection, never, HttpClient.HttpClient | Socket.WebSocketConstructor | R> =>
   Layer.effect(
     HostConnection,
     Effect.gen(function* () {
-      const context = yield* Effect.context<R>();
-      const networks = options.networks;
+      const context = yield* Effect.context<R | HttpClient.HttpClient>();
+      const api = String.replace(/\/+$/u, "")(options.api);
+      const networks = options.networks ?? grantedNetworks({ api, token: options.token, ...(options.capacity === undefined ? {} : { capacity: options.capacity }) });
       return HostConnection.of({
-        api: String.replace(/\/+$/u, "")(options.api),
+        api,
         token: Effect.provideContext(options.token, context),
-        networks: Stream.isStream(networks) ? networks : Stream.make(networks),
+        networks: Stream.provideContext(Stream.isStream(networks) ? networks : Stream.make(networks), context),
+        resync: Stream.provideContext(options.resync ?? Stream.empty, context),
         http: yield* HttpClient.HttpClient,
         webSocket: yield* Socket.WebSocketConstructor,
       });
@@ -134,6 +144,108 @@ export const tokenFile = (file: string): Effect.Effect<Redacted.Redacted<string>
 /** The backoff before try `failures + 1`: from half a second, doubling, at most `cap`, each with jitter. */
 const backoff = (failures: number, cap = 30_000) =>
   Effect.map(Random.nextBetween(0.5, 1), (jitter) => Duration.millis(Math.round(Math.min(cap, 500 * 2 ** Math.max(0, failures - 1)) * jitter)));
+
+const decodeGranted = Schema.decodeUnknownEffect(Schema.fromJsonString(GrantedNetworks));
+/** How long a long-poll of the host's networks waits at the API, and how long the host waits for its answer. */
+const grantsWait = 25;
+const grantsTimeout = Duration.seconds(grantsWait + 15);
+
+/** How the API answered the host's last read of its networks: `Refused` (401 or 403) for a token it does not take. */
+export type GrantsStatus = { readonly _tag: "Answered" } | { readonly _tag: "Refused"; readonly reason: string };
+
+/**
+ * The networks that grant the host at `api`, each with its grant (the most it may run there), as a whole set each time
+ * it or a grant in it changes: a long-poll of `GET /v1/hosts/self/networks` with the host's `token`, read for each
+ * request. It never fails and never ends: a request that fails is tried again with backoff, with a warning, and the
+ * set stays as it was meanwhile. A token the API refuses (401, 403) is an error in the log, and `status` hears it, as it
+ * hears each answer after. `capacity` is what the host says its grants may add up to, with each read: an Effect for
+ * one that changes, read anew for each, as a host whose room shrinks by what it keeps besides its grants.
+ */
+export const grants = <R>(options: {
+  readonly api: string;
+  readonly token: Effect.Effect<Redacted.Redacted<string>, HostError, R>;
+  readonly capacity?: Capacity | Effect.Effect<Capacity>;
+  readonly status?: (status: GrantsStatus) => Effect.Effect<void>;
+}): Stream.Stream<ReadonlyArray<GrantedNetwork>, never, HttpClient.HttpClient | R> => {
+  const status = options.status ?? (() => Effect.void);
+  const given = options.capacity;
+  /** The capacity as the read's parameters, as the host says it now. */
+  const capacityNow = Effect.map(
+    given === undefined ? Effect.undefined : Effect.isEffect(given) ? given : Effect.succeed(given),
+    (capacity) => capacity === undefined
+      ? {}
+      : {
+        maxRunning: `${capacity.maxRunning}`,
+        maxMemoryMiB: `${capacity.maxMemoryMiB}`,
+        maxVolumeMiB: `${capacity.maxVolumeMiB}`,
+        ...(capacity.freeVolumeMiB === undefined ? {} : { freeVolumeMiB: `${capacity.freeVolumeMiB}` }),
+      },
+  );
+  const url = `${String.replace(/\/+$/u, "")(options.api)}/v1/hosts/self/networks`;
+  /** One long-poll past `resourceVersion`; at once without one. */
+  const poll = (resourceVersion: number | undefined) =>
+    Effect.gen(function* () {
+      const http = yield* HttpClient.HttpClient;
+      const token = yield* options.token;
+      const capacity = yield* capacityNow;
+      const request = HttpClientRequest.get(url).pipe(
+        HttpClientRequest.setUrlParams({ ...capacity, ...(resourceVersion === undefined ? {} : { resourceVersion: `${resourceVersion}`, wait: `${grantsWait}` }) }),
+        HttpClientRequest.bearerToken(token),
+      );
+      const response = yield* http.execute(request).pipe(
+        Effect.flatMap((answer) => Effect.map(answer.text, (body) => ({ status: answer.status, body }))),
+        Effect.timeoutOrElse({ duration: grantsTimeout, orElse: () => Effect.fail(HostError.make({ reason: `${url} did not answer in time` })) }),
+        Effect.mapError((error) => (error._tag === "HostError" ? error : HostError.make({ reason: `${url}: ${error.message}` }))),
+      );
+      if (response.status === 401 || response.status === 403) {
+        const reason = `The API refuses this host's token (${response.status}): ${response.body}`;
+        yield* Effect.logError(reason);
+        yield* status({ _tag: "Refused", reason });
+        return yield* HostError.make({ reason });
+      }
+      if (response.status !== 200) return yield* HostError.make({ reason: `The API did not say which networks grant this host (${response.status}): ${response.body}` });
+      const answer = yield* decodeGranted(response.body).pipe(Effect.mapError(() => HostError.make({ reason: "The API's networks of this host are unreadable" })));
+      yield* status({ _tag: "Answered" });
+      return answer;
+    });
+  /** The next answer, however many tries it takes. */
+  const next = (resourceVersion: number | undefined) =>
+    Effect.gen(function* () {
+      let failures = 0;
+      while (true) {
+        const answer = yield* Effect.result(poll(resourceVersion));
+        if (answer._tag === "Success") return answer.success;
+        failures += 1;
+        yield* Effect.logWarning(`${answer.failure.reason}; asking again`);
+        const wait = yield* backoff(failures);
+        yield* Effect.sleep(wait);
+      }
+    });
+  return Stream.unfold<number | undefined, GrantedNetworks, never, HttpClient.HttpClient | R>(undefined, (resourceVersion) =>
+    Effect.map(next(resourceVersion), (answer) => [answer, answer.resourceVersion] as const)).pipe(
+      // A long-poll that waited out answers what the host has already.
+      Stream.changesWith((a, b) => a.resourceVersion === b.resourceVersion),
+      Stream.map((answer) => answer.networks),
+    );
+};
+
+/** Whether two lists of names are the same, in order. */
+const sameNames = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) => a.length === b.length && Array.every(a, (name, i) => name === b[i]);
+
+/**
+ * The names of the networks that grant the host, as `grants` says them, each time that set changes: what `layer`
+ * serves when it is given no `networks`.
+ */
+export const grantedNetworks = <R>(options: {
+  readonly api: string;
+  readonly token: Effect.Effect<Redacted.Redacted<string>, HostError, R>;
+  readonly capacity?: Capacity | Effect.Effect<Capacity>;
+  readonly status?: (status: GrantsStatus) => Effect.Effect<void>;
+}): Stream.Stream<ReadonlyArray<string>, never, HttpClient.HttpClient | R> =>
+  grants(options).pipe(
+    Stream.map((networks) => Array.map(networks, ({ network }) => network)),
+    Stream.changesWith(sameNames),
+  );
 
 const encodeCapabilities = Schema.encodeEffect(Schema.fromJsonString(Capabilities));
 /**
@@ -468,24 +580,31 @@ export const run = <R>(host: Host<R>): Effect.Effect<never, HostError, R | HostC
         return new Set(good);
       });
 
-    yield* Effect.forkScoped(
+    /** The networks the host holds instances of, read again; as they were when it cannot be read. */
+    const readHeld = host.inventory.pipe(
+      Effect.flatMap((items) => valid(Array.dedupe(Array.map(items, (item) => item.network)))),
+      Effect.map((set) => void (held = set)),
+      Effect.catch((error) => Effect.logWarning(`What the host holds could not be read: ${error.message}`)),
+    );
+    // A network that leaves the set, as a revoke takes it out, keeps its socket while the host holds instances there:
+    // what the host holds is read again first, so that network can say whether they are orphans.
+    // Watched, not left alone: a defect there fails `run`, rather than leave the host serving a set that no longer moves.
+    const watching = yield* Effect.forkScoped(
       Stream.runForEach(connection.networks, (networks) =>
-        Effect.flatMap(valid(networks), (set) => {
-          named = set;
-          return serve;
+        Effect.gen(function* () {
+          named = yield* valid(networks);
+          yield* readHeld;
+          yield* serve;
         })).pipe(Effect.catch((error) => Effect.logWarning(`The networks to serve stay as they are: ${error.message}`))),
     );
-    yield* Effect.forkScoped(Effect.repeat(
-      host.inventory.pipe(
-        Effect.flatMap((items) => valid(Array.dedupe(Array.map(items, (item) => item.network)))),
-        Effect.flatMap((set) => {
-          held = set;
-          return serve;
-        }),
-        Effect.catch((error) => Effect.logWarning(`What the host holds could not be read: ${error.message}`)),
-      ),
-      { schedule: Schedule.spaced(heldEvery) },
-    ));
+    // A network to reconcile again gets a socket of its own anew, and so a Snapshot, which reconciles every instance.
+    const resyncing = yield* Effect.forkScoped(Stream.runForEach(connection.resync, (network) =>
+      sessionsLock.withPermits(1)(Effect.gen(function* () {
+        if (!serving.has(network)) return;
+        yield* Effect.logInfo(`Reconciling the instances of ${network} again`);
+        yield* FiberMap.run(sessions, network, session(network));
+      }))));
+    yield* Effect.forkScoped(Effect.repeat(Effect.andThen(readHeld, serve), { schedule: Schedule.spaced(heldEvery) }));
 
     // What the host sees, to its network's poster; the stream starts again after a failure.
     yield* Effect.forkScoped(Effect.gen(function* () {
@@ -499,5 +618,6 @@ export const run = <R>(host: Host<R>): Effect.Effect<never, HostError, R | HostC
       }
     }));
 
+    yield* Fiber.joinAll([watching, resyncing]);
     return yield* Effect.never;
   }));

@@ -34,6 +34,7 @@
     "website:deploy": "WEBSITE_STAGE=prod bun run --cwd ../apps/website build && alchemy deploy website.run.ts --stage prod"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "5.20261129.1"
+    "@cloudflare/workers-types": "5.20261129.1",
+    "@marcbachmann/cel-js": "8.0.0"
   }
 }

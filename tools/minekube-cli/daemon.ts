@@ -226,10 +226,10 @@ export const daemonCommand = Command.make("daemon", {
     "Java executable for the clients (Java 25 for Minecraft 26) and the instances. Defaults to the pinned GraalVM, as for `mk server`.",
   )),
   host: Flag.Boolean("host").pipe(Flag.withDefault(false), Flag.withDescription(
-    "Also run managed instances as processes on this machine (the process host), for the networks --network names that granted the host (mk hosts grant): " +
+    "Also run managed instances as processes on this machine (the process host), for the networks that grant the host (mk hosts grant), as the API says them live, or only those --network names: " +
       "each in instances/<network>/<name> of the Minekube home, its volumes as directories in volumes/<network>/<volume>.",
   )),
-  network: Flag.String("network").pipe(Flag.atLeast(0), Flag.withDefault(noValues), Flag.withDescription("With --host: a network whose managed instances it runs; repeat it for more.")),
+  network: Flag.String("network").pipe(Flag.atLeast(0), Flag.withDefault(noValues), Flag.withDescription("With --host: a network whose managed instances it runs; repeat it for more. Without it, every network that grants the host.")),
   api: localApiFlag("With --host: the Minekube API whose networks it runs: local, a name this build knows, or a URL. Defaults to the local one (mk api)."),
   hostTokenFile: Flag.String("host-token-file").pipe(Flag.optional, Flag.withDescription(
     "With --host: a file with the host's token, read again for each request, such as a projected service-account token: an operator with the role host covers it, and its subject is the host's id. " +
@@ -243,10 +243,9 @@ export const daemonCommand = Command.make("daemon", {
 }, ({ port, java, host, network, api, hostTokenFile, relay, offlineMode, eula }) =>
   Effect.gen(function* () {
     if (host) {
-      if (network.length === 0) return yield* Console.error("--host runs the managed instances of the networks --network names: name at least one");
       // What it needs missing fails the command; a host that stops later says why.
       // Servers as production runs them, whatever mk's own environment says: a host may run anyone's.
-      const processHost = yield* Host.serve({ api, networks: network, tokenFile: hostTokenFile, relays: relay, offlineMode, eula, java, environment: productionEnvironment });
+      const processHost = yield* Host.serve({ api, ...(network.length === 0 ? {} : { networks: network }), tokenFile: hostTokenFile, relays: relay, offlineMode, eula, java, environment: productionEnvironment });
       yield* Effect.forkScoped(processHost.run.pipe(Effect.catch((error) => Console.error(`The process host stopped: ${error.message}`))));
     }
     yield* Console.log(`Minekube daemon on http://127.0.0.1:${port}: API reference at /docs, OpenAPI at /openapi.json`);

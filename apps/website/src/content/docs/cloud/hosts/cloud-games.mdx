@@ -4,10 +4,10 @@ type: concept
 description: Cloud Games is Minekube's host for managed instances - each instance is one isolated server with its own memory, an optional volume that keeps its world, and a sleep that costs nothing until a player wakes it.
 ---
 
-Cloud Games is the host Minekube runs for [managed instances](/games/write/instances). Every network at Minekube's API has it from the start, so it runs the instances you `ensure` on Minekube's machines with no setup. It is a host like any other. It speaks the same protocol as the [process host](/cloud/hosts/) on your machine or [a host you write](/cloud/hosts/write-a-host), so what works locally works here.
+Cloud Games is the host Minekube runs for [managed instances](/games/write/instances). An account's first network at Minekube's API has it with no setup, so it runs the instances you `ensure` on Minekube's machines. It is a host like any other. It speaks the same protocol as the [process host](/cloud/hosts/) on your machine or [a host you write](/cloud/hosts/write-a-host), so what works locally works here.
 
 :::note
-Cloud Games is in preview. Every network at Minekube's API gets it, with a free quota: enough for a small game, whose servers sleep when nobody plays. [Cloud limits](/cloud/limits#free-quota) has the values. Paid tiers with more room are planned.
+Cloud Games is in preview. Each account's first network at Minekube's API gets it on its own, with the first instance it ensures, and a free grant: enough for a small game, whose servers sleep when nobody plays. [Cloud limits](/cloud/limits#free-quota) has the values. A free server with no player on it for 10 minutes stops, whatever its game does, and the next player's join starts it again; one that only your code wakes (`wake: "manual"`) is left running. While the free networks fill all Cloud Games keeps for them, a new network gets none: `mk network create` and `mk deploy` say free hosting is full right now, and its instances get the host once a free network leaves it. A Minekube admin grants it to other networks, or raises a network's grant, with `mk hosts grant`. Paid tiers with more room are planned.
 :::
 
 ## What you get
@@ -62,15 +62,19 @@ From a player's login to the player in the world, measured in December 2026 with
 
 ## Limits
 
-Each server gets a share of a machine's cores, the memory its spec asks for and scratch space. Every account has a free quota of running servers and memory across its networks, and each network has ceilings of its own. [Cloud limits](/cloud/limits) has every value with where it is set; they are preview values and may change.
+Each server gets the memory its spec asks for, 6 GiB of scratch space, and at most 2 cores, or 4 in a network whose traffic is open; a network runs at most 2 servers at once, with 3072 MiB of memory and 10 GiB of volumes. All networks together run at most 2 servers at once on Cloud Games, with 3072 MiB of memory and 10 GiB of volumes, and the free networks of first accounts at most 1 of them, with 1536 MiB and 6 GiB of volumes, so the rest stays for networks an admin granted. [Cloud limits](/cloud/limits) has every limit with where it is set; they are preview values and may change.
 
-When a quota or ceiling is full, nothing running is stopped to make room:
+A network's [grant](/cli/#mk-hosts-grant) sets how many instances may run, and how much memory and volume space they may use. When it or a limit above is full, nothing running is stopped to make room:
 
-- The Minekube API refuses an `ensure` or a start over it with `OverQuota`.
-- A player whose login would wake an instance past it reads "`my-network` is full right now. Try again in a minute.", as one does whose instance no machine has room for (`Unschedulable`).
+- The Minekube API refuses an `ensure` or a start over the grant with `OverQuota`.
+- A player whose login would wake an instance past it reads "`my-network` is full right now. Try again in a minute.", as one does whose instance Cloud Games has no room for (`Unschedulable`): every network together is past what it runs at once, or no machine has room. `mk deploy` says so too.
 - Room comes back when a running instance stops, such as when it sleeps after its players leave, or when you stop or delete one with `mk instances`.
 
-Cloud Games holds every network to its share of the machines as well. Paid tiers with more room are planned.
+Cloud Games holds every network to its grant on the machines as well, at most the ceilings above: each network's namespace gets a quota of the lower of the two. It learns a grant, and a change of one, from the Minekube API while it runs, so a grant needs no deploy; a server that runs past a lowered grant keeps running, and its next start must fit.
+
+Cloud Games tells the Minekube API what it keeps for networks an admin granted, and the API refuses an admin's grant that would take the sum of those grants past it (409 `Conflict`). The free grants of first networks do not count there: Cloud Games holds them to their share when they start. A change of a network's grant applies to its running servers at once: one whose traffic or CPU changed starts again.
+
+A network that no longer grants Cloud Games keeps its volumes for 7 days, in case it is granted again; then they are deleted. Meanwhile they count against what all networks together may hold, not the free networks' share: they hold back only a server that adds volumes, and Cloud Games tells the Minekube API that much less room, so it grants none they hold. A network that grants it keeps its volumes, also while none of its servers runs. A free network that sat idle is not revoked on its own yet.
 
 The servers share the machines with each other and with Minekube's own services, each in its sandbox, which runs at most 4096 threads on the machine.
 
@@ -81,12 +85,12 @@ Each server runs in a sandbox, [gVisor](https://gvisor.dev): a kernel of its own
 The fences around the servers are set when Cloud Games is deployed, not by its host:
 
 - **Sandbox.** The cluster refuses a server's pod that does not run in gVisor.
-- **Traffic.** A policy of the whole cluster lets the servers out only to the internet and the relay's port, and lets nobody in. The host cannot change it or add to it. They look names up at Cloudflare's DNS servers, `1.1.1.1` and `1.0.0.1`, not the cluster's.
-- **Ceilings.** The host makes namespaces only for the networks it serves. It may set a network's quota and limits no higher than the deployed ceilings, and cannot remove them. Without the quota, no server or volume is made there.
+- **Traffic.** A policy of the whole cluster lets the servers out only to the web's ports on the internet, TCP 80 and 443 (Mojang's session servers, HTTPS APIs), and to the relay's port, and lets nobody in. They look names up at Cloudflare's DNS servers, `1.1.1.1` and `1.0.0.1`, not the cluster's. Each server sends at most 10 Mbit/s to the internet; its players' traffic, through the relay on the same machine, is not held. A network an admin opens (`mk hosts grant --egress open`) reaches any port of the internet, at no bandwidth limit, with up to 4 cores per server. The host cannot change these policies or add to them.
+- **Ceilings.** The host makes namespaces only of its own: its prefix and its labels. It may set a network's quota and limits no higher than the deployed ceilings, and cannot remove them. Without the quota, no server or volume is made there. Which networks it serves is their grants, never a list in the deploy.
 - **Pods.** A server's pod runs only Minekube's runtime images, by digest, at the low priority, with no Kubernetes token and no more than a server's resources. It reserves all the memory it may use, and the sandbox's on top.
 
 :::caution
-Servers of different networks share machines, each in its sandbox. Their memory and CPU are limited, and the threads their sandbox runs on the machine (4096), but not yet how much they send. A gateway with limits for outbound traffic is planned.
+Servers of different networks share machines, each in its sandbox, with limits on their memory, CPU, threads (4096 per sandbox), ports and bandwidth. Abuse of Cloud Games, such as sending spam or attacking others, ends the network's grant.
 :::
 
 ## When something fails
@@ -97,5 +101,5 @@ Servers of different networks share machines, each in its sandbox. Their memory 
 | --- | --- |
 | `Unsupported` | Cloud Games does not serve the instance's platform or version. |
 | `CrashLoop` | The server keeps exiting soon after it starts, or its container cannot be made. |
-| `Unschedulable` | The server asks for more than a server or the network may have here, no machine had room for it for two minutes, or it was evicted to make room. |
+| `Unschedulable` | The server asks for more than a server or the network may have here, Cloud Games already runs all it may for every network together, no machine had room for it for two minutes, or it was evicted to make room. |
 | `EulaNotAccepted` | A Paper server, on a host whose operator has not accepted the Minecraft EULA for its servers. |
