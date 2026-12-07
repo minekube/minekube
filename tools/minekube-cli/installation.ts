@@ -332,7 +332,7 @@ export const buildRuntime = Effect.fn("buildRuntime")(function* (root: string, r
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const project = path.join(root, "apps", runtimes[runtime].project);
   const { jar, task } = runtimes[runtime];
-  const built = yield* spawner.exitCode(ChildProcess.make(path.join(project, "gradlew"), ["-q", task, ...args], {
+  const built = yield* spawner.exitCode(ChildProcess.make(path.join(project, "gradlew"), ["-q", "--console=plain", task, ...args], {
     cwd: project, stdin: "ignore", stdout: "inherit", stderr: "inherit",
   })).pipe(step({ title: `Build ${jar}` }));
   if (built !== 0) return yield* DownloadFailed.make({ what: jar, reason: `the ${runtime} build failed` });

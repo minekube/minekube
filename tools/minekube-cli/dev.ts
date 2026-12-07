@@ -11,7 +11,7 @@ import { managerClient, refused } from "./minekube-api.ts";
 import { home, javaExecutable } from "./installation.ts";
 import { listening } from "./relay.ts";
 import { ensureEula, eulaMissing } from "./eula.ts";
-import { runPaper } from "./server.ts";
+import { preparedPaper } from "./server.ts";
 import { commandApi, resolveApi } from "./apis.ts";
 import { projectFor } from "./start.ts";
 import { missingParts } from "./parts.ts";
@@ -179,10 +179,17 @@ const devServer = Effect.fn("devServer")(function* (root: string, eula: boolean)
     ? yield* commandApi(Option.none(), { project: Option.fromUndefinedOr(config.api), fallback: "build" })
     : yield* apiOf(config, Option.none()).pipe(Effect.flatMap(resolveApi));
   const java = yield* javaExecutable(Option.none());
-  yield* runPaper({ directory: yield* defaultServer, java, eula: true, join, api, relay: Option.none(), port, project: root, console: false }).pipe(
-    Effect.flatMap((code) => Console.error(`The dev server stopped (exit code ${code}); its log is in its logs/ folder`)),
+  const directory = yield* defaultServer;
+  // Set up here, its steps done before mk dev prints more; then it runs in the background.
+  yield* preparedPaper({ directory, java, eula: true, join, api, relay: Option.none(), port, project: root, console: false }).pipe(
+    Effect.flatMap(({ run }) =>
+      run.pipe(
+        Effect.flatMap((code) => Console.error(`The dev server stopped (exit code ${code}); its log: ${directory}/logs/latest.log`)),
+        Effect.catch((error) => Console.error(`The dev server stopped: ${error.message}`)),
+        Effect.forkScoped,
+      )
+    ),
     Effect.catch((error) => Console.error(`The dev server does not run: ${error.message}`)),
-    Effect.forkScoped,
   );
 });
 
@@ -245,7 +252,7 @@ const describeJoins = Effect.fn("describeJoins")(function* (server: string, plat
   const port = Option.getOrElse(Option.flatMapNullishOr(settings, (read) => read.get("server-port")), () => `${addresses.server.port}`);
   const lines = [
     ...(Array.contains(platforms, "paper") || Array.contains(platforms, "minestom")
-      ? [`Join localhost:${port}, the dev server (mk server${slot === 0 ? "" : ` --slot ${slot}`}), or let mk client join it: each save swaps the new build in, players connected.`]
+      ? [`Join localhost:${port}, the dev server, or let mk client${slot === 0 ? "" : ` --slot ${slot}`} join it: each save swaps the new build in, players connected.`]
       : []),
     ...(Array.contains(platforms, "velocity") ? [`Velocity bundles run on the dev network's proxy: join localhost:${addresses.network.relay} (mk server --network).`] : []),
     `Devtools: http://127.0.0.1:${addresses.devtools}`,

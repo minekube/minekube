@@ -510,14 +510,16 @@ const runServer = Effect.fn("runServer")(function* (
       }));
       return;
     }
-    yield* runPaper({ directory, java, eula: accepted, join, api, relay, port, project: ".", console: true });
+    const { run } = yield* preparedPaper({ directory, java, eula: accepted, join, api, relay, port, project: ".", console: true });
+    yield* run;
 });
 
 /**
- * The Paper dev server in `directory`, with the runtime and the devtools, until it stops or the scope closes. With
- * `console` it takes the terminal, as `mk server` does; without, as `mk dev` runs it, its log stays in `logs/`.
+ * Sets up the Paper dev server in `directory`, with the runtime and the devtools, and gives what runs it, until it
+ * stops or the scope closes: the setup's steps end before anything else prints. With `console` it takes the terminal,
+ * as `mk server` does; without, as `mk dev` runs it, its log stays in `logs/`.
  */
-export const runPaper = Effect.fn("runPaper")(function* (options: {
+export const preparedPaper = Effect.fn("preparedPaper")(function* (options: {
   readonly directory: string;
   readonly java: string;
   readonly eula: boolean;
@@ -552,9 +554,11 @@ export const runPaper = Effect.fn("runPaper")(function* (options: {
     );
   } else yield* Console.log(`The dev server starts on localhost:${port}${joins}; its log: ${path.join(directory, "logs/latest.log")}`);
   const io = options.console ? "inherit" : "ignore";
-  return yield* spawner.exitCode(ChildProcess.make(options.java, ["-Xms512M", "-Xmx2G", nativeAccess, "-jar", jar, "--nogui"], {
-    cwd: directory, stdin: io, stdout: io, stderr: io,
-  }));
+  return {
+    run: spawner.exitCode(ChildProcess.make(options.java, ["-Xms512M", "-Xmx2G", nativeAccess, "-jar", jar, "--nogui"], {
+      cwd: directory, stdin: io, stdout: io, stderr: io,
+    })),
+  };
 });
 
 /** Reads a server.properties file into key/value pairs. */
