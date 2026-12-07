@@ -24,12 +24,10 @@ export const HostConfig = Schema.Struct({
   versions: Schema.Struct({ paper: Versions, minestom: Versions }),
   acceptEula: Schema.Boolean,
   offlineNetworks: Schema.optionalKey(Schema.Array(Schema.String)),
-  limits: Schema.Struct({ memoryMiB: Schema.Int, instances: Schema.Int, storageMiB: Schema.Int }),
+  limits: Schema.Struct({ instances: Schema.Int, memoryMiB: Schema.Int, cpuMilli: Schema.Int, storageMiB: Schema.Int }),
   cpu: Schema.Struct({ requestMilli: Schema.Int, limitMilli: Schema.Int }),
+  /** The PriorityClass of the servers, which the deploy declares. */
+  priorityClassName: Schema.String,
   storageClass: Schema.optionalKey(Schema.String),
-  egress: Schema.Struct({
-    except: Schema.Array(Schema.String),
-    nodePorts: Schema.Array(Schema.Struct({ port: Schema.Int, protocol: Schema.Literals(["TCP", "UDP"]) })),
-  }),
 }).annotate({ identifier: "HostConfig" });
 export type HostConfig = typeof HostConfig.Type;

@@ -27,9 +27,9 @@ const setup: Objects.Setup = {
   relays: ["https://relay.example.com/"],
   acceptEula: true,
   offlineNetworks: [],
-  limits: { memoryMiB: 4096, instances: 2, storageMiB: 10_240 },
+  limits: { memoryMiB: 4096, instances: 2, cpuMilli: 4000, storageMiB: 10_240 },
   cpu: { requestMilli: 250, limitMilli: 2000 },
-  egress: { except: ["10.96.0.0/12"], nodePorts: [{ port: 443, protocol: "TCP" }] },
+  priorityClassName: "cloud-games-test",
 };
 const versions = { paper: ["26.3"], minestom: ["2026.12.05a-26.2"] };
 const spec = { platform: "paper", version: "26.3", resources: { memoryMiB: 1536 }, volumes: { "/data": { name: "world", sizeMiB: 2048 } } } as const;
@@ -107,18 +107,26 @@ const applied = (fake: FakeKubernetes, path: string) => Array.filter(fake.log, (
 
 describe("Objects", () => {
   const objects = Objects.make(setup);
-  test("a network is a restricted namespace of this host, the host's RoleBinding, a quota, limits and a policy that lets out only DNS, the internet and the relay's node ports", () => {
+  test("a network is a restricted namespace of this host, the host's RoleBinding, a quota and limits; no policy of the host's own", () => {
     const manifests = objects.network("play", "cg-test-play");
-    expect(Array.map(manifests, (manifest) => manifest.kind)).toEqual(["Namespace", "RoleBinding", "ResourceQuota", "LimitRange", "NetworkPolicy", "CiliumNetworkPolicy"]);
-    const [ns, binding, quota, , policy, nodes] = manifests;
+    expect(Array.map(manifests, (manifest) => manifest.kind)).toEqual(["Namespace", "RoleBinding", "ResourceQuota", "LimitRange"]);
+    const [ns, binding, quota, limitRange] = manifests;
     expect(ns?.metadata.labels).toMatchObject({ "minekube.com/host": "cloud-games-test", "minekube.com/network": "play", "pod-security.kubernetes.io/enforce": "restricted" });
     expect(binding?.["roleRef"]).toEqual({ apiGroup: "rbac.authorization.k8s.io", kind: "ClusterRole", name: "cloud-games-instances-test" });
     expect(binding?.["subjects"]).toEqual([{ kind: "ServiceAccount", name: "cloud-games-host", namespace: "cloud-games-test" }]);
-    expect(quota?.["spec"]).toEqual({ hard: { pods: "2", "requests.memory": "4096Mi", "limits.memory": "4096Mi", "requests.storage": "10240Mi" } });
-    expect(policy?.["spec"]).toMatchObject({ ingress: [], policyTypes: ["Ingress", "Egress"] });
-    expect(encode(policy?.["spec"])).toContain("169.254.0.0/16");
-    expect(encode(policy?.["spec"])).toContain("10.96.0.0/12");
-    expect(nodes?.["spec"]).toEqual({ endpointSelector: {}, egress: [{ toEntities: ["host", "remote-node"], toPorts: [{ ports: [{ port: "443", protocol: "TCP" }] }] }] });
+    expect(quota?.["spec"]).toEqual({
+      hard: {
+        pods: "2",
+        "requests.memory": "4096Mi",
+        "limits.memory": "4096Mi",
+        "requests.cpu": "4000m",
+        "limits.cpu": "4000m",
+        "requests.ephemeral-storage": "12288Mi",
+        "limits.ephemeral-storage": "12288Mi",
+        "requests.storage": "10240Mi",
+      },
+    });
+    expect(encode(limitRange?.["spec"])).toContain('"max":{"memory":"4096Mi","cpu":"2000m","ephemeral-storage":"6144Mi"}');
   });
 
   test("a network name too long for a namespace keeps a hash of it", () => {
@@ -138,11 +146,16 @@ describe("Objects", () => {
     const text = encode(pod);
     expect(text).toContain('"claimName":"v-1"');
     expect(text).toContain("-Dcom.mojang.eula.agree=true");
-    expect(text).toContain('"limits":{"cpu":"2000m","memory":"1536Mi"}');
+    expect(text).toContain('"limits":{"cpu":"2000m","memory":"1536Mi","ephemeral-storage":"6144Mi"}');
+    expect(text).toContain('"requests":{"cpu":"250m","memory":"1536Mi","ephemeral-storage":"1024Mi"}');
+    expect(field(pod, "priorityClassName")).toBe("cloud-games-test");
+    // A spec's CPU above a server's ceiling is clamped to it, besides failing the ceiling check.
+    const greedy = objects.statefulSet({ ...instance, spec: { ...spec, resources: { memoryMiB: 1024, cpuMilli: 8000 } } }, { replicas: 1, image: "x", claims: {} });
+    expect(encode(greedy)).toContain('"requests":{"cpu":"2000m"');
     expect(text).toContain('"readOnlyRootFilesystem":true');
     const minestom = objects.statefulSet({ ...instance, spec: { platform: "minestom", version: "2026.12.05a-26.2", resources: { memoryMiB: 1024 } } }, { replicas: 0, image: "x", claims: {} });
     expect(encode(minestom)).not.toContain("eula");
-    expect(encode(minestom)).toContain('"emptyDir":{"sizeLimit":"4Gi"}');
+    expect(encode(minestom)).toContain('"emptyDir":{"sizeLimit":"4096Mi"}');
     expect(objects.connector("play")).toEqual({ relays: ["https://relay.example.com/"], directory: { api: "https://api.example.com" }, key: "/var/run/secrets/minekube/instance.key", join: { network: "play", token: "/var/run/secrets/minekube/join.token" } });
     expect(objects.serverProperties(instance)).toContain("white-list=false\n");
     expect(objects.serverProperties(instance)).toContain("online-mode=true\n");
@@ -157,7 +170,8 @@ describe("tokenFor", () => {
     expect(KubernetesHost.tokenFor({ enroll: false, member: "a", keyId: "a", holdsToken: false })._tag).toBe("None");
     expect(KubernetesHost.tokenFor({ enroll: false, member: "a", keyId: undefined, holdsToken: false })).toEqual({ _tag: "Rekey", key: "a" });
     expect(KubernetesHost.tokenFor({ enroll: false, member: "a", keyId: "b", holdsToken: false })).toEqual({ _tag: "Rekey", key: "a" });
-    expect(KubernetesHost.tokenFor({ enroll: false, member: "a", keyId: undefined, holdsToken: true })._tag).toBe("None");
+    // A token the Secret holds was spent by the key it lost.
+    expect(KubernetesHost.tokenFor({ enroll: false, member: "a", keyId: "b", holdsToken: true })).toEqual({ _tag: "Rekey", key: "a" });
     expect(KubernetesHost.tokenFor({ enroll: false, member: undefined, keyId: undefined, holdsToken: false })._tag).toBe("None");
   });
 });
@@ -321,9 +335,12 @@ describe("the Kubernetes host", () => {
   test("a server beyond the network's ceiling here fails Unschedulable without a pod; a claim that is there is not made again", () =>
     run(Effect.gen(function* () {
       const fake = yield* Fake;
-      const { reconcile, observed } = yield* hostOn(fake, { limits: { memoryMiB: 2048, instances: 1, storageMiB: 2048 } });
+      const { reconcile, observed } = yield* hostOn(fake, { limits: { memoryMiB: 2048, instances: 1, cpuMilli: 2000, storageMiB: 2048 } });
       const at = yield* paths;
       yield* reconcile(running(1, { enroll: true, spec: { ...spec, resources: { memoryMiB: 4096 } } }));
+      expect((yield* Queue.take(observed)).observed).toEqual({ name: "main", generation: 1, state: "Failed", reason: "Unschedulable" });
+      // More CPU than a server here may use.
+      yield* reconcile(running(1, { enroll: true, spec: { ...spec, resources: { memoryMiB: 1024, cpuMilli: 2500 } } }));
       expect((yield* Queue.take(observed)).observed).toEqual({ name: "main", generation: 1, state: "Failed", reason: "Unschedulable" });
       expect(fake.at(at.set)).toBeUndefined();
       yield* reconcile(running(2, { enroll: true }));
@@ -339,6 +356,56 @@ describe("the Kubernetes host", () => {
       let third = (yield* Queue.take(observed)).observed;
       while (third.generation !== 3) third = (yield* Queue.take(observed)).observed;
       expect(third).toEqual({ name: "main", generation: 3, state: "Failed", reason: "Unschedulable" });
+    })), 20_000);
+
+  test("a new Secret is made with a create, and a Secret made meanwhile by another fails the reconcile", () =>
+    run(Effect.gen(function* () {
+      const fake = yield* Fake;
+      const { reconcile } = yield* hostOn(fake);
+      const at = yield* paths;
+      yield* reconcile(running(1, { enroll: true }));
+      const secretWrites = Array.filter(fake.log, (entry) => entry.path === at.secret || entry.path === "/api/v1/namespaces/cg-test-play/secrets");
+      expect(Array.map(secretWrites, (entry) => entry.method)).toEqual(["GET", "POST"]);
+      // Gone and made by someone else between the host's read and its create.
+      yield* reconcile({ ...running(1), desired: "Stopped" });
+      fake.drop(at.secret);
+      fake.failures.set(`${namespace}/secrets`, 409);
+      const exit = yield* Effect.exit(reconcile(running(1, { enroll: true })));
+      expect(Exit.isFailure(exit)).toBe(true);
+    })), 20_000);
+
+  test("the key's id comes from its seed: an annotation that says otherwise changes nothing, another seed is a lost key", () =>
+    run(Effect.gen(function* () {
+      const fake = yield* Fake;
+      const { reconcile, enrollments } = yield* hostOn(fake);
+      const at = yield* paths;
+      yield* reconcile(running(1, { enroll: true }));
+      const keyId = annotation(fake, at.secret, "minekube.com/key-id");
+      const bound = typeof keyId === "string" ? keyId : "";
+      yield* reconcile({ ...running(1), desired: "Stopped" });
+      const secret = fake.at(at.secret);
+      const metadata = isRecord(secret?.["metadata"]) ? secret["metadata"] : {};
+      const annotations = isRecord(metadata["annotations"]) ? metadata["annotations"] : {};
+      fake.put(at.secret, { ...secret, metadata: { ...metadata, annotations: { ...annotations, "minekube.com/key-id": String.repeat(64)("0") } } });
+      yield* reconcile(running(1, { member: bound }));
+      expect(enrollments).toEqual([{}]);
+      yield* reconcile({ ...running(1), desired: "Stopped" });
+      const data = field(fake.at(at.secret), "data");
+      fake.put(at.secret, { ...fake.at(at.secret), data: { ...(isRecord(data) ? data : {}), "instance.key": btoa(String.repeat(32)("11")) } });
+      yield* reconcile(running(1, { member: bound }));
+      expect(enrollments).toEqual([{}, { rekey: bound }]);
+    })), 20_000);
+
+  test("two instances of one network that start at once never both pass its ceiling", () =>
+    run(Effect.gen(function* () {
+      const fake = yield* Fake;
+      const { host, enrollments } = yield* hostOn(fake, { limits: { memoryMiB: 4096, instances: 1, cpuMilli: 4000, storageMiB: 10_240 } });
+      const enroll: Host.Enroll = () => Effect.succeed({ token: "mke_x", expiresAt: 4102444800000 });
+      const both = yield* Effect.forEach(["a", "b"], (name) => host.reconcile("play", running(1, { name, enroll: true, spec: { platform: "paper", version: "26.3", resources: { memoryMiB: 1024 } } }), enroll), { concurrency: 2 });
+      expect(both.length).toBe(2);
+      const sets = Array.filter(Array.fromIterable(fake.objects.keys()), (key) => String.includes("/statefulsets/")(key));
+      expect(sets.length).toBe(1);
+      expect(enrollments.length).toBe(0);
     })), 20_000);
 
   test("a removal of an older generation leaves the newer one there", () =>
@@ -393,6 +460,9 @@ describe("Pods", () => {
     expect(state(pod({ phase: "Running", containerStatuses: [{ name: "server", state: { running: {} } }] }))).toEqual(Option.some(["Running", undefined]));
     expect(state(pod({ phase: "Running", containerStatuses: [{ name: "server", state: { waiting: { reason: "CrashLoopBackOff" } } }] }))).toEqual(Option.some(["Failed", "CrashLoop"]));
     expect(state(pod({ phase: "Pending", initContainerStatuses: [{ name: "prepare", state: { waiting: { reason: "ImagePullBackOff" } } }] }))).toEqual(Option.some(["Failed", "Unsupported"]));
+    expect(state(pod({ phase: "Pending", containerStatuses: [{ name: "server", state: { waiting: { reason: "CreateContainerConfigError" } } }] }))).toEqual(Option.some(["Failed", "CrashLoop"]));
+    expect(state(pod({ phase: "Pending", containerStatuses: [{ name: "server", state: { waiting: { reason: "CreateContainerError" } } }] }))).toEqual(Option.some(["Failed", "CrashLoop"]));
+    expect(state(pod({ phase: "Failed", reason: "Evicted" }))).toEqual(Option.some(["Failed", "Unschedulable"]));
     const unscheduled = (since: string) => pod({ phase: "Pending", conditions: [{ type: "PodScheduled", status: "False", reason: "Unschedulable", lastTransitionTime: since }] });
     expect(state(unscheduled("2026-12-07T00:09:00Z"))).toEqual(Option.some(["Starting", undefined]));
     expect(state(unscheduled("2026-12-07T00:07:00Z"))).toEqual(Option.some(["Failed", "Unschedulable"]));
@@ -430,6 +500,22 @@ describe("Lease", () => {
       fake.put(path, { apiVersion: "coordination.k8s.io/v1", kind: "Lease", metadata: { name: "cloud-games-host", namespace: "cloud-games-test" }, spec: { holderIdentity: "gone", leaseDurationSeconds: 1 } });
       const took = yield* Effect.succeed("c ran").pipe(Lease.whileLeading({ ...options, identity: "c" }));
       expect(took).toBe("c ran");
+    })), 20_000);
+
+  test("a holder whose renewals hang stops what it runs half a duration after its last renewal", () =>
+    run(Effect.gen(function* () {
+      const fake = yield* Fake;
+      const path = "/apis/coordination.k8s.io/v1/namespaces/cloud-games-test/leases/cloud-games-host";
+      const holder = yield* Effect.forkScoped(Effect.never.pipe(Lease.whileLeading({ ...options, identity: "a" })));
+      yield* eventually(() => field(fake.at(path), "spec", "holderIdentity") === "a", "a holds the lease");
+      const hungAt = yield* Clock.currentTimeMillis;
+      fake.hang.add(`PUT ${path}`);
+      fake.hang.add(`GET ${path}`);
+      const exit = yield* Fiber.await(holder);
+      const stoppedAt = yield* Clock.currentTimeMillis;
+      expect(Exit.isFailure(exit)).toBe(true);
+      // Renewed at most `renewEvery` before the hang; stopped within half the 1 s duration of that.
+      expect(stoppedAt - hungAt).toBeLessThan(800);
     })), 20_000);
 
   test("a holder whose lease another took stops what it runs", () =>

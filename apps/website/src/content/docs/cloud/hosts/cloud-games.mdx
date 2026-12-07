@@ -26,7 +26,7 @@ An instance's key is its identity in the network, so Cloud Games keeps it apart 
 
 - **Cloud Games makes the key**, a new Ed25519 key, when it first starts the instance. The connector never makes one there.
 - **The key stays in the instance's Kubernetes Secret** with the instance's join token, not on the volume. That way an instance without a volume keeps its identity across stops too. The server reads both as read-only files, mode `0440`, owned by the server's user. Nothing logs the key.
-- **Only Cloud Games' host and the cluster's admins can read the Secret.** The server's pod has no Kubernetes token, and other networks run in other namespaces.
+- **Only Cloud Games' host and the cluster's admins can read the Secret.** The host reads it by name and cannot list Secrets. The server's pod has no Kubernetes token, and other networks run in other namespaces.
 - **A new generation keeps the key**: the server of the new generation joins with it, by a token for that generation.
 - **Deleting the instance deletes the key.** Its volume stays.
 - **A lost key is replaced.** If the Secret disappears while the Minekube API still knows the instance's key, Cloud Games makes a new key and asks the API to re-key the instance to it. The server then starts again with the new key. It is the only case in which Cloud Games re-keys.
@@ -51,15 +51,25 @@ A stopped instance has no server and costs no memory: only its volume is kept.
 | Instances running at once | as granted, and at most what the network's share of the machines allows |
 | Memory | as granted; each server gets exactly what its spec asks for |
 | Volumes | as granted; one volume belongs to one running server at a time |
-| CPU | shared, up to 2 cores per server |
+| CPU | shared; at most 2 cores per server and 4 per network. A spec that asks for more fails with `Unschedulable` |
+| Scratch space | 6 GiB per server for its logs, `/tmp` and a `/data` without a volume (4 GiB of it) |
+| Priority | below Minekube's own services, which take a server's room when they need it |
 | Inbound connections | none: players come in through the relay only |
-| Outbound connections | the internet and the relay; never Minekube's own machines or private addresses |
+| Outbound connections | DNS, the internet and the relay; never Minekube's own machines or private addresses |
 
 A network's [grant](/cli/#mk-hosts-grant) sets how many instances may run, and how much memory and volume space they may use. The Minekube API refuses an `ensure` over a limit with `OverQuota`. Cloud Games holds every network to its share of the machines as well.
+
+The servers share the machines with each other and with Minekube's own services. Their CPU is limited, but not how many processes they start.
 
 ## Isolation
 
 Each network runs in a namespace of its own, so one network's servers cannot reach another's. The servers run without root, on a read-only system, with no Linux capabilities and no access to the machine they run on.
+
+The fences around the servers are set when Cloud Games is deployed, not by its host:
+
+- **Traffic.** A policy of the whole cluster lets the servers out only to DNS, the internet and the relay's port, and lets nobody in. The host cannot change it or add to it.
+- **Ceilings.** The host may set a network's quota and limits no higher than the deployed ceilings, and cannot remove them.
+- **Pods.** A server's pod runs only Minekube's runtime images, by digest, at the low priority, with no Kubernetes token and no more than a server's resources.
 
 :::caution
 Servers of different networks still share machines. Until Cloud Games runs every server in a sandbox, it is granted only to networks Minekube trusts.
@@ -72,5 +82,5 @@ Servers of different networks still share machines. Until Cloud Games runs every
 | Reason | What happened |
 | --- | --- |
 | `Unsupported` | Cloud Games does not serve the instance's platform or version. |
-| `CrashLoop` | The server keeps exiting soon after it starts. |
-| `Unschedulable` | No machine had room for the server's memory for two minutes. |
+| `CrashLoop` | The server keeps exiting soon after it starts, or its container cannot be made. |
+| `Unschedulable` | The server asks for more than a server or the network may have here, no machine had room for it for two minutes, or it was evicted to make room. |

@@ -22,7 +22,7 @@
  */
 import { Host } from "@minekube/host";
 import type { InstancePlatform, Observed } from "@minekube/network/Instances";
-import { Array, Clock, Duration, Effect, FiberMap, Option, Queue, Record, Schedule, Schema, Scope, Stream } from "effect";
+import { Array, Clock, Duration, Effect, FiberMap, Option, Queue, Record, Schedule, Schema, Scope, Semaphore, Stream, String } from "effect";
 import { Digest, Signature } from "effect/crypto";
 import { Base64, Hex } from "effect/encoding";
 import { type Kind, Kubernetes, Metadata } from "./Kubernetes.ts";
@@ -73,31 +73,31 @@ const tokenMargin = 60_000;
 const generationOf = (metadata: Metadata) => Option.filter(Option.some(Number.parseInt(metadata.labels?.[labels.generation] ?? "", 10)), Number.isInteger);
 
 /**
- * Which token an instance needs now: none while the Secret holds one of this generation that is still good; a token
- * for a new key while the API has none bound (`Enroll`); a re-key of the bound key when the Secret's key is not it
- * (`Rekey`), its key lost. Never a re-key of the key the Secret holds.
+ * Which token an instance needs now: a re-key of the bound key when the Secret's key is not it (`Rekey`), its key
+ * lost, whatever token the Secret holds, as that one was spent by the lost key; none while the bound key is the
+ * Secret's; while the API has no key bound, a token for the Secret's key (`Enroll`) unless the Secret holds one of
+ * this generation that is still good. Never a re-key of the key the Secret holds.
  */
 export const tokenFor = (instance: { readonly enroll: boolean; readonly member: string | undefined; readonly keyId: string | undefined; readonly holdsToken: boolean }) => {
-  if (instance.holdsToken) return { _tag: "None" } as const;
-  if (instance.enroll) return { _tag: "Enroll" } as const;
-  if (instance.member === undefined || instance.keyId === instance.member) return { _tag: "None" } as const;
-  return { _tag: "Rekey", key: instance.member } as const;
+  if (instance.member !== undefined) return instance.keyId === instance.member ? ({ _tag: "None" } as const) : ({ _tag: "Rekey", key: instance.member } as const);
+  if (instance.enroll && !instance.holdsToken) return { _tag: "Enroll" } as const;
+  return { _tag: "None" } as const;
 };
 
 const decodeText = (value: string | undefined) =>
   Option.getOrElse(Option.flatMap(Option.fromUndefinedOr(value), (text) => Option.getSuccess(Base64.decodeString(text))), () => "");
 
-/** What an instance's Secret holds now: its key and the generation and end of its token. */
+/**
+ * What an instance's Secret holds now: its key (the seed; its id is derived from it, never taken from an annotation)
+ * and the generation and end of its token.
+ */
 export const heldIn = (secret: Option.Option<Secret>) =>
   Option.match(secret, {
-    onNone: () => ({ key: undefined, keyId: undefined, token: "", tokenGeneration: -1, tokenExpiresAt: 0, tokenWrittenAt: 0, resourceVersion: undefined }),
+    onNone: () => ({ key: undefined, token: "", tokenGeneration: -1, tokenExpiresAt: 0, tokenWrittenAt: 0, resourceVersion: undefined }),
     onSome: ({ metadata, data }) => {
       const key = decodeText(data?.["instance.key"]);
-      const keyId = metadata.annotations?.[annotations.keyId];
-      const known = key !== "" && keyId !== undefined;
       return {
-        key: known ? key : undefined,
-        keyId: known ? keyId : undefined,
+        key: key === "" ? undefined : key,
         token: decodeText(data?.["join.token"]),
         tokenGeneration: Number.parseInt(metadata.annotations?.[annotations.tokenGeneration] ?? "-1", 10),
         tokenExpiresAt: Number.parseInt(metadata.annotations?.[annotations.tokenExpiresAt] ?? "0", 10),
@@ -123,6 +123,18 @@ export const make = Effect.fn("KubernetesHost.make")(function* (options: Kuberne
   const namespaceOf = (network: string) => Effect.map(hash(network), (hashed) => Objects.namespaceOf({ prefix: options.namespacePrefix, network, hash: hashed }));
   const objectOf = (name: string) => Effect.map(hash(name), Objects.instanceObject);
   const fail = (reason: string) => Host.HostError.make({ reason });
+  /**
+   * One lock per network, around what reads or changes the network as a whole: its namespace and ceiling objects, the
+   * ceiling check with the start it allows, and the removal of its namespace.
+   */
+  const locks = new Map<string, Semaphore.Semaphore>();
+  const exclusive = (network: string) => <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.suspend(() => {
+      const existing = locks.get(network);
+      const lock = existing ?? Semaphore.makeUnsafe(1);
+      if (existing === undefined) locks.set(network, lock);
+      return lock.withPermits(1)(effect);
+    });
   /** What the host last said of each instance, so the pod watch says only what changed. */
   const last = new Map<string, string>();
   const saidOf = (observed: Observed) => `${observed.generation}/${observed.state}/${observed.reason ?? ""}`;
@@ -229,6 +241,15 @@ export const make = Effect.fn("KubernetesHost.make")(function* (options: Kuberne
     const id = yield* Signature.toBytes(pair.publicKey);
     return { key: Hex.encode(seed), keyId: Hex.encode(id) };
   });
+  /** The id of the key with this hex seed: its public key, hex. A seed that is no key fails, rather than count as lost. */
+  const keyIdOf = (seed: string) =>
+    Effect.gen(function* () {
+      const bytes = yield* Effect.fromResult(Hex.decode(String.trim(seed)));
+      const privateKey = yield* Signature.privateKey(Signature.ed25519, bytes);
+      const publicKey = yield* signature.publicKeyOf(privateKey);
+      const id = yield* Signature.toBytes(publicKey);
+      return Hex.encode(id);
+    }).pipe(Effect.mapError(() => fail("the instance's Secret holds a key that is no Ed25519 seed")));
 
   /**
    * Makes sure the instance's Secret has a key and the token it needs to join now, asking the API for one if it needs
@@ -240,11 +261,12 @@ export const make = Effect.fn("KubernetesHost.make")(function* (options: Kuberne
       const now = yield* Clock.currentTimeMillis;
       const stored = yield* secretOf(instance.namespace, instance.object);
       const current = heldIn(stored);
+      const keyId = current.key === undefined ? undefined : yield* keyIdOf(current.key);
       const holdsToken = current.tokenGeneration === instance.generation && current.tokenExpiresAt > now + tokenMargin;
-      const decision = tokenFor({ enroll: wanted.enroll, member: wanted.member, keyId: current.keyId, holdsToken });
+      const decision = tokenFor({ enroll: wanted.enroll, member: wanted.member, keyId, holdsToken });
       if (decision._tag === "None" && current.key !== undefined) return current.tokenWrittenAt;
       // A Secret without a key gets one; a key the API has not bound stays (a token lets it in).
-      const fresh = current.key === undefined || current.keyId === undefined ? yield* newKey : { key: current.key, keyId: current.keyId };
+      const fresh = current.key === undefined || keyId === undefined ? yield* newKey : { key: current.key, keyId };
       let token = { token: current.token, expiresAt: current.tokenExpiresAt, generation: current.tokenGeneration, writtenAt: current.tokenWrittenAt };
       if (decision._tag !== "None") {
         const enrolled = yield* enroll(decision._tag === "Rekey" ? { rekey: decision.key } : {});
@@ -260,7 +282,14 @@ export const make = Effect.fn("KubernetesHost.make")(function* (options: Kuberne
         tokenWrittenAt: token.writtenAt,
         resourceVersion: current.resourceVersion,
       };
-      yield* kube.apply(objects.secret(instance, content, Base64.encode));
+      const manifest = objects.secret(instance, content, Base64.encode);
+      // A Secret that is not there is made, never applied over one another made meanwhile.
+      if (current.resourceVersion === undefined) {
+        const created = yield* kube.create(manifest);
+        if (!created) return yield* fail(`${instance.network}/${instance.name}: its Secret was made meanwhile; reading it again`);
+      } else {
+        yield* kube.apply(manifest);
+      }
       return token.writtenAt;
     });
 
@@ -289,7 +318,12 @@ export const make = Effect.fn("KubernetesHost.make")(function* (options: Kuberne
       const sets = yield* kube.list("StatefulSet", namespace, managedSelector);
       const others = Array.filter(Array.getSomes(Array.map(sets.items, (item) => decodeStatefulSet(item))), ({ metadata, spec: set }) => metadata.name !== object && set?.replicas !== 0);
       const memory = Array.reduce(others, spec.resources.memoryMiB, (sum, { metadata }) => sum + Number.parseInt(metadata.annotations?.[annotations.memoryMiB] ?? "0", 10));
+      const cpu = spec.resources.cpuMilli ?? options.cpu.requestMilli;
+      if (cpu > options.cpu.limitMilli) return Option.some(`it asks for ${cpu} thousandths of a core, a server here gets at most ${options.cpu.limitMilli}`);
       if (others.length + 1 > limits.instances) return Option.some(`${others.length} of the network's servers run, its ceiling here is ${limits.instances}`);
+      if ((others.length + 1) * options.cpu.limitMilli > limits.cpuMilli) {
+        return Option.some(`its servers could use ${(others.length + 1) * options.cpu.limitMilli} thousandths of a core, the network's ceiling here is ${limits.cpuMilli}`);
+      }
       if (memory > limits.memoryMiB) return Option.some(`its servers would use ${memory} MiB, the network's ceiling here is ${limits.memoryMiB} MiB`);
       const claims = yield* kube.list("PersistentVolumeClaim", namespace);
       const held = Array.getSomes(Array.map(claims.items, (item) => decodeClaim(item)));
@@ -316,12 +350,14 @@ export const make = Effect.fn("KubernetesHost.make")(function* (options: Kuberne
       yield* gone(namespace, object);
       yield* kube.remove("Secret", namespace, object);
       yield* kube.remove("ConfigMap", namespace, object);
-      const instances = yield* kube.list("ConfigMap", namespace, managedSelector);
-      const claims = yield* kube.list("PersistentVolumeClaim", namespace);
-      if (instances.items.length > 0 || claims.items.length > 0) return;
-      yield* Effect.logInfo(`${network} holds nothing here any more: removing the namespace ${namespace}`);
-      yield* unwatch(namespace);
-      yield* kube.remove("Namespace", undefined, namespace);
+      yield* Effect.gen(function* () {
+        const instances = yield* kube.list("ConfigMap", namespace, managedSelector);
+        const claims = yield* kube.list("PersistentVolumeClaim", namespace);
+        if (instances.items.length > 0 || claims.items.length > 0) return;
+        yield* Effect.logInfo(`${network} holds nothing here any more: removing the namespace ${namespace}`);
+        yield* unwatch(namespace);
+        yield* kube.remove("Namespace", undefined, namespace);
+      }).pipe(exclusive(network));
     });
 
   const reconcile = (network: string, instance: Host.Wanted, enroll: Host.Enroll) =>
@@ -331,7 +367,7 @@ export const make = Effect.fn("KubernetesHost.make")(function* (options: Kuberne
       if (instance.desired === "Gone") return yield* remove(network, namespace, object, instance);
       const { spec, generation, name } = instance;
       const input: Objects.InstanceInput = { network, namespace, object, name, generation, spec };
-      yield* ensureNetwork(network, namespace);
+      yield* ensureNetwork(network, namespace).pipe(exclusive(network));
       const current = yield* statefulSetOf(namespace, object);
       const runs = Option.flatMap(current, ({ metadata, spec: set }) => (set?.replicas === 0 ? Option.none() : generationOf(metadata)));
       if (!Array.contains(options.versions[spec.platform], spec.version)) {
@@ -365,17 +401,20 @@ export const make = Effect.fn("KubernetesHost.make")(function* (options: Kuberne
         }
         return yield* report(pod.value);
       }
-      // What the cluster would refuse the pod for, it is refused here, rather than wait as Starting for a pod that never comes.
-      const refused = yield* beyondCeiling(namespace, object, spec);
-      if (Option.isSome(refused)) {
-        yield* Effect.logWarning(`${network}/${name} cannot run here: ${refused.value}`);
-        return yield* observe(network, { name, generation, state: "Failed", reason: "Unschedulable" });
-      }
-      yield* observe(network, { name, generation, state: "Starting" });
-      const claims = yield* ensureVolumes(network, namespace, spec);
-      yield* ensureSecret(input, wanted, enroll);
       const image = yield* options.resolveImage(`${options.images}${spec.platform}:${spec.version}`).pipe(Effect.mapError((error) => fail(`${network}/${name}: ${error.message}`)));
-      yield* kube.apply(objects.statefulSet(input, { replicas: 1, image, claims }));
+      // What the cluster would refuse the pod for, it is refused here, rather than wait as Starting for a pod that never
+      // comes; the check and the start it allows are one step of the network, so two starts never both fit.
+      return yield* Effect.gen(function* () {
+        const refused = yield* beyondCeiling(namespace, object, spec);
+        if (Option.isSome(refused)) {
+          yield* Effect.logWarning(`${network}/${name} cannot run here: ${refused.value}`);
+          return yield* observe(network, { name, generation, state: "Failed", reason: "Unschedulable" });
+        }
+        yield* observe(network, { name, generation, state: "Starting" });
+        const claims = yield* ensureVolumes(network, namespace, spec);
+        yield* ensureSecret(input, wanted, enroll);
+        yield* kube.apply(objects.statefulSet(input, { replicas: 1, image, claims }));
+      }).pipe(exclusive(network));
     }).pipe(
       Effect.mapError((error): Host.HostError => (error._tag === "HostError" ? error : fail(`${network}/${instance.name}: ${error.message}`))),
     );

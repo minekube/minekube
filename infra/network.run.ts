@@ -111,8 +111,8 @@ export default Alchemy.Stack(
       relays: [`https://${host}/`],
       networks: cloudGamesNetworks,
       offlineNetworks: cloudGamesOffline,
-      limits: { memoryMiB: 3072, instances: 2, storageMiB: 10_240 },
-      relayPorts: [443, 80],
+      limits: { instances: 2, memoryMiB: 3072, cpuMilli: 4000, storageMiB: 10_240 },
+      relayPort: 443,
     });
     return { api: api.url, relay: `https://${host}`, image: relay.image, hub: `play.${domain}`, hubImage: hub.image, cloudGames: cloudGames.namespace };
   }),

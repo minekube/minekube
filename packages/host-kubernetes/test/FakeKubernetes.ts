@@ -94,6 +94,8 @@ export interface FakeKubernetes {
   readonly drop: (path: string) => void;
   /** The status a request to a path that starts with the key answers instead, once. */
   readonly failures: Map<string, number>;
+  /** Requests whose method and path (`PUT /apis/…`) start with one of these are never answered, as on a dead connection. */
+  readonly hang: Set<string>;
   /** How long a deleted pod takes to go, in ms. */
   podGrace: number;
 }
@@ -105,6 +107,7 @@ export const fakeKubernetes = Effect.acquireRelease(
     const log: Array<Logged> = [];
     const watchers = new Set<Watcher>();
     const failures = new Map<string, number>();
+    const hang = new Set<string>();
     let version = 1;
     let uids = 0;
     const state = { podGrace: 20 };
@@ -275,14 +278,18 @@ export const fakeKubernetes = Effect.acquireRelease(
     const server = Bun.serve({
       port: 0,
       hostname: "127.0.0.1",
-      fetch: (request) =>
-        request.text().then((raw) => handle(request, raw === "" ? undefined : Option.getOrUndefined(decodeJson(raw)))),
+      fetch: (request) => {
+        const target = `${request.method} ${new URL(request.url).pathname}`;
+        if (Array.some(Array.fromIterable(hang), (prefix) => String.startsWith(prefix)(target))) return Effect.runPromise(Effect.never);
+        return request.text().then((raw) => handle(request, raw === "" ? undefined : Option.getOrUndefined(decodeJson(raw))));
+      },
     });
     const fake: FakeKubernetes = {
       url: `http://127.0.0.1:${server.port}`,
       log,
       objects,
       failures,
+      hang,
       at: (path) => objects.get(path),
       put: (path, object) => void store(path, object, objects.has(path) ? "MODIFIED" : "ADDED"),
       setStatus: (path, status) => {

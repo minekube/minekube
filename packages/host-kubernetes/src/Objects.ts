@@ -60,18 +60,55 @@ export interface Setup {
   readonly acceptEula: boolean;
   /** Networks whose servers do not check players with Mojang: for test networks only. */
   readonly offlineNetworks: ReadonlyArray<string>;
-  /** What one network may hold at most: memory of all its servers, servers, and storage of its volumes. */
-  readonly limits: { readonly memoryMiB: number; readonly instances: number; readonly storageMiB: number };
-  /** The CPU a server gets when its spec names none, and the most it may use, in thousandths of a core. */
+  /** What one network may hold at most in the cluster. */
+  readonly limits: Limits;
+  /**
+   * The CPU a server gets when its spec names none, and the most one server may use, in thousandths of a core: a spec
+   * that asks for more does not run here.
+   */
   readonly cpu: { readonly requestMilli: number; readonly limitMilli: number };
+  /** The PriorityClass of the servers: a low one, so they never keep what the cluster runs besides from a node. */
+  readonly priorityClassName: string;
   /** The StorageClass of the volumes; the cluster's default without one. */
   readonly storageClass?: string;
-  /** Where the instances may connect besides DNS: the internet, without these ranges, and these ports of the nodes. */
-  readonly egress: {
-    readonly except: ReadonlyArray<string>;
-    readonly nodePorts: ReadonlyArray<{ readonly port: number; readonly protocol: "TCP" | "UDP" }>;
-  };
 }
+
+/** A network's ceiling: its servers, their memory and CPU together, and its volumes. */
+export interface Limits {
+  readonly instances: number;
+  readonly memoryMiB: number;
+  readonly cpuMilli: number;
+  readonly storageMiB: number;
+}
+
+/**
+ * A server's scratch space: the node disk its container, its logs, `/tmp` and a `/data` without a volume use. It is
+ * requested at its least and limited to what all of them may hold.
+ */
+export const scratch = { requestMiB: 1024, limitMiB: 6144, tmpMiB: 1024, dataMiB: 4096 } as const;
+
+/** The hard limits of a network's ResourceQuota for `limits`: what a deploy also holds the host to. */
+export const quotaOf = (limits: Limits) => ({
+  pods: `${limits.instances}`,
+  "requests.memory": `${limits.memoryMiB}Mi`,
+  "limits.memory": `${limits.memoryMiB}Mi`,
+  "requests.cpu": `${limits.cpuMilli}m`,
+  "limits.cpu": `${limits.cpuMilli}m`,
+  "requests.ephemeral-storage": `${limits.instances * scratch.limitMiB}Mi`,
+  "limits.ephemeral-storage": `${limits.instances * scratch.limitMiB}Mi`,
+  "requests.storage": `${limits.storageMiB}Mi`,
+});
+
+/** The LimitRange limits of a network: the most one container may have, and what one gets that names none. */
+export const limitsOf = (setup: { readonly limits: Limits; readonly cpu: { readonly limitMilli: number } }) => [
+  {
+    type: "Container",
+    default: { memory: "256Mi", cpu: `${setup.cpu.limitMilli}m`, "ephemeral-storage": `${scratch.limitMiB}Mi` },
+    defaultRequest: { memory: "256Mi", cpu: "50m", "ephemeral-storage": `${scratch.requestMiB}Mi` },
+    max: { memory: `${setup.limits.memoryMiB}Mi`, cpu: `${setup.cpu.limitMilli}m`, "ephemeral-storage": `${scratch.limitMiB}Mi` },
+  },
+  { type: "PersistentVolumeClaim", max: { storage: `${setup.limits.storageMiB}Mi` } },
+];
 
 /** What the host needs to know of an instance to make its objects. */
 export interface InstanceInput {
@@ -98,8 +135,6 @@ export interface SecretContent {
   readonly resourceVersion: string | undefined;
 }
 
-/** Ranges no instance reaches: private, shared, link-local (the clouds' metadata) and loopback addresses. */
-export const privateRanges = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16", "127.0.0.0/8"] as const;
 
 /** The namespace of `network` with `prefix`; a long name is cut and keeps 8 hex of its hash, so two never meet. */
 export const namespaceOf = (options: { readonly prefix: string; readonly network: string; readonly hash: string }) => {
@@ -154,6 +189,16 @@ export const make = (setup: Setup) => {
     },
   });
 
+  /** A network's ceiling in the cluster: its servers, their memory, CPU and scratch space, and its volumes. */
+  const quota = (metadata: Manifest["metadata"]): Manifest => ({ apiVersion: "v1", kind: "ResourceQuota", metadata, spec: { hard: quotaOf(setup.limits) } });
+  /** The most one container may have: a server's memory within the network's, its CPU and scratch space. */
+  const limitRange = (metadata: Manifest["metadata"]): Manifest => ({
+    apiVersion: "v1",
+    kind: "LimitRange",
+    metadata,
+    spec: { limits: limitsOf(setup) },
+  });
+
   /** What gives the host its rights in a network's namespace: the instance role, for its service account. */
   const roleBinding = (network: string, namespace: string): Manifest => ({
     apiVersion: "rbac.authorization.k8s.io/v1",
@@ -163,71 +208,14 @@ export const make = (setup: Setup) => {
     subjects: [{ kind: "ServiceAccount", name: setup.serviceAccount, namespace: setup.hostNamespace }],
   });
 
-  /** The objects of a network: its namespace first, the RoleBinding that gives the host its rights there next. */
+  /**
+   * The objects of a network: its namespace first, the RoleBinding that gives the host its rights there next, then the
+   * network's ceiling: a ResourceQuota and the LimitRange of a server. Its traffic is fenced by the deploy, in a policy
+   * of the whole cluster the host can neither change nor add to.
+   */
   const network = (network: string, namespaceName: string): ReadonlyArray<Manifest> => {
     const metadata = (name: string) => ({ name, namespace: namespaceName, labels: networkLabels(network) });
-    const { limits } = setup;
-    const nodes: ReadonlyArray<Manifest> = setup.egress.nodePorts.length === 0 ? [] : [{
-      apiVersion: "cilium.io/v2",
-      kind: "CiliumNetworkPolicy",
-      metadata: metadata("cloud-games-nodes"),
-      spec: {
-        endpointSelector: {},
-        egress: [{ toEntities: ["host", "remote-node"], toPorts: [{ ports: Array.map(setup.egress.nodePorts, ({ port, protocol }) => ({ port: `${port}`, protocol })) }] }],
-      },
-    }];
-    return [
-      namespace(network, namespaceName),
-      roleBinding(network, namespaceName),
-      {
-        apiVersion: "v1",
-        kind: "ResourceQuota",
-        metadata: metadata("cloud-games"),
-        spec: {
-          hard: {
-            pods: `${limits.instances}`,
-            "requests.memory": `${limits.memoryMiB}Mi`,
-            "limits.memory": `${limits.memoryMiB}Mi`,
-            "requests.storage": `${limits.storageMiB}Mi`,
-          },
-        },
-      },
-      {
-        apiVersion: "v1",
-        kind: "LimitRange",
-        metadata: metadata("cloud-games"),
-        spec: {
-          limits: [
-            {
-              type: "Container",
-              default: { memory: "256Mi", cpu: `${setup.cpu.limitMilli}m` },
-              defaultRequest: { memory: "256Mi", cpu: "50m" },
-              max: { memory: `${limits.memoryMiB}Mi` },
-            },
-            { type: "PersistentVolumeClaim", max: { storage: `${limits.storageMiB}Mi` } },
-          ],
-        },
-      },
-      {
-        apiVersion: "networking.k8s.io/v1",
-        kind: "NetworkPolicy",
-        metadata: metadata("cloud-games"),
-        spec: {
-          podSelector: {},
-          policyTypes: ["Ingress", "Egress"],
-          // No ingress: players reach a server through its connector, which dials out.
-          ingress: [],
-          egress: [
-            {
-              to: [{ namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": "kube-system" } }, podSelector: { matchLabels: { "k8s-app": "kube-dns" } } }],
-              ports: [{ protocol: "UDP", port: 53 }, { protocol: "TCP", port: 53 }],
-            },
-            { to: [{ ipBlock: { cidr: "0.0.0.0/0", except: Array.dedupe([...privateRanges, ...setup.egress.except]) } }] },
-          ],
-        },
-      },
-      ...nodes,
-    ];
+    return [namespace(network, namespaceName), roleBinding(network, namespaceName), quota(metadata("cloud-games")), limitRange(metadata("cloud-games"))];
   };
 
   /** The settings the host decides in `server.properties`; the server adds its defaults for the rest. */
@@ -311,8 +299,9 @@ export const make = (setup: Setup) => {
   const statefulSet = (instance: InstanceInput, options: { readonly replicas: 0 | 1; readonly image: string; readonly claims: Readonly<Record<string, string>> }): Manifest => {
     const { spec } = instance;
     const memory = `${spec.resources.memoryMiB}Mi`;
-    const cpuRequest = spec.resources.cpuMilli ?? setup.cpu.requestMilli;
-    const cpuLimit = Math.max(cpuRequest, setup.cpu.limitMilli);
+    // A spec that asks for more CPU than a server may use does not get here (`beyondCeiling`); clamped all the same.
+    const cpuRequest = Math.min(spec.resources.cpuMilli ?? setup.cpu.requestMilli, setup.cpu.limitMilli);
+    const cpuLimit = setup.cpu.limitMilli;
     const java = Array.join(["-XX:MaxRAMPercentage=75", ...(spec.platform === "paper" && setup.acceptEula ? ["-Dcom.mojang.eula.agree=true"] : [])], " ");
     const under = Array.flatMapNullishOr(Record.toEntries(options.claims), ([path, claim]) => (path === "/data" ? undefined : { path, claim }));
     const data = options.claims["/data"];
@@ -336,6 +325,8 @@ export const make = (setup: Setup) => {
           spec: {
             automountServiceAccountToken: false,
             enableServiceLinks: false,
+            // Low and never preempting: a game waits for room rather than take it from what the cluster runs besides.
+            priorityClassName: setup.priorityClassName,
             // Time to save the world.
             terminationGracePeriodSeconds: 60,
             securityContext: {
@@ -351,7 +342,7 @@ export const make = (setup: Setup) => {
               image: options.image,
               command: ["sh", `${configFolder}/prepare.sh`],
               volumeMounts: [...volumeMounts, { name: "config", mountPath: configFolder, readOnly: true }],
-              resources: { requests: { cpu: "10m", memory: "32Mi" }, limits: { cpu: "200m", memory: "64Mi" } },
+              resources: { requests: { cpu: "10m", memory: "32Mi", "ephemeral-storage": "16Mi" }, limits: { cpu: "200m", memory: "64Mi", "ephemeral-storage": "64Mi" } },
               securityContext: hardened,
             }],
             containers: [{
@@ -359,13 +350,16 @@ export const make = (setup: Setup) => {
               image: options.image,
               env: [{ name: "JAVA_TOOL_OPTIONS", value: java }],
               volumeMounts: [...volumeMounts, { name: "tmp", mountPath: "/tmp" }, { name: "secret", mountPath: secretFolder, readOnly: true }],
-              resources: { requests: { cpu: `${cpuRequest}m`, memory }, limits: { cpu: `${cpuLimit}m`, memory } },
+              resources: {
+                requests: { cpu: `${cpuRequest}m`, memory, "ephemeral-storage": `${scratch.requestMiB}Mi` },
+                limits: { cpu: `${cpuLimit}m`, memory, "ephemeral-storage": `${scratch.limitMiB}Mi` },
+              },
               securityContext: hardened,
             }],
             volumes: [
-              data === undefined ? { name: "data", emptyDir: { sizeLimit: "4Gi" } } : { name: "data", persistentVolumeClaim: { claimName: data } },
+              data === undefined ? { name: "data", emptyDir: { sizeLimit: `${scratch.dataMiB}Mi` } } : { name: "data", persistentVolumeClaim: { claimName: data } },
               ...Array.map(under, ({ claim }) => ({ name: claim, persistentVolumeClaim: { claimName: claim } })),
-              { name: "tmp", emptyDir: { sizeLimit: "1Gi" } },
+              { name: "tmp", emptyDir: { sizeLimit: `${scratch.tmpMiB}Mi` } },
               { name: "config", configMap: { name: instance.object } },
               // Readable by the server's group only.
               { name: "secret", secret: { secretName: instance.object, defaultMode: 0o440 } },

@@ -19,6 +19,8 @@ export const Pod = Schema.Struct({
   metadata: Metadata,
   status: Schema.optionalKey(Schema.Struct({
     phase: Schema.optionalKey(Schema.String),
+    /** Why a pod failed as a whole, such as `Evicted`. */
+    reason: Schema.optionalKey(Schema.String),
     conditions: Schema.optionalKey(Schema.Array(Schema.Struct({
       type: Schema.String,
       status: Schema.String,
@@ -36,6 +38,8 @@ export const unschedulableAfter = 2 * 60_000;
 
 /** Reasons a container waits with that mean its image cannot be had. */
 const imageFailures = ["ImagePullBackOff", "ErrImagePull", "InvalidImageName", "ErrImageNeverPull"];
+/** Reasons a container waits with that mean it cannot be made from what the pod says: it never starts. */
+const createFailures = ["CreateContainerConfigError", "CreateContainerError"];
 
 /** The instance a pod is of: its network, name and generation, from the labels the host gave its StatefulSet. */
 export const instanceOf = (pod: Pod) => {
@@ -52,8 +56,9 @@ const millisOf = (time: string | undefined) =>
 
 /**
  * What a pod says of its instance at `now`: `Starting` while it is scheduled, pulled and started, `Running` once the
- * server's container runs, `Failed` for a crash loop (`CrashLoop`), an image it cannot get (`Unsupported`) or no node
- * for two minutes (`Unschedulable`). Nothing for a pod being deleted: the host observes the instance stopped or gone
+ * server's container runs, `Failed` for a crash loop or a container that cannot be made (`CrashLoop`), an image it
+ * cannot get (`Unsupported`), no node for two minutes or an eviction for want of the node's resources
+ * (`Unschedulable`). Nothing for a pod being deleted: the host observes the instance stopped or gone
  * once its pod is gone.
  */
 export const observationAt = (now: number) => (pod: Pod): Option.Option<{ readonly network: string; readonly observed: Observed }> =>
@@ -63,7 +68,8 @@ export const observationAt = (now: number) => (pod: Pod): Option.Option<{ readon
     const observed = (state: Observed["state"], reason?: FailReason) => Option.some({ network, observed: { name, generation, state, ...(reason === undefined ? {} : { reason }) } });
     const containers = [...(status.initContainerStatuses ?? []), ...(status.containerStatuses ?? [])];
     const waiting = Array.flatMapNullishOr(containers, (container) => container.state?.waiting?.reason);
-    if (Array.contains(waiting, "CrashLoopBackOff")) return observed("Failed", "CrashLoop");
+    if (status.reason === "Evicted") return observed("Failed", "Unschedulable");
+    if (Array.contains(waiting, "CrashLoopBackOff") || Array.some(waiting, (reason) => Array.contains(createFailures, reason))) return observed("Failed", "CrashLoop");
     if (Array.some(waiting, (reason) => Array.contains(imageFailures, reason))) return observed("Failed", "Unsupported");
     const unscheduled = Array.findFirst(status.conditions ?? [], (condition) => condition.type === "PodScheduled" && condition.status === "False" && condition.reason === "Unschedulable");
     if (Option.isSome(unscheduled)) {

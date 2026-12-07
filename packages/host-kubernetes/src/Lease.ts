@@ -51,8 +51,9 @@ export const whileLeading = (options: LeaseOptions) => <A, E, R>(effect: Effect.
     const kube = yield* Kubernetes;
     const duration = Duration.toMillis(Duration.fromInputUnsafe(options.duration ?? "30 seconds"));
     const renewEvery = Duration.fromInputUnsafe(options.renewEvery ?? "5 seconds");
-    // A request that hangs counts as failed well within a duration: the holder stops before another may take over.
-    const within = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.timeoutOption(effect, Duration.millis(duration / 6));
+    // A request that hangs counts as failed well within a duration (under 4 s of the default 30): the holder stops
+    // before another may take over.
+    const within = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.timeoutOption(effect, Duration.millis(duration / 8));
     const retryEvery = Duration.fromInputUnsafe(options.retryEvery ?? "5 seconds");
     const lease = `${options.namespace}/${options.name}`;
 
@@ -147,9 +148,22 @@ export const whileLeading = (options: LeaseOptions) => <A, E, R>(effect: Effect.
     /** Gives the lease up, so the next holder need not wait for it to expire. */
     const release = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
-      yield* kube.replace(manifest(resourceVersion, { holderIdentity: "", leaseDurationSeconds: 1, renewTime: microTime(now) }));
+      yield* within(kube.replace(manifest(resourceVersion, { holderIdentity: "", leaseDurationSeconds: 1, renewTime: microTime(now) })));
       yield* Effect.logInfo(`Gave up the lease ${lease}`);
     }).pipe(Effect.ignore);
 
-    return yield* Effect.raceFirst(effect, Effect.flatMap(renew, () => Effect.never)).pipe(Effect.ensuring(release));
+    /**
+     * Stops what runs under the lease at the latest half a duration after the last renewal, whatever it or the renewal
+     * waits on: a waiting replica takes the lease only once it saw it unchanged for a whole duration.
+     */
+    const watchdog = Effect.gen(function* () {
+      while (true) {
+        const now = yield* Clock.currentTimeMillis;
+        const deadline = renewed + duration / 2;
+        if (now >= deadline) return yield* LeaseLost.make({ lease, reason: `not renewed for ${now - renewed} ms` });
+        yield* Effect.sleep(Duration.millis(deadline - now));
+      }
+    });
+
+    return yield* Effect.raceFirst(effect, Effect.raceFirst(Effect.flatMap(renew, () => Effect.never), watchdog)).pipe(Effect.ensuring(release));
   });
