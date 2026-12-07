@@ -104,6 +104,7 @@ export const RegionProps = Schema.Struct({
   mirror: Schema.optionalKey(Horizontal),
 });
 export const ReplaceProps = Schema.Struct({ mask: Mask });
+export const ZoneProps = Schema.Struct({ from: Vec3, to: Vec3 });
 
 /** Which face of a block a player clicked. */
 export const Face = Schema.Literals(["down", "up", "north", "south", "west", "east"]);
@@ -120,11 +121,17 @@ export type PlayerId = typeof PlayerId.Type;
 export const BlockEvent = Schema.Struct({ player: PlayerId, position: Vec3, face: Face, hand: Schema.Literals(["main", "off"]) });
 export type BlockEvent = typeof BlockEvent.Type;
 
-/** The events every element of this vocabulary takes. */
+/** A player and the block their feet are in: `enter` when they come into a zone, `leave` when they go out. */
+export const ZoneEvent = Schema.Struct({ player: PlayerId, position: Vec3 });
+export type ZoneEvent = typeof ZoneEvent.Type;
+
+/** The events every element of this vocabulary takes; only zones send `enter` and `leave`. */
 export interface Events {
   readonly click: BlockEvent;
   readonly break: BlockEvent;
   readonly step: BlockEvent;
+  readonly enter: ZoneEvent;
+  readonly leave: ZoneEvent;
 }
 
 type Builder = View.ElementBuilder<any, any, any, any>;
@@ -308,6 +315,20 @@ export class Replace<out Msg, out R = never, in out N = unknown> extends Group<M
   }
 }
 
+/**
+ * `zone`: a box of space between two corners (inclusive), turned with its regions, that places no blocks: `enter` and
+ * `leave` when a player's feet come into it or go out. What it holds is placed as if it were not there.
+ */
+export class Zone<out Msg, out R = never, in out N = unknown> extends Group<Msg, R, N, "zone"> {
+  declare readonly "~With"?: Zone<Msg, R | this["~Add"], N>;
+  from(x: number, y: number, z: number): this {
+    return this.prop("from", vec(x, y, z));
+  }
+  to(x: number, y: number, z: number): this {
+    return this.prop("to", vec(x, y, z));
+  }
+}
+
 /** The vocabulary's name, which a host lists to show it. */
 export const name = "world";
 
@@ -328,6 +349,7 @@ export interface Tags<Msg> {
   readonly structure: StructureElement<Msg>;
   readonly region: View.Shorthand<Region<Msg>>;
   readonly replace: View.Shorthand<Replace<Msg>>;
+  readonly zone: View.Shorthand<Zone<Msg>>;
 }
 
 /** The root builders, one per tag, shared by every render. */
@@ -341,6 +363,7 @@ export const tags: Readonly<Record<string, View.ElementBuilder<any, any, any, an
   structure: new StructureElement("structure"),
   region: View.shorthand(new Region("region")),
   replace: View.shorthand(new Replace("replace")),
+  zone: View.shorthand(new Zone("zone")),
 };
 
 /** The type-level vocabulary, mounted on a host that `Host` marks. */

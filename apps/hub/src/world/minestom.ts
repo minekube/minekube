@@ -259,19 +259,34 @@ export const surface = (instance: Instance, options?: Options): Effect.Effect<Wo
         const at = e.getBlockPosition();
         if (inWorld(e.getInstance()) && world.elementAt(at.blockX(), at.blockY(), at.blockZ()) !== undefined) e.setCancelled(true);
       }));
-    /** The block each player last stood on, to send a step only when it changes. */
+    /** The block each player's feet were last in, and the block they last stood on, to send only changes. */
+    const feet = new Map<string, string>();
     const standing = new Map<string, string>();
     yield* Minestom.on("net.minestom.server.event.player.PlayerMoveEvent", (e) =>
       Effect.sync(() => {
-        if (!inWorld(e.getInstance()) || !e.isOnGround()) return;
-        const to = e.getNewPosition();
-        const x = Math.floor(to.x()), y = Math.floor(to.y() - 0.001), z = Math.floor(to.z());
         const who = e.getPlayer();
-        const id = who.getUuid().toString();
+        const id = player(who);
+        if (!inWorld(e.getInstance())) return;
+        const to = e.getNewPosition();
+        const x = Math.floor(to.x()), y = Math.floor(to.y()), z = Math.floor(to.z());
         const here = `${x},${y},${z}`;
-        if (standing.get(id) === here) return;
-        standing.set(id, here);
-        world.fire(x, y, z, "step", event(who, x, y, z, "up", "main"));
+        if (feet.get(id) !== here) {
+          feet.set(id, here);
+          world.move(id, { x, y, z });
+        }
+        if (!e.isOnGround()) return;
+        const below = Math.floor(to.y() - 0.001);
+        const on = `${x},${below},${z}`;
+        if (standing.get(id) === on) return;
+        standing.set(id, on);
+        world.fire(x, below, z, "step", event(who, x, below, z, "up", "main"));
+      }));
+    yield* Minestom.on("net.minestom.server.event.player.PlayerDisconnectEvent", (e) =>
+      Effect.sync(() => {
+        const id = player(e.getPlayer());
+        feet.delete(id);
+        standing.delete(id);
+        world.move(id, undefined);
       }));
     yield* Effect.addFinalizer(() =>
       table.unknown.size === 0 ? Effect.void : Effect.logWarning(`The world names blocks Minestom does not know, placed as air: ${Array.join(Array.fromIterable(table.unknown), ", ")}`));

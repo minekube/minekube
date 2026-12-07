@@ -75,6 +75,11 @@ export interface WorldHost {
    * the nearest one around it. False when none does or its handler sends no message.
    */
   readonly fire: (x: number, y: number, z: number, event: keyof World.Events, payload: World.BlockEvent) => boolean;
+  /**
+   * Where a player's feet are now, in block coordinates: sends `leave` to the zones they went out of and `enter` to
+   * those they came into. `undefined` when they left the world: every zone they were in hears `leave`.
+   */
+  readonly move: (player: World.PlayerId, at: World.Vec3 | undefined) => void;
   /** What the last commits cost, for measurements. */
   readonly stats: () => Stats;
 }
@@ -93,6 +98,7 @@ export interface Stats {
 const shapeTags: ReadonlySet<string | undefined> = new Set(World.shapes);
 const isShape = (node: Node): boolean => shapeTags.has(node.tag);
 const isRegionProps = Schema.is(World.RegionProps);
+const isZoneProps = Schema.is(World.ZoneProps);
 const isMask = Schema.is(World.Mask);
 
 /** A mask as a test of the state below a cell, its answers remembered per state. */
@@ -132,6 +138,9 @@ export const make = (apply: (changes: ReadonlyArray<SectionChange>) => void, opt
   const owners = new Map<number, Int32Array>();
   const byId = new Map<number, Node>();
   const clock = options?.clock ?? (() => performance.now());
+  /** Every zone made, and per player the zones they are in. */
+  const zones = new Set<Node>();
+  const inside = new Map<string, Set<Node>>();
   let lastStats: Stats = { rasterized: 0, composed: 0, sections: 0, blocks: 0, millis: 0 };
 
   const eachShape = (at: Node, f: (shape: Node) => void) => {
@@ -140,7 +149,11 @@ export const make = (apply: (changes: ReadonlyArray<SectionChange>) => void, opt
   };
 
   const host: Renderer.Host<Node> = {
-    createElement: (tag, props) => node({ tag, props: { ...props } }),
+    createElement: (tag, props) => {
+      const made = node({ tag, props: { ...props } });
+      if (tag === "zone") zones.add(made);
+      return made;
+    },
     createText: (text) => node({ text, props: {} }),
     setText: (at, text) => {
       at.text = text;
@@ -304,8 +317,39 @@ export const make = (apply: (changes: ReadonlyArray<SectionChange>) => void, opt
       }
       return false;
     },
+    move: (player, at) => {
+      const before = inside.get(player) ?? new Set<Node>();
+      const now = new Set<Node>();
+      if (at !== undefined) {
+        for (const zone of zones) {
+          if (!connected(zone, container)) {
+            if (zone.parent === undefined) zones.delete(zone);
+            continue;
+          }
+          if (contains(zone, at)) now.add(zone);
+        }
+      }
+      const send = (zone: Node, event: "enter" | "leave") => {
+        const handler = zone.events?.handlers[event];
+        if (zone.events !== undefined && handler !== undefined) zone.events.dispatch(event, handler, { player, position: at ?? { x: 0, y: 0, z: 0 } });
+      };
+      for (const zone of before) if (!now.has(zone)) send(zone, "leave");
+      for (const zone of now) if (!before.has(zone)) send(zone, "enter");
+      if (now.size === 0) inside.delete(player);
+      else inside.set(player, now);
+    },
     stats: () => lastStats,
   };
+};
+
+/** Whether the block `at` is in `zone`, its corners moved and turned by the regions around it. */
+const contains = (zone: Node, at: World.Vec3): boolean => {
+  const props = zone.props;
+  if (!isZoneProps(props)) return false;
+  const transform = transformOf(zone);
+  const [ax, ay, az] = Raster.apply(transform, props.from.x, props.from.y, props.from.z);
+  const [bx, by, bz] = Raster.apply(transform, props.to.x, props.to.y, props.to.z);
+  return at.x >= Math.min(ax, bx) && at.x <= Math.max(ax, bx) && at.y >= Math.min(ay, by) && at.y <= Math.max(ay, by) && at.z >= Math.min(az, bz) && at.z <= Math.max(az, bz);
 };
 
 const connected = (at: Node, container: Node): boolean => {

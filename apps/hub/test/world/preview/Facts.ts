@@ -154,7 +154,9 @@ export const load = Effect.fn("Facts.load")(function* (jar: string) {
     if (definition !== undefined) {
       for (const [key, values] of propertyValues(definition)) {
         if (properties[key] !== undefined) continue;
-        properties[key] = Option.getOrUndefined(Array.findFirst(usual, (value) => Array.contains(values, value))) ?? values[0] ?? "";
+        // A multipart file names only the values that add a part: a fence's sides say "true", a wall's "low|tall".
+        const known = definition.multipart === undefined ? values : [...values, "false", "none"];
+        properties[key] = Option.getOrUndefined(Array.findFirst(usual, (value) => Array.contains(known, value))) ?? values[0] ?? "";
       }
     }
     const listed = Array.map(Record.toEntries(properties), ([key, value]) => `${key}=${value}`);
