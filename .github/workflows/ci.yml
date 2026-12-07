@@ -311,6 +311,26 @@ jobs:
             echo "publish=$(jq -nc --argjson paper "$paper" --argjson minestom "$minestom" '[if $paper != [] then "paper" else empty end, if $minestom != [] then "minestom" else empty end]')"
           } >> "$GITHUB_OUTPUT"
           echo "To build: paper $paper, minestom $minestom"
+      # The libraries of each Minestom release to build (Gradle's `serverLibraries`), resolved once, here, where Gradle
+      # just built this runtime: every `minestom-image` job resolving them itself asked Maven Central for the same jars
+      # in the same second as the others, without the dependency cache (evicted between the rare runs that build
+      # images), and got 429s. They are plain jars, the same on every platform.
+      - name: The libraries of each Minestom release to build
+        if: github.event_name == 'push' && steps.images.outputs.minestom != '[]'
+        working-directory: apps/minestom-runtime
+        env:
+          MINESTOM: ${{ steps.images.outputs.minestom }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/minestom-libraries"
+          jq -r '.[].version' <<<"$MINESTOM" | while read -r version; do
+            ./gradlew -q serverLibraries -PminestomVersion="$version"
+            cp -R build/minestom "$RUNNER_TEMP/minestom-libraries/$version"
+          done
+      - if: github.event_name == 'push' && steps.images.outputs.minestom != '[]'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: minestom-libraries
+          path: ${{ runner.temp }}/minestom-libraries
 
   # Paper with the Minekube runtime as container images, ghcr.io/minekube/minekube-paper:<version>
   # (apps/paper-runtime/Dockerfile): one per Paper version of apps/paper-runtime/versions.json whose inputs changed,
@@ -325,6 +345,9 @@ jobs:
       contents: read
       packages: write
     strategy:
+      # A failed leg leaves the others to finish, so rerunning the failed jobs reruns that one alone; image-publish
+      # waits for every leg either way.
+      fail-fast: false
       matrix:
         paper: ${{ fromJSON(needs.distribution.outputs.paper) }}
         host:
@@ -381,8 +404,9 @@ jobs:
 
   # Minestom with the Minekube runtime as container images, ghcr.io/minekube/minekube-minestom:<version>
   # (apps/minestom-runtime/Dockerfile): one per Minestom release of apps/minestom-runtime/versions.json, with the
-  # libraries it loads (Gradle's `serverLibraries` for that release), this distribution's runtime jar and the GraalVM
-  # its manifest pins, as `paper-image` does: only the releases whose inputs changed.
+  # libraries it loads (Gradle's `serverLibraries` for that release, which the distribution job resolved), this
+  # distribution's runtime jar and the GraalVM its manifest pins, as `paper-image` does: only the releases whose inputs
+  # changed.
   minestom-image:
     # A skipped natives build (natives restored from the cache) would skip this job through the implicit success();
     # the distribution's own result decides.
@@ -392,6 +416,9 @@ jobs:
       contents: read
       packages: write
     strategy:
+      # A failed leg leaves the others to finish, so rerunning the failed jobs reruns that one alone; image-publish
+      # waits for every leg either way.
+      fail-fast: false
       matrix:
         minestom: ${{ fromJSON(needs.distribution.outputs.minestom) }}
         host:
@@ -404,23 +431,20 @@ jobs:
         with:
           name: distribution
           path: ${{ runner.temp }}/dist
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          distribution: graalvm
-          java-version: "25"
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+          name: minestom-libraries
+          path: ${{ runner.temp }}/minestom-libraries
       - id: context
-        name: The runtime jar, and the Minestom release with its libraries from Maven Central
+        name: The runtime jar, and the Minestom release with its libraries
         env:
           MINESTOM: ${{ matrix.minestom.version }}
         run: |
           mkdir -p "$RUNNER_TEMP/image"
-          ./gradlew -q serverLibraries -PminestomVersion="$MINESTOM"
-          cp -R build/minestom "$RUNNER_TEMP/image/minestom"
+          cp -R "$RUNNER_TEMP/minestom-libraries/$MINESTOM" "$RUNNER_TEMP/image/minestom"
           cd "$RUNNER_TEMP/dist"/*/
           cp minekube-minestom-runtime.jar "$RUNNER_TEMP/image/"
           echo "graalvm=$(jq -r .versions.graalvm manifest.json)" >> "$GITHUB_OUTPUT"
-        working-directory: apps/minestom-runtime
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
