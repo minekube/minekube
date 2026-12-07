@@ -1,0 +1,49 @@
+# The k0s config of the minekube-prod cluster's nodes, /etc/k0s/k0s.yaml on each controller (see infra/AGENTS.md).
+apiVersion: k0s.k0sproject.io/v1beta1
+kind: ClusterConfig
+spec:
+  api:
+    sans:
+    - 94.130.229.34
+    extraArgs:
+      audit-policy-file: /etc/k0s/audit-policy.yaml
+      audit-log-path: /var/log/k0s/audit/audit.log
+      audit-log-maxage: "30"
+      audit-log-maxbackup: "10"
+      audit-log-maxsize: "100"
+      audit-log-mode: blocking
+      audit-log-truncate-enabled: "true"
+  network:
+    kubeProxy:
+      disabled: true
+    provider: custom
+  # The kubelet of every worker, each joined with the default profile:
+  # - What pods may not take of a node's memory: for the system (journald, sshd, the guest agent) and for Kubernetes
+  #   itself (on a controller the API server, etcd and the controllers, besides the kubelet, containerd and its shims),
+  #   2 to 3 GiB of working set on the staging node in December 2026, the API server near 2 GiB of it; plus the hard
+  #   eviction threshold. Only the pods' cgroup is held to it (enforceNodeAllocatable), never the system.
+  # - Eviction before the kernel's OOM killer, as the pods' limits add up to far more than the node has: soft below
+  #   1 GiB free for a minute, with a minute for a pod to stop (a server saves its world), hard below 512 MiB. The
+  #   other hard thresholds are the kubelet's defaults, which a partial evictionHard would otherwise drop.
+  # - How many threads one pod may run on the node, its sandbox's included.
+  workerProfiles:
+  - name: default
+    values:
+      systemReserved:
+        memory: 512Mi
+      kubeReserved:
+        memory: 2Gi
+      enforceNodeAllocatable:
+      - pods
+      evictionHard:
+        memory.available: 512Mi
+        nodefs.available: 10%
+        nodefs.inodesFree: 5%
+        imagefs.available: 15%
+        imagefs.inodesFree: 5%
+      evictionSoft:
+        memory.available: 1Gi
+      evictionSoftGracePeriod:
+        memory.available: 1m
+      evictionMaxPodGracePeriod: 60
+      podPidsLimit: 4096

@@ -24,6 +24,8 @@
     "destroy": "alchemy destroy --stage prod",
     "network:plan": "alchemy plan network.run.ts --stage prod",
     "network:deploy": "alchemy deploy network.run.ts --stage prod",
+    "cluster:plan": "alchemy plan cluster.run.ts --stage prod",
+    "cluster:deploy": "alchemy deploy cluster.run.ts --stage prod",
     "staging:plan": "alchemy plan network.run.ts --stage staging",
     "staging:deploy": "alchemy deploy network.run.ts --stage staging",
     "website:staging:plan": "WEBSITE_STAGE=staging bun run --cwd ../apps/website build && alchemy plan website.run.ts --stage staging",
