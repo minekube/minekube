@@ -22,7 +22,7 @@ import { issuerOf } from "@minekube/network/Registry";
 import { Config, Effect, Fiber, Option, Schema } from "effect";
 import { dual } from "effect/Function";
 import type { Plugin } from "vite";
-import { decodeConfig, type Options, apiOf } from "./Config.ts";
+import { apiOf, builtForApi, decodeConfig, devInstances, type Options } from "./Config.ts";
 import { type Api, buildApp, buildConfig, develop, entries, fork, modeOf, pluginName, projectRoot, run } from "./core.ts";
 import { devServers } from "./Install.ts";
 
@@ -68,7 +68,8 @@ export interface IssuerOptions {
 
 /**
  * The issuer of `network`'s instance tokens at the Minekube API the project uses: MINEKUBE_API, else `api` in
- * `options`, else, in development only, the local one, as `mk deploy` picks it. A backend of the project trusts it to
+ * `options`, else the one this package was released for, as `mk deploy` picks it (and hands it on as MINEKUBE_API);
+ * in development, without MINEKUBE_API, the one the dev servers join (`dev.join`'s, else the local one). A backend of the project trusts it to
  * know which server calls (`Instance.token` in a bundle), such as a Worker in the same `vite.config.ts`:
  *
  * ```ts
@@ -77,8 +78,8 @@ export interface IssuerOptions {
  * }));
  * ```
  *
- * Throws outside development when no API is set, as a backend built to trust the local one would refuse every
- * server, and for an API over plain HTTP not on this machine, whose keys anyone on the way could swap. The issuer
+ * Throws outside development when no API is set and this package names none it was released for (a checkout), as
+ * a backend built to trust the local one would refuse every server, and for an API over plain HTTP not on this machine, whose keys anyone on the way could swap. The issuer
  * is the API's origin and `/n/<network>`: an API served under a path prefix, or reached as `localhost` here
  * and `127.0.0.1` there, is another issuer.
  */
@@ -89,10 +90,11 @@ export const issuer: {
   Effect.runSync(Effect.gen(function* () {
     const config = yield* decodeConfig(options);
     const override = yield* Config.option(Config.String("MINEKUBE_API"));
-    if (Option.isNone(override) && config.api === undefined && mode !== "development") {
+    if (Option.isNone(override) && config.api === undefined && Option.isNone(builtForApi) && mode !== "development") {
       return yield* NoIssuer.make({ reason: `no Minekube API for ${mode}; set api in the options or MINEKUBE_API, as for mk deploy` });
     }
-    const at = yield* apiOf(config, override);
+    // In development, the API the dev servers get their tokens from, as mk dev ensures them.
+    const at = mode === "development" && Option.isNone(override) ? (yield* devInstances(config)).api : yield* apiOf(config, override);
     const parsed = URL.parse(at);
     if (parsed === null) return yield* NoIssuer.make({ reason: `MINEKUBE_API=${at} names an API only mk knows; give its URL` });
     const api = parsed;

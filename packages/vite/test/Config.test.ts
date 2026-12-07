@@ -144,13 +144,16 @@ describe("the configuration", () => {
     expect(issuer({ bundles: { arena }, paper, api: "https://api.example.com/some/path" }, { network: "play", mode: "production" })).toBe("https://api.example.com/n/play");
     expect(issuer({ network: "play", mode: "production" })({ bundles: { arena }, paper, api: "http://localhost:4790" })).toBe("http://localhost:4790/n/play");
     expect(issuer({ bundles: { arena }, paper, api: "http://127.0.0.1:4790" }, { network: "play", mode: "staging" })).toBe("http://127.0.0.1:4790/n/play");
+    // In development, the API the dev servers join, as mk dev ensures them: the local one without dev.join.
+    expect(issuer({ bundles: { arena }, paper, api: "https://api.example.com" }, { network: "play", mode: "development" })).toBe(`${local}/n/play`);
+    expect(issuer({ bundles: { arena }, paper, api: "https://api.example.com", dev: { join: "play" } }, { network: "play", mode: "development" })).toBe("https://api.example.com/n/play");
   });
 
   it("names no issuer it would only guess: the local API outside development, or one over plain HTTP elsewhere", () => {
     // A Worker built for production that trusted the local API would refuse every server; one that trusted an
     // API over plain HTTP would take keys anyone on the way could swap.
     expect(() => issuer({ bundles: { arena }, paper }, { network: "play", mode: "production" })).toThrow("no Minekube API for production");
-    expect(() => issuer({ bundles: { arena }, paper, api: "http://api.example.com" }, { network: "play", mode: "development" })).toThrow("over https");
+    expect(() => issuer({ bundles: { arena }, paper, api: "http://api.example.com", dev: { join: "play" } }, { network: "play", mode: "development" })).toThrow("over https");
   });
 
   it("names each bundle's Vite environment apart from Vite's own and other plugins'", () => {

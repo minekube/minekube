@@ -10,6 +10,7 @@ import { BundleName, GrantableLabels, NetworkName, PlatformVersion } from "@mine
 import { Array, Config as EffectConfig, Effect, Option, Record, Schema, SchemaIssue, String } from "effect";
 import { dual } from "effect/Function";
 import { DevSlotNumber, devNetworkName, localApi } from "./DevSlot.ts";
+import packageJson from "../package.json" with { type: "json" };
 
 /**
  * Which runtime runs a bundle: `paper` (a game on a Paper server), `minestom` (a game on a Minestom server),
@@ -254,7 +255,7 @@ export const Config = Schema.Struct({
   velocity: Schema.optionalKey(PlatformRelease),
   /**
    * The Minekube API `mk deploy` and `dev.join` go to, by its URL, or `local` for the one `mk api` runs. Without it,
-   * the API the CLI was built for (`mk init` writes it only when another is chosen). MINEKUBE_API and `--api` override it.
+   * the API this release was made for, the same for `mk` and the plugin (`mk init` writes it only when another is chosen). MINEKUBE_API and `--api` override it.
    */
   api: Schema.optionalKey(ApiUrl),
   dev: Schema.optionalKey(Dev),
@@ -335,17 +336,32 @@ export const supportedForDeploy = (config: Config) => refusePlanned("deploy", [[
 /** Refuses what the configuration has that is planned for developing: the dev instance's name. */
 export const supportedForDev = (config: Config) => refusePlanned("develop", [["dev.name", config.dev?.name === undefined ? 0 : 1]]);
 
+const Released = Schema.Struct({ minekube: Schema.optional(Schema.Struct({ api: Schema.optional(Schema.String) })) });
+
 /**
- * The Minekube API the project deploys to: `override` (`--api` or MINEKUBE_API), its own, or the one on this
- * machine (`mk api`, in the dev slot MINEKUBE_DEV_SLOT names): local is the default, Minekube's API or one of your
- * own is opt-in by URL.
+ * The API a release was made for, from `minekube.api` in a package.json: a release of Minekube writes it into this
+ * package's, from the API its CLI's manifest names, so the plugin and `mk` default to the same one.
+ */
+export const releasedApi = (manifest: unknown): Option.Option<string> =>
+  Option.flatMapNullishOr(Schema.decodeUnknownOption(Released)(manifest), (released) => released.minekube?.api);
+
+/** The API this package was released for; none in a checkout. */
+export const builtForApi = releasedApi(packageJson);
+
+/** The Minekube API of a project that names none: the one this package was released for, else the one on this machine. */
+export const defaultApi: Effect.Effect<string, EffectConfig.ConfigError> = Option.match(builtForApi, { onNone: () => localApi, onSome: Effect.succeed });
+
+/**
+ * The Minekube API the project deploys to: `override` (`--api` or MINEKUBE_API), its own, else the one this package
+ * was released for (`defaultApi`); `local` is the one on this machine (`mk api`, in the dev slot MINEKUBE_DEV_SLOT
+ * names).
  */
 export const apiOf: {
   (override: Option.Option<string>): (config: Config) => Effect.Effect<string, EffectConfig.ConfigError>;
   (config: Config, override: Option.Option<string>): Effect.Effect<string, EffectConfig.ConfigError>;
 } = dual(2, (config: Config, override: Option.Option<string>) =>
   Option.match(Option.orElse(override, () => Option.fromUndefinedOr(config.api)), {
-    onNone: () => localApi,
+    onNone: () => defaultApi,
     onSome: (api) => (api === "local" ? localApi : Effect.succeed(api)),
   }));
 
@@ -400,7 +416,7 @@ export const fixedInstances = (config: Config): ReadonlyArray<{ readonly name: s
 
 /**
  * Where `mk dev` ensures the fixed instances: in the network `dev.join` names, at the API `mk server` joins it at
- * (MINEKUBE_API, else the project's; `mk` then falls back to the API it was built for, Vite alone to the local one); without it, in the dev network on this machine
+ * (MINEKUBE_API, else the project's, else the one this release was made for); without it, in the dev network on this machine
  * (`mk server --network`), at the local API. Local works as remote: the same instances, the same API.
  */
 export const devInstances = (config: Config): Effect.Effect<{ readonly api: string; readonly network: string }, EffectConfig.ConfigError> => {

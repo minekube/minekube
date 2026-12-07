@@ -16,6 +16,7 @@ import { ApiBundleJson, buildApiBundle, workerdDownloads } from "./api-bundle.ts
 import { buildRuntime, checkoutVersions, Manifest, platform, runtimes, sdkPackages } from "./installation.ts";
 import { buildRelay, relayFile } from "./relay.ts";
 import { apiUrl } from "./apis.ts";
+import { stampApi } from "./stamp.ts";
 
 class ReleaseFailed extends Schema.TaggedError<ReleaseFailed, { readonly brand: unique symbol }>()("ReleaseFailed", { message: Schema.String }) {}
 
@@ -97,11 +98,21 @@ const release = Command.make("release", {
       yield* add(runtimes[runtime].jar);
     }
     const typegen = yield* buildRuntime(root, "typegen");
+    // The API this build is made for, kept as mk keeps an API's URL: the CLI's default (the manifest's api) and the
+    // Vite plugin's (minekube.api in @minekube/vite), one value for both.
+    const builtFor = yield* Option.match(defaultApi, {
+      onNone: () => Effect.succeed(Option.none<string>()),
+      onSome: (text) => Option.match(apiUrl(text), {
+        onNone: () => Effect.fail(ReleaseFailed.make({ message: `--api ${text}: give an http(s) URL` })),
+        onSome: Effect.succeedSome,
+      }),
+    });
     for (const sdk of sdkPackages) {
       const exitCode = yield* spawner.exitCode(ChildProcess.make(process.execPath, ["pm", "pack", "--quiet", "--ignore-scripts", "--filename", path.join(directory, sdk.tarball)], {
         cwd: path.join(root, sdk.directory), stdin: "ignore", stdout: "ignore", stderr: "inherit",
       }));
       if (exitCode !== 0) return yield* ReleaseFailed.make({ message: `Packing ${sdk.name} failed` });
+      if (sdk.name === "@minekube/vite" && Option.isSome(builtFor)) yield* stampApi({ tarball: path.join(directory, sdk.tarball), api: builtFor.value });
       yield* add(sdk.tarball);
     }
 
@@ -142,13 +153,6 @@ const release = Command.make("release", {
         ? Effect.fail(ReleaseFailed.make({ message: `--named-api ${pair}: write it as name=url, with an http(s) URL and a name other than local` }))
         : Effect.succeed([String.toLowerCase(name.value), url.value] as const);
     }, { concurrency: 1 });
-    const builtFor = yield* Option.match(defaultApi, {
-      onNone: () => Effect.succeed(Option.none<string>()),
-      onSome: (text) => Option.match(apiUrl(text), {
-        onNone: () => Effect.fail(ReleaseFailed.make({ message: `--api ${text}: give an http(s) URL` })),
-        onSome: Effect.succeedSome,
-      }),
-    });
     const encodedManifest = yield* Schema.encodeEffect(ManifestJson)({
       build,
       version,
