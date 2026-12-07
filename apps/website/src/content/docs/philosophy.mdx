@@ -16,7 +16,7 @@ You need to bring nothing, and you can bring everything. The platform as we run 
 
 | Layer | From Minekube | Your own |
 | --- | --- | --- |
-| **Players and discovery** | The Minekube network, with the hub and login, in preview; friends are planned | Your own [network](/networks/concepts/network) with its own entry |
+| **Players and discovery** | The [shared layer](#the-shared-layer-above-networks) above all networks: the hub and login, in preview; friends, parties and discovery are planned | Your own [network](/networks/concepts/network) with its own entry |
 | **Servers** | [Minekube Cloud](/cloud/), on Akua and our hardware | Your servers, at home, at a host or in your own cluster, also [with Akua](/cloud/clusters/kubernetes) |
 | **Game and proxy code** | Ready bundles and [examples](/games/examples/) | Your own bundles, written with the [SDKs](/games/reference/sdk) |
 | **Backends** | Our services for friends, parties and matchmaking (planned) | Your own Workers project in your own Cloudflare account (planned, see [below](#your-backend-is-yours)) |
@@ -25,7 +25,18 @@ You need to bring nothing, and you can bring everything. The platform as we run 
 
 The layers are independent. A network with its own servers and its own backend can still use our relays and our hub.
 
-We hope most people join in rather than run the stack themselves, so that the Minekube network becomes the largest network, with the most players. Every network that joins brings players to all the others. Running everything yourself is a real option, not a promise on paper, and that is what makes joining easy: nobody is locked in.
+We hope most people join in rather than run the stack themselves, so that the shared layer above networks reaches the most players. Every network that takes part brings players to all the others. Running everything yourself is a real option, not a promise on paper, and that is what makes joining easy: nobody is locked in.
+
+## The shared layer above networks
+
+Above all networks sits a layer they share: one identity for players across networks, friends and parties that travel with them, discovery and the hub. The hub and login exist today; friends, parties and discovery are planned. We do not call this layer a network, because a network in Minekube is one name, one boundary and one group of servers. It is a commons: every network that takes part makes it bigger for all the others.
+
+- **A deliberate choice.** A network takes part only after its owner chose to, and can leave at any time without a penalty.
+- **No player leaves a network without the network's code.** Friends, parties and following a friend are components the network builds into its own lobby and adapts. Whether and how it sends players to other networks is its own decision.
+- **It works both ways, and it shows.** A network that takes part also gets players through discovery and friends, and its owner sees how many came and went that way.
+- **No ads, and no sale of data.** Only what a network's owner releases leaves the network.
+- **Open and replaceable.** The layer is built as bundles and Workers on the public SDKs, like the hub. A network that does not take part can run the same software for itself.
+- **We earn from Minekube Cloud, not from other networks' players.** The shared layer is there to make every network bigger, never to grow Minekube at a network's cost.
 
 ## Primitives, not policy
 
