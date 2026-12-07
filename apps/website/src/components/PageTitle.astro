@@ -4,6 +4,8 @@ import {icon} from '../icons'
 import {isLlmsPage, mdPath} from '../plugins/llms'
 import {getCollection} from 'astro:content'
 import ConnectorDownload from './ConnectorDownload.astro'
+import {productOf} from '../directory'
+import {Option} from 'effect'
 
 const PAGE_TITLE_ID = '_top'
 
@@ -57,6 +59,9 @@ if (overview) {
     .slice(0, 3)
     .map((e) => ({title: e.data.title, text: e.data.description ?? '', link: `/${e.id}`, date: e.data.date!.toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC'})}))
 }
+// A page of a product in preview (its entry in src/content/directory) says so next to its title, so its prose needs no
+// note of its own.
+const status = data.titleBadge === undefined ? Option.getOrUndefined(Option.flatMap(productOf(`/${id}`), (p) => Option.fromUndefinedOr(p.entry.status))) : undefined
 // The VitePress H1 carried its own anchor (title + badge text); keep it resolvable.
 const legacyId = vitepressSlug([data.title, data.titleBadge?.text].filter(Boolean).join(' '))
 const fmt = (d: Date) => d.toLocaleDateString('en-US', {year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC'})
@@ -136,6 +141,7 @@ const fmt = (d: Date) => d.toLocaleDateString('en-US', {year: 'numeric', month: 
     <h1 id={PAGE_TITLE_ID}>
       {data.title}
       {data.titleBadge && <span class={`mk-badge mk-badge-${data.titleBadge.type}`}>{data.titleBadge.text}</span>}
+      {status && <span class="mk-badge mk-badge-note" title="Built and running on staging; it may still change">{status}</span>}
     </h1>
     {md && (
       <div class="mk-page-meta">

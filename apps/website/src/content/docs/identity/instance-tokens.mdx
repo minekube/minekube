@@ -4,10 +4,6 @@ type: how-to
 description: "Let a Worker or any backend of yours know which server of which network calls it: a bundle asks for a short-lived token signed with its server's instance key, and the backend verifies it against the network's public keys with any JWT library. No secret in the bundle."
 ---
 
-:::note[Preview: Connect in the Minekube plugin]
-This page describes networks in the Minekube plugin, the next generation of Connect. Today's Connect plugin and its `<endpoint>.play.minekube.net` addresses are described in the [Connect docs](/connect/overview) and keep working. [Networks in the Minekube plugin](/networks/) compares the two.
-:::
-
 Code outside your servers, such as friends, parties, matchmaking or a shop, runs best as your own backend, for example a [Cloudflare Worker](https://developers.cloudflare.com/workers/) with Durable Objects. When a server calls it, the backend has to know who calls. Every server in a network has an [instance key](/identity/instances#the-key-is-the-identity), and every network is an [OpenID Connect issuer](/relays/connectivity#every-network-is-an-openid-connect-issuer) that publishes the keys of its members. So a bundle can show a token signed with its server's key, and your backend checks it with any JWT library:
 
 - **No secret in the bundle.** The key stays in the connector, in the server's process; the bundle only gets a token that expires in 5 minutes.

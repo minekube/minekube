@@ -4,10 +4,6 @@ type: concept
 description: "The connector is the part of the Minekube plugin that makes a server or proxy reachable without an open port: a Rust library in the server's own process that keeps one connection to its home relay, accepts only its network's streams and installs the bundles its network deploys."
 ---
 
-:::note[Preview: Connect in the Minekube plugin]
-This page describes networks in the Minekube plugin, the next generation of Connect. Today's Connect plugin and its `<endpoint>.play.minekube.net` addresses are described in the [Connect docs](/connect/overview) and keep working. [Networks in the Minekube plugin](/networks/) compares the two.
-:::
-
 The connector is the part of the Minekube plugin that connects a Paper server or Velocity proxy to its [network](/networks/concepts/network). It is a Rust library, loaded into the server's own Java process, and it turns on when the plugin's folder holds a `connector.json`. Every [instance](/identity/instances) is a platform with a connector.
 
 ## What it does

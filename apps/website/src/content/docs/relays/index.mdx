@@ -4,10 +4,6 @@ type: concept
 description: "A relay is the server players connect to: it reads the address a player typed, picks an entry instance of that network and copies bytes both ways, understanding nothing else, so every network shares a few relay addresses and needs no open port."
 ---
 
-:::note[Preview: Connect in the Minekube plugin]
-This page describes networks in the Minekube plugin, the next generation of Connect. Today's Connect plugin and its `<endpoint>.play.minekube.net` addresses are described in the [Connect docs](/connect/overview) and keep working. [Networks in the Minekube plugin](/networks/) compares the two.
-:::
-
 A relay is the server a player's Minecraft client actually connects to. It reads the address the player typed, finds an entry instance of that [network](/networks/concepts/network), opens a stream to its [connector](/networks/concepts/connector) and copies bytes in both directions. It is a small Rust program that Minekube runs, and that you can [run yourself](/relays/self-host).
 
 ## What it does
