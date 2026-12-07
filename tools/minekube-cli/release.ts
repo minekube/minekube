@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
  * Builds the Minekube distribution from this checkout into `<out>/<build>/`: the CLI (`mk`, its code bundled
- * into one file next to its template, with Effect's packages as its only npm dependencies), the SDK packages a project depends on, the runtime jars,
+ * into one file next to its template, with Effect's and OpenTUI's packages as its only npm dependencies), the SDK packages a project depends on, the runtime jars,
  * the local API's bundle (`minekube-api.json`), the relay for each platform, `manifest.json` with the versions and
  * SHA-256 of everything the CLI downloads, and `SHA256SUMS` of every file. The CLI carries the same manifest, so a CLI and
  * the runtimes it downloads always come from one build. `bun run dist`; CI runs it on every push to `main`.
@@ -43,8 +43,11 @@ const graalvmDownloads = Effect.fn("graalvmDownloads")(function* (version: strin
   return downloads;
 });
 
-/** What the CLI bundle leaves to npm. */
-const external = ["effect", "@effect/*"] as const;
+/**
+ * What the CLI bundle leaves to npm: Effect's packages, and OpenTUI's, whose native library comes as one package per
+ * platform that npm picks.
+ */
+const external = ["effect", "@effect/*", "@opentui/*"] as const;
 
 const PackageJson = Schema.fromJsonString(Schema.Struct({
   version: Schema.String,
@@ -144,7 +147,8 @@ const release = Command.make("release", {
     );
     const { workspaces } = yield* fs.readFileString(path.join(root, "package.json")).pipe(Effect.flatMap(Schema.decodeUnknownEffect(RootPackageJson)));
     // Effect's packages stay npm dependencies: one copy of `effect` for all of them, and the devtools read their
-    // page from their own package. Everything else, the Minekube packages too, is bundled.
+    // page from their own package. OpenTUI's too: its native library is a package per platform. Everything else, the
+    // Minekube packages too, is bundled.
     const effectPackages = Array.filter(Record.toEntries(dependencies), ([name]) => Array.some(external, (pattern) => new Bun.Glob(pattern).match(name)));
     const npm = Record.fromEntries(Array.map(effectPackages, ([name, specifier]) => [name, specifier === "catalog:" ? workspaces.catalog[name] : specifier] as const));
     const graalvm = yield* graalvmDownloads(versions.graalvm);
@@ -173,11 +177,15 @@ const release = Command.make("release", {
 
     // The CLI: one bundled file, its template and the manifest, packed as `bun add -g` installs it.
     const stage = yield* fs.makeTempDirectoryScoped({ prefix: "minekube-cli-" });
-    const bundled = yield* Effect.promise(() => Bun.build({ entrypoints: [path.join(import.meta.dirname, "cli.ts")], target: "bun", external: [...external], throw: false }));
-    const [bundle] = bundled.outputs;
-    if (!bundled.success || bundle === undefined) return yield* ReleaseFailed.make({ message: Array.join(Array.map(bundled.logs, globalThis.String), "\n") });
-    const cli = yield* Effect.promise(() => bundle.text());
-    yield* fs.writeFileString(path.join(stage, "cli.js"), cli, { mode: 0o755 });
+    // Split, so what `mk` loads only on demand (the full-screen view of `mk dev`, and OpenTUI with it) is a chunk of its
+    // own that no other command loads.
+    const bundled = yield* Effect.promise(() => Bun.build({ entrypoints: [path.join(import.meta.dirname, "cli.ts")], target: "bun", external: [...external], splitting: true, throw: false }));
+    if (!bundled.success || !Array.some(bundled.outputs, (output) => output.kind === "entry-point")) {
+      return yield* ReleaseFailed.make({ message: Array.join(Array.map(bundled.logs, globalThis.String), "\n") });
+    }
+    yield* Effect.forEach(bundled.outputs, (output) =>
+      Effect.flatMap(Effect.promise(() => output.text()), (text) =>
+        fs.writeFileString(path.join(stage, output.path), text, output.kind === "entry-point" ? { mode: 0o755 } : {})), { concurrency: 1, discard: true });
     yield* fs.copy(path.join(import.meta.dirname, "template"), path.join(stage, "template"));
     yield* fs.remove(path.join(stage, "template/node_modules"), { recursive: true, force: true });
     // Projects lint as this checkout does (`mk init` copies it).
@@ -197,6 +205,7 @@ const release = Command.make("release", {
     });
     yield* fs.writeFileString(path.join(stage, "package.json"), `${packageJson}\n`);
     yield* fs.copyFile(path.join(root, "LICENSE"), path.join(stage, "LICENSE"));
+    yield* fs.copyFile(path.join(import.meta.dirname, "THIRD_PARTY_NOTICES.md"), path.join(stage, "THIRD_PARTY_NOTICES.md"));
     const packed = yield* spawner.exitCode(ChildProcess.make(process.execPath, ["pm", "pack", "--quiet", "--ignore-scripts", "--filename", path.join(directory, "minekube-cli.tgz")], {
       cwd: stage, stdin: "ignore", stdout: "ignore", stderr: "inherit",
     }));

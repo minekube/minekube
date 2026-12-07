@@ -10,7 +10,7 @@
 import { BunServices } from "@effect/platform-bun";
 import { devAddresses } from "@minekube/vite/DevSlot";
 import { expect, test } from "bun:test";
-import { Clock, Console, type Duration, Effect, FileSystem, Path, Ref, Schedule, Schema, Stream, String } from "effect";
+import { Array, Clock, Console, type Duration, Effect, FileSystem, Path, Ref, Schedule, Schema, Stream, String } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 class Failed extends Schema.TaggedError<Failed, { readonly brand: unique symbol }>()("Failed", { message: Schema.String }) {}
@@ -64,6 +64,15 @@ const start = Effect.fn("start")(function* (label: string, args: ReadonlyArray<s
   return { handle, waitFor, output: Ref.get(output) };
 });
 
+/** Loads every chunk of the installed CLI, then draws a frame with OpenTUI in memory, as its native library loads. */
+const tuiLoads = Array.join([
+  "const chunks = require(\"node:fs\").readdirSync(\".\").filter((name) => name.startsWith(\"chunk-\"));",
+  "Promise.all(chunks.map((name) => import(\"./\" + name)))",
+  "  .then(() => import(\"@opentui/core/testing\"))",
+  "  .then((testing) => testing.createTestRenderer({ width: 20, height: 5 }))",
+  "  .then((setup) => setup.renderer.destroy());",
+], "\n");
+
 test("a released mk creates a game, runs the dev server and installs the game, outside the repo", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -103,6 +112,9 @@ test("a released mk creates a game, runs the dev server and installs the game, o
     const mk = path.join(bunInstall, "bin/mk");
 
     yield* run("bun add -g minekube-cli.tgz", [process.execPath, "add", "-g", `${env.MINEKUBE_DIST}/${build}/minekube-cli.tgz`], work, env);
+    // mk dev's full-screen view, as a person at a terminal gets it: its chunks load, OpenTUI's native library with them.
+    const installedCli = path.join(bunInstall, "install/global/node_modules/@minekube/cli");
+    yield* run("the full-screen view loads", [process.execPath, "-e", tuiLoads], installedCli, env);
     yield* run("mk init my-game", [mk, "init", "my-game"], work, env);
     const project = path.join(work, "my-game");
 

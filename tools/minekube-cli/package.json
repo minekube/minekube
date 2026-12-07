@@ -16,6 +16,8 @@
     "@effect/platform-bun": "catalog:",
     "@effect/platform-node": "catalog:",
     "@effect/ui-devtools": "catalog:",
+    "@effect/ui-opentui": "catalog:",
+    "@opentui/core": "catalog:",
     "@minekube/host": "workspace:*",
     "@minekube/network": "workspace:*",
     "@minekube/view": "workspace:*",
