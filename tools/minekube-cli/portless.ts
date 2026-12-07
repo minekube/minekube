@@ -14,7 +14,7 @@
  * TCP cannot go through it: players reach the relay as before. `PORTLESS=0` leaves it out, as for portless's own apps.
  */
 import { fileURLToPath } from "node:url";
-import { Array, Config, Console, Effect, FileSystem, Option, Path, Schema, Stream, String } from "effect";
+import { Array, Config, Console, DateTime, Effect, FileSystem, Option, Path, Schedule, Schema, Stream, String } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { PORTLESS_HEADER } from "portless";
@@ -211,6 +211,37 @@ export const worktreeLabel = (root: string) =>
     return Option.filter(Option.map(named, dnsLabel), String.isNonEmpty);
   }).pipe(Effect.scoped);
 
+/** Whether the proxy on `port` (plain HTTP) still answers for `hostname` that it knows no such app. */
+const unknownTo = ({ port, hostname }: { readonly port: number; readonly hostname: string }) =>
+  Effect.gen(function* () {
+    const client = yield* HttpClient.HttpClient;
+    const response = yield* client.execute(HttpClientRequest.get(`http://127.0.0.1:${port}/`).pipe(HttpClientRequest.setHeader("host", hostname)));
+    const text = yield* response.text;
+    return response.status === 404 && String.includes("No app registered")(text);
+  }).pipe(Effect.timeout("1 second"), Effect.orElseSucceed(() => false));
+
+/**
+ * Until the plain-HTTP proxy on `port` knows `hostname`, for at most 2 s: it reloads its routes when it sees the file
+ * change, and on macOS the events of a write and rename can come together under the temporary file's name, which it
+ * ignores, so it would never learn the route. Each time it does not know it yet, `routes.json` is touched, an event of
+ * that name. A proxy over HTTPS reads the file again by its time anyway.
+ */
+const noticed = ({ state, port, hostname }: { readonly state: string; readonly port: number; readonly hostname: string }) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const file = path.join(state, "routes.json");
+    const missed = yield* unknownTo({ port, hostname });
+    if (!missed) return;
+    const now = yield* Effect.map(DateTime.now, DateTime.toDateUtc);
+    yield* fs.utimes(file, now, now);
+    return yield* PortlessUnavailable.make({ reason: `the proxy has not read ${file} again` });
+  }).pipe(
+    Effect.retry(Schedule.spaced("200 millis").pipe(Schedule.upTo({ duration: "2 seconds" }))),
+    Effect.tapError((error) => Effect.logDebug(`portless's proxy does not route ${hostname} yet: ${error.message}`)),
+    Effect.ignore,
+  );
+
 /** Runs the route script with `args`, within `routeWithin`: past it, it is killed and the route is not there. */
 const routes = (args: ReadonlyArray<string>) =>
   Effect.gen(function* () {
@@ -254,6 +285,7 @@ export const namedUrls = ({ project, root, ports }: { readonly project: string; 
         routes(["register", state, owner, `${ports[service]}`, hostname]),
         () => routes(["remove", state, owner, hostname]).pipe(Effect.tapError((error) => Effect.logDebug(`the route of ${hostname} stays until its owner is gone: ${error.message}`)), Effect.ignore),
       ).pipe(
+        Effect.andThen(proxy.value.tls ? Effect.void : noticed({ state, port: proxy.value.port, hostname })),
         Effect.as(urlOf({ hostname, proxy: proxy.value })),
         Effect.catch((error) => Effect.as(Console.error(`${service} is at 127.0.0.1, without a name: portless does not route ${hostname} (${error.message})`), plain[service])),
       );

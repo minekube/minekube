@@ -205,6 +205,35 @@ describe("namedUrls", () => {
       yield* is(fs.exists(path.join(state, "proxy.pid")), false);
     }).pipe(Effect.scoped, Effect.provide(services), Effect.runPromise), 30_000);
 
+  test("shows a proxy that missed the change of its routes file the file again, until it routes the name", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const state = yield* stateWith({});
+      const routesFile = path.join(state, "routes.json");
+      // As portless's proxy when the events of the write came under the temporary file's name: it knows the routes it
+      // read before, and reads the file again only on the next change it sees, here a change of its time.
+      let seen = Option.none<number>();
+      const proxy = yield* Effect.acquireRelease(
+        Effect.sync(() => Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => {
+          const now = Bun.file(routesFile).lastModified;
+          const known = Option.isSome(seen) && seen.value !== now;
+          if (Option.isNone(seen)) seen = Option.some(now);
+          return known ? new Response("devtools", { headers: { "X-Portless": "1" } }) : new Response("No app registered for it", { status: 404, headers: { "X-Portless": "1" } });
+        } })),
+        (server) => Effect.sync(() => void server.stop(true)),
+      );
+      yield* fs.writeFileString(path.join(state, "proxy.port"), `${proxy.port ?? 0}`);
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "minekube-portless-project-" });
+      yield* namedUrls({ project: "hub", root, ports: { devtools: 4774, api: 4776, daemon: 4775 } }).pipe(
+        Effect.scoped,
+        // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the test sets the environment the session reads.
+        Effect.provide(env({ PORTLESS_STATE_DIR: state, HOME: state })),
+      );
+      const answer = yield* through({ port: proxy.port ?? 0, hostname: "devtools.hub.localhost" });
+      expect(answer).toEqual({ status: 200, text: "devtools" });
+    }).pipe(Effect.scoped, Effect.provide(services), Effect.runPromise), 30_000);
+
   test("routes nothing through a proxy that listens beyond loopback: the services have no login", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
