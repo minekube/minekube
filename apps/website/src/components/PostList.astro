@@ -1,7 +1,7 @@
 ---
 import {getCollection} from 'astro:content'
 
-const posts = (await getCollection('docs', (e) => e.id.startsWith('blog/') && e.data.date))
+const posts = (await getCollection('docs', (e) => e.id.startsWith('blog/') && e.data.date && !e.data.draft))
   .sort((a, b) => +b.data.date! - +a.data.date!)
 const fmt = (d: Date) => d.toLocaleDateString('en-US', {year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC'})
 // covers have 800w / 1600w WebP copies next to them (public/blog/<post>/preview-*.webp)

@@ -52,7 +52,7 @@ const popular = [
 // Read once at build time, and only for the overview: the latest posts.
 let posts: {title: string; text: string; link: string; date: string}[] = []
 if (overview) {
-  posts = (await getCollection('docs', (e) => e.id.startsWith('blog/') && !!e.data.date))
+  posts = (await getCollection('docs', (e) => e.id.startsWith('blog/') && !!e.data.date && !e.data.draft))
     .sort((x, y) => +y.data.date! - +x.data.date!)
     .slice(0, 3)
     .map((e) => ({title: e.data.title, text: e.data.description ?? '', link: `/${e.id}`, date: e.data.date!.toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC'})}))

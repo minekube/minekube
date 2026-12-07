@@ -10,7 +10,7 @@ const authorName = (author: CollectionEntry<'docs'>['data']['author']) =>
 const newestFirst = Order.flip(Order.mapInput(Order.Number, (e: CollectionEntry<'docs'>) => e.data.date?.getTime() ?? 0))
 
 export const GET: APIRoute = () => runRoute(Effect.gen(function* () {
-  const entries = yield* Effect.promise(() => getCollection('docs', (e) => String.startsWith('blog/')(e.id) && e.data.date !== undefined))
+  const entries = yield* Effect.promise(() => getCollection('docs', (e) => String.startsWith('blog/')(e.id) && e.data.date !== undefined && e.data.draft !== true))
   const posts = Array.sort(entries, newestFirst)
   const now = yield* DateTime.now
   const year = DateTime.getPart(DateTime.setZone(now, DateTime.zoneMakeLocal()), 'year')
