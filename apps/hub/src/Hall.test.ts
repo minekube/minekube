@@ -80,6 +80,26 @@ describe("Hall", () => {
         expect(root.model()?.departures).toBe(1);
       })));
 
+  test("a turn of the board's flaps updates the board's text, a new minute the clock's hands, and nothing else", () =>
+    run((root, world, ops) =>
+      Effect.gen(function* () {
+        const rest = Departures.rows({ time, arrived: undefined });
+        const board = Board.step(Board.retarget({ from: rest, to: rest, step: Board.duration(rest, rest) }, Departures.rows({ time, arrived: "alex" })));
+        const drawn = world.stats();
+        const before = ops.length;
+        root.setProps({ board, time });
+        yield* Effect.sleep("20 millis");
+        const flap = ops.slice(before);
+        expect(Array.map(flap, (op) => `${op._tag} ${op._tag === "Despawn" ? "" : op.tag}`)).toEqual(["Update textDisplay"]);
+        const minute = ops.length;
+        root.setProps({ board, time: "03:01 UTC" });
+        yield* Effect.sleep("20 millis");
+        // The minute hand moves; the hour hand moves a little too.
+        expect(Array.map(ops.slice(minute), (op) => `${op._tag} ${op._tag === "Despawn" ? "" : op.tag}`)).toEqual(["Update blockDisplay", "Update blockDisplay"]);
+        // No block was drawn again.
+        expect(world.stats()).toBe(drawn);
+      })));
+
   test("the end wall's displays: the board's rows, the wordmark, the clock's dial with its hands at three", () =>
     run((_root, _world, ops) =>
       Effect.sync(() => {

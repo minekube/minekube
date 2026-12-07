@@ -6,7 +6,7 @@ import { HttpApiClient } from "effect/http-api";
 import { Subscription } from "effect/ui";
 import { clock } from "./departures.ts";
 import { Hall, viewDistance } from "./Hall.ts";
-import { Hub, HubMessage, IssueLoginCode, PlayerId, Prepare, Tell, Welcome } from "./Hub.ts";
+import { type Dialog as DialogName, Hub, HubMessage, type Issued, IssueLoginCode, PlayerId, Prepare, Tell, Welcome } from "./Hub.ts";
 import { Files, Path, System } from "./jdk.ts";
 import * as Board from "./kit/Board.ts";
 import { Dialog } from "./kit/Dialog.ts";
@@ -17,6 +17,8 @@ import { helpDialog, loginDialog } from "./styles/dialogs.ts";
 import { keyItem, loginKey } from "./styles/key.ts";
 import { hubTabList } from "./styles/tabList.ts";
 import { posts } from "./Website.ts";
+import type * as Scene from "./scene/minestom.ts";
+import type * as Place from "./world/Place.ts";
 import * as WorldSurface from "./world/minestom.ts";
 import { chunks, fallen, site, spawn, time } from "./World.ts";
 
@@ -110,67 +112,84 @@ const places = {
 /** The player of a view's event, as the Hub names players. */
 const playerOf = (id: string) => PlayerId.make(id);
 
+type H = Place.H<typeof HubMessage.Type, Scene.Platform>;
+type Online = ReadonlyArray<{ readonly player: PlayerId; readonly name: string }>;
+type Open = ReadonlyArray<{ readonly player: PlayerId; readonly dialog: DialogName; readonly times: number }>;
+
+/** The hall's site, cleared: what an earlier design of the hub left in the world goes. */
+const cleared = (h: H) => h.box.from(site.from.x, site.from.y, site.from.z).to(site.to.x, site.to.y, site.to.z).block("minecraft:air");
+
+/** The tab list: who is here, and the blog's newest posts. */
+const tabList = (h: H, time: string, online: Online) =>
+  h.region(...TabList(h, { players: online, view: (parts) => hubTabList(h, parts, { posts: blog, time }) }));
+
 /**
  * The hub as players see it, drawn from the Hub's model: the hall on its cleared site, with the departure board and
  * the clock at the model's time, the login key where codes are given (`login`), the tab list, and each player's open
- * dialog. Displays are in the hub's world, the hall's.
+ * dialog. Displays are in the hub's world, the hall's. Each part is built again only when what it shows changes
+ * (`h.lazy`, and the hall's own props): the clock's tick each second builds nothing.
  */
-const HubGame = (login: boolean) =>
-  WorldSurface.component(Hub).make({
-  subscriptions: ($) => [
-    // The board's clock, and its flaps while they turn.
-    Subscription.make("clock", Stream.tick("1 second").pipe(Stream.mapEffect(() => Clock.currentTimeMillis), Stream.map((now) => HubMessage.Ticked({ now })))),
-    Board.flapping($.model.board, HubMessage.Flapped()),
-    Minestom.event("net.minestom.server.event.player.PlayerSpawnEvent", (event) => {
-      if (!event.isFirstSpawn()) return undefined;
-      const player = event.getPlayer();
-      return HubMessage.Joined({ player: fromJava("java.util.UUID", player.getUuid()), name: player.getUsername() });
-    }),
-    Minestom.event("net.minestom.server.event.player.PlayerDisconnectEvent", (event) =>
-      HubMessage.Left({ player: fromJava("java.util.UUID", event.getPlayer().getUuid()) })),
-    Minestom.event("net.minestom.server.event.player.PlayerUseItemEvent", (event) => {
-      if (event.getItemStack().material().key().asString() !== keyItem) return undefined;
-      return HubMessage.LoginRequested({ player: fromJava("java.util.UUID", event.getPlayer().getUuid()) });
-    }),
-    Minestom.command("login", (sender) =>
-      sender instanceof Player ? HubMessage.LoginRequested({ player: fromJava("java.util.UUID", sender.getUuid()) }) : undefined),
-    Minestom.command("help", (sender) =>
-      sender instanceof Player ? HubMessage.HelpRequested({ player: fromJava("java.util.UUID", sender.getUuid()) }) : undefined),
-  ],
-  view: (h, model) =>
-    h.region(
-      h.box.from(site.from.x, site.from.y, site.from.z).to(site.to.x, site.to.y, site.to.z).block("minecraft:air"),
-      Hall(h, { props: { board: model.board, time: model.time } }),
-      login && Key(h, {
-        at: places.key,
-        player: playerOf,
-        onUse: (player) => HubMessage.LoginRequested({ player }),
-        view: (parts) => loginKey(h, parts),
-      }),
-      TabList(h, { players: model.online, view: (parts) => hubTabList(h, parts, { posts: blog, time: model.time }) }),
-      ...Array.map(model.open, (open) =>
-        h.viewer.player(open.player).key(open.player).children(
-          Dialog(h, {
-            open: true,
-            opened: open.times,
-            onClose: () => HubMessage.DialogClosed({ player: open.player }),
-            view: (parts) =>
-              open.dialog === "help"
-                ? helpDialog(h, parts, { login, posts: blog, onLogin: () => HubMessage.LoginRequested({ player: open.player }) })
-                : loginDialog(h, parts, {
-                  code: Option.match(Array.findFirst(model.codes, (issued) => issued.player === open.player), {
-                    onNone: () => (model.loggingIn.includes(open.player) ? { _tag: "Coming" as const } : { _tag: "Expired" as const }),
-                    onSome: (issued) =>
-                      model.loggingIn.includes(open.player)
-                        ? { _tag: "Coming" as const }
-                        : { _tag: "Held" as const, code: issued.code, command: loginCommand(issued.code), until: clock(issued.expiresAt) },
-                  }),
-                  onNewCode: () => HubMessage.NewCodeRequested({ player: open.player }),
+const HubGame = (login: boolean) => {
+  const key = (h: H) =>
+    h.region(...Key(h, {
+      at: places.key,
+      player: playerOf,
+      onUse: (player) => HubMessage.LoginRequested({ player }),
+      view: (parts) => loginKey(h, parts),
+    }));
+  const dialogs = (h: H, open: Open, codes: ReadonlyArray<Issued>, loggingIn: ReadonlyArray<PlayerId>) =>
+    h.region(...Array.map(open, (opened) =>
+      h.viewer.player(opened.player).key(opened.player).children(
+        Dialog(h, {
+          open: true,
+          opened: opened.times,
+          onClose: () => HubMessage.DialogClosed({ player: opened.player }),
+          view: (parts) =>
+            opened.dialog === "help"
+              ? helpDialog(h, parts, { login, posts: blog, onLogin: () => HubMessage.LoginRequested({ player: opened.player }) })
+              : loginDialog(h, parts, {
+                code: Option.match(Array.findFirst(codes, (issued) => issued.player === opened.player), {
+                  onNone: () => (loggingIn.includes(opened.player) ? { _tag: "Coming" as const } : { _tag: "Expired" as const }),
+                  onSome: (issued) =>
+                    loggingIn.includes(opened.player)
+                      ? { _tag: "Coming" as const }
+                      : { _tag: "Held" as const, code: issued.code, command: loginCommand(issued.code), until: clock(issued.expiresAt) },
                 }),
-          }),
-        )),
-    ),
-});
+                onNewCode: () => HubMessage.NewCodeRequested({ player: opened.player }),
+              }),
+        }),
+      )));
+  return WorldSurface.component(Hub).make({
+    subscriptions: ($) => [
+      // The board's clock, and its flaps while they turn.
+      Subscription.make("clock", Stream.tick("1 second").pipe(Stream.mapEffect(() => Clock.currentTimeMillis), Stream.map((now) => HubMessage.Ticked({ now })))),
+      Board.flapping($.model.board, HubMessage.Flapped()),
+      Minestom.event("net.minestom.server.event.player.PlayerSpawnEvent", (event) => {
+        if (!event.isFirstSpawn()) return undefined;
+        const player = event.getPlayer();
+        return HubMessage.Joined({ player: fromJava("java.util.UUID", player.getUuid()), name: player.getUsername() });
+      }),
+      Minestom.event("net.minestom.server.event.player.PlayerDisconnectEvent", (event) =>
+        HubMessage.Left({ player: fromJava("java.util.UUID", event.getPlayer().getUuid()) })),
+      Minestom.event("net.minestom.server.event.player.PlayerUseItemEvent", (event) => {
+        if (event.getItemStack().material().key().asString() !== keyItem) return undefined;
+        return HubMessage.LoginRequested({ player: fromJava("java.util.UUID", event.getPlayer().getUuid()) });
+      }),
+      Minestom.command("login", (sender) =>
+        sender instanceof Player ? HubMessage.LoginRequested({ player: fromJava("java.util.UUID", sender.getUuid()) }) : undefined),
+      Minestom.command("help", (sender) =>
+        sender instanceof Player ? HubMessage.HelpRequested({ player: fromJava("java.util.UUID", sender.getUuid()) }) : undefined),
+    ],
+    view: (h, model) =>
+      h.region(
+        h.lazy(cleared),
+        Hall(h, { props: { board: model.board, time: model.time } }),
+        login && h.lazy(key),
+        h.lazy(tabList, model.time, model.online),
+        h.lazy(dialogs, model.open, model.codes, model.loggingIn),
+      ),
+  });
+};
 
 /** A line in the action bar, the hub's quiet voice. */
 const hint = (text: string, color: net.kyori.adventure.text.format.NamedTextColor) => Component.text(text, color);

@@ -198,20 +198,48 @@ const reach = 2;
 const wordmarkAt = { x: 4.5, y: ground + 22.5, z: north + 2.2 } as const;
 const clockAt = { x: 0.5, y: ground + 31.5, z: north + 3.01 } as const;
 
-/** The displays of the end wall: the board's flaps on its black, the wordmark beside the logo, the clock's hands. */
-const displays = (h: Place.H<Message, Scene.Platform>, props: typeof Props.Type) => [
+/** The board's flaps on its black. */
+const departures = (h: Place.H<Message, Scene.Platform>, state: Board.State) =>
   Board.Board({
-    state: props.board,
+    state,
     view: (parts) => departureBoard(h, parts, { at: { x: board.x, y: board.y - 4.65, z: board.z, yaw: 0 }, scale: boardScale, padded: false })
       // On the board's own black, without the display's: far off, a client draws the letters into their background.
       .background(0).viewRange(reach),
-  }),
-  h.textDisplay.at(wordmarkAt.x, wordmarkAt.y - 1.05, wordmarkAt.z).facing(0).scale(8).background(0).brightness(15, 15).viewRange(reach)
-    .children(h.span.color(Station.wordmark).bold().children("Minekube")),
-  ...Array.map(Station.clockHands(h, clockAt, props.time), (hand) => hand.viewRange(reach)),
-];
+  });
 
-/** The hall. */
+/** The wordmark beside the logo. */
+const wordmark = (h: Place.H<Message, Scene.Platform>) =>
+  h.textDisplay.at(wordmarkAt.x, wordmarkAt.y - 1.05, wordmarkAt.z).facing(0).scale(8).background(0).brightness(15, 15).viewRange(reach)
+    .children(h.span.color(Station.wordmark).bold().children("Minekube"));
+
+/** The clock's dial: its marks and the cap over the hands. */
+const dial = (h: Place.H<Message, Scene.Platform>) => h.region(...Array.map(Station.clockFace(h, clockAt), (part) => part.viewRange(reach)));
+
+/** The clock's hands at `time`. */
+const clock = (h: Place.H<Message, Scene.Platform>, time: string) =>
+  h.region(...Array.map(Station.clockHands(h, clockAt, time), (hand) => hand.viewRange(reach)));
+
+/** The kiosk on the west platform. */
+const kiosk = (h: World.H<Message>) => Station.kiosk(h, { x: -16, y: ground + 1, z: 4 });
+
+/** The roof: the vault's ribs and glass over the nave. */
+const roof = (h: World.H<Message>) => h.region.at(0, spring, 0).children(Roof(h, { radius: half, z0: north, z1: south, bay, ...Station.roof }));
+
+/** The tunnels under the end wall: walking into one boards its train. */
+const portals = (h: World.H<Message>) =>
+  h.region(
+    ...Array.map(tracks, (x, platform) =>
+      Portal({
+        onEnter: ({ player }): Message => Message.Departed({ player, platform }),
+        view: (portal) => portal.zone(h.zone.from(x - 2, ground - 1, north - 12).to(x + 2, ground + 5, north - 10)),
+      })),
+  );
+
+/**
+ * The hall. Each part is built again only when what it shows changes (`h.lazy`): a turn of the board's flaps rebuilds
+ * the board's text, a new minute the clock's two hands, and nothing else. Work done once a minute runs in GraalJS's
+ * interpreter, never warm enough to compile, so it must be little.
+ */
 export const Hall = Component.withElements(Place.vocabulary<Scene.Platform>())({ name: "Hall", props: Props, model: Model, message: Message }).make({
   init: () => ({ door: false, departures: 0 }),
   update: {
@@ -223,17 +251,14 @@ export const Hall = Component.withElements(Place.vocabulary<Scene.Platform>())({
       h.lazy(floor),
       h.lazy(side, -1),
       h.lazy(side, 1),
-      h.region.at(0, spring, 0).children(Roof(h, { radius: half, z0: north, z1: south, bay, ...Station.roof })),
+      h.lazy(roof),
       h.lazy(endWall),
-      entrance(h, model.door),
-      h.region(
-        Station.kiosk(h, { x: -16, y: ground + 1, z: 4 }),
-      ),
-      ...Array.map(tracks, (x, platform) =>
-        Portal({
-          onEnter: ({ player }): Message => Message.Departed({ player, platform }),
-          view: (portal) => portal.zone(h.zone.from(x - 2, ground - 1, north - 12).to(x + 2, ground + 5, north - 10)),
-        })),
-      ...displays(h, h.props),
+      h.lazy(entrance, model.door),
+      h.lazy(kiosk),
+      h.lazy(portals),
+      h.lazy(departures, h.props.board),
+      h.lazy(wordmark),
+      h.lazy(dial),
+      h.lazy(clock, h.props.time),
     ),
 });
