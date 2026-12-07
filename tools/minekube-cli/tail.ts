@@ -2,6 +2,17 @@ import { Array, type Duration, Effect, FileSystem, Option, Path, Schedule, Strea
 import { dual } from "effect/Function";
 
 /**
+ * How much earlier than the clock `Clock` reads a filesystem may stamp a write, in milliseconds: it takes the time
+ * of the kernel's coarse clock, its last tick (4 ms ago at most at Linux's usual 250 Hz, 15.6 ms on Windows), so a
+ * file written right after a moment can say it was written before it. A previous run's file never ends this close
+ * to the next run's start.
+ */
+const stampLag = 50;
+
+/** Whether a file last written at `mtime` may have been written at or after `since`, a time of `Clock`. */
+const writtenSince = (mtime: Option.Option<Date>, since: number) => Option.exists(mtime, (time) => time.getTime() >= since - stampLag);
+
+/**
  * The complete lines of `file`, from its start and then as they are appended, polled every `every`.
  * A missing file, or one last written before `since` (a previous run's), has no lines yet; a file
  * that shrinks was replaced and is read again from its start.
@@ -17,7 +28,7 @@ export const lines: {
     let decoder = new TextDecoder();
     const poll = Effect.gen(function* () {
       const info = yield* fs.stat(file);
-      if (Option.getOrElse(Option.map(info.mtime, (time) => time.getTime()), () => 0) < since) return [];
+      if (since > 0 && !writtenSince(info.mtime, since)) return [];
       const size = Number(info.size);
       if (size < offset) {
         offset = 0;
@@ -64,7 +75,7 @@ export const recordings: {
           const file = path.join(root, bundle, name);
           if (!String.endsWith(name, ".ndjson") || seen.has(file)) continue;
           const info = yield* fs.stat(file).pipe(Effect.option);
-          if (info._tag === "None" || info.value.mtime._tag === "None" || info.value.mtime.value.getTime() < since) continue;
+          if (Option.isNone(info) || !writtenSince(info.value.mtime, since)) continue;
           seen.add(file);
           found.push({ bundle, file });
         }
