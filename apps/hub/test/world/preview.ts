@@ -5,6 +5,7 @@ import { Array, Console, Effect, Record, type Scope } from "effect";
 import { Renderer } from "effect/ui";
 import * as Host from "../../src/world/Host.ts";
 import * as Hall from "../../src/Hall.ts";
+import { cameras } from "./cameras.ts";
 import { Hall as BenchHall } from "./hall.ts";
 import * as Preview from "./preview/Preview.ts";
 
@@ -17,18 +18,11 @@ const mounted = (mount: (world: Host.WorldHost) => Effect.Effect<unknown, never,
     return world;
   });
 
-const eye = (x: number, y: number, z: number) => [x, y + 1.62, z] as const;
-
 const views: Record<string, { readonly mount: ReturnType<typeof mounted>; readonly cameras: ReadonlyArray<Preview.View> }> = {
   bench: { mount: mounted((world) => Renderer.mount(BenchHall, {}, world.container).pipe(Effect.provide(Renderer.layer(world.host)))), cameras: [{ name: "inside", eye: [0.5, 66.6, 50.5], yaw: 180, pitch: 5 }] },
   hall: {
     mount: mounted((world) => Renderer.mount(Hall.Hall, {}, world.container).pipe(Effect.provide(Renderer.layer(world.host)))),
-    cameras: [
-      { name: "arrival", eye: eye(Hall.spawn.x, Hall.spawn.y, Hall.spawn.z), yaw: 180, pitch: -8 },
-      { name: "platform", eye: eye(15.5, Hall.ground + 1, -20.5), yaw: 150, pitch: -12 },
-      { name: "end", eye: eye(0.5, Hall.ground + 1, -70.5), yaw: 180, pitch: -22 },
-      { name: "back", eye: eye(0.5, Hall.ground + 1, -60.5), yaw: 0, pitch: -10 },
-    ],
+    cameras,
   },
 };
 
