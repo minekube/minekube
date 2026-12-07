@@ -14,6 +14,7 @@ const PlainText = Java.type("net.kyori.adventure.text.serializer.plain.PlainText
 const Pos = Java.type("net.minestom.server.coordinate.Pos");
 const Status = Java.type("net.minestom.server.ping.Status");
 const ActionBarPacket = Java.type("net.minestom.server.network.packet.server.play.ActionBarPacket");
+const MinecraftServer = Java.type("net.minestom.server.MinecraftServer");
 const Tag = Java.type("net.minestom.server.tag.Tag");
 
 const thread = () => Thread.currentThread().getName();
@@ -89,9 +90,11 @@ export default Minestom.make(Effect.gen(function* () {
     }));
 
   // For notices.e2e.ts: whether this is a development instance, which revision of its other bundle started (a system
-  // property that bundle sets), and the action bars Minestom sent players, as `<player>:<text>`: the runtime's notices
-  // of that bundle's swaps. The client of Minestom's version logs no action bar, so the probe tells what reached them.
+  // property that bundle sets), the players of permission level 4 (operators, as MINEKUBE_DEV_OPS makes them), and the
+  // action bars Minestom sent players, as `<player>:<text>`: the runtime's notices of that bundle's swaps. The client of Minestom's version logs no action bar, so the probe tells what reached them.
   const shown: string[] = [];
+  const operators = () =>
+    Array.join(Array.map(Array.filter(Array.fromIterable(MinecraftServer.getConnectionManager().getOnlinePlayers()), (player) => player.getPermissionLevel() >= 4), (player) => player.getUsername()), ",");
   yield* Minestom.on("net.minestom.server.event.player.PlayerPacketOutEvent", (event) =>
     Effect.sync(() => {
       const packet = event.getPacket();
@@ -128,7 +131,7 @@ export default Minestom.make(Effect.gen(function* () {
       Array.sort(Order.String),
       Array.join(","),
     );
-    return `probe ${revision} event=${thread()} generator=${generatorThread} callback=${callbackThread} command=${commandThread} ran=${ran} scheduled=${scheduled} supplied=${supplied} commands=${commands} countdown=${counted} welcomed=${Array.join(welcomed, ",")} started=${started} development=${System.getenv("MINEKUBE_DEV") === "1"} notice=${System.getProperty("minekube.notice-probe") ?? ""} shown=${Array.join(shown, ",")}`;
+    return `probe ${revision} event=${thread()} generator=${generatorThread} callback=${callbackThread} command=${commandThread} ran=${ran} scheduled=${scheduled} supplied=${supplied} commands=${commands} countdown=${counted} welcomed=${Array.join(welcomed, ",")} started=${started} development=${System.getenv("MINEKUBE_DEV") === "1"} notice=${System.getProperty("minekube.notice-probe") ?? ""} operators=${operators()} shown=${Array.join(shown, ",")}`;
   };
 
   // Minestom answers status pings on the connection's own thread; the handler must still run on the runtime's. Each

@@ -9,7 +9,8 @@ import { instanceId } from "@minekube/cli/minekube-api";
 import { readProperties } from "@minekube/cli/server";
 import { motd } from "@minekube/cli/status";
 import { describe, expect, test } from "bun:test";
-import { Array, Config, Effect, FileSystem, Option, Path, Schedule, Schema, String } from "effect";
+import { networkInterfaces } from "node:os";
+import { Array, Config, Effect, FileSystem, Option, Path, Record, Schedule, Schema, String } from "effect";
 import { createRemoteJWKSet, decodeJwt, jwtVerify } from "jose";
 
 class Unexpected extends Schema.TaggedError<Unexpected, { readonly brand: unique symbol }>()("Unexpected", { message: Schema.String }) {}
@@ -41,6 +42,20 @@ const setup = Effect.runSync(Effect.cached(Effect.gen(function* () {
   const probe = yield* buildBundle(`${import.meta.dir}/probe`, "src/game.ts", preludes.paper);
   return { server, port: Number(properties.get("server-port")), motd: properties.get("motd") ?? "", target, probe, next: `${probe}\n// next revision\n` };
 })));
+
+/** This machine's address on its network, as another computer there reaches it, if it has one. */
+const lanAddress = Array.findFirst(Array.flatten(Array.map(Record.values(networkInterfaces()), (entries) => entries ?? [])), (entry) => entry.family === "IPv4" && !entry.internal);
+
+/** Whether a server answers at `host`:`port`. */
+const answers = (host: string, port: number) =>
+  Effect.tryPromise({ try: () => Bun.connect({ hostname: host, port, socket: { data: () => undefined } }), catch: () => "refused" }).pipe(
+    Effect.timeout("2 seconds"),
+    Effect.map((socket) => {
+      socket.end();
+      return true;
+    }),
+    Effect.orElseSucceed(() => false),
+  );
 
 const run = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>) =>
   Effect.runPromise(effect.pipe(Effect.provide(BunServices.layer)));
@@ -88,6 +103,17 @@ const logged = (offset: number, text: string) =>
   );
 
 describe("Paper runtime", () => {
+  test("the private dev server answers on this machine only: nobody else on its network can join it as anyone", () =>
+    run(Effect.gen(function* () {
+      const { port } = yield* setup;
+      const local = yield* answers("127.0.0.1", port);
+      expect(local).toBe(true);
+      if (Option.isSome(lanAddress)) {
+        const lan = yield* answers(lanAddress.value.address, port);
+        expect(lan).toBe(false);
+      }
+    })));
+
   test("installs a game without a restart, converts JS numbers to float, maps registry values to keys, types Java exceptions and resources, and runs JS functions Paper calls from other threads on the server thread", () =>
     run(Effect.gen(function* () {
       const { probe } = yield* setup;
@@ -273,7 +299,11 @@ describe("Paper runtime", () => {
         fs.chmod(file, 0o644).pipe(Effect.orDie),
       );
       yield* logged(before, `${id}: recording resumed`);
-      const text = yield* fs.readFileString(file);
+      // It says so once the file takes writes again, then adds what it held: on a later turn of the server thread.
+      const text = yield* fs.readFileString(file).pipe(
+        Effect.filterOrFail(String.includes(`"held"`), () => Unexpected.make({ message: "the held entry is not in the recording" })),
+        Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 50 }),
+      );
       // Every line whole, every entry once and in order, both told words among them.
       const entries = yield* Schema.decodeEffect(Schema.Array(Schema.fromJsonString(RecordedEntry)))(String.split(String.trim(text), "\n"));
       const seqs = Array.flatMap(entries, (entry) => (entry.seq === undefined ? [] : [entry.seq]));

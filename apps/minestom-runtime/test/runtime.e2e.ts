@@ -7,7 +7,8 @@ import { motd } from "@minekube/cli/status";
 import { preludes } from "@minekube/vite/Config";
 import { devAddresses } from "@minekube/vite/DevSlot";
 import { describe, expect, test } from "bun:test";
-import { Effect, FileSystem, Path, Schedule, Schema, String } from "effect";
+import { networkInterfaces } from "node:os";
+import { Array, Effect, FileSystem, Option, Path, Record, Schedule, Schema, String } from "effect";
 
 class Unexpected extends Schema.TaggedError<Unexpected, { readonly brand: unique symbol }>()("Unexpected", { message: Schema.String }) {}
 
@@ -22,6 +23,20 @@ const setup = Effect.runSync(Effect.cached(Effect.gen(function* () {
   const probe = yield* buildBundle(`${import.meta.dir}/probe`, "minestom/game.ts", preludes.minestom);
   return { server, probe, next: `${probe}\n// next revision\n` };
 })));
+
+/** This machine's address on its network, as another computer there reaches it, if it has one. */
+const lanAddress = Array.findFirst(Array.flatten(Array.map(Record.values(networkInterfaces()), (entries) => entries ?? [])), (entry) => entry.family === "IPv4" && !entry.internal);
+
+/** Whether a server answers at `host`:`port`. */
+const answers = (host: string, port: number) =>
+  Effect.tryPromise({ try: () => Bun.connect({ hostname: host, port, socket: { data: () => undefined } }), catch: () => "refused" }).pipe(
+    Effect.timeout("2 seconds"),
+    Effect.map((socket) => {
+      socket.end();
+      return true;
+    }),
+    Effect.orElseSucceed(() => false),
+  );
 
 const run = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>) =>
   Effect.runPromise(effect.pipe(Effect.provide(BunServices.layer)));
@@ -48,6 +63,17 @@ const ping = (accept: (reply: string) => boolean) =>
   );
 
 describe("Minestom runtime", () => {
+  test("the private dev server answers on this machine only: nobody else on its network can join it as anyone", () =>
+    run(Effect.gen(function* () {
+      const { port } = (yield* devAddresses).server;
+      const local = yield* answers("127.0.0.1", port);
+      expect(local).toBe(true);
+      if (Option.isSome(lanAddress)) {
+        const lan = yield* answers(lanAddress.value.address, port);
+        expect(lan).toBe(false);
+      }
+    })));
+
   test("installs a bundle without a restart and brings events, generators, commands, tasks, futures and timers onto the runtime's thread", () =>
     run(Effect.gen(function* () {
       const { probe } = yield* setup;
