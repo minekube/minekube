@@ -67,6 +67,8 @@ export const event = <K extends EventName, Msg>(
     { toMessage, result: options.result },
     (context, controls) => {
       const server = Context.get(context, VelocityServer);
+      // oxlint-disable-next-line minekube/java-type -- this module also loads in bun test, where GraalJS's Java is missing; once per subscription, on the server
+      const ResultedEvent = Java.type("com.velocitypowered.api.event.ResultedEvent");
       const subscription = server.host.listen(eventClass, options.order ?? "NORMAL", (event) =>
         controls.enter((latest) => {
           const message = latest.toMessage(event);
@@ -75,7 +77,7 @@ export const event = <K extends EventName, Msg>(
           controls.emit(
             message,
             result === undefined ? undefined : () => {
-              if (!(event instanceof Java.type("com.velocitypowered.api.event.ResultedEvent"))) throw new Error(`${eventClass} has no result`);
+              if (!(event instanceof ResultedEvent)) throw new Error(`${eventClass} has no result`);
               const resulted: com.velocitypowered.api.event.ResultedEvent = event;
               resulted.setResult(result(event, server));
             },
@@ -106,6 +108,7 @@ export const command = <Msg>(
 ): Subscription.Subscription<Msg, VelocityServer> =>
   Subscription.direct<typeof toMessage, Msg, VelocityServer>(`/${name}`, options.key, toMessage, (context, controls) => {
     const { host, proxy, plugin } = Context.get(context, VelocityServer);
+    // oxlint-disable-next-line minekube/java-type -- this module also loads in bun test, where GraalJS's Java is missing; once per subscription, on the server
     const BrigadierCommand = Java.type("com.velocitypowered.api.command.BrigadierCommand");
     const node = BrigadierCommand.literalArgumentBuilder(name)
       .executes((run: CommandContext) => {

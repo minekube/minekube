@@ -11,13 +11,18 @@
     "./node_modules/@effect/tsgo/oxlint-presets/style.json",
     "./node_modules/@effect/tsgo/oxlint-presets/effect-native.json"
   ],
+  // Minekube's own rules, from @minekube/vite, a dependency of every project: how a bundle reaches host classes.
+  "jsPlugins": ["@minekube/vite/oxlint"],
   "options": { "typeAware": true, "typeCheck": true, "denyWarnings": true },
   "rules": {
     // Minekube is built on Effect UI, the CLI, HTTP, process and platform modules, all marked unstable. package.json pins effect's version.
     "effecttsgo/unstable-api-usage": "off",
     "effecttsgo/prefer-schema-over-json": "error",
     // No async functions and no await: a promise API is reached with Effect.promise or Effect.tryPromise.
-    "oxc/no-async-await": "error"
+    "oxc/no-async-await": "error",
+    // Java.type only as a top-level const with a string literal, and no GraalJS package objects as values.
+    "minekube/java-type": "error",
+    "minekube/no-java-packages": "error"
   },
   "overrides": [
     {

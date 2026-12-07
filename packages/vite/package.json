@@ -13,7 +13,8 @@
     "./Install": "./src/Install.ts",
     "./core": "./src/core.ts",
     "./Fixed": "./src/Fixed.ts",
-    "./DevReport": "./src/DevReport.ts"
+    "./DevReport": "./src/DevReport.ts",
+    "./oxlint": "./src/oxlint.js"
   },
   "dependencies": {
     "@effect/platform-node": "catalog:",

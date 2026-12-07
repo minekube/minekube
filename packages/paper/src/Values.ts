@@ -9,8 +9,13 @@ import { Conversions, type JavaValues, Schemas } from "@minekube/paper-types/sch
  */
 // oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- both signatures come from @minekube/runtime's `Values.make`, not ours to give a data-last form
 export const { fromJava, toJava } = Values.make<JavaValues, typeof Schemas>(Conversions, Schemas, (field) => {
+  // This module also loads in bun test, where GraalJS's Java is missing: the classes are looked up here, on the server,
+  // each time a registry value converts.
+  /* oxlint-disable minekube/java-type */
   const RegistryKey = Java.type("io.papermc.paper.registry.RegistryKey");
+  const RegistryAccess = Java.type("io.papermc.paper.registry.RegistryAccess");
+  /* oxlint-enable minekube/java-type */
   const key: unknown = Reflect.get(RegistryKey, field);
   if (!(key instanceof RegistryKey)) throw new Error(`RegistryKey has no field ${field}`);
-  return Java.type("io.papermc.paper.registry.RegistryAccess").registryAccess().getRegistry(key);
+  return RegistryAccess.registryAccess().getRegistry(key);
 });

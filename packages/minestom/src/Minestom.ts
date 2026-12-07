@@ -57,6 +57,8 @@ export const event = <K extends EventName, Msg>(
     toMessage,
     (context, controls) => {
       const { host } = Context.get(context, MinestomServer);
+      // oxlint-disable-next-line minekube/java-type -- this module also loads in bun test, where GraalJS's Java is missing; once per subscription, on the server
+      const CancellableEvent = Java.type("net.minestom.server.event.trait.CancellableEvent");
       const subscription = host.listen(eventClass, (event) =>
         controls.enter((latest) => {
           const message = latest(event);
@@ -65,7 +67,7 @@ export const event = <K extends EventName, Msg>(
             message,
             options.cancel === true
               ? () => {
-                if (!(event instanceof Java.type("net.minestom.server.event.trait.CancellableEvent"))) throw new Error(`${eventClass} cannot be cancelled`);
+                if (!(event instanceof CancellableEvent)) throw new Error(`${eventClass} cannot be cancelled`);
                 event.setCancelled(true);
               }
               : undefined,
@@ -103,6 +105,7 @@ export const command = <Msg>(
 ): Subscription.Subscription<Msg, MinestomServer> =>
   Subscription.direct<typeof toMessage, Msg, MinestomServer>(`/${name}`, options.key, toMessage, (context, controls) => {
     const { host } = Context.get(context, MinestomServer);
+    // oxlint-disable-next-line minekube/java-type -- this module also loads in bun test, where GraalJS's Java is missing; once per subscription, on the server
     const Command = Java.type("net.minestom.server.command.builder.Command");
     const command = new Command(name, ...(options.aliases ?? []));
     const { condition } = options;

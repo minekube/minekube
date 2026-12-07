@@ -73,6 +73,8 @@ export const event = <K extends EventName, Msg>(
     toMessage,
     (context, controls) => {
       const { host } = Context.get(context, PaperServer);
+      // oxlint-disable-next-line minekube/java-type -- this module also loads in bun test, where GraalJS's Java is missing; once per subscription, on the server
+      const Cancellable = Java.type("org.bukkit.event.Cancellable");
       const subscription = host.listen(
         eventClass,
         options.priority ?? "NORMAL",
@@ -85,7 +87,7 @@ export const event = <K extends EventName, Msg>(
               message,
               options.cancel === true
                 ? () => {
-                  if (!(event instanceof Java.type("org.bukkit.event.Cancellable"))) throw new Error(`${eventClass} cannot be cancelled`);
+                  if (!(event instanceof Cancellable)) throw new Error(`${eventClass} cannot be cancelled`);
                   event.setCancelled(true);
                 }
                 : undefined,

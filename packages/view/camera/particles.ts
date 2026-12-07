@@ -15,6 +15,7 @@ const JavaMap = Java.type("java.util.Map");
 const ParticleGroup = Java.type("net.minecraft.client.particle.ParticleGroup");
 const Layer = Java.type("net.minecraft.client.particle.SingleQuadParticle$Layer");
 const TextureAtlasSprite = Java.type("net.minecraft.client.renderer.texture.TextureAtlasSprite");
+const Identifier = Java.type("net.minecraft.resources.Identifier");
 
 /** Bytes a particle, as `World.Particles` describes them. */
 const size = 56;
@@ -43,7 +44,7 @@ export const make = (minecraft: $net.minecraft.client.Minecraft) => {
   const spriteAt = (atlas: string, u: number, v: number) => {
     let sprites = atlases.get(atlas);
     if (sprites === undefined) {
-      const texture = minecraft.getTextureManager().getTexture(Java.type("net.minecraft.resources.Identifier").parse(atlas));
+      const texture = minecraft.getTextureManager().getTexture(Identifier.parse(atlas));
       sprites = { cells: new Map() };
       if (texture instanceof TextureAtlas) {
         for (const value of instance(JavaMap, textureByName.get(texture), "TextureAtlas.texturesByName").values()) {

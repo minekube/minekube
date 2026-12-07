@@ -46,9 +46,13 @@ export const layer = ({ host, directory: recordings, wireHost }: Options): Layer
   Layer.effect(
     MessageLog.MessageLog,
     Effect.gen(function* () {
+      // This module also loads in bun test, where GraalJS's Java is missing: the classes are looked up once per
+      // recording, as the layer is built on the runtime.
+      /* oxlint-disable minekube/java-type */
       const Files = Java.type("java.nio.file.Files");
       const FileChannel = Java.type("java.nio.channels.FileChannel");
       const StandardOpenOption = Java.type("java.nio.file.StandardOpenOption");
+      /* oxlint-enable minekube/java-type */
       const now = yield* DateTime.now;
       const started = String.replaceAll(DateTime.formatIso(now), ":", "-");
       const directory = recordings.resolve(host.getId());

@@ -19,6 +19,7 @@ const MipmapGenerator = Java.type("net.minecraft.client.renderer.texture.MipmapG
 const MipmapStrategy = Java.type("net.minecraft.client.renderer.texture.MipmapStrategy");
 const NativeImage = Java.type("com.mojang.blaze3d.platform.NativeImage");
 const TextureMetadataSection = Java.type("net.minecraft.client.resources.metadata.texture.TextureMetadataSection");
+const ArrayList = Java.type("java.util.ArrayList");
 
 /** FNV-1a over the pixels (0xAARRGGBB), row by row; `models.e2e.ts` hashes the same way. */
 const checksum = (image: $com.mojang.blaze3d.platform.NativeImage) => {
@@ -95,7 +96,7 @@ export default Client.make(Effect.gen(function* () {
         const [key, value] = String.split(pair, "=");
         return [key, value] as const;
       }));
-      const parts = new (Java.type("java.util.ArrayList"))();
+      const parts = new ArrayList();
       models.get(state).collectParts(RandomSource.create(0), parts);
       const baked = [];
       for (let p = 0; p < parts.size(); p++) {

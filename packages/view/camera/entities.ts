@@ -33,6 +33,7 @@ const FeatureRenderDispatcher = Java.type("net.minecraft.client.renderer.feature
 const RenderTypeFeatureRenderer = Java.type("net.minecraft.client.renderer.feature.RenderTypeFeatureRenderer");
 const TextureAtlas = Java.type("net.minecraft.client.renderer.texture.TextureAtlas");
 const PrimitiveTopology = Java.type("com.mojang.renderpearl.api.pipeline.PrimitiveTopology");
+const ShaderType = Java.type("com.mojang.renderpearl.api.pipeline.ShaderType");
 const JavaList = Java.type("java.util.List");
 const Identifier = Java.type("net.minecraft.resources.Identifier");
 const TextureAtlasSprite = Java.type("net.minecraft.client.renderer.texture.TextureAtlasSprite");
@@ -349,7 +350,7 @@ export const make = (minecraft: $net.minecraft.client.Minecraft): Entities => {
       texture: texture === null ? null : globalThis.String(texture),
       ...(glint === null ? {} : { glint: globalThis.String(glint) }),
       ...(Record.isEmptyRecord(samplers) ? {} : { samplers }),
-      shader: globalThis.String(pipeline.getShaders().get(Java.type("com.mojang.renderpearl.api.pipeline.ShaderType").VERTEX)),
+      shader: globalThis.String(pipeline.getShaders().get(ShaderType.VERTEX)),
       defines: Record.fromEntries(Array.map([...defines.values().entrySet()], (entry) => [globalThis.String(entry.getKey()), globalThis.String(entry.getValue())])),
       flags: Array.map([...defines.flags()], (flag) => globalThis.String(flag)).sort(),
       cull: pipeline.isCull(),

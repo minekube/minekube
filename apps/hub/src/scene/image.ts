@@ -32,7 +32,8 @@ declare const Java: {
 };
 
 // Java 2D without a display: on a desktop it would otherwise show the server in the Dock.
-Java.type("java.lang.System").setProperty("java.awt.headless", "true");
+const System = Java.type("java.lang.System");
+System.setProperty("java.awt.headless", "true");
 
 const Base64 = Java.type("java.util.Base64");
 const ByteArrayInputStream = Java.type("java.io.ByteArrayInputStream");

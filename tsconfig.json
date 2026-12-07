@@ -12,6 +12,7 @@
     "strict": true,
     "exactOptionalPropertyTypes": true,
     "noEmit": true,
+    "allowJs": true,
     "skipLibCheck": true,
     "types": [
       "bun"
@@ -35,7 +36,8 @@
     "examples/*/test/*/src/**/*.ts",
     "packages/*/test/*.ts",
     "packages/*/test/*/page.ts",
-    "packages/network/scripts/*.ts"
+    "packages/network/scripts/*.ts",
+    "packages/vite/src/oxlint.js"
   ],
   "exclude": [
     "tools/minekube-cli/template",
