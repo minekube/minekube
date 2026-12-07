@@ -125,9 +125,16 @@ const clientsLayer = Layer.effect(Clients, Effect.gen(function* () {
       Effect.tap(() => SubscriptionRef.set(state, { state: "running", exitCode: null, message: null })),
       Effect.flatMap((process) => process.exitCode),
       Effect.flatMap((exitCode) => SubscriptionRef.set(state, { state: "exited", exitCode, message: null })),
+      // A failure says what failed, as its message; only a defect, unexpected, with its trace.
       Effect.catchCause((cause) =>
-        Cause.hasInterruptsOnly(cause) ? Effect.void : SubscriptionRef.set(state, { state: "failed", exitCode: null, message: Cause.pretty(cause) })
+        Cause.hasInterruptsOnly(cause) ? Effect.void : SubscriptionRef.set(state, {
+          state: "failed",
+          exitCode: null,
+          message: Option.match(Cause.findErrorOption(cause), { onNone: () => Cause.pretty(cause), onSome: (error) => error.message }),
+        })
       ),
+      // Removed, or the daemon stops: it ended, so its events end too.
+      Effect.onInterrupt(() => SubscriptionRef.set(state, { state: "exited", exitCode: null, message: "stopped" })),
       Effect.scoped,
     );
     yield* FiberMap.run(fibers, client.name, run);

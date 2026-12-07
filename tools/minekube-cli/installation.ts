@@ -375,10 +375,11 @@ export const buildRuntime = Effect.fn("buildRuntime")(function* (root: string, r
   const path = yield* Path.Path;
   const project = path.join(root, "apps", runtimes[runtime].project);
   const { jar, task } = runtimes[runtime];
-  const built = yield* exitCodeLogged(ChildProcess.make(path.join(project, "gradlew"), ["-q", "--console=plain", task, ...args], { cwd: project, stdin: "ignore" })).pipe(
+  // A failed build fails its step, so its line is marked failed, not done.
+  yield* exitCodeLogged(ChildProcess.make(path.join(project, "gradlew"), ["-q", "--console=plain", task, ...args], { cwd: project, stdin: "ignore" })).pipe(
+    Effect.flatMap((built) => (built === 0 ? Effect.void : Effect.fail(DownloadFailed.make({ what: jar, reason: `the ${runtime} build failed` })))),
     step({ title: `Build ${jar}` }),
   );
-  if (built !== 0) return yield* DownloadFailed.make({ what: jar, reason: `the ${runtime} build failed` });
   return path.join(project, "build/libs", jar);
 });
 

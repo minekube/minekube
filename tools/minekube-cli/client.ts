@@ -512,7 +512,13 @@ export const clientCommand = Command.make("client", {
     yield* Effect.addFinalizer(() => api.clients.remove({ params: { name } }).pipe(Effect.ignore));
     if (Option.isNone(minecraft)) yield* Effect.forkScoped(opOnDevServer(player, server).pipe(Effect.ignore));
     const events = yield* api.clients.events({ params: { name } });
-    yield* Stream.runForEach(events, (event) => Effect.flatMap(describeEvent(event), Console.log));
+    // A client that failed to start fails the command too, with what failed: whoever runs it sees it in its exit code.
+    yield* Stream.runForEach(events, (event) =>
+      Effect.flatMap(describeEvent(event), Console.log).pipe(
+        Effect.andThen(event._tag === "State" && event.state === "failed"
+          ? Effect.fail(ClientSetupFailed.make({ message: `${name} failed to start: ${event.message ?? "the daemon did not say why"}` }))
+          : Effect.void),
+      ));
   }).pipe(Effect.scoped)
 ).pipe(
   Command.withShortDescription("Run a Minecraft client in the daemon"),

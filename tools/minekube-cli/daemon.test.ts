@@ -1,11 +1,12 @@
 import { BunHttpServer, BunServices } from "@effect/platform-bun";
 import { describe, expect, test } from "bun:test";
-import { Array, Deferred, Effect, FileSystem, Layer, Option, Order, Record, Redacted, Schedule, Stream } from "effect";
+import { Array, Deferred, Effect, Fiber, FileSystem, Layer, Option, Order, Record, Redacted, Schedule, Stream } from "effect";
 import { HttpClient, HttpClientRequest, HttpRouter } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import { Api, secretHeader } from "./api.ts";
 import type { LaunchOptions } from "./client.ts";
 import { DaemonSecret, Launcher, routes } from "./daemon.ts";
+import { DownloadFailed } from "./installation.ts";
 
 /** What the fake launcher was asked to start, in order. */
 const launched: LaunchOptions[] = [];
@@ -28,8 +29,9 @@ const run = <A, E>(f: (api: HttpApiClient.ForApi<typeof Api>, exit: Deferred.Def
     const exit = yield* Deferred.make<number>();
     const launcher = Layer.succeed(Launcher, Launcher.of({
       directory: (name) => Effect.succeed(`${root}/${name}`),
+      // `Broken` fails to start, as a client whose runtime does not build.
       launch: (options) =>
-        Effect.gen(function* () {
+        options.name === "Broken" ? Effect.fail(DownloadFailed.make({ what: "minekube-fabric-runtime.jar", reason: "the fabric-runtime build failed" })) : Effect.gen(function* () {
           const { name } = options;
           launched.push(options);
           yield* fs.makeDirectory(`${root}/${name}/logs`, { recursive: true });
@@ -144,6 +146,22 @@ describe("Minekube daemon", () => {
         expect(seen).toContainEqual({ _tag: "Log", line: "[client] started" });
         expect(seen).toContainEqual({ _tag: "Recorded", bundle: "bot", frame: { _tag: "Hello", version: 2, host: "native" } });
         expect(tags.at(-1)).toBe("State:exited");
+      })
+    ));
+
+  test("ends a client's events with what failed, without a trace, or once it is removed", () =>
+    run((api) =>
+      Effect.gen(function* () {
+        yield* api.clients.create({ payload: { name: "Broken", server: "localhost:25569" } });
+        const broken = yield* api.clients.events({ params: { name: "Broken" } });
+        const failed = yield* Stream.runCollect(broken);
+        expect(Array.last(failed)).toEqual(Option.some({ _tag: "State", state: "failed", exitCode: null, message: "minekube-fabric-runtime.jar: the fabric-runtime build failed" }));
+        yield* api.clients.create({ payload: { name: "Removed", server: "localhost:25569" } });
+        const events = yield* api.clients.events({ params: { name: "Removed" } });
+        const seen = yield* Effect.forkChild(Stream.runCollect(events));
+        yield* api.clients.remove({ params: { name: "Removed" } });
+        const ended = yield* Fiber.join(seen);
+        expect(Array.last(ended)).toEqual(Option.some({ _tag: "State", state: "exited", exitCode: null, message: "stopped" }));
       })
     ));
 
