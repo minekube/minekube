@@ -405,8 +405,12 @@ export type Player = typeof Player.Type;
 export const LoginCode = Schema.Struct({ code: Schema.String, expiresAt: Schema.Finite }).annotate({ identifier: "LoginCode" });
 export type LoginCode = typeof LoginCode.Type;
 
-/** `GET /v1/sessions/hub`: where players get a login code from this API, `play.staging.minekube.net` on staging; none when it names no login server. */
-export const LoginHub = Schema.Struct({ address: Schema.optionalKey(Schema.String) }).annotate({ identifier: "LoginHub" });
+/**
+ * `GET /v1/sessions/hub`: where a player plays. `address` is where players get a login code from this API,
+ * `play.staging.minekube.net` on staging, none when it names no login server; `domain` is the one its networks are
+ * under, `<network>.<domain>`.
+ */
+export const LoginHub = Schema.Struct({ address: Schema.optionalKey(Schema.String), domain: Schema.optionalKey(Schema.String) }).annotate({ identifier: "LoginHub" });
 export type LoginHub = typeof LoginHub.Type;
 
 /** `POST /v1/sessions`: redeems a login code; `device` names the session, e.g. `mk on robins-mac`. */

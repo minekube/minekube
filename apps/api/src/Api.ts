@@ -2661,7 +2661,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
       handlers
         .handle("start", ({ payload }) => Effect.flatMap(accounts().start(payload.code, payload.device), started))
         .handle("refresh", ({ payload }) => Effect.flatMap(accounts().refresh(payload.refresh), started))
-        .handle("hub", () => Effect.succeed(Option.isSome(loginHub) ? { address: loginHub.value } : {})));
+        .handle("hub", () => Effect.succeed(Option.isSome(loginHub) ? { address: loginHub.value, domain } : { domain })));
 
     const account = HttpApiBuilder.group(MinekubeApi, "account", (handlers) =>
       handlers
@@ -2671,7 +2671,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
             const { player } = yield* Account;
             if (reservedNetworks.has(payload.network)) return yield* Forbidden.make({ reason: `${payload.network} is kept for Minekube; choose another name` });
             if (!(yield* networks.getByName(payload.network).create(player))) {
-              return yield* Forbidden.make({ reason: `${payload.network} is taken; choose another name` });
+              const owned = yield* accounts().owned(player.id);
+              return yield* Forbidden.make({
+                reason: owned.includes(payload.network) ? `${payload.network} is yours already` : `${payload.network} is taken; choose another name`,
+              });
             }
             yield* accounts().own(player.id, payload.network);
             return { network: payload.network, owner: player };
