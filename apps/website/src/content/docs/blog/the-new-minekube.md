@@ -38,7 +38,7 @@ Every capability is an HTTP API first. The `mk` CLI only calls that API, and wha
 
 Here is the whole path, as it works today.
 
-**Log in and create a project.** `mk login` signs you in with your Minecraft account: you join the Minekube hub, which gives you a one-time code. `mk init` creates a project with a small game, its tests, and a server that belongs to it:
+**Log in and create a project.** `mk login` signs you in with your Minecraft account: you join the Minekube hub at `play.g.minekube.net`, which gives you a one-time code. `mk init` creates a project with a small game, its tests, and a server that belongs to it:
 
 ```sh
 mk login
@@ -57,7 +57,7 @@ cd my-game
 You choose, and you can change your mind later without changing your game:
 
 - **Bring your own servers.** Install the Minekube plugin on any Paper or Velocity server, at home, at a hoster or in your own cluster. It joins your network and runs the bundles you deploy.
-- **Let Cloud Games run them.** Cloud Games is Minekube's host for the servers your project declares or your code starts. Each server gets its own memory and an optional volume that keeps its world, and costs nothing while it sleeps. Every server runs in a sandbox of its own. It starts with networks we grant it to, and opens to everyone once it has machines of its own and outbound traffic goes through limits.
+- **Let Cloud Games run them.** Cloud Games is Minekube's host for the servers your project declares or your code starts. Each server gets its own memory and an optional volume that keeps its world, and costs nothing while it sleeps. Every server runs in a sandbox of its own. It starts with networks we grant it to: ask in the [Minekube Discord](https://minekube.com/discord). It opens to everyone once it has machines of its own and outbound traffic goes through limits.
 - **Write your own host.** A host is the program that starts and stops a network's servers. Cloud Games' host and the one in `mk` are both built on `@minekube/host`, the same SDK you can use for your own machines or a hoster's API.
 - **Run your own relay**, or the whole stack. The API, the relay and the hosts are open source under the MIT license, and Minekube deploys the same code. See [Self-host the Minekube API and relay](/relays/self-host).
 

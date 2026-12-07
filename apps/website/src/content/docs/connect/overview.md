@@ -17,7 +17,7 @@ The core features are free and will stay free.
 **Start here:** [Quick start](/connect/quick-start) · [Open the dashboard](https://app.minekube.com/)
 
 :::tip[Preview: the next generation of Connect]
-Connect is also built into the Minekube plugin, where servers join networks by their key and players reach them through relays. It is in preview on staging, and everything on this page stays as it is. See [Networks in the Minekube plugin](/networks/).
+Connect is also built into the Minekube plugin, where servers join networks by their key and players reach them through relays. It is in preview, and everything on this page stays as it is. See [Networks in the Minekube plugin](/networks/).
 :::
 
 ## How it works

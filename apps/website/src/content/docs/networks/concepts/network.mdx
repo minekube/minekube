@@ -10,7 +10,7 @@ The network is the unit everything else in Connect hangs on. The registry stores
 
 ## What a network is
 
-- **A name.** Lowercase letters, digits and hyphens, unique in the registry. Players join `<name>.g.minekube.net` in production; during the preview, the Minekube API and relay run on staging, and players join `<name>.staging.minekube.net`.
+- **A name.** Lowercase letters, digits and hyphens, unique in the registry. Players join `<name>.g.minekube.net`.
 - **An owner.** The Minecraft account that created the network. See [Accounts](/accounts/).
 - **Members.** Each member is an [instance](/identity/instances): a server or proxy, identified by a key it made itself.
 - **Entry instances.** The members labelled `minekube.com/entry=true`, where players land when they type the network's address.
@@ -189,9 +189,9 @@ The dev network that `mk server --network` runs on your machine is a Minekube ne
 
 | Part | Status |
 | --- | --- |
-| Networks with an owner, members by key, consent to join, the network boundary, entry instances, labels and selectors, deployments, the OpenID Connect issuer | Built, in preview on staging |
-| Managed instances on a granted host, each at `<instance>.<network>.<domain>`, woken by a player's login and held at the relay while they start | Built, in preview on staging |
-| Production at `<network>.g.minekube.net`, with relays in several regions | Planned next |
+| Networks with an owner, members by key, consent to join, the network boundary, entry instances, labels and selectors, deployments, the OpenID Connect issuer | Built, in preview |
+| Managed instances on a granted host, each at `<instance>.<network>.<domain>`, woken by a player's login and held at the relay while they start | Built, in preview. Minekube's Cloud Games host runs a network's instances on request: see [Cloud Games](/cloud/hosts/cloud-games) |
+| Relays in several regions | Planned next |
 | Hostnames a deploy target names, such as `arena.my-network.g.minekube.net`, and custom domains | Planned |
 | One routing question that a network answers in code, a waiting room for players no instance can take, and signed origins between instances | Planned. See [Entry and routing](/networks/concepts/entry-and-routing) |
 | Tokens for players and a signing key of the network's own | Planned |

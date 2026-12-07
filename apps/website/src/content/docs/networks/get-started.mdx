@@ -5,7 +5,7 @@ description: Put a Paper server into a Minekube network without writing any code
 ---
 
 :::note[Preview: Connect in the Minekube plugin]
-This guide uses networks in the Minekube plugin, the next generation of Connect, on staging. For a public address with today's Connect plugin, follow the [Connect quick start](/connect/quick-start).
+This guide uses networks in the Minekube plugin, the next generation of Connect. For a public address with today's Connect plugin, follow the [Connect quick start](/connect/quick-start).
 :::
 
 In this guide you put a Paper server into a network of your own. Players then join the network's address, and the server needs no open port. You write no code.
@@ -22,15 +22,11 @@ In this guide you put a Paper server into a network of your own. Players then jo
 bun add -g https://github.com/minekube/minekube/releases/latest/download/minekube-cli.tgz
 ```
 
-The CLI is `minekube`, and `mk` for short. During the preview, point it at the staging Minekube API:
-
-```sh
-export MINEKUBE_API=https://api.staging.minekube.com
-```
+The CLI is `minekube`, and `mk` for short.
 
 ## 2. Log in and create a network
 
-1. Join the Minekube hub at `play.staging.minekube.net` with Minecraft.
+1. Join the Minekube hub at `play.g.minekube.net` with Minecraft.
 
 2. Run `mk login`, click **[Log in]** in the hub's chat and enter the code it shows.
 
@@ -58,8 +54,8 @@ It prints a token that works once, for an hour. On the server, write the token t
 
 ```json title="plugins/Minekube/connector.json"
 {
-  "directory": { "api": "https://api.staging.minekube.com" },
-  "relays": ["https://relay.staging.minekube.net/"],
+  "directory": { "api": "https://api.minekube.com" },
+  "relays": ["https://relay.g.minekube.net/"],
   "join": { "network": "my-network", "token": "network-invite" },
   "labels": { "minekube.com/entry": "true" }
 }
@@ -79,7 +75,7 @@ Start the server. The connector makes the server's key, shows the invite once, a
 mk instances list --network my-network
 ```
 
-The list shows your server, its labels and whether it is online. In Minecraft, join `my-network.staging.minekube.net`. You land on your server, through the relay, with no open port.
+The list shows your server, its labels and whether it is online. In Minecraft, join `my-network.g.minekube.net`. You land on your server, through the relay, with no open port.
 
 ## Next steps
 

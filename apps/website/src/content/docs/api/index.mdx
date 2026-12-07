@@ -4,7 +4,7 @@ type: concept
 description: "The Minekube API is one HTTP API for every network - the registry of keys, networks, labels and status, accounts, trust rules, versions and deployments, and every network as an OpenID Connect issuer - a Cloudflare Worker with Durable Objects at api.minekube.com, or on your own machine."
 ---
 
-The Minekube API is one API for every network. Relays, connectors and the `mk` CLI all call it, and it is not in the path of a player's bytes. Minekube runs it at `api.minekube.com`, during the preview at `api.staging.minekube.com`; `mk api` runs the same code on your machine, and you can [host it yourself](/relays/self-host).
+The Minekube API is one API for every network. Relays, connectors and the `mk` CLI all call it, and it is not in the path of a player's bytes. Minekube runs it at `https://api.minekube.com`; `mk api` runs the same code on your machine, and you can [host it yourself](/relays/self-host).
 
 Its areas are paths under one host: a network's instances, its versions and deployments, accounts, and identity, with each network's issuer under `/n/<network>`.
 
@@ -50,7 +50,7 @@ What the API says to connectors and relays is declared once, as an Effect Schema
 
 ## Built and planned
 
-The API is built, runs on staging, and can run on your own Cloudflare account or locally in workerd. Production at `api.minekube.com`, for networks at `g.minekube.net`, comes next. It routes `<instance>.<network>.<domain>` to a managed instance. Planned: tokens for players, a signing key of each network's own, and custom domains and hostnames of a deploy target.
+The API is built and runs at `api.minekube.com`, for networks at `g.minekube.net`. It can run on your own Cloudflare account or locally in workerd. It routes `<instance>.<network>.<domain>` to a managed instance. Planned: tokens for players, a signing key of each network's own, and custom domains and hostnames of a deploy target.
 
 ## Related
 

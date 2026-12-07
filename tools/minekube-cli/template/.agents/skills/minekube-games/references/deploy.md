@@ -52,6 +52,7 @@ export default defineConfig({
 - A version is named by the hash of its bundles: the same build is the same version. Client bundles are never uploaded.
 - Every server whose labels match a deployment's selector runs its bundles and swaps them in with players connected, as the dev server does. For two deployments with a bundle of the same name, the newer wins.
 - Deploying needs a network you own (`mk login`, `mk network create`) and servers in it. Against the local Minekube API, `mk` is its admin and needs no login.
+- At Minekube's API, `https://api.minekube.com`: `mk login` has the user join the hub `play.g.minekube.net` for a code, and players join a network at `<network>.g.minekube.net`. Fixed `instances` need a host there: Minekube grants its Cloud Games host to a network on request, which the user asks for in the Minekube Discord (https://minekube.com/discord). Without one, `mk deploy` fails with `NoHost`; then remove `instances` and deploy to servers that joined the network themselves.
 
 ## Rules
 

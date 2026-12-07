@@ -15,7 +15,7 @@ Your game is TypeScript and Effect UI that runs inside a Paper server. The Minek
 - **No plugin code.** If something cannot be done through the server's API from TypeScript, name the missing capability and report it to Minekube instead of working around it.
 - **One dev server.** Reuse the running one; your game reloads on save.
 - **Config, CLI or API, the same thing.** Whatever you do with `mk` is a call to the Minekube API, and what belongs to the project is declared in `vite.config.ts` (bundles, platform versions, targets, `api`, `dev.join`). Prefer the config for what should stay true; use `mk` or the API for one-off actions.
-- **Local first.** `mk dev` talks to a Minekube API only for the fixed `instances` of `vite.config.ts` (the local one, unless `dev.join` names a network), and every deploy command goes to the Minekube API on this machine (`mk api`) unless `api` in `vite.config.ts`, `MINEKUBE_API` or `--api` names another. Try a deploy against the local registry before pointing it at Minekube's.
+- **Local first.** `mk dev` talks to a Minekube API only for the fixed `instances` of `vite.config.ts` (the local one, unless `dev.join` names a network), and every deploy command goes to the Minekube API on this machine (`mk api`) unless `api` in `vite.config.ts`, `MINEKUBE_API` or `--api` names another, such as Minekube's, `https://api.minekube.com`. Try a deploy against the local registry before pointing it at Minekube's.
 
 ## Your project
 

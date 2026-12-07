@@ -12,7 +12,7 @@ These limits are constants in the source code. Each row names the file it is set
 | --- | --- | --- |
 | Network name | A DNS label: lowercase letters, digits and `-`, 1 to 63 characters, not starting or ending with `-` | `packages/network/src/Registry.ts` (`NetworkName`) |
 | Reserved network names | `play`, `hub`, `registry`, `relay`, `relays`, `www`, `api`, `app`, `login`, `auth`, `admin`, `minekube`, `status`, `docs`, `mail`, `default`. An account cannot create them | `packages/network/src/Registry.ts` (`reservedNetworks`) |
-| Addresses | Players reach a network at `<network>.<domain>` and a managed instance at `<instance>.<network>.<domain>`: `g.minekube.net` in production, `staging.minekube.net` on staging | `apps/relay/src/lib.rs`, `infra/network.run.ts` |
+| Addresses | Players reach a network at `<network>.<domain>` and a managed instance at `<instance>.<network>.<domain>`: `g.minekube.net` at Minekube | `apps/relay/src/lib.rs`, `infra/network.run.ts` |
 | Managed instances per network | 500, running or not. See [Games limits](/games/platform/limits#managed-instances) | `packages/network/src/Instances.ts` |
 | Joined servers per network | No limit | |
 | Offline | A member whose control channel is silent for 30 s is offline | `apps/api/src/Instances.ts` |
