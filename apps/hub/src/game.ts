@@ -130,9 +130,10 @@ const Commands = Layer.mergeAll(
         player.sendMessage(
           Component.text(`Your login code, once, for ${minutes} min: `, NamedTextColor.GRAY).append(copyable(code, NamedTextColor.GREEN)),
         );
-        // The command names this hub's API: mk's default is the local one, where a code from here is unknown.
-        const api = loginServer()?.api;
-        const command = api === undefined ? `mk login --code ${code}` : `mk login --api ${api} --code ${code}`;
+        // The command names this hub's API unless it is mk's default: MINEKUBE_LOGIN_API says how (empty for the
+        // default, a short name such as staging), else the URL.
+        const api = System.getenv("MINEKUBE_LOGIN_API") ?? loginServer()?.api ?? "";
+        const command = api === "" ? `mk login --code ${code}` : `mk login --api ${api} --code ${code}`;
         player.sendMessage(
           Component.text("Run it, or give it to your coding agent: ", NamedTextColor.GRAY).append(copyable(command, NamedTextColor.AQUA)),
         );

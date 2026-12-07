@@ -133,6 +133,8 @@ export default Alchemy.Stack(
     yield* Cloudflare.DNS.Record("RelayRecord", { zoneId: dns.zoneId, name: host, type: "A", content: address, ttl: 300, proxied: false });
     yield* Cloudflare.DNS.Record("NetworksRecord", { zoneId: dns.zoneId, name: `*.${domain}`, type: "A", content: address, ttl: 300, proxied: false });
     const hub = yield* Hub({
+      // mk's releases default to the prod API; staging has a short name.
+      loginApi: stage === "prod" ? "" : stage,
       namespace: accounts.namespace,
       network: "play",
       api: apiUrl,

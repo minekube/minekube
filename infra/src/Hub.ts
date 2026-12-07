@@ -97,6 +97,8 @@ export const Hub = Effect.fn(function* (options: {
   readonly network: string;
   /** The Minekube API's URL, which the hub's tokens are made for. */
   readonly api: string;
+  /** What the hub's login command passes to `mk login --api`: empty where the API is mk's own default, a short name such as `staging`, else the URL. */
+  readonly loginApi: string;
   /** The Minekube API as deployed, so the trust rule is set once it serves. */
   readonly deployed: Alchemy.Input<string | undefined>;
   /** The relay's iroh URL, e.g. `https://relay.staging.minekube.net/`. */
@@ -232,6 +234,7 @@ export const Hub = Effect.fn(function* (options: {
                   // The hub is the stage's login server: the Minekube API trusts its service account's token for login codes.
                   { name: "MINEKUBE_API", value: options.api },
                   { name: "MINEKUBE_LOGIN_TOKEN", value: `${tokenDirectory}/token` },
+                  { name: "MINEKUBE_LOGIN_API", value: options.loginApi },
                 ],
                 volumeMounts: [
                   { name: "data", mountPath: "/data" },
