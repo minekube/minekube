@@ -33,5 +33,5 @@ The principles we check every decision against are in [How we build Minekube](/p
 
 - [Managed instances](/cloud/design/instances): why instances are named records with a desired state, two counters, long-polls and tombstones.
 - [Sleep and wake](/cloud/design/sleep-and-wake): why a sleeping server is stopped, only a login wakes it, and the relay holds the player.
-- [Hosts](/cloud/design/hosts): why a host is a controller on a public SDK, and removes an instance only on the API's word.
+- [Hosts](/cloud/design/hosts): why a host is a controller on a public SDK, why a hoster needs only an API and no marketplace, why the default host is deployment configuration, and why a host removes an instance only on the API's word.
 - [Cloud Games isolation](/cloud/design/isolation): namespaces, fences the host cannot move, shared CPU and reserved memory, and every server in gVisor.

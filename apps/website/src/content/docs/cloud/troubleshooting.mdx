@@ -30,7 +30,7 @@ A failed instance stays failed until it gets a new spec, from `mk instances repl
 
 | Refusal | Why |
 | --- | --- |
-| `NoHost` | The network was granted no host. |
+| `NoHost` | The network has no host: the API gives no default host, and no admin granted one with `mk hosts grant`. |
 | `OverQuota` | The grant allows fewer running instances, less memory, less volume space or fewer instances in total. |
 | `Occupied` | Players are on the instance, so it does not stop or get a new spec without `--force`. |
 | `Conflict` | Another spec under this name, a volume mounted elsewhere or with another size, or the instance is being deleted. |

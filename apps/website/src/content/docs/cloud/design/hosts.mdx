@@ -1,7 +1,7 @@
 ---
 title: Hosts
 type: concept
-description: Why a host is a controller that reconciles desired state, why @minekube/host is a public SDK that Minekube's own hosts are built on, and why a host removes an instance only when the API says so.
+description: Why a host is a controller that reconciles desired state, why @minekube/host is a public SDK that Minekube's own hosts are built on, why a hoster needs only an API and no marketplace, why the default host is deployment configuration, and why a host removes an instance only when the API says so.
 ---
 
 A host runs the managed instances of the networks that grant it: Cloud Games on our Kubernetes cluster, the process host in `mk` on your machine, or [one you write](/cloud/hosts/write-a-host). These are the decisions behind the host protocol.
@@ -49,7 +49,36 @@ A host runs the managed instances of the networks that grant it: Cloud Games on 
 
 **Why.** A key is in at most one network, and a member's key is a server's identity. A host is neither. Grants per network keep the decision of who runs a network's servers with the network, and the limits make a grant a budget.
 
-**What we accept.** In early access, only Minekube admins grant hosts. Hosts owned by an account, which their owner grants to their own networks, are planned.
+**What we accept.** Today only an admin of the API grants hosts; at Minekube's API, every network gets Cloud Games by default. Hosts owned by an account, which their owner grants to their own networks, are planned.
+
+## A hoster needs only an API, not a marketplace
+
+**What we chose.** A hosting company or cloud provider becomes usable through a host: code that calls its API to start, stop and delete servers, written with `@minekube/host` and run by whoever wants that capacity. The contract and the payment are between a network and its hoster, and the hoster's credentials stay with the host, not with Minekube. To the Minekube API, a hoster's machines are the same as a network's own.
+
+**Alternatives.** A marketplace in the Minekube API, where hosters register, Minekube verifies them, measures their servers, bills networks and pays hosters.
+
+**Why.**
+
+- A marketplace is policy: who may sell, at what price, with what quality. That is not ours to decide.
+- Billing and verifying hosters would make Minekube a party to every contract and a place every hoster has to pass through. A host needs none of that: the hoster only needs an API, which most already have.
+- The trust a network needs does not come from the hoster's word. A host can start servers, but it cannot declare them ready, bring a foreign key into the network or keep a deleted instance's key in it. Those facts come from the API.
+- Many Minecraft hosters run the same panels, so one open-source host for a panel makes all of them usable at once, without any of them doing anything.
+
+**What we accept.** Networks find and judge hosters on their own; Minekube lists no hosters and rates none. A hoster whose panel only starts, stops and deletes gives no memory snapshots and no faster wake.
+
+## The default host is deployment configuration
+
+**What we chose.** Which host every new network gets, and with what quota, is configuration of an API's deployment, not code. Minekube's deployment gives every network Cloud Games, with a free quota per account. An API run by someone else gives its own host, with its own quota, or none.
+
+**Alternatives.** Grant hosts only by hand, on request. Or build Minekube's choice of host into the API's code.
+
+**Why.**
+
+- A developer should get from `mk init` to players without asking anyone. A host that is already there makes `mk deploy` work for a new network.
+- Whether hosting is free, on request or paid is a business decision of whoever runs the API. A hosting company running its own API decides it for its customers, as Minekube decides it for its own.
+- Built-in choices are the first thing a fork has to patch. See [Domains and self-hosting](/fundamentals/design/domains-and-self-hosting).
+
+**What we accept.** A free quota for every account invites abuse, so it is small, servers sleep when nobody plays, and every server runs in a sandbox. See [Cloud Games isolation](/cloud/design/isolation).
 
 ## Orphans are removed only on the API's word
 

@@ -57,9 +57,9 @@ cd my-game
 You choose, and you can change your mind later without changing your game:
 
 - **Bring your own servers.** Install the Minekube plugin on any Paper or Velocity server, at home, at a hoster or in your own cluster. It joins your network and runs the bundles you deploy.
-- **Let Cloud Games run them.** Cloud Games is Minekube's host for the servers your project declares or your code starts. Each server gets its own memory and an optional volume that keeps its world, and costs nothing while it sleeps. Every server runs in a sandbox of its own. It starts with networks we grant it to: ask in the [Minekube Discord](https://minekube.com/discord). It opens to everyone once it has machines of its own and outbound traffic goes through limits.
+- **Let Cloud Games run them.** Cloud Games is Minekube's host for the servers your project declares or your code starts. Each server gets its own memory and an optional volume that keeps its world, and costs nothing while it sleeps. Every server runs in a sandbox of its own. Every network gets it, with a free quota for a small game.
 - **Write your own host.** A host is the program that starts and stops a network's servers. Cloud Games' host and the one in `mk` are both built on `@minekube/host`, the same SDK you can use for your own machines or a hoster's API.
-- **Run your own relay**, or the whole stack. The API, the relay and the hosts are open source under the MIT license, and Minekube deploys the same code. See [Self-host the Minekube API and relay](/relays/self-host).
+- **Run your own relay**, or the whole stack. The API, the relay and the hosts are open source under the MIT license, and Minekube deploys the same code. See [Self-host the Minekube API and relay](/relays/self-host). Hosting companies can build on the same parts; [Who it's for](/fundamentals/paths/hosting) shows how.
 
 ### Games start servers from code
 
@@ -94,7 +94,7 @@ Some of the choices behind the platform look unusual at first: servers that join
 - **A new dashboard** for networks, servers, versions and players, on the same API as the CLI.
 - **AI agents** that build, test and operate games with you, with the same permissions and the same API as you. Coding agents already write and test games with the tools in every project.
 - **The control plane** for Minecraft communities that we [described in July](/blog/minekube-control-plane), now on this platform.
-- **Cloud Games for everyone**, once it has machines of its own and outbound traffic goes through limits.
+- **More room on Cloud Games:** paid tiers beyond the free quota, machines of its own and limits for outbound traffic.
 - **Scale**, step by step: more relay regions, and the work that lets a network start hundreds of rounds a minute before we invite networks that need it.
 
 ## If you use Minekube Connect today

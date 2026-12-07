@@ -1,7 +1,7 @@
 ---
 title: Cloud Games isolation
 type: concept
-description: Why Cloud Games runs each network in its own Kubernetes namespace, fences it with admission policies and a network policy that its own host cannot change, keeps keys in Secrets, shares and overcommits CPU but never memory, runs every server in a gVisor sandbox, and is limited to trusted networks until it has machines of its own and an outbound gateway.
+description: Why Cloud Games runs each network in its own Kubernetes namespace, fences it with admission policies and a network policy that its own host cannot change, keeps keys in Secrets, shares and overcommits CPU but never memory, and runs every server in a gVisor sandbox, with machines of its own and an outbound gateway planned.
 ---
 
 Cloud Games runs other people's code on machines we share between networks. A game is TypeScript with access to Paper's whole API, which is to say, to a JVM. These are the decisions that keep one network from reaching another, and the ones still ahead. What you get as a user is in [How Cloud Games runs instances](/cloud/hosts/cloud-games).
@@ -66,7 +66,7 @@ Cloud Games runs other people's code on machines we share between networks. A ga
 
 ## Every server in gVisor
 
-**What we chose.** Every Cloud Games server runs in [gVisor](https://gvisor.dev) (`runsc`): a kernel of its own, in user space, between the server and the machine. The cluster refuses a server's pod that does not. gVisor runs on its systrap platform, as our machines are VMs without nested virtualization, and inside it the server is still hardened: no root, a read-only system, all Linux capabilities dropped. Only a Minekube admin can grant Cloud Games, and only to networks we trust, until it has a pool of machines of its own and outbound traffic goes through a gateway with limits.
+**What we chose.** Every Cloud Games server runs in [gVisor](https://gvisor.dev) (`runsc`): a kernel of its own, in user space, between the server and the machine. The cluster refuses a server's pod that does not. gVisor runs on its systrap platform, as our machines are VMs without nested virtualization, and inside it the server is still hardened: no root, a read-only system, all Linux capabilities dropped. A pool of machines of its own for Cloud Games, and a gateway with limits for outbound traffic, are planned.
 
 **Alternatives.** Kubernetes' default container runtime alone, hardened. Or microVMs, such as Firecracker or Kata Containers, for every server.
 

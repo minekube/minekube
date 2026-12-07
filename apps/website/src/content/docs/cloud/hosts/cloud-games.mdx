@@ -4,10 +4,10 @@ type: concept
 description: Cloud Games is Minekube's host for managed instances - each instance is one isolated server with its own memory, an optional volume that keeps its world, and a sleep that costs nothing until a player wakes it.
 ---
 
-Cloud Games is the host Minekube runs for [managed instances](/games/write/instances). Once your network grants it, it runs the instances you `ensure`, on Minekube's machines. It is a host like any other. It speaks the same protocol as the [process host](/cloud/hosts/) on your machine or [a host you write](/cloud/hosts/write-a-host), so what works locally works here.
+Cloud Games is the host Minekube runs for [managed instances](/games/write/instances). Every network at Minekube's API has it from the start, so it runs the instances you `ensure` on Minekube's machines with no setup. It is a host like any other. It speaks the same protocol as the [process host](/cloud/hosts/) on your machine or [a host you write](/cloud/hosts/write-a-host), so what works locally works here.
 
 :::note
-Cloud Games is in early access. Minekube grants it to a network on request: ask in the [Minekube Discord](https://minekube.com/discord) and name your network. Without it, servers you run yourself can still [join the network](/networks/let-servers-in).
+Cloud Games is in preview. Every network at Minekube's API gets it, with a free quota: enough for a small game, whose servers sleep when nobody plays. [Cloud limits](/cloud/limits#free-quota) has the values. Paid tiers with more room are planned.
 :::
 
 ## What you get
@@ -62,9 +62,15 @@ From a player's login to the player in the world, measured in December 2026 with
 
 ## Limits
 
-Each server gets at most 4 cores, the memory its spec asks for and 6 GiB of scratch space; a network runs at most 2 servers at once, with 8 cores, 3072 MiB of memory and 10 GiB of volumes. [Cloud limits](/cloud/limits) has every limit with where it is set.
+Each server gets a share of a machine's cores, the memory its spec asks for and scratch space. Every account has a free quota of running servers and memory across its networks, and each network has ceilings of its own. [Cloud limits](/cloud/limits) has every value with where it is set; they are preview values and may change.
 
-A network's [grant](/cli/#mk-hosts-grant) sets how many instances may run, and how much memory and volume space they may use. The Minekube API refuses an `ensure` over a limit with `OverQuota`, and a player whose login would wake an instance past it reads "`my-network` is full right now. Try again in a minute.", as one does whose instance no machine has room for (`Unschedulable`). Cloud Games holds every network to its share of the machines as well.
+When a quota or ceiling is full, nothing running is stopped to make room:
+
+- The Minekube API refuses an `ensure` or a start over it with `OverQuota`.
+- A player whose login would wake an instance past it reads "`my-network` is full right now. Try again in a minute.", as one does whose instance no machine has room for (`Unschedulable`).
+- Room comes back when a running instance stops, such as when it sleeps after its players leave, or when you stop or delete one with `mk instances`.
+
+Cloud Games holds every network to its share of the machines as well. Paid tiers with more room are planned.
 
 The servers share the machines with each other and with Minekube's own services, each in its sandbox, which runs at most 4096 threads on the machine.
 
@@ -80,7 +86,7 @@ The fences around the servers are set when Cloud Games is deployed, not by its h
 - **Pods.** A server's pod runs only Minekube's runtime images, by digest, at the low priority, with no Kubernetes token and no more than a server's resources. It reserves all the memory it may use, and the sandbox's on top.
 
 :::caution
-Servers of different networks share machines, each in its sandbox. Their memory and CPU are limited, and the threads their sandbox runs on the machine (4096), but not how much they send. Until it is, Cloud Games is granted only to networks Minekube trusts.
+Servers of different networks share machines, each in its sandbox. Their memory and CPU are limited, and the threads their sandbox runs on the machine (4096), but not yet how much they send. A gateway with limits for outbound traffic is planned.
 :::
 
 ## When something fails

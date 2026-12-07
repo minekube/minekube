@@ -36,7 +36,7 @@ The instance endpoints answer an error as JSON, `{ "_tag": "OverQuota", "reason"
 | `Unauthorized` | 401 | No valid session, signature or token. Run `mk login`. |
 | `Forbidden` | 403 | The caller may not do this, such as an instance of another network. |
 | `OverQuota` | 403 | Past what the network's grant allows: running instances, memory, volume space or instances in total. |
-| `NoHost` | 403 | The network has no host for managed instances yet. An admin grants one with `mk hosts grant`. |
+| `NoHost` | 403 | The network has no host for managed instances. At Minekube's API every network gets Cloud Games; elsewhere an admin grants one with `mk hosts grant`. |
 | `NotFound` | 404 | No such network, instance, version or deployment. |
 | `Conflict` | 409 | The instance is not as the request expects: another spec or generation, being deleted, or a volume that is mounted elsewhere or would change its size. |
 | `Unsupported` | 422 | No host of the network serves the instance's platform version or class. |

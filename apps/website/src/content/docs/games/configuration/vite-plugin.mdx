@@ -92,7 +92,7 @@ minekube({
 - **A changed spec replaces it:** a new generation of the server, with the same volumes. While players are on it, that is refused with `Occupied`; `--replace-instances` replaces it anyway and disconnects them. Changed labels or `wake` apply in place.
 - **An instance you remove stays.** `mk deploy` names it; `mk instances delete <name>` deletes it.
 - **An instance that code made keeps its name.** If a game made an instance of the same name with `Instance.define`, `mk deploy` refuses to replace it. Rename the fixed instance, or delete the other one.
-- **The network needs a host.** Without one, `mk deploy` fails with `<network> has no host for instances yet`. An admin of the API grants one with `mk hosts grant`; on your machine `mk` is that admin. At Minekube's API, Minekube grants [Cloud Games](/cloud/hosts/cloud-games) to a network on request.
+- **The network needs a host.** Without one, `mk deploy` fails with `<network> has no host for instances yet`. At Minekube's API every network gets [Cloud Games](/cloud/hosts/cloud-games). Elsewhere an admin of the API grants one with `mk hosts grant`; on your machine `mk` is that admin.
 
 ### Planned fields
 

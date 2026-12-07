@@ -8,7 +8,22 @@ What a network may run in total is its grant: running instances, memory, volume 
 
 ## Cloud Games
 
-Cloud Games is in early access. Minekube grants it to a network on request: ask in the [Minekube Discord](https://minekube.com/discord) and name your network. See [How Cloud Games runs instances](/cloud/hosts/cloud-games).
+Cloud Games is in preview, and every network at Minekube's API gets it. These are preview values and may change. See [How Cloud Games runs instances](/cloud/hosts/cloud-games).
+
+### Free quota
+
+Every account gets a free quota on Cloud Games, shared by all networks it owns. Stopped instances do not count against it: a server that sleeps when nobody plays frees its share.
+
+| Limit | Value |
+| --- | --- |
+| Running servers per account | About 1 |
+| Memory per account | About 1.5 GiB, for its running servers |
+
+Past the quota, the Minekube API refuses to start another server with `OverQuota`, and a player whose login would wake one is told the network is full. Paid tiers with more room are planned.
+
+The free quota is part of the Minekube API's deployment configuration, not of the code. An API you [host yourself](/relays/self-host) sets its own default host and quota, or none.
+
+### Ceilings
 
 | Limit | Value | Where |
 | --- | --- | --- |
@@ -49,4 +64,4 @@ Akua's trial server has 2 vCPU and 4 GiB of memory and runs for 7 days; Akua kee
 ## Related
 
 - [Cloud troubleshooting](/cloud/troubleshooting): why an instance fails, and what to do.
-- [Plans](/plans): what Minekube's products cost.
+- [Plans](/plans): Minekube Connect's plans. Pricing for Cloud Games is planned.
