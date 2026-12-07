@@ -8,13 +8,94 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same branch makes an older run pointless.
+# A newer push to a pull request makes its older run pointless. On main a newer push waits for the running build,
+# which finishes and releases what it built, rather than throwing its minutes away; of the pushes waiting, only the
+# newest runs, and it builds only what changed since the last build that passed (`changes`).
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # What changed, so the jobs below skip work whose inputs did not (.github/changes.sh says what each output covers):
+  # on main since the newest commit whose build passed, so a cancelled or failed build's changes count for the next
+  # one; in a pull request, what it changes. And whether the natives of these Rust sources are cached already: their
+  # key hashes everything their bytes depend on (natives.yml says so).
+  changes:
+    runs-on: ubuntu-latest
+    # bash -eo pipefail: a failure anywhere in a pipeline fails the step, so no output comes out empty unnoticed.
+    defaults:
+      run:
+        shell: bash
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      code: ${{ steps.changes.outputs.code }}
+      jvm: ${{ steps.changes.outputs.jvm }}
+      windows: ${{ steps.changes.outputs.windows }}
+      ships: ${{ steps.changes.outputs.ships }}
+      natives-key: ${{ steps.natives.outputs.key }}
+      natives-cached: ${{ steps.natives-cached.outputs.cache-hit }}
+    steps:
+      # Every commit, without file contents but HEAD's: git diff needs only the trees.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - id: changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+            # HEAD is the pull request merged into its base, the first parent.
+            base=$(git rev-parse HEAD^1)
+          else
+            base=
+            passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --event push --status success --limit 100 --json headSha --jq '.[].headSha') \
+              || echo "::warning::GitHub did not list the builds that passed: everything counts as changed"
+            for sha in $passed; do
+              if [[ $sha != "$GITHUB_SHA" ]] && git merge-base --is-ancestor "$sha" HEAD; then base=$sha; break; fi
+            done
+          fi
+          echo "Changes since ${base:-the beginning}:"
+          .github/changes.sh "$base" HEAD | tee -a "$GITHUB_OUTPUT"
+      - id: natives
+        run: echo "key=natives-${{ hashFiles('Cargo.toml', 'Cargo.lock', '.cargo/**', 'packages/connect-wire/**', 'packages/connector/**', 'apps/relay/**', '.github/workflows/natives.yml') }}" >> "$GITHUB_OUTPUT"
+      # `distribution` saves them under this key once all five are built, and restores them from it.
+      - id: natives-cached
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ${{ runner.temp }}/natives
+            ${{ runner.temp }}/relays
+          key: ${{ steps.natives.outputs.key }}
+          lookup-only: true
+
+  # The website's checks, which also read the docs, the agent guidance and the CLI's reference: for every change, as
+  # they are quick and need none of the platform types, so a change to the website or docs alone runs nothing else.
+  website:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      # The content collection types (apps/website/.astro), which its pages and plugins are checked against.
+      - run: bun run --cwd apps/website sync
+      - run: bun run check:website
+      - run: bun run build
+      # Against the site the build just wrote: docs contracts, links and anchors through the Worker's routing, the
+      # search crawler's records, and the changelog layout in Chrome.
+      - run: bun run check:docs && bun run check:links && bun run check:crawler-records && bun run check:changelog-layout
+        working-directory: apps/website
+      - name: The CLI reference is the CLI's
+        run: bun tools/minekube-cli/reference.ts && git diff --exit-code apps/website/src/content/docs/cli/index.mdx
+      - run: bun test ./tools/agent-guidance.test.ts ./apps/website
+
   check:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -32,15 +113,16 @@ jobs:
       # The workspace's dependencies, built once for debug (clippy, tests) and release (the connector in the jars).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # The platforms' types are generated from their jars, never committed; everything below checks against them.
+      # The runtimes' tests, which load nothing but their Kotlin, the connector and the relay, only when those changed.
       - run: ./gradlew jar generateTypes
         working-directory: apps/paper-runtime
       - run: ./gradlew build generateTypes
         working-directory: apps/fabric-runtime
-      - run: ./gradlew jar test generateTypes
+      - run: ./gradlew jar ${{ needs.changes.outputs.jvm == 'true' && 'test' || '' }} generateTypes
         working-directory: apps/velocity-runtime
-      - run: ./gradlew jar test generateTypes
+      - run: ./gradlew jar ${{ needs.changes.outputs.jvm == 'true' && 'test' || '' }} generateTypes
         working-directory: apps/minestom-runtime
-      # The website's content collection types (apps/website/.astro), which its pages and plugins are checked against.
+      # The website's content collection types (apps/website/.astro), which `bun run check` checks its code against.
       - run: bun run --cwd apps/website sync
       - run: bun run check
       - run: cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings
@@ -54,17 +136,14 @@ jobs:
           bun tools/minekube-cli/cli.ts init --game --proxy "$RUNNER_TEMP/both"
           cd "$RUNNER_TEMP/both" && bun run check && bun test
       - run: bun packages/network/scripts/registry-schema.ts
-      - run: bun tools/minekube-cli/reference.ts
-      - run: git diff --exit-code packages/connect-wire/registry.schema.json apps/website/src/content/docs/cli/index.mdx apps/paper-runtime/src/main/resources apps/fabric-runtime/src/main/resources apps/velocity-runtime/src/main/resources apps/minestom-runtime/src/main/resources
-      - run: bun run build
-      # The website's own checks against the site the build just wrote: docs contracts, links and anchors through the
-      # Worker's routing, the search crawler's records, and the changelog layout in Chrome.
-      - run: bun run check:docs && bun run check:links && bun run check:crawler-records && bun run check:changelog-layout
-        working-directory: apps/website
+      - run: git diff --exit-code packages/connect-wire/registry.schema.json apps/paper-runtime/src/main/resources apps/fabric-runtime/src/main/resources apps/velocity-runtime/src/main/resources apps/minestom-runtime/src/main/resources
 
   # mk on Windows: what differs there (paths, line endings, stopping a server, folder links, tab completion,
   # install.ps1), and tab completion in PowerShell 7 and Windows PowerShell as a person gets it, from their profiles.
+  # Whenever the CLI or what it is made of changed, so before every release that changes it.
   windows:
+    needs: changes
+    if: needs.changes.outputs.windows == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -100,78 +179,51 @@ jobs:
           mk completions uninstall --shell powershell
           if ($LASTEXITCODE -ne 0) { throw "mk completions uninstall failed with exit code $LASTEXITCODE" }
 
-  # The connector's native library for every platform the plugin jars support (docs/connector.md, step 6), and the
-  # relay `mk dev` runs on each, which the distribution carries. Linux against glibc 2.17 with cargo-zigbuild, so old
-  # distributions load them; macOS and Windows on their own runners.
+  # The connector's native library and the relay for every platform (natives.yml), unless a build of the same inputs
+  # is cached.
   natives:
-    strategy:
-      matrix:
-        include:
-          - { platform: linux-x86_64, runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, zig: true, file: libminekube_connector.so, relay: minekube-relay }
-          - { platform: linux-aarch64, runner: ubuntu-latest, target: aarch64-unknown-linux-gnu, zig: true, file: libminekube_connector.so, relay: minekube-relay }
-          - { platform: macos-aarch64, runner: macos-latest, target: aarch64-apple-darwin, file: libminekube_connector.dylib, relay: minekube-relay }
-          - { platform: macos-x86_64, runner: macos-latest, target: x86_64-apple-darwin, file: libminekube_connector.dylib, relay: minekube-relay }
-          - { platform: windows-x86_64, runner: windows-latest, target: x86_64-pc-windows-msvc, file: minekube_connector.dll, relay: minekube-relay.exe }
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - run: rustup toolchain install 1.96.1 --profile minimal --target ${{ matrix.target }} && rustup default 1.96.1
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: ${{ matrix.target }}
-      - if: matrix.zig
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        # Only for uvx below; there is nothing of ours to cache.
-        with:
-          enable-cache: false
-      - if: matrix.zig
-        # cargo-zigbuild and the zig it runs, pinned: they link what the release ships.
-        run: |
-          zigbuild="uvx --from cargo-zigbuild==0.24.1 --with ziglang==0.17.1 cargo-zigbuild zigbuild"
-          $zigbuild --profile dist --locked -p connector --lib --target ${{ matrix.target }}.2.17
-          $zigbuild --profile dist --locked -p relay --bin minekube-relay --target ${{ matrix.target }}.2.17
-      - if: ${{ !matrix.zig }}
-        run: |
-          cargo build --profile dist --locked -p connector --lib --target ${{ matrix.target }}
-          cargo build --profile dist --locked -p relay --bin minekube-relay --target ${{ matrix.target }}
-      - shell: bash
-        run: |
-          mkdir -p "natives/${{ matrix.platform }}" "relays/${{ matrix.platform }}"
-          cp "target/${{ matrix.target }}/dist/${{ matrix.file }}" "natives/${{ matrix.platform }}/"
-          cp "target/${{ matrix.target }}/dist/${{ matrix.relay }}" "relays/${{ matrix.platform }}/"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: natives-${{ matrix.platform }}
-          path: natives
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: relay-${{ matrix.platform }}
-          path: relays
+    needs: changes
+    if: needs.changes.outputs.ships == 'true' && needs.changes.outputs.natives-cached != 'true'
+    uses: ./.github/workflows/natives.yml
 
   # The distribution (`bun run dist`): the CLI, the SDK packages, the runtime jars with every platform's
   # connector, the local API's bundle, every platform's relay, the manifest with their SHA-256, and SHA256SUMS. From
   # main it is built for the GitHub Release of its build (`release` below), which the CLI downloads its files from;
-  # elsewhere it stays a workflow artifact.
+  # elsewhere it stays a workflow artifact. Whenever what ships changed.
   distribution:
-    needs: natives
+    needs: [changes, natives]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.ships == 'true' && (needs.natives.result == 'success' || needs.natives.result == 'skipped') }}
     runs-on: ubuntu-latest
-    # The versions the server images are built for, as JSON arrays for their matrices.
+    defaults:
+      run:
+        shell: bash
+    # The versions whose server images are built, as JSON arrays for their matrices, their inputs, and the images to
+    # publish.
     outputs:
       paper: ${{ steps.images.outputs.paper }}
       minestom: ${{ steps.images.outputs.minestom }}
+      inputs: ${{ steps.images.outputs.inputs }}
+      publish: ${{ steps.images.outputs.publish }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - id: images
-        name: The versions of the server images
-        run: |
-          echo "paper=$(jq -c . apps/paper-runtime/versions.json)" >> "$GITHUB_OUTPUT"
-          echo "minestom=$(jq -c . apps/minestom-runtime/versions.json)" >> "$GITHUB_OUTPUT"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      # The natives of these inputs, built by an earlier run: all five platforms or none, so a miss fails the run
+      # rather than leave a platform out.
+      - if: needs.changes.outputs.natives-cached == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ${{ runner.temp }}/natives
+            ${{ runner.temp }}/relays
+          key: ${{ needs.changes.outputs.natives-key }}
+          fail-on-cache-miss: true
+      - if: needs.changes.outputs.natives-cached != 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: natives-*
           merge-multiple: true
           path: ${{ runner.temp }}/natives
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - if: needs.changes.outputs.natives-cached != 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: relay-*
           merge-multiple: true
@@ -205,17 +257,67 @@ jobs:
           done
           jq -e '.files["minekube-api.json"] and (.workerd.platforms | length == 5)' manifest.json > /dev/null || { echo "the manifest lacks the local API"; exit 1; }
           sha256sum -c SHA256SUMS
+      # Kept for the next builds of the same inputs once the jars and the distribution hold all five platforms.
+      - if: needs.changes.outputs.natives-cached != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ${{ runner.temp }}/natives
+            ${{ runner.temp }}/relays
+          key: ${{ needs.changes.outputs.natives-key }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: distribution
           path: dist
+      # A server image is built only when something in it changed: the hash of everything that goes into it (the
+      # runtime jar, which is the same bytes from the same sources, the GraalVM image it starts from by digest, its
+      # Dockerfile, its versions.json entry, for Minestom the Gradle build that picks its libraries, and this workflow)
+      # is an annotation of the image `<version>` names, `com.minekube.inputs`. Where it matches, that image stays.
+      - id: images
+        name: The server images whose inputs changed
+        if: github.event_name == 'push'
+        run: |
+          shopt -s inherit_errexit
+          manifest=$(echo dist/*/manifest.json)
+          graalvm=$(jq -r .versions.graalvm "$manifest")
+          base=$(docker buildx imagetools inspect "container-registry.oracle.com/graalvm/jdk:$graalvm-ol10" --format '{{json .Manifest}}' | jq -er .digest)
+          # The versions.json entries of image $1 whose published image has other inputs, each with its inputs.
+          changed() {
+            local image=$1 jar=$2 versions=$3 entry inputs published
+            shift 3
+            local common
+            local jar_sha256
+            jar_sha256=$(jq -er --arg jar "$jar" '.files[$jar].sha256' "$manifest")
+            common=$(printf 'jar %s\nbase %s\n' "$jar_sha256" "$base"; sha256sum .github/workflows/ci.yml "$@")
+            jq -c '.[]' "$versions" | while read -r entry; do
+              inputs=$(printf '%s\nentry %s\n' "$common" "$entry" | sha256sum | cut -d' ' -f1)
+              published=$(docker buildx imagetools inspect --raw "ghcr.io/minekube/minekube-$image:$(jq -r .version <<<"$entry")" 2>/dev/null \
+                | jq -r '.annotations["com.minekube.inputs"] // ""') || published=
+              if [[ $published == "$inputs" ]]; then
+                echo "ghcr.io/minekube/minekube-$image:$(jq -r .version <<<"$entry") is current" >&2
+              else
+                jq -c --arg inputs "$inputs" '. + {inputs: $inputs}' <<<"$entry"
+              fi
+            done | jq -sc .
+          }
+          paper=$(changed paper minekube-paper-runtime.jar apps/paper-runtime/versions.json apps/paper-runtime/Dockerfile)
+          minestom=$(changed minestom minekube-minestom-runtime.jar apps/minestom-runtime/versions.json apps/minestom-runtime/Dockerfile \
+            apps/minestom-runtime/build.gradle.kts apps/minestom-runtime/settings.gradle.kts apps/minestom-runtime/gradle/wrapper/gradle-wrapper.properties)
+          # The matrices get the entries as versions.json has them; image-publish gets their inputs by image and version.
+          {
+            echo "paper=$(jq -c 'map(del(.inputs))' <<<"$paper")"
+            echo "minestom=$(jq -c 'map(del(.inputs))' <<<"$minestom")"
+            echo "inputs=$(jq -nc --argjson paper "$paper" --argjson minestom "$minestom" '{paper: $paper, minestom: $minestom} | map_values(map({key: .version, value: .inputs}) | from_entries)')"
+            echo "publish=$(jq -nc --argjson paper "$paper" --argjson minestom "$minestom" '[if $paper != [] then "paper" else empty end, if $minestom != [] then "minestom" else empty end]')"
+          } >> "$GITHUB_OUTPUT"
+          echo "To build: paper $paper, minestom $minestom"
 
   # Paper with the Minekube runtime as container images, ghcr.io/minekube/minekube-paper:<version>
-  # (apps/paper-runtime/Dockerfile): one per Paper version of apps/paper-runtime/versions.json, with the build it pins,
-  # this distribution's runtime jar and the GraalVM its manifest pins, for linux/arm64 and linux/amd64, each on its
-  # own runner. Only from main, pushed with the workflow's own short-lived token.
+  # (apps/paper-runtime/Dockerfile): one per Paper version of apps/paper-runtime/versions.json whose inputs changed,
+  # with the build it pins, this distribution's runtime jar and the GraalVM its manifest pins, for linux/arm64 and
+  # linux/amd64, each on its own runner. Only from main, pushed with the workflow's own short-lived token.
   paper-image:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && needs.distribution.outputs.paper != '[]'
     needs: distribution
     permissions:
       contents: read
@@ -278,9 +380,9 @@ jobs:
   # Minestom with the Minekube runtime as container images, ghcr.io/minekube/minekube-minestom:<version>
   # (apps/minestom-runtime/Dockerfile): one per Minestom release of apps/minestom-runtime/versions.json, with the
   # libraries it loads (Gradle's `serverLibraries` for that release), this distribution's runtime jar and the GraalVM
-  # its manifest pins, as `paper-image` does.
+  # its manifest pins, as `paper-image` does: only the releases whose inputs changed.
   minestom-image:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && needs.distribution.outputs.minestom != '[]'
     needs: distribution
     permissions:
       contents: read
@@ -345,13 +447,15 @@ jobs:
           path: ${{ runner.temp }}/digests
           retention-days: 1
 
-  # Each version's platforms under two tags: `<version>`, which moves to the newest build from main, and
-  # `<version>-<commit>`, which never moves. Hosts deploy by digest, resolved from either.
+  # Each built version's platforms under two tags: `<version>`, which moves to the newest build from main, and
+  # `<version>-<commit>`, which never moves, with the inputs they were built from. Hosts deploy by digest, resolved
+  # from either. Only once the build passed its checks, as its release does.
   image-publish:
-    needs: [paper-image, minestom-image]
+    needs: [distribution, paper-image, minestom-image, check, windows, website]
+    if: ${{ !cancelled() && !failure() && github.event_name == 'push' && needs.distribution.result == 'success' && needs.check.result == 'success' && needs.distribution.outputs.publish != '[]' }}
     strategy:
       matrix:
-        image: [paper, minestom]
+        image: ${{ fromJSON(needs.distribution.outputs.publish) }}
     permissions:
       contents: read
       packages: write
@@ -372,21 +476,28 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Tag both platforms of each version as the version and the version at this commit
         working-directory: ${{ runner.temp }}/digests
+        env:
+          IMAGE_NAME: ${{ matrix.image }}
+          INPUTS: ${{ needs.distribution.outputs.inputs }}
         run: |
           for version in *; do
+            inputs=$(jq -er --arg image "$IMAGE_NAME" --arg version "$version" '.[$image][$version]' <<<"$INPUTS")
             digests=(); for digest in "$version"/*; do digests+=("$IMAGE@sha256:${digest#"$version"/}"); done
-            docker buildx imagetools create -t "$IMAGE:$version" -t "$IMAGE:$version-${GITHUB_SHA::12}" "${digests[@]}"
+            docker buildx imagetools create --annotation "index:com.minekube.inputs=$inputs" \
+              -t "$IMAGE:$version" -t "$IMAGE:$version-${GITHUB_SHA::12}" "${digests[@]}"
             docker buildx imagetools inspect "$IMAGE:$version"
           done
 
-  # Every build of main that passes is a GitHub Release, tagged with its build (`git describe`, the commit's first
-  # 12 hex digits) and holding the distribution's files: `<dist>/<build>/<file>` is the release's download URL, so
-  # the CLI's manifest points here. The newest is `latest`: `bun add -g
-  # https://github.com/minekube/minekube/releases/latest/download/minekube-cli.tgz` installs it, and that CLI
-  # downloads exactly the runtimes of its own build. Made with the workflow's own short-lived token.
+  # Every build of main that passes and changes what ships (`ships` of .github/changes.sh) is a GitHub Release, tagged
+  # with its build (`git describe`, the commit's first 12 hex digits) and holding the distribution's files:
+  # `<dist>/<build>/<file>` is the release's download URL, so the CLI's manifest points here. The newest is `latest`:
+  # `bun add -g https://github.com/minekube/minekube/releases/latest/download/minekube-cli.tgz` installs it, and that
+  # CLI downloads exactly the runtimes of its own build. A build that changes only docs, the website or what is
+  # deployed apart (the hub, infra) releases nothing: `latest` stays the newest release, the same CLI and runtimes.
+  # Made with the workflow's own short-lived token.
   release:
-    if: github.event_name == 'push'
-    needs: [check, windows, distribution]
+    needs: [changes, check, windows, website, distribution]
+    if: ${{ !cancelled() && !failure() && github.event_name == 'push' && needs.changes.outputs.ships == 'true' && needs.check.result == 'success' && needs.distribution.result == 'success' }}
     # The release's files get a signed build provenance (Sigstore, through GitHub's OIDC token): `gh attestation
     # verify <file> --repo minekube/minekube` shows they were built by this workflow from this commit.
     permissions:

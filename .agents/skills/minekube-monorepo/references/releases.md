@@ -18,9 +18,9 @@ How the CLI behaves from a checkout and from a release (state, Java, jars, SDK p
 
 ## Releases
 
-Every build of `main` that passes CI is a GitHub Release (`release` in `ci.yml`), tagged `<build>`, with these files as its assets and `--dist https://github.com/minekube/minekube/releases/download`, so `<dist>/<build>/<file>` is the asset's URL. The newest is `latest`: `bun add -g https://github.com/minekube/minekube/releases/latest/download/minekube-cli.tgz`. Every file has a signed build provenance (`gh attestation verify <file> --repo minekube/minekube`). The jobs that build the release pin their actions by commit SHA, and the Linux natives' `cargo-zigbuild` and `ziglang` by version; Linux builds link against glibc 2.17.
+Every build of `main` that passes CI and changes what ships is a GitHub Release (`release` in `ci.yml`; a change to docs, the website, the hub or infra alone releases nothing, see `.github/changes.sh`), tagged `<build>`, with these files as its assets and `--dist https://github.com/minekube/minekube/releases/download`, so `<dist>/<build>/<file>` is the asset's URL. The newest is `latest`: `bun add -g https://github.com/minekube/minekube/releases/latest/download/minekube-cli.tgz`. Every file has a signed build provenance (`gh attestation verify <file> --repo minekube/minekube`). The jobs that build the release pin their actions by commit SHA, and the Linux natives' `cargo-zigbuild` and `ziglang` by version; Linux builds link against glibc 2.17.
 
-CI also publishes a server image per platform version from the distribution's jars: `ghcr.io/minekube/minekube-paper:<version>` for every entry of `apps/paper-runtime/versions.json`, `ghcr.io/minekube/minekube-minestom:<release>` for `apps/minestom-runtime/versions.json`, and the relay image (`relay-image.yml`). Their folders' `AGENTS.md` say more.
+CI also publishes a server image per platform version from the distribution's jars, built again only when what goes into it changed (the annotation `com.minekube.inputs` of the image `<version>` names): `ghcr.io/minekube/minekube-paper:<version>` for every entry of `apps/paper-runtime/versions.json`, `ghcr.io/minekube/minekube-minestom:<release>` for `apps/minestom-runtime/versions.json`, and the relay image (`relay-image.yml`). Their folders' `AGENTS.md` say more.
 
 ## The released CLI
 
