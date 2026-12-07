@@ -32,6 +32,7 @@
         "@minekube/minestom": "workspace:*",
         "@minekube/minestom-types": "workspace:*",
         "@minekube/network": "workspace:*",
+        "@minekube/runtime": "workspace:*",
         "effect": "catalog:",
       },
       "devDependencies": {

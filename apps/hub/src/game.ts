@@ -3,38 +3,39 @@ import { MinekubeApi } from "@minekube/network/MinekubeApi";
 import { Array, Clock, Effect, Layer, Option, Schedule, Schema, String } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
-import { View } from "effect/ui";
 import { Hub, HubMessage, IssueLoginCode, Prepare, ShowLoginCode, Tell, Welcome } from "./Hub.ts";
 import { Files, Path, System } from "./jdk.ts";
-import { type BlockState, chunks, column, design, fallen, spawn, welcome } from "./World.ts";
+import * as Scene from "./scene/minestom.ts";
+import { type BlockState, chunks, column, design, fallen, gate, spawn } from "./World.ts";
 
 // The hub's server half: it makes the world World.ts describes, puts players into it, turns Minestom events and
 // /login into Hub messages, and runs the Hub's Commands against Minestom and the Minekube API. The hub is a Minekube
 // network like any other: this bundle on Minestom with the Minekube runtime (infra/src/Hub.ts).
-const BillboardConstraints = Java.type("net.minestom.server.entity.metadata.display.AbstractDisplayMeta$BillboardConstraints");
 const Block = Java.type("net.minestom.server.instance.block.Block");
-const ClickEvent = Java.type("net.kyori.adventure.text.event.ClickEvent");
 const Component = Java.type("net.kyori.adventure.text.Component");
-const Entity = Java.type("net.minestom.server.entity.Entity");
-const EntityType = Java.type("net.minestom.server.entity.EntityType");
+const CopyToClipboard = Java.type("net.minestom.server.dialog.DialogAction$CopyToClipboard");
+const DialogActionButton = Java.type("net.minestom.server.dialog.DialogActionButton");
+const DialogAfterAction = Java.type("net.minestom.server.dialog.DialogAfterAction");
+const DialogBodyPlainMessage = Java.type("net.minestom.server.dialog.DialogBody$PlainMessage");
+const DialogMetadata = Java.type("net.minestom.server.dialog.DialogMetadata");
+const MultiActionDialog = Java.type("net.minestom.server.dialog.Dialog$MultiAction");
+const ItemStack = Java.type("net.minestom.server.item.ItemStack");
+const JavaList = Java.type("java.util.List");
 const GameMode = Java.type("net.minestom.server.entity.GameMode");
-const HoverEvent = Java.type("net.kyori.adventure.text.event.HoverEvent");
 const LightingChunk = Java.type("net.minestom.server.instance.LightingChunk");
+const Material = Java.type("net.minestom.server.item.Material");
 const NamedTextColor = Java.type("net.kyori.adventure.text.format.NamedTextColor");
 const Player = Java.type("net.minestom.server.entity.Player");
 const Pos = Java.type("net.minestom.server.coordinate.Pos");
 const Status = Java.type("net.minestom.server.ping.Status");
 const Tag = Java.type("net.minestom.server.tag.Tag");
 const TextDecoration = Java.type("net.kyori.adventure.text.format.TextDecoration");
-const TextDisplayMeta = Java.type("net.minestom.server.entity.metadata.display.TextDisplayMeta");
 const Title = Java.type("net.kyori.adventure.title.Title");
 const Vec = Java.type("net.minestom.server.coordinate.Vec");
 
 type Instance = net.minestom.server.instance.Instance;
 
-const repository = "https://github.com/minekube/minekube";
-
-/** Marks what the hub made and finds again after a swap: its world (`world`) and the welcome floating in it (`welcome`). */
+/** Marks the world the hub made, to find it again after a swap. */
 const hub = Tag.String("minekube-hub");
 /** The `World.design` the world was last built from. */
 const built = Tag.Integer("minekube-hub-design");
@@ -128,58 +129,50 @@ const hubWorld = Effect.gen(function* () {
   return world;
 }).pipe(Effect.orDie);
 
-/** The welcome floating over the north path, a text display, for as long as this revision runs. */
-const welcomeSign = (world: Instance) =>
-  Effect.acquireRelease(
-    Effect.gen(function* () {
-      // One a revision left behind, as when it stopped without cleaning up.
-      for (const entity of Array.fromIterable(world.getEntities())) if (entity.getTag(hub) === "welcome") entity.remove();
-      const type = EntityType.fromKey("minecraft:text_display");
-      if (type === null) return undefined;
-      const display = new Entity(type);
-      display.setTag(hub, "welcome");
-      display.setNoGravity(true);
-      const meta = display.getEntityMeta();
-      if (meta instanceof TextDisplayMeta) {
-        meta.setText(
-          Component.text("Minekube", NamedTextColor.AQUA).decorate(TextDecoration.BOLD)
-            .appendNewline()
-            .append(Component.text("Welcome to the hub", NamedTextColor.WHITE))
-            .appendNewline()
-            .append(Component.text(loginServer() === undefined ? "Build your own: see the chat" : "Click [Log in] in the chat", NamedTextColor.GRAY)),
-        );
-        meta.setBillboardRenderConstraints(BillboardConstraints.CENTER);
-        meta.setScale(new Vec(2.2, 2.2, 2.2));
-        meta.setShadow(true);
-        // ARGB, as the signed int Java takes: mostly opaque, nearly black.
-        meta.setBackgroundColor(0xb0101418 | 0);
-        meta.setLineWidth(200);
-      }
-      yield* Minestom.future(display.setInstance(world, new Pos(welcome.x, welcome.y, welcome.z))).pipe(Effect.orDie);
-      return display;
-    }),
-    (display) => Effect.sync(() => display?.remove()),
-  );
+/** The key in the hotbar: using it asks for a login code. */
+const keyMaterial = "minecraft:trial_key";
+const loginKey = () => {
+  const material = Material.fromKey(keyMaterial);
+  if (material === null) return undefined;
+  return ItemStack.builder(material)
+    .customName(Component.text("Log in to mk", NamedTextColor.WHITE).decoration(TextDecoration.ITALIC, false))
+    .lore(Component.text("Use it for a one-time code", NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false))
+    .build();
+};
 
-const HubGame = Minestom.component(Hub).make({
+/** The hub as players see it: the name in the gate. */
+const HubGame = (world: Instance) =>
+  Scene.component(Hub).make({
   subscriptions: () => [
     Minestom.event("net.minestom.server.event.player.PlayerSpawnEvent", (event) => {
       if (!event.isFirstSpawn()) return undefined;
       const player = event.getPlayer();
       return HubMessage.Joined({ player: fromJava("java.util.UUID", player.getUuid()), name: player.getUsername() });
     }),
+    Minestom.event("net.minestom.server.event.player.PlayerUseItemEvent", (event) => {
+      if (event.getItemStack().material().key().asString() !== keyMaterial) return undefined;
+      const player = event.getPlayer();
+      return HubMessage.LoginRequested({ player: fromJava("java.util.UUID", player.getUuid()), name: player.getUsername() });
+    }),
     Minestom.command("login", (sender) =>
       sender instanceof Player
         ? HubMessage.LoginRequested({ player: fromJava("java.util.UUID", sender.getUuid()), name: sender.getUsername() })
         : undefined),
   ],
-  view: () => View.text(""),
+  view: (h) =>
+    h.world.instance(world).children(
+      h.textDisplay.at(gate.x, gate.y - 0.4, gate.z + 1.2).scale(7).background(0).lineWidth(400).children(h.span.color("black").children("minekube")),
+      h.textDisplay.at(gate.x, gate.y - 1.9, gate.z + 1.2).scale(2.2).background(0).lineWidth(400)
+        .children(h.span.color("dark_gray").children("the front door to every network")),
+    ),
 });
 
-const copyable = (text: string, color: net.kyori.adventure.text.format.NamedTextColor) =>
-  Component.text(text, color)
-    .clickEvent(ClickEvent.copyToClipboard(text))
-    .hoverEvent(HoverEvent.showText(Component.text("Click to copy", NamedTextColor.GRAY)));
+/** A line in the action bar, the hub's quiet voice. */
+const hint = (text: string, color: net.kyori.adventure.text.format.NamedTextColor) => Component.text(text, color);
+
+/** A dialog button. */
+const button = (label: string, width: number, action: net.minestom.server.dialog.DialogAction | null) =>
+  new DialogActionButton(Component.text(label), null, width, action);
 
 /** The hub's Commands, against Minestom and its world. */
 const commands = (world: Instance) =>
@@ -193,28 +186,26 @@ const commands = (world: Instance) =>
     Welcome.toLayer(Effect.gen(function* () {
       const { process } = yield* MinestomServer;
       return ({ player: id, name, returning }) =>
-        Effect.sync(() => {
-          const player = process.connection().getOnlinePlayerByUuid(toJava("java.util.UUID", id));
+        Effect.gen(function* () {
+          const online = () => process.connection().getOnlinePlayerByUuid(toJava("java.util.UUID", id));
+          const player = online();
           if (player === null) return;
           player.setGameMode(GameMode.ADVENTURE);
-          player.showTitle(Title.title(Component.text("Minekube", NamedTextColor.AQUA), Component.text("hub", NamedTextColor.GRAY)));
-          player.sendMessage(Component.text(returning ? `Welcome back, ${name}.` : `Welcome to Minekube, ${name}.`, NamedTextColor.AQUA));
-          player.sendMessage(Component.text(
-            "This hub is a Minekube network: Minestom running an Effect bundle, reached through a relay.",
-            NamedTextColor.GRAY,
+          player.showTitle(Title.title(
+            Component.text("minekube", NamedTextColor.WHITE),
+            Component.text(returning ? `welcome back, ${name}` : `welcome, ${name}`, NamedTextColor.GRAY),
           ));
-          player.sendMessage(
-            Component.text("Build your own: ", NamedTextColor.GRAY)
-              .append(Component.text(repository, NamedTextColor.AQUA).clickEvent(ClickEvent.openUrl(repository))),
-          );
-          if (loginServer() !== undefined) {
-            player.sendMessage(
-              Component.text("Your Minecraft account is your Minekube account: ", NamedTextColor.GRAY).append(
-                Component.text("[Log in]", NamedTextColor.GREEN)
-                  .clickEvent(ClickEvent.runCommand("/login"))
-                  .hoverEvent(HoverEvent.showText(Component.text("A one-time code for mk login", NamedTextColor.GRAY))),
-              ),
-            );
+          if (loginServer() === undefined) return;
+          const key = loginKey();
+          if (key !== undefined) {
+            player.getInventory().setItemStack(4, key);
+            player.setHeldItemSlot(4);
+          }
+          // After the title, a quiet hint, a few times over.
+          yield* Effect.sleep("3500 millis");
+          for (const _ of Array.range(1, 3)) {
+            online()?.sendActionBar(hint("Use the key to log in to mk", NamedTextColor.GRAY));
+            yield* Effect.sleep("2500 millis");
           }
         });
     })),
@@ -245,38 +236,58 @@ const commands = (world: Instance) =>
             const player = process.connection().getOnlinePlayerByUuid(toJava("java.util.UUID", id));
             if (player === null) return;
             const minutes = Math.max(1, Math.round((expiresAt - now) / 60_000));
-            player.sendMessage(
-              Component.text(`Your login code, once, for ${minutes} min: `, NamedTextColor.GRAY).append(copyable(code, NamedTextColor.GREEN)),
+            const body = Component.text("Your one-time code, good for ", NamedTextColor.GRAY)
+              .append(Component.text(`${minutes} minutes`, NamedTextColor.WHITE))
+              .appendNewline().appendNewline()
+              .append(Component.text(code, NamedTextColor.WHITE, TextDecoration.BOLD))
+              .appendNewline().appendNewline()
+              .append(Component.text("Run ", NamedTextColor.GRAY))
+              .append(Component.text(loginCommand(code), NamedTextColor.WHITE))
+              .append(Component.text(", or hand your agent the command.", NamedTextColor.GRAY));
+            const metadata = new DialogMetadata(
+              Component.text("Log in to mk"),
+              null,
+              true,
+              false,
+              DialogAfterAction.NONE,
+              JavaList.of(new DialogBodyPlainMessage(body, 300)),
+              JavaList.of(),
             );
-            player.sendMessage(
-              Component.text("For an agent: ", NamedTextColor.GRAY).append(copyable(loginCommand(code), NamedTextColor.AQUA)),
-            );
+            player.showDialog(new MultiActionDialog(
+              metadata,
+              JavaList.of(
+                button("Copy code", 130, new CopyToClipboard(code)),
+                button("Copy command", 130, new CopyToClipboard(loginCommand(code))),
+              ),
+              button("Done", 200, null),
+              2,
+            ));
           }));
     })),
     Tell.toLayer(Effect.gen(function* () {
       const { process } = yield* MinestomServer;
       return ({ player, text }) =>
-        Effect.sync(() => process.connection().getOnlinePlayerByUuid(toJava("java.util.UUID", player))?.sendMessage(Component.text(text, NamedTextColor.RED)));
+        Effect.sync(() => process.connection().getOnlinePlayerByUuid(toJava("java.util.UUID", player))?.sendActionBar(hint(text, NamedTextColor.RED)));
     })),
   );
 
 export default Minestom.make(Effect.gen(function* () {
   const world = yield* hubWorld;
-  yield* welcomeSign(world);
   // The server list shows the hub by name, as the Paper hub did with its motd.
-  const listed = Component.text("Minekube", NamedTextColor.AQUA, TextDecoration.BOLD)
-    .append(Component.text(" hub", NamedTextColor.WHITE).decoration(TextDecoration.BOLD, false))
+  const listed = Component.text("minekube", NamedTextColor.WHITE)
     .append(Component.newline())
-    .append(Component.text("Log in for mk, then build your own network", NamedTextColor.GRAY).decoration(TextDecoration.BOLD, false));
+    .append(Component.text("the front door to every network", NamedTextColor.GRAY));
   yield* Minestom.on("net.minestom.server.event.server.ServerListPingEvent", (event) =>
     Effect.sync(() => event.setStatus(Status.builder(event.getStatus()).description(listed).build())));
-  // Every player arrives on the plaza.
+  // Every player arrives at the plane's middle.
   yield* Minestom.on("net.minestom.server.event.player.AsyncPlayerConfigurationEvent", (event) =>
     Effect.sync(() => {
       event.setSpawningInstance(world);
       event.getPlayer().setRespawnPoint(arrival);
     }));
-  // Who walks off the island falls into the void, and comes back to the plaza.
+  // The key stays in the hotbar.
+  yield* Minestom.on("net.minestom.server.event.item.ItemDropEvent", (event) => Effect.sync(() => event.setCancelled(true)));
+  // Who walks off the plane falls into the void, and comes back to its middle.
   yield* Effect.forkScoped(
     Effect.sync(() => {
       for (const player of Array.fromIterable(world.getPlayers())) if (player.getPosition().y() < fallen) player.teleport(arrival);
@@ -285,5 +296,5 @@ export default Minestom.make(Effect.gen(function* () {
       Effect.repeat(Schedule.spaced("250 millis")),
     ),
   );
-  return yield* Minestom.mount(HubGame, {}).pipe(Effect.provide(commands(world)));
+  return yield* Scene.mount(HubGame(world), {}).pipe(Effect.provide(commands(world)));
 }));

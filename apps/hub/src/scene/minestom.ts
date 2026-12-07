@@ -1,0 +1,443 @@
+import { fromJava, Minestom, MinestomServer } from "@minekube/minestom";
+import { Mount } from "@minekube/runtime";
+import { Array, Effect, Predicate, Record, Schedule, Schema, String } from "effect";
+import { Component, type View } from "effect/ui";
+import * as Host from "./Host.ts";
+import * as Minecraft from "./Minecraft.ts";
+
+// The Minecraft vocabulary on Minestom: displays and interactions are entities, the boss bar, action bar, titles
+// and dialogs Adventure's, a `viewer`'s scale the player's scale attribute. Everything a flush changes is applied
+// on the runtime's thread at its end; clicks and dialog buttons come back as the view's messages. When the
+// revision stops, all of it goes away with it.
+
+const AbstractDisplayMeta = Java.type("net.minestom.server.entity.metadata.display.AbstractDisplayMeta");
+const Alignment = Java.type("net.minestom.server.entity.metadata.display.TextDisplayMeta$Alignment");
+const Attribute = Java.type("net.minestom.server.entity.attribute.Attribute");
+const BillboardConstraints = Java.type("net.minestom.server.entity.metadata.display.AbstractDisplayMeta$BillboardConstraints");
+const Block = Java.type("net.minestom.server.instance.block.Block");
+const BlockDisplayMeta = Java.type("net.minestom.server.entity.metadata.display.BlockDisplayMeta");
+const BossBar = Java.type("net.kyori.adventure.bossbar.BossBar");
+const BossBarColor = Java.type("net.kyori.adventure.bossbar.BossBar$Color");
+const BossBarOverlay = Java.type("net.kyori.adventure.bossbar.BossBar$Overlay");
+const ClickEvent = Java.type("net.kyori.adventure.text.event.ClickEvent");
+const Component_ = Java.type("net.kyori.adventure.text.Component");
+const CopyToClipboard = Java.type("net.minestom.server.dialog.DialogAction$CopyToClipboard");
+const Custom = Java.type("net.minestom.server.dialog.DialogAction$Custom");
+const DialogActionButton = Java.type("net.minestom.server.dialog.DialogActionButton");
+const DialogAfterAction = Java.type("net.minestom.server.dialog.DialogAfterAction");
+const DialogBodyPlainMessage = Java.type("net.minestom.server.dialog.DialogBody$PlainMessage");
+const DialogMetadata = Java.type("net.minestom.server.dialog.DialogMetadata");
+const Entity = Java.type("net.minestom.server.entity.Entity");
+const EntityType = Java.type("net.minestom.server.entity.EntityType");
+const HoverEvent = Java.type("net.kyori.adventure.text.event.HoverEvent");
+const InteractionMeta = Java.type("net.minestom.server.entity.metadata.other.InteractionMeta");
+const ItemDisplayMeta = Java.type("net.minestom.server.entity.metadata.display.ItemDisplayMeta");
+const ItemStack = Java.type("net.minestom.server.item.ItemStack");
+const JavaList = Java.type("java.util.List");
+const Key = Java.type("net.kyori.adventure.key.Key");
+const Material = Java.type("net.minestom.server.item.Material");
+const MultiAction = Java.type("net.minestom.server.dialog.Dialog$MultiAction");
+const NamedTextColor = Java.type("net.kyori.adventure.text.format.NamedTextColor");
+const OpenUrl = Java.type("net.minestom.server.dialog.DialogAction$OpenUrl");
+const Player = Java.type("net.minestom.server.entity.Player");
+const PlayerHand = Java.type("net.minestom.server.entity.PlayerHand");
+const Pos = Java.type("net.minestom.server.coordinate.Pos");
+const InstanceClass = Java.type("net.minestom.server.instance.Instance");
+const UUID = Java.type("java.util.UUID");
+const Tag = Java.type("net.minestom.server.tag.Tag");
+
+/** Marks the entities a scene spawned, to remove those a revision that stopped short left behind. */
+const spawned = Tag.Boolean("minekube-scene");
+const TextColor = Java.type("net.kyori.adventure.text.format.TextColor");
+const TextDecoration = Java.type("net.kyori.adventure.text.format.TextDecoration");
+const TextDisplayMeta = Java.type("net.minestom.server.entity.metadata.display.TextDisplayMeta");
+const Title = Java.type("net.kyori.adventure.title.Title");
+const Vec = Java.type("net.minestom.server.coordinate.Vec");
+
+type Instance = net.minestom.server.instance.Instance;
+type JComponent = net.kyori.adventure.text.Component;
+type JPlayer = net.minestom.server.entity.Player;
+
+/** What Minestom binds in the vocabulary: its worlds are instances. */
+export interface Platform {
+  readonly World: Instance;
+}
+
+/** The Minecraft vocabulary on Minestom; mounting it needs the server. */
+export interface Elements extends Minecraft.Elements<Platform, MinestomServer> {}
+
+export const vocabulary: View.Vocabulary<Elements> = Minecraft.vocabulary<Platform>();
+
+/** `Minestom.component` for views in the world: finish a `Component.define(...).logic(...)` with a Minecraft view. */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- its signature is effect/ui's `Component.Define`
+export const component: Component.Define<Elements> = Component.withElements(vocabulary);
+
+/** The view helper on Minestom, for view functions shared between components. */
+export type H<Msg> = Minecraft.H<Msg, Platform>;
+
+/** Where dialog buttons send their `click`: `minekube:scene/<id>`. */
+const clickKey = "scene/";
+
+/** Text as an Adventure component. */
+export const textComponent = (text: Minecraft.Text): JComponent =>
+  Component_.text("").children(JavaList.of(...Array.map(text, (part) => (typeof part === "string" ? Component_.text(part) : run(part)))));
+
+const run = (part: Minecraft.Run): JComponent => {
+  const { style } = part;
+  let out = textComponent(part.children);
+  if (style.color !== undefined) {
+    const color = String.startsWith("#")(style.color) ? TextColor.fromHexString(style.color) : NamedTextColor.NAMES.value(style.color);
+    if (color !== null) out = out.color(color);
+  }
+  const decorations = [
+    [TextDecoration.BOLD, style.bold],
+    [TextDecoration.ITALIC, style.italic],
+    [TextDecoration.UNDERLINED, style.underlined],
+    [TextDecoration.STRIKETHROUGH, style.strikethrough],
+    [TextDecoration.OBFUSCATED, style.obfuscated],
+  ] as const;
+  for (const [decoration, on] of decorations) if (on !== undefined) out = out.decoration(decoration, on);
+  if (style.font !== undefined) {
+    const [namespace, value] = String.includes(":")(style.font) ? String.split(style.font, ":") : ["minecraft", style.font];
+    out = out.font(Key.key(namespace, value ?? style.font));
+  }
+  if (style.click !== undefined) {
+    const click = style.click;
+    out = out.clickEvent(
+      click._tag === "OpenUrl"
+        ? ClickEvent.openUrl(click.url)
+        : click._tag === "Copy"
+        ? ClickEvent.copyToClipboard(click.text)
+        : click._tag === "RunCommand"
+        ? ClickEvent.runCommand(click.command)
+        : ClickEvent.suggestCommand(click.command),
+    );
+  }
+  if (style.hover !== undefined) out = out.hoverEvent(HoverEvent.showText(Component_.text(style.hover)));
+  return out;
+};
+
+/** What the adapter holds for a thing it spawned: its props as last applied, and its entity or boss bar. */
+interface Live {
+  readonly tag: Host.Thing;
+  readonly scope: Host.Scope;
+  props: Record<string, unknown>;
+  readonly entity?: net.minestom.server.entity.Entity;
+  readonly bar?: net.kyori.adventure.bossbar.BossBar;
+}
+
+/** The entity type of a thing that is an entity. */
+const entityType = (tag: Host.Thing): string | undefined =>
+  tag === "textDisplay"
+    ? "minecraft:text_display"
+    : tag === "blockDisplay"
+    ? "minecraft:block_display"
+    : tag === "itemDisplay"
+    ? "minecraft:item_display"
+    : tag === "interaction"
+    ? "minecraft:interaction"
+    : undefined;
+
+const isVec3 = Schema.is(Minecraft.Vec3);
+const isFacing = Schema.is(Minecraft.Facing);
+const isTransform = Schema.is(Minecraft.Transform);
+const isText = Schema.is(Minecraft.Text);
+const isButtons = (value: unknown): value is ReadonlyArray<Minecraft.DialogButton> => Array.isArray(value);
+const number = (value: unknown, otherwise: number): number => (Predicate.isNumber(value) ? value : otherwise);
+const string = (value: unknown): string | undefined => (Predicate.isString(value) ? value : undefined);
+const quaternion = (q: Minecraft.Quaternion) => Java.to([q.x, q.y, q.z, q.w], "float[]");
+const text = (value: unknown): JComponent => textComponent(isText(value) ? value : []);
+
+/** Sets the props in `changed` on a display or interaction; `all` are its props after the change. */
+const configure = (entity: net.minestom.server.entity.Entity, all: Readonly<Record<string, unknown>>, changed: Readonly<Record<string, unknown>>) => {
+  const meta = entity.getEntityMeta();
+  meta.setNotifyAboutChanges(false);
+  if (meta instanceof AbstractDisplayMeta) {
+    if ("glide" in changed) meta.setPosRotInterpolationDuration(number(changed["glide"], 0));
+    if ("transform" in changed) {
+      const transform = isTransform(changed["transform"]) ? changed["transform"] : Minecraft.untransformed;
+      meta.setTransformationInterpolationStartDelta(0);
+      meta.setTransformationInterpolationDuration(number(all["interpolate"], 0));
+      meta.setTranslation(new Vec(transform.translation.x, transform.translation.y, transform.translation.z));
+      meta.setScale(new Vec(transform.scale.x, transform.scale.y, transform.scale.z));
+      meta.setLeftRotation(quaternion(transform.leftRotation));
+      meta.setRightRotation(quaternion(transform.rightRotation));
+    }
+    if ("billboard" in changed) meta.setBillboardRenderConstraints(BillboardConstraints.valueOf(String.toUpperCase(string(changed["billboard"]) ?? "fixed")));
+    if ("brightness" in changed) {
+      const brightness = changed["brightness"];
+      if (Predicate.isObject(brightness) && "block" in brightness && "sky" in brightness) meta.setBrightness(number(brightness.block, 0), number(brightness.sky, 0));
+      else meta.setBrightnessOverride(-1);
+    }
+    if ("viewRange" in changed) meta.setViewRange(number(changed["viewRange"], 1));
+    if ("glow" in changed) {
+      const glow = changed["glow"];
+      meta.setGlowColorOverride(number(glow, -1));
+      entity.setGlowing(glow !== undefined);
+    }
+  }
+  if (meta instanceof TextDisplayMeta) {
+    if ("text" in changed) meta.setText(text(changed["text"]));
+    if ("background" in changed) {
+      const background = changed["background"];
+      if (background === undefined) meta.setUseDefaultBackground(true);
+      else {
+        meta.setUseDefaultBackground(false);
+        meta.setBackgroundColor(number(background, 0) | 0);
+      }
+    }
+    if ("shadow" in changed) meta.setShadow(changed["shadow"] === true);
+    if ("lineWidth" in changed) meta.setLineWidth(number(changed["lineWidth"], 200));
+    if ("seeThrough" in changed) meta.setSeeThrough(changed["seeThrough"] === true);
+    if ("alignment" in changed) meta.setAlignment(Alignment.valueOf(String.toUpperCase(string(changed["alignment"]) ?? "center")));
+    if ("opacity" in changed) {
+      const opacity = Math.round(number(changed["opacity"], 1) * 255);
+      meta.setTextOpacity(opacity > 127 ? opacity - 256 : opacity);
+    }
+  }
+  if (meta instanceof BlockDisplayMeta && "block" in changed) {
+    const block = Block.fromState(string(changed["block"]) ?? "minecraft:air");
+    if (block !== null) meta.setBlockState(block);
+  }
+  if (meta instanceof ItemDisplayMeta && "item" in changed) {
+    const material = Material.fromKey(string(changed["item"]) ?? "minecraft:air");
+    if (material !== null) meta.setItemStack(ItemStack.of(material));
+  }
+  if (meta instanceof InteractionMeta && "size" in changed) {
+    const size = changed["size"];
+    meta.setResponse(true);
+    meta.setWidth(Predicate.isObject(size) && "width" in size ? number(size.width, 1) : 1);
+    meta.setHeight(Predicate.isObject(size) && "height" in size ? number(size.height, 1) : 1);
+  }
+  meta.setNotifyAboutChanges(true);
+};
+
+const positionOf = (props: Readonly<Record<string, unknown>>) => {
+  const at = isVec3(props["position"]) ? props["position"] : { x: 0, y: 0, z: 0 };
+  const facing = isFacing(props["facing"]) ? props["facing"] : { yaw: 0, pitch: 0 };
+  return new Pos(at.x, at.y, at.z, facing.yaw, facing.pitch);
+};
+
+const bossBarColor = (value: unknown) => BossBarColor.NAMES.value(string(value) ?? "white") ?? BossBarColor.WHITE;
+const bossBarOverlay = (value: unknown) => BossBarOverlay.NAMES.value(string(value) ?? "progress") ?? BossBarOverlay.PROGRESS;
+const progress = (value: unknown) => Math.min(1, Math.max(0, number(value, 1)));
+
+const dialog = (id: number, props: Readonly<Record<string, unknown>>) => {
+  const buttons = isButtons(props["buttons"]) ? props["buttons"] : [];
+  const button = (button: Minecraft.DialogButton) =>
+    new DialogActionButton(
+      textComponent(button.label),
+      button.tooltip === undefined ? null : Component_.text(button.tooltip),
+      button.width,
+      button.action._tag === "Copy"
+        ? new CopyToClipboard(button.action.text)
+        : button.action._tag === "OpenUrl"
+        ? new OpenUrl(button.action.url)
+        : button.action._tag === "Event"
+        ? new Custom(Key.key("minekube", `${clickKey}${button.id}`), null)
+        : null,
+    );
+  const exit = Array.findFirst(buttons, (b) => b.exit);
+  const metadata = new DialogMetadata(
+    Component_.text(string(props["title"]) ?? ""),
+    null,
+    props["closable"] !== false,
+    false,
+    DialogAfterAction.NONE,
+    JavaList.of(new DialogBodyPlainMessage(text(props["text"]), number(props["width"], 200))),
+    JavaList.of(),
+  );
+  return new MultiAction(
+    metadata,
+    JavaList.of(...Array.map(Array.filter(buttons, (b) => !b.exit), button)),
+    exit._tag === "Some" ? button(exit.value) : null,
+    number(props["columns"], 2),
+  );
+};
+
+/**
+ * Mounts `game`, a component of this vocabulary, as the bundle's game: like `Minestom.mount`, with its view shown in
+ * the world. Runs until the revision stops; then everything the view shows goes away.
+ */
+export const mount = <Props, Events, R>(game: Component.Mountable<Props, Events, R>, props: Props) =>
+  Effect.gen(function* () {
+    const server = yield* MinestomServer;
+    const { host, process } = server;
+    // The surface the view renders on: the scene's host, its things applied to Minestom, and the events that come back
+    // from them, for as long as the mount runs. When it stops, everything the view shows goes away.
+    const surface = Effect.gen(function* () {
+      const live = new Map<number, Live>();
+      /** Entity ids of interactions, to the things they are. */
+      const things = new Map<number, number>();
+
+      const online = (id: string | undefined): JPlayer | undefined => {
+        if (id === undefined) return undefined;
+        return process.connection().getOnlinePlayerByUuid(UUID.fromString(id)) ?? undefined;
+      };
+      /** The players who see something in `scope`. */
+      const audience = (scope: Host.Scope): ReadonlyArray<JPlayer> => {
+        if (scope.viewer !== undefined) return Array.fromNullishOr(online(scope.viewer));
+        if (scope.world !== undefined) {
+          return Array.filter(Array.fromIterable(process.connection().getOnlinePlayers()), (player) => player.getInstance() === scope.world);
+        }
+        return Array.fromIterable(process.connection().getOnlinePlayers());
+      };
+      const scale = Attribute.fromKey("minecraft:scale");
+      for (const instance of Array.fromIterable(process.instance().getInstances())) {
+        for (const entity of Array.fromIterable(instance.getEntities())) if (entity.getTag(spawned) === true) entity.remove();
+      }
+
+      const show = (thing: Live, id: number) => {
+        const players = audience(thing.scope);
+        const { props } = thing;
+        switch (thing.tag) {
+          case "actionBar":
+            for (const player of players) player.sendActionBar(text(props["text"]));
+            return;
+          case "title": {
+            const times = props["times"];
+            const [fadeIn, stay, fadeOut] = Predicate.isObject(times) && "fadeIn" in times && "stay" in times && "fadeOut" in times
+              ? [number(times.fadeIn, 10), number(times.stay, 70), number(times.fadeOut, 20)]
+              : [10, 70, 20];
+            const title = Title.title(text(props["text"]), Component_.text(string(props["subtitle"]) ?? ""), fadeIn, stay, fadeOut);
+            for (const player of players) player.showTitle(title);
+            return;
+          }
+          case "dialog": {
+            const shown = dialog(id, props);
+            for (const player of players) player.showDialog(shown);
+            return;
+          }
+          case "viewer":
+            for (const player of players) if (scale !== null) player.getAttribute(scale).setBaseValue(number(props["scale"], 1));
+            return;
+          default:
+            return;
+        }
+      };
+
+      const spawn = (op: Extract<Host.Op, { _tag: "Spawn" }>) => {
+        const props = { ...op.props };
+        const key = entityType(op.tag);
+        if (key !== undefined) {
+          const type = EntityType.fromKey(key);
+          const world = op.scope.world;
+          if (type === null || !(world instanceof InstanceClass)) return;
+          const entity = new Entity(type);
+          entity.setNoGravity(true);
+          entity.setTag(spawned, true);
+          configure(entity, props, props);
+          if (op.scope.viewer !== undefined) entity.setAutoViewable(false);
+          void entity.setInstance(world, positionOf(props));
+          const viewer = online(op.scope.viewer);
+          if (viewer !== undefined) entity.addViewer(viewer);
+          if (op.tag === "interaction") things.set(entity.getEntityId(), op.id);
+          live.set(op.id, { tag: op.tag, scope: op.scope, props, entity });
+          return;
+        }
+        if (op.tag === "bossBar") {
+          const bar = BossBar.bossBar(text(props["text"]), progress(props["progress"]), bossBarColor(props["color"]), bossBarOverlay(props["overlay"]));
+          for (const player of audience(op.scope)) player.showBossBar(bar);
+          live.set(op.id, { tag: op.tag, scope: op.scope, props, bar });
+          return;
+        }
+        const thing: Live = { tag: op.tag, scope: op.scope, props };
+        live.set(op.id, thing);
+        show(thing, op.id);
+      };
+
+      const update = (op: Extract<Host.Op, { _tag: "Update" }>) => {
+        const thing = live.get(op.id);
+        if (thing === undefined) return;
+        thing.props = { ...thing.props, ...op.props };
+        for (const key of Record.keys(op.props)) if (op.props[key] === undefined) delete thing.props[key];
+        if (thing.entity !== undefined) {
+          configure(thing.entity, thing.props, op.props);
+          if ("position" in op.props || "facing" in op.props) void thing.entity.teleport(positionOf(thing.props));
+          return;
+        }
+        if (thing.bar !== undefined) {
+          if ("text" in op.props) thing.bar.name(text(thing.props["text"]));
+          if ("progress" in op.props) thing.bar.progress(progress(thing.props["progress"]));
+          if ("color" in op.props) thing.bar.color(bossBarColor(thing.props["color"]));
+          if ("overlay" in op.props) thing.bar.overlay(bossBarOverlay(thing.props["overlay"]));
+          return;
+        }
+        show(thing, op.id);
+      };
+
+      const despawn = (id: number) => {
+        const thing = live.get(id);
+        if (thing === undefined) return;
+        live.delete(id);
+        if (thing.entity !== undefined) {
+          things.delete(thing.entity.getEntityId());
+          thing.entity.remove();
+        }
+        const players = audience(thing.scope);
+        if (thing.bar !== undefined) for (const player of players) player.hideBossBar(thing.bar);
+        if (thing.tag === "actionBar") for (const player of players) player.sendActionBar(Component_.empty());
+        if (thing.tag === "dialog") for (const player of players) player.closeDialog();
+        if (thing.tag === "viewer" && scale !== null) for (const player of players) player.getAttribute(scale).setBaseValue(1);
+      };
+
+      const scene = Host.make((ops) => {
+        for (const op of ops) {
+          if (op._tag === "Spawn") spawn(op);
+          else if (op._tag === "Update") update(op);
+          else despawn(op.id);
+        }
+      });
+
+      const id = (player: JPlayer) => fromJava("java.util.UUID", player.getUuid());
+      yield* Minestom.on("net.minestom.server.event.player.PlayerEntityInteractEvent", (event) =>
+        Effect.sync(() => {
+          const thing = things.get(event.getTarget().getEntityId());
+          if (thing !== undefined) scene.fire(thing, "click", { player: id(event.getPlayer()), hand: event.getHand() === PlayerHand.OFF ? "off" : "main", attack: false });
+        }));
+      yield* Minestom.on("net.minestom.server.event.entity.EntityAttackEvent", (event) =>
+        Effect.sync(() => {
+          const attacker = event.getEntity();
+          const thing = things.get(event.getTarget().getEntityId());
+          if (thing !== undefined && attacker instanceof Player) scene.fire(thing, "click", { player: id(attacker), hand: "main", attack: true });
+        }));
+      yield* Minestom.on("net.minestom.server.event.player.PlayerCustomClickEvent", (event) =>
+        Effect.sync(() => {
+          const key = event.getKey();
+          if (key.namespace() !== "minekube" || !String.startsWith(clickKey)(key.value())) return;
+          scene.fire(Number(String.slice(key.value(), clickKey.length)), "click", { player: id(event.getPlayer()), values: {} });
+        }));
+      // A player who comes back sees again what is theirs and what is everyone's.
+      yield* Minestom.on("net.minestom.server.event.player.PlayerSpawnEvent", (event) =>
+        Effect.sync(() => {
+          const player = event.getPlayer();
+          const uuid = player.getUuid().toString();
+          for (const [thingId, thing] of live) {
+            const mine = thing.scope.viewer === uuid;
+            const everyone = thing.scope.viewer === undefined && (thing.scope.world === undefined || thing.scope.world === player.getInstance());
+            if (!mine && !everyone) continue;
+            if (thing.entity !== undefined && mine) thing.entity.addViewer(player);
+            else if (thing.bar !== undefined) player.showBossBar(thing.bar);
+            else if (thing.entity === undefined && thing.tag !== "title" && thing.tag !== "dialog") show(thing, thingId);
+          }
+        }));
+      // The action bar fades after a few seconds; what the view keeps there stays.
+      yield* Effect.forkScoped(
+        Effect.sync(() => {
+          for (const [thingId, thing] of live) if (thing.tag === "actionBar") show(thing, thingId);
+        }).pipe(Effect.repeat(Schedule.spaced("1500 millis"))),
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(() => Array.forEach(Array.fromIterable(live.keys()), despawn)));
+      return { renderer: scene.host, container: scene.container };
+    }).pipe(Effect.provideService(MinestomServer, server));
+
+    return yield* Mount.mount({
+      define: component,
+      view: surface,
+      component: game,
+      props,
+      host,
+      recordings: host.getDataDirectory().resolve("recordings"),
+      wireHost: "server",
+    });
+  });
