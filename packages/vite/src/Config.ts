@@ -400,7 +400,7 @@ export const fixedInstances = (config: Config): ReadonlyArray<{ readonly name: s
 
 /**
  * Where `mk dev` ensures the fixed instances: in the network `dev.join` names, at the API `mk server` joins it at
- * (MINEKUBE_API, else the project's, else the local one); without it, in the dev network on this machine
+ * (MINEKUBE_API, else the project's; `mk` then falls back to the API it was built for, Vite alone to the local one); without it, in the dev network on this machine
  * (`mk server --network`), at the local API. Local works as remote: the same instances, the same API.
  */
 export const devInstances = (config: Config): Effect.Effect<{ readonly api: string; readonly network: string }, EffectConfig.ConfigError> => {

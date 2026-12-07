@@ -3,7 +3,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { Option, Result } from "effect";
-import { choose, resolve, unreachable } from "./apis.ts";
+import { apiUrl, choose, resolve, unreachable } from "./apis.ts";
 
 const none = Option.none<string>();
 const some = Option.some<string>;
@@ -47,6 +47,17 @@ describe("resolve", () => {
   test("anything else, with the names there are", () => {
     expect(resolve({ text: "staging", named: {}, local })).toEqual(Result.fail("staging names no Minekube API: give local, or a URL such as https://api.example.com"));
     expect(resolve({ text: "ftp://x", named, local })).toEqual(Result.fail("ftp://x names no Minekube API: give local, staging, prod, minekube, or a URL such as https://api.example.com"));
+  });
+});
+
+describe("apiUrl", () => {
+  test("an http(s) URL as mk keeps it, as a release's manifest stores it too, so sessions match", () => {
+    expect(apiUrl(" https://api.example.com/ ")).toEqual(Option.some("https://api.example.com"));
+    expect(apiUrl("https://api.example.com/v1?a=b")).toEqual(Option.some("https://api.example.com/v1?a=b"));
+  });
+
+  test("nothing else", () => {
+    for (const text of ["local", "", "ftp://x", "api.example.com"]) expect({ text, url: apiUrl(text) }).toEqual({ text, url: Option.none() });
   });
 });
 

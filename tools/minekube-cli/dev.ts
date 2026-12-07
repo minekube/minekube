@@ -12,7 +12,7 @@ import { home, javaExecutable } from "./installation.ts";
 import { listening } from "./relay.ts";
 import { ensureEula, eulaMissing } from "./eula.ts";
 import { runPaper } from "./server.ts";
-import { resolveApi } from "./apis.ts";
+import { commandApi, resolveApi } from "./apis.ts";
 import { projectFor } from "./start.ts";
 import * as Project from "./project.ts";
 import { readProperties, runtimeData } from "./server.ts";
@@ -103,8 +103,10 @@ const ensureDevInstances = Effect.fn("ensureDevInstances")(function* (root: stri
   if (Record.isEmptyReadonlyRecord(fixed)) return Option.none();
   const at = yield* devInstances(config);
   const { network } = at;
-  // MINEKUBE_API may name the API, as `--api` does.
-  let api = yield* resolveApi(at.api);
+  // In the network dev.join names, the API mk deploy would use (MINEKUBE_API, the project's, this build's); else the local one.
+  let api = config.dev?.join === undefined
+    ? yield* resolveApi(at.api)
+    : yield* commandApi(Option.none(), { project: Option.fromUndefinedOr(config.api), fallback: "build" });
   const warn = (what: string) => (error: { readonly message: string }) => Console.error(`Warning: ${what} in ${network} at ${api}: ${error.message}`);
   if (network === devNetworkName && config.dev?.join === undefined) {
     const accepted = eula;
@@ -171,7 +173,10 @@ const devServer = Effect.fn("devServer")(function* (root: string, eula: boolean)
   const port = config.dev?.port ?? addresses.server.port;
   if (!paper || !eula || (yield* listening(port))) return;
   const join = Option.fromUndefinedOr(config.dev?.join);
-  const api = yield* apiOf(config, Option.none()).pipe(Effect.flatMap(resolveApi));
+  // Public in the network dev.join names at the API mk deploy would use; private otherwise, where the API goes unused.
+  const api = Option.isSome(join)
+    ? yield* commandApi(Option.none(), { project: Option.fromUndefinedOr(config.api), fallback: "build" })
+    : yield* apiOf(config, Option.none()).pipe(Effect.flatMap(resolveApi));
   const java = yield* javaExecutable(Option.none());
   yield* runPaper({ directory: yield* defaultServer, java, eula: true, join, api, relay: Option.none(), port, project: root, console: false }).pipe(
     Effect.flatMap((code) => Console.error(`The dev server stopped (exit code ${code}); its log is in its logs/ folder`)),

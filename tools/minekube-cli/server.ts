@@ -18,7 +18,7 @@ import { admit, instanceId, localApi, managerClient, refused, spawnLogged } from
 import { irohRelayOf, relayBinary, relayCommandLine } from "./relay.ts";
 import { rcon, type RconTarget } from "./rcon.ts";
 import { updateVelocityConfig, velocityConfig } from "./velocity.ts";
-import { resolveApi } from "./apis.ts";
+import { commandApi, resolveApi } from "./apis.ts";
 import { ensureEula, eulaMissing } from "./eula.ts";
 
 class ServerSetupFailed extends Schema.TaggedError<ServerSetupFailed, { readonly brand: unique symbol }>()("ServerSetupFailed", { message: Schema.String }) {}
@@ -430,7 +430,7 @@ export const serverCommand = Command.make("server", {
     Flag.withFallbackConfig(Config.String("MINEKUBE_API")),
     Flag.optional,
     Flag.withMetavar("api"),
-    Flag.withDescription("The Minekube API's URL for --join; or MINEKUBE_API. Defaults to the API the current directory's vite.config.ts names, else the local one."),
+    Flag.withDescription("The Minekube API for --join: local, a name this build knows, or a URL; or MINEKUBE_API. Defaults to the API the current directory's vite.config.ts names, else the API this build was made for."),
   ),
   relay: Flag.String("relay").pipe(Flag.optional, Flag.withMetavar("url"), Flag.withDescription("The relay's iroh URL for --join. Defaults to the first relay the Minekube API knows, else the local one.")),
   slot: slotFlag,
@@ -480,10 +480,14 @@ const runServer = Effect.fn("runServer")(function* (
     const path = yield* Path.Path;
     if (Option.isSome(project)) yield* supportedForDev(project.value);
     const join = Option.orElse(joinFlag, () => Option.flatMapNullishOr(project, (config) => config.dev?.join));
-    const api = yield* Option.match(project, {
-      onNone: () => Option.match(apiFlag, { onNone: () => slotApi, onSome: Effect.succeed }),
-      onSome: apiOf(apiFlag),
-    }).pipe(Effect.flatMap(resolveApi));
+    // Public in a network at the API mk deploy would use (--api, MINEKUBE_API, the project's, this build's); private
+    // otherwise, where only the local one matters.
+    const api = Option.isSome(join)
+      ? yield* commandApi(apiFlag, { project: Option.flatMapNullishOr(project, (config) => config.api), fallback: "build" })
+      : yield* Option.match(project, {
+        onNone: () => Option.match(apiFlag, { onNone: () => slotApi, onSome: Effect.succeed }),
+        onSome: apiOf(apiFlag),
+      }).pipe(Effect.flatMap(resolveApi));
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const platform = serverPlatform(platformFlag, project);
     const directory = server._tag === "Some" ? path.resolve(server.value) : yield* (platform === "minestom" ? defaultMinestom : defaultServer);

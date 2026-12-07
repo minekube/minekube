@@ -37,14 +37,18 @@ export const choose = (given: {
 /** An API's URL as `mk` keeps it: no trailing slash. */
 const normalized = (url: URL) => String.replace(url.href, /\/+$/, "");
 
+/** `text` as an API's URL as `mk` keeps it, when it is an http(s) URL. */
+export const apiUrl = (text: string): Option.Option<string> =>
+  Option.map(Option.filter(Option.fromNullishOr(URL.parse(String.trim(text))), (url) => url.protocol === "https:" || url.protocol === "http:"), normalized);
+
 /** `local`, a name the build knows, or an http(s) URL, as the API's URL; else why not. */
 export const resolve = (given: { readonly text: string; readonly named: Record.ReadonlyRecord<string, string>; readonly local: string }): Result.Result<string, string> => {
   const text = String.trim(given.text);
   if (text === "local") return Result.succeed(given.local);
   const name = given.named[String.toLowerCase(text)];
   if (name !== undefined) return Result.succeed(name);
-  const url = URL.parse(text);
-  if (url !== null && (url.protocol === "https:" || url.protocol === "http:")) return Result.succeed(normalized(url));
+  const url = apiUrl(text);
+  if (Option.isSome(url)) return Result.succeed(url.value);
   const names = Array.join(["local", ...Record.keys(given.named)], ", ");
   return Result.fail(`${text} names no Minekube API: give ${names}, or a URL such as https://api.example.com`);
 };
@@ -95,14 +99,25 @@ export const commandApi = Effect.fn("commandApi")(function* (flag: Option.Option
   readonly project: Option.Option<string> | "here";
   readonly fallback: "build" | "local";
 }) {
-  const env = yield* Config.option(Config.String("MINEKUBE_API"));
+  // A blank value names nothing, so the next place decides.
+  const given = Option.filter((text: string) => String.trim(text) !== "");
+  const fromEnv = yield* Config.option(Config.String("MINEKUBE_API"));
+  const env = given(fromEnv);
+  const named = given(flag);
+  // The project's api only when nothing before it names one; a vite.config.ts that does not load fails the command
+  // rather than send it to another API.
   const project = options.project !== "here"
     ? options.project
-    : Option.isNone(flag) && Option.isNone(env)
-    ? yield* Project.configIfAny(".").pipe(Effect.map(Option.flatMapNullishOr((config) => config.api)), Effect.orElseSucceed(() => Option.none<string>()))
+    : Option.isNone(named) && Option.isNone(env)
+    ? yield* Project.configIfAny(".").pipe(
+      Effect.mapBoth({
+        onSuccess: Option.flatMapNullishOr((config) => config.api),
+        onFailure: (error) => CliError.UserError.make({ cause: error.message }),
+      }),
+    )
     : Option.none<string>();
   const { default: build } = yield* known;
-  const chosen = choose({ flag, env, project, build: options.fallback === "build" ? build : Option.none() });
+  const chosen = choose({ flag: named, env, project, build: options.fallback === "build" ? build : Option.none() });
   const url = yield* resolveApi(chosen.text);
   const output = yield* Output;
   if (output.audience === "agent") yield* Console.error(`Minekube API: ${url} (${told[chosen.source]})`);
@@ -119,7 +134,8 @@ export const describedApi = (description: string) =>
   );
 
 /** A failure to name an API, as the command line's own error. */
-const asCliError = Effect.mapError((error: UnknownApi | Config.ConfigError) => CliError.UserError.make({ cause: error.message }));
+const asCliError = Effect.mapError((error: UnknownApi | Config.ConfigError | CliError.UserError) =>
+  error._tag === "UserError" ? error : CliError.UserError.make({ cause: error.message }));
 
 /**
  * `--api` of the commands that talk to a hosted API: else MINEKUBE_API, else `api` in the vite.config.ts of this

@@ -15,6 +15,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { ApiBundleJson, buildApiBundle, workerdDownloads } from "./api-bundle.ts";
 import { buildRuntime, checkoutVersions, Manifest, platform, runtimes, sdkPackages } from "./installation.ts";
 import { buildRelay, relayFile } from "./relay.ts";
+import { apiUrl } from "./apis.ts";
 
 class ReleaseFailed extends Schema.TaggedError<ReleaseFailed, { readonly brand: unique symbol }>()("ReleaseFailed", { message: Schema.String }) {}
 
@@ -132,17 +133,27 @@ const release = Command.make("release", {
     const effectPackages = Array.filter(Record.toEntries(dependencies), ([name]) => Array.some(external, (pattern) => new Bun.Glob(pattern).match(name)));
     const npm = Record.fromEntries(Array.map(effectPackages, ([name, specifier]) => [name, specifier === "catalog:" ? workspaces.catalog[name] : specifier] as const));
     const graalvm = yield* graalvmDownloads(versions.graalvm);
+    // Kept as mk keeps an API's URL, so a session made with one is found with the other.
     const apis = yield* Effect.forEach(namedApis, (pair) => {
-      const [name, url] = String.split(pair, "=");
-      return name === undefined || name === "" || url === undefined || URL.parse(url) === null
-        ? Effect.fail(ReleaseFailed.make({ message: `--named-api ${pair}: write it as name=url` }))
-        : Effect.succeed([String.toLowerCase(name), url] as const);
+      const at = String.indexOf("=")(pair);
+      const name = Option.map(at, (index) => String.slice(pair, 0, index));
+      const url = Option.flatMap(at, (index) => apiUrl(String.slice(pair, index + 1)));
+      return Option.isNone(name) || name.value === "" || name.value === "local" || Option.isNone(url)
+        ? Effect.fail(ReleaseFailed.make({ message: `--named-api ${pair}: write it as name=url, with an http(s) URL and a name other than local` }))
+        : Effect.succeed([String.toLowerCase(name.value), url.value] as const);
     }, { concurrency: 1 });
+    const builtFor = yield* Option.match(defaultApi, {
+      onNone: () => Effect.succeed(Option.none<string>()),
+      onSome: (text) => Option.match(apiUrl(text), {
+        onNone: () => Effect.fail(ReleaseFailed.make({ message: `--api ${text}: give an http(s) URL` })),
+        onSome: Effect.succeedSome,
+      }),
+    });
     const encodedManifest = yield* Schema.encodeEffect(ManifestJson)({
       build,
       version,
       ...Option.match(dist, { onNone: () => ({}), onSome: (url) => ({ dist: url }) }),
-      ...Option.match(defaultApi, { onNone: () => ({}), onSome: (url) => ({ api: url }) }),
+      ...Option.match(builtFor, { onNone: () => ({}), onSome: (url) => ({ api: url }) }),
       ...(apis.length === 0 ? {} : { apis: Record.fromEntries(apis) }),
       versions,
       graalvm,

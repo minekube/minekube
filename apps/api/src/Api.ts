@@ -2670,11 +2670,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
           Effect.gen(function* () {
             const { player } = yield* Account;
             if (reservedNetworks.has(payload.network)) return yield* Forbidden.make({ reason: `${payload.network} is kept for Minekube; choose another name` });
-            if (!(yield* networks.getByName(payload.network).create(player))) {
-              const owned = yield* accounts().owned(player.id);
-              return yield* Forbidden.make({
-                reason: owned.includes(payload.network) ? `${payload.network} is yours already` : `${payload.network} is taken; choose another name`,
-              });
+            const network = networks.getByName(payload.network);
+            if (!(yield* network.create(player))) {
+              // The network's own owner decides, not the account's list, which an interrupted create may lack: it is
+              // completed here, so the network shows in the owner's list again.
+              const owner = yield* network.owner();
+              if (owner?.id !== player.id) return yield* Forbidden.make({ reason: `${payload.network} is taken; choose another name` });
+              yield* accounts().own(player.id, payload.network);
+              return yield* Forbidden.make({ reason: `${payload.network} is yours already` });
             }
             yield* accounts().own(player.id, payload.network);
             return { network: payload.network, owner: player };
