@@ -188,8 +188,8 @@ const board = { x: 0.5, y: ground + 12.5, z: north + 2.06 } as const;
 const boardScale = 3.6;
 /**
  * How far the displays are drawn, in the client's 64 blocks: the length of the nave. Minestom sends entities only within
- * its entity view distance (5 chunks unless `minestom.entity-view-distance` says more), which from the arrival, 6 chunks
- * away, it does not reach.
+ * its entity view distance, 5 chunks unless `minestom.entity-view-distance` says more: the arrival is 6 chunks from the
+ * end wall, so the hub's server says 8 (AGENTS.md).
  */
 const reach = 2;
 const wordmarkAt = { x: 4.5, y: ground + 21.5, z: north + 2.06 } as const;

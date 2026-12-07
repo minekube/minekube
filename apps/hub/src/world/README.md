@@ -53,6 +53,5 @@ A `structure` element places a builder's `.schem` or `.nbt`. Keep the file next 
 ## Not yet
 
 - Previews draw blocks only: the displays show in a client's screenshots alone.
-- Displays farther than Minestom's entity view distance (5 chunks, the `minestom.entity-view-distance` property) are not sent: from the arrival the end wall's board, wordmark and hands are 6 chunks away.
 - Paper: a `ChunkGenerator` for the first world, batched `setBlockData` with physics off, spread across ticks.
 - Baking a world into Polar (PERF.md); `Menu`, a choice in an inventory or dialog.
