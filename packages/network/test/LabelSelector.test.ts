@@ -63,11 +63,16 @@ test("equalities become matchLabels, the rest matchExpressions", () => {
   });
 });
 
-test("format reads back to the same selector", () => {
+test("format reads back to a selector that picks the same labels, and is the same text for the same selector", () => {
   for (const text of ["stage=lobby", "a=b,c in (d,e),!f", "x notin (1,2),y!=3,z", "minekube.com/entry=true", "empty="]) {
+    expect(LabelSelector.format(parse(LabelSelector.format(parse(text))))).toBe(LabelSelector.format(parse(text)));
     expect(parse(LabelSelector.format(parse(text)))).toEqual(parse(text));
   }
   expect(LabelSelector.format(parse("a = b , c in ( d , e ) , ! f"))).toBe("a=b,c in (d,e),!f");
+  // One text whatever the order: the API keys a network's deployments by it.
+  expect(LabelSelector.format(parse("b=2,a=1"))).toBe("a=1,b=2");
+  expect(LabelSelector.format(parse("z,!y,mode in (solo,duo),x notin (3,1)"))).toBe("mode in (duo,solo),x notin (1,3),!y,z");
+  expect(LabelSelector.format(parse("!y,mode in (duo,solo),z,x notin (1,3)"))).toBe("mode in (duo,solo),x notin (1,3),!y,z");
 });
 
 test("invalid selectors are rejected with a reason", () => {

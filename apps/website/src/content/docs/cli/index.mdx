@@ -249,7 +249,7 @@ They come from that build's jars, downloaded once from PaperMC (Minestom's from 
 mk deploy [flags] [<target>]
 ```
 
-Build the project as mk build does, upload what dist/ holds as a version of the target's network, and deploy it to the target: every server its selector picks gets the bundles of its platform from the API and swaps them in, players connected.
+Build the project as mk build does, upload what dist/ holds as a version of the target's network, and deploy it to the target: every server its selector picks gets the bundles of its platform from the API and swaps them in, players connected. The version holds the target's bundles (bundles on the target), or those --bundle names, else every bundle that runs on servers; --selector picks other servers of the network. When a bundle the selector's servers run now is not in it, mk names it and asks first, and refuses without --yes where it cannot ask.
 
 First it ensures the fixed instances of vite.config.ts in the target's network: a new one is created stopped, a changed one replaced, unless players are on it.
 
@@ -262,11 +262,14 @@ Run it as the owner of the network (mk login), or as an admin with MINEKUBE_API_
 | Flag | Does |
 | --- | --- |
 | `--root <dir>` | The project: the directory with its vite.config.ts. Default: `.`. |
+| `--bundle <name>` | A bundle to upload, by its name in vite.config.ts. Defaults to the target's bundles, else every bundle that runs on servers. Repeatable. |
+| `--selector <selector>` | The servers of the target's network, in place of the target's selector: "*" for every server, or a label selector such as channel=canary. |
 | `--message <text>` | Describes the version, up to 100 characters. Defaults to the subject of the project's last git commit. |
 | `--tag <tag>` | Tags the version, up to 25 characters. Defaults to the project's git commit: 12 characters of its hash, and -dirty with uncommitted changes. |
 | `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in vite.config.ts, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 | `--strict-versions` | Refuse to deploy while a server the target picks runs another version of a bundle's platform than the bundle was built for (paper.version, minestom.version, velocity.version); without it mk only warns. Or strictVersions: true on the target. |
 | `--replace-instances` | Replace a fixed instance of vite.config.ts whose spec changed even with players on it, who are disconnected; without it that is refused (Occupied). |
+| `-y, --yes` | Deploy even when bundles the selector's servers run now leave them, without asking. Without it mk asks at a terminal and refuses elsewhere. |
 
 ```sh
 # Deploy to the only target in vite.config.ts
@@ -274,6 +277,9 @@ mk deploy
 
 # Deploy to the target prod, with a message for the version
 mk deploy prod --message "New map"
+
+# Deploy only the bundle arena, to the servers labeled game=arena in prod's network
+mk deploy prod --bundle arena --selector game=arena
 ```
 
 ## `mk versions`
@@ -290,12 +296,13 @@ The versions of a project in its targets' networks: the bundles of one build eac
 mk versions upload [flags]
 ```
 
-Build the project and upload what dist/ holds as a version of the target's network, without deploying it: mk versions deploy deploys it later.
+Build the project and upload what dist/ holds as a version of the target's network, without deploying it: mk versions deploy deploys it later. The version holds the target's bundles (bundles on the target), or those --bundle names, else every bundle that runs on servers.
 
 | Flag | Does |
 | --- | --- |
 | `-t, --target <target>` | The target in vite.config.ts; not needed when there is only one. |
 | `--root <dir>` | The project: the directory with its vite.config.ts. Default: `.`. |
+| `--bundle <name>` | A bundle to upload, by its name in vite.config.ts. Defaults to the target's bundles, else every bundle that runs on servers. Repeatable. |
 | `--message <text>` | Describes the version, up to 100 characters. Defaults to the subject of the project's last git commit. |
 | `--tag <tag>` | Tags the version, up to 25 characters. Defaults to the project's git commit: 12 characters of its hash, and -dirty with uncommitted changes. |
 | `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in vite.config.ts, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
@@ -326,7 +333,7 @@ Run it as the owner of the network (mk login), or as an admin with MINEKUBE_API_
 mk versions deploy [flags] <version>
 ```
 
-Deploy a version uploaded before to a target: every server its selector picks swaps it in, players connected.
+Deploy a version uploaded before to a target: every server its selector picks, or --selector's, swaps it in, players connected. When a bundle those servers run now is not in it, mk names it and asks first, and refuses without --yes where it cannot ask.
 
 | Argument | Is |
 | --- | --- |
@@ -335,9 +342,11 @@ Deploy a version uploaded before to a target: every server its selector picks sw
 | Flag | Does |
 | --- | --- |
 | `-t, --target <target>` | The target in vite.config.ts; not needed when there is only one. |
+| `--selector <selector>` | The servers of the target's network, in place of the target's selector: "*" for every server, or a label selector such as channel=canary. |
 | `--root <dir>` | The project: the directory with its vite.config.ts. Default: `.`. |
 | `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in vite.config.ts, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 | `--strict-versions` | Refuse to deploy while a server the target picks runs another version of a bundle's platform than the bundle was built for (paper.version, minestom.version, velocity.version); without it mk only warns. Or strictVersions: true on the target. |
+| `-y, --yes` | Deploy even when bundles the selector's servers run now leave them, without asking. Without it mk asks at a terminal and refuses elsewhere. |
 
 ## `mk deployments`
 
@@ -381,6 +390,7 @@ Rolling back twice goes forward again. After mk undeploy, which ends the target'
 | Flag | Does |
 | --- | --- |
 | `-t, --target <target>` | The target in vite.config.ts; not needed when there is only one. |
+| `--selector <selector>` | The servers of the target's network, in place of the target's selector: "*" for every server, or a label selector such as channel=canary. |
 | `--root <dir>` | The project: the directory with its vite.config.ts. Default: `.`. |
 | `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in vite.config.ts, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 | `--strict-versions` | Refuse to deploy while a server the target picks runs another version of a bundle's platform than the bundle was built for (paper.version, minestom.version, velocity.version); without it mk only warns. Or strictVersions: true on the target. |
@@ -409,6 +419,7 @@ The version stays, to deploy again, but the deployment's history goes with it: m
 
 | Flag | Does |
 | --- | --- |
+| `--selector <selector>` | The servers of the target's network, in place of the target's selector: "*" for every server, or a label selector such as channel=canary. |
 | `--root <dir>` | The project: the directory with its vite.config.ts. Default: `.`. |
 | `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in vite.config.ts, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
@@ -547,7 +558,7 @@ Its host starts it, unless --initially Stopped, and a player's login wakes a sto
 | `--memory <n>` | Memory in MiB, 256 to 65536: the server's limit, and what counts against the network's grant. Required. |
 | `--cpu <n>` | CPU in thousandths of a core, 1 to 64000. |
 | `--class <string>` | A class of the host's, like a storage class: one the network's host offers. |
-| `--volume <string>` | Named volumes by mount path, at /data or under it, at most 4: they keep the world across stops and new specs. As &lt;path&gt;=&lt;name&gt;:&lt;MiB&gt;, such as /data=main:5120; repeat it for more. Repeatable. |
+| `--volume <string>` | Named volumes by mount path, at /data or under it, at most 4: they keep the world across stops and new specs. As &lt;path&gt;=&lt;name&gt;:&lt;MiB&gt;, such as /data=main:5120. Repeatable. |
 | `--start-within <n>` | Seconds from a start until it is Ready, 10 to 3600, else it failed (NeverJoined). Default 180. |
 | `--definition <string>` | The kind it is (Instance.define), so a bundle of another kind refuses its input. |
 | `--input <string>` | The kind's input as JSON, at most 65536 bytes: only the instance itself gets it. |
@@ -614,7 +625,7 @@ Give a managed instance a new spec, and new labels with --labels: a new generati
 | `--memory <n>` | Memory in MiB, 256 to 65536: the server's limit, and what counts against the network's grant. Required. |
 | `--cpu <n>` | CPU in thousandths of a core, 1 to 64000. |
 | `--class <string>` | A class of the host's, like a storage class: one the network's host offers. |
-| `--volume <string>` | Named volumes by mount path, at /data or under it, at most 4: they keep the world across stops and new specs. As &lt;path&gt;=&lt;name&gt;:&lt;MiB&gt;, such as /data=main:5120; repeat it for more. Repeatable. |
+| `--volume <string>` | Named volumes by mount path, at /data or under it, at most 4: they keep the world across stops and new specs. As &lt;path&gt;=&lt;name&gt;:&lt;MiB&gt;, such as /data=main:5120. Repeatable. |
 | `--start-within <n>` | Seconds from a start until it is Ready, 10 to 3600, else it failed (NeverJoined). Default 180. |
 | `--definition <string>` | The kind it is (Instance.define), so a bundle of another kind refuses its input. |
 | `--input <string>` | The kind's input as JSON, at most 65536 bytes: only the instance itself gets it. |
@@ -954,10 +965,10 @@ With --host it is also the process host, which runs a network's managed instance
 | `--port <n>` | The port on 127.0.0.1. Default: `4775, moved by MINEKUBE_DEV_SLOT`. |
 | `--java <string>` | Java executable for the clients (Java 25 for Minecraft 26) and the instances. Defaults to the pinned GraalVM, as for `mk server`. |
 | `--host` | Also run managed instances as processes on this machine (the process host), for the networks that grant the host (mk hosts grant), as the API says them live, or only those --network names: each in instances/&lt;network&gt;/&lt;name&gt; of the Minekube home, its volumes as directories in volumes/&lt;network&gt;/&lt;volume&gt;. |
-| `--network <string>` | With --host: a network whose managed instances it runs; repeat it for more. Without it, every network that grants the host. Repeatable. |
+| `--network <string>` | With --host: a network whose managed instances it runs. Without it, every network that grants the host. Repeatable. |
 | `--api <api>` | With --host: the Minekube API whose networks it runs: local, a name this build knows, or a URL. Defaults to the local one (mk api). Env: `MINEKUBE_API`. |
 | `--host-token-file <string>` | With --host: a file with the host's token, read again for each request, such as a projected service-account token: an operator with the role host covers it, and its subject is the host's id. Not needed for an API on this machine, whose token mk makes and renews. |
-| `--relay <string>` | With --host: an iroh relay the instances' connectors pick their home relay from; repeat it for more. Defaults to the local relay's (mk relay) for an API on this machine; required for any other. Repeatable. |
+| `--relay <string>` | With --host: an iroh relay the instances' connectors pick their home relay from. Defaults to the local relay's (mk relay) for an API on this machine; required for any other. Repeatable. |
 | `--offline-mode` | With --host: players join the instances without a Minecraft account, as the clients of mk client do. Only for a relay nobody else reaches. |
 | `--accept-eula` | With --host: accept the Minecraft EULA (https://aka.ms/MinecraftEULA) for the instances' Paper servers. |
 

@@ -229,13 +229,13 @@ export const daemonCommand = Command.make("daemon", {
     "Also run managed instances as processes on this machine (the process host), for the networks that grant the host (mk hosts grant), as the API says them live, or only those --network names: " +
       "each in instances/<network>/<name> of the Minekube home, its volumes as directories in volumes/<network>/<volume>.",
   )),
-  network: Flag.String("network").pipe(Flag.atLeast(0), Flag.withDefault(noValues), Flag.withDescription("With --host: a network whose managed instances it runs; repeat it for more. Without it, every network that grants the host.")),
+  network: Flag.String("network").pipe(Flag.atLeast(0), Flag.withDefault(noValues), Flag.withDescription("With --host: a network whose managed instances it runs. Without it, every network that grants the host.")),
   api: localApiFlag("With --host: the Minekube API whose networks it runs: local, a name this build knows, or a URL. Defaults to the local one (mk api)."),
   hostTokenFile: Flag.String("host-token-file").pipe(Flag.optional, Flag.withDescription(
     "With --host: a file with the host's token, read again for each request, such as a projected service-account token: an operator with the role host covers it, and its subject is the host's id. " +
       "Not needed for an API on this machine, whose token mk makes and renews.",
   )),
-  relay: Flag.String("relay").pipe(Flag.atLeast(0), Flag.withDefault(noValues), Flag.withDescription("With --host: an iroh relay the instances' connectors pick their home relay from; repeat it for more. Defaults to the local relay's (mk relay) for an API on this machine; required for any other.")),
+  relay: Flag.String("relay").pipe(Flag.atLeast(0), Flag.withDefault(noValues), Flag.withDescription("With --host: an iroh relay the instances' connectors pick their home relay from. Defaults to the local relay's (mk relay) for an API on this machine; required for any other.")),
   offlineMode: Flag.Boolean("offline-mode").pipe(Flag.withDefault(false), Flag.withDescription(
     "With --host: players join the instances without a Minecraft account, as the clients of mk client do. Only for a relay nobody else reaches.",
   )),

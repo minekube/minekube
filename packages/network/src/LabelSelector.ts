@@ -6,7 +6,7 @@
  * every requirement must hold; `!=` and `notin` also match instances without the key; an empty selector
  * matches everything.
  */
-import { Array, Effect, Option, Record, Schema, SchemaIssue, SchemaTransformation, String } from "effect";
+import { Array, Effect, Option, Order, Record, Schema, SchemaIssue, SchemaTransformation, String } from "effect";
 
 export const Labels = Schema.Record(Schema.String, Schema.String).annotate({ identifier: "Labels" });
 export type Labels = typeof Labels.Type;
@@ -131,16 +131,24 @@ export const parse = (input: string): Effect.Effect<LabelSelector, InvalidSelect
     });
   });
 
-/** The text form of `selector`, which `parse` reads back to the same selector. */
+/** Strings in the order of their UTF-16 code units, as JavaScript compares them: the same everywhere. */
+const byText = Order.String;
+
+/**
+ * The text form of `selector`, which `parse` reads back to a selector that picks the same labels. Its parts are sorted
+ * (keys, then each set's values), so selectors that differ only in order have one text: `b=2,a=1` and `a=1,b=2` are
+ * `a=1,b=2`, which is how the API keys a network's deployments.
+ */
 export const format = (selector: LabelSelector): string =>
   Array.join([
-    ...Array.map(Record.toEntries(selector.matchLabels ?? {}), ([key, value]) => `${key}=${value}`),
-    ...Array.map(selector.matchExpressions ?? [], ({ key, operator, values = [] }) => {
+    ...Array.map(Array.sort(Record.toEntries(selector.matchLabels ?? {}), Order.mapInput(byText, ([key]: readonly [string, string]) => key)), ([key, value]) => `${key}=${value}`),
+    ...Array.map(Array.sort(selector.matchExpressions ?? [], Order.mapInput(byText, ({ key, operator }: Requirement) => `${key}\u0000${operator}`)), ({ key, operator, values = [] }) => {
+      const sorted = Array.sort(values, byText);
       switch (operator) {
         case "In":
-          return `${key} in (${Array.join(values, ",")})`;
+          return `${key} in (${Array.join(sorted, ",")})`;
         case "NotIn":
-          return values.length === 1 ? `${key}!=${values[0]}` : `${key} notin (${Array.join(values, ",")})`;
+          return sorted.length === 1 ? `${key}!=${sorted[0]}` : `${key} notin (${Array.join(sorted, ",")})`;
         case "Exists":
           return key;
         case "DoesNotExist":

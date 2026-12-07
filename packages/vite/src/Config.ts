@@ -43,12 +43,16 @@ export const everyServer = "*";
 
 const validSelector = Schema.decodeOption(LabelSelector.FromString);
 
+/** What is wrong with `selector` as a target's: empty, or no label selector. */
+export const selectorProblem = (selector: string): Option.Option<string> => {
+  if (selector === everyServer) return Option.none();
+  if (String.trim(selector) === "") return Option.some(`Name the servers: "${everyServer}" for every server of the network, or a label selector such as "channel=canary"`);
+  return Option.isSome(validSelector(selector)) ? Option.none() : Option.some(`"${selector}" is no label selector; write it as kubectl -l takes it, such as "channel=canary"`);
+};
+
 /** `"*"` for every server of the network, or a label selector as `kubectl -l` takes it: `channel=canary`. */
-export const Selector = Schema.String.check(Schema.makeFilter((selector) => {
-  if (selector === everyServer) return true;
-  if (String.trim(selector) === "") return `Name the servers: "${everyServer}" for every server of the network, or a label selector such as "channel=canary"`;
-  return Option.isSome(validSelector(selector)) || `"${selector}" is no label selector; write it as kubectl -l takes it, such as "channel=canary"`;
-})).annotate({ identifier: "Selector" });
+export const Selector = Schema.String.check(Schema.makeFilter((selector) => Option.getOrElse(selectorProblem(selector), () => true as const)))
+  .annotate({ identifier: "Selector" });
 
 const Hostname = Schema.String.check(Schema.isPattern(/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$/u));
 
@@ -56,6 +60,11 @@ export const Target = Schema.Struct({
   /** The network's name, as `mk network create` made it. */
   network: NetworkName,
   selector: Selector,
+  /**
+   * The bundles `mk deploy` uploads for this target, by name: only they go to the servers its selector picks. Every
+   * bundle of the project that runs on servers when left out.
+   */
+  bundles: Schema.optionalKey(Schema.Array(Schema.String)),
   /**
    * Refuse to deploy while a server the selector picks runs another version of a bundle's platform than the one the
    * project names (`paper.version`, `velocity.version`); `mk deploy` only warns without it, as `--strict-versions` does.
@@ -116,6 +125,24 @@ const Bundles = Schema.Record(Schema.String, Bundle).check(Schema.makeFilter((bu
   }
   return true;
 }));
+
+/**
+ * What is wrong with `chosen` as the bundles a deploy uploads, of the project's `bundles`: none at all, one named twice,
+ * one the project does not build, or one that runs in clients.
+ */
+export const chosenBundlesProblem = ({ bundles, chosen }: { readonly bundles: { readonly [name: string]: Bundle }; readonly chosen: ReadonlyArray<string> }): Option.Option<string> => {
+  if (chosen.length === 0) return Option.some("names no bundle; leave it out to deploy every bundle that runs on servers");
+  const servers = Array.map(Array.filter(Record.toEntries(bundles), ([, bundle]) => deployable(bundle.platform)), ([name]) => name);
+  const seen = new Set<string>();
+  for (const name of chosen) {
+    if (seen.has(name)) return Option.some(`names ${name} twice`);
+    seen.add(name);
+    const bundle = Record.get(bundles, name);
+    if (Option.isNone(bundle)) return Option.some(`${name} is no bundle of the project; it has ${Array.join(servers, ", ")}`);
+    if (!deployable(bundle.value.platform)) return Option.some(`${name} runs in clients, not on a network's servers`);
+  }
+  return Option.none();
+};
 
 /** A Minekube API: `local`, the one `mk api` runs on this machine, or its URL. */
 const ApiUrl = Schema.String.check(Schema.makeFilter((url) => {
@@ -280,6 +307,11 @@ export const Config = Schema.Struct({
   // Maven Central has one jar per Minestom release, and a Minestom server is one program, without plugins beside it.
   if (config.minestom?.build !== undefined) return `minestom.build: a Minestom release has no builds; name it as its version, such as minestom: { version: "${exampleVersions.minestom}" }`;
   if (config.minestom?.plugins !== undefined) return "minestom.plugins: a Minestom server runs no plugins whose APIs to type";
+  // A target names bundles the project builds for servers.
+  for (const [name, target] of Record.toEntries(config.targets ?? {})) {
+    const problem = target.bundles === undefined ? Option.none() : chosenBundlesProblem({ bundles: config.bundles, chosen: target.bundles });
+    if (Option.isSome(problem)) return `targets.${name}.bundles: ${problem.value}`;
+  }
   // A fixed instance runs the platform version the project names, unless it names its own.
   for (const [name, instance] of Record.toEntries(config.instances ?? {})) {
     if (instance.version !== undefined || config[instance.platform] !== undefined) continue;

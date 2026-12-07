@@ -8,8 +8,10 @@ import * as LabelSelector from "@minekube/network/LabelSelector";
 import { type Assignment, type Bundle, type BundleSource, type Revision, type Revisions, Revisions as RevisionsSchema, platformLabel, runningVersion, runsVersion, versionLabel } from "@minekube/network/Registry";
 import {
   type Config,
+  chosenBundlesProblem,
   deployable,
   apiSelector,
+  selectorProblem,
   supportedForDeploy,
   supportedTarget as supported,
   target as findTarget,
@@ -19,12 +21,24 @@ import { read, summary } from "@minekube/vite/Manifest";
 import { Array, Console, Effect, Option, Path, Record, Schema, String } from "effect";
 import { commandApi, describedApi } from "./apis.ts";
 import { addressOf, afterDeploy, networkDomain, printNext } from "./next.ts";
-import { Argument, Command, Flag } from "effect/cli";
+import { Argument, Command, Flag, Prompt } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Project from "./project.ts";
 import { ensureFixed, replaceInstancesFlag } from "./instances.ts";
 import { asOwner, localTime, managerClient, membersOf, refused } from "./minekube-api.ts";
-import { jsonFlag, printJson } from "./output.ts";
+import { jsonFlag, Output, printJson } from "./output.ts";
+
+class ChosenBundles extends Schema.TaggedError<ChosenBundles, { readonly brand: unique symbol }>()("ChosenBundles", { reason: Schema.String }) {
+  override get message() {
+    return this.reason;
+  }
+}
+
+class BundlesLeave extends Schema.TaggedError<BundlesLeave, { readonly brand: unique symbol }>()("BundlesLeave", { reason: Schema.String }) {
+  override get message() {
+    return this.reason;
+  }
+}
 
 class NoVersion extends Schema.TaggedError<NoVersion, { readonly brand: unique symbol }>()("NoVersion", { reason: Schema.String }) {
   override get message() {
@@ -51,6 +65,27 @@ const targetFlag = Flag.String("target").pipe(
 const targetArgument = Argument.String("target").pipe(
   Argument.optional,
   Argument.withDescription("The target in vite.config.ts; not needed when there is only one."),
+);
+
+const noValues: ReadonlyArray<string> = [];
+
+const bundleFlag = Flag.String("bundle").pipe(
+  Flag.atLeast(0),
+  Flag.withDefault(noValues),
+  Flag.withMetavar("name"),
+  Flag.withDescription("A bundle to upload, by its name in vite.config.ts. Defaults to the target's bundles, else every bundle that runs on servers."),
+);
+
+const selectorFlag = Flag.String("selector").pipe(
+  Flag.withMetavar("selector"),
+  Flag.optional,
+  Flag.withDescription("The servers of the target's network, in place of the target's selector: \"*\" for every server, or a label selector such as channel=canary."),
+);
+
+const yesFlag = Flag.Boolean("yes").pipe(
+  Flag.withAlias("y"),
+  Flag.withDefault(false),
+  Flag.withDescription("Deploy even when bundles the selector's servers run now leave them, without asking. Without it mk asks at a terminal and refuses elsewhere."),
 );
 
 const messageFlag = Flag.String("message").pipe(
@@ -82,9 +117,63 @@ const projectAt = Effect.fn("projectAt")(function* (root: string, api: Option.Op
   return { config, api: yield* apiOf(config, api) };
 });
 
-/** Where a target's deployment goes, as `mk` prints it: `prod (every server of play)`. */
-const where = (target: { readonly name: string; readonly network: string; readonly selector: string }) =>
-  `${target.name} (${target.selector === "*" ? "every server" : `the servers ${target.selector} picks`} in ${target.network})`;
+/** A target, or the servers of its network `--selector` picks in place of its selector (`chosen`). */
+interface Aimed {
+  readonly name: string;
+  readonly network: string;
+  readonly selector: string;
+  readonly strictVersions?: boolean;
+  readonly chosen: boolean;
+}
+
+/** `target` with the selector `--selector` gives it, if any, checked as vite.config.ts checks a target's. */
+const aimed = (
+  target: { readonly name: string; readonly network: string; readonly selector: string; readonly strictVersions?: boolean },
+  selector: Option.Option<string>,
+) => {
+  if (Option.isNone(selector)) return Effect.succeed<Aimed>({ ...target, chosen: false });
+  return Option.match(selectorProblem(selector.value), {
+    onNone: () => Effect.succeed<Aimed>({ ...target, selector: selector.value, chosen: true }),
+    onSome: (problem) => Effect.fail(UnknownTarget.make({ reason: `--selector: ${problem}` })),
+  });
+};
+
+/** Where a deployment goes, as `mk` prints it: `prod (every server in play)`, or with --selector the servers alone. */
+const where = (target: Pick<Aimed, "name" | "network" | "selector"> & { readonly chosen?: boolean }) => {
+  const servers = `${target.selector === "*" ? "every server" : `the servers ${target.selector} picks`} in ${target.network}`;
+  return target.chosen === true ? servers : `${target.name} (${servers})`;
+};
+
+/** The flags that name `target` again: `--target prod`, and `--selector` when it chose the servers. */
+const flagsOf = (target: Aimed) =>
+  `--target ${target.name}${target.chosen ? ` --selector ${/^[A-Za-z0-9=,._/-]+$/.test(target.selector) ? target.selector : `'${target.selector}'`}` : ""}`;
+
+/**
+ * The bundles to upload by name, with what chose them: `--bundle`, else the target's `bundles`; none when neither
+ * names any, for every bundle that runs on servers.
+ */
+const chosenBundles = (config: Config, flag: ReadonlyArray<string>, target: Option.Option<{ readonly name: string; readonly bundles?: ReadonlyArray<string> }>) => {
+  if (flag.length > 0) {
+    return Option.match(chosenBundlesProblem({ bundles: config.bundles, chosen: flag }), {
+      onNone: () => Effect.succeedSome({ names: flag, by: "--bundle" }),
+      onSome: (problem) => Effect.fail(ChosenBundles.make({ reason: `--bundle ${problem}` })),
+    });
+  }
+  return Effect.succeed(Option.flatMap(target, ({ name, bundles }) => (bundles === undefined ? Option.none() : Option.some({ names: bundles, by: `target ${name}` }))));
+};
+
+/** The targets of `network` whose selector is `selector`, as the API keeps it. */
+const targetsNamed = Effect.fn("targetsNamed")(function* (targets: Config["targets"], network: string, selector: string) {
+  const names: string[] = [];
+  for (const [name, target] of Record.toEntries(targets ?? {})) {
+    if (target.network !== network) continue;
+    const normalized = yield* Effect.option(assignedSelector(target.selector));
+    if (Option.contains(normalized, selector)) names.push(name);
+  }
+  return names;
+});
+
+const shownSelector = (selector: string) => (selector === "" ? "*" : selector);
 
 /** A target's selector as the API keeps it, normalized, to find its deployment. */
 const assignedSelector = (selector: string) =>
@@ -134,16 +223,20 @@ const description = Effect.fn("description")(function* (root: string, message: O
 
 /**
  * Builds the project in `root` as `mk build` does, for the API `api` it goes to, and reads back what the build left in `dist/`: the targets, and the
- * bundles a network runs, each checked against its SHA-256 in `minekube.json`. Client bundles stay on this machine.
+ * bundles a network runs, each checked against its SHA-256 in `minekube.json`: those `chosen` names, else all of them.
+ * Client bundles stay on this machine.
  */
-const built = Effect.fn("built")(function* (root: string, api: string) {
+const built = Effect.fn("built")(function* (root: string, api: string, chosen: Option.Option<{ readonly names: ReadonlyArray<string>; readonly by: string }>) {
   const { outDir } = yield* Project.build(root, Option.some(api));
   const path = yield* Path.Path;
   const { manifest, sources } = yield* read(outDir);
-  const server = Array.filter(sources, (bundle) => deployable(bundle.platform));
+  const servers = Array.filter(sources, (bundle) => deployable(bundle.platform));
   const client = Array.filter(sources, (bundle) => !deployable(bundle.platform));
   yield* Console.log(`Built ${summary(sources)} into ${path.relative(process.cwd(), outDir) || "."}`);
   if (client.length > 0) yield* Console.log(`Not uploaded: ${summary(client)}, which runs in clients, not on a network's servers`);
+  const server = Option.match(chosen, { onNone: () => servers, onSome: ({ names }) => Array.filter(servers, (bundle) => Array.contains(names, bundle.name)) });
+  const left = Array.filter(servers, (bundle) => !Array.contains(server, bundle));
+  if (Option.isSome(chosen) && left.length > 0) yield* Console.log(`Not uploaded: ${summary(left)}, which ${chosen.value.by} leaves out`);
   if (server.length === 0) return yield* NoVersion.make({ reason: "No bundle to upload: vite.config.ts names only client bundles" });
   const bundles = Array.flatMap(server, ({ name, platform, source, version }) =>
     deployable(platform) ? [{ name, platform, source, ...(version === undefined ? {} : { version }) } satisfies BundleSource] : []);
@@ -220,6 +313,68 @@ const revisionOf = Effect.fn("revisionOf")(function* (api: string, network: stri
   return yield* refused(client.admin.revision({ params: { revision: ref }, query: { network } }));
 });
 
+/** A bundle as a deployment gives it to a server: by its name, for its platform. */
+const sameBundle = (a: Pick<Bundle, "name" | "platform">) => (b: Pick<Bundle, "name" | "platform">) => a.name === b.name && a.platform === b.platform;
+
+/** Each deployment of `network` with the bundles of its version: among the newest the API lists, else asked for. */
+const deploymentsIn = Effect.fn("deploymentsIn")(function* (api: string, network: string) {
+  const client = yield* managerClient(api);
+  const { assignments, revisions } = yield* refused(client.admin.revisions({ query: { network } }));
+  return yield* Effect.forEach(assignments, (assignment) =>
+    Effect.map(
+      Option.match(Array.findFirst(revisions, (revision) => revision.id === assignment.revision), {
+        onSome: Effect.succeed,
+        onNone: () => revisionOf(api, network, assignment.revision),
+      }),
+      (revision) => ({ assignment, revision }),
+    ), { concurrency: 1 });
+});
+
+/**
+ * What a selector getting a version changes, said before it does: with `--selector` on another selector than the
+ * target's own, the deployment it replaces, whatever made it; and each bundle the selector's servers run now that the
+ * new version leaves out, which a terminal confirms and `--yes` allows, and which is refused anywhere else.
+ */
+const beforeAssigning = Effect.fn("beforeAssigning")(function* (given: {
+  readonly api: string;
+  readonly targets: Config["targets"];
+  readonly own: string;
+  readonly target: Aimed;
+  readonly bundles: ReadonlyArray<Pick<Bundle, "name" | "platform" | "version">>;
+  readonly yes: boolean;
+}) {
+  const { api, targets, target } = given;
+  const selector = yield* assignedSelector(target.selector);
+  const deployments = yield* deploymentsIn(api, target.network);
+  const current = Array.findFirst(deployments, ({ assignment }) => assignment.selector === selector);
+  if (Option.isNone(current)) return;
+  const { assignment, revision } = current.value;
+  if (target.chosen && selector !== (yield* assignedSelector(given.own))) {
+    const owners = yield* targetsNamed(targets, target.network, selector);
+    const of = owners.length === 0 ? "" : `, the deployment of target ${Array.join(owners, ", ")}`;
+    yield* Console.error(`Warning: ${target.selector} has a deployment already: this replaces version ${short(assignment.revision)} (deployed ${localTime(assignment.at)} by ${assignment.by})${of}.`);
+  }
+  const leaving = Array.filter(revision.bundles, (bundle) => !Array.some(given.bundles, sameBundle(bundle)));
+  if (leaving.length === 0) return;
+  const servers = `every server ${shownSelector(selector)} picks in ${target.network}`;
+  const lines = Array.map(leaving, (bundle) => {
+    const others = Array.filter(deployments, (other) => other.assignment.selector !== selector && Array.some(other.revision.bundles, sameBundle(bundle)));
+    const kept = others.length === 0
+      ? "no other deployment gives it to them"
+      : `those ${Array.join(Array.map(others, (other) => shownSelector(other.assignment.selector)), " or ")} ${others.length === 1 ? "picks" : "pick"} keep it from there`;
+    return `  ${bundleOf(bundle)} leaves ${servers} (${kept})`;
+  });
+  const head = `${leaving.length === 1 ? "A bundle" : `${leaving.length} bundles`} of version ${short(revision.id)}, which runs there now, ${leaving.length === 1 ? "is" : "are"} not in this one:`;
+  if (given.yes) return yield* Console.error(Array.join([`Warning: ${head}`, ...lines], "\n"));
+  const output = yield* Output;
+  if (!output.interactive) {
+    return yield* BundlesLeave.make({ reason: Array.join([head, ...lines, "Deploy them too (--bundle, or the target's bundles), or --yes to take them off those servers."], "\n") });
+  }
+  yield* Console.error(Array.join([head, ...lines], "\n"));
+  const go = yield* Prompt.Confirm({ message: `Take ${leaving.length === 1 ? "it" : "them"} off those servers?`, initial: false });
+  if (!go) return yield* BundlesLeave.make({ reason: "Not deployed: nothing changed." });
+});
+
 /** Points `target`'s selector at the version `id`, whole or as `mk` prints it. */
 const assign = Effect.fn("assign")(function* (api: string, target: { readonly network: string; readonly selector: string }, id: string) {
   const client = yield* managerClient(api);
@@ -229,18 +384,24 @@ const assign = Effect.fn("assign")(function* (api: string, target: { readonly ne
 export const deployCommand = Command.make("deploy", {
   target: targetArgument,
   root: rootFlag,
+  bundle: bundleFlag,
+  selector: selectorFlag,
   message: messageFlag,
   tag: tagFlag,
   api: apiFlag,
   strict: strictFlag,
   replaceInstances: replaceInstancesFlag,
-}, ({ target: name, root, message, tag, api, strict, replaceInstances }) =>
+  yes: yesFlag,
+}, ({ target: name, root, bundle, selector, message, tag, api, strict, replaceInstances, yes }) =>
   Effect.gen(function* () {
     const { config: project, api: at } = yield* projectAt(root, api);
-    const target = yield* Effect.flatMap(findTarget(project.targets, name), supported);
+    const named = yield* Effect.flatMap(findTarget(project.targets, name), supported);
+    const target = yield* aimed(named, selector);
+    const chosen = yield* chosenBundles(project, bundle, Option.some(named));
     const path = yield* Path.Path;
-    const { bundles, uploaded } = yield* built(root, at);
+    const { bundles, uploaded } = yield* built(root, at, chosen);
     yield* checkVersions(at, target, bundles, strict);
+    yield* beforeAssigning({ api: at, targets: project.targets, own: named.selector, target, bundles, yes });
     // The fixed instances first: a refusal leaves the deployment as it was.
     yield* ensureFixed(at, target.network, project, replaceInstances);
     const described = yield* description(path.resolve(root), message, tag);
@@ -257,22 +418,28 @@ export const deployCommand = Command.make("deploy", {
   Command.withShortDescription("Build, upload and deploy the project to a target"),
   Command.withDescription(
     "Build the project as mk build does, upload what dist/ holds as a version of the target's network, and deploy it to the target: " +
-      "every server its selector picks gets the bundles of its platform from the API and swaps them in, players connected.\n\n" +
+      "every server its selector picks gets the bundles of its platform from the API and swaps them in, players connected. " +
+      "The version holds the target's bundles (bundles on the target), or those --bundle names, else every bundle that runs on servers; --selector picks other servers of the network. " +
+      "When a bundle the selector's servers run now is not in it, mk names it and asks first, and refuses without --yes where it cannot ask.\n\n" +
       "First it ensures the fixed instances of vite.config.ts in the target's network: a new one is created stopped, a changed one replaced, unless players are on it.\n\n" +
       asOwner,
   ),
   Command.withExamples([
     { command: "mk deploy", description: "Deploy to the only target in vite.config.ts" },
     { command: "mk deploy prod --message \"New map\"", description: "Deploy to the target prod, with a message for the version" },
+    { command: "mk deploy prod --bundle arena --selector game=arena", description: "Deploy only the bundle arena, to the servers labeled game=arena in prod's network" },
   ]),
 );
 
-const upload = Command.make("upload", { target: targetFlag, root: rootFlag, message: messageFlag, tag: tagFlag, api: apiFlag }, ({ target: name, root, message, tag, api }) =>
+const upload = Command.make("upload", { target: targetFlag, root: rootFlag, bundle: bundleFlag, message: messageFlag, tag: tagFlag, api: apiFlag }, ({ target: name, root, bundle, message, tag, api }) =>
   Effect.gen(function* () {
     const { config: project, api: at } = yield* projectAt(root, api);
     const into = yield* network(project.targets, name);
+    // The target's bundles, when there is one target to take them from: the one named, or the only one.
+    const target = yield* Effect.option(findTarget(project.targets, name));
+    const chosen = yield* chosenBundles(project, bundle, target);
     const path = yield* Path.Path;
-    const { bundles, uploaded } = yield* built(root, at);
+    const { bundles, uploaded } = yield* built(root, at, chosen);
     const described = yield* description(path.resolve(root), message, tag);
     const client = yield* managerClient(at);
     const version = yield* refused(client.admin.publish({ payload: { network: into, bundles, ...described } }));
@@ -280,21 +447,17 @@ const upload = Command.make("upload", { target: targetFlag, root: rootFlag, mess
   })
 ).pipe(
   Command.withShortDescription("Upload a version without deploying it"),
-  Command.withDescription("Build the project and upload what dist/ holds as a version of the target's network, without deploying it: mk versions deploy deploys it later."),
+  Command.withDescription(
+    "Build the project and upload what dist/ holds as a version of the target's network, without deploying it: mk versions deploy deploys it later. " +
+      "The version holds the target's bundles (bundles on the target), or those --bundle names, else every bundle that runs on servers.",
+  ),
 );
 
 /** `(target prod)` for a deployment one of `targets` makes, as `mk` lists it. */
 const targetsAt = Effect.fn("targetsAt")(function* (targets: Config["targets"], network: string, selector: string) {
-  const names: string[] = [];
-  for (const [name, target] of Record.toEntries(targets ?? {})) {
-    if (target.network !== network) continue;
-    const normalized = yield* Effect.option(assignedSelector(target.selector));
-    if (Option.contains(normalized, selector)) names.push(name);
-  }
+  const names = yield* targetsNamed(targets, network, selector);
   return names.length === 0 ? "" : `  (target ${Array.join(names, ", ")})`;
 });
-
-const shownSelector = (selector: string) => (selector === "" ? "*" : selector);
 
 const describeVersion = (revision: Revision) =>
   Array.join([
@@ -355,22 +518,29 @@ const listVersions = Command.make("list", { target: targetFlag, root: rootFlag, 
 const deployVersion = Command.make("deploy", {
   version: Argument.String("version").pipe(Argument.withDescription("The version: its id, or the first 12 or more characters of it, as mk versions list shows them.")),
   target: targetFlag,
+  selector: selectorFlag,
   root: rootFlag,
   api: apiFlag,
   strict: strictFlag,
-}, ({ version, target: name, root, api, strict }) =>
+  yes: yesFlag,
+}, ({ version, target: name, selector, root, api, strict, yes }) =>
   Effect.gen(function* () {
     const { config: project, api: at } = yield* projectAt(root, api);
-    const target = yield* Effect.flatMap(findTarget(project.targets, name), supported);
+    const found = yield* Effect.flatMap(findTarget(project.targets, name), supported);
+    const target = yield* aimed(found, selector);
     // The version's bundles, however old, to compare before the API assigns it.
     const named = yield* revisionOf(at, target.network, version);
     yield* checkVersions(at, target, named.bundles, strict);
+    yield* beforeAssigning({ api: at, targets: project.targets, own: found.selector, target, bundles: named.bundles, yes });
     const deployed = yield* assign(at, target, named.id);
     yield* Console.log(`Deployed version ${versionOf(deployed)} to ${where(target)}`);
   })
 ).pipe(
   Command.withShortDescription("Deploy an uploaded version to a target"),
-  Command.withDescription("Deploy a version uploaded before to a target: every server its selector picks swaps it in, players connected."),
+  Command.withDescription(
+    "Deploy a version uploaded before to a target: every server its selector picks, or --selector's, swaps it in, players connected. " +
+      "When a bundle those servers run now is not in it, mk names it and asks first, and refuses without --yes where it cannot ask.",
+  ),
 );
 
 export const versionsCommand = Command.make("versions").pipe(
@@ -413,13 +583,14 @@ export const deploymentsCommand = Command.make("deployments").pipe(
 export const rollbackCommand = Command.make("rollback", {
   version: Argument.String("version").pipe(Argument.optional, Argument.withDescription("The version to go back to, by its id or the first 12 or more characters of it; the one the target ran before by default.")),
   target: targetFlag,
+  selector: selectorFlag,
   root: rootFlag,
   api: apiFlag,
   strict: strictFlag,
-}, ({ version, target: name, root, api, strict }) =>
+}, ({ version, target: name, selector: chosen, root, api, strict }) =>
   Effect.gen(function* () {
     const { config: project, api: at } = yield* projectAt(root, api);
-    const target = yield* Effect.flatMap(findTarget(project.targets, name), supported);
+    const target = yield* Effect.flatMap(Effect.flatMap(findTarget(project.targets, name), supported), (found) => aimed(found, chosen));
     const client = yield* managerClient(at);
     // The version the rollback goes to, compared as a deploy would be: the one named, else the one the target ran
     // before. Without either, the API says why there is nothing to roll back to.
@@ -448,14 +619,14 @@ export const rollbackCommand = Command.make("rollback", {
   ]),
 );
 
-export const undeployCommand = Command.make("undeploy", { target: targetArgument, root: rootFlag, api: apiFlag }, ({ target: name, root, api }) =>
+export const undeployCommand = Command.make("undeploy", { target: targetArgument, selector: selectorFlag, root: rootFlag, api: apiFlag }, ({ target: name, selector, root, api }) =>
   Effect.gen(function* () {
     const { config: project, api: at } = yield* projectAt(root, api);
-    const target = yield* findTarget(project.targets, name);
+    const target = yield* Effect.flatMap(findTarget(project.targets, name), (found) => aimed(found, selector));
     const client = yield* managerClient(at);
     const ended = yield* refused(client.admin.unpublish({ query: { network: target.network, selector: apiSelector(target.selector) } }));
     yield* Console.log(
-      `${where(target)} no longer runs version ${short(ended.revision)}; each server keeps what other deployments give it. The version stays: mk versions deploy ${short(ended.revision)} --target ${target.name}`,
+      `Ended the deployment of version ${short(ended.revision)} to ${where(target)}; each server keeps what other deployments give it. The version stays: mk versions deploy ${short(ended.revision)} ${flagsOf(target)}`,
     );
   })
 ).pipe(

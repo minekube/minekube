@@ -107,6 +107,22 @@ describe("the configuration", () => {
       expect(said112).toBe("valid");
     })));
 
+  it("lets a target name the bundles it deploys: ones the project builds for servers, each once", () =>
+    check(Effect.gen(function* () {
+      const bundles = { lobby: arena, arena, proxy: { platform: "velocity", entry: "proxy/proxy.ts" }, bot: { platform: "client", entry: "bot.ts" } } as const;
+      const at = (chosen: unknown) => problems({ bundles, paper, velocity: { version: "3.5.0" }, targets: { arena: { network: "play", selector: "game=arena", bundles: chosen } } });
+      const valid = yield* at(["arena", "proxy"]);
+      expect(valid).toBe("valid");
+      const none = yield* at([]);
+      expect(none).toContain("targets.arena.bundles: names no bundle; leave it out to deploy every bundle that runs on servers");
+      const unknown = yield* at(["arenna"]);
+      expect(unknown).toContain("targets.arena.bundles: arenna is no bundle of the project; it has lobby, arena, proxy");
+      const client = yield* at(["bot"]);
+      expect(client).toContain("targets.arena.bundles: bot runs in clients, not on a network's servers");
+      const twice = yield* at(["arena", "arena"]);
+      expect(twice).toContain("targets.arena.bundles: names arena twice");
+    })));
+
   it("names every problem by its field, unknown keys included", () =>
     check(Effect.gen(function* () {
       const said106 = yield* problems({ bundles: { arena: { platform: "papr", entry: "" } }, targets: { prod: { network: "play", selecter: "*" } } });

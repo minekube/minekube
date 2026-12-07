@@ -52,12 +52,41 @@ const mkIn = (project: string, env: Record<string, string>) => (...args: Readonl
 type Mk = ReturnType<typeof mkIn>;
 
 /**
+ * `mk` as a developer runs it at a terminal in `project`: it answers `answer` and Enter once `question` shows,
+ * and gets what the terminal showed, without its colors and cursor moves, and the exit code.
+ */
+const mkAtTerminalIn = (project: string, env: Record<string, string>) => (question: string, answer: string, ...args: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const decoder = new TextDecoder();
+    const seen = { shown: "", answered: false };
+    const child = yield* Effect.sync(() =>
+      Bun.spawn([process.execPath, cli, ...args], {
+        cwd: project,
+        // oxlint-disable-next-line effecttsgo/process-env -- mk gets the test's environment, as the other runs do.
+        env: { ...process.env, ...env, MK_OUTPUT: "human" },
+        terminal: {
+          cols: 160,
+          rows: 40,
+          data: (terminal, data) => {
+            seen.shown += decoder.decode(data, { stream: true });
+            if (seen.answered || !String.includes(question)(Bun.stripANSI(seen.shown))) return;
+            seen.answered = true;
+            terminal.write(`${answer}\r`);
+          },
+        },
+      }));
+    const code = yield* Effect.promise(() => child.exited);
+    return { code, output: Bun.stripANSI(seen.shown), answered: seen.answered };
+  });
+
+/**
  * What a test gets: `mk` in a project that deploys to `network`, a network of its own, as the local API keeps its
  * state between runs; and the API's API as its admin, for what would take `mk` too long (many uploads, requests at
  * once).
  */
 interface Context {
   readonly mk: Mk;
+  readonly mkAtTerminal: ReturnType<typeof mkAtTerminalIn>;
   readonly apiUrl: string;
   readonly project: string;
   readonly network: string;
@@ -85,7 +114,8 @@ const run = <E>(effect: (context: Context) => Effect.Effect<void, E, BunServices
         ConfigProvider.layer(ConfigProvider.fromEnvRecord({ MINEKUBE_HOME: home })),
       ]),
     );
-    yield* effect({ mk: mkIn(project, { MINEKUBE_HOME: home, MINEKUBE_API: api }), apiUrl: api, project, network, api: client });
+    const env = { MINEKUBE_HOME: home, MINEKUBE_API: api };
+    yield* effect({ mk: mkIn(project, env), mkAtTerminal: mkAtTerminalIn(project, env), apiUrl: api, project, network, api: client });
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer)));
 
 class InstanceFailed extends Schema.TaggedError<InstanceFailed, { readonly brand: unique symbol }>()("InstanceFailed", { reason: Schema.String }) {}
@@ -329,6 +359,113 @@ describe("mk deploy and versions", () => {
         const versions = yield* mk("versions", "list");
         expect(versions.output).toMatch(new RegExp(`"After the release"\\s+${commit}-dirty\\s+<- \\*`));
       })), 180_000);
+
+  test("deploys different bundles of one project to different servers, by the target's bundles or --bundle and --selector", () =>
+    run(({ mk, mkAtTerminal, project, network }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* fs.writeFileString(path.join(project, "hub.ts"), "export default { says: \"hub\" };\n");
+
+        // Each target's version holds its own bundles; the others stay out.
+        const lobby = yield* mk("deploy", "lobby");
+        expect(lobby.output).toMatch(/Not uploaded: hub \(velocity 4\.3\.1, \d+ KB\), which target lobby leaves out/);
+        expect(lobby.output).toMatch(new RegExp(`Deployed version [0-9a-f]{12} to lobby \\(the servers stage=lobby picks in ${network}\\): lobby \\(velocity 4\\.3\\.1, \\d+ KB\\)\\n`));
+        expect(lobby.code).toBe(0);
+        const lobbyVersion = versionIn(lobby.output, "Deployed");
+        const hub = yield* mk("deploy", "hub");
+        expect(hub.code).toBe(0);
+        const hubVersion = versionIn(hub.output, "Deployed");
+        const versions = yield* mk("versions", "list");
+        expect(versions.output).toMatch(new RegExp(`${lobbyVersion} .*  lobby \\(velocity 4\\.3\\.1\\)  .*<- stage=lobby`));
+        expect(versions.output).toMatch(new RegExp(`${hubVersion} .*  hub \\(velocity 4\\.3\\.1\\)  .*<- game=arena`));
+
+        // The same from the command line: the same bundles are the same version, here on other servers.
+        const canary = yield* mk("deploy", "all", "--bundle", "hub", "--selector", "channel=canary");
+        expect(canary.output).toContain(`Deployed version ${hubVersion} to the servers channel=canary picks in ${network}: hub (velocity`);
+        expect(canary.code).toBe(0);
+        const uploaded = yield* mk("versions", "upload", "--target", "lobby");
+        expect(uploaded.output).toContain(`Uploaded version ${lobbyVersion} to ${network}: lobby (velocity`);
+        const both = yield* mk("versions", "upload", "--target", "all");
+        expect(both.output).toMatch(/: lobby \(velocity 4\.3\.1, \d+ KB\), hub \(velocity 4\.3\.1, \d+ KB\)\./);
+        const deployments = yield* mk("deployments", "list");
+        expect(deployments.output).toMatch(new RegExp(`stage=lobby\\s+${lobbyVersion}.*\\(target lobby\\)`));
+        expect(deployments.output).toMatch(new RegExp(`game=arena\\s+${hubVersion}.*\\(target hub\\)`));
+        expect(deployments.output).toMatch(new RegExp(`channel=canary\\s+${hubVersion}.* by [^(]+$`, "m"));
+        // A selector has one deployment: --selector on one that has a deployment says which it replaces, and a bundle
+        // its servers run now that the new version leaves out is refused where nobody can be asked, unless --yes.
+        const shared = yield* mk("versions", "deploy", hubVersion, "--target", "all", "--selector", "stage=lobby");
+        expect(shared.output).toContain(`Warning: stage=lobby has a deployment already: this replaces version ${lobbyVersion} (deployed `);
+        expect(shared.output).toContain(", the deployment of target lobby.");
+        expect(shared.output).toContain(`A bundle of version ${lobbyVersion}, which runs there now, is not in this one:\n  lobby (velocity 4.3.1) leaves every server stage=lobby picks in ${network} (no other deployment gives it to them)\n`);
+        expect(shared.output).toContain("Deploy them too (--bundle, or the target's bundles), or --yes to take them off those servers.");
+        expect(shared.code).not.toBe(0);
+        const forced = yield* mk("versions", "deploy", hubVersion, "--target", "all", "--selector", "stage=lobby", "--yes");
+        expect(forced.output).toContain(`Warning: A bundle of version ${lobbyVersion}, which runs there now, is not in this one:`);
+        expect(forced.output).toContain(`Deployed version ${hubVersion}`);
+        expect(forced.code).toBe(0);
+        yield* mk("rollback", "--target", "lobby");
+        // Its own selector replaces nothing to warn about; a bundle fewer than it runs is asked about the same way,
+        // with --bundle as with the target's bundles, and says where another deployment keeps it.
+        const everything = yield* mk("deploy", "all");
+        expect(everything.code).toBe(0);
+        const fewer = yield* mk("deploy", "all", "--bundle", "hub");
+        expect(fewer.output).not.toContain("has a deployment already");
+        expect(fewer.output).toContain(`  lobby (velocity 4.3.1) leaves every server * picks in ${network} (those stage=lobby picks keep it from there)\n`);
+        expect(fewer.code).not.toBe(0);
+        const config = path.join(project, "vite.config.ts");
+        const declared = yield* fs.readFileString(config);
+        yield* fs.writeFileString(config, String.replace('all: { network: "' + network + '", selector: "*" }', 'all: { network: "' + network + '", selector: "*", bundles: ["hub"] }')(declared));
+        const shrunk = yield* mk("deploy", "all");
+        expect(shrunk.output).toContain(`  lobby (velocity 4.3.1) leaves every server * picks in ${network} (those stage=lobby picks keep it from there)\n`);
+        expect(shrunk.code).not.toBe(0);
+        // At a terminal mk asks, and only a yes deploys.
+        const question = "Take it off those servers?";
+        const declined = yield* mkAtTerminal(question, "", "deploy", "all");
+        expect(declined.output).toContain(`  lobby (velocity 4.3.1) leaves every server * picks in ${network} (those stage=lobby picks keep it from there)`);
+        expect(declined.output).toContain("Not deployed: nothing changed.");
+        expect([declined.answered, declined.code]).toEqual([true, 1]);
+        const accepted = yield* mkAtTerminal(question, "y", "deploy", "all");
+        expect(accepted.output).toContain(`Deployed version ${hubVersion} to all`);
+        expect([accepted.answered, accepted.code]).toEqual([true, 0]);
+        yield* fs.writeFileString(config, declared);
+        yield* mk("undeploy", "all");
+        const ended = yield* mk("undeploy", "all", "--selector", "channel=canary");
+        expect(ended.output).toContain(`Ended the deployment of version ${hubVersion} to the servers channel=canary picks in ${network};`);
+        expect(ended.output).toContain(`mk versions deploy ${hubVersion} --target all --selector channel=canary`);
+
+        // What the command line names is checked as vite.config.ts is.
+        const refused = [
+          [["deploy", "all", "--bundle", "bot"], "--bundle bot runs in clients, not on a network's servers"],
+          [["deploy", "all", "--bundle", "arena"], "--bundle arena is no bundle of the project; it has lobby, hub"],
+          [["deploy", "all", "--selector", "channel in ("], "--selector: \"channel in (\" is no label selector"],
+        ] as const;
+        for (const [args, said] of refused) {
+          const failed = yield* mk(...args);
+          expect(failed.output).toContain(said);
+          expect(failed.code).not.toBe(0);
+        }
+      }), (network) => `import { minekube } from "@minekube/vite";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  plugins: [
+    minekube({
+      bundles: {
+        lobby: { platform: "velocity", entry: "network.ts" },
+        hub: { platform: "velocity", entry: "hub.ts" },
+        bot: { platform: "client", entry: "bot.ts" },
+      },
+      velocity: { version: "4.3.1" },
+      targets: {
+        lobby: { network: "${network}", selector: "stage=lobby", bundles: ["lobby"] },
+        hub: { network: "${network}", selector: "game=arena", bundles: ["hub"] },
+        all: { network: "${network}", selector: "*" },
+      },
+    }),
+  ],
+});
+`), 180_000);
 });
 
 /** A project whose network has a fixed instance, `name`, of `memoryMiB`. */

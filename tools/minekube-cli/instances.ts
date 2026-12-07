@@ -102,7 +102,7 @@ const specFlags = {
   class: Flag.String("class").pipe(Flag.optional, Flag.withDescription(about(Spec.fields.class))),
   volume: Flag.String("volume").pipe(
     Flag.atLeast(0), Flag.withDefault(noValues),
-    Flag.withDescription(`${about(Spec.fields.volumes)} As <path>=<name>:<MiB>, such as /data=main:5120; repeat it for more.`),
+    Flag.withDescription(`${about(Spec.fields.volumes)} As <path>=<name>:<MiB>, such as /data=main:5120.`),
   ),
   startWithin: Flag.Int("start-within").pipe(Flag.optional, Flag.withDescription(about(Spec.fields.startWithin))),
   definition: Flag.String("definition").pipe(Flag.optional, Flag.withDescription(about(Spec.fields.definition))),

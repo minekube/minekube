@@ -73,7 +73,7 @@ const release = Command.make("release", {
     "The Minekube API the CLI talks to by default. Without it, the local one (mk api), as in a checkout.",
   )),
   namedApis: Flag.String("named-api").pipe(Flag.atLeast(0), Flag.withMetavar("name=url"), Flag.withDescription(
-    "An API --api and MINEKUBE_API take by name, such as staging=https://api.staging.example.com; repeat it for more.",
+    "An API --api and MINEKUBE_API take by name, such as staging=https://api.staging.example.com.",
   )),
 }, ({ out, natives, relays, dist, api: defaultApi, namedApis }) =>
   Effect.gen(function* () {
