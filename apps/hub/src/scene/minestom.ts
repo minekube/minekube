@@ -2,7 +2,7 @@ import { fromJava, Minestom, MinestomServer } from "@minekube/minestom";
 import { Mount } from "@minekube/runtime";
 import { Array, Effect, Predicate, Record, Schedule, Schema, type Scope, String } from "effect";
 import { dual } from "effect/Function";
-import { Component, type View } from "effect/ui";
+import { Component, type Renderer, type View } from "effect/ui";
 import * as Host from "./Host.ts";
 import * as Image from "./image.ts";
 import * as Minecraft from "./Minecraft.ts";
@@ -311,6 +311,258 @@ const dialog = (id: number, props: Readonly<Record<string, unknown>>) => {
 };
 
 /**
+ * The surface a scene view renders on: the scene's host, its things applied to Minestom, and the events that come back
+ * from them, for as long as the Scope is open. When it closes, everything the view showed goes away. `mount` renders on
+ * it; a host that shows the scene with other vocabularies (`world/minestom.ts`) composes it.
+ */
+export const surface: Effect.Effect<{ readonly renderer: Renderer.Host<Host.Node>; readonly container: Host.Node }, never, MinestomServer | Scope.Scope> =
+  Effect.gen(function* () {
+    const { process } = yield* MinestomServer;
+    const live = new Map<number, Live>();
+    /** Entity ids of interactions, to the things they are. */
+    const things = new Map<number, number>();
+
+    const online = (id: string | undefined): JPlayer | undefined => {
+      if (id === undefined) return undefined;
+      return process.connection().getOnlinePlayerByUuid(UUID.fromString(id)) ?? undefined;
+    };
+    /** The players who see something in `scope`. */
+    const audience = (scope: Host.Scope): ReadonlyArray<JPlayer> => {
+      if (scope.viewer !== undefined) return Array.fromNullishOr(online(scope.viewer));
+      if (scope.world !== undefined) {
+        return Array.filter(Array.fromIterable(process.connection().getOnlinePlayers()), (player) => player.getInstance() === scope.world);
+      }
+      return Array.fromIterable(process.connection().getOnlinePlayers());
+    };
+    const scale = Attribute.fromKey("minecraft:scale");
+    for (const instance of Array.fromIterable(process.instance().getInstances())) {
+      for (const entity of Array.fromIterable(instance.getEntities())) if (entity.getTag(spawned) === true) entity.remove();
+    }
+
+    const show = (thing: Live, id: number) => {
+      const players = audience(thing.scope);
+      const { props } = thing;
+      switch (thing.tag) {
+        case "actionBar":
+          for (const player of players) player.sendActionBar(text(props["text"]));
+          return;
+        case "title": {
+          const times = props["times"];
+          const [fadeIn, stay, fadeOut] = Predicate.isObject(times) && "fadeIn" in times && "stay" in times && "fadeOut" in times
+            ? [number(times.fadeIn, 10), number(times.stay, 70), number(times.fadeOut, 20)]
+            : [10, 70, 20];
+          const title = Title.title(text(props["text"]), Component_.text(string(props["subtitle"]) ?? ""), fadeIn, stay, fadeOut);
+          for (const player of players) player.showTitle(title);
+          return;
+        }
+        case "dialog": {
+          const shown = dialog(id, props);
+          for (const player of players) player.showDialog(shown);
+          return;
+        }
+        case "viewer":
+          for (const player of players) if (scale !== null) player.getAttribute(scale).setBaseValue(number(props["scale"], 1));
+          return;
+        case "tabList":
+          for (const player of players) player.sendPlayerListHeaderAndFooter(text(props["header"]), text(props["footer"]));
+          return;
+        case "listEntry": {
+          const player = online(string(props["player"]));
+          if (player === undefined) return;
+          player.setDisplayName(text(props["text"]));
+          player.setListOrder(number(props["order"], 0));
+          return;
+        }
+        default:
+          return;
+      }
+    };
+
+    let nextMap = firstMap;
+    /** A picture's frames in `world` and the maps they show, as `props` say; none for an image that can't be read. */
+    const picture = (world: Instance, props: Readonly<Record<string, unknown>>, viewer: boolean) => {
+      const size = props["size"];
+      const columns = Math.max(1, Math.round(Predicate.isObject(size) && "columns" in size ? number(size.columns, 1) : 1));
+      const rows = Math.max(1, Math.round(Predicate.isObject(size) && "rows" in size ? number(size.rows, 1) : 1));
+      const tiles = tilesOf(string(props["image"]) ?? "", columns, rows) ?? [];
+      const at = isVec3(props["position"]) ? props["position"] : { x: 0, y: 0, z: 0 };
+      const { direction, right } = sideOf(isFacing(props["facing"]) ? props["facing"].yaw : 0);
+      const frameType = EntityType.fromKey("minecraft:glow_item_frame");
+      const filledMap = Material.fromKey("minecraft:filled_map");
+      if (frameType === null || filledMap === null) return { frames: [], maps: [] };
+      const placed = Array.map(tiles, (tile, index) => {
+        const column = index % columns;
+        const row = Math.floor(index / columns);
+        const id = nextMap++;
+        const offset = column - columns / 2 + 0.5;
+        const frame = new Entity(frameType);
+        frame.setNoGravity(true);
+        frame.setTag(spawned, true);
+        const meta = frame.getEntityMeta();
+        if (meta instanceof ItemFrameMeta) {
+          meta.setNotifyAboutChanges(false);
+          meta.setDirection(direction);
+          meta.setInvisible(true);
+          meta.setItem(ItemStack.builder(filledMap).set(DataComponents.MAP_ID, id).build());
+          meta.setNotifyAboutChanges(true);
+        }
+        if (viewer) frame.setAutoViewable(false);
+        // A frame hangs on the back face of its block: the block half a block toward the viewer from the picture's
+        // plane, so the picture sits on the block face nearest `position`.
+        const block = new Pos(
+          Math.floor(at.x + right.x * offset - right.z * 0.5),
+          Math.floor(at.y + rows / 2 - row - 0.5),
+          Math.floor(at.z + right.z * offset + right.x * 0.5),
+        );
+        void frame.setInstance(world, block);
+        const pixels = Java.to(Array.map(Array.fromIterable(tile), (index) => signedByte(index)), "byte[]");
+        const map = new MapDataPacket(id, 0, true, false, JavaList.of(), new ColorContent(signedByte(mapSize), signedByte(mapSize), 0, 0, pixels));
+        return { frame, map };
+      });
+      return { frames: Array.map(placed, ({ frame }) => frame), maps: Array.map(placed, ({ map }) => map) };
+    };
+
+    const spawn = (op: Extract<Host.Op, { _tag: "Spawn" }>) => {
+      const props = { ...op.props };
+      if (op.tag === "picture") {
+        const world = op.scope.world;
+        if (!(world instanceof InstanceClass)) return;
+        const { frames, maps } = picture(world, props, op.scope.viewer !== undefined);
+        const players = audience(op.scope);
+        for (const frame of frames) for (const player of players) if (op.scope.viewer !== undefined) frame.addViewer(player);
+        for (const map of maps) for (const player of players) player.sendPacket(map);
+        live.set(op.id, { tag: op.tag, scope: op.scope, props, frames, maps });
+        return;
+      }
+      const key = entityType(op.tag);
+      if (key !== undefined) {
+        const type = EntityType.fromKey(key);
+        const world = op.scope.world;
+        if (type === null || !(world instanceof InstanceClass)) return;
+        const entity = new Entity(type);
+        entity.setNoGravity(true);
+        entity.setTag(spawned, true);
+        configure(entity, props, props);
+        if (op.scope.viewer !== undefined) entity.setAutoViewable(false);
+        void entity.setInstance(world, positionOf(props));
+        const viewer = online(op.scope.viewer);
+        if (viewer !== undefined) entity.addViewer(viewer);
+        if (op.tag === "interaction") things.set(entity.getEntityId(), op.id);
+        live.set(op.id, { tag: op.tag, scope: op.scope, props, entity });
+        return;
+      }
+      if (op.tag === "bossBar") {
+        const bar = BossBar.bossBar(text(props["text"]), progress(props["progress"]), bossBarColor(props["color"]), bossBarOverlay(props["overlay"]));
+        for (const player of audience(op.scope)) player.showBossBar(bar);
+        live.set(op.id, { tag: op.tag, scope: op.scope, props, bar });
+        return;
+      }
+      const thing: Live = { tag: op.tag, scope: op.scope, props };
+      live.set(op.id, thing);
+      show(thing, op.id);
+    };
+
+    const update = (op: Extract<Host.Op, { _tag: "Update" }>) => {
+      const thing = live.get(op.id);
+      if (thing === undefined) return;
+      thing.props = { ...thing.props, ...op.props };
+      for (const key of Record.keys(op.props)) if (op.props[key] === undefined) delete thing.props[key];
+      if (thing.tag === "picture") {
+        despawn(op.id);
+        spawn({ _tag: "Spawn", id: op.id, tag: thing.tag, scope: thing.scope, props: thing.props });
+        return;
+      }
+      if (thing.entity !== undefined) {
+        configure(thing.entity, thing.props, op.props);
+        if ("position" in op.props || "facing" in op.props) void thing.entity.teleport(positionOf(thing.props));
+        return;
+      }
+      if (thing.bar !== undefined) {
+        if ("text" in op.props) thing.bar.name(text(thing.props["text"]));
+        if ("progress" in op.props) thing.bar.progress(progress(thing.props["progress"]));
+        if ("color" in op.props) thing.bar.color(bossBarColor(thing.props["color"]));
+        if ("overlay" in op.props) thing.bar.overlay(bossBarOverlay(thing.props["overlay"]));
+        return;
+      }
+      show(thing, op.id);
+    };
+
+    const despawn = (id: number) => {
+      const thing = live.get(id);
+      if (thing === undefined) return;
+      live.delete(id);
+      if (thing.entity !== undefined) {
+        things.delete(thing.entity.getEntityId());
+        thing.entity.remove();
+      }
+      for (const frame of thing.frames ?? []) frame.remove();
+      const players = audience(thing.scope);
+      if (thing.bar !== undefined) for (const player of players) player.hideBossBar(thing.bar);
+      if (thing.tag === "actionBar") for (const player of players) player.sendActionBar(Component_.empty());
+      if (thing.tag === "dialog") for (const player of players) player.closeDialog();
+      if (thing.tag === "viewer" && scale !== null) for (const player of players) player.getAttribute(scale).setBaseValue(1);
+      if (thing.tag === "tabList") for (const player of players) player.sendPlayerListHeaderAndFooter(Component_.empty(), Component_.empty());
+      if (thing.tag === "listEntry") {
+        const player = online(string(thing.props["player"]));
+        player?.setDisplayName(null);
+        player?.setListOrder(0);
+      }
+    };
+
+    const scene = Host.make((ops) => {
+      for (const op of ops) {
+        if (op._tag === "Spawn") spawn(op);
+        else if (op._tag === "Update") update(op);
+        else despawn(op.id);
+      }
+    });
+
+    const id = (player: JPlayer) => fromJava("java.util.UUID", player.getUuid());
+    yield* Minestom.on("net.minestom.server.event.player.PlayerEntityInteractEvent", (event) =>
+      Effect.sync(() => {
+        const thing = things.get(event.getTarget().getEntityId());
+        if (thing !== undefined) scene.fire(thing, "click", { player: id(event.getPlayer()), hand: event.getHand() === PlayerHand.OFF ? "off" : "main", attack: false });
+      }));
+    yield* Minestom.on("net.minestom.server.event.entity.EntityAttackEvent", (event) =>
+      Effect.sync(() => {
+        const attacker = event.getEntity();
+        const thing = things.get(event.getTarget().getEntityId());
+        if (thing !== undefined && attacker instanceof Player) scene.fire(thing, "click", { player: id(attacker), hand: "main", attack: true });
+      }));
+    yield* Minestom.on("net.minestom.server.event.player.PlayerCustomClickEvent", (event) =>
+      Effect.sync(() => {
+        const key = event.getKey();
+        if (key.namespace() !== "minekube" || !String.startsWith(clickKey)(key.value())) return;
+        scene.fire(Number(String.slice(key.value(), clickKey.length)), "click", { player: id(event.getPlayer()), values: {} });
+      }));
+    // A player who comes back sees again what is theirs and what is everyone's.
+    yield* Minestom.on("net.minestom.server.event.player.PlayerSpawnEvent", (event) =>
+      Effect.sync(() => {
+        const player = event.getPlayer();
+        const uuid = player.getUuid().toString();
+        for (const [thingId, thing] of live) {
+          const mine = thing.scope.viewer === uuid;
+          const everyone = thing.scope.viewer === undefined && (thing.scope.world === undefined || thing.scope.world === player.getInstance());
+          if (!mine && !everyone) continue;
+          if (thing.entity !== undefined && mine) thing.entity.addViewer(player);
+          else if (thing.tag === "picture") {
+            if (mine) for (const frame of thing.frames ?? []) frame.addViewer(player);
+            for (const map of thing.maps ?? []) player.sendPacket(map);
+          } else if (thing.bar !== undefined) player.showBossBar(thing.bar);
+          else if (thing.entity === undefined && thing.tag !== "title" && thing.tag !== "dialog") show(thing, thingId);
+        }
+      }));
+    // The action bar fades after a few seconds; what the view keeps there stays.
+    yield* Effect.forkScoped(
+      Effect.sync(() => {
+        for (const [thingId, thing] of live) if (thing.tag === "actionBar") show(thing, thingId);
+      }).pipe(Effect.repeat(Schedule.spaced("1500 millis"))),
+    );
+    yield* Effect.addFinalizer(() => Effect.sync(() => Array.forEach(Array.fromIterable(live.keys()), despawn)));
+    return { renderer: scene.host, container: scene.container };
+  });
+
+/**
  * Mounts `game`, a component of this vocabulary, as the bundle's game: like `Minestom.mount`, with its view shown in
  * the world. Runs until the revision stops; then everything the view shows goes away.
  */
@@ -320,257 +572,12 @@ export const mount: {
 } = dual(2, <Props, Events, R>(game: Component.Mountable<Props, Events, R>, props: Props): Effect.Effect<never, never, Mount.Requires<R> | MinestomServer | Scope.Scope> =>
   Effect.gen(function* () {
     const server = yield* MinestomServer;
-    const { host, process } = server;
-    // The surface the view renders on: the scene's host, its things applied to Minestom, and the events that come back
-    // from them, for as long as the mount runs. When it stops, everything the view shows goes away.
-    const surface = Effect.gen(function* () {
-      const live = new Map<number, Live>();
-      /** Entity ids of interactions, to the things they are. */
-      const things = new Map<number, number>();
-
-      const online = (id: string | undefined): JPlayer | undefined => {
-        if (id === undefined) return undefined;
-        return process.connection().getOnlinePlayerByUuid(UUID.fromString(id)) ?? undefined;
-      };
-      /** The players who see something in `scope`. */
-      const audience = (scope: Host.Scope): ReadonlyArray<JPlayer> => {
-        if (scope.viewer !== undefined) return Array.fromNullishOr(online(scope.viewer));
-        if (scope.world !== undefined) {
-          return Array.filter(Array.fromIterable(process.connection().getOnlinePlayers()), (player) => player.getInstance() === scope.world);
-        }
-        return Array.fromIterable(process.connection().getOnlinePlayers());
-      };
-      const scale = Attribute.fromKey("minecraft:scale");
-      for (const instance of Array.fromIterable(process.instance().getInstances())) {
-        for (const entity of Array.fromIterable(instance.getEntities())) if (entity.getTag(spawned) === true) entity.remove();
-      }
-
-      const show = (thing: Live, id: number) => {
-        const players = audience(thing.scope);
-        const { props } = thing;
-        switch (thing.tag) {
-          case "actionBar":
-            for (const player of players) player.sendActionBar(text(props["text"]));
-            return;
-          case "title": {
-            const times = props["times"];
-            const [fadeIn, stay, fadeOut] = Predicate.isObject(times) && "fadeIn" in times && "stay" in times && "fadeOut" in times
-              ? [number(times.fadeIn, 10), number(times.stay, 70), number(times.fadeOut, 20)]
-              : [10, 70, 20];
-            const title = Title.title(text(props["text"]), Component_.text(string(props["subtitle"]) ?? ""), fadeIn, stay, fadeOut);
-            for (const player of players) player.showTitle(title);
-            return;
-          }
-          case "dialog": {
-            const shown = dialog(id, props);
-            for (const player of players) player.showDialog(shown);
-            return;
-          }
-          case "viewer":
-            for (const player of players) if (scale !== null) player.getAttribute(scale).setBaseValue(number(props["scale"], 1));
-            return;
-          case "tabList":
-            for (const player of players) player.sendPlayerListHeaderAndFooter(text(props["header"]), text(props["footer"]));
-            return;
-          case "listEntry": {
-            const player = online(string(props["player"]));
-            if (player === undefined) return;
-            player.setDisplayName(text(props["text"]));
-            player.setListOrder(number(props["order"], 0));
-            return;
-          }
-          default:
-            return;
-        }
-      };
-
-      let nextMap = firstMap;
-      /** A picture's frames in `world` and the maps they show, as `props` say; none for an image that can't be read. */
-      const picture = (world: Instance, props: Readonly<Record<string, unknown>>, viewer: boolean) => {
-        const size = props["size"];
-        const columns = Math.max(1, Math.round(Predicate.isObject(size) && "columns" in size ? number(size.columns, 1) : 1));
-        const rows = Math.max(1, Math.round(Predicate.isObject(size) && "rows" in size ? number(size.rows, 1) : 1));
-        const tiles = tilesOf(string(props["image"]) ?? "", columns, rows) ?? [];
-        const at = isVec3(props["position"]) ? props["position"] : { x: 0, y: 0, z: 0 };
-        const { direction, right } = sideOf(isFacing(props["facing"]) ? props["facing"].yaw : 0);
-        const frameType = EntityType.fromKey("minecraft:glow_item_frame");
-        const filledMap = Material.fromKey("minecraft:filled_map");
-        if (frameType === null || filledMap === null) return { frames: [], maps: [] };
-        const placed = Array.map(tiles, (tile, index) => {
-          const column = index % columns;
-          const row = Math.floor(index / columns);
-          const id = nextMap++;
-          const offset = column - columns / 2 + 0.5;
-          const frame = new Entity(frameType);
-          frame.setNoGravity(true);
-          frame.setTag(spawned, true);
-          const meta = frame.getEntityMeta();
-          if (meta instanceof ItemFrameMeta) {
-            meta.setNotifyAboutChanges(false);
-            meta.setDirection(direction);
-            meta.setInvisible(true);
-            meta.setItem(ItemStack.builder(filledMap).set(DataComponents.MAP_ID, id).build());
-            meta.setNotifyAboutChanges(true);
-          }
-          if (viewer) frame.setAutoViewable(false);
-          // A frame hangs on the back face of its block: the block half a block toward the viewer from the picture's
-          // plane, so the picture sits on the block face nearest `position`.
-          const block = new Pos(
-            Math.floor(at.x + right.x * offset - right.z * 0.5),
-            Math.floor(at.y + rows / 2 - row - 0.5),
-            Math.floor(at.z + right.z * offset + right.x * 0.5),
-          );
-          void frame.setInstance(world, block);
-          const pixels = Java.to(Array.map(Array.fromIterable(tile), (index) => signedByte(index)), "byte[]");
-          const map = new MapDataPacket(id, 0, true, false, JavaList.of(), new ColorContent(signedByte(mapSize), signedByte(mapSize), 0, 0, pixels));
-          return { frame, map };
-        });
-        return { frames: Array.map(placed, ({ frame }) => frame), maps: Array.map(placed, ({ map }) => map) };
-      };
-
-      const spawn = (op: Extract<Host.Op, { _tag: "Spawn" }>) => {
-        const props = { ...op.props };
-        if (op.tag === "picture") {
-          const world = op.scope.world;
-          if (!(world instanceof InstanceClass)) return;
-          const { frames, maps } = picture(world, props, op.scope.viewer !== undefined);
-          const players = audience(op.scope);
-          for (const frame of frames) for (const player of players) if (op.scope.viewer !== undefined) frame.addViewer(player);
-          for (const map of maps) for (const player of players) player.sendPacket(map);
-          live.set(op.id, { tag: op.tag, scope: op.scope, props, frames, maps });
-          return;
-        }
-        const key = entityType(op.tag);
-        if (key !== undefined) {
-          const type = EntityType.fromKey(key);
-          const world = op.scope.world;
-          if (type === null || !(world instanceof InstanceClass)) return;
-          const entity = new Entity(type);
-          entity.setNoGravity(true);
-          entity.setTag(spawned, true);
-          configure(entity, props, props);
-          if (op.scope.viewer !== undefined) entity.setAutoViewable(false);
-          void entity.setInstance(world, positionOf(props));
-          const viewer = online(op.scope.viewer);
-          if (viewer !== undefined) entity.addViewer(viewer);
-          if (op.tag === "interaction") things.set(entity.getEntityId(), op.id);
-          live.set(op.id, { tag: op.tag, scope: op.scope, props, entity });
-          return;
-        }
-        if (op.tag === "bossBar") {
-          const bar = BossBar.bossBar(text(props["text"]), progress(props["progress"]), bossBarColor(props["color"]), bossBarOverlay(props["overlay"]));
-          for (const player of audience(op.scope)) player.showBossBar(bar);
-          live.set(op.id, { tag: op.tag, scope: op.scope, props, bar });
-          return;
-        }
-        const thing: Live = { tag: op.tag, scope: op.scope, props };
-        live.set(op.id, thing);
-        show(thing, op.id);
-      };
-
-      const update = (op: Extract<Host.Op, { _tag: "Update" }>) => {
-        const thing = live.get(op.id);
-        if (thing === undefined) return;
-        thing.props = { ...thing.props, ...op.props };
-        for (const key of Record.keys(op.props)) if (op.props[key] === undefined) delete thing.props[key];
-        if (thing.tag === "picture") {
-          despawn(op.id);
-          spawn({ _tag: "Spawn", id: op.id, tag: thing.tag, scope: thing.scope, props: thing.props });
-          return;
-        }
-        if (thing.entity !== undefined) {
-          configure(thing.entity, thing.props, op.props);
-          if ("position" in op.props || "facing" in op.props) void thing.entity.teleport(positionOf(thing.props));
-          return;
-        }
-        if (thing.bar !== undefined) {
-          if ("text" in op.props) thing.bar.name(text(thing.props["text"]));
-          if ("progress" in op.props) thing.bar.progress(progress(thing.props["progress"]));
-          if ("color" in op.props) thing.bar.color(bossBarColor(thing.props["color"]));
-          if ("overlay" in op.props) thing.bar.overlay(bossBarOverlay(thing.props["overlay"]));
-          return;
-        }
-        show(thing, op.id);
-      };
-
-      const despawn = (id: number) => {
-        const thing = live.get(id);
-        if (thing === undefined) return;
-        live.delete(id);
-        if (thing.entity !== undefined) {
-          things.delete(thing.entity.getEntityId());
-          thing.entity.remove();
-        }
-        for (const frame of thing.frames ?? []) frame.remove();
-        const players = audience(thing.scope);
-        if (thing.bar !== undefined) for (const player of players) player.hideBossBar(thing.bar);
-        if (thing.tag === "actionBar") for (const player of players) player.sendActionBar(Component_.empty());
-        if (thing.tag === "dialog") for (const player of players) player.closeDialog();
-        if (thing.tag === "viewer" && scale !== null) for (const player of players) player.getAttribute(scale).setBaseValue(1);
-        if (thing.tag === "tabList") for (const player of players) player.sendPlayerListHeaderAndFooter(Component_.empty(), Component_.empty());
-        if (thing.tag === "listEntry") {
-          const player = online(string(thing.props["player"]));
-          player?.setDisplayName(null);
-          player?.setListOrder(0);
-        }
-      };
-
-      const scene = Host.make((ops) => {
-        for (const op of ops) {
-          if (op._tag === "Spawn") spawn(op);
-          else if (op._tag === "Update") update(op);
-          else despawn(op.id);
-        }
-      });
-
-      const id = (player: JPlayer) => fromJava("java.util.UUID", player.getUuid());
-      yield* Minestom.on("net.minestom.server.event.player.PlayerEntityInteractEvent", (event) =>
-        Effect.sync(() => {
-          const thing = things.get(event.getTarget().getEntityId());
-          if (thing !== undefined) scene.fire(thing, "click", { player: id(event.getPlayer()), hand: event.getHand() === PlayerHand.OFF ? "off" : "main", attack: false });
-        }));
-      yield* Minestom.on("net.minestom.server.event.entity.EntityAttackEvent", (event) =>
-        Effect.sync(() => {
-          const attacker = event.getEntity();
-          const thing = things.get(event.getTarget().getEntityId());
-          if (thing !== undefined && attacker instanceof Player) scene.fire(thing, "click", { player: id(attacker), hand: "main", attack: true });
-        }));
-      yield* Minestom.on("net.minestom.server.event.player.PlayerCustomClickEvent", (event) =>
-        Effect.sync(() => {
-          const key = event.getKey();
-          if (key.namespace() !== "minekube" || !String.startsWith(clickKey)(key.value())) return;
-          scene.fire(Number(String.slice(key.value(), clickKey.length)), "click", { player: id(event.getPlayer()), values: {} });
-        }));
-      // A player who comes back sees again what is theirs and what is everyone's.
-      yield* Minestom.on("net.minestom.server.event.player.PlayerSpawnEvent", (event) =>
-        Effect.sync(() => {
-          const player = event.getPlayer();
-          const uuid = player.getUuid().toString();
-          for (const [thingId, thing] of live) {
-            const mine = thing.scope.viewer === uuid;
-            const everyone = thing.scope.viewer === undefined && (thing.scope.world === undefined || thing.scope.world === player.getInstance());
-            if (!mine && !everyone) continue;
-            if (thing.entity !== undefined && mine) thing.entity.addViewer(player);
-            else if (thing.tag === "picture") {
-              if (mine) for (const frame of thing.frames ?? []) frame.addViewer(player);
-              for (const map of thing.maps ?? []) player.sendPacket(map);
-            } else if (thing.bar !== undefined) player.showBossBar(thing.bar);
-            else if (thing.entity === undefined && thing.tag !== "title" && thing.tag !== "dialog") show(thing, thingId);
-          }
-        }));
-      // The action bar fades after a few seconds; what the view keeps there stays.
-      yield* Effect.forkScoped(
-        Effect.sync(() => {
-          for (const [thingId, thing] of live) if (thing.tag === "actionBar") show(thing, thingId);
-        }).pipe(Effect.repeat(Schedule.spaced("1500 millis"))),
-      );
-      yield* Effect.addFinalizer(() => Effect.sync(() => Array.forEach(Array.fromIterable(live.keys()), despawn)));
-      return { renderer: scene.host, container: scene.container };
-    }).pipe(Effect.provideService(MinestomServer, server));
+    const { host } = server;
+    const view = surface.pipe(Effect.provideService(MinestomServer, server));
 
     return yield* Mount.mount({
       define: component,
-      view: surface,
+      view,
       component: game,
       props,
       host,

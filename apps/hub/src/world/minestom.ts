@@ -1,10 +1,12 @@
 import { fromJava, Minestom, MinestomServer } from "@minekube/minestom";
 import { Mount } from "@minekube/runtime";
 import { Array, Effect, Queue, Result, type Scope } from "effect";
-import { Component, type Renderer } from "effect/ui";
+import { Component, type Renderer, type View } from "effect/ui";
 import * as Block from "./Block.ts";
 import * as Host from "./Host.ts";
 import { now } from "./jdk.ts";
+import * as Scene from "../scene/minestom.ts";
+import * as Place from "./Place.ts";
 import * as Raster from "./Raster.ts";
 import * as World from "./World.ts";
 
@@ -424,12 +426,19 @@ export const surface = (instance: Instance, options?: Options): Effect.Effect<Wo
     } satisfies WorldSurface;
   });
 
-/** `Component.define(...).logic(...)` finished with a world view. */
-export const component: Component.Define<World.Elements> = Component.withElements(World.vocabulary);
+/** The place vocabulary on Minestom: blocks, and displays whose worlds are instances; mounting it needs the server. */
+export interface Elements extends Place.Elements<Scene.Platform, MinestomServer> {}
+
+export const vocabulary: View.Vocabulary<Elements> = Place.vocabulary<Scene.Platform>();
+
+/** `Component.define(...).logic(...)` finished with a place's view: blocks, and displays where blocks will not do. */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- its signature is effect/ui's `Component.Define`
+export const component: Component.Define<Elements> = Component.withElements(vocabulary);
 
 /**
- * Mounts `game`, a component of the world vocabulary, as the bundle's game: its view is `instance`'s blocks. Runs until
- * the revision stops; the blocks stay as they are, the generator and the listeners go.
+ * Mounts `game`, a component of the place vocabulary, as the bundle's game: its blocks are `instance`'s, its displays
+ * in `instance` unless they name another world. Runs until the revision stops; the blocks stay as they are, the
+ * displays go, and so do the generator and the listeners.
  */
 export const mount = <Props, Events, R>(
   instance: Instance,
@@ -439,7 +448,12 @@ export const mount = <Props, Events, R>(
 ): Effect.Effect<never, never, Mount.Requires<R> | MinestomServer | Scope.Scope> =>
   Effect.gen(function* () {
     const server = yield* MinestomServer;
-    const view = Effect.map(surface(instance, options), ({ renderer, container }) => ({ renderer, container })).pipe(Effect.provideService(MinestomServer, server));
+    const view = Effect.gen(function* () {
+      const blocks = yield* surface(instance, options);
+      const scene = yield* Scene.surface;
+      const place = Place.host(blocks, scene, instance);
+      return { renderer: place.host, container: place.container };
+    }).pipe(Effect.provideService(MinestomServer, server));
     return yield* Mount.mount({
       define: component,
       view,
