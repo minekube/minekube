@@ -135,6 +135,9 @@ describe("redirects", () => {
         ["/guide/downloads.md", 301, "/connect/downloads.md"],
         ["/guide/connectors/plugin.html", 301, "/connect/connectors/plugin"],
         ["/guide/connectors/", 301, "/connect/connectors/"],
+        // a path under /guide/ that was never a page there lands on Connect's docs overview, not a 404
+        ["/guide/api/clients", 301, "/connect/overview"],
+        ["/guide/no-such-page.html", 301, "/connect/overview"],
         ["/guide/includes/joining.html", 301, "/connect/joining"],
       ] as const;
       for (const [path, status, destination] of cases) {

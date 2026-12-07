@@ -46,6 +46,15 @@ export const redirects: ReadonlyMap<string, Redirect> = new Map<string, Redirect
     Array.map(["", "/", ".html"], (suffix) => [`/guide/includes/${page}${suffix}`, moved(`/connect/${page}`)] as const)),
 ]);
 
+/**
+ * Connect's docs were at /guide/: links in the Connect plugin, old posts and other sites still point there. Every page that
+ * was there has its own 301 above; any other path under it goes to Connect's docs overview rather than a 404.
+ */
+const guideFallback = moved("/connect/overview");
+/** The redirect of a path on minekube.com, if it has one. */
+const redirectOf = (pathname: string): Redirect | undefined =>
+  redirects.get(pathname) ?? (pathname === "/guide" || String.startsWith("/guide/")(pathname) ? guideFallback : undefined);
+
 // Interim until minekube/website#116 routes /browser to the directory. Remove then, together with its test.
 const browserRedirect: Redirect = { status: 302, destination: "/connect/advertising#browser-hub" };
 const isBrowserPath = (pathname: string) => pathname === "/browser" || String.startsWith("/browser/")(pathname);
@@ -76,7 +85,7 @@ const canonicalPath = (rawPathname: string) => {
 
 /** Where a path on another of Minekube's hosts goes on minekube.com, its home page going to `home`. */
 const hostRedirect = (pathname: string, home: string): Redirect => {
-  const own = isBrowserPath(pathname) ? browserRedirect : redirects.get(pathname);
+  const own = isBrowserPath(pathname) ? browserRedirect : redirectOf(pathname);
   if (own !== undefined && !String.startsWith("/")(own.destination)) return own;
   const path = own?.destination
     ?? (legacyHomes.has(pathname) ? home : String.endsWith(".html")(pathname) ? canonicalPath(pathname) : collapseSlashes(pathname));
@@ -210,7 +219,7 @@ export const respond = Effect.fn("Website.respond")(function* (request: Request)
     return redirectResponse(request, redirect, String.includes("#")(redirect.destination) ? "" : url.search);
   }
   if (isBrowserPath(url.pathname)) return redirectResponse(request, browserRedirect, "");
-  const redirect = redirects.get(url.pathname);
+  const redirect = redirectOf(url.pathname);
   if (redirect !== undefined) return redirectResponse(request, redirect, url.search);
   if (String.startsWith(verifierMetadata)(url.pathname)) return yield* verifierResponse(request, url);
   if (String.endsWith(".html")(url.pathname)) return canonicalResponse(request, url);
