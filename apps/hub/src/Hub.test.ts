@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { Array } from "effect";
 import { Component } from "effect/ui";
 import { Story } from "effect/ui/testing";
-import { Greet, Hub, HubMessage, IssueLoginCode, LookUpNetworks, Prepare, Tell, Transfer, Welcome } from "./Hub.ts";
+import { Greet, Hub, HubMessage, IssueLoginCode, LookUpDomain, LookUpNetworks, Prepare, Tell, Transfer, Welcome } from "./Hub.ts";
 import * as Board from "./kit/Board.ts";
 
 const PlayerId = Schemas["java.util.UUID"];
@@ -13,7 +13,7 @@ const now = Date.UTC(2026, 11, 6, 12, 0);
 const expiresAt = now + 5 * 60_000;
 
 /** A Story past `init`, with the world prepared and the clock at `now`. */
-const started = () => Story.start(Hub, {}).expectExact(Prepare.make()).resolve(Prepare, HubMessage.Present({ players: [] })).send(HubMessage.Ticked({ now }));
+const started = () => Story.start(Hub, {}).expectExact(Prepare.make(), LookUpDomain.make()).resolve(LookUpDomain, Component.noop).resolve(Prepare, HubMessage.Present({ players: [] })).send(HubMessage.Ticked({ now }));
 
 /** The API's answer for a player who never logged in to mk. */
 const unlinked = (who: typeof alex) => HubMessage.NetworksFound({ player: who.player, linked: false, networks: [], truncated: false });
@@ -34,8 +34,8 @@ const withCode = () =>
     .resolve(IssueLoginCode, HubMessage.LoginIssued({ player: alex.player, code: "ABCDE-FGHJK", expiresAt }));
 
 describe("Hub rules", () => {
-  test("prepares the world once, when it starts", () => {
-    const model = Story.start(Hub, {}).expectExact(Prepare.make()).resolve(Prepare, HubMessage.Present({ players: [] })).model;
+  test("prepares the world and asks the Minekube API for its domain, once, when it starts", () => {
+    const model = Story.start(Hub, {}).expectExact(Prepare.make(), LookUpDomain.make()).resolve(LookUpDomain, Component.noop).resolve(Prepare, HubMessage.Present({ players: [] })).model;
     expect(model.seen).toEqual([]);
     expect(model.online).toEqual([]);
     expect(model.open).toEqual([]);
@@ -43,7 +43,7 @@ describe("Hub rules", () => {
 
   test("knows who is still in the hub when a deploy swaps it in, without welcoming them again", () => {
     const story = Story.start(Hub, {})
-      .expectExact(Prepare.make())
+      .expectExact(Prepare.make(), LookUpDomain.make()).resolve(LookUpDomain, Component.noop)
       .resolve(Prepare, HubMessage.Present({ players: [alex, sam] }))
       // Neither was greeted with their networks yet: the hub asks for each once.
       .expectExact(LookUpNetworks.make({ player: alex.player }), LookUpNetworks.make({ player: sam.player }))
@@ -236,7 +236,7 @@ describe("Hub rules", () => {
 
   test("after a deploy, asks for everyone's networks, so a click on one in the chat joins it, without greeting anyone again", () => {
     const story = Story.start(Hub, {})
-      .expectExact(Prepare.make())
+      .expectExact(Prepare.make(), LookUpDomain.make()).resolve(LookUpDomain, Component.noop)
       .resolve(Prepare, HubMessage.Present({ players: [{ ...alex, greeted: true }] }))
       .expectExact(LookUpNetworks.make({ player: alex.player }))
       .keepPending(LookUpNetworks)
@@ -255,7 +255,7 @@ describe("Hub rules", () => {
 
   test("stops asking about a code once the API says the player is linked, greeted already or not", () => {
     const coded = Story.start(Hub, {})
-      .expectExact(Prepare.make())
+      .expectExact(Prepare.make(), LookUpDomain.make()).resolve(LookUpDomain, Component.noop)
       .resolve(Prepare, HubMessage.Present({ players: [{ ...alex, greeted: true }] }))
       .resolve(LookUpNetworks, HubMessage.NetworksUnknown({ player: alex.player, reason: "the Minekube API did not answer" }))
       .send(HubMessage.Ticked({ now }))
@@ -300,7 +300,7 @@ describe("Hub rules", () => {
 
   test("after a deploy, asks again for who held a code, and greets once who was not greeted and logged in meanwhile", () => {
     const story = Story.start(Hub, {})
-      .expectExact(Prepare.make())
+      .expectExact(Prepare.make(), LookUpDomain.make()).resolve(LookUpDomain, Component.noop)
       .resolve(Prepare, HubMessage.Present({ players: [{ ...alex, code: { code: "ABCDE-FGHJK", expiresAt } }, { ...sam, greeted: true }] }))
       // Both are asked for at once; Alex, who was not greeted, again while the code holds, and Sam is not greeted
       // again.

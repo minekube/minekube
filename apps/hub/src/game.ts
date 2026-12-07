@@ -13,6 +13,7 @@ import {
   HubMessage,
   type Issued,
   IssueLoginCode,
+  LookUpDomain,
   LookUpNetworks,
   type Network,
   type Places,
@@ -391,49 +392,7 @@ const commands = (world: Instance) =>
         );
       };
     })),
-    LookUpNetworks.toLayer(Effect.gen(function* () {
-      const { process } = yield* MinestomServer;
-      const api = yield* loginClient(loginServer());
-      // The domain the API's networks are under, `<network>.<domain>`, as `mk deploy` names where players join; asked
-      // until the API says, then kept.
-      const known = yield* Ref.make(Option.none<string>());
-      const domain = Effect.gen(function* () {
-        const kept = yield* Ref.get(known);
-        if (Option.isSome(kept) || api === undefined) return kept;
-        const said = yield* api.session.hub().pipe(
-          Effect.map(({ domain }) => Option.fromUndefinedOr(domain)),
-          Effect.tapError((error) => Effect.logWarning("No network domain from the Minekube API: the hub joins no network until it says", error)),
-          Effect.orElseSucceed(() => Option.none<string>()),
-        );
-        yield* Ref.set(known, said);
-        return said;
-      });
-      // A few lookups at once, however many players a deploy finds or join together.
-      const lookups = yield* Semaphore.make(4);
-      return ({ player }) => {
-        if (api === undefined) return Effect.succeed(HubMessage.NetworksUnknown({ player, reason: "this server is no login server" }));
-        return Effect.gen(function* () {
-          // Players reach a network on the port they reached the hub by: the relay's, 25565 on Minekube.
-          const port = yield* Effect.sync(() =>
-            process.connection().getOnlinePlayerByUuid(toJava("java.util.UUID", player))?.getPlayerConnection().getServerPort());
-          const found = yield* api.login.player({ params: { player } });
-          const under = yield* domain;
-          return HubMessage.NetworksFound({
-            player,
-            linked: found.linked,
-            networks: Array.map(found.networks, ({ name, deployed }) =>
-              Option.isSome(under) && port !== undefined ? { name, deployed, address: { host: `${name}.${under.value}`, port } } : { name, deployed }),
-            truncated: found.truncated,
-          });
-        }).pipe(
-          Effect.timeout("4 seconds"),
-          lookups.withPermits(1),
-          // Whatever went wrong, the Hub hears an answer, so it asks for the player again.
-          Effect.catchCause((cause) =>
-            Effect.as(Effect.logWarning("No networks from the Minekube API", cause), HubMessage.NetworksUnknown({ player, reason: "the Minekube API did not answer" }))),
-        );
-      };
-    })),
+    networkLookups,
     Greet.toLayer(Effect.gen(function* () {
       const { process } = yield* MinestomServer;
       return ({ player: id, name, networks, truncated, login }) =>
@@ -470,6 +429,55 @@ const commands = (world: Instance) =>
         Effect.sync(() => process.connection().getOnlinePlayerByUuid(toJava("java.util.UUID", player))?.sendActionBar(hint(text, NamedTextColor.RED)));
     })),
   );
+
+/** `LookUpDomain` and `LookUpNetworks`, which share the API's client and the domain it names. */
+const networkLookups = Layer.unwrap(Effect.gen(function* () {
+  const { process } = yield* MinestomServer;
+  const api = yield* loginClient(loginServer());
+  // The domain the API's networks are under, `<network>.<domain>`, as `mk deploy` names where players join; asked
+  // until the API says, then kept.
+  const known = yield* Ref.make(Option.none<string>());
+  const domain = Effect.gen(function* () {
+    const kept = yield* Ref.get(known);
+    if (Option.isSome(kept) || api === undefined) return kept;
+    const said = yield* api.session.hub().pipe(
+      Effect.map(({ domain }) => Option.fromUndefinedOr(domain)),
+      Effect.tapError((error) => Effect.logWarning("No network domain from the Minekube API: the hub joins no network until it says", error)),
+      Effect.orElseSucceed(() => Option.none<string>()),
+    );
+    yield* Ref.set(known, said);
+    return said;
+  });
+  // A few lookups at once, however many players a deploy finds or join together.
+  const lookups = yield* Semaphore.make(4);
+  return Layer.mergeAll(
+    // In a task of its own, after the start's, which draws the hub.
+    LookUpDomain.toLayer(Effect.succeed(() => Effect.andThen(Reveal.nextTask, Effect.asVoid(domain)))),
+    LookUpNetworks.toLayer(Effect.succeed(({ player }) => {
+      if (api === undefined) return Effect.succeed(HubMessage.NetworksUnknown({ player, reason: "this server is no login server" }));
+      return Effect.gen(function* () {
+        // Players reach a network on the port they reached the hub by: the relay's, 25565 on Minekube.
+        const port = yield* Effect.sync(() =>
+          process.connection().getOnlinePlayerByUuid(toJava("java.util.UUID", player))?.getPlayerConnection().getServerPort());
+        const found = yield* api.login.player({ params: { player } });
+        const under = yield* domain;
+        return HubMessage.NetworksFound({
+          player,
+          linked: found.linked,
+          networks: Array.map(found.networks, ({ name, deployed }) =>
+            Option.isSome(under) && port !== undefined ? { name, deployed, address: { host: `${name}.${under.value}`, port } } : { name, deployed }),
+          truncated: found.truncated,
+        });
+      }).pipe(
+        Effect.timeout("4 seconds"),
+        lookups.withPermits(1),
+        // Whatever went wrong, the Hub hears an answer, so it asks for the player again.
+        Effect.catchCause((cause) =>
+          Effect.as(Effect.logWarning("No networks from the Minekube API", cause), HubMessage.NetworksUnknown({ player, reason: "the Minekube API did not answer" }))),
+      );
+    })),
+  );
+}));
 
 export default Minestom.make(Effect.gen(function* () {
   const world = yield* hubWorld;

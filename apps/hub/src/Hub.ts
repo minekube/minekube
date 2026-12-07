@@ -108,6 +108,14 @@ export class LookUpNetworks extends Command.Service<LookUpNetworks>()("hub/LookU
 }) {}
 
 /**
+ * Asks the Minekube API for the domain its networks are under (`<network>.<domain>`), which `LookUpNetworks`
+ * addresses networks with, until it says. The Hub asks as it starts: then the API client's first request, slow while
+ * its code runs cold (seconds on a small CPU), is made before anyone joins, not inside the first player's join, which
+ * the server waits for.
+ */
+export class LookUpDomain extends Command.Service<LookUpDomain>()("hub/LookUpDomain", {}) {}
+
+/**
  * Greets a player whose account is linked: a line in the chat with their networks, each a click away (`truncated`
  * when they own more), and the item in the hotbar that shows them. `login` when they just logged in with `mk login`.
  * The player keeps that they were greeted across a revision swap (`Present`).
@@ -237,7 +245,7 @@ export const Hub = Component.define({
       board: Board.start(Departures.rows({ time: "", arrived: undefined })),
       time: "",
       arrived: "",
-    }).run(Prepare.make()),
+    }).run(Prepare.make(), LookUpDomain.make()),
   update: {
     Present: ($, { players }) => {
       const arrived = Option.getOrElse(Option.map(Array.last(players), (entry) => entry.name), () => "");
