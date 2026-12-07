@@ -587,9 +587,6 @@ const tokenIndex = (name: string, before: Managed.Stored | undefined, after: Man
   return { records: now === undefined ? {} : { [`enroll:${now}`]: name }, removed: was === undefined ? [] : [`enroll:${was}`] };
 };
 
-/** The retired keys `observe` answers at most at a time, each a call of the directory for the Worker. */
-const forgetAtOnce = 64;
-
 /**
  * The record of a key a change of the managed instance `name` retired, kept while the network may forget it later
  * (`Managed.forgettable`): only for an instance without volumes, whose key lived and died with it.
@@ -986,13 +983,16 @@ export class Network extends Cloudflare.DurableObject<Network>()(
 
       /**
        * The keys the network retired from its managed instances that it may forget now (`Managed.forgettable`): gone
-       * with their generation, and not let in again; at most `forgetAtOnce`. Of every instance, so one the directory
+       * with their generation, and not let in again, nor waiting after a `Pending` answer (`Managed.due`); at most
+       * `Managed.forgetAtOnce`, each a call of the directory for the Worker. Of every instance, so one the directory
        * answered `Pending` for is asked again with any later observation. Read alone: `forgotten` checks again.
        */
       const forgettable = Effect.gen(function* () {
         const forget: Array<Retiree> = [];
+        const now = yield* Clock.currentTimeMillis;
         for (const [key, retired] of yield* storage.list<Managed.Retired>({ prefix: "retired:" })) {
-          if (forget.length >= forgetAtOnce) break;
+          if (forget.length >= Managed.forgetAtOnce) break;
+          if (!Managed.due(retired, now)) continue;
           // `retired:<name>:<id>`: the name is what lies between.
           const name = String.slice(key, "retired:".length, key.length - retired.id.length - 1);
           const stored = yield* storage.get<Managed.Stored>(`managed:${name}`);
@@ -1598,24 +1598,31 @@ export class Network extends Cloudflare.DurableObject<Network>()(
          * (`directory`, `Membership.forgetting`): the network forgets them too, unless it let one in again meanwhile.
          * `Forgotten`: the key and what it kept of it (`left:<id>`) go. `Elsewhere`: the key goes, `left:<id>` stays, so
          * the pointer the directory kept at a later admission still finds the key gone here and its next join or
-         * connection lets it go. `Pending`: it stays, for a later observation to ask again. New: the Worker calls it
+         * connection lets it go. `Pending`: it stays, for an observation to ask again once it waited
+         * (`Managed.postponed`). New: the Worker calls it
          * one deploy later (`apps/api/AGENTS.md`).
          */
         forgotten: (retired: ReadonlyArray<Retiree & { readonly directory: Membership.Forgetting }>) =>
           atomically(Effect.gen(function* () {
             const time = yield* at;
             const removed: Array<string> = [];
+            const waiting: { [key: string]: Managed.Retired } = {};
+            let postponing = false;
             for (const { name, id, epoch, directory } of retired) {
-              if (directory === "Pending") continue;
               const stored = yield* storage.get<Managed.Stored>(`managed:${name}`);
               const kept = yield* storage.get<Managed.Retired>(`retired:${name}:${id}`);
               if (kept === undefined || kept.epoch !== epoch || !Managed.forgettable(stored, kept)) continue;
               if ((yield* storage.get(`membership:${id}`)) !== undefined) continue;
+              if (directory === "Pending") {
+                waiting[`retired:${name}:${id}`] = Managed.postponed(kept, time.now);
+                postponing = true;
+                continue;
+              }
               removed.push(`retired:${name}:${id}`);
               const gone = yield* storage.get<Membership.Gone>(`left:${id}`);
               if (directory === "Forgotten" && gone?.epoch === epoch) removed.push(`left:${id}`);
             }
-            if (removed.length > 0) yield* commit(time.version, {}, removed);
+            if (removed.length > 0 || postponing) yield* commit(time.version, waiting, removed);
           })),
 
         /**
@@ -1690,9 +1697,6 @@ export class Network extends Cloudflare.DurableObject<Network>()(
 
         /** Whether `id` is a member by the admission `epoch`, the directory's, or one before it that it replaces. */
         member: (id: string, epoch: number) => Effect.map(seat(id), (current) => Membership.standing(current, epoch) === "member"),
-
-        /** Where `id` stands by the admission `epoch` ([`Membership.standing`]). */
-        standing: (id: string, epoch: number) => Effect.map(seat(id), (current) => Membership.standing(current, epoch)),
 
         /** The rules by which tokens of other issuers let a key in ([`Identity.trusted`]). */
         rules: () => Effect.map(storage.list<TrustRule>({ prefix: "trust:" }), (rules) => [...rules.values()]),
@@ -2192,6 +2196,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
         Effect.flatMap(({ success }) => (success ? Effect.void : Effect.fail(TooManyRequests.make({ reason: `Too many requests; try again in ${throttlePeriod} seconds` })))),
       );
 
+    /**
+     * Counts an enrollment token that let the key `id` in nowhere (unknown, replaced, spent or run out) against the
+     * address it came from (`throttled`), or the key without one: 429 past the limit. Only those: the managed instances
+     * of a cluster share its address, and a round of them starting, or restarting with their spent tokens, is no guess.
+     */
+    const guessed = (id: string) =>
+      Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => throttled(`enrollment ${request.headers["cf-connecting-ip"] ?? id}`));
+
     /** The host whose token an operator with the role `host` covers: the token's subject. */
     const hostOf = (token: string) =>
       Identity.trusted(token, hostOperators).pipe(
@@ -2285,11 +2297,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
           const { id } = yield* Signer;
           // A member stays in: a server that restarts shows its used invite, or a token gone stale (`Membership.rejoin`).
           const enrolling = String.startsWith(payload.token, Managed.tokenPrefix);
-          // Anyone with a key may show a token: the guesses of one address are counted, before any object is asked.
-          if (enrolling) {
-            const request = yield* HttpServerRequest.HttpServerRequest;
-            yield* throttled(`enrollment ${request.headers["cf-connecting-ip"] ?? id}`);
-          }
           const { quiet, bound, owner } = yield* ahead(id, payload.network);
           if (owner !== undefined) {
             return yield* Forbidden.make({ reason: `Not let into ${payload.network}: this server is a managed instance's in ${owner}, and stays there` });
@@ -2307,7 +2314,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
               used._tag === "Invited" ? Effect.succeed({ labels: used.labels, invite }) : refuse("the invite is unknown, used or ran out"))
             : enrollment !== undefined
             ? yield* Effect.flatMap(networks.getByName(payload.network).enrollment(enrollment, id), (enrolled) =>
-              enrolled._tag === "Enrolled" ? Effect.succeed(enrolled.grant) : refuse("the token is unknown, used, replaced or ran out"))
+              enrolled._tag === "Enrolled"
+                ? Effect.succeed(enrolled.grant)
+                : quiet
+                ? Effect.undefined
+                : Effect.andThen(guessed(id), refuse("the token is unknown, used, replaced or ran out")))
             : yield* Effect.flatMap(networks.getByName(payload.network).rules(), (rules) =>
               Identity.trusted(payload.token, rules).pipe(
                 Effect.matchEffect({

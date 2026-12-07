@@ -421,6 +421,15 @@ describe("enrollment", () => {
   });
 });
 
+describe("retired keys", () => {
+  test("one the directory was not done with waits before the network asks about it again", () => {
+    const retired: Managed.Retired = { id: key("a"), epoch: 3, generation: 1, volumeless: true };
+    expect(Managed.due(retired, 0)).toBe(true);
+    const waiting = Managed.postponed(retired, 1_000);
+    expect([Managed.due(waiting, 1_000), Managed.due(waiting, 1_000 + Managed.askAgainAfter - 1), Managed.due(waiting, 1_000 + Managed.askAgainAfter)]).toEqual([false, false, true]);
+  });
+});
+
 describe("left", () => {
   test("unbinds the key the network let go by its admission or a later one, and no other", () => {
     const slot = bound(created("main", { spec }), key("a"), 4);
@@ -597,10 +606,10 @@ describe("views", () => {
     });
   });
 
-  test("a host never gets the input, and enrolls only while no key is bound", () => {
+  test("a host never gets the input, enrolls only while no key is bound, and knows the bound key", () => {
     const slot = created("round", { spec: kind });
     expect(Managed.assigned(slot)).toEqual({ name: "round", generation: 1, spec, desired: "Running", enroll: true });
-    expect(Managed.assigned(bound(slot)).enroll).toBe(false);
+    expect(Managed.assigned(bound(slot))).toEqual({ name: "round", generation: 1, spec, desired: "Running", enroll: false, member: key("a") });
     const removed = Managed.remove(slot, undefined, at(2_000));
     expect(removed._tag === "Removed" ? Managed.assigned(removed.slot) : undefined).toEqual({ name: "round", generation: 1, spec, desired: "Gone", enroll: false });
   });

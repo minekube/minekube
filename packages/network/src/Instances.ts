@@ -213,6 +213,8 @@ export const Assigned = Schema.Struct({
    * this generation that has not run out. Never true while a key is bound, so it never asks a re-key.
    */
   enroll: Schema.Boolean,
+  /** The key bound to the instance, the one to re-key (`rekey`) if the instance lost it. */
+  member: Schema.optional(InstanceId),
 }).annotate({ identifier: "Assigned" });
 export type Assigned = typeof Assigned.Type;
 
@@ -357,7 +359,7 @@ export class HostApi extends HttpApiGroup.make("host")
    * one at a time per instance, a new one voids the last, good for 15 minutes and until a key was admitted with it.
    * An instance with a key gets one only as a re-key of that key (`rekey`, its key id, compared and set), as after
    * the instance lost it: that key is out at once. 409 `Conflict` for another generation (wait for its `Changed`), and
-   * for an instance with a key, without `rekey` or with another key (the reason names its key); 403 `Forbidden` for
+   * for an instance with a key, without `rekey` or with another key (its `Assigned.member` names the key); 403 `Forbidden` for
    * an instance this host does not run (deleted, another host's) or a network that no longer grants the host.
    */
   .add(HttpApiEndpoint.post("enroll", "/v1/networks/:network/instances/:ref/enrollments", {

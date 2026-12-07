@@ -52,12 +52,15 @@ const world = (seed: number) => {
   /** Invites by the times they were made, which `remove` compares to admit a key only by a newer one. */
   const made = new Map<string, number>();
   let clock = 0;
+  /** Unix ms, for what waits (`Managed.due`); only `later` moves it. */
+  let wall = 0;
   /** Keys whose channel the directory holds, by the admission it was located with: sent on by `admitted`. */
   const parked = new Set<string>();
   /** Managed instances by `<network> <name>`. */
   const slots = new Map<string, Managed.Stored>();
   /** Keys a change of a managed instance without volumes retired, by `<network> <name>` (`retired:<name>:<id>`). */
   const retiredKeys = new Map<string, Array<Managed.Retired>>();
+  const asked: Array<string> = [];
   /** Keys the network and the directory forgot (`Network.observe`, `Directory.forget`). */
   const forgotten = new Set<string>();
   /** The managed instance each key was last admitted as, and for which generation. */
@@ -377,8 +380,12 @@ const world = (seed: number) => {
       /** The network's retired keys, by the instance they were retired from. */
       const retiredOf = () => Array.filter([...retiredKeys], ([at]) => String.startsWith(at, `${network} `));
       const forget = yield* step("forgettable", () =>
-        Array.flatMap(retiredOf(), ([at, retired]) =>
-          Array.filter(retired, (one) => Managed.forgettable(slots.get(at), one) && seatOf(network, one.id).member === undefined)));
+        Array.take(
+          Array.flatMap(retiredOf(), ([at, retired]) =>
+            Array.filter(retired, (one) => Managed.due(one, wall) && Managed.forgettable(slots.get(at), one) && seatOf(network, one.id).member === undefined)),
+          Managed.forgetAtOnce,
+        ));
+      asked.push(...Array.map(forget, ({ id }) => id));
       const answers = new Map<string, Membership.Forgetting>();
       for (const { id, epoch } of forget) {
         const answer = yield* step(`forget ${id}`, () => {
@@ -397,7 +404,8 @@ const world = (seed: number) => {
           for (const one of retired) {
             const seat = seatOf(network, one.id);
             const answer = answers.get(`${one.id} ${one.epoch}`);
-            if (answer === undefined || answer === "Pending" || !Managed.forgettable(slots.get(at), one) || seat.member !== undefined) kept.push(one);
+            if (answer === "Pending" && Managed.forgettable(slots.get(at), one) && seat.member === undefined) kept.push(Managed.postponed(one, wall));
+            else if (answer === undefined || answer === "Pending" || !Managed.forgettable(slots.get(at), one) || seat.member !== undefined) kept.push(one);
             else if (answer === "Forgotten" && seat.left === one.epoch) seats.delete(`${network} ${one.id}`);
           }
           retiredKeys.set(at, kept);
@@ -441,6 +449,10 @@ const world = (seed: number) => {
     slots,
     retiredKeys,
     forgotten,
+    /** The retired keys the network asked the directory about, in order. */
+    asked,
+    /** Time passes. */
+    later: (ms: number) => void (wall += ms),
     state,
     /** Steps fail this often from now on, in percent. */
     crashing: (percent: number) => void (crashes = percent),
@@ -834,7 +846,7 @@ describe("enrollments", () => {
       consistent(w, 1, "k2");
     })));
 
-  it("forget a retired key once its directory is done with it, asked again by any later observation", () =>
+  it("forget a retired key once its directory is done with it, asked again by a later observation once it waited", () =>
     run(Effect.gen(function* () {
       const w = world(1);
       w.ensure("alpha", "round");
@@ -853,7 +865,46 @@ describe("enrollments", () => {
       w.pointers.set("k1", { epoch, leaving: [{ network: "alpha", epoch }] });
       w.ensure("alpha", "lobby");
       yield* w.observeGone("alpha", "lobby");
+      expect(w.forgotten.has("k1")).toBe(false);
+      w.later(Managed.askAgainAfter);
+      yield* w.observeGone("alpha", "lobby");
       expect([w.forgotten.has("k1"), w.retiredKeys.get("alpha round")?.length, w.seats.has("alpha k1"), w.state("k1").pointer]).toEqual([true, 0, false, Membership.nowhere]);
+    })));
+
+  it("ask about a retired key the directory is not done with only after a while, so stuck keys never take every place of a scan", () =>
+    run(Effect.gen(function* () {
+      const w = world(1);
+      // More stuck keys than a scan asks about, retired before the one the directory is done with.
+      const stuck = Array.map(Array.range(1, Managed.forgetAtOnce + 1), (n) => `stuck${n}`);
+      let doneAt = 0;
+      for (const id of [...stuck, "done"]) {
+        w.ensure("alpha", id);
+        const token = yield* w.enroll("alpha", id);
+        yield* w.joinWithToken("alpha", id, token, id);
+        const epoch = w.state(id).pointer.epoch;
+        if (id === "done") doneAt = epoch;
+        yield* w.destroy("alpha", id);
+        // Each still has beta to leave, as its release stopped there, as its host sees it gone.
+        w.pointers.set(id, { epoch, leaving: [{ network: "beta", epoch: 1 }] });
+        yield* w.observeGone("alpha", id);
+      }
+      // The directory is done with one of them now; every one waited.
+      w.pointers.set("done", { epoch: doneAt, leaving: [] });
+      w.later(Managed.askAgainAfter);
+      w.asked.length = 0;
+      yield* w.observeGone("alpha", "stuck1");
+      expect([w.asked.length, w.forgotten.has("done")]).toEqual([Managed.forgetAtOnce, false]);
+      // The keys it was answered Pending for wait: the next scan reaches the rest, and the one the directory is done with.
+      w.asked.length = 0;
+      yield* w.observeGone("alpha", "stuck2");
+      expect([w.asked, w.forgotten.has("done")]).toEqual([[`stuck${Managed.forgetAtOnce + 1}`, "done"], true]);
+      // Once they waited, they are asked again.
+      w.asked.length = 0;
+      yield* w.observeGone("alpha", "stuck3");
+      expect(w.asked).toEqual([]);
+      w.later(Managed.askAgainAfter);
+      yield* w.observeGone("alpha", "stuck3");
+      expect(w.asked.length).toBe(Managed.forgetAtOnce);
     })));
 
   it("forget a retired key however its release and the observations interleave or fail, once all of them ran", () =>

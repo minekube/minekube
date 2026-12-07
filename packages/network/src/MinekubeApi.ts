@@ -181,7 +181,8 @@ export class InstanceApi extends HttpApiGroup.make("instance")
 
 /**
  * An instance shows a token to join a network: an invite, a token another issuer gave it that a trust rule covers, or
- * a managed instance's enrollment token (`mke_`), whose tries are counted per address (429).
+ * a managed instance's enrollment token (`mke_`): tokens that let nobody in are counted per address (429 past the
+ * limit), a member's restart with its spent token is not.
  */
 export class JoinApi extends HttpApiGroup.make("join")
   .add(HttpApiEndpoint.post("join", "/v1/joins", { payload: JoinRequest, success: Claimed, error: [ForbiddenText, TooManyRequestsText] }))

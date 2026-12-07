@@ -494,8 +494,10 @@ describe("managed instances", () => {
       const winner = joined[0]?._tag === "Success" ? k1 : k2;
       const loser = winner === k1 ? k2 : k1;
       expect(Array.map(joined, (exit) => exit._tag).sort()).toEqual(["Failure", "Success"]);
-      // A restart shows the spent token again: the key stays in; another key with it stays out.
-      yield* winner.client.join.join({ payload: { network: alpha, token: enrollment.token } });
+      // A restart shows the spent token again: the key stays in; another key with it stays out. Restarts count against
+      // no limit, however many: a cluster's instances share its address.
+      const restarts = yield* Effect.forEach(Array.range(1, 120), () => Effect.exit(winner.client.join.join({ payload: { network: alpha, token: enrollment.token } })), { concurrency: 8 });
+      expect(Array.filter(restarts, (exit) => exit._tag === "Failure")).toEqual([]);
       const spent = yield* Effect.flip(loser.client.join.join({ payload: { network: alpha, token: enrollment.token } }));
       expect(spent._tag).toBe("Forbidden");
 
@@ -507,7 +509,7 @@ describe("managed instances", () => {
       expect(said[1]).toEqual({ _tag: "Self", name: "round", generation: 1, definition: "bedwars", input: { map: "castle" } });
       const bound = yield* eventually(admin.instances.get({ ...at("round"), query: {} }), (record) => record._tag === "Managed" && record.phase === "Joined", "never Joined");
       expect(bound._tag === "Managed" ? [bound.member?.id, bound.member?.labels["game"], bound.member?.labels["minekube.com/instance"]] : []).toEqual([winner.id, "skywars", "round"]);
-      yield* eventually(Effect.sync(() => socket.heard), (heard) => Array.some(heard, (message) => message._tag === "Changed" && message.instance.name === "round" && !message.instance.enroll), "the host still hears it enrolls");
+      yield* eventually(Effect.sync(() => socket.heard), (heard) => Array.some(heard, (message) => message._tag === "Changed" && message.instance.name === "round" && !message.instance.enroll && message.instance.member === winner.id), "the host never hears the bound key");
 
       // A get waiting on it answers as soon as it says it is ready.
       const waiting = yield* Effect.forkChild(admin.instances.get({ ...at("round"), query: { after: versionOf(bound), wait: 25 } }));
@@ -601,7 +603,8 @@ describe("managed instances", () => {
       const revoked = yield* Effect.flip(afterRevoke.client.join.join({ payload: { network: alpha, token: last.token } }));
       expect(revoked._tag).toBe("Forbidden");
 
-      // Tokens are tried at most so often from one address (or, where none is given, as here, by one key).
+      // Tokens that let nobody in are counted, at most so many from one address (or, where none is given, as here, by
+      // one key), and refused with 429 past that.
       const guesser = yield* instance(api);
       const guesses = yield* Effect.forEach(Array.range(1, 120), (n) => Effect.flip(guesser.client.join.join({ payload: { network: alpha, token: `mke_guess${n}` } })), { concurrency: 8 });
       expect(Array.some(guesses, (error) => error._tag === "TooManyRequests")).toBe(true);

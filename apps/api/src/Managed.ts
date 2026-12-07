@@ -31,7 +31,30 @@ export interface Retired extends Bound {
   readonly generation: number;
   /** That generation had no volume, so the key lived and died with its instance. */
   readonly volumeless: boolean;
+  /** Unix ms: when the network asks the directory about it again, as the directory was not done with it (`postponed`). */
+  readonly askAgainAt?: number;
 }
+
+/** The retired keys the network asks the directory about at most at a time (`Network.observe`). */
+export const forgetAtOnce = 64;
+
+/** How long a retired key the directory was not done with waits before the network asks about it again. */
+export const askAgainAfter = 5 * 60_000;
+
+/** Whether the network asks the directory about the retired key at `now`: unless it waits after a `Pending` answer. */
+export const due: {
+  (now: number): (retired: Retired) => boolean;
+  (retired: Retired, now: number): boolean;
+} = dual(2, (retired: Retired, now: number): boolean => (retired.askAgainAt ?? 0) <= now);
+
+/**
+ * The retired key once the directory answered it is not done with it (`Pending`) at `now`: asked again only after
+ * `askAgainAfter`, so keys it is stuck on never take every place of a scan (`forgetAtOnce`) from the others.
+ */
+export const postponed: {
+  (now: number): (retired: Retired) => Retired;
+  (retired: Retired, now: number): Retired;
+} = dual(2, (retired: Retired, now: number): Retired => ({ ...retired, askAgainAt: now + askAgainAfter }));
 
 /**
  * An enrollment token as the network keeps it: its digest, for which generation, and until when. Any key may show it
@@ -730,10 +753,17 @@ export const view: {
   ...(member === undefined ? {} : { member }),
 }));
 
-/** The instance as its host gets it: without its input and kind, and whether it needs a token to start. */
+/** The instance as its host gets it: without its input and kind, whether it needs a token to start, and its key. */
 export const assigned = (slot: Slot): Assigned => {
   const { definition: _, input: __, ...spec } = slot.spec;
-  return { name: slot.name, generation: slot.generation, spec, desired: slot.desired, enroll: slot.desired !== "Gone" && slot.member === undefined };
+  return {
+    name: slot.name,
+    generation: slot.generation,
+    spec,
+    desired: slot.desired,
+    enroll: slot.desired !== "Gone" && slot.member === undefined,
+    ...(slot.member === undefined ? {} : { member: slot.member.id }),
+  };
 };
 
 /**
