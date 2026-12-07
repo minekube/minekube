@@ -1891,6 +1891,12 @@ export class Network extends Cloudflare.DurableObject<Network>()(
          */
         find: (ref: string) => find(ref),
 
+        /**
+         * Whether a revision is assigned to any selector, so the network's servers run something: what a login server
+         * shows its owner. One read of one record. New: the Worker calls it one deploy later (`apps/api/AGENTS.md`).
+         */
+        deployed: () => Effect.map(storage.list({ prefix: "assignment:", limit: 1 }), (assignments) => assignments.size > 0),
+
         /** What runs where, and the latest revisions, newest first. */
         revisions: () =>
           Effect.gen(function* () {
@@ -2228,6 +2234,8 @@ export class AccountStore extends Cloudflare.DurableObject<AccountStore>()(
             yield* storage.delete(key);
             const { stored, given } = yield* Accounts.start(pending.account, device, now);
             yield* keep(stored);
+            // The account is linked to the player from now on: their login server may show them their networks.
+            yield* storage.put(`linked:${pending.account.id}`, now);
             return { _tag: "Started" as const, session: given };
           }).pipe(withWebCrypto),
 
@@ -2276,6 +2284,23 @@ export class AccountStore extends Cloudflare.DurableObject<AccountStore>()(
         /** The networks `player` owns. */
         owned: (player: string) =>
           Effect.map(storage.list({ prefix: `owns:${player}:` }), (owned) => Array.map([...owned.keys()], (key) => String.slice(key, `owns:${player}:`.length))),
+
+        /**
+         * What a login server may show `player`: whether they linked their account (redeemed a login code, or own a
+         * network), and the first `limit` networks they own by name, `truncated` when they own more. New: the Worker
+         * calls it one deploy later (`apps/api/AGENTS.md`).
+         */
+        linkedTo: (player: string, limit: number) =>
+          Effect.gen(function* () {
+            // Listed in the order of their keys, so by name; one more says whether there are more.
+            const owned = [...(yield* storage.list({ prefix: `owns:${player}:`, limit: limit + 1 })).keys()];
+            const linked = owned.length > 0 || (yield* storage.get<number>(`linked:${player}`)) !== undefined;
+            return {
+              linked,
+              networks: Array.map(Array.take(owned, limit), (key) => String.slice(key, `owns:${player}:`.length)),
+              truncated: owned.length > limit,
+            };
+          }),
 
         /**
          * Takes one of the `limit` networks of `player` that the API grants its default host on its own, for `network`:
@@ -2331,10 +2356,14 @@ export class AccountStore extends Cloudflare.DurableObject<AccountStore>()(
               if (code.expiresAt <= now) yield* storage.delete(key);
               else later.push(code.expiresAt);
             }
+            // Who logged in before links were noted (`start`) has a session: linked, once.
+            const backfilled = (yield* storage.get<boolean>("backfilled:linked")) === true;
             for (const session of (yield* storage.list<Accounts.Stored>({ prefix: "session:" })).values()) {
+              if (!backfilled) yield* storage.put(`linked:${session.account.id}`, session.createdAt);
               if (!Accounts.refreshable(session, now)) yield* revoke(session.id);
               else later.push(session.refreshExpiresAt);
             }
+            if (!backfilled) yield* storage.put("backfilled:linked", true);
             const next = Accounts.nextExpiry(later);
             if (next !== undefined) yield* storage.setAlarm(next);
           }),
