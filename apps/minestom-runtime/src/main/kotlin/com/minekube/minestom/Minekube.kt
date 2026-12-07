@@ -9,6 +9,7 @@ import com.minekube.runtime.Platform
 import com.minekube.typegen.PlatformTypes
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.format.NamedTextColor
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer
 import net.minestom.server.Auth
 import net.minestom.server.Git
 import net.minestom.server.MinecraftServer
@@ -16,6 +17,8 @@ import net.minestom.server.event.Event
 import net.minestom.server.event.EventNode
 import net.minestom.server.event.player.AsyncPlayerConfigurationEvent
 import net.minestom.server.event.player.PlayerSpawnEvent
+import net.minestom.server.event.server.ServerListPingEvent
+import net.minestom.server.ping.Status
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
@@ -36,7 +39,8 @@ import java.util.logging.Logger
  * by the runtime core's `Callbacks`.
  *
  * Where it listens and how players log in is in `server.properties`, with vanilla's keys: `server-ip`, `server-port`,
- * `online-mode`, and `velocity-secret` for a server only the network's Velocity may reach (modern forwarding). With a
+ * `online-mode`, `motd` (what it answers pings with, `§` codes as Paper reads them, before any game changes it), and
+ * `velocity-secret` for a server only the network's Velocity may reach (modern forwarding). With a
  * `minekube/connector.json`, the server is also reachable through Minekube's relays (the connector).
  */
 class Minekube private constructor(internal val dataDirectory: Path) : Platform<MinestomHost>, AutoCloseable {
@@ -162,6 +166,10 @@ class Minekube private constructor(internal val dataDirectory: Path) : Platform<
     }
 
     companion object {
+        /** What `motd` in `server.properties` has a server answer pings with, as Paper reads it; none without one. */
+        internal fun motdOf(settings: Properties): Component? =
+            settings.getProperty("motd").orEmpty().ifEmpty { null }?.let(LegacyComponentSerializer.legacySection()::deserialize)
+
         @JvmStatic
         fun main(args: Array<String>) {
             val settings = Properties()
@@ -175,6 +183,14 @@ class Minekube private constructor(internal val dataDirectory: Path) : Platform<
                 else -> Auth.Offline()
             }
             val server = MinecraftServer.init(auth)
+            motdOf(settings)?.let { motd ->
+                // First, so a game's listener sees it and may change it, as on Paper.
+                MinecraftServer.getGlobalEventHandler().addChild(
+                    EventNode.all("minekube:motd").setPriority(Int.MIN_VALUE).addListener(ServerListPingEvent::class.java) { event ->
+                        event.status = Status.builder(event.status).description(motd).build()
+                    },
+                )
+            }
             val runtime = Minekube(Files.createDirectories(Path.of("minekube")).toAbsolutePath())
             val host = settings.getProperty("server-ip").orEmpty().ifEmpty { "0.0.0.0" }
             val port = settings.getProperty("server-port", "25565").toInt()
