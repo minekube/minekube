@@ -193,12 +193,12 @@ Eine verwaltete Instanz ist auch unter ihrem eigenen Hostnamen erreichbar, `<nam
 
 - **Ein Network ist die Vertrauensgrenze.** Der Code eines Networks erreicht im Prozess alles; Prozesse werden deshalb nie zwischen Networks geteilt, auch kein warmer Server.
 - **Gehostet läuft jede Instanz ohne öffentlichen Port;** Spieler kommen über Relay und iroh.
-- **v0 läuft ohne gVisor,** nur für Networks, die ein Admin freigibt: unsere und Tester, denen wir eine Shell auf den geteilten Knoten anvertrauen würden. Die Härtung gilt trotzdem:
+- **v0 läuft nur für Networks, die ein Admin freigibt:** unsere und Tester. Seit dem 7. Dezember läuft jeder Server in gVisor (`runsc`, RuntimeClass `gvisor`), auf den geteilten Knoten. Die Härtung gilt zusätzlich:
   - kein Root, Dateisystem nur lesbar, keine Capabilities, seccomp `RuntimeDefault`;
   - kein Service-Account-Token;
   - eine NetworkPolicy, die Cluster-, private und Metadaten-Adressen sperrt;
   - eine Admission Policy gegen privilegierte Pods und `hostPath`.
-- **Der öffentliche Start setzt voraus:** gVisor (`runsc`) auf einem eigenen, getainteten Knoten-Pool, ausgehenden Verkehr nur über eine Schranke mit Limits, und Quoten für CPU und Speicher.
+- **Der öffentliche Start setzt voraus:** einen eigenen, getainteten Knoten-Pool für gVisor, ausgehenden Verkehr nur über eine Schranke mit Limits, und Quoten für CPU und Speicher.
 - **Schlüssel und Beitritts-Tokens entstehen erst nach dem Start,** nie in einem Image oder Snapshot. Ein Host kann nur Namen bedienen, die ihm zugewiesen sind, in Networks, die ihn freigaben; innerhalb davon vertraut man ihm, weil er den Prozess ausführt.
 - **Die Wahrheit über eine Instanz kommt aus Mitgliedschaft und Kontrollkanal,** nicht aus der Meldung des Hosts. Meldet ein Host `Stopped`, während der Kanal der Instanz offen ist, ist das sichtbar.
 
@@ -270,7 +270,7 @@ Jeder Schritt ist einzeln mergebar und getestet.
    - Jeder Rundenstart kostet etwa vier Aufrufe des einen globalen `Directory`.
    - Die Regel: Ist eine Generation beim Host weg, vergessen Network und `Directory` den Schlüssel, der nur mit dem Token dieser Generation beitrat und kein Volume hatte.
 5. **Vor dem öffentlichen Start [R]:**
-   - gVisor und eigener Knoten-Pool, Grenzen für ausgehenden Verkehr;
+   - eigener Knoten-Pool für gVisor, Grenzen für ausgehenden Verkehr;
    - Verbindungen zu Hosts nur bei Bedarf;
    - der Wartesaal in der Konfigurationsphase;
    - Hosts, die einem Konto gehören;

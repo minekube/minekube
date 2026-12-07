@@ -49,14 +49,15 @@ From a player's login to the player in the world, measured in December 2026 with
 
 | Server | Woken, its world on a volume | First start, or without a volume |
 | --- | --- | --- |
-| Paper 26.3, 2 GiB | about 40 s | about 45 to 55 s |
-| Minestom, 1 GiB | about 15 s | about 15 to 25 s |
+| Paper 26.3, 2 GiB | about 50 s | about 60 to 70 s |
+| Minestom, 1 GiB | about 27 s | about 22 to 30 s |
 
+- **The sandbox costs time:** a server's system calls and file reads go through gVisor, which adds about 15 to 20 s to a Paper start and 7 to 10 s to a Minestom start.
 - **Paper makes its world on the first start** and on every start without a volume. With its world on a volume it starts sooner, though mounting the volume takes a few seconds, and making a new one a few more.
 - **A new image is downloaded once per machine:** the first start of a platform version after Minekube publishes a new runtime for it takes about 12 s more for Paper and 4 s more for Minestom.
 - **Your bundles load on every start,** while Paper makes or loads its world, so they share its cores. The template's game took about 7 s of a start when they loaded one after the other; a smaller bundle starts sooner.
 - **The first player on a new world waits for its spawn to be generated:** Paper makes the chunks around a new world's spawn when the first player comes, a few seconds on Cloud Games. With the world on a volume, it only loads them.
-- **Memory:** with the template's game, a Paper server uses about 1.1 GiB of its 2 GiB with nobody on and 1.5 GiB with a few players; a Minestom server about 450 MiB of its 1 GiB.
+- **Memory:** with the template's game, a Paper server uses about 1.4 GiB of its 2 GiB with nobody on, and a Minestom server about 470 MiB of its 1 GiB. Each server's pod reserves 64 MiB more for the sandbox, which the server sees as part of its memory.
 - **The relay holds the player for up to 120 s** at "Logging in…", then tells them to try again. An instance that is not ready within its `startWithin`, by default 180 s, fails with `NeverJoined`. Set a shorter `startWithin` only with room for the slowest start above.
 
 ## Limits
@@ -65,20 +66,21 @@ Each server gets at most 4 cores, the memory its spec asks for and 6 GiB of scra
 
 A network's [grant](/cli/#mk-hosts-grant) sets how many instances may run, and how much memory and volume space they may use. The Minekube API refuses an `ensure` over a limit with `OverQuota`, and a player whose login would wake an instance past it reads "`my-network` is full right now. Try again in a minute.", as one does whose instance no machine has room for (`Unschedulable`). Cloud Games holds every network to its share of the machines as well.
 
-The servers share the machines with each other and with Minekube's own services. Their CPU is limited, but not how many processes they start.
+The servers share the machines with each other and with Minekube's own services, each in its sandbox, which runs at most 4096 threads on the machine.
 
 ## Isolation
 
-Each network runs in a namespace of its own, so one network's servers cannot reach another's. The servers run without root, on a read-only system, with no Linux capabilities and no access to the machine they run on.
+Each server runs in a sandbox, [gVisor](https://gvisor.dev): a kernel of its own between the server and the machine. The server's system calls go to gVisor, never straight to the machine's Linux kernel, and it sees only its own processes, files and network. Each network runs in a namespace of its own, so one network's servers cannot reach another's. Inside the sandbox, the servers run without root, on a read-only system, with no Linux capabilities and no access to the machine they run on.
 
 The fences around the servers are set when Cloud Games is deployed, not by its host:
 
-- **Traffic.** A policy of the whole cluster lets the servers out only to DNS, the internet and the relay's port, and lets nobody in. The host cannot change it or add to it.
+- **Sandbox.** The cluster refuses a server's pod that does not run in gVisor.
+- **Traffic.** A policy of the whole cluster lets the servers out only to the internet and the relay's port, and lets nobody in. The host cannot change it or add to it. They look names up at Cloudflare's DNS servers, `1.1.1.1` and `1.0.0.1`, not the cluster's.
 - **Ceilings.** The host makes namespaces only for the networks it serves. It may set a network's quota and limits no higher than the deployed ceilings, and cannot remove them. Without the quota, no server or volume is made there.
-- **Pods.** A server's pod runs only Minekube's runtime images, by digest, at the low priority, with no Kubernetes token and no more than a server's resources. It reserves all the memory it may use.
+- **Pods.** A server's pod runs only Minekube's runtime images, by digest, at the low priority, with no Kubernetes token and no more than a server's resources. It reserves all the memory it may use, and the sandbox's on top.
 
 :::caution
-Servers of different networks still share machines. Until Cloud Games runs every server in a sandbox, it is granted only to networks Minekube trusts.
+Servers of different networks share machines, each in its sandbox. Their memory and CPU are limited, and the threads their sandbox runs on the machine (4096), but not how much they send. Until it is, Cloud Games is granted only to networks Minekube trusts.
 :::
 
 ## When something fails

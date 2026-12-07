@@ -1,7 +1,7 @@
 ---
 title: Cloud Games isolation
 type: concept
-description: Why Cloud Games runs each network in its own Kubernetes namespace, fences it with admission policies and a network policy that its own host cannot change, keeps keys in Secrets, shares and overcommits CPU but never memory, and is limited to trusted networks until every server runs in a gVisor sandbox.
+description: Why Cloud Games runs each network in its own Kubernetes namespace, fences it with admission policies and a network policy that its own host cannot change, keeps keys in Secrets, shares and overcommits CPU but never memory, runs every server in a gVisor sandbox, and is limited to trusted networks until it has machines of its own and an outbound gateway.
 ---
 
 Cloud Games runs other people's code on machines we share between networks. A game is TypeScript with access to Paper's whole API, which is to say, to a JVM. These are the decisions that keep one network from reaching another, and the ones still ahead. What you get as a user is in [How Cloud Games runs instances](/cloud/hosts/cloud-games).
@@ -32,7 +32,7 @@ Cloud Games runs other people's code on machines we share between networks. A ga
 
 ## No way in, and a narrow way out
 
-**What we chose.** A cluster-wide network policy, on the labels of the networks' namespaces, lets the servers out only to DNS, the internet and the relay's port, and lets nobody in. Private and link-local ranges are closed, which covers the cluster's pods and services, the cloud's metadata service and the machines themselves.
+**What we chose.** A cluster-wide network policy, on the labels of the networks' namespaces, lets the servers out only to the internet, Cloudflare's DNS servers included, and the relay's port, and lets nobody in. Private and link-local ranges are closed, which covers the cluster's pods and services, the cloud's metadata service and the machines themselves.
 
 **Alternatives.** A policy per namespace, written by the host. Or no inbound rule, with a public port per server.
 
@@ -62,17 +62,22 @@ Cloud Games runs other people's code on machines we share between networks. A ga
 - CPU only makes things slower when it runs out. An idle Minecraft server uses little of it, and a starting one uses a lot: from the JVM to the first player, a start is bound by CPU. At a limit of 2 cores, a Paper start was throttled in 9 of 10 scheduling periods even on an idle machine, and its first player waited about 70 s instead of about 50 s at 4 cores.
 - Reserving 4 cores for every server would leave the machines mostly idle, and the cost would show up in the price of every server.
 
-**What we accept.** When many servers are busy on one machine at once, they slow each other down. The number of processes a server may start is not limited yet. Cloud Games servers run at a low priority that never preempts, so Minekube's own services can take their room when they need it.
+**What we accept.** When many servers are busy on one machine at once, they slow each other down. A server's sandbox may run at most 4096 threads on the machine. Cloud Games servers run at a low priority that never preempts, so Minekube's own services can take their room when they need it.
 
-## gVisor before the public
+## Every server in gVisor
 
-**What we chose.** Today, Cloud Games servers run on Kubernetes' default container runtime, hardened: no root, a read-only system, all Linux capabilities dropped, seccomp's default profile. For that reason, only a Minekube admin can grant Cloud Games, and only to networks we would trust with a shell on the shared machines: our own and our testers'. Opening it to everyone requires every server to run in gVisor (`runsc`) on a pool of machines of its own, with outbound traffic through a gateway with limits.
+**What we chose.** Every Cloud Games server runs in [gVisor](https://gvisor.dev) (`runsc`): a kernel of its own, in user space, between the server and the machine. The cluster refuses a server's pod that does not. gVisor runs on its systrap platform, as our machines are VMs without nested virtualization, and inside it the server is still hardened: no root, a read-only system, all Linux capabilities dropped. Only a Minekube admin can grant Cloud Games, and only to networks we trust, until it has a pool of machines of its own and outbound traffic goes through a gateway with limits.
 
-**Alternatives.** Open Cloud Games now on containers alone. Or start with microVMs, such as Firecracker, for every server.
+**Alternatives.** Kubernetes' default container runtime alone, hardened. Or microVMs, such as Firecracker or Kata Containers, for every server.
 
-**Why.** A container shares the machine's kernel, and a kernel bug is a way out of it. For code we did not write and cannot review, that is not enough, so we do not take that risk with strangers' code. gVisor puts a kernel of its own between the server and the machine, at a cost in performance that we will measure on real game servers before we decide its settings. Keeping access narrow until then lets us build everything else, from the host protocol to waking, on the real system.
+**Why.** A container shares the machine's kernel, and a kernel bug is a way out of it. For code we did not write and cannot review, that is not enough. gVisor answers the server's system calls itself and uses only a narrow set of the machine's. MicroVMs would need KVM, which our machines do not offer, and a kernel and memory of their own for every server.
 
-**What we accept.** Cloud Games is in early access until the sandbox is in place. Until then, servers of different trusted networks share machines with only container isolation between them.
+**What we accept.**
+
+- Starts take longer. On the staging machine, a new Paper server's first player was in after about 60 s instead of 42 s on the default runtime, and a Minestom server's after about 22 s instead of 15 s.
+- The sandbox's own memory: each server's pod reserves 64 MiB more, which the network's quota counts.
+- In the sandbox, a server reaches none of the cluster's Service addresses. That is our network setup, not gVisor: Cilium translates them only when a process connects through the machine's kernel (`bpf-lb-sock-hostns-only` is unset), which gVisor's own network stack never does. The servers look names up at Cloudflare's DNS instead, and their traffic policy allows no cluster DNS.
+- gVisor stays at the last release that works with the cluster's containerd 1.7 until the cluster moves to containerd 2.
 
 ## Related
 

@@ -15,6 +15,8 @@ Cloud Games is in early access: a Minekube admin grants it to a network. See [Ho
 | Platforms | Paper 1.21.11, 26.1.2, 26.2 and 26.3; Minestom 2026.12.05a-26.2. Another version fails with `Unsupported` | `apps/paper-runtime/versions.json`, `apps/minestom-runtime/versions.json` |
 | CPU per server | At most 4 cores (`cpuMilli` 4000); 0.1 core is reserved. A spec that asks for more fails with `Unschedulable` | `infra/src/CloudGames.ts`, `packages/host-kubernetes/src/KubernetesHost.ts` |
 | Memory per server | Exactly `resources.memoryMiB`, reserved; the JVM heap is 75% of it | `packages/host-kubernetes/src/Objects.ts` |
+| Sandbox | Every server runs in gVisor, whose pod reserves 64 MiB more; a network's memory has room for it | `infra/src/Gvisor.ts`, `infra/src/CloudGames.ts` |
+| Threads per server | 4096 of its sandbox on the machine | `infra/node/k0s.yaml` (`podPidsLimit`) |
 | Scratch space per server | 6 GiB for logs, `/tmp` (1 GiB) and a `/data` without a volume (4 GiB) | `packages/host-kubernetes/src/Objects.ts` (`scratch`) |
 | Servers per network | 2 running at once | `infra/network.run.ts` (`limits`) |
 | CPU per network | 8 cores: every running server counts with its 4 | `infra/network.run.ts` |
@@ -22,7 +24,7 @@ Cloud Games is in early access: a Minekube admin grants it to a network. See [Ho
 | Volume space per network | 10240 MiB | `infra/network.run.ts` |
 | Volumes | One running server at a time per volume (`ReadWriteOncePod`) | `packages/host-kubernetes/src/Objects.ts` |
 | Stop | A server gets a minute to save its world | `packages/host-kubernetes/src/Objects.ts` |
-| Connections | No inbound connections: players come in through the relay. Outbound only to DNS, the internet and the relay | `infra/src/CloudGames.ts` |
+| Connections | No inbound connections: players come in through the relay. Outbound only to the internet and the relay; names are looked up at Cloudflare's DNS, `1.1.1.1` and `1.0.0.1` | `infra/src/CloudGames.ts` |
 
 A network's grant may allow more than these ceilings; the lower of the two applies.
 
