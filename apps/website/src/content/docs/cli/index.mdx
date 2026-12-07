@@ -81,26 +81,30 @@ In a terminal, `mk` prints in color and asks for what is missing. In a pipe or C
 ## `mk init`
 
 ```sh
-mk init [flags] <directory>
+mk init [flags] [<directory>]
 ```
 
-Create a standalone Effect project in a new directory: a game for the Paper server in src/, a proxy bundle for Velocity in proxy/, or both.
+Create a standalone Effect project in a new or empty folder: a game for the Paper server in src/, a proxy bundle for Velocity in proxy/, or both.
 
 The project gets the Minekube SDK, a vite.config.ts that names its bundles and the newest stable platform versions (or those --paper and --velocity name), the platform types of those versions, an AGENTS.md and the Minekube Games skill; then mk runs bun install there. Generating the types needs Java, and PaperMC or a build in the cache.
 
 | Argument | Is |
 | --- | --- |
-| `<directory>` | The new project's directory; it must not exist yet. |
+| `<directory>` | The project's folder, new or empty. Defaults to the current folder when it is empty; else mk asks for a name and a folder. Optional. |
 
 | Flag | Does |
 | --- | --- |
 | `--game` | A game for the Paper server, in src/. The default when neither part is named. |
 | `--proxy` | A proxy bundle for Velocity, in proxy/: a lobby with /lobby and kick fallback. |
 | `--paper <version>` | The Paper version the game is built for, such as 1.21.8. Defaults to the newest with a stable build that a host runs, since the game's fixed instance runs it. |
-| `--api <api>` | The Minekube API the project deploys to: local, a name this build knows such as staging, or a URL. vite.config.ts names it only when it is not the API this build was made for. |
 | `--velocity <version>` | The Velocity version the proxy bundle is built for, such as 4.3.1. Defaults to the newest with a stable build. |
+| `--network <name>` | The network mk deploy deploys to, as the target prod. Without it, vite.config.ts has the target as a comment. |
+| `--api <api>` | The Minekube API the project deploys to: local, a name this build knows such as staging, or a URL. vite.config.ts names it only when it is not the API this build was made for. |
 
 ```sh
+# In an empty folder: a game there
+mk init
+
 # A game for the Paper server
 mk init my-game
 
@@ -121,6 +125,8 @@ Build the bundles vite.config.ts names, as vite dev does, and install each where
 
 First it generates the project's platform types, as mk types does, and ensures its fixed instances (instances), as mk deploy does: in the network dev.join names, else in the local dev network. There the local API and relay start unless they run, the process host runs the instances as processes on this machine, a player's login wakes them, and each build that changed is deployed to them, as mk deploy does.
 
+Without a project in the folder, mk asks a person for a name and a folder and creates a game there, as mk init does; --init creates it in the folder named, new or empty, without asking.
+
 | Argument | Is |
 | --- | --- |
 | `<root>` | The project: the directory with its vite.config.ts, as for vite. Default: `.`. Optional. |
@@ -132,13 +138,17 @@ First it generates the project's platform types, as mk types does, and ensures i
 | `--proxy <dir>` | Where Velocity bundles go. Defaults to the dev network's proxy (mk server --network): `network/velocity` in the Minekube home (`network-N/velocity` in dev slot N). |
 | `--replace-instances` | Replace a fixed instance of vite.config.ts whose spec changed even with players on it, who are disconnected; without it that is refused (Occupied). |
 | `--accept-eula` | Accept the Minecraft EULA (https://aka.ms/MinecraftEULA) for the Paper servers of the project's instances, which the process host runs. Accepting it for the dev server (mk server --accept-eula) counts for them too. |
+| `--init` | Without a project in the folder, create a game there first, as mk init does, without asking: the folder must be new or empty. |
 
 ```sh
-# Develop the project in this directory, with mk server running
+# Develop the project here; without one, create it first
 mk dev
 
 # Develop another project
 mk dev ../my-game
+
+# Create the game my-game, then develop it
+mk dev --init my-game
 ```
 
 ## `mk build`
@@ -749,12 +759,12 @@ mk claim ABCD2345 --network my-network
 mk login [flags]
 ```
 
-Log in with your Minecraft account: join the Minekube hub in Minecraft, click [Log in] in the chat, and give mk the code it shows, when it asks or with --code. Without a terminal to ask at, as for a coding agent or in CI, pass --code.
+Log in with your Minecraft account: join the Minekube hub in Minecraft, click [Log in] in the chat, and give mk the code it shows, when it asks or with --code. Then mk asks what you want to do next: create a game, open one, or see where to play. Without a terminal to ask at, as for a coding agent or in CI, pass --code.
 
 | Flag | Does |
 | --- | --- |
-| `--code <string>` | The login code the hub gave you. Without it, mk asks for it. |
-| `--device <string>` | A name for this session, e.g. the machine. Default: `mk`. |
+| `--code <code>` | The login code the hub gave you. Without it, mk asks for it. |
+| `--device <name>` | A name for this session, e.g. the machine. Default: `mk`. |
 | `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in the vite.config.ts of this directory, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ```sh
@@ -953,6 +963,7 @@ Removes the completion script mk completions install wrote for your shell.
 
 | Flag | Does |
 | --- | --- |
+| `--json` | Without a command: the status and next steps as JSON. |
 | `-h, --help` | Show help for mk or a command |
 | `-v, --version` | Show the version |
 | `--wizard` | Prompt for a command's arguments and flags |

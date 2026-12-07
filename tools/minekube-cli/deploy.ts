@@ -18,6 +18,7 @@ import {
 import { read, summary } from "@minekube/vite/Manifest";
 import { Array, Console, Effect, Option, Path, Record, Schema, String } from "effect";
 import { commandApi, describedApi } from "./apis.ts";
+import { addressOf, afterDeploy, networkDomain, printNext } from "./next.ts";
 import { Argument, Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Project from "./project.ts";
@@ -247,6 +248,9 @@ export const deployCommand = Command.make("deploy", {
       payload: { network: target.network, selector: apiSelector(target.selector), bundles, ...described },
     }));
     yield* Console.log(`Deployed version ${short(version.id)} to ${where(target)}: ${uploaded}`);
+    const domain = yield* networkDomain(at);
+    yield* Console.log(`Players join ${addressOf({ network: target.network, domain })}`);
+    yield* printNext(afterDeploy);
   })
 ).pipe(
   Command.withShortDescription("Build, upload and deploy the project to a target"),

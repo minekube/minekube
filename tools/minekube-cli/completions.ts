@@ -132,7 +132,7 @@ export const completions =
 const tipFile = Effect.map(Effect.all([home, Path.Path], { concurrency: 1 }), ([directory, path]) => path.join(directory, "tips", "completions"));
 
 /**
- * Once, at a person's terminal: the tip that `mk completions install` adds tab completion, unless this run is about
+ * Once, at a person's terminal (both ends, so a pipe never gets it): the tip that `mk completions install` adds tab completion, unless this run is about
  * completions already. It never fails the command.
  */
 export const tipOnce = (args: ReadonlyArray<string>) => Effect.gen(function* () {
@@ -146,5 +146,5 @@ export const tipOnce = (args: ReadonlyArray<string>) => Effect.gen(function* () 
   if (Option.isNone(shell)) return;
   yield* fs.makeDirectory(path.dirname(file), { recursive: true });
   yield* fs.writeFileString(file, "shown\n");
-  yield* Console.error(`Tip: mk completions install adds tab completion for ${shell.value}.`);
+  yield* Console.log(`Tip: mk completions install adds tab completion for ${shell.value}.`);
 }).pipe(Effect.ignore);

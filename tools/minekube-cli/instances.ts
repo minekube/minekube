@@ -12,6 +12,7 @@ import { Array, Console, Effect, Layer, Option, Order, Record, Result, Schema, S
 import { Argument, Command, Flag } from "effect/cli";
 import { unreachable } from "./apis.ts";
 import { apiFlag, asOwner, labelsOf, managerClient, managerToken, networkFlag, refused, selectorOf, whichToken } from "./minekube-api.ts";
+import { docsUrl } from "./help.ts";
 
 /** None of a flag one may repeat: one given no times is no required flag. */
 const noValues: ReadonlyArray<string> = [];
@@ -33,7 +34,10 @@ const told = (error: { readonly _tag: string; readonly message: string } & ({ re
     case "Occupied":
       return InstanceRefused.make({ message: `${reason}: --force does it anyway, and its players are disconnected` });
     case "NoHost":
-      return InstanceRefused.make({ message: error.message });
+      // An API without a default host, such as one of your own: a host has to be granted to the network first.
+      return InstanceRefused.make({
+        message: `No host serves ${"network" in error && typeof error.network === "string" ? error.network : "this network"}, so its instances cannot start. See ${docsUrl(["hosts"])}`,
+      });
     case "ApiError":
       // No answer at all, or a token the API does not take: say where mk took it from.
       if ("unreachable" in error && typeof error.unreachable === "string") return InstanceRefused.make({ message: unreachable(error.unreachable) });

@@ -245,7 +245,7 @@ const rootHelp = (layout: Layout, root: Command.Command.Any, spec: CommandSpec.S
   const shownFlags = agent ? globals : Array.filter(globals, (flag) => !rare.includes(flag.name));
   const rareFlags = agent ? [] : Array.flatMap(rare, (name) => Array.filter(globals, (flag) => flag.name === name));
   return Array.join([
-    spec.description ?? "",
+    paragraphs(layout, spec.description ?? ""),
     "",
     heading(layout, "USAGE"),
     `  ${layout.style.cyan("mk <command> [flags]")}${agent ? "  (mk is short for minekube)" : ""}`,
@@ -313,10 +313,21 @@ export const errorLine = (output: Printing) => (message: string) => `${styles(ou
 export const formatter = (printer: Printer): CliOutput.Formatter => ({
   formatHelpDoc: (doc) => render(printer, doc),
   formatCliError: (error) => error.message,
-  formatError: (error) => errorLine(printer.output)(error.message),
-  formatErrors: (errors) => Array.join(Array.map(errors, (error) => errorLine(printer.output)(error.message)), "\n"),
+  formatError: (error) => error.pipe(errorText, errorLine(printer.output)),
+  formatErrors: (errors) => Array.join(Array.map(errors, (error) => error.pipe(errorText, errorLine(printer.output))), "\n"),
   formatVersion: (name, version) => `${name} ${version}`,
 });
+
+/** Whether the command at `path` has commands of its own. */
+const hasCommands = (command: Command.Command.Any, path: ReadonlyArray<string>) =>
+  Option.exists(CommandSpec.resolve(command, path), (spec) => spec.subcommands.length > 0);
+
+/** A wrong command line's error on one line, with what was meant: Effect's own puts the suggestions in a block. */
+export const errorText = (error: { readonly message: string; readonly suggestions?: ReadonlyArray<string> }) => {
+  const first = String.split(error.message, "\n\n")[0] ?? error.message;
+  const suggestions = error.suggestions ?? [];
+  return suggestions.length === 0 ? error.message : `${String.trimEnd(first)}. Did you mean ${Array.join(suggestions, " or ")}?`;
+};
 
 /**
  * Where help, version and a wrong command line go: help and version to standard output; a wrong command line as its
@@ -336,7 +347,7 @@ export const presenter = (printer: Printer): CliOutput.Presenter => ({
         return Console.error(Array.join([
           format.formatErrors(event.errors),
           `Usage: ${usage}`,
-          `Run ${path} --help for its flags${event.commandPath.length === 1 ? " and commands" : ""}.`,
+          `Run ${path} --help for its ${event.commandPath.length === 1 ? "flags and commands" : hasCommands(printer.command, event.commandPath) ? "commands" : "flags"}.`,
         ], "\n"));
       }
     }

@@ -38,11 +38,13 @@ export const whichToken = "mk uses MINEKUBE_API_TOKEN while it is set, else an a
 
 class ApiRefused extends Schema.TaggedError<ApiRefused, { readonly brand: unique symbol }>()("ApiRefused", { status: Schema.Int, reason: Schema.String }) {
   override get message() {
-    return `The API refused (${this.status}): ${this.reason}${this.status === 401 ? `. ${whichToken}` : ""}`;
+    // The API's own reason says what is wrong; the status adds nothing for a person.
+    return `${this.reason}${this.status === 401 ? `. ${whichToken}` : ""}`;
   }
 }
 
 import { apiFlag } from "./apis.ts";
+import { addressOf, afterNetworkCreate, networkDomain, printNext } from "./next.ts";
 
 export { apiFlag };
 
@@ -376,7 +378,9 @@ const createNetwork = Command.make("create", {
 }, ({ name, api }) =>
   Effect.gen(function* () {
     const created = yield* refused(Effect.flatMap(accountApi(api), (client) => client.account.create({ payload: { network: name } })));
-    yield* Console.log(`${created.owner.name} owns ${created.network} now. Add servers with mk claim or mk trust add --network ${created.network}`);
+    const domain = yield* networkDomain(api);
+    yield* Console.log(`${created.owner.name} owns ${created.network} now. Players join it at ${addressOf({ network: created.network, domain })}.`);
+    yield* printNext(afterNetworkCreate(created.network));
   })
 ).pipe(
   Command.withShortDescription("Create a network your account owns"),
