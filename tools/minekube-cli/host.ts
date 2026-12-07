@@ -71,6 +71,14 @@ export interface ProcessHostOptions {
    * `mk server` unless given.
    */
   readonly serverCommand?: (network: string, name: string, spec: AssignedSpec, data: string) => Effect.Effect<ReadonlyArray<string>, Host.HostError>;
+  /**
+   * Whether each Paper server gets a console: RCON on loopback, with a password of each start in `rcon.json` of its
+   * directory (mode 600), for `mk dev`'s `/`. Only `mk dev`'s host on a developer's machine; never a host of deployed
+   * instances (`mk daemon --host`).
+   */
+  readonly console?: boolean;
+  /** The Paper jar of `version`, its Paperclip repository and the runtime's jar: downloaded and patched unless given. */
+  readonly paperServer?: (version: string) => Effect.Effect<{ readonly jar: string; readonly repository: string; readonly runtime: string }, Host.HostError>;
 }
 
 /** What `instance.json` keeps of an instance. */
@@ -330,14 +338,18 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
         yield* serverProperties(data, port, `${network}/${name}`);
         return ["-Xms128M", `-Xmx${heap}M`, nativeAccess, "-cp", Array.join(classPath, process.platform === "win32" ? ";" : ":"), "com.minekube.minestom.Launcher"];
       }
-      // The console's RCON, on loopback as the server is (server-ip), with a password of this start.
-      const rcon: InstanceRcon = { port: rconPort, password: Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("hex") };
-      yield* serverProperties(data, port, `${network}/${name}`, Option.some(rcon));
+      const rconJson = path.join(directory(network, name), rconFile);
       yield* fs.makeDirectory(directory(network, name), { recursive: true });
-      const json = yield* Schema.encodeEffect(Schema.fromJsonString(InstanceRcon))(rcon);
-      yield* Operator.writeSecret(path.join(directory(network, name), rconFile), `${json}\n`);
-      const { jar, repository } = yield* paperBuild(spec.version);
-      const runtime = yield* runtimeJar("paper-runtime");
+      if (options.console === true) {
+        // The console's RCON, on loopback as the server is (server-ip), with a password of this start.
+        const rcon: InstanceRcon = { port: rconPort, password: Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("hex") };
+        yield* serverProperties(data, port, `${network}/${name}`, Option.some(rcon));
+        const json = yield* Schema.encodeEffect(Schema.fromJsonString(InstanceRcon))(rcon);
+        yield* Operator.writeSecret(rconJson, `${json}\n`);
+      } else yield* fs.remove(rconJson, { force: true });
+      const { jar, repository, runtime } = yield* (options.paperServer ?? ((version: string) =>
+        Effect.all({ build: paperBuild(version), runtime: runtimeJar("paper-runtime") }, { concurrency: 1 }).pipe(Effect.map(({ build, runtime }) => ({ ...build, runtime })))
+      ))(spec.version);
       // The libraries the runtime's plugin.yml names, which Paper resolves into ./libraries: shared by every instance,
       // as the image links its own, so a new directory starts without downloading them again.
       const libraries = path.join(data, "libraries");
@@ -638,6 +650,8 @@ export interface ServeOptions {
    * `mk daemon --host`, `developmentEnvironment` for `mk dev`'s local network.
    */
   readonly environment: Readonly<Record<string, string>>;
+  /** Whether its Paper servers get a console over RCON ([ProcessHostOptions.console]): `mk dev`'s host only. */
+  readonly console?: boolean;
 }
 
 class NoRelay extends Schema.TaggedError<NoRelay, { readonly brand: unique symbol }>()("NoRelay", { api: Schema.String }) {
@@ -686,6 +700,7 @@ export const serve = Effect.fn("serve")(function* (options: ServeOptions) {
     eula: options.eula,
     versions,
     environment: options.environment,
+    console: options.console === true,
   });
   const fs = yield* FileSystem.FileSystem;
   const serving = options.networks === undefined ? "the networks that grant this host" : Array.join(options.networks, ", ");
@@ -759,6 +774,8 @@ export const devHost = Effect.fn("devHost")(function* (options: {
     const reach = Option.isSome(joins) ? localServer : "";
     const environment = yield* developmentEnvironment(options.account, { onlineMode: false, host: reach });
     yield* visibly("host", true, serve({
+      // The console of `/`: on this developer's machine only.
+      console: true,
       api,
       networks: [devNetworkName],
       tokenFile: Option.none(),

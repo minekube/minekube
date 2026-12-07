@@ -6,7 +6,7 @@ import { SecureRandom, Signature } from "effect/crypto";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { devServerPlatform } from "./dev.ts";
 import { tokenFile } from "./operator.ts";
-import { asDeployed, localPort, logged, NotLocalApi } from "./server.ts";
+import { asDeployed, localPort, logged, NotLocalApi, writeServerProperties } from "./server.ts";
 
 /** What the tests run on: Bun's services, the crypto of the token files, fetch. */
 const services = Layer.mergeAll(BunServices.layer, Signature.layerWebCrypto.pipe(Layer.provideMerge(SecureRandom.layerWebCrypto)), FetchHttpClient.layer);
@@ -23,6 +23,32 @@ const inHome = <A, E>(effect: (home: string) => Effect.Effect<A, E, Layer.Succes
     // oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test is an entry point.
     Effect.provide(services),
   ));
+
+describe("the dev server's server.properties", () => {
+  test("holds its RCON password readable by its owner only, on this machine only, also once an older file was open to all", () =>
+    inHome((home) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const file = `${home}/server.properties`;
+        const options = { port: 26069, rconPort: 26075, motd: "dev" };
+        yield* writeServerProperties(home, options);
+        const first = yield* fs.readFileString(file);
+        expect((yield* fs.stat(file)).mode & 0o777).toBe(0o600);
+        expect(first).toContain("enable-rcon=true\n");
+        expect(first).toContain("rcon.port=26075\n");
+        expect(first).toContain("server-ip=127.0.0.1\n");
+        const password = /^rcon\.password=(.+)$/mu.exec(first)?.[1] ?? "";
+        expect(password.length).toBeGreaterThan(30);
+        // An older mk wrote it open to all: the next start keeps its password and makes it the owner's alone.
+        yield* fs.chmod(file, 0o644);
+        yield* writeServerProperties(home, { ...options, port: 26169, rconPort: 26175 });
+        const again = yield* fs.readFileString(file);
+        expect((yield* fs.stat(file)).mode & 0o777).toBe(0o600);
+        expect(again).toContain(`rcon.password=${password}\n`);
+        expect(again).toContain("server-port=26169\n");
+      })
+    ));
+});
 
 describe("a dev server as deployed", () => {
   test("knows the local API of a dev slot by its port, on this machine only", () => {

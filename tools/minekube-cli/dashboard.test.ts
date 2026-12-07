@@ -61,6 +61,12 @@ describe("the dashboard", () => {
     expect(lines).toContain("install failed: the disk is full");
   });
 
+  test("logs no escape sequence or control character a line carries, as lines mode prints none", () => {
+    const model = new Model();
+    model.apply({ _tag: "Log", source: "server", level: "info", text: "\u001b]52;c;aGk=\u0007copied \u001b]0;title\u0007titled \u001b]8;;https://x.example\u0007link\u001b]8;;\u0007 \rforged\u0000\u0007 tab\tkept" }, 0);
+    expect(Array.map(model.log, (entry) => entry.text)).toEqual(["copied titled link forged tab\tkept"]);
+  });
+
   test("filters the log, and keeps errors and warnings alone on e", () => {
     const view = new View();
     const model = running();

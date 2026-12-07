@@ -13,7 +13,7 @@
  * Editors are known by bundle id and command, never by a brand name alone: an app shows under the name it has on this
  * machine (its `.app` folder, the `Name` of its desktop entry), so a renamed app still is the editor it was.
  */
-import { Array, Config, Effect, FileSystem, Option, Path, Schema, String } from "effect";
+import { Array, Config, Duration, Effect, FileSystem, Option, Path, Schema, String } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { home } from "./installation.ts";
 
@@ -58,7 +58,7 @@ const byBundleId = (bundleId: string) => Array.findFirst(known, (editor) => Arra
 const byCommand = (command: string) => Array.findFirst(known, (editor) => Array.contains(editor.commands, command));
 
 /** A variable of the environment, unset and empty alike none. */
-type Lookup = (name: string) => Option.Option<string>;
+export type Lookup = (name: string) => Option.Option<string>;
 
 /** The variables detection reads, through `Config`. */
 const variables = ["VISUAL", "EDITOR", "__CFBundleIdentifier", "CURSOR_TRACE_ID", "TERM_PROGRAM", "TERMINAL_EMULATOR", "ZED_TERM", "HOME", "LOCALAPPDATA", "ProgramFiles"];
@@ -73,7 +73,7 @@ const environment = Effect.gen(function* () {
 });
 
 /** The editor `$VISUAL` or `$EDITOR` names, when it is one with a window: its command, without a wait flag. */
-const fromVariables = (variable: Lookup): Option.Option<Editor> => {
+export const fromVariables = (variable: Lookup): Option.Option<Editor> => {
   for (const name of ["VISUAL", "EDITOR"]) {
     const value = variable(name);
     if (Option.isNone(value)) continue;
@@ -88,7 +88,7 @@ const fromVariables = (variable: Lookup): Option.Option<Editor> => {
 };
 
 /** The editor whose terminal this runs in, if it says so. */
-const fromTerminal = (variable: Lookup, apps: ReadonlyArray<Editor>): Option.Option<Editor> => {
+export const fromTerminal = ({ variable, apps }: { readonly variable: Lookup; readonly apps: ReadonlyArray<Editor> }): Option.Option<Editor> => {
   const app = (id: string) => Array.findFirst(apps, (editor) => editor.id === id);
   const bundle = Option.flatMap(variable("__CFBundleIdentifier"), byBundleId);
   if (Option.isSome(bundle)) return Option.orElse(app(bundle.value.id), () => Option.some({ id: bundle.value.id, name: bundle.value.name, command: ["open", "-b", bundle.value.bundleIds[0] ?? ""] }));
@@ -228,7 +228,7 @@ export const detect = Effect.gen(function* () {
   const linux = yield* linuxApps(variable);
   const windows = yield* windowsApps(variable);
   const apps = [...mac, ...linux, ...windows];
-  const decisive = Option.orElse(choice, () => Option.orElse(fromVariables(variable), () => fromTerminal(variable, apps)));
+  const decisive = Option.orElse(choice, () => Option.orElse(fromVariables(variable), () => fromTerminal({ variable, apps })));
   const candidates = [...Option.toArray(decisive), ...onPath(), ...apps];
   // One entry per editor, the first source that found it winning; an app's own name over the table's.
   const all = Array.dedupeWith(candidates, (a, b) => a.id === b.id);
@@ -242,18 +242,29 @@ export const detect = Effect.gen(function* () {
   return { chosen, all: named } satisfies Found;
 });
 
-/** Opens `folder` in `editor`: says so, or why not. */
-export const open = ({ editor, folder }: { readonly editor: Editor; readonly folder: string }) =>
+/**
+ * Opens `folder` in `editor`: says so, or why not. The editor is the person's, not `mk dev`'s: it runs in a process
+ * group of its own, which nothing of `mk dev` waits for or stops, and outlives it. Its exit code is only looked at for
+ * `peek`: a command that hands the folder to a running app (`code`, `open -b`) exits by then, and one that fails says
+ * why; an editor that runs on in the foreground (`zed`, a JetBrains launcher) is opening.
+ */
+export const open = ({ editor, folder, peek = "5 seconds" }: { readonly editor: Editor; readonly folder: string; readonly peek?: Duration.Input }) =>
   Effect.gen(function* () {
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const [command, ...args] = editor.command;
     if (command === undefined) return `${editor.name} has no command to open it with`;
-    const code = yield* spawner.exitCode(ChildProcess.make(command, [...args, folder], { stdin: "ignore", stdout: "ignore", stderr: "ignore", detached: true })).pipe(
-      Effect.timeoutOption("15 seconds"),
-    );
+    const child = yield* Effect.try({
+      try: () => {
+        const spawned = Bun.spawn([command, ...args, folder], { stdin: "ignore", stdout: "ignore", stderr: "ignore", detached: true });
+        // Not waited for when mk dev ends.
+        spawned.unref();
+        return spawned;
+      },
+      catch: (error) => (error instanceof Error ? error.message : globalThis.String(error)),
+    });
+    const code = yield* Effect.promise(() => child.exited).pipe(Effect.timeoutOption(peek));
     return Option.match(code, {
       onNone: () => `Opening ${folder} in ${editor.name}`,
       onSome: (exit) => (exit === 0 ? `Opened ${folder} in ${editor.name}` : `${editor.name} did not open ${folder}: ${Array.join(editor.command, " ")} exited with code ${exit}`),
     });
-  }).pipe(Effect.scoped, Effect.catch((error) => Effect.succeed(`${editor.name} did not open ${folder}: ${error.message}`)));
+  }).pipe(Effect.catch((why) => Effect.succeed(`${editor.name} did not open ${folder}: ${why}`)));
 

@@ -14,7 +14,7 @@ import { BunTerminal } from "@effect/platform-bun";
 import { Array, Cause, Deferred, Effect, Exit, Fiber, Option, Queue, Stream, String, Terminal } from "effect";
 import { Prompt } from "effect/cli";
 import { type Action, type Stopping, stoppingLine } from "./dashboard.ts";
-import { describe, devServerSource, type DevEvent, type Filter, filters, level, type Session, source, shows } from "./dev-events.ts";
+import { describe, devServerSource, type DevEvent, printable, type Filter, filters, level, type Session, source, shows } from "./dev-events.ts";
 import type { Editor, Found } from "./editor.ts";
 
 /** How wide the source column is. */
@@ -44,7 +44,8 @@ const colorOf = (name: string) => {
 };
 
 /** The source, cut or padded to its column. */
-const column = (name: string) => {
+const column = (raw: string) => {
+  const name = printable(raw);
   const cut = Bun.stringWidth(name) > sourceColumns ? `${String.slice(name, 0, sourceColumns - 1)}…` : name;
   return `${cut}${String.repeat(" ", sourceColumns - Bun.stringWidth(cut))}`;
 };
@@ -304,8 +305,8 @@ export const run = Effect.fn("lines")(function* <E, R, R2>(
         }
       }
       if (Option.isNone(editor)) return;
-      const opened = yield* options.editor.open(editor.value);
-      yield* say(opened);
+      // The keys go on meanwhile: an editor that stays in the foreground takes a few seconds to say anything.
+      yield* Effect.forkScoped(Effect.flatMap(options.editor.open(editor.value), (opened) => say(opened)));
     });
 
   /** Who the console can send to: the dev server while it runs, and each instance that runs. */

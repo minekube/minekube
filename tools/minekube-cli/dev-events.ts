@@ -164,8 +164,19 @@ const rconChatter = (event: DevEvent) => event._tag === "Log" && /^Thread RCON C
 /** The line that a part has stopped (`✓ relay stopped (0.2 s)`): shown of every part, the noisy ones too. */
 export const stopLine = (event: DevEvent) => event._tag === "Log" && /^✓ [\w.-]+ stopped\b/u.test(event.text);
 
-/** The event as the line plain output prints, or none for one only the dashboard shows. */
-export const describe = (event: DevEvent): Option.Option<string> => {
+/**
+ * `text` as a terminal may show it: without escape sequences (color, OSC 52 clipboard, OSC 8 links, the window
+ * title) and every other control character but the tab, each of its lines so. What servers, RCON answers and child
+ * processes say goes through here, so none of it moves the cursor, overwrites a line's source or reaches the terminal
+ * as a command.
+ */
+export const printable = (text: string) =>
+  Array.join(Array.map(String.split(text, /\r?\n/u), (line) => String.replace(Bun.stripANSI(line), /[^\P{Cc}\t]/gu, "")), "\n");
+
+/** What `event` says, as one or more printable lines, or none for one that tells nothing on its own. */
+export const describe = (event: DevEvent): Option.Option<string> => Option.map(told(event), printable);
+
+const told = (event: DevEvent): Option.Option<string> => {
   switch (event._tag) {
     case "Watching":
     case "Installed":

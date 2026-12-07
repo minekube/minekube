@@ -10,7 +10,7 @@
 import { BunTerminal } from "@effect/platform-bun";
 import { Array, Cause, Clock, DateTime, Deferred, Effect, Exit, Fiber, Option, Queue, Ref, Stream, String } from "effect";
 import type { Terminal } from "effect";
-import { type DevEvent, describe, devServerSource, type InstanceStatus, level, load, type Log, revision, type ServerStatus, type Session, shows, source, stopLine } from "./dev-events.ts";
+import { type DevEvent, describe, devServerSource, type InstanceStatus, level, load, type Log, printable, revision, type ServerStatus, type Session, shows, source, stopLine } from "./dev-events.ts";
 
 // Text with styles, fit to the terminal by display width.
 
@@ -73,8 +73,8 @@ const paint = (line: Line, color: boolean) =>
 /** A line's text, unstyled. */
 export const plainText = (line: Line) => Array.join(Array.map(line, (part) => part.text), "");
 
-/** `text` without terminal escapes, such as the colors Vite prints with. */
-const stripped = (text: string) => Bun.stripANSI(text);
+/** `text` without terminal escapes and control characters, as lines mode prints it: no line sets the clipboard or the title. */
+const stripped = (text: string) => printable(text);
 
 // What the dashboard knows, folded from the events.
 

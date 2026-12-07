@@ -20,6 +20,19 @@ describe("the lines", () => {
     expect(lineOf({ event: log("dev", "info", "Join here\nDevtools: there"), color: false })).toEqual(Option.some("dev     │ Join here\ndev     │ Devtools: there"));
   });
 
+  test("print what a server, an RCON answer or a child says as text only: no escape sequence or control character reaches the terminal", () => {
+    const line = (text: string) => Option.getOrElse(lineOf({ event: log("main", "info", text), color: false }), () => "");
+    // OSC 52 would put a command on the clipboard, OSC 0 set the window title, OSC 8 hide a link behind its text.
+    expect(line("hi\u001b]52;c;cm0gLXJmIH4=\u0007there")).toBe("main    │ hithere");
+    expect(line("\u001b]0;owned\u0007title")).toBe("main    │ title");
+    expect(line("\u001b]8;;https://evil.example\u001b\\docs\u001b]8;;\u001b\\")).toBe("main    │ docs");
+    // A carriage return would go back to the line's start and print another source over this one.
+    expect(line("ok\rdev     │ forged")).toBe("main    │ okdev     │ forged");
+    // Cursor moves, a screen clear, the C1 CSI and NUL go; a tab stays, and each line keeps its source.
+    expect(line("a\u001b[2J\u001b[1;1Hb\u009b31mc\u0000d\te\nf\u0007g")).toBe("main    │ abcd\te\nmain    │ fg");
+    expect(lineOf({ event: log("ma\u001b[31min", "info", "x"), color: false })).toEqual(Option.some("main    │ x"));
+  });
+
   test("tell a swap as one line, with how long it took and who stayed", () => {
     const swap: DevEvent = { _tag: "Swapped", server: "main", bundle: "mygame", revision: "6700665a", first: false, millis: 109, players: 1 };
     expect(lineOf({ event: swap, color: false })).toEqual(Option.some("main    │ swapped in mygame 6700665a in 109 ms, 1 player stayed"));

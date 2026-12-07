@@ -16,7 +16,7 @@ import { devtools } from "./devtools.ts";
 import { developmentEnvironment } from "./development.ts";
 import * as Project from "./project.ts";
 import { admit, instanceId, localApi, managerClient, refused, spawnLogged } from "./minekube-api.ts";
-import { tokenFile } from "./operator.ts";
+import { tokenFile, writeSecret } from "./operator.ts";
 import { irohRelayOf, relayBinary, relayCommandLine, slotRelay } from "./relay.ts";
 import { rcon, type RconTarget } from "./rcon.ts";
 import { runUntilStopped, stopOverRcon } from "./stop.ts";
@@ -199,6 +199,26 @@ const acceptEula = Effect.fn("acceptEula")(function* (directory: string, eula: b
 });
 
 /**
+ * Writes the `server.properties` of the Paper server in `directory`: new with an RCON password of its own, else its
+ * ports and address set and the rest kept. Mode 600, as it holds the RCON password: written new each time, so an
+ * older file's mode goes too. Paper keeps the mode when it saves the file.
+ */
+export const writeServerProperties = Effect.fn("writeServerProperties")(function* (directory: string, options: PaperOptions) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const propertiesFile = path.join(directory, "server.properties");
+  if (yield* fs.exists(propertiesFile)) {
+    const current = yield* fs.readFileString(propertiesFile);
+    const ports = setLine(setLine(current, "server-port=", `${options.port}`), "rcon.port=", `${options.rconPort}`);
+    yield* writeSecret(propertiesFile, noSpawnProtection(setLine(ports, "server-ip=", options.host ?? localServer)));
+  } else {
+    const random = yield* SecureRandom.SecureRandom;
+    const rconPassword = yield* random.uuidV4();
+    yield* writeSecret(propertiesFile, noSpawnProtection(properties(options, rconPassword)));
+  }
+});
+
+/**
  * Sets up a Paper server with the Minekube runtime in `directory` and returns the path of the jar to start,
  * downloaded into `jars` (the server's own directory unless servers share it).
  */
@@ -207,16 +227,7 @@ export const preparePaper = Effect.fn("preparePaper")(function* (directory: stri
   const path = yield* Path.Path;
   yield* fs.makeDirectory(path.join(directory, "plugins"), { recursive: true });
   yield* acceptEula(directory, eula);
-  const propertiesFile = path.join(directory, "server.properties");
-  if (yield* fs.exists(propertiesFile)) {
-    const current = yield* fs.readFileString(propertiesFile);
-    const ports = setLine(setLine(current, "server-port=", `${options.port}`), "rcon.port=", `${options.rconPort}`);
-    yield* fs.writeFileString(propertiesFile, noSpawnProtection(setLine(ports, "server-ip=", options.host ?? localServer)));
-  } else {
-    const random = yield* SecureRandom.SecureRandom;
-    const rconPassword = yield* random.uuidV4();
-    yield* fs.writeFileString(propertiesFile, noSpawnProtection(properties(options, rconPassword)));
-  }
+  yield* writeServerProperties(directory, options);
   if (options.forwardingSecret !== undefined) {
     // Paper fills in every other setting; this one makes it accept players only through the proxy.
     const paperGlobal = path.join(directory, "config/paper-global.yml");
