@@ -47,10 +47,16 @@ const [swap, types, replay, ...compact] = features.cards
     <div class="start">
       <div class="start-head">
         <p class="start-label" id="start-label">{start.label}</p>
-        <button type="button" class="start-pre" data-copy={start.install} aria-label={`Copy: ${start.install}. Install the CLI once first`}>
-          <span class="pre-label">Install once</span><code>{start.install.split(/(?<=\/)/).map((part, i) => <>{i > 0 && <wbr />}{part}</>)}</code>
-          <span class="cp" aria-hidden="true"><span class="i-copy" set:html={svg('copy')} /><span class="i-done" set:html={doneSvg} /></span>
-        </button>
+        <div class="start-installs">
+          <button type="button" class="start-pre" data-copy={start.install} aria-label={`Copy: ${start.install}. Install the CLI once first`}>
+            <span class="pre-label">macOS, Linux</span><code>{start.install.split(/(?<=\/)/).map((part, i) => <>{i > 0 && <wbr />}{part}</>)}</code>
+            <span class="cp" aria-hidden="true"><span class="i-copy" set:html={svg('copy')} /><span class="i-done" set:html={doneSvg} /></span>
+          </button>
+          <button type="button" class="start-pre" data-copy={start.installWindows} aria-label={`Copy: ${start.installWindows}. Install the CLI once first, on Windows`}>
+            <span class="pre-label">Windows</span><code>{start.installWindows.split(/(?<=\/)/).map((part, i) => <>{i > 0 && <wbr />}{part}</>)}</code>
+            <span class="cp" aria-hidden="true"><span class="i-copy" set:html={svg('copy')} /><span class="i-done" set:html={doneSvg} /></span>
+          </button>
+        </div>
       </div>
       <ol class="start-grid" aria-labelledby="start-label">
         {start.steps.map((s, i) => (
@@ -278,6 +284,9 @@ const [swap, types, replay, ...compact] = features.cards
   .hero-visual :global(.stage) { margin-inline: auto 0; }
 
   .start { margin-top: 4rem; }
+  /* the two installers share columns, so their labels, commands and copy buttons line up */
+  .start-installs { display: grid; grid-template-columns: auto minmax(0, auto) auto; gap: 0.25rem 0.5rem; min-width: 0; max-width: 100%; }
+  .start-installs .start-pre { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
   .start-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.25rem 1rem; margin-bottom: 0.75rem; }
   .start-pre { display: inline-flex; align-items: center; gap: 0.5rem; padding: 0; border: 0; background: none; font: inherit; font-size: 0.8125rem; color: var(--muted); cursor: pointer; }
   .start-pre { min-width: 0; max-width: 100%; align-items: baseline; text-align: left; }

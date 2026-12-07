@@ -19,7 +19,9 @@ export const hero = {
 export const start = {
   label: 'Start in three commands',
   // installed once, before the three commands: it puts `mk` on your PATH
-  install: 'bun add -g https://github.com/minekube/minekube/releases/latest/download/minekube-cli.tgz',
+  install: 'curl -fsSL https://minekube.com/install | bash',
+  // the same on Windows, in PowerShell
+  installWindows: 'powershell -c "irm https://minekube.com/install.ps1 | iex"',
   steps: [
     {cmd: 'mk init my-game', text: 'A game, its tests and the agent skill'},
     {cmd: 'mk server --accept-eula', text: 'Paper on localhost:25569, devtools on 4774'},
@@ -85,7 +87,7 @@ export function gamesLandingMarkdown(site: string) {
     `> ${hero.lede}`,
     `[${hero.primary.text}](${abs(hero.primary.link)}) · [${hero.secondary.text}](${abs(hero.secondary.link)})`,
     `> Diagram: ${heroFlowLabel}`,
-    `## ${start.label}\n\n\`\`\`sh\n${start.install}   # Install the CLI once\n${lines(start.steps, (s) => `${s.cmd}   # ${s.text}`)}\n\`\`\``,
+    `## ${start.label}\n\n\`\`\`sh\n${start.install}   # Install the CLI once (Windows: ${start.installWindows})\n${lines(start.steps, (s) => `${s.cmd}   # ${s.text}`)}\n\`\`\``,
     `## ${features.title}\n\n${features.text}\n\n${lines(features.cards, (c) => `- **[${c.title}](${abs(c.link)}).** ${c.text}`)}`,
     `## ${how.title}\n\n${how.text}\n\n${lines(how.steps, (s, i) => `${i + 1}. **${s.title}.** ${s.text}`)}`,
     section(tests),

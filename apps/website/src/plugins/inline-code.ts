@@ -53,3 +53,26 @@ export function rehypeInlineCode() {
   }
   return (tree: HNode) => visit(tree, undefined)
 }
+
+/** Splits the text of a code block's line after each run of slashes, with a <wbr> there. */
+function breakAfterSlashes(node: HNode) {
+  node.children = Array.flatMap(node.children ?? [], (child) => {
+    if (child.type !== 'text') {
+      breakAfterSlashes(child)
+      return [child]
+    }
+    const pieces = Option.match(String.match(/[^/]*\/+|[^/]+/g)(child.value ?? ''), {onNone: (): string[] => [], onSome: (m) => [...m]})
+    return Array.flatMap(pieces, (piece, i) => (String.endsWith('/')(piece) && i < pieces.length - 1 ? [text(piece), wbr] : [text(piece)]))
+  })
+}
+
+/**
+ * Code blocks wrap at the column edge (astro.config.ts). Like inline code, a long URL or path may wrap after a `/`,
+ * so on a phone `https://minekube.com/install` wraps before `install`, not inside it. Copy still copies the source.
+ */
+export const codeBlockWrapPoints = {
+  name: 'Wrap points after slashes',
+  hooks: {
+    postprocessRenderedLine: ({renderData}: {renderData: {lineAst: HNode}}) => breakAfterSlashes(renderData.lineAst),
+  },
+}

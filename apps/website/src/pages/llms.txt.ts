@@ -51,7 +51,7 @@ Minekube Connect: a small Connector (the Connect plugin for Paper, Spigot, Veloc
 Minekube Games: the Minekube plugin on Paper (and on Velocity for networks) hosts your TypeScript bundle, records every session, and serves devtools with an MCP server for coding agents. Key facts:
 
 - Get started: ${origin}/games/quick-start.md
-- Install the CLI with \`bun add -g https://github.com/minekube/minekube/releases/latest/download/minekube-cli.tgz\`, create a project with \`mk init my-game\`, start the dev server with \`mk server\` and install the game on every save with \`mk dev .\`
+- Install the CLI with \`curl -fsSL https://minekube.com/install | bash\` (Windows: \`powershell -c "irm https://minekube.com/install.ps1 | iex"\`), create a project with \`mk init my-game\`, start the dev server with \`mk server\` and install the game on every save with \`mk dev .\`
 - Requirements: Bun 1.4.4 or newer, Java 25 and Minecraft: Java Edition 26.3
 - Overview: ${origin}/games/overview.md, CLI reference: ${origin}/cli.md
 

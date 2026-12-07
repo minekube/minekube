@@ -6,7 +6,7 @@ import tailwindcss from '@tailwindcss/vite'
 import {Array, Config, Effect, Option, Record, Schema, String} from 'effect'
 import {remarkCompat} from './src/plugins/markdown'
 import {connectorRelease, remarkConnectorMeta} from './src/plugins/connector-release'
-import {rehypeInlineCode} from './src/plugins/inline-code'
+import {codeBlockWrapPoints, rehypeInlineCode} from './src/plugins/inline-code'
 import {indexPages} from './src/plugins/index-pages'
 import sitemap from '@astrojs/sitemap'
 import {sidebars} from './src/sidebars'
@@ -61,6 +61,8 @@ export default defineConfig({
     remarkPlugins: [remarkCompat, remarkConnectorMeta],
     rehypePlugins: [rehypeInlineCode],
   },
+  // satteri is a dependency of the site itself (package.json) so Vite leaves it out of the prerender bundle: Starlight's
+  // Tabs run it while pages render, and bundled, it can't find its native binary under Bun's isolated node_modules.
   vite: {plugins: [tailwindcss()]},
   integrations: [
     // the latest Connect release for the download buttons, read once per build
@@ -109,6 +111,7 @@ export default defineConfig({
         styleOverrides: {borderRadius: '0.5rem', textMarkers: {inlineMarkerBorderWidth: '0px'}, frames: {shadowColor: 'transparent'}},
         // Code never scrolls sideways: long lines wrap at the column edge. A wrapped shell command keeps a
         // hanging indent so its continuation reads as the same command; copy still copies the original line.
+        plugins: [codeBlockWrapPoints],
         defaultProps: {wrap: true, overridesByLang: {'bash,sh,shell,shellscript,zsh,console,powershell,ps,ps1,cmd,bat': {hangingIndent: 4}}},
       },
       head: [

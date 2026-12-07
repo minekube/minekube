@@ -4,6 +4,8 @@ type: get-started
 description: Put a Paper server into a Minekube network without writing any code - install the Minekube plugin, log in, create a network, let the server in with an invite, and join it from Minecraft.
 ---
 
+import {Tabs, TabItem} from '@astrojs/starlight/components'
+
 :::note[Preview: Connect in the Minekube plugin]
 This guide uses networks in the Minekube plugin, the next generation of Connect. For a public address with today's Connect plugin, follow the [Connect quick start](/connect/quick-start).
 :::
@@ -13,16 +15,28 @@ In this guide you put a Paper server into a network of your own. Players then jo
 **You need:**
 
 - A Paper server for Minecraft 1.21 or newer, running on Java 22 or newer. The connector needs Java 22.
-- [Bun](https://bun.sh) 1.4.4 or newer, for the Minekube CLI.
 - Minecraft: Java Edition, to log in and to join.
 
 ## 1. Install the CLI
 
+<Tabs syncKey="os">
+<TabItem label="macOS and Linux">
+
 ```sh
-bun add -g https://github.com/minekube/minekube/releases/latest/download/minekube-cli.tgz
+curl -fsSL https://minekube.com/install | bash
 ```
 
-The CLI is `minekube`, and `mk` for short.
+</TabItem>
+<TabItem label="Windows">
+
+```powershell
+powershell -c "irm https://minekube.com/install.ps1 | iex"
+```
+
+</TabItem>
+</Tabs>
+
+The CLI is `minekube`, and `mk` for short. The installer installs [Bun](https://bun.com), which runs it, if you don't have it.
 
 ## 2. Log in and create a network
 

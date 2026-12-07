@@ -4,20 +4,39 @@ type: get-started
 description: Create a Minekube game, run it on a local Paper dev server, change it while you play, and watch every message in the devtools.
 ---
 
+import {Tabs, TabItem} from '@astrojs/starlight/components'
 import SwapScene from '../../../components/scenes/SwapScene.astro'
 
 Create a project and play your game. Then change it and save: the server swaps it while you stay connected.
 
-You need [Bun](https://bun.sh) 1.4.4 or newer and Minecraft: Java Edition 26.3. The CLI downloads the Java it runs servers on, a GraalVM JDK that JIT-compiles game code, and keeps it with the dev servers and its other downloads in `~/.minekube` (`MINEKUBE_HOME` moves it).
+You need Minecraft: Java Edition 26.3. The installer installs [Bun](https://bun.com) 1.4.4 or newer if you don't have it. The CLI downloads the Java it runs servers on, a GraalVM JDK that JIT-compiles game code, and keeps it with the dev servers and its other downloads in `~/.minekube` (`MINEKUBE_HOME` moves it).
 
 <div class="mk-qs-steps">
 
 ## Create a project
 
-Install the Minekube CLI once. It is `minekube`, `mk` for short, and this puts both on your PATH. Then create a project:
+Install the Minekube CLI once. It is `minekube`, `mk` for short, and this puts both on your PATH:
+
+<Tabs syncKey="os">
+<TabItem label="macOS and Linux">
 
 ```sh
-bun add -g https://github.com/minekube/minekube/releases/latest/download/minekube-cli.tgz
+curl -fsSL https://minekube.com/install | bash
+```
+
+</TabItem>
+<TabItem label="Windows">
+
+```powershell
+powershell -c "irm https://minekube.com/install.ps1 | iex"
+```
+
+</TabItem>
+</Tabs>
+
+Then create a project:
+
+```sh
 mk init my-game
 cd my-game
 ```

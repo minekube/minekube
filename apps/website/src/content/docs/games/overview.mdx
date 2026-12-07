@@ -5,7 +5,7 @@ description: "What Minekube Games is: Minecraft games and networks in TypeScript
 sidebar: {label: Overview}
 ---
 
-import {LinkButton} from '@astrojs/starlight/components'
+import {LinkButton, Tabs, TabItem} from '@astrojs/starlight/components'
 import GamesStage from '../../../components/GamesStage.astro'
 import '../../../styles/games-pages.css'
 
@@ -25,11 +25,24 @@ Minekube Games lets you write Minecraft games in TypeScript and Effect against t
 
 ## <a id="whats-in-a-project"></a>What is in a project
 
-Install the Minekube CLI once from the Minekube distribution:
+Install the Minekube CLI once:
+
+<Tabs syncKey="os">
+<TabItem label="macOS and Linux">
 
 ```sh
-bun add -g https://github.com/minekube/minekube/releases/latest/download/minekube-cli.tgz
+curl -fsSL https://minekube.com/install | bash
 ```
+
+</TabItem>
+<TabItem label="Windows">
+
+```powershell
+powershell -c "irm https://minekube.com/install.ps1 | iex"
+```
+
+</TabItem>
+</Tabs>
 
 Then `mk init` creates a project with everything above. Its SDK packages, `@minekube/paper` for a game and `@minekube/velocity` for a proxy bundle, come from the Minekube distribution, like the CLI.
 
