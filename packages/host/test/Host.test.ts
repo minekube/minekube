@@ -6,7 +6,7 @@
 import { BunServices, BunSocket } from "@effect/platform-bun";
 import { type Assigned, type Observed, ToHost } from "@minekube/network/Instances";
 import { describe, expect, test } from "bun:test";
-import { Array, Duration, Effect, Latch, Layer, Option, Order, Queue, Redacted, Schedule, Schema, Scope, Stream, String, SubscriptionRef } from "effect";
+import { Array, Duration, Effect, Latch, Layer, Logger, Option, Order, Queue, Redacted, Schedule, Schema, Scope, Stream, String, SubscriptionRef } from "effect";
 import { FetchHttpClient } from "effect/http";
 import * as Host from "../src/Host.ts";
 import { type Held, HostError, type Wanted } from "../src/Host.ts";
@@ -302,6 +302,23 @@ describe("Host.run", () => {
       api.observeBody.set("beta", `{"_tag":"NotGranted","network":"beta"}`);
       yield* Queue.offer(seen, { network: "beta", observed: { name: "stray", generation: 1, state: "Stopped" } });
       yield* eventually(() => !Array.some(held, (item) => item.name === "stray"), "stray stayed after a 403 NotGranted");
+    })), 30_000);
+
+  test("names why the API refused a socket: a network that does not grant the host", () =>
+    run(Effect.gen(function* () {
+      const api = yield* fakeApi;
+      const logs: Array<string> = [];
+      const capture = Logger.make(({ message }) => {
+        logs.push(Array.join(Array.filter(Array.ensure(message), (part) => typeof part === "string"), " "));
+      });
+      api.observeBody.set("gamma", `{"_tag":"NotGranted","network":"gamma"}`);
+      api.observeStatus.set("gamma", 403);
+      const { host } = yield* memoryHost();
+      // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the host under test, logging to the test.
+      yield* running(api, host, ["gamma"]).pipe(Effect.provide(Logger.layer([capture])));
+      yield* eventually(() => Array.some(logs, (line) => String.includes("The socket to gamma ended")(line)), "no socket ended");
+      const ended = Array.findFirst(logs, (line) => String.includes("The socket to gamma ended")(line));
+      expect(Option.getOrUndefined(ended)).toContain("403 NotGranted: gamma does not grant this host");
     })), 30_000);
 
   test("skips a message or an instance it cannot read with a warning, and never takes a skipped instance for an orphan", () =>

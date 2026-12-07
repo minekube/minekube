@@ -408,8 +408,15 @@ export const run = <R>(host: Host<R>): Effect.Effect<never, HostError, R | HostC
           const ended = yield* Effect.exit(connect(network, Effect.sync(() => void (failures = 0))));
           failures += 1;
           const reason = Exit.isFailure(ended) ? reasonOf(ended.cause) : "closed";
-          yield* Effect.logWarning(`The socket to ${network} ended (${reason}); connecting again`);
+          // A WebSocket that the API refuses to open says only that it failed: the API's answer to the observations
+          // names why, such as a network that does not grant the host.
           const answer = yield* Effect.result(post(network, []));
+          const why = answer._tag === "Failure"
+            ? `; ${answer.failure.reason}`
+            : answer.success === "orphaned"
+            ? `; the API answers 403 NotGranted: ${network} does not grant this host`
+            : "";
+          yield* Effect.logWarning(`The socket to ${network} ended (${reason}${why}); connecting again`);
           if (answer._tag === "Success" && answer.success === "orphaned") yield* removeOrphans(network, new Set());
           const wait = yield* backoff(failures, 60_000);
           yield* Effect.sleep(wait);
