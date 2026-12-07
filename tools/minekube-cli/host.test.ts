@@ -89,7 +89,11 @@ const fixture = Effect.gen(function* () {
   yield* fs.writeFileString(java, fakeJava, { mode: 0o755 });
   const instances = path.join(root, "instances");
   const volumes = path.join(root, "volumes");
-  const makeWith = (eula: boolean, environment: Readonly<Record<string, string>> = { MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: developer }) => Effect.gen(function* () {
+  const makeWith = (
+    eula: boolean,
+    environment: Readonly<Record<string, string>> = { MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: developer },
+    serverCommand: () => Effect.Effect<ReadonlyArray<string>> = () => Effect.succeed(["-jar", "paper.jar", "--nogui"]),
+  ) => Effect.gen(function* () {
     const host = yield* processHost({
       instances,
       volumes,
@@ -100,7 +104,7 @@ const fixture = Effect.gen(function* () {
       eula,
       versions: { paper: ["26.3"], minestom: [] },
       environment,
-      serverCommand: () => Effect.succeed(["-jar", "paper.jar", "--nogui"]),
+      serverCommand,
     });
     const seen: Array<Observed> = [];
     yield* Effect.forkScoped(Stream.runForEach(host.observe, ({ observed }) => Effect.sync(() => void seen.push(observed))));
@@ -159,6 +163,38 @@ describe("the process host", () => {
       yield* expectThat(fs.exists(dir), false);
       yield* expectThat(fs.exists(path.join(volumes, "dev", "world")), true);
       expect(Array.filter(states(), (state) => state === "Running").length).toBe(2);
+    })), 30_000);
+
+  test("a server stopped by Ctrl-C in its host's terminal is stopped, not started again", () =>
+    run(Effect.gen(function* () {
+      const { fs, path, java, make, enroll, pidOf, dir } = yield* fixture;
+      // As the JVM does: its shutdown hooks run, then it exits with 128 and the signal.
+      yield* fs.writeFileString(java, "#!/bin/sh\ntrap 'exit 130' INT\necho started\nwhile :; do sleep 0.05; done\n", { mode: 0o755 });
+      const { host, seen } = yield* make;
+      yield* host.reconcile("dev", running(1, true), enroll);
+      yield* eventually("no Running", Effect.sync(() => Array.contains(Array.map(seen, (observed) => observed.state), "Running")));
+      // Its handler for SIGINT is in place once it says it started.
+      yield* eventually("the server did not say it started", Effect.map(fs.readFileString(path.join(dir, "console.log")), String.includes("started")));
+      const pid = yield* Effect.map(pidOf, Option.getOrThrow);
+      process.kill(pid, "SIGINT");
+      yield* eventually("not Stopped", Effect.sync(() => Array.contains(Array.map(seen, (observed) => observed.state), "Stopped")));
+      // Longer than a crashed server waits before it starts again.
+      yield* Effect.sleep("6 seconds");
+      yield* expectThat(pidOf, Option.none());
+      expect(Array.map(seen, (observed) => observed.state)).toEqual(["Starting", "Running", "Stopped"]);
+    })), 30_000);
+
+  test("a server that crashes starts again with the command made anew, its ports among it", () =>
+    run(Effect.gen(function* () {
+      const { fs, java, makeWith, enroll } = yield* fixture;
+      yield* fs.writeFileString(java, "#!/bin/sh\necho started\nexit 1\n", { mode: 0o755 });
+      let made = 0;
+      const { host } = yield* makeWith(true, undefined, () => Effect.sync(() => {
+        made += 1;
+        return ["-jar", "paper.jar", "--nogui"];
+      }));
+      yield* host.reconcile("dev", running(1, true), enroll);
+      yield* eventually("not started again", Effect.sync(() => made >= 2));
     })), 30_000);
 
   test("a host told to run servers as production does runs them so, whatever its own environment says", () =>

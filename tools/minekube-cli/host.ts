@@ -121,13 +121,17 @@ export const rconFile = "rcon.json";
 export const InstanceRcon = Schema.Struct({ port: Schema.Int, password: Schema.String });
 export type InstanceRcon = typeof InstanceRcon.Type;
 
-/** A port nothing on this machine listens on now. */
-const freePort = Effect.sync(() => {
-  const listener = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data: () => undefined } });
-  const { port } = listener;
-  listener.stop(true);
-  return port;
-});
+/** `count` ports nothing on this machine listens on now, each another: all are held until all are known. */
+const freePorts = (count: number) =>
+  Effect.sync(() => {
+    const listeners = Array.makeBy(count, () => Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data: () => undefined } }));
+    const ports = Array.map(listeners, (listener) => listener.port);
+    for (const listener of listeners) listener.stop(true);
+    return ports;
+  });
+
+/** What a server that exits with `code` was stopped by: the JVM exits with 128 and the signal after its shutdown hooks. */
+const stoppedBy = (code: number) => Option.fromUndefinedOr(({ 129: "SIGHUP", 130: "SIGINT", 143: "SIGTERM" } as Record<number, string | undefined>)[code]);
 
 class HostRunning extends Schema.TaggedError<HostRunning, { readonly brand: unique symbol }>()("HostRunning", { instances: Schema.String, pid: Schema.Int }) {
   override get message() {
@@ -316,7 +320,8 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
   /** The command that runs the server of `spec` in `data`, set up there. */
   const mkServerCommand = (network: string, name: string, spec: AssignedSpec, data: string) =>
     Effect.gen(function* () {
-      const port = yield* freePort;
+      // The game's port and the console's, new for each start: one taken since the last start is not tried again.
+      const [port, rconPort] = yield* freePorts(2);
       const heap = Math.max(128, Math.floor(spec.resources.memoryMiB * 0.75));
       yield* serverProperties(data, port, `${network}/${name}`);
       if (spec.platform === "minestom") {
@@ -326,7 +331,7 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
         return ["-Xms128M", `-Xmx${heap}M`, nativeAccess, "-cp", Array.join(classPath, process.platform === "win32" ? ";" : ":"), "com.minekube.minestom.Launcher"];
       }
       // The console's RCON, on loopback as the server is (server-ip), with a password of this start.
-      const rcon: InstanceRcon = { port: yield* freePort, password: Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("hex") };
+      const rcon: InstanceRcon = { port: rconPort, password: Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("hex") };
       yield* serverProperties(data, port, `${network}/${name}`, Option.some(rcon));
       yield* fs.makeDirectory(directory(network, name), { recursive: true });
       const json = yield* Schema.encodeEffect(Schema.fromJsonString(InstanceRcon))(rcon);
@@ -363,27 +368,42 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
 
   /**
    * Runs the server with `args` until interrupted (then stops it gracefully), observing its starts and exits. A server
-   * that exits by itself starts again, unless it exited within a minute of its start `crashes` times in a row: then
-   * the instance failed (`CrashLoop`).
+   * that exits by itself starts again with the arguments `again` gives, unless it exited within a minute of its start
+   * `crashes` times in a row: then the instance failed (`CrashLoop`). A server stopped by a signal (Ctrl-C in the
+   * terminal of its host's process group, SIGTERM, SIGHUP) was stopped, not crashed: it starts again only when the next
+   * reconcile wants it running.
    */
-  const supervise = (network: string, name: string, generation: number, data: string, args: ReadonlyArray<string>, platform: InstancePlatform) =>
+  const supervise = <R>(
+    network: string,
+    name: string,
+    generation: number,
+    data: string,
+    first: ReadonlyArray<string>,
+    again: Effect.Effect<ReadonlyArray<string>, Host.HostError, R>,
+    platform: InstancePlatform,
+  ) =>
     Effect.gen(function* () {
       const dir = directory(network, name);
       const log = path.join(dir, "console.log");
       const pidFile = path.join(dir, "server.pid");
       let crashed = 0;
+      let args = first;
       while (true) {
         const started = yield* Clock.currentTimeMillis;
         const code = yield* Effect.scoped(Effect.gen(function* () {
           const logged = yield* Deferred.make<void>();
-          let logging = false;
+          let reader = Option.none<Fiber.Fiber<void>>();
           let stopping = Option.none<number>();
           // Added before the server starts, so it runs once the server is gone: what it said while it stopped is in
           // its log, then the pid file goes (not sooner: a host killed while the server stops leaves it to the next
           // host), and how long the stop took is told.
           yield* Effect.addFinalizer(() =>
             Effect.gen(function* () {
-              if (logging) yield* Deferred.await(logged).pipe(Effect.timeout("10 seconds"), Effect.ignore);
+              if (Option.isSome(reader)) {
+                yield* Deferred.await(logged).pipe(Effect.timeout("10 seconds"), Effect.ignore);
+                // A process the server left behind may hold its output open: the reading ends here all the same.
+                yield* Fiber.interrupt(reader.value);
+              }
               yield* Effect.ignore(fs.remove(pidFile, { force: true }));
               if (Option.isNone(stopping)) return;
               const now = yield* Clock.currentTimeMillis;
@@ -401,12 +421,12 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
           // In no scope: the log keeps all the server says, also while it stops, until its output ends.
           // Its output is read to the end even when the log cannot take it (a full disk): a server whose output nobody
           // reads blocks as it writes, also while it saves.
-          logging = true;
-          yield* Effect.forkDetach(Stream.run(handle.all, fs.sink(log, { flag: "a" })).pipe(
+          const reading = yield* Effect.forkDetach(Stream.run(handle.all, fs.sink(log, { flag: "a" })).pipe(
             Effect.catch(() => Stream.runDrain(handle.all)),
             Effect.ignore,
             Effect.ensuring(Deferred.done(logged, Exit.void)),
           ));
+          reader = Option.some(reading);
           // Added after the server starts, so it runs before the spawner stops it (SIGTERM): the stop starts here and
           // takes as long as the server does. Paper is asked over its stdin, which saves its worlds, also on Windows.
           yield* Effect.addFinalizer((exit) =>
@@ -419,12 +439,18 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
           yield* observe(network, { name, generation, state: "Running" });
           return yield* handle.exitCode;
         }));
+        const signal = stoppedBy(code);
+        if (Option.isSome(signal)) {
+          yield* Console.log(`✓ ${name} stopped (${signal.value})`);
+          return yield* observe(network, { name, generation, state: "Stopped" });
+        }
         const ran = (yield* Clock.currentTimeMillis) - started;
         crashed = ran < crashWithin ? crashed + 1 : 1;
         yield* Console.error(`The server of ${network}/${name} exited with code ${code}; see ${log}`);
         if (crashed >= crashes) return yield* observe(network, { name, generation, state: "Failed", reason: "CrashLoop" });
         yield* observe(network, { name, generation, state: "Starting" });
         yield* Effect.sleep(Duration.seconds(5 * crashed));
+        args = yield* again;
       }
     }).pipe(
       Effect.catch((error) =>
@@ -523,7 +549,7 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
       starts += 1;
       const start = starts;
       // A server that failed for good (CrashLoop) runs no more: the next reconcile starts it again.
-      const supervised = supervise(network, instance.name, generation, data, args, spec.platform).pipe(
+      const supervised = supervise(network, instance.name, generation, data, args, serverCommand(network, instance.name, spec, data), spec.platform).pipe(
         Effect.ensuring(Effect.sync(() => {
           if (running.get(key)?.start === start) running.delete(key);
         })),
