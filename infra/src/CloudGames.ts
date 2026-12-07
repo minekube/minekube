@@ -18,8 +18,14 @@ export const hostAccount = "cloud-games-host";
 /** The namespace a stage's host runs in. */
 export const hostNamespaceOf = (stage: string) => `cloud-games-${stage}`;
 
-/** The CPU a server gets when its spec names none, and the most one server may use, in thousandths of a core. */
-const cpu = { requestMilli: 100, limitMilli: 2000 };
+/**
+ * The CPU a server gets when its spec names none, and the most one server may use, in thousandths of a core. A start
+ * is bound by CPU from the JVM to the first player (the server, the game's bundle, the first login's code compiled),
+ * and a limit throttles it even on an idle node: Paper 26.3 says Done after 39 s at 2 cores, 30 s at 4 and 25 s
+ * without a limit on the staging node, and a new server's first player is in after about 50 s at 4 cores instead of
+ * 70 s at 2. The request stays small: it is what a server is sure to get when the node is busy.
+ */
+const cpu = { requestMilli: 100, limitMilli: 4000 };
 /**
  * Where no server connects: the private and link-local ranges (the cluster's pods and services, the cloud's metadata
  * service and private networks among them). The nodes are no CIDR to Cilium: they are fenced by leaving them out.
