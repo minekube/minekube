@@ -11,6 +11,7 @@ import { Files, Path, System } from "./jdk.ts";
 import * as Board from "./kit/Board.ts";
 import { Dialog } from "./kit/Dialog.ts";
 import { Key } from "./kit/Key.ts";
+import * as Reveal from "./kit/Reveal.ts";
 import { TabList } from "./kit/TabList.ts";
 import { colors } from "./styles/brand.ts";
 import { helpDialog, loginDialog } from "./styles/dialogs.ts";
@@ -180,14 +181,17 @@ const HubGame = (login: boolean) => {
       Minestom.command("help", (sender) =>
         sender instanceof Player ? HubMessage.HelpRequested({ player: fromJava("java.util.UUID", sender.getUuid()) }) : undefined),
     ],
-    view: (h, model) =>
-      h.region(
-        h.lazy(cleared),
-        Hall(h, { props: { board: model.board, time: model.time } }),
-        login && h.lazy(key),
-        h.lazy(tabList, model.time, model.online),
-        h.lazy(dialogs, model.open, model.codes, model.loggingIn),
-      ),
+    view: (h, model) => {
+      // A part a task at first (`Reveal`), as the hall's own parts: each is cold code on a fresh server.
+      const parts = [
+        () => h.lazy(cleared),
+        () => Hall(h, { props: { board: model.board, time: model.time } }),
+        () => login && h.lazy(key),
+        () => h.lazy(tabList, model.time, model.online),
+        () => h.lazy(dialogs, model.open, model.codes, model.loggingIn),
+      ];
+      return Reveal.Reveal(h, { props: { count: parts.length }, view: ({ shown }) => h.region(...Array.map(Array.take(parts, shown), (part) => part())) });
+    },
   });
 };
 
@@ -291,5 +295,7 @@ export default Minestom.make(Effect.gen(function* () {
     ),
   );
   // The site's chunks are loaded already, and every block of the hub is in them (World.ts): the surface loads none.
-  return yield* WorldSurface.mount(world, HubGame(loginServer() !== undefined), {}, { load: false }).pipe(Effect.provide(commands(world)));
+  // Mounting starts in a task of its own, after what waited while the chunks loaded.
+  yield* Reveal.nextTask;
+  return yield* WorldSurface.mount(world, HubGame(loginServer() !== undefined), {}, { load: false, slice: 40 }).pipe(Effect.provide(commands(world)));
 }));

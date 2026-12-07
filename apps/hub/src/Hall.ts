@@ -1,8 +1,9 @@
 import { Array, Schema } from "effect";
-import { Component, UiSchema } from "effect/ui";
+import { Component, UiSchema, type View } from "effect/ui";
 import * as Block from "./world/Block.ts";
 import { Portal } from "./kit/Area.ts";
 import * as Board from "./kit/Board.ts";
+import { Reveal } from "./kit/Reveal.ts";
 import { Door } from "./kit/Door.ts";
 import type * as Scene from "./scene/minestom.ts";
 import { departureBoard } from "./styles/board.ts";
@@ -235,10 +236,30 @@ const portals = (h: World.H<Message>) =>
       })),
   );
 
+type Part = (h: Place.H<Message, Scene.Platform>, model: typeof Model.Type, props: typeof Props.Type) => View.Node<Message, never>;
+
+/** The hall's parts, in the order they first show; one not shown yet is not built either. */
+const parts: ReadonlyArray<Part> = [
+  (h) => h.lazy(floor),
+  (h) => h.lazy(side, -1),
+  (h) => h.lazy(side, 1),
+  (h) => h.lazy(roof),
+  (h) => h.lazy(endWall),
+  (h, model) => h.lazy(entrance, model.door),
+  (h) => h.lazy(kiosk),
+  (h) => h.lazy(portals),
+  (h, _, props) => h.lazy(departures, props.board),
+  (h) => h.lazy(wordmark),
+  (h) => h.lazy(dial),
+  (h, _, props) => h.lazy(clock, props.time),
+];
+
+
 /**
  * The hall. Each part is built again only when what it shows changes (`h.lazy`): a turn of the board's flaps rebuilds
  * the board's text, a new minute the clock's two hands, and nothing else. Work done once a minute runs in GraalJS's
- * interpreter, never warm enough to compile, so it must be little.
+ * interpreter, never warm enough to compile, so it must be little. At first the parts show one a task (`Reveal`):
+ * built at once, the hall would hold a cold server's thread for seconds, and players joining then would wait for it.
  */
 export const Hall = Component.withElements(Place.vocabulary<Scene.Platform>())({ name: "Hall", props: Props, model: Model, message: Message }).make({
   init: () => ({ door: false, departures: 0 }),
@@ -247,18 +268,5 @@ export const Hall = Component.withElements(Place.vocabulary<Scene.Platform>())({
     Departed: ($) => $.evolve({ departures: $.model.departures + 1 }),
   },
   view: (h, model) =>
-    h.region(
-      h.lazy(floor),
-      h.lazy(side, -1),
-      h.lazy(side, 1),
-      h.lazy(roof),
-      h.lazy(endWall),
-      h.lazy(entrance, model.door),
-      h.lazy(kiosk),
-      h.lazy(portals),
-      h.lazy(departures, h.props.board),
-      h.lazy(wordmark),
-      h.lazy(dial),
-      h.lazy(clock, h.props.time),
-    ),
+    Reveal(h, { props: { count: parts.length }, view: ({ shown }) => h.region(...Array.map(Array.take(parts, shown), (part) => part(h, model, h.props))) }),
 });

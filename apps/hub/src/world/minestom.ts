@@ -5,6 +5,7 @@ import { Component, type Renderer, type View } from "effect/ui";
 import * as Block from "./Block.ts";
 import * as Host from "./Host.ts";
 import { constructorAs, int, now } from "./jdk.ts";
+import { nextTask } from "../kit/Reveal.ts";
 import * as Scene from "../scene/minestom.ts";
 import * as Place from "./Place.ts";
 import * as Raster from "./Raster.ts";
@@ -56,6 +57,12 @@ export interface Options {
    * what a removed shape gives back. By default, what that generator made, and air where there is none.
    */
   readonly base?: ((key: number) => Uint16Array | undefined) | undefined;
+  /**
+   * Milliseconds a commit holds the bundle's thread at most, about: a larger one, as a world's first, is rasterized,
+   * composed and written in slices, other tasks on the thread, a player joining, running between them. Until a
+   * section's turn comes, it shows what it showed before. Off, a commit is done at once.
+   */
+  readonly slice?: number | undefined;
   /** What a commit cost on the server thread, for measurements. */
   readonly onPatch?: ((report: PatchReport) => void) | undefined;
 }
@@ -142,10 +149,20 @@ const byChunk = (changes: ReadonlyArray<Host.SectionChange>) => {
   return chunks;
 };
 
+/** The one state a change makes its whole section, if it does. */
+const uniformState = (change: Host.SectionChange): number | undefined => {
+  const { blocks: states, changed } = change;
+  if (changed.length !== Raster.cells) return undefined;
+  const first = states[0];
+  for (let cell = 1; cell < Raster.cells; cell++) if (states[cell] !== first) return undefined;
+  return first;
+};
+
 /**
  * Writes changed sections into a loaded chunk: straight into its palettes under its write lock; through the chunk's
  * `setBlock` where the new block or the one it replaces has a block entity, a handler or NBT, so the chunk adds or
- * drops it. Then the chunk's light, the heightmaps of the changed columns and its packet caches, once.
+ * drops it. A section made one block is one fill of its palette, or nothing where it is that block already. Then the
+ * chunk's light, the heightmaps of the changed columns and its packet caches, once.
  */
 const writeChunk = (chunk: Chunk, sections: ReadonlyArray<Host.SectionChange>, table: Table) => {
   chunk.lockWriteLock();
@@ -157,6 +174,20 @@ const writeChunk = (chunk: Chunk, sections: ReadonlyArray<Host.SectionChange>, t
       const palette = chunk.getSection(change.y).blockPalette();
       const { blocks: states, changed } = change;
       const baseY = change.y * 16;
+      const whole = uniformState(change);
+      if (whole !== undefined && !table.special(whole)) {
+        // A section made one block: nothing to write where it is that block already, one fill where it is another
+        // that has no block entity to drop.
+        const single = palette.singleValue();
+        const stateId = table.stateId(whole);
+        if (single === stateId) continue;
+        if (single !== -1 && !table.specialState(single)) {
+          palette.fill(stateId);
+          for (let column = 0; column < 256; column++) tops.set(column, Math.max(tops.get(column) ?? Number.NEGATIVE_INFINITY, baseY + 15));
+          poke ??= [0, baseY, 0, whole];
+          continue;
+        }
+      }
       for (let at = 0; at < changed.length; at++) {
         const cell = changed[at];
         const id = states[cell];
@@ -292,7 +323,19 @@ export const surface = (instance: Instance, options?: Options): Effect.Effect<Wo
       options?.onPatch?.({ sections: sent, blocks: written, chunks: chunksTouched, write: writeDone - started, send: now() - writeDone });
     };
 
-    const world = Host.make(apply, { clock: now, base: (key) => bases.get(key) ?? options?.base?.(key) });
+    const slice = options?.slice;
+    /** Wakes the worker below when a commit left work, once however many did. */
+    const work = yield* Queue.dropping<void>(1);
+    const world = Host.make(apply, {
+      clock: now,
+      base: (key) => bases.get(key) ?? options?.base?.(key),
+      onWork: slice === undefined ? undefined : () => void Queue.offerUnsafe(work, undefined),
+    });
+    if (slice !== undefined) {
+      // Each slice its own task on the thread, after what is queued there already.
+      const slices: Effect.Effect<void> = Effect.suspend(() => world.work(slice) ? Effect.andThen(nextTask, slices) : Effect.void);
+      yield* Effect.forkScoped(Effect.forever(Queue.take(work).pipe(Effect.andThen(nextTask), Effect.andThen(slices))));
+    }
 
     /**
      * Fills a generation unit: the instance's own generator first, then the composed world over it, section by
@@ -478,6 +521,8 @@ export const mount = <Props, Events, R>(
       const blocks = yield* surface(instance, options);
       const scene = yield* Scene.surface;
       const place = Place.host(blocks, scene, instance);
+      // The first render in a task of its own: setting up is long enough on a cold server.
+      yield* nextTask;
       return { renderer: place.host, container: place.container };
     }).pipe(Effect.provideService(MinestomServer, server));
     return yield* Mount.mount({

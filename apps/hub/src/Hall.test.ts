@@ -4,6 +4,7 @@ import { Renderer } from "effect/ui";
 import * as Departures from "./departures.ts";
 import { ground, Hall, type Message, Model, type Props, spawn } from "./Hall.ts";
 import * as Board from "./kit/Board.ts";
+import * as Reveal from "./kit/Reveal.ts";
 import * as SceneHost from "./scene/Host.ts";
 import * as Block from "./world/Block.ts";
 import * as Host from "./world/Host.ts";
@@ -18,7 +19,8 @@ const alex = World.PlayerId.make("36532b5e-c442-3dbb-a24c-c7e55d0f979a");
 const time = "03:00 UTC";
 
 const run = <A>(steps: (root: Renderer.Root<typeof Model.Type, Message, typeof Props.Type>, world: Host.WorldHost, ops: ReadonlyArray<SceneHost.Op>) => Effect.Effect<A>) => {
-  const world = Host.make(() => {});
+  let commits = 0;
+  const world = Host.make(() => void commits++);
   const ops: Array<SceneHost.Op> = [];
   const scene = SceneHost.make((flushed) => ops.push(...flushed));
   const place = Place.host({ renderer: world.host, container: world.container }, { renderer: scene.host, container: scene.container }, "hall");
@@ -27,7 +29,7 @@ const run = <A>(steps: (root: Renderer.Root<typeof Model.Type, Message, typeof P
     const rows = Departures.rows({ time, arrived: undefined });
     const board: Board.State = { from: rows, to: rows, step: Board.duration(rows, rows) };
     const root = yield* Renderer.mount(Hall, { board, time }, place.container);
-    yield* Effect.sleep("20 millis");
+    yield* Reveal.shown(() => commits + ops.length);
     return yield* steps(root, world, ops);
     // oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test is an entry point: the hall, mounted on its own host.
   }).pipe(Effect.provide(Renderer.layer(place.host)))));

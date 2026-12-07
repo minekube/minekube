@@ -4,6 +4,7 @@ import { Component, Renderer, UiSchema } from "effect/ui";
 import * as Departures from "./departures.ts";
 import { Hall } from "./Hall.ts";
 import * as Board from "./kit/Board.ts";
+import * as Reveal from "./kit/Reveal.ts";
 import * as SceneHost from "./scene/Host.ts";
 import * as Block from "./world/Block.ts";
 import * as Host from "./world/Host.ts";
@@ -29,12 +30,13 @@ const World = Component.withElements(Place.vocabulary<{ readonly World: string }
 
 /** Runs `check` on the world drawn on a world host, with a scene host for the displays. */
 const run = (check: (world: Host.WorldHost) => void) => {
-  const world = Host.make(() => {});
-  const scene = SceneHost.make(() => {});
+  let changes = 0;
+  const world = Host.make(() => void changes++);
+  const scene = SceneHost.make(() => void changes++);
   const place = Place.host({ renderer: world.host, container: world.container }, { renderer: scene.host, container: scene.container }, "hub");
   return Effect.runPromise(Effect.scoped(Effect.gen(function* () {
     yield* Renderer.mount(World, {}, place.container);
-    yield* Effect.sleep("20 millis");
+    yield* Reveal.shown(() => changes);
     check(world);
     // oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test is an entry point: the world, mounted on its own host.
   }).pipe(Effect.provide(Renderer.layer(place.host)))));

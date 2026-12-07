@@ -75,7 +75,8 @@ export const gradient = (
   options?: { readonly dither?: number; readonly seed?: number },
 ): Gradient => ({ _tag: "Gradient", axis, stops: Array.map(stops, ([at, material]) => ({ at, material })), dither: options?.dither ?? 0.08, seed: options?.seed ?? 0 });
 
-const isPalette = (material: MaterialData): material is Exclude<MaterialData, Block.BlockData> => !Predicate.isString(material) && "_tag" in material;
+/** Whether `material` varies by place, rather than being one block. */
+export const isPalette = (material: MaterialData): material is Exclude<MaterialData, Block.BlockData> => !Predicate.isString(material) && "_tag" in material;
 
 /** A number from 0 to 1 that only depends on the position and the seed. */
 export const hash = (x: number, y: number, z: number, seed: number): number => {

@@ -57,6 +57,18 @@ What the renderer does per commit (`minestom.ts`, `writeChunk` and `sendChunk`),
   for seconds on a small server; the runtime fails such a call after a second, and Minestom leaves the chunk unloaded.
 - Commits run on the Minekube runtime's thread, not Minestom's tick thread, and one commit is applied atomically per
   chunk (no tear inside a chunk; chunks of one commit may show a tick apart).
+- With `slice` (the hub: 40 ms), a commit only queues its work and the surface does it in slices of about that long,
+  each its own task on the runtime's thread (a timer of no delay: `Effect.yieldNow` would not give the thread back):
+  shapes a row at a time (`Shapes.rasterizing`), then sections in key order, each written once composed. Joins, events
+  and the game's own timers run between slices, and a section not reached yet shows what it showed before. The hub's
+  first render on one CPU, in the runtime's image under Docker `--cpus=1`: slices of 30-50 ms of the thread's CPU
+  time, 80-115 ms of wall time while the JIT compiler and GC take the CPU, and the hall whole 11-13 s after the bundle
+  installed. The longest tasks left are the mount's own, cold code once, about 400 ms each (the hall and the hub show
+  a part a task, `kit/Reveal.ts`). Built at once, the first render was one task of 8-18 s.
+- A solid box of one block is written as whole sections where it covers them (`Raster.Writer.fill`, shared arrays),
+  composed with one `set`, and a section made one block whose palette has that block already is not written at all
+  (`palette.singleValue()`); one that has another block without a block entity is one `palette.fill`. The hub's
+  cleared site, 830k blocks of air, costs next to nothing where the air is there already.
 - Its listeners are on the instance's event node, never the server's: a world in one instance holds up no other.
   Moves, chunk loads and players leaving are queued to the runtime's thread (a `Consumer`) and the event goes on; only
   clicks and breaks, which the view may cancel, wait for it.

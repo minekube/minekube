@@ -15,6 +15,9 @@ import * as World from "./World.ts";
 // 3. The composed section is compared with the one last committed; only changed sections, and in them the changed
 //    cells, go to the platform, in one call per flush.
 //
+// A platform whose thread must not be held long (`Options.onWork`) has the commit leave that work to `work`, which it
+// calls in slices: a shape a row at a time, then the sections chunk by chunk, each sent once composed.
+//
 // A flush that changed nothing does nothing, and `h.lazy` keeps unchanged subtrees from reaching the host at all. The
 // host also knows, for every block it placed, the innermost element that placed it: `fire` sends a click, a break
 // or a step there to the element, or the nearest one around it, that handles it.
@@ -57,8 +60,14 @@ export interface Options {
    * back. Where it gives nothing (`Block.none`, or no section), a removed shape leaves air.
    */
   readonly base?: ((key: number) => Uint16Array | undefined) | undefined;
-  /** Milliseconds, for `stats`: `performance.now` by default. */
+  /** Milliseconds, for `stats` and `work`: `performance.now` by default. */
   readonly clock?: (() => number) | undefined;
+  /**
+   * Called when a commit leaves its work, rasterizing, composing and applying, to `work`, which the platform then
+   * calls in slices until it returns false: a large commit, as a world's first, never holds the platform's thread
+   * long. Without it, a commit does all of its work at once.
+   */
+  readonly onWork?: (() => void) | undefined;
 }
 
 export interface WorldHost {
@@ -93,10 +102,15 @@ export interface WorldHost {
   readonly move: (player: World.PlayerId, at: World.Vec3 | undefined) => void;
   /** What the last commits cost, for measurements. */
   readonly stats: () => Stats;
+  /**
+   * Does what commits left (`Options.onWork`) for about `millis`, at least a row of a shape or a section, and applies
+   * what it composed; true while more is left. Until then the sections not composed yet show what they showed before.
+   */
+  readonly work: (millis: number) => boolean;
 }
 
 export interface Stats {
-  /** Shapes rasterized and sections composed by the last commit that did any work. */
+  /** Shapes rasterized and sections composed by the last commit, or slice of one (`work`), that did any work. */
   readonly rasterized: number;
   readonly composed: number;
   /** Sections and blocks it sent to the platform. */
@@ -132,7 +146,7 @@ const maskTest = (mask: World.Mask): ((below: number) => boolean) => {
   };
 };
 
-/** Makes a world host; `apply` gets each commit's changed sections, in one call per flush. */
+/** Makes a world host; `apply` gets each commit's changed sections, in one call per flush, or per section in `work`. */
 export const make = (apply: (changes: ReadonlyArray<SectionChange>) => void, options?: Options): WorldHost => {
   let next = 1;
   const node = (fields: Pick<Node, "tag" | "text" | "props">): Node => ({ id: next++, ...fields, attrs: {}, children: [], order: 0 });
@@ -221,7 +235,6 @@ export const make = (apply: (changes: ReadonlyArray<SectionChange>) => void, opt
     runsMounts: false,
     commit: () => {
       if (dirty.size === 0 && recompose.size === 0) return;
-      const started = clock();
       if (reordered) {
         let order = 0;
         const visit = (at: Node) => {
@@ -231,47 +244,102 @@ export const make = (apply: (changes: ReadonlyArray<SectionChange>) => void, opt
         visit(container);
         reordered = false;
       }
-      const sections = new Set<number>();
-      let rasterized = 0;
-      for (const shape of dirty) {
-        const before = shape.raster;
-        if (before !== undefined) {
-          for (const key of before.keys()) {
-            sections.add(key);
-            index.get(key)?.delete(shape);
-          }
-        }
-        if (!connected(shape, container)) {
-          shape.raster = undefined;
-          byId.delete(shape.id);
-          continue;
-        }
-        const raster = Shapes.rasterize(shape.tag ?? "", shape.props, transformOf(shape));
-        rasterized++;
-        shape.raster = raster;
-        byId.set(shape.id, shape);
-        for (const key of raster.keys()) {
-          sections.add(key);
-          let shapes = index.get(key);
-          if (shapes === undefined) index.set(key, (shapes = new Set()));
-          shapes.add(shape);
-        }
-      }
-      for (const shape of recompose) for (const key of shape.raster?.keys() ?? []) sections.add(key);
+      for (const shape of dirty) queued.add(shape);
+      // A shape changed again while it was being rasterized starts over.
+      if (rasterizing !== undefined && dirty.has(rasterizing.shape)) rasterizing = undefined;
+      for (const shape of recompose) requeued.add(shape);
       dirty.clear();
       recompose.clear();
-      const changes: Array<SectionChange> = [];
-      let blocks = 0;
-      for (const key of sections) {
-        const change = compose(key);
-        if (change !== undefined) {
-          changes.push(change);
-          blocks += change.changed.length;
-        }
-      }
-      lastStats = { rasterized, composed: sections.size, sections: changes.length, blocks, millis: clock() - started };
-      if (changes.length > 0) apply(changes);
+      if (options?.onWork === undefined) work(Number.POSITIVE_INFINITY);
+      else options.onWork();
     },
+  };
+
+  /** Shapes to rasterize, shapes whose sections to compose again, and sections to compose, left by commits. */
+  const queued = new Set<Node>();
+  const requeued = new Set<Node>();
+  const pending = new Set<number>();
+  /** The shape being rasterized, and how far. */
+  let rasterizing: { readonly shape: Node; readonly steps: Generator<void, Raster.Raster> } | undefined;
+
+  /**
+   * Works through what commits left for about `millis`: every queued shape is rasterized before any section is
+   * composed, so a section is composed from all of a commit's shapes. At once (`millis` infinite), what was composed
+   * goes to the platform in one call; in slices, each section once composed.
+   */
+  const work = (millis: number): boolean => {
+    const started = clock();
+    const over = () => clock() - started >= millis;
+    let rasterized = 0;
+    /** Puts `raster` in place of what `shape` placed, its sections and those it left to be composed. */
+    const place = (shape: Node, raster: Raster.Raster | undefined) => {
+      for (const key of shape.raster?.keys() ?? []) {
+        pending.add(key);
+        index.get(key)?.delete(shape);
+      }
+      shape.raster = raster;
+      if (raster === undefined) byId.delete(shape.id);
+      else byId.set(shape.id, shape);
+      for (const key of raster?.keys() ?? []) {
+        pending.add(key);
+        let shapes = index.get(key);
+        if (shapes === undefined) index.set(key, (shapes = new Set()));
+        shapes.add(shape);
+      }
+    };
+    // A shape at a time, each a row at a time: a large one is rasterized over several slices, and shows what it
+    // placed before until it is done.
+    while (rasterizing !== undefined || queued.size > 0) {
+      if (rasterizing === undefined) {
+        const [shape] = queued;
+        if (shape === undefined) break;
+        queued.delete(shape);
+        if (!connected(shape, container)) {
+          place(shape, undefined);
+          continue;
+        }
+        rasterizing = { shape, steps: Shapes.rasterizing(shape.tag ?? "", shape.props, transformOf(shape)) };
+      }
+      let step = rasterizing.steps.next();
+      while (step.done !== true && !over()) step = rasterizing.steps.next();
+      if (step.done !== true) {
+        lastStats = { rasterized, composed: 0, sections: 0, blocks: 0, millis: clock() - started };
+        return true;
+      }
+      place(rasterizing.shape, step.value);
+      rasterizing = undefined;
+      rasterized++;
+    }
+    for (const shape of requeued) for (const key of shape.raster?.keys() ?? []) pending.add(key);
+    requeued.clear();
+    let changes: Array<SectionChange> = [];
+    let sections = 0;
+    let blocks = 0;
+    let composed = 0;
+    const applyComposed = () => {
+      if (changes.length > 0) apply(changes);
+      sections += changes.length;
+      changes = [];
+    };
+    // Chunk by chunk, a section's key ordering its chunk's sections together. In slices, each section is applied once
+    // composed, and the slice ends with the section that took it past its time.
+    const sliced = Number.isFinite(millis);
+    for (const key of Array.sort(Array.fromIterable(pending), Order.Number)) {
+      pending.delete(key);
+      composed++;
+      const change = compose(key);
+      if (change !== undefined) {
+        changes.push(change);
+        blocks += change.changed.length;
+      }
+      if (sliced) {
+        applyComposed();
+        if (over()) break;
+      }
+    }
+    applyComposed();
+    if (rasterized + composed > 0) lastStats = { rasterized, composed, sections, blocks, millis: clock() - started };
+    return queued.size > 0 || pending.size > 0;
   };
 
   /** Composes section `key` again; the change when it differs from the last commit. */
@@ -286,7 +354,10 @@ export const make = (apply: (changes: ReadonlyArray<SectionChange>) => void, opt
       const masks = masksOf(shape);
       const { cells, values } = section;
       const id = shape.id;
-      if (masks.length === 0) {
+      if (masks.length === 0 && Raster.isFull(section)) {
+        blocks.set(values);
+        owner.fill(id);
+      } else if (masks.length === 0) {
         for (let at = 0; at < cells.length; at++) {
           const cell = cells[at];
           blocks[cell] = values[at];
@@ -364,6 +435,7 @@ export const make = (apply: (changes: ReadonlyArray<SectionChange>) => void, opt
       else inside.set(player, now);
     },
     stats: () => lastStats,
+    work,
   };
 };
 

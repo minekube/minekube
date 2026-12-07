@@ -25,6 +25,9 @@ export class InvalidShape extends Schema.TaggedError<InvalidShape, { readonly br
 
 type V = World.Vec3;
 
+/** A shape's rasterizing, a row at a time. */
+type Steps = Generator<void, void>;
+
 const bounds = (a: V, b: V): Material.Bounds => ({
   min: [Math.min(a.x, b.x), Math.min(a.y, b.y), Math.min(a.z, b.z)],
   max: [Math.max(a.x, b.x), Math.max(a.y, b.y), Math.max(a.z, b.z)],
@@ -37,10 +40,15 @@ const worldBounds = (writer: Raster.Writer, local: Material.Bounds): Material.Bo
   return bounds({ x: ax, y: ay, z: az }, { x: bx, y: by, z: bz });
 };
 
-const box = (writer: Raster.Writer, props: typeof World.BoxProps.Type) => {
+function* box(writer: Raster.Writer, props: typeof World.BoxProps.Type): Steps {
   const { min, max } = bounds(props.from, props.to);
-  const pick = Material.picker(props.block, worldBounds(writer, { min, max }));
   const fill = props.fill ?? "solid";
+  if (fill === "solid" && !Material.isPalette(props.block)) {
+    const state = Block.turnState(writer.transform.orientation, Block.intern(props.block));
+    yield* writer.fill(Raster.apply(writer.transform, min[0], min[1], min[2]), Raster.apply(writer.transform, max[0], max[1], max[2]), state);
+    return;
+  }
+  const pick = Material.picker(props.block, worldBounds(writer, { min, max }));
   for (let y = min[1]; y <= max[1]; y++) {
     const yEdge = y === min[1] || y === max[1];
     for (let z = min[2]; z <= max[2]; z++) {
@@ -52,21 +60,23 @@ const box = (writer: Raster.Writer, props: typeof World.BoxProps.Type) => {
           writer.paint(x, y, z, pick);
         } else if (fill === "hollow") writer.place(x, y, z, Block.air);
       }
+      yield;
     }
   }
-};
+}
 
-const line = (writer: Raster.Writer, props: typeof World.LineProps.Type) => {
+function* line(writer: Raster.Writer, props: typeof World.LineProps.Type): Steps {
   const { from, to } = props;
   const pick = Material.picker(props.block, worldBounds(writer, bounds(from, to)));
   const steps = Math.max(Math.abs(to.x - from.x), Math.abs(to.y - from.y), Math.abs(to.z - from.z));
   for (let step = 0; step <= steps; step++) {
     const t = steps === 0 ? 0 : step / steps;
     writer.paint(Math.round(from.x + (to.x - from.x) * t), Math.round(from.y + (to.y - from.y) * t), Math.round(from.z + (to.z - from.z) * t), pick);
+    if (step % 64 === 63) yield;
   }
-};
+}
 
-const cylinder = (writer: Raster.Writer, props: typeof World.CylinderProps.Type) => {
+function* cylinder(writer: Raster.Writer, props: typeof World.CylinderProps.Type): Steps {
   const { center, radius, height } = props;
   const axis = props.axis ?? "y";
   const inner = props.thickness === undefined ? -1 : radius - props.thickness;
@@ -85,9 +95,10 @@ const cylinder = (writer: Raster.Writer, props: typeof World.CylinderProps.Type)
         const [x, y, z] = at(a, b, h);
         writer.paint(x, y, z, pick);
       }
+      yield;
     }
   }
-};
+}
 
 /** A curve's cross-section: whether the point `u` across, `v` up from the center lies inside its shell. */
 type Inside = (u: number, v: number) => boolean;
@@ -130,13 +141,14 @@ const samples = [0.125, 0.375, 0.625, 0.875];
  * `vFrom` to `vTo` in blocks, `inside` the shell measured from (`uCenter`, `vCenter`) in continuous coordinates.
  * `put` places the block at cell `u`, `v`: a full block, or with smoothing a stair or slab where only part is inside.
  */
-const curve = (
+function* curve(
   range: { readonly uFrom: number; readonly uTo: number; readonly vFrom: number; readonly vTo: number; readonly uCenter: number; readonly vCenter: number },
   inside: Inside,
   smoothing: boolean,
   put: (u: number, v: number, kind: "full" | "bottom" | "top" | { readonly half: "bottom" | "top"; readonly toward: 1 | -1 }) => void,
-) => {
+): Steps {
   for (let v = range.vFrom; v <= range.vTo; v++) {
+    yield;
     for (let u = range.uFrom; u <= range.uTo; u++) {
       // Quarters: bottom left, bottom right, top left, top right (left is toward -u).
       const quarters = [0, 0, 0, 0];
@@ -173,7 +185,7 @@ const curve = (
       } else if (filled === 1 && total >= 3) put(u, v, bl || br ? "bottom" : "top");
     }
   }
-};
+}
 
 const facings = { x: { 1: "east", [-1]: "west" }, z: { 1: "south", [-1]: "north" } } as const;
 
@@ -195,7 +207,7 @@ const curvePlacer = (writer: Raster.Writer, across: "x" | "z", block: Material.M
   };
 };
 
-const arc = (writer: Raster.Writer, props: typeof World.ArcProps.Type) => {
+function* arc(writer: Raster.Writer, props: typeof World.ArcProps.Type): Steps {
   const { center, radius } = props;
   const rise = props.rise ?? radius;
   const length = Math.max(1, props.length ?? 1);
@@ -211,7 +223,7 @@ const arc = (writer: Raster.Writer, props: typeof World.ArcProps.Type) => {
     : bounds({ x: along0, y: center.y - reach, z: center.z - reach }, { x: along0 + length - 1, y: center.y + reach, z: center.z + reach });
   const place = curvePlacer(writer, across, props.block, props.smoothing, worldBounds(writer, local));
   const uMid = across === "x" ? center.x : center.z;
-  curve(
+  yield* curve(
     { uFrom: uMid - reach, uTo: uMid + reach, vFrom: center.y - reach, vTo: center.y + reach, uCenter, vCenter },
     inside,
     props.smoothing !== undefined,
@@ -224,7 +236,7 @@ const arc = (writer: Raster.Writer, props: typeof World.ArcProps.Type) => {
   );
 };
 
-const vault = (writer: Raster.Writer, props: typeof World.VaultProps.Type) => {
+function* vault(writer: Raster.Writer, props: typeof World.VaultProps.Type): Steps {
   const { min, max } = bounds(props.from, props.to);
   const spanX = max[0] - min[0] + 1, spanZ = max[2] - min[2] + 1;
   const axis = props.axis ?? (spanZ >= spanX ? "z" : "x");
@@ -238,7 +250,7 @@ const vault = (writer: Raster.Writer, props: typeof World.VaultProps.Type) => {
   const place = curvePlacer(writer, across, props.block, props.smoothing, worldBounds(writer, { min, max: [max[0], top, max[2]] }));
   const alongFrom = axis === "z" ? min[2] : min[0];
   const alongTo = axis === "z" ? max[2] : max[0];
-  curve(
+  yield* curve(
     { uFrom, uTo, vFrom: min[1], vTo: top, uCenter: uFrom + half, vCenter: min[1] },
     inside,
     props.smoothing !== undefined,
@@ -251,7 +263,7 @@ const vault = (writer: Raster.Writer, props: typeof World.VaultProps.Type) => {
   );
 };
 
-const structure = (writer: Raster.Writer, props: typeof World.StructureProps.Type) => {
+function* structure(writer: Raster.Writer, props: typeof World.StructureProps.Type): Steps {
   const { at, structure: data } = props;
   const { x: sx, y: sy, z: sz } = data.size;
   const states = Array.map(data.palette, (state) => Block.internKey(state));
@@ -265,20 +277,32 @@ const structure = (writer: Raster.Writer, props: typeof World.StructureProps.Typ
         if (state === Block.air && !air) continue;
         writer.place(at.x + x, at.y + y, at.z + z, state);
       }
+      yield;
     }
   }
-};
+}
 
-/** The blocks the shape `tag` with `props` places, moved and turned by `transform`. */
-export const rasterize = (tag: string, props: Readonly<Record<string, unknown>>, transform: Raster.Transform): Raster.Raster => {
+/**
+ * The blocks the shape `tag` with `props` places, moved and turned by `transform`, worked out a row or a section at
+ * a time: each step is short, so a host can stop between them and go on later (`Host.Options.onWork`).
+ */
+export function* rasterizing(tag: string, props: Readonly<Record<string, unknown>>, transform: Raster.Transform): Generator<void, Raster.Raster> {
   const writer = new Raster.Writer(transform);
   if (tag === "block" && isBlock(props)) writer.paint(props.position.x, props.position.y, props.position.z, Material.picker(props.block, worldBounds(writer, bounds(props.position, props.position))));
-  else if (tag === "box" && isBox(props)) box(writer, props);
-  else if (tag === "line" && isLine(props)) line(writer, props);
-  else if (tag === "cylinder" && isCylinder(props)) cylinder(writer, props);
-  else if (tag === "arc" && isArc(props)) arc(writer, props);
-  else if (tag === "vault" && isVault(props)) vault(writer, props);
-  else if (tag === "structure" && isStructure(props)) structure(writer, props);
+  else if (tag === "box" && isBox(props)) yield* box(writer, props);
+  else if (tag === "line" && isLine(props)) yield* line(writer, props);
+  else if (tag === "cylinder" && isCylinder(props)) yield* cylinder(writer, props);
+  else if (tag === "arc" && isArc(props)) yield* arc(writer, props);
+  else if (tag === "vault" && isVault(props)) yield* vault(writer, props);
+  else if (tag === "structure" && isStructure(props)) yield* structure(writer, props);
   else throw InvalidShape.make({ tag, props: Record.keys(props) });
-  return writer.finish();
+  return yield* writer.finish();
+}
+
+/** The blocks the shape `tag` with `props` places, moved and turned by `transform`, at once. */
+export const rasterize = (tag: string, props: Readonly<Record<string, unknown>>, transform: Raster.Transform): Raster.Raster => {
+  const steps = rasterizing(tag, props, transform);
+  let step = steps.next();
+  while (step.done !== true) step = steps.next();
+  return step.value;
 };

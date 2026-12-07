@@ -1,6 +1,7 @@
 // The world renderer from a player's side: a real Minecraft client joins a world view on the Minestom dev server,
 // sees its blocks, and clicks the gold block. The click must reach the view as Clicked, and the lamp the view changes
-// in answer must change in the client's world: a live patch of loaded chunks.
+// in answer must change in the client's world: a live patch of loaded chunks. Another client logs in as a large world
+// starts to render, and must be let in and spawn between the render's slices, before its last block.
 //
 // It needs the Minestom dev server, offline so a bot may join (`mk server --platform minestom`). Then
 // `bun test ./apps/hub/test/world.e2e.ts` (part of `bun run test:e2e:minestom`). The client runs in a Minekube daemon started for the test.
@@ -103,6 +104,24 @@ const installed = (server: string, id: string, bundle: string, path: Path.Path, 
         Array.flatMap(String.split(text, "\n"), (line) => Option.toArray(Option.flatMap(decodeEntry(line), (entry) => Option.fromUndefinedOr(entry.message))))),
     };
   });
+
+test("a player who logs in as a large world starts to render is let in, and spawns while its blocks still come", () =>
+  Effect.runPromise(Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const server = yield* defaultMinestom;
+    const { port } = (yield* devAddresses).server;
+    const bundle = yield* buildBundle(path.join(import.meta.dir, ".."), "test/world/minestom/join.ts", preludes.minestom);
+    const { messages } = yield* installed(server, "world-join", bundle, path, fs);
+    const api = yield* HttpApiClient.make(Api);
+    const joiner = "JoinBot";
+    yield* api.clients.remove({ params: { name: joiner } }).pipe(Effect.ignore);
+    yield* api.clients.create({ payload: { name: joiner, server: `localhost:${port}` } });
+    yield* Effect.addFinalizer(() => api.clients.remove({ params: { name: joiner } }).pipe(Effect.ignore));
+    // The render starts with the login; the player is set up between its slices and spawns before its last.
+    const spawned = yield* until("the player's spawn", Effect.map(messages, (all) => Option.getOrUndefined(Array.findFirst(all, (message) => message._tag === "Spawned"))), 600);
+    expect({ ok: spawned.ok, saw: spawned.saw }).toEqual({ ok: true, saw: expect.any(globalThis.String) });
+  }).pipe(Effect.scoped, Effect.provide(daemon.pipe(Layer.provideMerge(BunServices.layer))))), 900_000);
 
 const checks = [
   "block entity",

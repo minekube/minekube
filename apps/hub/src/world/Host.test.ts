@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Array, Effect, Schema, String } from "effect";
+import { Array, Effect, Order, Schema, String } from "effect";
 import { Component, Renderer, UiSchema } from "effect/ui";
 import * as Block from "./Block.ts";
 import * as Host from "./Host.ts";
@@ -183,6 +183,46 @@ describe("World host", () => {
     expect(world.elementAt(0, -4000, 0)).toBeUndefined();
   });
 
+  test("a commit left to work is done a shape or a section at a time, and ends where a commit done at once ends", () => {
+    const boxes: ReadonlyArray<readonly [World.Vec3, World.Vec3, string]> = [
+      [{ x: 0, y: 60, z: 0 }, { x: 40, y: 62, z: 40 }, "minecraft:stone"],
+      [{ x: 4, y: 61, z: 4 }, { x: 20, y: 70, z: 8 }, "minecraft:oak_planks"],
+      [{ x: 30, y: 62, z: 30 }, { x: 33, y: 64, z: 33 }, "minecraft:glass"],
+    ];
+    const draw = (world: Host.WorldHost) =>
+      Array.map(boxes, ([from, to, block]) => {
+        const node = world.host.createElement("box", { from, to, block });
+        world.host.insertBefore(world.container, node, undefined);
+        return node;
+      });
+    const whole = Host.make(() => {});
+    const [, planks] = draw(whole);
+    whole.host.commit?.();
+    if (planks !== undefined) whole.host.setProp(planks, "block", "minecraft:spruce_planks");
+    whole.host.commit?.();
+
+    let time = 0;
+    let asked = 0;
+    const applied: Array<number> = [];
+    const sliced = Host.make((changes) => applied.push(changes.length), { clock: () => time++, onWork: () => asked++ });
+    const [, slicedPlanks] = draw(sliced);
+    sliced.host.commit?.();
+    expect(asked).toBe(1);
+    expect(applied).toEqual([]);
+    expect(at(sliced, 0, 60, 0)).toBe("minecraft:air");
+    // A slice of one step, then a commit in the middle of the work: its change is part of what follows.
+    expect(sliced.work(1)).toBe(true);
+    if (slicedPlanks !== undefined) sliced.host.setProp(slicedPlanks, "block", "minecraft:spruce_planks");
+    sliced.host.commit?.();
+    let slices = 1;
+    while (sliced.work(1)) slices++;
+    expect(slices).toBeGreaterThan(5);
+    expect(applied.length).toBeGreaterThan(1);
+    expect(Array.sort(sliced.sections(), Order.Number)).toEqual(Array.sort(whole.sections(), Order.Number));
+    for (const key of whole.sections()) expect(sliced.section(key)).toEqual(whole.section(key));
+    expect(at(sliced, 10, 65, 6)).toBe("minecraft:spruce_planks");
+  });
+
   test("sends a click on a block to the shape that shows it", () =>
     run((root, world) =>
       Effect.gen(function* () {
@@ -217,6 +257,17 @@ describe("Rasterizing", () => {
     expect(Array.filter(Array.fromIterable(hollow.values()), (state) => state === "minecraft:stone").length).toBe(125 - 27);
     expect(blocks("box", { from, to, block: "minecraft:stone", fill: "walls" }).size).toBe(5 * 16);
     expect(blocks("box", { from, to, block: "minecraft:stone", fill: "edges" }).size).toBe(12 * 3 + 8);
+  });
+
+  test("a solid box of one block places what its blocks one by one place, whole sections as one", () => {
+    const log = Block.of("minecraft:oak_log", { axis: "x" });
+    const transform = { orientation: Block.orientation(1, true), x: -7, y: 3, z: 21 };
+    const from = { x: -20, y: -5, z: 3 }, to = { x: 17, y: 40, z: 30 };
+    const one = Array.flatMap(Array.range(from.x, to.x), (x) =>
+      Array.flatMap(Array.range(from.y, to.y), (y) => Array.map(Array.range(from.z, to.z), (z) => blocks("block", { position: { x, y, z }, block: log }, transform))));
+    const expected = new Map(Array.flatMap(one, (placed) => Array.fromIterable(placed)));
+    expect(blocks("box", { from, to, block: log }, transform)).toEqual(expected);
+    expect(Array.filter(Array.fromIterable(Shapes.rasterize("box", { from, to, block: log }, transform).values()), Raster.isFull).length).toBeGreaterThan(0);
   });
 
   test("a vault is a smooth half circle: stairs facing out where it steps, slabs on top", () => {

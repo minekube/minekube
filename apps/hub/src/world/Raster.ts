@@ -44,6 +44,19 @@ export type Raster = ReadonlyMap<number, SectionRaster>;
 
 export const empty: Raster = new Map();
 
+/** Every cell of a section, in order: the cells of a section a shape fills, shared by all of them. */
+const everyCell = Uint16Array.from({ length: cells }, (_, cell) => cell);
+const uniform = new Map<number, Uint16Array>();
+/** A section a shape fills with one state, shared by all that do: nothing may write to it. */
+const filled = (state: number): SectionRaster => {
+  let values = uniform.get(state);
+  if (values === undefined) uniform.set(state, (values = new Uint16Array(cells).fill(state)));
+  return { cells: everyCell, values };
+};
+
+/** Whether `section` places a block in every cell. */
+export const isFull = (section: SectionRaster): boolean => section.cells.length === cells;
+
 /** How many blocks `raster` places. */
 export const size = (raster: Raster): number => {
   let total = 0;
@@ -82,6 +95,8 @@ export const apply = (transform: Transform, x: number, y: number, z: number): re
  */
 export class Writer {
   private readonly dense = new Map<number, Uint16Array>();
+  /** Sections filled whole with one state, kept as that state until a write needs their cells. */
+  private readonly full = new Map<number, number>();
   private lastKey = -1;
   private last: Uint16Array | undefined;
   private readonly orientation: Block.Orientation;
@@ -121,19 +136,59 @@ export class Writer {
     // Beyond the y range nothing is placed: a box reaching past it stops there.
     if (state === Block.none || y < minY || y > maxY) return;
     const key = sectionKey(x >> 4, y >> 4, z >> 4);
-    let section = this.lastKey === key ? this.last : this.dense.get(key);
-    if (section === undefined) {
-      section = new Uint16Array(cells);
-      this.dense.set(key, section);
-    }
+    const section = this.lastKey === key && this.last !== undefined ? this.last : this.cellsOf(key);
     this.lastKey = key;
     this.last = section;
     section[((y & 15) << 8) | ((z & 15) << 4) | (x & 15)] = state;
   }
 
-  /** The raster written so far, sparse. */
-  finish(): Raster {
+  /** The cells of section `key`, to write to. */
+  private cellsOf(key: number): Uint16Array {
+    let section = this.dense.get(key);
+    if (section === undefined) {
+      const state = this.full.get(key);
+      section = state === undefined ? new Uint16Array(cells) : new Uint16Array(cells).fill(state);
+      this.full.delete(key);
+      this.dense.set(key, section);
+    }
+    return section;
+  }
+
+  /**
+   * Places `state`, already in the world's orientation, in every block from the world position `from` to `to`, both
+   * included: a section it covers whole is kept as that one state, and the rest is filled a row at a time.
+   */
+  *fill(from: readonly [number, number, number], to: readonly [number, number, number], state: number): Generator<void, void> {
+    if (state === Block.none) return;
+    const [x0, z0] = [Math.min(from[0], to[0]), Math.min(from[2], to[2])];
+    const [x1, z1] = [Math.max(from[0], to[0]), Math.max(from[2], to[2])];
+    const y0 = Math.max(minY, Math.min(from[1], to[1])), y1 = Math.min(maxY, Math.max(from[1], to[1]));
+    this.lastKey = -1;
+    this.last = undefined;
+    for (let sy = y0 >> 4; sy <= y1 >> 4; sy++) {
+      const ya = Math.max(y0, sy * 16) & 15, yb = Math.min(y1, sy * 16 + 15) & 15;
+      for (let sz = z0 >> 4; sz <= z1 >> 4; sz++) {
+        const za = Math.max(z0, sz * 16) & 15, zb = Math.min(z1, sz * 16 + 15) & 15;
+        for (let sx = x0 >> 4; sx <= x1 >> 4; sx++) {
+          const xa = Math.max(x0, sx * 16) & 15, xb = Math.min(x1, sx * 16 + 15) & 15;
+          const key = sectionKey(sx, sy, sz);
+          if (ya === 0 && yb === 15 && za === 0 && zb === 15 && xa === 0 && xb === 15) {
+            this.dense.delete(key);
+            this.full.set(key, state);
+            continue;
+          }
+          const section = this.cellsOf(key);
+          for (let y = ya; y <= yb; y++) for (let z = za; z <= zb; z++) section.fill(state, (y << 8) | (z << 4) | xa, ((y << 8) | (z << 4) | xb) + 1);
+          yield;
+        }
+      }
+    }
+  }
+
+  /** The raster written so far, sparse, a section at a time. */
+  *finish(): Generator<void, Raster> {
     const out = new Map<number, SectionRaster>();
+    for (const [key, state] of this.full) out.set(key, filled(state));
     for (const [key, dense] of this.dense) {
       let count = 0;
       for (let cell = 0; cell < cells; cell++) if (dense[cell] !== 0) count++;
@@ -149,6 +204,7 @@ export class Writer {
         at++;
       }
       out.set(key, { cells: cellsOut, values });
+      yield;
     }
     return out;
   }
