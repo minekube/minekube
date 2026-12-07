@@ -937,14 +937,15 @@ Run a command on the running dev server, as its console does, over RCON, and pri
 ## `mk client`
 
 ```sh
-mk client [flags]
+mk client <command> [flags]
 ```
 
-Run a Minecraft client with Fabric and the Minekube client runtime in the daemon (mk daemon). It joins the dev server as an offline player, an operator there, and its log and recordings stream here. Stopping the command stops the client.
+Run a Minecraft client with Fabric and the Minekube client runtime in the daemon (mk daemon). It joins the dev server as an offline player, or with --account as a Microsoft account Prism Launcher has signed in, an operator there, and its log and recordings stream here. Stopping the command stops the client.
 
 | Flag | Does |
 | --- | --- |
-| `--name <string>` | Offline player name; also the client's directory in clients in the Minekube home. Default: `Bot`. |
+| `--name <string>` | The client's name: its directory in clients in the Minekube home, and without --account the offline player's name. Default: `Bot, or the account's name with --account`. |
+| `--account <name or uuid>` | Play as this Microsoft account Prism Launcher has signed in (mk client accounts lists them), so the client joins online-mode servers. Its token is read from Prism Launcher's accounts.json, never changed, and goes only to the client, on its standard input. |
 | `--server <host:port>` | The server to join on start. Default: `localhost:25569, the dev server, moved by MINEKUBE_DEV_SLOT`. |
 | `--show-window` | Show the client's window. Hidden by default; the client plays the same. |
 | `--minecraft <string>` | Run this Minecraft version as Mojang ships it instead: no Fabric, no client runtime, no bundles, its window shown. |
@@ -956,7 +957,22 @@ mk client
 
 # Another one you can watch
 mk client --name Alice --show-window
+
+# Your own account, from Prism Launcher, on an online-mode server
+mk client --account Notch --server play.example.com:25565
 ```
+
+### `mk client accounts`
+
+```sh
+mk client accounts [flags]
+```
+
+Lists the Minecraft accounts Prism Launcher has signed in, from its accounts.json (PRISMLAUNCHER_DATA_DIR, else its data folder), and whether mk client --account can play as each: a Microsoft account with a token valid for at least 5 more minutes. Tokens are never shown.
+
+| Flag | Does |
+| --- | --- |
+| `--json` | Print it as JSON, as the API answers it. |
 
 ## `mk daemon`
 

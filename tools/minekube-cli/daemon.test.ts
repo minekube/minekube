@@ -1,10 +1,14 @@
 import { BunHttpServer, BunServices } from "@effect/platform-bun";
 import { describe, expect, test } from "bun:test";
-import { Array, Deferred, Effect, FileSystem, Layer, Schedule, Stream } from "effect";
+import { Array, Deferred, Effect, FileSystem, Layer, Option, Order, Record, Schedule, Stream } from "effect";
 import { HttpRouter } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import { Api } from "./api.ts";
+import type { LaunchOptions } from "./client.ts";
 import { Launcher, routes } from "./daemon.ts";
+
+/** What the fake launcher was asked to start, in order. */
+const launched: LaunchOptions[] = [];
 
 const hello = `{"_tag":"Hello","version":2,"host":"native"}`;
 
@@ -19,8 +23,10 @@ const run = <A, E>(f: (api: HttpApiClient.ForApi<typeof Api>, exit: Deferred.Def
     const exit = yield* Deferred.make<number>();
     const launcher = Layer.succeed(Launcher, Launcher.of({
       directory: (name) => Effect.succeed(`${root}/${name}`),
-      launch: ({ name }) =>
+      launch: (options) =>
         Effect.gen(function* () {
+          const { name } = options;
+          launched.push(options);
           yield* fs.makeDirectory(`${root}/${name}/logs`, { recursive: true });
           yield* fs.writeFileString(`${root}/${name}/logs/latest.log`, "[client] started\n");
           yield* fs.makeDirectory(`${root}/${name}/minekube/recordings/bot`, { recursive: true });
@@ -53,6 +59,20 @@ describe("Minekube daemon", () => {
         expect(remaining).toEqual([]);
         const gone = yield* api.clients.get({ params: { name: "Tester" } }).pipe(Effect.flip);
         expect(gone._tag).toBe("ClientNotFound");
+      })
+    ));
+
+  test("starts a client as the Prism Launcher account the request names, which it reads itself and never answers with", () =>
+    run((api) =>
+      Effect.gen(function* () {
+        const created = yield* api.clients.create({ payload: { name: "Notch", server: "play.example.com:25565", account: "069a79f444e94726a5befca90e38aaf5" } });
+        expect(Array.sort(Record.keys(created), Order.String)).toEqual(["directory", "exitCode", "message", "name", "server", "state"]);
+        yield* api.clients.list().pipe(
+          Effect.repeat({ until: (clients) => clients[0]?.state === "running", schedule: Schedule.spaced("10 millis"), times: 500 }),
+        );
+        const options = Array.findLast(launched, (launch) => launch.name === "Notch");
+        expect(Option.map(options, (launch) => [launch.server, launch.account])).toEqual(Option.some(["play.example.com:25565", "069a79f444e94726a5befca90e38aaf5"]));
+        yield* api.clients.remove({ params: { name: "Notch" } });
       })
     ));
 

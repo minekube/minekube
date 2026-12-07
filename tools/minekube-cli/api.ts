@@ -41,6 +41,11 @@ export const CreateClient = Schema.Struct({
   minecraft: Schema.optional(Schema.String),
   /** Bundles to run, by id, replacing the ones the client had. Omitted, it keeps them. */
   bundles: Schema.optional(Schema.Record(BundleId, Schema.String)),
+  /**
+   * A Microsoft account Prism Launcher has signed in on the daemon's machine, by its name or UUID, to play as instead
+   * of an offline player. The daemon reads its token there and gives it to the client alone; it never crosses this API.
+   */
+  account: Schema.optional(Schema.String),
 });
 export type CreateClient = typeof CreateClient.Type;
 

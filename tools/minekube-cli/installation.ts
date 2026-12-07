@@ -348,6 +348,8 @@ export const runtimes = {
   "velocity-runtime": { project: "velocity-runtime", jar: "minekube-velocity-runtime.jar", task: "jar" },
   "minestom-runtime": { project: "minestom-runtime", jar: "minekube-minestom-runtime.jar", task: "jar" },
   "fabric-runtime": { project: "fabric-runtime", jar: "minekube-fabric-runtime.jar", task: "build" },
+  // What a client playing as an account starts with: its token on standard input, not its command line.
+  "client-launch": { project: "fabric-runtime", jar: "minekube-client-launch.jar", task: "launchJar" },
   typegen: { project: "paper-runtime", jar: "minekube-typegen.jar", task: "typegenJar" },
 } as const;
 export type Runtime = keyof typeof runtimes;

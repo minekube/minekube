@@ -108,6 +108,7 @@ const clientsLayer = Layer.effect(Clients, Effect.gen(function* () {
       showWindow: request.showWindow ?? false,
       ...(request.minecraft === undefined ? {} : { minecraft: request.minecraft }),
       ...(request.bundles === undefined ? {} : { bundles: request.bundles }),
+      ...(request.account === undefined ? {} : { account: request.account }),
     })).pipe(
       Effect.tap(() => SubscriptionRef.set(state, { state: "running", exitCode: null, message: null })),
       Effect.flatMap((process) => process.exitCode),

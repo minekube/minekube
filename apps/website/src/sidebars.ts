@@ -294,6 +294,7 @@ const deployments = [
 const clients = [
   {label: 'Overview', link: '/clients/'},
   {label: 'Test with bot clients', link: '/clients/bots'},
+  {label: 'Play as your own account', link: '/clients/your-account'},
   {label: 'Live view', link: '/clients/live-view', badge: preview},
   {label: 'Watch and share a world', link: '/clients/watch-and-share', badge: preview},
 ]

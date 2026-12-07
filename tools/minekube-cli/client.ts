@@ -1,5 +1,6 @@
+import { homedir } from "node:os";
 import { localJoin, localUrl } from "./addresses.ts";
-import { Array, Console, Effect, FileSystem, Option, Path, Record, Schedule, Schema, Stream, String } from "effect";
+import { Array, Clock, Console, Effect, FileSystem, Option, Path, Record, Redacted, Schedule, Schema, Stream, String } from "effect";
 import { Command, Flag } from "effect/cli";
 import { Digest } from "effect/crypto";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
@@ -13,6 +14,10 @@ import { rcon } from "./rcon.ts";
 import { rconOf, readProperties } from "./server.ts";
 import { home, javaExecutable, runtimeJar, slotDefault, versions } from "./installation.ts";
 import { shownDefault } from "./help.ts";
+import { localTime } from "./minekube-api.ts";
+import { jsonFlag, printJson } from "./output.ts";
+import { chosenAccount, type PrismAccount, prismAccounts, problemOf, type Session, sessionOf, validFor } from "./prism.ts";
+import { tilde } from "./scaffold.ts";
 
 /**
  * Provisions and runs a Minecraft client with Fabric and the Minekube client runtime, for testing
@@ -143,6 +148,10 @@ const json = <S extends Schema.Top>(schema: S, url: string) =>
 
 export interface ClientOptions {
   readonly name: string;
+  /** The Minecraft profile it plays as, with its token passed apart (`launchClient`); without one, the offline player `name`. */
+  readonly profile?: { readonly name: string; readonly uuid: string };
+  /** Jars on the class path besides Minecraft's and Fabric's. */
+  readonly classpath?: ReadonlyArray<string>;
   readonly minecraft: string;
   /** The Fabric Loader to run the client with; without one it is vanilla Minecraft. */
   readonly fabricLoader?: string;
@@ -150,7 +159,7 @@ export interface ClientOptions {
   readonly mods: ReadonlyArray<string>;
 }
 
-/** Everything needed to start the client: the Java arguments and its game directory. */
+/** Everything needed to start the client: its game directory, and the JVM's arguments, main class and Minecraft's arguments. */
 export const prepareClient = Effect.fn("prepareClient")(function* (options: ClientOptions) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -195,12 +204,13 @@ export const prepareClient = Effect.fn("prepareClient")(function* (options: Clie
   for (const mod of options.mods) yield* fs.copyFile(mod, path.join(gameDir, "mods", path.basename(mod)));
 
   const values: Values = {
-    auth_player_name: options.name,
-    auth_uuid: offlineUuid(options.name),
-    auth_access_token: "0",
+    auth_player_name: options.profile?.name ?? options.name,
+    auth_uuid: options.profile?.uuid ?? offlineUuid(options.name),
+    // An account's token never goes on the command line: `launchClient` passes it on standard input.
+    auth_access_token: options.profile === undefined ? "0" : "",
     auth_xuid: "0",
-    // An offline session; versions before 25w31a ask for its type.
-    user_type: "legacy",
+    // An account's session, or an offline one; versions before 25w31a ask for its type.
+    user_type: options.profile === undefined ? "legacy" : "msa",
     clientid: "0",
     version_name: version.id,
     version_type: version.type,
@@ -210,20 +220,49 @@ export const prepareClient = Effect.fn("prepareClient")(function* (options: Clie
     natives_directory: path.join(gameDir, "natives"),
     launcher_name: "minekube",
     launcher_version: "0.1.0",
-    classpath: Array.join([...jars, clientJar], process.platform === "win32" ? ";" : ":"),
+    classpath: Array.join([...jars, clientJar, ...(options.classpath ?? [])], process.platform === "win32" ? ";" : ":"),
     quickPlayPath: path.join(gameDir, "quickplay.json"),
     quickPlayMultiplayer: options.server,
   };
   return {
     gameDir,
-    args: [
-      ...expand(version.arguments.jvm, values),
-      ...fabric.arguments.jvm,
-      fabric.mainClass,
-      ...expand(version.arguments.game, values),
-      ...fabric.arguments.game,
-    ],
+    jvm: [...expand(version.arguments.jvm, values), ...fabric.arguments.jvm],
+    mainClass: fabric.mainClass,
+    game: [...expand(version.arguments.game, values), ...fabric.arguments.game],
   };
+});
+
+/** Minecraft's arguments without `--accessToken` and its value, which go apart. */
+export const withoutToken = (args: ReadonlyArray<string>) =>
+  Array.filter(args, (arg, index) => arg !== "--accessToken" && args[index - 1] !== "--accessToken");
+
+/** The class a client playing as an account starts with, from `minekube-client-launch.jar`: it reads the token from standard input. */
+export const launchClass = "com.minekube.client.launch.Launch";
+
+/**
+ * The client's process: Java's arguments, and what goes on its standard input. An account's token goes there, where
+ * only the client reads it, through `launchClass`: a command line is every user's of the machine to read.
+ */
+export const clientProcess = ({ jvm, mainClass, game, session }: {
+  readonly jvm: ReadonlyArray<string>;
+  readonly mainClass: string;
+  readonly game: ReadonlyArray<string>;
+  readonly session: Option.Option<Session>;
+}) =>
+  Option.match(session, {
+    onNone: () => ({ args: ["-Xmx2G", ...jvm, mainClass, ...game], input: Option.none<Redacted.Redacted<string>>() }),
+    onSome: ({ token }) => ({
+      args: ["-Xmx2G", ...jvm, launchClass, mainClass, ...withoutToken(game)],
+      input: Option.some(Redacted.make(`--accessToken\n${Redacted.value(token)}\n`)),
+    }),
+  });
+
+/** What a client plays as with the Prism Launcher account `account` (its name or UUID), or why it cannot. */
+export const accountSession = Effect.fn("accountSession")(function* (account: string) {
+  const { accounts } = yield* prismAccounts;
+  const chosen = yield* chosenAccount({ accounts, given: account });
+  const now = yield* Clock.currentTimeMillis;
+  return yield* sessionOf({ account: chosen, now, shownTime: localTime });
 });
 
 /** A client's game directory: `clients/<name>` in the Minekube home (`clients-<slot>` past slot 0), with its logs, recordings and bundles. */
@@ -236,8 +275,13 @@ export const clientDirectory = Effect.fn("clientDirectory")(function* (name: str
 });
 
 export interface LaunchOptions {
-  /** Offline player name; also the client's directory in `clients` in the Minekube home. */
+  /** The client's directory in `clients` in the Minekube home, and the offline player's name. */
   readonly name: string;
+  /**
+   * A Prism Launcher account to play as instead, by its name or UUID: read where the client starts, its token passed
+   * to the client's process on standard input, never on its command line.
+   */
+  readonly account?: string;
   /** Server to join on start, `host:port`. */
   readonly server: string;
   readonly showWindow?: boolean;
@@ -265,9 +309,15 @@ export const launchClient = Effect.fn("launchClient")(function* (options: Launch
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const pinned = yield* versions;
   const minecraft = options.minecraft ?? pinned.minecraft;
+  const session = options.account === undefined ? Option.none() : yield* Effect.asSome(accountSession(options.account));
+  const account = Option.match(session, {
+    onNone: () => ({}),
+    onSome: ({ name, uuid }) => ({ profile: { name, uuid } }),
+  });
+  const classpath = Option.isSome(session) ? yield* Effect.map(runtimeJar("client-launch"), Array.of) : [];
   const client = yield* prepareClient(options.minecraft === undefined
-    ? { name: options.name, server: options.server, minecraft, fabricLoader: pinned.fabricLoader, mods: [yield* runtimeJar("fabric-runtime")] }
-    : { name: options.name, server: options.server, minecraft, mods: [] });
+    ? { name: options.name, ...account, classpath, server: options.server, minecraft, fabricLoader: pinned.fabricLoader, mods: [yield* runtimeJar("fabric-runtime")] }
+    : { name: options.name, ...account, classpath, server: options.server, minecraft, mods: [] });
   const java = yield* javaExecutable(Option.fromUndefinedOr(options.java));
   const bundles = path.join(client.gameDir, "minekube/bundles");
   if (options.bundles !== undefined) {
@@ -278,9 +328,15 @@ export const launchClient = Effect.fn("launchClient")(function* (options: Launch
   // The log a caller reads is this run's: the client would archive the previous one only a few seconds into its start.
   const log = path.join(client.gameDir, "logs/latest.log");
   yield* fs.remove(log, { force: true });
-  yield* Console.log(`Starting ${options.name} (Minecraft ${minecraft}), joining ${options.server}.${options.minecraft === undefined ? ` Bundles: ${bundles}` : ""}`);
-  const handle = yield* spawner.spawn(ChildProcess.make(java, ["-Xmx2G", ...client.args], {
-    cwd: client.gameDir, stdin: "ignore", stdout: "inherit", stderr: "inherit",
+  const playing = Option.match(session, {
+    onNone: () => "",
+    onSome: ({ name }) => (name === options.name ? "Prism Launcher's account, " : `as ${name}, Prism Launcher's account, `),
+  });
+  yield* Console.log(`Starting ${options.name} (${playing}Minecraft ${minecraft}), joining ${options.server}.${options.minecraft === undefined ? ` Bundles: ${bundles}` : ""}`);
+  const { args, input } = clientProcess({ ...client, session });
+  const stdin = Option.match(input, { onNone: () => "ignore" as const, onSome: (text) => Stream.make(new TextEncoder().encode(Redacted.value(text))) });
+  const handle = yield* spawner.spawn(ChildProcess.make(java, args, {
+    cwd: client.gameDir, stdin, stdout: "inherit", stderr: "inherit",
     // Hidden: no window, no Dock icon, never the active app, and the mouse left alone (`HiddenMouseMixin`).
     env: options.showWindow === true ? {} : { MINEKUBE_HIDE_WINDOW: "1", SDL_MAC_BACKGROUND_APP: "1" }, extendEnv: true,
   }));
@@ -329,8 +385,71 @@ const opOnDevServer = Effect.fn("opOnDevServer")(function* (name: string, server
   yield* Console.log(`[mk] ${reply}`);
 });
 
+/** A Prism Launcher account as `mk client accounts` lists it: never its token. */
+const ListedAccount = Schema.Struct({
+  name: Schema.String,
+  uuid: Schema.String,
+  kind: Schema.Literals(["microsoft", "offline"]),
+  active: Schema.Boolean,
+  /** When its token expires, in milliseconds since 1970; null without one. */
+  tokenExpires: Schema.NullOr(Schema.Finite),
+  /** Why `mk client --account` cannot play as it now; null when it can. */
+  unusable: Schema.NullOr(Schema.String),
+});
+const ListedAccounts = Schema.Struct({ file: Schema.String, accounts: Schema.Array(ListedAccount) });
+
+const listed = (account: PrismAccount, now: number) => {
+  const problem = problemOf({ account, now, shownTime: localTime });
+  return {
+    row: {
+      name: account.name,
+      uuid: account.uuid,
+      kind: account.kind,
+      active: account.active,
+      tokenExpires: Option.getOrNull(Option.flatMap(account.token, () => account.expires)),
+      unusable: Option.getOrNull(Option.map(problem, ({ message }) => message)),
+    },
+    state: Option.match(problem, {
+      onNone: () => `plays online, its token valid until ${localTime(Option.getOrElse(account.expires, () => now))}`,
+      onSome: ({ brief }) => brief,
+    }),
+  };
+};
+
+const accountsCommand = Command.make("accounts", { json: jsonFlag }, ({ json }) =>
+  Effect.gen(function* () {
+    const { file, accounts } = yield* prismAccounts;
+    const now = yield* Clock.currentTimeMillis;
+    const rows = Array.map(accounts, (account) => listed(account, now));
+    if (json) return yield* printJson(ListedAccounts)({ file, accounts: Array.map(rows, ({ row }) => row) });
+    const from = tilde({ file, home: homedir() });
+    if (rows.length === 0) return yield* Console.log(`Prism Launcher has no accounts (${from}): sign in with it first.`);
+    const width = Math.max(...Array.map(rows, ({ row }) => row.name.length));
+    for (const { row, state } of rows) yield* Console.log(`${String.padEnd(row.name, width)}  ${row.uuid}  ${state}${row.active ? " (Prism's default)" : ""}`);
+    yield* Console.log(`From ${from}, read only. mk client --account <name> plays as one.`);
+  })).pipe(
+  Command.withShortDescription("List the accounts Prism Launcher has signed in"),
+  Command.withDescription(
+    "Lists the Minecraft accounts Prism Launcher has signed in, from its accounts.json (PRISMLAUNCHER_DATA_DIR, else its data folder), " +
+      `and whether mk client --account can play as each: a Microsoft account with a token valid for at least ${validFor / 60_000} more minutes. ` +
+      "Tokens are never shown.",
+  ),
+);
+
 export const clientCommand = Command.make("client", {
-  name: Flag.String("name").pipe(Flag.withDefault("Bot"), Flag.withDescription("Offline player name; also the client's directory in clients in the Minekube home.")),
+  name: Flag.String("name").pipe(
+    Flag.optional,
+    shownDefault("Bot, or the account's name with --account"),
+    Flag.withDescription("The client's name: its directory in clients in the Minekube home, and without --account the offline player's name."),
+  ),
+  account: Flag.String("account").pipe(
+    Flag.optional,
+    Flag.withMetavar("name or uuid"),
+    Flag.withDescription(
+      "Play as this Microsoft account Prism Launcher has signed in (mk client accounts lists them), so the client joins online-mode servers. " +
+        "Its token is read from Prism Launcher's accounts.json, never changed, and goes only to the client, on its standard input.",
+    ),
+  ),
   server: Flag.String("server").pipe(
     Flag.withDefault(slotDefault(({ server }) => localJoin(server.port))),
     Flag.withMetavar("host:port"),
@@ -340,15 +459,27 @@ export const clientCommand = Command.make("client", {
   showWindow: Flag.Boolean("show-window").pipe(Flag.withDefault(false), Flag.withDescription("Show the client's window. Hidden by default; the client plays the same.")),
   minecraft: Flag.String("minecraft").pipe(Flag.optional, Flag.withDescription("Run this Minecraft version as Mojang ships it instead: no Fabric, no client runtime, no bundles, its window shown.")),
   daemon: daemonFlag,
-}, ({ name, server, showWindow, minecraft, daemon }) =>
+}, ({ name: given, account, server, showWindow, minecraft, daemon }) =>
   Effect.gen(function* () {
+    // Checked here too, for an answer before the daemon prepares anything; the daemon reads the token itself.
+    const session = Option.isSome(account) ? yield* Effect.asSome(accountSession(account.value)) : Option.none();
+    const player = Option.match(session, { onNone: () => Option.getOrElse(given, () => "Bot"), onSome: ({ name }) => name });
+    const name = Option.getOrElse(given, () => player);
     const api = yield* HttpApiClient.make(Api, { baseUrl: daemon });
-    yield* api.clients.create({ payload: { name, server, showWindow, ...(minecraft._tag === "Some" ? { minecraft: minecraft.value } : {}) } }).pipe(
+    yield* api.clients.create({
+      payload: {
+        name,
+        server,
+        showWindow,
+        ...(minecraft._tag === "Some" ? { minecraft: minecraft.value } : {}),
+        ...Option.match(session, { onNone: () => ({}), onSome: ({ uuid }) => ({ account: uuid }) }),
+      },
+    }).pipe(
       Effect.catchTag("HttpClientError", () => Effect.fail(ClientSetupFailed.make({ message: `No daemon at ${daemon}. Start it with \`mk daemon\`.` }))),
     );
     // The client runs as long as this command: stopping it stops the client.
     yield* Effect.addFinalizer(() => api.clients.remove({ params: { name } }).pipe(Effect.ignore));
-    if (Option.isNone(minecraft)) yield* Effect.forkScoped(opOnDevServer(name, server).pipe(Effect.ignore));
+    if (Option.isNone(minecraft)) yield* Effect.forkScoped(opOnDevServer(player, server).pipe(Effect.ignore));
     const events = yield* api.clients.events({ params: { name } });
     yield* Stream.runForEach(events, (event) => Effect.flatMap(describeEvent(event), Console.log));
   }).pipe(Effect.scoped)
@@ -356,10 +487,13 @@ export const clientCommand = Command.make("client", {
   Command.withShortDescription("Run a Minecraft client in the daemon"),
   Command.withDescription(
     "Run a Minecraft client with Fabric and the Minekube client runtime in the daemon (mk daemon). " +
-      "It joins the dev server as an offline player, an operator there, and its log and recordings stream here. Stopping the command stops the client.",
+      "It joins the dev server as an offline player, or with --account as a Microsoft account Prism Launcher has signed in, an operator there, " +
+      "and its log and recordings stream here. Stopping the command stops the client.",
   ),
   Command.withExamples([
     { command: "mk client", description: "A hidden client named Bot on the dev server" },
     { command: "mk client --name Alice --show-window", description: "Another one you can watch" },
+    { command: "mk client --account Notch --server play.example.com:25565", description: "Your own account, from Prism Launcher, on an online-mode server" },
   ]),
+  Command.withSubcommands([accountsCommand]),
 );

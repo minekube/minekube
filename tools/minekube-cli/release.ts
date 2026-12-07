@@ -97,7 +97,7 @@ const release = Command.make("release", {
       // The type generator goes into the CLI's package, below: mk init needs it before any download.
       if (runtime === "typegen") continue;
       // The connector's natives go into the server runtimes only.
-      const jar = yield* buildRuntime(root, runtime, runtime === "fabric-runtime" ? [] : nativesArgs);
+      const jar = yield* buildRuntime(root, runtime, runtimes[runtime].project === "fabric-runtime" ? [] : nativesArgs);
       yield* fs.copyFile(jar, path.join(directory, runtimes[runtime].jar));
       yield* add(runtimes[runtime].jar);
     }

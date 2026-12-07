@@ -78,3 +78,15 @@ tasks.register<JavaExec>("generateTypes") {
 
 // generateTypes writes interfaces.txt into the resources: in a build that runs both, copy them afterwards.
 tasks.processResources { mustRunAfter("generateTypes") }
+
+// The class `mk client --account` starts a client with (`Launch`): its arguments that its command line must not show,
+// the account's token, come on standard input. Plain Java with nothing else inside: it runs before Fabric and Kotlin.
+val launch: SourceSet = sourceSets.create("launch")
+tasks.named<JavaCompile>(launch.compileJavaTaskName) { options.release.set(21) }
+tasks.register<Jar>("launchJar") {
+    archiveFileName.set("minekube-client-launch.jar")
+    from(launch.output)
+    from(rootProject.file("../../LICENSE"))
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+}
