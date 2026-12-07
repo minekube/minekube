@@ -12,6 +12,7 @@ import { BunTerminal } from "@effect/platform-bun";
 import { Array, Cause, Clock, DateTime, Deferred, Effect, Exit, Fiber, Option, Queue, Ref, Stream, String } from "effect";
 import type { Terminal } from "effect";
 import { type DevEvent, describe, devServerSource, type InstanceStatus, level, load, type Log, printable, revision, type ServerStatus, type Session, shows, source, stopLine } from "./dev-events.ts";
+import { type Action, type Stopping, stoppingLine } from "./dev-session.ts";
 
 // Text with styles, fit to the terminal by display width.
 
@@ -611,26 +612,6 @@ export const press = ({ view, input, actions, page }: {
       return Array.contains(actions, char) ? { _tag: "Action", key: char } : { _tag: "None" };
   }
 };
-
-/** Something a key starts: its events go to the dashboard, until they end or the dashboard closes. */
-/**
- * How a view stops the session: `request` asks it to stop all it started, each part telling as it goes, and the
- * stream ends once it has; `force` (a second Ctrl-C) kills the servers it started at once and says what that may lose.
- */
-export interface Stopping<R> {
-  readonly request: Effect.Effect<void>;
-  readonly force: Effect.Effect<string, never, R>;
-}
-
-/** What a view shows the moment the session is asked to stop. */
-export const stoppingLine = "Stopping… (press Ctrl-C again to force)";
-
-export interface Action<R> {
-  readonly key: string;
-  /** What the notice says when it starts. */
-  readonly starting: string;
-  readonly run: (session: Option.Option<Session>) => Stream.Stream<DevEvent, never, R>;
-}
 
 const write = (text: string) => Effect.sync(() => void process.stdout.write(text));
 

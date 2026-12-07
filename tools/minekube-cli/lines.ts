@@ -14,7 +14,7 @@ import { exitNow, givesBackOnExit } from "./processes.ts";
 import { BunTerminal } from "@effect/platform-bun";
 import { Array, Cause, Deferred, Effect, Exit, Fiber, Option, Queue, Stream, String, Terminal } from "effect";
 import { Prompt } from "effect/cli";
-import { type Action, type Stopping, stoppingLine } from "./dashboard.ts";
+import { type Action, type Stopping, stoppingLine } from "./dev-session.ts";
 import { describe, devServerSource, type DevEvent, printable, type Filter, filters, level, type Session, source, shows } from "./dev-events.ts";
 import type { Editor, Found } from "./editor.ts";
 

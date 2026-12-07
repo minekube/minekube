@@ -12,6 +12,7 @@ import { devAddresses, devDirectoriesIn, devNetworkName, devSlot } from "@mineku
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { presentation } from "./audience.ts";
 import * as Dashboard from "./dashboard.ts";
+import { type Action, type Stopping, stoppingLine } from "./dev-session.ts";
 import { type ClientShown, clientLine, describe, devServerSource, type DevEvent, type DevServer, type Filter, filters, type InstanceStatus, type Log, type ServerStatus, type Session } from "./dev-events.ts";
 import * as Editor from "./editor.ts";
 import * as Lines from "./lines.ts";
@@ -806,7 +807,7 @@ const keyActions = (
   root: string,
   servers: { readonly server: string; readonly minestom: string; readonly proxy: string },
   session: Scope.Scope,
-): ReadonlyArray<Dashboard.Action<ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path>> => [
+): ReadonlyArray<Action<ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path>> => [
   {
     key: "c",
     starting: "Starting a Minecraft client that joins the session (mk client), its window shown",
@@ -854,7 +855,7 @@ const keyActions = (
  * The plain lines, for a pipe or a coding agent, until the session ends. SIGINT or SIGTERM asks it to stop: its lines
  * go on as each part stops; a second one forces it, as a second Ctrl-C does at a terminal; a third ends mk at once.
  */
-const printUntilStopped = <E, R, R2>(events: Stream.Stream<DevEvent, E, R>, filter: Filter, stopping: Dashboard.Stopping<R2>) =>
+const printUntilStopped = <E, R, R2>(events: Stream.Stream<DevEvent, E, R>, filter: Filter, stopping: Stopping<R2>) =>
   Effect.gen(function* () {
     // Color only where asked (FORCE_COLOR): a pipe or an agent reads it plain.
     const { color } = yield* Output;
@@ -891,7 +892,7 @@ const printUntilStopped = <E, R, R2>(events: Stream.Stream<DevEvent, E, R>, filt
         );
         return yield* restore(Fiber.join(started)).pipe(Effect.onInterrupt(() =>
           Effect.gen(function* () {
-            yield* print(log("dev", "warn", Dashboard.stoppingLine));
+            yield* print(log("dev", "warn", stoppingLine));
             yield* stopping.request;
             yield* Fiber.await(started);
             yield* print(log("dev", "info", "Stopped what mk dev started."));
@@ -1046,7 +1047,7 @@ const devSession = (options: Omit<DevOptions, "paper" | "named"> & Showing, proj
     const shown = yield* presentation(options);
     const control = yield* makeControl;
     const events = session({ ...options, eula, paper, named: shown.keys }, control);
-    const stopping: Dashboard.Stopping<ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path> = {
+    const stopping: Stopping<ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path> = {
       request: Deferred.succeed(control.stop, undefined).pipe(Effect.asVoid),
       force: killOwned,
     };
