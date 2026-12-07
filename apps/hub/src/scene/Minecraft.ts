@@ -2,11 +2,10 @@ import { Array, Schema } from "effect";
 import { View } from "effect/ui";
 
 // The Minecraft vocabulary: what a view shows players in the world, on any platform. Display entities (text, blocks,
-// items), interaction boxes that take clicks, the boss bar, the action bar, titles and dialogs, each for everyone in
-// a world or, inside a `viewer`, for one player only. Props are plain data, as these Schemas describe, so Stories
-// assert on them and recordings show them. `Host.ts` turns a rendered view into the few changes a platform applies;
-// a platform adapter (`minestom.ts`) applies them to its entities.
-//
+// items), pictures on walls of maps, interaction boxes that take clicks, the boss bar, the action bar, titles,
+// dialogs and the tab list, each for everyone in a world or, inside a `viewer`, for one player only. Props are plain
+// data, as these Schemas describe, so Stories assert on them and recordings show them. `Host.ts` turns a rendered
+// view into the few changes a platform applies; a platform adapter (`minestom.ts`) applies them to its entities.
 // Built in the hub first; it moves to @minekube/runtime once it has proven itself, so nothing here knows the hub.
 
 /** A point or a vector in the world, in blocks. */
@@ -334,6 +333,24 @@ export class Interaction<out Msg, out R = never, in out N = unknown> extends Pla
   }
 }
 
+/**
+ * `picture`: an image on a wall of maps, `columns` by `rows` blocks of 128 by 128 pixels, its middle `at`, facing
+ * where `facing`'s yaw points to (rounded to south, west, north or east). The image is scaled to fill it, in the colors
+ * maps have; its transparent pixels show what is behind. Maps hang in item frames, a block each, so the picture snaps to
+ * the grid: its plane to the block face nearest `at`, its tiles to whole blocks.
+ */
+export class Picture<out Msg, out R = never, in out N = unknown> extends Placed<Msg, R, {}, N, "picture"> {
+  declare readonly "~With"?: Picture<Msg, R | this["~Add"], N>;
+  /** The image: a PNG or JPEG as a `data:` URL, such as Vite's `?inline` import gives. */
+  image(url: string): this {
+    return this.prop("image", url);
+  }
+  /** How many blocks wide and high it is (1 by 1 by default). */
+  size(columns: number, rows: number): this {
+    return this.prop("size", { columns, rows });
+  }
+}
+
 /** `viewer`: its children exist for one player only; `scale` sets that player's size. */
 export class Viewer<out Msg, out R = never, in out N = unknown> extends Branch<Msg, R, {}, N, "viewer"> {
   declare readonly "~With"?: Viewer<Msg, R | this["~Add"], N>;
@@ -432,6 +449,36 @@ export class Button<out Msg, out R = never, in out N = unknown> extends Branch<M
   }
 }
 
+/** `tabList`: what players see above and below the player list while they hold Tab, its `header` and `footer`. */
+export class TabList<out Msg, out R = never, in out N = unknown> extends Branch<Msg, R, {}, N, "tabList"> {
+  declare readonly "~With"?: TabList<Msg, R | this["~Add"], N>;
+}
+
+/** `header`: a tab list's text above the players. */
+export class Header<out Msg, out R = never, in out N = unknown> extends Branch<Msg, R, {}, N, "header"> {
+  declare readonly "~With"?: Header<Msg, R | this["~Add"], N>;
+}
+
+/** `footer`: a tab list's text below the players. */
+export class Footer<out Msg, out R = never, in out N = unknown> extends Branch<Msg, R, {}, N, "footer"> {
+  declare readonly "~With"?: Footer<Msg, R | this["~Add"], N>;
+}
+
+/**
+ * `listEntry`: how a player shows in the tab list, for every player: its children are the name shown, `order` sorts
+ * the list (highest first). Without one, a player shows by their username.
+ */
+export class ListEntry<out Msg, out R = never, in out N = unknown> extends Branch<Msg, R, {}, N, "listEntry"> {
+  declare readonly "~With"?: ListEntry<Msg, R | this["~Add"], N>;
+  player(player: PlayerId): this {
+    return this.prop("player", player);
+  }
+  /** Where the player stands in the list: higher first, 0 by default. */
+  order(order: number): this {
+    return this.prop("order", order);
+  }
+}
+
 /** `span`: text with a style, inside any text parent. */
 export class Span<out Msg, out R = never, in out N = unknown> extends Branch<Msg, R, {}, N, "span"> {
   declare readonly "~With"?: Span<Msg, R | this["~Add"], N>;
@@ -469,7 +516,7 @@ export class Span<out Msg, out R = never, in out N = unknown> extends Branch<Msg
 export const name = "minecraft";
 
 /** The only tags that hold text. */
-export const textParents: ReadonlyArray<string> = ["textDisplay", "bossBar", "actionBar", "title", "dialog", "button", "span"];
+export const textParents: ReadonlyArray<string> = ["textDisplay", "bossBar", "actionBar", "title", "dialog", "button", "header", "footer", "listEntry", "span"];
 
 /** The element names on `h`, bound to the message type and the platform. */
 export interface Tags<Msg, P extends Platform> {
@@ -479,11 +526,16 @@ export interface Tags<Msg, P extends Platform> {
   readonly blockDisplay: BlockDisplay<Msg>;
   readonly itemDisplay: ItemDisplay<Msg>;
   readonly interaction: Interaction<Msg>;
+  readonly picture: Picture<Msg>;
   readonly bossBar: View.Shorthand<BossBar<Msg>>;
   readonly actionBar: View.Shorthand<ActionBar<Msg>>;
   readonly title: View.Shorthand<Title<Msg>>;
   readonly dialog: View.Shorthand<Dialog<Msg>>;
   readonly button: View.Shorthand<Button<Msg>>;
+  readonly tabList: View.Shorthand<TabList<Msg>>;
+  readonly header: View.Shorthand<Header<Msg>>;
+  readonly footer: View.Shorthand<Footer<Msg>>;
+  readonly listEntry: ListEntry<Msg>;
   readonly span: View.Shorthand<Span<Msg>>;
 }
 
@@ -495,11 +547,16 @@ export const tags: Readonly<Record<string, View.ElementBuilder<any, any, any, an
   blockDisplay: new BlockDisplay("blockDisplay"),
   itemDisplay: new ItemDisplay("itemDisplay"),
   interaction: new Interaction("interaction"),
+  picture: new Picture("picture"),
   bossBar: View.shorthand(new BossBar("bossBar")),
   actionBar: View.shorthand(new ActionBar("actionBar")),
   title: View.shorthand(new Title("title")),
   dialog: View.shorthand(new Dialog("dialog")),
   button: View.shorthand(new Button("button")),
+  tabList: View.shorthand(new TabList("tabList")),
+  header: View.shorthand(new Header("header")),
+  footer: View.shorthand(new Footer("footer")),
+  listEntry: new ListEntry("listEntry"),
   span: View.shorthand(new Span("span")),
 };
 

@@ -5,11 +5,11 @@ import type { ButtonAction, DialogButton, PlayerId, Run, Text, TextStyle } from 
 import { name as vocabulary } from "./Minecraft.ts";
 
 // The Effect UI host for the Minecraft vocabulary. It keeps the rendered tree, nodes shaped as @minekube/runtime's
-// Tree (tag, text, attrs, props, children, parent), and at the end of each flush hands the platform the few
-// changes that flush made: a thing to spawn, the props of one that changed (only those), a thing to remove. What
-// is a thing: each display, interaction, bar, title and dialog, and each `viewer` (a player's size). Text, spans
-// and buttons fold into the thing that holds them. The platform's adapter applies the changes and reports clicks
-// back through `fire`.
+// Tree (tag, text, attrs, props, children, parent), and at the end of each flush hands the platform the few changes
+// that flush made: a thing to spawn, the props of one that changed (only those), a thing to remove. What is a thing:
+// each display, picture, interaction, bar, title, dialog, tab list and list entry, and each `viewer` (a player's
+// size). Text, spans, buttons and a tab list's header and footer fold into the thing that holds them. The platform's
+// adapter applies the changes and reports clicks back through `fire`.
 
 /** A node of the rendered tree, as @minekube/runtime's `Tree.Node`, with the id the platform knows it by. */
 export interface Node {
@@ -37,17 +37,17 @@ export type Op =
   | { readonly _tag: "Despawn"; readonly id: number; readonly tag: Thing };
 
 /** The tags the platform spawns. */
-export const things = ["textDisplay", "blockDisplay", "itemDisplay", "interaction", "bossBar", "actionBar", "title", "dialog", "viewer"] as const;
+export const things = ["textDisplay", "blockDisplay", "itemDisplay", "interaction", "picture", "bossBar", "actionBar", "title", "dialog", "tabList", "listEntry", "viewer"] as const;
 export type Thing = (typeof things)[number];
 
 const thingTags: ReadonlySet<string | undefined> = new Set(things);
 const isThing = (tag: string | undefined): tag is Thing => thingTags.has(tag);
 
 /** Things that need a world around them; bars, titles and dialogs without one are for every player. */
-const placed: ReadonlyArray<Thing> = ["textDisplay", "blockDisplay", "itemDisplay", "interaction"];
+const placed: ReadonlyArray<Thing> = ["textDisplay", "blockDisplay", "itemDisplay", "interaction", "picture"];
 
 /** Things whose children are their text. */
-const texts: ReadonlyArray<Thing> = ["textDisplay", "bossBar", "actionBar", "title", "dialog"];
+const texts: ReadonlyArray<Thing> = ["textDisplay", "bossBar", "actionBar", "title", "dialog", "listEntry"];
 
 export interface Scene {
   readonly host: Renderer.Host<Node>;
@@ -206,6 +206,12 @@ const resolve = (thing: Node, tag: Thing): Applied => {
   const props: Record<string, unknown> = { ...thing.props };
   const buttons = tag === "dialog" ? Array.filter(thing.children, (child) => child.tag === "button") : [];
   if (Array.contains(texts, tag)) props["text"] = textOf(Array.filter(thing.children, (child) => child.tag !== "button"));
+  if (tag === "tabList") {
+    const part = (name: "header" | "footer") =>
+      textOf(Array.flatMap(Array.filter(thing.children, (child: Node) => child.tag === name), (child: Node) => child.children));
+    props["header"] = part("header");
+    props["footer"] = part("footer");
+  }
   if (tag === "dialog") {
     props["buttons"] = Array.map(buttons, (button): DialogButton => {
       const action = button.props["action"];

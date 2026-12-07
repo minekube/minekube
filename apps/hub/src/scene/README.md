@@ -1,6 +1,6 @@
 # Scene: Effect UI in the world
 
-A Minecraft vocabulary for Effect UI. A component's view shows players things in the world (text, blocks and items that float, boxes that take clicks) and on their screen (the boss bar, the action bar, titles, dialogs), as elements with typed props. The host turns each render into the few changes it needs. It is built in the hub first and moves to the SDK once it has proven itself, so nothing here knows the hub.
+A Minecraft vocabulary for Effect UI. A component's view shows players things in the world (text, blocks and items that float, pictures, boxes that take clicks) and on their screen (the boss bar, the action bar, titles, dialogs, the tab list), as elements with typed props. The host turns each render into the few changes it needs. It is built in the hub first and moves to the SDK once it has proven itself, so nothing here knows the hub.
 
 ## Files
 
@@ -10,7 +10,8 @@ A Minecraft vocabulary for Effect UI. A component's view shows players things in
   - `Update` only the props that changed, compared by value;
   - `Despawn` it.
   `fire` sends clicks back to the view. `Host.test.ts` tests it against a fake platform.
-- `minestom.ts`: the Minestom side, with `Scene.component` and `Scene.mount`. Displays and interactions are entities; bars, titles and dialogs are Adventure's; a viewer's scale is the player's `minecraft:scale` attribute. When the revision stops, everything it showed goes away.
+- `minestom.ts`: the Minestom side, with `Scene.component` and `Scene.mount`. Displays and interactions are entities; a picture is glow item frames with maps; bars, titles and dialogs are Adventure's; the tab list is the player list's header, footer and entries; a viewer's scale is the player's `minecraft:scale` attribute. When the revision stops, everything it showed goes away.
+- `Palette.ts`: the colors a map can show and the nearest of them to a pixel, on any platform. `image.ts` decodes and scales an image with the JDK.
 
 ## Elements
 
@@ -21,15 +22,19 @@ A Minecraft vocabulary for Effect UI. A component's view shows players things in
 | `textDisplay` | text, `span`s | `.at .facing .glide`, `.scale .translate .rotate .transform .interpolate`, `.billboard .brightness .viewRange .glow`, `.background .shadow .lineWidth .seeThrough .align .opacity` | |
 | `blockDisplay` | nothing | as displays, `.block("minecraft:oak_stairs[facing=east]")` | |
 | `itemDisplay` | nothing | as displays, `.item("minecraft:trial_key")` | |
+| `picture` | nothing | `.at .facing`, `.image(dataUrl)` (a PNG or JPEG), `.size(columns, rows)` in blocks; it snaps to the block grid | |
 | `interaction` | nothing | `.at .facing`, `.size(width, height)` | `click`: `Click { player, hand, attack }` |
 | `bossBar` | text, `span`s | `.progress .color .overlay` | |
 | `actionBar` | text, `span`s | (kept on screen while the element exists) | |
 | `title` | text, `span`s | `.subtitle .times` | |
 | `dialog` | text, `span`s, `button`s | `.heading .columns .width .closable` | |
 | `button` | text, `span`s | `.copy .link .tooltip .width .exit` | `click`: `DialogSubmit { player, values }` |
+| `tabList` | a `header`, a `footer`, `listEntry`s | | |
+| `header`, `footer` | text, `span`s | | |
+| `listEntry` | text, `span`s: the player's name in the list | `.player(uuid)`, `.order(n)` (higher first) | |
 | `span` | text, `span`s | `.color .bold .italic .underlined .strikethrough .obfuscated .font .click .hover` | |
 
-Displays and interactions need a `world` around them. Bars, titles and dialogs outside a `viewer` are for everyone in their world, or on the server when no world is around them.
+Displays, pictures and interactions need a `world` around them. Bars, titles, dialogs and the tab list outside a `viewer` are for everyone in their world, or on the server when no world is around them.
 
 ## Use
 
@@ -61,8 +66,8 @@ Displays should still change at 4 to 5 Hz with `.interpolate(ticks)` and let the
 
 ## Not there yet
 
-- `mapWall`: map tiles drawn from Effect UI's `Canvas` shapes, for pixels Minecraft has no block for.
+- Pictures drawn from Effect UI's `Canvas` shapes, besides images.
 - Dialog inputs: `DialogSubmit.values` is always empty.
-- Head entries, such as the tab list and the sidebar.
+- The sidebar.
 - A Paper side.
 - Reference pages and a guide in the docs, which come once this moves to the SDK.

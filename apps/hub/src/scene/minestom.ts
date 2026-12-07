@@ -4,12 +4,14 @@ import { Array, Effect, Predicate, Record, Schedule, Schema, type Scope, String 
 import { dual } from "effect/Function";
 import { Component, type View } from "effect/ui";
 import * as Host from "./Host.ts";
+import * as Image from "./image.ts";
 import * as Minecraft from "./Minecraft.ts";
+import * as Palette from "./Palette.ts";
 
-// The Minecraft vocabulary on Minestom: displays and interactions are entities, the boss bar, action bar, titles
-// and dialogs Adventure's, a `viewer`'s scale the player's scale attribute. Everything a flush changes is applied
-// on the runtime's thread at its end; clicks and dialog buttons come back as the view's messages. When the
-// revision stops, all of it goes away with it.
+// The Minecraft vocabulary on Minestom: displays and interactions are entities, the boss bar, action bar, titles,
+// dialogs and the tab list's header and footer Adventure's, a list entry the player's display name and list order, a
+// `viewer`'s scale the player's scale attribute. Everything a flush changes is applied on the runtime's thread at its
+// end; clicks and dialog buttons come back as the view's messages. When the revision stops, all of it goes away.
 
 const AbstractDisplayMeta = Java.type("net.minestom.server.entity.metadata.display.AbstractDisplayMeta");
 const Alignment = Java.type("net.minestom.server.entity.metadata.display.TextDisplayMeta$Alignment");
@@ -21,6 +23,11 @@ const BossBar = Java.type("net.kyori.adventure.bossbar.BossBar");
 const BossBarColor = Java.type("net.kyori.adventure.bossbar.BossBar$Color");
 const BossBarOverlay = Java.type("net.kyori.adventure.bossbar.BossBar$Overlay");
 const ClickEvent = Java.type("net.kyori.adventure.text.event.ClickEvent");
+const ColorContent = Java.type("net.minestom.server.network.packet.server.play.MapDataPacket$ColorContent");
+const DataComponents = Java.type("net.minestom.server.component.DataComponents");
+const Direction = Java.type("net.minestom.server.utils.Direction");
+const ItemFrameMeta = Java.type("net.minestom.server.entity.metadata.other.ItemFrameMeta");
+const MapDataPacket = Java.type("net.minestom.server.network.packet.server.play.MapDataPacket");
 const Component_ = Java.type("net.kyori.adventure.text.Component");
 const CopyToClipboard = Java.type("net.minestom.server.dialog.DialogAction$CopyToClipboard");
 const Custom = Java.type("net.minestom.server.dialog.DialogAction$Custom");
@@ -125,7 +132,54 @@ interface Live {
   props: Record<string, unknown>;
   readonly entity?: net.minestom.server.entity.Entity;
   readonly bar?: net.kyori.adventure.bossbar.BossBar;
+  /** A picture's frames, and the maps they show. */
+  readonly frames?: ReadonlyArray<net.minestom.server.entity.Entity>;
+  readonly maps?: ReadonlyArray<net.minestom.server.network.packet.server.play.MapDataPacket>;
 }
+
+/** A map is 128 by 128 pixels. */
+const mapSize = 128;
+
+/** The map pixels of an image at a size, decoded once: a revision shows the same pictures again and again. */
+const pictures = new Map<string, ReadonlyArray<Uint8Array> | undefined>();
+
+/**
+ * The tiles of the image `url` on `columns` by `rows` maps, left to right, top to bottom, as map pixels; undefined for
+ * an image the JDK can't read.
+ */
+const tilesOf = (url: string, columns: number, rows: number): ReadonlyArray<Uint8Array> | undefined => {
+  const key = `${columns}x${rows}:${url}`;
+  if (pictures.has(key)) return pictures.get(key);
+  const pixels = Image.decode(url, columns * mapSize, rows * mapSize);
+  const tiles = pixels === undefined ? undefined : Array.flatMap(Array.range(0, rows - 1), (row) =>
+    Array.map(Array.range(0, columns - 1), (column) => {
+      const argb: number[] = [];
+      for (let y = 0; y < mapSize; y++) {
+        const start = (row * mapSize + y) * pixels.width + column * mapSize;
+        for (let x = 0; x < mapSize; x++) argb.push(pixels.argb[start + x] ?? 0);
+      }
+      return Palette.quantize(argb);
+    }));
+  pictures.set(key, tiles);
+  return tiles;
+};
+
+/** The side of a block a frame facing `yaw` hangs on, and the way to the viewer's right. */
+const sideOf = (yaw: number) => {
+  const quarter = ((Math.round(yaw / 90) % 4) + 4) % 4;
+  return [
+    { direction: Direction.SOUTH, right: { x: 1, z: 0 } },
+    { direction: Direction.WEST, right: { x: 0, z: 1 } },
+    { direction: Direction.NORTH, right: { x: -1, z: 0 } },
+    { direction: Direction.EAST, right: { x: 0, z: -1 } },
+  ][quarter] ?? { direction: Direction.SOUTH, right: { x: 1, z: 0 } };
+};
+
+/** `value` as Java's signed byte: the map packet's sizes are unsigned bytes on the wire, and 128 is -128 in Java. */
+const signedByte = (value: number) => (value << 24) >> 24;
+
+/** Where the map ids of pictures start, far from any a world's own maps use. */
+const firstMap = 1 << 24;
 
 /** The entity type of a thing that is an entity. */
 const entityType = (tag: Host.Thing): string | undefined =>
@@ -315,13 +369,77 @@ export const mount: {
           case "viewer":
             for (const player of players) if (scale !== null) player.getAttribute(scale).setBaseValue(number(props["scale"], 1));
             return;
+          case "tabList":
+            for (const player of players) player.sendPlayerListHeaderAndFooter(text(props["header"]), text(props["footer"]));
+            return;
+          case "listEntry": {
+            const player = online(string(props["player"]));
+            if (player === undefined) return;
+            player.setDisplayName(text(props["text"]));
+            player.setListOrder(number(props["order"], 0));
+            return;
+          }
           default:
             return;
         }
       };
 
+      let nextMap = firstMap;
+      /** A picture's frames in `world` and the maps they show, as `props` say; none for an image that can't be read. */
+      const picture = (world: Instance, props: Readonly<Record<string, unknown>>, viewer: boolean) => {
+        const size = props["size"];
+        const columns = Math.max(1, Math.round(Predicate.isObject(size) && "columns" in size ? number(size.columns, 1) : 1));
+        const rows = Math.max(1, Math.round(Predicate.isObject(size) && "rows" in size ? number(size.rows, 1) : 1));
+        const tiles = tilesOf(string(props["image"]) ?? "", columns, rows) ?? [];
+        const at = isVec3(props["position"]) ? props["position"] : { x: 0, y: 0, z: 0 };
+        const { direction, right } = sideOf(isFacing(props["facing"]) ? props["facing"].yaw : 0);
+        const frameType = EntityType.fromKey("minecraft:glow_item_frame");
+        const filledMap = Material.fromKey("minecraft:filled_map");
+        if (frameType === null || filledMap === null) return { frames: [], maps: [] };
+        const placed = Array.map(tiles, (tile, index) => {
+          const column = index % columns;
+          const row = Math.floor(index / columns);
+          const id = nextMap++;
+          const offset = column - columns / 2 + 0.5;
+          const frame = new Entity(frameType);
+          frame.setNoGravity(true);
+          frame.setTag(spawned, true);
+          const meta = frame.getEntityMeta();
+          if (meta instanceof ItemFrameMeta) {
+            meta.setNotifyAboutChanges(false);
+            meta.setDirection(direction);
+            meta.setInvisible(true);
+            meta.setItem(ItemStack.builder(filledMap).set(DataComponents.MAP_ID, id).build());
+            meta.setNotifyAboutChanges(true);
+          }
+          if (viewer) frame.setAutoViewable(false);
+          // A frame hangs on the back face of its block: the block half a block toward the viewer from the picture's
+          // plane, so the picture sits on the block face nearest `position`.
+          const block = new Pos(
+            Math.floor(at.x + right.x * offset - right.z * 0.5),
+            Math.floor(at.y + rows / 2 - row - 0.5),
+            Math.floor(at.z + right.z * offset + right.x * 0.5),
+          );
+          void frame.setInstance(world, block);
+          const pixels = Java.to(Array.map(Array.fromIterable(tile), (index) => signedByte(index)), "byte[]");
+          const map = new MapDataPacket(id, 0, true, false, JavaList.of(), new ColorContent(signedByte(mapSize), signedByte(mapSize), 0, 0, pixels));
+          return { frame, map };
+        });
+        return { frames: Array.map(placed, ({ frame }) => frame), maps: Array.map(placed, ({ map }) => map) };
+      };
+
       const spawn = (op: Extract<Host.Op, { _tag: "Spawn" }>) => {
         const props = { ...op.props };
+        if (op.tag === "picture") {
+          const world = op.scope.world;
+          if (!(world instanceof InstanceClass)) return;
+          const { frames, maps } = picture(world, props, op.scope.viewer !== undefined);
+          const players = audience(op.scope);
+          for (const frame of frames) for (const player of players) if (op.scope.viewer !== undefined) frame.addViewer(player);
+          for (const map of maps) for (const player of players) player.sendPacket(map);
+          live.set(op.id, { tag: op.tag, scope: op.scope, props, frames, maps });
+          return;
+        }
         const key = entityType(op.tag);
         if (key !== undefined) {
           const type = EntityType.fromKey(key);
@@ -355,6 +473,11 @@ export const mount: {
         if (thing === undefined) return;
         thing.props = { ...thing.props, ...op.props };
         for (const key of Record.keys(op.props)) if (op.props[key] === undefined) delete thing.props[key];
+        if (thing.tag === "picture") {
+          despawn(op.id);
+          spawn({ _tag: "Spawn", id: op.id, tag: thing.tag, scope: thing.scope, props: thing.props });
+          return;
+        }
         if (thing.entity !== undefined) {
           configure(thing.entity, thing.props, op.props);
           if ("position" in op.props || "facing" in op.props) void thing.entity.teleport(positionOf(thing.props));
@@ -378,11 +501,18 @@ export const mount: {
           things.delete(thing.entity.getEntityId());
           thing.entity.remove();
         }
+        for (const frame of thing.frames ?? []) frame.remove();
         const players = audience(thing.scope);
         if (thing.bar !== undefined) for (const player of players) player.hideBossBar(thing.bar);
         if (thing.tag === "actionBar") for (const player of players) player.sendActionBar(Component_.empty());
         if (thing.tag === "dialog") for (const player of players) player.closeDialog();
         if (thing.tag === "viewer" && scale !== null) for (const player of players) player.getAttribute(scale).setBaseValue(1);
+        if (thing.tag === "tabList") for (const player of players) player.sendPlayerListHeaderAndFooter(Component_.empty(), Component_.empty());
+        if (thing.tag === "listEntry") {
+          const player = online(string(thing.props["player"]));
+          player?.setDisplayName(null);
+          player?.setListOrder(0);
+        }
       };
 
       const scene = Host.make((ops) => {
@@ -421,7 +551,10 @@ export const mount: {
             const everyone = thing.scope.viewer === undefined && (thing.scope.world === undefined || thing.scope.world === player.getInstance());
             if (!mine && !everyone) continue;
             if (thing.entity !== undefined && mine) thing.entity.addViewer(player);
-            else if (thing.bar !== undefined) player.showBossBar(thing.bar);
+            else if (thing.tag === "picture") {
+              if (mine) for (const frame of thing.frames ?? []) frame.addViewer(player);
+              for (const map of thing.maps ?? []) player.sendPacket(map);
+            } else if (thing.bar !== undefined) player.showBossBar(thing.bar);
             else if (thing.entity === undefined && thing.tag !== "title" && thing.tag !== "dialog") show(thing, thingId);
           }
         }));

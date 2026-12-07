@@ -187,3 +187,38 @@ describe("Minecraft host", () => {
     expect(Host.same([1, 2], [2, 1])).toBe(false);
   });
 });
+
+const Listed = component({ name: "Listed", model: Schema.Struct({ players: Schema.Array(Minecraft.PlayerId) }), message: UiSchema.TaggedEnum({ Noop: {} }) }).make({
+  init: () => ({ players: [alex, sam] }),
+  update: { Noop: ($) => $ },
+  view: (h, model) =>
+    h.world.instance("lobby").children(
+      h.picture.at(0, 70, -5).facing(0).size(3, 2).image("data:image/png;base64,AAAA"),
+      h.tabList.children(
+        h.header.children(h.span.color("#ff9800").children("Minekube")),
+        h.footer.children("2 players here"),
+        ...Array.map(model.players, (player, index) => h.listEntry.key(player).player(player).order(2 - index).children(String.slice(player, 0, 4))),
+      ),
+    ),
+});
+
+describe("Minecraft host: pictures and the tab list", () => {
+  test("spawns a picture with its image and size, and the tab list with its header, footer and an entry per player", () => {
+    const flushes: Host.Op[][] = [];
+    const scene = Host.make((ops) => flushes.push([...ops]));
+    return Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      yield* Renderer.mount(Listed, {}, scene.container);
+      yield* settle;
+      const [first = []] = flushes;
+      expect(tags(first)).toEqual(["Spawn picture", "Spawn tabList", "Spawn listEntry", "Spawn listEntry"]);
+      expect(first[0]).toMatchObject({
+        scope: lobby,
+        props: { position: { x: 0, y: 70, z: -5 }, facing: { yaw: 0, pitch: 0 }, size: { columns: 3, rows: 2 }, image: "data:image/png;base64,AAAA" },
+      });
+      expect(first[1]).toMatchObject({ props: { header: [{ style: { color: "#ff9800" }, children: ["Minekube"] }], footer: ["2 players here"] } });
+      expect(first[2]).toMatchObject({ props: { player: alex, order: 2, text: ["3653"] } });
+      expect(first[3]).toMatchObject({ props: { player: sam, order: 1, text: ["77bf"] } });
+      // oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test is an entry point: the list, mounted on its own host.
+    }).pipe(Effect.provide(Renderer.layer(scene.host)))));
+  });
+});
