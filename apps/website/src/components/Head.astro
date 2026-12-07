@@ -1,6 +1,6 @@
 ---
 import Default from '@astrojs/starlight/components/Head.astro'
-import {isLlmsPage, mdPath, site} from '../plugins/llms'
+import {isLlmsPage, mdPath, origin, site} from '../plugins/llms'
 import {Option} from 'effect'
 import {productOf} from '../directory'
 // the font every page shows above the fold, fetched before the CSS asks for it
@@ -11,10 +11,11 @@ const {entry, id} = route
 const d = entry.data
 
 // build.format 'preserve' makes Astro.url end in ".html", so Starlight's canonical and
-// og:url come out as "/connect/quick-start.html/". Rewrite them to the public URL.
+// og:url come out as "/connect/quick-start.html/". Rewrite them to the public URL, on the host this build is served
+// from: a reader of staging resolves the page's relative links against staging, not the production site.
 const isIndex = /[\\/]index\.mdx?$/.test(entry.filePath ?? '')
 const path = id === '' || id === 'index' ? '/' : isIndex ? `/${id}/` : `/${id}`
-const url = site + path
+const url = origin + path
 for (const tag of route.head) {
   if (tag.tag === 'link' && tag.attrs?.rel === 'canonical') tag.attrs.href = url
   if (tag.tag === 'meta' && tag.attrs?.property === 'og:url') tag.attrs.content = url
@@ -94,7 +95,7 @@ const schema = {'@context': 'https://schema.org', '@graph': graph}
 {connectHome && <link rel="preconnect" href="https://i.ytimg.com" crossorigin />}
 <meta name="robots" content={noindex ? 'noindex, nofollow' : 'index, follow, max-image-preview:large, max-snippet:-1'} />
 <link rel="alternate" type="text/plain" title="LLM index" href={`${site}/llms.txt`} />
-{!d.draft && isLlmsPage(id) && <link rel="alternate" type="text/markdown" title="Markdown version" href={site + mdPath(id)} />}
+{!d.draft && isLlmsPage(id) && <link rel="alternate" type="text/markdown" title="Markdown version" href={origin + mdPath(id)} />}
 {post && (
   <>
     <meta property="og:image:width" content={String(d.imageWidth ?? 1200)} />

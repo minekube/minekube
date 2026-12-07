@@ -1,6 +1,6 @@
 import {BunServices} from '@effect/platform-bun'
 import {getCollection, type CollectionEntry} from 'astro:content'
-import {Array, Effect, Option, Order, Path, pipe, Record, String} from 'effect'
+import {Array, Config, Effect, Option, Order, Path, pipe, Record, Schema, String} from 'effect'
 import {expandIncludes} from './markdown'
 import {gamesLandingMarkdown, heroFlowLabel} from '../games-landing'
 import {platforms, releaseUrl} from '../connector'
@@ -16,6 +16,16 @@ import {directoryMarkdown} from '../directory'
 const sceneLabels: Record.ReadonlyRecord<string, string> = {SwapScene: swapLabel, ReplayScene: replayLabel, AgentScene: agentLabel, RouteScene: routeLabel}
 
 export const site = 'https://minekube.com'
+
+/**
+ * Where this build is served: the site, or staging.minekube.com for a staging build (WEBSITE_STAGE, as in
+ * astro.config.ts). The Markdown twins and llms.txt link to their own pages here, so an agent reading staging stays on
+ * staging; canonical URLs and feeds keep the site's.
+ */
+export const origin = Effect.runSync(Effect.gen(function* () {
+  const stage = yield* Config.schema(Schema.Literals(['prod', 'staging']), 'WEBSITE_STAGE').pipe(Config.withDefault('prod'))
+  return stage === 'staging' ? 'https://staging.minekube.com' : site
+}))
 
 // Same exclusions as the old vitepress-plugin-llms config: dated changelog
 // partials, and placeholder or duplicate pages (include fragments are _-prefixed,
@@ -95,7 +105,7 @@ const listing = (id: string, of: string | undefined) =>
 /** Plain markdown for LLM routes: includes expanded, components flattened. */
 export const toMarkdown = Effect.fn('toMarkdown')(function* (e: CollectionEntry<'docs'>) {
   // the Games landing is a component; its twin is written from the same words
-  if (e.id === 'games') return gamesLandingMarkdown(site)
+  if (e.id === 'games') return gamesLandingMarkdown(origin)
   const path = yield* Path.Path
   const expanded = yield* expandIncludes(e.body ?? '', path.resolve(e.filePath ?? ''))
   const body = pipe(
@@ -103,7 +113,7 @@ export const toMarkdown = Effect.fn('toMarkdown')(function* (e: CollectionEntry<
     // a section's listing becomes its link list
     replaceWith(/^<DirectoryListing(?:\s+of="([^"]+)")?\s*\/>$/gm, (_, of) => listing(e.id, of)),
     // the directory of products (/products/) becomes a heading per group with a link per product
-    replaceWith(/^<ProductDirectory\s*\/>$/gm, () => directoryMarkdown(site)),
+    replaceWith(/^<ProductDirectory\s*\/>$/gm, () => directoryMarkdown(origin)),
     // link cards become a link with their description; card grids, tabs and tab items lose their wrappers
     replaceWith(/^<LinkCard\s+title="([^"]+)"\s+href="([^"]+)"(?:\s+description="([^"]*)")?\s*\/>$/gm, (_, title, href, d) =>
       `- [${title}](${href})${d !== undefined && d !== '' ? `: ${d}` : ''}`),
@@ -129,7 +139,7 @@ export const toMarkdown = Effect.fn('toMarkdown')(function* (e: CollectionEntry<
     String.replace(/<div class="mk-tree[^"]*">\n\n([\s\S]*?)\n\n<\/div>/g, '$1'),
     String.replace(/^:{3,4}$/gm, ''),
     // site-relative links become absolute, so a page still works when read on its own
-    String.replace(/\]\(\//g, `](${site}/`),
+    String.replace(/\]\(\//g, `](${origin}/`),
     String.replace(/\n{3,}/g, '\n\n'),
   )
   const desc = e.data.description !== undefined && e.data.description !== '' ? `\n> ${e.data.description}\n` : ''

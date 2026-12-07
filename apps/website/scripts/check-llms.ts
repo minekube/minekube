@@ -4,7 +4,7 @@
  * generated Markdown heading keeps the space after its hashes.
  */
 import { BunRuntime, BunServices } from "@effect/platform-bun";
-import { Array, Console, Effect, FileSystem, Option, String } from "effect";
+import { Array, Config, Console, Effect, FileSystem, Option, Schema, String } from "effect";
 import { matches } from "../src/text.ts";
 import { CheckFailed, dist } from "./Check.ts";
 
@@ -14,17 +14,23 @@ const read = Effect.fn(function* (path: string) {
   return yield* fs.readFileString(`${dist}/${path}`);
 });
 
+// Where the build links its own pages: staging.minekube.com in a staging build (src/plugins/llms.ts).
+const origin = Effect.runSync(Effect.gen(function* () {
+  const stage = yield* Config.schema(Schema.Literals(["prod", "staging"]), "WEBSITE_STAGE").pipe(Config.withDefault("prod"));
+  return stage === "staging" ? "https://staging.minekube.com" : "https://minekube.com";
+}));
+
 const required: readonly (readonly [string, readonly string[]])[] = [
-  ["llms.txt", ["# Minekube", "## Connect", "## Networks", "## Games", "https://minekube.com/connect/joining.md", "https://minekube.com/games/quick-start.md", "https://minekube.com/networks/get-started.md"]],
+  ["llms.txt", ["# Minekube", "## Connect", "## Networks", "## Games", `${origin}/connect/joining.md`, `${origin}/games/quick-start.md`, `${origin}/networks/get-started.md`]],
   ["llms-full.txt", ["## Who Can Join", "## Allowing Offline Java on an Endpoint"]],
   ["connect/joining.md", ["Stable native Bedrock/XUID-derived profile", "Bedrock client without valid Microsoft/Xbox authentication"]],
   ["connect/bedrock.md", ["without owning or linking Java Edition", "stable profile derived from the verified Bedrock XUID"]],
   ["connect/offline-mode.md", ["cracked.minekube.com", "allowOfflineModePlayers: true"]],
   ["games.md", ["# Minekube Games: Change your game while you play", "## Start in three commands", "bun add -g https://github.com/minekube/minekube/releases/latest/download/minekube-cli.tgz", "mk init my-game", "## How it works"]],
-  ["games/overview.md", ["# Minekube Games overview", "> Diagram: You or your coding agent save src/game.ts", "[Quick start](https://minekube.com/games/quick-start)"]],
+  ["games/overview.md", ["# Minekube Games overview", "> Diagram: You or your coding agent save src/game.ts", `[Quick start](${origin}/games/quick-start)`]],
   ["cloud/clusters/network.md", ["# Host your network", "akua clusters get-credentials"]],
   // the directory of products, as /products/ shows it
-  ["products.md", ["# Products", "## Connect", "## Platform", "- [Networks](https://minekube.com/networks/) (Preview): ", "- [CLI](https://minekube.com/cli/): "]],
+  ["products.md", ["# Products", "## Connect", "## Platform", `- [Networks](${origin}/networks/) (Preview): `, `- [CLI](${origin}/cli/): `]],
 ];
 
 /** The first line of `content` with a heading that has no space after its hashes, outside code fences. */

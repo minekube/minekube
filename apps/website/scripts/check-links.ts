@@ -15,7 +15,8 @@ import { CheckFailed, dist, root } from "./Check.ts";
 import { matches } from "../src/text.ts";
 
 const origin = "https://minekube.com";
-const internal = (url: URL) => url.origin === origin || url.origin === "http://minekube.com";
+// A staging build links its own pages on staging.minekube.com (src/plugins/llms.ts).
+const internal = (url: URL) => url.origin === origin || url.origin === "http://minekube.com" || url.origin === "https://staging.minekube.com";
 
 /** The parts of a parse5 node this check reads. */
 interface HtmlNode {
