@@ -358,6 +358,19 @@ const cloud = [
 
 const fundamentals = [
   {label: 'Overview', link: '/fundamentals/'},
+  {
+    label: "Who it's for",
+    items: [
+      {label: 'Overview', link: '/fundamentals/paths/'},
+      {label: 'Players', link: '/fundamentals/paths/players'},
+      {label: 'Game developers', link: '/fundamentals/paths/game-developers'},
+      {label: 'Server and network owners', link: '/fundamentals/paths/server-owners'},
+      {label: 'Hosting companies', link: '/fundamentals/paths/hosting'},
+      {label: 'Plugin and SDK authors', link: '/fundamentals/paths/sdk-authors'},
+      {label: 'Self-hosters and forkers', link: '/fundamentals/paths/self-hosting'},
+      {label: 'AI agents and tools', link: '/fundamentals/paths/agents'},
+    ],
+  },
   {label: 'Concepts', link: '/fundamentals/concepts'},
   {
     label: 'Why it works this way',
