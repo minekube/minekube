@@ -78,9 +78,12 @@ class Minekube private constructor(internal val dataDirectory: Path) : Platform<
 
     /**
      * The types of Minestom as this server has it, in `types`: from Minestom's and Adventure's jars on the class path,
-     * the ones `mk` generates a project's types from for the same Minestom version (`PlatformTypes.platforms`).
+     * the ones `mk` generates a project's types from for the same Minestom version (`PlatformTypes.platforms`). Not with
+     * `MINEKUBE_TYPES=0`, as in the runtime's image: nobody reads a hosted server's types, and on a fresh `/data` every
+     * start would take that time, seconds on a server limited to a few cores.
      */
     private fun writeTypes() {
+        if (System.getenv("MINEKUBE_TYPES") == "0") return
         val minestom = PlatformTypes.platforms.getValue("minestom")
         val jars = PlatformTypes.classPath(javaClass.classLoader).filter(minestom::scans)
         if (jars.isEmpty()) return logger.warning("Found no Minestom jars on the class path; no types for this server.")

@@ -52,6 +52,10 @@ exec java --enable-native-access=ALL-UNNAMED -DbundlerRepoDir=/opt/minekube/pape
   -jar /opt/minekube/paper.jar --nogui --add-plugin=/opt/minekube/minekube-paper-runtime.jar "$@"
 EOF
 
+# Nobody reads a hosted server's platform types (`plugins/Minekube/types`), and a start on a fresh /data would write
+# them again: seconds on a server limited to a few cores.
+ENV MINEKUBE_TYPES=0
+
 # Not root. Native libraries are unpacked into /tmp and loaded from there (the connector, and Truffle's, whose
 # cache would otherwise go to a home on the read-only image), so /tmp must allow executing them.
 USER 1000:1000

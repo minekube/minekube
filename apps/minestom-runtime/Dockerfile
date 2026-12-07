@@ -13,6 +13,10 @@ COPY minekube-minestom-runtime.jar /opt/minekube/
 COPY minestom/ /opt/minekube/minestom/
 RUN mkdir /data && chown 1000:1000 /data
 
+# Nobody reads a hosted server's platform types (`minekube/types`), and a start on a fresh /data would write them
+# again: seconds on a server limited to a few cores.
+ENV MINEKUBE_TYPES=0
+
 # Not root. Native libraries are unpacked into /tmp and loaded from there (the connector, and Truffle's, whose
 # cache would otherwise go to a home on the read-only image), so /tmp must allow executing them. Minestom is no
 # Mojang server: there is no EULA to accept.

@@ -33,8 +33,11 @@ class Minekube : JavaPlugin(), Platform<PaperHost> {
      * The Paper API's types as this server has it, in `types`: from the API jars on the server's class path, the
      * ones `mk` generates a project's types from for the same Paper build (`PlatformTypes.platforms`). Before the
      * server starts, so they are there once it is; only the first start of a new Paper build or runtime takes the time.
+     * Not with `MINEKUBE_TYPES=0`, as in the runtime's image: nobody reads a hosted server's types, and on a fresh
+     * `/data` every start would take that time, seconds on a server limited to a few cores.
      */
     private fun writeTypes() {
+        if (System.getenv("MINEKUBE_TYPES") == "0") return
         val paper = PlatformTypes.platforms.getValue("paper")
         val jars = PlatformTypes.classPath(org.bukkit.Bukkit::class.java.classLoader).filter(paper::scans)
         if (jars.isEmpty()) return logger.warning("Found no Paper API jars on the server's class path; no types for this server.")
