@@ -6,6 +6,8 @@
 #   code     anything `check` checks: all but the website (save what other code imports), docs, agent guidance,
 #            Markdown and the other workflows
 #   jvm      the runtimes' Kotlin and Gradle builds, or the Rust their tests load: `check` runs the Gradle tests
+#   gradle   the runtimes' Gradle builds (build scripts, properties, wrapper), so their dependencies: `check` saves the
+#            Gradle home for every job to restore
 #   windows  the CLI, its installers, the packages it bundles and their dependencies: the `windows` job runs
 #   ships    anything a release is built from: all of `code` but the hub, the web app, the website, infra, examples
 #
@@ -17,7 +19,7 @@ base=${1:-}
 head=${2:-HEAD}
 
 everything() {
-  printf '%s=true\n' code jvm windows ships
+  printf '%s=true\n' code jvm gradle windows ships
   exit 0
 }
 
@@ -36,16 +38,18 @@ shipped_markdown='^(tools/minekube-cli/template/|packages/)'
 unshipped='^(apps/(hub|web|website)/|infra/|examples/)'
 rust='^(Cargo\.(toml|lock)$|rustfmt\.toml$|\.cargo/|packages/(connect-wire|connector)/|apps/relay/)'
 jvm='^apps/(paper-runtime|velocity-runtime|minestom-runtime|fabric-runtime|runtime-core)/'
+gradle='^apps/(paper-runtime|velocity-runtime|minestom-runtime|fabric-runtime|runtime-core)/([^/]+\.gradle\.kts|gradle\.properties|gradle/)'
 windows='^(apps/website/src/installers\.ts$|tools/minekube-cli/|packages/|package\.json$|bun\.lock$|bunfig\.toml$|tsconfig[^/]*\.json$|\.gitattributes$)'
 
-code=false jvm_changed=false windows_changed=false ships=false
+code=false jvm_changed=false gradle_changed=false windows_changed=false ships=false
 while IFS= read -r file; do
   [[ -n $file ]] || continue
   if ! [[ $file =~ $imported ]] && { [[ $file =~ $quiet ]] || { [[ $file =~ $markdown ]] && ! [[ $file =~ $shipped_markdown ]]; }; }; then continue; fi
   code=true
   [[ $file =~ $unshipped ]] || ships=true
   if [[ $file =~ $jvm || $file =~ $rust ]]; then jvm_changed=true; fi
+  if [[ $file =~ $gradle ]]; then gradle_changed=true; fi
   if [[ $file =~ $windows ]]; then windows_changed=true; fi
 done <<<"$files"
 
-printf 'code=%s\njvm=%s\nwindows=%s\nships=%s\n' "$code" "$jvm_changed" "$windows_changed" "$ships"
+printf 'code=%s\njvm=%s\ngradle=%s\nwindows=%s\nships=%s\n' "$code" "$jvm_changed" "$gradle_changed" "$windows_changed" "$ships"
