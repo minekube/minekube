@@ -30,7 +30,7 @@ const groupNav: Record<Group, {links: NavLink[]; ext?: Nav['ext']; cta: NavLink}
   Connect: {links: [{text: 'Downloads', link: '/connect/downloads'}], ext: gate, cta: dashboard},
   Identity: {links: [], cta: {text: 'Get started', link: '/networks/get-started'}},
   Games: {links: [], cta: {text: 'Get started', link: '/games/quick-start'}},
-  Cloud: {links: [{text: 'Servers', link: '/cloud/servers/'}, {text: 'Clusters', link: '/cloud/clusters/'}, {text: 'Packages', link: '/cloud/packages/'}], cta: {text: 'Start a server', link: '/cloud/servers/paper-quickstart'}},
+  Cloud: {links: [{text: 'Hosts', link: '/cloud/hosts/'}, {text: 'Servers', link: '/cloud/servers/'}, {text: 'Clusters', link: '/cloud/clusters/'}, {text: 'Packages', link: '/cloud/packages/'}], cta: {text: 'Start a server', link: '/cloud/servers/paper-quickstart'}},
   Platform: {links: [], cta: {text: 'Get started', link: '/games/quick-start'}},
 }
 const groupOf = (name: Group) => groups.find((g) => g.name === name) ?? groups[0]
@@ -190,19 +190,20 @@ const shouldRenderSearch = config.pagefind || config.components.Search !== '@ast
     padding: 0.75rem var(--mk-gutter) 1.25rem; background: var(--sl-color-bg-nav);
     border-bottom: 1px solid var(--sl-color-hairline); box-shadow: 0 24px 40px rgb(0 0 0 / 0.35);
   }
-  .mk-mobile-nav nav a { padding: 0.7rem 0.75rem; border-radius: 0.5rem; color: var(--sl-color-gray-1); text-decoration: none; font-weight: 500; font-size: 1rem; }
+  /* rows of 40px, as a sidebar's are 32px: tall enough for a thumb, short enough that the docs sections show without scrolling far */
+  .mk-mobile-nav nav a { display: flex; align-items: center; min-height: 2.5rem; box-sizing: border-box; padding: 0.5rem 0.75rem; border-radius: 0.5rem; color: var(--sl-color-gray-1); text-decoration: none; font-weight: 500; font-size: 0.9375rem; line-height: 1.35; }
   .mk-mobile-nav nav a:hover, .mk-mobile-nav nav a[aria-current='page'] { background: var(--mk-active); color: var(--sl-color-white); }
-  .mk-mobile-nav nav a.dash { margin-top: 0.75rem; background: var(--mk-orange); color: #160a01; font-weight: 500; text-align: center; border-radius: 999px; }
+  .mk-mobile-nav nav a.dash { justify-content: center; margin-top: 0.5rem; background: var(--mk-orange); color: #160a01; font-weight: 500; border-radius: 999px; }
   /* docs sections (docs pages, phones): one collapsible group per sidebar section, the current one open */
   .mm-docs { display: grid; gap: 0.125rem; margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid var(--sl-color-hairline); }
-  .mm-docs summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; padding: 0.65rem 0.75rem; border-radius: 0.5rem; font-weight: 500; font-size: 0.75rem; letter-spacing: 0.05em; text-transform: uppercase; color: var(--sl-color-gray-3); }
+  .mm-docs summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; min-height: 2.25rem; box-sizing: border-box; padding: 0.4rem 0.75rem; border-radius: 0.5rem; font-weight: 500; font-size: 0.6875rem; letter-spacing: 0.05em; text-transform: uppercase; color: var(--sl-color-gray-3); }
   .mm-docs summary::-webkit-details-marker { display: none; }
   .mm-docs summary::after { content: ''; width: 0.4rem; height: 0.4rem; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-2px) rotate(45deg); }
   .mm-docs details[open] summary::after { transform: translateY(2px) rotate(225deg); }
   .mm-group { display: grid; gap: 0.125rem; padding-bottom: 0.4rem; }
-  .mk-mobile-nav nav .mm-docs a { padding: 0.55rem 0.75rem; font-size: 0.9375rem; font-weight: 450; }
+  .mk-mobile-nav nav .mm-docs a { min-height: 2.25rem; padding: 0.4rem 0.75rem; font-size: 0.875rem; font-weight: 450; color: var(--sl-color-gray-2); }
   @media (min-width: 50rem) { .mm-docs { display: none !important; } }
-  .mobile-theme { display: flex; align-items: center; justify-content: space-between; padding: 0.35rem 0.25rem 0.35rem 0.75rem; color: var(--sl-color-gray-1); font-weight: 500; font-size: 1rem; }
+  .mobile-theme { display: flex; align-items: center; justify-content: space-between; min-height: 2.5rem; padding: 0 0.25rem 0 0.75rem; color: var(--sl-color-gray-1); font-weight: 500; font-size: 0.9375rem; }
 
   @media (min-width: 50rem) {
     .icons, .mk-dash, .vsep { display: flex; }
@@ -211,8 +212,8 @@ const shouldRenderSearch = config.pagefind || config.components.Search !== '@ast
     .mk-mobile-nav nav { border-radius: 0 0 0.75rem 0.75rem; border: 1px solid var(--sl-color-hairline); border-top: 0; padding-inline: 0.5rem; }
     .mk-mobile-nav nav .mobile-theme, .mk-mobile-nav nav a.dash { display: none; }
   }
-  /* page links need about 1100px next to the search field, icons and Dashboard; below that they move into the menu */
-  @media (min-width: 68rem) { .mk-nav { display: flex; } .mk-mobile-nav { display: none; } }
+  /* page links need about 1180px next to the search icon, icons and Dashboard; below that they move into the menu */
+  @media (min-width: 74rem) { .mk-nav { display: flex; } .mk-mobile-nav { display: none; } }
   /* Docs pages, as in Cloudflare's docs: the logo cell is exactly as wide as the sidebar, and the divider after it
      sits on the sidebar's right border (same token, same 1px), so header and sidebar share one column line.
      Phones and tablets have no sidebar column, so the divider stays with the page links there. */
@@ -228,7 +229,7 @@ const shouldRenderSearch = config.pagefind || config.components.Search !== '@ast
     :global(:root[data-has-sidebar]) .mk-nav { margin-left: 0; padding-left: 1.5rem; border-left: 0; }
   }
   /* the search field shows its label and shortcut once there is room; below that it is an icon button */
-  @media (min-width: 50rem) and (max-width: 79.99rem) {
+  @media (min-width: 50rem) and (max-width: 85.99rem) {
     .search :global(.mk-search-label), .search :global(.mk-search-kbd) { display: none !important; }
     .search :global(button[data-open-modal]) { width: 2.25rem !important; min-width: 0 !important; padding: 0 !important; justify-content: center; }
   }

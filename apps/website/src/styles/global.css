@@ -532,7 +532,16 @@ main > .content-panel:last-child > .sl-container > :nth-last-child(2) { margin-b
   font-weight: 550;
   box-shadow: none;
 }
-.sidebar-content .sl-badge { border-radius: 999px; flex: none; white-space: nowrap; }
+/* A status badge (Preview, Planned) reads as a quiet tag right after the label, in the sidebar's own type, so a row
+   with one is as tall as a row without. */
+.sidebar-content a:has(.sl-badge) { justify-content: flex-start; gap: 0.5rem; }
+.sidebar-content .sl-badge {
+  flex: none; white-space: nowrap; margin: 0; border: 0; border-radius: 999px; padding: 0.125rem 0.4rem;
+  font-family: var(--sl-font); font-size: 0.6875rem; font-weight: 500; line-height: 1.2; letter-spacing: 0;
+  background: var(--sl-color-gray-6); color: var(--sl-color-gray-2);
+}
+.sidebar-content .sl-badge.caution { background: color-mix(in srgb, #f5c542 16%, transparent); color: #b7870f; }
+:root[data-theme='dark'] .sidebar-content .sl-badge.caution { color: #f5c542; }
 /* A group inside a group, such as the Concepts of Connect's networks: its label reads like a page, and its pages sit
    indented under it, so the pages after it do not look like its own. */
 .sidebar-content ul ul details > summary .group-label .large {
