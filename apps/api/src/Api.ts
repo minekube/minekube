@@ -3151,9 +3151,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
             yield* throttled(`login ${subject}`, loginThrottle);
             const { linked, networks: owned, truncated } = yield* accounts().linkedTo(params.player, playerNetworksLimit);
             // One network's object per step, four at a time: whether a revision is assigned, so something runs there.
-            const listed = yield* Effect.forEach(owned, (name) => Effect.map(networks.getByName(name).deployed(), (deployed) => ({ name, deployed })), {
-              concurrency: 4,
-            });
+            // A network that does not say counts as running nothing, and the others are listed all the same.
+            const deployed = (name: string) =>
+              networks.getByName(name).deployed().pipe(
+                Effect.catchCause((cause) => Effect.as(Effect.logWarning(`Whether ${name} runs something is unknown: listed as not deployed`, cause), false)),
+              );
+            const listed = yield* Effect.forEach(owned, (name) => Effect.map(deployed(name), (running) => ({ name, deployed: running })), { concurrency: 4 });
             return { linked, networks: listed, truncated };
           })));
 
