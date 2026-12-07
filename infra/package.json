@@ -9,6 +9,7 @@
     "@effect/platform-bun": "catalog:",
     "@effect/platform-node": "catalog:",
     "@minekube/cli": "workspace:*",
+    "@minekube/host-kubernetes": "workspace:*",
     "@minekube/network": "workspace:*",
     "@minekube/api": "workspace:*",
     "@minekube/view": "workspace:*",

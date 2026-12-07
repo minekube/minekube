@@ -4,6 +4,7 @@ import * as Alchemy from "alchemy";
 import { ConfigProvider, Effect, Layer, Schema } from "effect";
 import * as Cluster from "./src/Cluster.ts";
 import Api, { BundleBucket } from "@minekube/api/Api";
+import * as CloudGames from "./src/CloudGames.ts";
 import { Hub } from "./src/Hub.ts";
 import { Relay } from "./src/Relay.ts";
 
@@ -28,6 +29,11 @@ const apiHostOf = (stage: string) => {
   throw new Error(`No stage "${stage}": deploy staging or prod. Locally the Minekube API runs from apps/api.`);
 };
 
+/** The networks staging's Cloud Games host serves: each granted it (`mk hosts grant`). */
+const cloudGamesNetworks: ReadonlyArray<string> = ["s10-paper", "s10-minestom"];
+/** Of those, the ones whose servers run offline, so `mk client` can join them in tests. */
+const cloudGamesOffline: ReadonlyArray<string> = ["s10-paper", "s10-minestom"];
+
 /** The namespace staging's relay and its accounts live in. */
 const namespace = "minekube-staging";
 
@@ -51,7 +57,8 @@ export default Alchemy.Stack(
           const domain = domainOf(stage);
           const api = apiHostOf(stage);
           // Prod runs no relay yet: until it does, no token lets anyone act as relay or admin there.
-          const operators = stage === "staging" ? yield* Cluster.operators(namespace, `https://${api}`) : [];
+          const hosts = [{ namespace: CloudGames.hostNamespaceOf(stage), account: CloudGames.hostAccount }];
+          const operators = stage === "staging" ? yield* Cluster.operators({ namespace, audience: `https://${api}`, hosts }) : [];
           const operatorsJson = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(operators).pipe(Effect.orDie);
           return ConfigProvider.fromUnknown({
             MINEKUBE_NETWORK_DOMAIN: domain,
@@ -96,6 +103,17 @@ export default Alchemy.Stack(
       deployed: api.url,
       relay: `https://${host}/`,
     });
-    return { api: api.url, relay: `https://${host}`, image: relay.image, hub: `play.${domain}`, hubImage: hub.image };
+    // Cloud Games: managed instances of the networks that granted its host, on the same node for now, so each
+    // network's ceiling is small.
+    const cloudGames = yield* CloudGames.CloudGames({
+      stage,
+      api: `https://${apiHostOf(stage)}`,
+      relays: [`https://${host}/`],
+      networks: cloudGamesNetworks,
+      offlineNetworks: cloudGamesOffline,
+      limits: { memoryMiB: 3072, instances: 2, storageMiB: 10_240 },
+      relayPorts: [443, 80],
+    });
+    return { api: api.url, relay: `https://${host}`, image: relay.image, hub: `play.${domain}`, hubImage: hub.image, cloudGames: cloudGames.namespace };
   }),
 );

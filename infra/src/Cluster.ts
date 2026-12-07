@@ -1,6 +1,6 @@
 import { BunServices } from "@effect/platform-bun";
 import type { Operator, TrustRule } from "@minekube/network/Registry";
-import { Config, ConfigProvider, Effect, Schema, String } from "effect";
+import { Array, Config, ConfigProvider, Effect, Schema, String } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 /**
@@ -43,14 +43,25 @@ export const rule = Effect.fn("Cluster.rule")(function* (namespace: string, acco
 
 /**
  * The Minekube API's operators in a stage whose relay runs in the cluster: the service accounts `relay` and `mk-admin`
- * in `namespace`, by their tokens for `audience`, the API's URL.
+ * in `namespace`, and the hosts in `hosts`, by their tokens for `audience`, the API's URL.
  */
-export const operators = Effect.fn("Cluster.operators")(function* (namespace: string, audience: string) {
+export const operators = Effect.fn("Cluster.operators")(function* (options: {
+  readonly namespace: string;
+  readonly audience: string;
+  /** Hosts of managed instances, such as Cloud Games': a network still has to grant one before it runs anything. */
+  readonly hosts: ReadonlyArray<{ readonly namespace: string; readonly account: string }>;
+}) {
+  const { namespace, audience } = options;
+  const relay = yield* rule(namespace, "relay", audience);
+  const admin = yield* rule(namespace, "mk-admin", audience);
+  const login = yield* rule(namespace, "hub", audience);
+  const hosts = yield* Effect.forEach(options.hosts, (host) => rule(host.namespace, host.account, audience), { concurrency: 1 });
   return [
-    { role: "relay", ...yield* rule(namespace, "relay", audience) },
-    { role: "admin", ...yield* rule(namespace, "mk-admin", audience) },
+    { role: "relay", ...relay },
+    { role: "admin", ...admin },
     // The hub is the stage's login server: it vouches for the players Mojang authenticated on it.
-    { role: "login", ...yield* rule(namespace, "hub", audience) },
+    { role: "login", ...login },
+    ...Array.map(hosts, (host) => ({ role: "host" as const, ...host })),
   ] satisfies ReadonlyArray<Operator>;
 });
 

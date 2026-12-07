@@ -193,6 +193,7 @@
         "@effect/platform-node": "catalog:",
         "@minekube/api": "workspace:*",
         "@minekube/cli": "workspace:*",
+        "@minekube/host-kubernetes": "workspace:*",
         "@minekube/network": "workspace:*",
         "@minekube/view": "workspace:*",
         "@minekube/vite": "workspace:*",
@@ -227,6 +228,16 @@
       },
       "devDependencies": {
         "@effect/platform-bun": "catalog:",
+      },
+    },
+    "packages/host-kubernetes": {
+      "name": "@minekube/host-kubernetes",
+      "version": "0.1.0",
+      "dependencies": {
+        "@effect/platform-bun": "catalog:",
+        "@minekube/host": "workspace:*",
+        "@minekube/network": "workspace:*",
+        "effect": "catalog:",
       },
     },
     "packages/minecraft-types": {
@@ -814,6 +825,8 @@
     "@minekube/example-lobby": ["@minekube/example-lobby@workspace:examples/lobby"],
 
     "@minekube/host": ["@minekube/host@workspace:packages/host"],
+
+    "@minekube/host-kubernetes": ["@minekube/host-kubernetes@workspace:packages/host-kubernetes"],
 
     "@minekube/hub": ["@minekube/hub@workspace:apps/hub"],
 
