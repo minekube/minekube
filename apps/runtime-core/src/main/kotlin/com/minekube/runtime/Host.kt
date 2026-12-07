@@ -76,13 +76,15 @@ abstract class Host(val id: String, private val platform: Platform<*>, private v
     protected fun own(release: () -> Unit): Subscription = Subscription(release) { owned.remove(it) }.also(owned::add)
 
     /**
-     * Calls into JS on the platform's main thread, timed, with failures reported instead of thrown. A
-     * call over 10 ms is reported with what explains it: the label's first call in this revision (its
-     * code runs cold), the label's usual time, the garbage collection pauses inside it, and the age of
-     * the revision, whose code runs cold for its first seconds.
+     * Calls into JS on the bundle thread, timed, with failures reported instead of thrown. A call over 10 ms is
+     * reported, on the thread as the platform names it ([Platform.bundleThreadName]), with what explains it: the
+     * label's first call in this revision (its code runs cold), the label's usual time, how much of it the thread spent
+     * on the CPU (the rest it waited: for a lock, for I/O, or for a CPU, as on a throttled container), the garbage
+     * collection pauses inside it, and the age of the revision, whose code runs cold for its first seconds.
      */
     protected fun invoke(label: String, call: () -> Unit) {
         val paused = gcPauses()
+        val cpuStarted = cpuNanos()
         val started = System.nanoTime()
         try {
             call()
@@ -100,12 +102,14 @@ abstract class Host(val id: String, private val platform: Platform<*>, private v
                     timing.calls == 0L -> add("first call in this revision, cold")
                     usual != null -> add(if (usual < 0.1) "usually under 0.1 ms" else "usually ${format(usual)} ms")
                 }
+                val cpuEnded = cpuNanos()
+                if (cpuStarted != null && cpuEnded != null) add("${format((cpuEnded - cpuStarted) / 1_000_000.0)} ms of it on the CPU")
                 val gc = gcPauses() - paused
                 if (gc > 0) add("$gc ms of it garbage collection")
                 val age = (started - created) / 1_000_000_000
                 if (age < 30) add("revision $age s old")
             }
-            logger.warning("[$id] $label took ${format(millis)} ms on the main thread${if (facts.isEmpty()) "" else " (${facts.joinToString("; ")})"}")
+            logger.warning("[$id] $label took ${format(millis)} ms on the ${platform.bundleThreadName}${if (facts.isEmpty()) "" else " (${facts.joinToString("; ")})"}")
         }
         timing.add(millis)
     }
@@ -265,6 +269,11 @@ private val pauseCollectors = ManagementFactory.getGarbageCollectorMXBeans().fil
 
 /** Milliseconds the JVM spent in garbage collection pauses since it started. */
 private fun gcPauses(): Long = pauseCollectors.sumOf { maxOf(it.collectionTime, 0) }
+
+private val threads = ManagementFactory.getThreadMXBean().takeIf { it.isCurrentThreadCpuTimeSupported && it.isThreadCpuTimeEnabled }
+
+/** The CPU time the current thread has used, in nanoseconds; null where the JVM does not measure it. */
+private fun cpuNanos(): Long? = threads?.currentThreadCpuTime?.takeIf { it >= 0 }
 
 /** A registration the runtime releases when its owner closes it or the bundle stops. */
 class Subscription internal constructor(private val release: () -> Unit, private val forget: (Subscription) -> Unit) {

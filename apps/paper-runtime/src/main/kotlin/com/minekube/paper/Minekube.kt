@@ -217,6 +217,9 @@ class Minekube : JavaPlugin(), Platform<PaperHost> {
 
     override fun isBundleThread(): Boolean = server.isPrimaryThread
 
+    /** The server's main thread: a long call there holds up the tick. */
+    override val bundleThreadName = "main thread"
+
     override fun runOnBundleThread(task: () -> Unit) {
         synchronized(waitingLock) { waiting?.let { return it.plusAssign(task) } }
         if (isEnabled) server.scheduler.runTask(this, Runnable(task))

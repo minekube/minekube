@@ -118,6 +118,12 @@ class Minekube private constructor(internal val dataDirectory: Path) : Platform<
 
     override fun isBundleThread(): Boolean = bundleThread.isCurrent()
 
+    /**
+     * The runtime's own thread (`Minekube Bundles`), not Minestom's: instances tick on theirs. A long call there holds up
+     * what waits for it, the events Minestom waits for (a player's join among them) and chunk generators.
+     */
+    override val bundleThreadName = "bundle thread"
+
     override fun runOnBundleThread(task: () -> Unit) {
         try {
             executor.execute { task() }

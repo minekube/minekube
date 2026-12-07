@@ -195,6 +195,7 @@ class NoticesTest {
         var seen = true
         /** What else showing does, after it recorded the notice. */
         var onShow: (InGame) -> Unit = {}
+        override val bundleThreadName = "test thread"
         override val bundleClassLoader: ClassLoader get() = javaClass.classLoader
         override fun host(id: String) = NoHost(id, this)
         override fun log(message: String, failure: Boolean) {

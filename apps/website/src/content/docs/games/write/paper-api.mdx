@@ -76,7 +76,7 @@ If a Java type you want in a message has no Schema, report it to Minekube.
 - **The same holds for any JS function you hand to Java**: a `runTaskAsynchronously` task, a `CompletableFuture` callback, a Brigadier command. The runtime runs it on the server thread. Without a result it is queued; with one, the calling thread waits up to a second, then the call fails. So an async task is no way to move work off the tick: JS never runs in parallel.
 - **Name the overload** where a method has overloads for several interfaces, such as `runTaskAsynchronously(plugin, Runnable)` and `(plugin, Consumer)`. GraalJS cannot tell which one a JS function means: `scheduler["runTaskAsynchronously(org.bukkit.plugin.Plugin,java.lang.Runnable)"](plugin, () => ...)`.
 - **Timers run on server ticks.** `setTimeout` and `setInterval` have 50 ms resolution; `setImmediate` and `queueMicrotask` run before control returns to Paper. Effect's `Schedule` and `Effect.sleep` use these.
-- **Every handler, Command start and task is timed.** Above 10 ms the server logs `[<id>] <label> took N ms on the main thread`, with the label's usual time and whether it was a cold first call. Keep work per tick small.
+- **Every handler, Command start and task is timed.** Above 10 ms the server logs `[<id>] <label> took N ms on the main thread`, with the label's usual time, how much of it ran on the CPU, and whether it was a cold first call. Keep work per tick small.
 
 ## Other globals
 

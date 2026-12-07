@@ -65,7 +65,7 @@ If a Java type you want in a message has no Schema, report it to Minekube.
 - Not so a class you make with `Java.extend`: Java calls its methods on whatever thread it is on, and a call from any thread but the server thread fails with `Multi threaded access requested ... not allowed for language(s) js`. Extend only what Paper calls on the server thread, such as a `MapRenderer`. A `org.bukkit.command.Command` is not: Paper checks its permission on its async command builder threads. Use `Paper.command` for commands.
 - Where a method has overloads for several interfaces (`runTaskAsynchronously(plugin, Runnable)` and `(plugin, Consumer)`), GraalJS cannot tell which one a JS function means. Name the overload: `scheduler["runTaskAsynchronously(org.bukkit.plugin.Plugin,java.lang.Runnable)"](plugin, () => ...)`.
 - `setTimeout` and `setInterval` run on server ticks (50 ms resolution). `setImmediate` and `queueMicrotask` run before control returns to Paper. Effect's `Schedule` and `Effect.sleep` use these: a game's timer is a `Schedule` Subscription its Model asks for ([timers](game-structure.md#timers-and-countdowns)), never `setInterval` or Paper's scheduler.
-- Every handler, Command start, and task the runtime calls is timed; above 10 ms the server logs `<game> <label> took N ms`, with the label's usual time and whether it was a cold first call. Keep work per tick small, and move heavy work out of the tick.
+- Every handler, Command start, and task the runtime calls is timed; above 10 ms the server logs `<game> <label> took N ms on the main thread`, with the label's usual time, how much of it ran on the CPU, and whether it was a cold first call. Keep work per tick small, and move heavy work out of the tick.
 
 ## Other globals
 

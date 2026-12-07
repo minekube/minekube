@@ -145,6 +145,8 @@ class BundlesTest {
         val notified: List<String> get() = synchronized(messages) { messages.toList() }
         @Volatile var hostFails = false
 
+        override val bundleThreadName = "test thread"
+
         override val bundleClassLoader: ClassLoader get() = javaClass.classLoader
         override fun host(id: String): TestHost {
             check(!hostFails) { "no host for $id" }

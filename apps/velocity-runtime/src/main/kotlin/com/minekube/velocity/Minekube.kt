@@ -69,6 +69,9 @@ class Minekube(internal val plugin: Any, internal val proxy: ProxyServer, intern
 
     override fun isBundleThread(): Boolean = ::thread.isInitialized && Thread.currentThread() === thread
 
+    /** The runtime's own thread (`Minekube Bundles`): a long call there holds up the bundles' other calls. */
+    override val bundleThreadName = "bundle thread"
+
     override fun runOnBundleThread(task: () -> Unit) {
         try {
             executor.execute(task)

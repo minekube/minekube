@@ -37,6 +37,12 @@ interface Platform<H : Host> {
     fun runOnBundleThread(task: () -> Unit)
 
     /**
+     * The bundle thread as a slow call's warning names it (`took N ms on the <name>`): what a long call there holds up
+     * depends on whose thread it is, the server's main thread, which runs its ticks, or one of the runtime's own.
+     */
+    val bundleThreadName: String
+
+    /**
      * Whether a JS function or object handed to Java as [type] holds the thread that calls it until the call ran on the
      * bundle thread, also when it returns nothing ([Host.await]). Without, such a call is queued and returns at once.
      * For the platform's own interfaces whose effect its threads use as soon as the call returns, such as Minestom

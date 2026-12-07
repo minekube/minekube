@@ -212,6 +212,8 @@ class AwaitTest {
     private class TestPlatform(override val bundleThread: BundleThread) : Platform<Host> {
         private val executor = bundleThread.executor
 
+        override val bundleThreadName = "test thread"
+
         override val bundleClassLoader: ClassLoader get() = javaClass.classLoader
         override fun host(id: String) = error("not used")
         override fun log(message: String, failure: Boolean) {}

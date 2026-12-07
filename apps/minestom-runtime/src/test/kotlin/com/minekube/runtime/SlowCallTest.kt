@@ -1,0 +1,89 @@
+package com.minekube.runtime
+
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
+import java.util.logging.Handler
+import java.util.logging.LogRecord
+import java.util.logging.Logger
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * The warning for a call into JS over 10 ms (`Host.invoke`): it names the thread as the platform does, and says how much
+ * of the time the thread spent on the CPU, so a call that works long tells apart from one whose thread waited.
+ */
+class SlowCallTest {
+    private val logger = Logger.getLogger("SlowCallTest")
+    private val warnings = CopyOnWriteArrayList<String>()
+    private val handler = object : Handler() {
+        override fun publish(record: LogRecord) {
+            warnings.add(record.message)
+        }
+
+        override fun flush() {}
+        override fun close() {}
+    }.also { logger.addHandler(it) }
+    private val host = TestHost(OnItsThread)
+
+    @AfterTest
+    fun cleanUp() = logger.removeHandler(handler)
+
+    @Test
+    fun `a call that works long is reported on the platform's thread, nearly all of it on the CPU`() {
+        host.queue("busy") { work(60) }
+        val (took, cpu) = timesOf(single())
+        assertTrue(single().startsWith("[test] busy took ") && single().contains(" ms on the bundle thread of the test ("), single())
+        assertTrue(took >= 60, single())
+        assertTrue(cpu >= 40 && cpu <= took + 1, single())
+    }
+
+    @Test
+    fun `a call whose thread waits is reported with little of it on the CPU`() {
+        host.queue("waiting") { Thread.sleep(60) }
+        val (took, cpu) = timesOf(single())
+        assertTrue(took >= 60, single())
+        // Little: the call itself, and its code loaded cold.
+        assertTrue(cpu <= took / 2, single())
+    }
+
+    @Test
+    fun `a call under 10 ms is not reported`() {
+        host.queue("quick") {}
+        assertEquals(listOf(), warnings)
+    }
+
+    private fun single(): String {
+        assertEquals(1, warnings.size, "$warnings")
+        return warnings[0]
+    }
+
+    /** The call's time and its time on the CPU, in milliseconds, as the warning gives them. */
+    private fun timesOf(warning: String): Pair<Double, Double> {
+        val took = Regex("""took (\d+\.\d) ms""").find(warning)?.groupValues?.get(1)?.toDouble()
+        val cpu = Regex("""(\d+\.\d) ms of it on the CPU""").find(warning)?.groupValues?.get(1)?.toDouble()
+        assertTrue(took != null && cpu != null, warning)
+        return took to cpu
+    }
+
+    /** Keeps the calling thread on the CPU for [millis]. */
+    private fun work(millis: Long) {
+        val until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis)
+        while (System.nanoTime() < until) Thread.onSpinWait()
+    }
+
+    private inner class TestHost(platform: Platform<*>) : Host("test", platform, logger) {
+        override val gameTime: Long? get() = null
+    }
+
+    /** A platform whose bundle thread is whichever thread calls: the test's. */
+    private object OnItsThread : Platform<Host> {
+        override val bundleThreadName = "bundle thread of the test"
+        override val bundleClassLoader: ClassLoader get() = javaClass.classLoader
+        override fun host(id: String) = error("not used")
+        override fun log(message: String, failure: Boolean) {}
+        override fun isBundleThread() = true
+        override fun runOnBundleThread(task: () -> Unit) = task()
+    }
+}

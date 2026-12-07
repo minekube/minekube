@@ -55,6 +55,9 @@ class MinekubeClient : ClientModInitializer, Platform<ClientHost> {
 
     override fun isBundleThread(): Boolean = Minecraft.getInstance().isSameThread
 
+    /** The client's main thread, Minecraft's `Render thread`: a long call there holds up its frames and its tick. */
+    override val bundleThreadName = "render thread"
+
     override fun runOnBundleThread(task: () -> Unit) = Minecraft.getInstance().execute(task)
 
     override fun log(message: String, failure: Boolean) {
