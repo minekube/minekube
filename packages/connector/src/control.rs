@@ -95,7 +95,8 @@ async fn joining(base: &Url, key: &SecretKey, join: &JoinConfig) {
         Err(error) => return warn!("no token to join {} with in {}: {error}", join.network, join.token.display()),
     };
     match api::join(base, key, &join.network, token.trim()).await {
-        Ok(()) => info!(network = %join.network, "joined with the environment's token"),
+        // A key that is a member already stays one, whatever the token: a restarting server's was spent long ago.
+        Ok(()) => info!(network = %join.network, "joined as a member"),
         Err(error) => warn!("could not join {} with the environment's token: {error:#}", join.network),
     }
 }
