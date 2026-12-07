@@ -45,6 +45,7 @@ const JavaList = Java.type("java.util.List");
 const Key = Java.type("net.kyori.adventure.key.Key");
 const Material = Java.type("net.minestom.server.item.Material");
 const MultiAction = Java.type("net.minestom.server.dialog.Dialog$MultiAction");
+const Notice = Java.type("net.minestom.server.dialog.Dialog$Notice");
 const NamedTextColor = Java.type("net.kyori.adventure.text.format.NamedTextColor");
 const OpenUrl = Java.type("net.minestom.server.dialog.DialogAction$OpenUrl");
 const Player = Java.type("net.minestom.server.entity.Player");
@@ -302,12 +303,11 @@ const dialog = (id: number, props: Readonly<Record<string, unknown>>) => {
     JavaList.of(new DialogBodyPlainMessage(text(props["text"]), number(props["width"], 200))),
     JavaList.of(),
   );
-  return new MultiAction(
-    metadata,
-    JavaList.of(...Array.map(Array.filter(buttons, (b) => !b.exit), button)),
-    exit._tag === "Some" ? button(exit.value) : null,
-    number(props["columns"], 2),
-  );
+  const actions = Array.filter(buttons, (b) => !b.exit);
+  // Minecraft refuses a multi-action dialog without actions, and drops the connection over it: a dialog with no
+  // buttons but its exit is a notice, its one button the exit.
+  if (!Array.isArrayNonEmpty(actions)) return new Notice(metadata, exit._tag === "Some" ? button(exit.value) : Notice.DEFAULT_ACTION);
+  return new MultiAction(metadata, JavaList.of(...Array.map(actions, button)), exit._tag === "Some" ? button(exit.value) : null, number(props["columns"], 2));
 };
 
 /**

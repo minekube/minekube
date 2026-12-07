@@ -27,7 +27,7 @@ A Minecraft vocabulary for Effect UI. A component's view shows players things in
 | `bossBar` | text, `span`s | `.progress .color .overlay` | |
 | `actionBar` | text, `span`s | (kept on screen while the element exists) | |
 | `title` | text, `span`s | `.subtitle .times` | |
-| `dialog` | text, `span`s, `button`s | `.heading .columns .width .closable` | |
+| `dialog` | text, `span`s, `button`s; with no button but its exit, a notice | `.heading .columns .width .closable` | |
 | `button` | text, `span`s | `.copy .link .tooltip .width .exit` | `click`: `DialogSubmit { player, values }` |
 | `tabList` | a `header`, a `footer`, `listEntry`s | | |
 | `header`, `footer` | text, `span`s | | |

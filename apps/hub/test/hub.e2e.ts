@@ -1,6 +1,8 @@
 // The hub's view from a player's side: a real Minecraft client joins the hub on the Minestom dev server, sees the
 // key the view floats ahead of the arrival, and clicks it. The click must reach the view as LoginRequested, the hub
-// must get a code from the Minekube API (LoginIssued), and the client must open the dialog that shows it.
+// must get a code from the Minekube API (LoginIssued), and the client must open the dialog that shows it. Then the
+// bot presses "New code": the hub asks again, and the client must show the dialog anew, while the code comes and
+// with it, without dropping its connection.
 //
 // It needs the Minestom dev server as the API's login server, offline so a bot may join:
 // `mk server --platform minestom --login-server`. Then `bun run test:e2e:minestom` from the repo root. The client
@@ -40,7 +42,7 @@ const until = <A, E, R>(waitingFor: string, check: Effect.Effect<A | undefined, 
 
 const revision = (bundle: string) => String.slice(new Bun.CryptoHasher("sha256").update(bundle).digest("hex"), 0, 8);
 
-test("a player clicks the key the hub's view floats, and the hub answers with the login dialog", () =>
+test("a player clicks the key the hub's view floats, gets the login dialog, and a new code in it", () =>
   Effect.runPromise(Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -74,7 +76,7 @@ test("a player clicks the key the hub's view floats, and the hub answers with th
     const screen = yield* until(
       "the bot's click",
       Effect.map(log, (text) =>
-        Option.getOrUndefined(Option.flatMap(String.match(text, /hub-e2e at (\d+) screen (.+)/), (match) => (Number(match[1]) >= started ? Option.fromUndefinedOr(match[2]) : Option.none())))),
+        Option.getOrUndefined(Option.flatMap(String.match(text, /hub-e2e at (\d+) screen (.+) new code (.+)/), (match) => (Number(match[1]) >= started ? Option.fromUndefinedOr(`${match[2]} | ${match[3]}`) : Option.none())))),
       600,
     );
     // The recording is written behind the game: read it until the code is in it, or for 15 s.
@@ -83,12 +85,12 @@ test("a player clicks the key the hub's view floats, and the hub answers with th
       (text) =>
         Array.filter(
           Array.flatMap(String.split(text, "\n"), (line) => Option.toArray(Option.flatMap(decodeEntry(line), (entry) => Option.fromUndefinedOr(entry.message?._tag)))),
-          (tag) => tag === "Joined" || tag === "LoginRequested" || tag === "LoginIssued",
+          (tag) => tag === "Joined" || tag === "LoginRequested" || tag === "NewCodeRequested" || tag === "LoginIssued",
         ),
     );
-    const flow = yield* until("the code in the recording", Effect.map(read, (tags) => (Array.contains(tags, "LoginIssued") ? tags : undefined)), 15).pipe(
+    const flow = yield* until("the new code in the recording", Effect.map(read, (tags) => (Array.filter(tags, (tag) => tag === "LoginIssued").length >= 2 ? tags : undefined)), 15).pipe(
       Effect.catchTag("NotYet", () => read),
     );
-    expect(flow).toEqual(["Joined", "LoginRequested", "LoginIssued"]);
-    expect(screen).toBe("dialog: Log in to mk");
+    expect(flow).toEqual(["Joined", "LoginRequested", "LoginIssued", "NewCodeRequested", "LoginIssued"]);
+    expect(screen).toBe("dialog: Log in to mk | dialog: Log in to mk");
   }).pipe(Effect.scoped, Effect.provide(daemon.pipe(Layer.provideMerge(BunServices.layer))))), 900_000);
