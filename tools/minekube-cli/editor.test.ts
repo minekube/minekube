@@ -33,6 +33,13 @@ describe("the editor found", () => {
     expect(Editor.fromTerminal({ variable: lookup({ __CFBundleIdentifier: "com.apple.Terminal" }), apps })).toEqual(Option.none());
   });
 
+  test("an app is named as its menu bar and Dock name it, whatever its folder is called", () => {
+    // Cursor installed as Grok Build.app names itself Cursor.
+    expect(Editor.appName({ displayName: "Cursor", bundleName: "Cursor", folder: "Grok Build.app" })).toBe("Cursor");
+    expect(Editor.appName({ displayName: "", bundleName: "Zed Preview", folder: "Zed.app" })).toBe("Zed Preview");
+    expect(Editor.appName({ displayName: "", bundleName: "", folder: "Nova.app" })).toBe("Nova");
+  });
+
   test("a remembered choice is the one chosen", () =>
     run(Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

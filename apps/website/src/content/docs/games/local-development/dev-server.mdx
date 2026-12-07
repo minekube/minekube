@@ -87,10 +87,10 @@ Errors are red and warnings yellow. A swap is one line: the revision, how long i
 
 | Key | What it does |
 | --- | --- |
-| `c` | Starts a client that joins, as `mk client` does |
+| `c` | Starts a client that joins, as `mk client` does. Its lines show its warnings and errors, chat, joins and leaves, and what the runtime says; `all` shows the rest. Once you close it, `c` starts another |
 | `r` | Installs the bundles again, and restarts the fixed instances |
 | `d` | Deploys, as `mk deploy` does |
-| `l` | Switches which lines show: `default` hides the routine lines of the API, the relay and the host, `all` shows everything, `server` only the servers' logs, `build` only builds and deploys. `--logs` picks the first one |
+| `l` | Switches which lines show: `default` hides the routine lines of the API, the relay, the host and the client, `all` shows everything, `server` only the servers' logs, `build` only builds and deploys. `--logs` picks the first one |
 | `e` | Opens the project in your editor |
 | `/` | Opens the server console |
 | `t` | Opens the [devtools](/games/testing/devtools) in the browser: what each bundle holds and its recordings, live |

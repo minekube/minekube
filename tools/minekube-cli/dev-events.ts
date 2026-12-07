@@ -16,6 +16,8 @@ export const Log = Schema.TaggedStruct("Log", {
   source: Schema.String,
   level: Schema.Literals(["info", "warn", "error"]),
   text: Schema.String,
+  /** A routine line only `all` shows, such as most of what a Minecraft client logs (`clientLine`). */
+  detail: Schema.optionalKey(Schema.Boolean),
 });
 export type Log = typeof Log.Type;
 
@@ -156,8 +158,41 @@ export const shows = (filter: Filter) => (event: DevEvent) => {
     case "build":
       return from === "build" || from === "deploy";
     case "default":
+      if (event._tag === "Log" && event.detail === true) return false;
       return level(event) !== "info" || ((!Array.contains(noisy, from) || stopLine(event)) && !rconChatter(event));
   }
+};
+
+/** A line of Minecraft's log: `[12:34:56] [Render thread/INFO]: message`. */
+const minecraftLine = /^\[\d{2}:\d{2}:\d{2}\] \[[^\]]*\/(?<severity>[A-Z]+)\]: (?<message>.*)$/u;
+
+/**
+ * What a developer needs of a client's routine lines: chat, joining and leaving a server, its stop, and the runtime's
+ * own lines (its bundles, and each bundle's, `[<bundle>] …`).
+ */
+const clientNeeds = /\[CHAT\]|^Connecting to |disconnect|kicked|lost connection|^Stopping!|for bundles|^\[[\w.-]+\] /iu;
+
+/** A line that goes on the one before it: a stack trace's, or the shader log Minecraft writes on lines of its own. */
+const goesOn = /^(\s|Caused by\b|WARNING: |\.\.\. \d+ more)|^[\w$.]+(Exception|Error)\b/u;
+
+/** How a client's line shows: its level, and whether only `all` shows it. */
+export interface ClientShown {
+  readonly level: Log["level"];
+  readonly detail: boolean;
+}
+
+/**
+ * How a line `mk client` prints shows, after the line before it (`previous`): a line of Minecraft's log by its own
+ * level, WARN and ERROR always shown, INFO only when a developer needs it (`clientNeeds`), else a detail; a line
+ * that goes on the one before as that one; any other line, `mk client`'s own, as `fallback` says.
+ */
+export const clientLine = ({ text, fallback, previous }: { readonly text: string; readonly fallback: Log["level"]; readonly previous: ClientShown }): ClientShown => {
+  const line = minecraftLine.exec(text);
+  if (line === null) return goesOn.test(text) ? previous : { level: fallback, detail: false };
+  const severity = line.groups?.severity ?? "INFO";
+  if (severity === "WARN") return { level: "warn", detail: false };
+  if (severity === "ERROR" || severity === "FATAL") return { level: "error", detail: false };
+  return { level: "info", detail: !clientNeeds.test(line.groups?.message ?? "") };
 };
 
 /** What Paper says of each RCON connection, the console's own: one per command sent. */

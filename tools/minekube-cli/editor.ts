@@ -10,8 +10,9 @@
  * 5. installed apps: on macOS by bundle id in `/Applications` and `~/Applications`, opened with `open -b`; on Linux
  *    by their `.desktop` entries; on Windows at their usual install paths.
  *
- * Editors are known by bundle id and command, never by a brand name alone: an app shows under the name it has on this
- * machine (its `.app` folder, the `Name` of its desktop entry), so a renamed app still is the editor it was.
+ * Editors are known by bundle id and command, never by a brand name alone: an app shows under the name it gives itself
+ * on this machine (on macOS its `CFBundleDisplayName`, else its `CFBundleName`, else its `.app` folder; the `Name` of
+ * its desktop entry on Linux), as its menu bar and Dock show it, so a renamed app still is the editor it was.
  */
 import { Array, Config, Duration, Effect, FileSystem, Option, Path, Schema, String } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -114,7 +115,14 @@ const onPath = (): ReadonlyArray<Editor> =>
     return Option.isSome(command) ? [{ id: editor.id, name: editor.name, command: [command.value] }] : [];
   });
 
-/** Installed macOS apps of known editors, by bundle id, each under its `.app` folder's name. */
+/**
+ * The name a macOS app shows in its menu bar and the Dock: its `CFBundleDisplayName`, else its `CFBundleName`, else
+ * its `.app` folder's. A folder can be named anything, as an app installed under another product's name is.
+ */
+export const appName = ({ displayName, bundleName, folder }: { readonly displayName: string; readonly bundleName: string; readonly folder: string }) =>
+  String.isNonEmpty(displayName) ? displayName : String.isNonEmpty(bundleName) ? bundleName : String.replace(folder, /\.app$/u, "");
+
+/** Installed macOS apps of known editors, by bundle id, each under the name it gives itself (`appName`). */
 const macApps = (variable: Lookup) => Effect.gen(function* () {
   if (process.platform !== "darwin") return [];
   const fs = yield* FileSystem.FileSystem;
@@ -127,12 +135,18 @@ const macApps = (variable: Lookup) => Effect.gen(function* () {
     for (const entry of entries) {
       if (!String.endsWith(".app")(entry)) continue;
       const app = path.join(folder, entry);
-      const bundleId = yield* spawner.string(ChildProcess.make("plutil", ["-extract", "CFBundleIdentifier", "raw", "-o", "-", path.join(app, "Contents", "Info.plist")], { stdin: "ignore" })).pipe(
-        Effect.map(String.trim),
-        Effect.orElseSucceed(() => ""),
-      );
+      const key = (name: string) =>
+        spawner.string(ChildProcess.make("plutil", ["-extract", name, "raw", "-o", "-", path.join(app, "Contents", "Info.plist")], { stdin: "ignore" })).pipe(
+          Effect.map(String.trim),
+          Effect.orElseSucceed(() => ""),
+        );
+      const bundleId = yield* key("CFBundleIdentifier");
       const editor = byBundleId(bundleId);
-      if (Option.isSome(editor)) editors.push({ id: editor.value.id, name: String.replace(entry, /\.app$/u, ""), command: ["open", "-b", bundleId] });
+      if (Option.isNone(editor)) continue;
+      const displayName = yield* key("CFBundleDisplayName");
+      const bundleName = yield* key("CFBundleName");
+      const name = appName({ displayName, bundleName, folder: entry });
+      editors.push({ id: editor.value.id, name, command: ["open", "-b", bundleId] });
     }
   }
   return editors;

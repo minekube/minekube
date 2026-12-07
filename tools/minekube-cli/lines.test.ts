@@ -3,10 +3,10 @@
  * never wraps, and the server log lines the session turns into lines and swaps.
  */
 import { describe, expect, test } from "bun:test";
-import { Array, Option } from "effect";
+import { Array, Effect, Fiber, Option, Stream } from "effect";
 import type { DevEvent } from "./dev-events.ts";
-import { shows } from "./dev-events.ts";
-import { serverLine, swapLine } from "./dev.ts";
+import { clientLine, shows } from "./dev-events.ts";
+import { clientRun, serverLine, swapLine } from "./dev.ts";
 import { barOf, lineOf, screenOf } from "./lines.ts";
 
 const log = (source: string, level: "info" | "warn" | "error", text: string): DevEvent => ({ _tag: "Log", source, level, text });
@@ -65,6 +65,56 @@ describe("the lines", () => {
     expect(narrow).toContain("[x] quit");
     expect(narrow).not.toContain("[y] copy");
   });
+});
+
+describe("a client's lines", () => {
+  const shown = { level: "info", detail: false } as const;
+  const at = (text: string, previous: { readonly level: "info" | "warn" | "error"; readonly detail: boolean } = shown) =>
+    clientLine({ text, fallback: "info", previous });
+
+  test("show what a developer needs, by Minecraft's own level, and leave the rest to all", () => {
+    expect(at("[12:00:01] [Render thread/INFO]: Created: 1024x512x0 minecraft:textures/atlas/shield_patterns.png-atlas")).toEqual({ level: "info", detail: true });
+    expect(at("[12:00:01] [Render thread/INFO]: Resizing Chunk Sections UBO, capacity limit of 2 reached during a single frame. New capacity will be 4.")).toEqual({ level: "info", detail: true });
+    expect(at("[12:00:02] [Render thread/INFO]: Connecting to localhost, 25565")).toEqual({ level: "info", detail: false });
+    expect(at("[12:00:03] [Render thread/INFO]: [System] [CHAT] Dev joined the game")).toEqual({ level: "info", detail: false });
+    expect(at("[12:00:03] [Render thread/INFO]: Watching /tmp/Dev/minekube/bundles for bundles (JS engine: Oracle GraalVM)")).toEqual({ level: "info", detail: false });
+    expect(at("[12:00:03] [Render thread/INFO]: [tui-game] score 3")).toEqual({ level: "info", detail: false });
+    expect(at("[12:00:04] [Render thread/INFO]: Disconnected from server")).toEqual({ level: "info", detail: false });
+    // Its level, not the words: an INFO line that says "Failed" is no error.
+    expect(at("[12:00:05] [Download-1/INFO]: Could not authorize you against Realms server: Failed to parse into SignedJWT")).toEqual({ level: "info", detail: true });
+    expect(at("[12:00:05] [Render thread/WARN]: Missing sound for event")).toEqual({ level: "warn", detail: false });
+    expect(at("[12:00:05] [Download-2/ERROR]: Failed to fetch Realms feature flags")).toEqual({ level: "error", detail: false });
+  });
+
+  test("show a line that goes on the one before as that one, and mk client's own as it says", () => {
+    const hidden = { level: "info", detail: true } as const;
+    expect(at("WARNING: Output of vertex shader '_interface_variable_00' not read by fragment shader", hidden)).toEqual(hidden);
+    expect(at("\tat java.base/java.lang.Thread.run(Thread.java:1474)", { level: "error", detail: false })).toEqual({ level: "error", detail: false });
+    expect(at("com.mojang.authlib.exceptions.InvalidCredentialsException: Status: 401", { level: "warn", detail: false })).toEqual({ level: "warn", detail: false });
+    expect(clientLine({ text: "[daemon] exited (exit code 0)", fallback: "info", previous: hidden })).toEqual({ level: "info", detail: false });
+    expect(shows("default")({ _tag: "Log", source: "client", level: "info", text: "atlas", detail: true })).toBe(false);
+    expect(shows("all")({ _tag: "Log", source: "client", level: "info", text: "atlas", detail: true })).toBe(true);
+  });
+
+  test("end when the client exits, while the daemon started for it runs on, none of its lines among them", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      // As the daemon: it runs until mk dev stops, and says every line of its client again.
+      const daemon = yield* Effect.forkScoped(Stream.runDrain(Stream.concat(Stream.make(log("daemon", "info", "[12:00:00] [Render thread/INFO]: Stopping!")), Stream.never)));
+      let started = 0;
+      const lines = yield* Stream.runCollect(clientRun({
+        daemonRuns: false,
+        startDaemon: Effect.sync(() => {
+          started += 1;
+        }),
+        daemonUp: Effect.succeed(true),
+        client: Stream.make(log("client", "info", "[12:00:00] [Render thread/INFO]: Created: 512x256x0 atlas"), log("client", "info", "[12:00:00] [Render thread/INFO]: Stopping!"), log("client", "info", "mk client --name Dev exited with code 0")),
+        daemonLog: "daemon.log",
+      }));
+      expect(started).toBe(1);
+      expect(Array.map(lines, (event) => (event._tag === "Log" ? [event.source, event.detail === true] : []))).toEqual([["client", true], ["client", false], ["client", false]]);
+      expect(daemon.pollUnsafe()).toBeUndefined();
+      yield* Fiber.interrupt(daemon);
+    }))));
 });
 
 describe("the screen for docs", () => {

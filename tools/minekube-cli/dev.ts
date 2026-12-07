@@ -6,13 +6,13 @@ import { DevReport } from "@minekube/vite/DevReport";
 import { gamesFolder, install, minestomBundlesFolder, proxyBundlesFolder } from "@minekube/vite/Install";
 import { apiOf, type Config, deployable, devInstances } from "@minekube/vite/Config";
 import { type BundleSource, instanceLabel } from "@minekube/network/Registry";
-import { Array, Clock, Config as EffectConfig, Console, Deferred, Effect, Fiber, FileSystem, Option, Order, Path, Predicate, Queue, Record, Schedule, Schema, Semaphore, Stream, String } from "effect";
+import { Array, Clock, Config as EffectConfig, Console, Deferred, Effect, Fiber, FileSystem, Option, Order, Path, Predicate, Queue, Record, Schedule, Schema, Scope, Semaphore, Stream, String } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { devAddresses, devDirectoriesIn, devNetworkName, devSlot } from "@minekube/vite/DevSlot";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { presentation } from "./audience.ts";
 import * as Dashboard from "./dashboard.ts";
-import { describe, devServerSource, type DevEvent, type DevServer, type Filter, filters, type InstanceStatus, type Log, type ServerStatus, type Session } from "./dev-events.ts";
+import { type ClientShown, clientLine, describe, devServerSource, type DevEvent, type DevServer, type Filter, filters, type InstanceStatus, type Log, type ServerStatus, type Session } from "./dev-events.ts";
 import * as Editor from "./editor.ts";
 import * as Lines from "./lines.ts";
 import { rcon } from "./rcon.ts";
@@ -691,6 +691,53 @@ const mkLines = (label: string, args: ReadonlyArray<string>, cwd: string, pidIn?
     return Stream.concat(lines, exited);
   })).pipe(Stream.catch((error) => Stream.make(log(label, "error", error.message))));
 
+/**
+ * `mk daemon` in `cwd` until the scope closes, its pid noted in `pidIn`, its output in `log` rather than the lines: the
+ * clients it runs say everything there again, which `mk client` streams already.
+ */
+const daemonLogged = ({ cwd, pidIn, log: file }: { readonly cwd: string; readonly pidIn: string; readonly log: string }) =>
+  Effect.scoped(Effect.gen(function* () {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+    const [command, ...rest] = mk(["daemon"]);
+    // In mk dev's process group: a terminal that closes, or a forced stop, ends it with mk dev.
+    const handle = yield* spawner.spawn(ChildProcess.make(command, rest, { cwd, stdin: "ignore", detached: false, env: { NO_COLOR: "1" }, extendEnv: true }));
+    yield* notePid({ directory: pidIn, pid: handle.pid });
+    yield* Stream.run(handle.all, fs.sink(file, { flag: "a" })).pipe(Effect.catch(() => Stream.runDrain(handle.all)));
+    yield* handle.exitCode;
+  })).pipe(Effect.ignore);
+
+/**
+ * A client's lines as they show (`clientLine`): Minecraft's by their own level, its routine ones only in `all`, and a
+ * line that goes on the one before as that one.
+ */
+const clientLines = <E, R>(lines: Stream.Stream<DevEvent, E, R>) =>
+  lines.pipe(Stream.mapAccum((): ClientShown => ({ level: "info", detail: false }), (previous, event): readonly [ClientShown, ReadonlyArray<DevEvent>] => {
+    if (event._tag !== "Log") return [previous, [event]];
+    const shown = clientLine({ text: event.text, fallback: event.level, previous });
+    const { detail: _, ...rest } = event;
+    return [shown, [{ ...rest, level: shown.level, ...(shown.detail ? { detail: true } : {}) }]];
+  }));
+
+/**
+ * What `c` shows: the client's lines (`clientLines`), until the client exits. A daemon it needs is started first
+ * (`startDaemon`), in a scope of its own that outlives the client, and none of the daemon's lines are among them.
+ */
+export const clientRun = <E, R, R2>({ daemonRuns, startDaemon, daemonUp, client, daemonLog }: {
+  readonly daemonRuns: boolean;
+  readonly startDaemon: Effect.Effect<unknown, never, R2>;
+  readonly daemonUp: Effect.Effect<boolean, never, R2>;
+  readonly client: Stream.Stream<DevEvent, E, R>;
+  readonly daemonLog: string;
+}) =>
+  Stream.unwrap(Effect.gen(function* () {
+    if (!daemonRuns) yield* startDaemon;
+    if (!(yield* daemonUp)) return Stream.make<ReadonlyArray<DevEvent>>(log("client", "error", `The daemon did not start within 2 minutes; see ${daemonLog}`));
+    return clientLines(client);
+  }));
+
 /** Waits until something listens on `port`, for at most 2 minutes. */
 const listeningWithin = (port: number) =>
   listening(port).pipe(
@@ -744,28 +791,40 @@ const reload = (current: Option.Option<Session>, servers: { readonly server: str
     return Stream.concat(Stream.make(told), Stream.mergeAll(restarts, { concurrency: "unbounded" }));
   })).pipe(Stream.catch((error) => Stream.make(log("dev", "error", `Reloading: ${error.message}`))));
 
-/** What the keys start, in the lines and in the dashboard. */
-const keyActions = (root: string, servers: { readonly server: string; readonly minestom: string; readonly proxy: string }): ReadonlyArray<Dashboard.Action<ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path>> => [
+/**
+ * What the keys start, in the lines and in the dashboard. `session` is mk dev's own scope: what a key starts to
+ * last as long as mk dev (the daemon) runs in it, not in the key's.
+ */
+const keyActions = (
+  root: string,
+  servers: { readonly server: string; readonly minestom: string; readonly proxy: string },
+  session: Scope.Scope,
+): ReadonlyArray<Dashboard.Action<ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path>> => [
   {
     key: "c",
     starting: "Starting a Minecraft client that joins the session (mk client), its window shown",
+    // Runs as long as the client: once it exits (its window closed), `c` starts another.
     run: (current) =>
       Stream.unwrap(Effect.gen(function* () {
-        const session = Option.getOrUndefined(current);
-        const server = session?.joins ?? session?.servers[0]?.address;
+        const shown = Option.getOrUndefined(current);
+        const server = shown?.joins ?? shown?.servers[0]?.address;
         if (server === undefined) return Stream.make(log("client", "warn", "Nothing to join yet: the session is still starting"));
         const { daemon } = yield* devAddresses;
-        // The client runs in the daemon of this slot: started here when none runs, and stopped with mk dev.
+        const path = yield* Path.Path;
+        const minekubeHome = yield* home;
+        const daemonLog = path.join(minekubeHome, "logs", `daemon-${daemon}.log`);
+        // The client runs in the daemon of this slot: started here when none runs, and stopped with mk dev, not with
+        // the client.
         const daemonRuns = yield* listening(daemon);
         const { clients } = yield* directories;
         yield* Effect.flatMap(FileSystem.FileSystem, (fs) => fs.makeDirectory(clients, { recursive: true }));
-        const daemonLines = daemonRuns ? Stream.empty : mkLines("daemon", ["daemon"], root, clients);
-        const client = Stream.unwrap(Effect.map(listeningWithin(daemon), (up) =>
-          Option.isSome(up)
-            ? mkLines("client", ["client", "--name", "Dev", "--server", server, "--show-window"], root)
-            : Stream.make(log("client", "error", "The daemon did not start within 2 minutes"))
-        ));
-        return Stream.merge(daemonLines, client);
+        return clientRun({
+          daemonRuns,
+          startDaemon: Effect.forkIn(daemonLogged({ cwd: root, pidIn: clients, log: daemonLog }), session),
+          daemonUp: Effect.map(listeningWithin(daemon), Option.isSome),
+          client: mkLines("client", ["client", "--name", "Dev", "--server", server, "--show-window"], root),
+          daemonLog,
+        });
       })).pipe(Stream.catch((error) => Stream.make(log("client", "error", error.message)))),
   },
   {
@@ -989,7 +1048,8 @@ const devSession = (options: Omit<DevOptions, "paper" | "named"> & Showing, proj
     }
     // Color as mk prints it: NO_COLOR, TERM=dumb and FORCE_COLOR count.
     const { color } = yield* Output;
-    const actions = keyActions(root, servers);
+    const scope = yield* Scope.Scope;
+    const actions = keyActions(root, servers, scope);
     if (options.tui) {
       // What stopping told, kept on the screen the dashboard gives back.
       const told = yield* Dashboard.run(events, { color, actions, copied: systemCopy, stopping });
