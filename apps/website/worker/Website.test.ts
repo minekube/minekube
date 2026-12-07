@@ -1,7 +1,7 @@
 import { BunServices } from "@effect/platform-bun";
 import { describe, expect, it } from "bun:test";
-import { Array, Effect, FileSystem, Option, Path, String } from "effect";
-import { renderInstaller } from "../src/installers.ts";
+import { Array, ConfigProvider, Effect, FileSystem, Option, Path, Result, String } from "effect";
+import { installerReleases, renderInstaller } from "../src/installers.ts";
 import * as Website from "./Website.ts";
 
 // The site's contract with every link people still use: redirects, the old host, canonical .html URLs, content types
@@ -410,7 +410,7 @@ describe("the CLI's installers", () => {
         "/install": yield* fs.readFileString(`${root}/../../tools/minekube-cli/install.sh`),
         "/install.ps1": yield* fs.readFileString(`${root}/../../tools/minekube-cli/install.ps1`),
       };
-      const release = { releases: "https://github.com/example/fork/releases", version: "latest" };
+      const release = { releases: "https://github.com/example/fork/releases" };
       // Cloudflare has no type for either file: an extensionless one, and .ps1.
       const assets = (request: Request) => Effect.sync(() => {
         const { pathname } = new URL(request.url);
@@ -427,6 +427,30 @@ describe("the CLI's installers", () => {
         expect(body).not.toContain("__MINEKUBE_");
       }
     })));
+
+  const releasesWith = (env: Record<string, string>) =>
+    Effect.runSync(installerReleases.pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env })), Effect.result));
+
+  it("install from Minekube's releases, a fork's when GitHub Actions builds its site, or the ones SITE_INSTALLER_RELEASES names", () => {
+    expect(releasesWith({})).toEqual(Result.succeed("https://github.com/minekube/minekube/releases"));
+    expect(releasesWith({ GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "example/fork" }))
+      .toEqual(Result.succeed("https://github.com/example/fork/releases"));
+    expect(releasesWith({ GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "example/fork", SITE_INSTALLER_RELEASES: "https://git.example.com/mk/releases/" }))
+      .toEqual(Result.succeed("https://git.example.com/mk/releases"));
+    // Which release to install is the person's choice when they run an installer, never the build's.
+    expect(releasesWith({ MINEKUBE_VERSION: "v1" })).toEqual(Result.succeed("https://github.com/minekube/minekube/releases"));
+  });
+
+  it("fail the build for releases that are not https or carry characters a script could read as code", () => {
+    const unsafe = ["http://github.com/example/fork/releases", "https://example.com/$(id)", "https://example.com/';calc;'", "https://example.com/a b", "ftp://example.com"];
+    for (const releases of unsafe) expect(Result.isFailure(releasesWith({ SITE_INSTALLER_RELEASES: releases })), releases).toBe(true);
+    expect(Result.isFailure(releasesWith({ GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "example/$(id)" }))).toBe(true);
+  });
+
+  it("fill in the releases as they are, `$` patterns and all", () => {
+    expect(renderInstaller({ source: "a='__MINEKUBE_RELEASES__' b=__MINEKUBE_RELEASES__", releases: "https://x/$&$1$$" }))
+      .toBe("a='https://x/$&$1$$' b=https://x/$&$1$$");
+  });
 });
 
 describe("the old site", () => {

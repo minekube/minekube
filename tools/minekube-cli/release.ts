@@ -46,7 +46,11 @@ const graalvmDownloads = Effect.fn("graalvmDownloads")(function* (version: strin
 /** What the CLI bundle leaves to npm. */
 const external = ["effect", "@effect/*"] as const;
 
-const PackageJson = Schema.fromJsonString(Schema.Struct({ version: Schema.String, dependencies: Schema.Record(Schema.String, Schema.String) }));
+const PackageJson = Schema.fromJsonString(Schema.Struct({
+  version: Schema.String,
+  engines: Schema.Struct({ bun: Schema.String }),
+  dependencies: Schema.Record(Schema.String, Schema.String),
+}));
 /** The manifest as the distribution and the CLI carry it. */
 const ManifestJson = Schema.fromJsonString(Manifest, { space: 2 });
 /** The CLI package's package.json, written as it is given. */
@@ -135,7 +139,7 @@ const release = Command.make("release", {
     }
 
     const versions = yield* checkoutVersions(root);
-    const { version, dependencies } = yield* fs.readFileString(path.join(import.meta.dirname, "package.json")).pipe(
+    const { version, engines, dependencies } = yield* fs.readFileString(path.join(import.meta.dirname, "package.json")).pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(PackageJson)),
     );
     const { workspaces } = yield* fs.readFileString(path.join(root, "package.json")).pipe(Effect.flatMap(Schema.decodeUnknownEffect(RootPackageJson)));
@@ -186,6 +190,8 @@ const release = Command.make("release", {
       license: "MIT",
       type: "module",
       bin: { minekube: "cli.js", mk: "cli.js" },
+      // The oldest Bun that runs it, as the installers check it.
+      engines,
       dependencies: npm,
     });
     yield* fs.writeFileString(path.join(stage, "package.json"), `${packageJson}\n`);
