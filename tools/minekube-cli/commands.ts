@@ -22,6 +22,7 @@ import { shareCommand } from "./share.ts";
 import { generateAll, typesCommand } from "./types.ts";
 import { OutputSetting } from "./help.ts";
 import { known, resolveApi } from "./apis.ts";
+import { completions } from "./completions.ts";
 
 type Part = "game" | "proxy";
 
@@ -313,7 +314,7 @@ const check = Command.make("check", {
 );
 
 /** The `mk` command and all its subcommands, by task: `cli.ts` runs it, `reference.ts` documents it. */
-export const command = Command.make("minekube").pipe(
+export const command = Command.make("mk").pipe(
   Command.withDescription("Develop, test and ship Minecraft games and networks with Minekube."),
   Command.withGlobalFlags([OutputSetting]),
   Command.withSubcommands([
@@ -322,6 +323,7 @@ export const command = Command.make("minekube").pipe(
     { group: "Networks", commands: [networkCommand, instancesCommand, hostsCommand, trustCommand, claimCommand] },
     { group: "Account", commands: [loginCommand, logoutCommand, whoamiCommand] },
     { group: "Local services", commands: [serverCommand, clientCommand, daemonCommand, apiCommand, relayCommand, shareCommand] },
+    { group: "Shell", commands: [completions] },
   ]),
   Command.withExamples([
     { command: "mk init my-game", description: "Create a game project" },

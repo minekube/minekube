@@ -10,6 +10,7 @@ import { command } from "./commands.ts";
 import { builtInFlags, errorLine, formatter, presenter } from "./help.ts";
 import { installation } from "./installation.ts";
 import { unreachable } from "./apis.ts";
+import { RootCommand, tipOnce } from "./completions.ts";
 import * as Output from "./output.ts";
 
 /** A failure `mk` expects, such as a refusal from the API, already told as one line. */
@@ -32,7 +33,9 @@ Effect.gen(function* () {
   const current = yield* installation;
   yield* Command.runWith(command, { version: current._tag === "Release" ? `${current.manifest.version} (build ${current.manifest.build})` : "0.1.0 (checkout)" })(args).pipe(
     Effect.catch(tell),
+    Effect.andThen(tipOnce(args)),
     Effect.provideService(Output.Output, output),
+    Effect.provideService(RootCommand, command),
     Effect.provide([
       CliOutput.layer(formatter({ command, output })),
       CliOutput.layerPresenter(presenter({ command, output })),

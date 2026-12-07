@@ -10,6 +10,7 @@ import { FetchHttpClient } from "effect/http";
 import { defaults } from "@minekube/vite/DevSlot";
 import { command } from "./commands.ts";
 import { environment, factsOf, flagColumn, flagDescription, summaryOf } from "./help.ts";
+import { RootCommand } from "./completions.ts";
 
 interface Documented {
   readonly path: ReadonlyArray<string>;
@@ -141,6 +142,10 @@ const page = (all: ReadonlyArray<Documented>) => {
     "",
     "It keeps the dev servers, the Java it runs them on, your sessions and its downloads in `~/.minekube`; `MINEKUBE_HOME` moves it. `mk <command> --help` prints what this page shows.",
     "",
+    "**Tab completion:** `mk completions install` completes commands and flags in bash, zsh or fish, from the folder that shell loads completions from on its own; `mk completions uninstall` removes it.",
+    "",
+    "**Which Minekube API:** a release talks to the API it was built for, Minekube's. `--api` or `MINEKUBE_API` picks another: `local` for the one `mk api` runs on your machine, `staging`, or a URL. `mk dev` and `mk server` work against the local one.",
+    "",
     "In a terminal, `mk` prints in color and asks for what is missing. In a pipe or CI it prints plain text. For a coding agent it prints full detail with no color and never asks: it detects one by `AI_AGENT` or `AGENT` (`0`, `false`, `no` or `off` opt out) or by a marker of a known agent such as `CLAUDECODE` or `CODEX_SANDBOX`; `--output human|agent` or `MK_OUTPUT` decides instead.",
     "",
     ...Array.flatMap(groups, (group) => [
@@ -186,6 +191,7 @@ Effect.gen(function* () {
     Signature.layerWebCrypto.pipe(Layer.provideMerge(SecureRandom.layerWebCrypto)),
     BunSocket.layerWebSocketConstructor,
   ]),
+  Effect.provideService(RootCommand, command),
   Effect.provide(BunServices.layer),
   BunRuntime.runMain,
 );
