@@ -317,7 +317,9 @@ jobs:
   # with the build it pins, this distribution's runtime jar and the GraalVM its manifest pins, for linux/arm64 and
   # linux/amd64, each on its own runner. Only from main, pushed with the workflow's own short-lived token.
   paper-image:
-    if: github.event_name == 'push' && needs.distribution.outputs.paper != '[]'
+    # A skipped natives build (natives restored from the cache) would skip this job through the implicit success();
+    # the distribution's own result decides.
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.distribution.result == 'success' && needs.distribution.outputs.paper != '[]' }}
     needs: distribution
     permissions:
       contents: read
@@ -382,7 +384,9 @@ jobs:
   # libraries it loads (Gradle's `serverLibraries` for that release), this distribution's runtime jar and the GraalVM
   # its manifest pins, as `paper-image` does: only the releases whose inputs changed.
   minestom-image:
-    if: github.event_name == 'push' && needs.distribution.outputs.minestom != '[]'
+    # A skipped natives build (natives restored from the cache) would skip this job through the implicit success();
+    # the distribution's own result decides.
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.distribution.result == 'success' && needs.distribution.outputs.minestom != '[]' }}
     needs: distribution
     permissions:
       contents: read
