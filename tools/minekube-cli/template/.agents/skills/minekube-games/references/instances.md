@@ -4,7 +4,7 @@ A network runs **managed instances** for you: a name, a spec (platform, version,
 
 ## Prerequisite: a host
 
-Without a granted host, every `ensure` fails with `NoHost`. Locally, `mk dev` in a project with fixed `instances` does it: it starts the local API and relay unless they run, grants the local process host to the dev network, and runs it, so the instances run as server processes on this machine. To grant other limits: `mk hosts grant host --network dev --max-running 4 --max-memory-mib 8192`. Granting needs an admin of the API; at the local API `mk` is that admin. Against a real network, ask the user.
+Without a granted host, every `ensure` fails with `NoHost`. Locally, `mk dev` in a project with fixed `instances` does it: it starts the local API and relay unless they run, grants the local process host to the dev network, and runs it, so the instances run as server processes on this machine. To grant other limits: `mk hosts grant host --network dev --max-running 4 --max-memory-mib 8192`. Granting needs an admin of the API; at the local API `mk` is that admin. Against a real network, ask the user: at Minekube's API, Minekube grants its Cloud Games host to a network on request, in the Minekube Discord (https://minekube.com/discord).
 
 ## A kind, in code
 

@@ -8,7 +8,7 @@ What a network may run in total is its grant: running instances, memory, volume 
 
 ## Cloud Games
 
-Cloud Games is in early access: a Minekube admin grants it to a network. See [How Cloud Games runs instances](/cloud/hosts/cloud-games).
+Cloud Games is in early access. Minekube grants it to a network on request: ask in the [Minekube Discord](https://minekube.com/discord) and name your network. See [How Cloud Games runs instances](/cloud/hosts/cloud-games).
 
 | Limit | Value | Where |
 | --- | --- | --- |
@@ -20,7 +20,7 @@ Cloud Games is in early access: a Minekube admin grants it to a network. See [Ho
 | Scratch space per server | 6 GiB for logs, `/tmp` (1 GiB) and a `/data` without a volume (4 GiB) | `packages/host-kubernetes/src/Objects.ts` (`scratch`) |
 | Servers per network | 2 running at once | `infra/network.run.ts` (`limits`) |
 | CPU per network | 8 cores: every running server counts with its 4 | `infra/network.run.ts` |
-| Memory per network | 3072 MiB | `infra/network.run.ts` |
+| Memory per network | 3072 MiB for its servers, and 64 MiB more for each one's sandbox | `infra/network.run.ts`, `packages/host-kubernetes/src/Objects.ts` (`quotaOf`) |
 | Volume space per network | 10240 MiB | `infra/network.run.ts` |
 | Volumes | One running server at a time per volume (`ReadWriteOncePod`) | `packages/host-kubernetes/src/Objects.ts` |
 | Stop | A server gets a minute to save its world | `packages/host-kubernetes/src/Objects.ts` |

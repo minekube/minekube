@@ -26,7 +26,7 @@ A release of the CLI does not include the local Minekube API and relay yet, so `
 `mk deploy` or `mk dev` tried to ensure the project's fixed instances, or your game called `Instances.ensure`, in a network that was granted no host. A managed instance needs a host to run on.
 
 - On your machine, `mk dev` grants the process host to the dev network itself. Against another API, an admin of it grants one: `mk hosts grant --network <network> <host> --max-running 4 --max-memory-mib 8192`.
-- Cloud Games is in early access: only a Minekube admin grants it. See [How Cloud Games runs instances](/cloud/hosts/cloud-games).
+- Cloud Games is in early access. Minekube grants it to a network on request: ask in the [Minekube Discord](https://minekube.com/discord) and name your network. See [How Cloud Games runs instances](/cloud/hosts/cloud-games).
 - Or remove `instances` from `vite.config.ts` and deploy to servers that joined the network themselves.
 
 ## `OverQuota`
