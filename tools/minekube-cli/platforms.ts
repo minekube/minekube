@@ -10,6 +10,7 @@ import { Digest } from "effect/crypto";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 // The Paper versions CI publishes a server image of (ghcr.io/minekube/minekube-paper:<version>), bundled into the CLI.
 import paperImages from "../../apps/paper-runtime/versions.json" with { type: "json" };
+import { step } from "./steps.ts";
 
 /** PaperMC's projects that `mk` runs. */
 export type Project = "paper" | "velocity";
@@ -177,8 +178,10 @@ export const download = Effect.fn("download")(function* (pinned: Pinned, directo
     Effect.flatMap(HttpClientResponse.schemaBodyJson(Build)),
   );
   const file = build.downloads["server:default"];
-  yield* Console.log(`Downloading ${pinned.project} ${pinned.version} build ${build.id}`);
-  const body = yield* http.get(file.url).pipe(Effect.flatMap((response) => response.arrayBuffer));
+  const body = yield* http.get(file.url).pipe(
+    Effect.flatMap((response) => response.arrayBuffer),
+    step({ title: `Download ${pinned.project} ${pinned.version} build ${build.id}`, detail: (bytes) => `${(bytes.byteLength / 1024 / 1024).toFixed(1)} MB` }),
+  );
   const bytes = new Uint8Array(body);
   const sha256 = yield* digest.digestHex(Digest.sha256, bytes);
   if (sha256 !== file.checksums.sha256) return yield* PlatformUnavailable.make({ reason: `Checksum mismatch for ${file.name}` });

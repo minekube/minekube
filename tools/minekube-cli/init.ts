@@ -2,21 +2,23 @@
  * `mk init`: a new project from the template, in a new or empty folder.
  */
 import { Array, Console, Effect, FileSystem, Option, Path, Record, Schema, String } from "effect";
-import { Argument, CliError, Command, Flag } from "effect/cli";
+import { Argument, CliError, Command, Flag, Prompt } from "effect/cli";
 import { Digest } from "effect/crypto";
 import type { HttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { PlatformVersion } from "@minekube/network/Registry";
-import { describeRelease, platformNames, type PlatformRelease, versioned, type Versioned } from "@minekube/vite/Config";
+import { type PlatformRelease, versioned, type Versioned } from "@minekube/vite/Config";
 import { copyTypes } from "@minekube/vite/Install";
 import { distribution, installation, sdkPackages } from "./installation.ts";
 import { hostedPaper, newestStable, type PlatformUnavailable } from "./platforms.ts";
 import { generateAll } from "./types.ts";
 import { known, resolveApi } from "./apis.ts";
-import { Output } from "./output.ts";
+import { Output, styles } from "./output.ts";
+import { develop } from "./dev.ts";
 import { askForProject, folderAt, places, rememberProject } from "./scaffold.ts";
 import { afterInit, printNext } from "./next.ts";
 import { followSlot } from "./slot.ts";
+import { done, step } from "./steps.ts";
 
 export type Part = "game" | "proxy";
 
@@ -249,15 +251,14 @@ export const createProject = Effect.fn("createProject")(function* (project: NewP
     // The types of exactly those versions, generated once per build into the Minekube home.
     const generated = yield* generateAll(named);
     yield* copyTypes(staged, generated);
-    yield* run("bun install", ["install"], staged);
+    yield* run("bun install", ["install"], staged).pipe(step({ title: "Install dependencies" }));
     if (inPlace) {
       // Into the folder the person is in, entry by entry: renaming over it would leave their shell in a deleted folder.
       for (const entry of yield* fs.readDirectory(staged)) yield* fs.rename(path.join(staged, entry), path.join(destination, entry));
     } else yield* fs.rename(staged, destination);
     yield* rememberProject(destination);
     const source = current._tag === "Checkout" ? "this checkout" : `build ${current.manifest.build}`;
-    const typed = Array.join(Array.map(generated, ({ platform, release }) => `${platformNames[platform]} ${describeRelease(release)}`), " and ");
-    yield* Console.log(`Created ${Array.join(parts, " and ")} ${path.basename(destination)} with the Minekube SDK from ${source}, typed for ${typed}.`);
+    yield* done({ title: `Created ${path.basename(destination)}`, detail: `${Array.join(parts, " and ")}, Minekube SDK from ${source}` });
     return destination;
 }, Effect.scoped);
 
@@ -296,7 +297,14 @@ export const initCommand = Command.make("init", {
     const projectApi = yield* Option.match(api, { onNone: () => Effect.succeed(Option.none<string>()), onSome: apiToWrite });
     const destination = yield* createProject({ destination: yield* destinationOf(directory), parts, paper, velocity, api: projectApi, network });
     const where = yield* places;
-    yield* printNext(afterInit({ directory: destination, cwd: where.cwd, home: where.home }));
+    const next = afterInit({ directory: destination, cwd: where.cwd, home: where.home });
+    const output = yield* Output;
+    if (!output.interactive) return yield* printNext(next);
+    // A person at a terminal plays it from here, without another command.
+    const play = yield* Prompt.Confirm({ message: `Play it now? ${styles(output.color).dim(next[0]?.command ?? "mk dev")}`, initial: true });
+    if (!play) return yield* printNext(next);
+    yield* Console.log(styles(output.color).dim(`→ ${next[0]?.command ?? "mk dev"}`));
+    yield* develop(destination, { server: Option.none(), minestom: Option.none(), proxy: Option.none(), replaceInstances: false, eula: false, slot: Option.none() });
   }),
 ).pipe(
   Command.withShortDescription("Create a project: a game, a proxy bundle or both"),

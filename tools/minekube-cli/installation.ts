@@ -1,10 +1,11 @@
 import { type DevAddresses, devAddresses } from "@minekube/vite/DevSlot";
-import { Clock, Config, Console, Effect, FileSystem, Option, Path, Schema, Stream, String } from "effect";
+import { Config, Console, Effect, FileSystem, Option, Path, Schema, Stream, String } from "effect";
 import { CliError } from "effect/cli";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { homedir } from "node:os";
 import { gradleProperties } from "./properties.ts";
+import { step } from "./steps.ts";
 
 /**
  * Where this CLI runs from and what it fetches. From a Minekube checkout it builds the runtimes with Gradle,
@@ -123,8 +124,6 @@ export class DownloadFailed extends Schema.TaggedError<DownloadFailed, { readonl
 }
 
 const megabytes = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(0)} MB`;
-/** The time since `since`, in seconds. */
-const secondsSince = (since: number) => Effect.map(Clock.currentTimeMillis, (now) => `${((now - since) / 1000).toFixed(1)} s`);
 
 /** What a download must hash to: its SHA-256 or SHA-512, in hex. */
 export type Checksum = { readonly sha256: string } | { readonly sha512: string };
@@ -167,8 +166,6 @@ export const fetchVerified = Effect.fn("fetchVerified")(function* (what: string,
     HttpClient.mapRequest(HttpClientRequest.setHeader("User-Agent", "minekube-cli")),
     HttpClient.filterStatusOk,
   );
-  const started = yield* Clock.currentTimeMillis;
-  yield* Console.log(`Downloading ${what} (${megabytes(size)})`);
   const [algorithm, expected] = algorithmOf(checksum);
   const hasher = new Bun.CryptoHasher(algorithm);
   // Written beside its final place, into a file of its own that goes when the download ends, however it ends.
@@ -189,9 +186,7 @@ export const fetchVerified = Effect.fn("fetchVerified")(function* (what: string,
     if (actual !== expected) return yield* DownloadFailed.make({ what, reason: `${from} has ${algorithm} ${actual}, expected ${expected}` });
     yield* handle.sync;
     yield* fs.rename(partial, file);
-  }).pipe(Effect.scoped);
-  const took = yield* secondsSince(started);
-  yield* Console.log(`Downloaded ${what} in ${took}`);
+  }).pipe(Effect.scoped, step({ title: `Download ${what} (${megabytes(size)})` }));
   return file;
 });
 
@@ -240,7 +235,6 @@ export const installArchive = Effect.fn("installArchive")(function* (options: {
   return yield* Effect.gen(function* () {
     const scratch = yield* fs.makeTempDirectoryScoped({ directory: parent, prefix: ".install-" });
     const archive = yield* fetchVerified(options.what, Effect.succeed(options.url), path.join(scratch, path.basename(new URL(options.url).pathname)), options.checksum, options.size);
-    const started = yield* Clock.currentTimeMillis;
     const unpacked = path.join(scratch, "unpacked");
     yield* fs.makeDirectory(unpacked);
     const code = yield* spawner.exitCode(ChildProcess.make("tar", ["-xf", archive, "-C", unpacked], { stdin: "ignore", stdout: "inherit", stderr: "inherit" }));
@@ -253,8 +247,6 @@ export const installArchive = Effect.fn("installArchive")(function* (options: {
     // Another process may have moved its own copy there first: then that one is used.
     const moved = yield* fs.rename(content, options.target).pipe(Effect.as(true), Effect.orElseSucceed(() => false));
     if (!moved && !(yield* fs.exists(ready))) return yield* DownloadFailed.make({ what: options.what, reason: `could not move it to ${options.target}` });
-    const took = yield* secondsSince(started);
-    if (moved) yield* Console.log(`Unpacked ${options.what} into ${options.target} in ${took}`);
     return ready;
   }).pipe(Effect.scoped);
 });
@@ -340,10 +332,9 @@ export const buildRuntime = Effect.fn("buildRuntime")(function* (root: string, r
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const project = path.join(root, "apps", runtimes[runtime].project);
   const { jar, task } = runtimes[runtime];
-  yield* Console.log(`Building ${jar}`);
   const built = yield* spawner.exitCode(ChildProcess.make(path.join(project, "gradlew"), ["-q", task, ...args], {
     cwd: project, stdin: "ignore", stdout: "inherit", stderr: "inherit",
-  }));
+  })).pipe(step({ title: `Build ${jar}` }));
   if (built !== 0) return yield* DownloadFailed.make({ what: jar, reason: `the ${runtime} build failed` });
   return path.join(project, "build/libs", jar);
 });
@@ -382,7 +373,7 @@ export const javaExecutable = Effect.fn("javaExecutable")(function* (flag: Optio
   if (download === undefined) {
     return yield* DownloadFailed.make({ what, reason: `Oracle builds none for ${platform}; pass --java with a Java 25 executable` });
   }
-  yield* installArchive({
+  yield* step({ title: "Java runtime", detail: () => `${what}, first time only` })(installArchive({
     what,
     url: download.url,
     checksum: { sha256: download.sha256 },
@@ -395,6 +386,6 @@ export const javaExecutable = Effect.fn("javaExecutable")(function* (flag: Optio
         entries.length === 1 && entries[0] !== undefined
           ? Effect.succeed(path.join(unpacked, entries[0]))
           : DownloadFailed.make({ what, reason: `${download.url} holds ${entries.length} entries at its top, not one directory` })),
-  });
+  }));
   return java;
 });

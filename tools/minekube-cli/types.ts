@@ -16,6 +16,7 @@ import { pluginJar } from "./maven.ts";
 import { minestomJars } from "./minestom.ts";
 import { download, jarName, resolve } from "./platforms.ts";
 import * as Project from "./project.ts";
+import { step } from "./steps.ts";
 
 export class TypesFailed extends Schema.TaggedError<TypesFailed, { readonly brand: unique symbol }>()("TypesFailed", { reason: Schema.String }) {
   override get message() {
@@ -116,7 +117,7 @@ const generateWith = Effect.fn("generate")(function* ({ java, typegen }: Generat
   const pluginJars = yield* Effect.forEach(plugins, (plugin) => pluginJar(plugin, path.join(root, "cache", "maven")), { concurrency: 1 });
   const directory = yield* typesDirectory(root, platform, resolved, plugins);
   const args = ["-cp", typegen, "com.minekube.typegen.PlatformTypes", platform, directory, ...jars, ...Array.flatMap(pluginJars, (plugin) => ["--plugin", plugin])];
-  const output = yield* Effect.scoped(Effect.gen(function* () {
+  yield* Effect.scoped(Effect.gen(function* () {
     const handle = yield* spawner.spawn(ChildProcess.make(java, args, { stdin: "ignore", stderr: "inherit" }));
     const printed = yield* Stream.mkString(Stream.decodeText(handle.stdout));
     const code = yield* handle.exitCode;
@@ -125,7 +126,6 @@ const generateWith = Effect.fn("generate")(function* ({ java, typegen }: Generat
   })).pipe(
     Effect.mapError((error) => (Schema.is(TypesFailed)(error) ? error : TypesFailed.make({ reason: `Generating the ${platformNames[platform]} types: ${error.message}` }))),
   );
-  if (!String.includes(output, "up to date")) yield* Console.log(`Generated the types of ${platformNames[platform]} ${describeRelease(resolved)} into ${directory}`);
   return { platform, release: resolved, directory } satisfies GeneratedTypes;
 });
 
@@ -133,7 +133,8 @@ const generateWith = Effect.fn("generate")(function* ({ java, typegen }: Generat
 export const generateAll = Effect.fn("generateAll")(function* (named: ReadonlyArray<readonly [Versioned, PlatformRelease]>) {
   if (named.length === 0) return [];
   const using = yield* generator;
-  return yield* Effect.forEach(named, ([platform, release]) => generateWith(using, platform, release), { concurrency: 1 });
+  return yield* Effect.forEach(named, ([platform, release]) =>
+    generateWith(using, platform, release).pipe(step({ title: `Types for ${platformNames[platform]} ${describeRelease(release)}` })), { concurrency: 1 });
 });
 
 /**

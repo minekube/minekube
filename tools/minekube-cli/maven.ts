@@ -5,11 +5,12 @@
  * the repository publishes, and kept in the Minekube home with their SHA-256 as PaperMC's jars are (`keep`, `intact`).
  */
 import { mavenOf, type PluginApi } from "@minekube/vite/Config";
-import { Array, Console, Effect, Option, Path, Schema, String } from "effect";
+import { Array, Effect, Option, Path, Schema, String } from "effect";
 import { Digest } from "effect/crypto";
 import { dual } from "effect/Function";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { intact, keep } from "./platforms.ts";
+import { step } from "./steps.ts";
 
 export const mavenCentral = "https://repo1.maven.org/maven2";
 
@@ -63,9 +64,9 @@ export const mavenJar = Effect.fn("mavenJar")(function* (artifact: Artifact, rep
   if (yield* intact(destination)) return destination;
   const url = `${folderOf(repository, artifact)}/${file}`;
   const http = (yield* HttpClient.HttpClient).pipe(HttpClient.mapRequest(HttpClientRequest.setHeader("User-Agent", "minekube-cli")), HttpClient.filterStatusOk);
-  yield* Console.log(`Downloading ${coordinate}`);
   const body = yield* http.get(url).pipe(
     Effect.flatMap((response) => response.arrayBuffer),
+    step({ title: `Download ${coordinate}` }),
     Effect.mapError((error) => PluginApiUnavailable.make({ reason: `${coordinate} is not at ${url} (${error.message})` })),
   );
   const bytes = new Uint8Array(body);
