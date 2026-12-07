@@ -45,6 +45,8 @@ export const environment: ReadonlyArray<readonly [variable: string, what: string
   ["MINEKUBE_API", `The Minekube API's URL, instead of \`--api\`; it goes before \`api\` in vite.config.ts. Default \`http://localhost:${defaults.api}\`, the local API.`],
   ["MINEKUBE_API_TOKEN", "A token of the API's issuer, to act as its admin instead of as your account (`mk login`). Unneeded at the local API, where `mk` is the admin."],
   ["MINEKUBE_DIST", "Where a release of the CLI downloads its runtimes, SDK packages, relay and local API bundle, instead of the release it came from. Files already in the cache need none."],
+  ["MINEKUBE_RELEASES", "The GitHub releases `mk upgrade`, the installers and the update notice take mk from, such as a fork's `https://github.com/<owner>/<repo>/releases`. Default: those of the release this mk came from."],
+  ["MINEKUBE_NO_UPDATE_CHECK", "`1` turns off the line that says a newer mk is out. Without it, a release of mk asks at most once a day, never for an agent or in CI (`CI` set)."],
   ["MINEKUBE_RELAY", "The relay's URL for `mk share`, instead of `--relay`."],
   ["MINEKUBE_PUBLISH_KEY", "The key the relay was deployed with, for `mk share`."],
   ["MK_OUTPUT", "`human` or `agent`, instead of `--output`. Without either, `mk` prints for an agent when `AI_AGENT` or `AGENT` is set (`0`, `false`, `no` or `off` opt out), or a marker of a known agent such as `CLAUDECODE` or `CODEX_SANDBOX`: full detail, no color, no prompts."],

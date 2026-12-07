@@ -34,6 +34,8 @@ powershell -c "irm https://minekube.com/install.ps1 | iex"
 </TabItem>
 </Tabs>
 
+To update `mk` later, run `mk upgrade`, or the installer again. A release of `mk` checks for a newer one at most once a day and says so in one line after a command, for example `mk 8a4ad9f1616b is out (you have febce135fd62): mk upgrade`. `MINEKUBE_NO_UPDATE_CHECK=1` turns that off.
+
 Then create a project:
 
 ```sh

@@ -18,6 +18,7 @@ import { status } from "./start.ts";
 import { eulaCommand } from "./eula.ts";
 import { OutputSetting } from "./help.ts";
 import { completions } from "./completions.ts";
+import { upgradeCommand } from "./upgrade.ts";
 
 const CheckManifest = Schema.fromJsonString(Schema.Struct({
   scripts: Schema.Struct({ check: Schema.String }),
@@ -71,7 +72,7 @@ export const command = Command.make("mk", {
     { group: "Networks", commands: [networkCommand, instancesCommand, hostsCommand, trustCommand, claimCommand] },
     { group: "Account", commands: [loginCommand, logoutCommand, whoamiCommand] },
     { group: "Local services", commands: [serverCommand, clientCommand, daemonCommand, apiCommand, relayCommand, shareCommand, eulaCommand] },
-    { group: "Shell", commands: [completions] },
+    { group: "Shell", commands: [upgradeCommand, completions] },
   ]),
   Command.withExamples([
     { command: "mk login", description: "Log in, then choose what to do next" },

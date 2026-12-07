@@ -6,7 +6,8 @@
 #
 # It installs Bun when it is missing (with Bun's own installer) and upgrades one too old to run mk, then installs the
 # CLI, `mk`, from a release with `bun add -g`, once its download matches the release's SHA256SUMS, and its tab
-# completion. Run it again to upgrade. No sudo: everything goes into your home.
+# completion. Run again, it updates mk to the latest release, or says it is the latest already (as `mk upgrade`
+# does). No sudo: everything goes into your home.
 #
 #   MINEKUBE_VERSION   a release to install, as its tag names it, like the argument; `latest` by default
 #   MINEKUBE_RELEASES  the GitHub releases the CLI comes from; the site that serves this script sets its own
@@ -32,7 +33,7 @@ fail() {
 
 usage() {
   cat <<'USAGE'
-Installs mk, the Minekube CLI, into your home, and Bun, which runs it, when it is missing. Run it again to upgrade.
+Installs mk, the Minekube CLI, into your home, and Bun, which runs it, when it is missing. Run it again to update mk.
 
   curl -fsSL <site>/install | bash                   the newest release
   curl -fsSL <site>/install | bash -s -- v1.2.3      the release with this tag
@@ -163,15 +164,35 @@ main() {
     fi
   fi
 
-  local base
+  # The release to install: the tag given, or the one the releases' latest page redirects to, which names the build.
+  local build="$version"
   if [[ "$version" == latest ]]; then
-    base="$releases/latest/download"
-  else
-    base="$releases/download/$version"
+    local resolved
+    resolved="$(curl --proto "$proto" --tlsv1.2 -fsS --retry 2 -o /dev/null -w '%{redirect_url}' "$releases/latest")" ||
+      fail "could not reach $releases/latest"
+    [[ "$resolved" =~ /releases/tag/([A-Za-z0-9][A-Za-z0-9._-]*)$ ]] || fail "$releases/latest names no release"
+    build="${BASH_REMATCH[1]}"
   fi
+  # The build of the mk installed already, if any, as its --version says it: the same one is not installed again.
+  local bin had=''
+  bin="$("$bun" pm bin -g)"
+  if [[ -x "$bin/mk" ]]; then
+    local said
+    said="$(PATH="$(dirname "$bun"):$PATH" MINEKUBE_NO_UPDATE_CHECK=1 "$bin/mk" --version 2>/dev/null || true)"
+    if [[ "$said" =~ \(build\ ([^\)]+)\) ]]; then had="${BASH_REMATCH[1]}"; fi
+  fi
+  if [[ "$had" == "$build" ]]; then
+    if [[ "$version" == latest ]]; then
+      echo "mk $build is already the latest."
+    else
+      echo "mk $build is already installed."
+    fi
+    return
+  fi
+
+  local base="$releases/download/$build"
   local url="$base/minekube-cli.tgz"
   echo "${dim}Installing mk from $url${plain}"
-  # A download every run, so a run with `latest` upgrades.
   work="$(mktemp -d)"
   trap 'rm -rf "$work"' EXIT
   download "$base/SHA256SUMS" "$work/SHA256SUMS" || fail "could not download $base/SHA256SUMS"
@@ -188,9 +209,11 @@ main() {
     printf '%s\n' "$log" >&2
     fail "bun add -g $(tildify "$keep/minekube-cli.tgz") failed"
   fi
+  if [[ -n "$had" ]]; then
+    echo "${green}Updated mk from $had to $build.${plain}"
+    return
+  fi
 
-  local bin
-  bin="$("$bun" pm bin -g)"
   # Never failing the install: tab completion is a convenience. What it says is worth reading. With Bun's folder on
   # PATH, for mk's #!/usr/bin/env bun on a machine whose PATH has no Bun yet.
   PATH="$(dirname "$bun"):$PATH" "$bin/mk" completions install ||

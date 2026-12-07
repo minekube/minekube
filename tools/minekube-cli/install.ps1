@@ -5,8 +5,8 @@
 #
 # It installs Bun when it is missing (with Bun's own installer) and upgrades one too old to run mk, then installs the
 # CLI, `mk`, from a release with `bun add -g`, once its download matches the release's SHA256SUMS, and its tab
-# completion for PowerShell. Run it again to upgrade. No admin rights: everything goes into your user profile, and
-# Bun's bin folder onto your user PATH.
+# completion for PowerShell. Run again, it updates mk to the latest release, or says it is the latest already (as
+# `mk upgrade` does). No admin rights: everything goes into your user profile, and Bun's bin folder onto your user PATH.
 #
 #   MINEKUBE_VERSION   a release to install, as its tag names it, like -Version; `latest` by default
 #   MINEKUBE_RELEASES  the GitHub releases the CLI comes from; the site that serves this script sets its own
@@ -28,7 +28,7 @@
   $version = if ($Version) { $Version } elseif ($env:MINEKUBE_VERSION) { $env:MINEKUBE_VERSION } else { 'latest' }
   if ($Help) {
     Write-Output @'
-Installs mk, the Minekube CLI, into your user profile, and Bun, which runs it, when it is missing. Run it again to upgrade.
+Installs mk, the Minekube CLI, into your user profile, and Bun, which runs it, when it is missing. Run it again to update mk.
 
   irm <site>/install.ps1 | iex                                                the newest release
   & ([scriptblock]::Create((irm <site>/install.ps1))) -Version v1.2.3         the release with this tag
@@ -92,14 +92,52 @@ Installs mk, the Minekube CLI, into your user profile, and Bun, which runs it, w
     if ($have.Version -lt [version]$bunFloor) { throw "mk needs Bun $bunFloor or newer, and $bun is $($have.Text): upgrade it, then run this again" }
   }
 
-  $base = if ($version -eq 'latest') { "$releases/latest/download" } else { "$releases/download/$version" }
+  # TLS 1.2 or newer for every download, as the session had it after.
+  $protocols = [Net.ServicePointManager]::SecurityProtocol
+  # The release to install: the tag given, or the one the releases' latest page redirects to, which names the build.
+  $build = $version
+  if ($version -eq 'latest') {
+    try {
+      [Net.ServicePointManager]::SecurityProtocol = $protocols -bor [Net.SecurityProtocolType]::Tls12
+      $request = [Net.HttpWebRequest]::Create("$releases/latest")
+      $request.Method = 'HEAD'
+      $request.AllowAutoRedirect = $false
+      # A redirect may come as an exception that carries it.
+      try { $response = $request.GetResponse() } catch [Net.WebException] { $response = $_.Exception.Response; if (-not $response) { throw "Could not reach $releases/latest: $($_.Exception.Message)" } }
+      try { $location = [string]$response.Headers['Location'] } finally { $response.Close() }
+    } finally {
+      [Net.ServicePointManager]::SecurityProtocol = $protocols
+    }
+    if ($location -notmatch '/releases/tag/([A-Za-z0-9][A-Za-z0-9._-]*)$') { throw "$releases/latest names no release" }
+    $build = $Matches[1]
+  }
+  # The build of the mk installed already, if any, as its --version says it: the same one is not installed again.
+  $bin = (& $bun pm bin -g | Out-String).Trim()
+  $had = ''
+  $installedMk = Join-Path $bin 'mk.exe'
+  if (Test-Path $installedMk) {
+    $before = $env:MINEKUBE_NO_UPDATE_CHECK
+    $env:MINEKUBE_NO_UPDATE_CHECK = '1'
+    try {
+      $said = & { $ErrorActionPreference = 'Continue'; & $installedMk --version 2>$null | Out-String }
+      if ($said -match '\(build ([^)]+)\)') { $had = $Matches[1] }
+    } catch {
+      $had = ''
+    } finally {
+      $env:MINEKUBE_NO_UPDATE_CHECK = $before
+    }
+  }
+  if ($had -and $had -eq $build) {
+    if ($version -eq 'latest') { Write-Output "mk $build is already the latest." } else { Write-Output "mk $build is already installed." }
+    return
+  }
+
+  $base = "$releases/download/$build"
   $url = "$base/minekube-cli.tgz"
   Write-Output "Installing mk from $url"
-  # A download every run, so a run with `latest` upgrades. TLS 1.2 or newer, as the session had it after.
   New-Item -ItemType Directory -Force -Path $keep | Out-Null
   $sumsFile = Join-Path $keep 'SHA256SUMS.download'
   $download = Join-Path $keep 'minekube-cli.tgz.download'
-  $protocols = [Net.ServicePointManager]::SecurityProtocol
   try {
     [Net.ServicePointManager]::SecurityProtocol = $protocols -bor [Net.SecurityProtocolType]::Tls12
     Invoke-WebRequest -UseBasicParsing -Uri "$base/SHA256SUMS" -OutFile $sumsFile
@@ -130,8 +168,11 @@ Installs mk, the Minekube CLI, into your user profile, and Bun, which runs it, w
   } finally {
     Pop-Location
   }
+  if ($had) {
+    Write-Output "Updated mk from $had to $build."
+    return
+  }
 
-  $bin = (& $bun pm bin -g | Out-String).Trim()
   # On your user PATH for every new terminal, and in this one's for the rest of this run. Read and written in the
   # registry as it is: entries such as %USERPROFILE%\go\bin stay unexpanded, and the value stays the kind it is.
   $same = { param($entry) [Environment]::ExpandEnvironmentVariables($entry).TrimEnd('\') -eq $bin.TrimEnd('\') }

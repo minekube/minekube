@@ -40,6 +40,8 @@ export const Manifest = Schema.Struct({
   /** The build, `<commit>` or `<commit>-dirty`: the folder of its files in the distribution. */
   build: Schema.String,
   version: Schema.String,
+  /** The oldest Bun this build runs on, as its package's `engines.bun` says: `mk upgrade` to it upgrades Bun first. */
+  bun: Schema.optional(Schema.String),
   /** The distribution this build was made for; MINEKUBE_DIST overrides it. */
   dist: Schema.optional(Schema.String),
   /** The Minekube API this build talks to by default; without it, the local one. `--api` and MINEKUBE_API override it. */

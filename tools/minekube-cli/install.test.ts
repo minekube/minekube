@@ -34,42 +34,55 @@ const temporary = Effect.fn("temporary")(function* () {
 const sha256 = (bytes: Uint8Array) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
 
 /**
- * A stand-in release: a CLI package whose `mk` answers --version and remembers `completions install`, with the
- * SHA256SUMS of a release, or with `tampered`, sums of some other file.
+ * Stand-in releases, as GitHub serves them: `latest` redirects to the newest release's tag, and each release, tagged
+ * with its build, has a CLI package whose `mk` says its build in --version and remembers `completions install`, its
+ * manifest and SHA256SUMS, or with `tampered`, sums of some other file. `test` is the latest, `v7` an older one;
+ * `publish` makes another build the latest.
  */
-const release = Effect.fn("release")(function* (work: string, options: { readonly tampered?: boolean } = {}) {
+const release = Effect.fn("release")(function* (work: string, options: { readonly tampered?: boolean; readonly bun?: string } = {}) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const cli = path.join(work, "cli");
-  yield* fs.makeDirectory(cli);
-  yield* fs.writeFileString(path.join(cli, "package.json"), '{ "name": "@minekube/cli", "version": "1.2.3", "bin": { "mk": "cli.js", "minekube": "cli.js" } }\n');
-  yield* fs.writeFileString(path.join(cli, "cli.js"), `#!/usr/bin/env bun
+  const builds = new Map<string, { readonly tarball: Uint8Array; readonly manifest: string; readonly sums: string }>();
+  const pack = Effect.fn("pack")(function* (build: string) {
+    const cli = path.join(work, `cli-${build}`);
+    yield* fs.makeDirectory(cli);
+    yield* fs.writeFileString(path.join(cli, "package.json"), '{ "name": "@minekube/cli", "version": "1.2.3", "bin": { "mk": "cli.js", "minekube": "cli.js" } }\n');
+    yield* fs.writeFileString(path.join(cli, "cli.js"), `#!/usr/bin/env bun
 const args = process.argv.slice(2);
-if (args[0] === "--version") console.log("1.2.3 (build test)");
+if (args[0] === "--version") console.log("1.2.3 (build ${build})");
 if (args[0] === "completions") {
   await Bun.write(\`\${process.env.HOME}/completions-installed\`, args.join(" "));
   console.log("Installed tab completion (stand-in).");
 }
 `, { mode: 0o755 });
-  const tarball = path.join(work, "minekube-cli.tgz");
-  const packed = yield* ran(ChildProcess.make(process.execPath, ["pm", "pack", "--quiet", "--filename", tarball], { cwd: cli, stdin: "ignore" }));
-  expect(packed.code).toBe(0);
-  const bytes = yield* fs.readFile(tarball);
-  const summed = options.tampered === true ? new TextEncoder().encode("another file") : bytes;
-  const sums = `${sha256(new TextEncoder().encode("{}"))}  manifest.json\n${sha256(summed)}  minekube-cli.tgz\n`;
+    const file = path.join(work, `minekube-cli-${build}.tgz`);
+    const packed = yield* ran(ChildProcess.make(process.execPath, ["pm", "pack", "--quiet", "--filename", file], { cwd: cli, stdin: "ignore" }));
+    expect(packed.code).toBe(0);
+    const tarball = yield* fs.readFile(file);
+    const manifest = `{ "build": "${build}", "bun": "${options.bun ?? "1.4.4"}" }\n`;
+    const summed = options.tampered === true ? new TextEncoder().encode("another file") : tarball;
+    builds.set(build, { tarball, manifest, sums: `${sha256(new TextEncoder().encode(manifest))}  manifest.json\n${sha256(summed)}  minekube-cli.tgz\n` });
+  });
+  yield* pack("test");
+  yield* pack("v7");
+  const latest = { build: "test" };
   const requested: Array<string> = [];
   const server = yield* Effect.acquireRelease(
     Effect.sync(() => Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (request) => {
       const { pathname } = new URL(request.url);
       requested.push(pathname);
-      const file = /^\/releases\/(?:latest\/download|download\/v7)\/(minekube-cli\.tgz|SHA256SUMS)$/.exec(pathname)?.[1];
-      if (file === "minekube-cli.tgz") return new Response(Uint8Array.from(bytes));
-      if (file === "SHA256SUMS") return new Response(sums);
-      return new Response(null, { status: 404 });
+      if (pathname === "/releases/latest") return new Response(null, { status: 302, headers: { location: `/releases/tag/${latest.build}` } });
+      const [, tag = "", file] = /^\/releases\/download\/([^/]+)\/(minekube-cli\.tgz|SHA256SUMS|manifest\.json)$/.exec(pathname) ?? [];
+      const served = builds.get(tag);
+      if (served === undefined) return new Response(null, { status: 404 });
+      if (file === "minekube-cli.tgz") return new Response(Uint8Array.from(served.tarball));
+      if (file === "manifest.json") return new Response(served.manifest);
+      return new Response(served.sums);
     } })),
     (server) => Effect.promise(() => server.stop(true)),
   );
-  return { releases: `http://127.0.0.1:${server.port}/releases`, requested };
+  const publish = (build: string) => Effect.andThen(pack(build), Effect.sync(() => { latest.build = build; }));
+  return { releases: `http://127.0.0.1:${server.port}/releases`, requested, publish };
 });
 
 /**
@@ -136,11 +149,12 @@ const piped = (given: { readonly source: string; readonly home: string; readonly
   }));
 
 /** The script as the site serves it for `releases`, run as `curl … | bash` runs it. */
-const install = Effect.fn("install")(function* (given: { readonly home: string; readonly path: string; readonly releases: string; readonly env?: Record<string, string>; readonly args?: ReadonlyArray<string> }) {
+const installed = Effect.fn("install")(function* (given: { readonly home: string; readonly path: string; readonly releases: string; readonly env?: Record<string, string>; readonly args?: ReadonlyArray<string> }) {
   const fs = yield* FileSystem.FileSystem;
   const source = yield* fs.readFileString(script);
   return yield* piped({ ...given, source: renderInstaller({ source, releases: given.releases }) });
 });
+const install = installed;
 
 describe.skipIf(process.platform === "win32")("install.sh", () => {
   test("shellcheck finds nothing in it", () =>
@@ -150,24 +164,33 @@ describe.skipIf(process.platform === "win32")("install.sh", () => {
       expect(checked.code).toBe(0);
     })));
 
-  test("installs mk with the Bun on PATH, sets up tab completion and says to log in, again to upgrade", () =>
+  test("installs mk with the Bun on PATH, sets up tab completion and says to log in, and run again updates it", () =>
     run(Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const work = yield* temporary();
-      const { releases, requested } = yield* release(work);
+      const { releases, requested, publish } = yield* release(work);
       const { home, tools, bin } = yield* machine(work);
       const first = yield* install({ home, path: `${bin}:${tools}:/usr/bin:/bin`, releases });
-      expect(first.output).toBe(`Installing mk from ${releases}/latest/download/minekube-cli.tgz\nInstalled tab completion (stand-in).\nDone. Run: mk login\n`);
+      expect(first.output).toBe(`Installing mk from ${releases}/download/test/minekube-cli.tgz\nInstalled tab completion (stand-in).\nDone. Run: mk login\n`);
       expect(first.code).toBe(0);
       const version = yield* ran(ChildProcess.make(`${bin}/mk`, ["--version"], { env: { HOME: home, PATH: `${bin}:${tools}:/usr/bin:/bin` }, extendEnv: false, stdin: "ignore" }));
       expect(version.output).toBe("1.2.3 (build test)\n");
       const completions = yield* fs.readFileString(`${home}/completions-installed`);
       expect(completions).toBe("completions install");
-      // A run again downloads the release again: latest is whatever it is now.
+      // Run again, it asks which release is the latest, and downloads nothing for the build it has.
       const again = yield* install({ home, path: `${bin}:${tools}:/usr/bin:/bin`, releases });
+      expect(again.output).toBe("mk test is already the latest.\n");
       expect(again.code).toBe(0);
-      expect(Array.filter(requested, (pathname) => pathname === "/releases/latest/download/minekube-cli.tgz").length).toBe(2);
-      expect(Array.filter(requested, (pathname) => pathname === "/releases/latest/download/SHA256SUMS").length).toBe(2);
+      expect(Array.filter(requested, String.endsWith("/minekube-cli.tgz"))).toEqual(["/releases/download/test/minekube-cli.tgz"]);
+      // A newer release: run again, it updates.
+      yield* publish("next");
+      const updated = yield* install({ home, path: `${bin}:${tools}:/usr/bin:/bin`, releases });
+      expect(updated.output).toBe(`Installing mk from ${releases}/download/next/minekube-cli.tgz\nUpdated mk from test to next.\n`);
+      expect(updated.code).toBe(0);
+      const now = yield* ran(ChildProcess.make(`${bin}/mk`, ["--version"], { env: { HOME: home, PATH: `${bin}:${tools}:/usr/bin:/bin` }, extendEnv: false, stdin: "ignore" }));
+      expect(now.output).toBe("1.2.3 (build next)\n");
+      const pinned = yield* install({ home, path: `${bin}:${tools}:/usr/bin:/bin`, releases, args: ["next"] });
+      expect(pinned.output).toBe("mk next is already installed.\n");
     })), 60_000);
 
   test("MINEKUBE_VERSION pins a release, and without Bun's bin folder on PATH it names the line to add", () =>
@@ -218,6 +241,8 @@ describe.skipIf(process.platform === "win32")("install.sh", () => {
       const { releases } = yield* release(work);
       const { home, tools } = yield* machine(work);
       const path = `${tools}:/usr/bin:/bin`;
+      // Each run a first install, not an update of the one before.
+      const install = (given: Parameters<typeof installed>[0]) => Effect.andThen(fs.remove(`${home}/.bun`, { recursive: true, force: true }), installed(given));
       const zsh = yield* install({ home, path, releases, env: { SHELL: "/bin/zsh" } });
       expect(zsh.output).toEndWith('Done. Add ~/.bun/bin to your PATH with this line in ~/.zshrc, open a new terminal, then run: mk login\n  export PATH="$HOME/.bun/bin:$PATH"\n');
       const fish = yield* install({ home, path, releases, env: { SHELL: "/usr/local/bin/fish" } });
@@ -268,7 +293,7 @@ describe.skipIf(process.platform === "win32")("install.sh", () => {
   bun was installed successfully to ~/.bun/bin/bun
   Manually add the directory to ~/.zshrc (or similar):
     export PATH="$BUN_INSTALL/bin:$PATH"
-Installing mk from ${releases}/latest/download/minekube-cli.tgz
+Installing mk from ${releases}/download/test/minekube-cli.tgz
 `);
       expect(installed.output).toEndWith("Done. Add Bun's bin folder to your PATH as Bun's installer says above, open a new terminal, then run: mk login\n");
       const there = yield* fs.exists(`${fresh.bin}/mk`);
@@ -305,7 +330,7 @@ Installing mk from ${releases}/latest/download/minekube-cli.tgz
       const { releases } = yield* release(work, { tampered: true });
       const { home, tools, bin } = yield* machine(work);
       const failed = yield* install({ home, path: `${bin}:${tools}:/usr/bin:/bin`, releases });
-      expect(failed.output).toEndWith(`error: ${releases}/latest/download/minekube-cli.tgz does not match ${releases}/latest/download/SHA256SUMS, so it is not installed\n`);
+      expect(failed.output).toEndWith(`error: ${releases}/download/test/minekube-cli.tgz does not match ${releases}/download/test/SHA256SUMS, so it is not installed\n`);
       expect(failed.code).toBe(1);
       const there = yield* fs.exists(`${bin}/mk`);
       expect(there).toBe(false);
@@ -339,7 +364,7 @@ Installing mk from ${releases}/latest/download/minekube-cli.tgz
       const oldWork = yield* temporary();
       const old = yield* machine(oldWork, "old");
       const upgraded = yield* install({ home: old.home, path: `${old.bin}:${old.tools}:/usr/bin:/bin`, releases });
-      expect(upgraded.output).toStartWith(`Bun 1.1.0 is older than 1.4.4, which mk needs: upgrading it with bun upgrade\nInstalling mk from ${releases}/latest/download/minekube-cli.tgz\n`);
+      expect(upgraded.output).toStartWith(`Bun 1.1.0 is older than 1.4.4, which mk needs: upgrading it with bun upgrade\nInstalling mk from ${releases}/download/test/minekube-cli.tgz\n`);
       expect(upgraded.code).toBe(0);
       const stuckWork = yield* temporary();
       const stuck = yield* machine(stuckWork, "stuck");
@@ -406,12 +431,12 @@ const powershell = (script: string, env: Record<string, string> = {}) =>
 // away with the machine: on Windows in CI.
 // oxlint-disable-next-line effecttsgo/process-env -- which tests run is decided before any Effect runs.
 describe.if(process.platform === "win32" && process.env.CI === "true")("install.ps1", () => {
-  test("installs mk with the Bun on PATH, sets up tab completion and adds Bun's bin folder to the user's PATH once, leaving the rest as it is", () =>
+  test("installs mk with the Bun on PATH, sets up tab completion and adds Bun's bin folder to the user's PATH once, leaving the rest as it is; run again, it updates", () =>
     run(Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const work = yield* temporary();
-      const { releases } = yield* release(work);
+      const { releases, publish } = yield* release(work);
       const home = path.join(work, "home");
       yield* fs.makeDirectory(home);
       const global = path.join(work, "bun");
@@ -429,14 +454,21 @@ describe.if(process.platform === "win32" && process.env.CI === "true")("install.
 
       const env = { HOME: home, BUN_INSTALL: global };
       const installed = yield* powershell(`Get-Content -Raw '${served}' | iex`, env);
-      expect(installed.output).toContain(`Installing mk from ${releases}/latest/download/minekube-cli.tgz`);
+      expect(installed.output).toContain(`Installing mk from ${releases}/download/test/minekube-cli.tgz`);
       expect(installed.output).toContain("Installed tab completion (stand-in).");
       expect(installed.output).toContain("Done.");
       expect(installed.code).toBe(0);
       const again = yield* powershell(`Get-Content -Raw '${served}' | iex`, env);
+      expect(again.output).toContain("mk test is already the latest.");
       expect(again.code).toBe(0);
       const version = yield* ran(ChildProcess.make(path.join(global, "bin", "mk.exe"), ["--version"], { env, extendEnv: true, stdin: "ignore" }));
       expect(version.output).toBe("1.2.3 (build test)\n");
+      yield* publish("next");
+      const updated = yield* powershell(`Get-Content -Raw '${served}' | iex; "left: $([bool]$env:MINEKUBE_NO_UPDATE_CHECK)"`, env);
+      expect(updated.output).toContain(`Installing mk from ${releases}/download/next/minekube-cli.tgz`);
+      expect(updated.output).toContain("Updated mk from test to next.");
+      expect(updated.output).toContain("left: False");
+      expect(updated.code).toBe(0);
       const completions = yield* fs.readFileString(path.join(home, "completions-installed"));
       expect(completions).toBe("completions install --shell powershell");
 

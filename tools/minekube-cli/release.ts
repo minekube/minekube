@@ -160,6 +160,7 @@ const release = Command.make("release", {
     const encodedManifest = yield* Schema.encodeEffect(ManifestJson)({
       build,
       version,
+      bun: String.replace(/^>=\s*/, "")(engines.bun),
       ...Option.match(dist, { onNone: () => ({}), onSome: (url) => ({ dist: url }) }),
       ...Option.match(builtFor, { onNone: () => ({}), onSome: (url) => ({ api: url }) }),
       ...(apis.length === 0 ? {} : { apis: Record.fromEntries(apis) }),
