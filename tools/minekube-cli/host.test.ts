@@ -232,8 +232,9 @@ describe("the process host", () => {
     run(Effect.gen(function* () {
       const { fs, path, java, make, enroll, dir } = yield* fixture;
       const grandchild = path.join(dir, "..", "grandchild.pid");
-      // A server that starts a process of its own, which keeps its output open after the server is gone.
-      yield* fs.writeFileString(java, `#!/bin/sh\ntrap 'echo stopping; kill $console 2>/dev/null; exit 0' TERM\nwhile read -r line; do [ "$line" = stop ] && kill -TERM $$; done <&0 >/dev/null 2>&1 &\nconsole=$!\nsleep 60 &\necho $! > "${grandchild}"\necho started\nwhile :; do sleep 0.05; done\n`, { mode: 0o755 });
+      // A server that starts a process of its own, which keeps its output open after the server is gone. Its console
+      // reads a copy of stdin (fd 3), as the fake java does: dash gives a background job /dev/null before its own <&0.
+      yield* fs.writeFileString(java, `#!/bin/sh\ntrap 'echo stopping; kill $console 2>/dev/null; exit 0' TERM\nexec 3<&0\nwhile read -r line; do [ "$line" = stop ] && kill -TERM $$; done <&3 >/dev/null 2>&1 &\nconsole=$!\nexec 3<&-\nsleep 60 &\necho $! > "${grandchild}"\necho started\nwhile :; do sleep 0.05; done\n`, { mode: 0o755 });
       const stoppedWithin = yield* Effect.scoped(Effect.gen(function* () {
         const { host } = yield* make;
         yield* host.reconcile("dev", running(1, true), enroll);
