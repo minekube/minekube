@@ -228,6 +228,28 @@ describe("Paper runtime", () => {
       expect(again).toBe("heard=Rcon:again:Server thread");
     })));
 
+  test("a game's command with a permission is the server's command with that permission, and RCON, which has it, runs it", () =>
+    run(Effect.gen(function* () {
+      const permission = yield* send("probe-permission", String.startsWith("permission="));
+      expect(permission).toBe("permission=minekube.probe.guarded");
+      yield* send("guarded-probe now");
+      const heard = yield* send("probe-heard", String.includes(":guarded,now:"));
+      expect(heard).toBe("heard=Rcon:guarded,now:Server thread");
+    })));
+
+  test("a timer Subscription runs only while the game's Model asks for it, on Effect's Schedule", () =>
+    run(Effect.gen(function* () {
+      const earlier = yield* send("probe-counted", String.startsWith("counted="));
+      const before = Number(String.slice(earlier, "counted=".length));
+      yield* send("probe-countdown");
+      // Three ticks 100 ms apart, then the Model stops asking and the timer stops with it.
+      const counted = yield* send("probe-counted", (reply) => reply === `counted=${before + 3}`);
+      expect(counted).toBe(`counted=${before + 3}`);
+      yield* Effect.sleep("1 second");
+      const later = yield* send("probe-counted");
+      expect(later).toBe(`counted=${before + 3}`);
+    })));
+
   test("a recording that cannot be written stops, and resumes with what was logged meanwhile once it can", () =>
     run(Effect.gen(function* () {
       const { server } = yield* setup;

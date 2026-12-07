@@ -1,6 +1,5 @@
 import { Client, MinecraftClient } from "@minekube/client";
 import { Effect } from "effect";
-import { View } from "effect/ui";
 import type { Pixel } from "../src/BrowserWall.ts";
 import { wall } from "./viewer.ts";
 import * as Wall from "./wall.ts";
@@ -34,7 +33,7 @@ const Commands = Act.toLayer(Effect.gen(function* () {
     });
 }));
 
-const Actor = Client.component(WallAction).make({ view: () => View.text("") });
+const Actor = Client.component(WallAction).make({});
 
 /** A bundle that does `action` at `at` once. */
 export const act = (action: "click" | "scroll", at: Pixel) => Client.make(Client.mount(Actor, { action, at }).pipe(Effect.provide(Commands)));

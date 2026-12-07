@@ -1,8 +1,8 @@
 import { fromJava, Instance, Instances, Jvm, Paper, PaperServer, toJava } from "@minekube/paper";
-import { Array, Cause, Effect, Exit, Fiber, Layer, Schema, String } from "effect";
+import { Array, Cause, Effect, Exit, Fiber, Layer, Schedule, Schema, Stream, String } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApi, HttpApiClient, HttpApiEndpoint, HttpApiGroup } from "effect/http-api";
-import { Command, Component, UiSchema, View } from "effect/ui";
+import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { CompletableFuture, Thread } from "./jdk.ts";
 
 // A game that reports what the runtime does for it: which revision answers, on which thread (its own
@@ -35,23 +35,37 @@ const dust = new DustOptions(Color.RED, 1.4).getSize().toFixed(1);
 
 // A mounted component, to show what a defect in a Command does to a running game, and what a server command of
 // its own, `/tell-probe`, hears.
-const CounterMessage = UiSchema.TaggedEnum({ Asked: {}, Crashed: {}, Told: { by: Schema.String, words: Schema.Array(Schema.String) } });
+// A countdown, too: a timer Subscription to a Schedule its Model asks for only while it counts down.
+const CounterMessage = UiSchema.TaggedEnum({
+  Asked: {},
+  Crashed: {},
+  Told: { by: Schema.String, words: Schema.Array(Schema.String) },
+  CountdownStarted: {},
+  Ticked: {},
+});
 class Seen extends Command.Service<Seen>()("probe/Seen", { args: { count: Schema.Int } }) {}
+class Counted extends Command.Service<Counted>()("probe/Counted", { args: { ticks: Schema.Int } }) {}
 class Heard extends Command.Service<Heard>()("probe/Heard", { args: { by: Schema.String, words: Schema.Array(Schema.String) } }) {}
 class Crash extends Command.Service<Crash>()("probe/Crash", {}) {}
 const Counter = Component.define({
   name: "ProbeCounter",
-  model: Schema.Struct({ count: Schema.Int }),
+  model: Schema.Struct({ count: Schema.Int, remaining: Schema.Int, ticks: Schema.Int }),
   message: CounterMessage,
 }).logic({
-  init: ($) => $.set({ count: 0 }),
+  init: ($) => $.set({ count: 0, remaining: 0, ticks: 0 }),
   update: {
     Asked: ($) => $.evolve({ count: $.model.count + 1 }).run(Seen.make({ count: $.model.count + 1 })),
     Crashed: ($) => $.run(Crash.make()),
     Told: ($, told) => $.run(Heard.make(told)),
+    CountdownStarted: ($) => $.evolve({ remaining: 3 }),
+    Ticked: ($) => $.evolve({ remaining: $.model.remaining - 1, ticks: $.model.ticks + 1 }).run(Counted.make({ ticks: $.model.ticks + 1 })),
   },
+  subscriptions: ({ model }) => [
+    model.remaining > 0 && Subscription.make("countdown", Stream.fromSchedule(Schedule.spaced("100 millis")).pipe(Stream.as(CounterMessage.Ticked()))),
+  ],
 });
 let mounted = 0;
+let counted = 0;
 let heard = "nothing";
 const counterCommands = Layer.mergeAll(
   Heard.toLayer(Effect.succeed(({ by, words }) => Effect.sync(() => {
@@ -60,6 +74,9 @@ const counterCommands = Layer.mergeAll(
   Seen.toLayer(Effect.succeed(({ count }) => Effect.sync(() => {
     mounted = count;
   }))),
+  Counted.toLayer(Effect.succeed(({ ticks }) => Effect.sync(() => {
+    counted = ticks;
+  }))),
   // A bug in a Command: Java throws an unchecked exception.
   Crash.toLayer(Effect.succeed(() => Effect.sync(() => {
     Paths.get("\u0000");
@@ -67,16 +84,23 @@ const counterCommands = Layer.mergeAll(
 );
 const ProbeCounter = Paper.component(Counter).make({
   subscriptions: () => [
+    // The RCON listener below cancels every probe-* command first, so this one asks to hear cancelled events too.
     Paper.event("org.bukkit.event.server.RemoteServerCommandEvent", (event) => {
       const command = event.getCommand();
-      return command === "probe-ask" ? CounterMessage.Asked() : command === "probe-crash" ? CounterMessage.Crashed() : undefined;
-    }),
+      return command === "probe-ask" ? CounterMessage.Asked()
+        : command === "probe-crash" ? CounterMessage.Crashed()
+        : command === "probe-countdown" ? CounterMessage.CountdownStarted()
+        : undefined;
+    }, { ignoreCancelled: false }),
     // Not named probe-*: those the RCON listener below takes before any command runs.
     Paper.command("tell-probe", (sender, words) => CounterMessage.Told({ by: sender.getName(), words }), {
       suggest: (_, words) => [`${words.length}`, "words"],
     }),
+    // Only for senders with the permission, which RCON has.
+    Paper.command("guarded-probe", (sender, words) => CounterMessage.Told({ by: sender.getName(), words: ["guarded", ...words] }), {
+      permission: "minekube.probe.guarded",
+    }),
   ],
-  view: () => View.text(""),
 });
 
 export default Paper.make(Effect.gen(function* () {
@@ -298,7 +322,8 @@ export default Paper.make(Effect.gen(function* () {
         }, 0);
       }
       event.getSender().sendMessage(
-        command === "probe-mounted" ? `mounted=${mounted}` : command === "probe-heard" ? `heard=${heard}`
+        command === "probe-mounted" ? `mounted=${mounted}` : command === "probe-counted" ? `counted=${counted}`
+          : command === "probe-permission" ? `permission=${Bukkit.getCommandMap().getCommand(`${host.getId()}:guarded-probe`)?.getPermission() ?? "none"}` : command === "probe-heard" ? `heard=${heard}`
           : command === "probe-suggested" ? `suggested=${Array.join(Java.from(Bukkit.getCommandMap().tabComplete(event.getSender(), "tell-probe a b") ?? []), ",")}`
           : String.startsWith(command, "probe-websocket") ? `websocket=${webSocket}`
           : String.startsWith(command, "probe-fetch") ? `fetch=${fetched}` : report(),

@@ -1,5 +1,6 @@
 import { Minestom, MinestomServer } from "@minekube/minestom";
-import { Array, Clock, Effect, Option, Order, pipe, String } from "effect";
+import { Array, Clock, Effect, Option, Order, pipe, Schedule, Schema, Stream, String } from "effect";
+import { Command as UiCommand, Component as UiComponent, Subscription, UiSchema } from "effect/ui";
 import { CompletableFuture, Thread } from "./jdk.ts";
 
 // A game that reports what the runtime does for it, in its answer to status pings: which revision answers, on which
@@ -15,6 +16,24 @@ const Status = Java.type("net.minestom.server.ping.Status");
 const Tag = Java.type("net.minestom.server.tag.Tag");
 
 const thread = () => Thread.currentThread().getName();
+
+// A countdown from 3 as a game writes a timer: a Subscription to a Schedule its Model asks for only while it counts.
+const CountdownMessage = UiSchema.TaggedEnum({ Ticked: {} });
+class Counted extends UiCommand.Service<Counted>()("probe/Counted", { args: { ticks: Schema.Int } }) {}
+const Countdown = UiComponent.define({
+  name: "ProbeCountdown",
+  model: Schema.Struct({ remaining: Schema.Int }),
+  message: CountdownMessage,
+}).logic({
+  init: () => ({ remaining: 3 }),
+  update: {
+    Ticked: ($) => $.set({ remaining: $.model.remaining - 1 }).run(Counted.make({ ticks: 4 - $.model.remaining })),
+  },
+  subscriptions: ({ model }) => [
+    model.remaining > 0 && Subscription.make("countdown", Stream.fromSchedule(Schedule.spaced("100 millis")).pipe(Stream.as(CountdownMessage.Ticked()))),
+  ],
+});
+let counted = 0;
 
 /** Marks the probe's world, which outlives a revision: worlds belong to the server, as on Paper. */
 const world = Tag.String("minekube-probe");
@@ -83,6 +102,13 @@ export default Minestom.make(Effect.gen(function* () {
   const scheduled = yield* Effect.as(Effect.sleep("50 millis"), thread());
   const supplied = yield* Minestom.future(CompletableFuture.supplyAsync(thread)).pipe(Effect.orDie);
 
+  yield* Effect.forkScoped(Minestom.mount(Minestom.component(Countdown).make({}), {}).pipe(
+    // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the countdown's entry point: its one Command
+    Effect.provide(Counted.toLayer(Effect.succeed(({ ticks }) => Effect.sync(() => {
+      counted = ticks;
+    })))),
+  ));
+
   const report = () => {
     const commands = pipe(
       Array.fromIterable(process.command().getCommands()),
@@ -91,7 +117,7 @@ export default Minestom.make(Effect.gen(function* () {
       Array.sort(Order.String),
       Array.join(","),
     );
-    return `probe ${revision} event=${thread()} generator=${generatorThread} callback=${callbackThread} command=${commandThread} ran=${ran} scheduled=${scheduled} supplied=${supplied} commands=${commands} welcomed=${Array.join(welcomed, ",")} started=${started}`;
+    return `probe ${revision} event=${thread()} generator=${generatorThread} callback=${callbackThread} command=${commandThread} ran=${ran} scheduled=${scheduled} supplied=${supplied} commands=${commands} countdown=${counted} welcomed=${Array.join(welcomed, ",")} started=${started}`;
   };
 
   // Minestom answers status pings on the connection's own thread; the handler must still run on the runtime's. Each

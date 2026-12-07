@@ -1,5 +1,5 @@
 import { Effect, type Scope } from "effect";
-import { type Command, type Component, Renderer, type View } from "effect/ui";
+import { type Command, type Component, Renderer, type Subscription, View } from "effect/ui";
 import type { Host } from "./host.ts";
 import * as Recording from "./Recording.ts";
 import * as Supervisor from "./Supervisor.ts";
@@ -42,3 +42,47 @@ export const mount = <E extends View.Elements, Props, Events, R>(
       Supervisor.reportRestart(options.host),
     ]),
   );
+
+/** The query results a component's `subscriptions` see, as effect/ui types them. */
+type Queries<L> = { readonly [K in keyof L]: Component.QueryResultOf<L[K]> };
+
+/**
+ * What a platform's `component(logic)` returns: `make` takes the subscriptions of that platform (its events and
+ * commands) and, only if the game draws something, a view. A server, proxy or client has nothing to draw, so the view
+ * is empty unless given.
+ */
+export interface Hosted<V extends View.Elements, Name extends string, Props, Model, Msg, Events, R, L, Sl extends string, SR, Ch> {
+  make<Sub extends Subscription.Subscription<Msg, unknown> = never>(options: {
+    /** The platform's sources of messages, on top of the rules' own: `Paper.event`, `Paper.command`, a timer. */
+    readonly subscriptions?: (($: Component.Current<Model, Props, Queries<L>>) => ReadonlyArray<Sub | false | null | undefined>) | undefined;
+    readonly view?: ((h: Component.ViewHelper<Props, Msg, V, L, Sl, SR, Ch>, model: Model) => View.Content<Msg>) | undefined;
+  }): Component.Component<Name, Props, Model, Msg, Events, R | Exclude<Subscription.Requirements<Sub>, Command.FrameworkService>, V, L, Sl>;
+}
+
+/** A platform's `component`: the logic of any game in, its `Hosted` out. */
+export interface HostedDefine<V extends View.Elements> {
+  <Name extends string, Props, Model, Msg, Events, R, L, Sl extends string, SR, Ch>(
+    logic: Component.Logic<Name, Props, Model, Msg, Events, R, L, Sl, SR, Ch>,
+  ): Hosted<V, Name, Props, Model, Msg, Events, R, L, Sl, SR, Ch>;
+}
+
+/** effect/ui's `Hosted` as `hosted` calls it, and what `hosted` makes of it, whose view is optional. */
+interface Finishes {
+  make(options: { readonly subscriptions?: unknown; readonly view?: unknown }): unknown;
+}
+
+const empty = () => View.text("");
+
+/**
+ * A platform's `component`: `define(logic)`, the platform's `Component.withElements(vocabulary)`, with the view
+ * optional, since the platforms Minekube runs on draw nothing. effect/ui's `Hosted.make` requires a view, and its
+ * requirements of a host's own `init` and `update` do not resolve for a generic logic, so the overload states the
+ * type (a game's logic finished with subscriptions only) and the implementation forwards to effect/ui.
+ */
+export function hosted<V extends View.Elements>(define: Component.Define<V>): HostedDefine<V>;
+export function hosted(define: (logic: never) => Finishes): (logic: never) => Finishes {
+  return (logic) => {
+    const finish = define(logic);
+    return { make: (options) => finish.make({ subscriptions: options.subscriptions, view: options.view ?? empty }) };
+  };
+}

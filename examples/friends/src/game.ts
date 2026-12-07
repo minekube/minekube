@@ -1,7 +1,6 @@
 import { fromJava, Paper, PaperServer, toJava } from "@minekube/paper";
 import { Array, Effect, Layer } from "effect";
 import type { RpcClientError } from "effect/rpc";
-import { View } from "effect/ui";
 import { Backend, layer } from "./Backend.ts";
 import type { NotHere, PlayerId, UnknownPlayer } from "./FriendsApi.ts";
 import { AddFriend, Announce, Leave, ListFriends, Lobby, LobbyMessage, Tell } from "./Lobby.ts";
@@ -31,7 +30,6 @@ const LobbyGame = Paper.component(Lobby).make({
       suggest: (_, args) => (args.length === 1 ? ["add", "list"] : []),
     }),
   ],
-  view: () => View.text(""),
 });
 
 /** Why a request failed, in words for the player. */

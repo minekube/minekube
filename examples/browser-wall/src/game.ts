@@ -1,7 +1,6 @@
 import { fromJava, Paper, PaperServer, toJava } from "@minekube/paper";
 import { Array, Context, Effect, Layer, Stream } from "effect";
 import { Socket } from "effect/socket";
-import { View } from "effect/ui";
 import * as Browser from "./Browser.ts";
 import {
   addressed,
@@ -97,7 +96,6 @@ const WallGame = Paper.component(BrowserWall).make({
       }),
     ];
   },
-  view: () => View.text(""),
 });
 
 /** The open page of each viewer, by player id, for their clicks, scrolls and navigations. */

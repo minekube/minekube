@@ -1,6 +1,5 @@
 import { Client, MinecraftClient } from "@minekube/client";
 import { Effect } from "effect";
-import { View } from "effect/ui";
 import { Grab, Screenshot, ScreenshotMessage } from "./WallViewer.ts";
 
 // Saves what the player sees as `screenshots/<bundle id>.png` in the client's game directory, for a person to
@@ -25,6 +24,6 @@ const Commands = Grab.toLayer(Effect.gen(function* () {
     );
 }));
 
-const Shot = Client.component(Screenshot).make({ view: () => View.text("") });
+const Shot = Client.component(Screenshot).make({});
 
 export default Client.make(Client.mount(Shot, {}).pipe(Effect.provide(Commands)));

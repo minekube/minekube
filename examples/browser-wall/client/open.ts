@@ -1,6 +1,5 @@
 import { Client, MinecraftClient } from "@minekube/client";
 import { Array, Effect, Option, Schedule } from "effect";
-import { View } from "effect/ui";
 import { TypeAddress, Typist, TypistMessage } from "./WallViewer.ts";
 
 // Types an address into the dialog the address bar opened, and presses its Open button, as a player does.
@@ -41,6 +40,6 @@ const Commands = TypeAddress.toLayer(Effect.gen(function* () {
     });
 }));
 
-const Typing = Client.component(Typist).make({ view: () => View.text("") });
+const Typing = Client.component(Typist).make({});
 
 export default Client.make(Client.mount(Typing, { address: "example.com" }).pipe(Effect.provide(Commands)));

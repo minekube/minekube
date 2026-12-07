@@ -21,9 +21,15 @@ export interface Elements extends View.Elements {
 
 export const vocabulary: View.Vocabulary<Elements> = { name: "Client", tags: {} };
 
-/** `Paper.component` for clients: finish a `Component.define(...).logic(...)` with client Commands. */
+/** The vocabulary's `Component.withElements`, which mounting a Client component goes through. */
 // oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- its signature is effect/ui's `Component.Define`, not ours to give a data-last form
-export const component: Component.Define<Elements> = Component.withElements(vocabulary);
+const define: Component.Define<Elements> = Component.withElements(vocabulary);
+
+/**
+ * `Html.component` for Client: finishes a `Component.define(...).logic(...)` with client subscriptions in `make`,
+ * `Client.component(logic).make({ subscriptions: () => [...] })`. Nothing is drawn, so `view` is optional.
+ */
+export const component = Mount.hosted(define);
 
 /**
  * Mounts an Effect UI component as the bundle, recorded to `minekube/recordings/<bundle>` in the
@@ -36,7 +42,7 @@ export const mount: {
   Effect.gen(function* () {
     const { host, minecraft } = yield* MinecraftClient;
     return yield* Mount.mount({
-      define: component,
+      define,
       elements: vocabulary.name,
       component: root,
       props,

@@ -11,7 +11,16 @@ import { PaperServer } from "./PaperServer.ts";
 export type EventName = keyof JavaEvents;
 
 export interface ListenOptions {
+  /**
+   * When the handler runs among the server's listeners, `NORMAL` by default. A game that only observes that something
+   * happened (a block placed, a player who moved) listens at `MONITOR`, after every plugin, spawn protection included,
+   * had its say; one that decides the outcome (cancels, changes the event) listens earlier.
+   */
   readonly priority?: EventPriority;
+  /**
+   * Whether an event that is cancelled by then still reaches the handler: by default it does not (`true`), since a
+   * cancelled event did not happen, such as a block place that spawn protection refused. `false` hears it anyway.
+   */
   readonly ignoreCancelled?: boolean;
 }
 
@@ -31,7 +40,7 @@ export const on = <K extends EventName, E, R>(
     const run = Effect.runSyncWith(context);
     yield* Effect.acquireRelease(
       Effect.sync(() =>
-        host.listen(event, options.priority ?? "NORMAL", options.ignoreCancelled ?? false, (value) => {
+        host.listen(event, options.priority ?? "NORMAL", options.ignoreCancelled ?? true, (value) => {
           run(handler(value).pipe(Effect.orDie));
         })
       ),
@@ -67,7 +76,7 @@ export const event = <K extends EventName, Msg>(
       const subscription = host.listen(
         eventClass,
         options.priority ?? "NORMAL",
-        options.ignoreCancelled ?? false,
+        options.ignoreCancelled ?? true,
         (event) =>
           controls.enter((latest) => {
             const message = latest(event);
@@ -98,14 +107,21 @@ export interface CommandOptions {
    * Without it, the command suggests nothing.
    */
   readonly suggest?: (sender: org.bukkit.command.CommandSender, args: ReadonlyArray<string>) => ReadonlyArray<string>;
+  /**
+   * The permission a sender needs, such as `koth.admin`: a player without it does not see the command in their
+   * command list and gets no suggestions, and running it anyway is refused with the server's no-permission message
+   * before `toMessage` runs. Operators, the console and RCON have every permission a permissions plugin does not take
+   * away; any plugin that manages permissions (LuckPerms) can grant it. Without it, everyone may run the command.
+   */
+  readonly permission?: string;
 }
 
 /**
  * A Subscription that makes `/name` a server command while it runs, one of the server's own: players see it in
  * their command list and get its suggestions as they type, and the console and RCON can run it too. Each run becomes
  * a message by `toMessage`, with the latest declaration, on the server thread; `undefined` ignores it. If the name
- * is taken, `/<game id>:<name>` still is the command. Stopping the Subscription, as a new revision does, takes the
- * command away again.
+ * is taken, `/<game id>:<name>` still is the command. With a `permission`, only senders who have it see and run it.
+ * Stopping the Subscription, as a new revision does, takes the command away again.
  */
 // oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- it makes a Subscription, from a name: there is no value to pipe into it
 export const command = <Msg>(
@@ -122,25 +138,39 @@ export const command = <Msg>(
     undefined,
     { toMessage, suggest: options.suggest },
     (context, controls) => {
-      const { host } = Context.get(context, PaperServer);
+      const { host, server } = Context.get(context, PaperServer);
+      const { permission } = options;
+      // Whether `sender` may run the command; the refusal says so to the sender.
+      const allowed = (sender: org.bukkit.command.CommandSender) => permission === undefined || registered?.testPermission(sender) !== false;
       const subscription = host.command(
         name,
         options.description ?? "",
         options.usage ?? `/${name}`,
         options.aliases ?? [],
-        (sender, args) =>
+        (sender, args) => {
+          if (!allowed(sender)) return;
           controls.enter((latest) => {
             const message = latest.toMessage(sender, Java.from(args));
             if (message !== undefined) controls.emit(message);
-          }),
+          });
+        },
         (sender, args) => {
           let suggestions: ReadonlyArray<string> = [];
+          if (permission !== undefined && !sender.hasPermission(permission)) return suggestions;
           controls.enter((latest) => {
             suggestions = latest.suggest?.(sender, Java.from(args)) ?? [];
           });
           return suggestions;
         },
       );
+      // The command as the server knows it, under the name only this game's has: Paper asks its permission, off the
+      // server thread too, to decide who sees and may run it.
+      const registered = permission === undefined ? null : server.getCommandMap().getCommand(`${host.getId()}:${name}`);
+      if (permission !== undefined) {
+        if (registered === null) throw new Error(`/${host.getId()}:${name} is not registered`);
+        registered.setPermission(permission);
+        for (const player of server.getOnlinePlayers()) player.updateCommands();
+      }
       return () => subscription.close();
     },
   );
@@ -156,9 +186,15 @@ export interface Elements extends View.Elements {
 
 export const vocabulary: View.Vocabulary<Elements> = { name: "Paper", tags: {} };
 
-/** `Html.component` for Paper: finish a `Component.define(...).logic(...)` with server subscriptions. */
+/** The vocabulary's `Component.withElements`, which mounting a Paper component goes through. */
 // oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- its signature is effect/ui's `Component.Define`, not ours to give a data-last form
-export const component: Component.Define<Elements> = Component.withElements(vocabulary);
+const define: Component.Define<Elements> = Component.withElements(vocabulary);
+
+/**
+ * `Html.component` for Paper: finishes a `Component.define(...).logic(...)` with server subscriptions in `make`,
+ * `Paper.component(logic).make({ subscriptions: () => [...] })`. A game draws nothing, so `view` is optional.
+ */
+export const component = Mount.hosted(define);
 
 /**
  * Mounts an Effect UI component as the game, with its message log recorded (see `Recording`).
@@ -172,7 +208,7 @@ export const mount: {
   Effect.gen(function* () {
     const { host, plugin } = yield* PaperServer;
     return yield* Mount.mount({
-      define: component,
+      define,
       elements: vocabulary.name,
       component: game,
       props,

@@ -1,6 +1,5 @@
 import { fromJava, Paper, PaperServer, toJava } from "@minekube/paper";
 import { Effect, Layer, Schedule } from "effect";
-import { View } from "effect/ui";
 import { Greet, Launch, Launcher, LauncherMessage, PlaceSign } from "./Launcher.ts";
 
 // The server half: Paper events become Launcher messages, and the Launcher's Commands call Paper.
@@ -34,7 +33,6 @@ const LauncherGame = Paper.component(Launcher).make({
       return LauncherMessage.ClickedSign(who(event.getPlayer()));
     }, { cancel: true }),
   ],
-  view: () => View.text(""),
 });
 
 const Commands = Layer.mergeAll(

@@ -32,7 +32,7 @@ const thread = "Minekube Bundles";
 const withoutStart = String.replace(/ started=[0-9]+$/, "");
 const expected = (bundle: string) => {
   const current = revision(bundle);
-  return `probe ${current} event=${thread} generator=${thread} callback=${thread} command=${thread} ran=SUCCESS scheduled=${thread} supplied=${thread} commands=probe-${current} welcomed=`;
+  return `probe ${current} event=${thread} generator=${thread} callback=${thread} command=${thread} ran=SUCCESS scheduled=${thread} supplied=${thread} commands=probe-${current} countdown=3 welcomed=`;
 };
 const install = (bundle: string) => Effect.flatMap(setup, ({ server }) => installMinestomBundle(server, id, bundle));
 
@@ -48,11 +48,12 @@ const ping = (accept: (reply: string) => boolean) =>
   );
 
 describe("Minestom runtime", () => {
-  test("installs a bundle without a restart and brings events, generators, commands, tasks and futures onto the runtime's thread", () =>
+  test("installs a bundle without a restart and brings events, generators, commands, tasks, futures and timers onto the runtime's thread", () =>
     run(Effect.gen(function* () {
       const { probe } = yield* setup;
       yield* install(probe);
-      const reply = yield* ping(String.includes(revision(probe)));
+      // The countdown ticks three times, 100 ms apart, then stops with the Model.
+      const reply = yield* ping((answer) => String.includes(answer, revision(probe)) && String.includes(answer, "countdown=3"));
       expect(withoutStart(report(reply))).toBe(expected(probe));
     })));
 
@@ -60,10 +61,11 @@ describe("Minestom runtime", () => {
     run(Effect.gen(function* () {
       const { next } = yield* setup;
       yield* install(next);
-      const reply = yield* ping(String.includes(revision(next)));
+      const reply = yield* ping((answer) => String.includes(answer, revision(next)) && String.includes(answer, "countdown=3"));
       expect(withoutStart(report(reply))).toBe(expected(next));
     })));
 
+  // Its countdown stopped too: a timer that ran on would change the report.
   test("the same bundle written again is not reloaded", () =>
     run(Effect.gen(function* () {
       const { next } = yield* setup;

@@ -1,6 +1,5 @@
 import { Client, MinecraftClient } from "@minekube/client";
 import { Effect, Layer, Schedule } from "effect";
-import { View } from "effect/ui";
 import { BotMessage, ClickSign, FindSign, LauncherBot, WalkTo } from "./LauncherBot.ts";
 
 // The client half: the Bot's Commands call the client's own API, typed from the client jar.
@@ -74,6 +73,6 @@ const Commands = Layer.mergeAll(
   })),
 );
 
-const Player = Client.component(LauncherBot).make({ view: () => View.text("") });
+const Player = Client.component(LauncherBot).make({});
 
 export default Client.make(Client.mount(Player, {}).pipe(Effect.provide(Commands)));

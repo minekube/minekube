@@ -1,6 +1,5 @@
 import { fromJava, toJava, Velocity, VelocityServer } from "@minekube/velocity";
 import { Effect, Layer } from "effect";
-import { View } from "effect/ui";
 import { Connect, Lobby, LobbyMessage, Tell } from "./Lobby.ts";
 
 // The proxy half: Velocity's events and commands become Lobby messages, and the Lobby's Commands call
@@ -42,7 +41,6 @@ const LobbyProxy = Velocity.component(Lobby).make({
       },
     }),
   ],
-  view: () => View.text(""),
 });
 
 const Commands = Layer.mergeAll(

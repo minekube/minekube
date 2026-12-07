@@ -173,9 +173,15 @@ export interface Elements extends View.Elements {
 
 export const vocabulary: View.Vocabulary<Elements> = { name: "Velocity", tags: {} };
 
-/** `Html.component` for a proxy: finish a `Component.define(...).logic(...)` with Velocity subscriptions. */
-// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- effect/ui's Component.Define, whose signature effect/ui owns.
-export const component: Component.Define<Elements> = Component.withElements(vocabulary);
+/** The vocabulary's `Component.withElements`, which mounting a Velocity component goes through. */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- its signature is effect/ui's `Component.Define`, not ours to give a data-last form
+const define: Component.Define<Elements> = Component.withElements(vocabulary);
+
+/**
+ * `Html.component` for Velocity: finishes a `Component.define(...).logic(...)` with Velocity subscriptions in `make`,
+ * `Velocity.component(logic).make({ subscriptions: () => [...] })`. Nothing is drawn, so `view` is optional.
+ */
+export const component = Mount.hosted(define);
 
 /**
  * Mounts an Effect UI component as the proxy bundle, with its message log recorded to
@@ -190,7 +196,7 @@ export const mount = <Props, Events, R>(
   Effect.gen(function* () {
     const { host } = yield* VelocityServer;
     return yield* Mount.mount({
-      define: component,
+      define,
       elements: vocabulary.name,
       component: root,
       props,

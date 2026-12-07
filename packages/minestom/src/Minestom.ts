@@ -80,12 +80,19 @@ export interface CommandOptions {
   readonly aliases?: ReadonlyArray<string>;
   /** Tells two subscriptions to the same command apart. */
   readonly key?: string;
+  /**
+   * Who may use the command, Minestom's `CommandCondition` (Minestom has no permissions): a sender for whom it is
+   * false does not see the command in their command list, and running it anyway is refused with a message, before
+   * `toMessage` runs. Without it, everyone may use the command.
+   */
+  readonly condition?: (sender: CommandSender) => boolean;
 }
 
 /**
  * A Subscription that makes `/name` a command of the server while it runs (a Minestom `Command` with a default
  * executor) and turns each run of it into a component message. `toMessage` gets Minestom's sender and
- * `CommandContext` (`getInput()` is what was typed); `undefined` ignores the run. Stopping the Subscription, as a new
+ * `CommandContext` (`getInput()` is what was typed); `undefined` ignores the run. With a `condition`, only senders it
+ * allows see and run the command. Stopping the Subscription, as a new
  * revision does, takes the command away again.
  */
 // oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- it makes a Subscription, from a name: there is no value to pipe into it
@@ -98,12 +105,22 @@ export const command = <Msg>(
     const { host } = Context.get(context, MinestomServer);
     const Command = Java.type("net.minestom.server.command.builder.Command");
     const command = new Command(name, ...(options.aliases ?? []));
-    command.setDefaultExecutor((sender: CommandSender, run: CommandContext) =>
+    const { condition } = options;
+    if (condition !== undefined) {
+      // Minestom asks with no command string for the command list, and with what was typed when it runs.
+      command.setCondition((sender: CommandSender, typed: string | null) => {
+        const allowed = condition(sender);
+        if (!allowed && typed !== null) sender.sendMessage(`You may not use /${name}.`);
+        return allowed;
+      });
+    }
+    command.setDefaultExecutor((sender: CommandSender, run: CommandContext) => {
+      if (condition !== undefined && !condition(sender)) return;
       controls.enter((latest) => {
         const message = latest(sender, run);
         if (message !== undefined) controls.emit(message);
-      })
-    );
+      });
+    });
     const subscription = host.register(command);
     return () => subscription.close();
   });
@@ -147,9 +164,15 @@ export interface Elements extends View.Elements {
 
 export const vocabulary: View.Vocabulary<Elements> = { name: "Minestom", tags: {} };
 
-/** `Html.component` for Minestom: finish a `Component.define(...).logic(...)` with Minestom subscriptions. */
+/** The vocabulary's `Component.withElements`, which mounting a Minestom component goes through. */
 // oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- its signature is effect/ui's `Component.Define`, not ours to give a data-last form
-export const component: Component.Define<Elements> = Component.withElements(vocabulary);
+const define: Component.Define<Elements> = Component.withElements(vocabulary);
+
+/**
+ * `Html.component` for Minestom: finishes a `Component.define(...).logic(...)` with Minestom subscriptions in `make`,
+ * `Minestom.component(logic).make({ subscriptions: () => [...] })`. A game draws nothing, so `view` is optional.
+ */
+export const component = Mount.hosted(define);
 
 /**
  * Mounts an Effect UI component as the game, with its message log recorded to `minekube/recordings/<game>`. Runs
@@ -163,7 +186,7 @@ export const mount: {
   Effect.gen(function* () {
     const { host } = yield* MinestomServer;
     return yield* Mount.mount({
-      define: component,
+      define,
       elements: vocabulary.name,
       component: game,
       props,

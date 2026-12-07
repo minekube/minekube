@@ -1,6 +1,5 @@
 import { Client, MinecraftClient } from "@minekube/client";
 import { Array, Effect, Layer, Schedule } from "effect";
-import { View } from "effect/ui";
 import { grid } from "../src/BrowserWall.ts";
 import * as Wall from "./wall.ts";
 import { FindWall, ViewerMessage, Watch, WallViewer } from "./WallViewer.ts";
@@ -35,6 +34,6 @@ const Commands = Layer.mergeAll(
   })),
 );
 
-const Viewer = Client.component(WallViewer).make({ view: () => View.text("") });
+const Viewer = Client.component(WallViewer).make({});
 
 export default Client.make(Client.mount(Viewer, {}).pipe(Effect.provide(Commands)));
