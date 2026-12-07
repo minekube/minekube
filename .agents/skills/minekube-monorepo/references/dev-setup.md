@@ -8,9 +8,9 @@ What each `mk` command does is in [the CLI's README](../../../../tools/minekube-
 - After a fresh clone, generate the platform types before anything type-checks: `mise exec -- bun run types` (Gradle's `generateTypes` of the four runtimes into `packages/*-types`, then `bun run sync` of the website for Astro's content types).
 - A runtime alone: `./gradlew jar generateTypes` in `apps/paper-runtime` or `apps/velocity-runtime`, `./gradlew jar test generateTypes` in `apps/minestom-runtime` (its test runs the connector against a real relay), `./gradlew build generateTypes` in `apps/fabric-runtime`. Use the mise Java (GraalVM).
 
-## One dev server
+## Dev servers, one setup per slot
 
-- `mise exec -- mk server` runs the only local server, Paper in `.dev/server`; `mk server --platform minestom` runs Minestom in `.dev/minestom` on the same port instead (picked by itself in a project whose bundles are all Minestom's). Before starting one, check whether its port (25569) is listening and reuse it.
+- `mise exec -- mk server` runs the local server of slot 0, the developer's own, Paper in `.dev/server`; `mk server --platform minestom` runs Minestom in `.dev/minestom` on the same port instead (picked by itself in a project whose bundles are all Minestom's). Before starting one, check whether its port (25569) is listening and reuse it. An agent that needs a server of its own, next to the developer's, takes a free slot (`--slot <n>`: every port + 200 per slot, its own directories) with its own `MINEKUBE_HOME`, and stops only the processes it started, by PID.
 - `mk dev examples/<game>` installs every bundle the project's `vite.config.ts` names where its platform runs (`paper` on the dev server, `minestom` on the Minestom server, `velocity` on the dev proxy, `client` in the daemon's clients) and again on every save; Rolldown watches the SDK sources too.
 - Restart only for a new runtime jar or a `server.properties` change, and say so first. Uninstall test bundles by deleting them from `.dev/server/plugins/Minekube/games/` and `.dev/network/velocity/plugins/minekube/bundles/`.
 - Every port and directory comes from `packages/vite/src/DevSlot.ts`: the server 25569 (RCON 25575, password in `server.properties`), devtools 4774 (MCP at `/mcp`, `.mcp.json`), daemon 4775, API 4776, `mk relay` 25565, and the dev network below.
