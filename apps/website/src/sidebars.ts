@@ -182,7 +182,6 @@ const games = [
       {label: 'Platform version', link: '/games/concepts/platform-version'},
     ],
   },
-  // Design decisions: the Games group goes here, after Concepts. It may take over /games/platform/decisions.
   {
     label: 'Design decisions',
     items: [
@@ -305,7 +304,6 @@ const clients = [
 const cloud = [
   {label: 'Overview', link: '/cloud/'},
   {label: 'Servers and clusters', link: '/cloud/concepts'},
-  // Design decisions: the Cloud group goes here.
   {
     label: 'Hosts',
     items: [

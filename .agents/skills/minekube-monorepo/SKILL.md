@@ -144,7 +144,7 @@ A new endpoint of the Minekube API that needs a new Durable Object method takes 
 
 ## Known gaps
 
-- The SDK is not published. A project gets it packed from the checkout at `mk init` and keeps that version; there is no update command yet. The repo is private, so per-commit package URLs (pkg.pr.new) are not available. Switching to npm changes only the template's dependency specifiers.
+- The SDK is not published. A project gets it packed from the checkout at `mk init` and keeps that version; there is no update command yet. The repo is public, but per-commit package URLs (pkg.pr.new) are not set up yet. Switching to npm changes only the template's dependency specifiers.
 - A release of the CLI runs the dev server, `mk dev`, `mk init` and the clients, but not the dev network, `mk relay` or `mk api`: the relay binary and the local Minekube API (workerd) are not in the distribution yet.
 - The distribution is a CI artifact (`distribution` in ci.yml); nothing serves it at a public URL yet.
 - The first handler calls after a reload exceed 10 ms while the JIT warms up. Warm-up is marked per call label, so a cold path inside an already warm label (a client bundle's first big scan in a "scheduled task") is reported without the warm-up note.

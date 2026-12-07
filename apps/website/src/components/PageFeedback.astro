@@ -4,7 +4,7 @@
 const {class: cls} = Astro.props as {class?: string}
 const route = Astro.locals.starlightRoute
 const title = route.entry.data.title
-const issue = `https://github.com/minekube/connect/issues/new?title=${encodeURIComponent(`Docs: ${title}`)}&body=${encodeURIComponent(`Page: ${new URL(Astro.url.pathname, Astro.site ?? Astro.url).href}
+const issue = `https://github.com/minekube/minekube/issues/new?title=${encodeURIComponent(`Docs: ${title}`)}&body=${encodeURIComponent(`Page: ${new URL(Astro.url.pathname, Astro.site ?? Astro.url).href}
 
 `)}`
 ---

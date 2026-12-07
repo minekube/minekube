@@ -84,11 +84,11 @@ export default defineConfig({
       description: 'Minekube Connect puts any Minecraft server online with a public address and DDoS protection. Minekube Games lets you write Minecraft games and networks in TypeScript and change them while you play.',
       logo: {src: './src/assets/minekube-logo.png', replacesTitle: false},
       favicon: '/favicon.png',
-      editLink: {baseUrl: 'https://github.com/minekube/connect/edit/main/.web/'},
+      editLink: {baseUrl: 'https://github.com/minekube/minekube/edit/main/apps/website/'},
       lastUpdated: false,
       social: [
         {icon: 'discord', label: 'Discord', href: discordLink},
-        {icon: 'github', label: 'GitHub', href: 'https://github.com/minekube/connect-java'},
+        {icon: 'github', label: 'GitHub', href: 'https://github.com/minekube/minekube'},
         {icon: 'x.com', label: 'X', href: 'https://x.com/minekube'},
       ],
       customCss: ['./src/styles/global.css'],
