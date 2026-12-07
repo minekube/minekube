@@ -16,7 +16,7 @@ The Minekube API is an Effect Cloudflare Worker in `apps/api`. It keeps its stat
 
 **Locally:** in a checkout, `mk api` runs it in workerd on `http://localhost:4776` (`--port` for another), with local state and no Cloudflare account. It is the API every `mk` command and every project uses unless `--api`, `MINEKUBE_API` or `api` in `vite.config.ts` names another. `mk server --network` starts it for the dev network.
 
-**On Cloudflare:** `infra/network.run.ts` deploys it with [Alchemy](https://alchemy.run), at `api.minekube.com` (staging: `api.staging.minekube.com`), with DNS for `*.<domain>`, where players reach networks. Your own deployment sets its own host names. The Worker reads three values:
+**On Cloudflare:** `infra/network.run.ts` deploys it with [Alchemy](https://alchemy.run), at `api.minekube.com` (staging: `api.staging.minekube.com`), with DNS for `*.<domain>`, where players reach networks. Your own deployment sets its own host names. The Worker reads these values; [Configuration](/relays/configuration#minekube-api) has them all:
 
 | Variable | What |
 | --- | --- |
@@ -29,7 +29,7 @@ There are no static tokens. A relay or an admin shows a short-lived token of an 
 
 ## The relay
 
-The relay is a Rust program in `apps/relay`, with a Dockerfile. CI publishes its image as `ghcr.io/minekube/minekube-relay:main`. Each option is a flag and an environment variable:
+The relay is a Rust program in `apps/relay`, with a Dockerfile. CI publishes its image as `ghcr.io/minekube/minekube-relay:main`. Each option is a flag and an environment variable; these are the ones a public relay sets, and [Configuration](/relays/configuration) lists every one:
 
 | Variable | Default | What |
 | --- | --- | --- |

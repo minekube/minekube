@@ -1,0 +1,51 @@
+---
+title: Configuration
+type: reference
+description: Every option of the relay and of a self-hosted Minekube API - listen addresses, the API and its token file, the network domain, region, key, TLS with Let's Encrypt, logging - each a flag and an environment variable, with its default.
+---
+
+The relay is the program `minekube-relay` in `apps/relay`, published as the image `ghcr.io/minekube/minekube-relay:main`. Every option is a flag and an environment variable (`apps/relay/src/main.rs`). Locally, `mk relay` runs one against the local Minekube API.
+
+## Relay
+
+| Variable | Flag | Default | What it does |
+| --- | --- | --- | --- |
+| `MINEKUBE_RELAY_LISTEN` | `--listen` | `0.0.0.0:25565` | Where Java players connect. |
+| `MINEKUBE_API` | `--api` | | The Minekube API to look up routes in and announce the relay to. Needs `MINEKUBE_API_TOKEN_FILE`. |
+| `MINEKUBE_API_TOKEN_FILE` | `--api-token-file` | | A file with a short-lived token of an issuer the API trusts for relays, read again before each request, such as a Kubernetes projected service account token. |
+| `MINEKUBE_RELAY_DIRECTORY_FILE` | `--directory-file` | | Answer lookups from a JSON file instead of the API. One of this and `MINEKUBE_API` is required. |
+| `MINEKUBE_NETWORK_DOMAIN` | `--domain` | `localhost` | Networks are reached at `<network>.<domain>`, their managed instances at `<instance>.<network>.<domain>`. Other hosts are refused. |
+| `MINEKUBE_DEFAULT_NETWORK` | `--default-network` | | For development: hosts outside the domain, such as `localhost` or an IP, go to this network's entry. |
+| `MINEKUBE_RELAY_REGION` | `--region` | `local` | Where the relay runs, a label on the instances homed here. |
+| `MINEKUBE_RELAY_KEY` | `--key` | `relay.key` | The relay's key file, made on first start. Connectors recognize the relay by its public key. |
+| `MINEKUBE_RELAY_HTTP_LISTEN` | `--relay-listen` | `127.0.0.1:3340` | The iroh relay server over plain HTTP; with TLS only iroh's captive portal check. |
+| `MINEKUBE_RELAY_URL` | `--relay-url` | `https://<tls-domain>`, else `http://<relay-listen>` | The URL connectors use for the iroh relay. |
+| `MINEKUBE_RELAY_TLS_DOMAIN` | `--tls-domain` | | Serve the iroh relay over HTTPS for this name, with a certificate from Let's Encrypt that the relay renews itself. Needs port 443 reachable from the internet. |
+| `MINEKUBE_RELAY_HTTPS_LISTEN` | `--https-listen` | `0.0.0.0:443` | The iroh relay over HTTPS. |
+| `MINEKUBE_RELAY_TLS_CACHE` | `--tls-cache` | `acme` | Where the certificate and the ACME account are kept across restarts. |
+| `MINEKUBE_RELAY_TLS_CONTACT` | `--tls-contact` | | An address Let's Encrypt writes to about the certificate. |
+| `MINEKUBE_RELAY_TLS_STAGING` | `--tls-staging` | off | Let's Encrypt's staging directory, for trying it out. Nothing trusts its certificates. |
+| `MINEKUBE_RELAY_LOG` | | `info` | Which log lines to write, as a tracing filter such as `debug` or `info,relay=debug`. |
+
+The limits of holding logins are not options: see [Relay limits](/relays/limits).
+
+## Minekube API
+
+The Minekube API is an Effect Cloudflare Worker in `apps/api` (`apps/api/src/Api.ts`). Deployed, it reads:
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `MINEKUBE_NETWORK_DOMAIN` | `localhost` | Where networks are reached: `<network>.<domain>`. |
+| `MINEKUBE_API_DOMAIN` | | The API's own host name, such as `api.example.com`. |
+| `MINEKUBE_OPERATORS` | `[]` | The issuers whose short-lived tokens may act as a relay, a host or an admin. There are no static tokens. |
+| `MINEKUBE_LOGIN_HUB` | | Where players get a login code, such as `play.example.com`, for `mk login` to say. |
+| `MINEKUBE_API_PORT` | `4776` | The port of `mk api` on your machine. |
+
+## Connector
+
+The connector, inside each server, takes its relays and API from [`connector.json`](/networks/connector-json). `MINEKUBE_CONNECTOR_LOG` sets its log filter, as `MINEKUBE_RELAY_LOG` does for the relay.
+
+## Related
+
+- [Self-host the Minekube API and relay](/relays/self-host): deploy both.
+- [Relay limits](/relays/limits): holds, handshakes and the route cache.
