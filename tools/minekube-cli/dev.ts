@@ -2,14 +2,16 @@ import { summary } from "@minekube/vite/Manifest";
 import { gamesFolder, install, minestomBundlesFolder, proxyBundlesFolder } from "@minekube/vite/Install";
 import { type Config, deployable, devInstances } from "@minekube/vite/Config";
 import { type BundleSource, instanceLabel } from "@minekube/network/Registry";
-import { Array, Console, Effect, FileSystem, Option, Order, Path, Predicate, Record, Schema, Semaphore, String } from "effect";
+import { Array, Clock, Console, Effect, FileSystem, Option, Order, Path, Predicate, Record, Schema, Semaphore, String } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
-import { devDirectoriesIn, devNetworkName } from "@minekube/vite/DevSlot";
+import { devAddresses, devDirectoriesIn, devNetworkName, devSlot } from "@minekube/vite/DevSlot";
 import { devHost } from "./host.ts";
 import { ensureFixed, replaceInstancesFlag } from "./instances.ts";
 import { managerClient, refused } from "./minekube-api.ts";
 import { home } from "./installation.ts";
 import * as Project from "./project.ts";
+import { readProperties, runtimeData } from "./server.ts";
+import { followSlot, inChosenSlot, slotFlag } from "./slot.ts";
 import { projectTypes } from "./types.ts";
 
 export { buildBundle } from "./project.ts";
@@ -161,6 +163,66 @@ const devServerAccepted = Effect.gen(function* () {
   return String.includes("eula=true")(text);
 });
 
+/** A recording someone played in: one with an `Update` entry, so it replays more than a mount. */
+const played = (text: string) => String.includes(`"_tag":"Update"`)(text);
+
+/**
+ * The newest recording of the project's bundles in `roots` (the recordings folders of the dev servers) that someone
+ * played in, made since `since`: the one to copy into `recordings/` for a replay test.
+ */
+const newestPlayed = Effect.fn("newestPlayed")(function* (roots: ReadonlyArray<string>, bundles: ReadonlyArray<string>, since: number) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const folders = Array.flatMap(roots, (root) => Array.map(bundles, (bundle) => path.join(root, bundle)));
+  const files = yield* Effect.forEach(folders, (folder) =>
+    fs.readDirectory(folder).pipe(
+      Effect.map(Array.filter(String.endsWith(".ndjson"))),
+      Effect.map(Array.map((name) => path.join(folder, name))),
+      Effect.orElseSucceed((): ReadonlyArray<string> => []),
+    ), { concurrency: 1 });
+  const dated = yield* Effect.forEach(Array.flatten(files), (file) =>
+    fs.stat(file).pipe(
+      Effect.map((info) => ({ file, modified: Option.match(info.mtime, { onNone: () => 0, onSome: (date) => date.getTime() }) })),
+      Effect.orElseSucceed(() => ({ file, modified: 0 })),
+    ), { concurrency: 1 });
+  const newestFirst = Array.sort(Array.filter(dated, ({ modified }) => modified >= since), Order.flip(Order.mapInput(Order.Number, ({ modified }: { readonly modified: number }) => modified)));
+  for (const { file } of newestFirst) {
+    const text = yield* fs.readFileString(file).pipe(Effect.orElseSucceed(() => ""));
+    if (played(text)) return Option.some(file);
+  }
+  return Option.none<string>();
+});
+
+/** Names the newest recording someone played in since `since`, for the replay test, as `mk dev` stops. */
+const nameRecording = (roots: ReadonlyArray<string>, bundles: ReadonlyArray<string>, root: string, since: number) =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const newest = yield* newestPlayed(roots, bundles, since);
+    yield* Option.match(newest, {
+      onNone: () => Console.log("Nobody played in this session's recordings, so none is worth keeping."),
+      onSome: (file) =>
+        Console.log(`The newest recording someone played in: ${file}\nCopy it into ${path.join(path.relative(process.cwd(), root) || ".", "recordings")}/ and bun test replays it.`),
+    });
+  });
+
+/** Where players join while `mk dev` runs, and what each address is for. */
+const describeJoins = Effect.fn("describeJoins")(function* (server: string, platforms: ReadonlyArray<string>) {
+  const addresses = yield* devAddresses;
+  const slot = yield* devSlot;
+  const settings = yield* readProperties(server).pipe(Effect.option);
+  const port = Option.getOrElse(Option.flatMapNullishOr(settings, (read) => read.get("server-port")), () => `${addresses.server.port}`);
+  const lines = [
+    ...(Array.contains(platforms, "paper") || Array.contains(platforms, "minestom")
+      ? [`Join localhost:${port}, the dev server (mk server${slot === 0 ? "" : ` --slot ${slot}`}), or let mk client join it: each save swaps the new build in, players connected.`]
+      : []),
+    ...(Array.contains(platforms, "velocity") ? [`Velocity bundles run on the dev network's proxy: join localhost:${addresses.network.relay} (mk server --network).`] : []),
+    `Devtools: http://127.0.0.1:${addresses.devtools}`,
+  ];
+  yield* Console.log(Array.join(lines, "\n"));
+});
+
+const slotOrPortHint = "The dev slot (--slot, MINEKUBE_DEV_SLOT or dev.slot) picks the dev server, its ports and the devtools.";
+
 export const devCommand = Command.make("dev", {
   root: rootArgument,
   server: serverFlag,
@@ -170,24 +232,41 @@ export const devCommand = Command.make("dev", {
   eula: Flag.Boolean("accept-eula").pipe(Flag.withDefault(false), Flag.withDescription(
     "Accept the Minecraft EULA (https://aka.ms/MinecraftEULA) for the Paper servers of the project's instances, which the process host runs. Accepted for the dev server already (mk server --accept-eula), it counts for them too.",
   )),
-}, ({ root, server, minestom, proxy, replaceInstances, eula }) =>
+  slot: slotFlag,
+}, ({ root, server, minestom, proxy, replaceInstances, eula, slot }) =>
   Effect.gen(function* () {
-    const path = yield* Path.Path;
-    // The types of the versions the project names, so the editor and `bun run check` see what its servers run.
-    yield* projectTypes(root);
-    const deploy = yield* ensureDevInstances(root, replaceInstances, eula);
-    const context = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
-    yield* Project.dev(root, {
-      server: server._tag === "Some" ? path.resolve(server.value) : yield* defaultServer,
-      minestom: minestom._tag === "Some" ? path.resolve(minestom.value) : yield* defaultMinestom,
-      proxy: proxy._tag === "Some" ? path.resolve(proxy.value) : yield* defaultProxy,
-      clients: yield* defaultClients,
-    }, Option.match(deploy, { onNone: () => undefined, onSome: (onBuilt) => (built) => Effect.runPromiseWith(context)(onBuilt(built)) }));
+    const project = yield* Project.config(root);
+    yield* inChosenSlot(slot, Option.some(project))(Effect.gen(function* () {
+      const path = yield* Path.Path;
+      // The types of the versions the project names, so the editor and `bun run check` see what its servers run.
+      yield* projectTypes(root);
+      // The agent's devtools are this slot's.
+      yield* followSlot(root);
+      const deploy = yield* ensureDevInstances(root, replaceInstances, eula);
+      const context = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
+      const servers = {
+        server: server._tag === "Some" ? path.resolve(server.value) : yield* defaultServer,
+        minestom: minestom._tag === "Some" ? path.resolve(minestom.value) : yield* defaultMinestom,
+        proxy: proxy._tag === "Some" ? path.resolve(proxy.value) : yield* defaultProxy,
+        clients: yield* defaultClients,
+      };
+      const platforms = Array.map(Record.values(project.bundles), (bundle) => bundle.platform);
+      yield* describeJoins(Array.contains(platforms, "paper") ? servers.server : servers.minestom, platforms);
+      const since = yield* Clock.currentTimeMillis;
+      const recordings = [
+        path.join(servers.server, runtimeData.paper, "recordings"),
+        path.join(servers.minestom, runtimeData.minestom, "recordings"),
+        path.join(servers.proxy, "plugins/minekube/recordings"),
+      ];
+      yield* Effect.addFinalizer(() => nameRecording(recordings, Record.keys(project.bundles), root, since).pipe(Effect.ignore));
+      yield* Project.dev(root, servers, Option.match(deploy, { onNone: () => undefined, onSome: (onBuilt) => (built) => Effect.runPromiseWith(context)(onBuilt(built)) }));
+    }));
   }).pipe(Effect.scoped),
 ).pipe(Command.withDescription(
   "Generate the project's platform types as mk types does, ensure its fixed instances (instances) in the network dev.join names, else in the local dev network, where the local API and relay start unless they run, the process host runs them as processes on this machine and a player's login wakes them, as mk deploy does, then build the bundles vite.config.ts names, install each where its platform runs on this machine (Paper bundles on the dev server, Minestom bundles on the Minestom dev server, " +
     "Velocity bundles on the dev proxy, " +
-    "client bundles in the daemon's clients), and again on every save of a file they import, as vite dev does; in the local dev network it also deploys each build that changed to the fixed instances, as mk deploy does. The runtimes swap them in, players connected.",
+    "client bundles in the daemon's clients), and again on every save of a file they import, as vite dev does; in the local dev network it also deploys each build that changed to the fixed instances, as mk deploy does. The runtimes swap them in, players connected. " +
+    "It prints where to join, and when it stops, the newest recording someone played in. " + slotOrPortHint,
 ));
 
 export const buildCommand = Command.make("build", { root: rootArgument }, ({ root }) =>

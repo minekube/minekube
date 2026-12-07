@@ -9,7 +9,7 @@ import * as LabelSelector from "@minekube/network/LabelSelector";
 import { BundleName, GrantableLabels, NetworkName, PlatformVersion } from "@minekube/network/Registry";
 import { Array, Config as EffectConfig, Effect, Option, Record, Schema, SchemaIssue, String } from "effect";
 import { dual } from "effect/Function";
-import { devNetworkName, localApi } from "./DevSlot.ts";
+import { DevSlotNumber, devNetworkName, localApi } from "./DevSlot.ts";
 
 /**
  * Which runtime runs a bundle: `paper` (a game on a Paper server), `minestom` (a game on a Minestom server),
@@ -128,6 +128,13 @@ export const Dev = Schema.Struct({
    * there then, through the relay. Without it the dev server stays local.
    */
   join: Schema.optionalKey(NetworkName),
+  /**
+   * The dev slot `mk server` and `mk dev` use in this project, as `--slot` does and MINEKUBE_DEV_SLOT for every
+   * command: each port of the dev setup moves by 100 per slot, and its directories get their own. 0 by default.
+   */
+  slot: Schema.optionalKey(DevSlotNumber),
+  /** The port players join the dev server (`mk server`) at, as `--port` does: the slot's, 25569 in slot 0, by default. */
+  port: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 }))),
   /** Planned: the name of this dev instance, the checkout's folder by default, for its local addresses. */
   name: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/u))),
 }).annotate({ identifier: "Dev" });

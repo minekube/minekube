@@ -274,6 +274,8 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
         ["server-port", `${port}`],
         ["online-mode", options.offlineMode ? "false" : "true"],
         ["enable-rcon", "false"],
+        // As on the dev server and in Kubernetes: which blocks players may change is the game's to say.
+        ["spawn-protection", "0"],
         ["motd", motd],
       ] as const;
       yield* fs.writeFileString(file, Array.reduce(settings, current, (text, [key, value]) => setLine(text, `${key}=`, value)));
@@ -628,6 +630,8 @@ export const devHost = Effect.fn("devHost")(function* (options: { readonly eula:
       Effect.catch((error) => Console.error(`The process host does not run: ${error.message}`)),
     );
   }
-  if (Option.isSome(joins)) yield* Console.log(`Players join ${joins.value}: a login wakes ${Array.join(options.instances, ", ")} when asleep`);
+  if (Option.isSome(joins)) {
+    yield* Console.log(`Join ${joins.value}, the local relay, to play the fixed instances (${Array.join(options.instances, ", ")}) as players will in production: a login wakes one when asleep, and each build is deployed to them`);
+  }
   return api;
 });

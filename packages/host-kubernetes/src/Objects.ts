@@ -255,6 +255,9 @@ export const make = (setup: Setup) => {
       ["enforce-whitelist", "false"],
       ["accepts-transfers", "true"],
       ["enable-rcon", "false"],
+      // As on the dev server and the process host: which blocks players may change is the game's to say, the same
+      // whether the server has operators or not.
+      ["spawn-protection", "0"],
       ["motd", `${instance.network}/${instance.name}`],
     ]);
 

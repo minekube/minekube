@@ -6,7 +6,8 @@
  *
  * Named dev instances with free ports (docs/projects.md) replace this later.
  */
-import { Config, Option, Schema } from "effect";
+import { Config, ConfigProvider, Effect, Option, Schema } from "effect";
+import { dual } from "effect/Function";
 
 /** How many dev setups fit next to one another: slots 0 to 99, the highest port 35491. */
 export const slots = 100;
@@ -56,12 +57,30 @@ export type DevDirectories = ReturnType<typeof directoriesOf>;
 /** The first slot's addresses, which the docs and the help name. */
 export const defaults = addressesOf(0);
 
-const Slot = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: slots - 1 }, {
-  message: `MINEKUBE_DEV_SLOT is a whole number from 0 to ${slots - 1}: which dev setup on this machine this is`,
+/** A dev slot: which dev setup on this machine, 0 to 99. */
+export const DevSlotNumber = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: slots - 1 }, {
+  message: `a dev slot is a whole number from 0 to ${slots - 1}: which dev setup on this machine this is`,
 }));
 
 /** MINEKUBE_DEV_SLOT, 0 by default; anything else than a slot fails before a port is used. */
-export const devSlot: Config.Config<number> = Config.schema(Slot, "MINEKUBE_DEV_SLOT").pipe(Config.withDefault(0));
+export const devSlot: Config.Config<number> = Config.schema(DevSlotNumber, "MINEKUBE_DEV_SLOT").pipe(Config.withDefault(0));
+
+/** Whether MINEKUBE_DEV_SLOT is set, which the slot a command is given (`--slot`, `dev.slot`) does not override. */
+export const devSlotSet: Config.Config<boolean> = Config.String("MINEKUBE_DEV_SLOT").pipe(Config.option, Config.map(Option.isSome));
+
+/**
+ * Runs `effect` in dev slot `slot`: every port and directory it reads (`devAddresses`, `devDirectoriesIn`) is that
+ * slot's, as if MINEKUBE_DEV_SLOT said so.
+ */
+export const inSlot: {
+  (slot: number): <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+  <A, E, R>(effect: Effect.Effect<A, E, R>, slot: number): Effect.Effect<A, E, R>;
+} = dual(2, <A, E, R>(effect: Effect.Effect<A, E, R>, slot: number): Effect.Effect<A, E, R> =>
+  Effect.gen(function* () {
+    const current = yield* ConfigProvider.ConfigProvider;
+    const chosen = ConfigProvider.orElse(ConfigProvider.fromUnknown({ MINEKUBE_DEV_SLOT: `${slot}` }), current);
+    return yield* Effect.provideService(effect, ConfigProvider.ConfigProvider, chosen);
+  }));
 
 /**
  * The dev slot whose API listens on `port`, which keeps its state in that slot's `api` directory, so the APIs of two

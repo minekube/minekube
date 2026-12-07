@@ -1,4 +1,4 @@
-import { Array, Console, Effect, FileSystem, Option, Path, Record, Schema, Stream, String } from "effect";
+import { Array, Console, Effect, FileSystem, Option, Path, Record, Schedule, Schema, Stream, String } from "effect";
 import { Command, Flag } from "effect/cli";
 import { Digest } from "effect/crypto";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
@@ -6,6 +6,9 @@ import { HttpApiClient } from "effect/http-api";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { defaults, devDirectoriesIn } from "@minekube/vite/DevSlot";
 import { Api, type ClientEvent } from "./api.ts";
+import { defaultServer } from "./dev.ts";
+import { rcon } from "./rcon.ts";
+import { rconOf, readProperties } from "./server.ts";
 import { home, javaExecutable, runtimeJar, slotDefault, versions } from "./installation.ts";
 
 /**
@@ -310,6 +313,26 @@ export const daemonFlag = Flag.String("daemon").pipe(
   Flag.withDescription(`The Minekube daemon (\`mk daemon\`) that runs the client. Defaults to http://127.0.0.1:${defaults.daemon}, moved by MINEKUBE_DEV_SLOT.`),
 );
 
+class NotJoinedYet extends Schema.TaggedError<NotJoinedYet, { readonly brand: unique symbol }>()("NotJoinedYet", { reply: Schema.String }) {}
+
+/**
+ * Makes `name` an operator of the slot's dev server once it has joined, when `server` is that dev server: so a client
+ * of `mk client` can run the game's admin commands (a `permission` of `Paper.command`) and `mk server exec` needs no
+ * extra step. An offline-mode server knows a name only after its first join, so this asks every 2 seconds until then.
+ */
+const opOnDevServer = Effect.fn("opOnDevServer")(function* (name: string, server: string) {
+  const directory = yield* defaultServer;
+  const settings = yield* readProperties(directory);
+  const port = settings.get("server-port");
+  if (port === undefined || !Array.contains([`localhost:${port}`, `127.0.0.1:${port}`], server)) return;
+  const target = yield* rconOf(directory);
+  const reply = yield* rcon(target, `op ${name}`).pipe(
+    Effect.filterOrFail((answer) => !String.includes("does not exist")(answer), (answer) => NotJoinedYet.make({ reply: answer })),
+    Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 150 }),
+  );
+  yield* Console.log(`[mk] ${reply}`);
+});
+
 export const clientCommand = Command.make("client", {
   name: Flag.String("name").pipe(Flag.withDefault("Bot"), Flag.withDescription("Offline player name; also the client's directory in `clients` in the Minekube home.")),
   server: Flag.String("server").pipe(
@@ -327,7 +350,8 @@ export const clientCommand = Command.make("client", {
     );
     // The client runs as long as this command: stopping it stops the client.
     yield* Effect.addFinalizer(() => api.clients.remove({ params: { name } }).pipe(Effect.ignore));
+    if (Option.isNone(minecraft)) yield* Effect.forkScoped(opOnDevServer(name, server).pipe(Effect.ignore));
     const events = yield* api.clients.events({ params: { name } });
     yield* Stream.runForEach(events, (event) => Effect.flatMap(describeEvent(event), Console.log));
   }).pipe(Effect.scoped)
-).pipe(Command.withDescription("Run a Minecraft client with Fabric and the Minekube client runtime in the daemon (`mk daemon`); it joins the dev server as an offline player and its log and recordings stream here."));
+).pipe(Command.withDescription("Run a Minecraft client with Fabric and the Minekube client runtime in the daemon (`mk daemon`); it joins the dev server as an offline player, an operator there, and its log and recordings stream here."));

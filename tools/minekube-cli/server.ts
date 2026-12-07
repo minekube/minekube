@@ -1,13 +1,14 @@
 import { apiOf, type Config as ProjectConfig, supportedForDev } from "@minekube/vite/Config";
 import { writeRelease } from "@minekube/vite/Install";
-import { type DevAddresses, defaults as defaultAddresses, devAddresses, devNetworkName, localApi as slotApi } from "@minekube/vite/DevSlot";
+import { type DevAddresses, defaults as defaultAddresses, devAddresses, devNetworkName, devSlot, localApi as slotApi } from "@minekube/vite/DevSlot";
 import { Array, Config, Console, Effect, FileSystem, Option, Path, Record, Schema, String } from "effect";
-import { Command, Flag } from "effect/cli";
+import { Argument, Command, Flag } from "effect/cli";
 import { dual } from "effect/Function";
 import { Digest, SecureRandom } from "effect/crypto";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { defaultMinestom, defaultNetwork, defaultServer } from "./dev.ts";
+import { inChosenSlot, slotFlag } from "./slot.ts";
 import { home, javaExecutable, runtimeJar, versions } from "./installation.ts";
 import { minestomJars } from "./minestom.ts";
 import { download, type Pinned, resolve } from "./platforms.ts";
@@ -15,6 +16,7 @@ import { devtools } from "./devtools.ts";
 import * as Project from "./project.ts";
 import { admit, instanceId, localApi, managerClient, refused, spawnLogged } from "./minekube-api.ts";
 import { irohRelayOf, relayBinary, relayCommandLine } from "./relay.ts";
+import { rcon, type RconTarget } from "./rcon.ts";
 import { updateVelocityConfig, velocityConfig } from "./velocity.ts";
 
 class ServerSetupFailed extends Schema.TaggedError<ServerSetupFailed, { readonly brand: unique symbol }>()("ServerSetupFailed", { message: Schema.String }) {}
@@ -45,7 +47,6 @@ const properties = (options: PaperOptions, rconPassword: string) => Array.join([
   "level-type=minecraft\\:flat",
   `generator-settings=${flatWorld}`,
   "generate-structures=false",
-  "spawn-protection=0",
   // New Paper servers turn the allowlist on; dev players join as offline players of any name.
   "white-list=false",
   `motd=${options.motd}`,
@@ -137,11 +138,11 @@ const preparePaper = Effect.fn("preparePaper")(function* (directory: string, opt
   if (yield* fs.exists(propertiesFile)) {
     const current = yield* fs.readFileString(propertiesFile);
     const ports = setLine(setLine(current, "server-port=", `${options.port}`), "rcon.port=", `${options.rconPort}`);
-    yield* fs.writeFileString(propertiesFile, setLine(ports, "server-ip=", options.host ?? ""));
+    yield* fs.writeFileString(propertiesFile, noSpawnProtection(setLine(ports, "server-ip=", options.host ?? "")));
   } else {
     const random = yield* SecureRandom.SecureRandom;
     const rconPassword = yield* random.uuidV4();
-    yield* fs.writeFileString(propertiesFile, properties(options, rconPassword));
+    yield* fs.writeFileString(propertiesFile, noSpawnProtection(properties(options, rconPassword)));
   }
   if (options.forwardingSecret !== undefined) {
     // Paper fills in every other setting; this one makes it accept players only through the proxy.
@@ -158,6 +159,13 @@ const preparePaper = Effect.fn("preparePaper")(function* (directory: string, opt
   yield* recordBuild(directory, paper);
   return path.join(jars, jar);
 });
+
+/**
+ * No spawn protection, as on every managed instance (the process host's and Kubernetes' `server.properties`): which
+ * blocks players may change is the game's to say, and Paper's default (16 blocks, once the server has an operator)
+ * would differ between a server with operators and one without.
+ */
+const noSpawnProtection = (text: string) => setLine(text, "spawn-protection=", "0");
 
 /** Sets the line starting with `prefix` (a key and its separator) to `value`, or adds it. */
 export const setLine: {
@@ -360,6 +368,37 @@ const serverPlatform = (flag: Option.Option<"paper" | "minestom">, project: Opti
 /** The first dev slot's ports, for the help. */
 const defaults = networkOf(defaultAddresses);
 
+class NoRcon extends Schema.TaggedError<NoRcon, { readonly brand: unique symbol }>()("NoRcon", { directory: Schema.String }) {
+  override get message() {
+    return `The server in ${this.directory} has no RCON (a Minestom server, or one mk server did not set up): run the command in its console.`;
+  }
+}
+
+/** The RCON of the server in `directory`, as its server.properties sets it up; `mk server` turns it on. */
+export const rconOf = Effect.fn("rconOf")(function* (directory: string) {
+  const settings = yield* readProperties(directory).pipe(Effect.mapError(() => NoRcon.make({ directory })));
+  const port = settings.get("rcon.port");
+  if (settings.get("enable-rcon") !== "true" || port === undefined) return yield* NoRcon.make({ directory });
+  return { host: "127.0.0.1", port: Number(port), password: settings.get("rcon.password") ?? "" } satisfies RconTarget;
+});
+
+const execCommand = Command.make("exec", {
+  command: Argument.String("command").pipe(Argument.atLeast(1), Argument.withDescription("The server command and its arguments, without the slash: op Bot, tp Bot 0 64 0.")),
+  server: Flag.String("server").pipe(Flag.optional, Flag.withDescription("Server directory. Defaults to the dev server of the slot.")),
+  slot: slotFlag,
+}, ({ command, server, slot }) =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const project = yield* Project.configIfAny(path.resolve("."));
+    yield* inChosenSlot(slot, project)(Effect.gen(function* () {
+      const directory = Option.isSome(server) ? path.resolve(server.value) : yield* defaultServer;
+      const target = yield* rconOf(directory);
+      const reply = yield* rcon(target, Array.join(command, " "));
+      if (reply !== "") yield* Console.log(reply);
+    }));
+  }),
+).pipe(Command.withDescription("Run a command on the running dev server, as its console does, over RCON, and print its answer."));
+
 export const serverCommand = Command.make("server", {
   server: Flag.String("server").pipe(Flag.optional, Flag.withDescription(
     "Server directory. Defaults to `server` in the Minekube home (`minestom` for Minestom): ~/.minekube (MINEKUBE_HOME), or .dev in a Minekube checkout.",
@@ -386,12 +425,41 @@ export const serverCommand = Command.make("server", {
     Flag.withDescription("The Minekube API's URL for --join; or MINEKUBE_API. Defaults to the API the current directory's vite.config.ts names, else the local one."),
   ),
   relay: Flag.String("relay").pipe(Flag.optional, Flag.withDescription("The relay's iroh URL for --join. Defaults to the first relay the Minekube API knows, else the local one.")),
-}, ({ server, platform: platformFlag, java: javaFlag, eula, network, join: joinFlag, api: apiFlag, relay }) =>
+  slot: slotFlag,
+  port: Flag.Int("port").pipe(Flag.optional, Flag.withDescription(`The port players join at. Defaults to dev.port in vite.config.ts, else the slot's (${defaultAddresses.server.port} in slot 0).`)),
+}, ({ server, platform: platformFlag, java: javaFlag, eula, network, join: joinFlag, api: apiFlag, relay, slot, port: portFlag }) =>
   Effect.gen(function* () {
+    const path = yield* Path.Path;
+    // A project here says where its dev server is public (dev.join) and at which API, as --join and --api do, and in
+    // which slot and on which port it runs.
+    const project = yield* Project.configIfAny(path.resolve("."));
+    return yield* inChosenSlot(slot, project)(runServer({ server, platformFlag, javaFlag, eula, network, joinFlag, apiFlag, relay, portFlag, project }));
+  }).pipe(Effect.scoped),
+).pipe(
+  Command.withDescription("Set up and run the single local dev server, Paper or Minestom (or with --network, the dev network), with the Minekube runtimes and the Effect UI devtools. " +
+    "Started in a project folder, it runs the Paper, Minestom (and Velocity) version the project's vite.config.ts names; else the one this CLI pins."),
+  Command.withSubcommands([execCommand]),
+);
+
+interface ServerOptions {
+  readonly server: Option.Option<string>;
+  readonly platformFlag: Option.Option<"paper" | "minestom">;
+  readonly javaFlag: Option.Option<string>;
+  readonly eula: boolean;
+  readonly network: boolean;
+  readonly joinFlag: Option.Option<string>;
+  readonly apiFlag: Option.Option<string>;
+  readonly relay: Option.Option<string>;
+  readonly portFlag: Option.Option<number>;
+  readonly project: Option.Option<ProjectConfig>;
+}
+
+/** `mk server` in its slot. */
+const runServer = Effect.fn("runServer")(function* (
+  { server, platformFlag, javaFlag, eula, network, joinFlag, apiFlag, relay, portFlag, project }: ServerOptions,
+) {
     if (network) return yield* runNetwork(javaFlag, eula);
     const path = yield* Path.Path;
-    // A project here says where its dev server is public (dev.join) and at which API, as --join and --api do.
-    const project = yield* Project.configIfAny(path.resolve("."));
     if (Option.isSome(project)) yield* supportedForDev(project.value);
     const join = Option.orElse(joinFlag, () => Option.flatMapNullishOr(project, (config) => config.dev?.join));
     const api = yield* Option.match(project, {
@@ -403,7 +471,10 @@ export const serverCommand = Command.make("server", {
     const directory = server._tag === "Some" ? path.resolve(server.value) : yield* (platform === "minestom" ? defaultMinestom : defaultServer);
     const java = yield* javaExecutable(javaFlag);
     const addresses = yield* devAddresses;
-    const { port } = addresses.server;
+    const slot = yield* devSlot;
+    const port = Option.getOrElse(Option.orElse(portFlag, () => Option.fromNullishOr(Option.getOrUndefined(project)?.dev?.port)), () => addresses.server.port);
+    // Where to go from here, once the server runs: the commands of other terminals read the slot from MINEKUBE_DEV_SLOT.
+    const others = slot === 0 ? "" : ` Other mk commands reach this slot with MINEKUBE_DEV_SLOT=${slot}.`;
     if (platform === "minestom") {
       const version = yield* minestomRelease(project);
       const runtime = yield* runtimeJar("minestom-runtime");
@@ -411,13 +482,14 @@ export const serverCommand = Command.make("server", {
       const address = yield* publish(directory, runtimeData.minestom, join, api, relay);
       yield* Effect.forkScoped(devtools(addresses.devtools, [{ label: "server", root: path.join(directory, runtimeData.minestom, "recordings") }], path.join(directory, "../clients")));
       yield* Console.log(`Starting Minestom ${version} in ${directory} on port ${port}${address === undefined ? "" : `; players join ${address}`}`);
+      yield* Console.log(`Dev slot ${slot}: join localhost:${port} (or mk client); devtools http://127.0.0.1:${addresses.devtools}.${others}`);
       yield* spawner.exitCode(ChildProcess.make(java, ["-Xms256M", "-Xmx2G", nativeAccess, "-cp", Array.join(classPath, process.platform === "win32" ? ";" : ":"), "com.minekube.minestom.Launcher"], {
         cwd: directory, stdin: "inherit", stdout: "inherit", stderr: "inherit",
       }));
       return;
     }
     const runtime = yield* runtimeJar("paper-runtime");
-    const jar = yield* preparePaper(directory, { ...addresses.server, motd: "Minekube Games dev server" }, runtime, eula);
+    const jar = yield* preparePaper(directory, { ...addresses.server, port, motd: "Minekube Games dev server" }, runtime, eula);
     const address = yield* publish(directory, runtimeData.paper, join, api, relay);
 
     yield* Effect.forkScoped(devtools(
@@ -426,12 +498,13 @@ export const serverCommand = Command.make("server", {
       path.join(directory, "../clients"),
     ));
     yield* Console.log(`Starting ${path.basename(jar)} in ${directory} on port ${port}${address === undefined ? "" : `; players join ${address}`}`);
+    yield* Console.log(
+      `Dev slot ${slot}: join localhost:${port} (or mk client); devtools http://127.0.0.1:${addresses.devtools}; server commands with mk server exec <command> (RCON ${addresses.server.rconPort}).${others}`,
+    );
     yield* spawner.exitCode(ChildProcess.make(java, ["-Xms512M", "-Xmx2G", nativeAccess, "-jar", jar, "--nogui"], {
       cwd: directory, stdin: "inherit", stdout: "inherit", stderr: "inherit",
     }));
-  }).pipe(Effect.scoped),
-).pipe(Command.withDescription("Set up and run the single local dev server, Paper or Minestom (or with --network, the dev network), with the Minekube runtimes and the Effect UI devtools. " +
-    "Started in a project folder, it runs the Paper, Minestom (and Velocity) version the project's vite.config.ts names; else the one this CLI pins."));
+});
 
 /** Reads a server.properties file into key/value pairs. */
 export const readProperties = Effect.fn("readProperties")(function* (directory: string) {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { Array, ConfigProvider, Effect, Option, Record } from "effect";
-import { addressesOf, devAddresses, devSlot, directoriesOf, localApi, apiSlot, slots } from "../src/DevSlot.ts";
+import { addressesOf, devAddresses, devSlot, devSlotSet, directoriesOf, inSlot, localApi, apiSlot, slots } from "../src/DevSlot.ts";
 
 /** Every port of `addresses`, nested ones included. */
 const ports = (addresses: unknown): ReadonlyArray<number> =>
@@ -30,6 +30,13 @@ describe("dev slots", () => {
     expect(read(localApi, { MINEKUBE_DEV_SLOT: "3" })).toBe("http://localhost:5076");
     expect(read(devAddresses, { MINEKUBE_DEV_SLOT: "1" })).toEqual(addressesOf(1));
     expect(addressesOf(1).network.relay).toBe(25677);
+  });
+
+  it("move to the slot a command is given, MINEKUBE_DEV_SLOT then or not", () => {
+    expect(read(inSlot(devAddresses, 2), {})).toEqual(addressesOf(2));
+    expect(read(inSlot(localApi, 2), { MINEKUBE_DEV_SLOT: "1" })).toBe("http://localhost:4976");
+    expect(read(devSlotSet, {})).toBe(false);
+    expect(read(devSlotSet, { MINEKUBE_DEV_SLOT: "0" })).toBe(true);
   });
 
   it("give each slot's API its own state, and an API on a port of no slot none to keep", () => {

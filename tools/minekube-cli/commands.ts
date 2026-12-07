@@ -13,6 +13,7 @@ import { deployCommand, deploymentsCommand, rollbackCommand, undeployCommand, ve
 import { distribution, installation, sdkPackages } from "./installation.ts";
 import { hostedPaper, newestStable, type PlatformUnavailable } from "./platforms.ts";
 import { serverCommand } from "./server.ts";
+import { followSlot } from "./slot.ts";
 import { loginCommand, logoutCommand, whoamiCommand } from "./login.ts";
 import { claimCommand, networkCommand, apiCommand, trustCommand } from "./minekube-api.ts";
 import { hostsCommand, instancesCommand } from "./instances.ts";
@@ -148,6 +149,15 @@ const init = Command.make("init", {
       yield* fs.copyFile(path.join(template, file), output);
     }
     yield* fs.copy(path.join(template, ".agents/skills/minekube-games"), path.join(staged, ".agents/skills/minekube-games"));
+    // Claude Code reads skills from .claude/skills, other agents from .agents/skills: one skill, linked. Where a link
+    // cannot be made (Windows without the right to make one), a copy, which mk init writes again only on a new project.
+    const claudeSkill = path.join(staged, ".claude/skills/minekube-games");
+    yield* fs.makeDirectory(path.dirname(claudeSkill), { recursive: true });
+    yield* fs.symlink("../../.agents/skills/minekube-games", claudeSkill).pipe(
+      Effect.catch(() => fs.copy(path.join(template, ".agents/skills/minekube-games"), claudeSkill)),
+    );
+    // The agent's devtools are those of the dev slot mk init runs in; mk dev moves them with the slot.
+    yield* followSlot(staged);
     // The lint configuration is the checkout's own, one file for Minekube and every project: a release packs it into
     // the template.
     const installed = yield* installation;
