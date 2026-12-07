@@ -1,14 +1,14 @@
-import { Schemas } from "@minekube/paper-types/schemas";
+import { Schemas } from "@minekube/minestom-types/schemas";
 import { Array, Schema } from "effect";
 import { Command, Component, UiSchema } from "effect/ui";
 
 // The hub's rules, with no server in sight: this module imports no Java, so Stories and replays run in Bun.
-// Players are what Paper identifies them by, `Player.getUniqueId()`, in its generated data form.
+// Players are what Minestom identifies them by, `Player.getUuid()`, in its generated data form.
 const PlayerId = Schemas["java.util.UUID"];
 
 export const HubMessage = UiSchema.TaggedEnum({
-  /** A player joined; `returning` when the server has seen them before. */
-  Joined: { player: PlayerId, name: Schema.String, returning: Schema.Boolean },
+  /** A player arrived in the hub. */
+  Joined: { player: PlayerId, name: Schema.String },
   /** A player asked for a login code: `/login`, or `[Log in]` in the chat. */
   LoginRequested: { player: PlayerId, name: Schema.String },
   /** The Minekube API gave the player a login code, good until `expiresAt` (Unix ms). */
@@ -17,10 +17,10 @@ export const HubMessage = UiSchema.TaggedEnum({
   LoginFailed: { player: PlayerId, reason: Schema.String },
 });
 
-/** Makes the world a calm place to arrive in: always day, clear sky, no mobs, no harm. */
+/** Makes the world a calm place to arrive in: always day, a clear sky. */
 export class Prepare extends Command.Service<Prepare>()("hub/Prepare", {}) {}
 
-/** Brings a player to spawn and tells them where they are, with `[Log in]`. */
+/** Tells a player where they are, with `[Log in]`; `returning` when the hub welcomed them before. */
 export class Welcome extends Command.Service<Welcome>()("hub/Welcome", {
   args: { player: PlayerId, name: Schema.String, returning: Schema.Boolean },
 }) {}
@@ -47,17 +47,19 @@ export class Tell extends Command.Service<Tell>()("hub/Tell", {
 export const Hub = Component.define({
   name: "Hub",
   model: Schema.Struct({
-    /** Players welcomed since the hub started. */
-    welcomed: Schema.Int,
+    /** Players welcomed since this version of the hub started, each once: who comes again is welcomed back. */
+    seen: Schema.Array(PlayerId),
     /** Players waiting for a login code; asking again meanwhile asks the API once. */
     loggingIn: Schema.Array(PlayerId),
   }),
   message: HubMessage,
 }).logic({
-  init: ($) => $.set({ welcomed: 0, loggingIn: [] }).run(Prepare.make()),
+  init: ($) => $.set({ seen: [], loggingIn: [] }).run(Prepare.make()),
   update: {
-    Joined: ($, { player, name, returning }) =>
-      $.evolve({ welcomed: $.model.welcomed + 1 }).run(Welcome.make({ player, name, returning })),
+    Joined: ($, { player, name }) =>
+      $.model.seen.includes(player)
+        ? $.run(Welcome.make({ player, name, returning: true }))
+        : $.evolve({ seen: [...$.model.seen, player] }).run(Welcome.make({ player, name, returning: false })),
     LoginRequested: ($, { player, name }) =>
       $.model.loggingIn.includes(player)
         ? $

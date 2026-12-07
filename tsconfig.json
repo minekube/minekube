@@ -44,6 +44,7 @@
     "packages/velocity",
     "examples/*/proxy",
     "packages/minestom",
+    "apps/hub/src",
     "examples/*/minestom",
     "apps/*/test/*/minestom",
     "examples/friends/vite.config.ts",

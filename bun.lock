@@ -29,9 +29,9 @@
     "apps/hub": {
       "name": "@minekube/hub",
       "dependencies": {
+        "@minekube/minestom": "workspace:*",
+        "@minekube/minestom-types": "workspace:*",
         "@minekube/network": "workspace:*",
-        "@minekube/paper": "workspace:*",
-        "@minekube/paper-types": "workspace:*",
         "effect": "catalog:",
       },
       "devDependencies": {

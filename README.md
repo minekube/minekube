@@ -72,7 +72,7 @@ Join `localhost:25577` and type `/lobby`. `mk init` and `mk init --proxy` start 
 
 ## Status
 
-Games and networks run locally end to end: `mk server --network` starts the Minekube API, a relay, Velocity and two Paper servers, and the client matrix plays them nightly. Production runs the Minekube API at `api.minekube.com`, networks at `<network>.g.minekube.net`, and the hub at `play.g.minekube.net`: a network like anyone's, a stock Paper server running [`apps/hub`](apps/hub) on the public SDK, joined by its Kubernetes service account. Staging (`api.staging.minekube.com`, `play.staging.minekube.net`) gets every change first. Every build of `main` that passes CI is a GitHub Release of `mk`. [`tasks.md`](tasks.md) has the plan.
+Games and networks run locally end to end: `mk server --network` starts the Minekube API, a relay, Velocity and two Paper servers, and the client matrix plays them nightly. Production runs the Minekube API at `api.minekube.com`, networks at `<network>.g.minekube.net`, and the hub at `play.g.minekube.net`: a network like anyone's, Minestom running [`apps/hub`](apps/hub) on the public SDK, joined by its Kubernetes service account. Staging (`api.staging.minekube.com`, `play.staging.minekube.net`) gets every change first. Every build of `main` that passes CI is a GitHub Release of `mk`. [`tasks.md`](tasks.md) has the plan.
 
 ## Repository
 

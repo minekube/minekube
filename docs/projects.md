@@ -199,7 +199,7 @@ Native Teile (CLI, Runtime-JARs, Connector) wechseln selten und kommen aus signi
 - Unser Image lädt die Runtime heute per `--add-plugin` aus `/opt/minekube`. Greift der Update-Ordner dafür nicht, kopiert der Einstieg die Runtime nach `plugins/`, und der Weg ist derselbe wie überall.
 - Ein Reload ohne Neustart ist nicht vorgesehen: Die Runtime bringt native Bibliotheken mit (Connector, Truffle), und eine JVM lädt eine native Bibliothek nur einmal pro Prozess.
 
-**Unser Hub** bekommt Game-Updates wie jedes Netzwerk über `mk deploy` (Dogfooding); ein neues Paper-Image deployt `infra/` wie bisher.
+**Unser Hub** bekommt Game-Updates wie jedes Netzwerk über `mk deploy` (Dogfooding); ein neues Minestom-Image deployt `infra/` wie bisher.
 
 ## Reihenfolge
 

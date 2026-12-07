@@ -10,9 +10,9 @@
     "test": "bun test"
   },
   "dependencies": {
-    "@minekube/paper": "workspace:*",
+    "@minekube/minestom": "workspace:*",
+    "@minekube/minestom-types": "workspace:*",
     "@minekube/network": "workspace:*",
-    "@minekube/paper-types": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

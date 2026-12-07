@@ -43,9 +43,9 @@ const Trust = Alchemy.Action(
   }, Effect.provide(FetchHttpClient.layer)),
 );
 
-class NoPaper extends Schema.TaggedError<NoPaper, { readonly brand: unique symbol }>()("NoPaper", {}) {
+class NoMinestom extends Schema.TaggedError<NoMinestom, { readonly brand: unique symbol }>()("NoMinestom", {}) {
   override get message() {
-    return "apps/hub/vite.config.ts names no Paper version, which picks the hub's image";
+    return "apps/hub/vite.config.ts names no Minestom release, which picks the hub's image";
   }
 }
 
@@ -83,9 +83,10 @@ const Release = Alchemy.Action(
 );
 
 /**
- * The Minekube hub: a network like any other, here one Paper server with the Minekube runtime
- * (`ghcr.io/minekube/minekube-paper:<version>`, the image CI publishes from main for the Paper version
- * `apps/hub/vite.config.ts` names, by digest) running `apps/hub` as its game.
+ * The Minekube hub: a network like any other, here one Minestom server with the Minekube runtime
+ * (`ghcr.io/minekube/minekube-minestom:<release>`, the image CI publishes from main for the Minestom release
+ * `apps/hub/vite.config.ts` names, by digest) running `apps/hub` as its game, which builds its world in code: nothing
+ * of it is kept but the instance key.
  * Its connector dials out to the relay and joins the network with its service account's projected token, which the
  * network trusts (`Trust`); nothing listens outside the pod. Players reach it at `<network>.<domain>`. The game is a
  * version of the network (`Release`): a deploy that changes only the game swaps it live, with players connected.
@@ -106,21 +107,21 @@ export const Hub = Effect.fn(function* (options: {
 }) {
   const cluster = Kubernetes.KubeConfig({ path: yield* kubeconfig, architecture: "arm64" });
   // The hub's game, `apps/hub`: a project like anyone's, built by its vite.config.ts into dist/, which goes up as it is,
-  // on the image of the Paper version that vite.config.ts names.
+  // on the image of the Minestom release that vite.config.ts names.
   const game = yield* Effect.gen(function* () {
     const path = yield* Path.Path;
     const hub = yield* path.fromFileUrl(new URL("../../apps/hub", import.meta.url));
     const { outDir } = yield* Project.build(hub);
     const { manifest, sources } = yield* read(outDir);
-    const { paper } = yield* Project.config(hub);
-    if (paper === undefined) return yield* NoPaper.make({});
+    const { minestom } = yield* Project.config(hub);
+    if (minestom === undefined) return yield* NoMinestom.make({});
     const target = manifest.targets.hub;
     if (target === undefined || target.network !== options.network) return yield* OtherNetwork.make({ configured: target?.network ?? "no network", network: options.network });
     const bundles = Array.flatMap(sources, ({ name, platform, source }) => (deployable(platform) ? [{ name, platform, source } satisfies BundleSource] : []));
-    return { selector: apiSelector(target.selector), bundles, paper: paper.version };
+    return { selector: apiSelector(target.selector), bundles, minestom: minestom.version };
     // oxlint-disable-next-line effecttsgo/strict-effect-provide -- building the hub at deploy is a build of its own, on the Bun services it brings.
   }).pipe(Effect.provide([BunServices.layer, Digest.layerWebCrypto]), Effect.orDie);
-  const image = yield* Image.pinned("minekube/minekube-paper", game.paper).pipe(Effect.orDie);
+  const image = yield* Image.pinned("minekube/minekube-minestom", game.minestom).pipe(Effect.orDie);
   const namespace = options.namespace;
   const labels = { "app.kubernetes.io/name": "minekube-hub" };
 
@@ -141,7 +142,7 @@ export const Hub = Effect.fn(function* (options: {
     },
   });
 
-  // The world, the instance key (the server's identity in the network) and Paper's own state.
+  // The instance key, the server's identity in the network, and the game's recordings.
   const data = yield* Kubernetes.Manifest("HubData", {
     cluster,
     manifest: {
@@ -158,25 +159,14 @@ export const Hub = Effect.fn(function* (options: {
     labels: { "minekube.com/entry": "true" },
   };
   const json = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-  const generatorSettings = yield* json({
-    layers: [{ block: "minecraft:bedrock", height: 1 }, { block: "minecraft:stone", height: 2 }, { block: "minecraft:grass_block", height: 1 }],
-    biome: "minecraft:plains",
-  }).pipe(Effect.orDie);
   const connectorJson = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown, { space: 2 }))(connector).pipe(Effect.orDie);
   const config = {
+    // All the Minekube runtime on Minestom reads: the world, the rules and the welcome are the game's.
     "server.properties": Array.join([
-      "motd=Minekube hub",
       // Players come through the connector, inside the process; the port only answers the pod itself.
       "server-ip=127.0.0.1",
+      // Mojang authenticates every player, which the login codes rely on: the relay passes the connection through.
       "online-mode=true",
-      // New Paper servers turn the allowlist on; the hub is open to everyone.
-      "white-list=false",
-      "max-players=200",
-      "level-type=minecraft\\:flat",
-      `generator-settings=${generatorSettings}`,
-      "generate-structures=false",
-      "view-distance=8",
-      "simulation-distance=6",
       "",
     ], "\n"),
     "connector.json": `${connectorJson}\n`,
@@ -190,7 +180,7 @@ export const Hub = Effect.fn(function* (options: {
   const revision = (Hash.string(configJson) >>> 0).toString(16);
   yield* Release({ api: options.deployed, namespace, network: options.network, audience: options.api, ...game });
 
-  const plugin = "/data/plugins/Minekube";
+  const runtime = "/data/minekube";
   const deployment = yield* Kubernetes.Manifest("Hub", {
     cluster,
     manifest: {
@@ -203,7 +193,7 @@ export const Hub = Effect.fn(function* (options: {
       metadata: { name: "hub", namespace, labels, annotations: { "minekube.com/trusted-subject": trust.subject } },
       spec: {
         replicas: 1,
-        // One server owns the world and the instance key.
+        // One server owns the instance key.
         strategy: { type: "Recreate" },
         selector: { matchLabels: labels },
         template: {
@@ -211,15 +201,15 @@ export const Hub = Effect.fn(function* (options: {
           spec: {
             serviceAccountName: account.name,
             automountServiceAccountToken: false,
-            // Time to save the world.
-            terminationGracePeriodSeconds: 60,
+            // Nothing to save: the world is built from code at every start.
+            terminationGracePeriodSeconds: 15,
             securityContext: { runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000 },
-            // The plugin folder as the server's user before the config is mounted into it, which would make it root's.
+            // The runtime's folder as the server's user before the config is mounted into it, which would make it root's.
             initContainers: [
               {
-                name: "plugin-folder",
+                name: "runtime-folder",
                 image,
-                command: ["mkdir", "-p", plugin],
+                command: ["mkdir", "-p", runtime],
                 volumeMounts: [{ name: "data", mountPath: "/data" }],
                 resources: { requests: { cpu: "10m", memory: "16Mi" }, limits: { cpu: "100m", memory: "64Mi" } },
                 securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } },
@@ -227,10 +217,10 @@ export const Hub = Effect.fn(function* (options: {
             ],
             containers: [
               {
-                name: "paper",
+                name: "minestom",
                 image,
                 env: [
-                  { name: "JAVA_TOOL_OPTIONS", value: "-Dcom.mojang.eula.agree=true -XX:MaxRAMPercentage=75" },
+                  { name: "JAVA_TOOL_OPTIONS", value: "-XX:MaxRAMPercentage=50" },
                   // The hub is the stage's login server: the Minekube API trusts its service account's token for login codes.
                   { name: "MINEKUBE_API", value: options.api },
                   { name: "MINEKUBE_LOGIN_TOKEN", value: `${tokenDirectory}/token` },
@@ -240,11 +230,14 @@ export const Hub = Effect.fn(function* (options: {
                   { name: "data", mountPath: "/data" },
                   { name: "tmp", mountPath: "/tmp" },
                   { name: "config", mountPath: "/data/server.properties", subPath: "server.properties", readOnly: true },
-                  { name: "config", mountPath: `${plugin}/connector.json`, subPath: "connector.json", readOnly: true },
+                  { name: "config", mountPath: `${runtime}/connector.json`, subPath: "connector.json", readOnly: true },
                   { name: "api-token", mountPath: tokenDirectory, readOnly: true },
                 ],
-                // The node is shared with other workloads, and with another stage's hub.
-                resources: { requests: { cpu: "250m", memory: "1536Mi" }, limits: { cpu: "2", memory: "2Gi" } },
+                // The node is shared with other workloads, and with another stage's hub. Measured locally with a player on
+                // it: about 430 MB resident, 110 MB of heap in use. The heap may take half the limit, the other half is for
+                // what GraalJS compiles, its compiler, Netty and the connector. GraalJS compiles on more than one core at
+                // start and after a new revision, hence the higher CPU limit than request.
+                resources: { requests: { cpu: "100m", memory: "512Mi" }, limits: { cpu: "2", memory: "1536Mi" } },
                 securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } },
               },
             ],

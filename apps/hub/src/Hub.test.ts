@@ -1,4 +1,4 @@
-import { Schemas } from "@minekube/paper-types/schemas";
+import { Schemas } from "@minekube/minestom-types/schemas";
 import { describe, expect, test } from "bun:test";
 import { Component } from "effect/ui";
 import { Story } from "effect/ui/testing";
@@ -14,18 +14,21 @@ const started = () => Story.start(Hub, {}).expectExact(Prepare.make()).resolve(P
 
 describe("Hub rules", () => {
   test("prepares the world once, when it starts", () => {
-    expect(started().model).toEqual({ welcomed: 0, loggingIn: [] });
+    expect(started().model).toEqual({ seen: [], loggingIn: [] });
   });
 
-  test("welcomes every player who joins, new or returning", () => {
+  test("welcomes every player who joins, and welcomes back who comes again", () => {
     const story = started()
-      .send(HubMessage.Joined({ ...alex, returning: false }))
+      .send(HubMessage.Joined(alex))
       .expectExact(Welcome.make({ ...alex, returning: false }))
       .resolve(Welcome, Component.noop)
-      .send(HubMessage.Joined({ ...sam, returning: true }))
-      .expectExact(Welcome.make({ ...sam, returning: true }))
+      .send(HubMessage.Joined(sam))
+      .expectExact(Welcome.make({ ...sam, returning: false }))
+      .resolve(Welcome, Component.noop)
+      .send(HubMessage.Joined(alex))
+      .expectExact(Welcome.make({ ...alex, returning: true }))
       .resolve(Welcome, Component.noop);
-    expect(story.model.welcomed).toBe(2);
+    expect(story.model.seen).toEqual([alex.player, sam.player]);
   });
 
   test("gives a player who asks a login code, asking the Minekube API once however often they click", () => {
