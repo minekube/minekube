@@ -1,7 +1,7 @@
 // Installs the world renderer's bench (`world/minestom/bench.ts`) on the Minestom dev server and removes it again once it
 // logged `world-bench done`; its numbers are in the server's log, the lines starting with `world-bench`. Run it with
 // the server of your slot running: `MINEKUBE_DEV_SLOT=9 bun apps/hub/test/world.bench.ts`, then read the log.
-import { BunServices } from "@effect/platform-bun";
+import { BunRuntime, BunServices } from "@effect/platform-bun";
 import { buildBundle, defaultMinestom, installMinestomBundle } from "@minekube/cli/dev";
 import { preludes } from "@minekube/vite/Config";
 import { Console, Effect, FileSystem, Path } from "effect";
@@ -18,4 +18,4 @@ const program = Effect.gen(function* () {
   void fs;
 });
 
-Effect.runFork(program.pipe(Effect.provide(BunServices.layer)));
+program.pipe(Effect.provide(BunServices.layer), BunRuntime.runMain);

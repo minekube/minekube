@@ -144,3 +144,35 @@ export const write = (structure: Structure, options?: { readonly offset?: readon
   ]);
   return Nbt.gzipStored(Nbt.write(Nbt.compound([["Schematic", schematic]])));
 };
+
+/**
+ * The blocks between two corners (inclusive) as a structure, read by `blockAt` (a state as Minecraft writes it, air
+ * where nothing is): what a rendered world exports as a `.schem` with `write`.
+ */
+export const capture = (
+  blockAt: (x: number, y: number, z: number) => string,
+  from: { readonly x: number; readonly y: number; readonly z: number },
+  to: { readonly x: number; readonly y: number; readonly z: number },
+): Structure => {
+  const min = { x: Math.min(from.x, to.x), y: Math.min(from.y, to.y), z: Math.min(from.z, to.z) };
+  const size = { x: Math.abs(to.x - from.x) + 1, y: Math.abs(to.y - from.y) + 1, z: Math.abs(to.z - from.z) + 1 };
+  const palette: Array<string> = [];
+  const indices = new Map<string, number>();
+  const blocks = new Uint16Array(size.x * size.y * size.z);
+  for (let y = 0; y < size.y; y++) {
+    for (let z = 0; z < size.z; z++) {
+      for (let x = 0; x < size.x; x++) {
+        const state = blockAt(min.x + x, min.y + y, min.z + z);
+        if (state === "minecraft:air") continue;
+        let index = indices.get(state);
+        if (index === undefined) {
+          index = palette.length + 1;
+          indices.set(state, index);
+          palette.push(state);
+        }
+        blocks[(y * size.z + z) * size.x + x] = index;
+      }
+    }
+  }
+  return { size, palette, blocks };
+};
