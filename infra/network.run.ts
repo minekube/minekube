@@ -30,9 +30,9 @@ const apiHostOf = (stage: string) => {
 };
 
 /** The networks staging's Cloud Games host serves: each granted it (`mk hosts grant`). */
-const cloudGamesNetworks: ReadonlyArray<string> = ["s10-paper", "s10-minestom"];
+const cloudGamesNetworks: ReadonlyArray<string> = [];
 /** Of those, the ones whose servers run offline, so `mk client` can join them in tests. */
-const cloudGamesOffline: ReadonlyArray<string> = ["s10-paper", "s10-minestom"];
+const cloudGamesOffline: ReadonlyArray<string> = [];
 
 /** The namespace staging's relay and its accounts live in. */
 const namespace = "minekube-staging";
