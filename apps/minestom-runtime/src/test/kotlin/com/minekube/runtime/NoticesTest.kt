@@ -120,6 +120,56 @@ class NoticesTest {
     }
 
     @Test
+    fun `a count of repeats waits for room and is no failure of its own`() {
+        notices.failed("mygame", "mygame: tick failed: boom")
+        repeat(4) {
+            clock += 1_000
+            notices.failed("mygame", "mygame: tick failed: boom")
+        }
+        // A new window, which three other failures fill, and a fourth the limit holds back.
+        clock = 15_000
+        listOf("d", "e", "f", "g").forEach { notices.failed(it, "$it failed to load: boom") }
+        notices.tick()
+        assertEquals(4, platform.shown.size)
+        advance(10_000)
+        assertEquals(
+            listOf<InGame>(InGame.Chat("✘ mygame: tick failed: boom (4 times more)"), InGame.Chat("✘ 1 more failure (details in the terminal)")),
+            platform.shown.takeLast(2),
+        )
+    }
+
+    @Test
+    fun `showing may report a failure itself, and a show that throws is logged, not the end of the notices`() {
+        notices.failed("mygame", "mygame: tick failed: boom")
+        notices.failed("mygame", "mygame: tick failed: boom")
+        // As a game's event listener on the platform's chat could: it fails while the notices show a line.
+        platform.onShow = { if (it.text.endsWith("(once more)")) notices.failed("chat", "chat: listener failed: boom") }
+        advance(10_000)
+        assertEquals(
+            listOf<InGame>(InGame.Chat("✘ mygame: tick failed: boom (once more)"), InGame.Chat("✘ chat: listener failed: boom (details in the terminal)")),
+            platform.shown.takeLast(2),
+        )
+        platform.onShow = { error("no players today") }
+        notices.failed("other", "other: boom")
+        notices.swapped("other", "reloaded", "22222222")
+        advance(10_000)
+        assertEquals(2, platform.logged.size)
+        assertTrue(platform.logged.first().contains("no players today"))
+        platform.onShow = {}
+        notices.swapped("mygame", "reloaded", "33333333")
+        assertEquals(InGame.ActionBar("✔ mygame recovered · 33333333"), platform.shown.last())
+    }
+
+    @Test
+    fun `a failure nobody saw makes the next swap no recovery`() {
+        platform.seen = false
+        notices.failed("mygame", "mygame failed to load: boom")
+        platform.seen = true
+        notices.swapped("mygame", "reloaded", "22222222")
+        assertEquals(InGame.ActionBar("✔ mygame reloaded · 22222222"), platform.shown.last())
+    }
+
+    @Test
     fun `a failure without a message still says something`() {
         notices.failed("mygame", "\n  \n")
         assertTrue(platform.shown.single().text.startsWith("✘ failed"))
@@ -140,11 +190,20 @@ class NoticesTest {
 
     private class ShowingPlatform : Platform<NoHost> {
         val shown = mutableListOf<InGame>()
+        val logged = mutableListOf<String>()
+        /** Whether anyone is there to see what is shown. */
+        var seen = true
+        /** What else showing does, after it recorded the notice. */
+        var onShow: (InGame) -> Unit = {}
         override val bundleClassLoader: ClassLoader get() = javaClass.classLoader
         override fun host(id: String) = NoHost(id, this)
-        override fun log(message: String, failure: Boolean) {}
-        override fun show(notice: InGame) {
+        override fun log(message: String, failure: Boolean) {
+            logged += message
+        }
+        override fun show(notice: InGame): Boolean {
             shown += notice
+            onShow(notice)
+            return seen
         }
         override fun isBundleThread() = true
         override fun runOnBundleThread(task: () -> Unit) = task()

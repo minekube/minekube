@@ -12,7 +12,11 @@ import org.bukkit.event.Listener
 import org.bukkit.event.player.PlayerJoinEvent
 import org.bukkit.plugin.java.JavaPlugin
 import org.bukkit.scheduler.BukkitTask
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.time.Duration
+import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
@@ -115,17 +119,51 @@ class Minekube : JavaPlugin(), Platform<PaperHost> {
      * On a development instance ([Development]), says so, and makes the players its host names operators as they join:
      * the developer's own account, so they see the notices, run the game's admin commands and need no `op` first.
      */
+    /**
+     * A development instance ([Development]) says so in the log, and makes the players `MINEKUBE_DEV_OPS` names
+     * operators when they join. Who it made one is recorded in `dev-ops`: at every start, also as production runs it,
+     * those the setting no longer names are no operators any more, as when `mk` is logged in as someone else.
+     */
     private fun development() {
         val development = Development.current
         development.describe()?.let(logger::info)
+        val record = dataFolder.toPath().resolve("dev-ops")
+        val made = madeOperators(record)
+        for (uuid in made - development.operators) {
+            val player = server.getOfflinePlayer(uuid)
+            if (!player.isOp) continue
+            player.isOp = false
+            logger.info("${player.name ?: uuid} is no operator any more: MINEKUBE_DEV_OPS no longer names them")
+        }
+        val kept = made.intersect(development.operators).toMutableSet()
+        writeOperators(record, kept)
         if (development.operators.isEmpty()) return
         server.pluginManager.registerEvent(PlayerJoinEvent::class.java, object : Listener {}, EventPriority.LOWEST, { _, event ->
             val player = (event as PlayerJoinEvent).player
             if (player.uniqueId in development.operators && !player.isOp) {
                 player.isOp = true
+                kept += player.uniqueId
+                writeOperators(record, kept)
                 logger.info("Made ${player.name} an operator: MINEKUBE_DEV_OPS names them")
             }
         }, this)
+    }
+
+    /** The operators a development instance made, as [writeOperators] recorded them in [file]. */
+    private fun madeOperators(file: Path): Set<UUID> =
+        if (!Files.exists(file)) emptySet()
+        else Files.readAllLines(file).mapNotNull { line -> runCatching { UUID.fromString(line.trim()) }.getOrNull() }.toSet()
+
+    /** Records [operators] in [file], whole or not at all: a half-written file would forget whom to revoke. */
+    private fun writeOperators(file: Path, operators: Set<UUID>) {
+        if (operators.isEmpty()) {
+            Files.deleteIfExists(file)
+            return
+        }
+        Files.createDirectories(file.parent)
+        val partial = file.resolveSibling("${file.fileName}.partial")
+        Files.write(partial, operators.map(UUID::toString).sorted())
+        Files.move(partial, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
     }
 
     /**
@@ -186,19 +224,24 @@ class Minekube : JavaPlugin(), Platform<PaperHost> {
     }
 
     /** On the server thread, where players are; before the server ticks nobody is on, so nobody misses one. */
-    override fun show(notice: InGame) {
+    override fun show(notice: InGame): Boolean {
+        // Before the server is up, as when Paper syncs the bundles early, there is nobody to show it to.
         if (!server.isPrimaryThread) {
-            if (isEnabled) server.scheduler.runTask(this, Runnable { show(notice) })
-            return
+            if (!isEnabled) return false
+            server.scheduler.runTask(this, Runnable { show(notice) })
+            return true
         }
         val everyone = Development.current.enabled
+        var seen = false
         for (player in server.onlinePlayers) {
             if (!everyone && !player.hasPermission("minekube.dev")) continue
+            seen = true
             when (notice) {
                 is InGame.ActionBar -> player.sendActionBar(Component.text(notice.text, NamedTextColor.GREEN))
                 is InGame.Chat -> player.sendMessage(Component.text(notice.text, NamedTextColor.RED))
             }
         }
+        return seen
     }
 }
 

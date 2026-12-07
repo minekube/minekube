@@ -59,6 +59,17 @@ class BundlesTest {
     }
 
     @Test
+    fun `a notice that cannot be shown leaves the bundle running`() {
+        platform.showFails = true
+        Files.writeString(directory.resolve("game.js"), "globalThis.minekubeBundle = { start() {}, stop() {} };")
+        platform.onThread { bundles.sync() }
+        eventually { !platform.onThread { bundles.pending().isNotEmpty() } }
+        assertTrue(platform.notified.any { it.startsWith("Installed game") }, "${platform.notified}")
+        assertFalse(platform.notified.any { it.startsWith("game: start failed") }, "${platform.notified}")
+        assertTrue(platform.notified.any { it.contains("nobody to show it to") }, "${platform.notified}")
+    }
+
+    @Test
     fun `a bundle whose context cannot be made is tried again at the next sync`() {
         platform.hostFails = true
         Files.writeString(directory.resolve("game.js"), "globalThis.minekubeBundle = { start() {}, stop() {} };")
@@ -145,8 +156,11 @@ class BundlesTest {
         private val showing: MutableList<InGame> = Collections.synchronizedList(mutableListOf())
         /** What players saw so far, a copy. */
         val shown: List<InGame> get() = synchronized(showing) { showing.toList() }
-        override fun show(notice: InGame) {
+        @Volatile var showFails = false
+        override fun show(notice: InGame): Boolean {
+            check(!showFails) { "nobody to show it to" }
             showing += notice
+            return true
         }
         override fun isBundleThread() = ::thread.isInitialized && Thread.currentThread() === thread
         override fun runOnBundleThread(task: () -> Unit) = executor.execute(task)

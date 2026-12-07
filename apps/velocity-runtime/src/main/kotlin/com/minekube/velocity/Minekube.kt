@@ -84,16 +84,19 @@ class Minekube(internal val plugin: Any, internal val proxy: ProxyServer, intern
     }
 
     /** From the runtime's thread, as Velocity lets any thread send to a player. */
-    override fun show(notice: InGame) {
+    override fun show(notice: InGame): Boolean {
         val everyone = Development.current.enabled
         // Velocity has no operators: without a permissions plugin that denies it, every player is a developer here.
+        var seen = false
         for (player in proxy.allPlayers) {
             if (!everyone && player.getPermissionValue("minekube.dev") == Tristate.FALSE) continue
+            seen = true
             when (notice) {
                 is InGame.ActionBar -> player.sendActionBar(Component.text(notice.text, NamedTextColor.GREEN))
                 is InGame.Chat -> player.sendMessage(Component.text(notice.text, NamedTextColor.RED))
             }
         }
+        return seen
     }
 
     override fun close() {

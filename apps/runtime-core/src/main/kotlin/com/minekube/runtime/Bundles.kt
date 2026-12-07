@@ -24,10 +24,11 @@ interface Platform<H : Host> {
 
     /**
      * Shows [notice] in game ([Notices]) to the players who see notices: on a development instance ([Development])
-     * every player, elsewhere those allowed `minekube.dev`. Called from any thread; sends on the one players are
-     * sent to on the platform.
+     * every player, elsewhere those allowed `minekube.dev`. Called from any thread, never holding a lock of the
+     * runtime; sends on the one players are sent to on the platform. Returns whether anyone sees it, or will once it
+     * is sent: false while there is nobody to send it to, as before a server is up.
      */
-    fun show(notice: InGame) {}
+    fun show(notice: InGame): Boolean = false
 
     /** True on the one thread bundles run on, the platform's main thread. */
     fun isBundleThread(): Boolean
@@ -171,14 +172,16 @@ class Bundles<H : Host>(
         bundles[id] = next
         try {
             next.start(state)
-            Instance.running(id, digest)
-            platform.log("${if (current == null) "Installed" else "Reloaded"} $id (${next.revision})", false)
-            notices.swapped(id, if (current == null) "installed" else "reloaded", next.revision)
         } catch (failure: Exception) {
             Instance.running(id, null)
             platform.log("$id: start failed. ${failure.message}", true)
             notices.failed(id, "$id failed to start: ${reason(failure)}")
+            return
         }
+        // Running now, whatever telling of it does.
+        Instance.running(id, digest)
+        platform.log("${if (current == null) "Installed" else "Reloaded"} $id (${next.revision})", false)
+        notices.swapped(id, if (current == null) "installed" else "reloaded", next.revision)
     }
 
     override fun close() {

@@ -156,16 +156,19 @@ class Minekube private constructor(internal val dataDirectory: Path) : Platform<
     }
 
     /** From the runtime's thread, as Minestom lets any thread send to a player. */
-    override fun show(notice: InGame) {
+    override fun show(notice: InGame): Boolean {
         val everyone = Development.current.enabled
         // Minestom's operators: the permission level a game gives a player, 2 and up as vanilla's.
+        var seen = false
         for (player in MinecraftServer.getConnectionManager().onlinePlayers) {
             if (!everyone && player.permissionLevel < 2) continue
+            seen = true
             when (notice) {
                 is InGame.ActionBar -> player.sendActionBar(Component.text(notice.text, NamedTextColor.GREEN))
                 is InGame.Chat -> player.sendMessage(Component.text(notice.text, NamedTextColor.RED))
             }
         }
+        return seen
     }
 
     /** Stops every bundle on the bundle thread, from any thread: a game may stop the server from its own command. */
