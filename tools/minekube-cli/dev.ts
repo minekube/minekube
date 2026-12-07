@@ -186,9 +186,10 @@ const deployToInstances = Effect.fn("deployToInstances")(function* (api: string,
       let revisionId = "";
       const client = yield* Effect.provideContext(fresh, services);
       for (const instance of instances) {
+        // A local API that hangs holds back only the instances, and says so, never the next save.
         const revision = yield* refused(client.admin.publish({
           payload: { network: devNetworkName, selector: `${instanceLabel}=${instance}`, bundles, message: "mk dev" },
-        }));
+        })).pipe(Effect.timeoutOrElse({ duration: "30 seconds", orElse: () => Effect.fail({ message: `the API at ${api} did not answer within 30 s` }) }));
         revisionId = revision.id;
       }
       deployed = new Map(Array.map(bundles, (bundle) => [bundle.name, bundle.source] as const));

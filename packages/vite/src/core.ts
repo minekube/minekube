@@ -261,7 +261,9 @@ export interface DevOptions {
   readonly servers: DevServers;
   /**
    * Called with each build that worked, after it is installed on the dev servers: `mk dev` deploys the server
-   * bundles to the project's fixed instances in the dev network with it. A failure is logged, never fatal.
+   * bundles to the project's fixed instances in the dev network with it. A failure is logged, never fatal. It runs
+   * beside the installs, never in their way: one at a time, with the newest build of each bundle, so a slow or hung
+   * call never holds back the next save's install.
    */
   readonly onBuilt?: ((built: { readonly name: string; readonly platform: Platform; readonly source: string }) => Promise<void>) | undefined;
   /**
@@ -308,14 +310,20 @@ const watch = (builder: ViteBuilder, root: string, name: string, platform: Platf
 const installBuilt = (servers: DevServers, report: ReturnType<typeof reporter>) => (built: Built) =>
   Effect.gen(function* () {
     // Vite printed why already; the servers keep the last build that worked.
-    if (built._tag === "Failed") return yield* report({ _tag: "BuildFailed", name: built.name });
+    if (built._tag === "Failed") return yield* Effect.as(report({ _tag: "BuildFailed", name: built.name }), Option.none<string>());
     const fs = yield* FileSystem.FileSystem;
     const source = yield* fs.readFileString(built.file);
-    const files = yield* installBundle(servers, built.platform, built.name, source);
-    const bytes = new TextEncoder().encode(source);
-    const sha256 = yield* Manifest.sha256(bytes);
-    yield* report({ _tag: "Installed", name: built.name, platform: built.platform, bytes: bytes.length, duration: built.duration, files, sha256 });
-  }).pipe(Effect.catch((error) => report({ _tag: "InstallFailed", name: built.name, reason: error.message })));
+    const installed = installBundle(servers, built.platform, built.name, source).pipe(Effect.flatMap((files) =>
+      Effect.gen(function* () {
+        const bytes = new TextEncoder().encode(source);
+        const sha256 = yield* Manifest.sha256(bytes);
+        yield* report({ _tag: "Installed", name: built.name, platform: built.platform, bytes: bytes.length, duration: built.duration, files, sha256 });
+      })
+    ));
+    yield* installed.pipe(Effect.catch((error) => report({ _tag: "InstallFailed", name: built.name, reason: error.message })));
+    // What onBuilt gets: the source read once, the one installed, never a file a newer build writes meanwhile.
+    return Option.some(source);
+  }).pipe(Effect.catch((error) => Effect.as(report({ _tag: "InstallFailed", name: built.name, reason: error.message }), Option.none<string>())));
 
 /** The dev server a platform's bundles run on: its directory, as people call it, and the command that starts it. */
 const devServerOf: { readonly [P in Versioned]: { readonly directory: "server" | "minestom" | "proxy"; readonly name: string; readonly command: string } } = {
@@ -371,18 +379,28 @@ export const develop = Effect.fn("develop")(function* (options: DevOptions) {
   const report = reporter(options.onReport);
   yield* report({ _tag: "Watching", bundles: Record.keys(config.bundles) });
   const { onBuilt } = options;
-  yield* Stream.runForEach(builds, (built) =>
-    Effect.andThen(
-      installBuilt(options.servers, report)(built),
-      built._tag === "Failed" || onBuilt === undefined ? Effect.void : FileSystem.FileSystem.pipe(
-        Effect.flatMap((fs) => fs.readFileString(built.file)),
-        Effect.flatMap((source) =>
-          Effect.tryPromise({ try: () => onBuilt({ name: built.name, platform: built.platform, source }), catch: (cause) => BuildFailed.make({ reason: globalThis.String(cause) }) })
-        ),
+  // What onBuilt has yet to get: the newest build of each bundle, and a wake-up for the one fiber that hands them over.
+  const pending = new Map<string, { readonly name: string; readonly platform: Platform; readonly source: string }>();
+  const wake = yield* Queue.sliding<void>(1);
+  if (onBuilt !== undefined) {
+    const handOver = (built: { readonly name: string; readonly platform: Platform; readonly source: string }) =>
+      Effect.tryPromise({ try: () => onBuilt(built), catch: (cause) => BuildFailed.make({ reason: globalThis.String(cause) }) }).pipe(
         Effect.catch((error) => Console.error(`${built.name}: ${error.message}`)),
-      ),
-    ));
-});
+      );
+    yield* Effect.forkScoped(Effect.forever(Effect.gen(function* () {
+      yield* Queue.take(wake);
+      const next = [...pending.values()];
+      pending.clear();
+      yield* Effect.forEach(next, handOver, { concurrency: 1, discard: true });
+    })));
+  }
+  yield* Stream.runForEach(builds, (built) =>
+    Effect.flatMap(installBuilt(options.servers, report)(built), (source) =>
+      Option.isNone(source) || onBuilt === undefined || built._tag === "Failed" ? Effect.void : Effect.suspend(() => {
+        pending.set(built.name, { name: built.name, platform: built.platform, source: source.value });
+        return Queue.offer(wake, undefined);
+      })));
+}, Effect.scoped);
 
 // The core as `mk` calls it from the project's own copy: promises, as Vite's own API, so that two copies of Effect
 // never share a value. What comes back is JSON that `mk` decodes.
