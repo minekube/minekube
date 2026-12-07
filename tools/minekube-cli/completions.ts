@@ -112,17 +112,22 @@ export const withProfileLine = (text: string) => {
   return `${text}${text === "" || /\r?\n$/.test(text) ? "" : eol}${profileLine}${eol}`;
 };
 
-/** A profile's text without the line that loads the script. */
+/** A profile's text without the line that loads the script; every other line keeps its own ending. */
 export const withoutProfileLine = (text: string) => {
-  const eol = String.includes("\r\n")(text) ? "\r\n" : "\n";
-  return Array.join(Array.filter(String.split(text, eol), (line) => String.trim(line) !== profileLine), eol);
+  const lines = Array.filter(Option.getOrElse(String.match(/[^\r\n]*(?:\r?\n|$)/g)(text), (): ReadonlyArray<string> => []), (line) => line !== "");
+  return Array.join(Array.filter(lines, (line) => String.trim(line) !== profileLine), "");
 };
 
 /**
  * A profile's bytes as text and back, unchanged but for the lines this changes: UTF-16 as Windows PowerShell's
- * `Out-File` writes it, else byte for byte (UTF-8 with or without its mark, or the ANSI code page), as the line is ASCII.
+ * `Out-File` writes it (little-endian, or big-endian with its mark), else byte for byte (UTF-8 with or without its
+ * mark, or the ANSI code page), as the line is ASCII.
  */
 const profileCodec = (bytes: Uint8Array) => {
+  const swapped = (from: Uint8Array) => from.map((_, i) => from[i % 2 === 0 ? i + 1 : i - 1] ?? 0);
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+    return { text: Buffer.from(swapped(bytes)).toString("utf16le"), encode: (text: string) => swapped(new Uint8Array(Buffer.from(text, "utf16le"))) };
+  }
   const encoding: BufferEncoding = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf16le" : "latin1";
   return { text: Buffer.from(bytes).toString(encoding), encode: (text: string) => new Uint8Array(Buffer.from(text, encoding)) };
 };
@@ -175,16 +180,21 @@ const uninstallPowerShell = Effect.fn("uninstallPowerShell")(function* (user: st
   for (const shell of yield* powerShells) {
     const file = path.join(path.dirname(shell.profile), scriptName);
     const bytes = yield* fs.readFile(shell.profile).pipe(Effect.option);
+    let rest = "";
     if (Option.isSome(bytes)) {
       const profile = profileCodec(bytes.value);
       const unloaded = withoutProfileLine(profile.text);
+      rest = unloaded;
       if (unloaded !== profile.text) {
         if (String.trim(String.replace(/^﻿/, "")(unloaded)) === "") yield* fs.remove(shell.profile);
         else yield* fs.writeFile(shell.profile, profile.encode(unloaded));
         removed = true;
       }
     }
-    if (yield* fs.exists(file).pipe(Effect.orElseSucceed(() => false))) {
+    // A profile that still names the script (the line changed by hand) keeps it: without it, it would fail on every start.
+    if (String.includes(scriptName)(rest)) {
+      yield* Console.log(`${tilde({ file: shell.profile, home: user })} still loads ${scriptName}: remove that line, then run mk completions uninstall again.`);
+    } else if (yield* fs.exists(file).pipe(Effect.orElseSucceed(() => false))) {
       yield* fs.remove(file);
       removed = true;
       yield* Console.log(`Removed tab completion for ${shell.name} from ${tilde({ file, home: user })}.`);

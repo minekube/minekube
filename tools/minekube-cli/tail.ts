@@ -43,7 +43,8 @@ export const lines: {
       offset += bytes.length;
       const complete = String.split(text, "\n");
       partial = complete.pop() ?? "";
-      return Array.filter(complete, String.isNonEmpty);
+      // A line ends with \r\n on Windows; the \r is no part of it.
+      return Array.filter(Array.map(complete, (line) => (String.endsWith("\r")(line) ? String.slice(0, -1)(line) : line)), String.isNonEmpty);
     }).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
     return Stream.fromEffectSchedule(poll, Schedule.spaced(every)).pipe(Stream.flattenIterable);
   })));

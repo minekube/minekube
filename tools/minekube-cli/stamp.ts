@@ -5,6 +5,7 @@
  */
 import { Effect, FileSystem, Path, Schema } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { tarExecutable } from "./installation.ts";
 
 const PackageJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown), { space: 2 });
 
@@ -21,8 +22,9 @@ export const stampApi = Effect.fn("stampApi")(function* (given: { readonly tarba
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const work = yield* fs.makeTempDirectoryScoped({ prefix: "minekube-stamp-" });
   // macOS tar would add ._ files of extended attributes without COPYFILE_DISABLE.
+  const executable = yield* tarExecutable;
   const tar = (args: ReadonlyArray<string>) =>
-    spawner.exitCode(ChildProcess.make("tar", args, { stdin: "ignore", stdout: "ignore", stderr: "inherit", env: { COPYFILE_DISABLE: "1" }, extendEnv: true })).pipe(
+    spawner.exitCode(ChildProcess.make(executable, args, { stdin: "ignore", stdout: "ignore", stderr: "inherit", env: { COPYFILE_DISABLE: "1" }, extendEnv: true })).pipe(
       Effect.flatMap((exitCode) => (exitCode === 0 ? Effect.void : Effect.fail(StampFailed.make({ tarball: given.tarball, exitCode })))),
     );
   yield* tar(["-xzf", given.tarball, "-C", work]);

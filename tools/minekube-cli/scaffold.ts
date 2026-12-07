@@ -5,18 +5,50 @@
  */
 import { Array, Config, Effect, FileSystem, Option, Path, Schema, String } from "effect";
 import { Prompt } from "effect/cli";
+import { homedir } from "node:os";
 import { home } from "./installation.ts";
+
+/**
+ * How this platform writes paths. On Windows \\ separates folders (/ works too), a path starts with a drive letter,
+ * and the file system ignores case.
+ */
+export interface PathStyle {
+  readonly separator: "/" | "\\";
+  readonly windows: boolean;
+}
+
+export const posixPaths: PathStyle = { separator: "/", windows: false };
+export const windowsPaths: PathStyle = { separator: "\\", windows: true };
+const platformPaths = process.platform === "win32" ? windowsPaths : posixPaths;
+
+/** A path in a form to compare with another: on Windows with \\ only, lowercase and no trailing \\. */
+const comparable = (style: PathStyle, file: string) =>
+  style.windows ? String.replace(/\\+$/, "")(String.toLowerCase(String.replaceAll("/", "\\")(file))) : file;
+
+const same = (style: PathStyle, a: string, b: string) => comparable(style, a) === comparable(style, b);
+
+/** Whether `file` is inside `folder`, at any depth. */
+export const isInside = (given: { readonly file: string; readonly folder: string; readonly paths?: PathStyle }) => {
+  const style = given.paths ?? platformPaths;
+  return String.startsWith(`${comparable(style, given.folder)}${style.separator}`)(comparable(style, given.file));
+};
+
+const join = (style: PathStyle, folder: string, name: string) => (String.endsWith(style.separator)(folder) ? `${folder}${name}` : `${folder}${style.separator}${name}`);
 
 /** Files a folder may hold and still count as empty: those the system puts there on its own. */
 const ignorable: ReadonlyArray<string> = [".DS_Store", "Thumbs.db", "desktop.ini"];
 
 /** Folders under the home folder that hold a person's other files, never a project's. */
-const personal: ReadonlyArray<string> = ["Desktop", "Downloads", "Documents", "Library", "Pictures", "Music", "Movies", "Videos", "Public", "Applications"];
+const personal: ReadonlyArray<string> = ["Desktop", "Downloads", "Documents", "Library", "AppData", "Pictures", "Music", "Movies", "Videos", "Public", "Applications"];
 
-/** Folders of the system, by their start. */
-const system: ReadonlyArray<string> = ["/System", "/Library", "/Applications", "/usr", "/bin", "/sbin", "/etc", "/var", "/opt", "/private", "/dev", "/proc", "/sys", "/boot", "/Volumes", "/tmp", "/Windows", "/Program Files"];
+/** Folders under the home folder whose subfolders are the system's or the apps', not the person's. */
+const hidden: ReadonlyArray<string> = ["Library", "AppData"];
 
-/** Folders for temporary files, whose subfolders take a project (not they themselves). */
+/** Folders of the system, by their start; on Windows on any drive. */
+const system: ReadonlyArray<string> = ["/System", "/Library", "/Applications", "/usr", "/bin", "/sbin", "/etc", "/var", "/opt", "/private", "/dev", "/proc", "/sys", "/boot", "/Volumes", "/tmp"];
+const windowsSystem: ReadonlyArray<string> = ["\\Windows", "\\Program Files", "\\Program Files (x86)", "\\ProgramData"];
+
+/** Folders for temporary files, whose subfolders take a project (not they themselves). Windows keeps them in AppData\\Local\\Temp. */
 const temporary: ReadonlyArray<string> = ["/tmp", "/private/tmp", "/var/folders", "/private/var/folders", "/var/tmp", "/private/var/tmp"];
 
 /** What a folder is, for a new project: an empty one of the person's, one with files, or one no project belongs in. */
@@ -26,16 +58,32 @@ export type Folder =
   | { readonly _tag: "Files" }
   | { readonly _tag: "Unsuitable"; readonly what: string };
 
+/** Whether `directory` is the root of a file system: `/`, or on Windows a drive (`C:\\`) or a share (`\\\\server\\share`). */
+const isRoot = (style: PathStyle, directory: string) =>
+  directory === "" || directory === "/" || (style.windows && (/^[a-z]:[\\/]?$/i.test(directory) || /^[\\/]{2}[^\\/]+[\\/][^\\/]+[\\/]?$/.test(directory)));
+
 /** What `directory` is, from its `entries` (none if it does not exist), for a person whose home folder is `home`. */
-export const folderKind = (given: { readonly directory: string; readonly home: string; readonly entries: ReadonlyArray<string> }): Folder => {
+export const folderKind = (given: { readonly directory: string; readonly home: string; readonly entries: ReadonlyArray<string>; readonly paths?: PathStyle }): Folder => {
   const { directory, home: user, entries } = given;
-  if (directory === "/" || directory === "") return { _tag: "Unsuitable", what: "the root folder" };
-  if (directory === user) return { _tag: "Unsuitable", what: "your home folder" };
-  const named = Array.findFirst(personal, (folder) => directory === `${user}/${folder}` || (folder === "Library" && String.startsWith(`${user}/Library/`)(directory)));
+  const style = given.paths ?? platformPaths;
+  if (isRoot(style, directory)) return { _tag: "Unsuitable", what: "the root folder" };
+  if (same(style, directory, user)) return { _tag: "Unsuitable", what: "your home folder" };
+  // Temporary folders take a project in a folder of their own: on Windows they are in AppData, which takes none.
+  const inTemporary = style.windows
+    ? isInside({ file: directory, folder: join(style, user, "AppData\\Local\\Temp"), paths: style })
+    : Array.some(temporary, (folder) => isInside({ file: directory, folder, paths: style }));
+  const named = inTemporary ? Option.none<string>() : Array.findFirst(personal, (folder) => {
+    const place = join(style, user, folder);
+    return same(style, directory, place) || (Array.contains(hidden, folder) && isInside({ file: directory, folder: place, paths: style }));
+  });
   if (Option.isSome(named)) return { _tag: "Unsuitable", what: `your ${named.value} folder` };
-  const inHome = String.startsWith(`${user}/`)(directory);
-  const inTemporary = Array.some(temporary, (folder) => String.startsWith(`${folder}/`)(directory));
-  if (!inHome && !inTemporary && Array.some(system, (prefix) => directory === prefix || String.startsWith(`${prefix}/`)(directory))) return { _tag: "Unsuitable", what: "a system folder" };
+  const inHome = isInside({ file: directory, folder: user, paths: style });
+  // On Windows a system folder is one on any drive: C:\\Windows as D:\\Windows.
+  const onDrive = style.windows ? String.replace(/^[a-z]:/i, "")(directory) : directory;
+  const systemFolders = style.windows ? windowsSystem : system;
+  if (!inHome && !inTemporary && Array.some(systemFolders, (prefix) => same(style, onDrive, prefix) || isInside({ file: onDrive, folder: prefix, paths: style }))) {
+    return { _tag: "Unsuitable", what: "a system folder" };
+  }
   if (Array.some(entries, (entry) => entry === "vite.config.ts" || entry === "vite.config.mts")) return { _tag: "Project" };
   return Array.every(entries, (entry) => Array.contains(ignorable, entry)) ? { _tag: "Empty" } : { _tag: "Files" };
 };
@@ -61,27 +109,38 @@ export const freeName = ({ base, taken }: { readonly base: string; readonly take
  * The folder a new project `name` goes to by default: the current one when it is empty and suitable; inside it when it
  * holds other files and `inside` says so (`mk dev` in a folder of the person's); else the projects folder.
  */
-export const defaultLocation = (given: { readonly name: string; readonly cwd: string; readonly here: Folder; readonly projects: string; readonly inside: boolean }) =>
-  given.here._tag === "Empty"
+export const defaultLocation = (given: { readonly name: string; readonly cwd: string; readonly here: Folder; readonly projects: string; readonly inside: boolean; readonly paths?: PathStyle }) => {
+  const style = given.paths ?? platformPaths;
+  return given.here._tag === "Empty"
     ? given.cwd
     : given.here._tag === "Files" && given.inside
-    ? `${given.cwd}/${given.name}`
-    : `${given.projects}/${given.name}`;
+    ? join(style, given.cwd, given.name)
+    : join(style, given.projects, given.name);
+};
 
 /** A path with the home folder as `~`, as a person reads it. */
-export const tilde = ({ file, home: user }: { readonly file: string; readonly home: string }) => (file === user ? "~" : String.startsWith(`${user}/`)(file) ? `~${String.slice(user.length)(file)}` : file);
+export const tilde = ({ file, home: user, paths }: { readonly file: string; readonly home: string; readonly paths?: PathStyle }) => {
+  const style = paths ?? platformPaths;
+  if (same(style, file, user)) return "~";
+  return isInside({ file, folder: user, paths: style }) ? `~${String.slice(String.replace(/[\\/]+$/, "")(user).length)(file)}` : file;
+};
 
-/** A path a person typed, `~` as their home folder, relative to `cwd`. */
-export const expand = (given: { readonly text: string; readonly home: string; readonly cwd: string }) => {
+/** A path a person typed, `~` as their home folder, relative to `cwd`; on Windows `\\x` is on the drive of `cwd`. */
+export const expand = (given: { readonly text: string; readonly home: string; readonly cwd: string; readonly paths?: PathStyle }) => {
+  const style = given.paths ?? platformPaths;
   const trimmed = String.trim(given.text);
-  const homed = trimmed === "~" ? given.home : String.startsWith("~/")(trimmed) ? `${given.home}${String.slice(1)(trimmed)}` : trimmed;
-  return String.startsWith("/")(homed) ? homed : `${given.cwd}/${homed}`;
+  const homeRelative = /^~[\\/]/.test(trimmed) && (style.windows || String.startsWith("~/")(trimmed));
+  const homed = trimmed === "~" ? given.home : homeRelative ? join(style, given.home, String.slice(2)(trimmed)) : trimmed;
+  if (!style.windows) return String.startsWith("/")(homed) ? homed : join(style, given.cwd, homed);
+  if (/^[a-z]:[\\/]/i.test(homed) || /^[\\/]{2}/.test(homed)) return homed;
+  if (/^[\\/]/.test(homed)) return `${String.slice(0, 2)(given.cwd)}${homed}`;
+  return join(style, given.cwd, homed);
 };
 
 /** The person's home folder, and the projects folder, `~/Minekube` unless MINEKUBE_PROJECTS moves it. */
 export const places = Effect.gen(function* () {
   const path = yield* Path.Path;
-  const user = yield* Config.String("HOME").pipe(Config.withDefault(process.cwd()));
+  const user = homedir();
   const projects = yield* Config.String("MINEKUBE_PROJECTS").pipe(Config.withDefault(path.join(user, "Minekube")));
   return { home: user, projects: path.resolve(projects), cwd: process.cwd() };
 });

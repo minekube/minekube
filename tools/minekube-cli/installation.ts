@@ -1,5 +1,5 @@
 import { type DevAddresses, devAddresses } from "@minekube/vite/DevSlot";
-import { Config, Console, Effect, FileSystem, Option, Path, Schema, Stream, String } from "effect";
+import { Config, Console, Effect, FileSystem, Option, Path, Schedule, Schema, Stream, String } from "effect";
 import { CliError } from "effect/cli";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -191,6 +191,31 @@ export const fetchVerified = Effect.fn("fetchVerified")(function* (what: string,
 });
 
 /**
+ * The tar that unpacks archives: on Windows the one Windows ships (bsdtar), not the GNU tar of Git for Windows that
+ * may come first on the PATH and reads `C:\…` as a remote host.
+ */
+export const tarExecutable = Effect.map(Config.String("SystemRoot").pipe(Config.withDefault("C:\\Windows")), (systemRoot) =>
+  process.platform === "win32" ? `${systemRoot}\\System32\\tar.exe` : "tar");
+
+/**
+ * Renames `from` to `to`, on Windows trying again for up to 10 s while the system holds a file in it: a virus scanner
+ * opens every file `bun install` or an unpacked archive just wrote, and until it is done renaming the folder fails.
+ * A folder already at `to` fails the same way there, for good, so then it fails at once.
+ */
+export const renameSettled = Effect.fn("renameSettled")(function* (from: string, to: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const attempt = fs.rename(from, to).pipe(Effect.catch((error) =>
+    Effect.flatMap(fs.exists(to).pipe(Effect.orElseSucceed(() => true)), (there) => {
+      const scanned = error.reason._tag === "PermissionDenied" || error.reason._tag === "Busy";
+      return Effect.fail({ error, held: process.platform === "win32" && scanned && !there });
+    })));
+  yield* attempt.pipe(
+    Effect.retry({ while: (failed) => failed.held, schedule: Schedule.exponential("50 millis").pipe(Schedule.upTo({ duration: "10 seconds" })) }),
+    Effect.mapError((failed) => failed.error),
+  );
+});
+
+/**
  * Flushes every file under `directory` to disk, so a crash after it is moved into place leaves no file cut short.
  * A file the system will not flush through a read handle (Windows flushes only writable ones) is left as it is.
  */
@@ -237,7 +262,8 @@ export const installArchive = Effect.fn("installArchive")(function* (options: {
     const archive = yield* fetchVerified(options.what, Effect.succeed(options.url), path.join(scratch, path.basename(new URL(options.url).pathname)), options.checksum, options.size);
     const unpacked = path.join(scratch, "unpacked");
     yield* fs.makeDirectory(unpacked);
-    const code = yield* spawner.exitCode(ChildProcess.make("tar", ["-xf", archive, "-C", unpacked], { stdin: "ignore", stdout: "inherit", stderr: "inherit" }));
+    const tar = yield* tarExecutable;
+    const code = yield* spawner.exitCode(ChildProcess.make(tar, ["-xf", archive, "-C", unpacked], { stdin: "ignore", stdout: "inherit", stderr: "inherit" }));
     if (code !== 0) return yield* DownloadFailed.make({ what: options.what, reason: `tar could not unpack ${archive}` });
     yield* syncTree(unpacked);
     const content = yield* options.inside(unpacked);
@@ -245,7 +271,7 @@ export const installArchive = Effect.fn("installArchive")(function* (options: {
       return yield* DownloadFailed.make({ what: options.what, reason: `${archive} has no ${options.ready}` });
     }
     // Another process may have moved its own copy there first: then that one is used.
-    const moved = yield* fs.rename(content, options.target).pipe(Effect.as(true), Effect.orElseSucceed(() => false));
+    const moved = yield* renameSettled(content, options.target).pipe(Effect.as(true), Effect.orElseSucceed(() => false));
     if (!moved && !(yield* fs.exists(ready))) return yield* DownloadFailed.make({ what: options.what, reason: `could not move it to ${options.target}` });
     return ready;
   }).pipe(Effect.scoped);

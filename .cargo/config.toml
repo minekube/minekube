@@ -1,0 +1,4 @@
+# The relay and the connector's DLL carry the C runtime on Windows: a clean Windows need not have the Visual C++
+# runtime they would load otherwise.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

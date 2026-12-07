@@ -11,7 +11,7 @@ import { Array, Console, Effect, FileSystem, Option, Order, Path, Schema, Stream
 import { Argument, Command } from "effect/cli";
 import { Digest } from "effect/crypto";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { home, javaExecutable, runtimeJar } from "./installation.ts";
+import { home, javaExecutable, renameSettled, runtimeJar } from "./installation.ts";
 import { pluginJar } from "./maven.ts";
 import { minestomJars } from "./minestom.ts";
 import { download, jarName, resolve } from "./platforms.ts";
@@ -51,7 +51,7 @@ export const paperJars = Effect.fn("paperJars")(function* (java: string, jar: st
     );
     if (code !== 0) return yield* TypesFailed.make({ reason: `Paperclip could not set up ${path.basename(jar)} (exit code ${code})` });
     // Another run that finished first set up the same build: keep its folder.
-    yield* fs.rename(partial, directory).pipe(
+    yield* renameSettled(partial, directory).pipe(
       Effect.catch((error) =>
         Effect.flatMap(fs.exists(directory), (there) => (there ? fs.remove(partial, { recursive: true, force: true }) : Effect.fail(error)))),
     );

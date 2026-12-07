@@ -60,7 +60,7 @@ A network's grant may allow more than these ceilings; the lower of the two appli
 | Grant of `mk dev` | 4 running, 8192 MiB of memory, 20480 MiB of volumes, when the dev network has none yet | `tools/minekube-cli/host.ts` |
 | Heap | 75% of `resources.memoryMiB`, at least 128 MiB | `tools/minekube-cli/host.ts` |
 | Port | A free port on `127.0.0.1` per server, RCON off: players come in through the relay | `tools/minekube-cli/host.ts` |
-| Stop | `SIGTERM`, then `SIGKILL` after 60 s | `tools/minekube-cli/host.ts` |
+| Stop | Paper: `stop` on its console, then `SIGTERM` after 60 s and `SIGKILL` 60 s later. Minestom: `SIGTERM`, then `SIGKILL` after 60 s | `tools/minekube-cli/host.ts` |
 | CPU, scratch space | Not limited: the process uses what the machine has | |
 | Volumes | Directories in `volumes/<network>/<volume>/` of the Minekube home, never deleted by the host | `tools/minekube-cli/host.ts` |
 

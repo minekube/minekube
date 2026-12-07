@@ -8,13 +8,13 @@ import { Prompt } from "effect/cli";
 import { BunServices } from "@effect/platform-bun";
 import { errorText } from "./help.ts";
 import { afterInit, afterNetworkCreate, nextLines, type State, statusSteps } from "./next.ts";
-import { defaultLocation, expand, folderKind, freeName, projectName, tilde } from "./scaffold.ts";
+import { defaultLocation, expand, folderKind, freeName, posixPaths, projectName, tilde, windowsPaths } from "./scaffold.ts";
 import { choices, menuTitles } from "./start.ts";
 
 const home = "/Users/ada";
 
 describe("folderKind", () => {
-  const kind = (directory: string, entries: ReadonlyArray<string> = []) => folderKind({ directory, home, entries })._tag;
+  const kind = (directory: string, entries: ReadonlyArray<string> = []) => folderKind({ directory, home, entries, paths: posixPaths })._tag;
 
   test("the home folder, the root, Desktop, Downloads and system folders take no project", () => {
     for (const directory of ["/", home, `${home}/Desktop`, `${home}/Downloads`, `${home}/Documents`, `${home}/Library/Caches/x`, "/usr/local/games", "/etc"]) {
@@ -23,7 +23,7 @@ describe("folderKind", () => {
   });
 
   test("says which folder it is", () => {
-    expect(folderKind({ directory: `${home}/Downloads`, home, entries: [] })).toEqual({ _tag: "Unsuitable", what: "your Downloads folder" });
+    expect(folderKind({ directory: `${home}/Downloads`, home, entries: [], paths: posixPaths })).toEqual({ _tag: "Unsuitable", what: "your Downloads folder" });
   });
 
   test("an empty folder of the person's, or a new one, takes one; system files do not count", () => {
@@ -40,7 +40,7 @@ describe("folderKind", () => {
 });
 
 describe("defaultLocation", () => {
-  const given = { name: "parkour", cwd: `${home}/code`, projects: `${home}/Minekube` };
+  const given = { name: "parkour", cwd: `${home}/code`, projects: `${home}/Minekube`, paths: posixPaths };
 
   test("the current folder when it is empty", () => {
     expect(defaultLocation({ ...given, here: { _tag: "Empty" }, inside: false })).toBe(`${home}/code`);
@@ -67,9 +67,46 @@ describe("names and paths", () => {
   });
 
   test("~ both ways", () => {
-    expect(tilde({ file: `${home}/Minekube/x`, home })).toBe("~/Minekube/x");
-    expect(expand({ text: "~/Minekube/x", home, cwd: "/tmp" })).toBe(`${home}/Minekube/x`);
-    expect(expand({ text: "x", home, cwd: "/tmp" })).toBe("/tmp/x");
+    expect(tilde({ file: `${home}/Minekube/x`, home, paths: posixPaths })).toBe("~/Minekube/x");
+    expect(expand({ text: "~/Minekube/x", home, cwd: "/tmp", paths: posixPaths })).toBe(`${home}/Minekube/x`);
+    expect(expand({ text: "x", home, cwd: "/tmp", paths: posixPaths })).toBe("/tmp/x");
+  });
+});
+
+describe("paths on Windows", () => {
+  const user = "C:\\Users\\Ada";
+  const paths = windowsPaths;
+  const kind = (directory: string) => folderKind({ directory, home: user, entries: [], paths })._tag;
+
+  test("drives, the home folder, its personal folders, AppData and the system's take no project, in any case", () => {
+    for (const directory of ["C:\\", "D:", "\\\\server\\share", user, "c:\\users\\ada\\", `${user}\\Desktop`, `${user}\\Documents`, `${user}\\AppData\\Local\\x`, "C:\\Windows\\System32", "D:\\Program Files\\Game", "C:\\ProgramData"]) {
+      expect({ directory, kind: kind(directory) }).toEqual({ directory, kind: "Unsuitable" });
+    }
+  });
+
+  test("a folder of the person's, or one on another drive, takes one", () => {
+    expect(kind(`${user}\\Minekube\\parkour`)).toBe("Empty");
+    expect(kind(`${user}/code/parkour`)).toBe("Empty");
+    expect(kind("D:\\games\\parkour")).toBe("Empty");
+    expect(kind(`${user}\\AppData\\Local\\Temp\\mk-test\\parkour`)).toBe("Empty");
+  });
+
+  test("~ both ways, with either separator", () => {
+    expect(tilde({ file: `${user}\\Minekube\\x`, home: user, paths })).toBe("~\\Minekube\\x");
+    expect(tilde({ file: "c:\\users\\ada", home: user, paths })).toBe("~");
+    expect(expand({ text: "~\\Minekube\\x", home: user, cwd: "D:\\code", paths })).toBe(`${user}\\Minekube\\x`);
+    expect(expand({ text: "~/Minekube/x", home: user, cwd: "D:\\code", paths })).toBe(`${user}\\Minekube/x`);
+  });
+
+  test("relative to the current folder, its drive, or absolute", () => {
+    expect(expand({ text: "x", home: user, cwd: "D:\\code", paths })).toBe("D:\\code\\x");
+    expect(expand({ text: "\\games\\x", home: user, cwd: "D:\\code", paths })).toBe("D:\\games\\x");
+    expect(expand({ text: "E:\\x", home: user, cwd: "D:\\code", paths })).toBe("E:\\x");
+    expect(expand({ text: "\\\\server\\share\\x", home: user, cwd: "D:\\code", paths })).toBe("\\\\server\\share\\x");
+  });
+
+  test("a new project in the projects folder", () => {
+    expect(defaultLocation({ name: "parkour", cwd: user, here: { _tag: "Unsuitable", what: "your home folder" }, projects: `${user}\\Minekube`, inside: false, paths })).toBe(`${user}\\Minekube\\parkour`);
   });
 });
 

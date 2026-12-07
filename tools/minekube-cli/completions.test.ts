@@ -37,6 +37,8 @@ describe("the PowerShell profile line", () => {
   test("is removed, and the rest of the profile stays as it was", () => {
     const profile = "Import-Module posh-git\r\nSet-Alias g git\r\n";
     expect(withoutProfileLine(withProfileLine(profile))).toBe(profile);
+    // Lines a person added in another editor keep their own endings, and the line goes from among them.
+    expect(withoutProfileLine(`a\r\nb\n${profileLine}\r\nc`)).toBe("a\r\nb\nc");
     // a profile that held only the line is left empty, which mk completions uninstall then removes
     expect(withoutProfileLine(withProfileLine(""))).toBe("");
   });

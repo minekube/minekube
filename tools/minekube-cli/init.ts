@@ -7,7 +7,7 @@ import { Digest } from "effect/crypto";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { PlatformRelease, Versioned } from "@minekube/vite/Config";
 import { copyTypes } from "@minekube/vite/Install";
-import { distribution, installation, sdkPackages } from "./installation.ts";
+import { distribution, installation, renameSettled, sdkPackages } from "./installation.ts";
 import { allParts, bundleName, installDependencies, PackageJson, type Part, partPackages, partPlatform, partVersion, writePart } from "./parts.ts";
 import { generateAll } from "./types.ts";
 import { known, resolveApi } from "./apis.ts";
@@ -200,8 +200,8 @@ export const createProject = Effect.fn("createProject")(function* (project: NewP
     yield* installDependencies(staged);
     if (inPlace) {
       // Into the folder the person is in, entry by entry: renaming over it would leave their shell in a deleted folder.
-      for (const entry of yield* fs.readDirectory(staged)) yield* fs.rename(path.join(staged, entry), path.join(destination, entry));
-    } else yield* fs.rename(staged, destination);
+      for (const entry of yield* fs.readDirectory(staged)) yield* renameSettled(path.join(staged, entry), path.join(destination, entry));
+    } else yield* renameSettled(staged, destination);
     yield* rememberProject(destination);
     const current = yield* installation;
     const source = current._tag === "Checkout" ? "this checkout" : `build ${current.manifest.build}`;

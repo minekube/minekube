@@ -34,10 +34,12 @@ describe("the token an instance needs to start", () => {
   });
 });
 
-/** A java that says it started, and stops at SIGTERM, as a server does. */
+/** A java that says it started, and stops at `stop` on its console (stdin) or at SIGTERM, as Paper does. */
 const fakeJava = `#!/bin/sh
-trap 'echo stopping; exit 0' TERM
+trap 'echo stopping; kill $console 2>/dev/null; exit 0' TERM
 echo "started MINEKUBE_DEV=$MINEKUBE_DEV MINEKUBE_DEV_OPS=$MINEKUBE_DEV_OPS $*"
+while read -r line; do [ "$line" = stop ] && kill -TERM $$; done <&0 >/dev/null 2>&1 &
+console=$!
 while :; do sleep 0.05; done
 `;
 

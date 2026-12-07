@@ -19,6 +19,7 @@ import { admit, instanceId, localApi, managerClient, refused, spawnLogged } from
 import { tokenFile } from "./operator.ts";
 import { irohRelayOf, relayBinary, relayCommandLine, slotRelay } from "./relay.ts";
 import { rcon, type RconTarget } from "./rcon.ts";
+import { runUntilStopped, stopOverRcon } from "./stop.ts";
 import { updateVelocityConfig, velocityConfig } from "./velocity.ts";
 import { commandApi, resolveApi } from "./apis.ts";
 import { ensureEula, eulaMissing } from "./eula.ts";
@@ -239,16 +240,17 @@ export const preparePaper = Effect.fn("preparePaper")(function* (directory: stri
  */
 const noSpawnProtection = (text: string) => setLine(text, "spawn-protection=", "0");
 
-/** Sets the line starting with `prefix` (a key and its separator) to `value`, or adds it. */
+/** Sets the line starting with `prefix` (a key and its separator) to `value`, or adds it, in the text's line endings (Java writes \r\n on Windows). */
 export const setLine: {
   (prefix: string, value: string): (text: string) => string;
   (text: string, prefix: string, value: string): string;
 } = dual(3, (text: string, prefix: string, value: string) => {
-  const lines = String.split(text, "\n");
+  const eol = String.includes("\r\n")(text) ? "\r\n" : "\n";
+  const lines = String.split(text, eol);
   const index = Array.findFirstIndex(lines, String.startsWith(prefix));
   if (Option.isNone(index)) lines.splice(lines.at(-1) === "" ? -1 : lines.length, 0, prefix + value);
   else lines[index.value] = prefix + value;
-  return Array.join(lines, "\n");
+  return Array.join(lines, eol);
 });
 
 /**
@@ -276,6 +278,9 @@ const selectorOf = (labels: Labels) => Array.join(Array.map(Record.toEntries(lab
 
 /** The connector calls its Rust library through FFM; without this, the JVM warns on the first call. */
 export const nativeAccess = "--enable-native-access=ALL-UNNAMED";
+
+/** How long a Paper server has, once asked to stop, to save its worlds and exit before it is killed. */
+const stopWithin = "60 seconds";
 
 /**
  * The dev network, its servers development instances (`developmentEnvironment`): the developer, who `mk` is logged in
@@ -344,9 +349,14 @@ const runNetwork = Effect.fn("runNetwork")(function* (javaFlag: Option.Option<st
     const jar = yield* preparePaper(directory, { ...server, motd: `Minekube network ${server.name}`, forwardingSecret: secret }, paperRuntime, eula, root);
     for (const plugin of plugins) yield* fs.copyFile(plugin, path.join(directory, "plugins", path.basename(plugin)));
     yield* Console.log(`Starting ${server.name} (Paper) in ${directory} on 127.0.0.1:${server.port}, RCON ${server.rconPort}; log in logs/latest.log`);
-    yield* Effect.forkScoped(spawner.exitCode(ChildProcess.make(java, ["-Xms256M", "-Xmx512M", nativeAccess, "-jar", jar, "--nogui"], {
-      cwd: directory, stdin: "ignore", stdout: "ignore", stderr: "ignore", env: environment, extendEnv: true,
-    })).pipe(Effect.tap((code) => Console.error(`${server.name} exited with code ${code}`))));
+    // Stopped over RCON, so it saves its world on Windows too, where a signal kills it at once.
+    yield* Effect.forkScoped(runUntilStopped({
+      command: ChildProcess.make(java, ["-Xms256M", "-Xmx512M", nativeAccess, "-jar", jar, "--nogui"], {
+        cwd: directory, stdin: "ignore", stdout: "ignore", stderr: "ignore", env: environment, extendEnv: true,
+      }),
+      stop: stopOverRcon(rconOf(directory)),
+      within: stopWithin,
+    }).pipe(Effect.tap((code) => Console.error(`${server.name} exited with code ${code}`))));
   }
 
   yield* Effect.forkScoped(devtools(network.devtoolsPort, [
@@ -604,7 +614,6 @@ export const preparedPaper = Effect.fn("preparedPaper")(function* (options: {
 }) {
   const { directory, port } = options;
   const path = yield* Path.Path;
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const addresses = yield* devAddresses;
   const slot = yield* devSlot;
   const runtime = yield* runtimeJar("paper-runtime");
@@ -630,9 +639,14 @@ export const preparedPaper = Effect.fn("preparedPaper")(function* (options: {
   const environment = yield* developmentEnvironment(options.api, { onlineMode: Option.isSome(options.join), host: localServer });
   const io = options.console ? "inherit" : "ignore";
   return {
-    run: spawner.exitCode(ChildProcess.make(options.java, ["-Xms512M", "-Xmx2G", nativeAccess, "-jar", jar, "--nogui"], {
-      cwd: directory, stdin: io, stdout: io, stderr: io, detached: false, env: { ...environment, ...deployed.env }, extendEnv: true,
-    })),
+    // Stopped over RCON, so it saves its world on Windows too, where a signal kills it at once.
+    run: runUntilStopped({
+      command: ChildProcess.make(options.java, ["-Xms512M", "-Xmx2G", nativeAccess, "-jar", jar, "--nogui"], {
+        cwd: directory, stdin: io, stdout: io, stderr: io, detached: false, env: { ...environment, ...deployed.env }, extendEnv: true,
+      }),
+      stop: stopOverRcon(rconOf(directory)),
+      within: stopWithin,
+    }),
   };
 });
 
@@ -704,7 +718,8 @@ export const readProperties = Effect.fn("readProperties")(function* (directory: 
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const text = yield* fs.readFileString(path.join(directory, "server.properties"));
-  const settings = Array.filter(String.split(text, "\n"), (line) => String.includes(line, "=") && !String.startsWith(line, "#"));
+  // Java ends each line with \r\n on Windows, which must not end up in a value (the RCON password).
+  const settings = Array.filter(String.split(text, /\r?\n/), (line) => String.includes(line, "=") && !String.startsWith(line, "#"));
   // The key ends at the first `=`; the value keeps any later one.
   return new Map(Array.map(settings, (line) => {
     const [key, ...value] = String.split(line, "=");

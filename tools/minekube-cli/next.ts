@@ -9,7 +9,7 @@ import { accountApi, client, readSessions } from "./account.ts";
 import { Output, spaces, styles, width } from "./output.ts";
 import * as Project from "./project.ts";
 import { missingParts, type Part } from "./parts.ts";
-import { knownProjects, places, tilde } from "./scaffold.ts";
+import { isInside, knownProjects, places, tilde } from "./scaffold.ts";
 
 /** A command to run next, and what it does. */
 export interface Step {
@@ -83,7 +83,7 @@ export const afterNetworkCreate = (name: string): ReadonlyArray<Step> => [
 /** What to do in a project just created in `directory`, seen from `cwd`. */
 export const afterInit = (given: { readonly directory: string; readonly cwd: string; readonly home: string }): ReadonlyArray<Step> => [
   {
-    command: given.directory === given.cwd ? "mk dev" : `mk dev ${String.startsWith(`${given.cwd}/`)(given.directory) ? String.slice(given.cwd.length + 1)(given.directory) : tilde({ file: given.directory, home: given.home })}`,
+    command: given.directory === given.cwd ? "mk dev" : `mk dev ${isInside({ file: given.directory, folder: given.cwd }) ? String.slice(String.replace(/[\\/]+$/, "")(given.cwd).length + 1)(given.directory) : tilde({ file: given.directory, home: given.home })}`,
     does: "Build it and play it on this machine",
   },
 ];

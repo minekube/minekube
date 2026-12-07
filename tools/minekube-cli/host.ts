@@ -14,7 +14,9 @@
  *   deletes one. A volume at `/data` is the server's directory; one under it is linked into it.
  * - Without a volume at `/data` an instance starts with a new directory each time, as a pod with an `emptyDir` does,
  *   so local works as the cluster does: its world and key last only while it runs.
- * - Stopping is graceful: SIGTERM, which Paper answers by saving and stopping, and SIGKILL only after 60 s.
+ * - Stopping is graceful: Paper gets `stop` on its console, which it answers by saving and stopping, also on Windows,
+ *   where a signal kills a process at once; a server still there after 60 s gets SIGTERM, and SIGKILL 60 s later.
+ *   Minestom, which saves nothing and has no console, gets SIGTERM right away.
  * - It enrolls an instance whose key the API has not bound with a one-time token in `join.token`, never an environment
  *   variable or a log line, unless it holds one for the generation still; and re-keys an instance only when its key
  *   file is gone while the API has a key bound (`member`), by that key's id.
@@ -35,6 +37,8 @@ import { irohRelayOf, slotRelay } from "./relay.ts";
 import { localServer, nativeAccess, prepareMinestom, runtimeData, setLine } from "./server.ts";
 import { developmentEnvironment } from "./development.ts";
 import { paperJars } from "./types.ts";
+import { stopped, stopOverStdin } from "./stop.ts";
+import { linkDirectory, pointsAt } from "./links.ts";
 
 /** What the process host needs to know besides what each instance's spec says. */
 export interface ProcessHostOptions {
@@ -85,6 +89,7 @@ const runtimeFolder = (platform: InstancePlatform) => runtimeData[platform];
 
 /** How long a server has to stop after SIGTERM before it is killed. */
 const stopWithin = Duration.seconds(60);
+
 /** A server that exits this soon after it started counts towards a crash loop. */
 const crashWithin = 60_000;
 /** Crashes in a row after which an instance failed (`CrashLoop`). */
@@ -202,11 +207,19 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
       return Option.isSome(id);
     });
 
-  /** Whether the process `pid` runs the server of the instance in `dir`: the java this host started there. */
+  /**
+   * Whether the process `pid` runs the server of the instance in `dir`: the java this host started there. Its command
+   * line comes from `ps`, or on Windows, which has none, from the process's WMI record; quotes Windows puts around
+   * an argument with a space are no part of it.
+   */
   const serverOf = (pid: number, dir: string) =>
     Effect.scoped(Effect.gen(function* () {
-      const handle = yield* spawner.spawn(ChildProcess.make("ps", ["-o", "command=", "-p", `${pid}`], { stdin: "ignore" }));
-      const command = yield* Stream.mkString(Stream.decodeText(handle.stdout));
+      const asked = process.platform === "win32"
+        ? ChildProcess.make("powershell", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", `[Console]::OutputEncoding = [Text.Encoding]::UTF8; (Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CommandLine`], { stdin: "ignore" })
+        : ChildProcess.make("ps", ["-o", "command=", "-p", `${pid}`], { stdin: "ignore" });
+      const handle = yield* spawner.spawn(asked);
+      const printed = yield* Stream.mkString(Stream.decodeText(handle.stdout));
+      const command = String.replaceAll("\"", "")(printed);
       yield* handle.exitCode;
       return String.includes(options.java)(command) && String.includes(`${instanceMarker(dir)} `)(`${String.trim(command)} `);
     })).pipe(Effect.orElseSucceed(() => false));
@@ -218,8 +231,9 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
   const signal = (pid: number, name: "SIGTERM" | "SIGKILL") => Effect.ignore(Effect.try({ try: () => process.kill(pid, name), catch: () => "gone" }));
 
   /**
-   * Stops the server `server.pid` in `dir` names, left by a host that was killed: gracefully, as `stop` does, and
-   * killed after `stopWithin`; then the pid file goes. A pid of another process (the server exited, the pid taken
+   * Stops the server `server.pid` in `dir` names, left by a host that was killed: with SIGTERM, which Paper answers
+   * by saving and stopping, and killed after `stopWithin`; then the pid file goes. On Windows a signal kills it at once
+   * without saving: its console went with the host that started it, and its RCON is off. A pid of another process (the server exited, the pid taken
    * since) is left alone.
    */
   const reap = (dir: string) =>
@@ -306,7 +320,7 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
       const libraries = path.join(data, "libraries");
       const shared = path.join(root, "cache", "paper-plugin-libraries");
       yield* fs.makeDirectory(shared, { recursive: true });
-      if (!(yield* fs.exists(libraries))) yield* fs.symlink(shared, libraries);
+      if (!(yield* fs.exists(libraries))) yield* linkDirectory({ target: shared, link: libraries });
       return [
         "-Xms256M", `-Xmx${heap}M`, nativeAccess, `-DbundlerRepoDir=${repository}`, "-Dcom.mojang.eula.agree=true",
         "-jar", jar, "--nogui", `--add-plugin=${runtime}`,
@@ -324,9 +338,9 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
         const link = path.join(data, String.slice(mount, "/data/".length));
         yield* fs.makeDirectory(path.dirname(link), { recursive: true });
         const existing = yield* Effect.option(fs.readLink(link));
-        if (Option.isSome(existing) && existing.value === target) return;
+        if (Option.isSome(existing) && pointsAt({ read: existing.value, target })) return;
         yield* fs.remove(link, { recursive: true, force: true });
-        yield* fs.symlink(target, link);
+        yield* linkDirectory({ target, link });
       }), { concurrency: 1, discard: true });
 
   /**
@@ -334,7 +348,7 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
    * that exits by itself starts again, unless it exited within a minute of its start `crashes` times in a row: then
    * the instance failed (`CrashLoop`).
    */
-  const supervise = (network: string, name: string, generation: number, data: string, args: ReadonlyArray<string>) =>
+  const supervise = (network: string, name: string, generation: number, data: string, args: ReadonlyArray<string>, platform: InstancePlatform) =>
     Effect.gen(function* () {
       const dir = directory(network, name);
       const log = path.join(dir, "console.log");
@@ -345,11 +359,15 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
         const code = yield* Effect.scoped(Effect.gen(function* () {
           // In this host's process group, not its own: a terminal that closes (SIGHUP) stops the server too. A host
           // killed outright leaves it running; `server.pid` lets the next host stop it.
+          // stdin is the server's console: `stop` there saves the worlds before the exit, also on Windows, where a
+          // signal kills the process at once.
           const handle = yield* spawner.spawn(ChildProcess.make(options.java, [instanceMarker(dir), ...args], {
-            cwd: data, stdin: "ignore", detached: false, forceKillAfter: stopWithin, env: options.environment, extendEnv: true,
+            cwd: data, stdin: "pipe", detached: false, forceKillAfter: stopWithin, env: options.environment, extendEnv: true,
           }));
           yield* fs.writeFileString(pidFile, `${handle.pid}\n`);
           yield* Effect.addFinalizer(() => Effect.ignore(fs.remove(pidFile, { force: true })));
+          // Added last, so it runs first: the pid file stays until the server is gone, for a host killed meanwhile.
+          if (platform === "paper") yield* Effect.addFinalizer(() => stopped({ handle, stop: stopOverStdin, within: stopWithin }));
           // In the host's scope, not this one: the log keeps what the server says while it stops, until its output ends.
           yield* Effect.forkIn(Stream.run(handle.all, fs.sink(log, { flag: "a" })), scope);
           yield* observe(network, { name, generation, state: "Running" });
@@ -459,7 +477,7 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
       starts += 1;
       const start = starts;
       // A server that failed for good (CrashLoop) runs no more: the next reconcile starts it again.
-      const supervised = supervise(network, instance.name, generation, data, args).pipe(
+      const supervised = supervise(network, instance.name, generation, data, args, spec.platform).pipe(
         Effect.ensuring(Effect.sync(() => {
           if (running.get(key)?.start === start) running.delete(key);
         })),
