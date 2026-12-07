@@ -82,7 +82,12 @@
     Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $download
     $want = Get-Content $sumsFile | ForEach-Object { if ($_ -match '^([0-9a-fA-F]{64})  minekube-cli\.tgz$') { $Matches[1] } } | Select-Object -First 1
     if (-not $want) { throw "$base/SHA256SUMS has no minekube-cli.tgz" }
-    if ((Get-FileHash -Algorithm SHA256 -Path $download).Hash -ne $want) { throw "$url does not match $base/SHA256SUMS, so it is not installed" }
+    # .NET's SHA-256, not Get-FileHash: Windows PowerShell started from PowerShell 7 (`powershell -c` in a pwsh window)
+    # inherits pwsh's PSModulePath and cannot load the module that defines Get-FileHash.
+    $sha256 = [Security.Cryptography.SHA256]::Create()
+    $stream = [IO.File]::OpenRead($download)
+    try { $got = -join ($sha256.ComputeHash($stream) | ForEach-Object { $_.ToString('x2') }) } finally { $stream.Dispose(); $sha256.Dispose() }
+    if ($got -ne $want) { throw "$url does not match $base/SHA256SUMS, so it is not installed" }
     $tgz = Join-Path $keep 'minekube-cli.tgz'
     Move-Item -Force -Path $download -Destination $tgz
   } finally {
