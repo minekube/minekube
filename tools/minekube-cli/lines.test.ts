@@ -3,11 +3,11 @@
  * never wraps, and the server log lines the session turns into lines and swaps.
  */
 import { describe, expect, test } from "bun:test";
-import { Option } from "effect";
+import { Array, Option } from "effect";
 import type { DevEvent } from "./dev-events.ts";
 import { shows } from "./dev-events.ts";
 import { serverLine, swapLine } from "./dev.ts";
-import { barOf, lineOf } from "./lines.ts";
+import { barOf, lineOf, screenOf } from "./lines.ts";
 
 const log = (source: string, level: "info" | "warn" | "error", text: string): DevEvent => ({ _tag: "Log", source, level, text });
 
@@ -51,6 +51,31 @@ describe("the lines", () => {
     expect(narrow).toContain("main ready 2p");
     expect(narrow).toContain("[x] quit");
     expect(narrow).not.toContain("[y] copy");
+  });
+});
+
+describe("the screen for docs", () => {
+  const session: ReadonlyArray<DevEvent> = [
+    { _tag: "Session", project: "my-game", root: "~/Minekube/my-game", bundles: [{ name: "my-game", platform: "paper" }], joins: "localhost:25565", instances: ["main"], servers: [] },
+    log("build", "info", "my-game (paper): installed 912 KB in 104 ms"),
+    log("api", "info", "GET /v1/instances 200"),
+    { _tag: "InstanceStatus", name: "main", phase: "Ready", desired: "Running", players: 1, maxPlayers: 20, bundles: [] },
+    log("main", "warn", "Can't keep up! Is the server overloaded?"),
+    { _tag: "Swapped", server: "main", bundle: "my-game", revision: "6700665a", first: false, millis: 109, players: 1 },
+  ];
+
+  test("is the lines the filter shows and the bar, the same each time, colored only with color", () => {
+    const screen = screenOf({ events: session, columns: 84, color: false, editor: "Zed" });
+    expect(screen).toBe(Array.join([
+      "build   │ my-game (paper): installed 912 KB in 104 ms",
+      "main    │ Ready, 1/20 players",
+      "main    │ Can't keep up! Is the server overloaded?",
+      "main    │ swapped in my-game 6700665a in 109 ms, 1 player stayed",
+      // 84 columns are too few for the join address beside the keys: the instances' state stays.
+      " main ready 1p  │  [c] client  [l] logs: default  [e] Zed  [/] console  [x] quit",
+    ], "\n"));
+    expect(screenOf({ events: session, columns: 84, color: false, editor: "Zed" })).toBe(screen);
+    expect(Bun.stripANSI(screenOf({ events: session, columns: 84, color: true, editor: "Zed" }))).toBe(screen);
   });
 });
 

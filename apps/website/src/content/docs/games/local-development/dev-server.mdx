@@ -62,6 +62,74 @@ The runtime sees the new file and [swaps the game](/games/local-development/live
 
 Use one dev server for all your games. Each project installs under its own id, and each game runs in its own context.
 
+## Read and control mk dev
+
+`mk dev` prints one line for everything that happens, with its source in front, and keeps a bar of keys below the newest line:
+
+```text
+build   │ my-game (paper): installed 912 KB in 104 ms
+server  │ Done (5.3s)! For help, type "help"
+server  │ started my-game 6700665a in 7479 ms
+main    │ Ready, 1/20 players
+main    │ swapped in my-game 6700665a in 109 ms, 1 player stayed
+ localhost:25565 · main ready 1p  │  [c] client  [r] reload  [d] deploy  [l] logs: default  [e] Cursor  [/] console  [o] docs  [y] copy  [x] quit
+```
+
+| Source | Its lines |
+| --- | --- |
+| `build` | The builds and installs of your bundles |
+| `server` | The dev server's log, and each swap there |
+| An instance's name, such as `main` | That fixed instance's server log, and each swap there |
+| `api`, `relay`, `host` | The local Minekube API, the relay and the process host |
+| `dev` | `mk dev` itself |
+
+Errors are red and warnings yellow. A swap is one line: the revision, how long it took from the save, and how many players stayed on. The lines stay in your terminal's scrollback, to search and copy. The bar drops the keys you need least when the terminal is narrow.
+
+| Key | What it does |
+| --- | --- |
+| `c` | Starts a client that joins, as `mk client` does |
+| `r` | Installs the bundles again, and restarts the fixed instances |
+| `d` | Deploys, as `mk deploy` does |
+| `l` | Switches which lines show: `default` hides the routine lines of the API, the relay and the host, `all` shows everything, `server` only the servers' logs, `build` only builds and deploys. `--logs` picks the first one |
+| `e` | Opens the project in your editor |
+| `/` | Opens the server console |
+| `o` | Opens these docs |
+| `y` | Copies the address to join |
+| `x`, `q` or Ctrl-C | Stops `mk dev` |
+
+### Run server commands
+
+`/` turns the bar into a command line for a server, as its own console is. Enter sends the command, and the answer shows as that server's lines. Tab switches between the dev server and each running instance, ↑ and ↓ go through the commands you sent, and Esc goes back to the keys.
+
+The console talks to each server over RCON on your machine. The dev server's RCON is the one `mk server exec` uses. Each instance gets an RCON on loopback with a new password on every start, kept in `rcon.json` in its directory, readable only by you. Scripts and coding agents run commands with `mk server exec <command>`.
+
+### Open your editor
+
+`e` opens the project folder in your editor. `mk dev` looks for it in this order: the editor you chose before, `$VISUAL` or `$EDITOR` when it names an editor with a window, the editor whose terminal `mk dev` runs in, editor commands on your `PATH` (`cursor`, `code`, `zed`, `idea`, `subl` and others), and the editors installed as apps. With several, it asks once and remembers your choice in `editor.json` in the Minekube home. `E` asks again. The bar shows the editor's name.
+
+### Stop mk dev
+
+The first Ctrl-C (or `x`) prints `Stopping… (press Ctrl-C again to force)`. While the servers save and stop, their own log lines keep coming, and each part says when it has stopped:
+
+```text
+main    │ ✓ main stopped (1.5 s)
+server  │ ✓ server stopped (0.5 s)
+host    │ ✓ host stopped (0.0 s)
+relay   │ ✓ relay stopped (0.0 s)
+api     │ ✓ api stopped (5.0 s)
+dev     │ Stopped what mk dev started.
+```
+
+A second Ctrl-C forces the stop: `mk dev` kills the servers it started, and only those, without waiting for them to save. It says which: `Forced stop: killed main`.
+
+### A dashboard instead of lines
+
+`mk dev --tui` shows a full-screen dashboard instead: the servers and instances with their players and revisions, the bundles, and a log you can filter and scroll. `q` stops `mk dev`, and the stop lines stay on the screen it gives back.
+
+### For coding agents and scripts
+
+A coding agent, a pipe and `mk dev --plain` get the same lines, without the bar of keys and without color (`FORCE_COLOR=1` keeps the color). SIGINT or SIGTERM stops `mk dev` the same way as Ctrl-C, with the same lines, and a second signal forces it. `mk dev` never opens an editor or a console for an agent.
+
 ## Fixed instances
 
 A project with `instances` in `vite.config.ts`, such as `main` in a project from `mk init`, gets them on your machine too. `mk dev` starts the local Minekube API and relay unless they run, lets the process host run the dev network's instances, and ensures each instance, asleep. Join `localhost` at the relay's port, which `mk dev` prints, and your login wakes the instance: the client shows "Logging in" until the server is ready, then you are in. On every save that changes a bundle, `mk dev` deploys the bundles to the instances through the local API, as `mk deploy` does, and a running instance swaps the game in with you on it. Each instance runs in `instances/<network>/<name>/` of the Minekube home, and its volumes in `volumes/`. See [Hosts](/cloud/hosts/).

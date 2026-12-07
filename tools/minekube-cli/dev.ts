@@ -794,7 +794,9 @@ const forceStop = (names: ReadonlyArray<string>) =>
  */
 const printUntilStopped = <E, R, R2>(events: Stream.Stream<DevEvent, E, R>, filter: Filter, stopping: Dashboard.Stopping<R2>) =>
   Effect.gen(function* () {
-    const print = printEach(filter);
+    // Color only where asked (FORCE_COLOR): a pipe or an agent reads it plain.
+    const { color } = yield* Output;
+    const print = printEach({ filter, color });
     const context = yield* Effect.context<R2>();
     let signals = 0;
     const force = Effect.gen(function* () {
@@ -922,7 +924,7 @@ export const devCommand = Command.make("dev", {
   tui: Flag.Boolean("tui").pipe(Flag.withDefault(false), Flag.withDescription(
     "Show a full-screen dashboard instead of the lines: servers, instances, bundles and a filterable log. It needs a terminal.",
   )),
-  plain: Flag.Boolean("plain").pipe(Flag.withDefault(false), Flag.withDescription("Print the lines only, without the bar of keys or colors, as for a pipe or a coding agent.")),
+  plain: Flag.Boolean("plain").pipe(Flag.withDefault(false), Flag.withDescription("Print the lines only, without the bar of keys, as for a pipe or a coding agent: in color only with FORCE_COLOR.")),
   slot: slotFlag,
   init: Flag.Boolean("init").pipe(Flag.withDefault(false), Flag.withDescription(
     "Without a project in the folder, create a game there first, as mk init does, without asking: the folder must be new or empty.",

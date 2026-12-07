@@ -2,7 +2,7 @@
  * `mk dev` as lines, the default: each event of the session as one line with its source in front (`build`, `main`,
  * `server`, `api`, …), errors and warnings highlighted, in the terminal's own scrollback, searchable and copyable. A
  * person at a terminal also gets a bar of keys, redrawn below the newest line, as `wrangler dev` has; a pipe and a
- * coding agent get the same lines without it, and without color.
+ * coding agent get the same lines without it, and without color unless `FORCE_COLOR` asks for it.
  *
  * `/` turns the bar into a console: a command line for the dev server or an instance, as their own consoles are, its
  * answer printed as that server's lines. `e` opens the project in the person's editor.
@@ -59,10 +59,10 @@ export const lineOf = ({ event, color }: { readonly event: DevEvent; readonly co
     return Array.join(Array.map(lines, (line) => `${prefix}${severity === "error" ? sgr("31", line, color) : severity === "warn" ? sgr("33", line, color) : line}`), "\n");
   });
 
-/** Prints each event `filter` shows as its line, for a pipe or a coding agent: no color, no keys. */
-export const printEach = (filter: Filter) => (event: DevEvent) =>
+/** Prints each event `filter` shows as its line, for a pipe or a coding agent: no keys, and color only if asked. */
+export const printEach = ({ filter, color }: { readonly filter: Filter; readonly color: boolean }) => (event: DevEvent) =>
   shows(filter)(event)
-    ? Option.match(lineOf({ event, color: false }), {
+    ? Option.match(lineOf({ event, color }), {
       onNone: () => Effect.void,
       onSome: (line) => Effect.sync(() => void (level(event) === "info" ? process.stdout : process.stderr).write(`${line}\n`)),
     })
@@ -76,6 +76,15 @@ interface Status {
   readonly instances: Map<string, { readonly phase: string; readonly players: number }>;
   serverUp: boolean;
 }
+
+const emptyStatus = (): Status => ({ joins: Option.none(), instances: new Map(), serverUp: false });
+
+/** Takes what `event` tells of the session into `status`. */
+const track = (status: Status, event: DevEvent) => {
+  if (event._tag === "Session" && event.joins !== undefined) status.joins = Option.some(event.joins);
+  if (event._tag === "InstanceStatus") status.instances.set(event.name, { phase: event.phase, players: event.players });
+  if (event._tag === "ServerStatus") status.serverUp = event.up;
+};
 
 const phaseWord = (phase: string) =>
   phase === "Ready" ? "ready" : phase === "Stopped" ? "sleeping" : phase === "Failed" ? "failed" : phase === "Stopping" || phase === "Terminating" ? "stopping" : "starting";
@@ -130,6 +139,25 @@ export const barOf = ({ status, filter, columns, color, stopping, editor }: {
   return String.slice(` ${render(keys, false)}`, 0, room);
 };
 
+/**
+ * What a person sees of `mk dev` in a terminal `columns` wide once `events` came: the line of each that `filter`
+ * shows, then the bar of keys. Nothing in it depends on the time or the terminal: for docs and their snapshots.
+ */
+export const screenOf = ({ events, columns, color, filter = "default", editor = "editor" }: {
+  readonly events: ReadonlyArray<DevEvent>;
+  readonly columns: number;
+  readonly color: boolean;
+  readonly filter?: Filter;
+  readonly editor?: string;
+}) => {
+  const status = emptyStatus();
+  const lines = Array.flatMap(events, (event) => {
+    track(status, event);
+    return shows(filter)(event) ? Option.toArray(lineOf({ event, color })) : [];
+  });
+  return Array.join([...lines, barOf({ status, filter, columns, color, stopping: false, editor })], "\n");
+};
+
 /** The console's line in place of the bar: the target, what is typed, and the keys it takes where there is room. */
 const consoleBar = ({ line, columns, color }: { readonly line: ConsoleLine; readonly columns: number; readonly color: boolean }) => {
   const room = Math.max(1, columns - 1);
@@ -167,7 +195,7 @@ export const run = Effect.fn("lines")(function* <E, R, R2>(
   },
 ) {
   const terminal = yield* BunTerminal.make(() => false);
-  const status: Status = { joins: Option.none(), instances: new Map(), serverUp: false };
+  const status = emptyStatus();
   // What the keys' actions act on: the session as the last Session event tells it.
   let current = Option.none<Session>();
   let editor = options.editor.found.chosen;
@@ -211,9 +239,7 @@ export const run = Effect.fn("lines")(function* <E, R, R2>(
   const take = (event: DevEvent) =>
     Effect.suspend(() => {
       if (event._tag === "Session") current = Option.some(event);
-      if (event._tag === "Session" && event.joins !== undefined) status.joins = Option.some(event.joins);
-      if (event._tag === "InstanceStatus") status.instances.set(event.name, { phase: event.phase, players: event.players });
-      if (event._tag === "ServerStatus") status.serverUp = event.up;
+      track(status, event);
       if (!shows(view.filter)(event)) return event._tag === "InstanceStatus" || event._tag === "Session" ? redraw : Effect.void;
       return Option.match(lineOf({ event, color: options.color }), { onNone: () => redraw, onSome: print });
     });
