@@ -6,7 +6,7 @@ description: Create a Minekube game, run it on a local Paper dev server, change 
 
 import SwapScene from '../../../components/scenes/SwapScene.astro'
 
-Create a project, start the dev server, and play your game. Then change it and save: the server swaps it while you stay connected.
+Create a project and play your game. Then change it and save: the server swaps it while you stay connected.
 
 You need [Bun](https://bun.sh) 1.4.4 or newer and Minecraft: Java Edition 26.3. The CLI downloads the Java it runs servers on, a GraalVM JDK that JIT-compiles game code, and keeps it with the dev servers and its other downloads in `~/.minekube` (`MINEKUBE_HOME` moves it).
 
@@ -24,25 +24,17 @@ cd my-game
 
 `my-game` holds a small game (each block you place scores a point), its tests, an `AGENTS.md` and the `minekube-games` skill for your coding agent. Its `vite.config.ts` names the game's bundle after the folder: `my-game` is the game's id on the server. [Game structure](/games/write/game-structure) explains every file.
 
-## Start the dev server
+## Play it
 
-Start the server in its own terminal and keep it running:
-
-```sh
-mk server --accept-eula
-```
-
-It runs Paper on `localhost:25569` with the Minekube plugin: a flat creative world in offline mode, and the Effect UI devtools on `127.0.0.1:4774`. Use one dev server for all your games.
-
-Mojang's server software runs only for someone who accepted the [Minecraft EULA](https://aka.ms/MinecraftEULA), so `mk server` asks for `--accept-eula` once, when it creates the server. Read the EULA and pass the flag only if you agree; the server remembers it. If your coding agent starts the server, it asks you first. Its first start downloads Java, Paper and the runtime, about 500 MB.
-
-## Install your game
-
-In a second terminal, in `my-game`:
+In `my-game`:
 
 ```sh
-mk dev .
+mk dev
 ```
+
+`mk dev` starts the dev server unless one runs: Paper on `localhost:25569` with the Minekube plugin, a flat creative world in offline mode, and the Effect UI devtools on `127.0.0.1:4774`. It stops the server again when you stop `mk dev`; `mk server` in a terminal of its own runs one that outlives it.
+
+Mojang's server software runs only for someone who accepted the [Minecraft EULA](https://aka.ms/MinecraftEULA), so the first time `mk dev` asks you to accept it. Read the EULA and answer yes only if you agree; this machine remembers it (`mk eula revoke` takes it back). If your coding agent runs `mk dev`, it asks you first and passes `--accept-eula`. The first start downloads Java, Paper and the runtime, about 500 MB.
 
 It prints where to join. `mk init` already generated the Paper types of the version `vite.config.ts` names into `types/paper`, and `mk dev` brings them up to date first. Then it builds the bundle `vite.config.ts` names, `src/game.ts`, with Vite, installs it on the dev server and reinstalls it on every save. The server log says `Installed my-game` with the revision, the first 8 hex digits of the bundle's SHA-256.
 
@@ -54,7 +46,7 @@ No Minecraft launcher? Run `mk daemon` in a terminal and `mk client --show-windo
 
 `mk dev` may print a second address, the local relay's (`localhost`, Minecraft's default port 25565). That is the local dev network, where the project's fixed instance `main` runs as it will in production: a login wakes it, and each save is deployed to it. Use the dev server to iterate, and the relay to see the game as players will.
 
-To see the runtime's messages in chat, prefixed `[games]`, make yourself an operator: type `op <your name>` in the `mk server` terminal, or run `mk server exec op <your name>` from any terminal.
+To see the runtime's messages in chat, prefixed `[games]`, make yourself an operator: run `mk server exec op <your name>` from any terminal.
 
 ## Change it while you play
 

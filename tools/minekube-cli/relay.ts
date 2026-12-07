@@ -104,7 +104,7 @@ export const relayCommand = Command.make("relay", {
 );
 
 /** Whether something on this machine listens on `port`. */
-const listening = (port: number) =>
+export const listening = (port: number) =>
   Effect.tryPromise({ try: () => Bun.connect({ hostname: "127.0.0.1", port, socket: { data: () => undefined } }), catch: () => "refused" }).pipe(
     Effect.map((socket) => {
       socket.end();

@@ -1,16 +1,18 @@
 import { summary } from "@minekube/vite/Manifest";
 import { gamesFolder, install, minestomBundlesFolder, proxyBundlesFolder } from "@minekube/vite/Install";
-import { type Config, deployable, devInstances } from "@minekube/vite/Config";
+import { apiOf, type Config, deployable, devInstances } from "@minekube/vite/Config";
 import { type BundleSource, instanceLabel } from "@minekube/network/Registry";
 import { Array, Clock, Console, Effect, FileSystem, Option, Order, Path, Predicate, Record, Schema, Semaphore, String } from "effect";
-import { Argument, Command, Flag, Prompt } from "effect/cli";
+import { Argument, Command, Flag } from "effect/cli";
 import { devAddresses, devDirectoriesIn, devNetworkName, devSlot } from "@minekube/vite/DevSlot";
 import { devHost } from "./host.ts";
 import { ensureFixed, replaceInstancesFlag } from "./instances.ts";
 import { managerClient, refused } from "./minekube-api.ts";
-import { home } from "./installation.ts";
+import { home, javaExecutable } from "./installation.ts";
+import { listening } from "./relay.ts";
+import { ensureEula, eulaMissing } from "./eula.ts";
+import { runPaper } from "./server.ts";
 import { resolveApi } from "./apis.ts";
-import { Output } from "./output.ts";
 import { projectFor } from "./start.ts";
 import * as Project from "./project.ts";
 import { readProperties, runtimeData } from "./server.ts";
@@ -105,10 +107,7 @@ const ensureDevInstances = Effect.fn("ensureDevInstances")(function* (root: stri
   let api = yield* resolveApi(at.api);
   const warn = (what: string) => (error: { readonly message: string }) => Console.error(`Warning: ${what} in ${network} at ${api}: ${error.message}`);
   if (network === devNetworkName && config.dev?.join === undefined) {
-    // The EULA of the dev server, accepted once with mk server --accept-eula, counts for the instances too.
-    const paper = Array.some(Record.values(fixed), (instance) => instance.platform === "paper");
-    const accepted = eula || (yield* devServerAccepted) || (paper && (yield* askForEula));
-    if (paper && !accepted) yield* Console.log("The fixed Paper instances start once you accept the Minecraft EULA (https://aka.ms/MinecraftEULA): mk dev --accept-eula");
+    const accepted = eula;
     const versions = (platform: "paper" | "minestom") =>
       Array.filter([config[platform]?.version, ...Array.map(Record.values(fixed), (instance) => (instance.platform === platform ? instance.version : undefined))], Predicate.isNotUndefined);
     const local = yield* devHost({ eula: accepted, versions: { paper: versions("paper"), minestom: versions("minestom") }, instances: Record.keys(fixed) }).pipe(
@@ -162,20 +161,23 @@ const deployToInstances = Effect.fn("deployToInstances")(function* (api: string,
 });
 
 /**
- * Asks a person at a terminal to accept the Minecraft EULA, and keeps their yes for the dev server, as
- * `mk server --accept-eula` does, so it counts from then on. Never asks an agent or a pipe.
+ * The dev server for the project's Paper bundles, in the background until `mk dev` ends, unless one runs in this
+ * slot already (`mk server`), which then stays as it is. It starts once the Minecraft EULA is accepted.
  */
-const askForEula = Effect.gen(function* () {
-  const output = yield* Output;
-  if (!output.interactive) return false;
-  const yes = yield* Prompt.Confirm({ message: "The game runs on a Paper server. Accept the Minecraft EULA (https://aka.ms/MinecraftEULA)?", initial: true });
-  if (!yes) return false;
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const server = yield* defaultServer;
-  yield* fs.makeDirectory(server, { recursive: true });
-  yield* fs.writeFileString(path.join(server, "eula.txt"), "eula=true\n");
-  return true;
+const devServer = Effect.fn("devServer")(function* (root: string, eula: boolean) {
+  const config = yield* Project.config(root);
+  const paper = Array.some(Record.values(config.bundles), (bundle) => bundle.platform === "paper");
+  const addresses = yield* devAddresses;
+  const port = config.dev?.port ?? addresses.server.port;
+  if (!paper || !eula || (yield* listening(port))) return;
+  const join = Option.fromUndefinedOr(config.dev?.join);
+  const api = yield* apiOf(config, Option.none()).pipe(Effect.flatMap(resolveApi));
+  const java = yield* javaExecutable(Option.none());
+  yield* runPaper({ directory: yield* defaultServer, java, eula: true, join, api, relay: Option.none(), port, project: root, console: false }).pipe(
+    Effect.flatMap((code) => Console.error(`The dev server stopped (exit code ${code}); its log is in its logs/ folder`)),
+    Effect.catch((error) => Console.error(`The dev server does not run: ${error.message}`)),
+    Effect.forkScoped,
+  );
 });
 
 /** Whether the Minecraft EULA was accepted for this slot's dev server (`mk server --accept-eula`). */
@@ -266,7 +268,13 @@ export const develop = Effect.fn("develop")(function* (
     yield* projectTypes(root);
     // The agent's devtools are this slot's.
     yield* followSlot(root);
-    const deploy = yield* ensureDevInstances(root, options.replaceInstances, options.eula);
+    // The Minecraft EULA once for every Paper server mk dev starts: the dev server's and the fixed instances'.
+    const paper = Array.some(Record.values(project.bundles), (bundle) => bundle.platform === "paper") ||
+      Array.some(Record.values(project.instances ?? {}), (instance) => instance.platform === "paper");
+    const eula = paper && ((yield* devServerAccepted) || (yield* ensureEula(options.eula)));
+    if (paper && !eula) yield* Console.log(eulaMissing);
+    const deploy = yield* ensureDevInstances(root, options.replaceInstances, eula);
+    if (Option.isNone(options.server)) yield* devServer(root, eula);
     const context = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
     const servers = {
       server: Option.isSome(options.server) ? path.resolve(options.server.value) : yield* defaultServer,
@@ -294,7 +302,7 @@ export const devCommand = Command.make("dev", {
   proxy: proxyFlag,
   replaceInstances: replaceInstancesFlag,
   eula: Flag.Boolean("accept-eula").pipe(Flag.withDefault(false), Flag.withDescription(
-    "Accept the Minecraft EULA (https://aka.ms/MinecraftEULA) for the Paper servers of the project's instances, which the process host runs. Accepting it for the dev server (mk server --accept-eula) counts for them too.",
+    "Accept the Minecraft EULA (https://aka.ms/MinecraftEULA) for the Paper servers mk dev starts, and remember it on this machine, as mk eula accept does. A person at a terminal is asked instead.",
   )),
   slot: slotFlag,
   init: Flag.Boolean("init").pipe(Flag.withDefault(false), Flag.withDescription(
@@ -311,6 +319,7 @@ export const devCommand = Command.make("dev", {
     "Build the bundles vite.config.ts names, as vite dev does, and install each where its platform runs on this machine: Paper bundles on the dev server, " +
       "Minestom bundles on the Minestom dev server, Velocity bundles on the dev proxy, client bundles in the daemon's clients. " +
       "Every save of a file they import builds them again, and the runtimes swap them in, players connected.\n\n" +
+      "The dev server for Paper bundles starts with it, as mk server starts it, unless one runs in this dev slot, and stops when it ends; a person accepts the Minecraft EULA once on this machine, at a prompt, an agent passes --accept-eula. " +
       "First it generates the project's platform types, as mk types does, and ensures its fixed instances (instances), as mk deploy does: " +
       "in the network dev.join names, else in the local dev network. There the local API and relay start unless they run, the process host runs the instances " +
       "as processes on this machine, a player's login wakes them, and each build that changed is deployed to them, as mk deploy does.\n\n" +
@@ -318,7 +327,7 @@ export const devCommand = Command.make("dev", {
       "Without a project in the folder, mk asks a person for a name and a folder and creates a game there, as mk init does; --init creates it in the folder named, new or empty, without asking.",
   ),
   Command.withExamples([
-    { command: "mk dev", description: "Develop the project here; without one, create it first" },
+    { command: "mk dev", description: "Develop the project here, with the dev server; without a project, create one" },
     { command: "mk dev ../my-game", description: "Develop another project" },
     { command: "mk dev --init my-game", description: "Create the game my-game, then develop it" },
   ]),

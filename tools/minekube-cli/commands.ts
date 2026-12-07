@@ -14,6 +14,7 @@ import { shareCommand } from "./share.ts";
 import { typesCommand } from "./types.ts";
 import { initCommand } from "./init.ts";
 import { status } from "./start.ts";
+import { eulaCommand } from "./eula.ts";
 import { OutputSetting } from "./help.ts";
 import { completions } from "./completions.ts";
 
@@ -68,7 +69,7 @@ export const command = Command.make("mk", {
     { group: "Ship", commands: [deployCommand, versionsCommand, deploymentsCommand, rollbackCommand, undeployCommand] },
     { group: "Networks", commands: [networkCommand, instancesCommand, hostsCommand, trustCommand, claimCommand] },
     { group: "Account", commands: [loginCommand, logoutCommand, whoamiCommand] },
-    { group: "Local services", commands: [serverCommand, clientCommand, daemonCommand, apiCommand, relayCommand, shareCommand] },
+    { group: "Local services", commands: [serverCommand, clientCommand, daemonCommand, apiCommand, relayCommand, shareCommand, eulaCommand] },
     { group: "Shell", commands: [completions] },
   ]),
   Command.withExamples([

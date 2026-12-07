@@ -421,10 +421,10 @@ describe("instances and hosts", () => {
         const badToken = yield* mkIn(project, { MINEKUBE_API: apiUrl, MINEKUBE_API_TOKEN: "not-a-token" })("instances", "list", ...at);
         expect(badToken).toEqual({
           code: 1,
-          output: "Unauthorized: Admins only: the token is not a signed JWT. mk uses MINEKUBE_API_TOKEN while it is set, else an admin token of its own for the local API, else the session of mk login\n",
+          output: "Error: Unauthorized: Admins only: the token is not a signed JWT. mk uses MINEKUBE_API_TOKEN while it is set, else an admin token of its own for the local API, else the session of mk login\n",
         });
         const loggedOut = yield* mkIn(project, { MINEKUBE_HOME: path.join(project, "home"), MINEKUBE_API: "https://api.example.invalid" })("instances", "list", ...at);
-        expect(loggedOut).toEqual({ code: 1, output: "Not logged in at https://api.example.invalid. Run mk login\n" });
+        expect(loggedOut).toEqual({ code: 1, output: "Error: Not logged in at https://api.example.invalid. Run mk login\n" });
       })), 120_000);
 });
 

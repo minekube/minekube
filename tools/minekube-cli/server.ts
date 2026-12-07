@@ -19,6 +19,7 @@ import { irohRelayOf, relayBinary, relayCommandLine } from "./relay.ts";
 import { rcon, type RconTarget } from "./rcon.ts";
 import { updateVelocityConfig, velocityConfig } from "./velocity.ts";
 import { resolveApi } from "./apis.ts";
+import { ensureEula, eulaMissing } from "./eula.ts";
 
 class ServerSetupFailed extends Schema.TaggedError<ServerSetupFailed, { readonly brand: unique symbol }>()("ServerSetupFailed", { message: Schema.String }) {}
 
@@ -38,6 +39,8 @@ interface PaperOptions {
   readonly forwardingSecret?: string;
   /** The only address it listens on, if not every one. */
   readonly host?: string;
+  /** The project folder whose Paper version it runs, if not the current directory. */
+  readonly project?: string;
 }
 
 const properties = (options: PaperOptions, rconPassword: string) => Array.join([
@@ -59,14 +62,14 @@ const properties = (options: PaperOptions, rconPassword: string) => Array.join([
 ], "\n");
 
 /**
- * The build of `project` a dev server runs: the version the project in the current directory names (`paper.version`,
+ * The build of `project` a dev server runs: the version the project in `root` (the current directory) names (`paper.version`,
  * `velocity.version` in its vite.config.ts), so the server matches the project's types; else the one this CLI pins
  * (`apps/*-runtime/gradle.properties`, a release's manifest). A version without a build is its newest stable build,
  * or without PaperMC the newest one in `jars`.
  */
-const platformBuild = Effect.fn("platformBuild")(function* (project: "paper" | "velocity", jars: string) {
+const platformBuild = Effect.fn("platformBuild")(function* (project: "paper" | "velocity", jars: string, root = ".") {
   const path = yield* Path.Path;
-  const config = yield* Project.configIfAny(path.resolve("."));
+  const config = yield* Project.configIfAny(path.resolve(root));
   const release = Option.flatMapNullishOr(config, (named) => named[project]);
   if (Option.isSome(release)) return yield* resolve(project, release.value, [jars]);
   const pinned = yield* versions;
@@ -122,7 +125,7 @@ const acceptEula = Effect.fn("acceptEula")(function* (directory: string, eula: b
   const path = yield* Path.Path;
   const eulaFile = path.join(directory, "eula.txt");
   if (yield* fs.exists(eulaFile)) return;
-  if (!eula) return yield* ServerSetupFailed.make({ message: `Pass --accept-eula to accept the Minecraft EULA for ${directory}.` });
+  if (!eula) return yield* ServerSetupFailed.make({ message: eulaMissing });
   yield* fs.writeFileString(eulaFile, "eula=true\n");
 });
 
@@ -155,7 +158,7 @@ const preparePaper = Effect.fn("preparePaper")(function* (directory: string, opt
   }
   yield* fs.copyFile(runtimeJar, path.join(directory, "plugins/minekube-paper-runtime.jar"));
   // A new version downloads its jar; the world upgrades on the next start.
-  const paper = yield* platformBuild("paper", jars);
+  const paper = yield* platformBuild("paper", jars, options.project);
   const jar = yield* download(paper, jars);
   yield* recordBuild(directory, paper);
   return path.join(jars, jar);
@@ -413,7 +416,7 @@ export const serverCommand = Command.make("server", {
   java: Flag.String("java").pipe(Flag.optional, Flag.withMetavar("path"), Flag.withDescription(
     "The Java executable. Defaults to the pinned Oracle GraalVM, which JIT-compiles game code, downloaded once into the Minekube home (in a checkout, java from the PATH).",
   )),
-  eula: Flag.Boolean("accept-eula").pipe(Flag.withDefault(false), Flag.withDescription("Accept the Minecraft EULA (https://aka.ms/MinecraftEULA) for a new server.")),
+  eula: Flag.Boolean("accept-eula").pipe(Flag.withDefault(false), Flag.withDescription("Accept the Minecraft EULA (https://aka.ms/MinecraftEULA) and remember it on this machine, as mk eula accept does. A person at a terminal is asked instead.")),
   network: Flag.Boolean("network").pipe(Flag.withDefault(false), Flag.withDescription(
     `Run the dev network in the Minekube home's network directory instead: players join the relay on port ${defaults.proxy.port}, which passes them over iroh to Velocity ` +
       `with the Minekube plugin, in front of ${Array.join(Array.map(defaults.servers, ({ name, port }) => `${name} (${port})`), " and ")}, Paper servers ` +
@@ -470,7 +473,9 @@ interface ServerOptions {
 const runServer = Effect.fn("runServer")(function* (
   { server, platformFlag, javaFlag, eula, network, joinFlag, apiFlag, relay, portFlag, project }: ServerOptions,
 ) {
-    if (network) return yield* runNetwork(javaFlag, eula);
+    // Once on this machine: the flag, a remembered acceptance, or a person's yes.
+    const accepted = yield* ensureEula(eula);
+    if (network) return yield* runNetwork(javaFlag, accepted);
     const path = yield* Path.Path;
     if (Option.isSome(project)) yield* supportedForDev(project.value);
     const join = Option.orElse(joinFlag, () => Option.flatMapNullishOr(project, (config) => config.dev?.join));
@@ -500,22 +505,51 @@ const runServer = Effect.fn("runServer")(function* (
       }));
       return;
     }
-    const runtime = yield* runtimeJar("paper-runtime");
-    const jar = yield* preparePaper(directory, { ...addresses.server, port, motd: "Minekube Games dev server" }, runtime, eula);
-    const address = yield* publish(directory, runtimeData.paper, join, api, relay);
+    yield* runPaper({ directory, java, eula: accepted, join, api, relay, port, project: ".", console: true });
+});
 
-    yield* Effect.forkScoped(devtools(
-      addresses.devtools,
-      [{ label: "server", root: path.join(directory, "plugins/Minekube/recordings") }],
-      path.join(directory, "../clients"),
-    ));
-    yield* Console.log(`Starting ${path.basename(jar)} in ${directory} on port ${port}${address === undefined ? "" : `; players join ${address}`}`);
+/**
+ * The Paper dev server in `directory`, with the runtime and the devtools, until it stops or the scope closes. With
+ * `console` it takes the terminal, as `mk server` does; without, as `mk dev` runs it, its log stays in `logs/`.
+ */
+export const runPaper = Effect.fn("runPaper")(function* (options: {
+  readonly directory: string;
+  readonly java: string;
+  readonly eula: boolean;
+  readonly join: Option.Option<string>;
+  readonly api: string;
+  readonly relay: Option.Option<string>;
+  readonly port: number;
+  /** The project folder whose Paper version it runs. */
+  readonly project: string;
+  readonly console: boolean;
+}) {
+  const { directory, port } = options;
+  const path = yield* Path.Path;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const addresses = yield* devAddresses;
+  const slot = yield* devSlot;
+  const runtime = yield* runtimeJar("paper-runtime");
+  const jar = yield* preparePaper(directory, { ...addresses.server, port, motd: "Minekube Games dev server", project: options.project }, runtime, options.eula);
+  const address = yield* publish(directory, runtimeData.paper, options.join, options.api, options.relay);
+  yield* Effect.forkScoped(devtools(
+    addresses.devtools,
+    [{ label: "server", root: path.join(directory, "plugins/Minekube/recordings") }],
+    path.join(directory, "../clients"),
+  ));
+  const joins = address === undefined ? "" : `; players join ${address}`;
+  if (options.console) {
+    // Where to go from here, once the server runs: the commands of other terminals read the slot from MINEKUBE_DEV_SLOT.
+    const others = slot === 0 ? "" : ` Other mk commands reach this slot with MINEKUBE_DEV_SLOT=${slot}.`;
+    yield* Console.log(`Starting ${path.basename(jar)} in ${directory} on port ${port}${joins}`);
     yield* Console.log(
       `Dev slot ${slot}: join localhost:${port} (or mk client); devtools http://127.0.0.1:${addresses.devtools}; server commands with mk server exec <command> (RCON ${addresses.server.rconPort}).${others}`,
     );
-    yield* spawner.exitCode(ChildProcess.make(java, ["-Xms512M", "-Xmx2G", nativeAccess, "-jar", jar, "--nogui"], {
-      cwd: directory, stdin: "inherit", stdout: "inherit", stderr: "inherit",
-    }));
+  } else yield* Console.log(`The dev server starts on localhost:${port}${joins}; its log: ${path.join(directory, "logs/latest.log")}`);
+  const io = options.console ? "inherit" : "ignore";
+  return yield* spawner.exitCode(ChildProcess.make(options.java, ["-Xms512M", "-Xmx2G", nativeAccess, "-jar", jar, "--nogui"], {
+    cwd: directory, stdin: io, stdout: io, stderr: io,
+  }));
 });
 
 /** Reads a server.properties file into key/value pairs. */

@@ -35,10 +35,10 @@ Your game is TypeScript and Effect UI that runs inside a Paper server. The Minek
 
 ## Workflow
 
-1. **Start the dev server** with `mk server` in its own terminal, unless one is already running ([dev loop](references/dev-loop.md)).
+1. **Start the dev server**: `mk dev` starts it unless one runs, and stops it again when it ends; `mk server` in its own terminal keeps one running ([dev loop](references/dev-loop.md)).
 2. **Write the rules**: Model, messages, `update`, Commands as declarations. Test them with `story` from `@minekube/paper/testing` and `Story.explore` ([testing](references/testing.md)).
 3. **Write the server half**: `Paper.component(logic).make({ subscriptions })` with `Paper.event(...)` and `Paper.command(...)`, and a layer per Command that calls Paper ([game structure](references/game-structure.md), [Paper from TypeScript](references/paper-api.md)).
-4. **Install and play**: `mk dev .` reinstalls on every save and prints where to join. Read what happened in the devtools (the address `mk server` prints), or through the `effect-ui` MCP server of `.mcp.json`: `list_sessions`, `list_entries`, `get_chain`, `get_state`, `diff_state`. Run server commands (`op`, `tp`, `time set day`) with `mk server exec <command>`.
+4. **Install and play**: `mk dev` reinstalls on every save and prints where to join. Read what happened in the devtools (the address `mk dev` prints), or through the `effect-ui` MCP server of `.mcp.json`: `list_sessions`, `list_entries`, `get_chain`, `get_state`, `diff_state`. Run server commands (`op`, `tp`, `time set day`) with `mk server exec <command>`.
 5. **Keep the evidence**: copy a recording that shows the behavior into `recordings/` (`mk dev` names the newest played one when it stops). From then on the tests replay it through your current rules.
 6. **Verify**: `bun run check` and `bun test`.
 
