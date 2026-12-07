@@ -1,0 +1,64 @@
+name: Natives
+
+# The connector's native library for every platform the plugin jars support (docs/connector.md, step 6), and the
+# relay `mk dev` runs on each, which the distribution carries. Linux against glibc 2.17 with cargo-zigbuild, so old
+# distributions load them; macOS and Windows on their own runners.
+#
+# Called by ci.yml only when no build of the same inputs is cached: their bytes depend on nothing but this file and
+# the Rust sources, lockfile and Cargo configuration ci.yml's `changes` job hashes into the cache key. Anything else
+# that decides them (the toolchain, a build flag, a pinned tool) belongs in this file.
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  natives:
+    strategy:
+      matrix:
+        include:
+          - { platform: linux-x86_64, runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, zig: true, file: libminekube_connector.so, relay: minekube-relay }
+          - { platform: linux-aarch64, runner: ubuntu-latest, target: aarch64-unknown-linux-gnu, zig: true, file: libminekube_connector.so, relay: minekube-relay }
+          - { platform: macos-aarch64, runner: macos-latest, target: aarch64-apple-darwin, file: libminekube_connector.dylib, relay: minekube-relay }
+          - { platform: macos-x86_64, runner: macos-latest, target: x86_64-apple-darwin, file: libminekube_connector.dylib, relay: minekube-relay }
+          - { platform: windows-x86_64, runner: windows-latest, target: x86_64-pc-windows-msvc, file: minekube_connector.dll, relay: minekube-relay.exe }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: rustup toolchain install 1.96.1 --profile minimal --target ${{ matrix.target }} && rustup default 1.96.1
+      # The dependencies, compiled for the dist profile. Not for cargo-zigbuild: its builds compile every crate
+      # again whatever the cache holds, so restoring one only costs time and space.
+      - if: ${{ !matrix.zig }}
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.target }}
+      - if: matrix.zig
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        # Only for uvx below; there is nothing of ours to cache.
+        with:
+          enable-cache: false
+      - if: matrix.zig
+        # cargo-zigbuild and the zig it runs, pinned: they link what the release ships.
+        run: |
+          zigbuild="uvx --from cargo-zigbuild==0.24.1 --with ziglang==0.17.1 cargo-zigbuild zigbuild"
+          $zigbuild --profile dist --locked -p connector --lib --target ${{ matrix.target }}.2.17
+          $zigbuild --profile dist --locked -p relay --bin minekube-relay --target ${{ matrix.target }}.2.17
+      - if: ${{ !matrix.zig }}
+        run: |
+          cargo build --profile dist --locked -p connector --lib --target ${{ matrix.target }}
+          cargo build --profile dist --locked -p relay --bin minekube-relay --target ${{ matrix.target }}
+      - shell: bash
+        run: |
+          mkdir -p "natives/${{ matrix.platform }}" "relays/${{ matrix.platform }}"
+          cp "target/${{ matrix.target }}/dist/${{ matrix.file }}" "natives/${{ matrix.platform }}/"
+          cp "target/${{ matrix.target }}/dist/${{ matrix.relay }}" "relays/${{ matrix.platform }}/"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: natives-${{ matrix.platform }}
+          path: natives
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: relay-${{ matrix.platform }}
+          path: relays

@@ -1,7 +1,7 @@
 // Applied by the Paper and Velocity runtimes: puts the connector's native library (`packages/connector`,
 // Rust) into the plugin jar under `natives/<os>-<arch>/`, where `Native.load` finds it. By default it is
 // built here, for this machine only. With `-PconnectorNatives=<dir>` the jar takes every platform's
-// library from `<dir>/<os>-<arch>/` instead, as CI builds them (the `natives` job in ci.yml).
+// library from `<dir>/<os>-<arch>/` instead, as CI builds them (.github/workflows/natives.yml).
 
 val repository: File = file("../..")
 val os = System.getProperty("os.name").lowercase().let { if ("mac" in it) "macos" else if ("win" in it) "windows" else "linux" }

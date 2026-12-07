@@ -22,7 +22,41 @@ permissions:
   contents: read
 
 jobs:
+  # The nightly run plays only when code changed since the newest commit the whole matrix passed on (`code` of
+  # .github/changes.sh; a run by hand may have played only some versions): a night after docs alone, or nothing,
+  # would only repeat that result.
+  changes:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      code: ${{ steps.changes.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - id: changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base=
+          passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow matrix.yml --branch main --status success --limit 50 --json headSha,event --jq '.[] | select(.event != "workflow_dispatch") | .headSha') \
+            || echo "::warning::GitHub did not list the runs that passed: the matrix plays"
+          for sha in $passed; do
+            if git merge-base --is-ancestor "$sha" HEAD; then base=$sha; break; fi
+          done
+          echo "Changes since ${base:-the beginning}:"
+          .github/changes.sh "$base" HEAD | tee -a "$GITHUB_OUTPUT"
+
   matrix:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
