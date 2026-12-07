@@ -28,8 +28,8 @@ const run = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path
 
 const revision = (bundle: string) => String.slice(new Bun.CryptoHasher("sha256").update(bundle).digest("hex"), 0, 8);
 const thread = "Minekube Bundles";
-/** The probe's report without when it started, which differs from run to run. */
-const withoutStart = String.replace(/ started=[0-9]+$/, "");
+/** The probe's report without when it started, which differs from run to run, and what it tells for `notices.e2e.ts`. */
+const withoutStart = String.replace(/ started=[0-9]+ .*$/, "");
 const expected = (bundle: string) => {
   const current = revision(bundle);
   return `probe ${current} event=${thread} generator=${thread} callback=${thread} command=${thread} ran=SUCCESS scheduled=${thread} supplied=${thread} commands=probe-${current} countdown=3 welcomed=`;

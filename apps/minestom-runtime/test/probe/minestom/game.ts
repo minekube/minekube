@@ -1,7 +1,7 @@
 import { Minestom, MinestomServer } from "@minekube/minestom";
 import { Array, Clock, Effect, Option, Order, pipe, Schedule, Schema, Stream, String } from "effect";
 import { Command as UiCommand, Component as UiComponent, Subscription, UiSchema } from "effect/ui";
-import { CompletableFuture, Thread } from "./jdk.ts";
+import { CompletableFuture, System, Thread } from "./jdk.ts";
 
 // A game that reports what the runtime does for it, in its answer to status pings: which revision answers, on which
 // thread events, its world's generator, scheduled tasks and JS functions Minestom calls from its threads reach it, and
@@ -13,6 +13,7 @@ const Command = Java.type("net.minestom.server.command.builder.Command");
 const PlainText = Java.type("net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer");
 const Pos = Java.type("net.minestom.server.coordinate.Pos");
 const Status = Java.type("net.minestom.server.ping.Status");
+const ActionBarPacket = Java.type("net.minestom.server.network.packet.server.play.ActionBarPacket");
 const Tag = Java.type("net.minestom.server.tag.Tag");
 
 const thread = () => Thread.currentThread().getName();
@@ -87,6 +88,16 @@ export default Minestom.make(Effect.gen(function* () {
       welcomed.push(event.getPlayer().getUsername());
     }));
 
+  // For notices.e2e.ts: whether this is a development instance, which revision of its other bundle started (a system
+  // property that bundle sets), and the action bars Minestom sent players, as `<player>:<text>`: the runtime's notices
+  // of that bundle's swaps. The client of Minestom's version logs no action bar, so the probe tells what reached them.
+  const shown: string[] = [];
+  yield* Minestom.on("net.minestom.server.event.player.PlayerPacketOutEvent", (event) =>
+    Effect.sync(() => {
+      const packet = event.getPacket();
+      if (packet instanceof ActionBarPacket) shown.push(`${event.getPlayer().getUsername()}:${PlainText.plainText().serialize(packet.text())}`);
+    }));
+
   // A command of this revision, run from the console.
   const name = `probe-${revision}`;
   let commandThread = "never";
@@ -117,7 +128,7 @@ export default Minestom.make(Effect.gen(function* () {
       Array.sort(Order.String),
       Array.join(","),
     );
-    return `probe ${revision} event=${thread()} generator=${generatorThread} callback=${callbackThread} command=${commandThread} ran=${ran} scheduled=${scheduled} supplied=${supplied} commands=${commands} countdown=${counted} welcomed=${Array.join(welcomed, ",")} started=${started}`;
+    return `probe ${revision} event=${thread()} generator=${generatorThread} callback=${callbackThread} command=${commandThread} ran=${ran} scheduled=${scheduled} supplied=${supplied} commands=${commands} countdown=${counted} welcomed=${Array.join(welcomed, ",")} started=${started} development=${System.getenv("MINEKUBE_DEV") === "1"} notice=${System.getProperty("minekube.notice-probe") ?? ""} shown=${Array.join(shown, ",")}`;
   };
 
   // Minestom answers status pings on the connection's own thread; the handler must still run on the runtime's. Each
