@@ -100,7 +100,7 @@ describe("next steps", () => {
   });
 
   test("in a project: play it, then put it online", () => {
-    const project = Option.some({ directory: "/x", targets: ["prod"] });
+    const project = Option.some({ directory: "/x", targets: ["prod"], missing: [] });
     expect(commands({ ...nobody, account: Option.some("Notch"), networks: Option.some(["x"]), project })).toEqual(["mk dev", "mk deploy"]);
     expect(commands({ ...nobody, project })).toEqual(["mk dev", "mk login"]);
   });
@@ -126,6 +126,12 @@ describe("the menu", () => {
       ["Play", "play.example.net"],
       ["Nothing now", ""],
     ]);
+  });
+
+  test("in a project, the parts it lacks, each with mk add", () => {
+    const project = Option.some({ directory: "/x", targets: [], missing: ["proxy" as const] });
+    const titles = Array.map(choices({ state: { ...nobody, account: Option.some("Notch"), project }, create: "~/Minekube/my-game" }), ({ title, command }) => [title, Option.getOrElse(command, () => "")]);
+    expect(titles).toContainEqual(["Add proxy code for your network", "mk add proxy"]);
   });
 
   test("the commands in a column, dropped below 60 columns", () => {

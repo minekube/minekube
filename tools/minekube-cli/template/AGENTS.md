@@ -2,7 +2,7 @@
 
 Read [the Minekube Games skill](.agents/skills/minekube-games/SKILL.md) before changing the game or the proxy bundle. It covers the rules, the Paper and Velocity APIs from TypeScript, tests and recordings, and the dev servers.
 
-- `src/` is the game (Paper), `proxy/` the proxy bundle (Velocity). A project has either or both. A game can run on Minestom instead, a `minestom` bundle in `vite.config.ts` ([Minestom](.agents/skills/minekube-games/references/minestom.md)).
+- `src/` is the game (Paper), `proxy/` the proxy bundle (Velocity). A project has either or both; `mk add proxy` or `mk add game` adds the one it lacks. A game can run on Minestom instead, a `minestom` bundle in `vite.config.ts` ([Minestom](.agents/skills/minekube-games/references/minestom.md)).
 - `bun run check` and `bun test` before handing off changes.
 - Write it the Effect way; the platform only adds what Effect has no concept for (Paper events, commands, permissions):
   - time: `Schedule` and `Stream.fromSchedule` in a Subscription that the Model asks for only while it matters, not a timer that always runs; `TestClock` where a test needs time;

@@ -14,6 +14,7 @@ import { ensureEula, eulaMissing } from "./eula.ts";
 import { runPaper } from "./server.ts";
 import { commandApi, resolveApi } from "./apis.ts";
 import { projectFor } from "./start.ts";
+import { missingParts } from "./parts.ts";
 import * as Project from "./project.ts";
 import { readProperties, runtimeData } from "./server.ts";
 import { followSlot, inChosenSlot, slotFlag } from "./slot.ts";
@@ -248,6 +249,7 @@ const describeJoins = Effect.fn("describeJoins")(function* (server: string, plat
       : []),
     ...(Array.contains(platforms, "velocity") ? [`Velocity bundles run on the dev network's proxy: join localhost:${addresses.network.relay} (mk server --network).`] : []),
     `Devtools: http://127.0.0.1:${addresses.devtools}`,
+    ...Array.map(missingParts(platforms), (part) => (part === "proxy" ? "No proxy code for your network yet: mk add proxy adds it." : "No game yet: mk add game adds one for Paper.")),
   ];
   yield* Console.log(Array.join(lines, "\n"));
 });

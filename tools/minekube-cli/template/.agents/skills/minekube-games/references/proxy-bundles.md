@@ -1,6 +1,6 @@
 # Proxy bundles
 
-A proxy bundle is the proxy's behavior: where players land, `/lobby`, what happens when a server kicks them, routing between servers. It is TypeScript and Effect UI in `proxy/`, running inside Velocity, built like a game: rules without the proxy in `proxy/<Name>.ts`, the proxy half in `proxy/velocity.ts`, Stories and replays in `proxy/<Name>.test.ts`. `mk init --proxy` creates one (`--game --proxy` for both halves in one project).
+A proxy bundle is the proxy's behavior: where players land, `/lobby`, what happens when a server kicks them, routing between servers. It is TypeScript and Effect UI in `proxy/`, running inside Velocity, built like a game: rules without the proxy in `proxy/<Name>.ts`, the proxy half in `proxy/velocity.ts`, Stories and replays in `proxy/<Name>.test.ts`. `mk init --proxy` creates one (`--game --proxy` for both halves in one project); `mk add proxy` adds one to a game project.
 
 ## The dev network
 

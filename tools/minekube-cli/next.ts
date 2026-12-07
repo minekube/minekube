@@ -8,6 +8,7 @@ import { localApi } from "@minekube/vite/DevSlot";
 import { accountApi, client, readSessions } from "./account.ts";
 import { Output, spaces, styles, width } from "./output.ts";
 import * as Project from "./project.ts";
+import { missingParts, type Part } from "./parts.ts";
 import { knownProjects, places, tilde } from "./scaffold.ts";
 
 /** A command to run next, and what it does. */
@@ -28,7 +29,7 @@ export interface State {
   /** Where players get a login code. */
   readonly hub: Option.Option<string>;
   /** The project in the current folder, with its targets. */
-  readonly project: Option.Option<{ readonly directory: string; readonly targets: ReadonlyArray<string> }>;
+  readonly project: Option.Option<{ readonly directory: string; readonly targets: ReadonlyArray<string>; readonly missing: ReadonlyArray<Part> }>;
   /** Other projects `mk` created, newest first, as a person reads their paths. */
   readonly projects: ReadonlyArray<string>;
   /** Whether the local API runs, as `mk dev` starts it. */
@@ -124,7 +125,11 @@ export const gather = Effect.fn("gather")(function* (api: string) {
     networks,
     domain: Option.flatMapNullishOr(hub, ({ domain }) => domain),
     hub: Option.flatMapNullishOr(hub, ({ address }) => address),
-    project: Option.map(project, (config) => ({ directory: where.cwd, targets: Record.keys(config.targets ?? {}) })),
+    project: Option.map(project, (config) => ({
+      directory: where.cwd,
+      targets: Record.keys(config.targets ?? {}),
+      missing: missingParts(Array.map(Record.values(config.bundles), (bundle) => bundle.platform)),
+    })),
     projects: Array.map(Array.filter(projects, (directory) => directory !== where.cwd), (directory) => tilde({ file: directory, home: where.home })),
     localStack,
   } satisfies State;

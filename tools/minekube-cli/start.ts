@@ -8,6 +8,8 @@ import { accountApi } from "./account.ts";
 import { commandApi } from "./apis.ts";
 import { develop } from "./dev.ts";
 import { createProject } from "./init.ts";
+import { addPart } from "./add.ts";
+import type { Part } from "./parts.ts";
 import { logIn } from "./login.ts";
 import { Output, spaces, styles } from "./output.ts";
 import { addressOf, gather, printNext, type State, statusSteps, StepsJson } from "./next.ts";
@@ -84,7 +86,10 @@ export const projectFor = Effect.fn("projectFor")(function* (given: { readonly r
   return yield* createGame({ inside: true, api });
 });
 
-type Choice = "create" | "open" | "play" | "login" | "nothing";
+type Choice = "create" | "open" | "add-game" | "add-proxy" | "play" | "login" | "nothing";
+
+/** The menu's title for adding a part the project here lacks. */
+const addTitles: { readonly [P in Part]: string } = { game: "Add a game for Paper", proxy: "Add proxy code for your network" };
 
 /** A choice of the menu, with the command it runs, so a person learns the CLI while choosing. */
 export interface MenuChoice {
@@ -103,6 +108,11 @@ export const choices = (given: { readonly state: State; readonly create: string 
     ...Option.match(Array.head(open), {
       onNone: () => [],
       onSome: (first) => [{ title: "Open a project", value: "open" as const, command: Option.some(first === "." ? "mk dev" : `mk dev ${first}`) }],
+    }),
+    ...Option.match(state.project, {
+      onNone: () => [],
+      onSome: ({ missing }) =>
+        Array.map(missing, (part): MenuChoice => ({ title: addTitles[part], value: part === "game" ? "add-game" : "add-proxy", command: Option.some(`mk add ${part}`) })),
     }),
     { title: "Play", value: "play" as const, command: Option.orElse(state.hub, () => Option.some("mk dev")) },
     { title: "Nothing now", value: "nothing" as const, command: Option.none() },
@@ -171,6 +181,13 @@ export const menu = Effect.fn("menu")(function* (api: string) {
       yield* ran(`mk dev ${chosen}`);
       return yield* develop(expand({ text: chosen, ...where }), devDefaults);
     }
+    case "add-game":
+    case "add-proxy": {
+      const part: Part = choice === "add-game" ? "game" : "proxy";
+      yield* ran(`mk add ${part}`);
+      yield* addPart(".", part, Option.none());
+      return yield* printNext([{ command: "mk dev", does: "Build it all and play it on this machine" }]);
+    }
     case "play":
       for (const line of playLines(state)) yield* Console.log(line);
       return;
@@ -194,7 +211,7 @@ const Status = Schema.Struct({
   api: Schema.String,
   account: Schema.NullOr(Schema.String),
   networks: Schema.NullOr(Schema.Array(Schema.String)),
-  project: Schema.NullOr(Schema.Struct({ directory: Schema.String, targets: Schema.Array(Schema.String) })),
+  project: Schema.NullOr(Schema.Struct({ directory: Schema.String, targets: Schema.Array(Schema.String), missing: Schema.Array(Schema.Literals(["game", "proxy"])) })),
   projects: Schema.Array(Schema.String),
   localStack: Schema.Boolean,
   next: StepsJson,

@@ -13,6 +13,7 @@ import { relayCommand } from "./relay.ts";
 import { shareCommand } from "./share.ts";
 import { typesCommand } from "./types.ts";
 import { initCommand } from "./init.ts";
+import { addCommand } from "./add.ts";
 import { status } from "./start.ts";
 import { eulaCommand } from "./eula.ts";
 import { OutputSetting } from "./help.ts";
@@ -65,7 +66,7 @@ export const command = Command.make("mk", {
   Command.withDescription("Develop, test and ship Minecraft games and networks with Minekube."),
   Command.withGlobalFlags([OutputSetting]),
   Command.withSubcommands([
-    { group: "Develop", commands: [initCommand, devCommand, buildCommand, check, typesCommand] },
+    { group: "Develop", commands: [initCommand, addCommand, devCommand, buildCommand, check, typesCommand] },
     { group: "Ship", commands: [deployCommand, versionsCommand, deploymentsCommand, rollbackCommand, undeployCommand] },
     { group: "Networks", commands: [networkCommand, instancesCommand, hostsCommand, trustCommand, claimCommand] },
     { group: "Account", commands: [loginCommand, logoutCommand, whoamiCommand] },

@@ -9,6 +9,7 @@
     "mk": "./cli.ts"
   },
   "dependencies": {
+    "@babel/parser": "7.29.17",
     "@effect/platform-bun": "catalog:",
     "@effect/platform-node": "catalog:",
     "@effect/ui-devtools": "catalog:",
@@ -35,6 +36,7 @@
     "./status": "./status.ts"
   },
   "devDependencies": {
+    "@babel/types": "7.29.17",
     "@minekube/client": "workspace:*",
     "@minekube/paper": "workspace:*",
     "@minekube/velocity": "workspace:*",

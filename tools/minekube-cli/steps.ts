@@ -9,6 +9,15 @@ import { Output, styles } from "./output.ts";
 /** The titles of the steps at work, innermost last, while a spinner shows them. */
 const Active = Context.Reference<Option.Option<Ref.Ref<ReadonlyArray<string>>>>("@minekube/cli/steps/Active", { defaultValue: () => Option.none() });
 
+/**
+ * Whether the lines of steps go to stderr: for a command whose stdout is JSON (`--json`), so a script reads only the
+ * JSON there.
+ */
+export const StepsToStderr = Context.Reference<boolean>("@minekube/cli/steps/StepsToStderr", { defaultValue: () => false });
+
+/** Writes a step's line where steps go. */
+const say = (line: string) => Effect.flatMap(StepsToStderr, (stderr) => (stderr ? Console.error(line) : Console.log(line)));
+
 const frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 /** A duration as a person reads it: tenths below a minute, then minutes and seconds. */
@@ -24,7 +33,7 @@ export const finished = (given: { readonly detail: Option.Option<string>; readon
 /** A step that is done already, as its line. */
 export const done = Effect.fn("done")(function* (given: { readonly title: string; readonly detail?: string }) {
   const style = styles((yield* Output).color);
-  yield* Console.log(`${style.green("✓")} ${given.title}${given.detail === undefined ? "" : style.dim(` (${given.detail})`)}`);
+  yield* say(`${style.green("✓")} ${given.title}${given.detail === undefined ? "" : style.dim(` (${given.detail})`)}`);
 });
 
 /**
@@ -46,10 +55,10 @@ export const step = <A>(options: { readonly title: string; readonly detail?: (a:
         : `${style.red("✗")} ${title}`;
     const terminal = yield* Effect.serviceOption(Terminal.Terminal);
     if (!output.interactive || Option.isNone(terminal)) {
-      yield* Console.log(`${title}...`);
+      yield* say(`${title}...`);
       const exit = yield* Effect.exit(effect);
       const now = yield* Clock.currentTimeMillis;
-      yield* Console.log(line(exit, now));
+      yield* say(line(exit, now));
       return yield* exit;
     }
     const display = terminal.value.display;
