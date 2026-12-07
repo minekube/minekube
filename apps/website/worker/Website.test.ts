@@ -50,6 +50,10 @@ describe("redirects", () => {
       expect(headerRule(headers, "/*.js")).toContain("  Content-Type: application/javascript");
       expect(headerRule(headers, "/*.jpeg")).toContain("  cache-control: public, max-age=14400, must-revalidate");
       expect(headerRule(headers, "/*.md"), "Markdown routes set one exact Markdown content type").toContain("  Content-Type: text/markdown; charset=utf-8");
+      // Cloudflare serves .rss as application/octet-stream, which nosniff makes a download
+      for (const path of ["/feed.rss", "/changelog.rss"]) {
+        expect(headerRule(headers, path), `RSS content type for ${path}`).toContain("  Content-Type: application/rss+xml; charset=utf-8");
+      }
     })));
 
   it("keep published URLs the build no longer emits working", () => {

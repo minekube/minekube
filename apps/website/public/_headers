@@ -52,6 +52,12 @@
 /*.jpeg
   cache-control: public, max-age=14400, must-revalidate
 
+/feed.rss
+  Content-Type: application/rss+xml; charset=utf-8
+
+/changelog.rss
+  Content-Type: application/rss+xml; charset=utf-8
+
 /llms.txt
   Content-Type: text/plain; charset=utf-8
 
