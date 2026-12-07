@@ -4,7 +4,7 @@ A network runs **managed instances** for you: a name, a spec (platform, version,
 
 ## Prerequisite: a host
 
-Without a granted host, every `ensure` fails with `NoHost`. Locally, `mk dev` in a project with fixed `instances` does it: it starts the local API and relay unless they run, grants the local process host to the dev network, and runs it, so the instances run as server processes on this machine. To grant other limits: `mk hosts grant host --network dev --max-running 4 --max-memory-mib 8192`. Granting needs an admin of the API; at the local API `mk` is that admin. Against a real network, ask the user: at Minekube's API, Minekube grants its Cloud Games host to a network on request, in the Minekube Discord (https://minekube.com/discord).
+Without a granted host, every `ensure` fails with `NoHost`. Locally, `mk dev` in a project with fixed `instances` does it: it starts the local API and relay unless they run, grants the local process host to the dev network, and runs it, so the instances run as server processes on this machine. To grant other limits: `mk hosts grant host --network dev --max-running 4 --max-memory-mib 8192`. Granting needs an admin of the API; at the local API `mk` is that admin. At Minekube's API, every network gets Cloud Games, Minekube's host, with a free quota ([Cloud limits](https://minekube.com/cloud/limits)); an API you run yourself grants hosts with `mk hosts grant` ([hosts](https://minekube.com/cloud/hosts/)).
 
 ## A kind, in code
 
@@ -48,7 +48,7 @@ export default Paper.make(Effect.gen(function* () {
 
 | Tag | Means |
 |---|---|
-| `NoHost` | The network has no host yet: `mk hosts grant`. |
+| `NoHost` | The network has no host: on an API you run yourself, its admin grants one (`mk hosts grant`, [hosts](https://minekube.com/cloud/hosts/)). |
 | `OverQuota` | The grant is used up (running count, memory, volumes). |
 | `Occupied` | Players are on it: it does not stop or take a new spec unless `force: true`, which disconnects them. |
 | `Conflict` | Another spec under that name, a stale `ifRevision` or generation, or being deleted. |

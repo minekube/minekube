@@ -11,7 +11,7 @@ mk network create <network>  # players join it at <network>.g.minekube.net
 
 ## Where the servers run
 
-- **Minekube Cloud (Cloud Games).** The fixed `instances` of `vite.config.ts` (a project from `mk init` has `main`) run there as managed instances: `mk deploy` ensures them, a player's login wakes one, and `sleepWhenEmpty` in `src/sleep.ts` stops it again. Hosting is included up to a free quota; the [limits](https://minekube.com/cloud/limits) say what one network may run. Without a host for the network, `mk deploy` fails with `NoHost` ([managed instances](instances.md)).
+- **Minekube Cloud (Cloud Games).** The fixed `instances` of `vite.config.ts` (a project from `mk init` has `main`) run there as managed instances: `mk deploy` ensures them, a player's login wakes one, and `sleepWhenEmpty` in `src/sleep.ts` stops it again. Every network gets it with a free quota; [Cloud limits](https://minekube.com/cloud/limits) say what one network may run. On an API you run yourself there is no host until its admin grants one, and `mk deploy` fails with `NoHost` ([hosts](https://minekube.com/cloud/hosts/), [managed instances](instances.md)).
 - **Your own machine as the host.** `mk daemon --host` runs a network's managed instances as processes, once the network grants it (`mk hosts grant`). That is what `mk dev` does locally.
 - **A server you run yourself.** Any Paper or Velocity server with the Minekube plugin joins the network with an invite (`mk network invite`), then deployments reach it by its labels.
 
@@ -26,6 +26,6 @@ Test the revision you played: the revision in a server's log (`Installed <id> (<
 ## Rules
 
 - **Local first.** Deploy with `--api local` to the dev network before deploying to Minekube's API.
-- **Ask before you deploy or spend.** Deploying to a network people play on, creating a network, and asking for a host are the user's decisions. Show what you will run and wait for a yes.
+- **Ask before you deploy or spend.** Deploying to a network people play on and creating a network are the user's decisions. Show what you will run and wait for a yes.
 - **The EULA is the user's.** Paper servers need the Minecraft EULA accepted; never accept it for the user.
 - **No Mojang assets.** Neither your game nor anything you deploy ships Minecraft's jars, textures or logos.

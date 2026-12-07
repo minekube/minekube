@@ -22,6 +22,8 @@ Both run the API the same way (`api-bundle.ts`): `mk` writes workerd's config fo
 
 ```sh
 mise exec -- bun tools/minekube-cli/cli.ts server --accept-eula   # the one local Paper server, in the home's server (.dev/server here)
+bun tools/minekube-cli/cli.ts server exec op Bot                # a console command on it, over its RCON
+mise exec -- bun tools/minekube-cli/cli.ts server --slot 2       # another dev setup: every port + 200, in server-2
 bun tools/minekube-cli/cli.ts dev examples/launcher                # build, install, reinstall on save
 ```
 
