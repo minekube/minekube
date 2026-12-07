@@ -81,11 +81,21 @@ jobs:
           New-Item -ItemType Directory -Force -Path $stub | Out-Null
           Set-Content -Path (Join-Path $stub 'mk.cmd') -Encoding ascii -Value "@bun `"$env:GITHUB_WORKSPACE\tools\minekube-cli\cli.ts`" %*"
           $env:Path = "$stub;$env:Path"
-          mk completions install --shell powershell
+          # From pwsh, as a person who uses both runs it: it installs for each.
+          $said = (mk completions install --shell powershell) -join "`n"
+          Write-Output $said
           if ($LASTEXITCODE -ne 0) { throw "mk completions install failed with exit code $LASTEXITCODE" }
+          foreach ($name in 'PowerShell', 'Windows PowerShell') {
+            if ($said -notmatch "tab completion for $name in ") { throw "mk completions install said nothing of $name" }
+          }
+          # Windows PowerShell started from here gets pwsh's PSModulePath, as when a person types powershell in pwsh.
           foreach ($shell in 'pwsh', 'powershell') {
-            $offered = & $shell -NoLogo -NonInteractive -Command "(TabExpansion2 -inputScript 'mk complet' -cursorColumn 10).CompletionMatches.CompletionText"
-            if ($offered -ne 'completions') { throw "$shell completed 'mk complet' with: $offered" }
+            $errors = Join-Path $env:RUNNER_TEMP "$shell-profile-errors.txt"
+            $offered = & $shell -NoLogo -NonInteractive -Command "(TabExpansion2 -inputScript 'mk complet' -cursorColumn 10).CompletionMatches.CompletionText" 2> $errors
+            Write-Output "$shell completes 'mk complet' with: $offered"
+            $failed = Get-Content -Raw $errors
+            if ($failed) { Write-Output "$shell wrote to stderr:"; Write-Output $failed }
+            if ("$offered" -ne 'completions') { throw "$shell completed 'mk complet' with: $offered" }
           }
           mk completions uninstall --shell powershell
           if ($LASTEXITCODE -ne 0) { throw "mk completions uninstall failed with exit code $LASTEXITCODE" }

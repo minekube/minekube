@@ -4,7 +4,7 @@
  * PowerShell, which loads nothing on its own: its profile gets one line that loads the script next to it.
  */
 import { homedir } from "node:os";
-import { Array, Config, Console, Context, Effect, FileSystem, Option, Path, Schema, Stream, String } from "effect";
+import { Array, Config, Console, Context, Effect, FileSystem, Option, Path, Record, Schema, Stream, String } from "effect";
 import { Command, Completions, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { home } from "./installation.ts";
@@ -79,12 +79,26 @@ interface PowerShell {
 /** The execution policies under which PowerShell runs no profile we write: none at all, or only signed ones. */
 const blocking: ReadonlyArray<string> = ["Restricted", "AllSigned"];
 
+/**
+ * `environment` without PSModulePath, whatever its case, so a PowerShell finds its own modules. PowerShell 7 adds its
+ * module folders to it for the processes it starts, and Windows PowerShell started from it then cannot load the
+ * modules of its own that define Get-ExecutionPolicy, Join-Path and the rest outside its core.
+ */
+export const ownModules = (environment: { readonly [name: string]: string | undefined }) =>
+  Record.filter(environment, (value, name) => value !== undefined && String.toLowerCase(name) !== "psmodulepath");
+
 /** What a PowerShell answers about itself, if it runs. */
 const askPowerShell = (command: string, name: string) =>
   Effect.scoped(Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const handle = yield* spawner.spawn(
-      ChildProcess.make(command, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "$PROFILE.CurrentUserAllHosts; Get-ExecutionPolicy"], { stdin: "ignore", stderr: "ignore" }),
+      ChildProcess.make(command, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "$PROFILE.CurrentUserAllHosts; Get-ExecutionPolicy"], {
+        // oxlint-disable-next-line effecttsgo/process-env -- the environment mk runs in, as the PowerShell would get it.
+        env: ownModules(process.env),
+        extendEnv: false,
+        stdin: "ignore",
+        stderr: "ignore",
+      }),
     );
     const text = yield* Stream.mkString(Stream.decodeText(handle.stdout));
     const code = yield* handle.exitCode;
@@ -102,8 +116,11 @@ const powerShells = Effect.map(
 /** The script's name, next to the profile that loads it. */
 const scriptName = "mk-completions.ps1";
 
-/** The line a profile loads the script with, from its own folder wherever that is (OneDrive moves Documents). */
-export const profileLine = `. (Join-Path $PSScriptRoot '${scriptName}') # tab completion for mk; mk completions uninstall removes it`;
+/**
+ * The line a profile loads the script with, from its own folder wherever that is (OneDrive moves Documents). It calls
+ * no cmdlet, so it loads also where PowerShell cannot load its modules, as in Windows PowerShell started from pwsh.
+ */
+export const profileLine = `. "$PSScriptRoot/${scriptName}" # tab completion for mk; mk completions uninstall removes it`;
 
 /** A profile's text with the line that loads the script, added at its end unless it is there. */
 export const withProfileLine = (text: string) => {

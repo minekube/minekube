@@ -2,8 +2,8 @@
  * Where `mk completions install` puts the script: the shell `$SHELL` names, and zsh's folder.
  */
 import { describe, expect, test } from "bun:test";
-import { Option } from "effect";
-import { profileLine, shellFor, shellOf, withoutProfileLine, withProfileLine, zshDirectory } from "./completions.ts";
+import { Option, String } from "effect";
+import { ownModules, profileLine, shellFor, shellOf, withoutProfileLine, withProfileLine, zshDirectory } from "./completions.ts";
 
 describe("shellOf", () => {
   test("the shells mk completes in, by $SHELL's last part", () => {
@@ -26,7 +26,18 @@ describe("shellOf", () => {
   });
 });
 
+test("each PowerShell mk asks runs without the PSModulePath pwsh gives the processes it starts, whatever its case", () => {
+  expect(ownModules({ Path: "C:\\bin", PSModulePath: "C:\\pwsh\\Modules", TEMP: "C:\\t" })).toEqual({ Path: "C:\\bin", TEMP: "C:\\t" });
+  expect(ownModules({ psmodulepath: "x", PSMODULEPATH: "y", HOME: "/h" })).toEqual({ HOME: "/h" });
+});
+
 describe("the PowerShell profile line", () => {
+  test("calls no cmdlet, so it loads where PowerShell cannot load its modules", () => {
+    // A cmdlet is Verb-Noun; outside the core, Windows PowerShell started from pwsh cannot load it.
+    expect(String.match(/\b[A-Z][a-z]+-[A-Z][A-Za-z]+\b/)(profileLine)).toEqual(Option.none());
+    expect(profileLine).toStartWith('. "$PSScriptRoot/mk-completions.ps1" #');
+  });
+
   test("is added once, at the end, in the profile's line endings", () => {
     expect(withProfileLine("Import-Module posh-git\r\n")).toBe(`Import-Module posh-git\r\n${profileLine}\r\n`);
     expect(withProfileLine("Set-Alias g git")).toBe(`Set-Alias g git\n${profileLine}\n`);
