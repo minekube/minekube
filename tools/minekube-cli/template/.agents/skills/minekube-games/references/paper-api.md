@@ -5,8 +5,9 @@ Your game sees the server's public JVM through GraalJS, typed by `@minekube/pape
 ## Classes
 
 - `Java.type("org.bukkit.Material")` returns the class: static fields and methods, enum constants, and `new` for constructors. Nested classes use `$`: `Java.type("org.bukkit.Particle$DustOptions")`. The name is checked against `JavaClasses`.
+- Call `Java.type` only at module top level, as a `const` with the name as a string literal: `const Material = Java.type("org.bukkit.Material")`. That is one lookup when the bundle loads; inside a function it would be a lookup on every call, in tick and event code too. Lint enforces it (`minekube/java-type`).
 - At module level, only look classes up. When the server starts, the bundle evaluates while Paper still loads its worlds; use the server (worlds, players, Bukkit calls) in the program you pass to `Paper.make`, which runs once the server ticks.
-- Instances are typed by namespace: `org.bukkit.entity.Player`, `org.bukkit.World`. Use these in signatures.
+- Instances are typed by namespace: `org.bukkit.entity.Player`, `org.bukkit.World`. Use these in signatures: types need no `Java.type`, and `type Player = org.bukkit.entity.Player` is erased at build. Never use `Packages.…` or a package chain such as `org.bukkit.Bukkit` as a value: GraalJS resolves it on every access, and a typo gives an empty package instead of an error (`minekube/no-java-packages`).
 - `value instanceof Sign` narrows, with `Sign = Java.type("org.bukkit.block.Sign")`.
 - Getters are methods: `player.getName()`, never `player.name`. The same holds for the runtime's `PaperHost` (`host.getServer()`).
 - Compare enum constants with `===` (`event.getAction() === Action.RIGHT_CLICK_BLOCK`).

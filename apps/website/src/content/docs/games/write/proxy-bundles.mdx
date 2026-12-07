@@ -78,7 +78,7 @@ export const Lobby = Component.define({
 
 ## The proxy half
 
-`Velocity.component(logic).make({ subscriptions })` mounts the rules on the proxy, as `Paper.component` does on a Paper server; `Velocity.mount(...)` and `Velocity.make(...)` make it the bundle. Each Command is a layer that calls Velocity's API through the `VelocityServer` service: `{ proxy, plugin, host }`. Classes are typed from the Velocity API jar (`@minekube/velocity-types`), and values such as UUIDs go through `@minekube/velocity-types/schemas`.
+`Velocity.component(logic).make({ subscriptions })` mounts the rules on the proxy, as `Paper.component` does on a Paper server; `Velocity.mount(...)` and `Velocity.make(...)` make it the bundle. Each Command is a layer that calls Velocity's API through the `VelocityServer` service: `{ proxy, plugin, host }`. Classes are typed from the Velocity API jar (`@minekube/velocity-types`), and values such as UUIDs go through `@minekube/velocity-types/schemas`. As in a game, `Java.type` belongs at module top level, one lookup when the bundle loads, and lint enforces it: see [Paper from TypeScript](/games/write/paper-api#classes).
 
 ```ts title="proxy/velocity.ts"
 import { fromJava, toJava, Velocity, VelocityServer } from "@minekube/velocity";

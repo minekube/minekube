@@ -11,7 +11,8 @@ There is no wrapper in between. If something cannot be done through the server's
 ## Classes
 
 - `Java.type("org.bukkit.Material")` returns the class: static fields and methods, enum constants, and `new` for constructors. Nested classes use `$`: `Java.type("org.bukkit.Particle$DustOptions")`. The name is checked against `JavaClasses`.
-- Instances are typed by namespace: `org.bukkit.entity.Player`, `org.bukkit.World`. Use these in your signatures.
+- Call `Java.type` only at module top level, as a `const` with the name as a string literal: `const Material = Java.type("org.bukkit.Material")`. That is one lookup when the bundle loads; inside a function it would be a lookup on every call, in tick and event code too. Lint enforces it (`minekube/java-type`).
+- Instances are typed by namespace: `org.bukkit.entity.Player`, `org.bukkit.World`. Use these in your signatures: types need no `Java.type`, and are erased at build. Never use `Packages.…` or a package chain such as `org.bukkit.Bukkit` as a value: GraalJS resolves it on every access, and a typo gives an empty package instead of an error (`minekube/no-java-packages`).
 - `value instanceof Sign` narrows, with `const Sign = Java.type("org.bukkit.block.Sign")`.
 - Getters are methods: `player.getName()`, never `player.name`.
 - Compare enum constants with `===`: `event.getAction() === Action.RIGHT_CLICK_BLOCK`.
