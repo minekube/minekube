@@ -46,7 +46,7 @@ import java.util.logging.Logger
 class Minekube private constructor(internal val dataDirectory: Path) : Platform<MinestomHost>, AutoCloseable {
     internal val logger: Logger = Logger.getLogger("Minekube")
     override val bundleThread = BundleThread("Minekube Bundles")
-    internal val executor = bundleThread.executor().apply { removeOnCancelPolicy = true }
+    internal val executor = bundleThread.executor.apply { removeOnCancelPolicy = true }
     private val bundles = Bundles(this, dataDirectory.resolve("bundles"))
 
     override val bundleClassLoader: ClassLoader get() = javaClass.classLoader

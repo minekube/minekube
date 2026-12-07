@@ -11,7 +11,8 @@ import java.util.concurrent.TimeUnit
  * started or finished a task since the caller last looked, as a backlog does whose tasks each wait a moment (a short
  * `join`, a lock, a sleep). A call it has not started is skipped once it made no progress for [stalled], as when it
  * waits for the caller; the caller warns once it waited [slow], and skips a call not started yet after [limit], whatever
- * the thread does. Durations in nanoseconds.
+ * the thread does. While the task that held a call past [limit] still runs ([isOverdue]), later calls wait only
+ * [stalled]. Durations in nanoseconds.
  */
 class BundleThread(
     private val name: String,
@@ -27,8 +28,16 @@ class BundleThread(
     var steps: Long = 0
         private set
 
-    /** The executor of the bundle thread: one daemon thread named [name], which counts each task as it starts and ends. */
-    fun executor(): ScheduledThreadPoolExecutor =
+    /** [steps] when a call was skipped at [limit]; -1 while none was. */
+    @Volatile
+    private var overdueAt = -1L
+
+    /**
+     * The executor of the bundle thread, made on first use: one daemon thread named [name], which counts each task as it
+     * starts and ends. Not for [unseen], which stands for a thread the platform makes itself.
+     */
+    val executor: ScheduledThreadPoolExecutor by lazy {
+        check(this !== unseen) { "the unseen bundle thread has no executor" }
         object : ScheduledThreadPoolExecutor(1, { task -> Thread(task, name).also { it.isDaemon = true; thread = it } }) {
             override fun beforeExecute(t: Thread, r: Runnable) {
                 steps++
@@ -38,6 +47,18 @@ class BundleThread(
                 steps++
             }
         }
+    }
+
+    /**
+     * Marks the task the thread ran at [at] steps as one that held a call past [limit]; nothing once it moved on, or for
+     * [unseen], which counts no steps.
+     */
+    fun overdue(at: Long) {
+        if (this !== unseen) overdueAt = at
+    }
+
+    /** Whether the task that held a call past [limit] still runs: it finishing, or any other step, clears it. */
+    val isOverdue: Boolean get() = overdueAt == steps
 
     fun isCurrent(): Boolean = Thread.currentThread() === thread
 

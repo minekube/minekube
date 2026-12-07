@@ -158,7 +158,8 @@ abstract class Host(val id: String, private val platform: Platform<*>, private v
      * progress for [BundleThread.stalled] (a second): parked in one task, maybe waiting for the caller (`join` on a chunk
      * the call generates). The caller warns once, with where the bundle thread is, after [BundleThread.slow] (5 s), and
      * skips a call not started yet after [BundleThread.limit] (30 s), so a stuck bundle cannot hold a server thread
-     * forever. Once started, the call finishes before the caller goes on. Dropped once the bundle stopped.
+     * forever; while the task that held it so long still runs ([BundleThread.isOverdue]), later calls skip after
+     * [BundleThread.stalled] instead of waiting 30 s each. Once started, the call finishes before the caller goes on. Dropped once the bundle stopped.
      */
     protected fun await(label: String, call: () -> Unit) {
         if (platform.isBundleThread()) return invoke(label, call)
@@ -188,12 +189,18 @@ abstract class Host(val id: String, private val platform: Platform<*>, private v
                 stalledSince = null
             } else {
                 val since = stalledSince ?: now.also { stalledSince = it }
+                // About: it may have stopped up to a look (100 ms) before this one saw it.
                 if (now - since > bundle.stalled && state.compareAndSet(PENDING, SKIPPED)) {
-                    warn("$label from $caller skipped: the bundle thread made no progress for ${millis(now - since)} ms while it waited, at ${bundle.where()}")
+                    warn("$label from $caller skipped: the bundle thread made no progress for about ${millis(now - since)} ms while it waited, at ${bundle.where()}")
                     return
                 }
             }
+            if (bundle.isOverdue && now - started > bundle.stalled && state.compareAndSet(PENDING, SKIPPED)) {
+                warn("$label from $caller skipped after ${millis(now - started)} ms: the bundle thread is still in the task that held an earlier call past ${millis(bundle.limit)} ms, at ${bundle.where()}")
+                return
+            }
             if (now - started > bundle.limit && state.compareAndSet(PENDING, SKIPPED)) {
+                bundle.overdue(steps)
                 warn("$label from $caller skipped: the bundle thread did not start it in ${millis(now - started)} ms, at ${bundle.where()}")
                 return
             }

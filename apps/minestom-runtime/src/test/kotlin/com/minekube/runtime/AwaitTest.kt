@@ -20,10 +20,11 @@ import kotlin.test.assertTrue
  */
 class AwaitTest {
     private val logger = Logger.getLogger("AwaitTest")
+    // The warnings of waiting calls only: a call over 10 ms logs its time too, which no test here is about.
     private val warnings = CopyOnWriteArrayList<String>()
     private val handler = object : Handler() {
         override fun publish(record: LogRecord) {
-            warnings.add(record.message)
+            if (awaits.containsMatchIn(record.message)) warnings.add(record.message)
         }
 
         override fun flush() {}
@@ -55,7 +56,8 @@ class AwaitTest {
         val ran = AtomicInteger()
         host.awaitCall("sleeping backlog") { ran.incrementAndGet() }
         assertEquals(1, ran.get())
-        assertEquals(listOf(), warnings)
+        // A loaded machine may take over 5 s for the backlog and warn that the call waited, but never skips it.
+        assertEquals(listOf(), warnings.filter { " skipped" in it })
     }
 
     @Test
@@ -85,7 +87,7 @@ class AwaitTest {
         platform.drain()
         assertEquals(0, ran.get())
         assertEquals(1, warnings.size, "$warnings")
-        assertTrue(warnings[0].contains("stuck from ${Thread.currentThread().name} skipped: the bundle thread made no progress"), warnings[0])
+        assertTrue(warnings[0].contains("stuck from ${Thread.currentThread().name} skipped: the bundle thread made no progress for about "), warnings[0])
         assertTrue(warnings[0].contains("CountDownLatch.await"), warnings[0])
     }
 
@@ -139,6 +141,35 @@ class AwaitTest {
     }
 
     @Test
+    fun `while the task that held a call past the limit still runs, later calls skip after the stall time, and wait again once it finished`() {
+        val platform = platform(BundleThread("overdue bundles", stalled = TimeUnit.MILLISECONDS.toNanos(300), limit = TimeUnit.MILLISECONDS.toNanos(1_500)))
+        val host = TestHost(platform)
+        platform.runOnBundleThread { work(3_000) }
+        Thread.sleep(50)
+        val ran = AtomicInteger()
+        host.awaitCall("first") { ran.incrementAndGet() }
+        val started = System.nanoTime()
+        host.awaitCall("later") { ran.incrementAndGet() }
+        val waited = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+        assertTrue(waited in 250..900, "waited $waited ms")
+        platform.drain()
+        assertEquals(0, ran.get())
+        assertEquals(2, warnings.size, "$warnings")
+        assertTrue(warnings[0].contains("first from ${Thread.currentThread().name} skipped: the bundle thread did not start it"), warnings[0])
+        assertTrue(warnings[1].contains("later from ${Thread.currentThread().name} skipped after "), warnings[1])
+        assertTrue(warnings[1].contains("still in the task that held an earlier call past 1500 ms"), warnings[1])
+        host.awaitCall("after") { ran.incrementAndGet() }
+        assertEquals(1, ran.get())
+    }
+
+    @Test
+    fun `the bundle thread a platform does not make has no executor, and is never overdue`() {
+        assertTrue(runCatching { BundleThread.unseen.executor }.isFailure)
+        BundleThread.unseen.overdue(BundleThread.unseen.steps)
+        assertTrue(!BundleThread.unseen.isOverdue)
+    }
+
+    @Test
     fun `a call that started finishes before its caller goes on, however long it takes`() {
         val finished = AtomicInteger()
         host.awaitCall("long") {
@@ -168,6 +199,9 @@ class AwaitTest {
         while (System.nanoTime() < until) Thread.onSpinWait()
     }
 
+    /** What [Host.await] logs: a call from another thread that waits long, or is skipped. */
+    private val awaits = Regex("""^\[test] .+ from .+ (has waited|skipped)""")
+
     private fun platform(bundleThread: BundleThread) = TestPlatform(bundleThread).also { platforms.add(it) }
 
     private inner class TestHost(platform: TestPlatform) : Host("test", platform, logger) {
@@ -176,7 +210,7 @@ class AwaitTest {
 
     /** A platform with a bundle thread of its own, made as the Minestom runtime makes its own. */
     private class TestPlatform(override val bundleThread: BundleThread) : Platform<Host> {
-        private val executor = bundleThread.executor()
+        private val executor = bundleThread.executor
 
         override val bundleClassLoader: ClassLoader get() = javaClass.classLoader
         override fun host(id: String) = error("not used")
