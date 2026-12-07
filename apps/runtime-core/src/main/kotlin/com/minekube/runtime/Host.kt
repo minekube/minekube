@@ -152,10 +152,13 @@ abstract class Host(val id: String, private val platform: Platform<*>, private v
 
     /**
      * Calls into JS like [invoke] on the bundle thread and waits until the call ran, for a caller that goes on with what
-     * it did. It waits as long as the bundle thread works through what is ahead of it, so a backlog (chunks generated
-     * in parallel) delays the caller but loses nothing. A call the bundle thread has not started when it did nothing
-     * for a second is skipped, never half run: the bundle thread may itself wait for the caller (`join` on a chunk the
-     * call generates). Once started, the call finishes before the caller goes on. Dropped once the bundle stopped.
+     * it did. It waits while the bundle thread makes progress ([BundleThread]: it runs, or started or finished a task
+     * since the last look, every 100 ms), so a backlog (chunks generated in parallel) or one long task delays the caller
+     * but loses nothing. A call the bundle thread has not started is skipped, never half run, once the thread made no
+     * progress for [BundleThread.stalled] (a second): parked in one task, maybe waiting for the caller (`join` on a chunk
+     * the call generates). The caller warns once, with where the bundle thread is, after [BundleThread.slow] (5 s), and
+     * skips a call not started yet after [BundleThread.limit] (30 s), so a stuck bundle cannot hold a server thread
+     * forever. Once started, the call finishes before the caller goes on. Dropped once the bundle stopped.
      */
     protected fun await(label: String, call: () -> Unit) {
         if (platform.isBundleThread()) return invoke(label, call)
@@ -171,14 +174,37 @@ abstract class Host(val id: String, private val platform: Platform<*>, private v
                 }
             }
         }
+        val bundle = platform.bundleThread ?: BundleThread.unseen
+        val caller = Thread.currentThread().name
+        val started = System.nanoTime()
+        var steps = bundle.steps
+        // Since when the bundle thread made no progress; null while it makes some.
+        var stalledSince: Long? = null
+        var warned = false
         while (!done.await(100, TimeUnit.MILLISECONDS)) {
-            val idle = System.nanoTime() - platform.bundleThreadSeen > TimeUnit.SECONDS.toNanos(1)
-            if (idle && state.compareAndSet(PENDING, SKIPPED)) {
-                warn("$label from ${Thread.currentThread().name} skipped: the bundle thread did nothing for a second while it waited")
+            val now = System.nanoTime()
+            if (bundle.running || bundle.steps != steps) {
+                steps = bundle.steps
+                stalledSince = null
+            } else {
+                val since = stalledSince ?: now.also { stalledSince = it }
+                if (now - since > bundle.stalled && state.compareAndSet(PENDING, SKIPPED)) {
+                    warn("$label from $caller skipped: the bundle thread made no progress for ${millis(now - since)} ms while it waited, at ${bundle.where()}")
+                    return
+                }
+            }
+            if (now - started > bundle.limit && state.compareAndSet(PENDING, SKIPPED)) {
+                warn("$label from $caller skipped: the bundle thread did not start it in ${millis(now - started)} ms, at ${bundle.where()}")
                 return
+            }
+            if (!warned && now - started > bundle.slow) {
+                warned = true
+                warn("$label from $caller has waited ${millis(now - started)} ms for the bundle thread, at ${bundle.where()}")
             }
         }
     }
+
+    private fun millis(nanos: Long) = TimeUnit.NANOSECONDS.toMillis(nanos)
 
     internal fun awaitCall(label: String, call: () -> Unit) = await(label, call)
 

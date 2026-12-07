@@ -1,11 +1,12 @@
 package com.minekube.runtime
 
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.logging.Handler
+import java.util.logging.LogRecord
 import java.util.logging.Logger
-import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -13,26 +14,65 @@ import kotlin.test.assertTrue
 
 /**
  * How a call from another thread waits for the bundle thread on a platform that waits for calls (`Host.await`, used by
- * the Minestom runtime): through a backlog, never half run, and not forever when the bundle thread stands still.
+ * the Minestom runtime, with the runtime core's `BundleThread` as the Minestom runtime makes it): through a backlog,
+ * whether its tasks work or wait a moment each, and through one long task while the bundle thread works; never half
+ * run; not forever when the bundle thread makes no progress; and with a warning, then a skip, when a call waits long.
  */
 class AwaitTest {
-    private val platform = TestPlatform()
+    private val logger = Logger.getLogger("AwaitTest")
+    private val warnings = CopyOnWriteArrayList<String>()
+    private val handler = object : Handler() {
+        override fun publish(record: LogRecord) {
+            warnings.add(record.message)
+        }
+
+        override fun flush() {}
+        override fun close() {}
+    }.also { logger.addHandler(it) }
+    private val platforms = mutableListOf<TestPlatform>()
+    private val platform = platform(BundleThread("test bundles"))
     private val host = TestHost(platform)
 
     @AfterTest
-    fun cleanUp() = platform.close()
+    fun cleanUp() {
+        logger.removeHandler(handler)
+        platforms.forEach { it.close() }
+    }
 
     @Test
-    fun `a call waits through a backlog longer than a second and runs`() {
+    fun `a call waits through a backlog of working tasks longer than a second and runs`() {
         // Twenty tasks of 100 ms ahead of it: two seconds in which the bundle thread keeps working.
-        repeat(20) { platform.runOnBundleThread { Thread.sleep(100) } }
+        repeat(20) { platform.runOnBundleThread { work(100) } }
         val ran = AtomicInteger()
         host.awaitCall("backlog") { ran.incrementAndGet() }
         assertEquals(1, ran.get())
     }
 
     @Test
-    fun `a call the bundle thread has not started is skipped once it did nothing for a second, and never runs after`() {
+    fun `a call waits through a backlog of tasks that each sleep, longer than a second, and runs`() {
+        // Thirty tasks of 100 ms asleep: the bundle thread is seen sleeping nearly every time, but finishes tasks.
+        repeat(30) { platform.runOnBundleThread { Thread.sleep(100) } }
+        val ran = AtomicInteger()
+        host.awaitCall("sleeping backlog") { ran.incrementAndGet() }
+        assertEquals(1, ran.get())
+        assertEquals(listOf(), warnings)
+    }
+
+    @Test
+    fun `a call waits through one task that keeps the bundle thread working for two seconds, and runs`() {
+        // One task, so the bundle thread neither starts nor finishes one while the call waits: it only works.
+        platform.runOnBundleThread { work(2_000) }
+        Thread.sleep(50)
+        val ran = AtomicInteger()
+        val started = System.nanoTime()
+        host.awaitCall("long task") { ran.incrementAndGet() }
+        val waited = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+        assertEquals(1, ran.get())
+        assertTrue(waited >= 1_800, "waited $waited ms")
+    }
+
+    @Test
+    fun `a call the bundle thread has not started is skipped once it made no progress for a second, and never runs after`() {
         val release = CountDownLatch(1)
         platform.runOnBundleThread { release.await() }
         Thread.sleep(50)
@@ -44,6 +84,58 @@ class AwaitTest {
         release.countDown()
         platform.drain()
         assertEquals(0, ran.get())
+        assertEquals(1, warnings.size, "$warnings")
+        assertTrue(warnings[0].contains("stuck from ${Thread.currentThread().name} skipped: the bundle thread made no progress"), warnings[0])
+        assertTrue(warnings[0].contains("CountDownLatch.await"), warnings[0])
+    }
+
+    @Test
+    fun `a call is skipped once the bundle thread, working at first, made no progress for a second`() {
+        val release = CountDownLatch(1)
+        platform.runOnBundleThread {
+            work(1_500)
+            release.await()
+        }
+        Thread.sleep(50)
+        val ran = AtomicInteger()
+        val started = System.nanoTime()
+        host.awaitCall("parked later") { ran.incrementAndGet() }
+        val waited = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+        assertTrue(waited in 2_300..3_500, "waited $waited ms")
+        release.countDown()
+        platform.drain()
+        assertEquals(0, ran.get())
+    }
+
+    @Test
+    fun `a call that waits long warns once, with where the bundle thread is, and still runs`() {
+        val platform = platform(BundleThread("slow bundles", slow = TimeUnit.MILLISECONDS.toNanos(300)))
+        val host = TestHost(platform)
+        platform.runOnBundleThread { work(1_500) }
+        val ran = AtomicInteger()
+        host.awaitCall("slow") { ran.incrementAndGet() }
+        assertEquals(1, ran.get())
+        assertEquals(1, warnings.size, "$warnings")
+        assertTrue(warnings[0].contains("slow from ${Thread.currentThread().name} has waited"), warnings[0])
+        assertTrue(warnings[0].contains("AwaitTest.work"), warnings[0])
+    }
+
+    @Test
+    fun `a call the bundle thread has not started within the limit is skipped, however busy the thread, and never runs after`() {
+        val platform = platform(BundleThread("busy bundles", limit = TimeUnit.SECONDS.toNanos(1)))
+        val host = TestHost(platform)
+        platform.runOnBundleThread { work(3_000) }
+        Thread.sleep(50)
+        val ran = AtomicInteger()
+        val started = System.nanoTime()
+        host.awaitCall("busy") { ran.incrementAndGet() }
+        val waited = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+        assertTrue(waited in 900..2_000, "waited $waited ms")
+        platform.drain()
+        assertEquals(0, ran.get())
+        assertEquals(1, warnings.size, "$warnings")
+        assertTrue(warnings[0].contains("busy from ${Thread.currentThread().name} skipped: the bundle thread did not start it"), warnings[0])
+        assertTrue(warnings[0].contains("AwaitTest.work"), warnings[0])
     }
 
     @Test
@@ -70,32 +162,29 @@ class AwaitTest {
         assertEquals(1, ran.get())
     }
 
-    private class TestHost(platform: TestPlatform) : Host("test", platform, Logger.getLogger("AwaitTest")) {
+    /** Keeps the calling thread working, never parked, for [millis]: as JS does on the bundle thread. */
+    private fun work(millis: Long) {
+        val until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis)
+        while (System.nanoTime() < until) Thread.onSpinWait()
+    }
+
+    private fun platform(bundleThread: BundleThread) = TestPlatform(bundleThread).also { platforms.add(it) }
+
+    private inner class TestHost(platform: TestPlatform) : Host("test", platform, logger) {
         override val gameTime: Long? get() = null
     }
 
-    /** A bundle thread of its own, which marks when it starts and finishes a task as the Minestom runtime does. */
-    private class TestPlatform : Platform<TestHost> {
-        private lateinit var thread: Thread
-        private val executor = Executors.newSingleThreadExecutor { task -> thread(start = false, isDaemon = true) { task.run() }.also { thread = it } }
-
-        @Volatile
-        override var bundleThreadSeen: Long = System.nanoTime()
+    /** A platform with a bundle thread of its own, made as the Minestom runtime makes its own. */
+    private class TestPlatform(override val bundleThread: BundleThread) : Platform<Host> {
+        private val executor = bundleThread.executor()
 
         override val bundleClassLoader: ClassLoader get() = javaClass.classLoader
         override fun host(id: String) = error("not used")
         override fun log(message: String, failure: Boolean) {}
-        override fun isBundleThread() = ::thread.isInitialized && Thread.currentThread() === thread
+        override fun isBundleThread() = bundleThread.isCurrent()
         override fun waitsFor(type: Class<*>) = true
 
-        override fun runOnBundleThread(task: () -> Unit) = executor.execute {
-            bundleThreadSeen = System.nanoTime()
-            try {
-                task()
-            } finally {
-                bundleThreadSeen = System.nanoTime()
-            }
-        }
+        override fun runOnBundleThread(task: () -> Unit) = executor.execute { task() }
 
         /** Waits until every task queued so far ran. */
         fun drain() {

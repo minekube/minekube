@@ -49,7 +49,7 @@ What the renderer does per commit (`minestom.ts`, `writeChunk` and `sendChunk`),
   generator makes, which it runs first and reads back as the base a removed shape restores. The surface remembers which
   composed section it generated each section from; a chunk generated before a commit and loaded after it gets the
   difference on `InstanceChunkLoadEvent`, and a chunk made without the surface's generator (the runtime skips a call
-  the bundle thread never started within a second of doing nothing) gets all of its sections there. It loads the
+  the bundle thread did not start before it made no progress for a second, or within 30 s) gets all of its sections there. It loads the
   chunks the world reaches plus a ring of one around them (a client draws a chunk only when its eight neighbors are
   loaded), asking again for one that fails, unless the game loads its own (`load: false`, as the hub does).
 - Making a chunk never waits for the bundle thread: `lightingChunks` is `LightingChunk`'s Java constructor as the

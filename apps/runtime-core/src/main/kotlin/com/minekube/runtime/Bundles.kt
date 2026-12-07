@@ -45,10 +45,11 @@ interface Platform<H : Host> {
     fun waitsFor(type: Class<*>): Boolean = false
 
     /**
-     * When the bundle thread last started or finished a task, as `System.nanoTime()`: a caller waiting for it
-     * ([Host.await]) gives up only once that is a second ago. Only a platform that waits for calls ([waitsFor]) keeps it.
+     * The bundle thread as a caller waiting for it sees it ([Host.await]), on a platform that makes that thread and
+     * waits for calls ([waitsFor]). Null elsewhere: a waiting caller then only warns after a while and gives up on a
+     * call not started yet ([BundleThread.unseen]).
      */
-    val bundleThreadSeen: Long get() = System.nanoTime()
+    val bundleThread: BundleThread? get() = null
 }
 
 /**

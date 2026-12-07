@@ -1,6 +1,7 @@
 package com.minekube.minestom
 
 import com.minekube.minestom.connector.MinestomConnector
+import com.minekube.runtime.BundleThread
 import com.minekube.runtime.Bundles
 import com.minekube.runtime.Development
 import com.minekube.runtime.InGame
@@ -20,7 +21,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Properties
 import java.util.concurrent.RejectedExecutionException
-import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.logging.Logger
 
@@ -41,13 +41,8 @@ import java.util.logging.Logger
  */
 class Minekube private constructor(internal val dataDirectory: Path) : Platform<MinestomHost>, AutoCloseable {
     internal val logger: Logger = Logger.getLogger("Minekube")
-    private lateinit var thread: Thread
-    internal val executor = ScheduledThreadPoolExecutor(1) { task ->
-        Thread(task, "Minekube Bundles").also {
-            it.isDaemon = true
-            thread = it
-        }
-    }.apply { removeOnCancelPolicy = true }
+    override val bundleThread = BundleThread("Minekube Bundles")
+    internal val executor = bundleThread.executor().apply { removeOnCancelPolicy = true }
     private val bundles = Bundles(this, dataDirectory.resolve("bundles"))
 
     override val bundleClassLoader: ClassLoader get() = javaClass.classLoader
@@ -56,7 +51,7 @@ class Minekube private constructor(internal val dataDirectory: Path) : Platform<
         writeTypes()
         MinecraftServer.getGlobalEventHandler().addChild(unplaced())
         development()
-        executor.scheduleWithFixedDelay(seen {
+        executor.scheduleWithFixedDelay({
             try {
                 bundles.sync()
             } catch (failure: Exception) {
@@ -117,25 +112,11 @@ class Minekube private constructor(internal val dataDirectory: Path) : Platform<
         }
     }
 
-    override fun isBundleThread(): Boolean = ::thread.isInitialized && Thread.currentThread() === thread
-
-    @Volatile
-    override var bundleThreadSeen: Long = System.nanoTime()
-        private set
-
-    /** [task], marking when the bundle thread starts and finishes it, for callers that wait for it ([bundleThreadSeen]). */
-    private fun seen(task: () -> Unit) = Runnable {
-        bundleThreadSeen = System.nanoTime()
-        try {
-            task()
-        } finally {
-            bundleThreadSeen = System.nanoTime()
-        }
-    }
+    override fun isBundleThread(): Boolean = bundleThread.isCurrent()
 
     override fun runOnBundleThread(task: () -> Unit) {
         try {
-            executor.execute(seen(task))
+            executor.execute { task() }
         } catch (_: RejectedExecutionException) {
             // Shut down: the bundles are gone.
         }
