@@ -18,6 +18,7 @@ Connect runs our open source Gate proxy as an edge network for Minecraft. It is 
 | --- | --- | --- |
 | Minekube Connect | Live now | You run the Connector, we run the edge network behind it. |
 | [Minekube Games](/games/) | Available | Build Minecraft games and networks in TypeScript, changed live while you play. |
+| [Minekube Cloud](/cloud/) | Available; Cloud Games in preview | Run servers on Akua, on your machines or ours, and on Cloud Games, which wakes them when players join. |
 | Minekube Analytics | Planned | Learn who your players are and what they want to play next. |
 | Minekube Developer Platform | Planned | Server search, reviews and votes, a marketplace and ads. |
 
@@ -68,9 +69,7 @@ to capture the spirit of your games and advertise your server to new players.
 
 ### Cloud
 
-The Minekube Cloud will be a hosting platform that allows players and creators to create and manage
-servers on-demand and pay only for the time they use it. Players are able to control their servers
-and resources in-game from the Connect Hub and Dashboard.
+[Minekube Cloud](/cloud/) runs servers on the Akua platform, on your machines or ours, and on [Cloud Games](/cloud/hosts/cloud-games), which starts servers when players join and lets them sleep when nobody plays. Every network gets Cloud Games with a free quota; paid tiers are planned. Controlling your servers in game from the hub and a new dashboard is planned.
 
 ## <a id="reminders"></a>Other ideas
 
