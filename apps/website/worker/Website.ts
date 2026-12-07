@@ -166,6 +166,19 @@ const markdownResponse = (response: Response, url: URL) => {
   return new Response(normalized.body, { status: normalized.status, statusText: normalized.statusText, headers });
 };
 
+/**
+ * The CLI's installers (src/pages/install.ts, install.ps1.ts), files without a type Cloudflare knows: plain text, so
+ * `curl … | bash` and `irm … | iex` read them and a browser shows them rather than downloading them.
+ */
+export const installerPaths: ReadonlySet<string> = new Set(["/install", "/install.ps1"]);
+
+const plainTextResponse = (response: Response) => {
+  const normalized = normalizePagesResponse(response);
+  const headers = new Headers(normalized.headers);
+  headers.set("content-type", "text/plain; charset=utf-8");
+  return new Response(normalized.body, { status: normalized.status, statusText: normalized.statusText, headers });
+};
+
 /** An origin did not answer. */
 export class OriginError extends Schema.TaggedError<OriginError, { readonly brand: unique symbol }>()("OriginError", {
   origin: Schema.Literals(["assets", "watch"]),
@@ -239,5 +252,6 @@ export const respond = Effect.fn("Website.respond")(function* (request: Request)
     if (Option.isSome(origins.legacy)) return redirectResponse(request, { status: 302, destination: `${origins.legacy.value}${collapseSlashes(url.pathname)}` }, url.search);
     return yield* notFoundResponse(request);
   }
+  if (installerPaths.has(url.pathname)) return plainTextResponse(response);
   return String.endsWith(".md")(url.pathname) ? markdownResponse(response, url) : normalizePagesResponse(response);
 });

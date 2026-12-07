@@ -1,6 +1,7 @@
 import { BunServices } from "@effect/platform-bun";
 import { describe, expect, it } from "bun:test";
 import { Array, Effect, FileSystem, Option, Path, String } from "effect";
+import { renderInstaller } from "../src/installers.ts";
 import * as Website from "./Website.ts";
 
 // The site's contract with every link people still use: redirects, the old host, canonical .html URLs, content types
@@ -398,6 +399,33 @@ describe("files", () => {
       }
       const markdown = yield* respond(new Request(`${origin}/connect/bedrock.md`), assets);
       expect(markdown.headers.get("link")).toBe(`<${origin}/connect/bedrock>; rel="canonical"`);
+    })));
+});
+
+describe("the CLI's installers", () => {
+  it("serve /install and /install.ps1 as plain text, filled in with the releases they install from", () =>
+    run(Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const sources = {
+        "/install": yield* fs.readFileString(`${root}/../../tools/minekube-cli/install.sh`),
+        "/install.ps1": yield* fs.readFileString(`${root}/../../tools/minekube-cli/install.ps1`),
+      };
+      const release = { releases: "https://github.com/example/fork/releases", version: "latest" };
+      // Cloudflare has no type for either file: an extensionless one, and .ps1.
+      const assets = (request: Request) => Effect.sync(() => {
+        const { pathname } = new URL(request.url);
+        return pathname === "/install" || pathname === "/install.ps1"
+          ? new Response(renderInstaller({ source: sources[pathname], ...release }), { headers: { "content-type": "application/octet-stream" } })
+          : new Response(null, { status: 404 });
+      });
+      for (const path of ["/install", "/install.ps1"] as const) {
+        const response = yield* respond(new Request(`${origin}${path}`), assets);
+        expect(response.status).toBe(200);
+        expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+        const body = yield* text(response);
+        expect(body).toContain("https://github.com/example/fork/releases");
+        expect(body).not.toContain("__MINEKUBE_");
+      }
     })));
 });
 
