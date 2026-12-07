@@ -1,7 +1,7 @@
 /**
- * What a `mk dev` session tells, as typed events: one `Stream` of them, which `mk dev` prints as lines with their
- * source (`lines.ts`; with a key bar for a person, without for a pipe or a coding agent), or shows in the full-screen
- * view of `--tui` (`dev-tui/`). The core's reports (`DevReport`, built and installed bundles) are among them,
+ * What a `mk dev` session tells, as typed events: one `Stream` of them, which `mk dev` shows in its full-screen view
+ * for a person (`dev-tui/`), or prints as lines with their source for a pipe, a coding agent or `--plain`
+ * (`lines.ts`). The core's reports (`DevReport`, built and installed bundles) are among them,
  * as are the logs of the servers and instances, the API, the relay and the process host, and whatever else prints.
  */
 import * as DevReport from "@minekube/vite/DevReport";

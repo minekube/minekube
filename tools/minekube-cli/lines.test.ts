@@ -1,13 +1,13 @@
 /**
- * `mk dev` as lines: each event with its source in front, which sources each `l` filter shows, the bar of keys that
- * never wraps, and the server log lines the session turns into lines and swaps.
+ * `mk dev` as plain lines: each event with its source in front, which sources each `--logs` filter shows, and the server
+ * log lines the session turns into lines and swaps.
  */
 import { describe, expect, test } from "bun:test";
 import { Array, Effect, Fiber, Option, Stream } from "effect";
 import type { DevEvent } from "./dev-events.ts";
 import { clientLine, shows, stderrLevel } from "./dev-events.ts";
 import { clientRun, serverLine, swapLine } from "./dev.ts";
-import { barOf, lineOf, screenOf } from "./lines.ts";
+import { lineOf } from "./lines.ts";
 
 const log = (source: string, level: "info" | "warn" | "error", text: string): DevEvent => ({ _tag: "Log", source, level, text });
 
@@ -50,21 +50,6 @@ describe("the lines", () => {
     expect(shows("build")(log("main", "info", "Done"))).toBe(false);
   });
 
-  test("keep the bar on one row at every width, its keys first", () => {
-    const status = { joins: Option.some("localhost:25865"), instances: new Map([["main", { phase: "Ready", players: 2 }]]), serverUp: false };
-    for (const columns of [20, 40, 60, 80, 120, 200]) {
-      const bar = barOf({ status, filter: "default", columns, color: false, stopping: false, editor: "Cursor" });
-      expect(Bun.stringWidth(bar)).toBeLessThan(columns);
-    }
-    const wide = barOf({ status, filter: "default", columns: 200, color: false, stopping: false, editor: "Cursor" });
-    expect(wide).toContain("main ready 2p");
-    expect(wide).toContain("[e] Cursor");
-    expect(wide).toContain("[/] console");
-    const narrow = barOf({ status, filter: "default", columns: 80, color: false, stopping: false, editor: "Cursor" });
-    expect(narrow).toContain("main ready 2p");
-    expect(narrow).toContain("[x] quit");
-    expect(narrow).not.toContain("[y] copy");
-  });
 });
 
 describe("a client's lines", () => {
@@ -122,31 +107,6 @@ describe("a client's lines", () => {
       expect(daemon.pollUnsafe()).toBeUndefined();
       yield* Fiber.interrupt(daemon);
     }))));
-});
-
-describe("the screen for docs", () => {
-  const session: ReadonlyArray<DevEvent> = [
-    { _tag: "Session", project: "my-game", root: "~/Minekube/my-game", bundles: [{ name: "my-game", platform: "paper" }], joins: "localhost:25565", instances: ["main"], servers: [] },
-    log("build", "info", "my-game (paper): installed 912 KB in 104 ms"),
-    log("api", "info", "GET /v1/instances 200"),
-    { _tag: "InstanceStatus", name: "main", phase: "Ready", desired: "Running", players: 1, maxPlayers: 20, bundles: [] },
-    log("main", "warn", "Can't keep up! Is the server overloaded?"),
-    { _tag: "Swapped", server: "main", bundle: "my-game", revision: "6700665a", first: false, millis: 109, players: 1 },
-  ];
-
-  test("is the lines the filter shows and the bar, the same each time, colored only with color", () => {
-    const screen = screenOf({ events: session, columns: 84, color: false, editor: "Zed" });
-    expect(screen).toBe(Array.join([
-      "build   │ my-game (paper): installed 912 KB in 104 ms",
-      "main    │ Ready, 1/20 players",
-      "main    │ Can't keep up! Is the server overloaded?",
-      "main    │ swapped in my-game 6700665a in 109 ms, 1 player stayed",
-      // 84 columns are too few for the join address beside the keys: the instances' state stays.
-      " main ready 1p  │  [c] client  [l] logs: default  [e] Zed  [/] console  [x] quit",
-    ], "\n"));
-    expect(screenOf({ events: session, columns: 84, color: false, editor: "Zed" })).toBe(screen);
-    expect(Bun.stripANSI(screenOf({ events: session, columns: 84, color: true, editor: "Zed" }))).toBe(screen);
-  });
 });
 
 describe("a line on stderr", () => {

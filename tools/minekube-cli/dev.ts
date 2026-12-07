@@ -17,9 +17,8 @@ import { deployPlan, followRollout, rollbackProject, rolloutOf, versionsPlan } f
 import { DeployProgress } from "./deploy-progress.ts";
 import * as DevTui from "./dev-tui/load.ts";
 import * as Editor from "./editor.ts";
-import * as Lines from "./lines.ts";
 import { rcon } from "./rcon.ts";
-import { printEach } from "./lines.ts";
+import { lineOf, printEach } from "./lines.ts";
 import { devHost, InstanceRcon, rconFile, visibly } from "./host.ts";
 import { exitNow, hangupStops, killOwned, launch, notePid, stopLeftover } from "./processes.ts";
 import { developmentOf, projectMotd } from "./development.ts";
@@ -910,8 +909,8 @@ const reload = (current: Option.Option<Session>, servers: { readonly server: str
   })).pipe(Stream.catch((error) => Stream.make(log("dev", "error", `Reloading: ${error.message}`))));
 
 /**
- * What the keys start, in the lines and in the full-screen view. `session` is mk dev's own scope: what a key starts to
- * last as long as mk dev (the daemon) runs in it, not in the key's.
+ * What the keys of the full-screen view start, but `d` and `v`, which have dialogs of their own. `session` is mk dev's
+ * own scope: what a key starts to last as long as mk dev (the daemon) runs in it, not in the key's.
  */
 const keyActions = (
   root: string,
@@ -951,8 +950,6 @@ const keyActions = (
     starting: "Reloading: the newest build starts fresh on the dev servers, and the instances restart",
     run: (current) => reload(current, servers),
   },
-  { key: "d", starting: "Deploying the project to its target (mk deploy)", run: () => mkLines("deploy", ["deploy"], root) },
-  { key: "v", starting: "Listing the versions of the project's target (mk versions list)", run: () => mkLines("deploy", ["versions", "list"], root) },
   { key: "o", starting: `Opening ${docsUrl}`, run: () => browse(Effect.succeed(docsUrl), "docs") },
   {
     key: "t",
@@ -1043,15 +1040,6 @@ export const consoleSend = ({ servers, current }: { readonly servers: { readonly
     return unformatted(answer);
   }).pipe(Effect.mapError((error) => (typeof error === "string" ? error : `${target}: ${error.message}`)));
 
-/** Puts `text` on the system clipboard with its own tool, where the terminal may not take OSC 52 (Terminal.app). */
-const systemCopy = (text: string) =>
-  Effect.gen(function* () {
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const tool = process.platform === "darwin" ? Option.some("pbcopy") : process.platform === "win32" ? Option.some("clip") : Option.none<string>();
-    if (Option.isNone(tool)) return;
-    yield* spawner.exitCode(ChildProcess.make(tool.value, [], { stdin: Stream.make(new TextEncoder().encode(text)), stdout: "ignore", stderr: "ignore" }));
-  }).pipe(Effect.scoped, Effect.ignore);
-
 /** Where `mk dev` installs each platform's bundles: the flags' folders, else the dev servers of this slot. */
 export interface DevTargets {
   readonly server: Option.Option<string>;
@@ -1059,10 +1047,9 @@ export interface DevTargets {
   readonly proxy: Option.Option<string>;
 }
 
-/** How `mk dev` shows its session: which lines, and whether in the full-screen view or plain. */
+/** How `mk dev` shows its session: which lines, and whether plain where a person would get the full-screen view. */
 interface Showing {
   readonly logs: Filter;
-  readonly tui: boolean;
   readonly plain: boolean;
 }
 
@@ -1080,7 +1067,6 @@ export const develop = Effect.fn("develop")(function* (
     replaceInstances: options.replaceInstances,
     eula: options.eula,
     logs: options.logs ?? "default",
-    tui: options.tui ?? false,
     plain: options.plain ?? false,
   }, project));
 }, Effect.scoped);
@@ -1095,12 +1081,9 @@ export const devCommand = Command.make("dev", {
     "Accept the Minecraft EULA (https://aka.ms/MinecraftEULA) for the Paper servers mk dev starts, and remember it on this machine, as mk eula accept does. A person at a terminal is asked instead.",
   )),
   logs: Flag.Literals("logs", filters).pipe(Flag.withDefault("default" as Filter), Flag.withDescription(
-    "Which lines show: default (all but the API's, the relay's and the process host's routine lines), all, server (the instances and the dev server) or build. The l key cycles them.",
+    "Which plain lines show (--plain, a pipe, a coding agent): default (all but the API's, the relay's and the process host's routine lines), all, server (the instances and the dev server) or build. The full-screen view has a tab for each source instead.",
   )),
-  tui: Flag.Boolean("tui").pipe(Flag.withDefault(false), Flag.withDescription(
-    "Show the full-screen view instead of the lines: each part's state, what to do next, and the log by source. It needs a terminal.",
-  )),
-  plain: Flag.Boolean("plain").pipe(Flag.withDefault(false), Flag.withDescription("Print the lines only, without the bar of keys, as for a pipe or a coding agent: in color only with FORCE_COLOR.")),
+  plain: Flag.Boolean("plain").pipe(Flag.withDefault(false), Flag.withDescription("Print the session as plain lines, as for a pipe or a coding agent, in place of the full-screen view: in color only with FORCE_COLOR.")),
   slot: slotFlag,
   init: Flag.Boolean("init").pipe(Flag.withDefault(false), Flag.withDescription(
     "Without a project in the folder, create a game there first, as mk init does, without asking: the folder must be new or empty.",
@@ -1121,9 +1104,11 @@ export const devCommand = Command.make("dev", {
       "First it generates the project's platform types, as mk types does, and ensures its fixed instances (instances), as mk deploy does: " +
       "in the network dev.join names, else in the local dev network. There the local API and relay start unless they run, the process host runs the instances " +
       "as processes on this machine, a player's login wakes them, and each build that changed is deployed to them, as mk deploy does.\n\n" +
-      "It prints what each part says as lines with its name in front: build, dev, server (the dev server's log), each instance's log by its name, api, relay and host; " +
-      "a swap as one line. A person at a terminal gets a bar of keys below them: c a client, r reload, d deploy, l which lines, e the editor, / a server console, " +
-      "t the devtools, o the docs, y copy the join address, x quit; --tui shows the full-screen view instead. Ctrl-C stops what it started, each part saying when it has; a second Ctrl-C forces it, a third ends mk at once.\n\n" +
+      "A person at a terminal gets a full-screen view: each part's state, what to do next, and the log with a tab for each source; its keys: c a client, r reload, " +
+      "d deploy (it asks first, then follows the rollout), v the versions and a rollback, / a server console, ←→ the log's tabs, f find, ! only errors, e the editor, " +
+      "t the devtools, o the docs, y copy the join address, ? every key, x quit. A coding agent, a pipe and --plain get what each part says as lines with its name in front: " +
+      "build, dev, server (the dev server's log), each instance's log by its name, api, relay and host; a swap as one line. " +
+      "Ctrl-C stops what it started, each part saying when it has; a second Ctrl-C forces it, a third ends mk at once.\n\n" +
       "When it stops, it names the newest recording someone played in. " + slotOrPortHint + "\n\n" +
       "Without a project in the folder, mk asks a person for a name and a folder and creates a game there, as mk init does; --init creates it in the folder named, new or empty, without asking.",
   ),
@@ -1131,11 +1116,11 @@ export const devCommand = Command.make("dev", {
     { command: "mk dev", description: "Develop the project here, with the dev server; without a project, create one" },
     { command: "mk dev ../my-game", description: "Develop another project" },
     { command: "mk dev --init my-game", description: "Create the game my-game, then develop it" },
-    { command: "mk dev --logs server", description: "Show only the servers' logs (l cycles the filters)" },
+    { command: "mk dev --plain --logs server", description: "Print only the servers' logs, as plain lines" },
   ]),
 );
 
-/** `mk dev` in its slot: the EULA asked first, then the session, as lines with keys, as the dashboard, or plain. */
+/** `mk dev` in its slot: the EULA asked first, then the session, in the full-screen view or as plain lines. */
 const devSession = (options: Omit<DevOptions, "paper" | "named"> & Showing, project: Config) =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
@@ -1157,15 +1142,12 @@ const devSession = (options: Omit<DevOptions, "paper" | "named"> & Showing, proj
     yield* hangupStops;
     const shown = yield* presentation(options);
     const control = yield* makeControl;
-    const events = session({ ...options, eula, paper, named: shown.keys }, control);
+    const events = session({ ...options, eula, paper, named: shown.view === "tui" }, control);
     const stopping: Stopping<ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path> = {
       request: Deferred.succeed(control.stop, undefined).pipe(Effect.asVoid),
       force: killOwned,
     };
-    if (!shown.keys) {
-      if (options.tui) yield* Console.error(`mk dev: ${shown.because}`);
-      return yield* printUntilStopped(events, options.logs, stopping);
-    }
+    if (shown.view === "plain") return yield* printUntilStopped(events, options.logs, stopping);
     // Color as mk prints it: NO_COLOR, TERM=dumb and FORCE_COLOR count.
     const { color } = yield* Output;
     const scope = yield* Scope.Scope;
@@ -1178,10 +1160,9 @@ const devSession = (options: Omit<DevOptions, "paper" | "named"> & Showing, proj
     }));
     const send = consoleSend({ servers, current: () => latest });
     const open = (editor: Editor.Editor) => Editor.open({ editor, folder: root });
-    const lines = Lines.run(watched, { color, filter: options.logs, actions, copied: systemCopy, editor: { found, open, remember: Editor.remember }, send, stopping });
-    if (!options.tui) return yield* lines;
-    // Where OpenTUI cannot load or take the terminal, the lines show the session, saying why once.
-    const inLines = (unavailable: DevTui.TuiUnavailable) => Effect.andThen(Console.error(`mk dev: ${unavailable.reason}; showing lines`), lines);
+    // Where OpenTUI cannot load or take the terminal, the plain lines show the session, saying why once.
+    const inLines = (unavailable: DevTui.TuiUnavailable) =>
+      Effect.andThen(Console.error(`mk dev: ${unavailable.reason}; showing lines`), printUntilStopped(watched, options.logs, stopping));
     const tui = yield* Effect.result(DevTui.load);
     if (tui._tag === "Failure") return yield* inLines(tui.failure);
     const entry = Array.head(Record.values(project.bundles)).pipe(Option.map((bundle) => bundle.entry));
@@ -1202,7 +1183,7 @@ const devSession = (options: Omit<DevOptions, "paper" | "named"> & Showing, proj
     }).pipe(Effect.catchTag("TuiUnavailable", (unavailable) => Effect.as(inLines(unavailable), [])));
     // What stopping told, kept on the screen the view gives back.
     return yield* Effect.forEach(told, (event) =>
-      Option.match(Lines.lineOf({ event, color }), { onNone: () => Effect.void, onSome: (line) => Console.log(line) }), { concurrency: 1, discard: true });
+      Option.match(lineOf({ event, color }), { onNone: () => Effect.void, onSome: (line) => Console.log(line) }), { concurrency: 1, discard: true });
   });
 
 

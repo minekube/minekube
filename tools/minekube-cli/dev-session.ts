@@ -1,7 +1,6 @@
 /**
- * What a view of a `mk dev` session drives, whichever view it is (the lines with keys, the full-screen view): the
- * actions its keys start, how it asks the session to stop, and the table of keys that its footer, its command palette
- * and `mk dev --help` read. The session itself is a `Stream` of `DevEvent`s (`dev-events.ts`); a view only reads it.
+ * What the full-screen view of a `mk dev` session drives: the actions its keys start, how it asks the session to stop,
+ * and the table of keys that its footer and its command palette read. The session itself is a `Stream` of `DevEvent`s (`dev-events.ts`); a view only reads it.
  */
 import type { Effect, Option, Stream } from "effect";
 import type { DevEvent, Session } from "./dev-events.ts";

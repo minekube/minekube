@@ -64,55 +64,83 @@ Use one dev server for all your games. Each project installs under its own id, a
 
 ## Read and control mk dev
 
-`mk dev` prints one line for everything that happens, with its source in front, and keeps a bar of keys below the newest line:
+At a terminal, `mk dev` takes the whole window: the state of each part on the left, what to do next at the top right, and the log below it, with a tab for each source. The keys are at the bottom.
 
 ```text
-build   │ my-game (paper): installed 912 KB in 104 ms
-server  │ Done (5.3s)! For help, type "help"
-server  │ started my-game 6700665a in 7479 ms
-main    │ Ready, 1/20 players
-main    │ swapped in my-game 6700665a in 109 ms, 1 player stayed
- localhost:25565 · main ready 1p  │  [c] client  [r] reload  [d] deploy  [l] logs: default  [e] Cursor  [/] console  [t] devtools  [o] docs  [y] copy  [x] quit
+ mk dev  tui-game · dev                                                         1 player   12:01:00
+ Join  dev.localhost:26065                                                      y copy   c a client
+╭─ Status ─────────────────────────────╮╭─ Next ───────────────────────────────────────────────────╮
+│ Build                                ││ ✓ Swapped game 9c8b7a65 into main in 540 ms, 1 player    │
+│ ● game      9c8b7a65  891 KB         ││   stayed.                                                │
+│             paper, built 12:00:28    ││ → Press d to put it online (mk deploy).                  │
+│ Servers                              ││ → Keep editing src/game.ts; every save swaps in.         │
+│ ● main      ready       1/20         │╰──────────────────────────────────────────────────────────╯
+│             runs 9c8b7a65 ✓          │╭─ Log ────────────────────────────────────────────────────╮
+│ Services                             ││  All  Build  main  dev  relay  client                 ←→ │
+│ ● api       api.tui-game.localhost   ││ 12:00:22 main      [game] tick 10: 1 player, 3 entities  │
+│ ● relay     dev.localhost:26065      ││ 12:00:23 main      [game] tick 11: 1 player, 3 entities  │
+│ ● devtools  t opens it               ││ 12:00:24 main      [game] tick 12: 1 player, 3 entities  │
+│ Client                               ││ 12:00:25 main      [game] tick 13: 1 player, 3 entities  │
+│ ● Dev       runs, joins on its own   ││ 12:00:26 main    ! Can't keep up! Is the server          │
+│             its log is under ←→      ││                    overloaded? Running 2032ms or 40      │
+│                                      ││                    ticks behind                          │
+│                                      ││ 12:00:28 build     game (paper): installed 891 KB in     │
+│                                      ││                    410 ms (main)                         │
+│                                      ││ 12:00:29 main      swapped in game 9c8b7a65 in 540 ms,   │
+│                                      ││                    1 player stayed                       │
+│                                      ││ 12:00:30 main      Ready, 1/20 players, running 9c8b7a65 │
+│                                      ││ 12:00:31 main      A very long line of the game that     │
+│                                      ││                    goes on and on, far past the width    │
+│                                      ││                    of any pane, so it wraps under        │
+│                                      ││                    itself and keeps its time and source  │
+│                                      ││                    on the first row only                 │
+│                                      ││                                                following │
+╰──────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
+ c client  r reload  d deploy  / console  ←→ log  f find  t devtools  e editor  ? keys  x quit
+
 ```
 
-| Source | Its lines |
-| --- | --- |
-| `build` | The builds and installs of your bundles |
-| `server` | The dev server's log, and each swap there |
-| An instance's name, such as `main` | That fixed instance's server log, and each swap there |
-| `api`, `relay`, `host` | The local Minekube API, the relay and the process host |
-| `dev` | `mk dev` itself |
+- **Status**: each bundle with its revision, size and when it was built; each server and instance with its state, players and the revision it runs (`✓` the newest build, `↻` another one); the local API, the relay and the devtools; and a client, if one runs.
+- **Next**: what to do now, the most pressing first: why a bundle did not build, an instance that failed, where to join, a swap and how long it took. While a deploy or a rollback runs, its steps show here instead.
+- **Log**: everything the parts say, newest at the bottom, with its time and source. `All` shows every source but the routine lines of the API, the relay, the host and the client; each other tab shows one source in full: `Build`, each instance by its name, `server` for the dev server, `dev` for `mk dev` itself, `api`, `relay`, `host`, `client` and `deploy`. A tab with errors counts them. Errors are marked `✗` and warnings `!`.
 
-Errors are red and warnings yellow. A swap is one line: the revision, how long it took from the save, and how many players stayed on. The lines stay in your terminal's scrollback, to search and copy. The bar drops the keys you need least when the terminal is narrow.
+On a narrower terminal the parts of Status go into one row above Next; on a small one only that row and the log show.
 
 | Key | What it does |
 | --- | --- |
-| `c` | Starts a client that joins, as `mk client` does. Its lines show its warnings and errors, chat, joins and leaves, and what the runtime says; `all` shows the rest. Once you close it, `c` starts another |
+| `c` | Starts a client that joins, as `mk client` does. Its log is under the `client` tab. Once you close it, `c` starts another |
 | `r` | Installs the bundles again, and restarts the fixed instances |
-| `d` | Deploys, as `mk deploy` does |
-| `l` | Switches which lines show: `default` hides the routine lines of the API, the relay, the host and the client, `all` shows everything, `server` only the servers' logs, `build` only builds and deploys. `--logs` picks the first one |
-| `e` | Opens the project in your editor |
+| `d` | Deploys, as `mk deploy` does. It asks first, naming the target, the API, the commit and the bundles, and each bundle the deploy takes off the target's servers. Next then follows it: built, deployed, each server as it swaps the version in, and where players join |
+| `v` | Lists the target's versions, newest first, the one it runs marked. Enter rolls back to the one you choose, as `mk rollback` does, and Next follows that rollout |
 | `/` | Opens the server console |
+| `←` `→`, Tab | Show the log of another source; a click on a tab does too |
+| `↑` `↓`, Page Up, Page Down | Scroll the log; the mouse wheel does too. End follows the newest lines again |
+| `f` | Finds in the log: only the lines with what you type show, and Enter keeps them while you go on. Esc shows every line again |
+| `!` | Shows only errors and warnings, or every line again |
+| `e` | Opens the project in your editor. `E` picks another |
 | `t` | Opens the [devtools](/games/testing/devtools) in the browser: what each bundle holds and its recordings, live |
+| `y` | Copies the address to join |
+| `o` | Opens these docs |
+| `?` | Lists every key and the `mk` command that does the same; typing narrows the list, Enter runs one |
+| `x`, `q` or Ctrl-C | Stops `mk dev` |
+
+Text you select with the mouse is copied.
 
 At a terminal, the devtools, the local API and the daemon also have names while `mk dev` runs: `devtools.<project>.localhost` and so on, through [portless](https://portless.sh). `mk dev` uses portless's proxy if one runs, yours on port 443 included, and otherwise starts one on this machine only and leaves it running for your other projects. That one serves plain HTTP on port 8080 until you trust portless's certificate authority with `bunx portless trust`; after that, a proxy started anew serves HTTPS on port 8443. `bunx portless proxy stop` stops it. In a git worktree the branch comes first: `login.devtools.my-game.localhost`. A proxy that listens on your network (`--lan`) gets no names: the services have no login. Agents, pipes and commands keep using `127.0.0.1`, and `PORTLESS=0` leaves portless out.
-| `o` | Opens these docs |
-| `y` | Copies the address to join |
-| `x`, `q` or Ctrl-C | Stops `mk dev` |
 
 ### Run server commands
 
-`/` turns the bar into a command line for a server, as its own console is. Enter sends the command, and the answer shows as that server's lines. Tab switches between the dev server and each running instance, ↑ and ↓ go through the commands you sent, and Esc goes back to the keys.
+`/` opens a command line for a server below the log, as its own console is. Enter sends the command, and the answer shows in that server's log. Tab switches between the dev server and each running instance, ↑ and ↓ go through the commands you sent, and Esc closes it.
 
 The console talks to each server over RCON on your machine. The dev server's RCON is the one `mk server exec` uses. Each instance gets an RCON on loopback with a new password on every start, kept in `rcon.json` in its directory, readable only by you. Scripts and coding agents run commands with `mk server exec <command>`.
 
 ### Open your editor
 
-`e` opens the project folder in your editor. `mk dev` looks for it in this order: the editor you chose before, `$VISUAL` or `$EDITOR` when it names an editor with a window, the editor whose terminal `mk dev` runs in, editor commands on your `PATH` (`cursor`, `code`, `zed`, `idea`, `subl` and others), and the editors installed as apps. With several, it asks once and remembers your choice in `editor.json` in the Minekube home. `E` asks again. The bar shows the editor's name.
+`e` opens the project folder in your editor. `mk dev` looks for it in this order: the editor you chose before, `$VISUAL` or `$EDITOR` when it names an editor with a window, the editor whose terminal `mk dev` runs in, editor commands on your `PATH` (`cursor`, `code`, `zed`, `idea`, `subl` and others), and the editors installed as apps. With several, it asks once and remembers your choice in `editor.json` in the Minekube home. `E` asks again. When `$VISUAL` or `$EDITOR` names a terminal editor such as `nvim` and no other is chosen, `e` opens your game's entry file in it, in place of the view, until you quit it.
 
 ### Stop mk dev
 
-The first Ctrl-C (or `x`) prints `Stopping… (press Ctrl-C again to force)`. While the servers save and stop, their own log lines keep coming, and each part says when it has stopped:
+The first Ctrl-C (or `x`) says `Stopping… (press Ctrl-C again to force)`. While the servers save and stop, their own log lines keep coming, and each part says when it has stopped. The view then gives the terminal back, with those lines on it:
 
 ```text
 main    │ ✓ main stopped (1.5 s)
@@ -127,13 +155,19 @@ A second Ctrl-C forces the stop: `mk dev` kills what it started, its servers, th
 
 A dev server, a local API or a relay that an `mk dev` killed outright (`kill -9`) left running is stopped by the next `mk dev` in the slot, which says so. Closing the terminal stops `mk dev` as Ctrl-C does.
 
-### A dashboard instead of lines
-
-`mk dev --tui` shows a full-screen dashboard instead: the servers and instances with their players and revisions, the bundles, and a log you can filter and scroll. `q` stops `mk dev`, and the stop lines stay on the screen it gives back.
-
 ### For coding agents and scripts
 
-A coding agent, a pipe and `mk dev --plain` get the same lines, without the bar of keys and without color (`FORCE_COLOR=1` keeps the color). SIGINT or SIGTERM stops `mk dev` the same way as Ctrl-C, with the same lines, a second signal forces it, and a third ends it at once. `mk dev` never opens an editor or a console for an agent.
+A coding agent, a pipe and `mk dev --plain` get the session as lines instead, one for everything that happens, with its source in front, without color (`FORCE_COLOR=1` keeps the color):
+
+```text
+build   │ my-game (paper): installed 912 KB in 104 ms
+server  │ Done (5.3s)! For help, type "help"
+server  │ started my-game 6700665a in 7479 ms
+main    │ Ready, 1/20 players
+main    │ swapped in my-game 6700665a in 109 ms, 1 player stayed
+```
+
+`--logs` picks which lines show: `default` hides the routine lines of the API, the relay, the host and the client, `all` shows everything, `server` only the servers' logs, `build` only builds and deploys. SIGINT or SIGTERM stops `mk dev` the same way as Ctrl-C, with the same lines, a second signal forces it, and a third ends it at once. `mk dev` never opens an editor or a console for an agent. Where the full-screen view cannot start, `mk dev` says why and prints these lines.
 
 ## Fixed instances
 

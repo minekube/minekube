@@ -76,7 +76,7 @@ Only `mk dev`'s host is a dev host (`ProcessHostOptions.development`, decided by
 - `--slot` stays. Without it and without `MINEKUBE_DEV_SLOT` or `dev.slot`, `mk dev` picks the first free slot: one whose API and relay ports are free and whose pid files name no live owner. It says which: "mk dev runs in slot 5". Pain point 8.
 - Per slot there is one join address: the relay's. `<network>.localhost:<relay port>` reaches the network's default route; `<instance>.<network>.localhost` reaches one instance by the network's routes.
 
-### `--tui`, the lines and the console
+### The full-screen view, the lines and the console
 
 - The dashboard's server rows and the line prefixes are instances: `main`, `proxy`, then any named ones. "server" and "dev server" go away as sources.
 - The `/` console targets an instance. `consoleSend` already sends to `dev/<name>` by its `rcon.json`; the default target becomes `main`. Minestom instances get the console over the host's stdin pipe, which `supervise` already holds.
