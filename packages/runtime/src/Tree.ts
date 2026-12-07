@@ -1,7 +1,7 @@
 import type { Renderer } from "effect/ui";
 
 /**
- * A node of the tree a bundle's view renders into. The shape is the one `effect/ui/testing`
+ * A node of the tree a bundle's view renders into when its vocabulary shows nothing itself (`host`). The shape is the one `effect/ui/testing`
  * locators read (`tag`, `attrs`, `text`, `children`), so a test finds the same nodes the runtime holds.
  */
 export interface Node {
@@ -16,9 +16,8 @@ export interface Node {
 export const container = (): Node => ({ tag: "root", attrs: {}, props: {}, children: [] });
 
 /**
- * The Effect UI host a bundle mounts on, for the vocabulary named `elements`. Bundle logic has no
- * view yet, so this only keeps the tree; Minecraft output (menus, sidebars, boss bars, a client's
- * screens) becomes each platform's vocabulary.
+ * The Effect UI host of a bundle whose vocabulary, named `elements`, shows nothing itself: it only keeps the tree.
+ * A bundle that draws in the world mounts on a host of its own instead (`Mount`'s `view`).
  */
 export const host = (elements: string): Renderer.Host<Node> => {
   const tree: Renderer.Host<Node> = {
