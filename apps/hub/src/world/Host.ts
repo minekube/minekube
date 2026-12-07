@@ -1,0 +1,354 @@
+import { Array, Order, Predicate, Record, Schema } from "effect";
+import type { Renderer, View } from "effect/ui";
+import * as Block from "./Block.ts";
+import * as Raster from "./Raster.ts";
+import * as Shapes from "./Shapes.ts";
+import * as World from "./World.ts";
+
+// The Effect UI host for the world vocabulary. It keeps the rendered tree (nodes shaped like @minekube/runtime's
+// `Tree`, and like a Scene's `Locator.Node`) and, at the end of each flush, works out which 16³ sections of the world
+// changed and how:
+//
+// 1. A shape whose props changed (by value) or whose regions moved is rasterized again, alone (`Shapes.rasterize`).
+// 2. Every section such a shape covers, before or after, is composed again: the rasters of the shapes in it, in
+//    document order, later ones painting over earlier ones where their `replace` masks let them, on the base layer.
+// 3. The composed section is compared with the one last committed; only changed sections, and in them the changed
+//    cells, go to the platform, in one call per flush.
+//
+// A flush that changed nothing does nothing, and `h.lazy` keeps unchanged subtrees from reaching the host at all. The
+// host also knows, for every block it placed, the innermost element that placed it: `fire` sends a click, a break
+// or a step there to the element, or the nearest one around it, that handles it.
+
+/** A node of the rendered tree. */
+export interface Node {
+  readonly id: number;
+  readonly tag?: string;
+  text?: string;
+  readonly attrs: Record<string, string>;
+  readonly props: Record<string, unknown>;
+  readonly children: Node[];
+  parent?: Node | undefined;
+  events?: { readonly handlers: Readonly<Record<string, View.Handler<unknown, any>>>; readonly dispatch: Renderer.Dispatch } | undefined;
+  /** For a shape: what it placed when last rasterized. */
+  raster?: Raster.Raster | undefined;
+  /** Its place in document order, for shapes: later paints over earlier. */
+  order: number;
+}
+
+/** A section that changed, for the platform to patch. */
+export interface SectionChange {
+  readonly key: number;
+  /** Section coordinates: block coordinates divided by 16. */
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  /** The whole section as now composed: interned states (`Block.keyOf`), air where nothing is. */
+  readonly blocks: Uint16Array;
+  /** The cells that changed since the last commit. */
+  readonly changed: Uint16Array;
+}
+
+export interface Options {
+  /**
+   * The world under the tree, by section: what shows where no shape places a block, and what a removed shape gives
+   * back. Air where it gives nothing.
+   */
+  readonly base?: ((key: number) => Uint16Array | undefined) | undefined;
+  /** Milliseconds, for `stats`: `performance.now` by default. */
+  readonly clock?: (() => number) | undefined;
+}
+
+export interface WorldHost {
+  readonly host: Renderer.Host<Node>;
+  /** What to mount the view in. */
+  readonly container: Node;
+  /** The state at a block (`Block.keyOf` names it): air where the tree placed nothing. */
+  readonly blockAt: (x: number, y: number, z: number) => number;
+  /** The composed section `key`, or undefined where the tree places nothing. */
+  readonly section: (key: number) => Uint16Array | undefined;
+  /** Every section the tree places blocks in. */
+  readonly sections: () => Iterable<number>;
+  /** The element that placed the block, its innermost: undefined where none did. */
+  readonly elementAt: (x: number, y: number, z: number) => Node | undefined;
+  /**
+   * Sends `event` with `payload` for the block at `x`, `y`, `z` to the innermost element there that handles it, or
+   * the nearest one around it. False when none does or its handler sends no message.
+   */
+  readonly fire: (x: number, y: number, z: number, event: keyof World.Events, payload: World.BlockEvent) => boolean;
+  /** What the last commits cost, for measurements. */
+  readonly stats: () => Stats;
+}
+
+export interface Stats {
+  /** Shapes rasterized and sections composed by the last commit that did any work. */
+  readonly rasterized: number;
+  readonly composed: number;
+  /** Sections and blocks it sent to the platform. */
+  readonly sections: number;
+  readonly blocks: number;
+  /** Milliseconds it took, rasterizing and composing included. */
+  readonly millis: number;
+}
+
+const shapeTags: ReadonlySet<string | undefined> = new Set(World.shapes);
+const isShape = (node: Node): boolean => shapeTags.has(node.tag);
+const isRegionProps = Schema.is(World.RegionProps);
+const isMask = Schema.is(World.Mask);
+
+/** A mask as a test of the state below a cell, its answers remembered per state. */
+const maskTest = (mask: World.Mask): ((below: number) => boolean) => {
+  if (mask._tag === "Air") return (below) => below === Block.none || below === Block.air;
+  if (mask._tag === "Solid") return (below) => below !== Block.none && below !== Block.air;
+  const exact = new Set<number>();
+  const anyState = new Set<string>();
+  for (const block of mask.blocks) {
+    if (block.properties === undefined || Record.isEmptyRecord(block.properties)) anyState.add(block.id);
+    else exact.add(Block.intern(block));
+  }
+  const known = new Map<number, boolean>();
+  return (below) => {
+    const cached = known.get(below);
+    if (cached !== undefined) return cached;
+    const answer = exact.has(below) || anyState.has(Block.stateOf(below).id);
+    known.set(below, answer);
+    return answer;
+  };
+};
+
+/** Makes a world host; `apply` gets each commit's changed sections, in one call per flush. */
+export const make = (apply: (changes: ReadonlyArray<SectionChange>) => void, options?: Options): WorldHost => {
+  let next = 1;
+  const node = (fields: Pick<Node, "tag" | "text" | "props">): Node => ({ id: next++, ...fields, attrs: {}, children: [], order: 0 });
+  const container = node({ tag: "root", props: {} });
+  /** Shapes to rasterize again. */
+  const dirty = new Set<Node>();
+  /** Shapes whose sections must be composed again though their rasters stay: a mask around them changed. */
+  const recompose = new Set<Node>();
+  let reordered = false;
+  /** Per section, the shapes with blocks in it. */
+  const index = new Map<number, Set<Node>>();
+  /** Per section, what the last commit composed, and which shape placed each cell (its node id). */
+  const committed = new Map<number, Uint16Array>();
+  const owners = new Map<number, Int32Array>();
+  const byId = new Map<number, Node>();
+  const clock = options?.clock ?? (() => performance.now());
+  let lastStats: Stats = { rasterized: 0, composed: 0, sections: 0, blocks: 0, millis: 0 };
+
+  const eachShape = (at: Node, f: (shape: Node) => void) => {
+    if (isShape(at)) f(at);
+    for (const child of at.children) eachShape(child, f);
+  };
+
+  const host: Renderer.Host<Node> = {
+    createElement: (tag, props) => node({ tag, props: { ...props } }),
+    createText: (text) => node({ text, props: {} }),
+    setText: (at, text) => {
+      at.text = text;
+    },
+    setAttr: (at, name, value) => {
+      if (value === undefined) delete at.attrs[name];
+      else at.attrs[name] = value;
+    },
+    setProp: (at, name, value) => {
+      if (same(at.props[name], value)) return;
+      if (value === undefined) delete at.props[name];
+      else at.props[name] = value;
+      if (isShape(at)) dirty.add(at);
+      else if (at.tag === "region") eachShape(at, (shape) => dirty.add(shape));
+      else if (at.tag === "replace") eachShape(at, (shape) => recompose.add(shape));
+    },
+    insertBefore: (parent, at, ref) => {
+      if (at.parent !== undefined) host.remove(at);
+      at.parent = parent;
+      const position = ref === undefined ? -1 : parent.children.indexOf(ref);
+      if (position < 0) parent.children.push(at);
+      else parent.children.splice(position, 0, at);
+      reordered = true;
+      eachShape(at, (shape) => dirty.add(shape));
+    },
+    remove: (at) => {
+      const parent = at.parent;
+      if (parent === undefined) return;
+      parent.children.splice(parent.children.indexOf(at), 1);
+      at.parent = undefined;
+      reordered = true;
+      eachShape(at, (shape) => dirty.add(shape));
+    },
+    parentOf: (at) => at.parent,
+    nextOf: (at) => at.parent?.children[at.parent.children.indexOf(at) + 1],
+    setEvents: (at, handlers, dispatch) => {
+      at.events = { handlers, dispatch };
+    },
+    elements: [World.name],
+    controlled: new Set(),
+    runsMounts: false,
+    commit: () => {
+      if (dirty.size === 0 && recompose.size === 0) return;
+      const started = clock();
+      if (reordered) {
+        let order = 0;
+        const visit = (at: Node) => {
+          at.order = order++;
+          for (const child of at.children) visit(child);
+        };
+        visit(container);
+        reordered = false;
+      }
+      const sections = new Set<number>();
+      let rasterized = 0;
+      for (const shape of dirty) {
+        const before = shape.raster;
+        if (before !== undefined) {
+          for (const key of before.keys()) {
+            sections.add(key);
+            index.get(key)?.delete(shape);
+          }
+        }
+        if (!connected(shape, container)) {
+          shape.raster = undefined;
+          byId.delete(shape.id);
+          continue;
+        }
+        const raster = Shapes.rasterize(shape.tag ?? "", shape.props, transformOf(shape));
+        rasterized++;
+        shape.raster = raster;
+        byId.set(shape.id, shape);
+        for (const key of raster.keys()) {
+          sections.add(key);
+          let shapes = index.get(key);
+          if (shapes === undefined) index.set(key, (shapes = new Set()));
+          shapes.add(shape);
+        }
+      }
+      for (const shape of recompose) for (const key of shape.raster?.keys() ?? []) sections.add(key);
+      dirty.clear();
+      recompose.clear();
+      const changes: Array<SectionChange> = [];
+      let blocks = 0;
+      for (const key of sections) {
+        const change = compose(key);
+        if (change !== undefined) {
+          changes.push(change);
+          blocks += change.changed.length;
+        }
+      }
+      lastStats = { rasterized, composed: sections.size, sections: changes.length, blocks, millis: clock() - started };
+      if (changes.length > 0) apply(changes);
+    },
+  };
+
+  /** Composes section `key` again; the change when it differs from the last commit. */
+  const compose = (key: number): SectionChange | undefined => {
+    const shapes = Array.sort(Array.fromIterable(index.get(key) ?? []), Order.mapInput(Order.Number, (shape: Node) => shape.order));
+    const base = options?.base?.(key);
+    const blocks = base === undefined ? new Uint16Array(Raster.cells) : base.slice();
+    const owner = new Int32Array(Raster.cells);
+    for (const shape of shapes) {
+      const section = shape.raster?.get(key);
+      if (section === undefined) continue;
+      const masks = masksOf(shape);
+      const { cells, values } = section;
+      const id = shape.id;
+      if (masks.length === 0) {
+        for (let at = 0; at < cells.length; at++) {
+          const cell = cells[at];
+          blocks[cell] = values[at];
+          owner[cell] = id;
+        }
+      } else {
+        for (let at = 0; at < cells.length; at++) {
+          const cell = cells[at];
+          const below = blocks[cell];
+          if (!Array.every(masks, (test) => test(below))) continue;
+          blocks[cell] = values[at];
+          owner[cell] = id;
+        }
+      }
+    }
+    for (let cell = 0; cell < Raster.cells; cell++) if (blocks[cell] === Block.none) blocks[cell] = Block.air;
+    const previous = committed.get(key);
+    let count = 0;
+    for (let cell = 0; cell < Raster.cells; cell++) if (blocks[cell] !== (previous === undefined ? Block.air : previous[cell])) count++;
+    if (shapes.length === 0 && base === undefined) {
+      committed.delete(key);
+      owners.delete(key);
+      index.delete(key);
+    } else {
+      committed.set(key, blocks);
+      owners.set(key, owner);
+    }
+    if (count === 0) return undefined;
+    const changed = new Uint16Array(count);
+    let at = 0;
+    for (let cell = 0; cell < Raster.cells; cell++) if (blocks[cell] !== (previous === undefined ? Block.air : previous[cell])) changed[at++] = cell;
+    const [x, y, z] = Raster.sectionOf(key);
+    return { key, x, y, z, blocks, changed };
+  };
+
+  const elementAt = (x: number, y: number, z: number): Node | undefined => {
+    const owner = owners.get(Raster.keyOfBlock(x, y, z))?.[Raster.cellOf(x, y, z)];
+    return owner === undefined || owner === 0 ? undefined : byId.get(owner);
+  };
+
+  return {
+    host,
+    container,
+    blockAt: (x, y, z) => committed.get(Raster.keyOfBlock(x, y, z))?.[Raster.cellOf(x, y, z)] ?? Block.air,
+    section: (key) => committed.get(key),
+    sections: () => committed.keys(),
+    elementAt,
+    fire: (x, y, z, event, payload) => {
+      for (let at = elementAt(x, y, z); at !== undefined; at = at.parent) {
+        const handler = at.events?.handlers[event];
+        if (at.events !== undefined && handler !== undefined) return at.events.dispatch(event, handler, payload);
+      }
+      return false;
+    },
+    stats: () => lastStats,
+  };
+};
+
+const connected = (at: Node, container: Node): boolean => {
+  let up = at;
+  while (up.parent !== undefined) up = up.parent;
+  return up === container;
+};
+
+/** Where the regions around a shape put it: theirs composed, the outermost last. */
+export const transformOf = (shape: Node): Raster.Transform => {
+  let transform = Raster.identity;
+  for (let up = shape.parent; up !== undefined; up = up.parent) {
+    if (up.tag !== "region") continue;
+    const props = up.props;
+    if (!isRegionProps(props)) continue;
+    const at = props.at ?? { x: 0, y: 0, z: 0 };
+    // `mirror: "z"` is a mirror of x turned twice.
+    const mirrored = props.mirror !== undefined;
+    const turns = (props.turns ?? 0) + (props.mirror === "z" ? 2 : 0);
+    transform = Raster.compose({ orientation: Block.orientation(turns, mirrored), x: at.x, y: at.y, z: at.z }, transform);
+  }
+  return transform;
+};
+
+/** The masks of the `replace` elements around a shape, compiled. */
+const masksOf = (shape: Node): ReadonlyArray<(below: number) => boolean> => {
+  const masks: Array<(below: number) => boolean> = [];
+  for (let up = shape.parent; up !== undefined; up = up.parent) {
+    if (up.tag !== "replace") continue;
+    const mask = up.props["mask"];
+    if (isMask(mask)) masks.push(maskTest(mask));
+  }
+  return masks;
+};
+
+/** Structural equality of plain data; typed arrays and anything else by identity. */
+export const same = (a: unknown, b: unknown): boolean => {
+  if (a === b) return true;
+  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && Array.every(a, (item, index) => same(item, b[index]));
+  if (!isPlain(a) || !isPlain(b)) return false;
+  const keys = Record.keys(a);
+  return keys.length === Record.keys(b).length && Array.every(keys, (key) => Record.has(b, key) && same(a[key], b[key]));
+};
+
+const isPlain = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  Predicate.isObject(value) && !Array.isArray(value) && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);

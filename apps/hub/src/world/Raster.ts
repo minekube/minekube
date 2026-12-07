@@ -1,0 +1,146 @@
+import * as Block from "./Block.ts";
+
+// Rasters: what a shape places, as sparse, palette-indexed 16 x 16 x 16 sections, the unit chunks store blocks in and
+// the platform patches. A section's cells are numbered `(y * 16 + z) * 16 + x`, as Minecraft numbers them; its values
+// are interned block states (`Block.intern`), 0 where the shape places nothing.
+
+/** Sections are keyed by one number, so maps of them hash cheaply: x and z within ±2^20 sections, y within ±32. */
+const offset = 1 << 20;
+const span = 1 << 21;
+
+export const sectionKey = (sx: number, sy: number, sz: number): number => ((sx + offset) * span + (sz + offset)) * 64 + (sy + 32);
+
+/** The section coordinates of `key`. */
+export const sectionOf = (key: number): readonly [number, number, number] => {
+  const sy = (key % 64) - 32;
+  const rest = Math.floor(key / 64);
+  return [Math.floor(rest / span) - offset, sy, (rest % span) - offset];
+};
+
+/** The section a block is in. */
+export const keyOfBlock = (x: number, y: number, z: number): number => sectionKey(x >> 4, y >> 4, z >> 4);
+
+/** The cell of a block within its section. */
+export const cellOf = (x: number, y: number, z: number): number => ((y & 15) << 8) | ((z & 15) << 4) | (x & 15);
+
+export const cells = 4096;
+
+/** What a shape places in one section: the cells, in increasing order, and the state at each. */
+export interface SectionRaster {
+  readonly cells: Uint16Array;
+  readonly values: Uint16Array;
+}
+
+/** What a shape places, by section. */
+export type Raster = ReadonlyMap<number, SectionRaster>;
+
+export const empty: Raster = new Map();
+
+/** How many blocks `raster` places. */
+export const size = (raster: Raster): number => {
+  let total = 0;
+  for (const section of raster.values()) total += section.cells.length;
+  return total;
+};
+
+/**
+ * Where a region puts what it holds: a mirror and quarter turns on the horizontal plane (`Block.Orientation`), then a
+ * move by `x`, `y`, `z`. Its blocks turn with it.
+ */
+export interface Transform {
+  readonly orientation: Block.Orientation;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+}
+
+export const identity: Transform = { orientation: Block.identity, x: 0, y: 0, z: 0 };
+
+/** `outer` after `inner`. */
+export const compose = (outer: Transform, inner: Transform): Transform => {
+  const [x, z] = Block.turn(outer.orientation, inner.x, inner.z);
+  return { orientation: Block.compose(outer.orientation, inner.orientation), x: x + outer.x, y: inner.y + outer.y, z: z + outer.z };
+};
+
+/** Where `transform` takes the block at `x`, `y`, `z`. */
+export const apply = (transform: Transform, x: number, y: number, z: number): readonly [number, number, number] => {
+  const [tx, tz] = Block.turn(transform.orientation, x, z);
+  return [tx + transform.x, y + transform.y, tz + transform.z];
+};
+
+/**
+ * Collects what a shape places, in its own coordinates, into a raster in the world's: each block moved and turned by
+ * the transform. A later write to a cell replaces an earlier one, as later shapes paint over earlier ones.
+ */
+export class Writer {
+  private readonly dense = new Map<number, Uint16Array>();
+  private lastKey = -1;
+  private last: Uint16Array | undefined;
+  private readonly orientation: Block.Orientation;
+  private readonly turns: number;
+  private readonly mirrored: boolean;
+
+  constructor(readonly transform: Transform) {
+    this.orientation = transform.orientation;
+    this.turns = Block.turnsOf(transform.orientation);
+    this.mirrored = Block.mirroredOf(transform.orientation);
+  }
+
+  /** The world position of the shape's block at `x`, `z` (y only moves). */
+  worldX(x: number, z: number): number {
+    const px = this.mirrored ? -x : x;
+    return (this.turns === 0 ? px : this.turns === 1 ? -z : this.turns === 2 ? -px : z) + this.transform.x;
+  }
+
+  worldZ(x: number, z: number): number {
+    const px = this.mirrored ? -x : x;
+    return (this.turns === 0 ? z : this.turns === 1 ? px : this.turns === 2 ? -z : -px) + this.transform.z;
+  }
+
+  /** Places `state`, as the shape names it, at its block `x`, `y`, `z`. */
+  place(x: number, y: number, z: number, state: number): void {
+    this.put(this.worldX(x, z), y + this.transform.y, this.worldZ(x, z), Block.turnState(this.orientation, state));
+  }
+
+  /** Places what `pick` chooses at the world position of the shape's block `x`, `y`, `z`. */
+  paint(x: number, y: number, z: number, pick: (x: number, y: number, z: number) => number): void {
+    const wx = this.worldX(x, z), wy = y + this.transform.y, wz = this.worldZ(x, z);
+    this.put(wx, wy, wz, Block.turnState(this.orientation, pick(wx, wy, wz)));
+  }
+
+  /** Places `state`, already in the world's orientation, at the world position `x`, `y`, `z`. */
+  put(x: number, y: number, z: number, state: number): void {
+    if (state === Block.none) return;
+    const key = sectionKey(x >> 4, y >> 4, z >> 4);
+    let section = this.lastKey === key ? this.last : this.dense.get(key);
+    if (section === undefined) {
+      section = new Uint16Array(cells);
+      this.dense.set(key, section);
+    }
+    this.lastKey = key;
+    this.last = section;
+    section[((y & 15) << 8) | ((z & 15) << 4) | (x & 15)] = state;
+  }
+
+  /** The raster written so far, sparse. */
+  finish(): Raster {
+    const out = new Map<number, SectionRaster>();
+    for (const [key, dense] of this.dense) {
+      let count = 0;
+      for (let cell = 0; cell < cells; cell++) if (dense[cell] !== 0) count++;
+      if (count === 0) continue;
+      const cellsOut = new Uint16Array(count);
+      const values = new Uint16Array(count);
+      let at = 0;
+      for (let cell = 0; cell < cells; cell++) {
+        const value = dense[cell] ?? 0;
+        if (value === 0) continue;
+        cellsOut[at] = cell;
+        values[at] = value;
+        at++;
+      }
+      out.set(key, { cells: cellsOut, values });
+    }
+    return out;
+  }
+}
