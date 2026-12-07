@@ -42,7 +42,7 @@ describe("redirects", () => {
       for (const path of ["/", "/blog/", "/blog/gate-api", "/blog/gate-lite", "/blog/managed-bedrock-support", "/blog/minekube-ai-support-loop", "/blog/minekube-browser-apis-agents", "/blog/minekube-control-plane", "/plans", "/team"]) {
         expect(headerRule(headers, path), `HTML charset header rule for ${path}`).toContain("  Content-Type: text/html; charset=utf-8");
       }
-      for (const path of ["/guide/*", "/changelog/*"]) {
+      for (const path of ["/connect/*", "/changelog/*"]) {
         expect(headerRule(headers, path), `${path} must not overlap generated Markdown route content types`).not.toContain("  Content-Type");
       }
       expect(headerRule(headers, "/*.css")).toContain("  Content-Type: text/css; charset=utf-8");
@@ -127,8 +127,15 @@ describe("redirects", () => {
         ["/guide/changelog", 301, "/changelog/"],
         ["/guide/changelog/", 301, "/changelog/"],
         ["/guide/changelog.html", 301, "/changelog/"],
-        ["/guide/includes/downloads", 301, "/guide/downloads"],
-        ["/guide/includes/joining.html", 301, "/guide/joining"],
+        ["/guide/includes/downloads", 301, "/connect/downloads"],
+        // the Connect docs moved from /guide/ under their product, /connect/
+        ["/guide/", 301, "/connect/overview"],
+        ["/guide/index.html", 301, "/connect/overview"],
+        ["/guide/quick-start", 301, "/connect/quick-start"],
+        ["/guide/downloads.md", 301, "/connect/downloads.md"],
+        ["/guide/connectors/plugin.html", 301, "/connect/connectors/plugin"],
+        ["/guide/connectors/", 301, "/connect/connectors/"],
+        ["/guide/includes/joining.html", 301, "/connect/joining"],
       ] as const;
       for (const [path, status, destination] of cases) {
         const response = yield* respond(new Request(`${origin}${path}?source=test`), assets);
@@ -158,7 +165,7 @@ describe("redirects", () => {
       for (const path of ["/browser", "/browser/", "/browser/some-server?x=1"]) {
         const response = yield* respond(new Request(`${origin}${path}`), unreachable("browser redirects must not reach the asset binding"));
         expect(response.status).toBe(302);
-        expect(response.headers.get("location")).toBe("/guide/advertising#browser-hub");
+        expect(response.headers.get("location")).toBe("/connect/advertising#browser-hub");
       }
       for (const path of ["/browserx", "/browser-foo"]) {
         const response = yield* respond(new Request(`${origin}${path}`), answer(new Response("", { status: 404 })));
@@ -177,18 +184,18 @@ describe("redirects", () => {
         return new Response(null, { status: 404 });
       });
       const cases = [
-        ["/browser", 302, "/guide/advertising#browser-hub"],
+        ["/browser", 302, "/connect/advertising#browser-hub"],
         ["/discord", 302, invite],
         ["/discord/", 302, invite],
         ["/guide/changelog", 301, "/changelog/"],
         ["/guide/changelog/", 301, "/changelog/"],
         ["/guide/changelog.html", 301, "/changelog/"],
-        ["/guide/includes/downloads", 301, "/guide/downloads"],
-        ["/guide/includes/downloads/", 301, "/guide/downloads"],
-        ["/guide/includes/downloads.html", 301, "/guide/downloads"],
-        ["/guide/includes/joining", 301, "/guide/joining"],
-        ["/guide/includes/joining/", 301, "/guide/joining"],
-        ["/guide/includes/joining.html", 301, "/guide/joining"],
+        ["/guide/includes/downloads", 301, "/connect/downloads"],
+        ["/guide/includes/downloads/", 301, "/connect/downloads"],
+        ["/guide/includes/downloads.html", 301, "/connect/downloads"],
+        ["/guide/includes/joining", 301, "/connect/joining"],
+        ["/guide/includes/joining/", 301, "/connect/joining"],
+        ["/guide/includes/joining.html", 301, "/connect/joining"],
         ["/.well-known/llms.txt", 301, "/llms.txt"],
         ["/.well-known/llms-full.txt", 301, "/llms-full.txt"],
         ["/sitemap.xml", 301, "/sitemap-index.xml"],
@@ -216,7 +223,7 @@ describe("minekube.dev", () => {
       const cases = [
         ["minekube.dev", "/", 301, `${origin}/`],
         ["minekube.dev", "/games/?ref=x", 301, `${origin}/games/?ref=x`],
-        ["www.minekube.dev", "/guide/quick-start.html", 301, `${origin}/guide/quick-start`],
+        ["www.minekube.dev", "/guide/quick-start.html", 301, `${origin}/connect/quick-start`],
         ["minekube.dev", "/games/cli", 301, `${origin}/cli/`],
         ["minekube.dev", "/discord", 302, invite],
         ["minekube.dev", "//evil.example/x", 301, `${origin}/evil.example/x`],
@@ -238,10 +245,10 @@ describe("connect.minekube.com", () => {
         ["/", 301, `${origin}/connect/`],
         ["/?ref=x", 301, `${origin}/connect/?ref=x`],
         ["/index.html", 301, `${origin}/connect/`],
-        ["/guide/", 301, `${origin}/guide/`],
-        ["/guide/quick-start", 301, `${origin}/guide/quick-start`],
-        ["/guide/quick-start?ref=x", 301, `${origin}/guide/quick-start?ref=x`],
-        ["/guide/quick-start.md", 301, `${origin}/guide/quick-start.md`],
+        ["/guide/", 301, `${origin}/connect/overview`],
+        ["/guide/quick-start", 301, `${origin}/connect/quick-start`],
+        ["/guide/quick-start?ref=x", 301, `${origin}/connect/quick-start?ref=x`],
+        ["/guide/quick-start.md", 301, `${origin}/connect/quick-start.md`],
         ["/games/", 301, `${origin}/games/`],
         ["/blog/gate-lite", 301, `${origin}/blog/gate-lite`],
         ["/changelog/", 301, `${origin}/changelog/`],
@@ -249,15 +256,15 @@ describe("connect.minekube.com", () => {
         ["/feed.rss", 301, `${origin}/feed.rss`],
         ["/_astro/index.css", 301, `${origin}/_astro/index.css`],
         // .html paths and moved pages land on their final URL, not on a second redirect
-        ["/guide/quick-start.html", 301, `${origin}/guide/quick-start`],
-        ["/guide/connectors/index.html", 301, `${origin}/guide/connectors/`],
+        ["/guide/quick-start.html", 301, `${origin}/connect/quick-start`],
+        ["/guide/connectors/index.html", 301, `${origin}/connect/connectors/`],
         ["/guide/games", 301, `${origin}/games/`],
         ["/games/network", 301, `${origin}/cloud/clusters/network`],
         ["/sitemap.xml", 301, `${origin}/sitemap-index.xml`],
         ["/plans.md?ref=x", 301, `${origin}/plans?ref=x`],
         // off-site and interim redirects keep their own status and target
         ["/discord", 302, invite],
-        ["/browser?ref=x", 302, `${origin}/guide/advertising#browser-hub`],
+        ["/browser?ref=x", 302, `${origin}/connect/advertising#browser-hub`],
         // never protocol-relative, never off-site
         ["//evil.example/x", 301, `${origin}/evil.example/x`],
       ] as const;
@@ -311,7 +318,7 @@ describe("canonical HTML URLs", () => {
   it("redirect .html paths with 308, as Pages did", () =>
     run(Effect.gen(function* () {
       const assets = unreachable("canonical redirects must not reach the asset binding");
-      for (const [path, destination] of [["/index.html", "/"], ["/guide/topologies.html", "/guide/topologies"], ["/guide/connectors/index.html", "/guide/connectors/"], ["/blog/index.html", "/blog/"]] as const) {
+      for (const [path, destination] of [["/index.html", "/"], ["/connect/topologies.html", "/connect/topologies"], ["/connect/connectors/index.html", "/connect/connectors/"], ["/blog/index.html", "/blog/"]] as const) {
         const response = yield* respond(new Request(`${origin}${path}?source=test`), assets);
         expect(response.status).toBe(308);
         expect(response.headers.get("location")).toBe(`${destination}?source=test`);
@@ -374,13 +381,13 @@ describe("files", () => {
         String.endsWith(".md")(new URL(request.url).pathname)
           ? new Response("# Bedrock", { headers: { "content-type": "text/markdown; charset=utf-8, text/html; charset=utf-8" } })
           : new Response("<!doctype html>", { headers: { "content-type": "text/html" } }));
-      for (const [path, type] of [["/guide/bedrock", "text/html; charset=utf-8"], ["/changelog/", "text/html; charset=utf-8"], ["/guide/bedrock.md", "text/markdown; charset=utf-8"]] as const) {
+      for (const [path, type] of [["/connect/bedrock", "text/html; charset=utf-8"], ["/changelog/", "text/html; charset=utf-8"], ["/connect/bedrock.md", "text/markdown; charset=utf-8"]] as const) {
         const response = yield* respond(new Request(`${origin}${path}`), assets);
         expect(response.status).toBe(200);
         expect(response.headers.get("content-type")).toBe(type);
       }
-      const markdown = yield* respond(new Request(`${origin}/guide/bedrock.md`), assets);
-      expect(markdown.headers.get("link")).toBe(`<${origin}/guide/bedrock>; rel="canonical"`);
+      const markdown = yield* respond(new Request(`${origin}/connect/bedrock.md`), assets);
+      expect(markdown.headers.get("link")).toBe(`<${origin}/connect/bedrock>; rel="canonical"`);
     })));
 });
 

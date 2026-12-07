@@ -3,7 +3,7 @@ title: "Joining (shared section)"
 ---
 ## Joining your server
 
-Every server has a unique, configurable [endpoint](/guide/#connect-endpoints) name, which is also part of
+Every server has a unique, configurable [endpoint](/connect/overview#connect-endpoints) name, which is also part of
 the domain players join the server with.
 If you do not set one, Connect uses a temporary random endpoint name
 from the [Random Name Service](https://randomname.minekube.net/).
@@ -26,7 +26,7 @@ connect:
 ### <a id="joining-with-free-provided-public-domain"></a>Joining with the free public domain
 
 After you install the Connector and start your server, the console shows
-the [free public domain](/guide/domains) for your server, which looks like
+the [free public domain](/connect/domains) for your server, which looks like
 `<endpoint>.play.minekube.net`.
 
 :::code-group
@@ -51,8 +51,8 @@ Ping requests are forwarded to your server as well.
 ### <a id="joining-from-browser-hub"></a>Joining from the Browser Hub
 
 Players can also discover your server from the in-game
-[Browser Hub](/guide/advertising#browser-hub) at `minekube.net`
+[Browser Hub](/connect/advertising#browser-hub) at `minekube.net`
 and can join with the in-game UIs or with the `/browser join <your-server-name>` command. Offline/cracked Java players
 use `cracked.minekube.net` or `cracked.minekube.com` instead and can only enter endpoints that explicitly allow them.
 
-See [Who can join](/guide/joining#who-can-join) for the Java, Bedrock, account-linking, and offline-mode identity matrix.
+See [Who can join](/connect/joining#who-can-join) for the Java, Bedrock, account-linking, and offline-mode identity matrix.

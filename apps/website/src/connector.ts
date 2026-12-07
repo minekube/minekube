@@ -7,10 +7,10 @@ export const releaseUrl = 'https://github.com/minekube/connect-java/releases/dow
 
 export type Platform = {name: string; icon: string; file: string; links: [string, string][]}
 export const platforms: Platform[] = [
-  {name: 'Paper / Spigot', icon: '/images/logos/paper-96.webp', file: 'connect-spigot.jar', links: [['Java plugin connector', '/guide/connectors/plugin'], ['All downloads', '/guide/downloads'], ['Join your server', '/guide/joining']]},
-  {name: 'Velocity', icon: '/images/logos/velocity-96.webp', file: 'connect-velocity.jar', links: [['Java plugin connector', '/guide/connectors/plugin'], ['All downloads', '/guide/downloads'], ['Join your server', '/guide/joining']]},
-  {name: 'BungeeCord', icon: '/images/logos/spigot-96.webp', file: 'connect-bungee.jar', links: [['Java plugin connector', '/guide/connectors/plugin'], ['All downloads', '/guide/downloads'], ['Join your server', '/guide/joining']]},
-  {name: 'Gate', icon: '/images/logos/minekube-96.webp', file: '', links: [['Gate connector', '/guide/connectors/gate'], ['Forwarding and topologies', '/guide/topologies'], ['Join your server', '/guide/joining']]},
+  {name: 'Paper / Spigot', icon: '/images/logos/paper-96.webp', file: 'connect-spigot.jar', links: [['Java plugin connector', '/connect/connectors/plugin'], ['All downloads', '/connect/downloads'], ['Join your server', '/connect/joining']]},
+  {name: 'Velocity', icon: '/images/logos/velocity-96.webp', file: 'connect-velocity.jar', links: [['Java plugin connector', '/connect/connectors/plugin'], ['All downloads', '/connect/downloads'], ['Join your server', '/connect/joining']]},
+  {name: 'BungeeCord', icon: '/images/logos/spigot-96.webp', file: 'connect-bungee.jar', links: [['Java plugin connector', '/connect/connectors/plugin'], ['All downloads', '/connect/downloads'], ['Join your server', '/connect/joining']]},
+  {name: 'Gate', icon: '/images/logos/minekube-96.webp', file: '', links: [['Gate connector', '/connect/connectors/gate'], ['Forwarding and topologies', '/connect/topologies'], ['Join your server', '/connect/joining']]},
 ]
 
 /** The latest release as the build read it: its version and each file's size, empty where GitHub did not answer. */

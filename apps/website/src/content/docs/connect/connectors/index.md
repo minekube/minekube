@@ -83,7 +83,7 @@ If the player and the Connector are in the same region, both are usually routed 
 opens the tunnel directly to the edge the player is connected to, and only one edge is involved.
 :::
 
--> [How tunnels work](/guide/tunnels) explains why Connect uses outbound tunnels.
+-> [How tunnels work](/connect/tunnels) explains why Connect uses outbound tunnels.
 
 ## Load balancing multiple Connectors
 

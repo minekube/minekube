@@ -12,22 +12,22 @@ import {groups, products, productOf, productsOf, type Group, type Product} from 
 const path = Astro.url.pathname
 const norm = (p: string) => p.replace(/\.html$/, '').replace(/\/(index)?$/, '') || '/'
 const under = (link: string) => norm(path) === norm(link) || norm(path).startsWith(norm(link) + '/')
-// The product a page belongs to, from the directory (src/directory.ts): the first segment of its URL. The Connect
-// landing (/connect/) is Connect's. The home page and /products/ present every product and belong to none: the
-// switcher reads "Products" there. The other pages outside a product (blog, changelog, plans, team, philosophy) count
-// as Connect's.
+// The product a page belongs to, from the directory (src/directory.ts): the first segment of its URL. The home page
+// and /products/ present every product and belong to none: the switcher reads "Products" there. The other pages
+// outside a product (blog, changelog, plans, team, philosophy) count as Connect's.
 const umbrella = ['/', '/products'].includes(norm(path))
 const connect = products.find((p) => p.id === 'connect') ?? products[0]
 const product: Product | undefined = umbrella ? undefined : Option.getOrElse(productOf(norm(path)), () => connect)
 // The header links follow the group of the page's product: the group's products, then the group's own pages, the shared
-// Changelog and Blog, an outside link and the call to action. The current link is the most specific match.
+// Changelog and Blog, an outside link and the call to action. A product with a landing page of its own also gets a
+// Docs link to where its docs start, after the products. The current link is the most specific match.
 type NavLink = {text: string; link: string}
 type Nav = {links: NavLink[]; ext?: {text: string; menu: string; href: string}; cta: NavLink}
 const gate = {text: 'Gate', menu: 'Gate Proxy', href: 'https://gate.minekube.com'}
 const dashboard = {text: 'Dashboard', link: 'https://app.minekube.com'}
 const shared = [{text: 'Changelog', link: '/changelog/'}, {text: 'Blog', link: '/blog/'}]
 const groupNav: Record<Group, {links: NavLink[]; ext?: Nav['ext']; cta: NavLink}> = {
-  Connect: {links: [{text: 'Downloads', link: '/guide/downloads'}], ext: gate, cta: dashboard},
+  Connect: {links: [{text: 'Downloads', link: '/connect/downloads'}], ext: gate, cta: dashboard},
   Identity: {links: [], cta: {text: 'Get started', link: '/networks/get-started'}},
   Games: {links: [], cta: {text: 'Get started', link: '/games/quick-start'}},
   Cloud: {links: [{text: 'Servers', link: '/cloud/servers/'}, {text: 'Clusters', link: '/cloud/clusters/'}, {text: 'Packages', link: '/cloud/packages/'}], cta: {text: 'Start a server', link: '/cloud/servers/paper-quickstart'}},
@@ -36,13 +36,20 @@ const groupNav: Record<Group, {links: NavLink[]; ext?: Nav['ext']; cta: NavLink}
 const groupOf = (name: Group) => groups.find((g) => g.name === name) ?? groups[0]
 const own: Nav = product
   ? {
-      links: [...productsOf(groupOf(product.entry.group)).map((p) => ({text: p.name, link: p.entry.url})), ...groupNav[product.entry.group].links, ...shared],
+      links: [
+        ...productsOf(groupOf(product.entry.group)).map((p) => ({text: p.name, link: p.entry.url})),
+        ...(product.entry.docs === undefined ? [] : [{text: 'Docs', link: product.entry.docs}]),
+        ...groupNav[product.entry.group].links, ...shared],
       ext: groupNav[product.entry.group].ext,
       cta: groupNav[product.entry.group].cta,
     }
   : {links: [{text: 'Connect', link: '/connect/'}, {text: 'Games', link: '/games/'}, {text: 'Cloud', link: '/cloud/'}, ...shared], ext: gate, cta: dashboard}
 const nav = own.links
-const current = nav.filter((n) => under(n.link) || (product !== undefined && n.link === product.entry.url)).sort((x, y) => y.link.length - x.link.length)[0]
+// Every page under a product with a landing but the landing itself is one of its docs: Docs is current there.
+const inDocs = product?.entry.docs !== undefined && norm(path) !== norm(product.entry.url) && under(product.entry.url)
+const current = inDocs
+  ? nav.find((n) => n.text === 'Docs')
+  : nav.filter((n) => under(n.link) || (product !== undefined && n.link === product.entry.url)).sort((x, y) => y.link.length - x.link.length)[0]
 // One menu on every page. On docs pages it also lists the docs sections (phones only; wider screens show the sidebar),
 // so Starlight's own sidebar button is not used.
 const route = Astro.locals.starlightRoute

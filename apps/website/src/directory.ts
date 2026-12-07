@@ -1,7 +1,9 @@
 // The docs directory, like Cloudflare's src/content/directory: one YAML file per product in src/content/directory,
-// naming the product, the URL its docs start at (the first segment of every page it has), its group and any further
-// groups it sits in. Groups are the product menu and /products/, never a URL level. astro.config.ts makes one sidebar
-// topic per product from it, and the header, /products/ and llms.txt read it, so a product is added in one place.
+// naming the product, its URL (the first segment of every page it has: its landing page, or its docs overview when it
+// has no landing), where its docs start when it has a landing, its group and any further groups it sits in. The header's
+// product menu and /products/ link a product's URL, so every product opens on its front page. Groups are the
+// product menu and /products/, never a URL level. astro.config.ts makes one sidebar topic per product from it, and the
+// header, /products/ and llms.txt read it, so a product is added in one place.
 // Only products with real content go in. Astro loads its config synchronously, so the files are read that way.
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Astro loads its config synchronously, and Bun has no synchronous file read of its own
 import {readFileSync} from 'node:fs'
@@ -24,8 +26,10 @@ const Entry = Schema.Struct({
   /** An icon of src/icons.ts. */
   icon: Schema.String,
   entry: Schema.Struct({
-    /** Where its docs start: `/<segment>/`, the first segment of all of its pages. */
+    /** Where it starts: `/<segment>/`, the first segment of all of its pages; its landing page, or its docs overview. */
     url: Schema.String.check(Schema.isPattern(/^\/[a-z-]+\/$/)),
+    /** Where its docs start, when `url` is a landing page of its own: a page under `url`, such as `/games/overview`. */
+    docs: Schema.optional(Schema.String.check(Schema.isPattern(/^\/[a-z-]+\/[a-z-]+$/))),
     group: Group,
     additional_groups: Schema.optional(Schema.Array(Group)),
     /** A product that is not in production yet. */

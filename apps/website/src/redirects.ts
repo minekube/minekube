@@ -2,7 +2,7 @@
 // keeps working. Keys are old paths without a trailing slash; the Worker adds the slash, .html, index.html and .md
 // forms. Each points at the page's final address, with no chains: an older move is resolved through the newer ones.
 
-import {Option, Record, String} from 'effect'
+import {Array, Option, Record, String} from 'effect'
 
 // The docs split by product (tasks.md, "Docs nach Produkten"): a product is the first segment of its URLs.
 const byProduct: Readonly<Record<string, string>> = {
@@ -52,6 +52,14 @@ const byProduct: Readonly<Record<string, string>> = {
   '/cloud/share': '/cloud/packages/share',
   '/overview': '/fundamentals/',
   '/concepts': '/fundamentals/concepts',
+  // Connect's docs were at /guide/; like every product's, they are under its URL now, beside its landing at /connect/
+  '/guide': '/connect/overview',
+  ...Record.fromEntries(Array.map(
+    ['adoption-plan', 'advertising', 'auth-api', 'bedrock', 'compatibility', 'connectors', 'connectors/gate', 'connectors/plugin', 'domains', 'downloads',
+      'joining', 'localhost', 'locations', 'login-plugin-integration', 'login-plugins', 'offline-mode', 'protections', 'quick-start', 'roadmap',
+      'topologies', 'tunnels', 'use-cases', 'why'],
+    (page): [string, string] => [`/guide/${page}`, page === 'connectors' ? '/connect/connectors/' : `/connect/${page}`],
+  )),
 }
 
 // Earlier moves, to the address each page had then.

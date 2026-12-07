@@ -37,8 +37,8 @@ Connect Network, and players anywhere join through it. Your router stays as it i
 </div>
 </div>
 
-[How tunnels work](/guide/tunnels) explains the connection in detail.
+[How tunnels work](/connect/tunnels) explains the connection in detail.
 
 ## <a id="getting-started"></a>Get started
 
-Check out the [Quick Start guide](/guide/quick-start) to learn how to get started with Connect.
+Check out the [Quick Start guide](/connect/quick-start) to learn how to get started with Connect.

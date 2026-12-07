@@ -114,7 +114,7 @@ identity without requiring a linked Java Edition account. This is separate from 
 - Without a link, the endpoint receives a stable profile derived from the verified Bedrock XUID.
 - Without valid Microsoft/Xbox authentication, the managed Bedrock session is rejected.
 
-See the complete [player identity matrix](/guide/joining#who-can-join) for the corresponding Java and offline-Java paths.
+See the complete [player identity matrix](/connect/joining#who-can-join) for the corresponding Java and offline-Java paths.
 
 ### Rejection reasons
 

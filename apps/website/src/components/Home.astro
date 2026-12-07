@@ -8,17 +8,17 @@ import {icon} from '../icons'
 import akuaLogo from '../assets/trusted/akua.svg?raw'
 
 // Home page: each section answers one question for a visitor, in this order:
-// what is it (hero + video), what can I do with it, how does it work, where do players find me, who uses it, who builds it. The roadmap lives on /guide/roadmap.
+// what is it (hero + video), what can I do with it, how does it work, where do players find me, who uses it, who builds it. The roadmap lives on /connect/roadmap.
 
 // What you can do, right under the hero, each card linking its guide: the first three carry one picture each,
 // the rest are compact cards with an icon.
 const features = [
-  {key: 'protect', title: 'Keep attacks away', text: 'Your real IP stays hidden and floods stop at the edge.', link: '/guide/protections'},
-  {key: 'bedrock', title: 'Bedrock players join too', text: 'Port 19132 on the same address. Connect translates Bedrock, no Geyser needed.', link: '/guide/bedrock'},
-  {key: 'localhost', title: 'Host from your own PC', text: 'Friends join NAME.play.minekube.net. No port forwarding.', link: '/guide/localhost'},
-  {key: 'domain', icon: 'globe', title: 'Free or custom domain', text: 'A free play.minekube.net address, or your own domain.', link: '/guide/domains'},
-  {key: 'network', icon: 'network', title: 'Run a whole network', text: 'Gate or Velocity in front, one address for every server.', link: '/guide/topologies'},
-  {key: 'install', icon: 'package', title: 'Quick installation', text: 'One plugin or a Gate config switch.', link: '/guide/quick-start'},
+  {key: 'protect', title: 'Keep attacks away', text: 'Your real IP stays hidden and floods stop at the edge.', link: '/connect/protections'},
+  {key: 'bedrock', title: 'Bedrock players join too', text: 'Port 19132 on the same address. Connect translates Bedrock, no Geyser needed.', link: '/connect/bedrock'},
+  {key: 'localhost', title: 'Host from your own PC', text: 'Friends join NAME.play.minekube.net. No port forwarding.', link: '/connect/localhost'},
+  {key: 'domain', icon: 'globe', title: 'Free or custom domain', text: 'A free play.minekube.net address, or your own domain.', link: '/connect/domains'},
+  {key: 'network', icon: 'network', title: 'Run a whole network', text: 'Gate or Velocity in front, one address for every server.', link: '/connect/topologies'},
+  {key: 'install', icon: 'package', title: 'Quick installation', text: 'One plugin or a Gate config switch.', link: '/connect/quick-start'},
   {key: 'dashboard', icon: 'dashboard', title: 'One dashboard', text: 'Endpoints, connectors, domains and stats together.', link: 'https://app.minekube.com'},
 ]
 
@@ -75,7 +75,7 @@ const dlIco = `<svg viewBox="0 0 24 24" aria-hidden="true">${icon('download')}</
 const extIco = `<svg viewBox="0 0 24 24" aria-hidden="true">${icon('external')}</svg>`
 const downloads = connectors.map((p) => p.file
   ? {name: p.name, icon: p.icon, href: `${releaseUrl}/${p.file}`, hint: p.file, label: [`${p.name}: download ${p.file}`, ...fileMetaParts(p.file)].join(', '), file: true}
-  : {name: p.name, icon: p.icon, href: '/guide/connectors/gate', hint: 'Built in, no download', label: 'Gate: built in, no download. Open the Gate guide', file: false})
+  : {name: p.name, icon: p.icon, href: '/connect/connectors/gate', hint: 'Built in, no download', label: 'Gate: built in, no download. Open the Gate guide', file: false})
 ---
 
 <div class="mk-home not-content">
@@ -87,9 +87,10 @@ const downloads = connectors.map((p) => p.file
         <h1 id="_top">Minekube Connect <span class="h1-sub">Put your server online</span></h1>
         <p class="lead">Java and Bedrock players join at one public address, with no Geyser, no port forwarding and DDoS protection built in.</p>
         <div class="actions">
-          <a class="btn primary" href="/guide/quick-start">Get started</a>
-          <a class="btn" href="https://app.minekube.com/">Open dashboard</a>
+          <a class="btn primary" href="/connect/quick-start">Get started</a>
+          <a class="btn" href="https://app.minekube.com/">Connect dashboard</a>
         </div>
+        <p class="more-links"><a href="/connect/overview">Read the docs</a><a href="/connect/downloads">Plugin downloads</a><a href="https://connect.minekube.com">Classic Connect site</a></p>
       </div>
 
       <figure class="hero-video">
@@ -240,7 +241,7 @@ config:
       <h2 id="discover-title">Get discovered</h2>
       <p>Players browse servers in the Browser Hub. Anyone who joins <strong>minekube.net</strong>, or types <code>/browser</code> on a connected server, lands in one lobby that lists localhost and public servers side by side.</p>
       <p>Listing is free and favours new and smaller servers, so a fresh SMP gets seen too.</p>
-      <a class="more" href="/guide/advertising">How advertising works</a>
+      <a class="more" href="/connect/advertising">How advertising works</a>
     </div>
   </section>
 
@@ -425,6 +426,9 @@ config:
   .h1-sub { display: block; color: var(--muted); }
   .lead { margin-top: 1.25rem !important; font-size: clamp(1.0625rem, 1rem + 0.25vw, 1.1875rem); line-height: 1.6; color: var(--muted); max-width: 30rem; text-wrap: pretty; }
   .actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 2rem; }
+  .hero-copy .more-links { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem 1.25rem; margin: 1.5rem 0 0; font-size: 0.875rem; color: var(--sl-color-gray-3); }
+  .more-links a { color: var(--sl-color-gray-2); text-decoration: underline; text-decoration-color: var(--sl-color-gray-5); text-underline-offset: 0.2em; }
+  .more-links a:hover { color: var(--sl-color-white); text-decoration-color: currentColor; }
 
   /* the news pill (an announcement above the name, when there is one) */
   .news {

@@ -8,7 +8,7 @@ Use this page to make a login, auth, or premium-detection plugin skip players th
 _This page is the contract for authors of login, auth, or premium-detection plugins - LibreLogin, AuthMe, nLogin, and
 anything similar - that run on a proxy or server which also runs Minekube Connect. It is written for plugin authors;
 the operator-facing behaviour (which plugin shapes conflict, and the `login-reassert` floor) is on
-[Login and Auth Plugins](/guide/login-plugins)._
+[Login and Auth Plugins](/connect/login-plugins)._
 
 **At a glance**
 
@@ -46,7 +46,7 @@ your plugin's normal login flow.
 
 An offline-mode endpoint, and any endpoint with `allow-offline-mode-players` enabled, serves passthrough sessions. On
 those endpoints the marker is **not** available as an integration point, which is the case that most often surprises
-plugin authors. See [Offline Mode](/guide/offline-mode).
+plugin authors. See [Offline Mode](/connect/offline-mode).
 
 Because the marker is set when the channel is created, it is already present in Velocity's `PreLoginEvent` and
 `GameProfileRequestEvent`, in BungeeCord's `PreLoginEvent`, and in Spigot's login handling. This includes handlers
@@ -138,7 +138,7 @@ skin.
 
 That is also why a plugin which starts its **own** login handshake from the login packet cannot work on a tunneled
 connection: there is no live client side left to complete it. See the packet-level row in
-[the general rule for any login plugin](/guide/login-plugins#the-general-rule-for-any-login-plugin).
+[the general rule for any login plugin](/connect/login-plugins#the-general-rule-for-any-login-plugin).
 
 The `connect-player` attribute lets you detect that situation before you act.
 
@@ -150,7 +150,7 @@ sends its own `EncryptionRequest` and checks the Mojang sessionserver). Connect'
 the edge, so that handshake has no peer to answer it.
 
 Such a plugin needs its premium/online-mode mode disabled for Connect traffic, or a login path that does not start a
-second handshake. See [the general rule for any login plugin](/guide/login-plugins#the-general-rule-for-any-login-plugin).
+second handshake. See [the general rule for any login plugin](/connect/login-plugins#the-general-rule-for-any-login-plugin).
 
 On Paper and Spigot the ordering makes that case worse than "unsupported": the connector completes its own login only when
 its data handler receives the login start packet, and a packet-level listener runs **upstream** of that handler
@@ -165,7 +165,7 @@ handshake (`Connect tunneled login stalled: no LOGIN_START reached the connector
 session and endpoint), so the stall can be attributed instead of guessed at - the line makes the stall visible, it does
 not end it and it does not complete the login.
 
-See [Login and Auth Plugins](/guide/login-plugins#the-general-rule-for-any-login-plugin) for the operator-facing shape of
+See [Login and Auth Plugins](/connect/login-plugins#the-general-rule-for-any-login-plugin) for the operator-facing shape of
 that case.
 
 ## Connect defends its own decision (operators)
@@ -176,7 +176,7 @@ plugin from hanging Connect players. That handler is a floor, not a veto, and it
 itself authenticated.
 
 The config keys, the ordering guarantees, and what the floor cannot do are documented once, for operators, on
-[Login and Auth Plugins](/guide/login-plugins#re-assert-configuration). That detail is deliberately not repeated here.
+[Login and Auth Plugins](/connect/login-plugins#re-assert-configuration). That detail is deliberately not repeated here.
 
 Note the scope: `login-reassert` is implemented on Velocity and BungeeCord only. On a plain Paper/Spigot server there is
 no re-assert floor at all, so the `connect-player` marker above is the integration path and a Spigot login plugin is only

@@ -8,7 +8,7 @@ If you run a Minecraft Java server or proxy, it is the most convenient Connector
 but it is not as capable as the [Gate Connector](gate.md) in terms of routing features and performance.
 
 The Connect Plugin is a powerful multi-platform Minecraft plugin that tunnels
-your players through the global [Connect Network](/guide/#the-connect-network) to your Minecraft server/proxy.
+your players through the global [Connect Network](/connect/overview#the-connect-network) to your Minecraft server/proxy.
 
 It supports Paper, Spigot, Velocity and BungeeCord.
 
@@ -18,7 +18,7 @@ It supports Paper, Spigot, Velocity and BungeeCord.
 - **Java 17+:** The plugin is compiled for Java 17, so older JVMs cannot load it.
 
 On Minecraft 1.12 and older, use the [Gate Connector](gate.md) instead.
-See [Compatibility](/guide/compatibility) for the supported server platforms.
+See [Compatibility](/connect/compatibility) for the supported server platforms.
 
 <!--@include: ../includes/_downloads.md-->
 
@@ -122,5 +122,5 @@ The endpoint policy accepts Microsoft/Xbox-authenticated Bedrock players without
 Connector identity settings verify what the edge forwarded; they cannot change an edge rejection such as
 `policy_linked_java_only`.
 
-See the [Bedrock support guide](/guide/bedrock#bedrock-identity-enforcement) for the current defaults, rejection reasons,
+See the [Bedrock support guide](/connect/bedrock#bedrock-identity-enforcement) for the current defaults, rejection reasons,
 and support checklist.

@@ -33,9 +33,9 @@ Connect works best when the Minecraft ingress path is simple and each layer has 
 | Component | Risk | Recommended support response |
 | --- | --- | --- |
 | Velocity snapshots | Medium | Ask for the exact Velocity build and Connect plugin version. Reproduce on a stable Velocity build if packet or login behavior changed. |
-| FastLogin, AuthMe, NLogin, and similar login plugins | Medium to high | Ask whether the server is online-mode, offline-mode, or mixed. Confirm whether the player joined through Connect, TCPShield, direct proxy, or direct backend. Do not treat a Connect-managed Bedrock report as a reason to enable direct Gate Bedrock. See [Login and Auth Plugins](/guide/login-plugins) for the rule that decides whether a login plugin conflicts with Connect. |
+| FastLogin, AuthMe, NLogin, and similar login plugins | Medium to high | Ask whether the server is online-mode, offline-mode, or mixed. Confirm whether the player joined through Connect, TCPShield, direct proxy, or direct backend. Do not treat a Connect-managed Bedrock report as a reason to enable direct Gate Bedrock. See [Login and Auth Plugins](/connect/login-plugins) for the rule that decides whether a login plugin conflicts with Connect. |
 | Packet-level premium autologin (an auth plugin that takes the login packet over and runs its own `EncryptionRequest` and Mojang sessionserver check - for example LoginTo 4.0.x with its premium mode enabled) | High | Turn the plugin's premium/online-mode mode off. A Connect upgrade does not fix this. See [Packet-level premium autologin](#packet-level-premium-autologin) below. |
-| LibreLogin with premium autologin enabled | Version-dependent | Use Connect v0.13.1 or newer and keep premium autologin enabled. See [Login and Auth Plugins](/guide/login-plugins#librelogin-with-premium-autologin) for the default skin handling and optional profile settings. |
+| LibreLogin with premium autologin enabled | Version-dependent | Use Connect v0.13.1 or newer and keep premium autologin enabled. See [Login and Auth Plugins](/connect/login-plugins#librelogin-with-premium-autologin) for the default skin handling and optional profile settings. |
 | PacketEvents-based Velocity plugins (including Sonar and some nLogin builds) | Fixed in Connect Java 0.15.5 | Ask for the Connect plugin version first. Older installs need an update. See [PacketEvents-based Velocity plugins](#packetevents-based-velocity-plugins) below. |
 | Gate Lite with an online-mode backend | High | AuthSession/passthrough for Lite backend routes is not available today. Do not suggest `-Dmojang.sessionserver=` or a Gate Lite config change as a working fix. Recommend standard Gate with Connect enabled or the Connect Java Plugin on the online-mode proxy/server. |
 | MultiProxySync and profile/skin sync plugins | Medium | Check whether UUID/profile data is expected from the proxy, backend, or plugin. Compare behavior between the direct proxy path and the Connect path. |
@@ -59,7 +59,7 @@ To handle a report:
 
 Do not rely on the marker as the fix:
 the `connect-player` exemption only exists for Connect-authenticated sessions and therefore cannot fire on an offline-mode or `allow-offline-mode-players` endpoint. See the
-[integration contract](/guide/login-plugin-integration).
+[integration contract](/connect/login-plugin-integration).
 
 ### PacketEvents-based Velocity plugins
 
@@ -147,7 +147,7 @@ If a Bedrock player can ping but cannot join:
 - Avoid recommending backend Geyser, Floodgate, UDP port opening, or `bedrock: true` unless the user wants direct
   Bedrock clients to hit their own standard Gate instance.
 
-For backend Floodgate API issues, use the [Bedrock support matrix](/guide/bedrock#support-behavior-matrix) and collect
+For backend Floodgate API issues, use the [Bedrock support matrix](/connect/bedrock#support-behavior-matrix) and collect
 plugin versions before recommending topology changes.
 
 ## What to ask for

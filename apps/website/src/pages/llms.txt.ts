@@ -44,7 +44,7 @@ Minekube Connect: a small Connector (the Connect plugin for Paper, Spigot, Veloc
 
 - Pricing: Free forever (${plans.free.price}): unlimited endpoints and players, the DDoS-protected global edge, unlimited organization members and custom domains. Plus: ${plans.plus.price} per month per organization, adding branding opt-outs (Browser Hub fallback, default tablist, fallback MOTD), a custom fallback MOTD, priority support and automated chat moderation. See ${site}/plans
 - Bedrock: Microsoft/Xbox-authenticated Bedrock players join on the same address (port 19132); the edge translates Bedrock, so servers need no Geyser or Floodgate.
-- Get started: ${site}/guide/quick-start.md
+- Get started: ${site}/connect/quick-start.md
 - Dashboard: https://app.minekube.com
 - Gate proxy (Connect built in): https://gate.minekube.com
 

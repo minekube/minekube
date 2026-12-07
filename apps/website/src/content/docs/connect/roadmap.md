@@ -38,7 +38,7 @@ always on, always developing and the core features free to use for everyone.
 ## <a id="additional-components-for-connect-platform"></a>Additional components for the Connect Platform
 <Badge type="caution">These are drafts and not yet available</Badge>
 
-Beyond what is already available (see the [introduction](/guide/)), these are ideas for extending Connect.
+Beyond what is already available (see the [introduction](/connect/overview)), these are ideas for extending Connect.
 
 ### Search
 

@@ -51,7 +51,7 @@ connect:
 
 ## Start the server
 
-On Minecraft 1.19 and newer, turn off secure profiles first, or players cannot join through Connect ([why this is required](/guide/downloads#disabling-enforce-secure-player-profiles-required)):
+On Minecraft 1.19 and newer, turn off secure profiles first, or players cannot join through Connect ([why this is required](/connect/downloads#disabling-enforce-secure-player-profiles-required)):
 
 :::code-group
 
@@ -94,7 +94,7 @@ Add that address in Minecraft; Java and Bedrock players use the same one.
 - Without a name, Connect picks one from the [Random Name Service](https://randomname.minekube.net/), such as `live-beru`.
 - The `CONNECT_ENDPOINT` environment variable takes precedence over the configuration file.
 - On first start the Connector protects the endpoint with a token, which you can reset in the dashboard at any time.
-- To use your own domain, see [Custom domains](/guide/domains).
+- To use your own domain, see [Custom domains](/connect/domains).
 
 :::
 
@@ -106,15 +106,15 @@ Add that address in Minecraft; Java and Bedrock players use the same one.
 - Microsoft/Xbox-authenticated Bedrock players can join with or without a linked Java account.
 - Offline/cracked Java players require the endpoint owner to opt in.
 - Bedrock players without valid Microsoft/Xbox authentication cannot join the managed Bedrock path.
-- The complete address, port, identity, and configuration matrix is in [Join your server](/guide/joining#who-can-join).
+- The complete address, port, identity, and configuration matrix is in [Join your server](/connect/joining#who-can-join).
 
 :::
 
 :::details[Running Gate, a proxy network or another setup?]
 
-- [Connectors](/guide/connectors/#available-connectors) compares Gate and the Java plugin.
-- The [Java plugin guide](/guide/connectors/plugin#example-setups) shows Velocity and Paper setups.
-- The [Gate connector guide](/guide/connectors/gate) covers Gate and Gate Lite.
+- [Connectors](/connect/connectors/#available-connectors) compares Gate and the Java plugin.
+- The [Java plugin guide](/connect/connectors/plugin#example-setups) shows Velocity and Paper setups.
+- The [Gate connector guide](/connect/connectors/gate) covers Gate and Gate Lite.
 
 :::
 
@@ -131,7 +131,7 @@ Post a support request in the **#support** forum of the [Minekube Community Disc
 - Check that the token your Connector uses still matches the token stored for this endpoint in the Dashboard.
 - Resetting the token in the Dashboard invalidates the previous token immediately, so place the new token and restart the Connector.
 - The token belongs in the Connector's **token file**, never in the Connector config that holds the endpoint *name*.
-- The [Gate connector](/guide/connectors/gate) reads `connect.json` next to its config, and the [Java plugin](/guide/connectors/plugin#endpoint-token) reads `token.json` in its data directory.
+- The [Gate connector](/connect/connectors/gate) reads `connect.json` next to its config, and the [Java plugin](/connect/connectors/plugin#endpoint-token) reads `token.json` in its data directory.
 - Both accept the `CONNECT_TOKEN` environment variable, which takes precedence over the file.
 - Copy the token byte-for-byte: a trailing space or newline is a different token.
 - If the endpoint name belongs to an organization, the token must have been created for this endpoint name inside that organization; otherwise choose a different endpoint name.

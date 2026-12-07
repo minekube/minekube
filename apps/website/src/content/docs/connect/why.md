@@ -5,7 +5,7 @@ description: "Why Minekube Connect exists: the problems Minecraft server owners 
 
 New Minecraft servers struggle to find their first players, and players have no easy way to find new servers. Connect links both sides through one network, so players can discover and join servers from inside the game.
 
-If you are new to Connect, read the [introduction](/guide/) first.
+If you are new to Connect, read the [introduction](/connect/overview) first.
 
 ## <a id="table-of-contents"></a><a id="connect-is-for-everyone"></a>Who Connect is for
 
@@ -68,4 +68,4 @@ Minecraft is one of the largest games where players create content for the platf
 
 Managed hosting providers have made it cheap and easy to start a server in minutes, so many new servers launch every week. Each one still needs a source of new players to build a daily player base. That is the gap Connect fills.
 
-Next: learn more about [Connect](/guide/) or go to the [Downloads page](/guide/downloads).
+Next: learn more about [Connect](/connect/overview) or go to the [Downloads page](/connect/downloads).

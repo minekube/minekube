@@ -17,8 +17,8 @@ Gate connector:
 | --- | --- | --- | --- |
 | Java client authenticated with a Java Edition account | Yes | Verified Java UUID and profile | None beyond the normal Connect setup |
 | Bedrock client authenticated with Microsoft/Xbox and authoritatively linked to Java | Yes | Linked Java UUID and profile | None |
-| Bedrock client authenticated with Microsoft/Xbox but not linked to Java | Yes | [Stable native Bedrock/XUID-derived profile](/guide/bedrock#what-a-bedrock-player-looks-like-at-your-backend) | None |
-| Offline/cracked Java client | No | Self-asserted offline Java name and UUID | Explicitly [allow offline-mode players](/guide/offline-mode#allowing-offline-java-on-an-endpoint) |
+| Bedrock client authenticated with Microsoft/Xbox but not linked to Java | Yes | [Stable native Bedrock/XUID-derived profile](/connect/bedrock#what-a-bedrock-player-looks-like-at-your-backend) | None |
+| Offline/cracked Java client | No | Self-asserted offline Java name and UUID | Explicitly [allow offline-mode players](/connect/offline-mode#allowing-offline-java-on-an-endpoint) |
 | Bedrock client without valid Microsoft/Xbox authentication | No | None; Connect rejects the session | Unsupported on Connect-managed Bedrock |
 
 Account linking is optional for Connect-managed Bedrock. When Connect can verify an authoritative Java link, it
@@ -32,5 +32,5 @@ For authenticated Java and Microsoft/Xbox-authenticated Bedrock players, configu
 Connect handles Bedrock translation at the edge. Do not install backend Geyser or Floodgate, open a backend UDP port,
 or set Gate `bedrock: true` for Connect-routed players.
 
-Offline/cracked Java is a separate, explicit opt-in. The [offline mode guide](/guide/offline-mode) shows the setting for
+Offline/cracked Java is a separate, explicit opt-in. The [offline mode guide](/connect/offline-mode) shows the setting for
 both the Connect Java Plugin and Gate.

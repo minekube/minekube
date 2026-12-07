@@ -6,7 +6,7 @@ description: "Protect a Minecraft server from attacks and malicious players with
 Server protections are a set of features that protect your server from malicious players and attacks.
 
 The best way to protect your server is to hide the public IP behind the
-[Connect Network](/guide/#the-connect-network) and enable online-mode.
+[Connect Network](/connect/overview#the-connect-network) and enable online-mode.
 
 ## DDoS protection
 

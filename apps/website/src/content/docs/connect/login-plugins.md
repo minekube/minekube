@@ -139,18 +139,18 @@ endpoint, or one with `allow-offline-mode-players` enabled), Connect deliberatel
 exemption keyed on the marker never applies, and the plugin still runs its own login flow.
 
 On those endpoints the marker is not an available integration point. Either the endpoint has to be sending
-Connect-authenticated players (see [Offline Mode](/guide/offline-mode)), or the plugin's conflicting mode has to be
+Connect-authenticated players (see [Offline Mode](/connect/offline-mode)), or the plugin's conflicting mode has to be
 turned off. A support answer cannot recommend the marker route for a passthrough endpoint.
 
 Plugin authors get the exact attribute name, its Netty key, the single set-site, and a copy-paste exemption recipe on
-[Login Plugin Integration](/guide/login-plugin-integration). The passthrough rule above is part of that published
+[Login Plugin Integration](/connect/login-plugin-integration). The passthrough rule above is part of that published
 contract, not an implementation detail.
 
 ## How Connect changes login
 
 For players using Connect's normal authenticated flow, Connect authenticates them at the
-[Connect edge](/guide/#the-connect-network) before they ever reach your proxy or server. By the time the connection
-arrives at your [connector](/guide/connectors/), the Mojang session has already been verified and consumed.
+[Connect edge](/connect/overview#the-connect-network) before they ever reach your proxy or server. By the time the connection
+arrives at your [connector](/connect/connectors/), the Mojang session has already been verified and consumed.
 
 This page's UUID and skin guidance applies to those players. Unauthenticated players allowed through with
 `allow-offline-mode-players` do not have a Mojang identity for Connect to supply.
@@ -160,7 +160,7 @@ For an authenticated Connect player, the Connect plugin therefore does two thing
 - At pre-login, it marks the connection **offline mode**, so your proxy does not send an encryption request.
 - It supplies the player's real Mojang UUID and skin properties itself, out of band.
 
-This is not the same as running an [offline-mode](/guide/offline-mode) server. The player is authenticated, just
+This is not the same as running an [offline-mode](/connect/offline-mode) server. The player is authenticated, just
 somewhere else. There is no second Mojang session left for your proxy to verify, so **a Connect-tunneled connection will
 hang if an online-mode decision reaches the proxy**. The player gets no kick message and never finishes joining.
 
@@ -169,5 +169,5 @@ support.
 
 ## Related
 
-See the [Compatibility Matrix](/guide/compatibility#proxy-and-login-plugins) for the wider set of proxy and login plugin
+See the [Compatibility Matrix](/connect/compatibility#proxy-and-login-plugins) for the wider set of proxy and login plugin
 combinations that need extra care.

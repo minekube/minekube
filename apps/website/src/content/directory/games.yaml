@@ -2,6 +2,7 @@ name: Games
 icon: box
 entry:
   url: /games/
+  docs: /games/overview
   group: Games
 meta:
   description: Write Minecraft games and proxy bundles in TypeScript and Effect against Paper's and Velocity's real API, and change them while you play.

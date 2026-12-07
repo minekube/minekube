@@ -38,7 +38,7 @@ const discordLink = 'https://minekube.com/discord'
 const topics = Array.map(products, (product) => ({
   id: product.id,
   label: product.name,
-  link: product.entry.url,
+  link: product.entry.docs ?? product.entry.url,
   items: Option.getOrThrowWith(
     Option.map(Array.findFirst(Record.toEntries(sidebars), ([id]) => id === product.id), ([, items]) => items),
     () => new Error(`src/sidebars.ts has no sidebar for the product ${product.id}`),

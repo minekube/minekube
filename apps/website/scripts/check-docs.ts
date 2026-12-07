@@ -34,7 +34,7 @@ const assertMissing = Effect.fn(function* (path: string) {
 });
 
 Effect.gen(function* () {
-  yield* assertAll('src/content/docs/guide/bedrock.md', [
+  yield* assertAll('src/content/docs/connect/bedrock.md', [
     'Connect-managed Bedrock',
     'self-hosted Gate direct Bedrock',
     'backend Floodgate API',
@@ -97,14 +97,14 @@ Effect.gen(function* () {
   // Neither identifier is wrong or deprecated, and Connect does not offer a
   // configurable prefix or a different UUID form. Restoring that framing is a
   // contract change, not a docs edit.
-  yield* assertNotIncludes('src/content/docs/guide/bedrock.md', 'deprecated')
+  yield* assertNotIncludes('src/content/docs/connect/bedrock.md', 'deprecated')
 
   // The retired rationale claimed a Java-wide rule that Paper itself contradicts.
   // Restoring it is a contract change, not a docs edit: the page must explain the
   // backend-validated alphabet (Paper accepts `.`, vanilla is narrower).
-  yield* assertNotIncludes('src/content/docs/guide/bedrock.md', 'Java profile names only accept ASCII letters, digits, and underscores')
+  yield* assertNotIncludes('src/content/docs/connect/bedrock.md', 'Java profile names only accept ASCII letters, digits, and underscores')
 
-  yield* assertAll('src/content/docs/guide/offline-mode.md', [
+  yield* assertAll('src/content/docs/connect/offline-mode.md', [
     'Connect-managed Bedrock identity',
     'official Microsoft/Xbox Bedrock auth',
     'Do not enable either offline-mode option just because a Bedrock player is joining through Connect',
@@ -114,26 +114,26 @@ Effect.gen(function* () {
     'Connect offline mode applies to Java Edition',
   ])
 
-  yield* assertNotIncludes('src/content/docs/guide/offline-mode.md', '`offline.minekube.net`')
+  yield* assertNotIncludes('src/content/docs/connect/offline-mode.md', '`offline.minekube.net`')
 
-  yield* assertAll('src/content/docs/guide/joining.md', [
+  yield* assertAll('src/content/docs/connect/joining.md', [
     '## Who Can Join',
     'Stable native Bedrock/XUID-derived profile',
     // The matrix row is the entry point for the Bedrock identity shape, so the
     // link target has to keep pointing at the documented section.
-    '[Stable native Bedrock/XUID-derived profile](/guide/bedrock#what-a-bedrock-player-looks-like-at-your-backend)',
+    '[Stable native Bedrock/XUID-derived profile](/connect/bedrock#what-a-bedrock-player-looks-like-at-your-backend)',
     'Bedrock client without valid Microsoft/Xbox authentication',
     'What the Server Owner Configures',
   ])
 
-  yield* assertAll('src/content/docs/guide/includes/_joining.md', [
+  yield* assertAll('src/content/docs/connect/includes/_joining.md', [
     '`25565` (normally omitted)',
     '`19132`',
     'cracked.minekube.net',
     'cracked.minekube.com',
   ])
 
-  yield* assertAll('src/content/docs/guide/quick-start.mdx', [
+  yield* assertAll('src/content/docs/connect/quick-start.mdx', [
     'Microsoft/Xbox-authenticated Bedrock players can join with or without a linked Java account',
     'Offline/cracked Java players require the endpoint owner to opt in',
     'Bedrock players without valid Microsoft/Xbox authentication cannot join',
@@ -142,7 +142,7 @@ Effect.gen(function* () {
   // The "Endpoint Token" tip is the support surface for Watch auth failures: it must name the token
   // file (not the config that holds the endpoint name) and the org-owned case, and it must not send
   // users to fix their organization selection or keep the old "If your get" typo.
-  yield* assertAll('src/content/docs/guide/quick-start.mdx', [
+  yield* assertAll('src/content/docs/connect/quick-start.mdx', [
     'Resetting the token in the',
     'invalidates the previous token immediately',
     'never in the Connector config that holds the',
@@ -151,9 +151,9 @@ Effect.gen(function* () {
     'the endpoint name belongs to an organization',
   ])
 
-  yield* assertNotIncludes('src/content/docs/guide/quick-start.mdx', 'If your get')
+  yield* assertNotIncludes('src/content/docs/connect/quick-start.mdx', 'If your get')
 
-  yield* assertAll('src/content/docs/guide/connectors/plugin.md', [
+  yield* assertAll('src/content/docs/connect/connectors/plugin.md', [
     'Bedrock Identity',
     'No identity URLs, public keys, or capability settings are required',
     'Explicit operator overrides are preserved',
@@ -161,9 +161,9 @@ Effect.gen(function* () {
     '`plugins/connect/token.json`',
   ])
 
-  yield* assertNotIncludes('src/content/docs/guide/connectors/plugin.md', 'Switch to the owning Minekube organization')
+  yield* assertNotIncludes('src/content/docs/connect/connectors/plugin.md', 'Switch to the owning Minekube organization')
 
-  yield* assertAll('src/content/docs/guide/compatibility.md', [
+  yield* assertAll('src/content/docs/connect/compatibility.md', [
     'Velocity snapshots',
     'NLogin',
     'AuthMe',
@@ -184,9 +184,9 @@ Effect.gen(function* () {
     'connect/issues/159',
   ])
 
-  yield* assertNotIncludes('src/content/docs/guide/compatibility.md', 'Product incompatibility')
+  yield* assertNotIncludes('src/content/docs/connect/compatibility.md', 'Product incompatibility')
 
-  yield* assertAll('src/content/docs/guide/login-plugins.md', [
+  yield* assertAll('src/content/docs/connect/login-plugins.md', [
     'Connect v0.13.1 or newer',
     'premium autologin stays enabled',
     'login-reassert.enabled',
@@ -206,14 +206,14 @@ Effect.gen(function* () {
     'on an older install the action is an update to the current',
   ])
 
-  yield* assertNotIncludes('src/content/docs/guide/login-plugins.md', 'Disable premium autologin in LibreLogin')
+  yield* assertNotIncludes('src/content/docs/connect/login-plugins.md', 'Disable premium autologin in LibreLogin')
 
   // The rule table only described the pre-login conflict. Two shapes support actually hits were
   // missing: a plugin that takes the login *packet* over and runs its own handshake (the
   // `login-reassert` floor cannot help - it restores a decision, it cannot answer a handshake), and
   // the passthrough rule that makes the `connect-player` exemption unusable on an offline-mode
   // endpoint. Pin both, plus the link to the published contract.
-  yield* assertAll('src/content/docs/guide/login-plugins.md', [
+  yield* assertAll('src/content/docs/connect/login-plugins.md', [
     'Hooks the login **packet** and runs its own authentication handshake',
     'no live client side to complete it',
     'not answer a handshake another plugin is waiting on',
@@ -223,13 +223,13 @@ Effect.gen(function* () {
     'A support answer cannot',
     'a plain Paper/Spigot server',
     '`login-reassert` is implemented on Velocity and BungeeCord',
-    '[Login Plugin Integration](/guide/login-plugin-integration)',
+    '[Login Plugin Integration](/connect/login-plugin-integration)',
   ])
 
   // The bare "never forces online mode -> Compatible by design" row invited the wrong conclusion
   // for packet-level plugins, which never touch the proxy's online-mode setting. The row has to
   // keep the packet clause; dropping it is a regression, not a wording preference.
-  yield* assertNotIncludes('src/content/docs/guide/login-plugins.md', 'never forces online mode | Compatible by design')
+  yield* assertNotIncludes('src/content/docs/connect/login-plugins.md', 'never forces online mode | Compatible by design')
 
   // The stall is bounded and cause-blind, not silent. Measured live on Paper 26.3-49 with
   // packetevents 2.14.0 + connect-spigot 0.15.15 (control/cancel pair differing only by a cancel
@@ -238,7 +238,7 @@ Effect.gen(function* () {
   // server log" overstated it and must not come back; the condition that keeps the bound honest
   // (it belongs to the server and exists only while the handshake reaches it, since Connect has
   // no login deadline of its own) is pinned together with it.
-  yield* assertAll('src/content/docs/guide/login-plugins.md', [
+  yield* assertAll('src/content/docs/connect/login-plugins.md', [
     "the player is eventually dropped by your server's own login timeout",
     '`Took too long to log in`',
     'a line that names no cause',
@@ -249,7 +249,7 @@ Effect.gen(function* () {
     'nothing times out',
   ])
 
-  yield* assertNotIncludes('src/content/docs/guide/login-plugins.md', 'nothing in the server log')
+  yield* assertNotIncludes('src/content/docs/connect/login-plugins.md', 'nothing in the server log')
 
   // The stall is cause-blind only up to connector 0.15.15. connect-spigot 0.15.16 added
   // `connect_login_stall_watchdog`, which sits upstream of the data handler that consumes
@@ -260,7 +260,7 @@ Effect.gen(function* () {
   // newer`) so it is not retrofit advice for older connectors, and it must keep the no-fix half:
   // the line makes the stall visible, it does not end it and it does not complete the login.
   // Dropping the gate, the line text, or the no-fix clause fails this check.
-  yield* assertAll('src/content/docs/guide/login-plugins.md', [
+  yield* assertAll('src/content/docs/connect/login-plugins.md', [
     'On connect-spigot **0.15.16 and newer** the connector logs one named line for this stall',
     '`Connect tunneled login stalled: no LOGIN_START reached the connector within 10000 ms`, with the player,',
     'session and endpoint), so the stall can be attributed instead of guessed at - the line makes the stall visible, it does',
@@ -272,7 +272,7 @@ Effect.gen(function* () {
   // permanent contract: pin the exact attribute name, the Netty key, the constant, the single
   // set-site, the passthrough-absent rule and the no-rename sentence, so a rename or a
   // "passthrough is marked too" rewrite fails the build instead of shipping silently.
-  yield* assertAll('src/content/docs/guide/login-plugin-integration.md', [
+  yield* assertAll('src/content/docs/connect/login-plugin-integration.md', [
     '`connect-player` (exact, permanent)',
     'io.netty.util.AttributeKey.valueOf("connect-player")',
     'com.minekube.connect.api.ConnectAttributes.CONNECT_PLAYER',
@@ -304,7 +304,7 @@ Effect.gen(function* () {
   // connect-spigot 0.15.16 the connector names this stall itself, one line, ~10 s after the
   // handshake. It is version-gated and it still is not a fix - authors must not read it as Connect
   // completing the login, and support must not read it as a reason to stop attributing the case.
-  yield* assertAll('src/content/docs/guide/login-plugin-integration.md', [
+  yield* assertAll('src/content/docs/connect/login-plugin-integration.md', [
     'On connect-spigot **0.15.16 and newer** the connector logs one named line for this stall',
     '`Connect tunneled login stalled: no LOGIN_START reached the connector within 10000 ms`, with the player,',
     'session and endpoint), so the stall can be attributed instead of guessed at - the line makes the stall visible, it does',
@@ -313,28 +313,28 @@ Effect.gen(function* () {
 
   // The support-facing matrix needs the packet-level row too: it is where support answers start,
   // and "High"/"do not upgrade Connect" are the two facts that keep a case from being misrouted.
-  yield* assertAll('src/content/docs/guide/compatibility.md', [
+  yield* assertAll('src/content/docs/connect/compatibility.md', [
     'Mojang sessionserver check - for example LoginTo 4.0.x with its premium mode enabled) | High |',
     'Packet-level premium autologin',
     'do not answer it with a Connect version upgrade',
     'the `connect-player` exemption only exists for Connect-authenticated sessions',
-    '[integration contract](/guide/login-plugin-integration)',
+    '[integration contract](/connect/login-plugin-integration)',
   ])
 
-  yield* assertAll('src/content/docs/guide/compatibility.md', [
+  yield* assertAll('src/content/docs/connect/compatibility.md', [
     'Use Connect v0.13.1 or newer and keep premium autologin enabled',
   ])
 
-  yield* assertNotIncludes('src/content/docs/guide/compatibility.md', 'Known incompatible')
+  yield* assertNotIncludes('src/content/docs/connect/compatibility.md', 'Known incompatible')
 
-  yield* assertAll('src/content/docs/guide/connectors/gate.md', [
+  yield* assertAll('src/content/docs/connect/connectors/gate.md', [
     'Current behavior',
     'Not supported today',
     'Connect -> Gate Lite -> Online Mode Backend',
     'Connect passthrough/AuthSession support',
   ])
 
-  yield* assertAll('src/content/docs/guide/auth-api.md', [
+  yield* assertAll('src/content/docs/connect/auth-api.md', [
     'The AuthSession API is not available in production yet',
     'Gate Lite behind Connect is different',
     'Use standard Gate with Connect enabled or the Connect Java Plugin',
@@ -464,7 +464,7 @@ Effect.gen(function* () {
   yield* assertAll('src/sidebars.ts', [
     // The published contract has to be reachable from the docs nav, next to the page it belongs
     // to; a page nobody can navigate to is still unpublished.
-    "link: '/guide/login-plugin-integration'",
+    "link: '/connect/login-plugin-integration'",
   ])
 
   yield* assertAll('src/plugins/llms.ts', [
@@ -502,7 +502,7 @@ Effect.gen(function* () {
     yield* assertMissing(path)
   }
 
-  for (const path of ['src/content/docs/guide/index.md', 'src/content/docs/guide/adoption-plan.md']) {
+  for (const path of ['src/content/docs/connect/overview.md', 'src/content/docs/connect/adoption-plan.md']) {
     yield* assertNotIncludes(path, '/guide/api/')
   }
 

@@ -43,11 +43,11 @@ export const redirects: ReadonlyMap<string, Redirect> = new Map<string, Redirect
   ["/guide/changelog.html", moved("/changelog/")],
   // The shared include partials were public pages until they became _-prefixed.
   ...Array.flatMap(["downloads", "joining"], (page) =>
-    Array.map(["", "/", ".html"], (suffix) => [`/guide/includes/${page}${suffix}`, moved(`/guide/${page}`)] as const)),
+    Array.map(["", "/", ".html"], (suffix) => [`/guide/includes/${page}${suffix}`, moved(`/connect/${page}`)] as const)),
 ]);
 
 // Interim until minekube/website#116 routes /browser to the directory. Remove then, together with its test.
-const browserRedirect: Redirect = { status: 302, destination: "/guide/advertising#browser-hub" };
+const browserRedirect: Redirect = { status: 302, destination: "/connect/advertising#browser-hub" };
 const isBrowserPath = (pathname: string) => pathname === "/browser" || String.startsWith("/browser/")(pathname);
 
 /**

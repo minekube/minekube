@@ -44,7 +44,7 @@ const arrowIco = svg('arrow')
               <span class="t"><strong>Enable Connect in Gate</strong><small>{meta}</small></span>
             </a>
           )}
-          {quickstart && <a class="cd-qs" href="/guide/quick-start">Follow the quick start<span set:html={arrowIco} /></a>}
+          {quickstart && <a class="cd-qs" href="/connect/quick-start">Follow the quick start<span set:html={arrowIco} /></a>}
         </div>
         <p class="cd-hint">
           {p.file ? <>Put it in <code>plugins/</code> and start the server. The console prints your public address.</> : <>Set <code>connect.enabled: true</code> in Gate's <code>config.yml</code>. Gate prints your public address.</>}

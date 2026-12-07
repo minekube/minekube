@@ -4,7 +4,7 @@ description: "How Connect Tunnels let players reach Minecraft servers behind NAT
 ---
 <Badge type="tip">Networking knowledge recommended</Badge>
 
-This page explains how [Connect tunnels](/guide/#connect-tunnels) let players reach servers on private networks.
+This page explains how [Connect tunnels](/connect/overview#connect-tunnels) let players reach servers on private networks.
 
 ## Introduction
 
@@ -20,15 +20,15 @@ at the same time, their private IP addresses are translated to your public IP ad
 ## <a id="connect-to-the-rescue"></a>How Connect solves this
 
 Connect bypasses this whole problem by establishing outbound only tunnel connections from your server
-to publicly routable edge proxies in the [Connect Network](/guide/#the-connect-network).
+to publicly routable edge proxies in the [Connect Network](/connect/overview#the-connect-network).
 This way, you don't have to configure port forwarding on your router.
 
 Connect edge proxies accept inbound connections from players and route them through encrypted tunnels to your server.
-The [Connectors](/guide/connectors/) establish a tunnel connection to the edge proxy for every player that joins your
+The [Connectors](/connect/connectors/) establish a tunnel connection to the edge proxy for every player that joins your
 server.
 
 How does the Connector know when a player wants to join, and through which edge proxy?
-That is the job of the [Connect Session Service](/guide/#connect-sessions).
+That is the job of the [Connect Session Service](/connect/overview#connect-sessions).
 The Connector watches for player session proposals from this service and establishes a tunnel connection to the correct edge proxy.
 
 ## The join flow
@@ -44,10 +44,10 @@ The player doesn't notice any difference and can play on the performant tunnel t
 
 ## Connectors
 
-Check out the [Connectors Overview](/guide/connectors/) to learn more about Connectors.
+Check out the [Connectors Overview](/connect/connectors/) to learn more about Connectors.
 
 ---
 
-**If you find these concepts intimidating, don't worry! The [Quick Start](/guide/quick-start) only requires basic
+**If you find these concepts intimidating, don't worry! The [Quick Start](/connect/quick-start) only requires basic
 knowledge, and you should be able to follow along without being an expert in any of these.**
 

@@ -22,7 +22,7 @@ This is different from Connect-managed Bedrock identity. Bedrock players who joi
 with official Microsoft/Xbox Bedrock auth and still travel through a Java connector. That trusted Bedrock/XUID path does
 not require allowing arbitrary offline-mode Java players.
 
-## Joining the [Connect Browser Hub](/guide/advertising#browser-hub)
+## Joining the [Connect Browser Hub](/connect/advertising#browser-hub)
 
 Offline Java players use either canonical cracked entry point:
 
@@ -34,7 +34,7 @@ Use `cracked.*`, not `offline.*`. From the Browser Hub, select an endpoint or ru
 
 ## Allowing Offline Java on an Endpoint
 
-It is possible to join the [Connect Network](/guide/#the-connect-network) without
+It is possible to join the [Connect Network](/connect/overview#the-connect-network) without
 a valid Minecraft account. By default, Connect ensures that only Mojang-authenticated players can join your online mode server.
 
 To allow unauthenticated Java players, enable the option on the connector that owns the endpoint:
@@ -60,13 +60,13 @@ An offline Java name is self-asserted and can be impersonated. Do not grant admi
 Use an authentication plugin if your offline community needs persistent accounts.
 :::
 
-Offline-mode player connections are not encrypted between the player and the [Connect Network](/guide/#the-connect-network) edge.
-Player connections are always encrypted between the Connect edge and [Connect Endpoints](/guide/#connect-endpoints) - thanks to [Connect Tunnels](/guide/tunnels).
+Offline-mode player connections are not encrypted between the player and the [Connect Network](/connect/overview#the-connect-network) edge.
+Player connections are always encrypted between the Connect edge and [Connect Endpoints](/connect/overview#connect-endpoints) - thanks to [Connect Tunnels](/connect/tunnels).
 
 Connect also marks its own authenticated player connections offline mode at pre-login, because those players were
 already authenticated at the Connect edge. That is an internal detail of the login flow and is unrelated to this
-option. It does matter for login plugins - see [Login and Auth Plugins](/guide/login-plugins).
+option. It does matter for login plugins - see [Login and Auth Plugins](/connect/login-plugins).
 
 Do not enable either offline-mode option just because a Bedrock player is joining through Connect. Use the
-[Bedrock support guide](/guide/bedrock) to decide whether the player is on the Connect-managed Bedrock path, a direct
+[Bedrock support guide](/connect/bedrock) to decide whether the player is on the Connect-managed Bedrock path, a direct
 self-hosted Gate Bedrock path, or a real offline-mode Java path.

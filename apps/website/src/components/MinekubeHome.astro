@@ -20,7 +20,7 @@ const products = [
     id: 'connect', icon: 'plug', name: 'Minekube Connect', title: 'Put your server online',
     text: 'Java and Bedrock players join at one public address, with no Geyser, no port forwarding and DDoS protection built in.',
     points: ['A free `play.minekube.net` address, or your own domain', 'Bedrock players on the same address, no Geyser needed', 'Your IP stays hidden, floods stop at the edge'],
-    start: '/guide/quick-start', more: {text: 'About Connect', href: '/connect/'},
+    start: '/connect/quick-start', more: {text: 'About Connect', href: '/connect/'},
   },
   {
     id: 'games', icon: 'box', name: 'Minekube Games', title: 'Change your game while you play',
@@ -39,7 +39,7 @@ const products = [
 // From your editor to players: the order the two products meet in.
 const steps = [
   {title: 'Build it', text: 'Create a project with `mk init`, and `mk dev .` swaps every save into your server while you play.', link: {text: 'Games quick start', href: '/games/quick-start'}},
-  {title: 'Put it online', text: 'Minekube Connect gives your server a public address through an outbound tunnel, with no open port.', link: {text: 'Connect quick start', href: '/guide/quick-start'}},
+  {title: 'Put it online', text: 'Minekube Connect gives your server a public address through an outbound tunnel, with no open port.', link: {text: 'Connect quick start', href: '/connect/quick-start'}},
   {title: 'Players join', text: 'Java and Bedrock players add the address like any server. You keep changing the game while they play.', link: {text: 'Run it for players', href: '/cloud/'}},
 ]
 
@@ -65,7 +65,7 @@ const connectAnchors = ['features-title', 'how-title', 'discover-title', 'words-
         <h1 id="_top">Minekube <span class="h1-sub">Minecraft, online and programmable</span></h1>
         <p class="lead">Minekube Connect puts any Minecraft server online with a public address and DDoS protection, with no open port. Minekube Games lets you and your coding agent write its games and network in TypeScript, and change them while everyone plays. Minekube Cloud runs the servers, on your machines or ours.</p>
         <div class="actions">
-          <a class="btn primary" href="/guide/quick-start">Put your server online<span set:html={arrow} /></a>
+          <a class="btn primary" href="/connect/quick-start">Put your server online<span set:html={arrow} /></a>
           <a class="btn" href="/games/quick-start">Build a game</a>
         </div>
       </div>
@@ -162,7 +162,7 @@ const connectAnchors = ['features-title', 'how-title', 'discover-title', 'words-
     <h2 id="closing-title">Start with the server you have</h2>
     <p>Put it online in a few minutes, or create a game and change it while you play.</p>
     <div class="actions">
-      <a class="btn primary" href="/guide/quick-start">Put your server online<span set:html={arrow} /></a>
+      <a class="btn primary" href="/connect/quick-start">Put your server online<span set:html={arrow} /></a>
       <a class="btn" href="/games/quick-start">Build a game</a>
     </div>
   </section>

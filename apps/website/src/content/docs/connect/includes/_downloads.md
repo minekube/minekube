@@ -18,7 +18,7 @@ Each button downloads the latest stable release. Once the server starts, the con
 ## Disabling "enforce secure player profiles" <Badge type="danger">Required</Badge>
 
 Minecraft 1.19 introduced the `enforce-secure-profile` property.
-Players joining your server through the [Connect Network](/guide/#the-connect-network) cannot join while this setting
+Players joining your server through the [Connect Network](/connect/overview#the-connect-network) cannot join while this setting
 is enabled. It is safe to disable, because it only affects chat messages.
 
 :::code-group

@@ -21,7 +21,7 @@ export const site = 'https://minekube.com'
 // partials, and placeholder or duplicate pages (include fragments are _-prefixed,
 // so they are no pages at all). MDX pages that
 // are only components (the two home pages, plans, team, blog index) carry no prose.
-const ignore = [/^design\//, /^changelog\/20/, /^guide\/downloads$/, /^(index|connect|plans|team|blog|404)$/]
+const ignore = [/^design\//, /^changelog\/20/, /^connect\/downloads$/, /^(index|connect|plans|team|blog|404)$/]
 
 /** Whether a page has a generated .md route (same rule as llmsPages). */
 export const isLlmsPage = (id: string) => id !== '' && !Array.some(ignore, (r) => r.test(id))

@@ -78,7 +78,7 @@ const scanPage = (document: HtmlNode, base: URL): Page => {
   return { ids, links, base };
 };
 
-/** A page's id as Starlight names it: `/guide/` and `/guide/index.html` and `/guide.md` are all `/guide`. */
+/** A page's id as Starlight names it: `/connect/connectors/` and `/connect/connectors/index.html` and `/connect/connectors.md` are all `/connect/connectors`. */
 const pageId = (path: string) => pipe(path, String.replace(/\/index\.html$/, "/"), String.replace(/\.(md|html)$/, ""), String.replace(/\/$/, ""));
 
 Effect.gen(function* () {

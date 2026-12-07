@@ -5,7 +5,7 @@ description: "A Minekube network is a name players join and the servers that bel
 ---
 
 :::note[Preview: Connect in the Minekube plugin]
-This page describes networks in the Minekube plugin, the next generation of Connect. Today's Connect plugin and its `<endpoint>.play.minekube.net` addresses are described in the [Connect docs](/guide/) and keep working. [Networks in the Minekube plugin](/networks/) compares the two.
+This page describes networks in the Minekube plugin, the next generation of Connect. Today's Connect plugin and its `<endpoint>.play.minekube.net` addresses are described in the [Connect docs](/connect/overview) and keep working. [Networks in the Minekube plugin](/networks/) compares the two.
 :::
 
 A Minekube network is a name players join, plus the servers and proxies that belong to it, wherever they run. A Paper server at home behind NAT, a proxy on a VPS and a game server in a Kubernetes cluster can all be members of one network. Players type one address, and the network decides where they go.
@@ -185,7 +185,7 @@ The word means different things in different places. On this site, "network" alo
 | **A Minekube network** | Data in the registry, described on this page: a name and address, an owner, members, an entry, deployments. Not a program and not a proxy. |
 | **A proxy bundle** | Effect TypeScript code that runs on a network's proxies, Velocity today, such as `/lobby` and where kicked players go. A network can have one proxy, several or none. [Proxy bundles](/games/write/proxy-bundles) shows how to write one. |
 | **A Velocity network** | A Velocity proxy and its backend servers, the classic Minecraft setup. Inside a Minekube network it is one shape: the proxy is a member and the entry, and it finds the other members by label. |
-| **A Connect endpoint** | Today's Connect: one server's public address, `<endpoint>.play.minekube.net`, from the Connect plugin or Gate. See [Connect](/guide/). An endpoint is not a Minekube network. |
+| **A Connect endpoint** | Today's Connect: one server's public address, `<endpoint>.play.minekube.net`, from the Connect plugin or Gate. See [Connect](/connect/overview). An endpoint is not a Minekube network. |
 
 The dev network that `mk server --network` runs on your machine is a Minekube network named `dev`, with a local Minekube API and relay, and Velocity in front of two Paper servers. See [Run the dev network](/games/local-development/dev-network).
 

@@ -15,7 +15,7 @@ const read = Effect.fn(function* (path: string) {
 });
 
 const required: readonly (readonly [string, readonly string[]])[] = [
-  ["llms.txt", ["# Minekube", "## Connect", "## Networks", "## Games", "https://minekube.com/guide/joining.md", "https://minekube.com/games/quick-start.md", "https://minekube.com/networks/get-started.md"]],
+  ["llms.txt", ["# Minekube", "## Connect", "## Networks", "## Games", "https://minekube.com/connect/joining.md", "https://minekube.com/games/quick-start.md", "https://minekube.com/networks/get-started.md"]],
   ["llms-full.txt", ["## Who Can Join", "## Allowing Offline Java on an Endpoint"]],
   ["guide/joining.md", ["Stable native Bedrock/XUID-derived profile", "Bedrock client without valid Microsoft/Xbox authentication"]],
   ["guide/bedrock.md", ["without owning or linking Java Edition", "stable profile derived from the verified Bedrock XUID"]],
@@ -54,7 +54,7 @@ Effect.gen(function* () {
   }
 
   const index = yield* read("llms.txt");
-  for (const excluded of ["/changelog/2026-", "/guide/downloads.md", "/guide/includes/"]) {
+  for (const excluded of ["/changelog/2026-", "/connect/downloads.md", "/connect/includes/"]) {
     if (String.includes(excluded)(index)) return yield* CheckFailed.make({ message: `llms.txt contains unexpected generated LLM content: ${excluded}` });
   }
   for (const [, path] of matches(/\(https:\/\/connect\.minekube\.com(\/[^)#?]+\.md)/g)(index)) {

@@ -55,7 +55,7 @@ const knownGroups: ReadonlyMap<string, string> = new Map([
   ["/games/quick-start", "Games / Get started"],
   ["/cloud/servers/paper-quickstart", "Cloud / Servers"],
   ["/networks/concepts/network", "Networks / Concepts"],
-  ["/guide/quick-start", "Get started"],
+  ["/connect/quick-start", "Get started"],
   ["/blog/", "Blog"],
   ["/changelog/", "Changelog"],
 ]);
@@ -156,7 +156,7 @@ Effect.gen(function* () {
       expect(record.product === expectedProduct, `${path}: product ${record.product}, expected ${expectedProduct}`);
       const lvl0 = knownGroups.get(path) ?? expectedGroup;
       expect(record.hierarchy.lvl0 === lvl0, `${path}: lvl0 ${record.hierarchy.lvl0}, expected ${lvl0}`);
-      if (path === "/guide/quick-start") expect(record.hierarchy.lvl1 === "Quick start", `${path}: lvl1 ${record.hierarchy.lvl1}`);
+      if (path === "/connect/quick-start") expect(record.hierarchy.lvl1 === "Quick start", `${path}: lvl1 ${record.hierarchy.lvl1}`);
       if (expectedProduct === "games") expect(record.hierarchy.lvl1 !== "", `${path}: empty lvl1`);
     }
     if (records.length > 0) typesByPath.set(path, new Set(Array.map(records, (record) => record.type)));
