@@ -446,6 +446,19 @@ export const OwnedNetwork = Schema.Struct({ network: NetworkName, owner: Player 
 export type OwnedNetwork = typeof OwnedNetwork.Type;
 
 /**
+ * A network just made: its name and owner, and, where the API has a default host, whether it would give the network
+ * free hosting with its first instance: `free` with room now, `full` while its free networks hold all it keeps for
+ * them, `taken` when the account's free networks are others. `reason` says it in words, for a client to show as it
+ * is. None without a default host.
+ */
+export const CreatedNetwork = Schema.Struct({
+  network: NetworkName,
+  owner: Player,
+  hosting: Schema.optionalKey(Schema.Struct({ state: Schema.Literals(["free", "full", "taken"]), reason: Schema.String })),
+}).annotate({ identifier: "CreatedNetwork" });
+export type CreatedNetwork = typeof CreatedNetwork.Type;
+
+/**
  * Names an account cannot take: Minekube's own hosts under the network domain (`relay`), its hub (`play`), and
  * names that would mislead (`api`, `registry`). An admin can still use them.
  */

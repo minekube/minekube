@@ -19,6 +19,7 @@ The part of the API that knows who is who is the registry. It says which key bel
 | Every key and the network it belongs to, pending claim codes, invites and the relays | One directory object |
 | A network's instances with their labels, load and home relay, its owner, trust rules, versions and deployments | One object per network |
 | Accounts, login codes and sessions | One accounts object |
+| Which networks grant a host, with their limits | One object per host |
 | The bundles of every version, by their hash | Object storage, readable only by the network's members |
 
 The API is a Cloudflare Worker, and each of these objects is a Durable Object. The directory and the network objects are the registry. A request goes from the Worker to exactly one object; no object calls another in a player's path.
@@ -30,6 +31,7 @@ The API answers every caller according to who it is, and nobody shows a static t
 - **Instances** sign each request with their key, and see only their own network.
 - **Relays** show a short-lived token from an issuer the API's operators trust, and may look up routes.
 - **Accounts** show their session's access token, and manage the networks they own.
+- **Hosts**, which run managed instances, show a short-lived token from a trusted issuer whose subject is the host's id. A host reads which networks grant it and gets the instances it runs in each.
 - **Admins** show a short-lived token from a trusted issuer, and manage every network. On Minekube's API, that is Minekube; on an API you [host yourself](/relays/self-host), it is you.
 - **Anyone** may read a network's OpenID Connect discovery document and key set.
 

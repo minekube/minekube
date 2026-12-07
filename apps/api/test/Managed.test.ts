@@ -789,3 +789,38 @@ describe("tokens", () => {
       expect(a).not.toBe(b);
     }).pipe(Effect.provide(SecureRandom.layerWebCrypto))));
 });
+
+describe("sleepStep", () => {
+  const base = { since: undefined, now: 100_000, running: true, wakes: true, ready: true, players: 0, afterSeconds: 600 } as const;
+  test("starts the time once a server that takes players has none, and stops it after that long", () => {
+    expect(Managed.sleepStep(base)).toBe("Start");
+    expect(Managed.sleepStep({ ...base, since: 100_000 - 599_999 })).toBe("Keep");
+    expect(Managed.sleepStep({ ...base, since: 100_000 - 600_000 })).toBe("Sleep");
+  });
+  test("starts over with a player, an instance not to run, or a grant without it; a server still starting is not empty yet", () => {
+    expect(Managed.sleepStep({ ...base, since: 1, players: 1 })).toBe("Clear");
+    expect(Managed.sleepStep({ ...base, since: 1, running: false })).toBe("Clear");
+    expect(Managed.sleepStep({ ...base, since: 1, afterSeconds: undefined })).toBe("Clear");
+    expect(Managed.sleepStep({ ...base, players: 1 })).toBe("Keep");
+    expect(Managed.sleepStep({ ...base, ready: false })).toBe("Keep");
+  });
+  test("a server that no longer takes players, as one that starts again, starts over: its first report once it does starts the time anew", () => {
+    expect(Managed.sleepStep({ ...base, since: 1, ready: false })).toBe("Clear");
+    expect(Managed.sleepStep({ ...base, since: undefined })).toBe("Start");
+  });
+  test("an instance no join wakes (wake: manual) never sleeps so", () => {
+    expect(Managed.sleepStep({ ...base, wakes: false })).toBe("Keep");
+    expect(Managed.sleepStep({ ...base, wakes: false, since: 1 })).toBe("Clear");
+  });
+});
+
+describe("routedTo", () => {
+  test("names the instances to run that a login's selector picks, whose time with no player starts over", () => {
+    const lobby = created("lobby", { spec, labels: { "minekube.com/entry": "true" } });
+    const asleep = created("hub", { spec, labels: { "minekube.com/entry": "true" }, initially: "Stopped" });
+    const arena = created("arena", { spec });
+    const entry = { matchLabels: { "minekube.com/entry": "true" } };
+    expect(Managed.routedTo([lobby, asleep, arena], entry)).toEqual(["lobby"]);
+    expect(Managed.routedTo([lobby, asleep, arena], { matchLabels: { "minekube.com/instance": "arena" } })).toEqual(["arena"]);
+  });
+});

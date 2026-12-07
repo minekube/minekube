@@ -31,7 +31,7 @@ import {
   NetworkName,
   NetworkRequest,
   OpenIdConfiguration,
-  OwnedNetwork,
+  CreatedNetwork,
   Peers,
   Player,
   proofHeaders,
@@ -267,7 +267,7 @@ export class SessionApi extends HttpApiGroup.make("session")
 export class AccountApi extends HttpApiGroup.make("account")
   .add(HttpApiEndpoint.get("me", "/v1/account", { success: Player }))
   /** Makes a network the account owns. 403 for a name someone has or Minekube keeps. */
-  .add(HttpApiEndpoint.post("create", "/v1/networks", { payload: NetworkRequest, success: OwnedNetwork, error: ForbiddenText }))
+  .add(HttpApiEndpoint.post("create", "/v1/networks", { payload: NetworkRequest, success: CreatedNetwork, error: ForbiddenText }))
   /** The networks the account owns. */
   .add(HttpApiEndpoint.get("networks", "/v1/networks", { success: Schema.Array(NetworkName) }))
   /** Ends the session of the request's token (`mk logout`). */

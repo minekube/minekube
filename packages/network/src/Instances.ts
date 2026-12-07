@@ -6,7 +6,7 @@
  */
 import { Array, ErrorReporter, Option, Record, Schema } from "effect";
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api";
-import { Forbidden, NotFound } from "./Errors.ts";
+import { Forbidden, NotFound, TooManyRequests } from "./Errors.ts";
 import * as LabelSelector from "./LabelSelector.ts";
 import { Labels } from "./LabelSelector.ts";
 import { AnyFailReason, BundleDigest, FailReason, GrantableLabels, Instance, InstanceId, NetworkName, PlatformVersion, Removal } from "./Registry.ts";
@@ -286,6 +286,42 @@ export const GrantedHost = Schema.Struct({
 }).annotate({ identifier: "GrantedHost" });
 export type GrantedHost = typeof GrantedHost.Type;
 
+/** A network that grants a host, with what it grants; `free` when the API gave it on its own, a default host's free grant. */
+export const GrantedNetwork = Schema.Struct({
+  network: NetworkName,
+  grant: Grant,
+  free: Schema.optionalKey(Schema.Boolean),
+}).annotate({ identifier: "GrantedNetwork" });
+export type GrantedNetwork = typeof GrantedNetwork.Type;
+
+/**
+ * The most the grants of a host may add up to, as the host says it with its read of its networks: servers running at
+ * once, memory and volumes. The API refuses a grant past it (409 `Conflict`).
+ */
+export const Capacity = Schema.Struct({
+  maxRunning: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  maxMemoryMiB: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  maxVolumeMiB: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  /**
+   * The volumes, in MiB, the grants the API gives on its own (free) may add up to, each at its `maxVolumeMiB`: past
+   * it, the API gives none until one is revoked. None without it: the host holds them to what it has.
+   */
+  freeVolumeMiB: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+}).annotate({ identifier: "Capacity" });
+export type Capacity = typeof Capacity.Type;
+
+/**
+ * `GET /v1/hosts/self/networks`: the networks that grant the host, with their grants, the counter of that set when it
+ * was read, for the next long-poll's `resourceVersion`, and the capacity the host said last, if it said one. The
+ * counter only grows: it starts at the time in milliseconds.
+ */
+export const GrantedNetworks = Schema.Struct({
+  resourceVersion: Schema.Int,
+  networks: Schema.Array(GrantedNetwork),
+  capacity: Schema.optionalKey(Capacity),
+}).annotate({ identifier: "GrantedNetworks" });
+export type GrantedNetworks = typeof GrantedNetworks.Type;
+
 // Refusals, as JSON with their tag (`{ "_tag": "OverQuota", "reason": "…" }`), unlike the API's older endpoints: some
 // of them share a status (403 for `Forbidden`, `OverQuota` and `NoHost`; Kubernetes refuses past a ResourceQuota with
 // it), so a client tells them apart by the tag, never by the status alone.
@@ -296,10 +332,19 @@ export class Conflict extends Schema.TaggedError<Conflict, { readonly brand: uni
 export class Occupied extends Schema.TaggedError<Occupied, { readonly brand: unique symbol }>()("Occupied", { reason: Schema.String }, { httpApiStatus: 423 }) {}
 /** Past what the network's grant allows. */
 export class OverQuota extends Schema.TaggedError<OverQuota, { readonly brand: unique symbol }>()("OverQuota", { reason: Schema.String }, { httpApiStatus: 403 }) {}
-/** The network granted no host, so nothing of it can start: an admin grants one (`PUT …/hosts/:host`). */
-export class NoHost extends Schema.TaggedError<NoHost, { readonly brand: unique symbol }>()("NoHost", { network: NetworkName, reason: Schema.String }, { httpApiStatus: 403 }) {
+/**
+ * The network has no host for managed instances. `full` when the API would give it its default host for free, but the
+ * free networks there hold all the host keeps for them: it gets one once that has room again, or an admin grants one.
+ */
+export class NoHost extends Schema.TaggedError<NoHost, { readonly brand: unique symbol }>()("NoHost", {
+  network: NetworkName,
+  reason: Schema.String,
+  full: Schema.optionalKey(Schema.Literal(true)),
+}, { httpApiStatus: 403 }) {
   override get message() {
-    return `${this.network} has no host for instances yet: an admin grants one (mk hosts grant --network ${this.network} <host> ...)`;
+    return this.full === true
+      ? this.reason
+      : `${this.network} has no host for instances yet: an admin grants one (mk hosts grant --network ${this.network} <host> ...)`;
   }
 }
 /** No host of the network serves this platform version or class. */
@@ -394,23 +439,57 @@ export class HostApi extends HttpApiGroup.make("host")
     payload: Schema.Array(Observed),
     success: HttpApiSchema.NoContent,
     error: NotGranted,
+  }))
+  /**
+   * The networks that grant the host whose token the request shows, with their grants: the networks it serves, and
+   * the limits of each. Long-poll: with `resourceVersion`, answers once the set or a grant in it changed, or after
+   * `wait` seconds (at most 25, the default). A host reads only its own: the token's subject is the host. With
+   * `maxRunning`, `maxMemoryMiB` and `maxVolumeMiB`, all three, the host says its capacity (`Capacity`), which each
+   * read says again; `freeVolumeMiB` with them, the volumes it keeps for free grants. 429 `TooManyRequests` for a
+   * host that asks too often.
+   */
+  .add(HttpApiEndpoint.get("networks", "/v1/hosts/self/networks", {
+    query: {
+      resourceVersion: Schema.optionalKey(IntFromString),
+      wait: Schema.optionalKey(IntFromString.check(Schema.isBetween({ minimum: 0, maximum: 25 }))),
+      maxRunning: Schema.optionalKey(IntFromString.check(Schema.isGreaterThanOrEqualTo(0))),
+      maxMemoryMiB: Schema.optionalKey(IntFromString.check(Schema.isGreaterThanOrEqualTo(0))),
+      maxVolumeMiB: Schema.optionalKey(IntFromString.check(Schema.isGreaterThanOrEqualTo(0))),
+      freeVolumeMiB: Schema.optionalKey(IntFromString.check(Schema.isGreaterThanOrEqualTo(0))),
+    },
+    success: GrantedNetworks,
+    error: TooManyRequests,
   })) {}
 
-/** Admins only in v0: which host serves which network, with limits. */
+/** Admins only in v0: which host serves which network, with limits, by network or by host. */
 export class GrantApi extends HttpApiGroup.make("grant")
   .add(HttpApiEndpoint.get("hosts", "/v1/networks/:network/hosts", {
     params: { network: NetworkName },
     success: Schema.Array(GrantedHost),
     error: Forbidden,
   }))
+  /**
+   * 409 `Conflict` when the grants of the host would add up to more than the capacity it said (`Capacity`), or when a
+   * newer change of this grant came at the same time, which stands.
+   */
   .add(HttpApiEndpoint.put("grant", "/v1/networks/:network/hosts/:host", {
     params: { network: NetworkName, host: Schema.String },
     payload: Grant,
     success: HttpApiSchema.NoContent,
-    error: Forbidden,
+    error: [Conflict, Forbidden],
   }))
+  /**
+   * 204 only once the network took the grant away; 404 `NotFound` when it granted the host nothing, 409 `Conflict` when
+   * a newer change of this grant came at the same time, which stands.
+   */
   .add(HttpApiEndpoint.delete("revoke", "/v1/networks/:network/hosts/:host", {
     params: { network: NetworkName, host: Schema.String },
     success: HttpApiSchema.NoContent,
-    error: [NotFound, Forbidden],
+    error: [Conflict, NotFound, Forbidden],
+  }))
+  /** The networks that grant a host, with their grants, as the host itself reads them (`/v1/hosts/self/networks`). */
+  .add(HttpApiEndpoint.get("granted", "/v1/hosts/:host/networks", {
+    params: { host: Schema.String },
+    success: GrantedNetworks,
+    error: Forbidden,
   })) {}

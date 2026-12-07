@@ -4,7 +4,7 @@
  * Minekube API through the same `Instances` service bundles use (`@minekube/network/InstancesClient`); its flags and
  * their checks come from the API's own schemas.
  */
-import { Change, Desired, EnsureRequest, Grant, GrantedHost, instanceCeiling, InstanceList as InstanceListSchema, type InstanceList, InstancePlatform, InstanceRecord, type Managed, Spec, Wake } from "@minekube/network/Instances";
+import { Change, Desired, EnsureRequest, Grant, GrantedHost, GrantedNetworks, instanceCeiling, InstanceList as InstanceListSchema, type InstanceList, InstancePlatform, InstanceRecord, type Managed, Spec, Wake } from "@minekube/network/Instances";
 import { bearer, Instances, layer as instancesLayer } from "@minekube/network/InstancesClient";
 import type { Config } from "@minekube/vite/Config";
 import * as Fixed from "@minekube/vite/Fixed";
@@ -412,22 +412,42 @@ export const instancesCommand = Command.make("instances").pipe(
 
 const hostArgument = Argument.String("host").pipe(Argument.withDescription("The host's id, the subject of its token: host for the local API's own host, system:serviceaccount:<namespace>:<name> for a host in Kubernetes."));
 
+/** `mk hosts list` names neither a network nor a host, or both. */
+class WhichHosts extends Schema.TaggedError<WhichHosts, { readonly brand: unique symbol }>()("WhichHosts", { message: Schema.String }) {}
+
 /** A grant's limits in words. */
 const limits = (grant: Grant) =>
-  `at most ${grant.maxInstances ?? instanceCeiling} instances, ${grant.maxRunning} running at once, ${grant.maxMemoryMiB} MiB of memory, ${grant.maxVolumeMiB} MiB of volumes`;
+  `at most ${grant.maxInstances ?? instanceCeiling} instances, ${grant.maxRunning} running at once, ${grant.maxMemoryMiB} MiB of memory, ${grant.maxVolumeMiB} MiB of volumes, ${grant.egress ?? "limited"} egress${grant.sleepAfterSeconds === undefined ? "" : `, servers stop after ${grant.sleepAfterSeconds} s with no player`}`;
 
-const listHosts = Command.make("list", { network: networkFlag, json: jsonFlag, api: apiFlag }, ({ network, json, api }) =>
+const listHosts = Command.make("list", {
+  network: networkFlag.pipe(Flag.optional),
+  host: Flag.String("host").pipe(Flag.optional, Flag.withDescription("Instead of --network: the host's id, to list the networks that grant it, as the host itself learns them.")),
+  json: jsonFlag,
+  api: apiFlag,
+}, ({ network, host, json, api }) =>
   Effect.gen(function* () {
     const client = yield* managerClient(api);
-    const hosts = yield* refused(client.grant.hosts({ params: { network } }));
+    if (Option.isSome(host) && Option.isNone(network)) {
+      const granted = yield* refused(client.grant.granted({ params: { host: host.value } }));
+      if (json) return yield* printJson(GrantedNetworks)(granted);
+      const { capacity } = granted;
+      if (capacity !== undefined) {
+        yield* Console.log(`${host.value} takes grants of ${capacity.maxRunning} running at once, ${capacity.maxMemoryMiB} MiB of memory and ${capacity.maxVolumeMiB} MiB of volumes in all${capacity.freeVolumeMiB === undefined ? "" : `, and free grants of ${capacity.freeVolumeMiB} MiB of volumes besides`}`);
+      }
+      if (granted.networks.length === 0) return yield* Console.log(`No network grants ${host.value}: mk hosts grant --network <network> ${host.value} ... grants one`);
+      for (const { network, grant, free } of granted.networks) yield* Console.log(`${network}  ${free === true ? "free  " : ""}${limits(grant)}`);
+      return;
+    }
+    if (Option.isNone(network) || Option.isSome(host)) return yield* WhichHosts.make({ message: "Name either --network, for the hosts a network granted, or --host, for the networks that grant a host" });
+    const hosts = yield* refused(client.grant.hosts({ params: { network: network.value } }));
     if (json) return yield* printJson(Schema.Array(GrantedHost))(hosts);
-    if (hosts.length === 0) return yield* Console.log(`No host runs ${network}'s instances: mk hosts grant --network ${network} <host> ... grants one`);
+    if (hosts.length === 0) return yield* Console.log(`No host runs ${network.value}'s instances: mk hosts grant --network ${network.value} <host> ... grants one`);
     for (const { host, grant, connected } of hosts) yield* Console.log(`${host}  ${connected ? "connected" : "not connected"}  ${limits(grant)}`);
   })
 ).pipe(
   Command.withAlias("ls"),
-  Command.withShortDescription("List a network's hosts and their limits"),
-  Command.withDescription("List the hosts a network granted, whether each is connected, and their limits. Admins only for now."),
+  Command.withShortDescription("List a network's hosts or a host's networks"),
+  Command.withDescription("List the hosts a network granted (--network), whether each is connected, and their limits; or the networks that grant a host (--host), with their limits. Admins only for now."),
 );
 
 const grantHost = Command.make("grant", {
@@ -440,11 +460,31 @@ const grantHost = Command.make("grant", {
     Flag.optional,
     Flag.withDescription(`How many managed instances the network may have, running or not. Default ${instanceCeiling}, the most any network has.`),
   ),
+  sleepAfterSeconds: Flag.Int("sleep-after-seconds").pipe(
+    Flag.optional,
+    Flag.withDescription("Stop each of the network's servers once it had no player for this many seconds, whatever its game does; a join starts it again. One no join wakes (wake: manual) is left running. 0: never. Default: as the host's grant there has it, never for a new one."),
+  ),
+  egress: Flag.Literals("egress", ["limited", "open"]).pipe(
+    Flag.optional,
+    Flag.withDescription("Where the network's servers may connect: limited to the web's ports at a modest bandwidth, with less CPU per server, as for anyone's code; open for a network you trust. The host says what each means. Default: as the host's grant there has it, limited for a new one."),
+  ),
   api: apiFlag,
-}, ({ host, network, maxRunning, maxMemoryMiB, maxVolumeMiB, maxInstances, api }) =>
+}, ({ host, network, maxRunning, maxMemoryMiB, maxVolumeMiB, maxInstances, sleepAfterSeconds, egress, api }) =>
   Effect.gen(function* () {
-    const grant = yield* checked(Grant, { maxRunning, maxMemoryMiB, maxVolumeMiB, ...(Option.isSome(maxInstances) ? { maxInstances: maxInstances.value } : {}) });
     const client = yield* managerClient(api);
+    // A change of the limits keeps the egress and sleep the grant has, unless --egress or --sleep-after-seconds names one.
+    const current = Option.isSome(egress) && Option.isSome(sleepAfterSeconds) ? [] : yield* refused(client.grant.hosts({ params: { network } }));
+    const before = Option.getOrUndefined(Array.findFirst(current, (granted) => granted.host === host))?.grant;
+    const egressKept = Option.isSome(egress) ? egress.value : before?.egress;
+    const sleepKept = Option.isSome(sleepAfterSeconds) ? sleepAfterSeconds.value : before?.sleepAfterSeconds;
+    const grant = yield* checked(Grant, {
+      maxRunning,
+      maxMemoryMiB,
+      maxVolumeMiB,
+      ...(Option.isSome(maxInstances) ? { maxInstances: maxInstances.value } : {}),
+      ...(egressKept === "open" ? { egress: egressKept } : {}),
+      ...(sleepKept === undefined || sleepKept === 0 ? {} : { sleepAfterSeconds: sleepKept }),
+    });
     yield* refused(client.grant.grant({ params: { network, host }, payload: grant }));
     yield* Console.log(`${host} runs ${network}'s managed instances: ${limits(grant)}`);
   })
@@ -478,6 +518,10 @@ export const replaceInstancesFlag = Flag.Boolean("replace-instances").pipe(
   Flag.withDescription("Replace a fixed instance of vite.config.ts whose spec changed even with players on it, who are disconnected; without it that is refused (Occupied)."),
 );
 
+/** Why an instance failed, in words; a reason newer than mk as the API says it. */
+const reasonText = (reason: string) =>
+  reason === "Unschedulable" ? "its host has no room for it right now (full, or past the network's grant); the next join tries again" : reason;
+
 const outcomes: { readonly [C in Fixed.Outcome["change"]]: string } = {
   Created: "created, asleep until a player joins",
   Unchanged: "as vite.config.ts has it",
@@ -494,7 +538,7 @@ export const ensureFixed = Effect.fn("ensureFixed")(function* (api: string, netw
   // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the network's instances for this one step of the command.
   const applied = yield* Effect.provide(Fixed.apply(config, network, { replace }), instancesAt(api, network));
   for (const { name, change, record } of applied.outcomes) {
-    yield* Console.log(`Instance ${name} in ${network}: ${outcomes[change]} (generation ${record.generation}, ${record.phase})`);
+    yield* Console.log(`Instance ${name} in ${network}: ${outcomes[change]} (generation ${record.generation}, ${record.phase}${record.reason === undefined ? "" : `: ${reasonText(record.reason)}`})`);
   }
   if (applied.unlisted.length > 0) {
     yield* Console.log(`Not in vite.config.ts, left as they are: ${Array.join(applied.unlisted, ", ")}. mk instances delete <name> --network ${network} deletes one.`);

@@ -117,6 +117,16 @@ function refusal(refused: Turned, network: string): Effect.Effect<never, Wire.Co
   }
 }
 
+/**
+ * `MINEKUBE_DEFAULT_HOST`: the host the API grants every network an account makes, with `grant`, for at most
+ * `perAccount` networks of one account. Self-hosters name their own host, or none.
+ */
+const DefaultHost = Schema.Struct({
+  host: Schema.String,
+  grant: Wire.Grant,
+  perAccount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+});
+
 /** Requests to the instance endpoints one member or account may make per `throttlePeriod` seconds. */
 const throttleLimit = 100;
 const throttlePeriod = 10;
@@ -1131,20 +1141,19 @@ export class Network extends Cloudflare.DurableObject<Network>()(
       /**
        * Takes the grant of `host` away and closes its socket: `Applied` with whether there was one. Its instances stay
        * assigned to it, and nothing new starts until a host is granted again; the tokens it was given for them go in the
-       * same write, so none lets a key in any more. As change `seq` of the host's index, fenced as `setGrant` says;
-       * without one, as `revoke` asks it, unfenced.
+       * same write, so none lets a key in any more. As change `seq` of the host's index, fenced as `setGrant` says.
        */
-      const takeGrant = (host: string, seq: number | undefined) =>
+      const takeGrant = (host: string, seq: number) =>
         Effect.gen(function* () {
           // A change of the network, as a grant is: what read the grant before reads again.
           const taken = yield* atomically(Effect.gen(function* () {
             const time = yield* at;
             const last = yield* storage.get<HostIndex.Fence>(`hostSeq:${host}`);
-            const fenced = seq === undefined ? { _tag: "Apply" as const } : HostIndex.fence(last, seq, undefined);
+            const fenced = HostIndex.fence(last, seq, undefined);
             if (fenced._tag !== "Apply") return fenced;
-            const fenceRecord = (had: boolean): { readonly [key: string]: unknown } => (seq === undefined ? {} : { [`hostSeq:${host}`]: HostIndex.fenceOf(seq, undefined, had) });
+            const fenceRecord = (had: boolean) => ({ [`hostSeq:${host}`]: HostIndex.fenceOf(seq, undefined, had) });
             if ((yield* storage.get<Managed.HostRecord>(`host:${host}`)) === undefined) {
-              if (seq !== undefined) yield* commit(time.version, fenceRecord(false));
+              yield* commit(time.version, fenceRecord(false));
               return { _tag: "Applied" as const, had: false };
             }
             const live = yield* liveSlots;
@@ -1191,7 +1200,10 @@ export class Network extends Cloudflare.DurableObject<Network>()(
           const current = yield* assigned;
           yield* offer(socket, current);
         }
-        if (membership.instance !== undefined) yield* readyCheck(membership.instance.name);
+        if (membership.instance !== undefined) {
+          yield* readyCheck(membership.instance.name);
+          yield* sleepIfEmpty(membership.instance.name, message.load);
+        }
       });
 
       /**
@@ -1319,6 +1331,68 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         return Array.some([...removals.values()], (removal) => LabelSelector.matches(selector)(removal.labels));
       });
 
+      /** Changes the managed instance `ref` names (`Managed.set`), as the API's `set` does. */
+      const setInstance = (ref: string, change: Wire.Change) =>
+        atomically(Effect.gen(function* () {
+          const read = yield* at;
+          const target = yield* resolve(ref);
+          switch (target._tag) {
+            case "None":
+              return { _tag: "NotFound" as const, reason: `No instance ${ref}` };
+            case "Bound":
+              return { _tag: "Conflict" as const, reason: `${ref} is the key of the managed instance ${target.name}: change it by its name` };
+            case "Joined":
+              return { _tag: "Conflict" as const, reason: `${ref} joined by itself: it has no desired state or spec to set` };
+          }
+          const slot = target.slot;
+          const member = slot.member === undefined ? undefined : yield* seenOne(slot.member.id);
+          const time = yield* conditions(slot.name, read);
+          const updated = Managed.set(slot, change, member?.instance, time);
+          if (updated._tag !== "Set") return { _tag: updated._tag, reason: updated.reason };
+          const result = updated.changed ? yield* presented(updated.slot) : updated.slot;
+          if (updated.changed) {
+            const stored = withInput(result);
+            // New labels, or a spec of another platform or version, may move it out of what a list long-poll selects.
+            const before = Managed.labelsOf(slot);
+            const moved = Managed.sameLabels(before, Managed.labelsOf(updated.slot)) ? undefined : yield* removal(time.version, before);
+            const retire = yield* retiring(updated.retired);
+            const index = tokenIndex(slot.name, slot, updated.slot);
+            yield* commit(
+              time.version,
+              { ...stored.records, ...volumeRecords(updated.volumes), ...moved?.records, ...retiredRecord(slot.name, updated.retired), ...retire.records, ...index.records },
+              [...stored.removed, ...(moved?.removed ?? []), ...retire.removed, ...index.removed],
+            );
+            if (updated.retired !== undefined) yield* closeKey(updated.retired.id, "The instance was replaced by a new generation");
+            if (updated.relabel !== undefined) yield* relabel(updated.relabel.id, result);
+            yield* tellHost(result);
+          }
+          return { _tag: "Set" as const, record: yield* recordFor(result), ...unboundOf(updated.retired) };
+        }));
+
+      /**
+       * The managed instance `name` sleeps once its server had no player for as long as its host's grant says
+       * (`Grant.sleepAfterSeconds`, `Managed.sleepStep`), whatever its game does: stopped as it was then (`ifRevision`),
+       * and never with players on it (`Occupied`). A player's join wakes it as its `wake` says; one no join wakes
+       * (`manual`) never sleeps so. Since when it is empty is kept (`empty:<name>`), as the object hibernates between
+       * reports; it is written only when that changes, and a login routed to it takes it away (`routeFor`).
+       */
+      const sleepIfEmpty = Effect.fn(function* (name: string, load: { readonly ready: boolean; readonly players: number }) {
+        const key = `empty:${name}`;
+        const stored = yield* storage.get<Managed.Stored>(`managed:${name}`);
+        const slot = Managed.live(stored) ? stored : undefined;
+        const hosting = slot?.host === undefined ? undefined : yield* storage.get<Managed.HostRecord>(`host:${slot.host}`);
+        const since = yield* storage.get<number>(key);
+        const now = yield* Clock.currentTimeMillis;
+        const afterSeconds = hosting?.grant.sleepAfterSeconds;
+        const step = Managed.sleepStep({ since, now, running: slot?.desired === "Running", wakes: slot?.wake !== "manual", ready: load.ready, players: load.players, afterSeconds });
+        if (step === "Start") return yield* storage.put(key, now);
+        if (step === "Clear") return yield* storage.delete(key);
+        if (step === "Keep" || slot === undefined) return;
+        yield* storage.delete(key);
+        const slept = yield* setInstance(name, { desired: "Stopped", ifRevision: slot.revision });
+        if (slept._tag === "Set") yield* Effect.logInfo(`${name} sleeps: no player on it for ${afterSeconds} s, as its host's grant says`);
+      });
+
       return {
         /**
          * Where players typing an address of `network` go: its entry (`minekube.com/entry=true`), or the managed
@@ -1337,6 +1411,9 @@ export class Network extends Cloudflare.DurableObject<Network>()(
             const members = Array.map(derived.members, (member) => ({ instance: member.instance, managed: managedBy.get(member.id) }));
             const selector = instance === undefined ? entrySelector : { matchLabels: { [instanceLabel]: instance } };
             const decided = Managed.routed(members, phased, selector);
+            // A login: the time the instances it may go to had no player starts over, so it is not taken for none
+            // before its player shows in a report.
+            if (wake) yield* Effect.forEach(Managed.routedTo(live, selector), (name) => storage.delete(`empty:${name}`), { concurrency: 1, discard: true });
             const starting = decided.coming || (wake && decided.wake !== undefined && (yield* wakeUp(decided.wake.name)));
             // Without `wake`, the route says when asking with it may help: a stopped instance would wake, within the
             // grant, so a relay asks past its cache only when that starts something.
@@ -1446,42 +1523,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
          * then has the directory let go (`retired`); new labels reach its member at once. A key id is refused: a joined
          * instance has nothing to set, and a managed one is changed by its name.
          */
-        set: (ref: string, change: Wire.Change) =>
-          atomically(Effect.gen(function* () {
-            const read = yield* at;
-            const target = yield* resolve(ref);
-            switch (target._tag) {
-              case "None":
-                return { _tag: "NotFound" as const, reason: `No instance ${ref}` };
-              case "Bound":
-                return { _tag: "Conflict" as const, reason: `${ref} is the key of the managed instance ${target.name}: change it by its name` };
-              case "Joined":
-                return { _tag: "Conflict" as const, reason: `${ref} joined by itself: it has no desired state or spec to set` };
-            }
-            const slot = target.slot;
-            const member = slot.member === undefined ? undefined : yield* seenOne(slot.member.id);
-            const time = yield* conditions(slot.name, read);
-            const updated = Managed.set(slot, change, member?.instance, time);
-            if (updated._tag !== "Set") return { _tag: updated._tag, reason: updated.reason };
-            const result = updated.changed ? yield* presented(updated.slot) : updated.slot;
-            if (updated.changed) {
-              const stored = withInput(result);
-              // New labels, or a spec of another platform or version, may move it out of what a list long-poll selects.
-              const before = Managed.labelsOf(slot);
-              const moved = Managed.sameLabels(before, Managed.labelsOf(updated.slot)) ? undefined : yield* removal(time.version, before);
-              const retire = yield* retiring(updated.retired);
-              const index = tokenIndex(slot.name, slot, updated.slot);
-              yield* commit(
-                time.version,
-                { ...stored.records, ...volumeRecords(updated.volumes), ...moved?.records, ...retiredRecord(slot.name, updated.retired), ...retire.records, ...index.records },
-                [...stored.removed, ...(moved?.removed ?? []), ...retire.removed, ...index.removed],
-              );
-              if (updated.retired !== undefined) yield* closeKey(updated.retired.id, "The instance was replaced by a new generation");
-              if (updated.relabel !== undefined) yield* relabel(updated.relabel.id, result);
-              yield* tellHost(result);
-            }
-            return { _tag: "Set" as const, record: yield* recordFor(result), ...unboundOf(updated.retired) };
-          })),
+        set: setInstance,
 
         /**
          * Deletes the managed instance `ref` names (only at generation `ifGeneration`, if given): its key goes at once,
@@ -1517,11 +1559,6 @@ export class Network extends Cloudflare.DurableObject<Network>()(
             return { _tag: "Deleted" as const, ...unboundOf(removed.retired) };
           })),
 
-        /**
-         * Lets the host `host` run instances for the network within `grant`, in place of an earlier grant to it.
-         */
-        grant: (host: string, grant: Wire.Grant) => Effect.asVoid(changeHost(host, (record) => ({ ...record, grant }))),
-
         /** The hosts the network grants, with their grants and whether a socket of theirs is open. */
         hosts: () =>
           Effect.gen(function* () {
@@ -1531,18 +1568,11 @@ export class Network extends Cloudflare.DurableObject<Network>()(
           }),
 
         /**
-         * Takes the grant of `host` away and closes its socket; whether there was one. Its instances stay assigned to
-         * it, and nothing new starts until a host is granted again; the tokens it was given for them go in the same
-         * write, so none lets a key in any more.
-         */
-        revoke: (host: string) => Effect.map(takeGrant(host, undefined), (taken) => taken._tag !== "Superseded" && taken.had),
-
-        /**
-         * Sets what the network grants `host` (`grant`), or takes it away (`undefined`, as `revoke` does), as change
+         * Sets what the network grants `host` (`grant`), or takes it away (`undefined`, `takeGrant`), as change
          * `seq` of the host's index (`Hosts`, `HostIndex.ts`), in the same commit as the number of that change and the
          * grant it set: a change older than the last one applied, or another of its number, is `Superseded`, names the
          * number applied and changes nothing; the same one applied again is `Done` and answers what it did the first
-         * time, whether the host had a grant before. New: the Worker calls it one deploy later (`apps/api/AGENTS.md`).
+         * time, whether the host had a grant before.
          */
         setGrant: (host: string, grant: Wire.Grant | undefined, seq: number) =>
           grant === undefined
@@ -2397,8 +2427,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
     // One directory for everything; a stub per request, as the namespace exists only at runtime.
     const directory = () => directories.getByName("directory");
     const networks = yield* Network;
-    // Each host's index of the networks that grant it: bound one deploy before the Worker calls it.
-    yield* Hosts;
+    // Each host's index of the networks that grant it (`HostIndex.ts`).
+    const hostIndexes = yield* Hosts;
     const bundles = yield* Cloudflare.R2.ReadWriteBucket(BundleBucket);
     // Requests to the instance endpoints per caller (`throttled`); locally too, as workerd runs the binding. Workers of
     // one account that name the same namespace share its counters, so each deployment of the API names its own.
@@ -2416,6 +2446,96 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
     // Joining and leaving networks, one object per step (`Joins.ts`).
     const { settled, release, enter, ahead, confirm } = Joins.make({ directory, network: (network) => networks.getByName(network) });
+
+    // Granting and revoking hosts, one object per step (`HostIndex.ts`).
+    const grants = HostIndex.make({
+      index: (host) => {
+        const index = hostIndexes.getByName(host);
+        return {
+          intend: (network, grant, free) => index.intend(network, grant, free),
+          applied: (network, seq) => index.applied(network, seq),
+          rebase: (network, seq, past) => index.rebase(network, seq, past),
+          pending: Effect.suspend(() => index.pending()),
+        };
+      },
+      network: (name) => ({ setGrant: (host, grant, seq) => networks.getByName(name).setGrant(host, grant, seq) }),
+    });
+    // The host the API grants each network of an account on its own, with its free grant, for at most `perAccount`
+    // networks of one account: Minekube's Cloud Games for Minekube's API. An API without one grants nothing on its own.
+    const defaultHost = yield* Config.option(Config.schema(Schema.fromJsonString(DefaultHost), "MINEKUBE_DEFAULT_HOST"));
+
+    /**
+     * Grants the default host `network` of `player` with its free grant, as one of the account's `perAccount`, through
+     * the same steps as an admin's grant: `Hosted` when the network may have the host now, `Full` while the host's free
+     * networks hold all it keeps for them (the claim stays, so a later call gives it), `None` else. Once given, never
+     * again: an admin's revoke or change of it stays, as the index takes a free grant only for a network it never held
+     * a change of (`Exists`), `Hosted` there only while that change is a grant, and else the account's claim is let
+     * go, for another of its networks. A Worker that stops between the account and the grant leaves it to the next call, which
+     * gives it then, or applies what the index holds pending.
+     */
+    const hostByDefault = (player: string, network: string) =>
+      Effect.gen(function* () {
+        const none = { _tag: "None" } as const;
+        if (Option.isNone(defaultHost)) return none;
+        const { host, grant, perAccount } = defaultHost.value;
+        const claim = yield* accounts().hostFor(player, network, perAccount);
+        if (claim !== "Pending") return none;
+        const set = yield* grants.set(host, network, grant, { free: true });
+        if (set._tag === "Full") return { _tag: "Full", reason: set.reason } as const;
+        if (set._tag === "Exists") {
+          // What an admin changed there stays: hosted only where it is a grant now; after a revoke, the account keeps
+          // its free network for another.
+          yield* grants.settle(host);
+          const hosts = yield* networks.getByName(network).hosts();
+          if (!Array.some(hosts, (granted) => granted.host === host)) {
+            yield* accounts().release(player, network);
+            return none;
+          }
+        }
+        yield* accounts().hosted(player, network);
+        return set._tag === "Applied" || set._tag === "Done" || set._tag === "Exists" ? ({ _tag: "Hosted" } as const) : none;
+      });
+
+    /** Why `network` gets no free host while the default host's free networks hold all it keeps for them. */
+    const fullReason = (network: string, reason: string) =>
+      `Free hosting is full right now (${reason}): ${network} gets a host once a free network leaves. Try again later, or an admin grants one (mk hosts grant)`;
+
+    /**
+     * Whether a new network of `player` would get the default host for free with its first instance, as `hostByDefault`
+     * would give it, asking nothing, with the reason in words: `free` with room there now, `full` without, `taken`
+     * when the account's free networks are others; none without a default host.
+     */
+    const freeHosting = (player: string, network: string) =>
+      Effect.gen(function* () {
+        if (Option.isNone(defaultHost)) return undefined;
+        const { host, grant, perAccount } = defaultHost.value;
+        if (!(yield* accounts().freeLeft(player, network, perAccount))) {
+          const covers = perAccount === 1 ? "one network per account, and another of yours has it" : `${perAccount} networks per account, and others of yours have them`;
+          return { state: "taken", reason: `${network} has no free host: free hosting covers ${covers}. An admin grants it a host (mk hosts grant)` } as const;
+        }
+        const full = yield* hostIndexes.getByName(host).freeRoom(network, grant);
+        if (full !== undefined) return { state: "full", reason: fullReason(network, full) } as const;
+        const after = grant.sleepAfterSeconds;
+        const sleeps = after === undefined ? "" : ` Its servers stop once no player has been on them for ${after % 60 === 0 ? `${after / 60} minutes` : `${after} s`}, and a join starts them again.`;
+        return { state: "free", reason: `${network} gets free hosting with its first instance (mk deploy).${sleeps}` } as const;
+      });
+
+    // Faults for tests of the grant's steps (`HostIndex.Fault`), by the request's `minekube-fault`: only an API run
+    // with MINEKUBE_API_FAULTS set reads it, as mk's tests run one. A deployed API never does.
+    const faults = yield* Config.Boolean("MINEKUBE_API_FAULTS").pipe(Config.withDefault(false));
+    const faultOf = Effect.map(HttpServerRequest.HttpServerRequest, (request): HostIndex.Fault | undefined => {
+      if (!faults) return undefined;
+      switch (request.headers["minekube-fault"]) {
+        case "stop-after-intend":
+          return { at: "intended", effect: Effect.die("a fault: the Worker stops after the index took the change") };
+        case "stop-after-set":
+          return { at: "set", effect: Effect.die("a fault: the Worker stops after the network applied the change") };
+        case "pause-after-intend":
+          return { at: "intended", effect: Effect.sleep("1 second") };
+        default:
+          return undefined;
+      }
+    });
 
     /** Why `enter` did not put the key into `network`, for a refusal. */
     const notEntered = (network: string, result: { readonly _tag: "NoRule" | "Spent" | "Stale" | "Fenced" }) =>
@@ -2819,8 +2939,26 @@ export default class Api extends Cloudflare.Worker<Api>()(
         .handle("ensure", ({ params, payload }) =>
           Effect.gen(function* () {
             yield* allowed(params.network);
-            const ensured = yield* networks.getByName(params.network).ensure(params.network, params.ref, payload);
-            return ensured._tag === "Created" || ensured._tag === "Unchanged" ? ensured.record : yield* refusal(ensured, params.network);
+            const network = networks.getByName(params.network);
+            const ensured = yield* network.ensure(params.network, params.ref, payload);
+            if (ensured._tag === "Created" || ensured._tag === "Unchanged") return ensured.record;
+            // A network of an account made before the API had a default host gets it now, once, and is asked again.
+            if (ensured._tag === "NoHost") {
+              const owner = yield* network.owner();
+              const hosted = owner === undefined ? ({ _tag: "None" } as const) : yield* hostByDefault(owner.id, params.network);
+              if (hosted._tag === "Full") {
+                return yield* Wire.NoHost.make({
+                  network: params.network,
+                  reason: fullReason(params.network, hosted.reason),
+                  full: true,
+                });
+              }
+              if (hosted._tag === "Hosted") {
+                const again = yield* network.ensure(params.network, params.ref, payload);
+                return again._tag === "Created" || again._tag === "Unchanged" ? again.record : yield* refusal(again, params.network);
+              }
+            }
+            return yield* refusal(ensured, params.network);
           }))
         .handle("get", ({ params, query }) =>
           Effect.gen(function* () {
@@ -2857,17 +2995,41 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const admins = Effect.flatMap(Manager, (manager) =>
       manager._tag === "Admin" ? Effect.void : Effect.fail(Forbidden.make({ reason: "Only admins grant hosts" })));
 
-    const grants = HttpApiBuilder.group(MinekubeApi, "grant", (handlers) =>
+    /**
+     * The networks that grant `host`, as its index has them once what it holds as pending was applied again: with
+     * `resourceVersion`, once that changed, or after `wait` seconds. `capacity` is what the host says its grants may
+     * add up to.
+     */
+    const grantedTo = (host: string, resourceVersion?: number, wait?: number, capacity?: HostIndex.Capacity) =>
+      Effect.andThen(grants.settle(host), hostIndexes.getByName(host).networks(resourceVersion, wait, capacity));
+
+    /** A change of the grant of `host` in `network` that a newer one came before: it stands, this one did nothing. */
+    const superseded = (network: string, host: string) =>
+      Wire.Conflict.make({ reason: `A newer change of what ${network} grants ${host} came at the same time, and stands: list it with mk hosts list --network ${network}` });
+
+    const granting = HttpApiBuilder.group(MinekubeApi, "grant", (handlers) =>
       handlers
         .handle("hosts", ({ params }) => Effect.andThen(admins, networks.getByName(params.network).hosts()))
-        .handle("grant", ({ params, payload }) => Effect.andThen(admins, networks.getByName(params.network).grant(params.host, payload)))
+        // The index first, then the network, which holds the grant: a Worker that stops between leaves it to the
+        // host's next read (`HostIndex.ts`).
+        .handle("grant", ({ params, payload }) =>
+          Effect.gen(function* () {
+            yield* admins;
+            const fault = yield* faultOf;
+            const granted = yield* grants.set(params.host, params.network, payload, { fault });
+            if (granted._tag === "OverCapacity") return yield* Wire.Conflict.make({ reason: `${params.host} cannot take this grant of ${params.network}: ${granted.reason}` });
+            if (granted._tag === "Superseded") return yield* superseded(params.network, params.host);
+          }))
+        // 204 only once the network took the grant away.
         .handle("revoke", ({ params }) =>
           Effect.gen(function* () {
             yield* admins;
-            if (!(yield* networks.getByName(params.network).revoke(params.host))) {
-              return yield* NotFound.make({ reason: `${params.network} grants ${params.host} nothing` });
-            }
-          })));
+            const fault = yield* faultOf;
+            const revoked = yield* grants.set(params.host, params.network, undefined, { fault });
+            if (revoked._tag !== "Applied" && revoked._tag !== "Done") return yield* superseded(params.network, params.host);
+            if (!revoked.had) return yield* NotFound.make({ reason: `${params.network} grants ${params.host} nothing` });
+          }))
+        .handle("granted", ({ params }) => Effect.andThen(admins, grantedTo(params.host))));
 
     const hosts = HttpApiBuilder.group(MinekubeApi, "host", (handlers) =>
       handlers
@@ -2903,6 +3065,18 @@ export default class Api extends Cloudflare.Worker<Api>()(
             const forgotten = yield* Effect.forEach(observed.forget, (retiree) =>
               Effect.map(directory().forget(retiree.id, params.network, retiree.epoch), (answer) => ({ ...retiree, directory: answer })), { concurrency: 1 });
             if (forgotten.length > 0) yield* networks.getByName(params.network).forgotten(forgotten);
+          }))
+        // Its own networks only: the host is the token's subject.
+        // Counted per host, as the instance endpoints count their callers: a long-poll asks about twice a minute.
+        .handle("networks", ({ query }) =>
+          Effect.gen(function* () {
+            const { id } = yield* Host;
+            yield* throttled(`host ${id}`);
+            const { maxRunning, maxMemoryMiB, maxVolumeMiB, freeVolumeMiB } = query;
+            const capacity = maxRunning === undefined || maxMemoryMiB === undefined || maxVolumeMiB === undefined
+              ? undefined
+              : { maxRunning, maxMemoryMiB, maxVolumeMiB, ...(freeVolumeMiB === undefined ? {} : { freeVolumeMiB }) };
+            return yield* grantedTo(id, query.resourceVersion, query.wait, capacity);
           })));
 
     const issuer = HttpApiBuilder.group(MinekubeApi, "issuer", (handlers) =>
@@ -2942,7 +3116,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
               return yield* Forbidden.make({ reason: `${payload.network} is yours already` });
             }
             yield* accounts().own(player.id, payload.network);
-            return { network: payload.network, owner: player };
+            // No host yet: the default host, if the API has one, comes with the network's first ensure.
+            const hosting = yield* freeHosting(player.id, payload.network);
+            return { network: payload.network, owner: player, ...(hosting === undefined ? {} : { hosting }) };
           }))
         .handle("networks", () => Effect.flatMap(Account, ({ player }) => accounts().owned(player.id)))
         .handle("logout", () => Effect.flatMap(Account, ({ session }) => accounts().logout(session))));
@@ -2995,7 +3171,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const routes = yield* HttpApiBuilder.layer(MinekubeApi).pipe(
       Layer.merge(connect),
       Layer.merge(hostSocket),
-      Layer.provide([instance, join, relay, admin, instances, hosts, grants, issuer, login, session, account]),
+      Layer.provide([instance, join, relay, admin, instances, hosts, granting, issuer, login, session, account]),
       Layer.provide(middleware),
       Layer.provide([Etag.layer, platform, Path.layer]),
       HttpRouter.toHttpEffect,

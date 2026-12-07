@@ -23,7 +23,7 @@ export type Outcome = {
 export class NotApplied extends Schema.TaggedError<NotApplied, { readonly brand: unique symbol }>()("NotApplied", {
   instance: Schema.String,
   network: Schema.String,
-  refusal: Schema.Literals(["Occupied", "NoHost", "OverQuota", "Unsupported", "Conflict", "NotFound", "ApiError"]),
+  refusal: Schema.Literals(["Occupied", "NoHost", "HostingFull", "OverQuota", "Unsupported", "Conflict", "NotFound", "ApiError"]),
   reason: Schema.String,
 }) {
   override get message() {
@@ -32,6 +32,8 @@ export class NotApplied extends Schema.TaggedError<NotApplied, { readonly brand:
         return `Players are on ${this.instance}, so its new spec in vite.config.ts is not applied: --replace-instances replaces it anyway, and its players are disconnected`;
       case "NoHost":
         return `${this.network} has no host for instances yet: an admin grants one (mk hosts grant --network ${this.network} <host> ...), or remove instances from vite.config.ts`;
+      case "HostingFull":
+        return this.reason;
       default:
         return `instances.${this.instance} in ${this.network}: ${this.reason}`;
     }
@@ -41,7 +43,7 @@ export class NotApplied extends Schema.TaggedError<NotApplied, { readonly brand:
 type Refusal = Conflict | Occupied | NoHost | OverQuota | Unsupported | NotFound | ApiError;
 
 const notApplied = (instance: string, network: string) => (refusal: Refusal) =>
-  NotApplied.make({ instance, network, refusal: refusal._tag, reason: refusal.reason });
+  NotApplied.make({ instance, network, refusal: refusal._tag === "NoHost" && refusal.full === true ? "HostingFull" : refusal._tag, reason: refusal.reason });
 
 /** A record by the name of a fixed instance is a managed one: a joined instance has a key id, never a name. */
 const managedOnly = (name: string) => (record: InstanceRecord): Effect.Effect<Managed, ApiError> =>

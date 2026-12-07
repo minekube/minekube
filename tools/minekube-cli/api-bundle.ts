@@ -354,17 +354,33 @@ export const ipv6Loopback = Effect.try({
 
 /**
  * workerd's config for the API of `bundle` on `port`, its state in `state`, trusting `operators`
- * (`MINEKUBE_OPERATORS`, as JSON). It listens on 127.0.0.1, and on `[::1]` too where `ipv6` says the machine has it,
- * so `localhost` reaches it whichever of the two a client tries first.
+ * (`MINEKUBE_OPERATORS`, as JSON), with the API's other `settings`, as a test sets them. It listens on 127.0.0.1, and on
+ * `[::1]` too where `ipv6` says the machine has it, so `localhost` reaches it whichever of the two a client tries first.
  */
-export const workerdConfig = Effect.fn("workerdConfig")(function* (bundle: ApiBundle, options: { readonly port: number; readonly state: string; readonly operators: string; readonly ipv6: boolean }) {
+export const workerdConfig = Effect.fn("workerdConfig")(function* (bundle: ApiBundle, options: {
+  readonly port: number;
+  readonly state: string;
+  readonly operators: string;
+  readonly ipv6: boolean;
+  readonly settings?: Readonly<Record<string, string>>;
+}) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   for (const disk of bundle.disks) yield* fs.makeDirectory(path.join(options.state, disk.path), { recursive: true });
   const services: ReadonlyArray<JsonObject> = [
     ...Array.map(bundle.services, ({ name, worker }) =>
       name === bundle.entry && isList(worker.bindings)
-        ? { name, worker: { ...worker, bindings: [...worker.bindings, { name: "MINEKUBE_OPERATORS", text: options.operators }] } }
+        ? {
+          name,
+          worker: {
+            ...worker,
+            bindings: [
+              ...worker.bindings,
+              { name: "MINEKUBE_OPERATORS", text: options.operators },
+              ...Array.map(Record.toEntries(options.settings ?? {}), ([setting, text]) => ({ name: setting, text })),
+            ],
+          },
+        }
         : { name, worker }),
     ...Array.map(bundle.disks, ({ name, path: relative }) => ({ name, disk: { path: path.join(options.state, relative), writable: true } })),
     // The internet, for a trust rule's issuer, and this machine, for one at another local API; not the LAN.

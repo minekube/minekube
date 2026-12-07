@@ -282,7 +282,7 @@ const movedStateNote = Effect.gen(function* () {
 });
 
 /** Starts the API in workerd on `port` until the scope closes, its output in `log`; returns once it answers there. */
-const startApi = Effect.fn("startApi")(function* (log: string, port: number) {
+const startApi = Effect.fn("startApi")(function* (log: string, port: number, settings: Readonly<Record<string, string>> = {}) {
   const url = `http://localhost:${port}`;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -302,7 +302,7 @@ const startApi = Effect.fn("startApi")(function* (log: string, port: number) {
   const config = path.join(state, "workerd.capnp");
   const operatorsJson = yield* Schema.encodeEffect(Schema.fromJsonString(Operators))(operators);
   const ipv6 = yield* ipv6Loopback;
-  const text = yield* workerdConfig(bundle, { port, state, operators: operatorsJson, ipv6 });
+  const text = yield* workerdConfig(bundle, { port, state, operators: operatorsJson, ipv6, settings });
   yield* fs.writeFileString(config, text, { mode: 0o600 });
   yield* spawnLogged("api", ChildProcess.make(workerd, ["serve", "--experimental", config], { cwd: state, stdin: "ignore" }), log);
   // Until the API answers, or another server does: one that took the port first, which the API then cannot bind.
@@ -337,9 +337,10 @@ export const localApi = Effect.fn("localApi")(function* (log: string, port?: num
 /**
  * A local API of its own on a port of no slot, so with a throwaway state, until the scope closes: one per test. The
  * port is free when picked, but another process may bind it before the API does, as anything asking the system for
- * a free port at that moment may get the same one; then the API starts on another.
+ * a free port at that moment may get the same one; then the API starts on another. `settings` are the API's own, as
+ * `MINEKUBE_API_FAULTS`.
  */
-export const throwawayApi = Effect.fn("throwawayApi")(function* (log: string) {
+export const throwawayApi = Effect.fn("throwawayApi")(function* (log: string, settings: Readonly<Record<string, string>> = {}) {
   const outer = yield* Effect.scope;
   const attempt = Effect.gen(function* () {
     const scope = yield* Scope.fork(outer);
@@ -348,7 +349,7 @@ export const throwawayApi = Effect.fn("throwawayApi")(function* (log: string) {
       probe.stop(true);
       return probe.port;
     });
-    return yield* startApi(log, port).pipe(Scope.provide(scope), Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))));
+    return yield* startApi(log, port, settings).pipe(Scope.provide(scope), Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))));
   });
   return yield* attempt.pipe(Effect.retry({ while: (error) => error._tag === "PortTaken", times: 4 }));
 });
@@ -382,6 +383,8 @@ const createNetwork = Command.make("create", {
     const created = yield* refused(Effect.flatMap(accountApi(api), (client) => client.account.create({ payload: { network: name } })));
     const domain = yield* networkDomain(api);
     yield* Console.log(`${created.owner.name} owns ${created.network} now. Players join it at ${addressOf({ network: created.network, domain })}.`);
+    // The API's words, as it gives them: free hosting, or why there is none.
+    if (created.hosting !== undefined) yield* Console.log(created.hosting.reason);
     yield* printNext(afterNetworkCreate(created.network));
   })
 ).pipe(

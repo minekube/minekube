@@ -319,6 +319,40 @@ export const quota: {
 /** Players are on the instance's member. */
 const occupied = (member: Instance | undefined) => member !== undefined && member.online && member.load.players > 0;
 
+/**
+ * The managed instances a login routed by `selector` may go to, or waits for: those to run that it picks. Their
+ * time with no player starts over (`sleepStep`), so a player on the way is not taken for none.
+ */
+export const routedTo: {
+  (selector: LabelSelector.LabelSelector): (slots: ReadonlyArray<Slot>) => ReadonlyArray<string>;
+  (slots: ReadonlyArray<Slot>, selector: LabelSelector.LabelSelector): ReadonlyArray<string>;
+} = dual(2, (slots: ReadonlyArray<Slot>, selector: LabelSelector.LabelSelector): ReadonlyArray<string> => {
+  const picks = LabelSelector.matches(selector);
+  return Array.map(Array.filter(slots, (slot) => slot.desired === "Running" && picks(labelsOf(slot))), (slot) => slot.name);
+});
+
+/**
+ * What a report of a managed instance's member does to the time its server has had no player (`since`, unix ms), under
+ * its host's grant (`Grant.sleepAfterSeconds`): `Start` it, `Clear` it, `Keep` it as it is, or `Sleep`, stop the
+ * instance, once it ran empty that long. It counts only while the instance is to run, a join wakes it (`wakes`, not
+ * `wake: manual`), and its server takes players (`ready`): one with a player, no longer to run, or not taking players,
+ * as one that starts again, starts over, so a server's first report once it takes players starts the time anew.
+ */
+export const sleepStep = (input: {
+  readonly since: number | undefined;
+  readonly now: number;
+  readonly running: boolean;
+  readonly wakes: boolean;
+  readonly ready: boolean;
+  readonly players: number;
+  readonly afterSeconds: number | undefined;
+}): "Start" | "Clear" | "Keep" | "Sleep" => {
+  const counts = input.running && input.wakes && input.ready && input.afterSeconds !== undefined && input.players === 0;
+  if (!counts || input.afterSeconds === undefined) return input.since === undefined ? "Keep" : "Clear";
+  if (input.since === undefined) return "Start";
+  return input.now - input.since >= input.afterSeconds * 1000 ? "Sleep" : "Keep";
+};
+
 export type Ensured =
   | { readonly _tag: "Created"; readonly slot: Slot; readonly volumes: NewVolumes }
   | { readonly _tag: "Unchanged"; readonly slot: Slot }
@@ -331,7 +365,7 @@ export type Ensured =
 export const maxInstances = (grant: Grant) => Math.min(grant.maxInstances ?? instanceCeiling, instanceCeiling);
 
 /** Why nothing starts: the network granted no host. */
-const noHost = () => refuse("NoHost", "No host runs instances for this network: an admin grants one");
+const noHost = () => refuse("NoHost", "No host runs instances for this network: an admin grants one, or the API's default host takes an account's first network");
 
 /**
  * Creates the instance `name`, or answers it if it has this spec. `initially`, `labels` and `wake` apply only when it

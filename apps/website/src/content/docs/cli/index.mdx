@@ -657,11 +657,12 @@ Alias: `mk hosts ls`
 mk hosts list [flags]
 ```
 
-List the hosts a network granted, whether each is connected, and their limits. Admins only for now.
+List the hosts a network granted (--network), whether each is connected, and their limits; or the networks that grant a host (--host), with their limits. Admins only for now.
 
 | Flag | Does |
 | --- | --- |
-| `--network <name>` | The network's name: players join it at &lt;network&gt;.&lt;domain&gt;, as &lt;network&gt;.g.minekube.net. Required. |
+| `--network <name>` | The network's name: players join it at &lt;network&gt;.&lt;domain&gt;, as &lt;network&gt;.g.minekube.net. |
+| `--host <string>` | Instead of --network: the host's id, to list the networks that grant it, as the host itself learns them. |
 | `--json` | Print it as JSON, as the API answers it. |
 | `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in the vite.config.ts of this directory, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
@@ -686,6 +687,8 @@ Admins only for now: MINEKUBE_API_TOKEN, a token of the API's issuer. At the loc
 | `--max-memory-mib <n>` | How much memory, in MiB, the network's running instances may use together. Required. |
 | `--max-volume-mib <n>` | How much, in MiB, the network's volumes may hold together. Default 0: no volumes. Default: `0`. |
 | `--max-instances <n>` | How many managed instances the network may have, running or not. Default 500, the most any network has. |
+| `--sleep-after-seconds <n>` | Stop each of the network's servers once it had no player for this many seconds, whatever its game does; a join starts it again. One no join wakes (wake: manual) is left running. 0: never. Default: as the host's grant there has it, never for a new one. |
+| `--egress <limited\|open>` | Where the network's servers may connect: limited to the web's ports at a modest bandwidth, with less CPU per server, as for anyone's code; open for a network you trust. The host says what each means. Default: as the host's grant there has it, limited for a new one. |
 | `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in the vite.config.ts of this directory, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ### `mk hosts revoke`
