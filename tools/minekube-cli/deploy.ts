@@ -133,11 +133,11 @@ const description = Effect.fn("description")(function* (root: string, message: O
 });
 
 /**
- * Builds the project in `root` as `mk build` does and reads back what the build left in `dist/`: the targets, and the
+ * Builds the project in `root` as `mk build` does, for the API `api` it goes to, and reads back what the build left in `dist/`: the targets, and the
  * bundles a network runs, each checked against its SHA-256 in `minekube.json`. Client bundles stay on this machine.
  */
-const built = Effect.fn("built")(function* (root: string) {
-  const { outDir } = yield* Project.build(root);
+const built = Effect.fn("built")(function* (root: string, api: string) {
+  const { outDir } = yield* Project.build(root, Option.some(api));
   const path = yield* Path.Path;
   const { manifest, sources } = yield* read(outDir);
   const server = Array.filter(sources, (bundle) => deployable(bundle.platform));
@@ -239,7 +239,7 @@ export const deployCommand = Command.make("deploy", {
     const { config: project, api: at } = yield* projectAt(root, api);
     const target = yield* Effect.flatMap(findTarget(project.targets, name), supported);
     const path = yield* Path.Path;
-    const { bundles, uploaded } = yield* built(root);
+    const { bundles, uploaded } = yield* built(root, at);
     yield* checkVersions(at, target, bundles, strict);
     // The fixed instances first: a refusal leaves the deployment as it was.
     yield* ensureFixed(at, target.network, project, replaceInstances);
@@ -272,7 +272,7 @@ const upload = Command.make("upload", { target: targetFlag, root: rootFlag, mess
     const { config: project, api: at } = yield* projectAt(root, api);
     const into = yield* network(project.targets, name);
     const path = yield* Path.Path;
-    const { bundles, uploaded } = yield* built(root);
+    const { bundles, uploaded } = yield* built(root, at);
     const described = yield* description(path.resolve(root), message, tag);
     const client = yield* managerClient(at);
     const version = yield* refused(client.admin.publish({ payload: { network: into, bundles, ...described } }));

@@ -47,12 +47,35 @@ const core = Effect.fn("core")(function* (root: string) {
 const call = <A>(what: string, evaluate: (signal: AbortSignal) => Promise<A>) =>
   Effect.tryPromise({ try: evaluate, catch: (cause) => ProjectFailed.make({ reason: cause instanceof Error ? cause.message : `${what}: ${String(cause)}` }) });
 
-/** `vite build` of the project in `directory`: its `dist/` and the manifest there. */
-export const build = Effect.fn("build")(function* (directory: string) {
+/**
+ * Sets MINEKUBE_API to `value`, or unsets it, and gives back what it was. Written, not read as `Config`: the project's
+ * `vite.config.ts` runs with its own copy of Effect, and the environment is all the two copies share.
+ */
+/* oxlint-disable effecttsgo/process-env */
+const swapApi = (value: string | undefined): string | undefined => {
+  const before = process.env.MINEKUBE_API;
+  if (value === undefined) delete process.env.MINEKUBE_API;
+  else process.env.MINEKUBE_API = value;
+  return before;
+};
+/* oxlint-enable effecttsgo/process-env */
+
+/**
+ * MINEKUBE_API as `api` while `effect` runs, as it was after: the project's `vite.config.ts` runs in this process, and
+ * `issuer()` there reads it, so a backend built for `mk deploy --api` trusts the API it is deployed to.
+ */
+const withApi = <A, E, R>(api: Option.Option<string>, effect: Effect.Effect<A, E, R>) =>
+  Option.match(api, {
+    onNone: () => effect,
+    onSome: (url) => Effect.acquireUseRelease(Effect.sync(() => swapApi(url)), () => effect, (before) => Effect.sync(() => swapApi(before))),
+  });
+
+/** `vite build` of the project in `directory`, for the API `api` when one is given: its `dist/` and the manifest there. */
+export const build = Effect.fn("build")(function* (directory: string, api: Option.Option<string> = Option.none()) {
   const path = yield* Path.Path;
   const root = path.resolve(directory);
   const { build } = yield* core(root);
-  const built = yield* call("Building", () => build(root));
+  const built = yield* withApi(api, call("Building", () => build(root)));
   return yield* Schema.decodeUnknownEffect(Built)(built).pipe(Effect.mapError((error) => ProjectFailed.make({ reason: `The build of ${root}: ${error.message}` })));
 });
 
