@@ -1,10 +1,9 @@
 import { Array, Hash, Order } from "effect";
 
-// The hub's world, with no server in sight: a wide white plane in the sky, few and large forms on it. Players arrive
-// at its middle, facing north along a channel of water to the door, a tall black frame standing in it, the sky inside.
-// To the east a white volume. It is data, a function of the block coordinates, so the
-// game generates it chunk by chunk with Minestom (`game.ts`) and Bun tests it (`World.test.ts`). Change it and save:
-// the running hub builds it again, players on it.
+// The hub's world, with no server in sight: a wide white plane in the sky. Players arrive at its middle, facing north
+// along a channel of water to the door, a tall black frame standing in it, the sky inside. It is data, a function of
+// the block coordinates, so the game generates it chunk by chunk with Minestom (`game.ts`) and Bun tests it
+// (`World.test.ts`). Change it and save: the running hub builds it again, players on it.
 
 /** A block as Minestom reads it (`Block.fromState`): its key and, in brackets, any properties. */
 export type BlockState = string;
@@ -41,21 +40,6 @@ export const gate = { x: 0.5, y: ground + 1 + door.height / 2, z: door.z + 0.5 }
 /** The channel of water from the arrival to beyond the gate. */
 const channel = { halfWidth: 2, from: -6, to: -34 } as const;
 
-/** A box of one block, `from` to `to` inclusive on each axis. */
-interface Box {
-  readonly x: readonly [number, number];
-  readonly z: readonly [number, number];
-  readonly height: number;
-  readonly block: BlockState;
-}
-
-/** The large forms: a white volume in the east. */
-const forms: ReadonlyArray<Box> = [
-  { x: [20, 31], z: [-20, -9], height: 13, block: "minecraft:smooth_quartz" },
-];
-
-const inside = (value: number, [from, to]: readonly [number, number]) => from <= value && value <= to;
-
 /** The plane's surface at the column: white concrete in tiles of twelve, their seams warmer quartz. */
 const surface = (x: number, z: number): BlockState =>
   ((x % 12) + 12) % 12 === 6 || ((z % 12) + 12) % 12 === 6 ? "minecraft:smooth_quartz" : "minecraft:white_concrete";
@@ -76,11 +60,6 @@ export const column = (x: number, z: number): ReadonlyArray<Run> => {
     const post = Math.abs(x) > half;
     const top = ground + door.height + door.frame;
     for (const y of Array.range(post ? ground : ground + door.height + 1, top)) blocks.set(y, "minecraft:black_concrete");
-  }
-  for (const form of forms) {
-    if (inside(x, form.x) && inside(z, form.z)) {
-      for (const y of Array.range(ground + 1, ground + form.height)) blocks.set(y, form.block);
-    }
   }
   // Runs of the same block, bottom up.
   const runs: Run[] = [];
