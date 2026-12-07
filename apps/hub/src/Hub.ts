@@ -4,13 +4,13 @@ import { Command, Component, UiSchema } from "effect/ui";
 
 // The hub's rules, with no server in sight: this module imports no Java, so Stories and replays run in Bun.
 // Players are what Minestom identifies them by, `Player.getUuid()`, in its generated data form.
-const PlayerId = Schemas["java.util.UUID"];
+export const PlayerId = Schemas["java.util.UUID"];
 
 export const HubMessage = UiSchema.TaggedEnum({
   /** A player arrived in the hub. */
   Joined: { player: PlayerId, name: Schema.String },
-  /** A player asked for a login code: `/login`, or `[Log in]` in the chat. */
-  LoginRequested: { player: PlayerId, name: Schema.String },
+  /** A player asked for a login code: `/login`, the key in the hotbar, or the key at the arrival. */
+  LoginRequested: { player: PlayerId },
   /** The Minekube API gave the player a login code, good until `expiresAt` (Unix ms). */
   LoginIssued: { player: PlayerId, code: Schema.String, expiresAt: Schema.Finite },
   /** The Minekube API gave no code. */
@@ -30,7 +30,7 @@ export class Welcome extends Command.Service<Welcome>()("hub/Welcome", {
  * them when they joined, in online mode. Answers `LoginIssued` or `LoginFailed`.
  */
 export class IssueLoginCode extends Command.Service<IssueLoginCode>()("hub/IssueLoginCode", {
-  args: { player: PlayerId, name: Schema.String },
+  args: { player: PlayerId },
   success: HubMessage,
 }) {}
 
@@ -60,10 +60,10 @@ export const Hub = Component.define({
       $.model.seen.includes(player)
         ? $.run(Welcome.make({ player, name, returning: true }))
         : $.evolve({ seen: [...$.model.seen, player] }).run(Welcome.make({ player, name, returning: false })),
-    LoginRequested: ($, { player, name }) =>
+    LoginRequested: ($, { player }) =>
       $.model.loggingIn.includes(player)
         ? $
-        : $.evolve({ loggingIn: [...$.model.loggingIn, player] }).run(IssueLoginCode.make({ player, name })),
+        : $.evolve({ loggingIn: [...$.model.loggingIn, player] }).run(IssueLoginCode.make({ player })),
     LoginIssued: ($, { player, code, expiresAt }) =>
       $.evolve({ loggingIn: Array.filter($.model.loggingIn, (waiting) => waiting !== player) }).run(ShowLoginCode.make({ player, code, expiresAt })),
     LoginFailed: ($, { player, reason }) =>

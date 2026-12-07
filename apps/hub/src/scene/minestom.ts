@@ -1,6 +1,7 @@
 import { fromJava, Minestom, MinestomServer } from "@minekube/minestom";
 import { Mount } from "@minekube/runtime";
-import { Array, Effect, Predicate, Record, Schedule, Schema, String } from "effect";
+import { Array, Effect, Predicate, Record, Schedule, Schema, type Scope, String } from "effect";
+import { dual } from "effect/Function";
 import { Component, type View } from "effect/ui";
 import * as Host from "./Host.ts";
 import * as Minecraft from "./Minecraft.ts";
@@ -259,7 +260,10 @@ const dialog = (id: number, props: Readonly<Record<string, unknown>>) => {
  * Mounts `game`, a component of this vocabulary, as the bundle's game: like `Minestom.mount`, with its view shown in
  * the world. Runs until the revision stops; then everything the view shows goes away.
  */
-export const mount = <Props, Events, R>(game: Component.Mountable<Props, Events, R>, props: Props) =>
+export const mount: {
+  <Props>(props: Props): <Events, R>(game: Component.Mountable<Props, Events, R>) => Effect.Effect<never, never, Mount.Requires<R> | MinestomServer | Scope.Scope>;
+  <Props, Events, R>(game: Component.Mountable<Props, Events, R>, props: Props): Effect.Effect<never, never, Mount.Requires<R> | MinestomServer | Scope.Scope>;
+} = dual(2, <Props, Events, R>(game: Component.Mountable<Props, Events, R>, props: Props): Effect.Effect<never, never, Mount.Requires<R> | MinestomServer | Scope.Scope> =>
   Effect.gen(function* () {
     const server = yield* MinestomServer;
     const { host, process } = server;
@@ -440,4 +444,4 @@ export const mount = <Props, Events, R>(game: Component.Mountable<Props, Events,
       recordings: host.getDataDirectory().resolve("recordings"),
       wireHost: "server",
     });
-  });
+  }));

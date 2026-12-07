@@ -78,6 +78,7 @@ const run = <A, E>(steps: (root: Renderer.Root<typeof Model.Type, typeof Message
     const root = yield* Renderer.mount(Demo, {}, scene.container);
     yield* settle;
     return yield* steps(root, scene, flushes);
+    // oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test is an entry point: the demo, mounted on its own host.
   }).pipe(Effect.provide(Renderer.layer(scene.host)))));
 };
 

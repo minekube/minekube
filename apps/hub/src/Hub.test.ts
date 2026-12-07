@@ -33,10 +33,10 @@ describe("Hub rules", () => {
 
   test("gives a player who asks a login code, asking the Minekube API once however often they click", () => {
     const story = started()
-      .send(HubMessage.LoginRequested(alex))
-      .expectExact(IssueLoginCode.make(alex))
+      .send(HubMessage.LoginRequested({ player: alex.player }))
+      .expectExact(IssueLoginCode.make({ player: alex.player }))
       .keepPending(IssueLoginCode)
-      .send(HubMessage.LoginRequested(alex))
+      .send(HubMessage.LoginRequested({ player: alex.player }))
       .resolve(IssueLoginCode, HubMessage.LoginIssued({ player: alex.player, code: "ABCDE-FGHJK", expiresAt }))
       .expectExact(ShowLoginCode.make({ player: alex.player, code: "ABCDE-FGHJK", expiresAt }))
       .resolve(ShowLoginCode, Component.noop);
@@ -45,12 +45,12 @@ describe("Hub rules", () => {
 
   test("tells a player when there is no code, and lets them ask again", () => {
     started()
-      .send(HubMessage.LoginRequested(sam))
-      .expectExact(IssueLoginCode.make(sam))
+      .send(HubMessage.LoginRequested({ player: sam.player }))
+      .expectExact(IssueLoginCode.make({ player: sam.player }))
       .resolve(IssueLoginCode, HubMessage.LoginFailed({ player: sam.player, reason: "the Minekube API is unreachable" }))
       .expectExact(Tell.make({ player: sam.player, text: "No login code right now: the Minekube API is unreachable" }))
       .resolve(Tell, Component.noop)
-      .send(HubMessage.LoginRequested(sam))
-      .expectExact(IssueLoginCode.make(sam));
+      .send(HubMessage.LoginRequested({ player: sam.player }))
+      .expectExact(IssueLoginCode.make({ player: sam.player }));
   });
 });

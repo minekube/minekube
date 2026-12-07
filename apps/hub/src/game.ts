@@ -3,7 +3,7 @@ import { MinekubeApi } from "@minekube/network/MinekubeApi";
 import { Array, Clock, Effect, Layer, Option, Schedule, Schema, String } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
-import { Hub, HubMessage, IssueLoginCode, Prepare, ShowLoginCode, Tell, Welcome } from "./Hub.ts";
+import { Hub, HubMessage, IssueLoginCode, PlayerId, Prepare, ShowLoginCode, Tell, Welcome } from "./Hub.ts";
 import { Files, Path, System } from "./jdk.ts";
 import * as Scene from "./scene/minestom.ts";
 import { type BlockState, chunks, column, design, fallen, gate, spawn } from "./World.ts";
@@ -140,8 +140,11 @@ const loginKey = () => {
     .build();
 };
 
-/** The hub as players see it: the name in the gate. */
-const HubGame = (world: Instance) =>
+/**
+ * The hub as players see it: the name in the gate and, where codes are given (`login`), a key floating ahead of the
+ * arrival that gives one when clicked.
+ */
+const HubGame = (world: Instance, login: boolean) =>
   Scene.component(Hub).make({
   subscriptions: () => [
     Minestom.event("net.minestom.server.event.player.PlayerSpawnEvent", (event) => {
@@ -152,11 +155,11 @@ const HubGame = (world: Instance) =>
     Minestom.event("net.minestom.server.event.player.PlayerUseItemEvent", (event) => {
       if (event.getItemStack().material().key().asString() !== keyMaterial) return undefined;
       const player = event.getPlayer();
-      return HubMessage.LoginRequested({ player: fromJava("java.util.UUID", player.getUuid()), name: player.getUsername() });
+      return HubMessage.LoginRequested({ player: fromJava("java.util.UUID", player.getUuid()) });
     }),
     Minestom.command("login", (sender) =>
       sender instanceof Player
-        ? HubMessage.LoginRequested({ player: fromJava("java.util.UUID", sender.getUuid()), name: sender.getUsername() })
+        ? HubMessage.LoginRequested({ player: fromJava("java.util.UUID", sender.getUuid()) })
         : undefined),
   ],
   view: (h) =>
@@ -164,8 +167,18 @@ const HubGame = (world: Instance) =>
       h.textDisplay.at(gate.x, gate.y - 0.4, gate.z + 1.2).scale(7).background(0).lineWidth(400).children(h.span.color("black").children("minekube")),
       h.textDisplay.at(gate.x, gate.y - 1.9, gate.z + 1.2).scale(2.2).background(0).lineWidth(400)
         .children(h.span.color("dark_gray").children("the front door to every network")),
+      login && [
+        h.itemDisplay.at(key.x, key.y, key.z).item(keyMaterial).scale(1.4).billboard("vertical"),
+        h.textDisplay.at(key.x, key.y - 1.05, key.z).scale(0.9).billboard("vertical").background(0)
+          .children(h.span.color("dark_gray").children("log in to "), h.span.color("black").bold().children("mk")),
+        h.interaction.at(key.x, key.y - 0.7, key.z).size(1.2, 1.4)
+          .on("click", (click) => HubMessage.LoginRequested({ player: PlayerId.make(click.player) })),
+      ],
     ),
 });
+
+/** Where the key floats: ahead of the arrival, on the way to the door. */
+const key = { x: spawn.x, y: spawn.y + 1.6, z: spawn.z - 4 } as const;
 
 /** A line in the action bar, the hub's quiet voice. */
 const hint = (text: string, color: net.kyori.adventure.text.format.NamedTextColor) => Component.text(text, color);
@@ -209,24 +222,30 @@ const commands = (world: Instance) =>
           }
         });
     })),
-    IssueLoginCode.toLayer(Effect.succeed(({ player, name }) => {
-      const login = loginServer();
-      if (login === undefined) return Effect.succeed(HubMessage.LoginFailed({ player, reason: "this server gives no login codes" }));
-      return Effect.gen(function* () {
-        const file = yield* Jvm.attempt(Files, (files) => files.readString(Path.of(login.token)));
-        const token = String.trim(file);
-        const api = yield* HttpApiClient.make(MinekubeApi, {
-          baseUrl: login.api,
-          transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(token)),
-        });
-        const issued = yield* api.login.login({ payload: { id: player, name } });
-        return HubMessage.LoginIssued({ player, code: issued.code, expiresAt: issued.expiresAt });
-      }).pipe(
-        Effect.timeout("10 seconds"),
-        Effect.catch((error) =>
-          Effect.as(Effect.logWarning(`No login code for ${name}`, error), HubMessage.LoginFailed({ player, reason: "the Minekube API did not answer; try again" }))),
-        Effect.provide(FetchHttpClient.layer),
-      );
+    IssueLoginCode.toLayer(Effect.gen(function* () {
+      const { process } = yield* MinestomServer;
+      return ({ player }) => {
+        const login = loginServer();
+        if (login === undefined) return Effect.succeed(HubMessage.LoginFailed({ player, reason: "this server gives no login codes" }));
+        // The name Mojang gave the player when they joined, which the code is for.
+        const name = process.connection().getOnlinePlayerByUuid(toJava("java.util.UUID", player))?.getUsername();
+        if (name === undefined) return Effect.succeed(HubMessage.LoginFailed({ player, reason: "you left before the code came" }));
+        return Effect.gen(function* () {
+          const file = yield* Jvm.attempt(Files, (files) => files.readString(Path.of(login.token)));
+          const token = String.trim(file);
+          const api = yield* HttpApiClient.make(MinekubeApi, {
+            baseUrl: login.api,
+            transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(token)),
+          });
+          const issued = yield* api.login.login({ payload: { id: player, name } });
+          return HubMessage.LoginIssued({ player, code: issued.code, expiresAt: issued.expiresAt });
+        }).pipe(
+          Effect.timeout("10 seconds"),
+          Effect.catch((error) =>
+            Effect.as(Effect.logWarning(`No login code for ${name}`, error), HubMessage.LoginFailed({ player, reason: "the Minekube API did not answer; try again" }))),
+          Effect.provide(FetchHttpClient.layer),
+        );
+      };
     })),
     ShowLoginCode.toLayer(Effect.gen(function* () {
       const { process } = yield* MinestomServer;
@@ -296,5 +315,5 @@ export default Minestom.make(Effect.gen(function* () {
       Effect.repeat(Schedule.spaced("250 millis")),
     ),
   );
-  return yield* Scene.mount(HubGame(world), {}).pipe(Effect.provide(commands(world)));
+  return yield* Scene.mount(HubGame(world, loginServer() !== undefined), {}).pipe(Effect.provide(commands(world)));
 }));

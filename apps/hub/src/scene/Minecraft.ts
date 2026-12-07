@@ -24,8 +24,8 @@ export type Quaternion = typeof Quaternion.Type;
 /** No rotation. */
 export const identity: Quaternion = { x: 0, y: 0, z: 0, w: 1 };
 
-/** A rotation by `degrees` around the axis (`x`, `y`, `z`), which need not be of length 1. */
-export const rotation = (degrees: number, x: number, y: number, z: number): Quaternion => {
+/** A rotation by `degrees` around `axis`, which need not be of length 1: `rotation({ degrees: 90, axis: { x: 0, y: 1, z: 0 } })`. */
+export const rotation = ({ degrees, axis: { x, y, z } }: { readonly degrees: number; readonly axis: Vec3 }): Quaternion => {
   const length = Math.hypot(x, y, z);
   const half = (degrees * Math.PI) / 360;
   const sin = Math.sin(half) / (length === 0 ? 1 : length);

@@ -1,4 +1,5 @@
 import { Array, Predicate, Record } from "effect";
+import { dual } from "effect/Function";
 import type { Renderer, View } from "effect/ui";
 import type { ButtonAction, DialogButton, PlayerId, Run, Text, TextStyle } from "./Minecraft.ts";
 import { name as vocabulary } from "./Minecraft.ts";
@@ -257,13 +258,16 @@ const diff = (before: Readonly<Record<string, unknown>>, now: Readonly<Record<st
 };
 
 /** Structural equality of plain data (what the vocabulary's Schemas describe); anything else by identity. */
-export const same = (a: unknown, b: unknown): boolean => {
+export const same: {
+  (b: unknown): (a: unknown) => boolean;
+  (a: unknown, b: unknown): boolean;
+} = dual(2, (a: unknown, b: unknown): boolean => {
   if (a === b) return true;
   if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && Array.every(a, (item, index) => same(item, b[index]));
   if (!isPlain(a) || !isPlain(b)) return false;
   const keys = Record.keys(a);
   return keys.length === Record.keys(b).length && Array.every(keys, (key) => Record.has(b, key) && same(a[key], b[key]));
-};
+});
 
 const isPlain = (value: unknown): value is Readonly<Record<string, unknown>> =>
   Predicate.isObject(value) && !Array.isArray(value) && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
