@@ -102,6 +102,7 @@ describe("a client's lines", () => {
       const daemon = yield* Effect.forkScoped(Stream.runDrain(Stream.concat(Stream.make(log("daemon", "info", "[12:00:00] [Render thread/INFO]: Stopping!")), Stream.never)));
       let started = 0;
       const lines = yield* Stream.runCollect(clientRun({
+        name: "Dev",
         daemonRuns: false,
         startDaemon: Effect.sync(() => {
           started += 1;
@@ -111,7 +112,13 @@ describe("a client's lines", () => {
         daemonLog: "daemon.log",
       }));
       expect(started).toBe(1);
-      expect(Array.map(lines, (event) => (event._tag === "Log" ? [event.source, event.detail === true] : []))).toEqual([["client", true], ["client", false], ["client", false]]);
+      expect(Array.map(lines, (event) => (event._tag === "Log" ? [event.source, event.detail === true] : event._tag === "ClientStatus" ? [event.state] : []))).toEqual([
+        ["Starting"],
+        ["client", true],
+        ["client", false],
+        ["client", false],
+        ["Exited"],
+      ]);
       expect(daemon.pollUnsafe()).toBeUndefined();
       yield* Fiber.interrupt(daemon);
     }))));

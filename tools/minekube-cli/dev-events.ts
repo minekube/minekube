@@ -21,6 +21,16 @@ export const Log = Schema.TaggedStruct("Log", {
 });
 export type Log = typeof Log.Type;
 
+/**
+ * A client a key started (`c`): `Starting` as it starts, `Exited` once it is gone (its window closed, or it failed
+ * to start), when a key starts the next one. Its lines are `Log`s of `client`.
+ */
+export const ClientStatus = Schema.TaggedStruct("ClientStatus", {
+  name: Schema.String,
+  state: Schema.Literals(["Starting", "Exited"]),
+});
+export type ClientStatus = typeof ClientStatus.Type;
+
 /** A server on this machine that `mk dev` installs bundles on, which `mk server` runs: up or not, by its status. */
 export const DevServer = Schema.Struct({
   name: Schema.String,
@@ -92,7 +102,7 @@ export const Swapped = Schema.TaggedStruct("Swapped", {
 });
 export type Swapped = typeof Swapped.Type;
 
-export const DevEvent = Schema.Union([...DevReport.DevReport.members, Log, Session, Deployed, InstanceStatus, ServerStatus, Swapped]);
+export const DevEvent = Schema.Union([...DevReport.DevReport.members, Log, Session, Deployed, InstanceStatus, ServerStatus, Swapped, ClientStatus]);
 export type DevEvent = typeof DevEvent.Type;
 
 /** A bundle revision as the runtimes name it: the first 8 characters of its SHA-256. */
@@ -124,6 +134,8 @@ export const source = (event: DevEvent): string => {
   switch (event._tag) {
     case "Log":
       return event.source;
+    case "ClientStatus":
+      return "client";
     case "InstanceStatus":
       return event.name;
     case "ServerStatus":
@@ -235,6 +247,9 @@ const told = (event: DevEvent): Option.Option<string> => {
     }
     case "ServerStatus":
       return Option.some(event.up ? `${event.name} up, ${load(event)} players` : `${event.name} not running`);
+    case "ClientStatus":
+      // Its own lines say it.
+      return Option.none();
     case "Swapped": {
       const timing = event.millis === undefined ? "" : ` in ${event.millis} ms`;
       if (event.first) return Option.some(`started ${event.bundle} ${event.revision}${timing}`);

@@ -725,18 +725,25 @@ const clientLines = <E, R>(lines: Stream.Stream<DevEvent, E, R>) =>
  * What `c` shows: the client's lines (`clientLines`), until the client exits. A daemon it needs is started first
  * (`startDaemon`), in a scope of its own that outlives the client, and none of the daemon's lines are among them.
  */
-export const clientRun = <E, R, R2>({ daemonRuns, startDaemon, daemonUp, client, daemonLog }: {
+export const clientRun = <E, R, R2>({ name, daemonRuns, startDaemon, daemonUp, client, daemonLog }: {
+  readonly name: string;
   readonly daemonRuns: boolean;
   readonly startDaemon: Effect.Effect<unknown, never, R2>;
   readonly daemonUp: Effect.Effect<boolean, never, R2>;
   readonly client: Stream.Stream<DevEvent, E, R>;
   readonly daemonLog: string;
 }) =>
-  Stream.unwrap(Effect.gen(function* () {
-    if (!daemonRuns) yield* startDaemon;
-    if (!(yield* daemonUp)) return Stream.make<ReadonlyArray<DevEvent>>(log("client", "error", `The daemon did not start within 2 minutes; see ${daemonLog}`));
-    return clientLines(client);
-  }));
+  Stream.concat(
+    Stream.make<ReadonlyArray<DevEvent>>({ _tag: "ClientStatus", name, state: "Starting" }),
+    Stream.concat(
+      Stream.unwrap(Effect.gen(function* () {
+        if (!daemonRuns) yield* startDaemon;
+        if (!(yield* daemonUp)) return Stream.make<ReadonlyArray<DevEvent>>(log("client", "error", `The daemon did not start within 2 minutes; see ${daemonLog}`));
+        return clientLines(client);
+      })),
+      Stream.make<ReadonlyArray<DevEvent>>({ _tag: "ClientStatus", name, state: "Exited" }),
+    ),
+  );
 
 /** Waits until something listens on `port`, for at most 2 minutes. */
 const listeningWithin = (port: number) =>
@@ -819,6 +826,7 @@ const keyActions = (
         const { clients } = yield* directories;
         yield* Effect.flatMap(FileSystem.FileSystem, (fs) => fs.makeDirectory(clients, { recursive: true }));
         return clientRun({
+          name: "Dev",
           daemonRuns,
           startDaemon: Effect.forkIn(daemonLogged({ cwd: root, pidIn: clients, log: daemonLog }), session),
           daemonUp: Effect.map(listeningWithin(daemon), Option.isSome),
