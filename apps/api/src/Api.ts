@@ -34,6 +34,7 @@ import {
   Forbidden,
   Host,
   HostToken,
+  LoginServer,
   LoginToken,
   Manager,
   Member,
@@ -130,6 +131,15 @@ const DefaultHost = Schema.Struct({
 /** Requests to the instance endpoints one member or account may make per `throttlePeriod` seconds. */
 const throttleLimit = 100;
 const throttlePeriod = 10;
+
+/**
+ * Requests for players' networks (`GET /v1/logins/:player`) one login server may make per `throttlePeriod` seconds
+ * in all: a hub asks for each player who joins and every few seconds for each who logs in to mk.
+ */
+const loginThrottleLimit = 1000;
+
+/** At most this many of a player's networks go to a login server, by name: what a dialog holds. */
+const playerNetworksLimit = 50;
 
 /** How long a claim code is good for; a new one follows. */
 const codeLifetime = 15 * 60_000;
@@ -2463,6 +2473,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
     // one account that name the same namespace share its counters, so each deployment of the API names its own.
     const throttleNamespace = yield* Config.Int("MINEKUBE_API_THROTTLE_NAMESPACE").pipe(Config.withDefault(4776));
     const throttle = yield* Cloudflare.RateLimit("InstanceRequests", { namespaceId: throttleNamespace, simple: { limit: throttleLimit, period: throttlePeriod } });
+    // And a login server's requests for players' networks in all, each its own count per player (`throttled`).
+    const loginThrottleNamespace = yield* Config.Int("MINEKUBE_API_LOGIN_THROTTLE_NAMESPACE").pipe(Config.withDefault(4778));
+    const loginThrottle = yield* Cloudflare.RateLimit("LoginRequests", {
+      namespaceId: loginThrottleNamespace,
+      simple: { limit: loginThrottleLimit, period: throttlePeriod },
+    });
     const accountStores = yield* AccountStore;
     const accounts = () => accountStores.getByName("accounts");
     // Who runs relays and manages networks: issuers of short-lived tokens, never a static one. Without any, only
@@ -2617,8 +2633,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
      * Counts a request of `caller` against its limit (`InstanceRequests`, per caller and stage), refused with 429 past
      * it. The limit holds per Cloudflare location, which is enough to keep one caller from crowding out the others.
      */
-    const throttled = (caller: string) =>
-      inRuntime(throttle.limit({ key: `${domain} ${caller}` })).pipe(
+    const throttled = (caller: string, limiter = throttle) =>
+      inRuntime(limiter.limit({ key: `${domain} ${caller}` })).pipe(
         // A limiter that fails lets the request through: it guards the network's object, it never decides access.
         Effect.orElseSucceed(() => ({ success: true })),
         Effect.flatMap(({ success }) => (success ? Effect.void : Effect.fail(TooManyRequests.make({ reason: `Too many requests; try again in ${throttlePeriod} seconds` })))),
@@ -2674,7 +2690,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
         // An account's access token says what it is by its prefix; anything else must be an admin's token.
         bearer: (httpEffect, { credential }) => Effect.provideServiceEffect(httpEffect, Manager, manager(Redacted.value(credential))),
       }),
-      Layer.succeed(LoginToken, { bearer: operator("login", "Login servers only") }),
+      Layer.succeed(LoginToken, {
+        // The subject of the token, so each login server's requests count against its own limit.
+        bearer: (httpEffect, { credential }) =>
+          Identity.trusted(Redacted.value(credential), Array.filter(operators, (operator) => operator.role === "login")).pipe(
+            Effect.mapError(({ reason }) => Unauthorized.make({ reason: `Login servers only: ${reason}` })),
+            Effect.flatMap(({ subject }) => Effect.provideService(httpEffect, LoginServer, { subject })),
+          ),
+      }),
       Layer.succeed(AccountToken, {
         bearer: (httpEffect, { credential }) =>
           Effect.gen(function* () {
@@ -3116,7 +3139,23 @@ export default class Api extends Cloudflare.Worker<Api>()(
         .handle("jwks", ({ params }) =>
           Effect.map(networks.getByName(params.network).members(), (members) => ({ keys: Array.map(members, Identity.memberKey) }))));
 
-    const login = HttpApiBuilder.group(MinekubeApi, "login", (handlers) => handlers.handle("login", ({ payload }) => accounts().login(payload)));
+    const login = HttpApiBuilder.group(MinekubeApi, "login", (handlers) =>
+      handlers
+        .handle("login", ({ payload }) => accounts().login(payload))
+        .handle("player", ({ params }) =>
+          Effect.gen(function* () {
+            const { subject } = yield* LoginServer;
+            // Each player of a login server counts on its own, so asking for one never uses up the others' requests;
+            // all of a login server's together count against a limit of their own.
+            yield* throttled(`login ${subject} ${params.player}`);
+            yield* throttled(`login ${subject}`, loginThrottle);
+            const { linked, networks: owned, truncated } = yield* accounts().linkedTo(params.player, playerNetworksLimit);
+            // One network's object per step, four at a time: whether a revision is assigned, so something runs there.
+            const listed = yield* Effect.forEach(owned, (name) => Effect.map(networks.getByName(name).deployed(), (deployed) => ({ name, deployed })), {
+              concurrency: 4,
+            });
+            return { linked, networks: listed, truncated };
+          })));
 
     /** A started session, or the reason it was refused. */
     const started = (result: { readonly _tag: "Started"; readonly session: Session } | { readonly _tag: "Refused"; readonly reason: string }) =>

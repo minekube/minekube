@@ -34,6 +34,7 @@ import {
   CreatedNetwork,
   Peers,
   Player,
+  PlayerNetworks,
   proofHeaders,
   PublishRequest,
   type RelayInfo,
@@ -111,8 +112,11 @@ export class AdminToken extends HttpApiMiddleware.Service<AdminToken, { provides
   error: UnauthorizedText,
 }) {}
 
+/** The login server of a request: the subject of its token, which an `Operator` with the role `login` covers. */
+export class LoginServer extends Context.Service<LoginServer, { readonly subject: string }>()("@minekube/network/MinekubeApi/LoginServer") {}
+
 /** Minekube's login servers: a token an `Operator` with the role `login` covers. */
-export class LoginToken extends HttpApiMiddleware.Service<LoginToken>()("LoginToken", {
+export class LoginToken extends HttpApiMiddleware.Service<LoginToken, { provides: LoginServer }>()("LoginToken", {
   security: { bearer: HttpApiSecurity.bearer },
   error: UnauthorizedText,
 }) {}
@@ -249,9 +253,19 @@ export class AdminApi extends HttpApiGroup.make("admin")
   .add(HttpApiEndpoint.post("invite", "/v1/invites", { payload: InviteRequest, success: Invite, error: ForbiddenText }))
   .middleware(AdminToken) {}
 
-/** For Minekube's login servers: a one-time code for a player Mojang just authenticated there. */
+/** For Minekube's login servers, about a player Mojang just authenticated there. */
 export class LoginApi extends HttpApiGroup.make("login")
+  /** A one-time code for `mk login`. */
   .add(HttpApiEndpoint.post("login", "/v1/logins", { payload: Player, success: LoginCode }))
+  /**
+   * Whether the player linked their account, and their networks, to show them where to play. Limited per player of
+   * each login server, and for each login server in all.
+   */
+  .add(HttpApiEndpoint.get("player", "/v1/logins/:player", {
+    params: { player: Player.fields.id },
+    success: PlayerNetworks,
+    error: TooManyRequests,
+  }))
   .middleware(LoginToken) {}
 
 /** For anyone with a login code or a refresh token. */

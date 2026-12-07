@@ -94,6 +94,9 @@ const relayAddressOf = (stage: string): string | undefined => {
  */
 const prodThrottleNamespace = "4777";
 
+/** The same for its limit of login servers' requests for players' networks; staging's keeps the API's own, 4778. */
+const prodLoginThrottleNamespace = "4779";
+
 /**
  * Minekube networks: the Minekube API from `apps/api` at `api.minekube.com` (`api.staging.minekube.com` for staging)
  * and the DNS that sends players to a relay. Each stage runs its relay in the minekube-prod cluster (`src/Relay.ts`)
@@ -129,7 +132,7 @@ export default Alchemy.Stack(
             MINEKUBE_NETWORK_DOMAIN: domain,
             MINEKUBE_API_DOMAIN: api,
             MINEKUBE_OPERATORS: operatorsJson,
-            ...(stage === "prod" ? { MINEKUBE_API_THROTTLE_NAMESPACE: prodThrottleNamespace } : {}),
+            ...(stage === "prod" ? { MINEKUBE_API_THROTTLE_NAMESPACE: prodThrottleNamespace, MINEKUBE_API_LOGIN_THROTTLE_NAMESPACE: prodLoginThrottleNamespace } : {}),
             ...(free ? { MINEKUBE_DEFAULT_HOST: defaultHostJson } : {}),
             // The hub (`src/Hub.ts`) is where players get a login code; it runs where the stage has a relay.
             ...(relayAddressOf(stage) === undefined ? {} : { MINEKUBE_LOGIN_HUB: `play.${domain}` }),

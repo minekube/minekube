@@ -406,6 +406,18 @@ export const LoginCode = Schema.Struct({ code: Schema.String, expiresAt: Schema.
 export type LoginCode = typeof LoginCode.Type;
 
 /**
+ * `GET /v1/logins/:player` (a login server): whether the player linked their account (`mk login` with a code of
+ * a login server), and the first networks they own by name, each with whether a version of it is deployed;
+ * `truncated` when they own more than these. Nothing else.
+ */
+export const PlayerNetworks = Schema.Struct({
+  linked: Schema.Boolean,
+  networks: Schema.Array(Schema.Struct({ name: NetworkName, deployed: Schema.Boolean })),
+  truncated: Schema.Boolean,
+}).annotate({ identifier: "PlayerNetworks" });
+export type PlayerNetworks = typeof PlayerNetworks.Type;
+
+/**
  * `GET /v1/sessions/hub`: where a player plays. `address` is where players get a login code from this API,
  * `play.staging.minekube.net` on staging, none when it names no login server; `domain` is the one its networks are
  * under, `<network>.<domain>`.

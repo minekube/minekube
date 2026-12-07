@@ -200,16 +200,17 @@ const setupWith = (settings: Readonly<Record<string, string>>) => Effect.gen(fun
   const host = yield* HttpApiClient.make(MinekubeApi, { baseUrl: api, transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(hostToken)) });
   // The local API keeps its state between runs, so each test's networks are its own.
   const run = (yield* Random.nextIntBetween(0, 2 ** 40)).toString(36);
+  /** The API as a login server calls it, with its token. */
+  const login = yield* HttpApiClient.make(MinekubeApi, { baseUrl: api, transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(Redacted.value(loginJwt))) });
   /** The API as the account of a player, signed in as `mk login` does: a login server's code, then a session. */
   const account = (id: string, name: string) =>
     Effect.gen(function* () {
-      const login = yield* HttpApiClient.make(MinekubeApi, { baseUrl: api, transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(Redacted.value(loginJwt))) });
       const { code } = yield* login.login.login({ payload: { id, name } });
       const anyone = yield* HttpApiClient.make(MinekubeApi, { baseUrl: api });
       const session = yield* anyone.session.start({ payload: { code, device: "test" } });
       return yield* HttpApiClient.make(MinekubeApi, { baseUrl: api, transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(session.access)) });
     });
-  return { api, home, admin, host, account, hostToken, relayToken, adminToken: Redacted.value(adminJwt), route, hostStatus, invited, alpha: `alpha-${run}`, beta: `beta-${run}` };
+  return { api, home, admin, host, login, account, hostToken, relayToken, adminToken: Redacted.value(adminJwt), route, hostStatus, invited, alpha: `alpha-${run}`, beta: `beta-${run}` };
 });
 const setup = setupWith({});
 
@@ -956,6 +957,76 @@ describe("a host's grants, between its index and the networks", () => {
       expect(Array.sort(read.networks, byNetwork)).toEqual(Array.sort(Array.flatten(held), byNetwork));
       const again = yield* host.host.networks({ query: {} });
       expect(again).toEqual(read);
+    })), 120_000);
+});
+
+/** What a login server, as Minekube's hub, may show a player who joined it: where they can play. */
+describe("a login server", () => {
+  test("learns whether a player linked their account, and the networks they own, each deployed or not, and nothing of others", () =>
+    run(Effect.gen(function* () {
+      const { login, account, alpha, beta } = yield* setup;
+      const player = "00000000-0000-4000-8000-00000000c0de";
+      const before = yield* login.login.player({ params: { player } });
+      expect(before).toEqual({ linked: false, networks: [], truncated: false });
+
+      // `mk login` with a code of the login server links the account, before it owns anything.
+      const alex = yield* account(player, "Alex");
+      const linked = yield* login.login.player({ params: { player } });
+      expect(linked).toEqual({ linked: true, networks: [], truncated: false });
+
+      // Its networks, and whether a version runs there; another account's network is not among them.
+      yield* alex.account.create({ payload: { network: alpha } });
+      const steve = yield* account("00000000-0000-4000-8000-00000000beef", "Steve");
+      yield* steve.account.create({ payload: { network: beta } });
+      const created = yield* login.login.player({ params: { player } });
+      expect(created).toEqual({ linked: true, networks: [{ name: alpha, deployed: false }], truncated: false });
+      yield* alex.admin.publish({ payload: { network: alpha, selector: "", bundles: [{ name: "game", platform: "paper", source: "export default 1;" }] } });
+      const deployed = yield* login.login.player({ params: { player } });
+      expect(deployed).toEqual({ linked: true, networks: [{ name: alpha, deployed: true }], truncated: false });
+    })), 120_000);
+
+  test("is the only one who may ask: a host's, a relay's or an admin's token, an account's session and a member's signature are refused", () =>
+    run(Effect.gen(function* () {
+      const { api, host, account, relayToken, adminToken, invited, alpha } = yield* setup;
+      const player = "00000000-0000-4000-8000-00000000c0df";
+      const alex = yield* account(player, "Alex");
+      const member = yield* instance(api);
+      yield* invited(member, alpha);
+      const http = yield* HttpClient.HttpClient;
+      const withToken = (token: string) =>
+        Effect.map(http.execute(HttpClientRequest.bearerToken(HttpClientRequest.get(`${api}/v1/logins/${player}`), token)), (response) => response.status);
+      const statuses = yield* Effect.forEach([relayToken, adminToken, "not-a-token"], withToken, { concurrency: 1 });
+      expect(statuses).toEqual([401, 401, 401]);
+      const refused = yield* Effect.forEach(
+        [host.login.player({ params: { player } }), alex.login.player({ params: { player } }), member.client.login.player({ params: { player } })],
+        (request) => Effect.map(Effect.flip(request), (error) => error._tag),
+        { concurrency: 1 },
+      );
+      expect(refused).toEqual(["Unauthorized", "Unauthorized", "Unauthorized"]);
+    })), 120_000);
+
+  test("asks at most so often for one player, which never slows its asking for another", () =>
+    run(Effect.gen(function* () {
+      const { login } = yield* setup;
+      const busy = "00000000-0000-4000-8000-0000000b05e5";
+      const other = "00000000-0000-4000-8000-0000000071e7";
+      const answers = yield* Effect.forEach(Array.range(1, 130), () => Effect.result(login.login.player({ params: { player: busy } })), { concurrency: 10 });
+      const limited = Array.filter(answers, (answer) => answer._tag === "Failure" && answer.failure._tag === "TooManyRequests");
+      expect(limited.length).toBeGreaterThan(0);
+      const another = yield* login.login.player({ params: { player: other } });
+      expect(another).toEqual({ linked: false, networks: [], truncated: false });
+    })), 120_000);
+
+  test("gets a player's first 50 networks by name, and hears there are more", () =>
+    run(Effect.gen(function* () {
+      const { login, account, alpha } = yield* setup;
+      const player = "00000000-0000-4000-8000-0000000005a1";
+      const owner = yield* account(player, "Many");
+      const names = Array.map(Array.range(1, 51), (n) => `${alpha}-m${String.padStart(n.toString(), 2, "0")}`);
+      yield* Effect.forEach(names, (network) => owner.account.create({ payload: { network } }), { concurrency: 4, discard: true });
+      const answer = yield* login.login.player({ params: { player } });
+      expect(answer.truncated).toBe(true);
+      expect(Array.map(answer.networks, (network) => network.name)).toEqual(Array.take(names, 50));
     })), 120_000);
 });
 
