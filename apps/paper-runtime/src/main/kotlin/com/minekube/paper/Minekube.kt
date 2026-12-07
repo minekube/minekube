@@ -116,10 +116,6 @@ class Minekube : JavaPlugin(), Platform<PaperHost> {
     }
 
     /**
-     * On a development instance ([Development]), says so, and makes the players its host names operators as they join:
-     * the developer's own account, so they see the notices, run the game's admin commands and need no `op` first.
-     */
-    /**
      * A development instance ([Development]) says so in the log, and makes the players `MINEKUBE_DEV_OPS` names
      * operators when they join. Who it made one is recorded in `dev-ops`: at every start, also as production runs it,
      * those the setting no longer names are no operators any more, as when `mk` is logged in as someone else.
@@ -128,23 +124,30 @@ class Minekube : JavaPlugin(), Platform<PaperHost> {
         val development = Development.current
         development.describe()?.let(logger::info)
         val record = dataFolder.toPath().resolve("dev-ops")
-        val made = madeOperators(record)
-        for (uuid in made - development.operators) {
-            val player = server.getOfflinePlayer(uuid)
-            if (!player.isOp) continue
-            player.isOp = false
-            logger.info("${player.name ?: uuid} is no operator any more: MINEKUBE_DEV_OPS no longer names them")
-        }
-        val kept = made.intersect(development.operators).toMutableSet()
-        writeOperators(record, kept)
+        // A record it cannot read or write costs the revocation, never the plugin.
+        val kept = runCatching {
+            val made = madeOperators(record)
+            for (uuid in made - development.operators) {
+                val player = server.getOfflinePlayer(uuid)
+                if (!player.isOp) continue
+                player.isOp = false
+                logger.info("${player.name ?: uuid} is no operator any more: MINEKUBE_DEV_OPS no longer names them")
+            }
+            made.intersect(development.operators).also { writeOperators(record, it) }
+        }.getOrElse {
+            logger.warning("Could not take back the operators a development instance made ($record): $it")
+            emptySet()
+        }.toMutableSet()
         if (development.operators.isEmpty()) return
         server.pluginManager.registerEvent(PlayerJoinEvent::class.java, object : Listener {}, EventPriority.LOWEST, { _, event ->
             val player = (event as PlayerJoinEvent).player
             if (player.uniqueId in development.operators && !player.isOp) {
                 player.isOp = true
                 kept += player.uniqueId
-                writeOperators(record, kept)
                 logger.info("Made ${player.name} an operator: MINEKUBE_DEV_OPS names them")
+                runCatching { writeOperators(record, kept) }.onFailure {
+                    logger.warning("Could not record ${player.name} as an operator a development instance made ($record), so it cannot take that back: $it")
+                }
             }
         }, this)
     }

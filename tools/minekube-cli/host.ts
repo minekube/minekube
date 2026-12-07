@@ -637,7 +637,10 @@ export const devHost = Effect.fn("devHost")(function* (options: {
     yield* Console.log(`A host runs ${devNetworkName}'s instances already (mk daemon --host); mk dev leaves them to it`);
   } else {
     // Development instances, as the dev server is: every player sees the runtime's notices, the developer is an operator.
-    const environment = yield* developmentEnvironment(options.account, { onlineMode: false, host: localServer });
+    // Players reach the instances through the relay, so it decides who can: the one started here listens on this
+    // machine only; one that ran already may listen anywhere (`mk relay --listen`), where anyone could take a name.
+    const reach = Option.isSome(joins) ? localServer : "";
+    const environment = yield* developmentEnvironment(options.account, { onlineMode: false, host: reach });
     yield* serve({
       api,
       networks: [devNetworkName],

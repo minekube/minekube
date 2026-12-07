@@ -300,17 +300,19 @@ describe("Paper runtime", () => {
       );
       yield* logged(before, `${id}: recording resumed`);
       // It says so once the file takes writes again, then adds what it held: on a later turn of the server thread.
-      const text = yield* fs.readFileString(file).pipe(
-        Effect.filterOrFail(String.includes(`"held"`), () => Unexpected.make({ message: "the held entry is not in the recording" })),
+      // Every line whole, every entry once and in order, both told words among them; a line still being written is
+      // read again.
+      const told = (entries: ReadonlyArray<typeof RecordedEntry.Type>) =>
+        Array.flatMap(entries, (entry) => (entry.message?._tag === "Told" ? entry.message.words ?? [] : []));
+      const entries = yield* fs.readFileString(file).pipe(
+        Effect.flatMap((text) => Schema.decodeEffect(Schema.Array(Schema.fromJsonString(RecordedEntry)))(String.split(String.trim(text), "\n"))),
+        Effect.filterOrFail((read) => Array.contains(told(read), "held"), () => Unexpected.make({ message: "the held entry is not in the recording" })),
         Effect.retry({ schedule: Schedule.spaced("100 millis"), times: 50 }),
       );
-      // Every line whole, every entry once and in order, both told words among them.
-      const entries = yield* Schema.decodeEffect(Schema.Array(Schema.fromJsonString(RecordedEntry)))(String.split(String.trim(text), "\n"));
       const seqs = Array.flatMap(entries, (entry) => (entry.seq === undefined ? [] : [entry.seq]));
       const first = seqs[0] ?? 0;
       expect(seqs).toEqual(Array.range(first, first + seqs.length - 1));
-      const told = Array.flatMap(entries, (entry) => (entry.message?._tag === "Told" ? entry.message.words ?? [] : []));
-      expect(told).toEqual(expect.arrayContaining(["unwritten", "held"]));
+      expect(told(entries)).toEqual(expect.arrayContaining(["unwritten", "held"]));
     })));
 
   test("a defect in a Command is reported and restarts the game instead of ending it", () =>
