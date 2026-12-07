@@ -1,6 +1,6 @@
 import * as LabelSelector from "@minekube/network/LabelSelector";
 import { issuerOf, OpenIdConfiguration, Operators, TrustRule, TrustRules } from "@minekube/network/Registry";
-import { apiSlot, defaults, devAddresses, directoriesOf } from "@minekube/vite/DevSlot";
+import { apiSlot, defaults, devAddresses, devSlot, directoriesOf } from "@minekube/vite/DevSlot";
 import { BadRequest, Forbidden, NotFound, MinekubeApi, TooManyRequests, Unauthorized } from "@minekube/network/MinekubeApi";
 import { Conflict, type InstanceList, NoHost, Occupied, OverQuota, Unsupported } from "@minekube/network/Instances";
 import type { Instance } from "@minekube/network/Registry";
@@ -14,6 +14,7 @@ import { accountApi, session } from "./account.ts";
 import { apiBundle, ipv6Loopback, workerdBinary, workerdConfig } from "./api-bundle.ts";
 import { home, installation, slotDefault } from "./installation.ts";
 import * as Operator from "./operator.ts";
+import { notePid, stopLeftover } from "./processes.ts";
 import { shownDefault } from "./help.ts";
 
 /**
@@ -231,12 +232,14 @@ export const keyIdOf = Effect.fn("keyIdOf")(function* (seed: string) {
 });
 
 /** Runs `command` until the scope closes, its output (both streams) written to `log`. */
-export const spawnLogged = Effect.fn("spawnLogged")(function* (name: string, command: ChildProcess.Command, log: string) {
+export const spawnLogged = Effect.fn("spawnLogged")(function* (name: string, command: ChildProcess.Command, log: string, pidIn?: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   yield* fs.makeDirectory(path.dirname(log), { recursive: true });
   const handle = yield* spawner.spawn(command);
+  // Where the next mk finds it, should this one be killed outright and leave it running (`stopLeftover`).
+  if (pidIn !== undefined) yield* notePid({ directory: pidIn, pid: handle.pid });
   yield* Effect.forkScoped(Stream.run(handle.all, fs.sink(log)));
   yield* Effect.forkScoped(handle.exitCode.pipe(Effect.tap((code) => Console.error(`${name} exited with code ${code}; see ${log}`))));
 });
@@ -306,7 +309,8 @@ const startApi = Effect.fn("startApi")(function* (log: string, port: number, set
   yield* fs.writeFileString(config, text, { mode: 0o600 });
   // workerd drains its requests before it exits, a watch whose client went away among them for half a minute: after
   // 5 s nothing is in flight that matters, and its state is SQLite's, whole after a kill.
-  yield* spawnLogged("api", ChildProcess.make(workerd, ["serve", "--experimental", config], { cwd: state, stdin: "ignore", forceKillAfter: "5 seconds" }), log);
+  // In the process group of the mk that started it: a terminal that closes ends it too.
+  yield* spawnLogged("api", ChildProcess.make(workerd, ["serve", "--experimental", config], { cwd: state, stdin: "ignore", detached: false, forceKillAfter: "5 seconds" }), log, Option.isSome(slot) ? state : undefined);
   // Until the API answers, or another server does: one that took the port first, which the API then cannot bind.
   const up = Effect.gen(function* () {
     const listener = yield* listenerAt(url);
@@ -324,9 +328,23 @@ const startApi = Effect.fn("startApi")(function* (log: string, port: number, set
  * The local API: the one already listening on `port` (this dev slot's by default), or one started here in
  * workerd (`api-bundle.ts`), until the scope closes. Its output goes to `log`.
  */
+/**
+ * The slot of the API on `port`, when it is the slot `slot` mk runs in: the only one whose API a killed mk left running
+ * this mk stops. Never another slot's, which an `--api` aimed at it may name: that one is the other slot's own.
+ */
+export const ownSlotApi = ({ port, slot }: { readonly port: number; readonly slot: number }) => Option.filter(apiSlot(port), (named) => named === slot);
+
 export const localApi = Effect.fn("localApi")(function* (log: string, port?: number) {
   const listen = port ?? (yield* devAddresses).api;
+  const current = yield* devSlot;
   const url = `http://localhost:${listen}`;
+  const slot = ownSlotApi({ port: listen, slot: current });
+  if (Option.isSome(slot)) {
+    const path = yield* Path.Path;
+    const state = directoriesOf({ root: yield* home, slot: slot.value }).api;
+    const leftover = yield* stopLeftover({ directory: state, marker: path.join(state, "workerd.capnp"), within: "5 seconds" });
+    if (Option.isSome(leftover)) yield* Console.log(`Stopped the API a killed mk left running (process ${leftover.value})`);
+  }
   const listener = yield* listenerAt(url);
   if (listener === "Other") return yield* PortTaken.make({ url });
   if (listener === "Api") {

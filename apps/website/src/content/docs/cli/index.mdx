@@ -176,7 +176,7 @@ For Paper bundles it starts the dev server, as mk server does, unless one runs i
 
 First it generates the project's platform types, as mk types does, and ensures its fixed instances (instances), as mk deploy does: in the network dev.join names, else in the local dev network. There the local API and relay start unless they run, the process host runs the instances as processes on this machine, a player's login wakes them, and each build that changed is deployed to them, as mk deploy does.
 
-It prints what each part says as lines with its name in front: build, dev, server (the dev server's log), each instance's log by its name, api, relay and host; a swap as one line. A person at a terminal gets a bar of keys below them: c a client, r reload, d deploy, l which lines, e the editor, / a server console, o the docs, y copy the join address, x quit; --tui shows a full-screen dashboard instead. Ctrl-C stops what it started, each part saying when it has; a second Ctrl-C forces it.
+It prints what each part says as lines with its name in front: build, dev, server (the dev server's log), each instance's log by its name, api, relay and host; a swap as one line. A person at a terminal gets a bar of keys below them: c a client, r reload, d deploy, l which lines, e the editor, / a server console, t the devtools, o the docs, y copy the join address, x quit; --tui shows a full-screen dashboard instead. Ctrl-C stops what it started, each part saying when it has; a second Ctrl-C forces it, a third ends mk at once.
 
 When it stops, it names the newest recording someone played in. The dev slot (--slot, MINEKUBE_DEV_SLOT or dev.slot) picks the dev server, its ports and the devtools.
 

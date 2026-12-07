@@ -72,7 +72,7 @@ server  │ Done (5.3s)! For help, type "help"
 server  │ started my-game 6700665a in 7479 ms
 main    │ Ready, 1/20 players
 main    │ swapped in my-game 6700665a in 109 ms, 1 player stayed
- localhost:25565 · main ready 1p  │  [c] client  [r] reload  [d] deploy  [l] logs: default  [e] Cursor  [/] console  [o] docs  [y] copy  [x] quit
+ localhost:25565 · main ready 1p  │  [c] client  [r] reload  [d] deploy  [l] logs: default  [e] Cursor  [/] console  [t] devtools  [o] docs  [y] copy  [x] quit
 ```
 
 | Source | Its lines |
@@ -93,6 +93,7 @@ Errors are red and warnings yellow. A swap is one line: the revision, how long i
 | `l` | Switches which lines show: `default` hides the routine lines of the API, the relay and the host, `all` shows everything, `server` only the servers' logs, `build` only builds and deploys. `--logs` picks the first one |
 | `e` | Opens the project in your editor |
 | `/` | Opens the server console |
+| `t` | Opens the [devtools](/games/testing/devtools) in the browser: what each bundle holds and its recordings, live |
 | `o` | Opens these docs |
 | `y` | Copies the address to join |
 | `x`, `q` or Ctrl-C | Stops `mk dev` |
@@ -120,7 +121,9 @@ api     │ ✓ api stopped (5.0 s)
 dev     │ Stopped what mk dev started.
 ```
 
-A second Ctrl-C forces the stop: `mk dev` kills the servers it started, and only those, without waiting for them to save. It says which: `Forced stop: killed main`.
+A second Ctrl-C forces the stop: `mk dev` kills what it started, its servers, the local API and the relay, and only those, without waiting for them to save. It says which: `Forced stop: killed workerd, minekube-relay, java`. A third Ctrl-C ends `mk dev` at once.
+
+A dev server, a local API or a relay that an `mk dev` killed outright (`kill -9`) left running is stopped by the next `mk dev` in the slot, which says so. Closing the terminal stops `mk dev` as Ctrl-C does.
 
 ### A dashboard instead of lines
 
@@ -128,7 +131,7 @@ A second Ctrl-C forces the stop: `mk dev` kills the servers it started, and only
 
 ### For coding agents and scripts
 
-A coding agent, a pipe and `mk dev --plain` get the same lines, without the bar of keys and without color (`FORCE_COLOR=1` keeps the color). SIGINT or SIGTERM stops `mk dev` the same way as Ctrl-C, with the same lines, and a second signal forces it. `mk dev` never opens an editor or a console for an agent.
+A coding agent, a pipe and `mk dev --plain` get the same lines, without the bar of keys and without color (`FORCE_COLOR=1` keeps the color). SIGINT or SIGTERM stops `mk dev` the same way as Ctrl-C, with the same lines, a second signal forces it, and a third ends it at once. `mk dev` never opens an editor or a console for an agent.
 
 ## Fixed instances
 

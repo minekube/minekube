@@ -12,12 +12,18 @@ export type StopRequest<E, R> = (handle: ChildProcessSpawner.ChildProcessHandle)
 
 /**
  * Runs `command` until it exits, and when interrupted first sends `stop` and waits up to `within` for the exit,
- * before the spawner kills what is still there.
+ * before the spawner kills what is still there. `started` gets the process once it runs, to note its pid.
  */
-export const runUntilStopped = <E, R>({ command, stop, within }: { readonly command: ChildProcess.Command; readonly stop: StopRequest<E, R>; readonly within: Duration.Input }) =>
+export const runUntilStopped = <E, R, E2 = never, R2 = never>({ command, stop, within, started }: {
+  readonly command: ChildProcess.Command;
+  readonly stop: StopRequest<E, R>;
+  readonly within: Duration.Input;
+  readonly started?: (handle: ChildProcessSpawner.ChildProcessHandle) => Effect.Effect<void, E2, R2>;
+}) =>
   Effect.scoped(Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const handle = yield* spawner.spawn(command);
+    if (started !== undefined) yield* started(handle);
     // Finalizers run last added first: this one before the spawner's kill.
     yield* Effect.addFinalizer(() => stopped({ handle, stop, within }));
     return yield* handle.exitCode;

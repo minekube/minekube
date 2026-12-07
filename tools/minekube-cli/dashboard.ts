@@ -7,6 +7,7 @@
  * platform `mk` ships for. The session runs in a fiber of the dashboard's scope, so leaving the dashboard, by `q`,
  * Ctrl-C or a crash of the dashboard itself, stops what the session started before the terminal is given back.
  */
+import { exitNow, givesBackOnExit } from "./processes.ts";
 import { BunTerminal } from "@effect/platform-bun";
 import { Array, Cause, Clock, DateTime, Deferred, Effect, Exit, Fiber, Option, Queue, Ref, Stream, String } from "effect";
 import type { Terminal } from "effect";
@@ -477,6 +478,7 @@ const footer = (model: Model, view: View, columns: number, now: number): Line =>
     ["l", view.logs ? "hide log" : "show log"],
     ["/", "filter"],
     ["y", "copy"],
+    ["t", "devtools"],
     ["o", "docs"],
     ["e", view.errorsOnly ? "all lines" : "errors"],
     ["↑↓", "scroll"],
@@ -668,6 +670,8 @@ export const run = Effect.fn("dashboard")(function* <E, R, R2>(
   const now = Clock.currentTimeMillis;
 
   yield* Effect.acquireRelease(write(enter), () => write(leave));
+  // Also when mk exits without closing this scope: a third Ctrl-C, a crash.
+  yield* givesBackOnExit(leave);
 
   const draw = Effect.gen(function* () {
     const at = yield* now;
@@ -775,14 +779,19 @@ export const run = Effect.fn("dashboard")(function* <E, R, R2>(
     yield* changed;
     yield* options.stopping.request;
     // The session stops on its own, its parts telling in the log as they do; Ctrl-C or q again forces it.
-    const again = Effect.gen(function* () {
+    const stopKey = Effect.gen(function* () {
       while (true) {
         const next = yield* Effect.result(Queue.take(keys));
         if (next._tag === "Failure") return yield* Effect.never;
         const { key } = next.success;
         const char = Option.getOrElse(next.success.input, () => "");
-        if ((key.ctrl && (key.name === "c" || key.name === "d")) || char === "q") break;
+        if ((key.ctrl && (key.name === "c" || key.name === "d")) || char === "q") return;
       }
+    });
+    const again = Effect.gen(function* () {
+      yield* stopKey;
+      // A third one ends mk at once, whatever the forced stop still waits for.
+      yield* Effect.forkScoped(Effect.andThen(stopKey, exitNow(130)));
       const why = yield* options.stopping.force;
       const forced = yield* now;
       model.record("warn", why, forced);

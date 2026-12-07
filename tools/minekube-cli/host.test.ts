@@ -5,11 +5,11 @@
 import { BunServices } from "@effect/platform-bun";
 import type { Observed } from "@minekube/network/Instances";
 import { describe, expect, test } from "bun:test";
-import { Array, Clock, Effect, Exit, FileSystem, Layer, Option, Order, Path, Schedule, Schema, Scope, Stream, String } from "effect";
+import { Array, Clock, ConfigProvider, Effect, Exit, FileSystem, Layer, Option, Order, Path, Schedule, Schema, Scope, Stream, String } from "effect";
 import { Digest } from "effect/crypto";
 import { FetchHttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { type AssignedSpec, holdInstances, instanceMarker, processHost, tokenFor } from "./host.ts";
+import { type AssignedSpec, holdInstances, InstanceRcon, instanceMarker, processHost, rconFile, tokenFor } from "./host.ts";
 import { productionEnvironment } from "./development.ts";
 
 describe("the token an instance needs to start", () => {
@@ -183,6 +183,71 @@ describe("the process host", () => {
       yield* expectThat(pidOf, Option.none());
       expect(Array.map(seen, (observed) => observed.state)).toEqual(["Starting", "Running", "Stopped"]);
     })), 30_000);
+
+  test("runs Paper as mk dev's host does: the console's RCON on loopback, its password the developer's alone; another host none", () =>
+    run(Effect.gen(function* () {
+      const { fs, path, java, instances, volumes, enroll, dir } = yield* fixture;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "process-host-home-" });
+      const properties = path.join(volumes, "dev", "world", "server.properties");
+      const settings = Effect.map(fs.readFileString(properties), (text) =>
+        new Map(Array.map(Array.filter(String.split(text, "\n"), String.includes("=")), (line) => [String.split(line, "=")[0] ?? "", Array.join(Array.drop(String.split(line, "="), 1), "=")] as const)));
+      const mode = (file: string) => Effect.map(fs.stat(file), (info) => info.mode & 0o777);
+      // The command mkServerCommand makes, with jars of the test's: Paper's download is another test's.
+      const hostWith = (console: boolean) =>
+        processHost({
+          instances, volumes, api: "http://127.0.0.1:1", relays: ["http://127.0.0.1:2"], java, offlineMode: true, eula: true,
+          versions: { paper: ["26.3"], minestom: [] }, environment: { MINEKUBE_DEV: "1" }, console,
+          paperServer: () => Effect.succeed({ jar: "paper.jar", repository: "repository", runtime: "runtime.jar" }),
+        });
+      const started = (times: number) =>
+        eventually("the server did not start", Effect.map(fs.readFileString(path.join(dir, "console.log")).pipe(Effect.orElseSucceed(() => "")), (text) => Array.length(String.split(text, "started")) > times));
+      const asDev = Effect.scoped(Effect.gen(function* () {
+        const host = yield* hostWith(true);
+        yield* host.reconcile("dev", running(1, true), enroll);
+        yield* started(1);
+        const log = yield* fs.readFileString(path.join(dir, "console.log"));
+        expect(log).toContain("-jar paper.jar --nogui --add-plugin=runtime.jar");
+        const rcon = yield* Effect.flatMap(fs.readFileString(path.join(dir, rconFile)), Schema.decodeEffect(Schema.fromJsonString(InstanceRcon)));
+        yield* expectThat(mode(path.join(dir, rconFile)), 0o600);
+        yield* expectThat(mode(properties), 0o600);
+        const written = yield* settings;
+        expect([written.get("enable-rcon"), written.get("rcon.port"), written.get("rcon.password"), written.get("server-ip")]).toEqual(["true", `${rcon.port}`, rcon.password, "127.0.0.1"]);
+        expect(written.get("server-port")).not.toBe(`${rcon.port}`);
+        expect(rcon.password).toMatch(/^[0-9a-f]{48}$/u);
+      }));
+      // mk daemon --host: no console of its own, and none left from mk dev's.
+      const asDaemon = Effect.scoped(Effect.gen(function* () {
+        const host = yield* hostWith(false);
+        yield* host.reconcile("dev", running(1, true), enroll);
+        yield* started(2);
+        yield* expectThat(fs.exists(path.join(dir, rconFile)), false);
+        const written = yield* settings;
+        expect([written.get("enable-rcon"), written.get("rcon.password")]).toEqual(["false", ""]);
+      }));
+      // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the test's own Minekube home, for the shared libraries.
+      yield* Effect.andThen(asDev, asDaemon).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ MINEKUBE_HOME: home }))));
+    })), 60_000);
+
+  test("stops a server whose output a process it started still holds, its log read for 10 s at most", () =>
+    run(Effect.gen(function* () {
+      const { fs, path, java, make, enroll, dir } = yield* fixture;
+      const grandchild = path.join(dir, "..", "grandchild.pid");
+      // A server that starts a process of its own, which keeps its output open after the server is gone.
+      yield* fs.writeFileString(java, `#!/bin/sh\ntrap 'echo stopping; kill $console 2>/dev/null; exit 0' TERM\nwhile read -r line; do [ "$line" = stop ] && kill -TERM $$; done <&0 >/dev/null 2>&1 &\nconsole=$!\nsleep 60 &\necho $! > "${grandchild}"\necho started\nwhile :; do sleep 0.05; done\n`, { mode: 0o755 });
+      const stoppedWithin = yield* Effect.scoped(Effect.gen(function* () {
+        const { host } = yield* make;
+        yield* host.reconcile("dev", running(1, true), enroll);
+        yield* eventually("the server did not say it started", Effect.map(fs.readFileString(path.join(dir, "console.log")).pipe(Effect.orElseSucceed(() => "")), String.includes("started")));
+        return yield* Clock.currentTimeMillis;
+      }));
+      const now = yield* Clock.currentTimeMillis;
+      const written = yield* fs.readFileString(grandchild);
+      const sleeper = Number.parseInt(String.trim(written), 10);
+      yield* Effect.sync(() => process.kill(sleeper, "SIGKILL"));
+      expect(now - stoppedWithin).toBeLessThan(20_000);
+      // What it said while it stopped is in its log.
+      yield* expectThat(Effect.map(fs.readFileString(path.join(dir, "console.log")), String.includes("stopping")), true);
+    })), 60_000);
 
   test("a server that crashes starts again with the command made anew, its ports among it", () =>
     run(Effect.gen(function* () {

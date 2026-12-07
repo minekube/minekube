@@ -316,7 +316,8 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
         ["server-port", `${port}`],
         ["online-mode", options.offlineMode ? "false" : "true"],
         ["enable-rcon", Option.isSome(rcon) ? "true" : "false"],
-        ...(Option.isSome(rcon) ? [["rcon.port", `${rcon.value.port}`], ["rcon.password", rcon.value.password], ["broadcast-rcon-to-ops", "false"]] as const : []),
+        // Without one, the password of an earlier start goes too.
+        ...(Option.isSome(rcon) ? [["rcon.port", `${rcon.value.port}`], ["rcon.password", rcon.value.password], ["broadcast-rcon-to-ops", "false"]] as const : [["rcon.password", ""]] as const),
         // As on the dev server and in Kubernetes: which blocks players may change is the game's to say.
         ["spawn-protection", "0"],
         ["motd", motd],

@@ -12,6 +12,10 @@ export interface RconTarget {
 const Auth = 3;
 const Exec = 2;
 
+/** The length field of a packet: what follows it, 10 bytes without a body, 4110 with the longest one. */
+const minLength = 10;
+const maxLength = 4110;
+
 const encode = (id: number, type: number, body: string) => {
   const payload = Buffer.from(body, "utf8");
   const packet = Buffer.alloc(14 + payload.length);
@@ -47,8 +51,13 @@ export const rcon: {
         },
         data: (s, chunk) => {
           buffer = Buffer.concat([buffer, chunk]);
-          while (buffer.length >= 4 && buffer.length >= 4 + buffer.readInt32LE(0)) {
+          while (buffer.length >= 4) {
             const length = buffer.readInt32LE(0);
+            // An id, a type, a body of at most 4096 bytes and two NULs: anything else is no RCON server talking.
+            if (length < minLength || length > maxLength) {
+              return finish(Effect.fail(RconFailed.make({ message: `RCON at ${target.host}:${target.port} sent a packet of ${length} bytes, not ${minLength} to ${maxLength}` })));
+            }
+            if (buffer.length < 4 + length) break;
             const id = buffer.readInt32LE(4);
             const type = buffer.readInt32LE(8);
             const body = buffer.subarray(12, 4 + length - 2).toString("utf8");

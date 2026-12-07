@@ -15,7 +15,8 @@ import * as Editor from "./editor.ts";
 import * as Lines from "./lines.ts";
 import { rcon } from "./rcon.ts";
 import { printEach } from "./lines.ts";
-import { devHost, InstanceRcon, instanceMarker, rconFile, visibly } from "./host.ts";
+import { devHost, InstanceRcon, rconFile, visibly } from "./host.ts";
+import { exitNow, hangupStops, killOwned, launch, notePid, stopLeftover } from "./processes.ts";
 import { eachInstanceList, ensureFixed, replaceInstancesFlag } from "./instances.ts";
 import { managerClient, refused } from "./minekube-api.ts";
 import { home, javaExecutable } from "./installation.ts";
@@ -208,8 +209,13 @@ const devServer = Effect.fn("devServer")(function* (root: string, eula: boolean,
   const addresses = yield* devAddresses;
   const port = config.dev?.port ?? addresses.server.port;
   const chosen = devServerPlatform({ config, targets, eula });
-  if (Option.isNone(chosen) || (yield* listening(port))) return;
+  if (Option.isNone(chosen)) return;
   const platform = chosen.value;
+  const directory = yield* (platform === "minestom" ? defaultMinestom : defaultServer);
+  // One a killed mk dev left running goes first: it would hold the port, an mk dev no longer there its owner.
+  const leftover = yield* stopLeftover({ directory });
+  if (Option.isSome(leftover)) yield* Console.error(`Stopped the dev server an mk dev that was killed left running (process ${leftover.value})`);
+  if (yield* listening(port)) return;
   const join = Option.fromUndefinedOr(config.dev?.join);
   const loginServer = config.dev?.loginServer === true;
   // Public in the network dev.join names at the API mk deploy would use; private otherwise, at the project's API, or
@@ -218,7 +224,6 @@ const devServer = Effect.fn("devServer")(function* (root: string, eula: boolean,
     ? yield* commandApi(Option.none(), { project: Option.fromUndefinedOr(config.api), fallback: "build" })
     : yield* privateApi({ project: apiOf(config, Option.none()).pipe(Effect.flatMap(resolveApi)), loginServer });
   const java = yield* javaExecutable(Option.none());
-  const directory = yield* (platform === "minestom" ? defaultMinestom : defaultServer);
   // Set up here, its steps done before mk dev prints more; then it runs in the background, and says when it stopped.
   const prepared = Effect.gen(function* () {
     const { run } = platform === "minestom" ? yield* preparedMinestom({ directory, java, join, api, relay: Option.none(), port, project: Option.some(config), loginServer, console: false }) : yield* preparedPaper({ directory, java, eula: true, join, api, relay: Option.none(), port, project: root, loginServer, console: false });
@@ -640,15 +645,36 @@ const session = (options: DevOptions, control: Control) =>
 /** Where the Games docs for local development are. */
 const docsUrl = "https://minekube.com/games/local-development/";
 
+/** Opens the page at `url` in the browser, as a line of `label`: that it did, or where to open it. */
+const browse = <E extends { readonly message: string }, R>(url: Effect.Effect<string, E, R>, label: string) =>
+  Stream.unwrap(Effect.map(url, (page) =>
+    Stream.fromEffect(Effect.gen(function* () {
+      // Handed over, as the editor is: xdg-open may become the browser, which no stop of mk dev may reach.
+      const command: readonly [string, ...Array<string>] = process.platform === "darwin" ? ["open", page] : process.platform === "win32" ? ["cmd", "/c", "start", "", page] : ["xdg-open", page];
+      const code = yield* launch({ command, peek: "5 seconds" });
+      return Option.match(code, { onNone: () => `Opening ${page}`, onSome: (exit) => (exit === 0 ? `Opened ${page}` : `Open ${page} in a browser`) });
+    })).pipe(
+      Stream.catch(() => Stream.make(`Open ${page} in a browser`)),
+      Stream.map((text) => log(label, "info", text)),
+    ))).pipe(Stream.catch((error) => Stream.make(log(label, "error", error.message))));
+
+/** What marks the daemon `c` starts, in the command line ps shows: mk's script and `daemon`. */
+const daemonMarker = () => `${Option.getOrElse(Option.fromUndefinedOr(process.argv[1]), () => "mk")} daemon`;
+
 /** `mk` itself, as this process runs it: Bun and the script, the checkout's `cli.ts` or a release's bundle. */
 const mk = (args: ReadonlyArray<string>) => [process.execPath, ...Array.filter([process.argv[1]], Predicate.isNotUndefined), ...args] as const;
 
-/** `mk <args>` in `cwd`, each line it prints as a `Log` event of `label`, until it exits or the stream ends. */
-const mkLines = (label: string, args: ReadonlyArray<string>, cwd: string): Stream.Stream<DevEvent, never, ChildProcessSpawner.ChildProcessSpawner> =>
+/**
+ * `mk <args>` in `cwd`, each line it prints as a `Log` event of `label`, until it exits or the stream ends. With
+ * `pidIn`, its pid is noted there, for the next mk dev to stop it should this one be killed outright.
+ */
+const mkLines = (label: string, args: ReadonlyArray<string>, cwd: string, pidIn?: string): Stream.Stream<DevEvent, never, ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path> =>
   Stream.unwrap(Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const [command, ...rest] = mk(args);
-    const handle = yield* spawner.spawn(ChildProcess.make(command, rest, { cwd, stdin: "ignore", env: { NO_COLOR: "1" }, extendEnv: true }));
+    // In mk dev's process group: a terminal that closes, or a forced stop, ends it with mk dev.
+    const handle = yield* spawner.spawn(ChildProcess.make(command, rest, { cwd, stdin: "ignore", detached: false, env: { NO_COLOR: "1" }, extendEnv: true }));
+    if (pidIn !== undefined) yield* notePid({ directory: pidIn, pid: handle.pid });
     const lines = handle.all.pipe(
       Stream.decodeText,
       Stream.splitLines,
@@ -724,7 +750,9 @@ const keyActions = (root: string, servers: { readonly server: string; readonly m
         const { daemon } = yield* devAddresses;
         // The client runs in the daemon of this slot: started here when none runs, and stopped with mk dev.
         const daemonRuns = yield* listening(daemon);
-        const daemonLines = daemonRuns ? Stream.empty : mkLines("daemon", ["daemon"], root);
+        const { clients } = yield* directories;
+        yield* Effect.flatMap(FileSystem.FileSystem, (fs) => fs.makeDirectory(clients, { recursive: true }));
+        const daemonLines = daemonRuns ? Stream.empty : mkLines("daemon", ["daemon"], root, clients);
         const client = Stream.unwrap(Effect.map(listeningWithin(daemon), (up) =>
           Option.isSome(up)
             ? mkLines("client", ["client", "--name", "Dev", "--server", server, "--show-window"], root)
@@ -739,59 +767,17 @@ const keyActions = (root: string, servers: { readonly server: string; readonly m
     run: (current) => reload(current, servers),
   },
   { key: "d", starting: "Deploying the project to its target (mk deploy)", run: () => mkLines("deploy", ["deploy"], root) },
+  { key: "o", starting: `Opening ${docsUrl}`, run: () => browse(Effect.succeed(docsUrl), "docs") },
   {
-    key: "o",
-    starting: `Opening ${docsUrl}`,
-    run: () =>
-      Stream.fromEffect(Effect.gen(function* () {
-        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const [command, ...args] = process.platform === "darwin" ? ["open", docsUrl] : process.platform === "win32" ? ["cmd", "/c", "start", "", docsUrl] : ["xdg-open", docsUrl];
-        const code = yield* spawner.exitCode(ChildProcess.make(command ?? "open", args, { stdin: "ignore", stdout: "ignore", stderr: "ignore" }));
-        return code === 0 ? `Opened ${docsUrl}` : `Open ${docsUrl} in a browser`;
-      })).pipe(
-        Stream.catch(() => Stream.make(`Open ${docsUrl} in a browser`)),
-        Stream.map((text) => log("docs", "info", text)),
-      ),
+    key: "t",
+    starting: "Opening the devtools: the bundles' state and recordings, live",
+    run: () => browse(Effect.map(devAddresses, (addresses) => `http://127.0.0.1:${addresses.devtools}`), "dev"),
   },
 ];
 
 /**
- * Whether `pid` is a server this process started: its child, a java started for the instance in `dir`. Not one of
- * another host (`mk daemon --host`), nor a process that took the pid of a server since gone.
- */
-const ourServer = (pid: number, dir: string) =>
-  Effect.gen(function* () {
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const text = yield* spawner.string(ChildProcess.make("ps", ["-o", "ppid=,command=", "-p", `${pid}`], { stdin: "ignore" }));
-    const match = /^\s*(\d+)\s+(.*)$/su.exec(text);
-    return match !== null && Number(match[1]) === process.pid && String.includes(`${instanceMarker(dir)} `)(`${match[2] ?? ""} `);
-  }).pipe(Effect.orElseSucceed(() => false));
-
-/**
- * A second Ctrl-C: kills the servers of the fixed instances this session's process host runs, by the pid each
- * `server.pid` names when it is one this process started, nothing else, and says which.
- */
-const forceStop = (names: ReadonlyArray<string>) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const dirs = yield* directories;
-    const killed: Array<string> = [];
-    for (const name of names) {
-      const dir = path.join(dirs.instances, devNetworkName, name);
-      const text = yield* fs.readFileString(path.join(dir, "server.pid")).pipe(Effect.option);
-      const pid = Option.map(text, (value) => Number.parseInt(String.trim(value), 10));
-      if (Option.isNone(pid) || !Number.isInteger(pid.value) || pid.value <= 0) continue;
-      if (!(yield* ourServer(pid.value, dir))) continue;
-      const sent = yield* Effect.try({ try: () => process.kill(pid.value, "SIGKILL"), catch: () => "gone" as const }).pipe(Effect.option);
-      if (Option.isSome(sent)) killed.push(name);
-    }
-    return killed.length === 0 ? "Forced stop" : `Forced stop: killed ${Array.join(killed, ", ")}`;
-  }).pipe(Effect.orElseSucceed(() => "Forced stop"));
-
-/**
  * The plain lines, for a pipe or a coding agent, until the session ends. SIGINT or SIGTERM asks it to stop: its lines
- * go on as each part stops; a second one forces it, as a second Ctrl-C does at a terminal.
+ * go on as each part stops; a second one forces it, as a second Ctrl-C does at a terminal; a third ends mk at once.
  */
 const printUntilStopped = <E, R, R2>(events: Stream.Stream<DevEvent, E, R>, filter: Filter, stopping: Dashboard.Stopping<R2>) =>
   Effect.gen(function* () {
@@ -805,9 +791,11 @@ const printUntilStopped = <E, R, R2>(events: Stream.Stream<DevEvent, E, R>, filt
       yield* print(log("dev", "warn", why));
       if (runner !== undefined) yield* Fiber.interrupt(runner);
     });
+    // A third one ends mk at once, whatever the forced stop still waits for.
     const onSignal = () => {
       signals += 1;
       if (signals === 2) Effect.runForkWith(context)(force);
+      if (signals >= 3) Effect.runForkWith(context)(exitNow(130));
     };
     // Not interrupted with this fiber, as runMain does on the first signal: it stops as asked instead. Started and
     // joined at once, so no signal falls in between.
@@ -845,7 +833,7 @@ const unformatted = String.replace(/§[0-9a-fk-or]/giu, "");
  * The console: sends `command` to `target` over its RCON, the dev server's (`server`) as `mk server exec` does, or
  * that of an instance the process host runs in the local dev network. Its answer, or why it went nowhere.
  */
-const consoleSend = (servers: { readonly server: string }, current: () => Option.Option<Session>) => (target: string, command: string) =>
+export const consoleSend = ({ servers, current }: { readonly servers: { readonly server: string }; readonly current: () => Option.Option<Session> }) => (target: string, command: string) =>
   Effect.gen(function* () {
     if (target === devServerSource) {
       const rconTarget = yield* rconOf(servers.server);
@@ -948,7 +936,7 @@ export const devCommand = Command.make("dev", {
       "as processes on this machine, a player's login wakes them, and each build that changed is deployed to them, as mk deploy does.\n\n" +
       "It prints what each part says as lines with its name in front: build, dev, server (the dev server's log), each instance's log by its name, api, relay and host; " +
       "a swap as one line. A person at a terminal gets a bar of keys below them: c a client, r reload, d deploy, l which lines, e the editor, / a server console, " +
-      "o the docs, y copy the join address, x quit; --tui shows a full-screen dashboard instead. Ctrl-C stops what it started, each part saying when it has; a second Ctrl-C forces it.\n\n" +
+      "t the devtools, o the docs, y copy the join address, x quit; --tui shows a full-screen dashboard instead. Ctrl-C stops what it started, each part saying when it has; a second Ctrl-C forces it, a third ends mk at once.\n\n" +
       "When it stops, it names the newest recording someone played in. " + slotOrPortHint + "\n\n" +
       "Without a project in the folder, mk asks a person for a name and a folder and creates a game there, as mk init does; --init creates it in the folder named, new or empty, without asking.",
   ),
@@ -966,6 +954,9 @@ const devSession = (options: Omit<DevOptions, "paper"> & Showing, project: Confi
     const path = yield* Path.Path;
     const dirs = yield* directories;
     const root = path.resolve(options.root);
+    // The daemon a killed mk dev's `c` started goes first, with its clients: nothing else would stop it.
+    const daemon = yield* stopLeftover({ directory: dirs.clients, marker: daemonMarker(), within: "10 seconds" });
+    if (Option.isSome(daemon)) yield* Console.error(`Stopped the daemon a killed mk dev left running (process ${daemon.value})`);
     const servers = {
       server: Option.isSome(options.server) ? path.resolve(options.server.value) : dirs.server,
       minestom: Option.isSome(options.minestom) ? path.resolve(options.minestom.value) : dirs.minestom,
@@ -976,12 +967,13 @@ const devSession = (options: Omit<DevOptions, "paper"> & Showing, project: Confi
     const paper = Array.some(Record.values(project.bundles), (bundle) => bundle.platform === "paper") ||
       Array.some(Record.values(project.instances ?? {}), (instance) => instance.platform === "paper");
     const eula = paper && ((yield* devServerAccepted) || (yield* ensureEula(options.eula)));
+    yield* hangupStops;
     const shown = yield* presentation(options);
     const control = yield* makeControl;
     const events = session({ ...options, eula, paper }, control);
     const stopping: Dashboard.Stopping<ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path> = {
       request: Deferred.succeed(control.stop, undefined).pipe(Effect.asVoid),
-      force: forceStop(Record.keys(project.instances ?? {})),
+      force: killOwned,
     };
     if (!shown.keys) {
       if (options.tui) yield* Console.error(`mk dev: ${shown.because}`);
@@ -1008,7 +1000,7 @@ const devSession = (options: Omit<DevOptions, "paper"> & Showing, project: Confi
       actions,
       copied: systemCopy,
       editor: { found, open: (editor) => Editor.open({ editor, folder: root }), remember: Editor.remember },
-      send: consoleSend(servers, () => latest),
+      send: consoleSend({ servers, current: () => latest }),
       stopping,
     });
   });

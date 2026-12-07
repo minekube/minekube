@@ -5,6 +5,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { exitCodeLogged, home, installation, platform, releaseFile, requireGlibc, slotDefault } from "./installation.ts";
 import { tokenFile } from "./operator.ts";
 import { spawnLogged } from "./minekube-api.ts";
+import { stopLeftover } from "./processes.ts";
 import { localApiFlag } from "./apis.ts";
 import { shownDefault } from "./help.ts";
 
@@ -116,16 +117,20 @@ export const listening = (port: number) =>
  */
 export const slotRelay = Effect.fn("slotRelay")(function* (api: string, network: string) {
   const addresses = yield* devAddresses;
+  const { relay: directory } = yield* Effect.flatMap(home, devDirectoriesIn);
+  const listen = `127.0.0.1:${addresses.relay}`;
+  // One a killed mk left running goes first: nothing would stop it.
+  const leftover = yield* stopLeftover({ directory, marker: `--listen ${listen}`, within: "5 seconds" });
+  if (Option.isSome(leftover)) yield* Console.log(`Stopped the relay a killed mk left running (process ${leftover.value})`);
   if (yield* listening(addresses.irohRelay)) return Option.none<string>();
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const { relay: directory } = yield* Effect.flatMap(home, devDirectoriesIn);
   const binary = yield* relayBinary;
   yield* fs.makeDirectory(directory, { recursive: true });
-  const listen = `127.0.0.1:${addresses.relay}`;
   const { args, env } = yield* relayCommandLine({ listen, api, defaultNetwork: Option.some(network) }, directory);
   const log = path.join(directory, "relay.log");
   yield* Console.log(`Starting the relay on ${listen}; log in ${log}`);
-  yield* spawnLogged("The relay", ChildProcess.make(binary, args, { cwd: directory, env, extendEnv: true, stdin: "ignore" }), log);
+  // In the process group of the mk that started it: a terminal that closes ends it too.
+  yield* spawnLogged("The relay", ChildProcess.make(binary, args, { cwd: directory, env, extendEnv: true, stdin: "ignore", detached: false, forceKillAfter: "5 seconds" }), log, directory);
   return Option.some(`localhost:${addresses.relay}`);
 });

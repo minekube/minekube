@@ -16,6 +16,7 @@
 import { Array, Config, Duration, Effect, FileSystem, Option, Path, Schema, String } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { home } from "./installation.ts";
+import { launch } from "./processes.ts";
 
 /** An editor `mk dev` can open a folder in: `command` with the folder after it. */
 export const Editor = Schema.Struct({
@@ -252,16 +253,8 @@ export const open = ({ editor, folder, peek = "5 seconds" }: { readonly editor: 
   Effect.gen(function* () {
     const [command, ...args] = editor.command;
     if (command === undefined) return `${editor.name} has no command to open it with`;
-    const child = yield* Effect.try({
-      try: () => {
-        const spawned = Bun.spawn([command, ...args, folder], { stdin: "ignore", stdout: "ignore", stderr: "ignore", detached: true });
-        // Not waited for when mk dev ends.
-        spawned.unref();
-        return spawned;
-      },
-      catch: (error) => (error instanceof Error ? error.message : globalThis.String(error)),
-    });
-    const code = yield* Effect.promise(() => child.exited).pipe(Effect.timeoutOption(peek));
+    // Handed over: it runs on after mk dev, however that ends.
+    const code = yield* launch({ command: [command, ...args, folder], peek });
     return Option.match(code, {
       onNone: () => `Opening ${folder} in ${editor.name}`,
       onSome: (exit) => (exit === 0 ? `Opened ${folder} in ${editor.name}` : `${editor.name} did not open ${folder}: ${Array.join(editor.command, " ")} exited with code ${exit}`),

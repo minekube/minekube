@@ -17,6 +17,7 @@ import { developmentEnvironment } from "./development.ts";
 import * as Project from "./project.ts";
 import { admit, instanceId, localApi, managerClient, refused, spawnLogged } from "./minekube-api.ts";
 import { tokenFile, writeSecret } from "./operator.ts";
+import { devServerMarker, notePid } from "./processes.ts";
 import { irohRelayOf, relayBinary, relayCommandLine, slotRelay } from "./relay.ts";
 import { rcon, type RconTarget } from "./rcon.ts";
 import { runUntilStopped, stopOverRcon } from "./stop.ts";
@@ -649,14 +650,16 @@ export const preparedPaper = Effect.fn("preparedPaper")(function* (options: {
   // A development instance, in online mode once public (publish): every player sees the notices, the developer is an operator.
   const environment = yield* developmentEnvironment(options.api, { onlineMode: Option.isSome(options.join), host: localServer });
   const io = options.console ? "inherit" : "ignore";
+  const command = ChildProcess.make(options.java, [devServerMarker(directory), "-Xms512M", "-Xmx2G", nativeAccess, "-jar", jar, "--nogui"], {
+    cwd: directory, stdin: io, stdout: io, stderr: io, detached: false, forceKillAfter: stopWithin, env: { ...environment, ...deployed.env }, extendEnv: true,
+  });
   return {
     // Stopped over RCON, so it saves its world on Windows too, where a signal kills it at once.
     run: runUntilStopped({
-      command: ChildProcess.make(options.java, ["-Xms512M", "-Xmx2G", nativeAccess, "-jar", jar, "--nogui"], {
-        cwd: directory, stdin: io, stdout: io, stderr: io, detached: false, env: { ...environment, ...deployed.env }, extendEnv: true,
-      }),
+      command,
       stop: stopOverRcon(rconOf(directory)),
       within: stopWithin,
+      started: (handle) => notePid({ directory, pid: handle.pid }),
     }),
   };
 });
@@ -699,27 +702,36 @@ export const preparedMinestom = Effect.fn("preparedMinestom")(function* (options
   // A development instance, in online mode once public (publish): every player sees the notices, the developer is an operator.
   const environment = yield* developmentEnvironment(options.api, { onlineMode: Option.isSome(options.join), host: localServer });
   const command = (io: "inherit" | "pipe") =>
-    ChildProcess.make(options.java, ["-Xms256M", "-Xmx2G", nativeAccess, "-cp", Array.join(classPath, process.platform === "win32" ? ";" : ":"), "com.minekube.minestom.Launcher"], {
-      cwd: directory, stdin: options.console ? "inherit" : "ignore", stdout: io, stderr: io, detached: false, env: { ...environment, ...deployed.env }, extendEnv: true,
+    ChildProcess.make(options.java, [devServerMarker(directory), "-Xms256M", "-Xmx2G", nativeAccess, "-cp", Array.join(classPath, process.platform === "win32" ? ";" : ":"), "com.minekube.minestom.Launcher"], {
+      cwd: directory, stdin: options.console ? "inherit" : "ignore", stdout: io, stderr: io, detached: false, forceKillAfter: stopWithin, env: { ...environment, ...deployed.env }, extendEnv: true,
     });
-  if (options.console) return { run: spawner.exitCode(command("inherit")) };
+  if (options.console) {
+    return {
+      run: Effect.scoped(Effect.gen(function* () {
+        const handle = yield* spawner.spawn(command("inherit"));
+        yield* notePid({ directory, pid: handle.pid });
+        return yield* handle.exitCode;
+      })),
+    };
+  }
   // Minestom writes no log of its own: mk keeps its output, as Paper keeps logs/latest.log.
   const fs = yield* FileSystem.FileSystem;
   const log = path.join(directory, "logs/latest.log");
   yield* fs.makeDirectory(path.dirname(log), { recursive: true });
   yield* Console.log(`The Minestom dev server starts on localhost:${port}${joins}; its log: ${log}`);
-  return { run: logged({ command: command("pipe"), log }) };
+  return { run: logged({ command: command("pipe"), log, pidIn: directory }) };
 });
 
 /**
  * Runs `command` with its output in the file `log`, until it exits, and gives its exit code once the log holds all
  * of its output.
  */
-export const logged = ({ command, log }: { readonly command: ChildProcess.Command; readonly log: string }) =>
+export const logged = ({ command, log, pidIn }: { readonly command: ChildProcess.Command; readonly log: string; readonly pidIn?: string }) =>
   Effect.scoped(Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const handle = yield* spawner.spawn(command);
+    if (pidIn !== undefined) yield* notePid({ directory: pidIn, pid: handle.pid });
     const [, code] = yield* Effect.all([Stream.run(handle.all, fs.sink(log)), handle.exitCode], { concurrency: 2 });
     return code;
   }));
