@@ -68,6 +68,8 @@ const NOWHERE: &str = "This address does not lead to a Minekube network.";
 const LOOKUP_FAILED: &str = "Minekube cannot look up this address right now. Try again in a moment.";
 /// What the server list shows while an instance of the network starts.
 const STARTING: &str = "Starting…";
+/// What the server list shows for a network whose instances sleep until a player comes: a ping never wakes them.
+const ASLEEP: &str = "Asleep. Join to start it, which can take up to a minute.";
 
 /// What a player hears when no instance of `network` takes them. A route that says why (`unavailable`, the API's
 /// reason) names it: a network at its quota, or whose instance no host can place, is full; one without a host or whose
@@ -632,6 +634,9 @@ async fn join(
         } else {
             route
         };
+    if directory::candidates(&route.instances).is_empty() && route.sleeping == Some(true) && matches!(handshake.intent, Intent::Status) {
+        return refuse(stream, handshake, ASLEEP).await.map(|()| Joined::Done);
+    }
     // What the client sent while held, passed on before anything else.
     let mut replay = bytes::Bytes::new();
     let route = if directory::candidates(&route.instances).is_empty() && route.starting == Some(true) {

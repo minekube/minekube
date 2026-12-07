@@ -945,9 +945,20 @@ async fn a_login_asks_to_wake_only_a_route_that_says_sleeping_and_one_at_a_time(
         "a login asked to wake what says it does not sleep"
     );
 
-    // Asleep: logins at once ask once, all are held, and all join once it started.
+    // Asleep: the server list says a join starts it, and its ping wakes nothing.
     asleep(&setup);
     tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut ping = TcpStream::connect(relay).await.unwrap();
+    ping.write_all(&handshake::encode(775, "localhost", 25565, Intent::Status)).await.unwrap();
+    ping.write_all(&status_request()).await.unwrap();
+    let answer = String::from_utf8_lossy(&read_packet(&mut ping).await).to_string();
+    assert!(
+        answer.contains("Asleep. Join to start it") && answer.contains(r#""name":"offline""#),
+        "{answer}"
+    );
+    assert_eq!(setup.waking.wakes.load(Ordering::SeqCst), 0, "a server list ping asked to wake");
+
+    // Logins at once ask once, all are held, and all join once it started.
     let start = login_start("Alex");
     let players: Vec<_> = (0..5).map(|_| tokio::spawn(join_held(relay, start.clone()))).collect();
     tokio::time::sleep(Duration::from_secs(2)).await;
