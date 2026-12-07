@@ -42,6 +42,7 @@ import { developmentEnvironment } from "./development.ts";
 import { paperJars } from "./types.ts";
 import { killedStarting, readiness, stopped, stopOverStdin } from "./stop.ts";
 import { linkDirectory, pointsAt } from "./links.ts";
+import { minestomAcceptsTransfers } from "./processes.ts";
 
 /** What the process host needs to know besides what each instance's spec says. */
 export interface ProcessHostOptions {
@@ -320,6 +321,8 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
         ...(Option.isSome(rcon) ? [["rcon.port", `${rcon.value.port}`], ["rcon.password", rcon.value.password], ["broadcast-rcon-to-ops", "false"]] as const : [["rcon.password", ""]] as const),
         // As on the dev server and in Kubernetes: which blocks players may change is the game's to say.
         ["spawn-protection", "0"],
+        // And players come from another server by Minecraft's transfer too, as the hub sends them.
+        ["accepts-transfers", "true"],
         ["motd", motd],
       ] as const;
       // Mode 600, as it may hold the RCON password: written new, so an older file's mode goes too. Paper keeps it.
@@ -337,7 +340,7 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
         const runtime = yield* runtimeJar("minestom-runtime");
         const classPath = yield* prepareMinestom(data, port, spec.version, runtime);
         yield* serverProperties(data, port, `${network}/${name}`);
-        return ["-Xms128M", `-Xmx${heap}M`, nativeAccess, "-cp", Array.join(classPath, process.platform === "win32" ? ";" : ":"), "com.minekube.minestom.Launcher"];
+        return ["-Xms128M", `-Xmx${heap}M`, nativeAccess, minestomAcceptsTransfers, "-cp", Array.join(classPath, process.platform === "win32" ? ";" : ":"), "com.minekube.minestom.Launcher"];
       }
       const rconJson = path.join(directory(network, name), rconFile);
       yield* fs.makeDirectory(directory(network, name), { recursive: true });

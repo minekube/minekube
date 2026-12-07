@@ -17,20 +17,21 @@ export interface VelocitySettings {
 }
 
 /** A first line that says who keeps the file, since rewriting it drops every comment. */
-const header = "# Kept by `mk server --network`: it sets bind and advanced.login-ratelimit on every start, and writes the file anew without comments.\n";
+const header = "# Kept by `mk server --network`: it sets bind, advanced.login-ratelimit and advanced.accepts-transfers on every start, and writes the file anew without comments.\n";
 
 const isTable = (value: TomlValue | undefined): value is TomlTable =>
   typeof value === "object" && !Array.isArray(value) && !(value instanceof Date);
 
 /**
- * `config` with what the dev network needs set: `bind`, and no login limit per address (`advanced.login-ratelimit`,
- * 3 s by default). Every player of the dev network comes from this machine, and Velocity turns away a second
- * player who joins within that limit of the first without a line in any log.
+ * `config` with what the dev network needs set: `bind`, no login limit per address (`advanced.login-ratelimit`,
+ * 3 s by default), and players who come by Minecraft's transfer, as the hub sends them (`advanced.accepts-transfers`,
+ * off by default). Every player of the dev network comes from this machine, and Velocity turns away a second player
+ * who joins within that limit of the first without a line in any log.
  */
 const settle = (config: TomlTable, settings: VelocitySettings): TomlTable => ({
   ...config,
   bind: settings.bind,
-  advanced: { ...(isTable(config.advanced) ? config.advanced : {}), "login-ratelimit": 0 },
+  advanced: { ...(isTable(config.advanced) ? config.advanced : {}), "login-ratelimit": 0, "accepts-transfers": true },
 });
 
 /**

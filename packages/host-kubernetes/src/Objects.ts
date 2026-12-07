@@ -162,6 +162,9 @@ export const scratch = { requestMiB: 1024, limitMiB: 6144, tmpMiB: 1024, dataMiB
  */
 const connectorLog = "info,iroh=warn,noq=warn,noq_proto=warn,netwatch::netmon::linux=error";
 
+/** Minestom's switch for players who come by Minecraft's transfer, as the hub sends them; off by default. */
+const acceptTransfers = "-Dminestom.accept-transfers=true";
+
 /**
  * The hard limits of a network's ResourceQuota for `limits`: what a deploy also holds the host to. Its memory has room
  * for the overhead of every server's pod, `overheadMiB` each, which the quota counts as the pod's.
@@ -433,7 +436,12 @@ export const make = (setup: Setup) => {
     const { cpuMilli: cpuLimit, bandwidth: sends } = serverLimits(options.limits);
     const cpuRequest = Math.min(spec.resources.cpuMilli ?? setup.cpu.requestMilli, cpuLimit);
     const bandwidth = sends === undefined ? {} : { [egressBandwidth]: sends };
-    const java = Array.join(["-XX:MaxRAMPercentage=75", ...(spec.platform === "paper" && setup.acceptEula ? ["-Dcom.mojang.eula.agree=true"] : [])], " ");
+    // Minestom takes transfers by a system property, where Paper reads `accepts-transfers` (`serverProperties`).
+    const java = Array.join([
+      "-XX:MaxRAMPercentage=75",
+      ...(spec.platform === "paper" && setup.acceptEula ? ["-Dcom.mojang.eula.agree=true"] : []),
+      ...(spec.platform === "minestom" ? [acceptTransfers] : []),
+    ], " ");
     const under = Array.flatMapNullishOr(Record.toEntries(options.claims), ([path, claim]) => (path === "/data" ? undefined : { path, claim }));
     const data = options.claims["/data"];
     const volumeMounts = [{ name: "data", mountPath: "/data" }, ...Array.map(under, ({ path, claim }) => ({ name: claim, mountPath: path }))];

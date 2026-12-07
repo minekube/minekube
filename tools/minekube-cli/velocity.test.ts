@@ -5,7 +5,7 @@ import { updateVelocityConfig, velocityConfig } from "./velocity.ts";
 const settings = { bind: "127.0.0.1:25578" };
 
 /** What the dev network needs Velocity to read from a `velocity.toml`, as TOML says. */
-const needed = { bind: "127.0.0.1:25578", advanced: { "login-ratelimit": 0 } };
+const needed = { bind: "127.0.0.1:25578", advanced: { "login-ratelimit": 0, "accepts-transfers": true } };
 
 const updated = (text: string) => Effect.runSync(updateVelocityConfig("velocity.toml", text, settings));
 
@@ -43,7 +43,7 @@ describe("velocity.toml", () => {
       motd: "hi",
       bind: "127.0.0.1:25578",
       servers: { lobby: "127.0.0.1:25580", try: ["lobby"] },
-      advanced: { "compression-threshold": 256, "login-ratelimit": 0 },
+      advanced: { "compression-threshold": 256, "login-ratelimit": 0, "accepts-transfers": true },
       query: { bind: "nope" },
     });
   });

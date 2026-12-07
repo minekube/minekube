@@ -18,7 +18,7 @@ import { developmentEnvironment } from "./development.ts";
 import * as Project from "./project.ts";
 import { admit, instanceId, localApi, managerClient, refused, spawnLogged } from "./minekube-api.ts";
 import { tokenFile, writeSecret } from "./operator.ts";
-import { devServerMarker, notePid } from "./processes.ts";
+import { devServerMarker, minestomAcceptsTransfers, notePid } from "./processes.ts";
 import { irohRelayOf, relayBinary, relayCommandLine, slotRelay } from "./relay.ts";
 import { rcon, type RconTarget } from "./rcon.ts";
 import { loggedReady, runUntilStopped, stopOverRcon } from "./stop.ts";
@@ -124,6 +124,8 @@ const properties = (options: PaperOptions, rconPassword: string) => Array.join([
   "generate-structures=false",
   // New Paper servers turn the allowlist on; dev players join as offline players of any name.
   "white-list=false",
+  // Players come from another server by Minecraft's transfer too, as the hub sends them, and as in Kubernetes.
+  "accepts-transfers=true",
   `motd=${options.motd}`,
   // Local console access for tests and tools; the password is new for every server.
   "enable-rcon=true",
@@ -202,7 +204,7 @@ const acceptEula = Effect.fn("acceptEula")(function* (directory: string, eula: b
 
 /**
  * Writes the `server.properties` of the Paper server in `directory`: new with an RCON password of its own, else its
- * ports and address set and the rest kept. Mode 600, as it holds the RCON password: written new each time, so an
+ * ports and address set, transfers accepted, and the rest kept. Mode 600, as it holds the RCON password: written new each time, so an
  * older file's mode goes too. Paper keeps the mode when it saves the file.
  */
 export const writeServerProperties = Effect.fn("writeServerProperties")(function* (directory: string, options: PaperOptions) {
@@ -212,7 +214,8 @@ export const writeServerProperties = Effect.fn("writeServerProperties")(function
   if (yield* fs.exists(propertiesFile)) {
     const current = yield* fs.readFileString(propertiesFile);
     const ports = setLine(setLine(current, "server-port=", `${options.port}`), "rcon.port=", `${options.rconPort}`);
-    yield* writeSecret(propertiesFile, noSpawnProtection(setLine(ports, "server-ip=", options.host ?? localServer)));
+    const transfers = setLine(ports, "accepts-transfers=", "true");
+    yield* writeSecret(propertiesFile, noSpawnProtection(setLine(transfers, "server-ip=", options.host ?? localServer)));
   } else {
     const random = yield* SecureRandom.SecureRandom;
     const rconPassword = yield* random.uuidV4();
@@ -706,7 +709,7 @@ export const preparedMinestom = Effect.fn("preparedMinestom")(function* (options
   // A development instance, in online mode once public (publish): every player sees the notices, the developer is an operator.
   const environment = yield* developmentEnvironment(options.api, { onlineMode: Option.isSome(options.join), host: localServer });
   const command = (io: "inherit" | "pipe") =>
-    ChildProcess.make(options.java, [devServerMarker(directory), "-Xms256M", "-Xmx2G", nativeAccess, "-cp", Array.join(classPath, process.platform === "win32" ? ";" : ":"), "com.minekube.minestom.Launcher"], {
+    ChildProcess.make(options.java, [devServerMarker(directory), "-Xms256M", "-Xmx2G", nativeAccess, minestomAcceptsTransfers, "-cp", Array.join(classPath, process.platform === "win32" ? ";" : ":"), "com.minekube.minestom.Launcher"], {
       cwd: directory, stdin: options.console ? "inherit" : "ignore", stdout: io, stderr: io, detached: false, forceKillAfter: stopWithin, env: { ...environment, ...deployed.env }, extendEnv: true,
     });
   if (options.console) {

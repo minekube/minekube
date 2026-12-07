@@ -37,15 +37,19 @@ describe("the dev server's server.properties", () => {
         expect(first).toContain("enable-rcon=true\n");
         expect(first).toContain("rcon.port=26075\n");
         expect(first).toContain("server-ip=127.0.0.1\n");
+        expect(first).toContain("accepts-transfers=true\n");
         const password = /^rcon\.password=(.+)$/mu.exec(first)?.[1] ?? "";
         expect(password.length).toBeGreaterThan(30);
-        // An older mk wrote it open to all: the next start keeps its password and makes it the owner's alone.
+        // An older mk wrote it open to all, and without transfers: the next start keeps its password, makes it the
+        // owner's alone, and lets players come by Minecraft's transfer, as the hub sends them.
         yield* fs.chmod(file, 0o644);
+        yield* fs.writeFileString(file, String.replace("accepts-transfers=true\n", "")(first));
         yield* writeServerProperties(home, { ...options, port: 26169, rconPort: 26175 });
         const again = yield* fs.readFileString(file);
         expect((yield* fs.stat(file)).mode & 0o777).toBe(0o600);
         expect(again).toContain(`rcon.password=${password}\n`);
         expect(again).toContain("server-port=26169\n");
+        expect(again).toContain("accepts-transfers=true\n");
       })
     ));
 });

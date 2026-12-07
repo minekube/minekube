@@ -79,7 +79,7 @@ It prints a token that works once, for an hour. On the server, write the token t
 - `join` names the network and the file with the invite. Paths are relative to the plugin folder.
 - The label `minekube.com/entry=true` marks this server as the one players land on when they join the network's address.
 
-Keep `online-mode=true` in `server.properties`: anyone can reach the server now.
+Keep `online-mode=true` in `server.properties`: anyone can reach the server now. Set `accepts-transfers=true` there too, so players the Minekube hub sends to your network get in: it joins them by Minecraft's transfer, which servers refuse by default. On Velocity it is `accepts-transfers = true` under `[advanced]` in `velocity.toml`, on Minestom `-Dminestom.accept-transfers=true`.
 
 Start the server. The connector makes the server's key, shows the invite once, and from then on the key is in the network.
 

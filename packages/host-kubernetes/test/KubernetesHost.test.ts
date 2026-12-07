@@ -193,7 +193,7 @@ describe("Objects", () => {
     expect(Objects.namespaceOf({ prefix: "cg-staging-", network: "play", hash: "x" })).toBe("cg-staging-play");
   });
 
-  test("a server is hardened, its memory is its spec's, the EULA flag only for Paper, the key and token come from its Secret", () => {
+  test("a server is hardened, its memory is its spec's, the EULA flag only for Paper, transfers taken on both, the key and token come from its Secret", () => {
     const instance = { network: "play", namespace: "cg-test-play", object: "i-1", name: "main", generation: 3, spec };
     const set = objects.statefulSet(instance, { replicas: 1, image: "ghcr.io/minekube/minekube-paper@sha256:abc", claims: { "/data": "v-1" }, limits: open });
     const pod = field(Option.getOrUndefined(Schema.decodeUnknownOption(Schema.Json)(set)), "spec", "template", "spec");
@@ -211,6 +211,10 @@ describe("Objects", () => {
     expect(text).toContain('"readOnlyRootFilesystem":true');
     const minestom = objects.statefulSet({ ...instance, spec: { platform: "minestom", version: "2026.12.05a-26.2", resources: { memoryMiB: 1024 } } }, { replicas: 0, image: "x", claims: {}, limits: open });
     expect(encode(minestom)).not.toContain("eula");
+    // Players the hub transfers get in: Minestom by its system property, Paper by `server.properties`.
+    expect(encode(minestom)).toContain("-Dminestom.accept-transfers=true");
+    expect(text).not.toContain("minestom.accept-transfers");
+    expect(objects.serverProperties(instance)).toContain("accepts-transfers=true\n");
     expect(encode(minestom)).toContain('"emptyDir":{"sizeLimit":"4096Mi"}');
     expect(objects.connector("play")).toEqual({ relays: ["https://relay.example.com/"], directory: { api: "https://api.example.com" }, key: "/var/run/secrets/minekube/instance.key", join: { network: "play", token: "/var/run/secrets/minekube/join.token" } });
     expect(objects.serverProperties(instance)).toContain("white-list=false\n");

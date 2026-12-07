@@ -100,6 +100,12 @@ export const killOwned = Effect.gen(function* () {
 /** The argument that marks a dev server's java as the one of `directory`, which `ps` shows. */
 export const devServerMarker = (directory: string) => `-Dminekube.devserver=${directory}`;
 
+/**
+ * Minestom's switch for players who come by Minecraft's transfer, as the hub sends them; off by default. Paper's is
+ * `accepts-transfers` in `server.properties`, Velocity's `advanced.accepts-transfers`.
+ */
+export const minestomAcceptsTransfers = "-Dminestom.accept-transfers=true";
+
 /** The file in a dev server's directory that names its java and the mk that started it. */
 export const pidFileName = "mk-dev.pid";
 

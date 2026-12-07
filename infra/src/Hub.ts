@@ -189,7 +189,7 @@ export const Hub = Effect.fn(function* (options: {
                 env: [
                   // Minestom sends entities within 5 chunks unless told more: the hall's board, wordmark and clock are
                   // displays 6 chunks from the arrival (apps/hub/src/Hall.ts).
-                  { name: "JAVA_TOOL_OPTIONS", value: "-XX:MaxRAMPercentage=50 -Dminestom.entity-view-distance=8" },
+                  { name: "JAVA_TOOL_OPTIONS", value: "-XX:MaxRAMPercentage=50 -Dminestom.entity-view-distance=8 -Dminestom.accept-transfers=true" },
                   // The hub is the stage's login server: the Minekube API trusts its service account's token for login codes.
                   { name: "MINEKUBE_API", value: options.api },
                   { name: "MINEKUBE_LOGIN_TOKEN", value: `${tokenDirectory}/token` },
