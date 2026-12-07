@@ -9,7 +9,8 @@ A client of `mk client` joins as an offline player, which only offline-mode serv
 ## Before you start
 
 - [Prism Launcher](https://prismlauncher.org) with your Microsoft account signed in.
-- Prism Launcher opened within the last day. An account's Minecraft token lasts 24 hours, and Prism Launcher renews it when it starts and every hour while it runs.
+- Prism Launcher running, or started within the last 12 hours. An account's Minecraft token lasts 24 hours. Prism Launcher renews it when it starts, and while it runs once fewer than 12 hours are left.
+- `mk daemon` and `mk client` run as you, with the same Minekube home, as they do by default.
 
 ## List the accounts
 
@@ -33,14 +34,19 @@ mk daemon
 mk client --account Notch --server play.example.com:25565
 ```
 
-`--account` takes the account's name or UUID. The client joins as that profile, so an online-mode server checks it with Mojang as it checks any player. It is hidden like any other client, its directory is `clients/Notch` in the Minekube home unless `--name` names another, and on the dev server it is an operator. When the token cannot be used, `mk` says why before it starts anything, for example `open Prism Launcher once to refresh Notch`.
+`--account` takes the account's name or UUID. When Prism Launcher has a Microsoft account and an offline one of that name, it is the Microsoft one; two Microsoft accounts of one name need the UUID.
+
+The client joins as that profile, so an online-mode server checks it with Mojang as it checks any player. It is hidden like any other client, its directory is `clients/Notch` in the Minekube home unless `--name` names another, and on the dev server it is an operator. It runs no bundles, not even those `mk dev` installs: a bundle runs inside the client and could read the token.
+
+When the token cannot be used, `mk` says why before it starts anything, for example `open Prism Launcher once to refresh Notch`. The client keeps the token it started with. Once that expires, it stays on its server but cannot join another: start it again.
 
 ## What mk reads, and where the token goes
 
-- **Prism Launcher's `accounts.json`, read only.** `mk` reads it on each use and never writes or changes it. It looks in `PRISMLAUNCHER_DATA_DIR` when that is set, as for a portable Prism Launcher or one started with `--dir`. Otherwise it looks in Prism Launcher's data folder: `~/Library/Application Support/PrismLauncher` on macOS, `%APPDATA%\PrismLauncher` on Windows, and `~/.local/share/PrismLauncher` (or `$XDG_DATA_HOME/PrismLauncher`) or the Flatpak's `~/.var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher` on Linux.
+- **Prism Launcher's `accounts.json`, read only.** `mk` reads it on each use and never writes or changes it. It looks in `PRISMLAUNCHER_DATA_DIR` when that is set, as for a portable Prism Launcher or one started with `--dir`. Otherwise it looks in Prism Launcher's data folder: `~/Library/Application Support/PrismLauncher` on macOS, `%APPDATA%\PrismLauncher` on Windows, and on Linux `~/.local/share/PrismLauncher` (or `$XDG_DATA_HOME/PrismLauncher`), the Flatpak's `~/.var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher` or the Snap's `~/snap/prismlauncher/common`.
 - **The profile and its Minecraft token, nothing else.** From the account, `mk` takes the Minecraft profile's name and UUID and its Minecraft access token. It never signs in to Microsoft and uses no app's client ID.
-- **The daemon reads the token itself.** `mk client` sends the daemon only the account's UUID, so the token never crosses the daemon's API. The daemon reads `PRISMLAUNCHER_DATA_DIR` from its own environment: set it where you start `mk daemon`.
-- **Only the client gets it, on its standard input.** The client's command line, which other users of the machine can read, never holds the token. A small launch class reads it from standard input and starts Minecraft with it, as Prism Launcher does.
+- **The daemon reads the token itself.** `mk client` checks the account, then sends the daemon only its UUID, so the token never crosses the daemon's API. Both read `accounts.json`: set `PRISMLAUNCHER_DATA_DIR` where you start `mk daemon` and where you run `mk client`.
+- **Only you start a client as your account.** The daemon listens on 127.0.0.1, where every user of the machine reaches it. A request that plays as an account needs the daemon's secret, `daemon.secret` in the Minekube home, which only your user can read; `mk client` sends it. The daemon also answers only requests addressed to `127.0.0.1` or `localhost`, so a web page cannot reach it through a name of its own that resolves there.
+- **Only Minecraft gets it, on its standard input.** The client's command line, which other users of the machine can read, never holds the token. A small launch class reads it from standard input and starts Minecraft with it, as Prism Launcher does. The client runs no bundles, so no code but Minecraft's can read it.
 - **The client sends it where Minecraft sends it.** That is Mojang's and Minecraft's own services, as with any launcher, among them the session server when the client joins an online-mode server.
 - **`mk` never prints, logs or stores it.** `mk client accounts` and every error show names, UUIDs and expiry times only. `mk` also passes only a token shaped like a Minecraft token, because Minecraft logs a token it cannot read.
 

@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { HttpApi, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiSchema } from "effect/http-api";
+import { HttpApi, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/http-api";
 import { MessageLog } from "effect/ui";
 
 /**
@@ -39,11 +39,12 @@ export const CreateClient = Schema.Struct({
    * pinned version with the runtime, and runs bundles.
    */
   minecraft: Schema.optional(Schema.String),
-  /** Bundles to run, by id, replacing the ones the client had. Omitted, it keeps them. */
+  /** Bundles to run, by id, replacing the ones the client had. Omitted, it keeps them. None with `account`. */
   bundles: Schema.optional(Schema.Record(BundleId, Schema.String)),
   /**
    * A Microsoft account Prism Launcher has signed in on the daemon's machine, by its name or UUID, to play as instead
    * of an offline player. The daemon reads its token there and gives it to the client alone; it never crosses this API.
+   * The client runs no bundles, which could read the token, and the request needs the daemon's secret (`secretHeader`).
    */
   account: Schema.optional(Schema.String),
 });
@@ -63,6 +64,24 @@ export class ClientNotFound extends HttpApiError.Problem<ClientNotFound>()("Clie
   title: "The daemon runs no client with this name.",
 }, { name: Schema.String }) {}
 
+export class AccountNeedsSecret extends HttpApiError.Problem<AccountNeedsSecret>()("AccountNeedsSecret", {
+  type: "https://minekube.com/problems/account-needs-secret",
+  status: 403,
+  title: "Only a request with the daemon's secret starts a client as an account.",
+}, { file: Schema.String }) {}
+
+export class RunsNoBundles extends HttpApiError.Problem<RunsNoBundles>()("RunsNoBundles", {
+  type: "https://minekube.com/problems/runs-no-bundles",
+  status: 409,
+  title: "A client that plays as an account runs no bundles, which could read its token.",
+}, { name: Schema.String }) {}
+
+/**
+ * The header with the daemon's secret, which it keeps in `daemon.secret` in the Minekube home, readable by its own
+ * user alone: a request that plays as an account needs it, so no other user of the machine and no web page starts one.
+ */
+export const secretHeader = "minekube-daemon-secret";
+
 export class ClientExists extends HttpApiError.Problem<ClientExists>()("ClientExists", {
   type: "https://minekube.com/problems/client-exists",
   status: 409,
@@ -76,8 +95,11 @@ export class Clients extends HttpApiGroup.make("clients")
   .add(HttpApiEndpoint.post("create", "/clients", {
     payload: CreateClient,
     success: Client.pipe(HttpApiSchema.status(201)),
-    error: ClientExists,
-  }))
+    error: [ClientExists, AccountNeedsSecret, RunsNoBundles],
+  }).annotate(
+    OpenApi.Description,
+    `With \`account\`, the request needs the daemon's secret in the \`${secretHeader}\` header: the content of \`daemon.secret\` in the Minekube home.`,
+  ))
   .add(HttpApiEndpoint.get("get", "/clients/:name", { params: name, success: Client, error: ClientNotFound }))
   .add(HttpApiEndpoint.delete("remove", "/clients/:name", { params: name, error: ClientNotFound }))
   .add(HttpApiEndpoint.get("events", "/clients/:name/events", {
@@ -98,7 +120,7 @@ export class Bundles extends HttpApiGroup.make("bundles")
   .add(HttpApiEndpoint.put("install", "/clients/:name/bundles/:bundle", {
     params: { ...name, bundle: BundleId },
     payload: Schema.String.pipe(HttpApiSchema.asText({ contentType: "text/javascript" })),
-    error: ClientNotFound,
+    error: [ClientNotFound, RunsNoBundles],
   }))
   .add(HttpApiEndpoint.delete("uninstall", "/clients/:name/bundles/:bundle", { params: { ...name, bundle: BundleId }, error: ClientNotFound })) {}
 

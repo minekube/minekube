@@ -15,7 +15,9 @@ import java.util.logging.Logger
 /**
  * Hosts JS bundles in the Minecraft client. Each `minekube/bundles/<id>.js` in the game directory is
  * one bundle with its own JS context, swapped on change and removed on delete, like games on a server.
- * Bundles run on the client thread, once per client tick, and call the client's own API.
+ * Bundles run on the client thread, once per client tick, and call the client's own API. With
+ * `MINEKUBE_NO_BUNDLES=1` it hosts none: a client playing as a person's account (`mk client --account`) runs no
+ * code but Minecraft's, since a bundle could read the account's token.
  */
 class MinekubeClient : ClientModInitializer, Platform<ClientHost> {
     internal val logger: Logger = Logger.getLogger("Minekube").apply {
@@ -24,19 +26,24 @@ class MinekubeClient : ClientModInitializer, Platform<ClientHost> {
         addHandler(Slf4jHandler)
     }
     private val hosts = mutableListOf<ClientHost>()
-    private lateinit var bundles: Bundles<ClientHost>
+    private var bundles: Bundles<ClientHost>? = null
     private var ticks = 0L
 
     override val bundleClassLoader: ClassLoader get() = javaClass.classLoader
 
     override fun onInitializeClient() {
-        bundles = Bundles(this, FabricLoader.getInstance().gameDir.resolve("minekube/bundles"))
-        logger.info("Watching ${bundles.directory} for bundles (JS engine: ${bundles.engine.implementationName})")
+        if (System.getenv("MINEKUBE_NO_BUNDLES") == "1") {
+            logger.info("Hosting no bundles: this client plays as an account")
+            return
+        }
+        val watched = Bundles(this, FabricLoader.getInstance().gameDir.resolve("minekube/bundles"))
+        bundles = watched
+        logger.info("Watching ${watched.directory} for bundles (JS engine: ${watched.engine.implementationName})")
         ClientTickEvents.END_CLIENT_TICK.register(ClientTickEvents.EndTick { tick() })
     }
 
     private fun tick() {
-        if (ticks++ % 5 == 0L) bundles.sync()
+        if (ticks++ % 5 == 0L) bundles?.sync()
         val sections = ChangedSections.drain()
         if (sections.isNotEmpty()) hosts.toList().forEach { it.sectionsChanged(sections) }
         hosts.toList().forEach(ClientHost::tick)

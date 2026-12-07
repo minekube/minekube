@@ -1,22 +1,27 @@
 import { BunHttpServer, BunServices } from "@effect/platform-bun";
 import { describe, expect, test } from "bun:test";
-import { Array, Deferred, Effect, FileSystem, Layer, Option, Order, Record, Schedule, Stream } from "effect";
-import { HttpRouter } from "effect/http";
+import { Array, Deferred, Effect, FileSystem, Layer, Option, Order, Record, Redacted, Schedule, Stream } from "effect";
+import { HttpClient, HttpClientRequest, HttpRouter } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
-import { Api } from "./api.ts";
+import { Api, secretHeader } from "./api.ts";
 import type { LaunchOptions } from "./client.ts";
-import { Launcher, routes } from "./daemon.ts";
+import { DaemonSecret, Launcher, routes } from "./daemon.ts";
 
 /** What the fake launcher was asked to start, in order. */
 const launched: LaunchOptions[] = [];
 
+const secret = "the-daemon-secret";
+const withSecret = (value: string) => HttpApiClient.make(Api, { transformClient: HttpClient.mapRequest(HttpClientRequest.setHeader(secretHeader, value)) });
+
 const hello = `{"_tag":"Hello","version":2,"host":"native"}`;
+
+const secrets = (root: string) => Layer.succeed(DaemonSecret, DaemonSecret.of({ secret: Redacted.make(secret), file: `${root}/daemon.secret` }));
 
 /**
  * Runs `f` against the daemon over real HTTP, with a fake client: a process that writes a log line
  * and a recording, then runs until the test completes `exit`.
  */
-const run = <A, E>(f: (api: HttpApiClient.ForApi<typeof Api>, exit: Deferred.Deferred<number>) => Effect.Effect<A, E>) =>
+const run = <A, E>(f: (api: HttpApiClient.ForApi<typeof Api>, exit: Deferred.Deferred<number>) => Effect.Effect<A, E, HttpClient.HttpClient>) =>
   Effect.runPromise(Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const root = yield* fs.makeTempDirectoryScoped();
@@ -36,7 +41,7 @@ const run = <A, E>(f: (api: HttpApiClient.ForApi<typeof Api>, exit: Deferred.Def
     }));
     return yield* Effect.flatMap(HttpApiClient.make(Api), (api) => f(api, exit)).pipe(
       // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the test is the entry point; the daemon's layer needs the directory and exit it made above.
-      Effect.provide(HttpRouter.serve(routes.pipe(Layer.provide(launcher)), { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(BunHttpServer.layerTest))),
+      Effect.provide(HttpRouter.serve(routes.pipe(Layer.provide(launcher), Layer.provide(secrets(root))), { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(BunHttpServer.layerTest))),
     );
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer)));
 
@@ -65,7 +70,8 @@ describe("Minekube daemon", () => {
   test("starts a client as the Prism Launcher account the request names, which it reads itself and never answers with", () =>
     run((api) =>
       Effect.gen(function* () {
-        const created = yield* api.clients.create({ payload: { name: "Notch", server: "play.example.com:25565", account: "069a79f444e94726a5befca90e38aaf5" } });
+        const own = yield* withSecret(secret);
+        const created = yield* own.clients.create({ payload: { name: "Notch", server: "play.example.com:25565", account: "069a79f444e94726a5befca90e38aaf5" } });
         expect(Array.sort(Record.keys(created), Order.String)).toEqual(["directory", "exitCode", "message", "name", "server", "state"]);
         yield* api.clients.list().pipe(
           Effect.repeat({ until: (clients) => clients[0]?.state === "running", schedule: Schedule.spaced("10 millis"), times: 500 }),
@@ -73,6 +79,54 @@ describe("Minekube daemon", () => {
         const options = Array.findLast(launched, (launch) => launch.name === "Notch");
         expect(Option.map(options, (launch) => [launch.server, launch.account])).toEqual(Option.some(["play.example.com:25565", "069a79f444e94726a5befca90e38aaf5"]));
         yield* api.clients.remove({ params: { name: "Notch" } });
+      })
+    ));
+
+  test("starts a client as an account only for a request with its secret", () =>
+    run((api) =>
+      Effect.gen(function* () {
+        const before = launched.length;
+        const create = { payload: { name: "Notch", server: "play.example.com:25565", account: "Notch" } };
+        const without = yield* api.clients.create(create).pipe(Effect.flip);
+        expect(without._tag).toBe("AccountNeedsSecret");
+        const other = yield* withSecret("a-guessed-secret-of-other-len");
+        const guessed = yield* other.clients.create(create).pipe(Effect.flip);
+        expect(guessed._tag).toBe("AccountNeedsSecret");
+        const sameLength = yield* withSecret("the-daemon-secreT");
+        const close = yield* sameLength.clients.create(create).pipe(Effect.flip);
+        expect(close._tag).toBe("AccountNeedsSecret");
+        expect(launched.length).toBe(before);
+        const listed = yield* api.clients.list();
+        expect(listed).toEqual([]);
+        // Offline clients need none.
+        yield* api.clients.create({ payload: { name: "Tester", server: "localhost:25569" } });
+        yield* api.clients.remove({ params: { name: "Tester" } });
+      })
+    ));
+
+  test("runs no bundles in a client that plays as an account, given with it or installed later", () =>
+    run(() =>
+      Effect.gen(function* () {
+        const own = yield* withSecret(secret);
+        const given = yield* own.clients.create({ payload: { name: "Notch", server: "localhost:25569", account: "Notch", bundles: { bot: "export default 1;" } } }).pipe(Effect.flip);
+        expect(given._tag).toBe("RunsNoBundles");
+        yield* own.clients.create({ payload: { name: "Notch", server: "localhost:25569", account: "Notch" } });
+        const installed = yield* own.bundles.install({ params: { name: "Notch", bundle: "bot" }, payload: "export default 1;" }).pipe(Effect.flip);
+        expect(installed._tag).toBe("RunsNoBundles");
+        const bundles = yield* own.bundles.list({ params: { name: "Notch" } });
+        expect(bundles).toEqual([]);
+        yield* own.clients.remove({ params: { name: "Notch" } });
+      })
+    ));
+
+  test("answers only requests addressed to 127.0.0.1 or localhost, not a name that resolves there", () =>
+    run(() =>
+      Effect.gen(function* () {
+        const client = yield* HttpClient.HttpClient;
+        const status = (host: string) =>
+          client.execute(HttpClientRequest.get("/clients").pipe(HttpClientRequest.setHeader("host", host))).pipe(Effect.map((response) => response.status));
+        const statuses = yield* Effect.forEach(["127.0.0.1:5475", "localhost:5475", "[::1]:5475", "localhost", "rebound.example:5475", "127.0.0.1.example"], status, { concurrency: 1 });
+        expect(statuses).toEqual([200, 200, 200, 200, 421, 421]);
       })
     ));
 

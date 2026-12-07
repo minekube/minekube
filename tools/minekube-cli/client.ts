@@ -4,10 +4,12 @@ import { Array, Clock, Console, Effect, FileSystem, Option, Path, Record, Redact
 import { Command, Flag } from "effect/cli";
 import { Digest } from "effect/crypto";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { identity } from "effect/Function";
 import { HttpApiClient } from "effect/http-api";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { defaults, devDirectoriesIn } from "@minekube/vite/DevSlot";
-import { Api, type ClientEvent } from "./api.ts";
+import { Api, type ClientEvent, secretHeader } from "./api.ts";
+import { readSecret } from "./daemon-secret.ts";
 import { offlineUuid } from "./development.ts";
 import { defaultServer } from "./dev.ts";
 import { rcon } from "./rcon.ts";
@@ -279,7 +281,8 @@ export interface LaunchOptions {
   readonly name: string;
   /**
    * A Prism Launcher account to play as instead, by its name or UUID: read where the client starts, its token passed
-   * to the client's process on standard input, never on its command line.
+   * to the client's process on standard input, never on its command line. Such a client runs no bundles, which could
+   * read the token: none given, none it has installed.
    */
   readonly account?: string;
   /** Server to join on start, `host:port`. */
@@ -309,12 +312,15 @@ export const launchClient = Effect.fn("launchClient")(function* (options: Launch
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const pinned = yield* versions;
   const minecraft = options.minecraft ?? pinned.minecraft;
-  const session = options.account === undefined ? Option.none() : yield* Effect.asSome(accountSession(options.account));
-  const account = Option.match(session, {
+  if (options.account !== undefined && options.bundles !== undefined) {
+    return yield* ClientSetupFailed.make({ message: `A client that plays as an account runs no bundles, which could read its token; ${options.name} was given some.` });
+  }
+  const chosen = options.account === undefined ? Option.none() : yield* Effect.asSome(accountSession(options.account));
+  const account = Option.match(chosen, {
     onNone: () => ({}),
     onSome: ({ name, uuid }) => ({ profile: { name, uuid } }),
   });
-  const classpath = Option.isSome(session) ? yield* Effect.map(runtimeJar("client-launch"), Array.of) : [];
+  const classpath = Option.isSome(chosen) ? yield* Effect.map(runtimeJar("client-launch"), Array.of) : [];
   const client = yield* prepareClient(options.minecraft === undefined
     ? { name: options.name, ...account, classpath, server: options.server, minecraft, fabricLoader: pinned.fabricLoader, mods: [yield* runtimeJar("fabric-runtime")] }
     : { name: options.name, ...account, classpath, server: options.server, minecraft, mods: [] });
@@ -328,17 +334,28 @@ export const launchClient = Effect.fn("launchClient")(function* (options: Launch
   // The log a caller reads is this run's: the client would archive the previous one only a few seconds into its start.
   const log = path.join(client.gameDir, "logs/latest.log");
   yield* fs.remove(log, { force: true });
+  // Read again now that the client is prepared, which may take minutes: the token it starts with is valid for a while yet.
+  const session = options.account === undefined ? Option.none() : yield* Effect.asSome(accountSession(options.account));
+  if (Option.isSome(session) && Option.isSome(chosen) && session.value.uuid !== chosen.value.uuid) {
+    return yield* ClientSetupFailed.make({ message: `Prism Launcher's account ${options.account} changed while ${options.name} was prepared: start it again.` });
+  }
   const playing = Option.match(session, {
     onNone: () => "",
     onSome: ({ name }) => (name === options.name ? "Prism Launcher's account, " : `as ${name}, Prism Launcher's account, `),
   });
-  yield* Console.log(`Starting ${options.name} (${playing}Minecraft ${minecraft}), joining ${options.server}.${options.minecraft === undefined ? ` Bundles: ${bundles}` : ""}`);
+  const runs = options.minecraft !== undefined ? "" : Option.isSome(session) ? " No bundles: it plays as an account." : ` Bundles: ${bundles}`;
+  yield* Console.log(`Starting ${options.name} (${playing}Minecraft ${minecraft}), joining ${options.server}.${runs}`);
   const { args, input } = clientProcess({ ...client, session });
   const stdin = Option.match(input, { onNone: () => "ignore" as const, onSome: (text) => Stream.make(new TextEncoder().encode(Redacted.value(text))) });
   const handle = yield* spawner.spawn(ChildProcess.make(java, args, {
     cwd: client.gameDir, stdin, stdout: "inherit", stderr: "inherit",
     // Hidden: no window, no Dock icon, never the active app, and the mouse left alone (`HiddenMouseMixin`).
-    env: options.showWindow === true ? {} : { MINEKUBE_HIDE_WINDOW: "1", SDL_MAC_BACKGROUND_APP: "1" }, extendEnv: true,
+    // An account's client runs no bundles (`MinekubeClient`), whatever its bundle directory holds.
+    env: {
+      ...(options.showWindow === true ? {} : { MINEKUBE_HIDE_WINDOW: "1", SDL_MAC_BACKGROUND_APP: "1" }),
+      ...(Option.isSome(session) ? { MINEKUBE_NO_BUNDLES: "1" } : {}),
+    },
+    extendEnv: true,
   }));
   return { gameDir: client.gameDir, log, handle };
 });
@@ -447,7 +464,7 @@ export const clientCommand = Command.make("client", {
     Flag.withMetavar("name or uuid"),
     Flag.withDescription(
       "Play as this Microsoft account Prism Launcher has signed in (mk client accounts lists them), so the client joins online-mode servers. " +
-        "Its token is read from Prism Launcher's accounts.json, never changed, and goes only to the client, on its standard input.",
+        "Its token is read from Prism Launcher's accounts.json, never changed, and goes only to the client, on its standard input. The client runs no bundles, which could read it.",
     ),
   ),
   server: Flag.String("server").pipe(
@@ -465,7 +482,15 @@ export const clientCommand = Command.make("client", {
     const session = Option.isSome(account) ? yield* Effect.asSome(accountSession(account.value)) : Option.none();
     const player = Option.match(session, { onNone: () => Option.getOrElse(given, () => "Bot"), onSome: ({ name }) => name });
     const name = Option.getOrElse(given, () => player);
-    const api = yield* HttpApiClient.make(Api, { baseUrl: daemon });
+    const secret = Option.isSome(session) ? yield* readSecret : Option.none();
+    // Only an account's client needs the secret; it goes to the daemon on this machine and nowhere else.
+    const api = yield* HttpApiClient.make(Api, {
+      baseUrl: daemon,
+      transformClient: Option.match(secret, {
+        onNone: () => identity,
+        onSome: (value) => HttpClient.mapRequest(HttpClientRequest.setHeader(secretHeader, Redacted.value(value))),
+      }),
+    });
     yield* api.clients.create({
       payload: {
         name,
@@ -475,7 +500,13 @@ export const clientCommand = Command.make("client", {
         ...Option.match(session, { onNone: () => ({}), onSome: ({ uuid }) => ({ account: uuid }) }),
       },
     }).pipe(
-      Effect.catchTag("HttpClientError", () => Effect.fail(ClientSetupFailed.make({ message: `No daemon at ${daemon}. Start it with \`mk daemon\`.` }))),
+      Effect.catchTags({
+        HttpClientError: () => Effect.fail(ClientSetupFailed.make({ message: `No daemon at ${daemon}. Start it with \`mk daemon\`.` })),
+        AccountNeedsSecret: ({ file }) =>
+          Effect.fail(ClientSetupFailed.make({
+            message: `The daemon at ${daemon} starts a client as an account only with its secret, in ${file}: run mk client as the daemon's user, with its Minekube home.`,
+          })),
+      }),
     );
     // The client runs as long as this command: stopping it stops the client.
     yield* Effect.addFinalizer(() => api.clients.remove({ params: { name } }).pipe(Effect.ignore));

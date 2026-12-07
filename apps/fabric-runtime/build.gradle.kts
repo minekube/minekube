@@ -82,11 +82,17 @@ tasks.processResources { mustRunAfter("generateTypes") }
 // The class `mk client --account` starts a client with (`Launch`): its arguments that its command line must not show,
 // the account's token, come on standard input. Plain Java with nothing else inside: it runs before Fabric and Kotlin.
 val launch: SourceSet = sourceSets.create("launch")
-tasks.named<JavaCompile>(launch.compileJavaTaskName) { options.release.set(21) }
-tasks.register<Jar>("launchJar") {
+tasks.named<JavaCompile>(launch.compileJavaTaskName) {
+    options.release.set(8)
+    // Java 8 is what it targets, on purpose: no warning that the release is old.
+    options.compilerArgs.add("-Xlint:-options")
+}
+val launchJar = tasks.register<Jar>("launchJar") {
     archiveFileName.set("minekube-client-launch.jar")
     from(launch.output)
     from(rootProject.file("../../LICENSE"))
     isPreserveFileTimestamps = false
     isReproducibleFileOrder = true
 }
+// Built with the rest, as by CI's `gradlew build`.
+tasks.named("assemble") { dependsOn(launchJar) }

@@ -2,14 +2,16 @@
  * The accounts Prism Launcher (https://prismlauncher.org) has signed in, for `mk client --account`: read from its
  * `accounts.json` on every use, never written. The format is Prism's own (`launcher/minecraft/auth/AccountData.cpp`,
  * `formatVersion` 3): each account's Minecraft profile (`profile.id`, `profile.name`) and Minecraft access token
- * (`ygg.token`, valid until `ygg.exp`, in seconds since 1970), which Prism renews when it starts and hourly while it
- * runs. mk signs in to nothing itself: no Microsoft sign-in, no client ID of any app.
+ * (`ygg.token`, valid until `ygg.exp`, in seconds since 1970), which Prism renews when it starts, and while it runs
+ * once less than 12 hours are left. mk signs in to nothing itself: no Microsoft sign-in, no client ID of any app.
  *
  * The token is the account's: it is kept `Redacted` here, so no message, log or error shows it, and only the client's
  * process gets it, on its standard input (`client.ts`), to send where Minecraft sends it, Mojang's session server.
+ * That client runs no bundles, which could read it.
  */
 import { homedir } from "node:os";
-import { Array, Config, Effect, FileSystem, Option, Path, Redacted, Schema, String } from "effect";
+import { Array, Config, Effect, FileSystem, Option, Path, Redacted, Result, Schema, String } from "effect";
+import { Base64Url } from "effect/encoding";
 
 export class PrismAccountUnusable extends Schema.TaggedError<PrismAccountUnusable, { readonly brand: unique symbol }>()("PrismAccountUnusable", {
   message: Schema.String,
@@ -42,7 +44,7 @@ export interface Session {
 /**
  * The folders Prism Launcher may keep its data in, in the order Prism chooses them: `PRISMLAUNCHER_DATA_DIR` alone
  * when set, as for a portable Prism or one started with `--dir`; else the platform's data folder, and on Linux also
- * the Flatpak's.
+ * the Flatpak's and the Snap's.
  */
 export const prismDirectories = (given: {
   readonly platform: NodeJS.Platform;
@@ -57,6 +59,7 @@ export const prismDirectories = (given: {
   return [
     `${Option.getOrElse(given.xdgDataHome, () => `${given.home}/.local/share`)}/PrismLauncher`,
     `${given.home}/.var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher`,
+    `${given.home}/snap/prismlauncher/common`,
   ];
 };
 
@@ -72,6 +75,12 @@ const AccountsFile = Schema.Struct({ formatVersion: Schema.Finite, accounts: Sch
 // Options, not errors: a decoding error would quote what it read, and that may be a token.
 const decodeFile = Schema.decodeUnknownOption(Schema.fromJsonString(AccountsFile));
 const decodeAccount = Schema.decodeUnknownOption(Stored);
+const decodeClaims = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ exp: Schema.Finite })));
+
+/** The `exp` claim of a JWT, in seconds since 1970: when Prism has no `ygg.exp`, the token itself says when it expires. */
+const expiryClaim = (token: string) =>
+  Option.flatMap(Array.get(String.split(token, "."), 1), (payload) =>
+    Option.flatMap(Result.getSuccess(Base64Url.decodeString(payload)), (json) => Option.map(decodeClaims(json), ({ exp }) => exp)));
 
 /** `id` with dashes, as UUIDs are shown: Prism keeps them without. */
 const dashed = String.replace(/^([0-9a-f]{8})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{12})$/i, "$1-$2-$3-$4-$5");
@@ -98,7 +107,10 @@ export const parseAccounts = ({ text, file }: { readonly text: string; readonly 
           // Prism takes a profile without an entitlement as one that owns the game.
           ownsMinecraft: stored.entitlement?.ownsMinecraft ?? true,
           token: Option.map(token, Redacted.make),
-          expires: Option.map(Option.fromUndefinedOr(stored.ygg?.exp), (seconds) => seconds * 1000),
+          expires: Option.map(
+            Option.orElse(Option.fromUndefinedOr(stored.ygg?.exp), () => Option.flatMap(token, expiryClaim)),
+            (seconds) => seconds * 1000,
+          ),
         };
       })));
   });
@@ -130,17 +142,27 @@ export const prismAccounts = Effect.gen(function* () {
 
 const withoutDashes = (id: string) => String.toLowerCase(String.replaceAll(id, "-", ""));
 
-/** The account `given` names, by its player name (in any case) or its UUID (with or without dashes). */
-export const chosenAccount = ({ accounts, given }: { readonly accounts: ReadonlyArray<PrismAccount>; readonly given: string }) =>
-  Effect.fromOption(
-    Array.findFirst(accounts, (account) => String.toLowerCase(account.name) === String.toLowerCase(given) || withoutDashes(account.uuid) === withoutDashes(given)),
-  ).pipe(Effect.mapError(() =>
+/**
+ * The account `given` names, by its player name (in any case) or its UUID (with or without dashes). A Microsoft
+ * account goes before an offline one of the same name; two Microsoft accounts of one name need the UUID.
+ */
+export const chosenAccount = ({ accounts, given }: { readonly accounts: ReadonlyArray<PrismAccount>; readonly given: string }) => {
+  const named = Array.filter(accounts, (account) => String.toLowerCase(account.name) === String.toLowerCase(given) || withoutDashes(account.uuid) === withoutDashes(given));
+  const microsoft = Array.filter(named, (account) => account.kind === "microsoft");
+  const candidates = microsoft.length > 0 ? microsoft : named;
+  if (candidates.length > 1) {
+    return Effect.fail(PrismAccountUnusable.make({
+      message: `Prism Launcher has ${candidates.length} accounts named ${given}: give the UUID of one (mk client accounts lists them).`,
+    }));
+  }
+  return Effect.fromOption(Array.head(candidates)).pipe(Effect.mapError(() =>
     PrismAccountUnusable.make({
       message: accounts.length === 0
         ? `Prism Launcher has no accounts: sign in to ${given} with Prism Launcher first.`
         : `Prism Launcher has no account ${given}; it has ${Array.join(Array.map(accounts, (account) => account.name), ", ")} (mk client accounts lists them).`,
     })
   ));
+};
 
 /** How long a token must still be valid for a client to start with it: long enough to prepare and join. */
 export const validFor = 5 * 60 * 1000;
@@ -164,7 +186,8 @@ export const problemOf = ({ account, now, shownTime }: { readonly account: Prism
   if (!account.ownsMinecraft) return Option.some({ brief: "does not own Minecraft: Java Edition", message: `${name}'s Microsoft account does not own Minecraft: Java Edition.` });
   if (Option.isNone(account.token)) return refresh("no Minecraft token", `Prism Launcher has no Minecraft token for ${name}`);
   if (!jwtShaped(account.token.value)) return refresh("its token is no Minecraft access token", `Prism Launcher's token for ${name} is no Minecraft access token`);
-  const expires = Option.getOrElse(account.expires, () => Number.POSITIVE_INFINITY);
+  if (Option.isNone(account.expires)) return refresh("its token does not say when it expires", `Prism Launcher's Minecraft token for ${name} does not say when it expires`);
+  const expires = account.expires.value;
   if (expires <= now) return refresh(`token expired at ${shownTime(expires)}`, `Prism Launcher's Minecraft token for ${name} expired at ${shownTime(expires)}`);
   if (expires < now + validFor) {
     return refresh(`token expires at ${shownTime(expires)}, too soon to start a client`, `Prism Launcher's Minecraft token for ${name} expires at ${shownTime(expires)}, too soon to start a client`);

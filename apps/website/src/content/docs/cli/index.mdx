@@ -945,7 +945,7 @@ Run a Minecraft client with Fabric and the Minekube client runtime in the daemon
 | Flag | Does |
 | --- | --- |
 | `--name <string>` | The client's name: its directory in clients in the Minekube home, and without --account the offline player's name. Default: `Bot, or the account's name with --account`. |
-| `--account <name or uuid>` | Play as this Microsoft account Prism Launcher has signed in (mk client accounts lists them), so the client joins online-mode servers. Its token is read from Prism Launcher's accounts.json, never changed, and goes only to the client, on its standard input. |
+| `--account <name or uuid>` | Play as this Microsoft account Prism Launcher has signed in (mk client accounts lists them), so the client joins online-mode servers. Its token is read from Prism Launcher's accounts.json, never changed, and goes only to the client, on its standard input. The client runs no bundles, which could read it. |
 | `--server <host:port>` | The server to join on start. Default: `localhost:25569, the dev server, moved by MINEKUBE_DEV_SLOT`. |
 | `--show-window` | Show the client's window. Hidden by default; the client plays the same. |
 | `--minecraft <string>` | Run this Minecraft version as Mojang ships it instead: no Fabric, no client runtime, no bundles, its window shown. |

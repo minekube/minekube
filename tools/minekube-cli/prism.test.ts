@@ -72,11 +72,12 @@ const named = (name: string) => Option.getOrThrow(Array.findFirst(accounts(), (a
 describe("Prism Launcher's folders", () => {
   const given = { home: "/home/me", dataDir: Option.none(), xdgDataHome: Option.none(), appData: Option.none() };
 
-  test("each platform's data folder, and on Linux the Flatpak's", () => {
+  test("each platform's data folder, and on Linux the Flatpak's and the Snap's", () => {
     expect(prismDirectories({ ...given, platform: "darwin", home: "/Users/me" })).toEqual(["/Users/me/Library/Application Support/PrismLauncher"]);
     expect(prismDirectories({ ...given, platform: "linux" })).toEqual([
       "/home/me/.local/share/PrismLauncher",
       "/home/me/.var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher",
+      "/home/me/snap/prismlauncher/common",
     ]);
     expect(prismDirectories({ ...given, platform: "linux", xdgDataHome: Option.some("/data") })[0]).toBe("/data/PrismLauncher");
     expect(prismDirectories({ ...given, platform: "win32", home: "C:\\Users\\me", appData: Option.some("C:\\Users\\me\\AppData\\Roaming") }))
@@ -109,6 +110,22 @@ describe("accounts.json", () => {
     expect(named("Steve").token).toEqual(Option.none());
   });
 
+  test("a token's expiry from its exp claim when Prism has none, and none when neither says", () => {
+    const claimed = `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(`{"exp":${seconds(now) + hour}}`).toString("base64url")}.ZmFrZS1zaWduYXR1cmU`;
+    const text = json({
+      formatVersion: 3,
+      accounts: [
+        { type: "MSA", ygg: { token: claimed }, profile: profile("069a79f444e94726a5befca90e38aaf5", "Notch") },
+        { type: "MSA", ygg: { token: tokens.alex }, profile: profile("6ab4317889fd490597f60f67d9d76fd9", "Alex") },
+      ],
+    });
+    const [notch, alex] = Effect.runSync(parseAccounts({ text, file }));
+    expect(notch?.expires).toEqual(Option.some((seconds(now) + hour) * 1000));
+    expect(alex?.expires).toEqual(Option.none());
+    const unknown = sessionOf({ account: Option.getOrThrow(Option.fromUndefinedOr(alex)), now, shownTime }).pipe(failure);
+    expect(unknown).toBe("Prism Launcher's Minecraft token for Alex does not say when it expires: open Prism Launcher once to refresh Alex.");
+  });
+
   test("a token never shows, inspected or as JSON", () => {
     noToken(`${json(accounts())} ${Bun.inspect(accounts())}`);
   });
@@ -131,6 +148,18 @@ describe("choosing an account", () => {
     expect(chosenAccount({ accounts: accounts(), given: "Dinnerbone" }).pipe(failure))
       .toBe("Prism Launcher has no account Dinnerbone; it has Notch, Alex, Soon, Plain, Herobrine, jeb_, Steve (mk client accounts lists them).");
     expect(chosenAccount({ accounts: [], given: "Notch" }).pipe(failure)).toBe("Prism Launcher has no accounts: sign in to Notch with Prism Launcher first.");
+  });
+
+  test("a Microsoft account before an offline one of its name, and the UUID when two Microsoft accounts share one", () => {
+    const notch = named("Notch");
+    const offline: PrismAccount = { ...named("Steve"), name: "Notch", active: true };
+    const chosen = Effect.runSync(chosenAccount({ accounts: [offline, notch], given: "notch" }));
+    expect([chosen.kind, chosen.uuid]).toEqual(["microsoft", notch.uuid]);
+    const twin: PrismAccount = { ...named("Alex"), name: "Notch" };
+    expect(chosenAccount({ accounts: [offline, notch, twin], given: "Notch" }).pipe(failure))
+      .toBe("Prism Launcher has 2 accounts named Notch: give the UUID of one (mk client accounts lists them).");
+    const byUuid = Effect.runSync(chosenAccount({ accounts: [offline, notch, twin], given: twin.uuid }));
+    expect(byUuid.uuid).toBe(twin.uuid);
   });
 
   test("plays as a Microsoft account that owns the game with a token valid for a while, and says why not otherwise", () => {

@@ -17,7 +17,8 @@ import java.util.List;
  * since other users of the machine can read a process's command line. The first argument names the main class to run
  * (Minecraft's, or Fabric's for Minecraft), the rest are its own; the lines follow them.
  *
- * <p>Java, not Kotlin: it runs before Fabric, which loads Kotlin as a mod.
+ * <p>Java, not Kotlin: it runs before Fabric, which loads Kotlin as a mod. Java 8 bytecode, as Prism Launcher's own
+ * launch class, so it starts any Minecraft on the Java that version needs.
  */
 public final class Launch {
     private Launch() {}
@@ -28,7 +29,7 @@ public final class Launch {
         all.addAll(standardInput());
         Class<?> main = Class.forName(args[0], false, ClassLoader.getSystemClassLoader());
         MethodHandle run = MethodHandles.publicLookup().findStatic(main, "main", MethodType.methodType(void.class, String[].class));
-        run.invokeExact(all.toArray(String[]::new));
+        run.invokeExact(all.toArray(new String[0]));
     }
 
     /** Each line of standard input until it ends; the client reads nothing from it after. */

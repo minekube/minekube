@@ -1,12 +1,14 @@
 import { localUrl } from "./addresses.ts";
 import { BunHttpServer } from "@effect/platform-bun";
 import { defaults } from "@minekube/vite/DevSlot";
-import { Array, Cause, Clock, Console, Context, Effect, FiberMap, FileSystem, Layer, Option, Path, PlatformError, Order, Schema, Scope, Semaphore, Stream, String, SubscriptionRef } from "effect";
+import { Array, Cause, Clock, Console, Context, Effect, FiberMap, FileSystem, Layer, Option, Path, PlatformError, Order, Redacted, Schema, Scope, Semaphore, Stream, String, SubscriptionRef } from "effect";
 import { Command, Flag } from "effect/cli";
-import { HttpRouter } from "effect/http";
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { HttpApiBuilder, HttpApiScalar } from "effect/http-api";
+import { SecureRandom } from "effect/crypto";
 import { MessageLog } from "effect/ui";
-import { Api, type Client, ClientEvent, ClientExists, ClientNotFound, type CreateClient } from "./api.ts";
+import { AccountNeedsSecret, Api, type Client, ClientEvent, ClientExists, ClientNotFound, type CreateClient, RunsNoBundles, secretHeader } from "./api.ts";
+import { isSecret, ownSecret, secretFile } from "./daemon-secret.ts";
 import { clientDirectory, launchClient, type LaunchOptions } from "./client.ts";
 import { productionEnvironment } from "./development.ts";
 import * as Host from "./host.ts";
@@ -24,6 +26,8 @@ interface Running {
   readonly name: string;
   readonly server: string;
   readonly directory: string;
+  /** Whether it plays as a Prism Launcher account, and so runs no bundles. */
+  readonly account: boolean;
   /** When it was created: recordings older than this belong to an earlier run. */
   readonly since: number;
   readonly state: SubscriptionRef.SubscriptionRef<State>;
@@ -35,7 +39,7 @@ const decodeFrame = Schema.decodeUnknownOption(Schema.fromJsonString(MessageLog.
 /** The clients the daemon runs, each in its own fiber: interrupting it stops the client's process. */
 export class Clients extends Context.Service<Clients, {
   readonly list: Effect.Effect<ReadonlyArray<Client>>;
-  readonly create: (options: CreateClient) => Effect.Effect<Client, ClientExists>;
+  readonly create: (options: CreateClient) => Effect.Effect<Client, ClientExists | RunsNoBundles>;
   readonly get: (name: string) => Effect.Effect<Running, ClientNotFound>;
   readonly remove: (name: string) => Effect.Effect<void, ClientNotFound>;
   readonly describe: (running: Running) => Effect.Effect<Client>;
@@ -51,6 +55,12 @@ export class Launcher extends Context.Service<Launcher, {
     options: LaunchOptions,
   ) => Effect.Effect<{ readonly exitCode: Effect.Effect<number, PlatformError.PlatformError> }, Effect.Error<ReturnType<typeof launchClient>>, Scope.Scope>;
 }>()("@minekube/cli/daemon/Launcher") {}
+
+/** The daemon's secret (`daemon-secret.ts`), which a request needs to start a client as an account, and its file. */
+export class DaemonSecret extends Context.Service<DaemonSecret, {
+  readonly secret: Redacted.Redacted<string>;
+  readonly file: string;
+}>()("@minekube/cli/daemon/DaemonSecret") {}
 
 export interface DaemonOptions {
   /** Java executable for the clients (Java 25 for Minecraft 26). */
@@ -88,6 +98,7 @@ const clientsLayer = Layer.effect(Clients, Effect.gen(function* () {
   const get = (name: string) => Effect.fromNullishOr(running.get(name)).pipe(Effect.mapError(() => ClientNotFound.make({ name })));
 
   const create = Effect.fn("Clients.create")(function* (request: CreateClient) {
+    if (request.account !== undefined && request.bundles !== undefined) return yield* RunsNoBundles.make({ name: request.name });
     const previous = running.get(request.name);
     if (previous !== undefined) {
       const current = yield* SubscriptionRef.get(previous.state);
@@ -98,6 +109,7 @@ const clientsLayer = Layer.effect(Clients, Effect.gen(function* () {
       name: request.name,
       server: request.server,
       directory: yield* launcher.directory(request.name),
+      account: request.account !== undefined,
       since: yield* Clock.currentTimeMillis,
       state,
     };
@@ -175,9 +187,13 @@ const bundleFile = (client: { readonly directory: string }, bundle: string) => `
 const clientsGroup = HttpApiBuilder.group(Api, "clients", (handlers) =>
   Effect.gen(function* () {
     const clients = yield* Clients;
+    const { secret, file } = yield* DaemonSecret;
     return handlers
       .handle("list", () => clients.list)
-      .handle("create", ({ payload }) => clients.create(payload))
+      .handle("create", ({ payload, request }) =>
+        payload.account === undefined || isSecret({ given: request.headers[secretHeader], secret })
+          ? clients.create(payload)
+          : Effect.fail(AccountNeedsSecret.make({ file })))
       .handle("get", ({ params }) => Effect.flatMap(clients.get(params.name), clients.describe))
       .handle("remove", ({ params }) => clients.remove(params.name))
       .handle("events", ({ params }) => Effect.map(clients.get(params.name), clients.events))
@@ -199,6 +215,7 @@ const bundlesGroup = HttpApiBuilder.group(Api, "bundles", (handlers) =>
       .handle("install", ({ params, payload }) =>
         Effect.gen(function* () {
           const client = yield* clients.get(params.name);
+          if (client.account) return yield* RunsNoBundles.make({ name: client.name });
           yield* fs.makeDirectory(`${client.directory}/minekube/bundles`, { recursive: true }).pipe(Effect.orDie);
           yield* fs.writeFileString(bundleFile(client, params.bundle), payload).pipe(Effect.orDie);
         }))
@@ -209,14 +226,34 @@ const bundlesGroup = HttpApiBuilder.group(Api, "bundles", (handlers) =>
         }));
   }));
 
+const loopbackNames = ["127.0.0.1", "localhost", "[::1]"];
+
+/**
+ * Answers only requests addressed to this machine by name, as `mk client` and the Vite plugin address it: a web page
+ * whose own name resolves to 127.0.0.1 (DNS rebinding) sends its name instead, and gets nothing.
+ */
+const loopbackOnly = HttpRouter.middleware((app) =>
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const name = String.replace(/:\d+$/, "")(request.headers.host ?? "");
+    if (!Array.contains(loopbackNames, name)) return HttpServerResponse.text("The Minekube daemon answers requests to 127.0.0.1 or localhost only.", { status: 421 });
+    return yield* app;
+  }), { global: true });
+
 /** The daemon's routes for any `Launcher`: the API, its OpenAPI document at `/openapi.json`, and a reference page at `/docs`. */
-export const routes = Layer.mergeAll(HttpApiBuilder.layer(Api, { openapiPath: "/openapi.json" }), HttpApiScalar.layer(Api, { path: "/docs" })).pipe(
+export const routes = Layer.mergeAll(HttpApiBuilder.layer(Api, { openapiPath: "/openapi.json" }), HttpApiScalar.layer(Api, { path: "/docs" }), loopbackOnly).pipe(
   Layer.provide([clientsGroup, bundlesGroup]),
   Layer.provide(clientsLayer),
 );
 
+/** The daemon's secret, made in the Minekube home on its first start. */
+export const secretLayer = Layer.effect(DaemonSecret, Effect.gen(function* () {
+  const secret = yield* ownSecret;
+  return DaemonSecret.of({ secret, file: yield* secretFile });
+})).pipe(Layer.provide(SecureRandom.layerWebCrypto));
+
 /** The daemon's routes, starting Minecraft clients. */
-export const layer = (options: DaemonOptions = {}) => routes.pipe(Layer.provide(minecraft(options)));
+export const layer = (options: DaemonOptions = {}) => routes.pipe(Layer.provide(minecraft(options)), Layer.provide(secretLayer));
 
 export const daemonCommand = Command.make("daemon", {
   port: Flag.Int("port").pipe(
