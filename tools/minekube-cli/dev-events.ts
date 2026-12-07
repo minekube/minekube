@@ -209,6 +209,22 @@ export const clientLine = ({ text, fallback, previous }: { readonly text: string
   return { level: "info", detail: !clientNeeds.test(line.groups?.message ?? "") };
 };
 
+/**
+ * Cargo's progress, which it writes on stderr with its verb right-aligned in 12 columns: `   Compiling relay v0.1.0`,
+ * `    Finished \`release\` profile [optimized] target(s) in 41.20s`. A Gradle build in a checkout runs cargo for the
+ * connector.
+ */
+const cargoProgress = new RegExp(
+  `^(${Array.join(Array.map(["Adding", "Blocking", "Checking", "Compiling", "Downloaded", "Downloading", "Finished", "Fresh", "Locking", "Updating"], (verb) => String.padStart(12, " ")(verb)), "|")}) \\S`,
+  "u",
+);
+
+/**
+ * The level of a line a command printed on stderr: a warning when it starts so, as mk tells its own; cargo's progress
+ * as information; anything else an error.
+ */
+export const stderrLevel = (text: string): Log["level"] => (/^warning\b/iu.test(text) ? "warn" : cargoProgress.test(text) ? "info" : "error");
+
 /** What Paper says of each RCON connection, the console's own: one per command sent. */
 const rconChatter = (event: DevEvent) => event._tag === "Log" && /^Thread RCON Client \S+ (started|shutting down)$/u.test(event.text);
 

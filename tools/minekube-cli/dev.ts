@@ -12,7 +12,7 @@ import { devAddresses, devDirectoriesIn, devNetworkName, devSlot } from "@mineku
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { presentation } from "./audience.ts";
 import { type Action, type Stopping, stoppingLine } from "./dev-session.ts";
-import { type ClientShown, clientLine, describe, devServerSource, type DevEvent, type DevServer, type Filter, filters, type InstanceStatus, type Log, type ServerStatus, type Session } from "./dev-events.ts";
+import { type ClientShown, clientLine, describe, devServerSource, type DevEvent, type DevServer, type Filter, filters, type InstanceStatus, type Log, type ServerStatus, type Session, stderrLevel } from "./dev-events.ts";
 import { deployPlan } from "./deploy.ts";
 import * as DevTui from "./dev-tui/load.ts";
 import * as Editor from "./editor.ts";
@@ -408,9 +408,8 @@ const lineTo = (from: string, emit: (event: DevEvent) => void, named: ReadonlyAr
   // A line about one of `named` (`✓ main stopped (4.2 s)`) is that one's line.
   const about = /^✓ ([\w.-]+) stopped\b/u.exec(text)?.[1];
   const source = about !== undefined && Array.contains(named, about) ? about : from;
-  const body = text;
-  // mk tells warnings on stderr, as errors are, each starting so.
-  emit(log(source, severity === "error" && /^warning\b/iu.test(body) ? "warn" : severity, body));
+  // What goes to stderr is an error but for warnings and cargo's progress (`stderrLevel`).
+  emit(log(source, severity === "error" ? stderrLevel(text) : severity, text));
 };
 
 /** A `Console` that tells each line as a `Log` event of `from`, or of the one of `named` it is about, instead of printing it. */

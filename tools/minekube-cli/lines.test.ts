@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { Array, Effect, Fiber, Option, Stream } from "effect";
 import type { DevEvent } from "./dev-events.ts";
-import { clientLine, shows } from "./dev-events.ts";
+import { clientLine, shows, stderrLevel } from "./dev-events.ts";
 import { clientRun, serverLine, swapLine } from "./dev.ts";
 import { barOf, lineOf, screenOf } from "./lines.ts";
 
@@ -146,6 +146,23 @@ describe("the screen for docs", () => {
     ], "\n"));
     expect(screenOf({ events: session, columns: 84, color: false, editor: "Zed" })).toBe(screen);
     expect(Bun.stripANSI(screenOf({ events: session, columns: 84, color: true, editor: "Zed" }))).toBe(screen);
+  });
+});
+
+describe("a line on stderr", () => {
+  test("is an error, but for a warning and cargo's progress", () => {
+    expect(stderrLevel("FAILURE: Build failed with an exception.")).toBe("error");
+    expect(stderrLevel("Warning: mk dev does not see the instances of dev")).toBe("warn");
+    expect(stderrLevel("warning: unused variable: `x`")).toBe("warn");
+    expect(stderrLevel("   Compiling connector v0.1.0 (/repo/packages/connector)")).toBe("info");
+    expect(stderrLevel("    Finished `release` profile [optimized] target(s) in 41.20s")).toBe("info");
+    expect(stderrLevel(" Downloading crates ...")).toBe("info");
+    expect(stderrLevel("  Downloaded iroh v0.35.0")).toBe("info");
+    expect(stderrLevel("    Blocking waiting for file lock on build directory")).toBe("info");
+    // Not cargo's: not padded to its column, or no word after the verb.
+    expect(stderrLevel("Compiling failed")).toBe("error");
+    expect(stderrLevel("            Compiling x")).toBe("error");
+    expect(stderrLevel("   Finished")).toBe("error");
   });
 });
 
