@@ -7,11 +7,11 @@ import { colors } from "./brand.ts";
 // The tab list in Minekube's look: the name and what the hub is on top, the players in ink, and below them how many
 // are here, the commands to know, and the newest post.
 
-/** Draws a `TabList`: `posts` are the blog's newest, `time` the board's clock. */
+/** Draws a `TabList`: `posts` are the blog's newest. The time is the board's and the clock's to show. */
 export const hubTabList = <Msg, P extends Minecraft.Platform, Id extends string>(
   h: Minecraft.H<Msg, P>,
   parts: TabList.Parts<Msg, Id>,
-  options: { readonly posts: ReadonlyArray<Post>; readonly time: string },
+  options: { readonly posts: ReadonlyArray<Post> },
 ) => {
   const count = parts.entries.length;
   const latest = options.posts[0];
@@ -28,7 +28,6 @@ export const hubTabList = <Msg, P extends Minecraft.Platform, Id extends string>
         "\n",
         h.span.color(colors.ink).children(`${count}`),
         h.span.color(colors.muted).children(count === 1 ? " player here" : " players here"),
-        ...(options.time === "" ? [] : [h.span.color(colors.muted).children(`  ·  ${options.time}`)]),
         "\n",
         h.span.color(colors.orange).children("/help"),
         h.span.color(colors.muted).children(" what's here  ·  "),

@@ -121,8 +121,8 @@ type Open = ReadonlyArray<{ readonly player: PlayerId; readonly dialog: DialogNa
 const cleared = (h: H) => h.box.from(site.from.x, site.from.y, site.from.z).to(site.to.x, site.to.y, site.to.z).block("minecraft:air");
 
 /** The tab list: who is here, and the blog's newest posts. */
-const tabList = (h: H, time: string, online: Online) =>
-  h.region(...TabList(h, { players: online, view: (parts) => hubTabList(h, parts, { posts: blog, time }) }));
+const tabList = (h: H, online: Online) =>
+  h.region(...TabList(h, { players: online, view: (parts) => hubTabList(h, parts, { posts: blog }) }));
 
 /**
  * The hub as players see it, drawn from the Hub's model: the hall on its cleared site, with the departure board and
@@ -187,7 +187,7 @@ const HubGame = (login: boolean) => {
         () => h.lazy(cleared),
         () => Hall(h, { props: { board: model.board, time: model.time } }),
         () => login && h.lazy(key),
-        () => h.lazy(tabList, model.time, model.online),
+        () => h.lazy(tabList, model.online),
         () => h.lazy(dialogs, model.open, model.codes, model.loggingIn),
       ];
       return Reveal.Reveal(h, { props: { count: parts.length }, view: ({ shown }) => h.region(...Array.map(Array.take(parts, shown), (part) => part())) });
