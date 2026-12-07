@@ -1,0 +1,26 @@
+{
+  "name": "@minekube/host-kubernetes",
+  "version": "0.1.0",
+  "license": "MIT",
+  "private": true,
+  "description": "A host of Minekube's managed instances on Kubernetes, on @minekube/host: one namespace per network, one StatefulSet of 0 or 1 replicas per instance, a PersistentVolumeClaim per volume, the key and the join token in a Secret.",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./Config": "./src/Config.ts",
+    "./Images": "./src/Images.ts",
+    "./Kubernetes": "./src/Kubernetes.ts",
+    "./KubernetesHost": "./src/KubernetesHost.ts",
+    "./Lease": "./src/Lease.ts",
+    "./Objects": "./src/Objects.ts",
+    "./Pods": "./src/Pods.ts",
+    "./main": "./src/main.ts"
+  },
+  "dependencies": {
+    "@effect/platform-bun": "catalog:",
+    "@minekube/host": "workspace:*",
+    "@minekube/network": "workspace:*",
+    "effect": "catalog:"
+  }
+}

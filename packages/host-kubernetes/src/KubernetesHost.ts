@@ -1,0 +1,335 @@
+/**
+ * The Kubernetes host: a network's managed instances as objects in a namespace of its own, on `@minekube/host` like
+ * any other host (`Objects.ts` says what the objects are).
+ *
+ * - Everything is applied server-side as the field manager `cloud-games`, from the level of what the API assigns, so
+ *   a reconcile that failed half way is simply run again.
+ * - Running is a StatefulSet of 1 replica, stopped one of 0. A new generation stops the pod of the old one, waits
+ *   until it is gone, then applies the new one: two servers of one instance never run at once (and the volumes are
+ *   ReadWriteOncePod besides). A running server is left alone: a reconcile of the generation it runs changes nothing
+ *   of its pod, so a host restart or a moved image tag never restarts it.
+ * - The key is in the instance's Secret, which only `Gone` deletes, not on a volume: a server that stops and starts,
+ *   with or without volumes, starts with its key and joins quietly. The host knows the key's id, so it knows exactly
+ *   when the key the API has bound is lost (the Secret gone, or holding another key): only then does it re-key
+ *   (`rekey`, the bound key's id).
+ * - A token is asked for only when the API has no key bound for the generation (`enroll`) or for a re-key, and only
+ *   when the Secret holds none of this generation that is still good. A token written while the server runs restarts
+ *   its pod, which then reads it.
+ * - What pods do comes from a watch of each namespace's pods (`Pods.ts`); `Stopped` once the pod of a stopped
+ *   instance is gone.
+ * - Volumes are PersistentVolumeClaims the host creates and never deletes; a namespace goes with the last instance
+ *   only once no claim is left in it.
+ */
+import { Host } from "@minekube/host";
+import type { InstancePlatform, Observed } from "@minekube/network/Instances";
+import { Array, Clock, Duration, Effect, FiberMap, Option, Queue, Record, Schedule, Schema, Scope, Stream } from "effect";
+import { Digest, Signature } from "effect/crypto";
+import { Base64, Hex } from "effect/encoding";
+import { Kubernetes, Metadata } from "./Kubernetes.ts";
+import * as Objects from "./Objects.ts";
+import { annotations, labels, managedBy } from "./Objects.ts";
+import * as Pods from "./Pods.ts";
+
+/** How the Kubernetes host is set up. */
+export interface KubernetesHostOptions extends Objects.Setup {
+  /** Images are `<images><platform>:<version>`, e.g. `ghcr.io/minekube/minekube-` for `ghcr.io/minekube/minekube-paper:26.3`. */
+  readonly images: string;
+  /** The platform versions it serves: the images of each are there. */
+  readonly versions: Readonly<Record<InstancePlatform, ReadonlyArray<string>>>;
+  /** Resolves an image tag to the image by its digest. */
+  readonly resolveImage: (image: string) => Effect.Effect<string, { readonly message: string }>;
+  /** How long a stopping pod may take to go, beyond its grace period. Default 2 minutes. */
+  readonly stopWithin?: Duration.Input;
+  /** How often the host looks for the namespaces it made, to watch their pods. Default 30 s. */
+  readonly namespacesEvery?: Duration.Input;
+}
+
+const StatefulSet = Schema.Struct({ metadata: Metadata, spec: Schema.optionalKey(Schema.Struct({ replicas: Schema.optionalKey(Schema.Int) })) });
+const Secret = Schema.Struct({ metadata: Metadata, data: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) });
+type Secret = typeof Secret.Type;
+const Named = Schema.Struct({ metadata: Metadata });
+const decodeStatefulSet = Schema.decodeUnknownOption(StatefulSet);
+const decodeSecret = Schema.decodeUnknownOption(Secret);
+const decodeNamed = Schema.decodeUnknownOption(Named);
+const decodePod = Schema.decodeUnknownOption(Pods.Pod);
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown, { space: 2 }));
+
+/** A token is still good to start with when it lasts at least this long. */
+const tokenMargin = 60_000;
+
+/** The generation an object was made for, from its label. */
+const generationOf = (metadata: Metadata) => Option.filter(Option.some(Number.parseInt(metadata.labels?.[labels.generation] ?? "", 10)), Number.isInteger);
+
+/**
+ * Which token an instance needs now: none while the Secret holds one of this generation that is still good; a token
+ * for a new key while the API has none bound (`Enroll`); a re-key of the bound key when the Secret's key is not it
+ * (`Rekey`), its key lost. Never a re-key of the key the Secret holds.
+ */
+export const tokenFor = (instance: { readonly enroll: boolean; readonly member: string | undefined; readonly keyId: string | undefined; readonly holdsToken: boolean }) => {
+  if (instance.holdsToken) return { _tag: "None" } as const;
+  if (instance.enroll) return { _tag: "Enroll" } as const;
+  if (instance.member === undefined || instance.keyId === instance.member) return { _tag: "None" } as const;
+  return { _tag: "Rekey", key: instance.member } as const;
+};
+
+const decodeText = (value: string | undefined) =>
+  Option.getOrElse(Option.flatMap(Option.fromUndefinedOr(value), (text) => Option.getSuccess(Base64.decodeString(text))), () => "");
+
+/** What an instance's Secret holds now: its key and the generation and end of its token. */
+export const heldIn = (secret: Option.Option<Secret>) =>
+  Option.match(secret, {
+    onNone: () => ({ key: undefined, keyId: undefined, token: "", tokenGeneration: -1, tokenExpiresAt: 0 }),
+    onSome: ({ metadata, data }) => {
+      const key = decodeText(data?.["instance.key"]);
+      const keyId = metadata.annotations?.[annotations.keyId];
+      const known = key !== "" && keyId !== undefined;
+      return {
+        key: known ? key : undefined,
+        keyId: known ? keyId : undefined,
+        token: decodeText(data?.["join.token"]),
+        tokenGeneration: Number.parseInt(metadata.annotations?.[annotations.tokenGeneration] ?? "-1", 10),
+        tokenExpiresAt: Number.parseInt(metadata.annotations?.[annotations.tokenExpiresAt] ?? "0", 10),
+      };
+    },
+  });
+
+/** The Kubernetes host, for `Host.run`, while the scope is open: it watches the pods of its namespaces meanwhile. */
+export const make = Effect.fn("KubernetesHost.make")(function* (options: KubernetesHostOptions) {
+  const kube = yield* Kubernetes;
+  const digest = yield* Digest.Digest;
+  const signature = yield* Signature.Signature;
+  const scope = yield* Scope.Scope;
+  const objects = Objects.make(options);
+  const seen = yield* Queue.unbounded<Host.Observation>();
+  const stopWithin = Duration.fromInputUnsafe(options.stopWithin ?? "2 minutes");
+  const hostSelector = `${labels.host}=${options.hostNamespace}`;
+  const managedSelector = `minekube.com/managed-by=${managedBy["minekube.com/managed-by"]},${hostSelector}`;
+
+  const hash = (text: string) => digest.digestHex(Digest.sha256, new TextEncoder().encode(text));
+  const namespaceOf = (network: string) => Effect.map(hash(network), (hashed) => Objects.namespaceOf({ prefix: options.namespacePrefix, network, hash: hashed }));
+  const objectOf = (name: string) => Effect.map(hash(name), Objects.instanceObject);
+  const fail = (reason: string) => Host.HostError.make({ reason });
+  const observe = (network: string, observed: Observed) => Effect.asVoid(Queue.offer(seen, { network, observed }));
+
+  // The pods of each namespace the host made, watched while it is there; what each says, observed when it changes.
+  const watches = yield* FiberMap.make<string>();
+  const watched = new Set<string>();
+  const last = new Map<string, string>();
+  const report = (pod: Pods.Pod) =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      const observation = Pods.observationAt(now)(pod);
+      if (Option.isNone(observation)) return;
+      const { network, observed } = observation.value;
+      const key = `${network}/${observed.name}`;
+      const said = `${observed.generation}/${observed.state}/${observed.reason ?? ""}`;
+      if (last.get(key) === said) return;
+      last.set(key, said);
+      yield* observe(network, observed);
+    });
+  const reportItem = (item: unknown) => Option.match(decodePod(item), { onNone: () => Effect.void, onSome: report });
+  const watchPods = (namespace: string) =>
+    Effect.gen(function* () {
+      while (true) {
+        const listed = yield* kube.list("Pod", namespace, managedSelector);
+        yield* Effect.forEach(listed.items, reportItem, { concurrency: 1, discard: true });
+        // The API ends a watch after its timeout; the next round lists again, which also tells how long a pod has
+        // waited for a node.
+        const events = kube.watch("Pod", namespace, { selector: managedSelector, resourceVersion: listed.resourceVersion, timeoutSeconds: 60 });
+        yield* Stream.runForEach(events, (event) => (event.type === "ADDED" || event.type === "MODIFIED" ? reportItem(event.object) : Effect.void));
+      }
+    }).pipe(
+      Effect.tapError((error) => Effect.logDebug(`Watching the pods of ${namespace}: ${error.message}`)),
+      Effect.retry({ schedule: Schedule.spaced("2 seconds") }),
+    );
+  const watch = (namespace: string) =>
+    Effect.gen(function* () {
+      if (watched.has(namespace)) return;
+      watched.add(namespace);
+      yield* FiberMap.run(watches, namespace, watchPods(namespace));
+    });
+  const unwatch = (namespace: string) =>
+    Effect.gen(function* () {
+      watched.delete(namespace);
+      yield* FiberMap.remove(watches, namespace);
+    });
+  /** The namespaces this host made. */
+  const namespaces = Effect.map(kube.list("Namespace", undefined, hostSelector), (list) =>
+    Array.flatMapNullishOr(list.items, (item) => Option.getOrUndefined(Option.map(decodeNamed(item), ({ metadata }) => metadata.name))));
+  yield* Effect.forkIn(
+    Effect.repeat(
+      Effect.gen(function* () {
+        const names = yield* namespaces;
+        const found = new Set(names);
+        for (const name of found) yield* watch(name);
+        for (const name of Array.fromIterable(watched)) if (!found.has(name)) yield* unwatch(name);
+      }).pipe(Effect.catch((error) => Effect.logWarning(`The host's namespaces could not be read: ${error.message}`))),
+      { schedule: Schedule.spaced(options.namespacesEvery ?? "30 seconds") },
+    ),
+    scope,
+  );
+
+  /** The network's namespace and everything in it the host decides, the RoleBinding first: its rights there. */
+  const ensureNetwork = (network: string, namespace: string) =>
+    Effect.gen(function* () {
+      yield* Effect.forEach(objects.network(network, namespace), kube.apply, { concurrency: 1, discard: true });
+      yield* watch(namespace);
+    });
+
+  const statefulSetOf = (namespace: string, object: string) => Effect.map(kube.get("StatefulSet", namespace, object), Option.flatMap(decodeStatefulSet));
+  const podOf = (namespace: string, object: string) => Effect.map(kube.get("Pod", namespace, `${object}-0`), Option.flatMap(decodePod));
+  const secretOf = (namespace: string, object: string) => Effect.map(kube.get("Secret", namespace, object), Option.flatMap(decodeSecret));
+
+  /** Waits until the instance has no pod, at most `stopWithin`. */
+  const gone = (namespace: string, object: string) =>
+    podOf(namespace, object).pipe(
+      Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: () => Effect.fail(fail(`the pod ${namespace}/${object}-0 is still there`)) })),
+      Effect.retry({ schedule: Schedule.spaced("1 second"), while: (error) => error._tag === "HostError" }),
+      Effect.timeoutOrElse({ duration: stopWithin, orElse: () => Effect.fail(fail(`the pod ${namespace}/${object}-0 did not stop within ${Duration.format(stopWithin)}`)) }),
+    );
+  /** Scales the instance's StatefulSet to 0, if it has one, and waits until its pod is gone. */
+  const stop = (namespace: string, object: string) =>
+    Effect.gen(function* () {
+      const current = yield* statefulSetOf(namespace, object);
+      if (Option.isSome(current) && current.value.spec?.replicas !== 0) yield* kube.merge("StatefulSet", namespace, object, { spec: { replicas: 0 } });
+      yield* gone(namespace, object);
+    });
+
+  /** A new key: its seed and its id (the public key), both hex, as the connector keeps it. */
+  const newKey = Effect.gen(function* () {
+    const pair = yield* signature.generateKeyPair(Signature.ed25519);
+    const seed = yield* Signature.toBytes(pair.privateKey);
+    const id = yield* Signature.toBytes(pair.publicKey);
+    return { key: Hex.encode(seed), keyId: Hex.encode(id) };
+  });
+
+  /**
+   * Makes sure the instance's Secret has a key and the token it needs to join now, asking the API for one if it needs
+   * it: whether it wrote a new token.
+   */
+  const ensureSecret = (instance: Objects.InstanceInput, wanted: { readonly enroll: boolean; readonly member: string | undefined }, enroll: Host.Enroll) =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      const stored = yield* secretOf(instance.namespace, instance.object);
+      const current = heldIn(stored);
+      const holdsToken = current.tokenGeneration === instance.generation && current.tokenExpiresAt > now + tokenMargin;
+      const decision = tokenFor({ enroll: wanted.enroll, member: wanted.member, keyId: current.keyId, holdsToken });
+      if (decision._tag === "None" && current.key !== undefined) return false;
+      // A Secret without a key gets one; a key the API has not bound stays (a token lets it in).
+      const fresh = current.key === undefined || current.keyId === undefined ? yield* newKey : { key: current.key, keyId: current.keyId };
+      let token = { token: current.token, expiresAt: current.tokenExpiresAt, generation: current.tokenGeneration };
+      if (decision._tag !== "None") {
+        const enrolled = yield* enroll(decision._tag === "Rekey" ? { rekey: decision.key } : {});
+        token = { ...enrolled, generation: instance.generation };
+      }
+      if (decision._tag === "Rekey") yield* Effect.logInfo(`${instance.network}/${instance.name}: the key ${decision.key} is lost, re-keyed`);
+      const content = { ...fresh, token: token.token, tokenGeneration: token.generation, tokenExpiresAt: token.expiresAt };
+      yield* kube.apply(objects.secret(instance, content, Base64.encode));
+      return decision._tag !== "None";
+    });
+
+  /** The claims of the instance's volumes by mount path, each made unless it is there. */
+  const ensureVolumes = (network: string, namespace: string, spec: Objects.AssignedSpec) =>
+    Effect.gen(function* () {
+      const claims: Record<string, string> = {};
+      for (const [path, volume] of Record.toEntries(spec.volumes ?? {})) {
+        const hashed = yield* hash(volume.name);
+        const object = Objects.volumeObject(hashed);
+        yield* kube.create(objects.volumeClaim(network, namespace, object, volume));
+        claims[path] = object;
+      }
+      return claims;
+    });
+
+  /** Removes the instance but its volumes, unless a newer generation of it is there; then its namespace if empty. */
+  const remove = (network: string, namespace: string, object: string, instance: Host.Wanted) =>
+    Effect.gen(function* () {
+      const exists = yield* kube.get("Namespace", undefined, namespace);
+      if (Option.isNone(exists)) return;
+      // The RoleBinding is what lets the host in there.
+      yield* kube.apply(objects.roleBinding(network, namespace));
+      const config = yield* Effect.map(kube.get("ConfigMap", namespace, object), Option.flatMap(decodeNamed));
+      const holds = Option.flatMap(config, ({ metadata }) => generationOf(metadata));
+      if (Option.isSome(holds) && holds.value > instance.generation) return;
+      yield* kube.remove("StatefulSet", namespace, object);
+      yield* gone(namespace, object);
+      yield* kube.remove("Secret", namespace, object);
+      yield* kube.remove("ConfigMap", namespace, object);
+      const instances = yield* kube.list("ConfigMap", namespace, managedSelector);
+      const claims = yield* kube.list("PersistentVolumeClaim", namespace);
+      if (instances.items.length > 0 || claims.items.length > 0) return;
+      yield* Effect.logInfo(`${network} holds nothing here any more: removing the namespace ${namespace}`);
+      yield* unwatch(namespace);
+      yield* kube.remove("Namespace", undefined, namespace);
+    });
+
+  const reconcile = (network: string, instance: Host.Wanted, enroll: Host.Enroll) =>
+    Effect.gen(function* () {
+      const namespace = yield* namespaceOf(network);
+      const object = yield* objectOf(instance.name);
+      if (instance.desired === "Gone") return yield* remove(network, namespace, object, instance);
+      const { spec, generation, name } = instance;
+      const input: Objects.InstanceInput = { network, namespace, object, name, generation, spec };
+      yield* ensureNetwork(network, namespace);
+      const current = yield* statefulSetOf(namespace, object);
+      const runs = Option.flatMap(current, ({ metadata, spec: set }) => (set?.replicas === 0 ? Option.none() : generationOf(metadata)));
+      if (!Array.contains(options.versions[spec.platform], spec.version)) {
+        yield* stop(namespace, object);
+        return yield* observe(network, { name, generation, state: "Failed", reason: "Unsupported" });
+      }
+      // The server of another generation stops before anything of this one is made.
+      if (Option.isSome(runs) && runs.value !== generation) yield* stop(namespace, object);
+      const connectorJson = yield* encodeJson(objects.connector(network));
+      yield* kube.apply(objects.configMap(input, `${connectorJson}\n`));
+      if (instance.desired === "Stopped") {
+        yield* stop(namespace, object);
+        return yield* observe(network, { name, generation, state: "Stopped" });
+      }
+      // Only a server that runs needs the EULA accepted; a stopped instance does not.
+      if (spec.platform === "paper" && !options.acceptEula) {
+        yield* Effect.logWarning(`${network}/${name} cannot run: the Minecraft EULA is not accepted for this host's Paper servers`);
+        return yield* observe(network, { name, generation, state: "Failed", reason: "Unschedulable" });
+      }
+      const wanted = { enroll: instance.enroll, member: instance.member };
+      if (Option.isSome(runs) && runs.value === generation) {
+        // It runs: its pod stays as it is, unless it needs a token it does not have yet, which it reads at start.
+        const wrote = yield* ensureSecret(input, wanted, enroll);
+        if (wrote) {
+          yield* Effect.logInfo(`${network}/${name}: a new token, so its pod starts again to read it`);
+          return yield* kube.remove("Pod", namespace, `${object}-0`);
+        }
+        const pod = yield* podOf(namespace, object);
+        if (Option.isSome(pod)) yield* report(pod.value);
+        return;
+      }
+      yield* observe(network, { name, generation, state: "Starting" });
+      const claims = yield* ensureVolumes(network, namespace, spec);
+      yield* ensureSecret(input, wanted, enroll);
+      const image = yield* options.resolveImage(`${options.images}${spec.platform}:${spec.version}`).pipe(Effect.mapError((error) => fail(`${network}/${name}: ${error.message}`)));
+      yield* kube.apply(objects.statefulSet(input, { replicas: 1, image, claims }));
+    }).pipe(
+      Effect.mapError((error): Host.HostError => (error._tag === "HostError" ? error : fail(`${network}/${instance.name}: ${error.message}`))),
+    );
+
+  /** Every instance the host holds, by its ConfigMap, which is made first and removed last. */
+  const inventory = Effect.gen(function* () {
+    const found = yield* namespaces;
+    const lists = yield* Effect.forEach(found, (namespace) => kube.list("ConfigMap", namespace, managedSelector), { concurrency: 4 });
+    return Array.flatMapNullishOr(Array.flatMap(lists, (list) => list.items), (item) =>
+      Option.getOrUndefined(Option.flatMap(decodeNamed(item), ({ metadata }) => {
+        const network = metadata.labels?.[labels.network];
+        const name = metadata.labels?.[labels.name];
+        if (network === undefined || name === undefined) return Option.none();
+        return Option.map(generationOf(metadata), (generation): Host.Held => ({ network, name, generation }));
+      })));
+  }).pipe(Effect.mapError((error) => fail(`The host's instances could not be read: ${error.message}`)));
+
+  return Host.make({
+    capabilities: { versions: { paper: options.versions.paper, minestom: options.versions.minestom }, classes: [], memorySnapshot: false },
+    reconcile,
+    inventory,
+    observe: Stream.fromQueue(seen),
+    // Stopping a server waits for its pod to go, which may take its grace period.
+    reconcileTimeout: "5 minutes",
+  });
+});
