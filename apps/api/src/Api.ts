@@ -55,6 +55,7 @@ import { Digest, SecureRandom } from "effect/crypto";
 import { Etag, HttpPlatform, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { HttpApiBuilder, HttpApiMiddleware } from "effect/http-api";
 import * as Accounts from "./Accounts.ts";
+import * as HostIndex from "./HostIndex.ts";
 import * as Identity from "./Identity.ts";
 import * as Instances from "./Instances.ts";
 import { type Grant } from "./Joins.ts";
@@ -1127,6 +1128,42 @@ export class Network extends Cloudflare.DurableObject<Network>()(
           return true;
         }));
 
+      /**
+       * Takes the grant of `host` away and closes its socket: `Applied` with whether there was one. Its instances stay
+       * assigned to it, and nothing new starts until a host is granted again; the tokens it was given for them go in the
+       * same write, so none lets a key in any more. As change `seq` of the host's index, fenced as `setGrant` says;
+       * without one, as `revoke` asks it, unfenced.
+       */
+      const takeGrant = (host: string, seq: number | undefined) =>
+        Effect.gen(function* () {
+          // A change of the network, as a grant is: what read the grant before reads again.
+          const taken = yield* atomically(Effect.gen(function* () {
+            const time = yield* at;
+            const last = yield* storage.get<HostIndex.Fence>(`hostSeq:${host}`);
+            const fenced = seq === undefined ? { _tag: "Apply" as const } : HostIndex.fence(last, seq, undefined);
+            if (fenced._tag !== "Apply") return fenced;
+            const fenceRecord = (had: boolean): { readonly [key: string]: unknown } => (seq === undefined ? {} : { [`hostSeq:${host}`]: HostIndex.fenceOf(seq, undefined, had) });
+            if ((yield* storage.get<Managed.HostRecord>(`host:${host}`)) === undefined) {
+              if (seq !== undefined) yield* commit(time.version, fenceRecord(false));
+              return { _tag: "Applied" as const, had: false };
+            }
+            const live = yield* liveSlots;
+            const holding = Array.filter(live, (slot) => slot.host === host && Managed.tokenOf(slot) !== undefined);
+            const none: { readonly [key: string]: unknown } = {};
+            const records = Array.reduce(holding, none, (written, slot) => ({ ...written, ...slotRecord(Managed.voided(slot)) }));
+            const index = Array.flatMap(holding, (slot) => tokenIndex(slot.name, slot, Managed.voided(slot)).removed);
+            yield* commit(time.version, { ...records, ...fenceRecord(true) }, [`host:${host}`, ...index]);
+            return { _tag: "Applied" as const, had: true };
+          }));
+          if (taken._tag === "Applied" && taken.had) {
+            for (const socket of yield* state.getWebSockets(hostTag(host))) {
+              socket.serializeAttachment(null);
+              yield* socket.close(revoked, "The network no longer grants this host");
+            }
+          }
+          return taken;
+        });
+
       /** The revision whose id is or starts with `ref`: the keys are sorted, so two of them say whether it is the only one. */
       const find = (ref: string) => Effect.map(storage.list<Revision>({ prefix: `revision:${ref}`, limit: 2 }), (matching) => Revisions.lookup([...matching.values()]));
 
@@ -1498,27 +1535,28 @@ export class Network extends Cloudflare.DurableObject<Network>()(
          * it, and nothing new starts until a host is granted again; the tokens it was given for them go in the same
          * write, so none lets a key in any more.
          */
-        revoke: (host: string) =>
-          Effect.gen(function* () {
-            // A change of the network, as a grant is: what read the grant before reads again.
-            const granted = yield* atomically(Effect.gen(function* () {
+        revoke: (host: string) => Effect.map(takeGrant(host, undefined), (taken) => taken._tag !== "Superseded" && taken.had),
+
+        /**
+         * Sets what the network grants `host` (`grant`), or takes it away (`undefined`, as `revoke` does), as change
+         * `seq` of the host's index (`Hosts`, `HostIndex.ts`), in the same commit as the number of that change and the
+         * grant it set: a change older than the last one applied, or another of its number, is `Superseded`, names the
+         * number applied and changes nothing; the same one applied again is `Done` and answers what it did the first
+         * time, whether the host had a grant before. New: the Worker calls it one deploy later (`apps/api/AGENTS.md`).
+         */
+        setGrant: (host: string, grant: Wire.Grant | undefined, seq: number) =>
+          grant === undefined
+            ? takeGrant(host, seq)
+            : atomically(Effect.gen(function* () {
               const time = yield* at;
-              if ((yield* storage.get<Managed.HostRecord>(`host:${host}`)) === undefined) return false;
-              const live = yield* liveSlots;
-              const holding = Array.filter(live, (slot) => slot.host === host && Managed.tokenOf(slot) !== undefined);
-              const none: { readonly [key: string]: unknown } = {};
-              const records = Array.reduce(holding, none, (written, slot) => ({ ...written, ...slotRecord(Managed.voided(slot)) }));
-              const index = Array.flatMap(holding, (slot) => tokenIndex(slot.name, slot, Managed.voided(slot)).removed);
-              yield* commit(time.version, records, [`host:${host}`, ...index]);
-              return true;
-            }));
-            if (!granted) return false;
-            for (const socket of yield* state.getWebSockets(hostTag(host))) {
-              socket.serializeAttachment(null);
-              yield* socket.close(revoked, "The network no longer grants this host");
-            }
-            return true;
-          }),
+              const last = yield* storage.get<HostIndex.Fence>(`hostSeq:${host}`);
+              const fenced = HostIndex.fence(last, seq, grant);
+              if (fenced._tag !== "Apply") return fenced;
+              const record = yield* storage.get<Managed.HostRecord>(`host:${host}`);
+              const had = record !== undefined;
+              yield* commit(time.version, { [`host:${host}`]: { ...record, grant }, [`hostSeq:${host}`]: HostIndex.fenceOf(seq, grant, had) });
+              return { _tag: "Applied" as const, had };
+            })),
 
         /**
          * A token for the generation `generation` of the managed instance `name`, which the host `host` runs, as only
@@ -1908,6 +1946,183 @@ export class Network extends Cloudflare.DurableObject<Network>()(
   }),
 ) {}
 
+/**
+ * One host's index of the networks that grant it (`HostIndex.ts`): `network:<name>` with the latest change asked of
+ * that network's grant and the grant the network applied, `pending:<name>` while that change is still to apply, `seq`
+ * the number of the last change asked, `rv` the counter of what the host sees, which each applied change of it moves,
+ * and `capacity` what the host says its grants may add up to. Both numbers only grow, at least to the time in
+ * milliseconds (`HostIndex.nextNumber`), even past records this object lost. Long-polls wait here for `rv` to move.
+ * The `Network` objects hold the grants themselves; this object is written before them and after, so a change it holds
+ * as pending is applied again until the network has it.
+ */
+export class Hosts extends Cloudflare.DurableObject<Hosts>()(
+  "Hosts",
+  Effect.gen(function* () {
+    const state = yield* Cloudflare.DurableObjectState;
+
+    // Alchemy's two phases: the class sets up once, then returns the Effect each instance runs.
+    // oxlint-disable-next-line effecttsgo/return-effect-in-gen -- the Durable Object API takes an Effect of an Effect.
+    return Effect.sync(() => {
+      const storage = state.storage;
+
+      /** Completes on the next change of what the host sees, for the long-polls waiting for one. */
+      const changes = { next: Deferred.makeUnsafe<void>() };
+      const changed = Effect.sync(() => {
+        const done = changes.next;
+        changes.next = Deferred.makeUnsafe<void>();
+        Deferred.doneUnsafe(done, Effect.void);
+      });
+
+      const entriesOf = (entries: ReadonlyMap<string, HostIndex.Entry>) =>
+        Array.map([...entries], ([key, entry]) => [String.slice(key, "network:".length), entry] as const);
+
+      const shown = Effect.gen(function* () {
+        const entries = yield* storage.list<HostIndex.Entry>({ prefix: "network:" });
+        const stored = yield* storage.get<number>("rv");
+        // A first read starts the counter at the time: past what a long-poll may hold from records this object lost.
+        const resourceVersion = stored ?? (yield* Clock.currentTimeMillis);
+        if (stored === undefined) yield* storage.put("rv", resourceVersion);
+        const capacity = yield* storage.get<HostIndex.Capacity>("capacity");
+        const networks = HostIndex.shownOf(entriesOf(entries));
+        return { resourceVersion, networks, ...(capacity === undefined ? {} : { capacity }) } satisfies HostIndex.Networks;
+      });
+
+      return {
+        /**
+         * Asks that `network` grant the host `grant`, or nothing (`undefined`, a revoke): the change's number, for the
+         * network to apply it by (`Network.setGrant`) and then this object (`applied`). Until then it is pending, and
+         * the host sees the grant as the network had it. `OverCapacity` when the host's grants would add up to more than
+         * its capacity, and more than before (`HostIndex.overCapacity`): nothing is asked then. A `free` grant, the API's
+         * own of a default host, counts against no capacity (`HostIndex.Entry.free`), and goes in only where the index
+         * never held a change of the network (`asked:`), else `Exists`: a free grant never undoes an admin's change.
+         * It is `Full` past the volumes the host keeps for free grants (`HostIndex.freeFull`): nothing is asked then.
+         */
+        intend: (network: string, grant: Wire.Grant | undefined, free?: boolean) =>
+          storage.transaction((txn) =>
+            Effect.gen(function* () {
+              const now = yield* Clock.currentTimeMillis;
+              const last = yield* txn.get<number>("seq");
+              const seq = HostIndex.nextNumber(last, now);
+              const before = yield* txn.get<HostIndex.Entry>(`network:${network}`);
+              // A free grant only where the index never held a change of the network: never over an admin's grant or revoke.
+              if (free === true && (before !== undefined || (yield* txn.get<boolean>(`asked:${network}`)) !== undefined)) {
+                return { _tag: "Exists" } satisfies HostIndex.Intended;
+              }
+              const asked = HostIndex.intend(before, seq, grant);
+              const entry: HostIndex.Entry = free === true && grant !== undefined ? { ...asked, free: true } : asked;
+              const capacity = yield* txn.get<HostIndex.Capacity>("capacity");
+              if (grant !== undefined && capacity !== undefined) {
+                const listed = yield* txn.list<HostIndex.Entry>({ prefix: "network:" });
+                const entries = entriesOf(listed);
+                const full = HostIndex.freeFull(entries, network, entry, capacity);
+                if (full !== undefined) return { _tag: "Full", reason: full } satisfies HostIndex.Intended;
+                const over = HostIndex.overCapacity(entries, network, entry, capacity);
+                if (over !== undefined) return { _tag: "OverCapacity", reason: over } satisfies HostIndex.Intended;
+              }
+              yield* txn.put({ seq, [`network:${network}`]: entry, [`pending:${network}`]: seq, [`asked:${network}`]: true });
+              return { _tag: "Intended", seq } satisfies HostIndex.Intended;
+            })
+          ).pipe(Effect.orDie),
+
+        /**
+         * `network` applied change `seq`: unless a newer one was asked meanwhile, it is no longer pending, and the host
+         * sees the grant it set; a long-poll hears it when that changed what the host sees.
+         */
+        applied: (network: string, seq: number) =>
+          storage.transaction((txn) =>
+            Effect.gen(function* () {
+              const entry = yield* txn.get<HostIndex.Entry>(`network:${network}`);
+              const pending = yield* txn.get<number>(`pending:${network}`);
+              const result = HostIndex.applied(entry, seq, pending);
+              if (result._tag === "Ignored") return false;
+              yield* txn.delete(`pending:${network}`);
+              if (result.entry === undefined) yield* txn.delete(`network:${network}`);
+              else yield* txn.put(`network:${network}`, result.entry);
+              if (result.moved) {
+                const now = yield* Clock.currentTimeMillis;
+                const rv = yield* txn.get<number>("rv");
+                yield* txn.put("rv", HostIndex.nextNumber(rv, now));
+              }
+              return result.moved;
+            })
+          ).pipe(Effect.orDie, Effect.tap((moved) => (moved ? changed : Effect.void))),
+
+        /**
+         * `network` applied change `past`, newer than change `seq` that this object took last for it, as after this
+         * object lost its records: `seq` asked again under a number past both, which it answers, while it is still the
+         * latest asked and pending; none once a newer change was asked, which the network's answer is about.
+         */
+        rebase: (network: string, seq: number, past: number) =>
+          storage.transaction((txn) =>
+            Effect.gen(function* () {
+              const now = yield* Clock.currentTimeMillis;
+              const last = yield* txn.get<number>("seq");
+              const next = HostIndex.nextNumber(Math.max(last ?? 0, past), now);
+              const before = yield* txn.get<HostIndex.Entry>(`network:${network}`);
+              const pending = yield* txn.get<number>(`pending:${network}`);
+              const entry = HostIndex.rebase(before, seq, pending, next);
+              if (entry === undefined) return undefined;
+              yield* txn.put({ seq: next, [`network:${network}`]: entry, [`pending:${network}`]: next });
+              return next;
+            })
+          ).pipe(Effect.orDie),
+
+        /**
+         * Why a free grant `grant` of a network the index holds nothing of would find the host's free grants full
+         * (`HostIndex.freeFull`), if it would: what `intend` would answer, asking nothing.
+         */
+        freeRoom: (network: string, grant: Wire.Grant) =>
+          Effect.gen(function* () {
+            const capacity = yield* storage.get<HostIndex.Capacity>("capacity");
+            const listed = yield* storage.list<HostIndex.Entry>({ prefix: "network:" });
+            const entries = entriesOf(listed);
+            return HostIndex.freeFull(entries, network, { seq: 0, grant, free: true }, capacity);
+          }),
+
+        /** The changes asked that no network applied yet, as when a Worker stopped between the two: to apply again. */
+        pending: () =>
+          Effect.gen(function* () {
+            const pending = yield* storage.list<number>({ prefix: "pending:" });
+            const changes: Array<HostIndex.Pending> = [];
+            for (const [key, seq] of pending) {
+              const network = String.slice(key, "pending:".length);
+              const entry = yield* storage.get<HostIndex.Entry>(`network:${network}`);
+              if (entry === undefined || entry.seq !== seq) continue;
+              changes.push({ network, seq, ...(entry.grant === undefined ? {} : { grant: entry.grant }) });
+            }
+            return changes;
+          }),
+
+        /**
+         * The networks that grant the host, with their grants, the counter of what the host sees, and its capacity.
+         * With `resourceVersion`, once that counter is no longer it, or after `wait` seconds (at most 25). `capacity`
+         * is what the host says its grants may add up to, kept for the grants asked after (`intend`).
+         */
+        networks: (resourceVersion?: number, wait?: number, capacity?: HostIndex.Capacity) =>
+          Effect.gen(function* () {
+            if (capacity !== undefined) {
+              const kept = yield* storage.get<HostIndex.Capacity>("capacity");
+              const same = kept !== undefined && kept.maxRunning === capacity.maxRunning && kept.maxMemoryMiB === capacity.maxMemoryMiB &&
+                kept.maxVolumeMiB === capacity.maxVolumeMiB && kept.freeVolumeMiB === capacity.freeVolumeMiB;
+              const { maxRunning, maxMemoryMiB, maxVolumeMiB, freeVolumeMiB } = capacity;
+              if (!same) yield* storage.put("capacity", { maxRunning, maxMemoryMiB, maxVolumeMiB, ...(freeVolumeMiB === undefined ? {} : { freeVolumeMiB }) });
+            }
+            const until = (yield* Clock.currentTimeMillis) + Math.min(Math.max(wait ?? longestWait, 0), longestWait) * 1000;
+            while (true) {
+              // Taken before the read, so a change between the read and the wait still wakes it.
+              const next = changes.next;
+              const answer = yield* shown;
+              if (resourceVersion === undefined || answer.resourceVersion !== resourceVersion) return answer;
+              const now = yield* Clock.currentTimeMillis;
+              if (until <= now) return answer;
+              yield* Effect.timeoutOption(Deferred.await(next), until - now);
+            }
+          }),
+      };
+    });
+  }),
+) {}
+
 /** Codes and tokens are random and stored as digests; both on Web Crypto. */
 const webCrypto = Layer.mergeAll(SecureRandom.layerWebCrypto, Digest.layerWebCrypto);
 const withWebCrypto = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -2032,6 +2247,51 @@ export class AccountStore extends Cloudflare.DurableObject<AccountStore>()(
         owned: (player: string) =>
           Effect.map(storage.list({ prefix: `owns:${player}:` }), (owned) => Array.map([...owned.keys()], (key) => String.slice(key, `owns:${player}:`.length))),
 
+        /**
+         * Takes one of the `limit` networks of `player` that the API grants its default host on its own, for `network`:
+         * `Pending` until the grant is given (`hosted`), as a Worker that stopped between leaves it, `Granted` once
+         * it was, which the API never gives again, so a revoke stays; `Limit` when `player` has `limit` already.
+         */
+        hostFor: (player: string, network: string, limit: number) =>
+          storage.transaction((txn) =>
+            Effect.gen(function* () {
+              const key = `hosted:${player}:${network}`;
+              const known = yield* txn.get<"Pending" | "Granted">(key);
+              if (known !== undefined) return known;
+              const taken = yield* txn.list({ prefix: `hosted:${player}:` });
+              if (taken.size >= limit) return "Limit" as const;
+              yield* txn.put(key, "Pending");
+              return "Pending" as const;
+            })
+          ).pipe(Effect.orDie),
+
+        /**
+         * Whether `player` still has a network for the default host's free grant, of `limit`, `network` being one:
+         * what `hostFor` would answer `Pending` for, taking nothing.
+         */
+        freeLeft: (player: string, network: string, limit: number) =>
+          Effect.gen(function* () {
+            const known = yield* storage.get<"Pending" | "Granted">(`hosted:${player}:${network}`);
+            if (known !== undefined) return known === "Pending";
+            const taken = yield* storage.list({ prefix: `hosted:${player}:` });
+            return taken.size < limit;
+          }),
+
+        /** The API granted its default host `network` of `player` (`hostFor`). */
+        hosted: (player: string, network: string) => storage.put(`hosted:${player}:${network}`, "Granted"),
+
+        /**
+         * The API did not grant its default host `network` of `player` after all, as where an admin changed its grant
+         * there before: a `Pending` claim (`hostFor`) is let go, so the account has its free network for another.
+         */
+        release: (player: string, network: string) =>
+          storage.transaction((txn) =>
+            Effect.gen(function* () {
+              const key = `hosted:${player}:${network}`;
+              if ((yield* txn.get<"Pending" | "Granted">(key)) === "Pending") yield* txn.delete(key);
+            })
+          ).pipe(Effect.orDie),
+
         /** Forgets the codes and sessions that ran out, and wakes again for the next. */
         alarm: () =>
           Effect.gen(function* () {
@@ -2137,6 +2397,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
     // One directory for everything; a stub per request, as the namespace exists only at runtime.
     const directory = () => directories.getByName("directory");
     const networks = yield* Network;
+    // Each host's index of the networks that grant it: bound one deploy before the Worker calls it.
+    yield* Hosts;
     const bundles = yield* Cloudflare.R2.ReadWriteBucket(BundleBucket);
     // Requests to the instance endpoints per caller (`throttled`); locally too, as workerd runs the binding. Workers of
     // one account that name the same namespace share its counters, so each deployment of the API names its own.

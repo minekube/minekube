@@ -265,6 +265,16 @@ export const Grant = Schema.Struct({
   maxVolumeMiB: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   /** The most managed instances the network has, running or not (and being deleted); `instanceCeiling` without it. */
   maxInstances: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: instanceCeiling }))),
+  /**
+   * Where its servers may connect: `limited` without it, which a host keeps to the web's ports and a modest bandwidth,
+   * and to less CPU per server, as for anyone's code; `open` for a network an admin trusts. What each means is the host's.
+   */
+  egress: Schema.optionalKey(Schema.Literals(["limited", "open"])),
+  /**
+   * Seconds a server of the network may run with no player on it: then the API stops it, whatever its game says, and a
+   * player's join starts it again (as its `wake` says). None without it: it runs until stopped.
+   */
+  sleepAfterSeconds: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
 }).annotate({ identifier: "Grant" });
 export type Grant = typeof Grant.Type;
 
