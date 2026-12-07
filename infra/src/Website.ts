@@ -1,7 +1,7 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Website from "@minekube/website/Website";
 import { Stage } from "alchemy/Stage";
-import { Effect, Predicate } from "effect";
+import { Effect, Option, Predicate } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 
 /** A Workers binding that answers requests, such as the assets binding. */
@@ -10,15 +10,19 @@ interface Fetcher {
 }
 const isFetcher = (value: unknown): value is Fetcher => Predicate.hasProperty(value, "fetch") && Predicate.isFunction(value.fetch);
 
-/** Where a stage serves the site. Prod adopts the Worker that Wrangler deployed, with the hostnames it holds. */
+/** Where a stage serves the site, and the old site it sends what it lacks to. */
 const placement = (stage: string) => {
   if (stage === "prod") {
-    // connect.minekube.com serves the Worker rather than a domain redirect: the Worker sends each old path to its final
-    // page in one hop (the old home to /connect/, moved pages to their new path) and keeps serving the Bedrock
-    // verifier metadata there, which the Connect plugin pins. A zone redirect would forward every path as it is.
-    // minekube.dev and www.minekube.dev are Minekube's, so nobody else can put a developer site there; the Worker
-    // sends every path to the same page on minekube.com.
-    return { name: "connect-minekube-worker", domain: { name: "minekube.com", aliases: ["connect.minekube.com", "minekube.dev", "www.minekube.dev"] } };
+    // minekube.com by the zone route `website.run.ts` declares; the other names are custom domains, where the Worker
+    // sends every path to the same page on minekube.com. minekube.dev and www.minekube.dev are Minekube's, so nobody
+    // else can put a developer site there.
+    // connect.minekube.com stays the old Connect site's own Worker until its pages and dashboard move: a path this
+    // site does not have goes there, as every minekube.com link did before. The Worker must never serve that name as
+    // well, or the two would send a missing path back and forth.
+    return {
+      domain: { name: "www.minekube.com", aliases: ["minekube.dev", "www.minekube.dev"] },
+      env: { MINEKUBE_LEGACY_SITE: "https://connect.minekube.com" },
+    };
   }
   if (stage === "staging") return { domain: "staging.minekube.com" };
   return undefined;
@@ -49,6 +53,7 @@ export default class WebsiteWorker extends Cloudflare.Worker<WebsiteWorker>()(
   }),
   Effect.gen(function* () {
     const env = yield* Cloudflare.WorkerEnvironment;
+    const legacy: unknown = env.MINEKUBE_LEGACY_SITE;
     const origins = Website.Origins.of({
       assets: (request) => {
         const assets: unknown = env.ASSETS;
@@ -59,6 +64,7 @@ export default class WebsiteWorker extends Cloudflare.Worker<WebsiteWorker>()(
       // The watch's answer passes through as it is, streamed with its length; an Effect HttpClient would re-stream it.
       // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- the platform's outbound fetch, with the request and response passed through untouched
       watch: (request) => Effect.tryPromise({ try: () => fetch(request), catch: (cause) => Website.OriginError.make({ origin: "watch", cause }) }),
+      legacy: Predicate.isString(legacy) ? Option.some(legacy) : Option.none(),
     });
     return {
       fetch: Effect.gen(function* () {

@@ -121,13 +121,19 @@ $ bun run website:deploy           # production, only with the owner's go-ahead
 
 Each script builds the site with `WEBSITE_STAGE` set to the stage; only the
 `prod` build sends analytics. Validate a change on staging first, then deploy
-production, and only with the owner's go-ahead. Production is the Worker
-`connect-minekube-worker` on `minekube.com`, which also answers on the old host
-`connect.minekube.com` and redirects every path there to the same page on
-`minekube.com` (its `/` to the Connect landing, `/connect/`); only the Bedrock
-verifier metadata under `/.well-known/minekube-connect/` stays served there,
-because the Connect plugin pins that origin. The first production deploy adopts
-the Workers Wrangler deployed before (`--adopt`). The same stack deploys the
+production, and only with the owner's go-ahead. Production is a Worker of its
+own on `minekube.com` (a zone route) and `www.minekube.com`, `minekube.dev` and
+`www.minekube.dev` (custom domains, sent to the same page on `minekube.com`).
+The old Connect site keeps `connect.minekube.com` with its own Worker until its
+pages and dashboard move, and a path this site does not have answers 302 to the
+same path there, as every `minekube.com` link did before. The Worker's
+old-host redirects (the old home to `/connect/`, the Bedrock verifier metadata
+kept on the old host, which the Connect plugin pins) are for the day it takes
+that name over too; it must never serve both. The first production deploy
+adopts the developers Worker Wrangler deployed before and the zone route
+`minekube.com/*` (`--adopt`), which it points from the Worker that sent
+`minekube.com` to `connect.minekube.com` to this one in one update. The same
+stack deploys the
 old developers site's redirect (`worker/Developers.ts`,
 `redirect-minekube-developers` on `developers.minekube.com`): the Connect
 plugin's older releases still download through

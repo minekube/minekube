@@ -1,6 +1,6 @@
 import { BunServices } from "@effect/platform-bun";
 import { describe, expect, it } from "bun:test";
-import { Array, Effect, FileSystem, Path, String } from "effect";
+import { Array, Effect, FileSystem, Option, Path, String } from "effect";
 import * as Website from "./Website.ts";
 
 // The site's contract with every link people still use: redirects, the old host, canonical .html URLs, content types
@@ -17,7 +17,8 @@ const respond = (
   request: Request,
   assets: (request: Request) => Effect.Effect<Response, Website.OriginError>,
   watch: (request: Request) => Effect.Effect<Response, Website.OriginError> = unreachable("unexpected network fetch"),
-) => Website.respond(request).pipe(Effect.provideService(Website.Origins, { assets, watch }));
+  legacy: Option.Option<string> = Option.none(),
+) => Website.respond(request).pipe(Effect.provideService(Website.Origins, { assets, watch, legacy }));
 
 const answer = (response: Response) => () => Effect.succeed(response);
 const text = (response: Response) => Effect.promise(() => response.text());
@@ -219,11 +220,13 @@ describe("redirects", () => {
     })));
 });
 
-describe("minekube.dev", () => {
-  it("sends every path to the same page on minekube.com in one hop", () =>
+describe("www.minekube.com and minekube.dev", () => {
+  it("send every path to the same page on minekube.com in one hop", () =>
     run(Effect.gen(function* () {
-      const assets = unreachable("requests on minekube.dev must not reach the asset binding");
+      const assets = unreachable("requests on another name must not reach the asset binding");
       const cases = [
+        ["www.minekube.com", "/", 301, `${origin}/`],
+        ["www.minekube.com", "/connect/downloads?ref=x", 301, `${origin}/connect/downloads?ref=x`],
         ["minekube.dev", "/", 301, `${origin}/`],
         ["minekube.dev", "/games/?ref=x", 301, `${origin}/games/?ref=x`],
         ["www.minekube.dev", "/guide/quick-start.html", 301, `${origin}/connect/quick-start`],
@@ -391,6 +394,43 @@ describe("files", () => {
       }
       const markdown = yield* respond(new Request(`${origin}/connect/bedrock.md`), assets);
       expect(markdown.headers.get("link")).toBe(`<${origin}/connect/bedrock>; rel="canonical"`);
+    })));
+});
+
+describe("the old site", () => {
+  const legacy = Option.some("https://connect.minekube.com");
+  const assets = (request: Request) => Effect.sync(() => {
+    const { pathname } = new URL(request.url);
+    if (pathname === "/connect/downloads") return new Response("downloads");
+    if (pathname === "/404") return new Response("<h1>Page not found</h1>");
+    return new Response(null, { status: 404 });
+  });
+
+  it("answers, with a 302 to the same path and query, what this site does not have", () =>
+    run(Effect.gen(function* () {
+      const cases = [
+        ["/pricing", "https://connect.minekube.com/pricing"],
+        ["/blog/missing?ref=x", "https://connect.minekube.com/blog/missing?ref=x"],
+        ["//evil.example/x", "https://connect.minekube.com/evil.example/x"],
+        ["/old-page.html", null],
+      ] as const;
+      for (const [path, location] of cases) {
+        const response = yield* respond(new Request(`${origin}${path}`), assets, unreachable("unexpected network fetch"), legacy);
+        // a .html path becomes its clean URL first, which the old site then answers
+        expect(response.status, path).toBe(location === null ? 308 : 302);
+        expect(response.headers.get("location"), path).toBe(location ?? "/old-page");
+      }
+    })));
+
+  it("never shadows this site's own pages and redirects", () =>
+    run(Effect.gen(function* () {
+      const page = yield* respond(new Request(`${origin}/connect/downloads`), assets, unreachable("unexpected network fetch"), legacy);
+      expect(page.status).toBe(200);
+      const moved = yield* respond(new Request(`${origin}/guide/changelog`), assets, unreachable("unexpected network fetch"), legacy);
+      expect(moved.headers.get("location")).toBe("/changelog/");
+      // Connect's old docs path goes to its docs on this site, never to the old site
+      const guide = yield* respond(new Request(`${origin}/guide/missing`), assets, unreachable("unexpected network fetch"), legacy);
+      expect(guide.headers.get("location")).toBe("/connect/overview");
     })));
 });
 

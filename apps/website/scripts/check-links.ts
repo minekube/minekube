@@ -112,6 +112,8 @@ Effect.gen(function* () {
   const origins = Website.Origins.of({
     assets: (request) => Effect.sync(() => serveAsset(request)),
     watch: (request) => Effect.fail(Website.OriginError.make({ origin: "watch", cause: `check-links does not reach ${request.url}` })),
+    // Without the old site: a link to a page this site lacks is broken, even where prod sends it to connect.minekube.com.
+    legacy: Option.none(),
   });
   const route = (url: URL) => Effect.provideService(Website.respond(new Request(url, { method: "HEAD" })), Website.Origins, origins);
 

@@ -1,4 +1,4 @@
-import { Array, Context, Effect, Record, Schema, String } from "effect";
+import { Array, Context, Effect, Option, Record, Schema, String } from "effect";
 import { docsRedirects } from "../src/redirects";
 
 /**
@@ -98,10 +98,11 @@ const hostRedirect = (pathname: string, home: string): Redirect => {
 export const legacyRedirect = (pathname: string): Redirect => hostRedirect(pathname, "/connect/");
 
 /**
- * minekube.dev is Minekube's too, so nobody else can put a developer site there. Every path goes to the same page on
- * minekube.com, in one hop like the old host's, and its home page to minekube.com's.
+ * Other names of the site: www.minekube.com, and minekube.dev, which is Minekube's too, so nobody else can put a
+ * developer site there. Every path goes to the same page on minekube.com, in one hop like the old host's, and the
+ * home page to minekube.com's.
  */
-export const devHosts: ReadonlySet<string> = new Set(["minekube.dev", "www.minekube.dev"]);
+export const aliasHosts: ReadonlySet<string> = new Set(["www.minekube.com", "minekube.dev", "www.minekube.dev"]);
 
 const pagesHeaders = {
   "access-control-allow-origin": "*",
@@ -177,6 +178,11 @@ export class Origins extends Context.Service<Origins, {
   readonly assets: (request: Request) => Effect.Effect<Response, OriginError>;
   /** The Connect watch, for the Bedrock verifier metadata. */
   readonly watch: (request: Request) => Effect.Effect<Response, OriginError>;
+  /**
+   * The old site, such as `https://connect.minekube.com`, which a path this site does not have is sent to, as it was
+   * before this site took the name: old links keep working until the old site's pages move. None, the branded 404.
+   */
+  readonly legacy: Option.Option<string>;
 }>()("@minekube/website/worker/Website/Origins") {}
 
 /**
@@ -208,7 +214,7 @@ const notFoundResponse = Effect.fn(function* (request: Request) {
   return normalizePagesResponse(new Response(body, { status: 404, headers }));
 });
 
-/** The answer to a request for minekube.com (or its old host, or minekube.dev). */
+/** The answer to a request for minekube.com (or its old host, www.minekube.com or minekube.dev). */
 export const respond = Effect.fn("Website.respond")(function* (request: Request) {
   const url = new URL(request.url);
   if (url.hostname === legacyHost && !String.startsWith(verifierMetadata)(url.pathname)) {
@@ -216,7 +222,7 @@ export const respond = Effect.fn("Website.respond")(function* (request: Request)
     // a destination with its own #fragment keeps it last; the query would land inside the fragment
     return redirectResponse(request, redirect, String.includes("#")(redirect.destination) ? "" : url.search);
   }
-  if (devHosts.has(url.hostname)) {
+  if (aliasHosts.has(url.hostname)) {
     const redirect = hostRedirect(url.pathname, "/");
     return redirectResponse(request, redirect, String.includes("#")(redirect.destination) ? "" : url.search);
   }
@@ -228,6 +234,10 @@ export const respond = Effect.fn("Website.respond")(function* (request: Request)
 
   const origins = yield* Origins;
   const response = yield* origins.assets(request);
-  if (response.status === 404) return yield* notFoundResponse(request);
+  if (response.status === 404) {
+    // Found or not, the old site answers what this one lacks, for now: a 302, so the path comes back once it is here.
+    if (Option.isSome(origins.legacy)) return redirectResponse(request, { status: 302, destination: `${origins.legacy.value}${collapseSlashes(url.pathname)}` }, url.search);
+    return yield* notFoundResponse(request);
+  }
   return String.endsWith(".md")(url.pathname) ? markdownResponse(response, url) : normalizePagesResponse(response);
 });
