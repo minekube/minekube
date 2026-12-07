@@ -42,11 +42,9 @@ class ApiRefused extends Schema.TaggedError<ApiRefused, { readonly brand: unique
   }
 }
 
-export const apiFlag = Flag.String("api").pipe(
-  Flag.withFallbackConfig(Config.String("MINEKUBE_API")),
-  Flag.withDefault(slotDefault(({ api }) => `http://localhost:${api}`)),
-  Flag.withDescription(`The Minekube API's URL; or MINEKUBE_API. Defaults to the local one (mk api), http://localhost:${defaults.api} or as MINEKUBE_DEV_SLOT moves it.`),
-);
+import { apiFlag } from "./apis.ts";
+
+export { apiFlag };
 
 /** A time as `Date.prototype.toLocaleString` prints it: date and time, in this machine's zone and locale. */
 export const localTime = (millis: number) =>

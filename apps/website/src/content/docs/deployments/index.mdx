@@ -37,7 +37,7 @@ The server says what it is. The project says which servers it targets.
 
 ## Local first
 
-Every command talks to the Minekube API. By default that is the Minekube API on your machine, `mk api` on `http://localhost:4776`, which runs the same code as Minekube's. Point a project at another one with `api` in `vite.config.ts`, the `MINEKUBE_API` environment variable or `--api`: Minekube's, `https://api.minekube.com`, or one you host yourself.
+Every command talks to the Minekube API: Minekube's, `https://api.minekube.com`, unless `--api`, the `MINEKUBE_API` environment variable or `api` in `vite.config.ts` names another, in that order. Each takes `local` for the API on your machine (`mk api` on `http://localhost:4776`, the same code as Minekube's), `staging`, or the URL of one you host yourself. `mk dev` and `mk server` work against the local one.
 
 ## Steps
 

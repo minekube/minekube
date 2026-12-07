@@ -116,9 +116,11 @@ const Bundles = Schema.Record(Schema.String, Bundle).check(Schema.makeFilter((bu
   return true;
 }));
 
+/** A Minekube API: `local`, the one `mk api` runs on this machine, or its URL. */
 const ApiUrl = Schema.String.check(Schema.makeFilter((url) => {
+  if (url === "local") return true;
   const parsed = URL.parse(url);
-  return (parsed !== null && (parsed.protocol === "https:" || parsed.protocol === "http:")) || `"${url}" is no API URL; write it as https://api.example.com`;
+  return (parsed !== null && (parsed.protocol === "https:" || parsed.protocol === "http:")) || `"${url}" is no API URL; write it as https://api.example.com, or local for mk api`;
 }));
 
 /** How the project develops on this machine: locally by default, touching no Minekube API. */
@@ -251,8 +253,8 @@ export const Config = Schema.Struct({
   /** Required with a `velocity` bundle: the Velocity version its bundles are built for, such as `{ version: "4.3.1" }`. */
   velocity: Schema.optionalKey(PlatformRelease),
   /**
-   * The Minekube API `mk deploy` and `dev.join` go to: the local one (`mk api`) by default, Minekube's
-   * (`https://api.minekube.com`) or a self-hosted one by its URL. MINEKUBE_API and `--api` override it.
+   * The Minekube API `mk deploy` and `dev.join` go to, by its URL, or `local` for the one `mk api` runs. Without it,
+   * the API the CLI was built for (`mk init` writes it only when another is chosen). MINEKUBE_API and `--api` override it.
    */
   api: Schema.optionalKey(ApiUrl),
   dev: Schema.optionalKey(Dev),
@@ -344,7 +346,7 @@ export const apiOf: {
 } = dual(2, (config: Config, override: Option.Option<string>) =>
   Option.match(Option.orElse(override, () => Option.fromUndefinedOr(config.api)), {
     onNone: () => localApi,
-    onSome: Effect.succeed,
+    onSome: (api) => (api === "local" ? localApi : Effect.succeed(api)),
   }));
 
 export class UnknownTarget extends Schema.TaggedError<UnknownTarget, { readonly brand: unique symbol }>()("UnknownTarget", { reason: Schema.String }) {

@@ -18,6 +18,7 @@ import { admit, instanceId, localApi, managerClient, refused, spawnLogged } from
 import { irohRelayOf, relayBinary, relayCommandLine } from "./relay.ts";
 import { rcon, type RconTarget } from "./rcon.ts";
 import { updateVelocityConfig, velocityConfig } from "./velocity.ts";
+import { resolveApi } from "./apis.ts";
 
 class ServerSetupFailed extends Schema.TaggedError<ServerSetupFailed, { readonly brand: unique symbol }>()("ServerSetupFailed", { message: Schema.String }) {}
 
@@ -476,7 +477,7 @@ const runServer = Effect.fn("runServer")(function* (
     const api = yield* Option.match(project, {
       onNone: () => Option.match(apiFlag, { onNone: () => slotApi, onSome: Effect.succeed }),
       onSome: apiOf(apiFlag),
-    });
+    }).pipe(Effect.flatMap(resolveApi));
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const platform = serverPlatform(platformFlag, project);
     const directory = server._tag === "Some" ? path.resolve(server.value) : yield* (platform === "minestom" ? defaultMinestom : defaultServer);

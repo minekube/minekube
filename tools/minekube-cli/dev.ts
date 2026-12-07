@@ -9,6 +9,7 @@ import { devHost } from "./host.ts";
 import { ensureFixed, replaceInstancesFlag } from "./instances.ts";
 import { managerClient, refused } from "./minekube-api.ts";
 import { home } from "./installation.ts";
+import { resolveApi } from "./apis.ts";
 import * as Project from "./project.ts";
 import { readProperties, runtimeData } from "./server.ts";
 import { followSlot, inChosenSlot, slotFlag } from "./slot.ts";
@@ -98,7 +99,8 @@ const ensureDevInstances = Effect.fn("ensureDevInstances")(function* (root: stri
   if (Record.isEmptyReadonlyRecord(fixed)) return Option.none();
   const at = yield* devInstances(config);
   const { network } = at;
-  let api = at.api;
+  // MINEKUBE_API may name the API, as `--api` does.
+  let api = yield* resolveApi(at.api);
   const warn = (what: string) => (error: { readonly message: string }) => Console.error(`Warning: ${what} in ${network} at ${api}: ${error.message}`);
   if (network === devNetworkName && config.dev?.join === undefined) {
     // The EULA of the dev server, accepted once with mk server --accept-eula, counts for the instances too.

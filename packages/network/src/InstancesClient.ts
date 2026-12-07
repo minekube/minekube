@@ -41,6 +41,8 @@ export class ApiError extends Schema.TaggedError<ApiError, { readonly brand: uni
   reason: Schema.String,
   /** The tag of the API's refusal, when the API refused (`Unauthorized`, `Forbidden`, ...). */
   refusal: Schema.optionalKey(Schema.String),
+  /** The URL that gave no answer at all, when nothing answered there. */
+  unreachable: Schema.optionalKey(Schema.String),
 }) {
   override get message() {
     return this.reason;
@@ -177,13 +179,17 @@ const describe = (error: unknown): string => {
 
 const isApiError = Schema.is(ApiError);
 
+/** The URL a request got no answer from, when it got none. */
+const unreachableOf = (error: unknown) =>
+  error instanceof HttpClientError.HttpClientError && error.reason._tag === "TransportError" ? { unreachable: error.reason.request.url } : {};
+
 const hasTag = <E, K extends string>(error: E, tags: ReadonlyArray<K>): error is Extract<E, { readonly _tag: K }> =>
   typeof error === "object" && error !== null && "_tag" in error && Array.some(tags, (tag) => tag === error._tag);
 
 /** Keeps the refusals the operation names, and makes every other failure an `ApiError`. */
 const keeping = <const K extends string>(...tags: ReadonlyArray<K>) =>
 <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, Extract<E, { readonly _tag: K }> | ApiError, R> =>
-  Effect.mapError(effect, (error) => (hasTag(error, tags) ? error : isApiError(error) ? error : ApiError.make({ reason: describe(error), ...refusalOf(error) })));
+  Effect.mapError(effect, (error) => (hasTag(error, tags) ? error : isApiError(error) ? error : ApiError.make({ reason: describe(error), ...refusalOf(error), ...unreachableOf(error) })));
 
 /** How often a 429 is waited out before it counts, and how long without a `Retry-After` (the API's window). */
 const retriesAfterTooMany = 5;

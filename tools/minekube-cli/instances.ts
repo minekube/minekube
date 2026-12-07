@@ -10,6 +10,7 @@ import type { Config } from "@minekube/vite/Config";
 import * as Fixed from "@minekube/vite/Fixed";
 import { Array, Console, Effect, Layer, Option, Order, Record, Result, Schema, SchemaIssue, Stream, String } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
+import { unreachable } from "./apis.ts";
 import { apiFlag, asOwner, labelsOf, managerClient, managerToken, networkFlag, refused, selectorOf, whichToken } from "./minekube-api.ts";
 
 /** None of a flag one may repeat: one given no times is no required flag. */
@@ -34,7 +35,8 @@ const told = (error: { readonly _tag: string; readonly message: string } & ({ re
     case "NoHost":
       return InstanceRefused.make({ message: error.message });
     case "ApiError":
-      // A token the API does not take: say where mk took it from.
+      // No answer at all, or a token the API does not take: say where mk took it from.
+      if ("unreachable" in error && typeof error.unreachable === "string") return InstanceRefused.make({ message: unreachable(error.unreachable) });
       return InstanceRefused.make({ message: "refusal" in error && error.refusal === "Unauthorized" ? `${reason}. ${whichToken}` : reason });
     default:
       return InstanceRefused.make({ message: `${error._tag}: ${reason}` });

@@ -41,6 +41,10 @@ export const Manifest = Schema.Struct({
   version: Schema.String,
   /** The distribution this build was made for; MINEKUBE_DIST overrides it. */
   dist: Schema.optional(Schema.String),
+  /** The Minekube API this build talks to by default; without it, the local one. `--api` and MINEKUBE_API override it. */
+  api: Schema.optional(Schema.String),
+  /** Other APIs `--api` and MINEKUBE_API know by name, such as `staging`. */
+  apis: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   versions: Versions,
   /** GraalVM by platform (`macos-aarch64`, `linux-x86_64`, …), with the vendor's SHA-256. */
   graalvm: Schema.Record(Schema.String, Download),

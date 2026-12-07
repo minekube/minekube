@@ -63,7 +63,13 @@ const release = Command.make("release", {
     "The relay for every platform, as <dir>/<os>-<arch>/minekube-relay (.exe on Windows; the natives CI job). Without it the distribution carries this machine's only.",
   )),
   dist: Flag.String("dist").pipe(Flag.optional, Flag.withDescription("The URL the distribution will be served from, the CLI's default for MINEKUBE_DIST.")),
-}, ({ out, natives, relays, dist }) =>
+  api: Flag.String("api").pipe(Flag.optional, Flag.withMetavar("url"), Flag.withDescription(
+    "The Minekube API the CLI talks to by default. Without it, the local one (mk api), as in a checkout.",
+  )),
+  namedApis: Flag.String("named-api").pipe(Flag.atLeast(0), Flag.withMetavar("name=url"), Flag.withDescription(
+    "An API --api and MINEKUBE_API take by name, such as staging=https://api.staging.example.com; repeat it for more.",
+  )),
+}, ({ out, natives, relays, dist, api: defaultApi, namedApis }) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -123,10 +129,18 @@ const release = Command.make("release", {
     const effectPackages = Array.filter(Record.toEntries(dependencies), ([name]) => Array.some(external, (pattern) => new Bun.Glob(pattern).match(name)));
     const npm = Record.fromEntries(Array.map(effectPackages, ([name, specifier]) => [name, specifier === "catalog:" ? workspaces.catalog[name] : specifier] as const));
     const graalvm = yield* graalvmDownloads(versions.graalvm);
+    const apis = yield* Effect.forEach(namedApis, (pair) => {
+      const [name, url] = String.split(pair, "=");
+      return name === undefined || name === "" || url === undefined || URL.parse(url) === null
+        ? Effect.fail(ReleaseFailed.make({ message: `--named-api ${pair}: write it as name=url` }))
+        : Effect.succeed([String.toLowerCase(name), url] as const);
+    }, { concurrency: 1 });
     const encodedManifest = yield* Schema.encodeEffect(ManifestJson)({
       build,
       version,
       ...Option.match(dist, { onNone: () => ({}), onSome: (url) => ({ dist: url }) }),
+      ...Option.match(defaultApi, { onNone: () => ({}), onSome: (url) => ({ api: url }) }),
+      ...(apis.length === 0 ? {} : { apis: Record.fromEntries(apis) }),
       versions,
       graalvm,
       workerd,

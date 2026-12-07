@@ -4,6 +4,7 @@
  * help (`help.ts`), the errors (`cli.ts`) and the commands' own output all read the `Output` service.
  */
 import { Array, Config, Context, Effect, Layer, Option, Stdio, String, Terminal } from "effect";
+import { identity } from "effect/Function";
 import { CliOutput, TerminalCapabilities } from "effect/cli";
 
 /** A person (at a terminal, or reading a pipe or a CI log), or a coding agent. */
@@ -101,7 +102,7 @@ export const outputFlag = (args: ReadonlyArray<string>): Option.Option<Audience>
 };
 
 /** How `mk` prints for its audience. */
-export class Output extends Context.Service<Output, {
+export interface Printing {
   readonly audience: Audience;
   readonly agent: Option.Option<string>;
   /** Colors and bold on standard output. */
@@ -110,7 +111,12 @@ export class Output extends Context.Service<Output, {
   readonly interactive: boolean;
   /** The terminal's columns; 80 off a terminal unless `COLUMNS` says otherwise. */
   readonly width: number;
-}>()("@minekube/cli/output") {}
+}
+
+/** How this run of `mk` prints: `cli.ts` sets it from `make`; plain text for a person otherwise, as in a test. */
+export const Output = Context.Reference<Printing>("@minekube/cli/output", {
+  defaultValue: () => ({ audience: "human", agent: Option.none(), color: false, interactive: false, width: 80 }),
+});
 
 const forcing = (value: Option.Option<string>) => Option.isSome(value) && value.value !== "" && value.value !== "0" && String.toLowerCase(value.value) !== "false";
 
@@ -134,7 +140,7 @@ export const make = (args: ReadonlyArray<string>) =>
     const dumb = Option.contains(env.term, "dumb");
     const noColor = Option.isSome(env.noColor) && env.noColor.value !== "";
     const columns = stdout ? yield* terminal.columns : 0;
-    return Output.of({
+    return identity<Printing>({
       audience,
       agent,
       color: audience === "human" && !dumb && !noColor && (stdout || forcing(env.forceColor)),
@@ -144,7 +150,7 @@ export const make = (args: ReadonlyArray<string>) =>
   }).pipe(Effect.orDie);
 
 /** Effect's own terminal answers (its help, prompts and wizard) from the `Output`. */
-export const capabilities = (output: typeof Output.Service) =>
+export const capabilities = (output: Printing) =>
   Layer.succeed(TerminalCapabilities.TerminalCapabilities, {
     canColor: output.color,
     canAnimate: output.color,

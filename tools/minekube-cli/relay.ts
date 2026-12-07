@@ -4,7 +4,8 @@ import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { home, installation, platform, releaseFile, requireGlibc, slotDefault } from "./installation.ts";
 import { tokenFile } from "./operator.ts";
-import { apiFlag, spawnLogged } from "./minekube-api.ts";
+import { spawnLogged } from "./minekube-api.ts";
+import { localApiFlag } from "./apis.ts";
 import { shownDefault } from "./help.ts";
 
 class RelayBuildFailed extends Schema.TaggedError<RelayBuildFailed, { readonly brand: unique symbol }>()("RelayBuildFailed", { exitCode: Schema.Int }) {
@@ -80,7 +81,7 @@ export const relayCommand = Command.make("relay", {
     shownDefault(`127.0.0.1:${defaults.relay}, moved by MINEKUBE_DEV_SLOT`),
     Flag.withDescription("Where Java players connect."),
   ),
-  api: apiFlag.pipe(Flag.withDescription("The Minekube API's URL; or MINEKUBE_API. Start the local one with `mk api`.")),
+  api: localApiFlag("The Minekube API whose networks it serves: local, a name this build knows, or a URL. Defaults to the local one (mk api)."),
   defaultNetwork: Flag.String("default-network").pipe(
     Flag.optional,
     Flag.withDescription("Development: players who type a host that names no network (localhost, an IP) join this network."),

@@ -93,7 +93,9 @@ export const issuer: {
       return yield* NoIssuer.make({ reason: `no Minekube API for ${mode}; set api in the options or MINEKUBE_API, as for mk deploy` });
     }
     const at = yield* apiOf(config, override);
-    const api = new URL(at);
+    const parsed = URL.parse(at);
+    if (parsed === null) return yield* NoIssuer.make({ reason: `MINEKUBE_API=${at} names an API only mk knows; give its URL` });
+    const api = parsed;
     if (api.protocol !== "https:" && !loopback.includes(api.hostname)) {
       return yield* NoIssuer.make({ reason: `${api.origin} is not on this machine, so reach it over https` });
     }

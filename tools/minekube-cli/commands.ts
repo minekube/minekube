@@ -21,6 +21,7 @@ import { relayCommand } from "./relay.ts";
 import { shareCommand } from "./share.ts";
 import { generateAll, typesCommand } from "./types.ts";
 import { OutputSetting } from "./help.ts";
+import { known, resolveApi } from "./apis.ts";
 
 type Part = "game" | "proxy";
 
@@ -71,7 +72,7 @@ const fixedInstance = [
  * The project's `vite.config.ts`: its parts' bundles, named after the project, a game's server that sleeps while
  * empty, and a target to fill in. The name holds no quote, so it goes into the source as it is.
  */
-const viteConfig = (directory: string, parts: ReadonlyArray<Part>, versions: Partial<Record<Versioned, string>>) => {
+const viteConfig = (directory: string, parts: ReadonlyArray<Part>, versions: Partial<Record<Versioned, string>>, api: Option.Option<string>) => {
   const name = bundleName(directory);
   const pinned = Array.flatMap(versioned, (platform) => {
     const version = versions[platform];
@@ -96,8 +97,12 @@ const viteConfig = (directory: string, parts: ReadonlyArray<Part>, versions: Par
     "      // and mk deploy warns about servers that run another. Change one on purpose, then let bun run check show what broke.",
     ...pinned,
     ...(parts.includes("game") ? fixedInstance : []),
+    ...Option.match(api, {
+      onNone: () => [],
+      onSome: (url) => ["      // The Minekube API mk deploy and dev.join go to, instead of the one mk was built for.", `      api: "${url}",`],
+    }),
     "      // Where `mk deploy` rolls the bundles out: a network (mk network create) and the servers a selector picks",
-    "      // there, \"*\" for every one. The API is the local one (mk api) unless `api` names another.",
+    "      // there, \"*\" for every one.",
     "      // targets: {",
     `      //   prod: { network: "${name}", selector: "*" },`,
     "      // },",
@@ -107,6 +112,17 @@ const viteConfig = (directory: string, parts: ReadonlyArray<Part>, versions: Par
     "",
   ], "\n");
 };
+
+/**
+ * What `api` in a new project's vite.config.ts says for `--api`: nothing for the API this build was made for, `local`
+ * for the local one, else the URL, never a name only `mk` knows, as Vite reads it too.
+ */
+const apiToWrite = Effect.fn("apiToWrite")(function* (text: string) {
+  const { default: build } = yield* known;
+  const url = yield* resolveApi(text).pipe(Effect.mapError((error) => CliError.UserError.make({ cause: error.message })));
+  if (Option.contains(build, url) || (Option.isNone(build) && String.trim(text) === "local")) return Option.none<string>();
+  return Option.some(String.trim(text) === "local" ? "local" : url);
+});
 
 const TemplateManifest = Schema.fromJsonString(Schema.Struct({ dependencies: Schema.Record(Schema.String, Schema.String) }));
 /** The project's package.json as it is, its keys in their order, written back as Bun writes it. */
@@ -123,10 +139,14 @@ const init = Command.make("init", {
   game: Flag.Boolean("game").pipe(Flag.withDefault(false), Flag.withDescription("A game for the Paper server, in src/. The default when neither part is named.")),
   proxy: Flag.Boolean("proxy").pipe(Flag.withDefault(false), Flag.withDescription("A proxy bundle for Velocity, in proxy/: a lobby with /lobby and kick fallback.")),
   paper: Flag.String("paper").pipe(Flag.optional, Flag.withMetavar("version"), Flag.withDescription("The Paper version the game is built for, such as 1.21.8. Defaults to the newest with a stable build that a host runs, since the game's fixed instance runs it.")),
+  api: Flag.String("api").pipe(Flag.optional, Flag.withMetavar("api"), Flag.withDescription(
+    "The Minekube API the project deploys to: local, a name this build knows such as staging, or a URL. vite.config.ts names it only when it is not the API this build was made for.",
+  )),
   velocity: Flag.String("velocity").pipe(Flag.optional, Flag.withMetavar("version"), Flag.withDescription("The Velocity version the proxy bundle is built for, such as 4.3.1. Defaults to the newest with a stable build.")),
-}, ({ directory, game, proxy, paper, velocity }) =>
+}, ({ directory, game, proxy, paper, velocity, api }) =>
   Effect.gen(function* () {
     const parts: ReadonlyArray<Part> = [...(game || !proxy ? ["game" as const] : []), ...(proxy ? ["proxy" as const] : [])];
+    const projectApi = yield* Option.match(api, { onNone: () => Effect.succeed(Option.none<string>()), onSome: apiToWrite });
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const destination = path.resolve(directory);
@@ -223,7 +243,10 @@ const init = Command.make("init", {
       });
       return Effect.map(checked, (checkedVersion): readonly [Versioned, PlatformRelease] => [platform, { version: checkedVersion }]);
     }, { concurrency: 1 });
-    yield* fs.writeFileString(path.join(staged, "vite.config.ts"), viteConfig(path.basename(destination), parts, Record.fromEntries(Array.map(named, ([platform, { version }]) => [platform, version] as const))));
+    yield* fs.writeFileString(
+      path.join(staged, "vite.config.ts"),
+      viteConfig(path.basename(destination), parts, Record.fromEntries(Array.map(named, ([platform, { version }]) => [platform, version] as const)), projectApi),
+    );
     // The types of exactly those versions, generated once per build into the Minekube home.
     const generated = yield* generateAll(named);
     yield* copyTypes(staged, generated);

@@ -9,7 +9,7 @@ import { Api, type Client, ClientEvent, ClientExists, ClientNotFound, type Creat
 import { clientDirectory, launchClient, type LaunchOptions } from "./client.ts";
 import * as Host from "./host.ts";
 import { slotDefault } from "./installation.ts";
-import { apiFlag } from "./minekube-api.ts";
+import { localApiFlag } from "./apis.ts";
 import { lines, recordings } from "./tail.ts";
 import { shownDefault } from "./help.ts";
 
@@ -229,7 +229,7 @@ export const daemonCommand = Command.make("daemon", {
       "each in instances/<network>/<name> of the Minekube home, its volumes as directories in volumes/<network>/<volume>.",
   )),
   network: Flag.String("network").pipe(Flag.atLeast(0), Flag.withDefault(noValues), Flag.withDescription("With --host: a network whose managed instances it runs; repeat it for more.")),
-  api: apiFlag.pipe(Flag.withDescription(`With --host: the Minekube API's URL; or MINEKUBE_API. Defaults to the local one (mk api), http://localhost:${defaults.api} or as MINEKUBE_DEV_SLOT moves it.`)),
+  api: localApiFlag("With --host: the Minekube API whose networks it runs: local, a name this build knows, or a URL. Defaults to the local one (mk api)."),
   hostTokenFile: Flag.String("host-token-file").pipe(Flag.optional, Flag.withDescription(
     "With --host: a file with the host's token, read again for each request, such as a projected service-account token: an operator with the role host covers it, and its subject is the host's id. " +
       "Not needed for an API on this machine, whose token mk makes and renews.",

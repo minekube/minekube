@@ -8,7 +8,7 @@ import { CommandSpec, type HelpDoc } from "effect/cli";
 import { Context } from "effect";
 import { command } from "./commands.ts";
 import { builtInFlags, formatter, summaryLimit } from "./help.ts";
-import type { Output } from "./output.ts";
+import type { Printing } from "./output.ts";
 
 /** Every command path under `mk`, `mk` itself first. */
 const paths = (path: ReadonlyArray<string>): ReadonlyArray<ReadonlyArray<string>> => {
@@ -20,7 +20,7 @@ const paths = (path: ReadonlyArray<string>): ReadonlyArray<ReadonlyArray<string>
 const all = paths([command.name]);
 
 /** The help `mk <path> --help` prints for `output`, from the same document Effect hands the formatter. */
-const helpFor = (path: ReadonlyArray<string>, output: typeof Output.Service) => {
+const helpFor = (path: ReadonlyArray<string>, output: Printing) => {
   const doc: HelpDoc.HelpDoc = {
     description: "",
     usage: `${Array.join(path, " ")} [flags]`,
@@ -31,8 +31,8 @@ const helpFor = (path: ReadonlyArray<string>, output: typeof Output.Service) => 
   return formatter({ command, output }).formatHelpDoc(doc);
 };
 
-const person = (width: number): typeof Output.Service => ({ audience: "human", agent: Option.none(), color: false, interactive: true, width });
-const agent: typeof Output.Service = { audience: "agent", agent: Option.some("claude"), color: false, interactive: false, width: 80 };
+const person = (width: number): Printing => ({ audience: "human", agent: Option.none(), color: false, interactive: true, width });
+const agent: Printing = { audience: "agent", agent: Option.some("claude"), color: false, interactive: false, width: 80 };
 
 describe("summaries", () => {
   test(`every command has one, at most ${summaryLimit} characters, without a closing period`, () => {

@@ -17,7 +17,7 @@ Your game is TypeScript and Effect UI that runs inside a Paper server. The Minek
 - **One dev server.** Reuse the running one; your game reloads on save. Its ports depend on the dev slot ([dev loop](references/dev-loop.md#ports-and-dev-slots)): read them from what `mk server` and `mk dev` print, never assume 25569.
 - **Only the world survives.** A save, a restart after a failure and a sleeping server each start the game from `init` with a fresh Model; blocks and entities stay ([what survives](references/game-structure.md#what-survives)).
 - **Config, CLI or API, the same thing.** Whatever you do with `mk` is a call to the Minekube API, and what belongs to the project is declared in `vite.config.ts` (bundles, platform versions, targets, `api`, `dev.join`). Prefer the config for what should stay true; use `mk` or the API for one-off actions.
-- **Local first.** `mk dev` talks to a Minekube API only for the fixed `instances` of `vite.config.ts` (the local one, unless `dev.join` names a network), and every deploy command goes to the Minekube API on this machine (`mk api`) unless `api` in `vite.config.ts`, `MINEKUBE_API` or `--api` names another, such as Minekube's, `https://api.minekube.com`. Try a deploy against the local registry before pointing it at Minekube's.
+- **Local first.** `mk dev` talks to a Minekube API only for the fixed `instances` of `vite.config.ts` (the local one, unless `dev.join` names a network), and every deploy command goes to Minekube's API unless `--api`, `MINEKUBE_API` or `api` in `vite.config.ts` names another: `local` for the one on this machine (`mk api`), or a URL. Try a deploy with `--api local` before deploying to Minekube's.
 
 ## Your project
 

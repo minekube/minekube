@@ -30,7 +30,7 @@ export default defineConfig({
 | `paper`, `velocity` | The platform version the project's bundles of that platform are built for, required when it has one: `{ version: "26.3" }` as PaperMC names it, optional `build: 273` to pin a build, optional `plugins: ["net.luckperms:api:5.5"]` to type other plugins' APIs ([Paper API](paper-api.md)). `mk types` generates `types/` for it, `mk server` runs it, `dist/minekube.json` records it. One per platform, not per bundle. |
 | `targets.<name>` | Where `mk deploy` goes: a `network` and a required `selector`, `"*"` for every server of it or a label selector like `channel=canary`. `strictVersions: true` refuses to deploy while a server it picks runs another platform version. |
 | `instances.<name>` | A fixed server the network runs, like a lobby: `platform`, `resources.memoryMiB`, optional `version`, `volumes`, `labels`, `wake`. `mk deploy` and `mk dev` ensure them, created stopped ([managed instances](instances.md)). |
-| `api` | The Minekube API's URL. Default: the local one, `http://localhost:4776` (`mk api`). `MINEKUBE_API` and `--api` go before it. |
+| `api` | The Minekube API's URL, or `local` for the one on this machine (`mk api`). Default: Minekube's. `MINEKUBE_API` and `--api` go before it, and take `local`, `staging` or a URL. |
 | `dev.join` | A network the dev server joins when `mk server` starts in this folder, as `mk server --join` does. Without it everything stays on this machine. |
 
 `targets.<name>.hostnames`, `targets.<name>.domains`, `dev.name` and `network.routes` are accepted but not built: a command that would use one stops with `not yet supported`. Remove them rather than work around it.

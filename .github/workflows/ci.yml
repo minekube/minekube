@@ -148,7 +148,8 @@ jobs:
         with:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
-      - run: bun tools/minekube-cli/release.ts dist --natives "$RUNNER_TEMP/natives" --relays "$RUNNER_TEMP/relays" ${{ github.event_name == 'push' && '--dist https://github.com/minekube/minekube/releases/download' || '' }}
+      # The CLI of a release talks to Minekube's API by default; a fork builds with its own --api.
+      - run: bun tools/minekube-cli/release.ts dist --natives "$RUNNER_TEMP/natives" --relays "$RUNNER_TEMP/relays" --api https://api.minekube.com --named-api prod=https://api.minekube.com --named-api minekube=https://api.minekube.com --named-api staging=https://api.staging.minekube.com ${{ github.event_name == 'push' && '--dist https://github.com/minekube/minekube/releases/download' || '' }}
       - name: Every platform is in the server runtimes' jars
         run: |
           for jar in dist/*/minekube-paper-runtime.jar dist/*/minekube-velocity-runtime.jar dist/*/minekube-minestom-runtime.jar; do

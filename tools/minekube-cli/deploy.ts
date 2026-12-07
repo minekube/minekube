@@ -9,7 +9,6 @@ import { type Assignment, type Bundle, type BundleSource, type Revision, type Re
 import {
   type Config,
   deployable,
-  apiOf,
   apiSelector,
   supportedForDeploy,
   supportedTarget as supported,
@@ -17,7 +16,8 @@ import {
   UnknownTarget,
 } from "@minekube/vite/Config";
 import { read, summary } from "@minekube/vite/Manifest";
-import { Array, Config as EffectConfig, Console, Effect, Option, Path, Record, Schema, String } from "effect";
+import { Array, Console, Effect, Option, Path, Record, Schema, String } from "effect";
+import { commandApi, describedApi } from "./apis.ts";
 import { Argument, Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Project from "./project.ts";
@@ -63,11 +63,12 @@ const tagFlag = Flag.String("tag").pipe(
   Flag.withDescription("Tags the version, up to 25 characters. Defaults to the project's git commit: 12 characters of its hash, and -dirty with uncommitted changes."),
 );
 
-const apiFlag = Flag.String("api").pipe(
-  Flag.withFallbackConfig(EffectConfig.String("MINEKUBE_API")),
-  Flag.optional,
-  Flag.withDescription("The Minekube API's URL; or MINEKUBE_API. Defaults to the API vite.config.ts names, else the local one (mk api, in the dev slot MINEKUBE_DEV_SLOT names)."),
+const apiFlag = describedApi(
+  "The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in vite.config.ts, else the API this build was made for (the local one in a checkout).",
 );
+
+/** The API the project deploys to: `--api`, MINEKUBE_API, its own `api`, else this build's. */
+const apiOf = (config: Config, api: Option.Option<string>) => commandApi(api, { project: Option.fromUndefinedOr(config.api), fallback: "build" });
 
 /**
  * The project in `root` as the commands deploy it: its configuration, refused if it has what is planned for

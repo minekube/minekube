@@ -7,7 +7,7 @@
 import { Array, Config, Console, Context, Option, String } from "effect";
 import { CliOutput, type Command, CommandSpec, Flag, GlobalFlag, type HelpDoc } from "effect/cli";
 import { defaults, slots } from "@minekube/vite/DevSlot";
-import { audiences, type Audience, type Output, spaces, styles, width, wrap } from "./output.ts";
+import { audiences, type Audience, type Printing, spaces, styles, width, wrap } from "./output.ts";
 
 /** The environment variable a flag falls back to, for its help: `fromEnv` sets it. */
 export class EnvVar extends Context.Service<EnvVar, string>()("@minekube/cli/help/EnvVar") {}
@@ -158,7 +158,7 @@ interface Layout {
   readonly columns: number;
 }
 
-const layoutOf = (output: typeof Output.Service): Layout => ({
+const layoutOf = (output: Printing): Layout => ({
   audience: output.audience,
   style: styles(output.color),
   columns: output.audience === "agent" ? Number.MAX_SAFE_INTEGER : Math.min(output.width, 100),
@@ -294,7 +294,7 @@ const commandHelp = (layout: Layout, spec: CommandSpec.Spec, doc: HelpDoc.HelpDo
 /** What renders `mk`'s help and errors: the command tree, and how to print for its audience. */
 export interface Printer {
   readonly command: Command.Command.Any;
-  readonly output: typeof Output.Service;
+  readonly output: Printing;
 }
 
 /** The help of the command `doc` describes, in `command`'s tree. */
@@ -307,7 +307,7 @@ const render = ({ command, output }: Printer, doc: HelpDoc.HelpDoc) => {
 };
 
 /** An error as `mk` prints it: `Error:` and the message, its later lines as they are. */
-export const errorLine = (output: typeof Output.Service) => (message: string) => `${styles(output.color).red(styles(output.color).bold("Error:"))} ${message}`;
+export const errorLine = (output: Printing) => (message: string) => `${styles(output.color).red(styles(output.color).bold("Error:"))} ${message}`;
 
 /** Effect's help, errors and version output, as `mk` prints them. */
 export const formatter = (printer: Printer): CliOutput.Formatter => ({

@@ -87,6 +87,7 @@ The project gets the Minekube SDK, a vite.config.ts that names its bundles and t
 | `--game` | A game for the Paper server, in src/. The default when neither part is named. |
 | `--proxy` | A proxy bundle for Velocity, in proxy/: a lobby with /lobby and kick fallback. |
 | `--paper <version>` | The Paper version the game is built for, such as 1.21.8. Defaults to the newest with a stable build that a host runs, since the game's fixed instance runs it. |
+| `--api <api>` | The Minekube API the project deploys to: local, a name this build knows such as staging, or a URL. vite.config.ts names it only when it is not the API this build was made for. |
 | `--velocity <version>` | The Velocity version the proxy bundle is built for, such as 4.3.1. Defaults to the newest with a stable build. |
 
 ```sh
@@ -189,7 +190,7 @@ Run it as the owner of the network (mk login), or as an admin with MINEKUBE_API_
 | `--root <dir>` | The project: the directory with its vite.config.ts. Default: `.`. |
 | `--message <text>` | Describes the version, up to 100 characters. Defaults to the subject of the project's last git commit. |
 | `--tag <tag>` | Tags the version, up to 25 characters. Defaults to the project's git commit: 12 characters of its hash, and -dirty with uncommitted changes. |
-| `--api <string>` | The Minekube API's URL; or MINEKUBE_API. Defaults to the API vite.config.ts names, else the local one (mk api, in the dev slot MINEKUBE_DEV_SLOT names). |
+| `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in vite.config.ts, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 | `--strict-versions` | Refuse to deploy while a server the target picks runs another version of a bundle's platform than the bundle was built for (paper.version, minestom.version, velocity.version); without it mk only warns. Or strictVersions: true on the target. |
 | `--replace-instances` | Replace a fixed instance of vite.config.ts whose spec changed even with players on it, who are disconnected; without it that is refused (Occupied). |
 
@@ -223,7 +224,7 @@ Build the project and upload what dist/ holds as a version of the target's netwo
 | `--root <dir>` | The project: the directory with its vite.config.ts. Default: `.`. |
 | `--message <text>` | Describes the version, up to 100 characters. Defaults to the subject of the project's last git commit. |
 | `--tag <tag>` | Tags the version, up to 25 characters. Defaults to the project's git commit: 12 characters of its hash, and -dirty with uncommitted changes. |
-| `--api <string>` | The Minekube API's URL; or MINEKUBE_API. Defaults to the API vite.config.ts names, else the local one (mk api, in the dev slot MINEKUBE_DEV_SLOT names). |
+| `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in vite.config.ts, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ### `mk versions list`
 
@@ -241,7 +242,7 @@ Run it as the owner of the network (mk login), or as an admin with MINEKUBE_API_
 | --- | --- |
 | `-t, --target <target>` | The target in vite.config.ts; not needed when there is only one. |
 | `--root <dir>` | The project: the directory with its vite.config.ts. Default: `.`. |
-| `--api <string>` | The Minekube API's URL; or MINEKUBE_API. Defaults to the API vite.config.ts names, else the local one (mk api, in the dev slot MINEKUBE_DEV_SLOT names). |
+| `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in vite.config.ts, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 | `--full` | Shows each version's whole id rather than its first 12 characters, for a version that shares them with another. |
 
 ### `mk versions deploy`
@@ -260,7 +261,7 @@ Deploy a version uploaded before to a target: every server its selector picks sw
 | --- | --- |
 | `-t, --target <target>` | The target in vite.config.ts; not needed when there is only one. |
 | `--root <dir>` | The project: the directory with its vite.config.ts. Default: `.`. |
-| `--api <string>` | The Minekube API's URL; or MINEKUBE_API. Defaults to the API vite.config.ts names, else the local one (mk api, in the dev slot MINEKUBE_DEV_SLOT names). |
+| `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in vite.config.ts, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 | `--strict-versions` | Refuse to deploy while a server the target picks runs another version of a bundle's platform than the bundle was built for (paper.version, minestom.version, velocity.version); without it mk only warns. Or strictVersions: true on the target. |
 
 ## `mk deployments`
@@ -285,7 +286,7 @@ List what runs where in the targets' networks: each selector and the version it 
 | --- | --- |
 | `-t, --target <target>` | The target in vite.config.ts; not needed when there is only one. |
 | `--root <dir>` | The project: the directory with its vite.config.ts. Default: `.`. |
-| `--api <string>` | The Minekube API's URL; or MINEKUBE_API. Defaults to the API vite.config.ts names, else the local one (mk api, in the dev slot MINEKUBE_DEV_SLOT names). |
+| `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in vite.config.ts, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ## `mk rollback`
 
@@ -305,7 +306,7 @@ Rolling back twice goes forward again. After mk undeploy, which ends the target'
 | --- | --- |
 | `-t, --target <target>` | The target in vite.config.ts; not needed when there is only one. |
 | `--root <dir>` | The project: the directory with its vite.config.ts. Default: `.`. |
-| `--api <string>` | The Minekube API's URL; or MINEKUBE_API. Defaults to the API vite.config.ts names, else the local one (mk api, in the dev slot MINEKUBE_DEV_SLOT names). |
+| `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in vite.config.ts, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 | `--strict-versions` | Refuse to deploy while a server the target picks runs another version of a bundle's platform than the bundle was built for (paper.version, minestom.version, velocity.version); without it mk only warns. Or strictVersions: true on the target. |
 
 ```sh
@@ -333,7 +334,7 @@ The version stays, to deploy again, but the deployment's history goes with it: m
 | Flag | Does |
 | --- | --- |
 | `--root <dir>` | The project: the directory with its vite.config.ts. Default: `.`. |
-| `--api <string>` | The Minekube API's URL; or MINEKUBE_API. Defaults to the API vite.config.ts names, else the local one (mk api, in the dev slot MINEKUBE_DEV_SLOT names). |
+| `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in vite.config.ts, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ## `mk network`
 
@@ -357,7 +358,7 @@ Create a network your account owns (mk login first). The name must be free.
 
 | Flag | Does |
 | --- | --- |
-| `--api <string>` | The Minekube API's URL; or MINEKUBE_API. Defaults to the local one (mk api), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
+| `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in the vite.config.ts of this directory, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ### `mk network list`
 
@@ -371,7 +372,7 @@ List the networks your account owns.
 
 | Flag | Does |
 | --- | --- |
-| `--api <string>` | The Minekube API's URL; or MINEKUBE_API. Defaults to the local one (mk api), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
+| `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in the vite.config.ts of this directory, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ### `mk network invite`
 
@@ -391,7 +392,7 @@ Run it as the owner of the network, or an admin.
 | --- | --- |
 | `--hours <n>` | How long the invite works, 1 to 168 hours. Default: `1`. |
 | `--labels <string>` | Labels the registry gives each server this lets in, over its own: game=parkour,mode=solo. For the selectors of targets in vite.config.ts. |
-| `--api <string>` | The Minekube API's URL; or MINEKUBE_API. Defaults to the local one (mk api), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
+| `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in the vite.config.ts of this directory, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ## `mk instances`
 
@@ -418,7 +419,7 @@ List a network's instances: managed ones by name with their phase, servers that 
 | `--network <name>` | The network's name: players join it at &lt;network&gt;.&lt;domain&gt;, as &lt;network&gt;.g.minekube.net. Required. |
 | `-l, --selector <selector>` | A label selector, as kubectl's -l: stage=lobby,region in (eu,us). |
 | `-w, --watch` | List them again on every change of what the list shows, until Ctrl-C, as kubectl's -w. |
-| `--api <string>` | The Minekube API's URL; or MINEKUBE_API. Defaults to the local one (mk api), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
+| `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in the vite.config.ts of this directory, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ```sh
 # Every instance of the network
@@ -444,7 +445,7 @@ Show one instance: a managed one with its spec, phase, labels, host and server; 
 | --- | --- |
 | `--network <name>` | The network's name: players join it at &lt;network&gt;.&lt;domain&gt;, as &lt;network&gt;.g.minekube.net. Required. |
 | `--json` | Print the instance as the API answers it, as JSON. |
-| `--api <string>` | The Minekube API's URL; or MINEKUBE_API. Defaults to the local one (mk api), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
+| `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in the vite.config.ts of this directory, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ### `mk instances ensure`
 
@@ -475,7 +476,7 @@ Its host starts it, unless --initially Stopped, and a player's login wakes a sto
 | `--labels <string>` | Its labels, which pick the bundles it runs (a deployment's selector); minekube.com/entry=true makes it an entry of the network. None other of minekube.com/. As key=value pairs: game=bedwars,mode=solo. |
 | `--initially <Running\|Stopped>` | Running or Stopped when it is created. Default Running. |
 | `--wake <onRoute\|manual>` | onRoute: a player's login wakes it when stopped; manual: only a start does. Default onRoute. |
-| `--api <string>` | The Minekube API's URL; or MINEKUBE_API. Defaults to the local one (mk api), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
+| `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in the vite.config.ts of this directory, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ### `mk instances start`
 
@@ -494,7 +495,7 @@ Start a managed instance: its host runs it, and it is Ready once its server runs
 | `--network <name>` | The network's name: players join it at &lt;network&gt;.&lt;domain&gt;, as &lt;network&gt;.g.minekube.net. Required. |
 | `--force` | Stop or replace it even with players on; without it that is refused (Occupied). |
 | `--if-revision <n>` | Only if the instance is still at this revision (mk instances get shows it), else Conflict: compare-and-set against a change made meanwhile. |
-| `--api <string>` | The Minekube API's URL; or MINEKUBE_API. Defaults to the local one (mk api), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
+| `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in the vite.config.ts of this directory, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ### `mk instances stop`
 
@@ -513,7 +514,7 @@ Stop a managed instance; its volumes, key and membership stay, and a player's lo
 | `--network <name>` | The network's name: players join it at &lt;network&gt;.&lt;domain&gt;, as &lt;network&gt;.g.minekube.net. Required. |
 | `--force` | Stop or replace it even with players on; without it that is refused (Occupied). |
 | `--if-revision <n>` | Only if the instance is still at this revision (mk instances get shows it), else Conflict: compare-and-set against a change made meanwhile. |
-| `--api <string>` | The Minekube API's URL; or MINEKUBE_API. Defaults to the local one (mk api), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
+| `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in the vite.config.ts of this directory, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ### `mk instances replace`
 
@@ -542,7 +543,7 @@ Give a managed instance a new spec, and new labels with --labels: a new generati
 | `--labels <string>` | Its labels, which pick the bundles it runs (a deployment's selector); minekube.com/entry=true makes it an entry of the network. None other of minekube.com/. As key=value pairs: game=bedwars,mode=solo. |
 | `--force` | Stop or replace it even with players on; without it that is refused (Occupied). |
 | `--if-revision <n>` | Only if the instance is still at this revision (mk instances get shows it), else Conflict: compare-and-set against a change made meanwhile. |
-| `--api <string>` | The Minekube API's URL; or MINEKUBE_API. Defaults to the local one (mk api), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
+| `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in the vite.config.ts of this directory, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ### `mk instances delete`
 
@@ -564,7 +565,7 @@ Or take a joined instance out of the network by its key id, or by at least its f
 | --- | --- |
 | `--network <name>` | The network's name: players join it at &lt;network&gt;.&lt;domain&gt;, as &lt;network&gt;.g.minekube.net. Required. |
 | `--if-generation <n>` | Only if the managed instance is still at this generation, else Conflict. |
-| `--api <string>` | The Minekube API's URL; or MINEKUBE_API. Defaults to the local one (mk api), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
+| `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in the vite.config.ts of this directory, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ### `mk instances watch`
 
@@ -581,7 +582,7 @@ Show a managed instance, then each change of it as it happens, until it is gone 
 | Flag | Does |
 | --- | --- |
 | `--network <name>` | The network's name: players join it at &lt;network&gt;.&lt;domain&gt;, as &lt;network&gt;.g.minekube.net. Required. |
-| `--api <string>` | The Minekube API's URL; or MINEKUBE_API. Defaults to the local one (mk api), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
+| `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in the vite.config.ts of this directory, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ## `mk hosts`
 
@@ -604,7 +605,7 @@ List the hosts a network granted, whether each is connected, and their limits. A
 | Flag | Does |
 | --- | --- |
 | `--network <name>` | The network's name: players join it at &lt;network&gt;.&lt;domain&gt;, as &lt;network&gt;.g.minekube.net. Required. |
-| `--api <string>` | The Minekube API's URL; or MINEKUBE_API. Defaults to the local one (mk api), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
+| `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in the vite.config.ts of this directory, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ### `mk hosts grant`
 
@@ -627,7 +628,7 @@ Admins only for now: MINEKUBE_API_TOKEN, a token of the API's issuer. At the loc
 | `--max-memory-mib <n>` | How much memory, in MiB, the network's running instances may use together. Required. |
 | `--max-volume-mib <n>` | How much, in MiB, the network's volumes may hold together. Default 0: no volumes. Default: `0`. |
 | `--max-instances <n>` | How many managed instances the network may have, running or not. Default 500, the most any network has. |
-| `--api <string>` | The Minekube API's URL; or MINEKUBE_API. Defaults to the local one (mk api), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
+| `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in the vite.config.ts of this directory, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ### `mk hosts revoke`
 
@@ -644,7 +645,7 @@ Take a network's grant from a host. Admins only for now.
 | Flag | Does |
 | --- | --- |
 | `--network <name>` | The network's name: players join it at &lt;network&gt;.&lt;domain&gt;, as &lt;network&gt;.g.minekube.net. Required. |
-| `--api <string>` | The Minekube API's URL; or MINEKUBE_API. Defaults to the local one (mk api), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
+| `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in the vite.config.ts of this directory, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ## `mk trust`
 
@@ -674,7 +675,7 @@ Let servers join a network with a token their environment gives them (a cluster'
 | `--jwks <file>` | The issuer's public key set as a file, for an issuer the API cannot reach. Otherwise it reads it through the issuer's OpenID discovery. |
 | `--labels <string>` | Labels the registry gives each server this lets in, over its own: game=parkour,mode=solo. For the selectors of targets in vite.config.ts. |
 | `--network-issuer` | The issuer is another Minekube network, https://&lt;api&gt;/n/&lt;network&gt;: its token lets in only the server whose key signed it, and the keys come from that API, so leave out --jwks. |
-| `--api <string>` | The Minekube API's URL; or MINEKUBE_API. Defaults to the local one (mk api), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
+| `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in the vite.config.ts of this directory, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ### `mk trust list`
 
@@ -689,7 +690,7 @@ List the token issuers a network trusts, with the subjects and labels of each ru
 | Flag | Does |
 | --- | --- |
 | `--network <name>` | The network's name: players join it at &lt;network&gt;.&lt;domain&gt;, as &lt;network&gt;.g.minekube.net. Required. |
-| `--api <string>` | The Minekube API's URL; or MINEKUBE_API. Defaults to the local one (mk api), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
+| `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in the vite.config.ts of this directory, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ### `mk trust remove`
 
@@ -706,7 +707,7 @@ Stop trusting a token issuer for a subject. The servers the rule let in leave th
 | `--network <name>` | The network's name: players join it at &lt;network&gt;.&lt;domain&gt;, as &lt;network&gt;.g.minekube.net. Required. |
 | `--issuer <string>` | The token issuer, exactly as its tokens' iss claim says. Required. |
 | `--subject <string>` | The subject the rule covers (sub claim). Required. |
-| `--api <string>` | The Minekube API's URL; or MINEKUBE_API. Defaults to the local one (mk api), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
+| `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in the vite.config.ts of this directory, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ## `mk claim`
 
@@ -725,7 +726,7 @@ Run it as the owner of the network (mk login), or as an admin with MINEKUBE_API_
 | Flag | Does |
 | --- | --- |
 | `--network <name>` | The network's name: players join it at &lt;network&gt;.&lt;domain&gt;, as &lt;network&gt;.g.minekube.net. Required. |
-| `--api <string>` | The Minekube API's URL; or MINEKUBE_API. Defaults to the local one (mk api), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
+| `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in the vite.config.ts of this directory, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ```sh
 # Add the server that logged this code
@@ -744,7 +745,7 @@ Log in with your Minecraft account: join the Minekube hub in Minecraft, click [L
 | --- | --- |
 | `--code <string>` | The login code the hub gave you. Without it, mk asks for it. |
 | `--device <string>` | A name for this session, e.g. the machine. Default: `mk`. |
-| `--api <string>` | The Minekube API's URL; or MINEKUBE_API. Defaults to the local one (mk api), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
+| `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in the vite.config.ts of this directory, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ```sh
 # Ask for the code the hub shows
@@ -764,7 +765,7 @@ End this machine's session at the API and forget it here.
 
 | Flag | Does |
 | --- | --- |
-| `--api <string>` | The Minekube API's URL; or MINEKUBE_API. Defaults to the local one (mk api), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
+| `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in the vite.config.ts of this directory, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ## `mk whoami`
 
@@ -776,7 +777,7 @@ Show the Minecraft account mk is logged in as at the API.
 
 | Flag | Does |
 | --- | --- |
-| `--api <string>` | The Minekube API's URL; or MINEKUBE_API. Defaults to the local one (mk api), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
+| `--api <api>` | The Minekube API: local, a name this build knows such as staging, or a URL. Defaults to api in the vite.config.ts of this directory, else the API this build was made for (the local one in a checkout). Env: `MINEKUBE_API`. |
 
 ## `mk server`
 
@@ -850,7 +851,7 @@ With --host it is also the process host, which runs a network's managed instance
 | `--java <string>` | Java executable for the clients (Java 25 for Minecraft 26) and the instances. Defaults to the pinned GraalVM, as for `mk server`. |
 | `--host` | Also run managed instances as processes on this machine (the process host), for the networks --network names that granted the host (mk hosts grant): each in instances/&lt;network&gt;/&lt;name&gt; of the Minekube home, its volumes as directories in volumes/&lt;network&gt;/&lt;volume&gt;. |
 | `--network <string>` | With --host: a network whose managed instances it runs; repeat it for more. Repeatable. |
-| `--api <string>` | With --host: the Minekube API's URL; or MINEKUBE_API. Defaults to the local one (mk api), http://localhost:4776 or as MINEKUBE_DEV_SLOT moves it. |
+| `--api <api>` | With --host: the Minekube API whose networks it runs: local, a name this build knows, or a URL. Defaults to the local one (mk api). Env: `MINEKUBE_API`. |
 | `--host-token-file <string>` | With --host: a file with the host's token, read again for each request, such as a projected service-account token: an operator with the role host covers it, and its subject is the host's id. Not needed for an API on this machine, whose token mk makes and renews. |
 | `--relay <string>` | With --host: an iroh relay the instances' connectors pick their home relay from; repeat it for more. Defaults to the local relay's (mk relay) for an API on this machine; required for any other. Repeatable. |
 | `--offline-mode` | With --host: players join the instances without a Minecraft account, as the clients of mk client do. Only for a relay nobody else reaches. |
@@ -881,7 +882,7 @@ Run a Minekube relay locally: Java players connect to it, and it passes them ove
 | Flag | Does |
 | --- | --- |
 | `--listen <host:port>` | Where Java players connect. Default: `127.0.0.1:25565, moved by MINEKUBE_DEV_SLOT`. |
-| `--api <string>` | The Minekube API's URL; or MINEKUBE_API. Start the local one with `mk api`. |
+| `--api <api>` | The Minekube API whose networks it serves: local, a name this build knows, or a URL. Defaults to the local one (mk api). Env: `MINEKUBE_API`. |
 | `--default-network <string>` | Development: players who type a host that names no network (localhost, an IP) join this network. |
 
 ## `mk share`

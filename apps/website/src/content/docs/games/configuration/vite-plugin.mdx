@@ -44,7 +44,7 @@ export default defineConfig({
 | `targets.<name>.network` | Yes | The network's name, as `mk network create` made it. |
 | `targets.<name>.selector` | Yes | The servers the target runs on: `"*"` for every server of the network, or a [label selector](/networks/labels#selectors) such as `channel=canary`. |
 | `targets.<name>.strictVersions` | No | `true` refuses to deploy while a server the target picks runs another platform version than the bundles are built for, as `--strict-versions` does. Without it, `mk deploy` lists those servers and deploys. |
-| `api` | No | The Minekube API `mk deploy` and `dev.join` talk to. By default the one on your machine (`mk api`, `http://localhost:4776`). `MINEKUBE_API` and `--api` go before it. |
+| `api` | No | The Minekube API `mk deploy` and `dev.join` talk to: its URL, or `local` for the one on your machine (`mk api`, `http://localhost:4776`). By default the one `mk` was built for, Minekube's. `MINEKUBE_API` and `--api` go before it. |
 | `dev.join` | No | A network the dev server joins when `mk server` starts in the project folder, as `mk server --join` does: players reach your local game through the network, and every save swaps it live. Without it the dev server stays on your machine. |
 | `dev.slot` | No | The [dev slot](/games/local-development/dev-server#ports-and-dev-slots) `mk server` and `mk dev` use in the project folder, as `--slot` does: every dev port moves by 100 per slot. `MINEKUBE_DEV_SLOT` goes before it. 0 by default. |
 | `dev.port` | No | The port players join the dev server at when `mk server` starts in the project folder, as `--port` does. The slot's port (25569 in slot 0) by default. |

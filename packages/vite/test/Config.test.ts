@@ -121,7 +121,7 @@ describe("the configuration", () => {
       const said107 = yield* problems({ bundles: { arena }, paper, api: "api.example.com", network: { routes: { "Arena!": "*" } } });
       expect(said107).toBe(
         Array.join([
-          "minekube() in vite.config.ts: api: \"api.example.com\" is no API URL; write it as https://api.example.com",
+          "minekube() in vite.config.ts: api: \"api.example.com\" is no API URL; write it as https://api.example.com, or local for mk api",
           "network.routes: Arena! is no hostname label: lowercase letters, digits and -, or \"\" for the network's own address",
         ], "\n"),
       );
