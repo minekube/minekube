@@ -127,7 +127,7 @@ export const Hub = Effect.fn(function* (options: {
     // An identity only: the network trusts its tokens, the cluster grants it nothing.
     manifest: { apiVersion: "v1", kind: "ServiceAccount", metadata: { name: "hub", namespace, labels }, automountServiceAccountToken: false },
   });
-  yield* Trust({
+  const trust = yield* Trust({
     api: options.deployed,
     namespace,
     network: options.network,
@@ -140,7 +140,7 @@ export const Hub = Effect.fn(function* (options: {
   });
 
   // The world, the instance key (the server's identity in the network) and Paper's own state.
-  yield* Kubernetes.Manifest("HubData", {
+  const data = yield* Kubernetes.Manifest("HubData", {
     cluster,
     manifest: {
       apiVersion: "v1",
@@ -179,7 +179,7 @@ export const Hub = Effect.fn(function* (options: {
     ], "\n"),
     "connector.json": `${connectorJson}\n`,
   };
-  yield* Kubernetes.Manifest("HubConfig", {
+  const configMap = yield* Kubernetes.Manifest("HubConfig", {
     cluster,
     manifest: { apiVersion: "v1", kind: "ConfigMap", metadata: { name: "hub-config", namespace, labels }, data: config },
   });
@@ -194,7 +194,11 @@ export const Hub = Effect.fn(function* (options: {
     manifest: {
       apiVersion: "apps/v1",
       kind: "Deployment",
-      metadata: { name: "hub", namespace, labels },
+      // Started only once the network trusts the server's account, its volume and its config exist: a server that
+      // joins before the trust rule is refused, and falls back to a claim code. Alchemy orders the Deployment after
+      // what it references, so it names each of them by its output; the trust rule by an annotation of the
+      // Deployment, which no pod sees.
+      metadata: { name: "hub", namespace, labels, annotations: { "minekube.com/trusted-subject": trust.subject } },
       spec: {
         replicas: 1,
         // One server owns the world and the instance key.
@@ -203,7 +207,7 @@ export const Hub = Effect.fn(function* (options: {
         template: {
           metadata: { labels, annotations: { "minekube.com/config": revision } },
           spec: {
-            serviceAccountName: "hub",
+            serviceAccountName: account.name,
             automountServiceAccountToken: false,
             // Time to save the world.
             terminationGracePeriodSeconds: 60,
@@ -242,9 +246,9 @@ export const Hub = Effect.fn(function* (options: {
               },
             ],
             volumes: [
-              { name: "data", persistentVolumeClaim: { claimName: "hub-data" } },
+              { name: "data", persistentVolumeClaim: { claimName: data.name } },
               { name: "tmp", emptyDir: {} },
-              { name: "config", configMap: { name: "hub-config" } },
+              { name: "config", configMap: { name: configMap.name } },
               // The token the network trusts: for the Minekube API's URL only, an hour long, renewed by the kubelet.
               {
                 name: "api-token",
