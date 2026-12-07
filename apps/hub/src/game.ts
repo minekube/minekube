@@ -224,26 +224,31 @@ const commands = (world: Instance) =>
     })),
     IssueLoginCode.toLayer(Effect.gen(function* () {
       const { process } = yield* MinestomServer;
+      const login = loginServer();
+      // One client for the revision: building it is most of a first code's wait. Its token is read at each request,
+      // as the file is renewed.
+      const api = login === undefined ? undefined : yield* HttpApiClient.make(MinekubeApi, {
+        baseUrl: login.api,
+        transformClient: HttpClient.mapRequestEffect((request) =>
+          Jvm.attempt(Files, (files) => files.readString(Path.of(login.token))).pipe(
+            Effect.map((file) => HttpClientRequest.bearerToken(request, String.trim(file))),
+            // Without the token the API refuses, and the player hears that there is no code.
+            Effect.orElseSucceed(() => request),
+          )
+        ),
+      }).pipe(Effect.provide(FetchHttpClient.layer));
       return ({ player }) => {
-        const login = loginServer();
-        if (login === undefined) return Effect.succeed(HubMessage.LoginFailed({ player, reason: "this server gives no login codes" }));
+        if (api === undefined) return Effect.succeed(HubMessage.LoginFailed({ player, reason: "this server gives no login codes" }));
         // The name Mojang gave the player when they joined, which the code is for.
         const name = process.connection().getOnlinePlayerByUuid(toJava("java.util.UUID", player))?.getUsername();
         if (name === undefined) return Effect.succeed(HubMessage.LoginFailed({ player, reason: "you left before the code came" }));
         return Effect.gen(function* () {
-          const file = yield* Jvm.attempt(Files, (files) => files.readString(Path.of(login.token)));
-          const token = String.trim(file);
-          const api = yield* HttpApiClient.make(MinekubeApi, {
-            baseUrl: login.api,
-            transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(token)),
-          });
           const issued = yield* api.login.login({ payload: { id: player, name } });
           return HubMessage.LoginIssued({ player, code: issued.code, expiresAt: issued.expiresAt });
         }).pipe(
           Effect.timeout("10 seconds"),
           Effect.catch((error) =>
             Effect.as(Effect.logWarning(`No login code for ${name}`, error), HubMessage.LoginFailed({ player, reason: "the Minekube API did not answer; try again" }))),
-          Effect.provide(FetchHttpClient.layer),
         );
       };
     })),
