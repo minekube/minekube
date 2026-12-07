@@ -37,7 +37,7 @@ const chunks = Array.flatMap(Array.range(-4, 3), (x) => Array.map(Array.range(-5
 
 const fresh = (instances: net.minestom.server.instance.InstanceManager) => {
   const instance = instances.createInstanceContainer();
-  instance.setChunkSupplier((at: Instance, x: number, z: number) => new LightingChunk(at, x, z));
+  instance.setChunkSupplier(WorldSurface.lightingChunks);
   instance.enableAutoChunkLoad(false);
   return instance;
 };

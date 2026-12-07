@@ -2,6 +2,7 @@ import { Minestom, MinestomServer } from "@minekube/minestom";
 import { Array, Cause, Effect, Schema, Stream, String } from "effect";
 import { Subscription, UiSchema } from "effect/ui";
 import type * as Host from "../../../src/world/Host.ts";
+import { now } from "../../../src/world/jdk.ts";
 import * as WorldSurface from "../../../src/world/minestom.ts";
 
 // Cases of the world surface that need a real Minestom, for world.e2e.ts: each runs on an instance of its own, drives
@@ -9,7 +10,6 @@ import * as WorldSurface from "../../../src/world/minestom.ts";
 // `Checked` with what it saw. The test reads the reports from the game's recording.
 
 const Block = Java.type("net.minestom.server.instance.block.Block");
-const LightingChunk = Java.type("net.minestom.server.instance.LightingChunk");
 
 type Instance = net.minestom.server.instance.Instance;
 
@@ -23,7 +23,7 @@ const scratch = (generator?: (unit: net.minestom.server.instance.generator.Gener
   Effect.gen(function* () {
     const { process } = yield* MinestomServer;
     const instance: Instance = process.instance().createInstanceContainer();
-    instance.setChunkSupplier((at: Instance, x: number, z: number) => new LightingChunk(at, x, z));
+    instance.setChunkSupplier(WorldSurface.lightingChunks);
     instance.enableAutoChunkLoad(false);
     if (generator !== undefined) instance.setGenerator(generator);
     yield* Effect.addFinalizer(() => Effect.sync(() => process.instance().unregisterInstance(instance)));
@@ -111,6 +111,33 @@ const cases: ReadonlyArray<Effect.Effect<Message, never, MinestomServer>> = [
     yield* ticks;
     const saw = seen(instance, 321, 64, 321);
     return { ok: changed && saw === "minecraft:gold_block", saw };
+  }))),
+
+  // Minestom makes chunks while the bundle thread works without a break, as a large view's first render does on a
+  // slow server: making one never waits for it.
+  check("chunk made while the bundle thread is busy", Effect.scoped(Effect.gen(function* () {
+    const instance = yield* scratch();
+    const loading = instance.loadChunk(30, 30);
+    const until = now() + 1500;
+    let spins = 0;
+    while (now() < until && instance.getChunk(30, 30) === null) spins++;
+    const made = instance.getChunk(30, 30) !== null;
+    yield* Minestom.future(loading);
+    return { ok: made, saw: `made while busy: ${made} (${spins} spins)` };
+  }))),
+
+  // A chunk made without the surface's generator, as when the runtime skipped its call, gets the view's blocks once it
+  // is loaded.
+  check("chunk made without the surface's generator", Effect.scoped(Effect.gen(function* () {
+    const instance = yield* scratch();
+    const world = yield* WorldSurface.surface(instance, { load: false });
+    box(world, [480, 64, 480], [483, 64, 483], "minecraft:gold_block");
+    commit(world);
+    instance.setGenerator(null);
+    yield* Minestom.future(instance.loadChunk(30, 30));
+    yield* ticks;
+    const saw = seen(instance, 481, 64, 481);
+    return { ok: saw === "minecraft:gold_block", saw };
   }))),
 
   // A shape reaching past the dimension's height is cut there, and the rest of the commit is written.

@@ -48,8 +48,13 @@ What the renderer does per commit (`minestom.ts`, `writeChunk` and `sendChunk`),
   palette by palette (`GeneratorImpl$SectionModifierImpl.genSection().blocks()`), drawn over what the instance's own
   generator makes, which it runs first and reads back as the base a removed shape restores. The surface remembers which
   composed section it generated each section from; a chunk generated before a commit and loaded after it gets the
-  difference on `InstanceChunkLoadEvent`. It loads the chunks the world reaches plus a ring of one around them (a client
-  draws a chunk only when its eight neighbors are loaded).
+  difference on `InstanceChunkLoadEvent`, and a chunk made without the surface's generator (the runtime skips a call
+  the bundle thread never started within a second of doing nothing) gets all of its sections there. It loads the
+  chunks the world reaches plus a ring of one around them (a client draws a chunk only when its eight neighbors are
+  loaded), asking again for one that fails, unless the game loads its own (`load: false`, as the hub does).
+- Making a chunk never waits for the bundle thread: `lightingChunks` is `LightingChunk`'s Java constructor as the
+  instance's `ChunkSupplier`. A JS function there is called on the bundle thread, which a large first render keeps busy
+  for seconds on a small server; the runtime fails such a call after a second, and Minestom leaves the chunk unloaded.
 - Commits run on the Minekube runtime's thread, not Minestom's tick thread, and one commit is applied atomically per
   chunk (no tear inside a chunk; chunks of one commit may show a tick apart).
 - Its listeners are on the instance's event node, never the server's: a world in one instance holds up no other.

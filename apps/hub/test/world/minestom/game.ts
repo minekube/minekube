@@ -7,7 +7,6 @@ import * as World from "../../../src/world/World.ts";
 // The game of world.e2e.ts: a world view on Minestom. A stone floor, a gold block to click, and a lamp wall above it
 // that turns from white to lime with each click. Players arrive on the floor facing the gold block.
 
-const LightingChunk = Java.type("net.minestom.server.instance.LightingChunk");
 const Pos = Java.type("net.minestom.server.coordinate.Pos");
 
 type Instance = net.minestom.server.instance.Instance;
@@ -29,7 +28,7 @@ const Game = WorldSurface.component({ name: "WorldE2E", model: Schema.Struct({ l
 export default Minestom.make(Effect.gen(function* () {
   const { process } = yield* MinestomServer;
   const instance: Instance = process.instance().createInstanceContainer();
-  instance.setChunkSupplier((at: Instance, x: number, z: number) => new LightingChunk(at, x, z));
+  instance.setChunkSupplier(WorldSurface.lightingChunks);
   instance.enableAutoChunkLoad(false);
   yield* Effect.addFinalizer(() => Effect.sync(() => process.instance().unregisterInstance(instance)));
   yield* Minestom.on("net.minestom.server.event.player.AsyncPlayerConfigurationEvent", (event) =>

@@ -11,7 +11,6 @@ import * as WorldSurface from "../../../src/world/minestom.ts";
 // station around the hall keeps its board and time, as the hub does: the board turns to the time each minute.
 
 const GameMode = Java.type("net.minestom.server.entity.GameMode");
-const LightingChunk = Java.type("net.minestom.server.instance.LightingChunk");
 const Pos = Java.type("net.minestom.server.coordinate.Pos");
 
 type Instance = net.minestom.server.instance.Instance;
@@ -41,7 +40,7 @@ const Station = WorldSurface.component({
 export default Minestom.make(Effect.gen(function* () {
   const { process } = yield* MinestomServer;
   const instance: Instance = process.instance().createInstanceContainer();
-  instance.setChunkSupplier((at: Instance, x: number, z: number) => new LightingChunk(at, x, z));
+  instance.setChunkSupplier(WorldSurface.lightingChunks);
   instance.enableAutoChunkLoad(false);
   instance.viewDistance(Math.max(16, viewDistance));
   yield* Effect.addFinalizer(() => Effect.sync(() => process.instance().unregisterInstance(instance)));

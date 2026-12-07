@@ -1,10 +1,10 @@
 import { fromJava, Minestom, MinestomServer } from "@minekube/minestom";
 import { Mount } from "@minekube/runtime";
-import { Array, Effect, Queue, Result, type Scope } from "effect";
+import { Array, Effect, Queue, Result, Schedule, type Scope } from "effect";
 import { Component, type Renderer, type View } from "effect/ui";
 import * as Block from "./Block.ts";
 import * as Host from "./Host.ts";
-import { now } from "./jdk.ts";
+import { constructorAs, int, now } from "./jdk.ts";
 import * as Scene from "../scene/minestom.ts";
 import * as Place from "./Place.ts";
 import * as Raster from "./Raster.ts";
@@ -18,6 +18,8 @@ import * as World from "./World.ts";
 // as the view's messages.
 
 const BlockClass = Java.type("net.minestom.server.instance.block.Block");
+const ChunkSupplier = Java.type("net.minestom.server.utils.chunk.ChunkSupplier");
+const InstanceClass = Java.type("net.minestom.server.instance.Instance");
 const LightingChunk = Java.type("net.minestom.server.instance.LightingChunk");
 const MultiBlockChangePacket = Java.type("net.minestom.server.network.packet.server.play.MultiBlockChangePacket");
 const PlayerHand = Java.type("net.minestom.server.entity.PlayerHand");
@@ -199,6 +201,26 @@ const sendChunk = (chunk: Chunk, sections: ReadonlyArray<Host.SectionChange>, ta
   }
 };
 
+/**
+ * Chunks lit as the client lights them, `LightingChunk`, for `Instance.setChunkSupplier`: made by its Java constructor
+ * on the thread that loads the chunk. A JS function there would hold every chunk's creation until the bundle thread is
+ * free, and fail it after a second (the runtime's `Host.call`), leaving the chunk unloaded: while a large view renders,
+ * or a slow server compiles the bundle.
+ */
+export const lightingChunks: net.minestom.server.utils.chunk.ChunkSupplier = constructorAs(ChunkSupplier.class, LightingChunk.class, InstanceClass.class, int, int);
+
+/**
+ * Loads `chunks` of `instance`, all at once, each asked for again while it fails, five times over three seconds; the
+ * chunks that never loaded.
+ */
+export const loadChunks = (instance: Instance, chunks: ReadonlyArray<readonly [number, number]>): Effect.Effect<ReadonlyArray<readonly [number, number]>> =>
+  Effect.forEach(chunks, ([x, z]) =>
+    Effect.suspend(() => Minestom.future(instance.loadChunk(x, z))).pipe(
+      Effect.retry({ schedule: Schedule.exponential("100 millis"), times: 5 }),
+      Effect.as(Array.empty<readonly [number, number]>()),
+      Effect.orElseSucceed(() => [[x, z] as const]),
+    ), { concurrency: "unbounded" }).pipe(Effect.map(Array.flatten));
+
 const faces: Readonly<Record<string, World.Face>> = { BOTTOM: "down", TOP: "up", NORTH: "north", SOUTH: "south", WEST: "west", EAST: "east" };
 
 /**
@@ -315,8 +337,12 @@ export const surface = (instance: Instance, options?: Options): Effect.Effect<Wo
       }),
       (previous) => Effect.sync(() => instance.setGenerator(previous)),
     );
+    // A chunk that never loads is reported, and asked for again by the next commit that changes blocks near it.
     const loadAll = (chunks: ReadonlyArray<readonly [number, number]>) =>
-      Effect.forEach(chunks, ([x, z]) => Effect.ignore(Minestom.future(instance.loadChunk(x, z))), { concurrency: "unbounded", discard: true });
+      Effect.flatMap(loadChunks(instance, chunks), (failed) => {
+        for (const [x, z] of failed) requested.delete(`${x},${z}`);
+        return failed.length === 0 ? Effect.void : Effect.logWarning(`Loading chunks ${Array.join(Array.map(failed, ([x, z]) => `${x}, ${z}`), "; ")} failed`);
+      });
     yield* Effect.forkScoped(Effect.forever(Effect.flatMap(Queue.take(wanted), loadAll)));
     yield* Effect.forkScoped(Effect.forever(Effect.flatMap(Queue.take(failures), Effect.logWarning)));
 
@@ -336,13 +362,13 @@ export const surface = (instance: Instance, options?: Options): Effect.Effect<Wo
         (listener) => Effect.sync(() => node.removeListener(listener)),
       );
 
-    // A chunk made from a section a commit has changed since gets the change once it is loaded, as loaded chunks do.
+    // A chunk gets what the view has in it once it is loaded, as loaded chunks do: what a commit changed since its
+    // sections were generated, or all of it where the generator did not run, as when the runtime skipped the call.
     yield* listen(InstanceChunkLoadEvent.class, (e) => {
       const chunk = e.getChunk();
       const stale: Array<Host.SectionChange> = [];
       for (let sy = Math.max(chunk.getMinSection(), -32); sy < Math.min(chunk.getMaxSection(), 32); sy++) {
         const key = Raster.sectionKey(chunk.getChunkX(), sy, chunk.getChunkZ());
-        if (!generated.has(key)) continue;
         const drawn = generated.get(key);
         generated.delete(key);
         const change = Host.difference(key, drawn, world.section(key));

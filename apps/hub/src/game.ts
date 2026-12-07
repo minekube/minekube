@@ -27,7 +27,6 @@ import { chunks, fallen, site, spawn, time } from "./World.ts";
 const Component = Java.type("net.kyori.adventure.text.Component");
 const ItemStack = Java.type("net.minestom.server.item.ItemStack");
 const GameMode = Java.type("net.minestom.server.entity.GameMode");
-const LightingChunk = Java.type("net.minestom.server.instance.LightingChunk");
 const Material = Java.type("net.minestom.server.item.Material");
 const NamedTextColor = Java.type("net.kyori.adventure.text.format.NamedTextColor");
 const Player = Java.type("net.minestom.server.entity.Player");
@@ -80,11 +79,12 @@ const hubWorld = Effect.gen(function* () {
     created.enableAutoChunkLoad(false);
     return created;
   });
-  // Light as the client computes it, so the vault's ribs cast shade.
-  world.setChunkSupplier((instance: Instance, x: number, z: number) => new LightingChunk(instance, x, z));
+  // Light as the client computes it, so the vault's ribs cast shade; made without the bundle's thread.
+  world.setChunkSupplier(WorldSurface.lightingChunks);
   // From the arrival the whole nave, to the board on the end wall.
   world.viewDistance(Math.max(world.viewDistance(), viewDistance));
-  yield* Effect.forEach(chunks, ([x, z]) => Minestom.future(world.loadChunk(x, z)), { concurrency: "unbounded", discard: true });
+  const failed = yield* WorldSurface.loadChunks(world, chunks);
+  if (failed.length > 0) return yield* Effect.die(`The hub's world could not load chunks ${Array.join(Array.map(failed, ([x, z]) => `${x}, ${z}`), "; ")}`);
   return world;
 });
 
@@ -271,5 +271,6 @@ export default Minestom.make(Effect.gen(function* () {
       Effect.repeat(Schedule.spaced("250 millis")),
     ),
   );
-  return yield* WorldSurface.mount(world, HubGame(loginServer() !== undefined), {}).pipe(Effect.provide(commands(world)));
+  // The site's chunks are loaded already, and every block of the hub is in them (World.ts): the surface loads none.
+  return yield* WorldSurface.mount(world, HubGame(loginServer() !== undefined), {}, { load: false }).pipe(Effect.provide(commands(world)));
 }));

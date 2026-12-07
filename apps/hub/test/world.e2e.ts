@@ -104,9 +104,17 @@ const installed = (server: string, id: string, bundle: string, path: Path.Path, 
     };
   });
 
-const checks = ["block entity", "chunk loaded after a live change", "chunk generated during a live change", "beyond the height", "the instance's own generator"];
+const checks = [
+  "block entity",
+  "chunk loaded after a live change",
+  "chunk generated during a live change",
+  "chunk made while the bundle thread is busy",
+  "chunk made without the surface's generator",
+  "beyond the height",
+  "the instance's own generator",
+];
 
-test("the world surface on Minestom: block entities, chunks loaded late, the dimension's height, another generator", () =>
+test("the world surface on Minestom: block entities, chunks loaded late or made while the bundle is busy, the dimension's height, another generator", () =>
   Effect.runPromise(Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
