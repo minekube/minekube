@@ -6,6 +6,10 @@ import { developmentEnvironment, offlineUuid, productionEnvironment } from "./de
 
 const alex = { id: "36532b5e-c442-4dbb-a24c-c7e55d0f979a", name: "Alex" };
 const api = "http://localhost:4776";
+/** A server in offline mode that listens on this machine only, as `mk server`'s private dev server. */
+const local = { onlineMode: false, host: "127.0.0.1" };
+/** A server in online mode, as a public dev server. */
+const published = { onlineMode: true, host: "127.0.0.1" };
 
 /** `effect` with a Minekube home of its own, and `environment` as mk's own. */
 const withHome = <A, E>(environment: Record<string, string>, effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>) =>
@@ -24,7 +28,7 @@ describe("a development instance's environment", () => {
   });
 
   test("without a session it is a development instance that makes nobody an operator", () =>
-    withHome({}, Effect.map(developmentEnvironment(api, false), (environment) => {
+    withHome({}, Effect.map(developmentEnvironment(api, local), (environment) => {
       expect(environment).toEqual({ MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: "" });
     })));
 
@@ -33,13 +37,26 @@ describe("a development instance's environment", () => {
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
         yield* save(api, { account: alex, access: "mka", accessExpiresAt: now + 60_000, refresh: "mkr", expiresAt: now + 86400_000 });
-        const online = yield* developmentEnvironment(api, true);
-        const offline = yield* developmentEnvironment(api, false);
+        const online = yield* developmentEnvironment(api, published);
+        const offline = yield* developmentEnvironment(api, local);
         // Another API's session is not this one's.
-        const elsewhere = yield* developmentEnvironment("http://localhost:4876", true);
+        const elsewhere = yield* developmentEnvironment("http://localhost:4876", published);
         expect(online).toEqual({ MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: alex.id });
         expect(offline).toEqual({ MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: offlineUuid("Alex") });
         expect(elsewhere).toEqual({ MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: "" });
+      })));
+
+  test("an offline-mode server others reach makes nobody an operator: anyone could take the name", () =>
+    withHome({},
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        yield* save(api, { account: alex, access: "mka", accessExpiresAt: now + 60_000, refresh: "mkr", expiresAt: now + 86400_000 });
+        const everywhere = yield* developmentEnvironment(api, { onlineMode: false, host: "" });
+        const lan = yield* developmentEnvironment(api, { onlineMode: false, host: "192.168.1.20" });
+        const loopback = yield* developmentEnvironment(api, { onlineMode: false, host: "localhost" });
+        expect(everywhere).toEqual({ MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: "" });
+        expect(lan).toEqual({ MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: "" });
+        expect(loopback).toEqual({ MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: offlineUuid("Alex") });
       })));
 
   test("an ended session makes nobody an operator", () =>
@@ -47,7 +64,7 @@ describe("a development instance's environment", () => {
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
         yield* save(api, { account: alex, access: "mka", accessExpiresAt: now - 60_000, refresh: "mkr", expiresAt: now - 1 });
-        const environment = yield* developmentEnvironment(api, true);
+        const environment = yield* developmentEnvironment(api, published);
         expect(environment).toEqual({ MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: "" });
       })));
 
@@ -56,7 +73,7 @@ describe("a development instance's environment", () => {
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
         yield* save(api, { account: alex, access: "mka", accessExpiresAt: now + 60_000, refresh: "mkr", expiresAt: now + 86400_000 });
-        const environment = yield* developmentEnvironment(api, true);
+        const environment = yield* developmentEnvironment(api, published);
         expect(environment).toEqual(productionEnvironment);
       })));
 });

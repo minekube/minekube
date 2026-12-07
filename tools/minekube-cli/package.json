@@ -26,6 +26,8 @@
     "./daemon": "./daemon.ts",
     "./deploy": "./deploy.ts",
     "./dev": "./dev.ts",
+    "./development": "./development.ts",
+    "./installation": "./installation.ts",
     "./project": "./project.ts",
     "./properties": "./properties.ts",
     "./rcon": "./rcon.ts",

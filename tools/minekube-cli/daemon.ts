@@ -7,6 +7,7 @@ import { HttpApiBuilder, HttpApiScalar } from "effect/http-api";
 import { MessageLog } from "effect/ui";
 import { Api, type Client, ClientEvent, ClientExists, ClientNotFound, type CreateClient } from "./api.ts";
 import { clientDirectory, launchClient, type LaunchOptions } from "./client.ts";
+import { productionEnvironment } from "./development.ts";
 import * as Host from "./host.ts";
 import { slotDefault } from "./installation.ts";
 import { localApiFlag } from "./apis.ts";
@@ -244,7 +245,8 @@ export const daemonCommand = Command.make("daemon", {
     if (host) {
       if (network.length === 0) return yield* Console.error("--host runs the managed instances of the networks --network names: name at least one");
       // What it needs missing fails the command; a host that stops later says why.
-      const processHost = yield* Host.serve({ api, networks: network, tokenFile: hostTokenFile, relays: relay, offlineMode, eula, java });
+      // Servers as production runs them, whatever mk's own environment says: a host may run anyone's.
+      const processHost = yield* Host.serve({ api, networks: network, tokenFile: hostTokenFile, relays: relay, offlineMode, eula, java, environment: productionEnvironment });
       yield* Effect.forkScoped(processHost.run.pipe(Effect.catch((error) => Console.error(`The process host stopped: ${error.message}`))));
     }
     yield* Console.log(`Minekube daemon on http://127.0.0.1:${port}: API reference at /docs, OpenAPI at /openapi.json`);

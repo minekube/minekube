@@ -32,8 +32,8 @@ import { keyIdOf, localApi, managerClient, refused } from "./minekube-api.ts";
 import * as Operator from "./operator.ts";
 import { download, jarName, resolve } from "./platforms.ts";
 import { irohRelayOf, slotRelay } from "./relay.ts";
-import { nativeAccess, prepareMinestom, runtimeData, setLine } from "./server.ts";
-import { developmentEnvironment, productionEnvironment } from "./development.ts";
+import { localServer, nativeAccess, prepareMinestom, runtimeData, setLine } from "./server.ts";
+import { developmentEnvironment } from "./development.ts";
 import { paperJars } from "./types.ts";
 
 /** What the process host needs to know besides what each instance's spec says. */
@@ -276,7 +276,7 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
       // off, and a game that wants one turns it on.
       const current = (yield* fs.exists(file)) ? yield* fs.readFileString(file) : "white-list=false\n";
       const settings = [
-        ["server-ip", "127.0.0.1"],
+        ["server-ip", localServer],
         ["server-port", `${port}`],
         ["online-mode", options.offlineMode ? "false" : "true"],
         ["enable-rcon", "false"],
@@ -542,8 +542,11 @@ export interface ServeOptions {
   readonly java: Option.Option<string>;
   /** Versions it serves besides those PaperMC lists and this CLI pins, such as the project's. */
   readonly versions?: { readonly paper?: ReadonlyArray<string>; readonly minestom?: ReadonlyArray<string> };
-  /** Its servers' environment ([ProcessHostOptions.environment]); production's unless given. */
-  readonly environment?: Readonly<Record<string, string>>;
+  /**
+   * Its servers' environment ([ProcessHostOptions.environment]), named by every caller: `productionEnvironment` for
+   * `mk daemon --host`, `developmentEnvironment` for `mk dev`'s local network.
+   */
+  readonly environment: Readonly<Record<string, string>>;
 }
 
 class NoRelay extends Schema.TaggedError<NoRelay, { readonly brand: unique symbol }>()("NoRelay", { api: Schema.String }) {
@@ -591,7 +594,7 @@ export const serve = Effect.fn("serve")(function* (options: ServeOptions) {
     offlineMode: options.offlineMode,
     eula: options.eula,
     versions,
-    environment: options.environment ?? productionEnvironment,
+    environment: options.environment,
   });
   const fs = yield* FileSystem.FileSystem;
   yield* Console.log(`Running the managed instances of ${Array.join(options.networks, ", ")} at ${options.api} as processes, in ${directories.instances}`);
@@ -634,7 +637,7 @@ export const devHost = Effect.fn("devHost")(function* (options: {
     yield* Console.log(`A host runs ${devNetworkName}'s instances already (mk daemon --host); mk dev leaves them to it`);
   } else {
     // Development instances, as the dev server is: every player sees the runtime's notices, the developer is an operator.
-    const environment = yield* developmentEnvironment(options.account, false);
+    const environment = yield* developmentEnvironment(options.account, { onlineMode: false, host: localServer });
     yield* serve({
       api,
       networks: [devNetworkName],

@@ -41,6 +41,8 @@ Who sees them depends on the server:
 
 The host decides, nothing is guessed: a server is a development instance when it runs with `MINEKUBE_DEV=1`, which `mk server` and `mk dev` set and hosts of deployed instances never do. `MINEKUBE_DEV_OPS` names its operators by UUID. To see your dev server as players in production will, run `MINEKUBE_DEV=0 mk server`.
 
+These servers listen on `localhost` only: in offline mode anyone who reached one could join under your name. A server in offline mode that others can reach makes nobody an operator. The operators a Paper server made are recorded in `plugins/Minekube/dev-ops`; at its next start, those `MINEKUBE_DEV_OPS` no longer names, as after `mk login` with another account or with `MINEKUBE_DEV=0`, are operators no more.
+
 ## What survives a swap
 
 - **The world does.** Blocks and entities belong to the server, so a new revision finds them where the old one left them. Make `init` idempotent: the launcher example places its sign only if it is not there.

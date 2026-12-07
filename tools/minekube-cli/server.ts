@@ -38,15 +38,21 @@ interface PaperOptions {
   readonly motd: string;
   /** The Velocity forwarding secret, for a backend that accepts players only through the network's proxy. */
   readonly forwardingSecret?: string;
-  /** The only address it listens on, if not every one. */
+  /** The only address it listens on: `localServer`, this machine only, unless another is given (`""` is every one). */
   readonly host?: string;
   /** The project folder whose Paper version it runs, if not the current directory. */
   readonly project?: string;
 }
 
+/**
+ * Where the servers `mk` runs on this machine listen: the dev server, the dev network's, the process host's. Nobody
+ * else on the network reaches them but through a relay, where a server in offline mode would let anyone take any name.
+ */
+export const localServer = "127.0.0.1";
+
 const properties = (options: PaperOptions, rconPassword: string) => Array.join([
   `server-port=${options.port}`,
-  `server-ip=${options.host ?? ""}`,
+  `server-ip=${options.host ?? localServer}`,
   "online-mode=false",
   "gamemode=creative",
   "level-type=minecraft\\:flat",
@@ -134,7 +140,7 @@ const acceptEula = Effect.fn("acceptEula")(function* (directory: string, eula: b
  * Sets up a Paper server with the Minekube runtime in `directory` and returns the path of the jar to start,
  * downloaded into `jars` (the server's own directory unless servers share it).
  */
-const preparePaper = Effect.fn("preparePaper")(function* (directory: string, options: PaperOptions, runtimeJar: string, eula: boolean, jars = directory) {
+export const preparePaper = Effect.fn("preparePaper")(function* (directory: string, options: PaperOptions, runtimeJar: string, eula: boolean, jars = directory) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   yield* fs.makeDirectory(path.join(directory, "plugins"), { recursive: true });
@@ -143,7 +149,7 @@ const preparePaper = Effect.fn("preparePaper")(function* (directory: string, opt
   if (yield* fs.exists(propertiesFile)) {
     const current = yield* fs.readFileString(propertiesFile);
     const ports = setLine(setLine(current, "server-port=", `${options.port}`), "rcon.port=", `${options.rconPort}`);
-    yield* fs.writeFileString(propertiesFile, noSpawnProtection(setLine(ports, "server-ip=", options.host ?? "")));
+    yield* fs.writeFileString(propertiesFile, noSpawnProtection(setLine(ports, "server-ip=", options.host ?? localServer)));
   } else {
     const random = yield* SecureRandom.SecureRandom;
     const rconPassword = yield* random.uuidV4();
@@ -263,7 +269,7 @@ const runNetwork = Effect.fn("runNetwork")(function* (javaFlag: Option.Option<st
   });
   for (const server of network.servers) yield* connect(path.join(root, server.name, "plugins/Minekube"), { labels: server.labels });
 
-  const environment = yield* developmentEnvironment(account, false);
+  const environment = yield* developmentEnvironment(account, { onlineMode: false, host: localServer });
   const paperRuntime = yield* runtimeJar("paper-runtime");
   const velocityRuntime = yield* runtimeJar("velocity-runtime");
   yield* fs.copyFile(velocityRuntime, path.join(proxy, "plugins/minekube-velocity-runtime.jar"));
@@ -274,7 +280,7 @@ const runNetwork = Effect.fn("runNetwork")(function* (javaFlag: Option.Option<st
 
   for (const server of network.servers) {
     const directory = path.join(root, server.name);
-    const jar = yield* preparePaper(directory, { ...server, motd: `Minekube network ${server.name}`, forwardingSecret: secret, host: "127.0.0.1" }, paperRuntime, eula, root);
+    const jar = yield* preparePaper(directory, { ...server, motd: `Minekube network ${server.name}`, forwardingSecret: secret }, paperRuntime, eula, root);
     for (const plugin of plugins) yield* fs.copyFile(plugin, path.join(directory, "plugins", path.basename(plugin)));
     yield* Console.log(`Starting ${server.name} (Paper) in ${directory} on 127.0.0.1:${server.port}, RCON ${server.rconPort}; log in logs/latest.log`);
     yield* Effect.forkScoped(spawner.exitCode(ChildProcess.make(java, ["-Xms256M", "-Xmx512M", nativeAccess, "-jar", jar, "--nogui"], {
@@ -348,9 +354,9 @@ const minestomRelease = (project: Option.Option<ProjectConfig>) =>
   });
 
 /**
- * Sets up a Minestom server with the Minekube runtime in `directory`, listening on `port`, and returns its class path:
- * the runtime's jar, then Minestom's and those of everything it loads, from Maven Central into the Minekube home's
- * cache. Minestom is a library, not Mojang's server, so there is no EULA to accept; `server.properties` holds what
+ * Sets up a Minestom server with the Minekube runtime in `directory`, listening on `port` of this machine only
+ * (`localServer`), and returns its class path: the runtime's jar, then Minestom's and those of everything it loads,
+ * from Maven Central into the Minekube home's cache. Minestom is a library, not Mojang's server, so there is no EULA to accept; `server.properties` holds what
  * the runtime reads (`server-ip`, `server-port`, `online-mode`).
  */
 export const prepareMinestom = Effect.fn("prepareMinestom")(function* (directory: string, port: number, version: string, runtime: string) {
@@ -359,7 +365,7 @@ export const prepareMinestom = Effect.fn("prepareMinestom")(function* (directory
   yield* fs.makeDirectory(path.join(directory, runtimeData.minestom), { recursive: true });
   const propertiesFile = path.join(directory, "server.properties");
   const current = (yield* fs.exists(propertiesFile)) ? yield* fs.readFileString(propertiesFile) : "online-mode=false\n";
-  yield* fs.writeFileString(propertiesFile, setLine(current, "server-port=", `${port}`));
+  yield* fs.writeFileString(propertiesFile, setLine(setLine(current, "server-port=", `${port}`), "server-ip=", localServer));
   const jar = path.join(directory, "minekube-minestom-runtime.jar");
   yield* fs.copyFile(runtime, jar);
   const root = yield* home;
@@ -510,7 +516,7 @@ const runServer = Effect.fn("runServer")(function* (
       const runtime = yield* runtimeJar("minestom-runtime");
       const classPath = yield* prepareMinestom(directory, port, version, runtime);
       const address = yield* publish(directory, runtimeData.minestom, join, api, relay);
-      const environment = yield* developmentEnvironment(api, Option.isSome(join));
+      const environment = yield* developmentEnvironment(api, { onlineMode: Option.isSome(join), host: localServer });
       yield* Effect.forkScoped(devtools(addresses.devtools, [{ label: "server", root: path.join(directory, runtimeData.minestom, "recordings") }], path.join(directory, "../clients")));
       yield* Console.log(`Starting Minestom ${version} in ${directory} on port ${port}${address === undefined ? "" : `; players join ${address}`}`);
       yield* Console.log(`Dev slot ${slot}: join localhost:${port} (or mk client); devtools http://127.0.0.1:${addresses.devtools}.${others}`);
@@ -563,7 +569,7 @@ export const preparedPaper = Effect.fn("preparedPaper")(function* (options: {
     );
   } else yield* Console.log(`The dev server starts on localhost:${port}${joins}; its log: ${path.join(directory, "logs/latest.log")}`);
   // A development instance, in online mode once public (publish): every player sees the notices, the developer is an operator.
-  const environment = yield* developmentEnvironment(options.api, Option.isSome(options.join));
+  const environment = yield* developmentEnvironment(options.api, { onlineMode: Option.isSome(options.join), host: localServer });
   const io = options.console ? "inherit" : "ignore";
   return {
     run: spawner.exitCode(ChildProcess.make(options.java, ["-Xms512M", "-Xmx2G", nativeAccess, "-jar", jar, "--nogui"], {

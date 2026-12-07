@@ -10,6 +10,7 @@ import { Digest } from "effect/crypto";
 import { FetchHttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { type AssignedSpec, holdInstances, instanceMarker, processHost, tokenFor } from "./host.ts";
+import { productionEnvironment } from "./development.ts";
 
 describe("the token an instance needs to start", () => {
   const member = String.repeat("ab", 32);
@@ -80,7 +81,7 @@ const fixture = Effect.gen(function* () {
   yield* fs.writeFileString(java, fakeJava, { mode: 0o755 });
   const instances = path.join(root, "instances");
   const volumes = path.join(root, "volumes");
-  const makeWith = (eula: boolean) => Effect.gen(function* () {
+  const makeWith = (eula: boolean, environment: Readonly<Record<string, string>> = { MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: developer }) => Effect.gen(function* () {
     const host = yield* processHost({
       instances,
       volumes,
@@ -90,7 +91,7 @@ const fixture = Effect.gen(function* () {
       offlineMode: true,
       eula,
       versions: { paper: ["26.3"], minestom: [] },
-      environment: { MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: developer },
+      environment,
       serverCommand: () => Effect.succeed(["-jar", "paper.jar", "--nogui"]),
     });
     const seen: Array<Observed> = [];
@@ -150,6 +151,27 @@ describe("the process host", () => {
       yield* expectThat(fs.exists(dir), false);
       yield* expectThat(fs.exists(path.join(volumes, "dev", "world")), true);
       expect(Array.filter(states(), (state) => state === "Running").length).toBe(2);
+    })), 30_000);
+
+  test("a host told to run servers as production does runs them so, whatever its own environment says", () =>
+    run(Effect.gen(function* () {
+      const { fs, path, makeWith, enroll, dir } = yield* fixture;
+      // As a developer's shell could have it, which the servers inherit everything else from.
+      yield* Effect.acquireRelease(
+        // oxlint-disable-next-line effecttsgo/process-env-in-effect -- the servers' processes inherit the real environment, no Config.
+        Effect.sync(() => Object.assign(process.env, { MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: developer })),
+        () => Effect.sync(() => {
+          // oxlint-disable-next-line effecttsgo/process-env-in-effect -- as above.
+          delete process.env.MINEKUBE_DEV;
+          // oxlint-disable-next-line effecttsgo/process-env-in-effect -- as above.
+          delete process.env.MINEKUBE_DEV_OPS;
+        }),
+      );
+      const { host } = yield* makeWith(true, productionEnvironment);
+      yield* host.reconcile("dev", running(1, true), enroll);
+      yield* eventually("the server did not say it started", Effect.map(fs.readFileString(path.join(dir, "console.log")).pipe(Effect.orElseSucceed(() => "")), String.includes("started")));
+      yield* expectThat(Effect.map(fs.readFileString(path.join(dir, "console.log")), String.includes("started MINEKUBE_DEV=0 MINEKUBE_DEV_OPS= ")), true);
+      yield* host.reconcile("dev", { name: "main", generation: 1, desired: "Gone" }, enroll);
     })), 30_000);
 
   test("re-keys the key the API has bound when the instance's key file is gone, and holds the token it got", () =>
