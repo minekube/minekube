@@ -523,13 +523,13 @@ describe("phase", () => {
     expect(Managed.phase(up, seen({ member: member() }), 1_000_000)).toEqual({ phase: "Ready" });
   });
 
-  test("Failed NeverJoined once not Ready within startWithin, by default 300 s", () => {
+  test("Failed NeverJoined once not Ready within startWithin, by default 180 s", () => {
     expect(Managed.phase(running, seen(), 1_000 + 60_000)).toEqual({ phase: "Pending" });
     expect(Managed.phase(running, seen(), 1_000 + 60_001)).toEqual({ phase: "Failed", reason: "NeverJoined" });
     expect(Managed.phase(observed(running, "Running"), seen({ member: member({ load: { ready: false, players: 0, maxPlayers: 20 } }) }), 1_000 + 60_001)).toEqual({ phase: "Failed", reason: "NeverJoined" });
     const defaults = created("other", { spec }, 1_000);
-    expect(Managed.phase(defaults, seen(), 1_000 + 300_000)).toEqual({ phase: "Pending" });
-    expect(Managed.phase(defaults, seen(), 1_000 + 300_001)).toEqual({ phase: "Failed", reason: "NeverJoined" });
+    expect(Managed.phase(defaults, seen(), 1_000 + 180_000)).toEqual({ phase: "Pending" });
+    expect(Managed.phase(defaults, seen(), 1_000 + 180_001)).toEqual({ phase: "Failed", reason: "NeverJoined" });
   });
 
   test("Failed as the host saw it, with its reason, whatever the member says", () => {
@@ -748,7 +748,7 @@ describe("changesAt", () => {
   test("says when the phase changes by time alone: NeverJoined, HostLost, and nothing for an instance that is not starting", () => {
     const fresh = created("main", { spec }, 1_000);
     const unseen = { member: undefined, bundles: undefined, desired: [], host: undefined };
-    const neverJoined = 1_000 + 300 * 1000 + 1;
+    const neverJoined = 1_000 + 180 * 1000 + 1;
     expect(Managed.changesAt(fresh, unseen, 2_000)).toBe(neverJoined);
     expect(Managed.phase(fresh, unseen, neverJoined - 1).phase).toBe("Pending");
     expect(Managed.phase(fresh, unseen, neverJoined)).toEqual({ phase: "Failed", reason: "NeverJoined" });

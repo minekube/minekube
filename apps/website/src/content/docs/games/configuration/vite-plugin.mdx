@@ -82,7 +82,7 @@ minekube({
 | `resources.cpuMilli` | No | CPU in thousandths of a core. |
 | `volumes` | No | Named volumes by mount path, at `/data` or under it, at most 4: `{ "/data": { name: "world", sizeMiB: 10240 } }`. They keep the world across stops and new specs. |
 | `class` | No | A class the network's host offers, like a storage class. |
-| `startWithin` | No | Seconds from a start until it is ready, else it failed. Default 300. |
+| `startWithin` | No | Seconds from a start until it is ready, else it failed. Default 180. |
 | `labels` | No | Its labels, which pick the bundles it runs. `minekube.com/entry: "true"` makes it where players land. |
 | `wake` | No | `onRoute` (default): a player's login starts it when it is stopped. `manual`: only `mk instances start` does. |
 

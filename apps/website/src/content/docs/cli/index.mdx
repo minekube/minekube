@@ -294,7 +294,7 @@ Create a managed instance with this spec, or show it if it has this spec already
 | `--cpu <integer>` | CPU in thousandths of a core, 1 to 64000. |
 | `--class <string>` | A class of the host's, like a storage class: one the network's host offers. |
 | `--volume <string>` | Named volumes by mount path, at /data or under it, at most 4: they keep the world across stops and new specs. As &lt;path&gt;=&lt;name&gt;:&lt;MiB&gt;, such as /data=main:5120; repeat it for more. |
-| `--start-within <integer>` | Seconds from a start until it is Ready, 10 to 3600, else it failed (NeverJoined). Default 300. |
+| `--start-within <integer>` | Seconds from a start until it is Ready, 10 to 3600, else it failed (NeverJoined). Default 180. |
 | `--definition <string>` | The kind it is (Instance.define), so a bundle of another kind refuses its input. |
 | `--input <string>` | The kind's input as JSON, at most 65536 bytes: only the instance itself gets it. |
 | `--labels <string>` | Its labels, which pick the bundles it runs (a deployment's selector); minekube.com/entry=true makes it an entry of the network. None other of minekube.com/. As key=value pairs: game=bedwars,mode=solo. |
@@ -361,7 +361,7 @@ Give a managed instance a new spec, and new labels with --labels: a new generati
 | `--cpu <integer>` | CPU in thousandths of a core, 1 to 64000. |
 | `--class <string>` | A class of the host's, like a storage class: one the network's host offers. |
 | `--volume <string>` | Named volumes by mount path, at /data or under it, at most 4: they keep the world across stops and new specs. As &lt;path&gt;=&lt;name&gt;:&lt;MiB&gt;, such as /data=main:5120; repeat it for more. |
-| `--start-within <integer>` | Seconds from a start until it is Ready, 10 to 3600, else it failed (NeverJoined). Default 300. |
+| `--start-within <integer>` | Seconds from a start until it is Ready, 10 to 3600, else it failed (NeverJoined). Default 180. |
 | `--definition <string>` | The kind it is (Instance.define), so a bundle of another kind refuses its input. |
 | `--input <string>` | The kind's input as JSON, at most 65536 bytes: only the instance itself gets it. |
 | `--labels <string>` | Its labels, which pick the bundles it runs (a deployment's selector); minekube.com/entry=true makes it an entry of the network. None other of minekube.com/. As key=value pairs: game=bedwars,mode=solo. |

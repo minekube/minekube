@@ -44,7 +44,10 @@ pub const UNASKED_DEADLINE: Duration = Duration::from_secs(30);
 /// How the relay holds joins.
 #[derive(Debug, Clone)]
 pub struct Holding {
-    /// How long a player is held before hearing to try again.
+    /// How long a player is held before hearing to try again. By default 120 s: nearly twice the slowest start
+    /// measured on Cloud Games, a new Paper 26.3 server on a new volume whose image is pulled first (about 65 s, 80 s
+    /// with 2 cores a server), so a start on a busy node still lets its player in; and less than an instance's
+    /// default `startWithin` (180 s), so the API never fails a start while its first player still waits.
     pub deadline: Duration,
     /// The most players held for one network at once.
     pub per_network: usize,

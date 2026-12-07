@@ -32,7 +32,7 @@ import { Schema } from "effect";
 
 export const Bedwars = Instance.define("bedwars", {
   input: Schema.Struct({ map: Schema.Literals(["castle", "desert"]), teams: Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: 8 })) }),
-  spec: { platform: "paper", version: "26.3", resources: { memoryMiB: 2048 }, startWithin: 60 },
+  spec: { platform: "paper", version: "26.3", resources: { memoryMiB: 2048 }, startWithin: 120 },
   labels: { game: "bedwars" },
 });
 ```
@@ -53,8 +53,8 @@ import { Bedwars } from "./Bedwars.ts";
 const startRound = Effect.fn("startRound")(function* (round: string) {
   yield* Bedwars.ensure(round, { map: "castle", teams: 4 });
   const instances = yield* Instances;
-  // Until its server runs the bundles its labels pick, at most a minute.
-  return yield* instances.ready(round, "1 minute");
+  // Until its server runs the bundles its labels pick: a new Paper server on Cloud Games takes about a minute.
+  return yield* instances.ready(round, "2 minutes");
 });
 
 export default Paper.make(startRound("bedwars-7f3a").pipe(Effect.provide(Instances.layerSelf)));

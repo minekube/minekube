@@ -84,6 +84,14 @@ const mountPaths = Schema.makeFilter((volumes: { readonly [path: string]: unknow
   return bad.length === 0 || `${Array.join(bad, ", ")}: volumes mount at ${volumeRoot} or a normalized path under it`;
 });
 
+/**
+ * Seconds a managed instance has from (re)start until it is Ready, unless its spec says otherwise. The slowest start
+ * measured on Cloud Games is a new Paper 26.3 server on a new volume whose image is pulled first, about 65 s (80 s
+ * with 2 cores a server): this is nearly three times that, and more than the relay holds a player (120 s), so a start
+ * that is only slow fails no player it holds, while a server that never joins fails within three minutes.
+ */
+export const defaultStartWithin = 180;
+
 /** What a managed instance runs. A different spec is a new generation: its host replaces the instance. */
 export const Spec = Schema.Struct({
   platform: InstancePlatform.annotate({ description: "The server it runs: paper or minestom." }),
@@ -106,13 +114,11 @@ export const Spec = Schema.Struct({
   input: Schema.optionalKey(Input.annotate({ description: `The kind's input as JSON, at most ${maxInputBytes} bytes: only the instance itself gets it.` })),
   /** Seconds from (re)start until Ready, else Failed with `NeverJoined`. Default `defaultStartWithin`. */
   startWithin: Schema.optionalKey(
-    Schema.Int.check(Schema.isBetween({ minimum: 10, maximum: 3600 })).annotate({ description: "Seconds from a start until it is Ready, 10 to 3600, else it failed (NeverJoined). Default 300." }),
+    Schema.Int.check(Schema.isBetween({ minimum: 10, maximum: 3600 })).annotate({ description: `Seconds from a start until it is Ready, 10 to 3600, else it failed (NeverJoined). Default ${defaultStartWithin}.` }),
   ),
 }).annotate({ identifier: "Spec" });
 export type Spec = typeof Spec.Type;
 
-/** Seconds a managed instance has from (re)start until it is Ready, unless its spec says otherwise. */
-export const defaultStartWithin = 300;
 
 /** A managed instance, as the API shows it. */
 export const Managed = Schema.TaggedStruct("Managed", {
