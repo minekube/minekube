@@ -80,15 +80,17 @@ describe("Hall", () => {
         expect(root.model()?.departures).toBe(1);
       })));
 
-  test("the end wall's displays: the board's rows, the wordmark, the clock's hands at three", () =>
+  test("the end wall's displays: the board's rows, the wordmark, the clock's dial with its hands at three", () =>
     run((_root, _world, ops) =>
       Effect.sync(() => {
         const spawned = Array.filter(ops, (op) => op._tag === "Spawn");
         const texts = Array.flatMap(spawned, (op) => (op._tag === "Spawn" && op.tag === "textDisplay" ? [plain(op.props["text"])] : []));
-        expect(Array.some(texts, String.includes("MINEKUBE CENTRAL"))).toBe(true);
+        expect(Array.some(texts, String.includes("DEPARTURES"))).toBe(true);
         expect(Array.some(texts, (text) => text === "Minekube")).toBe(true);
-        const hands = Array.filter(spawned, (op) => op._tag === "Spawn" && op.tag === "blockDisplay");
-        expect(hands.length).toBe(2);
+        // The clock's twelve marks, its two hands, which glide, and the cap over them.
+        const dial = Array.filter(spawned, (op) => op._tag === "Spawn" && op.tag === "blockDisplay");
+        expect(dial.length).toBe(15);
+        expect(Array.filter(dial, (op) => op._tag === "Spawn" && op.props["interpolate"] === 20).length).toBe(2);
         expect(Array.every(spawned, (op) => op._tag === "Spawn" && op.scope.world === "hall")).toBe(true);
       })));
 });

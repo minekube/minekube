@@ -33,7 +33,7 @@ describe("Hub rules", () => {
   test("knows who is still in the hub when a deploy swaps it in, without welcoming them again", () => {
     const story = Story.start(Hub, {}).expectExact(Prepare.make()).resolve(Prepare, HubMessage.Present({ players: [alex, sam] }));
     expect(story.model.online).toEqual([alex, sam]);
-    expect(story.model.board.to[4]).toContain("ARRIVED   SAM");
+    expect(story.model.board.to[3]).toBe("ARRIVED SAM             ");
     story
       .send(HubMessage.Left({ player: alex.player }))
       .send(HubMessage.Joined(alex))
@@ -124,7 +124,7 @@ describe("Hub rules", () => {
       .resolve(Welcome, Component.noop);
     expect(Board.turning(story.model.board)).toBe(true);
     expect(story.model.board.to[0]).toContain("12:00 UTC");
-    expect(story.model.board.to[4]).toContain("ARRIVED   ALEX");
+    expect(story.model.board.to[3]).toBe("ARRIVED ALEX            ");
     const turned = Array.reduce(Array.range(1, Board.duration(story.model.board.from, story.model.board.to)), story, (at) => at.send(HubMessage.Flapped()));
     expect(Board.turning(turned.model.board)).toBe(false);
     expect(Board.rows(turned.model.board)).toEqual(turned.model.board.to);

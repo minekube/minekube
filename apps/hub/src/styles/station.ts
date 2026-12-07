@@ -31,15 +31,24 @@ export const track = {
   wall: "minecraft:polished_deepslate",
 } as const;
 
-/** The station's clock: black hands on its white face, the hour hand shorter and broader. */
-export const hands = { block: "minecraft:black_concrete", hour: { length: 1.7, width: 0.22 }, minute: { length: 2.6, width: 0.14 } } as const;
+/** The station's clock: black hands on its white face, the hour hand shorter and broader, and the hours marked round it. */
+export const hands = {
+  block: "minecraft:black_concrete",
+  hour: { length: 1.7, width: 0.34 },
+  minute: { length: 2.7, width: 0.18 },
+  /** The marks of the hours: their middles' distance from the face's, and their size; the quarters' marks longer. */
+  marks: { radius: 2.8, width: 0.2, length: 0.4, quarter: 0.75 },
+  /** The cap over the hands' pivot. */
+  cap: { block: "minecraft:cut_copper", size: 0.5 },
+} as const;
 
 /** The color of the wordmark: Minekube's ink, as on the website. */
 export const wordmark = "#ededed";
 
 /**
- * The clock's hands, block displays turning about `at` (the face's middle, on its front) as `time` ("HH:MM", more
- * after it ignored) says, gliding to each new minute. Facing south, toward a viewer looking north.
+ * The clock's dial and hands, block displays on the face about `at` (its middle, on its front), facing south toward a
+ * viewer looking north: twelve marks for the hours, the hands turned as `time` ("HH:MM", more after it ignored) says,
+ * gliding to each new minute, and a copper cap over their pivot.
  */
 export const clockHands = <Msg, P extends Minecraft.Platform>(h: Minecraft.H<Msg, P>, at: { readonly x: number; readonly y: number; readonly z: number }, time: string) => {
   const parts = Array.map(String.split(String.slice(time, 0, 5), ":"), (part) => Number.parseInt(part, 10) || 0);
@@ -56,9 +65,30 @@ export const clockHands = <Msg, P extends Minecraft.Platform>(h: Minecraft.H<Msg
         scale: { x: size.width, y: size.length, z: 0.05 },
       });
   };
+  const mark = (hour: number) => {
+    const length = hour % 3 === 0 ? hands.marks.quarter : hands.marks.length;
+    const radians = (-hour * 30 * Math.PI) / 180;
+    // Turned like a hand pointing at the hour, its foot moved out along it so the mark's middle is on the circle.
+    const inner = hands.marks.radius - length / 2;
+    const width = hands.marks.width;
+    return h.blockDisplay.at(at.x, at.y, at.z + 0.04).facing(0).block(hands.block).brightness(15, 15)
+      .transform({
+        translation: {
+          x: -(width / 2) * Math.cos(radians) - inner * Math.sin(radians),
+          y: -(width / 2) * Math.sin(radians) + inner * Math.cos(radians),
+          z: 0,
+        },
+        leftRotation: Minecraft.rotation({ degrees: -hour * 30, axis: { x: 0, y: 0, z: 1 } }),
+        scale: { x: width, y: length, z: 0.04 },
+      });
+  };
+  const cap = hands.cap.size;
   return [
-    hand(((hours % 12) + minutes / 60) * 30, hands.hour, 0.02),
-    hand(minutes * 6, hands.minute, 0.08),
+    ...Array.map(Array.range(0, 11), mark),
+    hand(((hours % 12) + minutes / 60) * 30, hands.hour, 0.1),
+    hand(minutes * 6, hands.minute, 0.18),
+    h.blockDisplay.at(at.x, at.y, at.z + 0.26).facing(0).block(hands.cap.block).brightness(15, 15)
+      .transform({ translation: { x: -cap / 2, y: -cap / 2, z: 0 }, scale: { x: cap, y: cap, z: 0.06 } }),
   ];
 };
 
@@ -85,17 +115,26 @@ export const door = <Msg>(h: World.H<Msg>, parts: Door.Parts<Msg>, at: { readonl
   );
 };
 
-/** A ticket kiosk, 3 by 3: a dark oak counter on three sides, a copper roof on corner posts. `x`, `y`, `z` its middle at floor level. */
+/**
+ * A ticket kiosk, 5 by 5, its window to the south: a polished tuff plinth, a dark oak counter, glass above it between
+ * dark oak posts, a bright copper lintel, and an aged copper roof overhanging by one, raised in the middle, a bulb lit
+ * under it. `x`, `y`, `z` its middle at floor level.
+ */
 export const kiosk = <Msg>(h: World.H<Msg>, at: { readonly x: number; readonly y: number; readonly z: number }) => {
   const { x, y, z } = at;
+  const post = { id: "minecraft:stripped_dark_oak_log", properties: { axis: "y" } } as const;
   return h.region(
-    h.box.from(x - 1, y, z - 1).to(x + 1, y, z + 1).fill("walls").block(Palette.darkOak.block),
-    h.box.from(x - 1, y + 1, z - 1).to(x + 1, y + 1, z + 1).fill("walls").block({ id: "minecraft:dark_oak_slab", properties: { type: "bottom" } }),
-    h.block.at(x, y, z + 1).block("minecraft:air"),
-    h.block.at(x, y + 1, z + 1).block("minecraft:air"),
-    ...Array.flatMap([-1, 1], (dx) => Array.map([-1, 1], (dz) => h.box.from(x + dx, y + 2, z + dz).to(x + dx, y + 3, z + dz).block("minecraft:dark_oak_fence"))),
-    h.box.from(x - 2, y + 4, z - 2).to(x + 2, y + 4, z + 2).block(Palette.brightCopper.slab),
-    h.box.from(x - 1, y + 4, z - 1).to(x + 1, y + 4, z + 1).block(Palette.brightCopper.block),
-    h.block.at(x, y + 3, z).block(Palette.bulb),
+    h.box.from(x - 2, y, z - 2).to(x + 2, y, z + 2).fill("walls").block(Palette.polishedTuff.block),
+    h.box.from(x - 2, y + 1, z - 2).to(x + 2, y + 1, z + 2).fill("walls").block(Palette.darkOak.block),
+    // The window: the counter's top a dark oak slab, open above it.
+    h.box.from(x - 1, y + 1, z + 2).to(x + 1, y + 1, z + 2).block({ id: "minecraft:dark_oak_slab", properties: { type: "top" } }),
+    h.box.from(x - 2, y + 2, z - 2).to(x + 2, y + 3, z + 2).fill("walls").block(Palette.glass),
+    h.box.from(x - 1, y + 2, z + 2).to(x + 1, y + 3, z + 2).block("minecraft:air"),
+    ...Array.flatMap([-2, 2], (dx) => Array.map([-2, 2], (dz) => h.box.from(x + dx, y, z + dz).to(x + dx, y + 3, z + dz).block(post))),
+    h.box.from(x - 2, y + 4, z - 2).to(x + 2, y + 4, z + 2).fill("walls").block(Palette.brightCopper.block),
+    h.box.from(x - 3, y + 5, z - 3).to(x + 3, y + 5, z + 3).block(Palette.agedCopper.slab),
+    h.box.from(x - 2, y + 5, z - 2).to(x + 2, y + 5, z + 2).block(Palette.agedCopper.block),
+    h.box.from(x - 1, y + 6, z - 1).to(x + 1, y + 6, z + 1).block(Palette.agedCopper.slab),
+    h.block.at(x, y + 4, z).block(Palette.bulb),
   );
 };

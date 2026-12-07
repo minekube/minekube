@@ -134,17 +134,17 @@ const endWall = (h: World.H<Message>) =>
       h.box.from(x - 3, ground - 2, north - 14).to(x + 3, ground + 8, north - 1).fill("walls").block("minecraft:blackstone")),
     ...Array.map(tracks, (x) => h.box.from(x - 3, ground + 9, north - 14).to(x + 3, ground + 9, north - 1).block("minecraft:blackstone")),
     // The departure board: black, framed in bright copper, proud of the wall.
-    h.box.from(-11, ground + 8, north + 1).to(11, ground + 16, north + 1).fill("walls").block(Palette.brightCopper.block),
-    h.box.from(-10, ground + 9, north + 1).to(10, ground + 15, north + 1).block("minecraft:black_concrete"),
+    h.box.from(-14, ground + 6, north + 1).to(14, ground + 17, north + 1).fill("walls").block(Palette.brightCopper.block),
+    h.box.from(-13, ground + 7, north + 1).to(13, ground + 16, north + 1).block("minecraft:black_concrete"),
     // The logo panel: a copper frame, polished deepslate, the orange hexagon; the wordmark goes right of it.
-    h.box.from(-11, ground + 17, north + 1).to(11, ground + 25, north + 1).fill("walls").block(Palette.agedCopper.block),
-    h.box.from(-10, ground + 18, north + 1).to(10, ground + 24, north + 1).block("minecraft:polished_deepslate"),
-    logo(h, -6, ground + 21, north + 2),
+    h.box.from(-11, ground + 18, north + 1).to(11, ground + 26, north + 1).fill("walls").block(Palette.agedCopper.block),
+    h.box.from(-10, ground + 19, north + 1).to(10, ground + 25, north + 1).block("minecraft:polished_deepslate"),
+    logo(h, -6, ground + 22, north + 2),
     // The cornice, and the clock at the hub of the fan.
     h.box.from(-16, ground + 27, north + 1).to(16, ground + 27, north + 1).block({ id: "minecraft:oxidized_cut_copper_stairs", properties: { facing: "north", half: "top" } }),
-    h.cylinder.center(0, ground + 31, north + 1).radius(4).height(1).axis("z").block(Palette.brightCopper.block),
-    h.cylinder.center(0, ground + 31, north + 2).radius(3).height(1).axis("z").block("minecraft:white_concrete"),
-    ...Array.map([[0, 2], [2, 0], [0, -2], [-2, 0]] as const, ([dx, dy]) => h.block.at(dx, ground + 31 + dy, north + 3).block("minecraft:polished_blackstone_button")),
+    // The clock: a white face in a copper rim; its marks and hands are displays.
+    h.cylinder.center(0, ground + 31, north + 1).radius(4.5).height(1).axis("z").block(Palette.brightCopper.block),
+    h.cylinder.center(0, ground + 31, north + 2).radius(3.5).height(1).axis("z").block("minecraft:white_concrete"),
   );
 
 /** The Minekube logo in blocks: an orange hexagon, pointy side up, its inner corner lighter, seven blocks tall. */
@@ -182,24 +182,29 @@ const entrance = (h: World.H<Message>, open: boolean) =>
     ),
   );
 
-/** Where the departure board, the wordmark and the clock face are: their middles on the end wall's front. */
-const board = { x: 0.5, y: ground + 12.5, z: north + 2.06 } as const;
-/** The flaps' size: their text, a little under the black's seven blocks tall. */
-const boardScale = 3.6;
+/**
+ * Where the departure board, the wordmark and the clock face are: their middles a little in front of the end wall, far
+ * enough that the wall does not show through them from the arrival, a hundred blocks away.
+ */
+const board = { x: 0.5, y: ground + 12, z: north + 2.3 } as const;
+/** The flaps' size: their four rows a little under the black's ten blocks, over two blocks a row, read from the arrival. */
+const boardScale = 9;
 /**
  * How far the displays are drawn, in the client's 64 blocks: the length of the nave. Minestom sends entities only within
  * its entity view distance, 5 chunks unless `minestom.entity-view-distance` says more: the arrival is 6 chunks from the
  * end wall, so the hub's server says 8 (AGENTS.md).
  */
 const reach = 2;
-const wordmarkAt = { x: 4.5, y: ground + 21.5, z: north + 2.06 } as const;
+const wordmarkAt = { x: 4.5, y: ground + 22.5, z: north + 2.2 } as const;
 const clockAt = { x: 0.5, y: ground + 31.5, z: north + 3.01 } as const;
 
 /** The displays of the end wall: the board's flaps on its black, the wordmark beside the logo, the clock's hands. */
 const displays = (h: Place.H<Message, Scene.Platform>, props: typeof Props.Type) => [
   Board.Board({
     state: props.board,
-    view: (parts) => departureBoard(h, parts, { at: { x: board.x, y: board.y - 3.25, z: board.z, yaw: 0 }, scale: boardScale }).viewRange(reach),
+    view: (parts) => departureBoard(h, parts, { at: { x: board.x, y: board.y - 4.65, z: board.z, yaw: 0 }, scale: boardScale, padded: false })
+      // On the board's own black, without the display's: far off, a client draws the letters into their background.
+      .background(0).viewRange(reach),
   }),
   h.textDisplay.at(wordmarkAt.x, wordmarkAt.y - 1.05, wordmarkAt.z).facing(0).scale(8).background(0).brightness(15, 15).viewRange(reach)
     .children(h.span.color(Station.wordmark).bold().children("Minekube")),

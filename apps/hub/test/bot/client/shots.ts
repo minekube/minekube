@@ -11,10 +11,11 @@ const InteractionHand = Java.type("net.minecraft.world.InteractionHand");
 const Screenshot = Java.type("net.minecraft.client.Screenshot");
 
 /** Where each picture is taken from: the feet, and the yaw and pitch of the eyes. */
+/** The board's flaps turn when the bot arrives: the arrival is taken last, the board at rest. */
 const views = [
-  { name: "arrival", at: [spawn.x, spawn.y, spawn.z], yaw: 180, pitch: -8 },
   { name: "key", at: [spawn.x, spawn.y, spawn.z], yaw: 148, pitch: 8 },
   { name: "board", at: [0.5, spawn.y, -70.5], yaw: 180, pitch: -22 },
+  { name: "arrival", at: [spawn.x, spawn.y, spawn.z], yaw: 180, pitch: -8 },
 ] as const;
 
 export default Client.make(Effect.gen(function* () {
