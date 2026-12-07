@@ -195,7 +195,6 @@ const HubGame = (world: Instance, login: boolean) =>
       Board.Board({ state: model.board, view: (parts) => departureBoard(h, parts, { at: places.board, scale: 2.4 }) }),
       login && Key(h, {
         at: places.key,
-        size: 1.2,
         player: playerOf,
         onUse: (player) => HubMessage.LoginRequested({ player }),
         view: (parts) => loginKey(h, parts),
