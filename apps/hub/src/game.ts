@@ -1,12 +1,27 @@
 import { fromJava, Jvm, Minestom, MinestomServer, toJava } from "@minekube/minestom";
 import { MinekubeApi } from "@minekube/network/MinekubeApi";
-import { Array, Clock, Effect, Layer, Option, Schedule, Stream, String } from "effect";
+import { Array, Clock, Effect, Layer, Option, Ref, Schedule, Semaphore, Stream, String } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import { Subscription } from "effect/ui";
 import { clock } from "./departures.ts";
 import { Hall, viewDistance } from "./Hall.ts";
-import { type Dialog as DialogName, Hub, HubMessage, type Issued, IssueLoginCode, PlayerId, Prepare, Tell, Welcome } from "./Hub.ts";
+import {
+  type Dialog as DialogName,
+  Greet,
+  Hub,
+  HubMessage,
+  type Issued,
+  IssueLoginCode,
+  LookUpNetworks,
+  type Network,
+  type Places,
+  PlayerId,
+  Prepare,
+  Tell,
+  Transfer,
+  Welcome,
+} from "./Hub.ts";
 import { Files, Path, System } from "./jdk.ts";
 import * as Board from "./kit/Board.ts";
 import { Dialog } from "./kit/Dialog.ts";
@@ -14,7 +29,7 @@ import { Key } from "./kit/Key.ts";
 import * as Reveal from "./kit/Reveal.ts";
 import { TabList } from "./kit/TabList.ts";
 import { colors } from "./styles/brand.ts";
-import { helpDialog, loginDialog } from "./styles/dialogs.ts";
+import { createCommand, helpDialog, loginDialog, type Networks, networksDialog } from "./styles/dialogs.ts";
 import { keyItem, loginKey } from "./styles/key.ts";
 import { hubTabList } from "./styles/tabList.ts";
 import { posts } from "./Website.ts";
@@ -27,7 +42,9 @@ import { chunks, fallen, site, spawn, time } from "./World.ts";
 // /login and /help into Hub messages, draws the Hub's model in the hall (`Hall.ts`) with the headless pieces of `kit/`
 // in the look of `styles/`, and runs the Hub's Commands against Minestom and the Minekube API. The hub is a Minekube
 // network like any other: this bundle on Minestom with the Minekube runtime (infra/src/Hub.ts).
+const ClickEvent = Java.type("net.kyori.adventure.text.event.ClickEvent");
 const Component = Java.type("net.kyori.adventure.text.Component");
+const HoverEvent = Java.type("net.kyori.adventure.text.event.HoverEvent");
 const ItemStack = Java.type("net.minestom.server.item.ItemStack");
 const GameMode = Java.type("net.minestom.server.entity.GameMode");
 const Material = Java.type("net.minestom.server.item.Material");
@@ -44,6 +61,14 @@ type Instance = net.minestom.server.instance.Instance;
 
 /** Marks the world the hub made, to find it again after a swap. */
 const hub = Tag.String("minekube-hub");
+
+/**
+ * What a revision leaves on a player for the next, which a deploy swaps in with the player still here (`Present`):
+ * that it greeted them with their networks, and the login code it gave them, until when.
+ */
+const greetedTag = Tag.Boolean("minekube-hub-greeted");
+const codeTag = Tag.String("minekube-hub-code");
+const codeUntilTag = Tag.Long("minekube-hub-code-until");
 
 const arrival = new Pos(spawn.x, spawn.y, spawn.z, spawn.yaw, spawn.pitch);
 
@@ -91,6 +116,98 @@ const hubWorld = Effect.gen(function* () {
   return world;
 });
 
+/**
+ * The hub's Minekube API client, as its login server, with the token read at each request, as the file is renewed;
+ * none where the hub is no login server.
+ */
+const loginClient = (login: { readonly api: string; readonly token: string } | undefined) =>
+  login === undefined ? Effect.undefined : HttpApiClient.make(MinekubeApi, {
+    baseUrl: login.api,
+    transformClient: HttpClient.mapRequestEffect((request) =>
+      Jvm.attempt(Files, (files) => files.readString(Path.of(login.token))).pipe(
+        Effect.map((file) => HttpClientRequest.bearerToken(request, String.trim(file))),
+        // Without the token the API refuses, and the player hears that there is nothing.
+        Effect.orElseSucceed(() => request),
+      )
+    ),
+  }).pipe(Effect.provide(FetchHttpClient.layer));
+
+/** The item in the hotbar of a player who linked their account: using it shows their networks. */
+const networksItem = "minecraft:recovery_compass";
+
+/** Where it sits, beside the key. */
+const networksSlot = 5;
+
+/** The item that shows a player their networks. */
+const hotbarNetworks = () => {
+  const material = Material.fromKey(networksItem);
+  if (material === null) return undefined;
+  return ItemStack.builder(material)
+    .customName(Component.text("Your networks", NamedTextColor.WHITE).decoration(TextDecoration.ITALIC, false))
+    .lore(Component.text("Use it to join one", NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false))
+    .build();
+};
+
+/** An address as players type it: without the port where it is Minecraft's own. */
+const shown = (address: { readonly host: string; readonly port: number }) => (address.port === 25565 ? address.host : `${address.host}:${address.port}`);
+
+/** What a player's networks dialog shows, from what the Hub knows of where they can play. */
+const networksOf = (places: Option.Option<Places>): Networks =>
+  Option.match(places, {
+    onNone: () => ({ _tag: "Looking" }),
+    onSome: (known): Networks =>
+      known._tag !== "Known"
+        ? known
+        : !known.linked
+        ? { _tag: "Unlinked" }
+        : {
+          _tag: "Linked",
+          networks: Array.map(known.networks, (network) => ({
+            name: network.name,
+            deployed: network.deployed,
+            address: network.address === undefined ? undefined : shown(network.address),
+          })),
+          more: known.truncated,
+        },
+  });
+
+/**
+ * The chat line that greets a linked player with their networks, each a click away: `/join <network>`; `more` when
+ * they own more than it names.
+ */
+const greeting = (name: string, networks: ReadonlyArray<Network>, more: boolean, login: boolean) => {
+  const muted = TextColor.fromHexString(colors.muted);
+  const orange = TextColor.fromHexString(colors.orange);
+  const ink = TextColor.fromHexString(colors.ink);
+  const start = login ? Component.text(`Logged in as ${name}. `, ink) : Component.empty();
+  if (networks.length === 0) {
+    return start
+      .append(Component.text("You have no network yet: make one with ", muted))
+      .append(Component.text("mk init", orange))
+      .append(Component.text(", or ", muted))
+      .append(
+        Component.text(createCommand, orange)
+          .clickEvent(ClickEvent.copyToClipboard(createCommand))
+          .hoverEvent(HoverEvent.showText(Component.text("Click to copy"))),
+      )
+      .append(Component.text(" to play it here first.", muted));
+  }
+  const names = Array.map(networks, (network) =>
+    Component.text(network.name, network.deployed ? orange : muted)
+      .decoration(TextDecoration.UNDERLINED, network.deployed)
+      .clickEvent(ClickEvent.runCommand(`/join ${network.name}`))
+      .hoverEvent(HoverEvent.showText(Component.text(
+        !network.deployed
+          ? "Nothing deployed yet: run mk deploy in its project"
+          : network.address === undefined
+          ? `Join ${network.name}`
+          : `Join ${shown(network.address)}`,
+      ))));
+  const list = Array.reduce(names, Component.empty(), (line, next, index) => (index === 0 ? line : line.append(Component.text(", ", muted))).append(next));
+  const rest = more ? Component.text(", and more (mk network list)", muted) : Component.empty();
+  return start.append(Component.text("Your networks: ", muted)).append(list).append(rest).append(Component.text(" - click to join", muted));
+};
+
 /** The key in the hotbar: using it asks for a login code. */
 const hotbarKey = () => {
   const material = Material.fromKey(keyItem);
@@ -116,6 +233,7 @@ const playerOf = (id: string) => PlayerId.make(id);
 type H = Place.H<typeof HubMessage.Type, Scene.Platform>;
 type Online = ReadonlyArray<{ readonly player: PlayerId; readonly name: string }>;
 type Open = ReadonlyArray<{ readonly player: PlayerId; readonly dialog: DialogName; readonly times: number }>;
+type Where = ReadonlyArray<{ readonly player: PlayerId; readonly places: Places }>;
 
 /** The hall's site, cleared: what an earlier design of the hub left in the world goes. */
 const cleared = (h: H) => h.box.from(site.from.x, site.from.y, site.from.z).to(site.to.x, site.to.y, site.to.z).block("minecraft:air");
@@ -138,7 +256,7 @@ const HubGame = (login: boolean) => {
       onUse: (player) => HubMessage.LoginRequested({ player }),
       view: (parts) => loginKey(h, parts),
     }));
-  const dialogs = (h: H, open: Open, codes: ReadonlyArray<Issued>, loggingIn: ReadonlyArray<PlayerId>) =>
+  const dialogs = (h: H, open: Open, codes: ReadonlyArray<Issued>, loggingIn: ReadonlyArray<PlayerId>, where: Where) =>
     h.region(...Array.map(open, (opened) =>
       h.viewer.player(opened.player).key(opened.player).children(
         Dialog(h, {
@@ -148,6 +266,12 @@ const HubGame = (login: boolean) => {
           view: (parts) =>
             opened.dialog === "help"
               ? helpDialog(h, parts, { login, posts: blog, onLogin: () => HubMessage.LoginRequested({ player: opened.player }) })
+              : opened.dialog === "networks"
+              ? networksDialog(h, parts, {
+                networks: networksOf(Option.map(Array.findFirst(where, (entry) => entry.player === opened.player), (entry) => entry.places)),
+                onJoin: (network) => HubMessage.JoinRequested({ player: opened.player, network }),
+                onLogin: () => HubMessage.LoginRequested({ player: opened.player }),
+              })
               : loginDialog(h, parts, {
                 code: Option.match(Array.findFirst(codes, (issued) => issued.player === opened.player), {
                   onNone: () => (loggingIn.includes(opened.player) ? { _tag: "Coming" as const } : { _tag: "Expired" as const }),
@@ -173,8 +297,18 @@ const HubGame = (login: boolean) => {
       Minestom.event("net.minestom.server.event.player.PlayerDisconnectEvent", (event) =>
         HubMessage.Left({ player: fromJava("java.util.UUID", event.getPlayer().getUuid()) })),
       Minestom.event("net.minestom.server.event.player.PlayerUseItemEvent", (event) => {
-        if (event.getItemStack().material().key().asString() !== keyItem) return undefined;
-        return HubMessage.LoginRequested({ player: fromJava("java.util.UUID", event.getPlayer().getUuid()) });
+        const player = fromJava("java.util.UUID", event.getPlayer().getUuid());
+        const item = event.getItemStack().material().key().asString();
+        return item === keyItem ? HubMessage.LoginRequested({ player }) : item === networksItem ? HubMessage.NetworksRequested({ player }) : undefined;
+      }),
+      Minestom.command("networks", (sender) =>
+        sender instanceof Player ? HubMessage.NetworksRequested({ player: fromJava("java.util.UUID", sender.getUuid()) }) : undefined),
+      // `/join <network>`, as the networks in the chat run it.
+      Minestom.command("join", (sender, context) => {
+        if (!(sender instanceof Player)) return undefined;
+        const player = fromJava("java.util.UUID", sender.getUuid());
+        const network = Option.getOrUndefined(Array.get(String.split(String.trim(context.getInput()), " "), 1));
+        return network === undefined || network === "" ? HubMessage.NetworksRequested({ player }) : HubMessage.JoinRequested({ player, network });
       }),
       Minestom.command("login", (sender) =>
         sender instanceof Player ? HubMessage.LoginRequested({ player: fromJava("java.util.UUID", sender.getUuid()) }) : undefined),
@@ -188,7 +322,7 @@ const HubGame = (login: boolean) => {
         () => Hall(h, { props: { board: model.board, time: model.time } }),
         () => login && h.lazy(key),
         () => h.lazy(tabList, model.online),
-        () => h.lazy(dialogs, model.open, model.codes, model.loggingIn),
+        () => h.lazy(dialogs, model.open, model.codes, model.loggingIn, model.where),
       ];
       return Reveal.Reveal(h, { props: { count: parts.length }, view: ({ shown }) => h.region(...Array.map(Array.take(parts, shown), (part) => part())) });
     },
@@ -209,6 +343,8 @@ const commands = (world: Instance) =>
           players: Array.map(Array.fromIterable(world.getPlayers()), (player) => ({
             player: fromJava("java.util.UUID", player.getUuid()),
             name: player.getUsername(),
+            greeted: player.hasTag(greetedTag) && player.getTag(greetedTag),
+            ...(player.hasTag(codeTag) && player.hasTag(codeUntilTag) ? { code: { code: player.getTag(codeTag), expiresAt: player.getTag(codeUntilTag) } } : {}),
           })),
         });
       })
@@ -234,19 +370,8 @@ const commands = (world: Instance) =>
     })),
     IssueLoginCode.toLayer(Effect.gen(function* () {
       const { process } = yield* MinestomServer;
-      const login = loginServer();
-      // One client for the revision: building it is most of a first code's wait. Its token is read at each request,
-      // as the file is renewed.
-      const api = login === undefined ? undefined : yield* HttpApiClient.make(MinekubeApi, {
-        baseUrl: login.api,
-        transformClient: HttpClient.mapRequestEffect((request) =>
-          Jvm.attempt(Files, (files) => files.readString(Path.of(login.token))).pipe(
-            Effect.map((file) => HttpClientRequest.bearerToken(request, String.trim(file))),
-            // Without the token the API refuses, and the player hears that there is no code.
-            Effect.orElseSucceed(() => request),
-          )
-        ),
-      }).pipe(Effect.provide(FetchHttpClient.layer));
+      // One client for the revision: building it is most of a first code's wait.
+      const api = yield* loginClient(loginServer());
       return ({ player }) => {
         if (api === undefined) return Effect.succeed(HubMessage.LoginFailed({ player, reason: "this server gives no login codes" }));
         // The name Mojang gave the player when they joined, which the code is for.
@@ -254,6 +379,12 @@ const commands = (world: Instance) =>
         if (name === undefined) return Effect.succeed(HubMessage.LoginFailed({ player, reason: "you left before the code came" }));
         return Effect.gen(function* () {
           const issued = yield* api.login.login({ payload: { id: player, name } });
+          // Kept on the player, for the revision a deploy swaps in while they hold it (`Present`).
+          yield* Effect.sync(() => {
+            const online = process.connection().getOnlinePlayerByUuid(toJava("java.util.UUID", player));
+            online?.setTag(codeTag, issued.code);
+            online?.setTag(codeUntilTag, issued.expiresAt);
+          });
           return HubMessage.LoginIssued({ player, code: issued.code, expiresAt: issued.expiresAt });
         }).pipe(
           Effect.timeout("10 seconds"),
@@ -261,6 +392,79 @@ const commands = (world: Instance) =>
             Effect.as(Effect.logWarning(`No login code for ${name}`, error), HubMessage.LoginFailed({ player, reason: "the Minekube API did not answer; try again" }))),
         );
       };
+    })),
+    LookUpNetworks.toLayer(Effect.gen(function* () {
+      const { process } = yield* MinestomServer;
+      const api = yield* loginClient(loginServer());
+      // The domain the API's networks are under, `<network>.<domain>`, as `mk deploy` names where players join; asked
+      // until the API says, then kept.
+      const known = yield* Ref.make(Option.none<string>());
+      const domain = Effect.gen(function* () {
+        const kept = yield* Ref.get(known);
+        if (Option.isSome(kept) || api === undefined) return kept;
+        const said = yield* api.session.hub().pipe(
+          Effect.map(({ domain }) => Option.fromUndefinedOr(domain)),
+          Effect.tapError((error) => Effect.logWarning("No network domain from the Minekube API: the hub joins no network until it says", error)),
+          Effect.orElseSucceed(() => Option.none<string>()),
+        );
+        yield* Ref.set(known, said);
+        return said;
+      });
+      // A few lookups at once, however many players a deploy finds or join together.
+      const lookups = yield* Semaphore.make(4);
+      return ({ player }) => {
+        if (api === undefined) return Effect.succeed(HubMessage.NetworksUnknown({ player, reason: "this server is no login server" }));
+        return Effect.gen(function* () {
+          // Players reach a network on the port they reached the hub by: the relay's, 25565 on Minekube.
+          const port = yield* Effect.sync(() =>
+            process.connection().getOnlinePlayerByUuid(toJava("java.util.UUID", player))?.getPlayerConnection().getServerPort());
+          const found = yield* api.login.player({ params: { player } });
+          const under = yield* domain;
+          return HubMessage.NetworksFound({
+            player,
+            linked: found.linked,
+            networks: Array.map(found.networks, ({ name, deployed }) =>
+              Option.isSome(under) && port !== undefined ? { name, deployed, address: { host: `${name}.${under.value}`, port } } : { name, deployed }),
+            truncated: found.truncated,
+          });
+        }).pipe(
+          Effect.timeout("4 seconds"),
+          lookups.withPermits(1),
+          // Whatever went wrong, the Hub hears an answer, so it asks for the player again.
+          Effect.catchCause((cause) =>
+            Effect.as(Effect.logWarning("No networks from the Minekube API", cause), HubMessage.NetworksUnknown({ player, reason: "the Minekube API did not answer" }))),
+        );
+      };
+    })),
+    Greet.toLayer(Effect.gen(function* () {
+      const { process } = yield* MinestomServer;
+      return ({ player: id, name, networks, truncated, login }) =>
+        Effect.sync(() => {
+          const player = process.connection().getOnlinePlayerByUuid(toJava("java.util.UUID", id));
+          if (player === null) return;
+          player.setTag(greetedTag, true);
+          player.sendMessage(greeting(name, networks, truncated, login));
+          const item = hotbarNetworks();
+          if (item !== undefined) player.getInventory().setItemStack(networksSlot, item);
+        });
+    })),
+    Transfer.toLayer(Effect.gen(function* () {
+      const { process } = yield* MinestomServer;
+      return ({ player: id, network, address }) =>
+        Effect.sync(() => {
+          const player = process.connection().getOnlinePlayerByUuid(toJava("java.util.UUID", id));
+          if (player === null) return;
+          // The transfer gives no answer: a client that does not go still has the address.
+          player.sendMessage(
+            Component.text(`Joining ${network}... if nothing happens, join `, TextColor.fromHexString(colors.muted))
+              .append(
+                Component.text(shown(address), TextColor.fromHexString(colors.orange))
+                  .clickEvent(ClickEvent.copyToClipboard(shown(address)))
+                  .hoverEvent(HoverEvent.showText(Component.text("Click to copy"))),
+              ),
+          );
+          player.getPlayerConnection().transfer(address.host, address.port);
+        });
     })),
     Tell.toLayer(Effect.gen(function* () {
       const { process } = yield* MinestomServer;

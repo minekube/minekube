@@ -29,7 +29,9 @@ export const helpDialog = <Msg, P extends Minecraft.Platform>(h: Minecraft.H<Msg
         h.span.color(colors.orange).children("mk"),
         h.span.color(colors.muted).children(", Minekube's CLI, log in with your Minecraft account: use the key, or type "),
         h.span.color(colors.orange).children("/login"),
-        h.span.color(colors.muted).children(", for a one-time code."),
+        h.span.color(colors.muted).children(", for a one-time code. Then "),
+        h.span.color(colors.orange).children("/networks"),
+        h.span.color(colors.muted).children(" takes you to yours."),
         "\n\n",
       ]
       : []),
@@ -90,5 +92,95 @@ export const loginDialog = <Msg, P extends Minecraft.Platform>(
       return root.children(h.span.color(colors.muted).children("Getting your code from the Minekube API..."), parts.close(h.button).children("Done"));
     case "Expired":
       return root.children(h.span.color(colors.muted).children("Your code ran out. Get a new one."), newCode, howTo, parts.close(h.button).children("Done"));
+  }
+};
+
+/** What the networks dialog shows: a player's networks, or why it can't, as the Hub knows them (`Hub.Places`). */
+export type Networks =
+  | { readonly _tag: "Looking" }
+  | { readonly _tag: "Unknown"; readonly reason: string }
+  | { readonly _tag: "Unlinked" }
+  | {
+    readonly _tag: "Linked";
+    readonly networks: ReadonlyArray<{ readonly name: string; readonly deployed: boolean; readonly address: string | undefined }>;
+    /** The player owns more networks than these. */
+    readonly more: boolean;
+  };
+
+/** The command that makes a game and plays it here first, for a player with no network yet. */
+export const createCommand = "mk dev --init my-game";
+
+/**
+ * Draws a player's networks dialog of a `Dialog`: one button per network, which joins it (`onJoin`) where something
+ * is deployed, and copies `mk deploy` where nothing is yet; how to make one when there are none; `onLogin` where the
+ * player has not logged in to mk.
+ */
+export const networksDialog = <Msg, P extends Minecraft.Platform>(
+  h: Minecraft.H<Msg, P>,
+  parts: Dialog.Parts<Msg>,
+  options: { readonly networks: Networks; readonly onJoin: (network: string) => Msg; readonly onLogin: () => Msg },
+): Minecraft.Dialog<Msg> => {
+  const { networks } = options;
+  const root = parts.root(h.dialog.heading("Your networks").width(300).columns(1));
+  const done = parts.close(h.button).children("Done");
+  switch (networks._tag) {
+    case "Looking":
+      return root.children(h.span.color(colors.muted).children("Looking up your networks..."), done);
+    case "Unknown":
+      return root.children(h.span.color(colors.muted).children(`Your networks can't be shown right now: ${networks.reason}.`), done);
+    case "Unlinked":
+      return root.children(
+        h.span.color(colors.muted).children("Log in to "),
+        h.span.color(colors.orange).children("mk"),
+        h.span.color(colors.muted).children(" with your Minecraft account, and your networks show here."),
+        h.button.on("click", () => options.onLogin()).tooltip("A one-time code for mk login").children("Log in to mk"),
+        done,
+      );
+    case "Linked": {
+      if (networks.networks.length === 0) {
+        return root.children(
+          h.span.color(colors.ink).children("You have no network yet."),
+          "\n\n",
+          h.span.color(colors.muted).children("Make a game with "),
+          h.span.color(colors.orange).children("mk init"),
+          h.span.color(colors.muted).children(", or "),
+          h.span.color(colors.orange).children(createCommand),
+          h.span.color(colors.muted).children(" to play it here first, then "),
+          h.span.color(colors.orange).children("mk deploy"),
+          h.span.color(colors.muted).children(" puts it online."),
+          h.button.copy(createCommand).tooltip(createCommand).children("Copy command"),
+          h.button.link(page(docs.start.path)).tooltip(page(docs.start.path)).children(docs.start.label),
+          done,
+        );
+      }
+      const waiting = Array.filter(networks.networks, (network) => !network.deployed);
+      const joinable = waiting.length < networks.networks.length;
+      return root.children(
+        ...(joinable ? [h.span.color(colors.muted).children("Join one of your networks.")] : []),
+        ...(waiting.length === 0
+          ? []
+          : [
+            ...(joinable ? ["\n\n"] : []),
+            h.span.color(colors.muted).children(waiting.length === 1 ? "Nothing is deployed to " : "Nothing is deployed yet to "),
+            h.span.color(colors.ink).children(Array.join(Array.map(waiting, (network) => network.name), ", ")),
+            h.span.color(colors.muted).children(waiting.length === 1 ? " yet: run " : ": run "),
+            h.span.color(colors.orange).children("mk deploy"),
+            h.span.color(colors.muted).children(" in its project."),
+          ]),
+        ...(networks.more
+          ? [
+            "\n\n",
+            h.span.color(colors.muted).children("You have more networks than fit here: "),
+            h.span.color(colors.orange).children("mk network list"),
+            h.span.color(colors.muted).children(" lists them all."),
+          ]
+          : []),
+        ...Array.map(networks.networks, (network) =>
+          network.deployed
+            ? h.button.on("click", () => options.onJoin(network.name)).tooltip(network.address ?? network.name).children(`Join ${network.name}`)
+            : h.button.copy("mk deploy").tooltip("Nothing deployed yet: copy mk deploy, and run it in its project").children(`${network.name}: deploy first`)),
+        done,
+      );
+    }
   }
 };

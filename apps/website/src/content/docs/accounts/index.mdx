@@ -14,12 +14,13 @@ Everyone who runs a Minecraft network already has a Minecraft account, and Mojan
 
 The Minekube hub is a Minecraft server that Minekube runs in online mode, so Mojang checks every player who joins it. That check is the login.
 
-1. You join the hub with Minecraft and ask for a code, with **[Log in]** in the chat.
+1. You join the hub with Minecraft and ask for a code: use the key at the arrival, or type `/login`.
 2. The hub asks the Minekube API for a one-time code for your account. Only Minekube's login servers may ask for one.
 3. You give the code to `mk login`, or to your coding agent.
 4. `mk login` redeems the code, once, for a session.
+5. The hub shows your networks, in a dialog and in the chat: one click joins one. A network with nothing deployed yet says so, and with none the hub says how to make one. Every time you join the hub again, it greets you with them; `/networks` shows them.
 
-The code appears in your own game, so nobody can push a login of theirs onto you. [Create a network](/networks/create-a-network#log-in) shows the steps.
+The code appears in your own game, so nobody can push a login of theirs onto you. The hub learns only whether you logged in and which networks you own, each with whether something is deployed to it, never your session. [Create a network](/networks/create-a-network#log-in) shows the steps.
 
 ## Sessions
 
