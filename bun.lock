@@ -5,8 +5,10 @@
     "": {
       "name": "minekube-edge-stack",
       "devDependencies": {
+        "@effect/platform-bun": "catalog:",
         "@effect/tsgo": "0.73.2",
         "@types/bun": "1.4.5",
+        "effect": "catalog:",
         "oxlint": "1.94.0",
         "tsrs": "7.1.0-beta.tsrs3",
         "typescript": "7.0.2",

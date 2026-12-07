@@ -17,6 +17,12 @@ Use the [`minekube-monorepo` skill](.agents/skills/minekube-monorepo/SKILL.md) f
 - **One capability, three surfaces.** Everything a developer or operator can do is an HTTP API first (the Minekube API, `MinekubeApi` in `packages/network`; the daemon; the relay), the `mk` CLI calls that API and nothing else, and what belongs to a project is also declarable in `vite.config.ts` through `minekube()`, read by the same core the CLI uses. A new capability ships on all three in the same change, or says in the docs which surface comes later. No logic only the CLI has, no setting only a flag can make.
 - **Local works like remote.** The Minekube API, relay and dev servers run on your machine (`mk api`, `mk relay`, `mk server --network`) with the same code and API as Minekube's, so every command and every config works against them unchanged, and the API is the boundary that makes a self-hosted or forked deployment the same. Local is the default; reaching Minekube (or another Minekube API) is opt-in by URL (`api`, `MINEKUBE_API`, `--api`). Never hard-code Minekube's domains, ports or accounts where a value can be configuration.
 - **Delete superseded code.** Nothing is released. No `Legacy`, `Compat`, or alias layers.
+
+## Guidance
+
+`AGENTS.md` files are the one source of agent guidance: this one, and one per folder for what is particular to it. Codex reads them from the root down to its working directory; Claude Code reads the `CLAUDE.md` beside each, which only imports it (`@AGENTS.md`). A new `AGENTS.md` gets that `CLAUDE.md`, a new skill in `.agents/skills` a link in `.claude/skills`; `bun run test` checks both (`tools/agent-guidance.test.ts`).
+
+- A fact lives in one place, the nearest folder's `AGENTS.md` or the monorepo skill's references; others link to it. Keep each file short: a map first, detail in a reference it names.
 - When the user corrects a principle, add it here or to the nearest `AGENTS.md` in the same change. When game-facing behavior changes, update the public skill in the same change.
 
 ## Verify
