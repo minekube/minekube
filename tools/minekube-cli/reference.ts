@@ -163,7 +163,7 @@ const page = (all: ReadonlyArray<Documented>) => {
     "",
     "It keeps the dev servers, the Java it runs them on, your sessions and its downloads in `~/.minekube`; `MINEKUBE_HOME` moves it. `mk <command> --help` prints what this page shows.",
     "",
-    "**Tab completion:** `mk completions install` completes commands and flags in bash, zsh or fish, from the folder that shell loads completions from on its own; `mk completions uninstall` removes it.",
+    "**Tab completion:** `mk completions install` completes commands and flags in bash, zsh or fish, from the folder that shell loads completions from on its own, and in PowerShell, from a script next to your profile that the profile loads (the installer sets it up); `mk completions uninstall` removes it.",
     "",
     "**Which Minekube API:** a release talks to the API it was built for, Minekube's. `--api` or `MINEKUBE_API` picks another: `local` for the one `mk api` runs on your machine, `staging`, or a URL. `mk dev` and `mk server` work against the local one.",
     "",

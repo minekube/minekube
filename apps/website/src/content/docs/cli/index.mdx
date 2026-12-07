@@ -38,7 +38,7 @@ Every file of a release has a build provenance signed by the GitHub Actions run 
 
 It keeps the dev servers, the Java it runs them on, your sessions and its downloads in `~/.minekube`; `MINEKUBE_HOME` moves it. `mk <command> --help` prints what this page shows.
 
-**Tab completion:** `mk completions install` completes commands and flags in bash, zsh or fish, from the folder that shell loads completions from on its own; `mk completions uninstall` removes it.
+**Tab completion:** `mk completions install` completes commands and flags in bash, zsh or fish, from the folder that shell loads completions from on its own, and in PowerShell, from a script next to your profile that the profile loads (the installer sets it up); `mk completions uninstall` removes it.
 
 **Which Minekube API:** a release talks to the API it was built for, Minekube's. `--api` or `MINEKUBE_API` picks another: `local` for the one `mk api` runs on your machine, `staging`, or a URL. `mk dev` and `mk server` work against the local one.
 
@@ -1036,10 +1036,10 @@ Forget that the Minecraft EULA was accepted on this machine, so mk server and mk
 mk completions <command> [flags]
 ```
 
-Tab completion of mk's commands and flags in bash, zsh and fish. mk --completions &lt;shell&gt; prints the script itself.
+Tab completion of mk's commands and flags in bash, zsh, fish and PowerShell. mk --completions &lt;shell&gt; prints the script itself.
 
 ```sh
-# For the shell $SHELL names
+# For the shell $SHELL names, or PowerShell on Windows
 mk completions install
 ```
 
@@ -1049,11 +1049,11 @@ mk completions install
 mk completions install [flags]
 ```
 
-Writes the completion script of mk, its commands and flags, where your shell loads completions on its own: ~/.config/fish/completions for fish, ~/.local/share/bash-completion/completions for bash (with bash-completion), and for zsh a folder of yours in fpath, else ~/.zsh/completions, with the line to add to ~/.zshrc. Running it again updates it.
+Writes the completion script of mk, its commands and flags, where your shell loads completions on its own: ~/.config/fish/completions for fish, ~/.local/share/bash-completion/completions for bash (with bash-completion), and for zsh a folder of yours in fpath, else ~/.zsh/completions, with the line to add to ~/.zshrc. For PowerShell, both PowerShell 7 and Windows PowerShell where they run, it writes mk-completions.ps1 next to your profile and adds the line that loads it to the profile. Running it again updates it.
 
 | Flag | Does |
 | --- | --- |
-| `--shell <bash\|zsh\|fish>` | The shell. Defaults to the one $SHELL names. |
+| `--shell <shell>` | The shell. Defaults to the one $SHELL names, and PowerShell on Windows. One of `bash`, `zsh`, `fish`, `powershell`. |
 
 ### `mk completions uninstall`
 
@@ -1061,11 +1061,11 @@ Writes the completion script of mk, its commands and flags, where your shell loa
 mk completions uninstall [flags]
 ```
 
-Removes the completion script mk completions install wrote for your shell.
+Removes the completion script mk completions install wrote for your shell, and for PowerShell the line in your profile that loads it.
 
 | Flag | Does |
 | --- | --- |
-| `--shell <bash\|zsh\|fish>` | The shell. Defaults to the one $SHELL names. |
+| `--shell <shell>` | The shell. Defaults to the one $SHELL names, and PowerShell on Windows. One of `bash`, `zsh`, `fish`, `powershell`. |
 
 ## Global flags
 
