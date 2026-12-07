@@ -1,8 +1,9 @@
 #!/usr/bin/env bun
 /**
  * Builds the Minekube distribution from this checkout into `<out>/<build>/`: the CLI (`mk`, its code bundled
- * into one file next to its template, with Effect's packages as its only npm dependencies), the SDK packages a project depends on, the runtime jars, and `manifest.json` with
- * the versions and SHA-256 of everything the CLI downloads. The CLI carries the same manifest, so a CLI and
+ * into one file next to its template, with Effect's packages as its only npm dependencies), the SDK packages a project depends on, the runtime jars,
+ * the local API's bundle (`minekube-api.json`), the relay for each platform, `manifest.json` with the versions and
+ * SHA-256 of everything the CLI downloads, and `SHA256SUMS` of every file. The CLI carries the same manifest, so a CLI and
  * the runtimes it downloads always come from one build. `bun run dist`; CI runs it on every push to `main`.
  * Hosting `<out>` at a public URL (MINEKUBE_DIST) is separate.
  */
@@ -11,7 +12,9 @@ import { Array, Console, Effect, FileSystem, Layer, Option, Path, Record, Schema
 import { Argument, Command, Flag } from "effect/cli";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { buildRuntime, checkoutVersions, Manifest, runtimes, sdkPackages } from "./installation.ts";
+import { ApiBundleJson, buildApiBundle, workerdDownloads } from "./api-bundle.ts";
+import { buildRuntime, checkoutVersions, Manifest, platform, runtimes, sdkPackages } from "./installation.ts";
+import { buildRelay, relayFile } from "./relay.ts";
 
 class ReleaseFailed extends Schema.TaggedError<ReleaseFailed, { readonly brand: unique symbol }>()("ReleaseFailed", { message: Schema.String }) {}
 
@@ -56,8 +59,11 @@ const release = Command.make("release", {
   natives: Flag.String("natives").pipe(Flag.optional, Flag.withDescription(
     "The connector's native libraries for every platform, as <dir>/<os>-<arch>/ (the natives CI job). Without it the jars carry this machine's only.",
   )),
+  relays: Flag.String("relays").pipe(Flag.optional, Flag.withDescription(
+    "The relay for every platform, as <dir>/<os>-<arch>/minekube-relay (.exe on Windows; the natives CI job). Without it the distribution carries this machine's only.",
+  )),
   dist: Flag.String("dist").pipe(Flag.optional, Flag.withDescription("The URL the distribution will be served from, the CLI's default for MINEKUBE_DIST.")),
-}, ({ out, natives, dist }) =>
+}, ({ out, natives, relays, dist }) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -89,6 +95,24 @@ const release = Command.make("release", {
       yield* add(sdk.tarball);
     }
 
+    // The local API: its bundle, and workerd from npm for every platform, the release it was built with.
+    const api = yield* buildApiBundle(root);
+    const apiJson = yield* Schema.encodeEffect(ApiBundleJson)(api);
+    yield* fs.writeFileString(path.join(directory, "minekube-api.json"), apiJson);
+    yield* add("minekube-api.json");
+    const workerd = yield* workerdDownloads(api.workerd);
+    // The relay `mk dev`, `mk relay` and the dev network run: every platform's from CI, else this machine's.
+    const relayBinaries = yield* Option.match(relays, {
+      onNone: () => Effect.map(buildRelay(root), (binary) => [[platform, binary] as const]),
+      onSome: (dir) =>
+        Effect.map(fs.readDirectory(path.resolve(dir)), (platforms) =>
+          Array.map(platforms, (of) => [of, path.join(path.resolve(dir), of, String.startsWith(of, "windows") ? "minekube-relay.exe" : "minekube-relay")] as const)),
+    });
+    for (const [of, binary] of relayBinaries) {
+      yield* fs.copyFile(binary, path.join(directory, relayFile(of)));
+      yield* add(relayFile(of));
+    }
+
     const versions = yield* checkoutVersions(root);
     const { version, dependencies } = yield* fs.readFileString(path.join(import.meta.dirname, "package.json")).pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(PackageJson)),
@@ -105,6 +129,7 @@ const release = Command.make("release", {
       ...Option.match(dist, { onNone: () => ({}), onSome: (url) => ({ dist: url }) }),
       versions,
       graalvm,
+      workerd,
       files,
     });
     const manifestJson = `${encodedManifest}\n`;
@@ -137,6 +162,11 @@ const release = Command.make("release", {
     }));
     if (packed !== 0) return yield* ReleaseFailed.make({ message: "Packing the CLI failed" });
     yield* fs.writeFileString(path.join(directory, "manifest.json"), manifestJson);
+    // Every file's SHA-256 as `sha256sum -c` reads it, for whoever downloads them without the CLI.
+    const names = Array.sort([...Record.keys(files), "minekube-cli.tgz", "manifest.json"], String.Order);
+    const sums = yield* Effect.forEach(names, (name) =>
+      Effect.map(fs.readFile(path.join(directory, name)), (bytes) => `${new Bun.CryptoHasher("sha256").update(bytes).digest("hex")}  ${name}\n`), { concurrency: 1 });
+    yield* fs.writeFileString(path.join(directory, "SHA256SUMS"), Array.join(sums, ""));
 
     for (const name of [...Record.keys(files), "minekube-cli.tgz"]) {
       const { size } = yield* fs.stat(path.join(directory, name));
@@ -144,7 +174,7 @@ const release = Command.make("release", {
     }
     yield* Console.log(`Install: bun add -g <MINEKUBE_DIST>/${build}/minekube-cli.tgz`);
   }).pipe(Effect.scoped),
-).pipe(Command.withDescription("Build the Minekube distribution (CLI, SDK packages, runtime jars, manifest) from this checkout."));
+).pipe(Command.withDescription("Build the Minekube distribution (CLI, SDK packages, runtime jars, the local API, relays, manifest) from this checkout."));
 
 Command.run(release, { version: "0.1.0" }).pipe(
   Effect.provide(Layer.merge(FetchHttpClient.layer, BunServices.layer)),

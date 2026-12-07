@@ -8,13 +8,13 @@ import { Digest, SecureRandom } from "effect/crypto";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { defaultMinestom, defaultNetwork, defaultServer } from "./dev.ts";
-import { checkout, home, javaExecutable, runtimeJar, versions } from "./installation.ts";
+import { home, javaExecutable, runtimeJar, versions } from "./installation.ts";
 import { minestomJars } from "./minestom.ts";
 import { download, type Pinned, resolve } from "./platforms.ts";
 import { devtools } from "./devtools.ts";
 import * as Project from "./project.ts";
 import { admit, instanceId, localApi, managerClient, refused, spawnLogged } from "./minekube-api.ts";
-import { buildRelay, irohRelayOf, relayCommandLine } from "./relay.ts";
+import { irohRelayOf, relayBinary, relayCommandLine } from "./relay.ts";
 import { updateVelocityConfig, velocityConfig } from "./velocity.ts";
 
 class ServerSetupFailed extends Schema.TaggedError<ServerSetupFailed, { readonly brand: unique symbol }>()("ServerSetupFailed", { message: Schema.String }) {}
@@ -201,9 +201,7 @@ const runNetwork = Effect.fn("runNetwork")(function* (javaFlag: Option.Option<st
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  // The relay and the API are built from the checkout; a release does not carry them yet.
   const network = yield* devNetwork;
-  yield* checkout("The dev network (`mk server --network`)");
   const java = yield* javaExecutable(javaFlag);
   const root = yield* defaultNetwork;
   const proxy = path.join(root, network.proxy.name);
@@ -229,12 +227,12 @@ const runNetwork = Effect.fn("runNetwork")(function* (javaFlag: Option.Option<st
   // The API, then the relay, which announces itself there; then each instance's key, put into the network.
   const api = yield* localApi(path.join(root, "api.log"), network.apiPort);
   const irohRelay = yield* irohRelayOf;
-  const relayBinary = yield* buildRelay;
+  const relayExecutable = yield* relayBinary;
   const relayDirectory = path.join(root, "relay");
   yield* fs.makeDirectory(relayDirectory, { recursive: true });
   const relay = yield* relayCommandLine({ listen: `127.0.0.1:${network.proxy.port}`, api, defaultNetwork: Option.some(network.name) }, relayDirectory);
   yield* Console.log(`Starting the relay on 127.0.0.1:${network.proxy.port}; log in ${path.join(relayDirectory, "relay.log")}`);
-  yield* spawnLogged("The relay", ChildProcess.make(relayBinary, relay.args, { cwd: relayDirectory, env: relay.env, extendEnv: true }), path.join(relayDirectory, "relay.log"));
+  yield* spawnLogged("The relay", ChildProcess.make(relayExecutable, relay.args, { cwd: relayDirectory, env: relay.env, extendEnv: true }), path.join(relayDirectory, "relay.log"));
   const connect = Effect.fn("connect")(function* (plugin: string, config: { readonly labels: Labels; readonly servers?: Labels }) {
     yield* fs.makeDirectory(plugin, { recursive: true });
     const id = yield* instanceId(path.join(plugin, "instance.key"));
@@ -374,7 +372,7 @@ export const serverCommand = Command.make("server", {
   )),
   eula: Flag.Boolean("accept-eula").pipe(Flag.withDefault(false), Flag.withDescription("Accept the Minecraft EULA (https://aka.ms/MinecraftEULA) for a new server.")),
   network: Flag.Boolean("network").pipe(Flag.withDefault(false), Flag.withDescription(
-    `Run the dev network in the Minekube home's network directory instead (from a Minekube checkout only, for now): players join the relay on port ${defaults.proxy.port}, which passes them over iroh to Velocity ` +
+    `Run the dev network in the Minekube home's network directory instead: players join the relay on port ${defaults.proxy.port}, which passes them over iroh to Velocity ` +
       `with the Minekube plugin, in front of ${Array.join(Array.map(defaults.servers, ({ name, port }) => `${name} (${port})`), " and ")}, Paper servers ` +
       "that only accept players through it (modern forwarding). Everything listens on loopback only; the API runs in workerd (`mk api`). MINEKUBE_DEV_SLOT moves every port.",
   )),

@@ -1,8 +1,8 @@
 import { defaults, devAddresses, devDirectoriesIn } from "@minekube/vite/DevSlot";
-import { Console, Effect, FileSystem, Option, Path, Schema } from "effect";
+import { Console, Effect, FileSystem, Option, Path, Schema, String } from "effect";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { checkout, home, slotDefault } from "./installation.ts";
+import { home, installation, platform, releaseFile, requireGlibc, slotDefault } from "./installation.ts";
 import { tokenFile } from "./operator.ts";
 import { apiFlag, spawnLogged } from "./minekube-api.ts";
 
@@ -26,17 +26,30 @@ export interface RelayOptions {
   readonly defaultNetwork: Option.Option<string>;
 }
 
-/** Builds `minekube-relay` (`apps/relay`) in release mode and returns the binary. */
-export const buildRelay = Effect.gen(function* () {
+/** The relay's file in a release's distribution, for `platform` (`minekube-relay-<os>-<arch>`, `.exe` on Windows). */
+export const relayFile = (of: string) => `minekube-relay-${of}${String.startsWith(of, "windows") ? ".exe" : ""}`;
+
+/** Builds `minekube-relay` (`apps/relay`) in the checkout at `root` in release mode and returns the binary. */
+export const buildRelay = Effect.fn("buildRelay")(function* (root: string) {
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const root = yield* checkout("The relay");
   yield* Console.log("Building minekube-relay");
   const exitCode = yield* spawner.exitCode(ChildProcess.make("cargo", ["build", "--release", "--quiet", "-p", "relay"], {
     cwd: root, stdin: "ignore", stdout: "inherit", stderr: "inherit",
   }));
   if (exitCode !== 0) return yield* RelayBuildFailed.make({ exitCode });
-  return path.join(root, "target/release/minekube-relay");
+  return path.join(root, "target/release", String.startsWith(platform, "windows") ? "minekube-relay.exe" : "minekube-relay");
+});
+
+/** The relay matching this CLI: built in a checkout, this platform's from the distribution for a release. */
+export const relayBinary = Effect.gen(function* () {
+  const current = yield* installation;
+  if (current._tag === "Checkout") return yield* buildRelay(current.root);
+  // Linked against glibc 2.17 (the natives CI job), so it runs on every Linux but those without glibc.
+  yield* requireGlibc("The relay", [2, 17]);
+  const binary = yield* releaseFile(current.manifest, relayFile(platform));
+  yield* (yield* FileSystem.FileSystem).chmod(binary, 0o755);
+  return binary;
 });
 
 /**
@@ -73,7 +86,7 @@ export const relayCommand = Command.make("relay", {
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const { relay: directory } = yield* Effect.flatMap(home, devDirectoriesIn);
-    const binary = yield* buildRelay;
+    const binary = yield* relayBinary;
     yield* (yield* FileSystem.FileSystem).makeDirectory(directory, { recursive: true });
     const { args, env } = yield* relayCommandLine({ listen, api, defaultNetwork }, directory);
     yield* spawner.exitCode(ChildProcess.make(binary, args, { cwd: directory, env, extendEnv: true, stdin: "inherit", stdout: "inherit", stderr: "inherit" }));
@@ -102,7 +115,7 @@ export const slotRelay = Effect.fn("slotRelay")(function* (api: string, network:
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { relay: directory } = yield* Effect.flatMap(home, devDirectoriesIn);
-  const binary = yield* buildRelay;
+  const binary = yield* relayBinary;
   yield* fs.makeDirectory(directory, { recursive: true });
   const listen = `127.0.0.1:${addresses.relay}`;
   const { args, env } = yield* relayCommandLine({ listen, api, defaultNetwork: Option.some(network) }, directory);

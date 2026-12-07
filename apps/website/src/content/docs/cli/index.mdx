@@ -13,6 +13,8 @@ The Minekube CLI is `minekube`, and `mk` for short; use `minekube` if `mk` alrea
 bun add -g https://github.com/minekube/minekube/releases/latest/download/minekube-cli.tgz
 ```
 
+Every file of a release has a build provenance signed by the GitHub Actions run that built it. To check that a download comes from this repository's CI, run `gh attestation verify minekube-cli.tgz --repo minekube/minekube`; the CLI itself checks everything it downloads later against the SHA-256 in its manifest.
+
 It keeps the dev servers, the Java it runs them on, your sessions and its downloads in `~/.minekube`; `MINEKUBE_HOME` moves it. `mk <command> --help` prints what this page shows.
 
 | Command | Does |
@@ -131,7 +133,7 @@ Set up and run the single local dev server, Paper or Minestom (or with --network
 | `--platform <choice>` | The server to run: Paper, or Minestom with the Minekube runtime, on the same port (Minestom has no RCON). Defaults to minestom in a project whose bundles are all Minestom bundles, else paper. (choices: paper, minestom) |
 | `--java <string>` | Java executable. Defaults to the pinned Oracle GraalVM, downloaded once into the Minekube home (in a checkout: java from the PATH); GraalVM JIT-compiles game code. |
 | `--accept-eula` | Accept the Minecraft EULA (https://aka.ms/MinecraftEULA) for a new server. |
-| `--network` | Run the dev network in the Minekube home's network directory instead (from a Minekube checkout only, for now): players join the relay on port 25577, which passes them over iroh to Velocity with the Minekube plugin, in front of lobby (25580) and arena (25581), Paper servers that only accept players through it (modern forwarding). Everything listens on loopback only; the API runs in workerd (`mk api`). MINEKUBE_DEV_SLOT moves every port. |
+| `--network` | Run the dev network in the Minekube home's network directory instead: players join the relay on port 25577, which passes them over iroh to Velocity with the Minekube plugin, in front of lobby (25580) and arena (25581), Paper servers that only accept players through it (modern forwarding). Everything listens on loopback only; the API runs in workerd (`mk api`). MINEKUBE_DEV_SLOT moves every port. |
 | `--join <string>` | Make the dev server public in a network you own (mk login, mk network create): players join &lt;network&gt;.&lt;domain&gt; through the network's relay, without an open port. It runs in online mode then, as anyone can reach it. Defaults to dev.join in the vite.config.ts of the current directory; without either the server is private again. |
 | `--api <string>` | The Minekube API's URL for --join; or MINEKUBE_API. Defaults to the API the current directory's vite.config.ts names, else the local one. |
 | `--relay <string>` | The relay's iroh URL for --join. Defaults to the first relay the Minekube API knows, else the local one. |
@@ -780,6 +782,6 @@ End a target's deployment: the servers its selector picks stop its bundles, play
 | `MINEKUBE_DEV_SLOT` | Which dev setup on this machine this is, 0 to 99: slot N moves every port above by N×100 (the dev server, the dev network, the devtools, the daemon, the local API and relay), for a second setup next to the first. Its directories in the Minekube home end in `-N` (`server-N`, `network-N`, `clients-N`), and its API keeps its own state. Default 0. |
 | `MINEKUBE_API` | The Minekube API's URL, instead of `--api`; it goes before `api` in vite.config.ts. Default `http://localhost:4776`, the local API. |
 | `MINEKUBE_API_TOKEN` | A token of the API's issuer, to act as its admin instead of as your account (`mk login`). Unneeded at the local API, where `mk` is the admin. |
-| `MINEKUBE_DIST` | Where a release of the CLI downloads its runtimes and SDK packages, instead of the release it came from. |
+| `MINEKUBE_DIST` | Where a release of the CLI downloads its runtimes, SDK packages, relay and local API bundle, instead of the release it came from. Files already in the cache need none. |
 | `MINEKUBE_RELAY` | The relay's URL for `mk share`, instead of `--relay`. |
 | `MINEKUBE_PUBLISH_KEY` | The key the relay was deployed with, for `mk share`. |

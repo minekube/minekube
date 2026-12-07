@@ -10,7 +10,6 @@ import { SecureRandom, Signature } from "effect/crypto";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { createRemoteJWKSet, decodeProtectedHeader, jwtVerify } from "jose";
-import { checkout } from "./installation.ts";
 import { instanceId, managerClient, throwawayApi } from "./minekube-api.ts";
 
 const network = "tokens";
@@ -58,7 +57,7 @@ describe("instance tokens", () => {
       yield* fs.writeFileString(config, json);
 
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const root = yield* checkout("The connector");
+      const root = path.resolve(import.meta.dirname, "../..");
       const connector = yield* spawner.spawn(ChildProcess.make("cargo", ["run", "--quiet", "-p", "connector", "--example", "token", "--", config, audience], { cwd: root, stdin: "ignore", stderr: "inherit" }));
       const printed = yield* Stream.decodeText(connector.stdout).pipe(
         Stream.splitLines,

@@ -4,9 +4,8 @@ import { Effect } from "effect";
 import Api from "./src/Api.ts";
 
 /**
- * The Minekube API on this machine: `bun run dev` (`alchemy dev`, workerd on http://localhost:4776), with local
- * state and no Cloudflare account. `mk api` and `mk server --network` start it. `infra/network.run.ts`
- * deploys the same Worker.
+ * The Minekube API as Alchemy runs it locally, with local state and no Cloudflare account. `mk` builds the bundle it
+ * runs on this machine from it (`tools/minekube-cli/api-bundle.ts`); `infra/network.run.ts` deploys the same Worker.
  */
 export default Alchemy.Stack(
   "minekube-api",

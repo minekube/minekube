@@ -14,7 +14,7 @@ Minekube runs the Minekube API and relays for every network. You can also run yo
 
 The Minekube API is an Effect Cloudflare Worker in `apps/api`. It keeps its state in Durable Objects: the registry, where `Directory` maps every key to its network and `Network` holds one network's instances, labels, versions and deployments, and `Accounts`, which holds accounts and their sessions. Deployed bundles go to the R2 bucket `Bundles`.
 
-**Locally:** in a checkout, `mk api` runs it in workerd on `http://localhost:4776` (`--port` for another), with local state and no Cloudflare account. It is the API every `mk` command and every project uses unless `--api`, `MINEKUBE_API` or `api` in `vite.config.ts` names another. `mk server --network` starts it for the dev network.
+**Locally:** `mk api` runs it in workerd on `http://localhost:4776` (`--port` for another), with local state and no Cloudflare account. It is the API every `mk` command and every project uses unless `--api`, `MINEKUBE_API` or `api` in `vite.config.ts` names another. `mk server --network` starts it for the dev network.
 
 **On Cloudflare:** `infra/network.run.ts` deploys it with [Alchemy](https://alchemy.run), at `api.minekube.com` (staging: `api.staging.minekube.com`), with DNS for `*.<domain>`, where players reach networks. Your own deployment sets its own host names. The Worker reads these values; [Configuration](/relays/configuration#minekube-api) has them all:
 

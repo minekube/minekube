@@ -1,6 +1,6 @@
 import * as LabelSelector from "@minekube/network/LabelSelector";
 import { issuerOf, OpenIdConfiguration, Operators, TrustRule } from "@minekube/network/Registry";
-import { defaults, devAddresses, apiStage } from "@minekube/vite/DevSlot";
+import { apiSlot, defaults, devAddresses, directoriesOf } from "@minekube/vite/DevSlot";
 import { BadRequest, Forbidden, NotFound, MinekubeApi, TooManyRequests, Unauthorized } from "@minekube/network/MinekubeApi";
 import { Conflict, type InstanceList, NoHost, Occupied, OverQuota, Unsupported } from "@minekube/network/Instances";
 import type { Instance } from "@minekube/network/Registry";
@@ -11,7 +11,8 @@ import { HttpApiClient } from "effect/http-api";
 import { Base64Url, Hex } from "effect/encoding";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { accountApi, session } from "./account.ts";
-import { checkout, home, slotDefault } from "./installation.ts";
+import { apiBundle, ipv6Loopback, workerdBinary, workerdConfig } from "./api-bundle.ts";
+import { home, installation, slotDefault } from "./installation.ts";
 import * as Operator from "./operator.ts";
 
 /**
@@ -243,30 +244,45 @@ export class PortTaken extends Schema.TaggedError<PortTaken, { readonly brand: u
   }
 }
 
+/**
+ * One line for a checkout whose API kept its state in `apps/api/.alchemy` under `alchemy dev`: that state stays
+ * there, unread, as the API keeps it in the Minekube home now.
+ */
+const movedStateNote = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const current = yield* installation;
+  if (current._tag !== "Checkout") return;
+  const old = path.join(current.root, "apps/api/.alchemy");
+  if (!(yield* fs.exists(old))) return;
+  const minekubeHome = yield* home;
+  yield* Console.log(`The local API keeps its state in ${minekubeHome} now; ${old} is no longer read (remove it to drop this note)`);
+});
+
 /** Starts the API in workerd on `port` until the scope closes, its output in `log`; returns once it answers there. */
 const startApi = Effect.fn("startApi")(function* (log: string, port: number) {
   const url = `http://localhost:${port}`;
+  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const root = yield* checkout("The local API");
+  const bundle = yield* apiBundle;
+  const workerd = yield* workerdBinary;
   yield* Console.log(`Starting the API in workerd on ${url}; log in ${log}`);
   // Its operators are this machine's key: mk makes the relay's and its own tokens with it.
   const operators = yield* Operator.operators(url);
-  const env = {
-    DO_NOT_TRACK: "1",
-    MINEKUBE_OPERATORS: yield* Schema.encodeEffect(Schema.fromJsonString(Operators))(operators),
-    MINEKUBE_API_PORT: `${port}`,
-  };
-  // Alchemy keeps its state in .alchemy where it runs: a dev slot's api in apps/api, under the slot's
-  // stage; one on a port of no slot (a test's) in a directory of its own, removed when it stops.
-  const app = path.join(root, "apps/api");
-  const stage = apiStage(port);
-  const cwd = Option.isSome(stage) ? app : yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({ prefix: "minekube-api-" });
-  const alchemy = ChildProcess.make(
-    path.join(app, "node_modules/.bin/alchemy"),
-    ["dev", path.join(app, "api.run.ts"), "--stage", Option.getOrElse(stage, () => "dev"), "--no-input"],
-    { cwd, env, extendEnv: true },
-  );
-  yield* spawnLogged("api", alchemy, log);
+  // A dev slot's API keeps its state in the Minekube home (`api`, `api-<slot>`); one on a port of no slot (a
+  // test's) in a directory of its own, removed when it stops.
+  const slot = apiSlot(port);
+  const state = Option.isSome(slot)
+    ? directoriesOf({ root: yield* home, slot: slot.value }).api
+    : yield* fs.makeTempDirectoryScoped({ prefix: "minekube-api-" });
+  yield* fs.makeDirectory(state, { recursive: true });
+  if (Option.isSome(slot)) yield* movedStateNote;
+  const config = path.join(state, "workerd.capnp");
+  const operatorsJson = yield* Schema.encodeEffect(Schema.fromJsonString(Operators))(operators);
+  const ipv6 = yield* ipv6Loopback;
+  const text = yield* workerdConfig(bundle, { port, state, operators: operatorsJson, ipv6 });
+  yield* fs.writeFileString(config, text, { mode: 0o600 });
+  yield* spawnLogged("api", ChildProcess.make(workerd, ["serve", "--experimental", config], { cwd: state, stdin: "ignore" }), log);
   // Until the API answers, or another server does: one that took the port first, which the API then cannot bind.
   const up = Effect.gen(function* () {
     const listener = yield* listenerAt(url);
@@ -282,7 +298,7 @@ const startApi = Effect.fn("startApi")(function* (log: string, port: number) {
 
 /**
  * The local API: the one already listening on `port` (this dev slot's by default), or one started here in
- * workerd (`bun run dev` in `apps/api`), until the scope closes. Its output goes to `log`.
+ * workerd (`api-bundle.ts`), until the scope closes. Its output goes to `log`.
  */
 export const localApi = Effect.fn("localApi")(function* (log: string, port?: number) {
   const listen = port ?? (yield* devAddresses).api;
@@ -323,7 +339,8 @@ export const apiCommand = Command.make("api", {
   Effect.gen(function* () {
     const path = yield* Path.Path;
     const minekubeHome = yield* home;
-    yield* localApi(path.join(minekubeHome, "api.log"), port);
+    // As `mk dev` names it, so the APIs of two slots keep apart logs.
+    yield* localApi(path.join(minekubeHome, "logs", `api-${port}.log`), port);
     yield* Console.log("The API runs; stop it with Ctrl-C.");
     return yield* Effect.never;
   }).pipe(Effect.scoped)

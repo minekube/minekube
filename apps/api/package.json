@@ -7,7 +7,7 @@
     "./Api": "./src/Api.ts"
   },
   "scripts": {
-    "dev": "DO_NOT_TRACK=1 alchemy dev api.run.ts --stage dev --no-input",
+    "dev": "bun ../../tools/minekube-cli/cli.ts api",
     "test": "bun test ./test"
   },
   "dependencies": {

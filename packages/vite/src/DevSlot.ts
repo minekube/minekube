@@ -42,13 +42,13 @@ export type DevAddresses = ReturnType<typeof addressesOf>;
 
 /**
  * The directories of the dev setup in slot `slot` in the Minekube home `root`: the dev server, the Minestom dev server,
- * the dev network (its proxy in `velocity`), the daemon's clients, the relay of `mk relay` and `mk dev`, and the process host's managed instances
+ * the dev network (its proxy in `velocity`), the daemon's clients, the state of the local API (`mk api`), the relay of `mk relay` and `mk dev`, and the process host's managed instances
  * (`instances/<network>/<name>`) and their volumes (`volumes/<network>/<volume>`). Past slot 0 each name ends in `-<slot>`, so the setups of two slots
  * can share one home and its downloads, never a server.
  */
 export const directoriesOf = ({ root, slot }: { readonly root: string; readonly slot: number }) => {
   const named = (name: string) => `${root}/${slot === 0 ? name : `${name}-${slot}`}`;
-  return { server: named("server"), minestom: named("minestom"), network: named("network"), proxy: `${named("network")}/velocity`, clients: named("clients"), relay: named("relay"), instances: named("instances"), volumes: named("volumes") };
+  return { server: named("server"), minestom: named("minestom"), network: named("network"), proxy: `${named("network")}/velocity`, clients: named("clients"), api: named("api"), relay: named("relay"), instances: named("instances"), volumes: named("volumes") };
 };
 
 export type DevDirectories = ReturnType<typeof directoriesOf>;
@@ -64,13 +64,13 @@ const Slot = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: slots - 1 
 export const devSlot: Config.Config<number> = Config.schema(Slot, "MINEKUBE_DEV_SLOT").pipe(Config.withDefault(0));
 
 /**
- * The Alchemy stage the API on `port` keeps its state under in `apps/api/.alchemy`: `dev` for the first dev
- * slot's, `dev-<slot>` for another slot's, so the APIs of two dev setups never share instances and networks. None
- * for a port of no slot (a test's, `mk api --port`): that API is throwaway, with state of its own that goes with it.
+ * The dev slot whose API listens on `port`, which keeps its state in that slot's `api` directory, so the APIs of two
+ * dev setups never share instances and networks. None for a port of no slot (a test's, `mk api --port`): that API is
+ * throwaway, with state of its own that goes with it.
  */
-export const apiStage = (port: number): Option.Option<string> => {
+export const apiSlot = (port: number): Option.Option<number> => {
   const slot = (port - defaults.api) / 100;
-  return slot === 0 ? Option.some("dev") : Number.isInteger(slot) && slot > 0 && slot < slots ? Option.some(`dev-${slot}`) : Option.none();
+  return Number.isInteger(slot) && slot >= 0 && slot < slots ? Option.some(slot) : Option.none();
 };
 
 /** The addresses of the dev setup MINEKUBE_DEV_SLOT names. */

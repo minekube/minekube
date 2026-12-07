@@ -16,7 +16,6 @@ import { SecureRandom, Signature } from "effect/crypto";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { checkout } from "./installation.ts";
 import { managerClient, throwawayApi } from "./minekube-api.ts";
 import * as Operator from "./operator.ts";
 
@@ -631,7 +630,7 @@ describe("managed instances", () => {
       const loadFile = path.join(data, "load");
       const json = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({ relays: [], directory: { api }, join: { network: alpha, token: "enrollment" } });
       yield* fs.writeFileString(config, json);
-      const root = yield* checkout("The connector");
+      const root = path.resolve(import.meta.dirname, "../..");
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       /** The connector, until the scope closes: what it printed, line by line. */
       const connector = Effect.gen(function* () {

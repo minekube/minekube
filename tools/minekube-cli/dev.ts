@@ -104,8 +104,6 @@ const ensureDevInstances = Effect.fn("ensureDevInstances")(function* (root: stri
       Array.filter([config[platform]?.version, ...Array.map(Record.values(fixed), (instance) => (instance.platform === platform ? instance.version : undefined))], Predicate.isNotUndefined);
     const local = yield* devHost({ eula: accepted, versions: { paper: versions("paper"), minestom: versions("minestom") }, instances: Record.keys(fixed) }).pipe(
       Effect.asSome,
-      Effect.catchTag("NeedsCheckout", () =>
-        Effect.as(Console.log("The fixed instances run on this machine from a Minekube checkout only, for now: mk dev builds and installs the bundles without them"), Option.none())),
       Effect.catch((error) => Effect.as(warn("the process host does not run the instances")(error), Option.none())),
     );
     if (Option.isNone(local)) return Option.none();

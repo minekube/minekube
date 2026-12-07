@@ -13,9 +13,10 @@ The CLI runs from a Minekube checkout or as a release. A release is the package 
 | Runtime jars | built with Gradle | downloaded from `MINEKUBE_DIST/<build>/` into `cache/<build>`, checked against the manifest |
 | Versions (Paper, Velocity, Minecraft, Fabric, GraalVM) | `gradle.properties`, `mise.toml` | the manifest |
 | SDK packages of `mk init` | packed into the project's `vendor/` | the distribution's tarball URLs |
-| `server --network`, `relay`, `api` | built from the checkout | not yet |
+| The relay (`dev`, `relay`, `server --network`) | built with Cargo | this platform's `minekube-relay-<os>-<arch>` from the distribution into `cache/<build>`, checked against the manifest |
+| The local API (`dev`, `api`, `server --network`) | its bundle built from `apps/api` with `alchemy dev` into `cache/minekube-api-<hash>.json` once per change; the `workerd` Alchemy runs | the distribution's `minekube-api.json`; `workerd` from npm into `cache/workerd-<version>`, checked against npm's SHA-512 |
 
-`MINEKUBE_HOME` moves the home in both; `MINEKUBE_DIST` names the distribution (a release built with `--dist <url>` has it as its default). `--java` overrides the Java of `server` and `daemon`.
+Both run the API the same way (`api-bundle.ts`): `mk` writes workerd's config for the bundle into the slot's `api` directory of the home (`api-<slot>` past slot 0), where the API keeps its Durable Objects and bucket, and runs workerd on it. `MINEKUBE_HOME` moves the home in both; `MINEKUBE_DIST` names the distribution (a release built with `--dist <url>` has it as its default). `--java` overrides the Java of `server` and `daemon`.
 
 ## Develop a game live
 

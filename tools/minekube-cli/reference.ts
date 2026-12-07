@@ -99,7 +99,7 @@ const environment = [
   ["MINEKUBE_DEV_SLOT", `Which dev setup on this machine this is, 0 to ${slots - 1}: slot N moves every port above by N×100 (the dev server, the dev network, the devtools, the daemon, the local API and relay), for a second setup next to the first. Its directories in the Minekube home end in \`-N\` (\`server-N\`, \`network-N\`, \`clients-N\`), and its API keeps its own state. Default 0.`],
   ["MINEKUBE_API", `The Minekube API's URL, instead of \`--api\`; it goes before \`api\` in vite.config.ts. Default \`http://localhost:${api}\`, the local API.`],
   ["MINEKUBE_API_TOKEN", "A token of the API's issuer, to act as its admin instead of as your account (`mk login`). Unneeded at the local API, where `mk` is the admin."],
-  ["MINEKUBE_DIST", "Where a release of the CLI downloads its runtimes and SDK packages, instead of the release it came from."],
+  ["MINEKUBE_DIST", "Where a release of the CLI downloads its runtimes, SDK packages, relay and local API bundle, instead of the release it came from. Files already in the cache need none."],
   ["MINEKUBE_RELAY", "The relay's URL for `mk share`, instead of `--relay`."],
   ["MINEKUBE_PUBLISH_KEY", "The key the relay was deployed with, for `mk share`."],
 ] as const;
@@ -122,6 +122,8 @@ const page = (all: ReadonlyArray<Documented>) => {
     "```sh",
     "bun add -g https://github.com/minekube/minekube/releases/latest/download/minekube-cli.tgz",
     "```",
+    "",
+    "Every file of a release has a build provenance signed by the GitHub Actions run that built it. To check that a download comes from this repository's CI, run `gh attestation verify minekube-cli.tgz --repo minekube/minekube`; the CLI itself checks everything it downloads later against the SHA-256 in its manifest.",
     "",
     "It keeps the dev servers, the Java it runs them on, your sessions and its downloads in `~/.minekube`; `MINEKUBE_HOME` moves it. `mk <command> --help` prints what this page shows.",
     "",

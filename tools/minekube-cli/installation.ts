@@ -10,7 +10,8 @@ import { gradleProperties } from "./properties.ts";
  * Where this CLI runs from and what it fetches. From a Minekube checkout it builds the runtimes with Gradle,
  * reads the pinned versions from the repo and keeps its state in the repo's `.dev`. A release (the package
  * `bun run dist` builds) carries `manifest.json` next to its code instead: the versions it runs, and the
- * files of its distribution with their SHA-256, which it downloads from MINEKUBE_DIST into `~/.minekube`.
+ * files of its distribution with their SHA-256 (runtime jars, SDK packages, the relays and the local API bundle), which
+ * it downloads from MINEKUBE_DIST into `~/.minekube` when they are not there whole yet.
  * The manifest decides: a checkout never has one.
  */
 
@@ -31,6 +32,9 @@ export type Versions = typeof Versions.Type;
 
 const Download = Schema.Struct({ url: Schema.String, sha256: Schema.String, size: Schema.Finite });
 
+/** workerd for one platform: its npm package's tarball, with the SHA-512 npm keeps for it. */
+const WorkerdDownload = Schema.Struct({ url: Schema.String, sha512: Schema.String, size: Schema.Finite });
+
 export const Manifest = Schema.Struct({
   /** The build, `<commit>` or `<commit>-dirty`: the folder of its files in the distribution. */
   build: Schema.String,
@@ -40,6 +44,8 @@ export const Manifest = Schema.Struct({
   versions: Versions,
   /** GraalVM by platform (`macos-aarch64`, `linux-x86_64`, …), with the vendor's SHA-256. */
   graalvm: Schema.Record(Schema.String, Download),
+  /** The workerd release the local API runs in (`minekube-api.json`), by platform, from npm. */
+  workerd: Schema.Struct({ version: Schema.String, platforms: Schema.Record(Schema.String, WorkerdDownload) }),
   /** The distribution's files by name, in `<dist>/<build>/`. */
   files: Schema.Record(Schema.String, Schema.Struct({ sha256: Schema.String, size: Schema.Finite })),
 });
@@ -58,17 +64,6 @@ export const installation: Effect.Effect<Installation, never, FileSystem.FileSys
   const json = yield* fs.readFileString(file);
   return { _tag: "Release", manifest: yield* Schema.decodeEffect(ManifestJson)(json) } as const;
 }).pipe(Effect.orDie);
-
-export class NeedsCheckout extends Schema.TaggedError<NeedsCheckout, { readonly brand: unique symbol }>()("NeedsCheckout", { what: Schema.String, build: Schema.String }) {
-  override get message() {
-    return `${this.what} runs from a Minekube checkout only, not from a release of the CLI (build ${this.build}).`;
-  }
-}
-
-/** The checkout this CLI runs from, for what only a checkout has (`what`: the relay, the API). */
-export const checkout = (what: string) =>
-  Effect.flatMap(installation, (current) =>
-    current._tag === "Checkout" ? Effect.succeed(current.root) : Effect.fail(NeedsCheckout.make({ what, build: current.manifest.build })));
 
 /**
  * The Minekube home: the dev server (`server`), the dev network (`network`), clients (`clients`), the
@@ -127,14 +122,42 @@ const megabytes = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(0)} MB`;
 /** The time since `since`, in seconds. */
 const secondsSince = (since: number) => Effect.map(Clock.currentTimeMillis, (now) => `${((now - since) / 1000).toFixed(1)} s`);
 
+/** What a download must hash to: its SHA-256 or SHA-512, in hex. */
+export type Checksum = { readonly sha256: string } | { readonly sha512: string };
+
+const algorithmOf = (checksum: Checksum) => ("sha256" in checksum ? ["sha256", checksum.sha256] as const : ["sha512", checksum.sha512] as const);
+
+/** The hash of `file` as `checksum` names it, in hex. */
+const hashOf = Effect.fn("hashOf")(function* (file: string, checksum: Checksum) {
+  const fs = yield* FileSystem.FileSystem;
+  const hasher = new Bun.CryptoHasher(algorithmOf(checksum)[0]);
+  yield* Stream.runForEach(fs.stream(file), (chunk) => Effect.sync(() => hasher.update(chunk)));
+  return hasher.digest("hex");
+});
+
+/** Whether `file` is there whole: `size` bytes that hash to `checksum`. */
+const verified = Effect.fn("verified")(function* (file: string, checksum: Checksum, size: number) {
+  const fs = yield* FileSystem.FileSystem;
+  const info = yield* fs.stat(file).pipe(Effect.option);
+  if (Option.isNone(info) || Number(info.value.size) !== size) return false;
+  return (yield* hashOf(file, checksum)) === algorithmOf(checksum)[1];
+});
+
 /**
- * Downloads `url` to `file` unless it is there, streamed to disk and checked against `sha256` before it gets
- * its name, so a file that exists is complete and verified.
+ * Downloads `url` to `file` unless it is there whole (`size` bytes that hash to `checksum`, checked on every use, so
+ * a file cut short by a crash is fetched again), streamed into a file beside it that is checked, synced to disk and
+ * only then renamed: a file with the name is always whole. A download longer than `size` stops at once. Two
+ * processes may fetch the same file at the same time: each renames its own whole copy. `url` is needed only to
+ * download, so a whole file in the cache needs no distribution.
  */
-export const fetchVerified = Effect.fn("fetchVerified")(function* (what: string, url: string, file: string, sha256: string, size: number) {
+export const fetchVerified = Effect.fn("fetchVerified")(function* (what: string, url: Effect.Effect<string, DownloadFailed>, file: string, checksum: Checksum, size: number) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  if (yield* fs.exists(file)) return file;
+  if (yield* fs.exists(file)) {
+    if (yield* verified(file, checksum, size)) return file;
+    yield* Console.log(`${what} in the cache is cut short or changed: downloading it again`);
+  }
+  const from = yield* url;
   yield* fs.makeDirectory(path.dirname(file), { recursive: true });
   const client = (yield* HttpClient.HttpClient).pipe(
     HttpClient.mapRequest(HttpClientRequest.setHeader("User-Agent", "minekube-cli")),
@@ -142,21 +165,121 @@ export const fetchVerified = Effect.fn("fetchVerified")(function* (what: string,
   );
   const started = yield* Clock.currentTimeMillis;
   yield* Console.log(`Downloading ${what} (${megabytes(size)})`);
-  const hasher = new Bun.CryptoHasher("sha256");
-  // Written beside its final place, in a directory of its own that goes when the download ends, however it ends.
+  const [algorithm, expected] = algorithmOf(checksum);
+  const hasher = new Bun.CryptoHasher(algorithm);
+  // Written beside its final place, into a file of its own that goes when the download ends, however it ends.
   yield* Effect.gen(function* () {
     const partial = yield* fs.makeTempFileScoped({ directory: path.dirname(file), prefix: ".download-" });
-    yield* client.get(url).pipe(
-      Effect.flatMap((response) => response.stream.pipe(Stream.tap((chunk) => Effect.sync(() => hasher.update(chunk))), Stream.run(fs.sink(partial)))),
-      Effect.mapError((cause) => DownloadFailed.make({ what, reason: `${url}: ${globalThis.String(cause)}` })),
-    );
+    const handle = yield* fs.open(partial, { flag: "w" });
+    const failed = (cause: unknown) => DownloadFailed.make({ what, reason: `${from}: ${globalThis.String(cause)}` });
+    const response = yield* client.get(from).pipe(Effect.mapError(failed));
+    let received = 0;
+    yield* Stream.runForEach(Stream.mapError(response.stream, failed), (chunk) => {
+      received += chunk.length;
+      if (received > size) return Effect.fail(DownloadFailed.make({ what, reason: `${from} sends more than the ${size} bytes it has` }));
+      hasher.update(chunk);
+      return handle.writeAll(chunk).pipe(Effect.mapError(failed));
+    });
+    if (received !== size) return yield* DownloadFailed.make({ what, reason: `${from} sent ${received} bytes, expected ${size}` });
     const actual = hasher.digest("hex");
-    if (actual !== sha256) return yield* DownloadFailed.make({ what, reason: `${url} has SHA-256 ${actual}, expected ${sha256}` });
+    if (actual !== expected) return yield* DownloadFailed.make({ what, reason: `${from} has ${algorithm} ${actual}, expected ${expected}` });
+    yield* handle.sync;
     yield* fs.rename(partial, file);
   }).pipe(Effect.scoped);
   const took = yield* secondsSince(started);
   yield* Console.log(`Downloaded ${what} in ${took}`);
   return file;
+});
+
+/**
+ * Flushes every file under `directory` to disk, so a crash after it is moved into place leaves no file cut short.
+ * A file the system will not flush through a read handle (Windows flushes only writable ones) is left as it is.
+ */
+const syncTree = Effect.fn("syncTree")(function* (directory: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const entries = yield* fs.readDirectory(directory, { recursive: true });
+  yield* Effect.forEach(entries, (entry) =>
+    Effect.gen(function* () {
+      const file = path.join(directory, entry);
+      const info = yield* fs.stat(file);
+      if (info.type !== "File") return;
+      const handle = yield* fs.open(file, { flag: "r" });
+      yield* handle.sync;
+    }).pipe(Effect.scoped, Effect.ignore), { concurrency: 16, discard: true });
+});
+
+/**
+ * Installs an archive's content as the directory `target` unless `ready` (a file in it) is there: downloaded and
+ * unpacked in a directory of its own beside it, which goes however the install ends, and `inside` the unpacked
+ * archive moved to `target` at once, so `target` is always whole. Two processes may install it at the same time:
+ * the first move wins, and the other finds `ready` and uses that.
+ */
+export const installArchive = Effect.fn("installArchive")(function* (options: {
+  readonly what: string;
+  readonly url: string;
+  readonly checksum: Checksum;
+  readonly size: number;
+  readonly target: string;
+  /** The file in `target` that marks it installed, relative to it. */
+  readonly ready: string;
+  /** Which directory of the unpacked archive becomes `target`. */
+  readonly inside: (unpacked: string) => Effect.Effect<string, DownloadFailed, FileSystem.FileSystem | Path.Path>;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const ready = path.join(options.target, options.ready);
+  if (yield* fs.exists(ready)) return ready;
+  const parent = path.dirname(options.target);
+  yield* fs.makeDirectory(parent, { recursive: true });
+  return yield* Effect.gen(function* () {
+    const scratch = yield* fs.makeTempDirectoryScoped({ directory: parent, prefix: ".install-" });
+    const archive = yield* fetchVerified(options.what, Effect.succeed(options.url), path.join(scratch, path.basename(new URL(options.url).pathname)), options.checksum, options.size);
+    const started = yield* Clock.currentTimeMillis;
+    const unpacked = path.join(scratch, "unpacked");
+    yield* fs.makeDirectory(unpacked);
+    const code = yield* spawner.exitCode(ChildProcess.make("tar", ["-xf", archive, "-C", unpacked], { stdin: "ignore", stdout: "inherit", stderr: "inherit" }));
+    if (code !== 0) return yield* DownloadFailed.make({ what: options.what, reason: `tar could not unpack ${archive}` });
+    yield* syncTree(unpacked);
+    const content = yield* options.inside(unpacked);
+    if (!(yield* fs.exists(path.join(content, options.ready)))) {
+      return yield* DownloadFailed.make({ what: options.what, reason: `${archive} has no ${options.ready}` });
+    }
+    // Another process may have moved its own copy there first: then that one is used.
+    const moved = yield* fs.rename(content, options.target).pipe(Effect.as(true), Effect.orElseSucceed(() => false));
+    if (!moved && !(yield* fs.exists(ready))) return yield* DownloadFailed.make({ what: options.what, reason: `could not move it to ${options.target}` });
+    const took = yield* secondsSince(started);
+    if (moved) yield* Console.log(`Unpacked ${options.what} into ${options.target} in ${took}`);
+    return ready;
+  }).pipe(Effect.scoped);
+});
+
+export class UnsupportedLinux extends Schema.TaggedError<UnsupportedLinux, { readonly brand: unique symbol }>()("UnsupportedLinux", { what: Schema.String, minimum: Schema.String, found: Schema.String }) {
+  override get message() {
+    return `${this.what} needs a Linux with glibc ${this.minimum} or newer; this one has ${this.found}`;
+  }
+}
+
+/** The glibc version of this Linux (`getconf GNU_LIBC_VERSION`), or none: musl, or no glibc to ask. */
+const glibcVersion = Effect.gen(function* () {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const output = yield* spawner.string(ChildProcess.make("getconf", ["GNU_LIBC_VERSION"], { stdin: "ignore", stderr: "ignore" })).pipe(Effect.option);
+  return Option.flatMap(output, (text) => Option.fromNullishOr(/glibc (\d+)\.(\d+)/.exec(text))).pipe(
+    Option.map((match) => [Number(match[1]), Number(match[2])] as const),
+  );
+});
+
+/** Fails unless this machine runs `what`, a binary linked against glibc `minimum` (`[major, minor]`), where it is Linux. */
+export const requireGlibc = Effect.fn("requireGlibc")(function* (what: string, minimum: readonly [number, number]) {
+  if (!String.startsWith(platform, "linux")) return;
+  const found = yield* glibcVersion;
+  const [major, minor] = minimum;
+  if (Option.isNone(found)) return yield* UnsupportedLinux.make({ what, minimum: `${major}.${minor}`, found: "no glibc (musl, as on Alpine?)" });
+  const [hasMajor, hasMinor] = found.value;
+  if (hasMajor < major || (hasMajor === major && hasMinor < minor)) {
+    return yield* UnsupportedLinux.make({ what, minimum: `${major}.${minor}`, found: `glibc ${hasMajor}.${hasMinor}` });
+  }
 });
 
 /** Where this release's files are: MINEKUBE_DIST (or the manifest's `dist`), then the build's folder. */
@@ -175,8 +298,8 @@ export const releaseFile = Effect.fn("releaseFile")(function* (manifest: Manifes
   const entry = manifest.files[name];
   if (entry === undefined) return yield* DownloadFailed.make({ what: name, reason: `not in the manifest of build ${manifest.build}` });
   const root = yield* home;
-  const base = yield* distribution(manifest);
-  return yield* fetchVerified(name, `${base}/${name}`, path.join(root, "cache", manifest.build, name), entry.sha256, entry.size);
+  const url = Effect.map(distribution(manifest), (base) => `${base}/${name}`);
+  return yield* fetchVerified(name, url, path.join(root, "cache", manifest.build, name), { sha256: entry.sha256 }, entry.size);
 });
 
 /**
@@ -241,7 +364,6 @@ export const javaExecutable = Effect.fn("javaExecutable")(function* (flag: Optio
   if (current._tag === "Checkout") return "java";
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const { graalvm: version } = current.manifest.versions;
   const what = `GraalVM ${version}`;
   const minekubeHome = yield* home;
@@ -253,18 +375,19 @@ export const javaExecutable = Effect.fn("javaExecutable")(function* (flag: Optio
   if (download === undefined) {
     return yield* DownloadFailed.make({ what, reason: `Oracle builds none for ${platform}; pass --java with a Java 25 executable` });
   }
-  const archive = yield* fetchVerified(what, download.url, path.join(cache, path.basename(new URL(download.url).pathname)), download.sha256, download.size);
-  // Unpacked beside its final place, then moved there, so a GraalVM in the cache is always whole.
-  const started = yield* Clock.currentTimeMillis;
-  const unpacked = yield* fs.makeTempDirectory({ directory: cache, prefix: ".graalvm-" });
-  const code = yield* spawner.exitCode(ChildProcess.make("tar", ["-xf", archive, "-C", unpacked], { stdin: "ignore", stdout: "inherit", stderr: "inherit" }));
-  if (code !== 0) return yield* DownloadFailed.make({ what, reason: `tar could not unpack ${archive}` });
-  const [top] = yield* fs.readDirectory(unpacked);
-  if (top === undefined) return yield* DownloadFailed.make({ what, reason: `${archive} is empty` });
-  yield* fs.rename(path.join(unpacked, top), root);
-  yield* fs.remove(unpacked, { recursive: true });
-  yield* fs.remove(archive);
-  const took = yield* secondsSince(started);
-  yield* Console.log(`Unpacked ${what} into ${root} in ${took}`);
+  yield* installArchive({
+    what,
+    url: download.url,
+    checksum: { sha256: download.sha256 },
+    size: download.size,
+    target: root,
+    ready: path.relative(root, java),
+    // The JDK's one top directory, `graalvm-jdk-<version>+<build>`.
+    inside: (unpacked) =>
+      Effect.flatMap(Effect.orDie(fs.readDirectory(unpacked)), (entries) =>
+        entries.length === 1 && entries[0] !== undefined
+          ? Effect.succeed(path.join(unpacked, entries[0]))
+          : DownloadFailed.make({ what, reason: `${download.url} holds ${entries.length} entries at its top, not one directory` })),
+  });
   return java;
 });
