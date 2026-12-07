@@ -1,3 +1,4 @@
+import { localJoin, localUrl } from "./addresses.ts";
 import { Array, Console, Effect, FileSystem, Option, Path, Record, Schedule, Schema, Stream, String } from "effect";
 import { Command, Flag } from "effect/cli";
 import { Digest } from "effect/crypto";
@@ -302,9 +303,9 @@ const describeEvent = (event: ClientEvent): Effect.Effect<string, Schema.SchemaE
 
 /** The daemon a command's client runs in: this dev slot's (`mk daemon`) unless `--daemon` names another. */
 export const daemonFlag = Flag.String("daemon").pipe(
-  Flag.withDefault(slotDefault(({ daemon }) => `http://127.0.0.1:${daemon}`)),
+  Flag.withDefault(slotDefault(({ daemon }) => localUrl(daemon))),
   Flag.withMetavar("url"),
-  shownDefault(`http://127.0.0.1:${defaults.daemon}, moved by MINEKUBE_DEV_SLOT`),
+  shownDefault(`${localUrl(defaults.daemon)}, moved by MINEKUBE_DEV_SLOT`),
   Flag.withDescription("The Minekube daemon (mk daemon) that runs the client."),
 );
 
@@ -331,9 +332,9 @@ const opOnDevServer = Effect.fn("opOnDevServer")(function* (name: string, server
 export const clientCommand = Command.make("client", {
   name: Flag.String("name").pipe(Flag.withDefault("Bot"), Flag.withDescription("Offline player name; also the client's directory in clients in the Minekube home.")),
   server: Flag.String("server").pipe(
-    Flag.withDefault(slotDefault(({ server }) => `localhost:${server.port}`)),
+    Flag.withDefault(slotDefault(({ server }) => localJoin(server.port))),
     Flag.withMetavar("host:port"),
-    shownDefault(`localhost:${defaults.server.port}, the dev server, moved by MINEKUBE_DEV_SLOT`),
+    shownDefault(`${localJoin(defaults.server.port)}, the dev server, moved by MINEKUBE_DEV_SLOT`),
     Flag.withDescription("The server to join on start."),
   ),
   showWindow: Flag.Boolean("show-window").pipe(Flag.withDefault(false), Flag.withDescription("Show the client's window. Hidden by default; the client plays the same.")),

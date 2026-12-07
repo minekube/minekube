@@ -1,3 +1,4 @@
+import { localJoin, localUrl } from "./addresses.ts";
 import { apiOf, type Config as ProjectConfig, supportedForDev } from "@minekube/vite/Config";
 import { writeRelease } from "@minekube/vite/Install";
 import { apiSlot, type DevAddresses, defaults as defaultAddresses, devAddresses, devNetworkName, devSlot, localApi as slotApi } from "@minekube/vite/DevSlot";
@@ -76,7 +77,7 @@ export const asDeployed = Effect.fn("asDeployed")(function* (directory: string, 
   }
   return {
     env,
-    joinAt: (address: string | undefined) => (relayed && Option.isSome(options.join) ? `${options.join.value}.localhost:${addresses.relay}` : address),
+    joinAt: (address: string | undefined) => (relayed && Option.isSome(options.join) ? `${options.join.value}.${localJoin(addresses.relay)}` : address),
   };
 });
 
@@ -376,7 +377,7 @@ const runNetwork = Effect.fn("runNetwork")(function* (javaFlag: Option.Option<st
     { label: "velocity", root: path.join(proxy, "plugins/minekube/recordings") },
     ...Array.map(network.servers, ({ name }) => ({ label: name, root: path.join(root, name, "plugins/Minekube/recordings") })),
   ]));
-  yield* Console.log(`Starting Velocity in ${proxy} on 127.0.0.1:${network.proxy.bind}; join localhost:${network.proxy.port} (the relay)`);
+  yield* Console.log(`Starting Velocity in ${proxy} on 127.0.0.1:${network.proxy.bind}; join ${localJoin(network.proxy.port)} (the relay)`);
   // The proxy owns the console; stopping it (`end`) stops the network.
   yield* spawner.exitCode(ChildProcess.make(java, ["-Xms128M", "-Xmx512M", nativeAccess, "-jar", velocityJar], {
     cwd: proxy, stdin: "inherit", stdout: "inherit", stderr: "inherit", env: environment, extendEnv: true,
@@ -645,9 +646,9 @@ export const preparedPaper = Effect.fn("preparedPaper")(function* (options: {
     const others = slot === 0 ? "" : ` Other mk commands reach this slot with MINEKUBE_DEV_SLOT=${slot}.`;
     yield* Console.log(`Starting ${path.basename(jar)} in ${directory} on port ${port}${joins}`);
     yield* Console.log(
-      `Dev slot ${slot}: join localhost:${port} (or mk client); devtools http://127.0.0.1:${addresses.devtools}; server commands with mk server exec <command> (RCON ${addresses.server.rconPort}).${others}`,
+      `Dev slot ${slot}: join ${localJoin(port)} (or mk client); devtools ${localUrl(addresses.devtools)}; server commands with mk server exec <command> (RCON ${addresses.server.rconPort}).${others}`,
     );
-  } else yield* Console.log(`The dev server starts on localhost:${port}${joins}; its log: ${path.join(directory, "logs/latest.log")}`);
+  } else yield* Console.log(`The dev server starts on ${localJoin(port)}${joins}; its log: ${path.join(directory, "logs/latest.log")}`);
   // A development instance, in online mode once public (publish): every player sees the notices, the developer is an operator.
   const environment = yield* developmentEnvironment(options.api, { onlineMode: Option.isSome(options.join), host: localServer });
   const io = options.console ? "inherit" : "ignore";
@@ -700,7 +701,7 @@ export const preparedMinestom = Effect.fn("preparedMinestom")(function* (options
     // Where to go from here, once the server runs: the commands of other terminals read the slot from MINEKUBE_DEV_SLOT.
     const others = slot === 0 ? "" : ` Other mk commands reach this slot with MINEKUBE_DEV_SLOT=${slot}.`;
     yield* Console.log(`Starting Minestom ${version} in ${directory} on port ${port}${joins}`);
-    yield* Console.log(`Dev slot ${slot}: join localhost:${port} (or mk client); devtools http://127.0.0.1:${addresses.devtools}.${others}`);
+    yield* Console.log(`Dev slot ${slot}: join ${localJoin(port)} (or mk client); devtools ${localUrl(addresses.devtools)}.${others}`);
   }
   // A development instance, in online mode once public (publish): every player sees the notices, the developer is an operator.
   const environment = yield* developmentEnvironment(options.api, { onlineMode: Option.isSome(options.join), host: localServer });
@@ -721,7 +722,7 @@ export const preparedMinestom = Effect.fn("preparedMinestom")(function* (options
   const fs = yield* FileSystem.FileSystem;
   const log = path.join(directory, "logs/latest.log");
   yield* fs.makeDirectory(path.dirname(log), { recursive: true });
-  yield* Console.log(`The Minestom dev server starts on localhost:${port}${joins}; its log: ${log}`);
+  yield* Console.log(`The Minestom dev server starts on ${localJoin(port)}${joins}; its log: ${log}`);
   return { run: logged({ command: command("pipe"), log, pidIn: directory }) };
 });
 

@@ -1,3 +1,5 @@
+import { loopbackUrls, namedUrls } from "./portless.ts";
+import { localJoin, localUrl } from "./addresses.ts";
 import { format } from "node:util";
 import { summary } from "@minekube/vite/Manifest";
 import { DevReport } from "@minekube/vite/DevReport";
@@ -151,7 +153,7 @@ const ensureDevInstances = Effect.fn("ensureDevInstances")(function* (config: Co
     const deploy = yield* deployToInstances(api, config, emit);
     // A relay of the slot that ran already (mk relay) takes players where the one mk dev starts would.
     const { relay } = yield* devAddresses;
-    const joins = Option.orElse(local.value.joins, () => Option.some(`localhost:${relay}`));
+    const joins = Option.orElse(local.value.joins, () => Option.some(localJoin(relay)));
     return Option.some<DevInstances>({ network, api, names, joins, deploy: Option.some(deploy) });
   }
   yield* ensureFixed(api, network, config, replace).pipe(Effect.catch(warn("the instances of vite.config.ts are not ensured")));
@@ -302,18 +304,18 @@ const nameRecording = (roots: ReadonlyArray<string>, bundles: ReadonlyArray<stri
     });
   });
 
-/** Where players join while `mk dev` runs, and what each address is for. */
-const describeJoins = Effect.fn("describeJoins")(function* (server: string, platforms: ReadonlyArray<string>) {
+/** Where players join while `mk dev` runs, and what each address is for, with the devtools at `devtools`. */
+const describeJoins = Effect.fn("describeJoins")(function* (server: string, platforms: ReadonlyArray<string>, devtools: string) {
   const addresses = yield* devAddresses;
   const slot = yield* devSlot;
   const settings = yield* readProperties(server).pipe(Effect.option);
   const port = Option.getOrElse(Option.flatMapNullishOr(settings, (read) => read.get("server-port")), () => `${addresses.server.port}`);
   const lines = [
     ...(Array.contains(platforms, "paper") || Array.contains(platforms, "minestom")
-      ? [`Join localhost:${port}, the dev server, or let mk client${slot === 0 ? "" : ` --slot ${slot}`} join it: each save swaps the new build in, players connected.`]
+      ? [`Join ${localJoin(Number(port))}, the dev server, or let mk client${slot === 0 ? "" : ` --slot ${slot}`} join it: each save swaps the new build in, players connected.`]
       : []),
-    ...(Array.contains(platforms, "velocity") ? [`Velocity bundles run on the dev network's proxy: join localhost:${addresses.network.relay} (mk server --network).`] : []),
-    `Devtools: http://127.0.0.1:${addresses.devtools}`,
+    ...(Array.contains(platforms, "velocity") ? [`Velocity bundles run on the dev network's proxy: join ${localJoin(addresses.network.relay)} (mk server --network).`] : []),
+    `Devtools: ${devtools}`,
     ...Array.map(missingParts(platforms), (part) => (part === "proxy" ? "No proxy code for your network yet: mk add proxy adds it." : "No game yet: mk add game adds one for Paper.")),
   ];
   yield* Console.log(Array.join(lines, "\n"));
@@ -327,9 +329,9 @@ const devServersOf = Effect.fn("devServersOf")(function* (config: Config) {
   const addresses = yield* devAddresses;
   const platforms = new Set(Array.map(Record.values(config.bundles), (bundle) => bundle.platform));
   const servers: Array<DevServer> = [];
-  if (platforms.has("paper")) servers.push({ name: "dev server", platform: "paper", address: `localhost:${addresses.server.port}`, command: "mk server" });
-  if (platforms.has("minestom")) servers.push({ name: "Minestom dev server", platform: "minestom", address: `localhost:${addresses.server.port}`, command: "mk server" });
-  if (platforms.has("velocity")) servers.push({ name: "dev network", platform: "velocity", address: `localhost:${addresses.network.relay}`, command: "mk server --network" });
+  if (platforms.has("paper")) servers.push({ name: "dev server", platform: "paper", address: localJoin(addresses.server.port), command: "mk server" });
+  if (platforms.has("minestom")) servers.push({ name: "Minestom dev server", platform: "minestom", address: localJoin(addresses.server.port), command: "mk server" });
+  if (platforms.has("velocity")) servers.push({ name: "dev network", platform: "velocity", address: localJoin(addresses.network.relay), command: "mk server --network" });
   return servers;
 });
 
@@ -531,6 +533,8 @@ interface DevOptions {
   readonly eula: boolean;
   /** Whether the project has Paper servers to start, so a missing EULA is worth saying. */
   readonly paper: boolean;
+  /** Whether a person at a terminal opens its services: then they get names through portless; agents and pipes not. */
+  readonly named: boolean;
 }
 
 /** What the session's runner holds of it: how to ask it to stop, and what it has seen. */
@@ -573,13 +577,16 @@ const running = (options: DevOptions, control: Control, tell: (event: DevEvent) 
     const servers = yield* devServersOf(config);
     const bundles = Array.map(Record.toEntries(config.bundles), ([name, bundle]) => ({ name, platform: bundle.platform }));
     const names = Record.keys(config.instances ?? {});
-    const base: Session = { _tag: "Session", project: path.basename(root), root, bundles, instances: names, servers };
+    const addresses = yield* devAddresses;
+    // What a person opens, named through portless while the session lasts; agents, pipes and commands keep the loopback ports.
+    const ports = { devtools: addresses.devtools, api: addresses.api, daemon: addresses.daemon };
+    const urls = options.named ? yield* namedUrls({ project: path.basename(root), root, ports }) : loopbackUrls(ports);
+    const base: Session = { _tag: "Session", project: path.basename(root), root, bundles, instances: names, servers, urls };
     emit(base);
     // The types of the versions the project names, so the editor and `bun run check` see what its servers run.
     yield* projectTypes(root);
     // The agent's devtools are this slot's.
     yield* followSlot(root);
-    const addresses = yield* devAddresses;
     const minekubeHome = yield* home;
     // The logs of all the local dev network runs: each instance's server, the API, the relay. Followed from before
     // they start until after they stopped, so what they say as they stop shows too.
@@ -606,7 +613,7 @@ const running = (options: DevOptions, control: Control, tell: (event: DevEvent) 
       if (Option.isSome(instances.value.deploy)) yield* Effect.forkScoped(watchInstances(instances.value, emit));
     }
     const platforms = Array.map(bundles, (bundle) => bundle.platform);
-    yield* describeJoins(Array.contains(platforms, "paper") ? serverDirectory : dirs.minestom, platforms);
+    yield* describeJoins(Array.contains(platforms, "paper") ? serverDirectory : dirs.minestom, platforms, urls.devtools);
     yield* Effect.forkScoped(watchServers(servers, emit));
     const deploy = Option.flatMap(instances, (value) => value.deploy);
     const context = yield* Effect.context<never>();
@@ -771,7 +778,8 @@ const keyActions = (root: string, servers: { readonly server: string; readonly m
   {
     key: "t",
     starting: "Opening the devtools: the bundles' state and recordings, live",
-    run: () => browse(Effect.map(devAddresses, (addresses) => `http://127.0.0.1:${addresses.devtools}`), "dev"),
+    run: (current) =>
+      browse(Effect.map(devAddresses, (addresses) => Option.getOrElse(Option.flatMapNullishOr(current, (session) => session.urls?.devtools), () => localUrl(addresses.devtools))), "dev"),
   },
 ];
 
@@ -949,7 +957,7 @@ export const devCommand = Command.make("dev", {
 );
 
 /** `mk dev` in its slot: the EULA asked first, then the session, as lines with keys, as the dashboard, or plain. */
-const devSession = (options: Omit<DevOptions, "paper"> & Showing, project: Config) =>
+const devSession = (options: Omit<DevOptions, "paper" | "named"> & Showing, project: Config) =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
     const dirs = yield* directories;
@@ -970,7 +978,7 @@ const devSession = (options: Omit<DevOptions, "paper"> & Showing, project: Confi
     yield* hangupStops;
     const shown = yield* presentation(options);
     const control = yield* makeControl;
-    const events = session({ ...options, eula, paper }, control);
+    const events = session({ ...options, eula, paper, named: shown.keys }, control);
     const stopping: Dashboard.Stopping<ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path> = {
       request: Deferred.succeed(control.stop, undefined).pipe(Effect.asVoid),
       force: killOwned,

@@ -1,3 +1,4 @@
+import { localJoin } from "./addresses.ts";
 import { defaults, devAddresses, devDirectoriesIn } from "@minekube/vite/DevSlot";
 import { Console, Effect, FileSystem, Option, Path, Schema, String } from "effect";
 import { Command, Flag } from "effect/cli";
@@ -132,5 +133,5 @@ export const slotRelay = Effect.fn("slotRelay")(function* (api: string, network:
   yield* Console.log(`Starting the relay on ${listen}; log in ${log}`);
   // In the process group of the mk that started it: a terminal that closes ends it too.
   yield* spawnLogged("The relay", ChildProcess.make(binary, args, { cwd: directory, env, extendEnv: true, stdin: "ignore", detached: false, forceKillAfter: "5 seconds" }), log, directory);
-  return Option.some(`localhost:${addresses.relay}`);
+  return Option.some(localJoin(addresses.relay));
 });

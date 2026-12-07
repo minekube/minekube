@@ -57,15 +57,15 @@ export const ownedBy = ({ all, root, spared }: { readonly all: ReadonlyArray<Lis
 const handedOver = new Set<number>();
 
 /**
- * Starts `command` as a program of its own, handed over (`ownedBy`): the editor, the browser. Its own process group,
+ * Starts `command` as a program of its own, handed over (`ownedBy`): the editor, the browser, portless's proxy. `env` adds to mk's environment. Its own process group,
  * so no stop of mk reaches it, and never waited for. Its exit code, when it exits within `peek`, as a launcher does
  * that hands the work to an app already running; none when it runs on, as an editor that stays in the foreground.
  */
-export const launch = ({ command, peek }: { readonly command: readonly [string, ...Array<string>]; readonly peek: Duration.Input }) =>
+export const launch = ({ command, env, peek }: { readonly command: readonly [string, ...Array<string>]; readonly env?: Readonly<Record<string, string>>; readonly peek: Duration.Input }) =>
   Effect.gen(function* () {
     const child = yield* Effect.try({
       try: () => {
-        const spawned = Bun.spawn([...command], { stdin: "ignore", stdout: "ignore", stderr: "ignore", detached: true });
+        const spawned = Bun.spawn([...command], { stdin: "ignore", stdout: "ignore", stderr: "ignore", detached: true, env: { ...process.env, ...env } });
         spawned.unref();
         return spawned;
       },

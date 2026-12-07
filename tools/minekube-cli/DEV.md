@@ -96,14 +96,15 @@ A Paper server stopped while it loads its world never exits by `stop` or by a si
 Every address `mk` prints comes from one module, `addresses.ts`, built on `addressesOf(slot)`:
 
 - `joinAddress({ network, api })`: `<network>.<domain>`, with the slot relay's port at a local API (`addressOf` in `next.ts` today, from 9e4e3a3). `mk dev`, `mk deploy`, `mk start`, `mk network create` and the `y` key use it.
-- `serviceUrl(service)`: the portless URL when its route is live, else `http://127.0.0.1:<port>`. Used for the devtools (`t`), the API and the daemon.
+- `localJoin(port)` and `localUrl(port)`: a server or relay on this machine, and a loopback HTTP service as commands reach it.
+- `namedUrls` (`portless.ts`): the URLs people open for the devtools, the API and the daemon, through portless, else `localUrl`.
 - `describeJoins` and the "Join localhost:26069" lines go away with the dev server. There is one join address per slot, so pain point 7 goes too.
 
 ### portless for the HTTP services
 
 [portless](https://portless.sh) (Vercel Labs, Apache-2.0) gives local HTTP services stable names: `https://devtools.tui-game.localhost`. Minecraft's TCP can't go through it. The relay keeps routing players by hostname.
 
-**Decision: a pinned dependency (`portless@0.19.0`) in `@minekube/cli`. Routes go through its `RouteStore` with `mk dev`'s pid as their owner. `mk` never starts the proxy, never runs `sudo`, and never runs `portless trust`.**
+**Decision: a pinned dependency (`portless@0.19.0`) in `@minekube/cli`. Routes go through its `RouteStore` with `mk dev`'s pid as their owner. `mk dev` starts the proxy when none runs. It never runs `sudo` and never runs `portless trust`.**
 
 Why a dependency and not detect-if-installed:
 
@@ -114,10 +115,18 @@ Why a dependency and not detect-if-installed:
 
 How it runs:
 
-- **A running proxy is used.** It is detected by `proxy.port` in the state dir (`PORTLESS_STATE_DIR`, else `~/.portless`) and a probe that answers with an `x-portless` header. `mk dev` registers `devtools`, `api` and `daemon` under `<service>.<project>.localhost`. In a linked worktree it uses portless's label rule: the branch's last segment, prepended. Two slots of one checkout clash on the name. The second gets the plain URL and a warning.
-- **Without a proxy**, every URL is `http://127.0.0.1:<port>`, and `mk dev` prints one hint, once: start portless with `bunx portless proxy start` and trust its CA with `bunx portless trust`. Port 443 asks for `sudo` on the user's own terminal. `PORTLESS_PORT=8443` needs none. On macOS a port below 1024 binds without root only on the wildcard address, which would expose it on the network, so `mk` does not offer `--unprivileged`.
-- **A fresh machine** needs only those two commands, once. `mk` works without them.
-- **Self-hostable.** The services listen on 127.0.0.1 as now, and the `.mcp.json` of a project keeps the `127.0.0.1` devtools URL that agents use. portless only adds names.
+- **For a person at a terminal only.** In plain mode, for agents, pipes, CI and tests, the services keep their loopback URLs and no proxy starts. The test suite and `host.e2e.ts` also run with `PORTLESS=0`.
+- **A running proxy is used.** It is found as portless finds it: a HEAD request to the port in `proxy.port` (443 without one, as portless's own proxy started with sudo), over HTTPS when `proxy.tls` is there, whose answer says `X-Portless: 1`. Pid files decide nothing: root's proxy is another user's process, and one from before a reboot is gone. The user's own proxy on 443 is the best case: HTTPS without a port.
+- **Never beyond this machine.** A proxy in LAN mode (`proxy.lan`), bound to every interface, or unprivileged (`proxy.unprivileged`, which binds every interface where loopback needs root) gets no routes: the services have no login.
+- **Otherwise `mk dev` starts it**, detached, so it outlives `mk dev` and other worktrees share it, as portless intends. `bunx portless proxy stop` stops it.
+  - It serves HTTPS only when portless's CA is trusted already: `security verify-cert` on macOS, the distro's CA bundle on Linux. Otherwise it serves plain HTTP on the same names.
+  - The port is `PORTLESS_PORT` if set. Otherwise it is portless's default (443, or 80 for HTTP) when this user may bind it on loopback, else 8443 (or 8080). On macOS and Linux a port below 1024 needs root on loopback, so in practice it is 8443 or 8080.
+  - It runs with `PORTLESS_UNPRIVILEGED=0` and `PORTLESS_LAN=0`, so a marker an earlier proxy saved cannot make it bind every interface: it listens on 127.0.0.1 and ::1. It runs with `PORTLESS_SYNC_HOSTS=0` too, so it never edits the hosts file; `*.localhost` resolves to loopback in browsers anyway.
+- **Names.** `mk dev` registers `devtools`, `api` and `daemon` under `<service>.<project>.localhost`. In a linked worktree it puts portless's label in front: the branch's last segment, or the folder on a detached HEAD. If another live process owns a name (two slots of one checkout), that service keeps its loopback URL and `mk dev` says why once.
+- **Never a frozen terminal.** portless's `RouteStore` waits for its lock with `Atomics.wait`, up to 15 s. `mk` writes routes in a child process (`portless-routes.ts`) and kills it after 1 s, and the service then keeps its loopback URL. Starting the proxy is waited for 3 s at most.
+- **Printed.** The URLs are in the session (`urls`), so the lines and the `t` key show and open the named devtools. The dashboard keeps the API's loopback URL, the one to paste into `--api`. There is never a hint the user must act on.
+- **A fresh machine** needs nothing. Trusting the CA once (`bunx portless trust`, which asks for the user's password) turns the names into HTTPS from the next start of the proxy.
+- **Self-hostable.** The services listen on 127.0.0.1 as before. Commands, agents and the `.mcp.json` of a project use the loopback URLs, and `PORTLESS=0` leaves portless out.
 
 ### MOTD: project · branch
 

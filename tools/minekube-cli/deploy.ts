@@ -4,6 +4,7 @@
  * every server of the target's network the selector picks runs it. The commands read the targets from the project's
  * `vite.config.ts` and upload exactly what its build left in `dist/`, each bundle checked against `minekube.json`.
  */
+import { joinAddress } from "./addresses.ts";
 import * as LabelSelector from "@minekube/network/LabelSelector";
 import { type Assignment, type Bundle, type BundleSource, type Revision, type Revisions, Revisions as RevisionsSchema, platformLabel, runningVersion, runsVersion, versionLabel } from "@minekube/network/Registry";
 import {
@@ -20,7 +21,7 @@ import {
 import { read, summary } from "@minekube/vite/Manifest";
 import { Array, Console, Effect, Option, Path, Record, Schema, String } from "effect";
 import { commandApi, describedApi } from "./apis.ts";
-import { addressOf, afterDeploy, networkDomain, printNext } from "./next.ts";
+import { afterDeploy, networkDomain, printNext } from "./next.ts";
 import { Argument, Command, Flag, Prompt } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Project from "./project.ts";
@@ -411,7 +412,7 @@ export const deployCommand = Command.make("deploy", {
     }));
     yield* Console.log(`Deployed version ${short(version.id)} to ${where(target)}: ${uploaded}`);
     const domain = yield* networkDomain(at);
-    yield* Console.log(`Players join ${addressOf({ network: target.network, domain, api: at })}`);
+    yield* Console.log(`Players join ${joinAddress({ network: target.network, domain, api: at })}`);
     yield* printNext(afterDeploy);
   })
 ).pipe(

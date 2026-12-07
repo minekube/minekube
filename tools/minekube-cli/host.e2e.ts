@@ -103,7 +103,7 @@ describe("a fixed instance on this machine", () => {
        */
       const dev = Effect.gen(function* () {
         yield* fs.remove(devLog, { force: true });
-        yield* spawnLogged("mk dev", ChildProcess.make(process.execPath, [cli, "dev", ".", "--accept-eula"], { cwd: project, stdin: "ignore" }), devLog);
+        yield* spawnLogged("mk dev", ChildProcess.make(process.execPath, [cli, "dev", ".", "--accept-eula"], { cwd: project, stdin: "ignore", env: { PORTLESS: "0" }, extendEnv: true }), devLog);
         const log = yield* until("mk dev to ensure the instance", 300, Effect.map(fs.readFileString(devLog).pipe(Effect.orElseSucceed(() => "")), (text) =>
           String.includes("again on every save")(text) ? Option.some(text) : Option.none()));
         return String.includes("created, asleep until a player joins")(log);

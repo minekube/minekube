@@ -1,3 +1,4 @@
+import { localUrl } from "./addresses.ts";
 import { BunHttpServer } from "@effect/platform-bun";
 import { defaults } from "@minekube/vite/DevSlot";
 import { Array, Cause, Clock, Console, Context, Effect, FiberMap, FileSystem, Layer, Option, Path, PlatformError, Order, Schema, Scope, Semaphore, Stream, String, SubscriptionRef } from "effect";
@@ -248,7 +249,7 @@ export const daemonCommand = Command.make("daemon", {
       const processHost = yield* Host.serve({ api, ...(network.length === 0 ? {} : { networks: network }), tokenFile: hostTokenFile, relays: relay, offlineMode, eula, java, environment: productionEnvironment });
       yield* Effect.forkScoped(processHost.run.pipe(Effect.catch((error) => Console.error(`The process host stopped: ${error.message}`))));
     }
-    yield* Console.log(`Minekube daemon on http://127.0.0.1:${port}: API reference at /docs, OpenAPI at /openapi.json`);
+    yield* Console.log(`Minekube daemon on ${localUrl(port)}: API reference at /docs, OpenAPI at /openapi.json`);
     return yield* Layer.launch(HttpRouter.serve(layer(Option.isSome(java) ? { java: java.value } : {}), { disableListenLog: true }).pipe(
       Layer.provide(BunHttpServer.layer({ port, hostname: "127.0.0.1" })),
     ));

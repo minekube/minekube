@@ -2,6 +2,7 @@
  * The first hour: from `mk login` or a bare `mk` to joining your own game with a few presses of Enter. A person at a
  * terminal picks what to do next from a menu; an agent or a pipe gets the status and the next commands as text.
  */
+import { joinAddress } from "./addresses.ts";
 import { Array, Console, Effect, FileSystem, Option, Path, Schema } from "effect";
 import { CliError, Prompt } from "effect/cli";
 import { accountApi } from "./account.ts";
@@ -12,7 +13,7 @@ import { addPart } from "./add.ts";
 import type { Part } from "./parts.ts";
 import { logIn } from "./login.ts";
 import { Output, spaces, styles } from "./output.ts";
-import { addressOf, gather, printNext, type State, statusSteps, StepsJson } from "./next.ts";
+import { gather, printNext, type State, statusSteps, StepsJson } from "./next.ts";
 import { askForProject, expand, folderAt, places, projectName, suggestion, tilde } from "./scaffold.ts";
 
 /** Whether `directory` holds a project. */
@@ -147,7 +148,7 @@ const ask = Effect.fn("ask")(function* (options: ReadonlyArray<MenuChoice>) {
 /** The addresses to join, as lines. */
 const playLines = (state: State) => [
   ...Option.match(state.hub, { onNone: () => [], onSome: (hub) => [`Minekube's hub: ${hub}`] }),
-  ...Array.map(Option.getOrElse(state.networks, (): ReadonlyArray<string> => []), (network) => `${network}: ${addressOf({ network, domain: state.domain, api: state.api })}`),
+  ...Array.map(Option.getOrElse(state.networks, (): ReadonlyArray<string> => []), (network) => `${network}: ${joinAddress({ network, domain: state.domain, api: state.api })}`),
   ...(state.localStack ? ["Your games on this machine: the address mk dev printed"] : ["Your games on this machine: run mk dev, then join the address it prints"]),
 ];
 
@@ -202,7 +203,7 @@ export const statusLines = (state: State): ReadonlyArray<string> => [
   ...Option.match(state.project, { onNone: () => [], onSome: ({ targets }) => [`Project here${targets.length > 0 ? `, deploys to ${Array.join(targets, ", ")}` : ", no target yet"}`] }),
   ...Option.match(state.networks, {
     onNone: () => [],
-    onSome: (networks) => [networks.length === 0 ? "No network yet" : `Networks: ${Array.join(Array.map(networks, (network) => addressOf({ network, domain: state.domain, api: state.api })), ", ")}`],
+    onSome: (networks) => [networks.length === 0 ? "No network yet" : `Networks: ${Array.join(Array.map(networks, (network) => joinAddress({ network, domain: state.domain, api: state.api })), ", ")}`],
   }),
   state.localStack ? "The local Minekube API runs (mk dev)" : "Nothing runs on this machine",
 ];

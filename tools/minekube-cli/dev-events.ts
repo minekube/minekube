@@ -42,6 +42,8 @@ export const Session = Schema.TaggedStruct("Session", {
   joins: Schema.optionalKey(Schema.String),
   instances: Schema.Array(Schema.String),
   servers: Schema.Array(DevServer),
+  /** The URLs people open for the slot's HTTP services: their names through portless, else their loopback ports. */
+  urls: Schema.optionalKey(Schema.Struct({ devtools: Schema.String, api: Schema.String, daemon: Schema.String })),
 });
 export type Session = typeof Session.Type;
 

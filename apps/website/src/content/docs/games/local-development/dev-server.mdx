@@ -94,6 +94,8 @@ Errors are red and warnings yellow. A swap is one line: the revision, how long i
 | `e` | Opens the project in your editor |
 | `/` | Opens the server console |
 | `t` | Opens the [devtools](/games/testing/devtools) in the browser: what each bundle holds and its recordings, live |
+
+At a terminal, the devtools, the local API and the daemon also have names while `mk dev` runs: `devtools.<project>.localhost` and so on, through [portless](https://portless.sh). `mk dev` uses portless's proxy if one runs, yours on port 443 included, and otherwise starts one on this machine only and leaves it running for your other projects. That one serves plain HTTP on port 8080 until you trust portless's certificate authority with `bunx portless trust`; after that, a proxy started anew serves HTTPS on port 8443. `bunx portless proxy stop` stops it. In a git worktree the branch comes first: `login.devtools.my-game.localhost`. A proxy that listens on your network (`--lan`) gets no names: the services have no login. Agents, pipes and commands keep using `127.0.0.1`, and `PORTLESS=0` leaves portless out.
 | `o` | Opens these docs |
 | `y` | Copies the address to join |
 | `x`, `q` or Ctrl-C | Stops `mk dev` |
