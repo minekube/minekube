@@ -4,7 +4,7 @@
  * patches, label selectors of equality terms, deletes and watches. A StatefulSet controller of its own keeps
  * `<name>-0` there while the StatefulSet has a replica; a pod whose StatefulSet goes is deleted after `podGrace`.
  */
-import { Array, Effect, Option, Record, Schema, String } from "effect";
+import { Array, DateTime, Effect, Option, Record, Schema, String } from "effect";
 
 /** JSON as plain types (Schema's are interfaces, which a spread may not copy). */
 type Json = null | number | boolean | string | ReadonlyArray<Json> | JsonObject;
@@ -32,6 +32,9 @@ const merge = (target: Json | undefined, patch: Json): Json => {
   }
   return base;
 };
+
+/** Now as the API writes times: whole seconds. */
+const nowIso = () => String.replace(/\.\d{3}Z$/u, "Z")(DateTime.formatIso(DateTime.nowUnsafe()));
 
 /** Runs `f` after `millis`, outside of any Effect: the server answers requests of its own. */
 const later = (millis: number, f: () => void) => void Effect.runFork(Effect.andThen(Effect.sleep(millis), Effect.sync(f)));
@@ -152,7 +155,7 @@ export const fakeKubernetes = Effect.acquireRelease(
             uid: `uid-${uids}`,
             labels: record(field(template, "labels")),
             annotations: record(field(template, "annotations")),
-            creationTimestamp: "2026-12-07T00:00:00Z",
+            creationTimestamp: nowIso(),
           },
           spec: field(set, "spec", "template", "spec") ?? {},
           status: { phase: "Pending" },
@@ -253,7 +256,10 @@ export const fakeKubernetes = Effect.acquireRelease(
           const merged = merge(current, body);
           return isObject(merged) ? json(store(path, merged, "MODIFIED")) : statusOf(400, "BadRequest", "no object");
         }
-        // Server-side apply: what was applied, with the status and identity the server keeps.
+        // Server-side apply: what was applied, with the status and identity the server keeps; a resourceVersion in it
+        // is a precondition.
+        const expected = text(field(body, "metadata", "resourceVersion"));
+        if (expected !== undefined && expected !== text(field(current, "metadata", "resourceVersion"))) return statusOf(409, "Conflict", `${path} changed`);
         const status = current === undefined ? undefined : current["status"];
         uids += current === undefined ? 1 : 0;
         const metadata = isObject(body["metadata"]) ? body["metadata"] : {};

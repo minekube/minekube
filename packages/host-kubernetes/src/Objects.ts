@@ -30,6 +30,10 @@ export const annotations = {
   keyId: "minekube.com/key-id",
   tokenGeneration: "minekube.com/token-generation",
   tokenExpiresAt: "minekube.com/token-expires-at",
+  /** When the token was written, in ms: a pod made before it has not read it. */
+  tokenWrittenAt: "minekube.com/token-written-at",
+  /** The memory of a StatefulSet's server, which counts against the network's ceiling while it runs. */
+  memoryMiB: "minekube.com/memory-mib",
 } as const;
 
 /** The longest name of a namespace, or of a label value. */
@@ -89,6 +93,9 @@ export interface SecretContent {
   readonly token: string;
   readonly tokenGeneration: number;
   readonly tokenExpiresAt: number;
+  readonly tokenWrittenAt: number;
+  /** The Secret's resourceVersion as read: the apply fails if another wrote it since. None for a new Secret. */
+  readonly resourceVersion: string | undefined;
 }
 
 /** Ranges no instance reaches: private, shared, link-local (the clouds' metadata) and loopback addresses. */
@@ -276,7 +283,9 @@ export const make = (setup: Setup) => {
         [annotations.keyId]: content.keyId,
         [annotations.tokenGeneration]: `${content.tokenGeneration}`,
         [annotations.tokenExpiresAt]: `${content.tokenExpiresAt}`,
+        [annotations.tokenWrittenAt]: `${content.tokenWrittenAt}`,
       },
+      ...(content.resourceVersion === undefined ? {} : { resourceVersion: content.resourceVersion }),
     },
     data: { "instance.key": base64(content.key), "join.token": base64(content.token) },
   });
@@ -312,7 +321,12 @@ export const make = (setup: Setup) => {
     return {
       apiVersion: "apps/v1",
       kind: "StatefulSet",
-      metadata: { name: instance.object, namespace: instance.namespace, labels: podLabels, annotations: instanceAnnotations(instance) },
+      metadata: {
+        name: instance.object,
+        namespace: instance.namespace,
+        labels: podLabels,
+        annotations: { ...instanceAnnotations(instance), [annotations.memoryMiB]: `${spec.resources.memoryMiB}` },
+      },
       spec: {
         replicas: options.replicas,
         serviceName: instance.object,

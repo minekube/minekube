@@ -7,8 +7,11 @@
  * read again for each request as the kubelet rotates it. The API server's certificate is the cluster's own: the
  * process trusts it through `NODE_EXTRA_CA_CERTS`, which names the mounted `ca.crt`.
  */
-import { Array, Config, Context, Effect, FileSystem, Layer, Option, Record, Redacted, Schema, Stream, String } from "effect";
+import { Array, Config, Context, Duration, Effect, FileSystem, Layer, Option, Record, Redacted, Schema, Stream, String } from "effect";
 import { HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http";
+
+/** How long a request that is not a watch may take. */
+const requestTimeout = Duration.seconds(30);
 
 /** The field manager of everything the host applies. */
 export const fieldManager = "cloud-games";
@@ -147,6 +150,12 @@ export const layer = <R = never>(options: { readonly server: string; readonly to
           if (ok.includes(response.status)) return response;
           return yield* failure(response, path);
         });
+      /** A request that is not a watch, answered within `requestTimeout` or failed: a hung connection never holds a reconcile. */
+      const timed = (path: string) => <A, R2>(effect: Effect.Effect<A, KubeError, R2>) =>
+        Effect.timeoutOrElse(effect, {
+          duration: requestTimeout,
+          orElse: () => Effect.fail(KubeError.make({ status: 0, reason: "Timeout", detail: `${path}: no answer within ${Duration.format(requestTimeout)}` })),
+        });
       const body = (response: HttpClientResponse.HttpClientResponse, path: string) =>
         response.text.pipe(Effect.flatMap(decodeJson), Effect.mapError(unreachable(path)));
       const withJson = (request: HttpClientRequest.HttpClientRequest, value: unknown, contentType: string) =>
@@ -163,28 +172,28 @@ export const layer = <R = never>(options: { readonly server: string; readonly to
             );
             const response = yield* send(request, path, [200, 201]);
             return yield* body(response, path);
-          }),
+          }).pipe(timed(manifest.kind)),
         create: (manifest) =>
           Effect.gen(function* () {
             const path = pathOf(manifest.kind, manifest.metadata.namespace);
             const request = yield* withJson(HttpClientRequest.post(`${server}${path}`, { urlParams: { fieldManager } }), manifest, "application/json");
             const response = yield* send(request, path, [201, 409]);
             return response.status === 201;
-          }),
+          }).pipe(timed(manifest.kind)),
         replace: (manifest) =>
           Effect.gen(function* () {
             const path = pathOf(manifest.kind, manifest.metadata.namespace, manifest.metadata.name);
             const request = yield* withJson(HttpClientRequest.put(`${server}${path}`, { urlParams: { fieldManager } }), manifest, "application/json");
             const response = yield* send(request, path, [200, 201]);
             return yield* body(response, path);
-          }),
+          }).pipe(timed(manifest.kind)),
         merge: (kind, namespace, name, patch) =>
           Effect.gen(function* () {
             const path = pathOf(kind, namespace, name);
             const request = yield* withJson(HttpClientRequest.patch(`${server}${path}`, { urlParams: { fieldManager } }), patch, "application/merge-patch+json");
             const response = yield* send(request, path, [200]);
             return yield* body(response, path);
-          }),
+          }).pipe(timed(kind)),
         get: (kind, namespace, name) =>
           Effect.gen(function* () {
             const path = pathOf(kind, namespace, name);
@@ -192,7 +201,7 @@ export const layer = <R = never>(options: { readonly server: string; readonly to
             if (response.status === 404) return Option.none();
             const json = yield* body(response, path);
             return Option.some(json);
-          }),
+          }).pipe(timed(kind)),
         list: (kind, namespace, selector) =>
           Effect.gen(function* () {
             const path = pathOf(kind, namespace);
@@ -202,10 +211,10 @@ export const layer = <R = never>(options: { readonly server: string; readonly to
               Effect.flatMap((json) => decodeList(json).pipe(Effect.mapError((error) => KubeError.make({ status: 200, reason: "Unreadable", detail: `${path}: ${error.message}` })))),
             );
             return { items: list.items, resourceVersion: list.metadata?.resourceVersion ?? "" };
-          }),
+          }).pipe(timed(kind)),
         remove: (kind, namespace, name) => {
           const path = pathOf(kind, namespace, name);
-          return Effect.asVoid(send(HttpClientRequest.delete(`${server}${path}`, { urlParams: { propagationPolicy: "Background" } }), path, [200, 202, 404]));
+          return Effect.asVoid(send(HttpClientRequest.delete(`${server}${path}`, { urlParams: { propagationPolicy: "Background" } }), path, [200, 202, 404])).pipe(timed(kind));
         },
         watch: (kind, namespace, options) => {
           const path = pathOf(kind, namespace);
@@ -217,9 +226,11 @@ export const layer = <R = never>(options: { readonly server: string; readonly to
               ...(options.selector === undefined ? {} : { labelSelector: options.selector }),
             },
           });
-          return Stream.unwrap(Effect.map(send(request, path, [200]), (response) =>
+          // The API ends a watch after `timeoutSeconds`; one silent well past that is a connection gone dead.
+          return Stream.unwrap(Effect.map(send(request, path, [200]).pipe(timed(kind)), (response) =>
             response.stream.pipe(
               Stream.mapError(unreachable(path)),
+              Stream.timeout(Duration.seconds(options.timeoutSeconds + 30)),
               Stream.decodeText(),
               Stream.splitLines,
               Stream.filter((line) => String.trim(line).length > 0),

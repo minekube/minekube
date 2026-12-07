@@ -100,6 +100,7 @@ const secretText = (fake: FakeKubernetes, path: string, key: string) => {
   return typeof value === "string" ? Option.getOrElse(Option.getSuccess(Base64.decodeString(value)), () => "") : "";
 };
 const annotation = (fake: FakeKubernetes, path: string, key: string) => field(fake.at(path), "metadata", "annotations", key);
+const isRecord = (value: unknown): value is { readonly [key: string]: Schema.Json } => typeof value === "object" && value !== null && !Array.isArray(value);
 const encodeOption = Schema.encodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 const encode = (value: unknown) => Option.getOrElse(encodeOption(value), () => "");
 const applied = (fake: FakeKubernetes, path: string) => Array.filter(fake.log, (entry) => entry.method === "PATCH" && entry.path === path && String.includes("force=true")(entry.query));
@@ -230,6 +231,9 @@ describe("the Kubernetes host", () => {
       const uid = field(fake.at(at.pod), "metadata", "uid");
       yield* reconcile(running(1, { member: bound }));
       expect(enrollments).toEqual([{}]);
+      // The pod has run a while; a token written now is newer than it.
+      const pod = fake.at(at.pod);
+      fake.put(at.pod, { ...pod, metadata: { ...(isRecord(pod?.["metadata"]) ? pod["metadata"] : {}), creationTimestamp: "2026-01-01T00:00:00Z" } });
       fake.drop(at.secret);
       yield* reconcile(running(1, { member: bound }));
       expect(enrollments).toEqual([{}, { rekey: bound }]);
@@ -277,6 +281,64 @@ describe("the Kubernetes host", () => {
       for (const key of Array.fromIterable(fake.objects.keys())) if (String.includes("/persistentvolumeclaims/")(key)) fake.drop(key);
       yield* reconcile({ name: "main", generation: 2, desired: "Gone" });
       expect(fake.at(namespace)).toBeUndefined();
+    })), 20_000);
+
+  test("a pod made before the token it needs starts again, also when the reconcile that wrote the token failed before", () =>
+    run(Effect.gen(function* () {
+      const fake = yield* Fake;
+      const { reconcile, enrollments } = yield* hostOn(fake);
+      const at = yield* paths;
+      yield* reconcile(running(1, { enroll: true }));
+      const uid = field(fake.at(at.pod), "metadata", "uid");
+      // A fresh pod, made after the token: left alone.
+      yield* reconcile(running(1, { enroll: true }));
+      expect(field(fake.at(at.pod), "metadata", "uid")).toBe(uid);
+      // The token is newer than the pod, as when the delete of the pod failed after the token was written.
+      const secret = fake.at(at.secret);
+      const annotations = field(secret, "metadata", "annotations");
+      fake.put(at.secret, {
+        ...secret,
+        metadata: { ...(isRecord(secret?.["metadata"]) ? secret["metadata"] : {}), annotations: { ...(isRecord(annotations) ? annotations : {}), "minekube.com/token-written-at": "4102444800000" } },
+      });
+      yield* reconcile(running(1, { enroll: true }));
+      expect(enrollments.length).toBe(1);
+      yield* eventually(() => field(fake.at(at.pod), "metadata", "uid") !== uid, "a new pod");
+    })), 20_000);
+
+  test("a Secret the host cannot read fails the reconcile and is never taken for lost", () =>
+    run(Effect.gen(function* () {
+      const fake = yield* Fake;
+      const { reconcile, enrollments } = yield* hostOn(fake);
+      const at = yield* paths;
+      yield* reconcile(running(1, { enroll: true }));
+      const keyId = annotation(fake, at.secret, "minekube.com/key-id");
+      fake.put(at.secret, { apiVersion: "v1", kind: "Secret", metadata: { name: at.name, namespace: "cg-test-play" }, data: "not a map" });
+      const exit = yield* Effect.exit(reconcile(running(1, { member: typeof keyId === "string" ? keyId : "" })));
+      expect(Exit.isFailure(exit)).toBe(true);
+      expect(enrollments).toEqual([{}]);
+    })), 20_000);
+
+  test("a server beyond the network's ceiling here fails Unschedulable without a pod; a claim that is there is not made again", () =>
+    run(Effect.gen(function* () {
+      const fake = yield* Fake;
+      const { reconcile, observed } = yield* hostOn(fake, { limits: { memoryMiB: 2048, instances: 1, storageMiB: 2048 } });
+      const at = yield* paths;
+      yield* reconcile(running(1, { enroll: true, spec: { ...spec, resources: { memoryMiB: 4096 } } }));
+      expect((yield* Queue.take(observed)).observed).toEqual({ name: "main", generation: 1, state: "Failed", reason: "Unschedulable" });
+      expect(fake.at(at.set)).toBeUndefined();
+      yield* reconcile(running(2, { enroll: true }));
+      const claims = Array.filter(fake.log, (entry) => entry.method === "POST" && String.includes("/persistentvolumeclaims")(entry.path));
+      expect(claims.length).toBe(1);
+      yield* reconcile({ ...running(2), desired: "Stopped" });
+      yield* reconcile(running(2));
+      const again = Array.filter(fake.log, (entry) => entry.method === "POST" && String.includes("/persistentvolumeclaims")(entry.path));
+      expect(again.length).toBe(1);
+      // A second volume would go beyond the storage ceiling.
+      const more = { ...spec, volumes: { ...spec.volumes, "/data/more": { name: "more", sizeMiB: 512 } } };
+      yield* reconcile(running(3, { enroll: true, spec: more }));
+      let third = (yield* Queue.take(observed)).observed;
+      while (third.generation !== 3) third = (yield* Queue.take(observed)).observed;
+      expect(third).toEqual({ name: "main", generation: 3, state: "Failed", reason: "Unschedulable" });
     })), 20_000);
 
   test("a removal of an older generation leaves the newer one there", () =>

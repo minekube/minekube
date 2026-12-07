@@ -32,7 +32,7 @@ export interface LeaseOptions {
   readonly identity: string;
   /** How long a lease lasts without a renewal. Default 30 s. */
   readonly duration?: Duration.Input;
-  /** How often the holder renews it. Default 10 s. */
+  /** How often the holder renews it. Default 5 s. */
   readonly renewEvery?: Duration.Input;
   /** How often one that waits for it looks again. Default 5 s. */
   readonly retryEvery?: Duration.Input;
@@ -50,7 +50,9 @@ export const whileLeading = (options: LeaseOptions) => <A, E, R>(effect: Effect.
   Effect.gen(function* () {
     const kube = yield* Kubernetes;
     const duration = Duration.toMillis(Duration.fromInputUnsafe(options.duration ?? "30 seconds"));
-    const renewEvery = Duration.fromInputUnsafe(options.renewEvery ?? "10 seconds");
+    const renewEvery = Duration.fromInputUnsafe(options.renewEvery ?? "5 seconds");
+    // A request that hangs counts as failed well within a duration: the holder stops before another may take over.
+    const within = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.timeoutOption(effect, Duration.millis(duration / 6));
     const retryEvery = Duration.fromInputUnsafe(options.retryEvery ?? "5 seconds");
     const lease = `${options.namespace}/${options.name}`;
 
@@ -112,27 +114,33 @@ export const whileLeading = (options: LeaseOptions) => <A, E, R>(effect: Effect.
     yield* Effect.logInfo(`Holding the lease ${lease} as ${options.identity}`);
 
     let renewed = yield* Clock.currentTimeMillis;
-    /** Renews the lease until it is lost: by another holder, or by not renewing it for most of its duration. */
+    /**
+     * Renews the lease until it is lost: by another holder, or by not renewing it for half its duration, which a
+     * waiting replica only takes over after a whole one. Every request is bounded, so the check never waits on one.
+     */
     const renew = Effect.gen(function* () {
       while (true) {
         yield* Effect.sleep(renewEvery);
         const now = yield* Clock.currentTimeMillis;
         const renewal = manifest(resourceVersion, { holderIdentity: options.identity, leaseDurationSeconds: Math.ceil(duration / 1000), renewTime: microTime(now) });
-        const answer = yield* Effect.result(kube.replace(renewal));
-        if (answer._tag === "Success") {
-          const decoded = yield* Effect.option(decodeLease(answer.success));
+        const answer = yield* Effect.result(within(kube.replace(renewal)));
+        if (answer._tag === "Success" && Option.isSome(answer.success)) {
+          const decoded = yield* Effect.option(decodeLease(answer.success.value));
           resourceVersion = Option.match(decoded, { onNone: () => resourceVersion, onSome: (value) => value.metadata.resourceVersion ?? resourceVersion });
           renewed = now;
           continue;
         }
-        const current = yield* Effect.option(read);
-        const holder = Option.flatMap(Option.flatten(current), (value) => Option.fromNullishOr(value.spec?.holderIdentity));
+        const why = answer._tag === "Failure" ? answer.failure.message : "no answer in time";
+        const current = yield* Effect.option(within(read));
+        const seen = Option.flatten(Option.flatten(current));
+        const holder = Option.flatMap(seen, (value) => Option.fromNullishOr(value.spec?.holderIdentity));
         if (Option.isSome(holder) && holder.value !== options.identity) return yield* LeaseLost.make({ lease, reason: `${holder.value} holds it` });
-        Option.map(Option.flatten(current), (value) => {
+        Option.map(seen, (value) => {
           resourceVersion = value.metadata.resourceVersion ?? resourceVersion;
         });
-        if (now - renewed > (duration * 2) / 3) return yield* LeaseLost.make({ lease, reason: `not renewed for ${now - renewed} ms: ${answer.failure.message}` });
-        yield* Effect.logWarning(`Renewing the lease ${lease} failed: ${answer.failure.message}`);
+        const after = yield* Clock.currentTimeMillis;
+        if (after - renewed > duration / 2) return yield* LeaseLost.make({ lease, reason: `not renewed for ${after - renewed} ms: ${why}` });
+        yield* Effect.logWarning(`Renewing the lease ${lease} failed: ${why}`);
       }
     });
 

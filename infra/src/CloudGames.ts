@@ -116,7 +116,7 @@ export const CloudGames = Effect.fn(function* (options: {
       metadata: { name: namespace, labels: { ...labels, "pod-security.kubernetes.io/enforce": "restricted", "pod-security.kubernetes.io/enforce-version": "latest" } },
     },
   });
-  yield* Kubernetes.Manifest("CloudGamesAccount", {
+  const account = yield* Kubernetes.Manifest("CloudGamesAccount", {
     cluster,
     manifest: { apiVersion: "v1", kind: "ServiceAccount", metadata: { name: hostAccount, namespace: hostNamespace.name, labels } },
   });
@@ -129,7 +129,8 @@ export const CloudGames = Effect.fn(function* (options: {
       kind: "ClusterRole",
       metadata: { name: hostRole, labels },
       rules: [
-        { apiGroups: [""], resources: ["namespaces"], verbs: ["get", "list", "watch", "create", "patch", "update", "delete"] },
+        // Delete takes a namespace's claims along: the host deletes one only once no claim is left in it.
+        { apiGroups: [""], resources: ["namespaces"], verbs: ["get", "list", "create", "patch", "update", "delete"] },
         { apiGroups: ["rbac.authorization.k8s.io"], resources: ["rolebindings"], verbs: ["get", "create", "patch", "update"] },
         { apiGroups: ["rbac.authorization.k8s.io"], resources: ["clusterroles"], verbs: ["bind"], resourceNames: [instanceRole] },
       ],
@@ -160,7 +161,6 @@ export const CloudGames = Effect.fn(function* (options: {
         { apiGroups: ["cilium.io"], resources: ["ciliumnetworkpolicies"], verbs: ["get", "list", "watch", "create", "patch", "update", "delete"] },
         { apiGroups: [""], resources: ["persistentvolumeclaims"], verbs: ["get", "list", "watch", "create", "patch"] },
         { apiGroups: [""], resources: ["pods"], verbs: ["get", "list", "watch", "delete"] },
-        { apiGroups: [""], resources: ["events"], verbs: ["get", "list", "watch"] },
       ],
     },
   });
@@ -170,7 +170,7 @@ export const CloudGames = Effect.fn(function* (options: {
     manifest: {
       apiVersion: "rbac.authorization.k8s.io/v1",
       kind: "Role",
-      metadata: { name: "cloud-games-lease", namespace, labels },
+      metadata: { name: "cloud-games-lease", namespace: hostNamespace.name, labels },
       rules: [{ apiGroups: ["coordination.k8s.io"], resources: ["leases"], verbs: ["get", "create", "update"] }],
     },
   });
@@ -179,7 +179,7 @@ export const CloudGames = Effect.fn(function* (options: {
     manifest: {
       apiVersion: "rbac.authorization.k8s.io/v1",
       kind: "RoleBinding",
-      metadata: { name: "cloud-games-lease", namespace, labels },
+      metadata: { name: "cloud-games-lease", namespace: hostNamespace.name, labels },
       roleRef: { apiGroup: "rbac.authorization.k8s.io", kind: "Role", name: "cloud-games-lease" },
       subjects: [{ kind: "ServiceAccount", name: hostAccount, namespace }],
     },
@@ -232,6 +232,8 @@ export const CloudGames = Effect.fn(function* (options: {
     },
   });
   // The servers of its namespaces: no host access, no other runtime, and only the images of Minekube's runtimes.
+  const platforms = ["paper", "minestom"] as const;
+  const runtimeImage = (container: string) => `(${Array.join(Array.map(platforms, (platform) => `${container}.image.startsWith('${images}${platform}@sha256:')`), " || ")})`;
   const podPolicy = `cloud-games-pods-${options.stage}`;
   yield* Kubernetes.Manifest("CloudGamesPodPolicy", {
     cluster,
@@ -268,8 +270,8 @@ export const CloudGames = Effect.fn(function* (options: {
             message: "No privileged Cloud Games servers",
           },
           {
-            expression: `object.spec.containers.all(c, c.image.startsWith('${images}')) && (!has(object.spec.initContainers) || object.spec.initContainers.all(c, c.image.startsWith('${images}')))`,
-            message: `Cloud Games servers run only ${images}* images`,
+            expression: `object.spec.containers.all(c, ${runtimeImage("c")}) && (!has(object.spec.initContainers) || object.spec.initContainers.all(c, ${runtimeImage("c")}))`,
+            message: `Cloud Games servers run only the images of Minekube's runtimes, by digest: ${Array.join(Array.map(platforms, (platform) => `${images}${platform}@sha256:…`), ", ")}`,
           },
         ],
       },
@@ -285,13 +287,13 @@ export const CloudGames = Effect.fn(function* (options: {
     },
   });
 
-  yield* Kubernetes.Manifest("CloudGamesConfig", {
+  const configMap = yield* Kubernetes.Manifest("CloudGamesConfig", {
     cluster,
-    manifest: { apiVersion: "v1", kind: "ConfigMap", metadata: { name: "cloud-games-host", namespace, labels }, data: { "config.json": `${config}\n` } },
+    manifest: { apiVersion: "v1", kind: "ConfigMap", metadata: { name: "cloud-games-host", namespace: hostNamespace.name, labels }, data: { "config.json": `${config}\n` } },
   });
-  yield* Kubernetes.Manifest("CloudGamesProgram", {
+  const programMap = yield* Kubernetes.Manifest("CloudGamesProgram", {
     cluster,
-    manifest: { apiVersion: "v1", kind: "ConfigMap", metadata: { name: "cloud-games-host-program", namespace, labels }, data: { "main.js": deployed.program } },
+    manifest: { apiVersion: "v1", kind: "ConfigMap", metadata: { name: "cloud-games-host-program", namespace: hostNamespace.name, labels }, data: { "main.js": deployed.program } },
   });
   // A new program or config restarts the host.
   const revisionJson = yield* encodeJson([deployed.program, config]).pipe(Effect.orDie);
@@ -301,7 +303,7 @@ export const CloudGames = Effect.fn(function* (options: {
     manifest: {
       apiVersion: "apps/v1",
       kind: "Deployment",
-      metadata: { name: "cloud-games-host", namespace, labels },
+      metadata: { name: "cloud-games-host", namespace: hostNamespace.name, labels },
       spec: {
         // One host runs instances at a time, by its lease; a rollout's new pod waits until the old one gave it up.
         replicas: 1,
@@ -309,7 +311,7 @@ export const CloudGames = Effect.fn(function* (options: {
         template: {
           metadata: { labels, annotations: { "minekube.com/revision": revision } },
           spec: {
-            serviceAccountName: hostAccount,
+            serviceAccountName: account.name,
             // Its token for the Kubernetes API, which it manages its namespaces with.
             automountServiceAccountToken: true,
             enableServiceLinks: false,
@@ -338,8 +340,8 @@ export const CloudGames = Effect.fn(function* (options: {
               },
             ],
             volumes: [
-              { name: "program", configMap: { name: "cloud-games-host-program" } },
-              { name: "config", configMap: { name: "cloud-games-host" } },
+              { name: "program", configMap: { name: programMap.name } },
+              { name: "config", configMap: { name: configMap.name } },
               { name: "tmp", emptyDir: { sizeLimit: "64Mi" } },
               // The token the Minekube API trusts as this host: for the API's URL only, an hour long, renewed by the kubelet.
               { name: "api-token", projected: { sources: [{ serviceAccountToken: { path: "token", audience: options.api, expirationSeconds: 3600 } }] } },
