@@ -5,6 +5,7 @@ import { HttpApiClient } from "effect/http-api";
 import { Socket } from "effect/socket";
 import { Api } from "./api.ts";
 import { daemonFlag } from "./client.ts";
+import { fromEnv } from "./help.ts";
 
 /**
  * Sends the world stream of a client in the daemon to a relay (`infra`, a Cloudflare Worker), where
@@ -61,8 +62,9 @@ const share = Effect.fn("share")(function* (name: string, relay: string, key: Re
 export const shareCommand = Command.make("share", {
   name: Argument.String("client").pipe(Argument.withDescription("The client in the daemon whose world stream to share.")),
   relay: Flag.String("relay").pipe(
-    Flag.withFallbackConfig(Config.String("MINEKUBE_RELAY")),
-    Flag.withDescription("The relay's URL (`bun run deploy` in infra prints it); or MINEKUBE_RELAY."),
+    fromEnv("MINEKUBE_RELAY"),
+    Flag.withMetavar("url"),
+    Flag.withDescription("The relay's URL, as `bun run deploy` in infra prints it."),
   ),
   daemon: daemonFlag,
 }, ({ name, relay, daemon }) =>
@@ -70,4 +72,7 @@ export const shareCommand = Command.make("share", {
     const key = yield* Config.Redacted("MINEKUBE_PUBLISH_KEY");
     yield* share(name, String.replace(relay, /\/$/, ""), key, daemon);
   })
-).pipe(Command.withDescription("Share a client's world stream on the relay, so a browser anywhere can watch it. Needs MINEKUBE_PUBLISH_KEY, the key the relay was deployed with."));
+).pipe(
+  Command.withShortDescription("Share a client's world stream with browsers"),
+  Command.withDescription("Share a client's world stream on the relay, so a browser anywhere can watch it. Needs MINEKUBE_PUBLISH_KEY, the key the relay was deployed with."),
+);

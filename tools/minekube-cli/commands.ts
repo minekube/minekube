@@ -20,6 +20,7 @@ import { hostsCommand, instancesCommand } from "./instances.ts";
 import { relayCommand } from "./relay.ts";
 import { shareCommand } from "./share.ts";
 import { generateAll, typesCommand } from "./types.ts";
+import { OutputSetting } from "./help.ts";
 
 type Part = "game" | "proxy";
 
@@ -118,11 +119,11 @@ class InitFailed extends Schema.TaggedError<InitFailed, { readonly brand: unique
 }
 
 const init = Command.make("init", {
-  directory: Argument.String("directory"),
+  directory: Argument.String("directory").pipe(Argument.withDescription("The new project's directory; it must not exist yet.")),
   game: Flag.Boolean("game").pipe(Flag.withDefault(false), Flag.withDescription("A game for the Paper server, in src/. The default when neither part is named.")),
   proxy: Flag.Boolean("proxy").pipe(Flag.withDefault(false), Flag.withDescription("A proxy bundle for Velocity, in proxy/: a lobby with /lobby and kick fallback.")),
-  paper: Flag.String("paper").pipe(Flag.optional, Flag.withDescription("The Paper version the game is built for, such as 1.21.8. Defaults to the newest with a stable build that a host runs, since the game's fixed instance runs it.")),
-  velocity: Flag.String("velocity").pipe(Flag.optional, Flag.withDescription("The Velocity version the proxy bundle is built for, such as 4.3.1. Defaults to the newest with a stable build.")),
+  paper: Flag.String("paper").pipe(Flag.optional, Flag.withMetavar("version"), Flag.withDescription("The Paper version the game is built for, such as 1.21.8. Defaults to the newest with a stable build that a host runs, since the game's fixed instance runs it.")),
+  velocity: Flag.String("velocity").pipe(Flag.optional, Flag.withMetavar("version"), Flag.withDescription("The Velocity version the proxy bundle is built for, such as 4.3.1. Defaults to the newest with a stable build.")),
 }, ({ directory, game, proxy, paper, velocity }) =>
   Effect.gen(function* () {
     const parts: ReadonlyArray<Part> = [...(game || !proxy ? ["game" as const] : []), ...(proxy ? ["proxy" as const] : [])];
@@ -234,7 +235,19 @@ const init = Command.make("init", {
     yield* Console.log(`Created ${destination} (${Array.join(parts, " and ")}) with the Minekube SDK from ${source}, typed for ${typed}.`);
     yield* Console.log(`Run \`bun run check\` and \`bun test\` there, and \`mk dev .\` with ${servers} started there to play it.`);
   }).pipe(Effect.scoped),
-).pipe(Command.withDescription("Create a standalone Effect project in a new directory: a game, a proxy bundle, or both."));
+).pipe(
+  Command.withShortDescription("Create a project: a game, a proxy bundle or both"),
+  Command.withDescription(
+    "Create a standalone Effect project in a new directory: a game for the Paper server in src/, a proxy bundle for Velocity in proxy/, or both.\n\n" +
+      "The project gets the Minekube SDK, a vite.config.ts that names its bundles and the newest stable platform versions (or those --paper and --velocity name), " +
+      "the platform types of those versions, an AGENTS.md and the Minekube Games skill; then mk runs bun install there. Generating the types needs Java, and PaperMC or a build in the cache.",
+  ),
+  Command.withExamples([
+    { command: "mk init my-game", description: "A game for the Paper server" },
+    { command: "mk init my-lobby --proxy", description: "A proxy bundle for Velocity" },
+    { command: "mk init my-network --game --proxy", description: "Both, as one project" },
+  ]),
+);
 
 const CheckManifest = Schema.fromJsonString(Schema.Struct({
   scripts: Schema.Struct({ check: Schema.String }),
@@ -271,18 +284,25 @@ const check = Command.make("check", {
     }));
     if (exitCode !== 0) return yield* CheckFailed.make({ exitCode });
   }),
-).pipe(Command.withDescription("Run the project's Bun check script."));
-
-/**
- * Tells an expected failure by its message alone: the reason is what the user needs, not where in `mk` it
- * surfaced. The command line's own errors keep their usage text, and defects keep their stack trace.
- */
-/** The `mk` command and all its subcommands: `cli.ts` runs it, `reference.ts` documents it. */
-export const command = Command.make("minekube").pipe(
-  Command.withDescription("Minekube project tools."),
-  Command.withSubcommands([
-    init, check, typesCommand, devCommand, buildCommand, serverCommand, daemonCommand, clientCommand, shareCommand, apiCommand, relayCommand, claimCommand, instancesCommand, hostsCommand,
-    trustCommand, loginCommand, logoutCommand, whoamiCommand, networkCommand, deployCommand, versionsCommand, deploymentsCommand, rollbackCommand, undeployCommand,
-  ]),
+).pipe(
+  Command.withShortDescription("Type-check and lint the project"),
+  Command.withDescription("Run the project's check script (bun run check): the type check and lint every project from mk init has. Exits with its exit code."),
 );
 
+/** The `mk` command and all its subcommands, by task: `cli.ts` runs it, `reference.ts` documents it. */
+export const command = Command.make("minekube").pipe(
+  Command.withDescription("Develop, test and ship Minecraft games and networks with Minekube."),
+  Command.withGlobalFlags([OutputSetting]),
+  Command.withSubcommands([
+    { group: "Develop", commands: [init, devCommand, buildCommand, check, typesCommand] },
+    { group: "Ship", commands: [deployCommand, versionsCommand, deploymentsCommand, rollbackCommand, undeployCommand] },
+    { group: "Networks", commands: [networkCommand, instancesCommand, hostsCommand, trustCommand, claimCommand] },
+    { group: "Account", commands: [loginCommand, logoutCommand, whoamiCommand] },
+    { group: "Local services", commands: [serverCommand, clientCommand, daemonCommand, apiCommand, relayCommand, shareCommand] },
+  ]),
+  Command.withExamples([
+    { command: "mk init my-game", description: "Create a game project" },
+    { command: "mk server --accept-eula", description: "In the project folder: start the dev server" },
+    { command: "mk dev", description: "In a second terminal: build and hot-swap on save" },
+  ]),
+);

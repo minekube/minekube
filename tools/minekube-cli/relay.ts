@@ -5,6 +5,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { home, installation, platform, releaseFile, requireGlibc, slotDefault } from "./installation.ts";
 import { tokenFile } from "./operator.ts";
 import { apiFlag, spawnLogged } from "./minekube-api.ts";
+import { shownDefault } from "./help.ts";
 
 class RelayBuildFailed extends Schema.TaggedError<RelayBuildFailed, { readonly brand: unique symbol }>()("RelayBuildFailed", { exitCode: Schema.Int }) {
   override get message() {
@@ -75,7 +76,9 @@ export const relayCommandLine = Effect.fn("relayCommandLine")(function* (options
 export const relayCommand = Command.make("relay", {
   listen: Flag.String("listen").pipe(
     Flag.withDefault(slotDefault(({ relay }) => `127.0.0.1:${relay}`)),
-    Flag.withDescription(`Where Java players connect. Defaults to 127.0.0.1:${defaults.relay}, moved by MINEKUBE_DEV_SLOT.`),
+    Flag.withMetavar("host:port"),
+    shownDefault(`127.0.0.1:${defaults.relay}, moved by MINEKUBE_DEV_SLOT`),
+    Flag.withDescription("Where Java players connect."),
   ),
   api: apiFlag.pipe(Flag.withDescription("The Minekube API's URL; or MINEKUBE_API. Start the local one with `mk api`.")),
   defaultNetwork: Flag.String("default-network").pipe(
@@ -91,9 +94,13 @@ export const relayCommand = Command.make("relay", {
     const { args, env } = yield* relayCommandLine({ listen, api, defaultNetwork }, directory);
     yield* spawner.exitCode(ChildProcess.make(binary, args, { cwd: directory, env, extendEnv: true, stdin: "inherit", stdout: "inherit", stderr: "inherit" }));
   }).pipe(Effect.scoped)
-).pipe(Command.withDescription(
-  "Run a Minekube relay locally: Java players connect to it, and it passes them to the instances the registry names over iroh. Against the local API, whose relay tokens mk makes.",
-));
+).pipe(
+  Command.withShortDescription("Run a Minekube relay locally"),
+  Command.withDescription(
+    "Run a Minekube relay locally: Java players connect to it, and it passes them over iroh to the instances the registry names. " +
+      "It works against the local API, whose relay tokens mk makes.",
+  ),
+);
 
 /** Whether something on this machine listens on `port`. */
 const listening = (port: number) =>

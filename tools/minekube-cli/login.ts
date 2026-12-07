@@ -30,7 +30,17 @@ export const loginCommand = Command.make("login", {
     yield* save(api, started);
     yield* Console.log(`Logged in as ${started.account.name} at ${api}, until ${DateTime.formatIsoDateUtc(DateTime.makeUnsafe(started.expiresAt))} at the latest`);
   })
-).pipe(Command.withDescription("Log in with your Minecraft account: join the Minekube hub, click [Log in] in the chat, and give mk the code it shows (or --code)."));
+).pipe(
+  Command.withShortDescription("Log in with your Minecraft account"),
+  Command.withDescription(
+    "Log in with your Minecraft account: join the Minekube hub in Minecraft, click [Log in] in the chat, and give mk the code it shows, when it asks or with --code. " +
+      "Without a terminal to ask at, as for a coding agent or in CI, pass --code.",
+  ),
+  Command.withExamples([
+    { command: "mk login", description: "Ask for the code the hub shows" },
+    { command: "mk login --code <code>", description: "Give it at once" },
+  ]),
+);
 
 export const logoutCommand = Command.make("logout", { api: apiFlag }, ({ api }) =>
   Effect.gen(function* () {
@@ -41,11 +51,17 @@ export const logoutCommand = Command.make("logout", { api: apiFlag }, ({ api }) 
     yield* save(api, undefined);
     yield* Console.log(`Logged out at ${api}`);
   })
-).pipe(Command.withDescription("End this machine's session at the API."));
+).pipe(
+  Command.withShortDescription("End this machine's session"),
+  Command.withDescription("End this machine's session at the API and forget it here."),
+);
 
 export const whoamiCommand = Command.make("whoami", { api: apiFlag }, ({ api }) =>
   Effect.gen(function* () {
     const me = yield* refused(Effect.flatMap(accountApi(api), (client) => client.account.me()));
     yield* Console.log(`${me.name} (${me.id}) at ${api}`);
   })
-).pipe(Command.withDescription("Show the Minecraft account mk is logged in as."));
+).pipe(
+  Command.withShortDescription("Show the account you are logged in as"),
+  Command.withDescription("Show the Minecraft account mk is logged in as at the API."),
+);

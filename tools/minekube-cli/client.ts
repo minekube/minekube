@@ -10,6 +10,7 @@ import { defaultServer } from "./dev.ts";
 import { rcon } from "./rcon.ts";
 import { rconOf, readProperties } from "./server.ts";
 import { home, javaExecutable, runtimeJar, slotDefault, versions } from "./installation.ts";
+import { shownDefault } from "./help.ts";
 
 /**
  * Provisions and runs a Minecraft client with Fabric and the Minekube client runtime, for testing
@@ -310,7 +311,9 @@ const describeEvent = (event: ClientEvent): Effect.Effect<string, Schema.SchemaE
 /** The daemon a command's client runs in: this dev slot's (`mk daemon`) unless `--daemon` names another. */
 export const daemonFlag = Flag.String("daemon").pipe(
   Flag.withDefault(slotDefault(({ daemon }) => `http://127.0.0.1:${daemon}`)),
-  Flag.withDescription(`The Minekube daemon (\`mk daemon\`) that runs the client. Defaults to http://127.0.0.1:${defaults.daemon}, moved by MINEKUBE_DEV_SLOT.`),
+  Flag.withMetavar("url"),
+  shownDefault(`http://127.0.0.1:${defaults.daemon}, moved by MINEKUBE_DEV_SLOT`),
+  Flag.withDescription("The Minekube daemon (mk daemon) that runs the client."),
 );
 
 class NotJoinedYet extends Schema.TaggedError<NotJoinedYet, { readonly brand: unique symbol }>()("NotJoinedYet", { reply: Schema.String }) {}
@@ -337,7 +340,9 @@ export const clientCommand = Command.make("client", {
   name: Flag.String("name").pipe(Flag.withDefault("Bot"), Flag.withDescription("Offline player name; also the client's directory in `clients` in the Minekube home.")),
   server: Flag.String("server").pipe(
     Flag.withDefault(slotDefault(({ server }) => `localhost:${server.port}`)),
-    Flag.withDescription(`Server to join on start. Defaults to the dev server, localhost:${defaults.server.port}, moved by MINEKUBE_DEV_SLOT.`),
+    Flag.withMetavar("host:port"),
+    shownDefault(`localhost:${defaults.server.port}, the dev server, moved by MINEKUBE_DEV_SLOT`),
+    Flag.withDescription("The server to join on start."),
   ),
   showWindow: Flag.Boolean("show-window").pipe(Flag.withDefault(false), Flag.withDescription("Show the client's window. Hidden by default; the client plays the same.")),
   minecraft: Flag.String("minecraft").pipe(Flag.optional, Flag.withDescription("Run this Minecraft version as Mojang ships it instead: no Fabric, no client runtime, no bundles, its window shown.")),
@@ -354,4 +359,14 @@ export const clientCommand = Command.make("client", {
     const events = yield* api.clients.events({ params: { name } });
     yield* Stream.runForEach(events, (event) => Effect.flatMap(describeEvent(event), Console.log));
   }).pipe(Effect.scoped)
-).pipe(Command.withDescription("Run a Minecraft client with Fabric and the Minekube client runtime in the daemon (`mk daemon`); it joins the dev server as an offline player, an operator there, and its log and recordings stream here."));
+).pipe(
+  Command.withShortDescription("Run a Minecraft client in the daemon"),
+  Command.withDescription(
+    "Run a Minecraft client with Fabric and the Minekube client runtime in the daemon (mk daemon). " +
+      "It joins the dev server as an offline player, an operator there, and its log and recordings stream here. Stopping the command stops the client.",
+  ),
+  Command.withExamples([
+    { command: "mk client", description: "A hidden client named Bot on the dev server" },
+    { command: "mk client --name Alice --show-window", description: "Another one you can watch" },
+  ]),
+);

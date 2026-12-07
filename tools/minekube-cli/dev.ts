@@ -71,17 +71,20 @@ const rootArgument = Argument.String("root").pipe(
 
 const serverFlag = Flag.String("server").pipe(
   Flag.optional,
-  Flag.withDescription("Server directory to install Paper bundles into. Defaults to the dev server, `server` in the Minekube home (~/.minekube, .dev in a Minekube checkout, or MINEKUBE_HOME; `server-N` in dev slot N, MINEKUBE_DEV_SLOT)."),
+  Flag.withMetavar("dir"),
+  Flag.withDescription("Where Paper bundles go. Defaults to the dev server: `server` in the Minekube home (`server-N` in dev slot N)."),
 );
 
 const minestomFlag = Flag.String("minestom").pipe(
   Flag.optional,
-  Flag.withDescription("Server directory to install Minestom bundles into. Defaults to the Minestom dev server, `minestom` in the Minekube home (`minestom-N` in dev slot N)."),
+  Flag.withMetavar("dir"),
+  Flag.withDescription("Where Minestom bundles go. Defaults to the Minestom dev server: `minestom` in the Minekube home (`minestom-N` in dev slot N)."),
 );
 
 const proxyFlag = Flag.String("proxy").pipe(
   Flag.optional,
-  Flag.withDescription("Velocity directory to install Velocity bundles into. Defaults to the dev network's proxy (`mk server --network`), `network/velocity` in the Minekube home (`network-N/velocity` in dev slot N)."),
+  Flag.withMetavar("dir"),
+  Flag.withDescription("Where Velocity bundles go. Defaults to the dev network's proxy (mk server --network): `network/velocity` in the Minekube home (`network-N/velocity` in dev slot N)."),
 );
 
 /**
@@ -230,7 +233,7 @@ export const devCommand = Command.make("dev", {
   proxy: proxyFlag,
   replaceInstances: replaceInstancesFlag,
   eula: Flag.Boolean("accept-eula").pipe(Flag.withDefault(false), Flag.withDescription(
-    "Accept the Minecraft EULA (https://aka.ms/MinecraftEULA) for the Paper servers of the project's instances, which the process host runs. Accepted for the dev server already (mk server --accept-eula), it counts for them too.",
+    "Accept the Minecraft EULA (https://aka.ms/MinecraftEULA) for the Paper servers of the project's instances, which the process host runs. Accepting it for the dev server (mk server --accept-eula) counts for them too.",
   )),
   slot: slotFlag,
 }, ({ root, server, minestom, proxy, replaceInstances, eula, slot }) =>
@@ -262,12 +265,22 @@ export const devCommand = Command.make("dev", {
       yield* Project.dev(root, servers, Option.match(deploy, { onNone: () => undefined, onSome: (onBuilt) => (built) => Effect.runPromiseWith(context)(onBuilt(built)) }));
     }));
   }).pipe(Effect.scoped),
-).pipe(Command.withDescription(
-  "Generate the project's platform types as mk types does, ensure its fixed instances (instances) in the network dev.join names, else in the local dev network, where the local API and relay start unless they run, the process host runs them as processes on this machine and a player's login wakes them, as mk deploy does, then build the bundles vite.config.ts names, install each where its platform runs on this machine (Paper bundles on the dev server, Minestom bundles on the Minestom dev server, " +
-    "Velocity bundles on the dev proxy, " +
-    "client bundles in the daemon's clients), and again on every save of a file they import, as vite dev does; in the local dev network it also deploys each build that changed to the fixed instances, as mk deploy does. The runtimes swap them in, players connected. " +
-    "It prints where to join, and when it stops, the newest recording someone played in. " + slotOrPortHint,
-));
+).pipe(
+  Command.withShortDescription("Build the bundles and swap them in on every save"),
+  Command.withDescription(
+    "Build the bundles vite.config.ts names, as vite dev does, and install each where its platform runs on this machine: Paper bundles on the dev server, " +
+      "Minestom bundles on the Minestom dev server, Velocity bundles on the dev proxy, client bundles in the daemon's clients. " +
+      "Every save of a file they import builds them again, and the runtimes swap them in, players connected.\n\n" +
+      "First it generates the project's platform types, as mk types does, and ensures its fixed instances (instances), as mk deploy does: " +
+      "in the network dev.join names, else in the local dev network. There the local API and relay start unless they run, the process host runs the instances " +
+      "as processes on this machine, a player's login wakes them, and each build that changed is deployed to them, as mk deploy does.\n\n" +
+      "It prints where to join, and when it stops, the newest recording someone played in. " + slotOrPortHint,
+  ),
+  Command.withExamples([
+    { command: "mk dev", description: "Develop the project in this directory, with mk server running" },
+    { command: "mk dev ../my-game", description: "Develop another project" },
+  ]),
+);
 
 export const buildCommand = Command.make("build", { root: rootArgument }, ({ root }) =>
   Effect.gen(function* () {
@@ -275,4 +288,7 @@ export const buildCommand = Command.make("build", { root: rootArgument }, ({ roo
     const { outDir, manifest } = yield* Project.build(root);
     yield* Console.log(`Built ${summary(manifest.bundles)} into ${path.relative(process.cwd(), outDir) || "."}, with minekube.json`);
   }),
-).pipe(Command.withDescription("Build the bundles vite.config.ts names into dist/, with minekube.json naming each with its platform and SHA-256, as vite build does. mk deploy uploads what it holds."));
+).pipe(
+  Command.withShortDescription("Build the bundles into dist/"),
+  Command.withDescription("Build the bundles vite.config.ts names into dist/, as vite build does, with minekube.json naming each with its platform and SHA-256. mk deploy uploads what dist/ holds."),
+);

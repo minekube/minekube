@@ -4,15 +4,17 @@
 // fails when the page differs, so the reference never drifts from the CLI. Run it after changing a command.
 import { BunRuntime, BunServices, BunSocket } from "@effect/platform-bun";
 import { Array, Effect, Layer, Option, Path, FileSystem, Ref, String } from "effect";
-import { CliOutput, Command, type HelpDoc } from "effect/cli";
+import { CliOutput, Command, CommandSpec, type HelpDoc } from "effect/cli";
 import { Digest, SecureRandom, Signature } from "effect/crypto";
 import { FetchHttpClient } from "effect/http";
-import { defaults, slots } from "@minekube/vite/DevSlot";
+import { defaults } from "@minekube/vite/DevSlot";
 import { command } from "./commands.ts";
+import { environment, factsOf, flagColumn, flagDescription, summaryOf } from "./help.ts";
 
 interface Documented {
   readonly path: ReadonlyArray<string>;
   readonly doc: HelpDoc.HelpDoc;
+  readonly spec: CommandSpec.Spec;
 }
 
 /** The help of `mk <path>`, as the CLI presents it for `--help`, without printing it. */
@@ -24,8 +26,9 @@ const helpOf = Effect.fn("helpOf")(function* (path: ReadonlyArray<string>) {
   // oxlint-disable-next-line effecttsgo/strict-effect-provide -- each call presents one command's help, into a Ref of its own.
   yield* Command.runWith(command, { version: "reference" })([...path, "--help"]).pipe(Effect.provide(presenter));
   const doc = yield* Ref.get(shown);
-  if (Option.isNone(doc)) return yield* Effect.die(`mk ${Array.join(path, " ")} --help showed no help`);
-  return doc.value;
+  const spec = CommandSpec.resolve(command, [command.name, ...path]);
+  if (Option.isNone(doc) || Option.isNone(spec)) return yield* Effect.die(`mk ${Array.join(path, " ")} --help showed no help`);
+  return { doc: doc.value, spec: spec.value };
 });
 
 type Help = ReturnType<typeof helpOf>;
@@ -33,10 +36,10 @@ type Help = ReturnType<typeof helpOf>;
 /** `mk` and every command under it, depth first in the order the CLI lists them. */
 const commandsUnder = (path: ReadonlyArray<string>): Effect.Effect<ReadonlyArray<Documented>, Effect.Error<Help>, Effect.Services<Help>> =>
   Effect.gen(function* () {
-    const doc = yield* helpOf(path);
-    const names = Array.flatMap(doc.subcommands ?? [], (group) => Array.map(group.commands, (sub) => sub.name));
+    const { doc, spec } = yield* helpOf(path);
+    const names = Array.map(Array.filter(spec.subcommands, (sub) => !sub.unlisted), (sub) => sub.name);
     const below = yield* Effect.forEach(names, (name) => commandsUnder([...path, name]), { concurrency: 1 });
-    return [{ path, doc }, ...Array.flatten(below)];
+    return [{ path, doc, spec }, ...Array.flatten(below)];
   });
 
 /** Text for a Markdown table cell: one line, pipes escaped. */
@@ -45,42 +48,62 @@ const cell = (text: string) => String.replaceAll(String.replaceAll(text, "|", "\
 /** Text for Markdown outside code: `<`, `>` and `{` would read as MDX. */
 const prose = (text: string) => String.replaceAll(String.replaceAll(String.replaceAll(text, "{", "\\{"), "<", "&lt;"), ">", "&gt;");
 
-const flagName = (flag: HelpDoc.FlagDoc) => {
-  // A flag with choices already names them in brackets: `<bash|zsh>`.
-  const value = flag.type === "boolean" ? "" : String.startsWith(flag.type, "<") ? ` ${flag.type}` : ` <${flag.type}>`;
-  return Array.join([`\`--${flag.name}${value}\``, ...Array.map(flag.aliases, (alias) => `\`${alias}\``)], ", ");
+/** ` Default: `.`. Env: `MINEKUBE_API`.`, what a flag or argument does without being given. */
+const factsText = (param: CommandSpec.Flag | CommandSpec.Argument) => {
+  const facts = factsOf(param);
+  return Array.join([
+    ...Option.match(facts.choices, { onNone: () => [], onSome: (values) => [`One of ${Array.join(Array.map(values, (value) => `\`${value}\``), ", ")}.`] }),
+    ...Option.match(facts.default, { onNone: () => [], onSome: (value) => [`Default: \`${value}\`.`] }),
+    ...Option.match(facts.env, { onNone: () => [], onSome: (variable) => [`Env: \`${variable}\`.`] }),
+    ...(facts.repeatable ? ["Repeatable."] : []),
+  ], " ");
 };
 
-const flagsTable = (flags: ReadonlyArray<HelpDoc.FlagDoc>) =>
+const withFacts = (text: string, facts: string) => Array.join(Array.filter([prose(text), facts], (part) => part !== ""), " ");
+
+const flagsTable = (flags: ReadonlyArray<CommandSpec.Flag>) =>
   flags.length === 0 ? [] : [
     "| Flag | Does |",
     "| --- | --- |",
-    ...Array.map(flags, (flag) => `| ${cell(flagName(flag))} | ${cell(prose(Option.getOrElse(flag.description, () => "")))}${flag.required ? " Required." : ""} |`),
+    ...Array.map(flags, (flag) => `| ${cell(`\`${flagColumn({ flag })}\``)} | ${cell(withFacts(flagDescription(flag), flag.scope._tag === "Global" ? "" : factsText(flag)))}${flag.required ? " Required." : ""} |`),
     "",
   ];
 
-const argsTable = (args: ReadonlyArray<HelpDoc.ArgDoc>) =>
+const argsTable = (args: ReadonlyArray<CommandSpec.Argument>) =>
   args.length === 0 ? [] : [
     "| Argument | Is |",
     "| --- | --- |",
-    ...Array.map(args, (arg) => `| \`<${arg.name}>\` | ${cell(prose(Option.getOrElse(arg.description, () => "")))}${arg.required ? "" : " Optional."} |`),
+    ...Array.map(args, (arg) => `| \`<${arg.name}>\` | ${cell(withFacts(arg.description ?? "", factsText(arg)))}${arg.required ? "" : " Optional."} |`),
     "",
   ];
 
-const section = ({ path, doc }: Documented) => [
+const examples = (spec: CommandSpec.Spec) =>
+  spec.examples.length === 0 ? [] : [
+    "```sh",
+    ...Array.flatMap(spec.examples, (example, index) => [
+      ...(index > 0 ? [""] : []),
+      ...(example.description === undefined ? [] : [`# ${example.description}`]),
+      example.command,
+    ]),
+    "```",
+    "",
+  ];
+
+const section = ({ path, doc, spec }: Documented) => [
   `${path.length === 1 ? "##" : "###"} \`mk ${Array.join(path, " ")}\``,
   "",
+  ...(spec.alias === undefined ? [] : [`Alias: \`mk ${Array.join([...Array.dropRight(path, 1), spec.alias], " ")}\``, ""]),
   "```sh",
-  doc.usage,
+  String.replace(doc.usage, "<subcommand>", "<command>"),
   "```",
   "",
-  prose(doc.description),
-  "",
-  ...argsTable(doc.args ?? []),
-  ...flagsTable(doc.flags),
+  ...Array.map(String.split(spec.description ?? "", "\n\n"), (paragraph) => `${prose(paragraph)}\n`),
+  ...argsTable(spec.arguments),
+  ...flagsTable(Array.filter(spec.flags, (flag) => flag.scope._tag !== "Global" && !flag.hidden)),
+  ...examples(spec),
 ];
 
-/** Facts no command's help holds: where the CLI listens, and what it reads from the environment. */
+/** Facts no command's help holds: where the CLI listens. */
 const { server, devtools, daemon, api, relay, irohRelay, network } = defaults;
 const ports = [
   [`${server.port}`, `The dev server (\`mk server\`), RCON on ${server.rconPort}`],
@@ -94,19 +117,10 @@ const ports = [
   [`${network.lobby.port}, ${network.arena.port}`, `The dev network's \`lobby\` and \`arena\`, RCON on ${network.lobby.rconPort} and ${network.arena.rconPort}`],
 ] as const;
 
-const environment = [
-  ["MINEKUBE_HOME", "Where the CLI keeps the dev servers, Java, its sessions and downloads. Default `~/.minekube`."],
-  ["MINEKUBE_DEV_SLOT", `Which dev setup on this machine this is, 0 to ${slots - 1}: slot N moves every port above by N×100 (the dev server, the dev network, the devtools, the daemon, the local API and relay), for a second setup next to the first. Its directories in the Minekube home end in \`-N\` (\`server-N\`, \`network-N\`, \`clients-N\`), and its API keeps its own state. Default 0.`],
-  ["MINEKUBE_API", `The Minekube API's URL, instead of \`--api\`; it goes before \`api\` in vite.config.ts. Default \`http://localhost:${api}\`, the local API.`],
-  ["MINEKUBE_API_TOKEN", "A token of the API's issuer, to act as its admin instead of as your account (`mk login`). Unneeded at the local API, where `mk` is the admin."],
-  ["MINEKUBE_DIST", "Where a release of the CLI downloads its runtimes, SDK packages, relay and local API bundle, instead of the release it came from. Files already in the cache need none."],
-  ["MINEKUBE_RELAY", "The relay's URL for `mk share`, instead of `--relay`."],
-  ["MINEKUBE_PUBLISH_KEY", "The key the relay was deployed with, for `mk share`."],
-] as const;
-
 const page = (all: ReadonlyArray<Documented>) => {
-  const root = all[0]!.doc;
+  const root = all[0]!.spec;
   const top = Array.filter(all, ({ path }) => path.length === 1);
+  const groups = Array.dedupe(Array.map(root.subcommands, (sub) => sub.group ?? "Commands"));
   return Array.join([
     "---",
     "title: CLI reference",
@@ -127,14 +141,21 @@ const page = (all: ReadonlyArray<Documented>) => {
     "",
     "It keeps the dev servers, the Java it runs them on, your sessions and its downloads in `~/.minekube`; `MINEKUBE_HOME` moves it. `mk <command> --help` prints what this page shows.",
     "",
-    "| Command | Does |",
-    "| --- | --- |",
-    ...Array.map(top, ({ path, doc }) => `| [\`${path[0]!}\`](#mk-${path[0]!}) | ${cell(prose(doc.description))} |`),
+    "In a terminal, `mk` prints in color and asks for what is missing. In a pipe or CI it prints plain text. For a coding agent it prints full detail with no color and never asks: it detects one by `AI_AGENT` or `AGENT` (`0`, `false`, `no` or `off` opt out) or by a marker of a known agent such as `CLAUDECODE` or `CODEX_SANDBOX`; `--output human|agent` or `MK_OUTPUT` decides instead.",
     "",
+    ...Array.flatMap(groups, (group) => [
+      `**${group}**`,
+      "",
+      "| Command | Does |",
+      "| --- | --- |",
+      ...Array.map(Array.filter(top, ({ spec }) => Array.some(root.subcommands, (sub) => sub.name === spec.name && (sub.group ?? "Commands") === group)), ({ path, spec }) =>
+        `| [\`${path[0]!}\`](#mk-${path[0]!}) | ${cell(prose(summaryOf(spec)))} |`),
+      "",
+    ]),
     ...Array.flatMap(Array.drop(all, 1), section),
     "## Global flags",
     "",
-    ...flagsTable(root.globalFlags ?? []),
+    ...flagsTable(Array.filter(root.flags, (flag) => !flag.hidden)),
     "## Ports",
     "",
     "| Port | What |",

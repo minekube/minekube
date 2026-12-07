@@ -22,7 +22,7 @@ import { Argument, Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Project from "./project.ts";
 import { ensureFixed, replaceInstancesFlag } from "./instances.ts";
-import { localTime, managerClient, membersOf, refused } from "./minekube-api.ts";
+import { asOwner, localTime, managerClient, membersOf, refused } from "./minekube-api.ts";
 
 class NoVersion extends Schema.TaggedError<NoVersion, { readonly brand: unique symbol }>()("NoVersion", { reason: Schema.String }) {
   override get message() {
@@ -35,11 +35,13 @@ const short = (id: string) => String.slice(id, 0, 12);
 
 const rootFlag = Flag.String("root").pipe(
   Flag.withDefault("."),
-  Flag.withDescription("The project: the directory with its vite.config.ts. The current one by default."),
+  Flag.withMetavar("dir"),
+  Flag.withDescription("The project: the directory with its vite.config.ts."),
 );
 
 const targetFlag = Flag.String("target").pipe(
   Flag.withAlias("t"),
+  Flag.withMetavar("target"),
   Flag.optional,
   Flag.withDescription("The target in vite.config.ts; not needed when there is only one."),
 );
@@ -50,11 +52,13 @@ const targetArgument = Argument.String("target").pipe(
 );
 
 const messageFlag = Flag.String("message").pipe(
+  Flag.withMetavar("text"),
   Flag.optional,
   Flag.withDescription("Describes the version, up to 100 characters. Defaults to the subject of the project's last git commit."),
 );
 
 const tagFlag = Flag.String("tag").pipe(
+  Flag.withMetavar("tag"),
   Flag.optional,
   Flag.withDescription("Tags the version, up to 25 characters. Defaults to the project's git commit: 12 characters of its hash, and -dirty with uncommitted changes."),
 );
@@ -243,11 +247,19 @@ export const deployCommand = Command.make("deploy", {
     }));
     yield* Console.log(`Deployed version ${short(version.id)} to ${where(target)}: ${uploaded}`);
   })
-).pipe(Command.withDescription(
-  "Build the project as mk build does, ensure the fixed instances of vite.config.ts in the target's network (created stopped; a changed one replaced, unless players are on it), " +
-    "upload what dist/ holds as a version of the network, and deploy it to the target: every server its selector picks " +
-    "gets the bundles of its platform from the API and swaps them in, players connected. As the owner of the network (mk login), or an admin.",
-));
+).pipe(
+  Command.withShortDescription("Build, upload and deploy the project to a target"),
+  Command.withDescription(
+    "Build the project as mk build does, upload what dist/ holds as a version of the target's network, and deploy it to the target: " +
+      "every server its selector picks gets the bundles of its platform from the API and swaps them in, players connected.\n\n" +
+      "First it ensures the fixed instances of vite.config.ts in the target's network: a new one is created stopped, a changed one replaced, unless players are on it.\n\n" +
+      asOwner,
+  ),
+  Command.withExamples([
+    { command: "mk deploy", description: "Deploy to the only target in vite.config.ts" },
+    { command: "mk deploy prod --message \"New map\"", description: "Deploy to the target prod, with a message for the version" },
+  ]),
+);
 
 const upload = Command.make("upload", { target: targetFlag, root: rootFlag, message: messageFlag, tag: tagFlag, api: apiFlag }, ({ target: name, root, message, tag, api }) =>
   Effect.gen(function* () {
@@ -260,7 +272,10 @@ const upload = Command.make("upload", { target: targetFlag, root: rootFlag, mess
     const version = yield* refused(client.admin.publish({ payload: { network: into, bundles, ...described } }));
     yield* Console.log(`Uploaded version ${short(version.id)} to ${into}: ${uploaded}. No server runs it until mk versions deploy ${short(version.id)}.`);
   })
-).pipe(Command.withDescription("Build the project and upload what dist/ holds as a version of the target's network, without deploying it."));
+).pipe(
+  Command.withShortDescription("Upload a version without deploying it"),
+  Command.withDescription("Build the project and upload what dist/ holds as a version of the target's network, without deploying it: mk versions deploy deploys it later."),
+);
 
 /** `(target prod)` for a deployment one of `targets` makes, as `mk` lists it. */
 const targetsAt = Effect.fn("targetsAt")(function* (targets: Config["targets"], network: string, selector: string) {
@@ -321,7 +336,11 @@ const listVersions = Command.make("list", { target: targetFlag, root: rootFlag, 
       }
     }
   })
-).pipe(Command.withDescription("The 50 newest versions of the targets' networks, with the selectors that run them. As the owner of the network (mk login), or an admin."));
+).pipe(
+  Command.withAlias("ls"),
+  Command.withShortDescription("List the newest versions and where they run"),
+  Command.withDescription(`List the 50 newest versions of the targets' networks, with the selectors that run them.\n\n${asOwner}`),
+);
 
 const deployVersion = Command.make("deploy", {
   version: Argument.String("version").pipe(Argument.withDescription("The version: its id, or the first 12 or more characters of it, as mk versions list shows them.")),
@@ -339,9 +358,13 @@ const deployVersion = Command.make("deploy", {
     const deployed = yield* assign(at, target, named.id);
     yield* Console.log(`Deployed version ${versionOf(deployed)} to ${where(target)}`);
   })
-).pipe(Command.withDescription("Deploy a version uploaded before to a target: every server its selector picks swaps it in, players connected."));
+).pipe(
+  Command.withShortDescription("Deploy an uploaded version to a target"),
+  Command.withDescription("Deploy a version uploaded before to a target: every server its selector picks swaps it in, players connected."),
+);
 
 export const versionsCommand = Command.make("versions").pipe(
+  Command.withShortDescription("Upload, list and deploy versions of the project"),
   Command.withDescription("The versions of a project in its targets' networks: the bundles of one build each, named by the hash of their contents."),
   Command.withSubcommands([upload, listVersions, deployVersion]),
 );
@@ -361,12 +384,18 @@ const listDeployments = Command.make("list", { target: targetFlag, root: rootFla
       }
     }
   })
-).pipe(Command.withDescription(
-  "What runs where in the targets' networks: each selector and the version it points at. A server runs the bundles of every deployment whose selector picks it; for bundles of the same name the newer wins.",
-));
+).pipe(
+  Command.withAlias("ls"),
+  Command.withShortDescription("List each selector and the version it runs"),
+  Command.withDescription(
+    "List what runs where in the targets' networks: each selector and the version it points at. " +
+      "A server runs the bundles of every deployment whose selector picks it; of bundles with the same name, the newer wins.",
+  ),
+);
 
 export const deploymentsCommand = Command.make("deployments").pipe(
-  Command.withDescription("The deployments of the targets' networks."),
+  Command.withShortDescription("Show what runs where in the targets' networks"),
+  Command.withDescription("The deployments of the targets' networks: which version each selector runs."),
   Command.withSubcommands([listDeployments]),
 );
 
@@ -396,10 +425,17 @@ export const rollbackCommand = Command.make("rollback", {
     }));
     yield* Console.log(`Rolled ${where(target)} back to version ${versionOf(deployed)}`);
   })
-).pipe(Command.withDescription(
-  "Point a target back at an earlier version: the one it ran before, or the one named. Every server its selector picks swaps it in, players connected. " +
-    "Rolling back twice goes forward again. After mk undeploy, which ends the target's history, name the version.",
-));
+).pipe(
+  Command.withShortDescription("Point a target back at an earlier version"),
+  Command.withDescription(
+    "Point a target back at an earlier version: the one it ran before, or the one named. Every server its selector picks swaps it in, players connected.\n\n" +
+      "Rolling back twice goes forward again. After mk undeploy, which ends the target's history, name the version.",
+  ),
+  Command.withExamples([
+    { command: "mk rollback", description: "Back to the version the only target ran before" },
+    { command: "mk rollback 3f2a9c1e7b4d --target prod", description: "Back to a version mk versions list shows" },
+  ]),
+);
 
 export const undeployCommand = Command.make("undeploy", { target: targetArgument, root: rootFlag, api: apiFlag }, ({ target: name, root, api }) =>
   Effect.gen(function* () {
@@ -411,7 +447,10 @@ export const undeployCommand = Command.make("undeploy", { target: targetArgument
       `${where(target)} no longer runs version ${short(ended.revision)}; each server keeps what other deployments give it. The version stays: mk versions deploy ${short(ended.revision)} --target ${target.name}`,
     );
   })
-).pipe(Command.withDescription(
-  "End a target's deployment: the servers its selector picks stop its bundles, players connected, and keep what other deployments give them. The version stays, to deploy again, " +
-    "but the deployment's history goes with it: mk rollback then needs the version named.",
-));
+).pipe(
+  Command.withShortDescription("End a target's deployment"),
+  Command.withDescription(
+    "End a target's deployment: the servers its selector picks stop its bundles, players connected, and keep what other deployments give them.\n\n" +
+      "The version stays, to deploy again, but the deployment's history goes with it: mk rollback then needs the version named.",
+  ),
+);

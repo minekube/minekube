@@ -384,7 +384,7 @@ export const rconOf = Effect.fn("rconOf")(function* (directory: string) {
 
 const execCommand = Command.make("exec", {
   command: Argument.String("command").pipe(Argument.atLeast(1), Argument.withDescription("The server command and its arguments, without the slash: op Bot, tp Bot 0 64 0.")),
-  server: Flag.String("server").pipe(Flag.optional, Flag.withDescription("Server directory. Defaults to the dev server of the slot.")),
+  server: Flag.String("server").pipe(Flag.optional, Flag.withMetavar("dir"), Flag.withDescription("The server's directory. Defaults to the dev server of the slot.")),
   slot: slotFlag,
 }, ({ command, server, slot }) =>
   Effect.gen(function* () {
@@ -397,17 +397,20 @@ const execCommand = Command.make("exec", {
       if (reply !== "") yield* Console.log(reply);
     }));
   }),
-).pipe(Command.withDescription("Run a command on the running dev server, as its console does, over RCON, and print its answer."));
+).pipe(
+  Command.withShortDescription("Run a console command on the dev server"),
+  Command.withDescription("Run a command on the running dev server, as its console does, over RCON, and print its answer."),
+);
 
 export const serverCommand = Command.make("server", {
-  server: Flag.String("server").pipe(Flag.optional, Flag.withDescription(
-    "Server directory. Defaults to `server` in the Minekube home (`minestom` for Minestom): ~/.minekube (MINEKUBE_HOME), or .dev in a Minekube checkout.",
+  server: Flag.String("server").pipe(Flag.optional, Flag.withMetavar("dir"), Flag.withDescription(
+    "The server's directory. Defaults to `server` in the Minekube home (`minestom` for Minestom).",
   )),
   platform: Flag.Literals("platform", ["paper", "minestom"]).pipe(Flag.optional, Flag.withDescription(
-    "The server to run: Paper, or Minestom with the Minekube runtime, on the same port (Minestom has no RCON). Defaults to minestom in a project whose bundles are all Minestom bundles, else paper.",
+    "The server to run, on the same port either way; Minestom has no RCON. Defaults to minestom in a project whose bundles are all Minestom bundles, else paper.",
   )),
-  java: Flag.String("java").pipe(Flag.optional, Flag.withDescription(
-    "Java executable. Defaults to the pinned Oracle GraalVM, downloaded once into the Minekube home (in a checkout: java from the PATH); GraalVM JIT-compiles game code.",
+  java: Flag.String("java").pipe(Flag.optional, Flag.withMetavar("path"), Flag.withDescription(
+    "The Java executable. Defaults to the pinned Oracle GraalVM, which JIT-compiles game code, downloaded once into the Minekube home (in a checkout, java from the PATH).",
   )),
   eula: Flag.Boolean("accept-eula").pipe(Flag.withDefault(false), Flag.withDescription("Accept the Minecraft EULA (https://aka.ms/MinecraftEULA) for a new server.")),
   network: Flag.Boolean("network").pipe(Flag.withDefault(false), Flag.withDescription(
@@ -415,18 +418,18 @@ export const serverCommand = Command.make("server", {
       `with the Minekube plugin, in front of ${Array.join(Array.map(defaults.servers, ({ name, port }) => `${name} (${port})`), " and ")}, Paper servers ` +
       "that only accept players through it (modern forwarding). Everything listens on loopback only; the API runs in workerd (`mk api`). MINEKUBE_DEV_SLOT moves every port.",
   )),
-  join: Flag.String("join").pipe(Flag.optional, Flag.withDescription(
-    "Make the dev server public in a network you own (mk login, mk network create): players join <network>.<domain> through the network's relay, without an open port. " +
-      "It runs in online mode then, as anyone can reach it. Defaults to dev.join in the vite.config.ts of the current directory; without either the server is private again.",
+  join: Flag.String("join").pipe(Flag.optional, Flag.withMetavar("network"), Flag.withDescription(
+    "Make the dev server public in a network you own (mk login, mk network create): players join <network>.<domain> through the network's relay, without an open port, " +
+      "and it runs in online mode, as anyone can reach it. Defaults to dev.join in the current directory's vite.config.ts; without either, the server is private.",
   )),
   api: Flag.String("api").pipe(
     Flag.withFallbackConfig(Config.String("MINEKUBE_API")),
     Flag.optional,
     Flag.withDescription("The Minekube API's URL for --join; or MINEKUBE_API. Defaults to the API the current directory's vite.config.ts names, else the local one."),
   ),
-  relay: Flag.String("relay").pipe(Flag.optional, Flag.withDescription("The relay's iroh URL for --join. Defaults to the first relay the Minekube API knows, else the local one.")),
+  relay: Flag.String("relay").pipe(Flag.optional, Flag.withMetavar("url"), Flag.withDescription("The relay's iroh URL for --join. Defaults to the first relay the Minekube API knows, else the local one.")),
   slot: slotFlag,
-  port: Flag.Int("port").pipe(Flag.optional, Flag.withDescription(`The port players join at. Defaults to dev.port in vite.config.ts, else the slot's (${defaultAddresses.server.port} in slot 0).`)),
+  port: Flag.Int("port").pipe(Flag.optional, Flag.withMetavar("port"), Flag.withDescription(`The port players join at. Defaults to dev.port in vite.config.ts, else the slot's (${defaultAddresses.server.port} in slot 0).`)),
 }, ({ server, platform: platformFlag, java: javaFlag, eula, network, join: joinFlag, api: apiFlag, relay, slot, port: portFlag }) =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
@@ -436,8 +439,16 @@ export const serverCommand = Command.make("server", {
     return yield* inChosenSlot(slot, project)(runServer({ server, platformFlag, javaFlag, eula, network, joinFlag, apiFlag, relay, portFlag, project }));
   }).pipe(Effect.scoped),
 ).pipe(
-  Command.withDescription("Set up and run the single local dev server, Paper or Minestom (or with --network, the dev network), with the Minekube runtimes and the Effect UI devtools. " +
-    "Started in a project folder, it runs the Paper, Minestom (and Velocity) version the project's vite.config.ts names; else the one this CLI pins."),
+  Command.withShortDescription("Run the local dev server, or the dev network"),
+  Command.withDescription(
+    "Set up and run the local dev server, Paper or Minestom, with the Minekube runtime and the Effect UI devtools; with --network, the dev network instead.\n\n" +
+      "Started in a project folder, it runs the Paper, Minestom or Velocity version the project's vite.config.ts names; elsewhere the one this CLI pins.",
+  ),
+  Command.withExamples([
+    { command: "mk server --accept-eula", description: "Start the dev server, accepting the Minecraft EULA for it" },
+    { command: "mk server --network", description: "Start the dev network: the relay, Velocity, lobby and arena" },
+    { command: "mk server exec op Steve", description: "Run a console command on the running dev server" },
+  ]),
   Command.withSubcommands([execCommand]),
 );
 

@@ -11,6 +11,7 @@ import * as Host from "./host.ts";
 import { slotDefault } from "./installation.ts";
 import { apiFlag } from "./minekube-api.ts";
 import { lines, recordings } from "./tail.ts";
+import { shownDefault } from "./help.ts";
 
 /** None of a flag one may repeat: one given no times is no required flag. */
 const noValues: ReadonlyArray<string> = [];
@@ -217,7 +218,8 @@ export const layer = (options: DaemonOptions = {}) => routes.pipe(Layer.provide(
 export const daemonCommand = Command.make("daemon", {
   port: Flag.Int("port").pipe(
     Flag.withDefault(slotDefault(({ daemon }) => daemon)),
-    Flag.withDescription(`Port on 127.0.0.1. Defaults to ${defaults.daemon}, moved by MINEKUBE_DEV_SLOT.`),
+    shownDefault(`${defaults.daemon}, moved by MINEKUBE_DEV_SLOT`),
+    Flag.withDescription("The port on 127.0.0.1."),
   ),
   java: Flag.String("java").pipe(Flag.optional, Flag.withDescription(
     "Java executable for the clients (Java 25 for Minecraft 26) and the instances. Defaults to the pinned GraalVM, as for `mk server`.",
@@ -249,6 +251,11 @@ export const daemonCommand = Command.make("daemon", {
     return yield* Layer.launch(HttpRouter.serve(layer(Option.isSome(java) ? { java: java.value } : {}), { disableListenLog: true }).pipe(
       Layer.provide(BunHttpServer.layer({ port, hostname: "127.0.0.1" })),
     ));
-  }).pipe(Effect.scoped)).pipe(Command.withDescription(
-    "Run the Minekube daemon: an HTTP API that starts Minecraft clients, installs their bundles and streams what happens in them; with --host, also the process host, which runs a network's managed instances as processes on this machine.",
-  ));
+  }).pipe(Effect.scoped)).pipe(
+    Command.withShortDescription("Run the daemon that runs Minecraft clients"),
+    Command.withDescription(
+      "Run the Minekube daemon: an HTTP API on 127.0.0.1 that starts Minecraft clients, installs their bundles and streams what happens in them. " +
+        "Its API reference is at /docs, its OpenAPI at /openapi.json.\n\n" +
+        "With --host it is also the process host, which runs a network's managed instances as processes on this machine.",
+    ),
+  );

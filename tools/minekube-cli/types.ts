@@ -163,7 +163,12 @@ export const typesCommand = Command.make("types", {
     if (generated.length === 0) return yield* Console.log("The project has no Paper, Minestom or Velocity bundle with a types/<platform> folder: no platform types to generate");
     yield* Console.log(`The project is typed for ${Array.join(Array.map(generated, ({ platform, release }) => `${platformNames[platform]} ${describeRelease(release)}`), " and ")}`);
   })
-).pipe(Command.withDescription(
-  "Generate the project's platform types for the versions its vite.config.ts names (paper.version, minestom.version, velocity.version), with the APIs of other plugins it names (plugins), into types/, without a server: " +
-    "from that build's jars, downloaded once from PaperMC (Minestom's from Maven Central), with the generator the runtimes use. Kept in the Minekube home for every project. mk dev runs it first.",
-));
+).pipe(
+  Command.withShortDescription("Generate the platform types the project names"),
+  Command.withDescription(
+    "Generate the project's platform types into types/, without a server: for the versions its vite.config.ts names (paper.version, minestom.version, velocity.version), " +
+      "with the APIs of the other plugins it names (plugins).\n\n" +
+      "They come from that build's jars, downloaded once from PaperMC (Minestom's from Maven Central), through the generator the runtimes use, " +
+      "and stay in the Minekube home for every project. mk dev runs this first.",
+  ),
+);

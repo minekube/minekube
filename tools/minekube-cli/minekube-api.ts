@@ -14,6 +14,7 @@ import { accountApi, session } from "./account.ts";
 import { apiBundle, ipv6Loopback, workerdBinary, workerdConfig } from "./api-bundle.ts";
 import { home, installation, slotDefault } from "./installation.ts";
 import * as Operator from "./operator.ts";
+import { shownDefault } from "./help.ts";
 
 /**
  * The token `mk` manages networks at `api` with: MINEKUBE_API_TOKEN, an admin's, short-lived from the
@@ -28,6 +29,9 @@ export const managerToken = Effect.fn("managerToken")(function* (api: string) {
   const { access } = yield* session(api);
   return Redacted.make(access);
 });
+
+/** Who may run the commands that manage a network, as their help says it. */
+export const asOwner = "Run it as the owner of the network (mk login), or as an admin with MINEKUBE_API_TOKEN, a token of the API's issuer. At the local API, mk is the admin.";
 
 /** What `mk` says when the API refuses its token: where the token came from. */
 export const whichToken = "mk uses MINEKUBE_API_TOKEN while it is set, else an admin token of its own for the local API, else the session of mk login";
@@ -48,7 +52,7 @@ export const apiFlag = Flag.String("api").pipe(
 export const localTime = (millis: number) =>
   DateTime.formatLocal(DateTime.makeUnsafe(millis), { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" });
 
-export const networkFlag = Flag.String("network").pipe(Flag.withDescription("The network's name: players join it at <network>.<domain>, as <network>.g.minekube.net."));
+export const networkFlag = Flag.String("network").pipe(Flag.withMetavar("name"), Flag.withDescription("The network's name: players join it at <network>.<domain>, as <network>.g.minekube.net."));
 
 /** The Minekube API at `api`, as an admin or the owner of networks. */
 export const managerClient = (api: string) =>
@@ -84,7 +88,11 @@ export const claimCommand = Command.make("claim", {
     const claimed = yield* refused(Effect.flatMap(managerClient(api), (client) => client.admin.claim({ payload: { code: String.toUpperCase(code), network } })));
     yield* Console.log(`${claimed.id} is in ${claimed.network} now`);
   })
-).pipe(Command.withDescription("Add a new instance to a network with the code it logs. As the owner of the network (mk login), or an admin: MINEKUBE_API_TOKEN, a token of the API's issuer; at the local API mk is the admin."));
+).pipe(
+  Command.withShortDescription("Add a server to a network with the code it logs"),
+  Command.withDescription(`Add a new instance to a network with the code it logs while it belongs to no network.\n\n${asOwner}`),
+  Command.withExamples([{ command: "mk claim ABCD2345 --network my-network", description: "Add the server that logged this code" }]),
+);
 
 const issuerFlag = Flag.String("issuer").pipe(Flag.withDescription("The token issuer, exactly as its tokens' iss claim says."));
 const subjectFlag = Flag.String("subject").pipe(Flag.withDescription("The subject the rule covers (sub claim)."));
@@ -146,7 +154,10 @@ const addTrust = Command.make("add", {
     yield* refused(Effect.flatMap(managerClient(api), (client) => client.admin.trust({ payload: { network, rule } })));
     yield* Console.log(`${network} lets in servers with a token of ${issuer} for ${audience} whose subject ${prefix ? "starts with" : "is"} ${subject}${describeLabels(rule.labels)}`);
   })
-).pipe(Command.withDescription("Let servers join a network with a token their environment gives them (a cluster's service account, a CI job), instead of a claim code."));
+).pipe(
+  Command.withShortDescription("Trust a token issuer for a subject"),
+  Command.withDescription("Let servers join a network with a token their environment gives them (a cluster's service account, a CI job), instead of a claim code."),
+);
 
 const listTrust = Command.make("list", { network: networkFlag, api: apiFlag }, ({ network, api }) =>
   Effect.gen(function* () {
@@ -158,17 +169,26 @@ const listTrust = Command.make("list", { network: networkFlag, api: apiFlag }, (
       yield* Console.log(`${rule.issuer}  aud=${rule.audience}  sub ${rule.match === "prefix" ? "starts with" : "is"} ${rule.subject}  (${kind}${keys}${describeLabels(rule.labels)})`);
     }
   })
-).pipe(Command.withDescription("List the token issuers a network trusts."));
+).pipe(
+  Command.withAlias("ls"),
+  Command.withShortDescription("List the token issuers a network trusts"),
+  Command.withDescription("List the token issuers a network trusts, with the subjects and labels of each rule."),
+);
 
 const removeTrust = Command.make("remove", { network: networkFlag, issuer: issuerFlag, subject: subjectFlag, api: apiFlag }, ({ network, issuer, subject, api }) =>
   Effect.gen(function* () {
     yield* refused(Effect.flatMap(managerClient(api), (client) => client.admin.distrust({ query: { network, issuer, subject } })));
     yield* Console.log(`${network} no longer trusts ${issuer} for ${subject}, and the servers it let in are out`);
   })
-).pipe(Command.withDescription("Stop trusting a token issuer for a subject. The servers the rule let in leave the network with it."));
+).pipe(
+  Command.withAlias("rm"),
+  Command.withShortDescription("Stop trusting a token issuer for a subject"),
+  Command.withDescription("Stop trusting a token issuer for a subject. The servers the rule let in leave the network with it."),
+);
 
 export const trustCommand = Command.make("trust").pipe(
-  Command.withDescription("Which token issuers let servers join a network (OpenID Connect federation). As the owner of the network (mk login), or an admin: MINEKUBE_API_TOKEN, a token of the API's issuer; at the local API mk is the admin."),
+  Command.withShortDescription("Let servers join a network with their own tokens"),
+  Command.withDescription(`Which token issuers let servers join a network (OpenID Connect federation).\n\n${asOwner}`),
   Command.withSubcommands([addTrust, listTrust, removeTrust]),
 );
 
@@ -332,8 +352,8 @@ export const throwawayApi = Effect.fn("throwawayApi")(function* (log: string) {
 });
 
 export const apiCommand = Command.make("api", {
-  port: Flag.Int("port").pipe(Flag.withDefault(slotDefault(({ api }) => api)), Flag.withDescription(
-    `The port, ${defaults.api} by default, moved by MINEKUBE_DEV_SLOT; another for a second API on this machine, which mk then reaches with --api and that port. Each slot's API keeps its own state; one on any other port gets a throwaway state.`,
+  port: Flag.Int("port").pipe(Flag.withDefault(slotDefault(({ api }) => api)), shownDefault(`${defaults.api}, moved by MINEKUBE_DEV_SLOT`), Flag.withDescription(
+    "The port. Another runs a second API on this machine, which mk reaches with --api and that port. Each slot's API keeps its own state; one on any other port gets a throwaway state.",
   )),
 }, ({ port }) =>
   Effect.gen(function* () {
@@ -344,7 +364,13 @@ export const apiCommand = Command.make("api", {
     yield* Console.log("The API runs; stop it with Ctrl-C.");
     return yield* Effect.never;
   }).pipe(Effect.scoped)
-).pipe(Command.withDescription(`Run the Minekube API locally in workerd on http://localhost:${defaults.api} (MINEKUBE_DEV_SLOT moves it); it trusts tokens of this machine's key (<home>/operator.json), which mk makes for its relay and itself.`));
+).pipe(
+  Command.withShortDescription("Run the Minekube API locally"),
+  Command.withDescription(
+    `Run the Minekube API locally in workerd, on http://localhost:${defaults.api} unless MINEKUBE_DEV_SLOT or --port moves it.\n\n` +
+      "It trusts tokens of this machine's key (<home>/operator.json), which mk makes for its relay and itself.",
+  ),
+);
 
 const createNetwork = Command.make("create", {
   name: Argument.String("name").pipe(Argument.withDescription("The network's name: players join it at <name>.<domain>.")),
@@ -354,14 +380,21 @@ const createNetwork = Command.make("create", {
     const created = yield* refused(Effect.flatMap(accountApi(api), (client) => client.account.create({ payload: { network: name } })));
     yield* Console.log(`${created.owner.name} owns ${created.network} now. Add servers with mk claim or mk trust add --network ${created.network}`);
   })
-).pipe(Command.withDescription("Make a network your account owns (mk login first). The name must be free."));
+).pipe(
+  Command.withShortDescription("Create a network your account owns"),
+  Command.withDescription("Create a network your account owns (mk login first). The name must be free."),
+);
 
 const listNetworks = Command.make("list", { api: apiFlag }, ({ api }) =>
   Effect.gen(function* () {
     const owned = yield* refused(Effect.flatMap(accountApi(api), (client) => client.account.networks()));
     yield* Console.log(owned.length === 0 ? "You own no network yet: mk network create <name>" : Array.join(owned, "\n"));
   })
-).pipe(Command.withDescription("The networks your account owns."));
+).pipe(
+  Command.withAlias("ls"),
+  Command.withShortDescription("List the networks your account owns"),
+  Command.withDescription("List the networks your account owns."),
+);
 
 const inviteToNetwork = Command.make("invite", {
   name: Argument.String("name").pipe(Argument.withDescription("The network.")),
@@ -379,12 +412,17 @@ const inviteToNetwork = Command.make("invite", {
         `put it in a file the server's connector.json names as join.token, with join.network ${invite.network}.`,
     );
   })
-).pipe(Command.withDescription(
-  "Make a one-time invite for a server whose environment issues no token a trust rule covers (a cluster without a public issuer, a plain VPS). " +
-    "The server shows it once to join; from then on its key is its identity. As the owner of the network, or an admin.",
-));
+).pipe(
+  Command.withShortDescription("Make a one-time invite for a server"),
+  Command.withDescription(
+    "Make a one-time invite for a server whose environment issues no token a trust rule covers (a cluster without a public issuer, a plain VPS). " +
+      "The server shows it once to join; from then on its key is its identity.\n\n" +
+      "Run it as the owner of the network, or an admin.",
+  ),
+);
 
 export const networkCommand = Command.make("network").pipe(
   Command.withSubcommands([createNetwork, listNetworks, inviteToNetwork]),
-  Command.withDescription("Networks your Minecraft account owns."),
+  Command.withShortDescription("Create and list the networks you own"),
+  Command.withDescription("The networks your Minecraft account owns: players join each at <network>.<domain>."),
 );

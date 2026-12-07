@@ -10,7 +10,7 @@ import type { Config } from "@minekube/vite/Config";
 import * as Fixed from "@minekube/vite/Fixed";
 import { Array, Console, Effect, Layer, Option, Order, Record, Result, Schema, SchemaIssue, Stream, String } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
-import { apiFlag, labelsOf, managerClient, managerToken, networkFlag, refused, selectorOf, whichToken } from "./minekube-api.ts";
+import { apiFlag, asOwner, labelsOf, managerClient, managerToken, networkFlag, refused, selectorOf, whichToken } from "./minekube-api.ts";
 
 /** None of a flag one may repeat: one given no times is no required flag. */
 const noValues: ReadonlyArray<string> = [];
@@ -190,6 +190,7 @@ const listInstances = Command.make("list", {
   network: networkFlag,
   selector: Flag.String("selector").pipe(
     Flag.withAlias("l"),
+    Flag.withMetavar("selector"),
     Flag.optional,
     Flag.withDescription("A label selector, as kubectl's -l: stage=lobby,region in (eu,us)."),
   ),
@@ -210,9 +211,17 @@ const listInstances = Command.make("list", {
         : Effect.flatMap(instances.list(picked), show)
     ));
   })
-).pipe(Command.withDescription(
-  "List a network's instances: managed ones by name with their phase, servers that joined by themselves by key id and whether they are online, each with players and labels.",
-));
+).pipe(
+  Command.withAlias("ls"),
+  Command.withShortDescription("List a network's instances"),
+  Command.withDescription(
+    "List a network's instances: managed ones by name with their phase, servers that joined by themselves by key id and whether they are online, each with its players and labels.",
+  ),
+  Command.withExamples([
+    { command: "mk instances list --network my-network", description: "Every instance of the network" },
+    { command: "mk instances ls --network my-network -l stage=lobby -w", description: "The lobbies, listed again on every change" },
+  ]),
+);
 
 const getInstance = Command.make("get", {
   ref: refArgument,
@@ -224,7 +233,10 @@ const getInstance = Command.make("get", {
     const record = yield* withInstances(api, network, using((instances) => instances.get(ref)));
     yield* Console.log(json ? yield* Schema.encodeEffect(RecordJson)(record) : describe(record));
   })
-).pipe(Command.withDescription("Show one instance: a managed one with its spec, phase, labels, host and server; a joined one with its server."));
+).pipe(
+  Command.withShortDescription("Show one instance"),
+  Command.withDescription("Show one instance: a managed one with its spec, phase, labels, host and server; a joined one with its server."),
+);
 
 const ensureInstance = Command.make("ensure", {
   name: nameArgument,
@@ -247,19 +259,22 @@ const ensureInstance = Command.make("ensure", {
     const record = yield* withInstances(api, network, using((instances) => instances.ensure(name, request)));
     yield* Console.log(line(record));
   })
-).pipe(Command.withDescription(
-  "Create a managed instance with this spec, or show it if it has this spec already; another spec is refused (Conflict): mk instances replace changes it. " +
-    "Its host starts it, unless --initially Stopped, and a player's login wakes a stopped one. Labels, --initially and --wake count only when it is created.",
-));
+).pipe(
+  Command.withShortDescription("Create a managed instance, or check its spec"),
+  Command.withDescription(
+    "Create a managed instance with this spec, or show it if it has this spec already. Another spec is refused (Conflict): mk instances replace changes it.\n\n" +
+      "Its host starts it, unless --initially Stopped, and a player's login wakes a stopped one. Labels, --initially and --wake count only when it is created.",
+  ),
+);
 
 /** `mk instances <verb> <name>`: one change, as `set` takes it. */
-const setCommand = (verb: "start" | "stop", description: string) =>
+const setCommand = (verb: "start" | "stop", summary: string, description: string) =>
   Command.make(verb, { name: nameArgument, network: networkFlag, force: forceFlag, ifRevision: ifRevisionFlag, api: apiFlag }, ({ name, network, force, ifRevision, api }) =>
     Effect.gen(function* () {
       const change = yield* checked(Change, { desired: verb === "start" ? "Running" : "Stopped", ...conditions(force, ifRevision) });
       const record = yield* withInstances(api, network, using((instances) => instances.set(name, change)));
       yield* Console.log(line(record));
-    })).pipe(Command.withDescription(description));
+    })).pipe(Command.withShortDescription(summary), Command.withDescription(description));
 
 const replaceInstance = Command.make("replace", {
   name: nameArgument,
@@ -277,9 +292,13 @@ const replaceInstance = Command.make("replace", {
     const record = yield* withInstances(api, network, using((instances) => instances.set(name, change)));
     yield* Console.log(line(record));
   })
-).pipe(Command.withDescription(
-  "Give a managed instance a new spec, and new labels with --labels: a new generation, which its host starts in place of the old one; its volumes stay. Refused while players are on it (Occupied), unless --force.",
-));
+).pipe(
+  Command.withShortDescription("Give a managed instance a new spec"),
+  Command.withDescription(
+    "Give a managed instance a new spec, and new labels with --labels: a new generation, which its host starts in place of the old one; its volumes stay. " +
+      "Refused while players are on it (Occupied), unless --force.",
+  ),
+);
 
 class NoInstance extends Schema.TaggedError<NoInstance, { readonly brand: unique symbol }>()("NoInstance", { message: Schema.String }) {}
 
@@ -343,25 +362,39 @@ const deleteInstance = Command.make("delete", {
     yield* withInstances(api, network, using((instances) => instances.delete(target.name, Option.isSome(ifGeneration) ? { ifGeneration: ifGeneration.value } : {})));
     yield* Console.log(`${ref} is being deleted: its host stops and removes it; its volumes stay`);
   })
-).pipe(Command.withDescription(
-  "Delete a managed instance by its name: its host stops and removes it, its volumes stay. Or take a joined instance out of the network by its key id, or at least 8 of its first characters that start no other key id: out of the key set, its control channel closed, waiting for a network again; a trust rule that still covers it lets it in again with its next token. A managed instance's server is never taken out by its key.",
-));
+).pipe(
+  Command.withAlias("rm"),
+  Command.withShortDescription("Delete an instance, or take a joined one out"),
+  Command.withDescription(
+    "Delete a managed instance by its name: its host stops and removes it, and its volumes stay.\n\n" +
+      "Or take a joined instance out of the network by its key id, or by at least its first 8 characters if they start no other key id: " +
+      "it leaves the key set, its control channel closes, and it waits for a network again. A trust rule that still covers it lets it in again with its next token. " +
+      "A managed instance's server is never taken out by its key.",
+  ),
+);
 
 const watchInstance = Command.make("watch", { name: nameArgument, network: networkFlag, api: apiFlag }, ({ name, network, api }) =>
   withInstances(api, network, using((instances) => Stream.runForEach(instances.watch(name), (record) => Console.log(line(record)))))
-).pipe(Command.withDescription("Show a managed instance, then each change of it as it happens, until it is gone or Ctrl-C."));
+).pipe(
+  Command.withShortDescription("Follow a managed instance's changes"),
+  Command.withDescription("Show a managed instance, then each change of it as it happens, until it is gone or Ctrl-C."),
+);
 
 export const instancesCommand = Command.make("instances").pipe(
+  Command.withShortDescription("List, create and change a network's instances"),
   Command.withDescription(
-    "A network's instances: managed ones (a name, a spec and a desired state; a host runs them) and those that joined by themselves. " +
-      "As the owner of the network (mk login), or an admin: MINEKUBE_API_TOKEN, a token of the API's issuer; at the local API mk is the admin.",
+    `A network's instances: managed ones, with a name, a spec and a desired state, which a host runs; and servers that joined by themselves.\n\n${asOwner}`,
   ),
   Command.withSubcommands([
     listInstances,
     getInstance,
     ensureInstance,
-    setCommand("start", "Start a managed instance: its host runs it, and it is Ready once its server runs the bundles its labels pick."),
-    setCommand("stop", "Stop a managed instance; its volumes, key and membership stay, and a player's login wakes it (unless it wakes manually). Refused while players are on it (Occupied), unless --force."),
+    setCommand("start", "Start a managed instance", "Start a managed instance: its host runs it, and it is Ready once its server runs the bundles its labels pick."),
+    setCommand(
+      "stop",
+      "Stop a managed instance",
+      "Stop a managed instance; its volumes, key and membership stay, and a player's login wakes it (unless it wakes manually). Refused while players are on it (Occupied), unless --force.",
+    ),
     replaceInstance,
     deleteInstance,
     watchInstance,
@@ -381,7 +414,11 @@ const listHosts = Command.make("list", { network: networkFlag, api: apiFlag }, (
     if (hosts.length === 0) return yield* Console.log(`No host runs ${network}'s instances: mk hosts grant --network ${network} <host> ... grants one`);
     for (const { host, grant, connected } of hosts) yield* Console.log(`${host}  ${connected ? "connected" : "not connected"}  ${limits(grant)}`);
   })
-).pipe(Command.withDescription("List the hosts a network granted, whether each is connected, and their limits. Admins only for now."));
+).pipe(
+  Command.withAlias("ls"),
+  Command.withShortDescription("List a network's hosts and their limits"),
+  Command.withDescription("List the hosts a network granted, whether each is connected, and their limits. Admins only for now."),
+);
 
 const grantHost = Command.make("grant", {
   host: hostArgument,
@@ -401,7 +438,13 @@ const grantHost = Command.make("grant", {
     yield* refused(client.grant.grant({ params: { network, host }, payload: grant }));
     yield* Console.log(`${host} runs ${network}'s managed instances: ${limits(grant)}`);
   })
-).pipe(Command.withDescription("Let a host run a network's managed instances, within limits; a grant there was is replaced. Admins only for now: MINEKUBE_API_TOKEN, a token of the API's issuer; at the local API mk is the admin."));
+).pipe(
+  Command.withShortDescription("Let a host run a network's instances"),
+  Command.withDescription(
+    "Let a host run a network's managed instances, within limits; a grant there was is replaced.\n\n" +
+      "Admins only for now: MINEKUBE_API_TOKEN, a token of the API's issuer. At the local API, mk is the admin.",
+  ),
+);
 
 const revokeHost = Command.make("revoke", { host: hostArgument, network: networkFlag, api: apiFlag }, ({ host, network, api }) =>
   Effect.gen(function* () {
@@ -409,9 +452,13 @@ const revokeHost = Command.make("revoke", { host: hostArgument, network: network
     yield* refused(client.grant.revoke({ params: { network, host } }));
     yield* Console.log(`${host} no longer runs ${network}'s instances; its socket to the network closes`);
   })
-).pipe(Command.withDescription("Take a network's grant from a host. Admins only for now."));
+).pipe(
+  Command.withShortDescription("Take a network's grant from a host"),
+  Command.withDescription("Take a network's grant from a host. Admins only for now."),
+);
 
 export const hostsCommand = Command.make("hosts").pipe(
+  Command.withShortDescription("Choose which hosts run a network's instances"),
   Command.withDescription("Which hosts run a network's managed instances, and within which limits. Without a host, a network's ensure is refused (NoHost)."),
   Command.withSubcommands([listHosts, grantHost, revokeHost]),
 );
