@@ -10,7 +10,6 @@ import { MessageLog } from "effect/ui";
 import { AccountNeedsSecret, Api, type Client, ClientEvent, ClientExists, ClientNotFound, type CreateClient, RunsNoBundles, secretHeader } from "./api.ts";
 import { isSecret, ownSecret, secretFile } from "./daemon-secret.ts";
 import { clientDirectory, launchClient, type LaunchOptions } from "./client.ts";
-import { productionEnvironment } from "./development.ts";
 import * as Host from "./host.ts";
 import { slotDefault } from "./installation.ts";
 import { localApiFlag } from "./apis.ts";
@@ -290,8 +289,8 @@ export const daemonCommand = Command.make("daemon", {
   Effect.gen(function* () {
     if (host) {
       // What it needs missing fails the command; a host that stops later says why.
-      // Servers as production runs them, whatever mk's own environment says: a host may run anyone's.
-      const processHost = yield* Host.serve({ api, ...(network.length === 0 ? {} : { networks: network }), tokenFile: hostTokenFile, relays: relay, offlineMode, eula, java, environment: productionEnvironment });
+      // No dev host: servers as production runs them, whatever their spec or mk's own environment says, as a host may run anyone's.
+      const processHost = yield* Host.serve({ api, ...(network.length === 0 ? {} : { networks: network }), tokenFile: hostTokenFile, relays: relay, offlineMode, eula, java });
       yield* Effect.forkScoped(processHost.run.pipe(Effect.catch((error) => Console.error(`The process host stopped: ${error.message}`))));
     }
     yield* Console.log(`Minekube daemon on ${localUrl(port)}: API reference at /docs, OpenAPI at /openapi.json`);

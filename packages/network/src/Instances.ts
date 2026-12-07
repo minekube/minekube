@@ -9,7 +9,7 @@ import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api";
 import { Forbidden, NotFound, TooManyRequests } from "./Errors.ts";
 import * as LabelSelector from "./LabelSelector.ts";
 import { Labels } from "./LabelSelector.ts";
-import { AnyFailReason, BundleDigest, FailReason, GrantableLabels, Instance, InstanceId, NetworkName, PlatformVersion, Removal } from "./Registry.ts";
+import { AnyFailReason, BundleDigest, FailReason, GrantableLabels, Instance, InstanceId, NetworkName, Player, PlatformVersion, Removal } from "./Registry.ts";
 
 /** A managed instance's name: a DNS label, at most 63 characters, so never a 64-hex `InstanceId`. */
 export const InstanceName = Schema.String.check(Schema.isPattern(/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/u)).annotate({ identifier: "InstanceName" });
@@ -91,6 +91,27 @@ const mountPaths = Schema.makeFilter((volumes: { readonly [path: string]: unknow
  */
 export const defaultStartWithin = 180;
 
+/** The most operators a development instance names. */
+export const maxDevelopmentOperators = 16;
+
+/**
+ * What makes an instance a development instance, as `mk dev` runs it on a developer's machine. Only a dev host grants
+ * it (`mk dev`'s): it widens who may do what on the server, so every other host ignores it and says so. A dev host
+ * grants each part as far as it can keep it safe: operators by their offline-mode name only where players reach the
+ * server from that machine alone, the login server only for the API on that machine whose tokens it makes, the console
+ * on loopback only.
+ */
+export const Development = Schema.Struct({
+  operators: Schema.optionalKey(Schema.Array(Player).check(Schema.isMaxLength(maxDevelopmentOperators)).annotate({
+    description: `Players who become operators on joining, at most ${maxDevelopmentOperators}: the developer mk is logged in as.`,
+  })),
+  loginServer: Schema.optionalKey(Schema.Boolean.annotate({
+    description: "It is the login server of the API on the host's machine: it gets a login token and MINEKUBE_API and MINEKUBE_LOGIN_TOKEN, so a game on it gives players codes for mk login.",
+  })),
+  console: Schema.optionalKey(Schema.Boolean.annotate({ description: "It gets a console on loopback for mk dev's /: RCON for Paper." })),
+}).annotate({ identifier: "Development" });
+export type Development = typeof Development.Type;
+
 /** What a managed instance runs. A different spec is a new generation: its host replaces the instance. */
 export const Spec = Schema.Struct({
   platform: InstancePlatform.annotate({ description: "The server it runs: paper or minestom." }),
@@ -115,6 +136,8 @@ export const Spec = Schema.Struct({
   startWithin: Schema.optionalKey(
     Schema.Int.check(Schema.isBetween({ minimum: 10, maximum: 3600 })).annotate({ description: `Seconds from a start until it is Ready, 10 to 3600, else it failed (NeverJoined). Default ${defaultStartWithin}.` }),
   ),
+  /** A development instance (`mk dev`'s): granted by a dev host only, ignored by every other. */
+  development: Schema.optionalKey(Development.annotate({ description: "A development instance, as mk dev runs it: only a dev host (mk dev's) grants it; every other host ignores it." })),
 }).annotate({ identifier: "Spec" });
 export type Spec = typeof Spec.Type;
 

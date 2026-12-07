@@ -1,4 +1,6 @@
+import type { Development } from "@minekube/network/Instances";
 import { Array, Clock, Config, Effect, Option, String } from "effect";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { readSessions } from "./account.ts";
 
 /** The UUID an offline-mode server gives a name, so a client, a server and `mk` agree on the player. */
@@ -39,4 +41,62 @@ export const developmentEnvironment = Effect.fn("developmentEnvironment")(functi
     onSome: ({ account }) => [server.onlineMode ? account.id : offlineUuid(account.name)],
   });
   return { MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: Array.join(operators, ",") };
+});
+
+/**
+ * What a server answers pings with for `project` on `branch`: `<project> · <branch>`, or the project alone, as
+ * `server.properties` keeps it on one line: without control characters (a line break) or backslashes (an escape, or
+ * a line that goes on), at most 128 UTF-16 units, cut between characters (never inside an emoji's pair of units).
+ */
+export const motdOf = ({ project, branch }: { readonly project: string; readonly branch: Option.Option<string> }) => {
+  const clean = (text: string) => String.trim(String.replace(/[\p{Cc}\\]+/gu, "")(text));
+  const shown = Option.match(Option.filter(Option.map(branch, clean), String.isNonEmpty), {
+    onNone: () => clean(project),
+    onSome: (name) => `${clean(project)} · ${name}`,
+  });
+  let cut = "";
+  // By character (a code point), so an emoji's pair of units is never split.
+  for (const character of shown) {
+    if (cut.length + character.length > 128) break;
+    cut += character;
+  }
+  return cut;
+};
+
+/** The branch checked out in `root`, none on a detached HEAD or outside git. */
+const branchOf = (root: string) =>
+  Effect.flatMap(ChildProcessSpawner.ChildProcessSpawner, (spawner) =>
+    spawner.string(ChildProcess.make("git", ["-C", root, "symbolic-ref", "--short", "-q", "HEAD"], { stdin: "ignore", stderr: "ignore" }))).pipe(
+    Effect.map(String.trim),
+    Effect.scoped,
+    Effect.option,
+    Effect.map(Option.filter(String.isNonEmpty)),
+  );
+
+/** `motdOf` the project in `root`, by its folder's name, and the branch checked out there. */
+export const projectMotd = Effect.fn("projectMotd")(function* (options: { readonly project: string; readonly root: string }) {
+  const branch = yield* branchOf(options.root);
+  return motdOf({ project: options.project, branch });
+});
+
+/**
+ * What `mk dev` asks of the instances it runs in the local dev network (`development` in their spec), which its own
+ * host grants as far as it can keep it safe: the account mk is logged in as at `api` as operator, while its session
+ * lasts; a console; and the login server of the local API with `loginServer` (`dev.loginServer`). Its MOTD is its
+ * host's (`projectMotd`). None with `MINEKUBE_DEV=0` in mk's own environment: the instances run as production does.
+ */
+export const developmentOf = Effect.fn("developmentOf")(function* (options: {
+  readonly api: string;
+  readonly loginServer: boolean;
+}) {
+  const setting = yield* Config.String("MINEKUBE_DEV").pipe(Config.option);
+  if (Option.contains(setting, "0")) return Option.none<Development>();
+  const session = yield* readSessions.pipe(Effect.map((sessions) => Option.fromNullishOr(sessions[options.api])), Effect.orElseSucceed(() => Option.none()));
+  const now = yield* Clock.currentTimeMillis;
+  const operators = Option.match(Option.filter(session, ({ expiresAt }) => expiresAt > now), { onNone: () => [], onSome: ({ account }) => [account] });
+  return Option.some<Development>({
+    ...(operators.length === 0 ? {} : { operators }),
+    console: true,
+    ...(options.loginServer ? { loginServer: true } : {}),
+  });
 });

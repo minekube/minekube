@@ -6,13 +6,13 @@
 import { NodeHttpServer } from "@effect/platform-node";
 import { describe, expect, test } from "bun:test";
 import { NotFound } from "@minekube/network/MinekubeApi";
-import { Conflict, InstancesApi, type Managed, Occupied, Spec } from "@minekube/network/Instances";
+import { Conflict, type Development, InstancesApi, type Managed, Occupied, Spec } from "@minekube/network/Instances";
 import { bearer, layer as instancesLayer } from "@minekube/network/InstancesClient";
 import { Array, Effect, Layer, Option, Redacted, Schema } from "effect";
 import { FetchHttpClient, HttpRouter, HttpServer } from "effect/http";
 import { HttpApi, HttpApiBuilder } from "effect/http-api";
 import { type Config, decodeConfig } from "../src/Config.ts";
-import { apply } from "../src/Fixed.ts";
+import { apply, InstancesNotApplied } from "../src/Fixed.ts";
 
 const sameSpec = Schema.toEquivalence(Spec);
 
@@ -86,15 +86,34 @@ const project = (instances: Record<string, unknown>) =>
 const lobby = { platform: "paper", resources: { memoryMiB: 1024 }, labels: { "minekube.com/entry": "true" } };
 
 /** `apply` of `config` against the fake API at its own address, as `mk deploy` runs it, over fetch as `mk` does. */
-const applying = (config: Config, replace: boolean) =>
+const applying = (config: Config, replace: boolean, development?: Development) =>
   Effect.gen(function* () {
     const url = yield* HttpServer.addressFormattedWith(Effect.succeed);
     const instances = instancesLayer({ api: url, network: "play" }).pipe(Layer.provide([bearer(Redacted.make("admin")), FetchHttpClient.layer]));
     // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the network's instances at the test's own API, as mk provides them.
-    return yield* Effect.provide(apply(config, "play", { replace }), instances);
+    return yield* Effect.provide(apply(config, "play", development === undefined ? { replace } : { replace, development }), instances);
   });
 
 describe("fixed instances", () => {
+  test("are development instances where mk dev asks, in their spec, and a new development replaces them as a new spec does", () => {
+    const { server } = fakeApi();
+    return Effect.runPromise(Effect.gen(function* () {
+      const config = yield* project({ lobby });
+      const development: Development = { operators: [{ id: "36532b5e-c442-4dbb-a24c-c7e55d0f979a", name: "Alex" }], console: true };
+      const created = yield* applying(config, false, development);
+      expect(Array.map(created.outcomes, ({ change, record }) => [change, record.spec.development])).toEqual([["Created", development]]);
+      const again = yield* applying(config, false, development);
+      expect(Array.map(again.outcomes, ({ change }) => change)).toEqual(["Unchanged"]);
+      // Logged in as another, who becomes the operator.
+      const steve = { id: "8667ba71-b85a-4004-af54-457a9734eed7", name: "Steve" };
+      const relogged = yield* applying(config, false, { ...development, operators: [steve] });
+      expect(Array.map(relogged.outcomes, ({ change, record }) => [change, record.generation, record.spec.development?.operators])).toEqual([["Replaced", 2, [steve]]]);
+      // As mk deploy ensures it: no development in its spec.
+      const deployed = yield* applying(config, false);
+      expect(Array.map(deployed.outcomes, ({ change, record }) => [change, record.spec.development])).toEqual([["Replaced", undefined]]);
+    }).pipe(Effect.scoped, Effect.provide(server)));
+  });
+
   test("are created stopped, left alone when unchanged, and replaced with players on only when asked", () => {
     const { instances, players, meanwhile, server } = fakeApi();
     return Effect.runPromise(Effect.gen(function* () {
@@ -113,12 +132,18 @@ describe("fixed instances", () => {
       const updated = yield* applying(relabeled, false);
       expect(Array.map(updated.outcomes, ({ change, record }) => [change, record.generation, record.labels])).toEqual([["Updated", 1, { "minekube.com/entry": "true", role: "lobby" }]]);
       expect(updated.unlisted).toEqual(["smp"]);
-      const bigger = yield* project({ lobby: { ...lobby, resources: { memoryMiB: 2048 } } });
-      const refused = yield* Effect.flip(applying(bigger, false));
-      expect([refused.refusal, refused.message]).toEqual([
+      // The others are ensured all the same: players on one keep only that one as it is.
+      const bigLobby = { ...lobby, resources: { memoryMiB: 2048 } };
+      const crowded = yield* project({ lobby: bigLobby, arena: { ...lobby, labels: {} } });
+      const held = yield* applying(crowded, false);
+      expect(Array.map(held.refused, ({ refusal, message }) => [refusal, message])).toEqual([[
         "Occupied",
         "Players are on lobby, so its new spec in vite.config.ts is not applied: --replace-instances replaces it anyway, and its players are disconnected",
-      ]);
+      ]]);
+      expect(Array.map(held.outcomes, ({ name, change }) => [name, change])).toEqual([["arena", "Created"]]);
+      expect(instances.get("lobby")?.spec.resources.memoryMiB).toBe(1024);
+      instances.delete("arena");
+      const bigger = yield* project({ lobby: bigLobby });
       const replaced = yield* applying(bigger, true);
       expect(Array.map(replaced.outcomes, ({ change, record }) => [change, record.generation, record.spec.resources.memoryMiB, record.labels])).toEqual([
         ["Replaced", 2, 2048, { "minekube.com/entry": "true" }],
@@ -130,13 +155,38 @@ describe("fixed instances", () => {
         meanwhile.change = () => undefined;
       };
       const largest = yield* project({ lobby: { ...lobby, resources: { memoryMiB: 3072 } } });
-      const raced = yield* Effect.flip(applying(largest, true));
-      expect(raced.refusal).toBe("Conflict");
+      const raced = yield* applying(largest, true);
+      expect(Array.map(raced.refused, ({ refusal }) => refusal)).toEqual(["Conflict"]);
       // Without players a new spec needs no asking.
       players.delete("lobby");
       const original = yield* project({ lobby });
       const smaller = yield* applying(original, false);
       expect(Option.map(Array.head(smaller.outcomes), ({ change, record }) => [change, record.generation])).toEqual(Option.some(["Replaced", 3]));
+    }).pipe(Effect.scoped, Effect.provide(server)));
+  });
+
+  test("refuse each instance on its own: every refusal is reported, and every other instance is ensured", () => {
+    const { instances, players, meanwhile, server } = fakeApi();
+    return Effect.runPromise(Effect.gen(function* () {
+      const plain = { ...lobby, labels: {} };
+      const before = yield* project({ lobby, arena: plain, smp: plain });
+      yield* applying(before, false);
+      const bigger = { ...plain, resources: { memoryMiB: 2048 } };
+      // Players on lobby and arena; smp changed by someone else after the list was read, so its replace is a Conflict.
+      players.set("lobby", 1);
+      players.set("arena", 2);
+      meanwhile.change = () => {
+        const smp = instances.get("smp");
+        if (smp !== undefined) instances.set("smp", { ...smp, revision: smp.revision + 1 });
+        meanwhile.change = () => undefined;
+      };
+      const after = yield* project({ lobby: { ...bigger, labels: lobby.labels }, arena: bigger, smp: bigger, hub: plain });
+      const applied = yield* applying(after, false);
+      expect(Array.map(applied.refused, ({ instance, refusal }) => [instance, refusal])).toEqual([["lobby", "Occupied"], ["arena", "Occupied"], ["smp", "Conflict"]]);
+      expect(Array.map(applied.outcomes, ({ name, change }) => [name, change])).toEqual([["hub", "Created"]]);
+      expect(Array.map(["lobby", "arena", "smp"], (name) => instances.get(name)?.spec.resources.memoryMiB)).toEqual([1024, 1024, 1024]);
+      // As mk deploy and mk dev fail with them: all three, in one.
+      expect(Array.isReadonlyArrayNonEmpty(applied.refused) ? InstancesNotApplied.make({ refused: applied.refused }).message : "").toStartWith("3 fixed instances are not as vite.config.ts says: Players are on lobby");
     }).pipe(Effect.scoped, Effect.provide(server)));
   });
 
@@ -158,18 +208,18 @@ describe("fixed instances", () => {
       const round = { platform: "paper", version: "26.3", resources: { memoryMiB: 1024 }, definition: "bedwars" } as const;
       made("round-7", round);
       const clash = yield* project({ "round-7": lobby });
-      const refused = yield* Effect.flip(applying(clash, true));
-      expect([refused.refusal, refused.message]).toEqual([
+      const clashed = yield* applying(clash, true);
+      expect(Array.map(clashed.refused, ({ refusal, message }) => [refusal, message])).toEqual([[
         "ApiError",
         "instances.round-7 in play: round-7 is a bedwars that code made (Instance.define), not a fixed instance: rename instances.round-7 in vite.config.ts, or delete the other with mk instances delete round-7",
-      ]);
+      ]]);
       meanwhile.ensure = () => {
         made("round-8", round);
         meanwhile.ensure = () => undefined;
       };
       const clashLater = yield* project({ "round-8": lobby });
-      const late = yield* Effect.flip(applying(clashLater, true));
-      expect(late.message).toContain("round-8 is a bedwars that code made");
+      const late = yield* applying(clashLater, true);
+      expect(Array.map(late.refused, ({ message }) => message)).toEqual([expect.stringContaining("round-8 is a bedwars that code made")]);
       expect(Array.map([instances.get("round-7"), instances.get("round-8")], (record) => [record?.generation, record?.spec.definition])).toEqual([[1, "bedwars"], [1, "bedwars"]]);
     }).pipe(Effect.scoped, Effect.provide(server)));
   });

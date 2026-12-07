@@ -100,6 +100,15 @@ describe("specs", () => {
     expect(decodes(Spec, { ...spec, definition: String.repeat("d", 129) })).toBe(false);
   });
 
+  test("bound what makes a development instance: at most 16 operators, each a player", () => {
+    const alex = { id: "36532b5e-c442-4dbb-a24c-c7e55d0f979a", name: "Alex" };
+    const development = { operators: [alex], loginServer: true, console: true };
+    expect(roundTrip(Spec, { ...spec, development })).toEqual({ ...spec, development });
+    expect(decodes(Spec, { ...spec, development: { operators: Array.replicate(alex, 16) } })).toBe(true);
+    expect(decodes(Spec, { ...spec, development: { operators: Array.replicate(alex, 17) } })).toBe(false);
+    expect(decodes(Spec, { ...spec, development: { operators: [{ id: "not-a-uuid", name: "Alex" }] } })).toBe(false);
+  });
+
   test("take input of at most 64 KiB as JSON", () => {
     // Two quotes around the string.
     expect(decodes(Spec, { ...spec, input: String.repeat("x", maxInputBytes - 2) })).toBe(true);

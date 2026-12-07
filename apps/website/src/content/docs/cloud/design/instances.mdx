@@ -94,6 +94,16 @@ A managed instance is a server the Minekube API keeps by name: a lobby, an SMP w
 
 **What we accept.** A server gets its input only after it has joined the network. Bundles can start before the connector has heard from the API, so `input` waits up to 10 seconds for it.
 
+## Development instances are granted by their host
+
+**What we chose.** A spec may ask for a development instance (`development`): operators, a console, being the login server. `mk dev` asks for it in its local dev network; neither `vite.config.ts` nor the CLI sets it, since nothing but `mk dev`'s own host grants it. That dev host, the one `mk dev` runs on a developer's machine, grants it only as far as it can keep it safe: an operator by an offline-mode name, and the login server, which gives codes for a name, only while the relay `mk dev` started listens on that machine alone; the login server only of the API on that machine whose tokens `mk` makes; the console on loopback. It also gives development instances its own server-list MOTD, `<project> · <branch>`. Every other host, the Kubernetes host and `mk daemon --host` included, runs the server as production does and logs once per generation that it ignores the request.
+
+**Alternatives.** Options of the host alone, as offline mode and the EULA are; or a development instance as a label.
+
+**Why.** What a developer's servers need belongs to the instance, so the API stores it and local works as remote: the same ensure, the same spec. But each of these widens who may do what on the server, and anyone who may ensure an instance in a network could ask for them. The host decides, because only it knows who reaches its servers and which API it trusts.
+
+**What we accept.** Changing any of it is a new spec, so a new generation: logging in as another account replaces the instances `mk dev` runs, as any other change of their spec does. The MOTD is the host's, not the spec's, so switching branches replaces nothing.
+
 ## Labels decide bundles
 
 **What we chose.** A managed instance gets its game the way every server does: through [deployments](/deployments/concepts), a selector pointing at a version. The API gives every managed instance the label `minekube.com/instance=<name>` along with its own labels. Changing its labels with `set` changes its bundles live.

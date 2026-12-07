@@ -124,6 +124,9 @@ describe("a fixed instance on this machine", () => {
       const devLogText = yield* fs.readFileString(devLog);
       expect(devLogText).not.toContain("Warning");
       yield* until(`${name} Stopped`, 60, Effect.map(managed, stopped));
+      // A development instance, as mk dev asks for it: a console.
+      const asked = yield* Effect.map(managed, Option.map((record) => record.spec.development));
+      expect(Option.map(asked, (development) => development?.console)).toEqual(Option.some(true));
       // Its bundle reaches it as a deployed server's: mk dev deploys each build to the project's fixed instances.
       const deployed = Effect.map(fs.readFileString(devLog), (text) => String.split(text, `Deployed ${name} to ${name}`).length - 1);
       yield* until("mk dev to deploy the game", 120, Effect.map(deployed, (count) => (count > 0 ? Option.some(count) : Option.none())));
@@ -159,6 +162,12 @@ describe("a fixed instance on this machine", () => {
       yield* leave;
 
       const firstJoin = yield* login(0);
+      // What mk dev's host granted of it: its project as MOTD (no branch: a detached HEAD or none), and the console's
+      // RCON on loopback.
+      const properties = yield* fs.readFileString(path.join(data, "server.properties"));
+      expect(properties).toContain(`motd=${path.basename(project)}\n`);
+      expect(properties).toContain("enable-rcon=true\n");
+      expect(properties).toContain("server-ip=127.0.0.1\n");
       const random = yield* Random.nextIntBetween(0, 2 ** 40);
       yield* fs.writeFileString(marker, random.toString(36));
       const consoleText = fs.readFileString(consoleLog).pipe(Effect.orElseSucceed(() => ""));

@@ -403,7 +403,8 @@ export const deployCommand = Command.make("deploy", {
     const { bundles, uploaded } = yield* built(root, at, chosen);
     yield* checkVersions(at, target, bundles, strict);
     yield* beforeAssigning({ api: at, targets: project.targets, own: named.selector, target, bundles, yes });
-    // The fixed instances first: a refusal leaves the deployment as it was.
+    // The fixed instances first: each that can be is ensured, and a refusal of any (players on one, say) then fails
+    // mk deploy before it publishes, so the deployment stays as it was.
     yield* ensureFixed(at, target.network, project, replaceInstances);
     const described = yield* description(path.resolve(root), message, tag);
     const client = yield* managerClient(at);

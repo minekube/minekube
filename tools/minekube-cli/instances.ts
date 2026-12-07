@@ -4,7 +4,7 @@
  * Minekube API through the same `Instances` service bundles use (`@minekube/network/InstancesClient`); its flags and
  * their checks come from the API's own schemas.
  */
-import { Change, Desired, EnsureRequest, Grant, GrantedHost, GrantedNetworks, instanceCeiling, InstanceList as InstanceListSchema, type InstanceList, InstancePlatform, InstanceRecord, type Managed, Spec, Wake } from "@minekube/network/Instances";
+import { Change, Desired, type Development, EnsureRequest, Grant, GrantedHost, GrantedNetworks, instanceCeiling, InstanceList as InstanceListSchema, type InstanceList, InstancePlatform, InstanceRecord, type Managed, Spec, Wake } from "@minekube/network/Instances";
 import { bearer, Instances, layer as instancesLayer } from "@minekube/network/InstancesClient";
 import type { Config } from "@minekube/vite/Config";
 import * as Fixed from "@minekube/vite/Fixed";
@@ -538,16 +538,19 @@ const outcomes: { readonly [C in Fixed.Outcome["change"]]: string } = {
 
 /**
  * Ensures the fixed instances of `config` (`instances`) in `network` at `api`, as `mk deploy` and `mk dev` do, and says
- * what became of each; fails with the first refusal.
+ * what became of each; fails with every refusal (`InstancesNotApplied`), once each other instance is ensured.
+ * `development` makes each a development instance (`mk dev`'s).
  */
-export const ensureFixed = Effect.fn("ensureFixed")(function* (api: string, network: string, config: Config, replace: boolean) {
+export const ensureFixed = Effect.fn("ensureFixed")(function* (api: string, network: string, config: Config, replace: boolean, development: Option.Option<Development> = Option.none()) {
   if (Record.isEmptyReadonlyRecord(config.instances ?? {})) return;
+  const options = Option.match(development, { onNone: () => ({ replace }), onSome: (value) => ({ replace, development: value }) });
   // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the network's instances for this one step of the command.
-  const applied = yield* Effect.provide(Fixed.apply(config, network, { replace }), instancesAt(api, network));
+  const applied = yield* Effect.provide(Fixed.apply(config, network, options), instancesAt(api, network));
   for (const { name, change, record } of applied.outcomes) {
     yield* Console.log(`Instance ${name} in ${network}: ${outcomes[change]} (generation ${record.generation}, ${record.phase}${record.reason === undefined ? "" : `: ${reasonText(record.reason)}`})`);
   }
   if (applied.unlisted.length > 0) {
     yield* Console.log(`Not in vite.config.ts, left as they are: ${Array.join(applied.unlisted, ", ")}. mk instances delete <name> --network ${network} deletes one.`);
   }
+  if (Array.isReadonlyArrayNonEmpty(applied.refused)) return yield* Fixed.InstancesNotApplied.make({ refused: applied.refused });
 });

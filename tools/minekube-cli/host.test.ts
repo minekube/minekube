@@ -6,11 +6,11 @@ import { BunServices } from "@effect/platform-bun";
 import type { Observed } from "@minekube/network/Instances";
 import { describe, expect, test } from "bun:test";
 import { Array, Clock, ConfigProvider, Effect, Exit, FileSystem, Layer, Option, Order, Path, Schedule, Schema, Scope, Stream, String } from "effect";
-import { Digest } from "effect/crypto";
+import { Digest, SecureRandom, Signature } from "effect/crypto";
 import { FetchHttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { type AssignedSpec, holdInstances, InstanceRcon, instanceMarker, processHost, rconFile, tokenFor } from "./host.ts";
-import { productionEnvironment } from "./development.ts";
+import { type AssignedSpec, type DevelopmentGrant, granted, holdInstances, InstanceRcon, instancesHolder, instanceMarker, processHost, rconFile, tokenFor } from "./host.ts";
+import { offlineUuid, productionEnvironment } from "./development.ts";
 
 describe("the token an instance needs to start", () => {
   const member = String.repeat("ab", 32);
@@ -41,7 +41,7 @@ describe("the token an instance needs to start", () => {
  */
 const fakeJava = `#!/bin/sh
 trap 'echo stopping; kill $console 2>/dev/null; exit 0' TERM
-echo "started MINEKUBE_DEV=$MINEKUBE_DEV MINEKUBE_DEV_OPS=$MINEKUBE_DEV_OPS $*"
+echo "started MINEKUBE_DEV=$MINEKUBE_DEV MINEKUBE_DEV_OPS=$MINEKUBE_DEV_OPS MINEKUBE_API=$MINEKUBE_API MINEKUBE_LOGIN_TOKEN=$MINEKUBE_LOGIN_TOKEN $*"
 echo 'Done (0.1s)! For help, type "help"'
 exec 3<&0
 while read -r line; do [ "$line" = stop ] && kill -TERM $$; done <&3 >/dev/null 2>&1 &
@@ -51,9 +51,16 @@ while :; do sleep 0.05; done
 `;
 
 /** The developer the host makes an operator of its servers. */
-const developer = "36532b5e-c442-4dbb-a24c-c7e55d0f979a";
+const developer = { id: "36532b5e-c442-4dbb-a24c-c7e55d0f979a", name: "Alex" };
 
-const spec: AssignedSpec = { platform: "paper", version: "26.3", resources: { memoryMiB: 512 }, volumes: { "/data": { name: "world", sizeMiB: 64 } } };
+/** A development instance, as mk dev asks for one. */
+const spec: AssignedSpec = {
+  platform: "paper", version: "26.3", resources: { memoryMiB: 512 }, volumes: { "/data": { name: "world", sizeMiB: 64 } },
+  development: { operators: [developer], console: true },
+};
+
+/** mk dev's host: players reach it through a relay on loopback, its API is the local one, which makes no login tokens here. */
+const devGrant: DevelopmentGrant = { loopbackOnly: true, loginApi: Option.none(), motd: "tui-game · login" };
 
 class Waiting extends Schema.TaggedError<Waiting, { readonly brand: unique symbol }>()("Waiting", { reason: Schema.String }) {}
 
@@ -92,7 +99,7 @@ const fixture = Effect.gen(function* () {
   const volumes = path.join(root, "volumes");
   const makeWith = (
     eula: boolean,
-    environment: Readonly<Record<string, string>> = { MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: developer },
+    development: Option.Option<DevelopmentGrant> = Option.some(devGrant),
     serverCommand: () => Effect.Effect<ReadonlyArray<string>> = () => Effect.succeed(["-jar", "paper.jar", "--nogui"]),
   ) => Effect.gen(function* () {
     const host = yield* processHost({
@@ -104,7 +111,7 @@ const fixture = Effect.gen(function* () {
       offlineMode: true,
       eula,
       versions: { paper: ["26.3"], minestom: [] },
-      environment,
+      ...(Option.isSome(development) ? { development: development.value } : {}),
       serverCommand,
     });
     const seen: Array<Observed> = [];
@@ -125,10 +132,55 @@ const fixture = Effect.gen(function* () {
 
 const running = (generation: number, enroll: boolean) => ({ name: "main", generation, spec, desired: "Running", enroll }) as const;
 
-const services = Layer.mergeAll(BunServices.layer, Digest.layerWebCrypto, FetchHttpClient.layer);
+const services = Layer.mergeAll(BunServices.layer, Digest.layerWebCrypto, FetchHttpClient.layer, Signature.layerWebCrypto.pipe(Layer.provideMerge(SecureRandom.layerWebCrypto)));
 
 const run = <A, E>(effect: Effect.Effect<A, E, Scope.Scope | Layer.Success<typeof services>>) =>
   Effect.runPromise(effect.pipe(Effect.scoped, Effect.provide(services)));
+
+describe("what a host grants of an instance's development", () => {
+  const production = { ...productionEnvironment, MINEKUBE_API: "", MINEKUBE_LOGIN_TOKEN: "" };
+  const asked: AssignedSpec = { ...spec, development: { operators: [developer], console: true, loginServer: true } };
+
+  test("an instance that asks nothing runs as production does, on every host", () => {
+    const { development: _, ...plain } = spec;
+    expect(granted({ spec: plain, offlineMode: true, development: Option.some(devGrant) })).toEqual({
+      environment: production, console: false, motd: Option.none(), loginApi: Option.none(), ignored: [],
+    });
+  });
+
+  test("a host that is no dev host ignores all of it, and says so", () => {
+    const grant = granted({ spec: asked, offlineMode: false, development: Option.none() });
+    expect([grant.environment, grant.console, grant.motd, grant.loginApi]).toEqual([production, false, Option.none(), Option.none()]);
+    expect(grant.ignored).toHaveLength(1);
+  });
+
+  test("a dev host makes operators by the UUID they have on its servers, in offline mode only where this machine alone reaches them", () => {
+    expect(granted({ spec: asked, offlineMode: true, development: Option.some(devGrant) }).environment.MINEKUBE_DEV_OPS).toBe(offlineUuid("Alex"));
+    expect(granted({ spec: asked, offlineMode: false, development: Option.some({ ...devGrant, loopbackOnly: false }) }).environment.MINEKUBE_DEV_OPS).toBe(developer.id);
+    const open = granted({ spec: asked, offlineMode: true, development: Option.some({ ...devGrant, loopbackOnly: false }) });
+    expect([open.environment.MINEKUBE_DEV, open.environment.MINEKUBE_DEV_OPS]).toEqual(["1", ""]);
+    expect(Array.some(open.ignored, String.startsWith("development.operators"))).toBe(true);
+  });
+
+  test("a dev host makes a login server, which gives codes for a name, only where an operator's name is safe", () => {
+    const local = { ...devGrant, loginApi: Option.some("http://localhost:4776") };
+    expect(granted({ spec: asked, offlineMode: true, development: Option.some(local) }).loginApi).toEqual(Option.some("http://localhost:4776"));
+    expect(granted({ spec: asked, offlineMode: false, development: Option.some({ ...local, loopbackOnly: false }) }).loginApi).toEqual(Option.some("http://localhost:4776"));
+    const open = granted({ spec: asked, offlineMode: true, development: Option.some({ ...local, loopbackOnly: false }) });
+    expect(open.loginApi).toEqual(Option.none());
+    expect(Array.filter(open.ignored, String.startsWith("development.loginServer"))).toEqual([
+      "development.loginServer: players come through a relay mk dev did not start, which may listen beyond this machine, and in offline mode anyone there may take a name and get its login codes",
+    ]);
+  });
+
+  test("a dev host grants the console and the MOTD, and the login server only of the API on its machine", () => {
+    const local = granted({ spec: asked, offlineMode: true, development: Option.some({ ...devGrant, loginApi: Option.some("http://localhost:4776") }) });
+    expect([local.console, local.motd, local.loginApi, local.ignored]).toEqual([true, Option.some("tui-game · login"), Option.some("http://localhost:4776"), []]);
+    const remote = granted({ spec: asked, offlineMode: true, development: Option.some(devGrant) });
+    expect(remote.loginApi).toEqual(Option.none());
+    expect(Array.some(remote.ignored, String.startsWith("development.loginServer"))).toBe(true);
+  });
+});
 
 describe("the process host", () => {
   test("starts a server with its token, stops it gracefully, starts it again with the token it holds, and leaves only its volume when Gone", () =>
@@ -147,7 +199,7 @@ describe("the process host", () => {
       // The server is up, as a real one is before it is stopped: its handler for SIGTERM is in place.
       yield* eventually("the server did not say it started", Effect.map(fs.readFileString(path.join(dir, "console.log")), String.includes("started")));
       // In the environment its host chose for it.
-      yield* expectThat(Effect.map(fs.readFileString(path.join(dir, "console.log")), String.includes(`MINEKUBE_DEV=1 MINEKUBE_DEV_OPS=${developer} `)), true);
+      yield* expectThat(Effect.map(fs.readFileString(path.join(dir, "console.log")), String.includes(`MINEKUBE_DEV=1 MINEKUBE_DEV_OPS=${offlineUuid(developer.name)} MINEKUBE_API= MINEKUBE_LOGIN_TOKEN= `)), true);
       expect(states()).toEqual(["Starting", "Running"]);
 
       yield* host.reconcile("dev", { ...running(1, false), desired: "Stopped" }, enroll);
@@ -194,10 +246,11 @@ describe("the process host", () => {
         new Map(Array.map(Array.filter(String.split(text, "\n"), String.includes("=")), (line) => [String.split(line, "=")[0] ?? "", Array.join(Array.drop(String.split(line, "="), 1), "=")] as const)));
       const mode = (file: string) => Effect.map(fs.stat(file), (info) => info.mode & 0o777);
       // The command mkServerCommand makes, with jars of the test's: Paper's download is another test's.
-      const hostWith = (console: boolean) =>
+      const hostWith = (dev: boolean) =>
         processHost({
           instances, volumes, api: "http://127.0.0.1:1", relays: ["http://127.0.0.1:2"], java, offlineMode: true, eula: true,
-          versions: { paper: ["26.3"], minestom: [] }, environment: { MINEKUBE_DEV: "1" }, console,
+          // A MOTD that would set another key, were it written as it is: the host writes each value on one line.
+          versions: { paper: ["26.3"], minestom: [] }, ...(dev ? { development: { ...devGrant, motd: `${devGrant.motd}\nserver-ip=0.0.0.0\\` } } : {}),
           paperServer: () => Effect.succeed({ jar: "paper.jar", repository: "repository", runtime: "runtime.jar" }),
         });
       const started = (times: number) =>
@@ -215,8 +268,9 @@ describe("the process host", () => {
         expect([written.get("enable-rcon"), written.get("rcon.port"), written.get("rcon.password"), written.get("server-ip")]).toEqual(["true", `${rcon.port}`, rcon.password, "127.0.0.1"]);
         expect(written.get("server-port")).not.toBe(`${rcon.port}`);
         expect(rcon.password).toMatch(/^[0-9a-f]{48}$/u);
+        expect(written.get("motd")).toBe("tui-game · loginserver-ip=0.0.0.0");
       }));
-      // mk daemon --host: no console of its own, and none left from mk dev's.
+      // mk daemon --host, no dev host: no console of its own, none left from mk dev's, whatever the spec asks.
       const asDaemon = Effect.scoped(Effect.gen(function* () {
         const host = yield* hostWith(false);
         yield* host.reconcile("dev", running(1, true), enroll);
@@ -224,6 +278,8 @@ describe("the process host", () => {
         yield* expectThat(fs.exists(path.join(dir, rconFile)), false);
         const written = yield* settings;
         expect([written.get("enable-rcon"), written.get("rcon.password")]).toEqual(["false", ""]);
+        // Its own MOTD, not the development instance's.
+        expect(written.get("motd")).toBe("dev/main");
       }));
       // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the test's own Minekube home, for the shared libraries.
       yield* Effect.andThen(asDev, asDaemon).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ MINEKUBE_HOME: home }))));
@@ -282,6 +338,32 @@ describe("the process host", () => {
       yield* eventually("not started again", Effect.sync(() => made >= 2));
     })), 30_000);
 
+  test("a dev host makes the login server of its local API one: its token in login.token (mode 600) while it runs, named in its environment", () =>
+    run(Effect.gen(function* () {
+      const { fs, path, instances, volumes, java, enroll, dir } = yield* fixture;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "process-host-home-" });
+      const api = "http://localhost:4776";
+      const loginFile = path.join(dir, "login.token");
+      const ran = Effect.scoped(Effect.gen(function* () {
+        const host = yield* processHost({
+          instances, volumes, api, relays: ["http://127.0.0.1:2"], java, offlineMode: true, eula: true,
+          versions: { paper: ["26.3"], minestom: [] }, development: { ...devGrant, loginApi: Option.some(api) },
+          serverCommand: () => Effect.succeed(["-jar", "paper.jar", "--nogui"]),
+        });
+        yield* host.reconcile("dev", { ...running(1, true), spec: { ...spec, development: { loginServer: true } } }, enroll);
+        yield* eventually("the server did not say it started", Effect.map(fs.readFileString(path.join(dir, "console.log")).pipe(Effect.orElseSucceed(() => "")), String.includes("started")));
+        yield* expectThat(Effect.map(fs.readFileString(path.join(dir, "console.log")), String.includes(`MINEKUBE_API=${api} MINEKUBE_LOGIN_TOKEN=${loginFile} `)), true);
+        yield* expectThat(Effect.map(fs.stat(loginFile), (info) => info.mode & 0o777), 0o600);
+        // A JWT of the role login, signed by the local API's key in this home.
+        yield* expectThat(Effect.map(fs.readFileString(loginFile), (token) => String.split(token, ".").length), 3);
+        yield* host.reconcile("dev", { ...running(1, false), desired: "Stopped" }, enroll);
+        // Gone with its server: no token outlives it.
+        yield* eventually("the login token outlived its server", Effect.map(fs.exists(loginFile), (there) => !there));
+      }));
+      // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the test's own Minekube home, whose key signs the token.
+      yield* ran.pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ MINEKUBE_HOME: home }))));
+    })), 30_000);
+
   test("a host told to run servers as production does runs them so, whatever its own environment says", () =>
     run(Effect.gen(function* () {
       const { fs, path, makeWith, enroll, dir } = yield* fixture;
@@ -296,10 +378,10 @@ describe("the process host", () => {
           delete process.env.MINEKUBE_DEV_OPS;
         }),
       );
-      const { host } = yield* makeWith(true, productionEnvironment);
+      const { host } = yield* makeWith(true, Option.none());
       yield* host.reconcile("dev", running(1, true), enroll);
       yield* eventually("the server did not say it started", Effect.map(fs.readFileString(path.join(dir, "console.log")).pipe(Effect.orElseSucceed(() => "")), String.includes("started")));
-      yield* expectThat(Effect.map(fs.readFileString(path.join(dir, "console.log")), String.includes("started MINEKUBE_DEV=0 MINEKUBE_DEV_OPS= ")), true);
+      yield* expectThat(Effect.map(fs.readFileString(path.join(dir, "console.log")), String.includes("started MINEKUBE_DEV=0 MINEKUBE_DEV_OPS= MINEKUBE_API= MINEKUBE_LOGIN_TOKEN= ")), true);
       yield* host.reconcile("dev", { name: "main", generation: 1, desired: "Gone" }, enroll);
     })), 30_000);
 
@@ -382,11 +464,19 @@ describe("the process host", () => {
       const held = yield* Scope.make();
       yield* holdInstances(instances).pipe(Scope.provide(held));
       yield* expectThat(fs.readFileString(path.join(instances, ".host.pid")), `${process.pid}\n`);
+      yield* expectThat(instancesHolder(instances), Option.some({ pid: process.pid, dev: false }));
       const second = yield* Effect.flip(Effect.scoped(holdInstances(instances)));
       expect(second.message).toContain(`Another host runs the instances in ${instances} (process ${process.pid})`);
       yield* Scope.close(held, Exit.void);
       yield* expectThat(fs.exists(path.join(instances, ".host.pid")), false);
       yield* Effect.scoped(holdInstances(instances));
+      // A dev host says so, for another mk dev to tell what the instances get.
+      yield* Effect.scoped(Effect.gen(function* () {
+        yield* holdInstances(instances, "dev");
+        yield* expectThat(instancesHolder(instances), Option.some({ pid: process.pid, dev: true }));
+        const third = yield* Effect.flip(Effect.scoped(holdInstances(instances)));
+        expect(third.message).toContain(`(process ${process.pid})`);
+      }));
     })), 30_000);
 
   test("of hosts that race for the lock, exactly one takes it, and a host killed outright leaves it to the next", () =>

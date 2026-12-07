@@ -6,7 +6,7 @@
  * instance no longer in the configuration stays: it is listed, never deleted.
  */
 import type { NotFound } from "@minekube/network/MinekubeApi";
-import type { Conflict, InstanceRecord, Managed, NoHost, Occupied, OverQuota, Unsupported } from "@minekube/network/Instances";
+import type { Conflict, Development, InstanceRecord, Managed, NoHost, Occupied, OverQuota, Unsupported } from "@minekube/network/Instances";
 import { ApiError, Instances } from "@minekube/network/InstancesClient";
 import { Array, Effect, Option, Record, Schema } from "effect";
 import { type Config, fixedInstances } from "./Config.ts";
@@ -40,6 +40,16 @@ export class NotApplied extends Schema.TaggedError<NotApplied, { readonly brand:
   }
 }
 
+/** The API refused some fixed instances, each of them here; every other was ensured. */
+export class InstancesNotApplied extends Schema.TaggedError<InstancesNotApplied, { readonly brand: unique symbol }>()("InstancesNotApplied", {
+  refused: Schema.NonEmptyArray(NotApplied),
+}) {
+  override get message() {
+    const [first, ...rest] = this.refused;
+    return rest.length === 0 ? first.message : `${this.refused.length} fixed instances are not as vite.config.ts says: ${Array.join(Array.map(this.refused, (refused) => refused.message), "; ")}`;
+  }
+}
+
 type Refusal = Conflict | Occupied | NoHost | OverQuota | Unsupported | NotFound | ApiError;
 
 const notApplied = (instance: string, network: string) => (refusal: Refusal) =>
@@ -60,12 +70,16 @@ const sameLabels = (a: Record.ReadonlyRecord<string, string>, b: Record.Readonly
 
 /**
  * Ensures the fixed instances of `config` in `network`: each that is missing created stopped, each that differs
- * changed, `replace` replacing one with players on. Stops at the first refusal. Also names the network's managed
- * instances of no kind that the configuration leaves out, which stay as they are.
+ * changed, `replace` replacing one with players on. A refusal of one (players on it, `Occupied`, or any other) keeps
+ * only that one as it is: each is among `refused`, and the others are ensured. Also names the network's managed
+ * instances of no kind that the configuration leaves out, which stay as they are. With `development` (`mk dev` in its
+ * local dev network) each is a development instance of that kind, in its spec.
  */
-export const apply = Effect.fn("apply")(function* (config: Config, network: string, options: { readonly replace: boolean }) {
+export const apply = Effect.fn("apply")(function* (config: Config, network: string, options: { readonly replace: boolean; readonly development?: Development }) {
   const instances = yield* Instances;
-  const wanted = fixedInstances(config);
+  const { development } = options;
+  const wanted = Array.map(fixedInstances(config), (fixed) =>
+    development === undefined ? fixed : { ...fixed, request: { ...fixed.request, spec: { ...fixed.request.spec, development } } });
   const existing = yield* Effect.mapError(instances.list(), notApplied("*", network));
   const managed = Array.flatMap(existing.instances, (record) => (record._tag === "Managed" ? [record] : []));
   const outcomes = yield* Effect.forEach(wanted, ({ name, request }) =>
@@ -90,8 +104,11 @@ export const apply = Effect.fn("apply")(function* (config: Config, network: stri
       if (ensured.change !== "Unchanged" || (sameLabels(ensured.record.labels, labels) && ensured.record.wake === wake)) return ensured;
       const updated = yield* instances.set(name, { labels, wake, ifRevision: ensured.record.revision });
       return { name, change: "Updated", record: updated } satisfies Outcome;
-    }).pipe(Effect.mapError(notApplied(name, network))), { concurrency: 1 });
+    }).pipe(
+      Effect.mapError(notApplied(name, network)),
+      Effect.result,
+    ), { concurrency: 1 });
   const named = new Set(Array.map(wanted, ({ name }) => name));
   const unlisted = Array.filter(managed, (record) => !named.has(record.name) && record.spec.definition === undefined);
-  return { outcomes, unlisted: Array.map(unlisted, (record) => record.name) };
+  return { outcomes: Array.getSuccesses(outcomes), refused: Array.getFailures(outcomes), unlisted: Array.map(unlisted, (record) => record.name) };
 });

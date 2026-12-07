@@ -63,12 +63,12 @@ What `preparedPaper` and `preparedMinestom` set for the dev server becomes part 
 | Loopback binds (`server-ip` 127.0.0.1, RCON on loopback) | the process host, always | host |
 | Offline mode | host option `offlineMode`, only with a relay on loopback | host |
 | EULA | host option `eula`, from `mk eula accept` or `--accept-eula` | host |
-| Developer as operator ("dev ops") | spec `development.operators`, from the session's account (`developmentEnvironment`) | spec, granted by a dev host |
-| Login server | spec `development.loginServer`; the host writes the token file and sets `MINEKUBE_API` and `MINEKUBE_LOGIN_TOKEN` | spec, granted only by the local API's own host |
+| Developer as operator ("dev ops") | spec `development.operators`: the account `mk` is logged in as at the project's API (`developmentOf`) | spec, granted by a dev host, in offline mode only while the relay listens on loopback |
+| Login server | spec `development.loginServer`; the host writes the token file and sets `MINEKUBE_API` and `MINEKUBE_LOGIN_TOKEN` | spec, granted only by the local API's own host, in offline mode only while the relay listens on loopback |
 | Console | spec `development.console`: RCON (Paper) or stdin (Minestom) | spec, granted by a dev host |
-| MOTD | spec `development.motd`: `<project> · <git branch>` | spec |
+| MOTD | `DevelopmentGrant.motd`: `<project> · <git branch>` (`projectMotd`) of the project `mk dev` runs, for its development instances; Paper and the Minestom runtime read it from `server.properties` | the dev host, not the spec, so a branch is no new generation |
 
-A host started without `--dev` ignores `development`, and says so once per instance. `mk dev`'s host is a dev host. This changes the API's instance schema (`apps/api`), so it gets an independent review before it lands.
+Only `mk dev`'s host is a dev host (`ProcessHostOptions.development`, decided by `granted` in `host.ts`); every other, `mk daemon --host` and the Kubernetes host included, ignores `development` and says so once per generation, and `mk dev` warns when `mk daemon --host` runs the dev network in its place (another `mk dev` on the slot holds the instances as a dev host, which `.host.pid` says, so it only says so). `MINEKUBE_DEV=0` makes `mk dev` ask for none. `development` is on neither the CLI nor `vite.config.ts`: `mk dev` fills it and only its host grants it. A change of `development` (a login as another account) is a new spec, so a new generation. This changes the API's instance schema (`apps/api`), so it gets an independent review before it lands.
 
 ### Slots
 
@@ -130,7 +130,11 @@ How it runs:
 
 ### MOTD: project · branch
 
-Each instance `mk dev` runs answers server-list pings with `<project> · <git branch>`, through `development.motd`. Paper sets it in `server.properties`, and the Minestom runtime answers pings with it. A future "Dev Servers" client bundle, not part of this work, can then list every slot running on the machine by its one join address.
+Each development instance `mk dev` runs answers server-list pings with `<project> · <git branch>`, which its host gives (`DevelopmentGrant.motd`), as of when `mk dev` started. Paper sets it in `server.properties`, and the Minestom runtime answers pings with it, before a game's own ping listener. A future "Dev Servers" client bundle, not part of this work, can then list every slot running on the machine by its one join address.
+
+### Open: mk's environment reaches game code
+
+Every host spawns its servers with `extendEnv: true` (`supervise` in `host.ts`): the variables `granted` sets are overwritten, but the rest of mk's environment reaches the server and its game code. For `mk dev` that is the developer's own shell, but on `mk daemon --host` it is whatever the daemon runs with, credentials included. A host should pass an allowlist (`PATH`, `HOME`, locale, `JAVA_*` it sets itself) and nothing else.
 
 ## What gets deleted
 

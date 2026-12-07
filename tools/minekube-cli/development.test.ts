@@ -1,8 +1,9 @@
 import { BunServices } from "@effect/platform-bun";
 import { describe, expect, test } from "bun:test";
-import { Clock, ConfigProvider, Effect, FileSystem, Path } from "effect";
+import { Clock, ConfigProvider, Effect, FileSystem, Option, Path, String } from "effect";
+import type { ChildProcessSpawner } from "effect/process";
 import { save } from "./account.ts";
-import { developmentEnvironment, offlineUuid, productionEnvironment } from "./development.ts";
+import { developmentEnvironment, developmentOf, motdOf, offlineUuid, productionEnvironment, projectMotd } from "./development.ts";
 
 const alex = { id: "36532b5e-c442-4dbb-a24c-c7e55d0f979a", name: "Alex" };
 const api = "http://localhost:4776";
@@ -12,7 +13,7 @@ const local = { onlineMode: false, host: "127.0.0.1" };
 const published = { onlineMode: true, host: "127.0.0.1" };
 
 /** `effect` with a Minekube home of its own, and `environment` as mk's own. */
-const withHome = <A, E>(environment: Record<string, string>, effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>) =>
+const withHome = <A, E>(environment: Record<string, string>, effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner>) =>
   Effect.runPromise(Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const home = yield* fs.makeTempDirectoryScoped();
@@ -76,4 +77,41 @@ describe("a development instance's environment", () => {
         const environment = yield* developmentEnvironment(api, published);
         expect(environment).toEqual(productionEnvironment);
       })));
+});
+
+describe("what mk dev asks of its instances", () => {
+  test("a MOTD of the project and its branch that server.properties keeps on one line", () => {
+    expect(motdOf({ project: "hub", branch: Option.some("login") })).toBe("hub · login");
+    expect(motdOf({ project: "hub", branch: Option.none() })).toBe("hub");
+    expect(motdOf({ project: "my\\game\n", branch: Option.some("a\rb") })).toBe("mygame · ab");
+    expect(motdOf({ project: String.repeat("p", 200), branch: Option.some("main") })).toHaveLength(128);
+    // 127 units and an emoji of two: the emoji goes whole, not half.
+    expect(motdOf({ project: `${String.repeat("p", 127)}\u{1F600}`, branch: Option.none() })).toBe(String.repeat("p", 127));
+    expect(motdOf({ project: `${String.repeat("p", 126)}\u{1F600}x`, branch: Option.none() })).toBe(`${String.repeat("p", 126)}\u{1F600}`);
+  });
+
+  test("the project's MOTD outside git: no branch", () =>
+    withHome({},
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "development-" });
+        const motd = yield* projectMotd({ project: "hub", root });
+        expect(motd).toBe("hub");
+      }).pipe(Effect.scoped)));
+
+  test("the developer as operator while the session lasts, a console, and the login server when asked", () =>
+    withHome({},
+      Effect.gen(function* () {
+        const without = yield* developmentOf({ api, loginServer: false });
+        expect(without).toEqual(Option.some({ console: true }));
+        const now = yield* Clock.currentTimeMillis;
+        yield* save(api, { account: alex, access: "mka", accessExpiresAt: now + 60_000, refresh: "mkr", expiresAt: now + 86400_000 });
+        const asked = yield* developmentOf({ api, loginServer: true });
+        expect(asked).toEqual(Option.some({ operators: [alex], console: true, loginServer: true }));
+      })));
+
+  test("nothing with MINEKUBE_DEV=0: the instances run as production does", () =>
+    withHome({ MINEKUBE_DEV: "0" }, Effect.map(developmentOf({ api, loginServer: true }), (asked) => {
+      expect(asked).toEqual(Option.none());
+    })));
 });

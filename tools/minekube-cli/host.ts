@@ -23,6 +23,9 @@
  * - It enrolls an instance whose key the API has not bound with a one-time token in `join.token`, never an environment
  *   variable or a log line, unless it holds one for the generation still; and re-keys an instance only when its key
  *   file is gone while the API has a key bound (`member`), by that key's id.
+ * - A dev host (`mk dev`'s) grants an instance's `development` as far as it can keep it safe (`granted`); every other
+ *   host runs its servers as production does and says once that it ignores it. A login server's token is in
+ *   `login.token` (mode 600), renewed while its server runs.
  */
 import { Host } from "@minekube/host";
 import { Database } from "bun:sqlite";
@@ -37,8 +40,8 @@ import { keyIdOf, localApi, managerClient, refused } from "./minekube-api.ts";
 import * as Operator from "./operator.ts";
 import { download, jarName, resolve } from "./platforms.ts";
 import { irohRelayOf, listening, slotRelay } from "./relay.ts";
-import { localServer, nativeAccess, prepareMinestom, runtimeData, setLine } from "./server.ts";
-import { developmentEnvironment } from "./development.ts";
+import { localPort, localServer, nativeAccess, prepareMinestom, runtimeData, setLine } from "./server.ts";
+import { offlineUuid, productionEnvironment } from "./development.ts";
 import { paperJars } from "./types.ts";
 import { killedStarting, readiness, stopped, stopOverStdin } from "./stop.ts";
 import { linkDirectory, pointsAt } from "./links.ts";
@@ -63,24 +66,83 @@ export interface ProcessHostOptions {
   /** The platform versions it serves. */
   readonly versions: { readonly paper: ReadonlyArray<string>; readonly minestom: ReadonlyArray<string> };
   /**
-   * What its servers' environment says about them, as `mk dev` makes its instances development instances
-   * (`developmentEnvironment`); production's (`productionEnvironment`) otherwise.
+   * Set for a dev host only, `mk dev`'s on a developer's machine: it grants an instance's `development` (`granted`).
+   * Without it the servers run as production does, whatever their spec or mk's own environment says.
    */
-  readonly environment: Readonly<Record<string, string>>;
+  readonly development?: DevelopmentGrant;
   /**
    * The arguments of `java` that run the server of `spec` in `data`, set up there: the Paper and Minestom servers of
    * `mk server` unless given.
    */
   readonly serverCommand?: (network: string, name: string, spec: AssignedSpec, data: string) => Effect.Effect<ReadonlyArray<string>, Host.HostError>;
-  /**
-   * Whether each Paper server gets a console: RCON on loopback, with a password of each start in `rcon.json` of its
-   * directory (mode 600), for `mk dev`'s `/`. Only `mk dev`'s host on a developer's machine; never a host of deployed
-   * instances (`mk daemon --host`).
-   */
-  readonly console?: boolean;
   /** The Paper jar of `version`, its Paperclip repository and the runtime's jar: downloaded and patched unless given. */
   readonly paperServer?: (version: string) => Effect.Effect<{ readonly jar: string; readonly repository: string; readonly runtime: string }, Host.HostError>;
 }
+
+/** What a dev host may grant, by where it runs. */
+export interface DevelopmentGrant {
+  /**
+   * Whether players reach its servers from this machine only, through the relay `mk dev` started on loopback: only
+   * then is a name in offline mode the developer's, so only then does an operator named in `development` become one,
+   * and a login server give codes for it. A relay `mk dev` did not start may listen beyond this machine.
+   */
+  readonly loopbackOnly: boolean;
+  /**
+   * The API on this machine whose login tokens mk makes (`http://localhost:<port>`), for a login server: none when the
+   * host's API is another, which has a login server of its own.
+   */
+  readonly loginApi: Option.Option<string>;
+  /**
+   * What its development instances answer server-list pings with: `<project> · <branch>` of the project mk dev runs
+   * (`motdOf`). The host's, not the spec's, so a new branch is no new generation, which would wipe their data.
+   */
+  readonly motd: string;
+}
+
+/** What a host grants an instance: its servers' environment but the login token's, its console, MOTD and login API. */
+export interface Granted {
+  readonly environment: Readonly<Record<string, string>>;
+  /** RCON on loopback for `mk dev`'s `/` (Paper), its password of each start in `rcon.json` (mode 600). */
+  readonly console: boolean;
+  readonly motd: Option.Option<string>;
+  readonly loginApi: Option.Option<string>;
+  /** What of `development` it ignores, each with why, said once per generation. */
+  readonly ignored: ReadonlyArray<string>;
+}
+
+/**
+ * What a host grants an instance of `spec`'s `development`. A host that is no dev host runs every server as production
+ * does and ignores all of it. A dev host makes it a development instance (`MINEKUBE_DEV=1`, the runtime's notices
+ * for every player), with operators by the UUID they have on its servers: their own in online mode, the one their name
+ * gives in offline mode, only where players reach the servers from this machine alone (`loopbackOnly`); a console;
+ * its MOTD; and a login server's token, only of the API on this machine, and in offline mode as operators only where
+ * this machine alone reaches it: a login server gives a player codes for the name they joined with. Always every
+ * variable, so none comes through from mk's own environment.
+ */
+export const granted = ({ spec, ...host }: { readonly spec: AssignedSpec; readonly offlineMode: boolean; readonly development: Option.Option<DevelopmentGrant> }): Granted => {
+  const production = { environment: { ...productionEnvironment, MINEKUBE_API: "", MINEKUBE_LOGIN_TOKEN: "" }, console: false, motd: Option.none<string>(), loginApi: Option.none<string>() };
+  const wanted = spec.development;
+  if (wanted === undefined) return { ...production, ignored: [] };
+  if (Option.isNone(host.development)) return { ...production, ignored: ["development: this host is no dev host (mk dev's), so its servers run as production does"] };
+  const grant = host.development.value;
+  const operators = wanted.operators ?? [];
+  const trusted = !host.offlineMode || grant.loopbackOnly;
+  const ops = trusted ? Array.map(operators, (player) => (host.offlineMode ? offlineUuid(player.name) : player.id)) : [];
+  const login = wanted.loginServer === true && trusted ? grant.loginApi : Option.none<string>();
+  const beyond = "players come through a relay mk dev did not start, which may listen beyond this machine, and in offline mode anyone there may take a name";
+  const ignored = [
+    ...(operators.length > 0 && !trusted ? [`development.operators: ${beyond}`] : []),
+    ...(wanted.loginServer === true && !trusted ? [`development.loginServer: ${beyond} and get its login codes`] : []),
+    ...(wanted.loginServer === true && trusted && Option.isNone(grant.loginApi) ? ["development.loginServer: only the API on this machine, whose tokens mk makes, has its dev server as login server"] : []),
+  ];
+  return {
+    environment: { MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: Array.join(ops, ","), MINEKUBE_API: "", MINEKUBE_LOGIN_TOKEN: "" },
+    console: wanted.console === true,
+    motd: Option.some(grant.motd),
+    loginApi: login,
+    ignored,
+  };
+};
 
 /** What `instance.json` keeps of an instance. */
 const State = Schema.Struct({
@@ -152,11 +214,12 @@ class HostRunning extends Schema.TaggedError<HostRunning, { readonly brand: uniq
  * Holds `<instances>/.host.lock` while the scope is open, so one host at a time runs the instances there: `mk dev` or
  * `mk daemon --host`, never both. The lock is the operating system's: an exclusive transaction on a SQLite file, which
  * one process at a time holds and which ends with the process however it ends, so no lock outlives its host and none
- * is ever taken over. `.host.pid` says which process holds it, for the message of the next.
+ * is ever taken over. `.host.pid` says which process holds it, for the message of the next, and whether it is a dev
+ * host (`mk dev`'s, `dev`), for `mk dev` to say what the instances get (`instancesHolder`).
  * The lock is a POSIX record lock, which ends when its process closes any descriptor of the file: nothing else in
  * this process may open `.host.lock`, so the inventory skips dot entries.
  */
-export const holdInstances = Effect.fn("holdInstances")(function* (instances: string) {
+export const holdInstances = Effect.fn("holdInstances")(function* (instances: string, holder: "dev" | "production" = "production") {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const file = path.join(instances, ".host.lock");
@@ -181,7 +244,7 @@ export const holdInstances = Effect.fn("holdInstances")(function* (instances: st
     const text = yield* fs.readFileString(pidFile).pipe(Effect.orElseSucceed(() => ""));
     return yield* HostRunning.make({ instances, pid: Number.parseInt(String.trim(text), 10) || 0 });
   }
-  const mine = `${process.pid}\n`;
+  const mine = holder === "dev" ? `${process.pid} dev\n` : `${process.pid}\n`;
   yield* Operator.writeSecret(pidFile, mine);
   yield* Effect.addFinalizer(() =>
     fs.readFileString(pidFile).pipe(
@@ -190,6 +253,15 @@ export const holdInstances = Effect.fn("holdInstances")(function* (instances: st
     )
   );
 });
+
+/** The process that holds the instances in `instances` (`holdInstances`) by its `.host.pid`, and whether it is a dev host. */
+export const instancesHolder = (instances: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const text = yield* fs.readFileString(path.join(instances, ".host.pid")).pipe(Effect.option);
+    return Option.map(text, (said) => ({ pid: Number.parseInt(String.trim(said), 10) || 0, dev: String.endsWith(" dev")(String.trim(said)) }));
+  });
 
 /** The process host with `options`, for `Host.run`. */
 export const processHost = Effect.fn("processHost")(function* (options: ProcessHostOptions) {
@@ -201,6 +273,8 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
   const seen = yield* Queue.unbounded<Host.Observation>();
   /** The server of each instance that runs, by `<network>/<name>`, with the generation it runs. */
   const running = new Map<string, { readonly generation: number; readonly fiber: Fiber.Fiber<void>; readonly start: number }>();
+  /** The newest generation of each instance whose ignored `development` this host has said: once each. */
+  const ignoredSaid = new Map<string, number>();
   let starts = 0;
 
   const observe = (network: string, observed: Observed) => Effect.asVoid(Queue.offer(seen, { network, observed }));
@@ -325,9 +399,15 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
         ["accepts-transfers", "true"],
         ["motd", motd],
       ] as const;
+      // Each value on its one line: no control character (a line break) or backslash (an escape, or a line that goes
+      // on), so none sets another key, whoever gave it.
+      const oneLine = String.replace(/[\p{Cc}\\]+/gu, "");
       // Mode 600, as it may hold the RCON password: written new, so an older file's mode goes too. Paper keeps it.
-      yield* Operator.writeSecret(file, Array.reduce(settings, current, (text, [key, value]) => setLine(text, `${key}=`, value)));
+      yield* Operator.writeSecret(file, Array.reduce(settings, current, (text, [key, value]) => setLine(text, `${key}=`, oneLine(value))));
     });
+
+  const development = Option.fromUndefinedOr(options.development);
+  const grantOf = (spec: AssignedSpec) => granted({ spec, offlineMode: options.offlineMode, development });
 
   /** The command that runs the server of `spec` in `data`, set up there. */
   const mkServerCommand = (network: string, name: string, spec: AssignedSpec, data: string) =>
@@ -335,19 +415,21 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
       // The game's port and the console's, new for each start: one taken since the last start is not tried again.
       const [port, rconPort] = yield* freePorts(2);
       const heap = Math.max(128, Math.floor(spec.resources.memoryMiB * 0.75));
-      yield* serverProperties(data, port, `${network}/${name}`);
+      const grant = grantOf(spec);
+      const motd = Option.getOrElse(grant.motd, () => `${network}/${name}`);
+      yield* serverProperties(data, port, motd);
       if (spec.platform === "minestom") {
         const runtime = yield* runtimeJar("minestom-runtime");
         const classPath = yield* prepareMinestom(data, port, spec.version, runtime);
-        yield* serverProperties(data, port, `${network}/${name}`);
+        yield* serverProperties(data, port, motd);
         return ["-Xms128M", `-Xmx${heap}M`, nativeAccess, minestomAcceptsTransfers, "-cp", Array.join(classPath, process.platform === "win32" ? ";" : ":"), "com.minekube.minestom.Launcher"];
       }
       const rconJson = path.join(directory(network, name), rconFile);
       yield* fs.makeDirectory(directory(network, name), { recursive: true });
-      if (options.console === true) {
+      if (grant.console) {
         // The console's RCON, on loopback as the server is (server-ip), with a password of this start.
         const rcon: InstanceRcon = { port: rconPort, password: Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("hex") };
-        yield* serverProperties(data, port, `${network}/${name}`, Option.some(rcon));
+        yield* serverProperties(data, port, motd, Option.some(rcon));
         const json = yield* Schema.encodeEffect(Schema.fromJsonString(InstanceRcon))(rcon);
         yield* Operator.writeSecret(rconJson, `${json}\n`);
       } else yield* fs.remove(rconJson, { force: true });
@@ -397,6 +479,7 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
     first: ReadonlyArray<string>,
     again: Effect.Effect<ReadonlyArray<string>, Host.HostError, R>,
     platform: InstancePlatform,
+    environment: Readonly<Record<string, string>>,
   ) =>
     Effect.gen(function* () {
       const dir = directory(network, name);
@@ -435,7 +518,7 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
           // stdin is the server's console: `stop` there saves the worlds before the exit, also on Windows, where a
           // signal kills the process at once.
           const handle = yield* spawner.spawn(ChildProcess.make(options.java, [instanceMarker(dir), ...args], {
-            cwd: data, stdin: "pipe", detached: false, forceKillAfter: stopWithin, env: options.environment, extendEnv: true,
+            cwd: data, stdin: "pipe", detached: false, forceKillAfter: stopWithin, env: environment, extendEnv: true,
           }));
           yield* fs.writeFileString(pidFile, `${handle.pid}\n`);
           // In no scope: the log keeps all the server says, also while it stops, until its output ends.
@@ -571,11 +654,28 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
         ...(hasToken ? { join: { network, token: tokenFile } } : {}),
       });
       yield* fs.writeFileString(path.join(data, runtimeFolder(spec.platform), "connector.json"), `${connector}\n`);
+      const grant = grantOf(spec);
+      if (grant.ignored.length > 0 && (ignoredSaid.get(key) ?? 0) < generation) {
+        ignoredSaid.set(key, generation);
+        for (const why of grant.ignored) yield* Console.error(`${key} ignores ${why}`);
+      }
       const args = yield* serverCommand(network, instance.name, spec, data);
       starts += 1;
       const start = starts;
+      // A login server's token, renewed while its server runs, and gone with it: in a file, never the environment.
+      const loginFile = path.join(dir, "login.token");
+      const loggingIn = Option.match(grant.loginApi, {
+        onNone: () => Effect.as(fs.remove(loginFile, { force: true }).pipe(Effect.ignore), grant.environment),
+        onSome: (api) =>
+          Operator.tokenFile("login", loginFile, api).pipe(
+            Effect.andThen(Console.log(`${key} is the login server of ${api}: a game on it gives players codes for mk login`)),
+            Effect.as({ ...grant.environment, MINEKUBE_API: api, MINEKUBE_LOGIN_TOKEN: loginFile }),
+            Effect.catch((error) => Effect.as(Console.error(`${key} is no login server: ${error.message}`), grant.environment)),
+          ),
+      });
       // A server that failed for good (CrashLoop) runs no more: the next reconcile starts it again.
-      const supervised = supervise(network, instance.name, generation, data, args, serverCommand(network, instance.name, spec, data), spec.platform).pipe(
+      const supervised = Effect.scoped(Effect.flatMap(loggingIn, (environment) =>
+        supervise(network, instance.name, generation, data, args, serverCommand(network, instance.name, spec, data), spec.platform, environment))).pipe(
         Effect.ensuring(Effect.sync(() => {
           if (running.get(key)?.start === start) running.delete(key);
         })),
@@ -659,13 +759,8 @@ export interface ServeOptions {
   readonly java: Option.Option<string>;
   /** Versions it serves besides those PaperMC lists and this CLI pins, such as the project's. */
   readonly versions?: { readonly paper?: ReadonlyArray<string>; readonly minestom?: ReadonlyArray<string> };
-  /**
-   * Its servers' environment ([ProcessHostOptions.environment]), named by every caller: `productionEnvironment` for
-   * `mk daemon --host`, `developmentEnvironment` for `mk dev`'s local network.
-   */
-  readonly environment: Readonly<Record<string, string>>;
-  /** Whether its Paper servers get a console over RCON ([ProcessHostOptions.console]): `mk dev`'s host only. */
-  readonly console?: boolean;
+  /** Set for `mk dev`'s host only ([ProcessHostOptions.development]): a dev host. */
+  readonly development?: DevelopmentGrant;
 }
 
 class NoRelay extends Schema.TaggedError<NoRelay, { readonly brand: unique symbol }>()("NoRelay", { api: Schema.String }) {
@@ -699,7 +794,7 @@ export const serve = Effect.fn("serve")(function* (options: ServeOptions) {
     : isLoopback(options.api)
     ? path.join(directories.instances, ".host.token")
     : yield* NoHostToken.make({ api: options.api });
-  yield* holdInstances(directories.instances);
+  yield* holdInstances(directories.instances, options.development === undefined ? "production" : "dev");
   if (Option.isNone(options.tokenFile)) yield* Operator.tokenFile("host", file, options.api);
   const java = yield* javaExecutable(options.java);
   const relays = options.relays.length > 0 ? options.relays : [(yield* irohRelayOf).url];
@@ -713,8 +808,7 @@ export const serve = Effect.fn("serve")(function* (options: ServeOptions) {
     offlineMode: options.offlineMode,
     eula: options.eula,
     versions,
-    environment: options.environment,
-    console: options.console === true,
+    ...(options.development === undefined ? {} : { development: options.development }),
   });
   const fs = yield* FileSystem.FileSystem;
   const serving = options.networks === undefined ? "the networks that grant this host" : Array.join(options.networks, ", ");
@@ -766,11 +860,11 @@ export const visibly = Effect.fnUntraced(function* <A, E, R>(name: string, start
 const devApiStopWithin: Duration.Input = "500 millis";
 
 export const devHost = Effect.fn("devHost")(function* (options: {
+  /** What its development instances answer server-list pings with (`motdOf`). */
+  readonly motd: string;
   readonly eula: boolean;
   readonly versions: ServeOptions["versions"];
   readonly instances: ReadonlyArray<string>;
-  /** The API whose session names the developer, who becomes an operator of the instances (`developmentEnvironment`). */
-  readonly account: string;
 }) {
   const path = yield* Path.Path;
   const root = yield* home;
@@ -787,16 +881,21 @@ export const devHost = Effect.fn("devHost")(function* (options: {
     yield* Console.log(`The process host runs ${devNetworkName}'s instances: at most ${devGrant.maxRunning} at once, ${devGrant.maxMemoryMiB} MiB (mk hosts grant changes it)`);
   }
   if (Option.isSome(ours) && ours.value.connected) {
-    yield* Console.log(`A host runs ${devNetworkName}'s instances already (mk daemon --host); mk dev leaves them to it`);
+    const holder = yield* instancesHolder((yield* devDirectoriesIn(root)).instances);
+    const pid = Option.match(Option.filter(Option.map(holder, ({ pid }) => pid), (known) => known > 0), { onNone: () => "", onSome: (known) => ` (process ${known})` });
+    if (Option.exists(holder, ({ dev }) => dev)) {
+      yield* Console.log(`Another mk dev runs ${devNetworkName}'s instances already${pid}; mk dev leaves them to it, and they get what its host grants, its project's MOTD included`);
+    } else {
+      yield* Console.log(`A host runs ${devNetworkName}'s instances already (mk daemon --host)${pid}; mk dev leaves them to it`);
+      yield* Console.error(`Warning: that host is no dev host, so the instances run as production does: you are no operator, / has no console there, none is a login server, and none shows <project> · <branch>`);
+    }
   } else {
-    // Development instances, as the dev server is: every player sees the runtime's notices, the developer is an operator.
-    // Players reach the instances through the relay, so it decides who can: the one started here listens on this
-    // machine only; one that ran already may listen anywhere (`mk relay --listen`), where anyone could take a name.
-    const reach = Option.isSome(joins) ? localServer : "";
-    const environment = yield* developmentEnvironment(options.account, { onlineMode: false, host: reach });
+    // A dev host: it grants the instances' `development` (`granted`). Players reach them through the relay, so it
+    // decides who can: the one started here listens on this machine only; one mk dev did not start may listen anywhere
+    // (`mk relay --listen`), where anyone could take an operator's name. The login token is the local API's own.
+    const development: DevelopmentGrant = { loopbackOnly: Option.isSome(joins), loginApi: Option.map(localPort(api), (port) => `http://localhost:${port}`), motd: options.motd };
     yield* visibly("host", true, serve({
-      // The console of `/`: on this developer's machine only.
-      console: true,
+      development,
       api,
       networks: [devNetworkName],
       tokenFile: Option.none(),
@@ -804,7 +903,6 @@ export const devHost = Effect.fn("devHost")(function* (options: {
       offlineMode: true,
       eula: options.eula,
       java: Option.none(),
-      environment,
       ...(options.versions === undefined ? {} : { versions: options.versions }),
     }).pipe(
       Effect.flatMap((host) => Effect.forkScoped(host.run.pipe(Effect.catch((error) => Console.error(`The process host stopped: ${error.message}`))))),

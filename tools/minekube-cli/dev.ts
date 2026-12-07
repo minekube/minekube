@@ -21,6 +21,7 @@ import { rcon } from "./rcon.ts";
 import { printEach } from "./lines.ts";
 import { devHost, InstanceRcon, rconFile, visibly } from "./host.ts";
 import { exitNow, hangupStops, killOwned, launch, notePid, stopLeftover } from "./processes.ts";
+import { developmentOf, projectMotd } from "./development.ts";
 import { eachInstanceList, ensureFixed, replaceInstancesFlag } from "./instances.ts";
 import { managerClient, refused } from "./minekube-api.ts";
 import { home, javaExecutable } from "./installation.ts";
@@ -125,7 +126,7 @@ interface DevInstances {
  * In the dev network at the local API it first lets the process host run them, and runs it (`devHost`), so they wake
  * when a player joins with no setup. A refusal is a warning: the bundles build and install all the same.
  */
-const ensureDevInstances = Effect.fn("ensureDevInstances")(function* (config: Config, replace: boolean, eula: boolean, emit: (event: DevEvent) => void) {
+const ensureDevInstances = Effect.fn("ensureDevInstances")(function* (config: Config, root: string, replace: boolean, eula: boolean, emit: (event: DevEvent) => void) {
   const fixed = config.instances ?? {};
   if (Record.isEmptyReadonlyRecord(fixed)) return Option.none<DevInstances>();
   const at = yield* devInstances(config);
@@ -140,10 +141,9 @@ const ensureDevInstances = Effect.fn("ensureDevInstances")(function* (config: Co
     const accepted = eula;
     const versions = (platform: "paper" | "minestom") =>
       Array.filter([config[platform]?.version, ...Array.map(Record.values(fixed), (instance) => (instance.platform === platform ? instance.version : undefined))], Predicate.isNotUndefined);
-    // The developer is who mk is logged in as at the project's API (MINEKUBE_API, else its api, else the local one).
-    const override = yield* EffectConfig.option(EffectConfig.String("MINEKUBE_API"));
-    const account = yield* apiOf(config, override);
-    const local = yield* devHost({ eula: accepted, versions: { paper: versions("paper"), minestom: versions("minestom") }, instances: names, account }).pipe(
+    const path = yield* Path.Path;
+    const motd = yield* projectMotd({ project: path.basename(root), root });
+    const local = yield* devHost({ motd, eula: accepted, versions: { paper: versions("paper"), minestom: versions("minestom") }, instances: names }).pipe(
       // What the local API, the relay and the process host say as they start and run is the host's.
       Effect.provideService(Console.Console, consoleOf("host", emit, [...names, "api", "relay", "host"])),
       Effect.asSome,
@@ -151,7 +151,13 @@ const ensureDevInstances = Effect.fn("ensureDevInstances")(function* (config: Co
     );
     if (Option.isNone(local)) return Option.none<DevInstances>();
     api = local.value.api;
-    yield* ensureFixed(api, network, config, replace).pipe(Effect.catch(warn("the instances of vite.config.ts are not ensured")));
+    // Development instances, which mk dev's host grants (`granted`): the developer, who mk is logged in as at the
+    // project's API (MINEKUBE_API, else its api, else the local one), is an operator; a console; the login server
+    // when asked. Their MOTD, `<project> · <branch>`, is the host's.
+    const override = yield* EffectConfig.option(EffectConfig.String("MINEKUBE_API"));
+    const account = yield* apiOf(config, override);
+    const development = yield* developmentOf({ api: account, loginServer: config.dev?.loginServer === true });
+    yield* ensureFixed(api, network, config, replace, development).pipe(Effect.catch(warn("the instances of vite.config.ts are not ensured")));
     const deploy = yield* deployToInstances(api, config, emit);
     // A relay of the slot that ran already (mk relay) takes players where the one mk dev starts would.
     const { relay } = yield* devAddresses;
@@ -614,7 +620,7 @@ const running = (options: DevOptions, control: Control, tell: (event: DevEvent) 
       emit(log("relay", parsed.level, parsed.text));
     })));
     if (options.paper && !options.eula) emit(log("dev", "warn", eulaMissing));
-    const instances = yield* ensureDevInstances(config, options.replaceInstances, options.eula, emit);
+    const instances = yield* ensureDevInstances(config, root, options.replaceInstances, options.eula, emit);
     // The dev server for the game bundles, unless they go to a folder of the flags'.
     const devServerStarting = yield* Ref.make(false);
     yield* devServer(root, options.eula, options, devServerStarting).pipe(Effect.provideService(Console.Console, consoleOf("server", emit)));

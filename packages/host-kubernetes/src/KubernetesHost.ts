@@ -626,6 +626,9 @@ export const make = Effect.fn("KubernetesHost.make")(function* (options: Kuberne
       }).pipe(exclusive(network));
     });
 
+  /** The newest generation of each instance whose `development` this host has said it ignores: once each. */
+  const ignoredSaid = new Map<string, number>();
+
   const reconcile = (network: string, instance: Host.Wanted, enroll: Host.Enroll) =>
     Effect.gen(function* () {
       const namespace = yield* namespaceOf(network);
@@ -640,6 +643,11 @@ export const make = Effect.fn("KubernetesHost.make")(function* (options: Kuberne
   const ensure = (network: string, namespace: string, object: string, instance: Host.Wanted & { readonly desired: "Running" | "Stopped" }, enroll: Host.Enroll) =>
     Effect.gen(function* () {
       const { spec, generation, name } = instance;
+      const key = `${network}/${name}`;
+      if (spec.development !== undefined && (ignoredSaid.get(key) ?? 0) < generation) {
+        ignoredSaid.set(key, generation);
+        yield* Effect.logWarning(`${network}/${name} ignores development: this host is no dev host (mk dev's), so its server runs as production does`);
+      }
       const input: Objects.InstanceInput = { network, namespace, object, name, generation, spec };
       const limits = yield* limitsOf(network);
       yield* ensureNetwork(network, namespace, limits).pipe(exclusive(network));

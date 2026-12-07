@@ -6,7 +6,7 @@
 import type { Host } from "@minekube/host";
 import type { Assigned, Grant, Observed } from "@minekube/network/Instances";
 import { describe, expect, test } from "bun:test";
-import { Array, Clock, Context, Effect, Exit, Fiber, Latch, Layer, Option, Queue, Redacted, Schedule, Schema, type Scope, Stream, String } from "effect";
+import { Array, Clock, Context, Effect, Exit, Fiber, Latch, Layer, Logger, Option, Queue, Redacted, Schedule, Schema, type Scope, Stream, String } from "effect";
 import { Digest, SecureRandom, Signature } from "effect/crypto";
 import { Base64 } from "effect/encoding";
 import { FetchHttpClient, type HttpClient } from "effect/http";
@@ -259,6 +259,27 @@ describe("the Kubernetes host", () => {
       const first = yield* Queue.take(observed);
       expect(first).toEqual({ network: "play", observed: { name: "main", generation: 1, state: "Starting" } });
     })), 20_000);
+
+  test("runs a development instance as production does, and says once per generation that it ignores its development", () => {
+    const said: Array<string> = [];
+    const collect = Logger.make(({ message, logLevel }) => {
+      // What a log says is the list of its parts.
+      if (logLevel === "Warn" && Array.isArray(message)) said.push(...Array.filter(message, (part): part is string => typeof part === "string"));
+    });
+    return run(Effect.gen(function* () {
+      const fake = yield* Fake;
+      const { reconcile } = yield* hostOn(fake);
+      const at = yield* paths;
+      const development = { ...running(1, { enroll: true }), spec: { ...spec, development: { console: true, loginServer: true } } };
+      yield* reconcile(development);
+      yield* reconcile(development);
+      expect(Array.filter(said, String.includes("ignores development"))).toEqual(["play/main ignores development: this host is no dev host (mk dev's), so its server runs as production does"]);
+      expect(encode(fake.at(at.config))).toContain("motd=play/main");
+      yield* reconcile({ ...development, generation: 2 });
+      expect(Array.filter(said, String.includes("ignores development"))).toHaveLength(2);
+      // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the test's entry point: its logs are the test's own.
+    }).pipe(Effect.provide(Logger.layer([collect]))));
+  }, 20_000);
 
   test("leaves a running server alone, observes what its pod does, and asks no token while it holds one", () =>
     run(Effect.gen(function* () {
