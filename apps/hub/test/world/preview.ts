@@ -4,7 +4,7 @@ import { BunRuntime, BunServices } from "@effect/platform-bun";
 import { Array, Console, Effect, Record, type Scope } from "effect";
 import { Renderer } from "effect/ui";
 import * as Host from "../../src/world/Host.ts";
-import * as Hall from "../../src/world/hall/Hall.ts";
+import * as Hall from "../../src/Hall.ts";
 import { Hall as BenchHall } from "./hall.ts";
 import * as Preview from "./preview/Preview.ts";
 

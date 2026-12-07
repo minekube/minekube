@@ -1,7 +1,7 @@
 import { Array } from "effect";
-import type * as Material from "../Material.ts";
-import type * as World from "../World.ts";
-import * as Palette from "./Palette.ts";
+import type * as Material from "../world/Material.ts";
+import type * as World from "../world/World.ts";
+import * as Palette from "./palette.ts";
 
 // A flight of steps climbing toward +z, `width` wide along x from `x`, `rise` steps from `y` at `z`, filled below.
 //

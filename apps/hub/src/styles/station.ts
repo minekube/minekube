@@ -1,15 +1,15 @@
 import { Array } from "effect";
 import type * as Door from "../kit/Door.ts";
-import type * as World from "../World.ts";
-import { Arch } from "./Arch.ts";
-import * as Palette from "./Palette.ts";
+import type * as World from "../world/World.ts";
+import { Arch } from "./arch.ts";
+import * as Palette from "./palette.ts";
 
 // The iron-and-glass station: tuff brick walls with blind arches and a copper course, aged copper ribs over clear
 // glass, pale stone floors with dark inlay, dark oak and bright copper close to the hand. What a hall drawn in it
 // chooses; `Wall`, `Roof`, `Arch`, `Pillar`, `Window` and `Stair` draw the shapes.
 
 /** The choices of the style, for the detail components. */
-export const wall = { body: Palette.tuff, trim: Palette.polishedTuff, pilaster: Palette.agedCopper, course: Palette.agedCopper } as const;
+export const wall = { body: Palette.tuff, trim: Palette.polishedTuff, recess: "minecraft:polished_deepslate", pilaster: Palette.agedCopper, course: Palette.agedCopper } as const;
 export const roof = { rib: Palette.agedCopper, glass: Palette.glass, bulb: Palette.bulb } as const;
 export const floor = { surface: Palette.paleFloor, inlay: Palette.darkInlay, edge: "minecraft:smooth_stone", line: "minecraft:yellow_concrete" } as const;
 

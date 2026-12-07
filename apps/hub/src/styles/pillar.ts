@@ -1,6 +1,6 @@
-import type * as Material from "../Material.ts";
-import type * as World from "../World.ts";
-import * as Palette from "./Palette.ts";
+import type * as Material from "../world/Material.ts";
+import type * as World from "../world/World.ts";
+import * as Palette from "./palette.ts";
 
 // A square pillar with a base and a capital: stairs around its foot sloping out, upside-down stairs around its head.
 // `x`, `y`, `z` is the middle of its foot; `size` odd.

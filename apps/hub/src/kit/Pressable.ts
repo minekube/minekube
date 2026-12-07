@@ -1,4 +1,4 @@
-import type * as World from "../World.ts";
+import type * as World from "../world/World.ts";
 
 // A button, a pressure plate or a lever: something a player presses by using it or stepping on it. Headless: a lever's
 // state is the consumer's (`on`), it reports each press, and the consumer draws it.

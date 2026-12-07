@@ -1,4 +1,4 @@
-import type * as World from "../World.ts";
+import type * as World from "../world/World.ts";
 
 // Places players walk into: an area that reports who comes and goes, a portal that takes whoever steps in, a platform
 // that knows who waits on it. Headless: who is where is the consumer's to keep, the zone and what marks it are its to

@@ -1,7 +1,7 @@
 import { Array } from "effect";
-import type * as Material from "../Material.ts";
-import type * as World from "../World.ts";
-import * as Palette from "./Palette.ts";
+import type * as Material from "../world/Material.ts";
+import type * as World from "../world/World.ts";
+import * as Palette from "./palette.ts";
 
 // An iron-and-glass barrel roof: a shell of glass, ribs across it every bay standing proud inside, their curves
 // smoothed with stairs and slabs, purlins along it at even angles, a lit bulb at each rib's foot. In its own

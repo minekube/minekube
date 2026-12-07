@@ -1,17 +1,19 @@
 import { Array, Schema } from "effect";
 import { Component, UiSchema } from "effect/ui";
-import * as Block from "../Block.ts";
-import { Door, Portal } from "../kit/index.ts";
-import { Arch } from "../styles/Arch.ts";
-import * as Palette from "../styles/Palette.ts";
-import { Roof } from "../styles/Roof.ts";
-import * as Station from "../styles/Station.ts";
-import { Wall } from "../styles/Wall.ts";
-import * as World from "../World.ts";
+import * as Block from "./world/Block.ts";
+import { Portal } from "./kit/Area.ts";
+import { Door } from "./kit/Door.ts";
+import { Arch } from "./styles/arch.ts";
+import * as Palette from "./styles/palette.ts";
+import { Roof } from "./styles/roof.ts";
+import * as Station from "./styles/station.ts";
+import { Wall } from "./styles/wall.ts";
+import * as World from "./world/World.ts";
 
 // The hub's hall (HALL.md), composed: one long iron-and-glass nave from the arrival to the end wall, three platforms
 // and two tracks running into tunnels under the departure board, the logo panel and the clock in a fan window above.
-// Behaviours from `kit/`, drawn in the station style of `styles/`; this file only says where things go.
+// Behaviours from `kit/`, drawn in the station style of `styles/`, on the world vocabulary of `world/`; this file only
+// says where things go.
 
 /** The floor players stand on: its blocks are at this y. */
 export const ground = 64;

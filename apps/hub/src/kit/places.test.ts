@@ -1,12 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { Array, Effect, Option, Schema, String } from "effect";
+import { Array, Effect, Schema } from "effect";
 import { Component, Renderer, UiSchema } from "effect/ui";
-import * as Host from "../Host.ts";
-import * as World from "../World.ts";
-import { Area, Board, Door, Pressable } from "./index.ts";
+import * as Host from "../world/Host.ts";
+import * as World from "../world/World.ts";
+import { Area } from "./Area.ts";
+import { Door } from "./Door.ts";
+import { Pressable } from "./Pressable.ts";
 
-// The headless behaviours on a world host: a door the consumer opens and closes, a plate stepped on, an area entered
-// and left in a turned region, and a board flapping to its text.
+// The world's headless behaviours on a world host: a door the consumer opens and closes, a plate stepped on, an area
+// entered and left in a turned region.
 
 const alex = World.PlayerId.make("36532b5e-c442-3dbb-a24c-c7e55d0f979a");
 const click = (x: number, y: number, z: number): World.BlockEvent => ({ player: alex, position: { x, y, z }, face: "north", hand: "main" });
@@ -103,20 +105,4 @@ describe("kit", () => {
         yield* settle;
         expect(root.model()?.inside).toEqual([]);
       })));
-});
-
-describe("board", () => {
-  test("each cell turns one flap at a time to its letter", () => {
-    const from = Board.layout("AB", 3, 1);
-    const to = Board.layout("BD\nX", 3, 2);
-    expect(Board.step(from, to)).toEqual(["BC ", "A  "]);
-    const steps = Board.steps(from, to);
-    expect(steps.at(-1)).toEqual(["BD ", "X  "]);
-    expect(steps.length).toBe(String.indexOf("X")(Board.flaps).pipe(Option.getOrElse(() => -1)));
-  });
-
-  test("lays text out in rows, cut and padded", () => {
-    expect(Board.layout("platform 0 arena\nlobby", 10, 3)).toEqual(["PLATFORM 0", "LOBBY     ", "          "]);
-    expect(Array.map(Board.cells({ text: "AB", columns: 2, rows: 1 }), (cell) => cell.letter)).toEqual(["A", "B"]);
-  });
 });

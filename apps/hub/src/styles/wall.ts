@@ -1,7 +1,7 @@
 import { Array } from "effect";
-import type * as Material from "../Material.ts";
-import type * as World from "../World.ts";
-import * as Palette from "./Palette.ts";
+import type * as Material from "../world/Material.ts";
+import type * as World from "../world/World.ts";
+import * as Palette from "./palette.ts";
 
 // A wall with depth: never a flat sheet of one block. Drawn in its own coordinates, `length` along x and `height` up,
 // its face in the plane z = 0 toward +z (where people stand), its body behind; a region places and turns it. In each
@@ -21,6 +21,8 @@ export interface Props {
   readonly body?: Palette.Kit | undefined;
   /** The recesses and the plinth. */
   readonly trim?: Palette.Kit | undefined;
+  /** The back of the blind arches; the trim by default. */
+  readonly recess?: Material.Material | undefined;
   /** Pilasters; the trim by default. */
   readonly pilaster?: Palette.Kit | undefined;
   /** The band and cornice along the top; none without. */
@@ -44,16 +46,17 @@ export const Wall = <Msg>(h: World.H<Msg>, props: Props) => {
   const arches = bay === undefined || height < 5 ? [] : Array.filter(pilasters, (x) => x + bay <= last);
   // A blind arch: the bay's middle, the rectangle below its springing and the half circle above.
   const radius = bay === undefined ? 0 : (bay - 3) / 2;
-  const spring = Math.max(2, top - 1 - Math.ceil(radius));
+  const spring = Math.max(1, top - Math.ceil(radius + 0.5));
+  const recess = props.recess ?? trim.block;
   return h.region(
     h.box.from(0, 0, -(thickness - 1)).to(last, top, 0).block(body.block),
     ...Array.flatMap(arches, (x) => {
       const middle = x + Math.floor(bay === undefined ? 0 : bay / 2);
       const left = Math.ceil(middle - radius), right = Math.floor(middle + radius);
       return [
-        h.box.from(left, 2, -1).to(right, spring, -1).block(trim.block),
-        h.arc.center(middle, spring, -1).radius(radius + 0.5).thickness(radius + 0.5).between(0, 180).along("z", 1).block(trim.block),
-        h.box.from(left, 2, 0).to(right, spring, 0).block("minecraft:air"),
+        h.box.from(left, 1, -1).to(right, spring, -1).block(recess),
+        h.arc.center(middle, spring, -1).radius(radius + 0.5).thickness(radius + 0.5).between(0, 180).along("z", 1).block(recess),
+        h.box.from(left, 1, 0).to(right, spring, 0).block("minecraft:air"),
         h.arc.center(middle, spring, 0).radius(radius + 0.5).thickness(radius + 0.5).between(0, 180).along("z", 1).block("minecraft:air"),
         h.arc.center(middle, spring, 0).radius(radius + 1.5).thickness(1).between(0, 180).along("z", 1).block(trim.block),
       ];

@@ -1,6 +1,6 @@
-import type * as Material from "../Material.ts";
-import type * as World from "../World.ts";
-import * as Palette from "./Palette.ts";
+import type * as Material from "../world/Material.ts";
+import type * as World from "../world/World.ts";
+import * as Palette from "./palette.ts";
 
 // An arched opening through a wall: cut through its whole thickness, framed by a ring of voussoirs one block proud of
 // the face with a keystone at the crown, and the jambs below. In the wall's coordinates (face at z = 0, toward +z):

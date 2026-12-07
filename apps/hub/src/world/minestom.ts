@@ -1,6 +1,7 @@
 import { fromJava, Minestom, MinestomServer } from "@minekube/minestom";
+import { Mount } from "@minekube/runtime";
 import { Array, Effect, Queue, type Scope } from "effect";
-import type { Renderer } from "effect/ui";
+import { Component, type Renderer } from "effect/ui";
 import * as Block from "./Block.ts";
 import * as Host from "./Host.ts";
 import { now } from "./jdk.ts";
@@ -311,4 +312,31 @@ export const surface = (instance: Instance, options?: Options): Effect.Effect<Wo
         return loadAll(Array.dedupeWith(chunks, (a, b) => a[0] === b[0] && a[1] === b[1]));
       }),
     } satisfies WorldSurface;
+  });
+
+/** `Component.define(...).logic(...)` finished with a world view. */
+export const component: Component.Define<World.Elements> = Component.withElements(World.vocabulary);
+
+/**
+ * Mounts `game`, a component of the world vocabulary, as the bundle's game: its view is `instance`'s blocks. Runs until
+ * the revision stops; the blocks stay as they are, the generator and the listeners go.
+ */
+export const mount = <Props, Events, R>(
+  instance: Instance,
+  game: Component.Mountable<Props, Events, R>,
+  props: Props,
+  options?: Options,
+): Effect.Effect<never, never, Mount.Requires<R> | MinestomServer | Scope.Scope> =>
+  Effect.gen(function* () {
+    const server = yield* MinestomServer;
+    const view = Effect.map(surface(instance, options), ({ renderer, container }) => ({ renderer, container })).pipe(Effect.provideService(MinestomServer, server));
+    return yield* Mount.mount({
+      define: component,
+      view,
+      component: game,
+      props,
+      host: server.host,
+      recordings: server.host.getDataDirectory().resolve("recordings"),
+      wireHost: "server",
+    });
   });

@@ -1,4 +1,4 @@
-import type * as World from "../World.ts";
+import type * as World from "../world/World.ts";
 
 // A door or gate: something a player opens and closes by using it. Headless: whether it is open is the consumer's, it
 // reports the toggle it asks for, and the consumer draws its parts (the style chooses the blocks):

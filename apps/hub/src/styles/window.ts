@@ -1,6 +1,6 @@
-import type * as Material from "../Material.ts";
-import type * as World from "../World.ts";
-import * as Palette from "./Palette.ts";
+import type * as Material from "../world/Material.ts";
+import type * as World from "../world/World.ts";
+import * as Palette from "./palette.ts";
 
 // A framed window in a wall's face (the plane z = 0, toward +z): a frame around the opening, glass set a block back,
 // a mullion and a transom where it is large, a sill below sloping out. `x`, `y` is the opening's lower left.

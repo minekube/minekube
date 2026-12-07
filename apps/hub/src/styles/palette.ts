@@ -1,5 +1,5 @@
-import * as Block from "../Block.ts";
-import * as Material from "../Material.ts";
+import * as Block from "../world/Block.ts";
+import * as Material from "../world/Material.ts";
 
 // Materials that read as built, not filled: walls of a few bricks mixed by noise, aged copper patchy where rain ran,
 // floors of two pale stones. Each with the stairs and slabs that finish its edges, so details match their wall.
