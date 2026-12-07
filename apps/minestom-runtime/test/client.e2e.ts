@@ -14,7 +14,7 @@ import { motd } from "@minekube/cli/status";
 import { preludes } from "@minekube/vite/Config";
 import { devAddresses } from "@minekube/vite/DevSlot";
 import { expect, test } from "bun:test";
-import { Effect, FileSystem, Layer, Path, Schedule, Schema, String } from "effect";
+import { Array, Effect, FileSystem, Layer, Path, Schedule, Schema, Stream, String } from "effect";
 import { Digest } from "effect/crypto";
 import { FetchHttpClient, HttpRouter } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
@@ -52,15 +52,26 @@ test(`a ${minecraft} client joins the probe's world on Minestom and is welcomed`
 
     const api = yield* HttpApiClient.make(Api);
     yield* api.clients.remove({ params: { name: player } }).pipe(Effect.ignore);
-    const client = yield* api.clients.create({ payload: { name: player, server: `localhost:${port}`, minecraft } });
+    yield* api.clients.create({ payload: { name: player, server: `localhost:${port}`, minecraft } });
     yield* Effect.addFinalizer(() => api.clients.remove({ params: { name: player } }).pipe(Effect.ignore));
-    const log = fs.readFileString(path.join(client.directory, "logs/latest.log")).pipe(Effect.orElseSucceed(() => ""));
 
-    // The first run downloads the client; booting takes the better part of a minute.
+    // The log of the client this test started, as the daemon streams it once that client runs: never the one an earlier
+    // client of the same name left, which a new client archives only a few seconds into its start. The first run
+    // downloads the client; booting takes the better part of a minute.
     const welcome = `[CHAT] Welcome to the Minestom probe ${revision(probe)}`;
-    yield* until("the welcome", Effect.map(log, (text) => String.includes(text, welcome) || undefined), 600);
+    const events = yield* api.clients.events({ params: { name: player } });
+    const lines = yield* events.pipe(
+      Stream.flatMap((event) =>
+        event._tag === "State" && (event.state === "exited" || event.state === "failed")
+          ? Stream.die(new Error(`the client ${event.state} before the welcome: ${event.message ?? event.exitCode}`))
+          : event._tag === "Log" ? Stream.make(event.line) : Stream.empty
+      ),
+      Stream.takeUntil((line) => String.includes(line, welcome)),
+      Stream.runCollect,
+      Effect.timeout("10 minutes"),
+    );
+    expect(Array.some(lines, String.includes(welcome))).toBe(true);
     const description = yield* motd("127.0.0.1", port);
     expect(description).toContain(`welcomed=${player}`);
-    const text = yield* log;
-    expect(text).not.toContain("Disconnected");
+    expect(Array.filter(lines, String.includes("Disconnected"))).toEqual([]);
   }).pipe(Effect.scoped, Effect.provide(daemon.pipe(Layer.provideMerge(BunServices.layer))))), 900_000);
