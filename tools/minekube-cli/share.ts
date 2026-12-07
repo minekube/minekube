@@ -64,7 +64,7 @@ export const shareCommand = Command.make("share", {
   relay: Flag.String("relay").pipe(
     fromEnv("MINEKUBE_RELAY"),
     Flag.withMetavar("url"),
-    Flag.withDescription("The relay's URL, as `bun run deploy` in infra prints it."),
+    Flag.withDescription("The relay's URL, as bun run deploy in infra prints it."),
   ),
   daemon: daemonFlag,
 }, ({ name, relay, daemon }) =>

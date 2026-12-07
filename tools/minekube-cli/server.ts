@@ -408,7 +408,7 @@ const execCommand = Command.make("exec", {
 
 export const serverCommand = Command.make("server", {
   server: Flag.String("server").pipe(Flag.optional, Flag.withMetavar("dir"), Flag.withDescription(
-    "The server's directory. Defaults to `server` in the Minekube home (`minestom` for Minestom).",
+    "The server's directory. Defaults to server in the Minekube home (minestom for Minestom).",
   )),
   platform: Flag.Literals("platform", ["paper", "minestom"]).pipe(Flag.optional, Flag.withDescription(
     "The server to run, on the same port either way; Minestom has no RCON. Defaults to minestom in a project whose bundles are all Minestom bundles, else paper.",
@@ -420,7 +420,7 @@ export const serverCommand = Command.make("server", {
   network: Flag.Boolean("network").pipe(Flag.withDefault(false), Flag.withDescription(
     `Run the dev network in the Minekube home's network directory instead: players join the relay on port ${defaults.proxy.port}, which passes them over iroh to Velocity ` +
       `with the Minekube plugin, in front of ${Array.join(Array.map(defaults.servers, ({ name, port }) => `${name} (${port})`), " and ")}, Paper servers ` +
-      "that only accept players through it (modern forwarding). Everything listens on loopback only; the API runs in workerd (`mk api`). MINEKUBE_DEV_SLOT moves every port.",
+      "that only accept players through it (modern forwarding). Everything listens on loopback only; the API runs in workerd (mk api). MINEKUBE_DEV_SLOT moves every port.",
   )),
   join: Flag.String("join").pipe(Flag.optional, Flag.withMetavar("network"), Flag.withDescription(
     "Make the dev server public in a network you own (mk login, mk network create): players join <network>.<domain> through the network's relay, without an open port, " +
@@ -429,6 +429,7 @@ export const serverCommand = Command.make("server", {
   api: Flag.String("api").pipe(
     Flag.withFallbackConfig(Config.String("MINEKUBE_API")),
     Flag.optional,
+    Flag.withMetavar("api"),
     Flag.withDescription("The Minekube API's URL for --join; or MINEKUBE_API. Defaults to the API the current directory's vite.config.ts names, else the local one."),
   ),
   relay: Flag.String("relay").pipe(Flag.optional, Flag.withMetavar("url"), Flag.withDescription("The relay's iroh URL for --join. Defaults to the first relay the Minekube API knows, else the local one.")),

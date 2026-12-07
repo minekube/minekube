@@ -337,7 +337,7 @@ const opOnDevServer = Effect.fn("opOnDevServer")(function* (name: string, server
 });
 
 export const clientCommand = Command.make("client", {
-  name: Flag.String("name").pipe(Flag.withDefault("Bot"), Flag.withDescription("Offline player name; also the client's directory in `clients` in the Minekube home.")),
+  name: Flag.String("name").pipe(Flag.withDefault("Bot"), Flag.withDescription("Offline player name; also the client's directory in clients in the Minekube home.")),
   server: Flag.String("server").pipe(
     Flag.withDefault(slotDefault(({ server }) => `localhost:${server.port}`)),
     Flag.withMetavar("host:port"),

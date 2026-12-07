@@ -124,7 +124,9 @@ mk dev [flags] [<root>]
 
 Build the bundles vite.config.ts names, as vite dev does, and install each where its platform runs on this machine: Paper bundles on the dev server, Minestom bundles on the Minestom dev server, Velocity bundles on the dev proxy, client bundles in the daemon's clients. Every save of a file they import builds them again, and the runtimes swap them in, players connected.
 
-The dev server for Paper bundles starts with it, as mk server starts it, unless one runs in this dev slot, and stops when it ends; a person accepts the Minecraft EULA once on this machine, at a prompt, an agent passes --accept-eula. First it generates the project's platform types, as mk types does, and ensures its fixed instances (instances), as mk deploy does: in the network dev.join names, else in the local dev network. There the local API and relay start unless they run, the process host runs the instances as processes on this machine, a player's login wakes them, and each build that changed is deployed to them, as mk deploy does.
+For Paper bundles it starts the dev server, as mk server does, unless one runs in this dev slot, and stops it when it ends. A person accepts the Minecraft EULA for it once on this machine, at a prompt; an agent passes --accept-eula.
+
+First it generates the project's platform types, as mk types does, and ensures its fixed instances (instances), as mk deploy does: in the network dev.join names, else in the local dev network. There the local API and relay start unless they run, the process host runs the instances as processes on this machine, a player's login wakes them, and each build that changed is deployed to them, as mk deploy does.
 
 It prints where to join, and when it stops, the newest recording someone played in. The dev slot (--slot, MINEKUBE_DEV_SLOT or dev.slot) picks the dev server, its ports and the devtools.
 
@@ -136,9 +138,9 @@ Without a project in the folder, mk asks a person for a name and a folder and cr
 
 | Flag | Does |
 | --- | --- |
-| `--server <dir>` | Where Paper bundles go. Defaults to the dev server: `server` in the Minekube home (`server-N` in dev slot N). |
-| `--minestom <dir>` | Where Minestom bundles go. Defaults to the Minestom dev server: `minestom` in the Minekube home (`minestom-N` in dev slot N). |
-| `--proxy <dir>` | Where Velocity bundles go. Defaults to the dev network's proxy (mk server --network): `network/velocity` in the Minekube home (`network-N/velocity` in dev slot N). |
+| `--server <dir>` | Where Paper bundles go. Defaults to the dev server: server in the Minekube home (server-N in dev slot N). |
+| `--minestom <dir>` | Where Minestom bundles go. Defaults to the Minestom dev server: minestom in the Minekube home (minestom-N in dev slot N). |
+| `--proxy <dir>` | Where Velocity bundles go. Defaults to the dev network's proxy (mk server --network): network/velocity in the Minekube home (network-N/velocity in dev slot N). |
 | `--replace-instances` | Replace a fixed instance of vite.config.ts whose spec changed even with players on it, who are disconnected; without it that is refused (Occupied). |
 | `--accept-eula` | Accept the Minecraft EULA (https://aka.ms/MinecraftEULA) for the Paper servers mk dev starts, and remember it on this machine, as mk eula accept does. A person at a terminal is asked instead. |
 | `--slot <n>` | The dev slot: every dev port moves by 100 per slot. Or MINEKUBE_DEV_SLOT, or dev.slot in vite.config.ts. |
@@ -822,13 +824,13 @@ Started in a project folder, it runs the Paper, Minestom or Velocity version the
 
 | Flag | Does |
 | --- | --- |
-| `--server <dir>` | The server's directory. Defaults to `server` in the Minekube home (`minestom` for Minestom). |
+| `--server <dir>` | The server's directory. Defaults to server in the Minekube home (minestom for Minestom). |
 | `--platform <paper\|minestom>` | The server to run, on the same port either way; Minestom has no RCON. Defaults to minestom in a project whose bundles are all Minestom bundles, else paper. |
 | `--java <path>` | The Java executable. Defaults to the pinned Oracle GraalVM, which JIT-compiles game code, downloaded once into the Minekube home (in a checkout, java from the PATH). |
 | `--accept-eula` | Accept the Minecraft EULA (https://aka.ms/MinecraftEULA) and remember it on this machine, as mk eula accept does. A person at a terminal is asked instead. |
-| `--network` | Run the dev network in the Minekube home's network directory instead: players join the relay on port 25577, which passes them over iroh to Velocity with the Minekube plugin, in front of lobby (25580) and arena (25581), Paper servers that only accept players through it (modern forwarding). Everything listens on loopback only; the API runs in workerd (`mk api`). MINEKUBE_DEV_SLOT moves every port. |
+| `--network` | Run the dev network in the Minekube home's network directory instead: players join the relay on port 25577, which passes them over iroh to Velocity with the Minekube plugin, in front of lobby (25580) and arena (25581), Paper servers that only accept players through it (modern forwarding). Everything listens on loopback only; the API runs in workerd (mk api). MINEKUBE_DEV_SLOT moves every port. |
 | `--join <network>` | Make the dev server public in a network you own (mk login, mk network create): players join &lt;network&gt;.&lt;domain&gt; through the network's relay, without an open port, and it runs in online mode, as anyone can reach it. Defaults to dev.join in the current directory's vite.config.ts; without either, the server is private. |
-| `--api <string>` | The Minekube API's URL for --join; or MINEKUBE_API. Defaults to the API the current directory's vite.config.ts names, else the local one. |
+| `--api <api>` | The Minekube API's URL for --join; or MINEKUBE_API. Defaults to the API the current directory's vite.config.ts names, else the local one. |
 | `--relay <url>` | The relay's iroh URL for --join. Defaults to the first relay the Minekube API knows, else the local one. |
 | `--slot <n>` | The dev slot: every dev port moves by 100 per slot. Or MINEKUBE_DEV_SLOT, or dev.slot in vite.config.ts. |
 | `--port <port>` | The port players join at. Defaults to dev.port in vite.config.ts, else the slot's (25569 in slot 0). |
@@ -871,7 +873,7 @@ Run a Minecraft client with Fabric and the Minekube client runtime in the daemon
 
 | Flag | Does |
 | --- | --- |
-| `--name <string>` | Offline player name; also the client's directory in `clients` in the Minekube home. Default: `Bot`. |
+| `--name <string>` | Offline player name; also the client's directory in clients in the Minekube home. Default: `Bot`. |
 | `--server <host:port>` | The server to join on start. Default: `localhost:25569, the dev server, moved by MINEKUBE_DEV_SLOT`. |
 | `--show-window` | Show the client's window. Hidden by default; the client plays the same. |
 | `--minecraft <string>` | Run this Minecraft version as Mojang ships it instead: no Fabric, no client runtime, no bundles, its window shown. |
@@ -949,7 +951,7 @@ Share a client's world stream on the relay, so a browser anywhere can watch it. 
 
 | Flag | Does |
 | --- | --- |
-| `--relay <url>` | The relay's URL, as `bun run deploy` in infra prints it. Env: `MINEKUBE_RELAY`. Required. |
+| `--relay <url>` | The relay's URL, as bun run deploy in infra prints it. Env: `MINEKUBE_RELAY`. Required. |
 | `--daemon <url>` | The Minekube daemon (mk daemon) that runs the client. Default: `http://127.0.0.1:4775, moved by MINEKUBE_DEV_SLOT`. |
 
 ## `mk eula`

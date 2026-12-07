@@ -77,19 +77,19 @@ const rootArgument = Argument.String("root").pipe(
 const serverFlag = Flag.String("server").pipe(
   Flag.optional,
   Flag.withMetavar("dir"),
-  Flag.withDescription("Where Paper bundles go. Defaults to the dev server: `server` in the Minekube home (`server-N` in dev slot N)."),
+  Flag.withDescription("Where Paper bundles go. Defaults to the dev server: server in the Minekube home (server-N in dev slot N)."),
 );
 
 const minestomFlag = Flag.String("minestom").pipe(
   Flag.optional,
   Flag.withMetavar("dir"),
-  Flag.withDescription("Where Minestom bundles go. Defaults to the Minestom dev server: `minestom` in the Minekube home (`minestom-N` in dev slot N)."),
+  Flag.withDescription("Where Minestom bundles go. Defaults to the Minestom dev server: minestom in the Minekube home (minestom-N in dev slot N)."),
 );
 
 const proxyFlag = Flag.String("proxy").pipe(
   Flag.optional,
   Flag.withMetavar("dir"),
-  Flag.withDescription("Where Velocity bundles go. Defaults to the dev network's proxy (mk server --network): `network/velocity` in the Minekube home (`network-N/velocity` in dev slot N)."),
+  Flag.withDescription("Where Velocity bundles go. Defaults to the dev network's proxy (mk server --network): network/velocity in the Minekube home (network-N/velocity in dev slot N)."),
 );
 
 /**
@@ -319,7 +319,8 @@ export const devCommand = Command.make("dev", {
     "Build the bundles vite.config.ts names, as vite dev does, and install each where its platform runs on this machine: Paper bundles on the dev server, " +
       "Minestom bundles on the Minestom dev server, Velocity bundles on the dev proxy, client bundles in the daemon's clients. " +
       "Every save of a file they import builds them again, and the runtimes swap them in, players connected.\n\n" +
-      "The dev server for Paper bundles starts with it, as mk server starts it, unless one runs in this dev slot, and stops when it ends; a person accepts the Minecraft EULA once on this machine, at a prompt, an agent passes --accept-eula. " +
+      "For Paper bundles it starts the dev server, as mk server does, unless one runs in this dev slot, and stops it when it ends. " +
+      "A person accepts the Minecraft EULA for it once on this machine, at a prompt; an agent passes --accept-eula.\n\n" +
       "First it generates the project's platform types, as mk types does, and ensures its fixed instances (instances), as mk deploy does: " +
       "in the network dev.join names, else in the local dev network. There the local API and relay start unless they run, the process host runs the instances " +
       "as processes on this machine, a player's login wakes them, and each build that changed is deployed to them, as mk deploy does.\n\n" +
