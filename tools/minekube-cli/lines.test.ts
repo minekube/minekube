@@ -1,0 +1,76 @@
+/**
+ * `mk dev` as lines: each event with its source in front, which sources each `l` filter shows, the bar of keys that
+ * never wraps, and the server log lines the session turns into lines and swaps.
+ */
+import { describe, expect, test } from "bun:test";
+import { Option } from "effect";
+import type { DevEvent } from "./dev-events.ts";
+import { shows } from "./dev-events.ts";
+import { serverLine, swapLine } from "./dev.ts";
+import { barOf, lineOf } from "./lines.ts";
+
+const log = (source: string, level: "info" | "warn" | "error", text: string): DevEvent => ({ _tag: "Log", source, level, text });
+
+describe("the lines", () => {
+  test("put the source in front, colored only with color", () => {
+    expect(lineOf({ event: log("main", "info", "Done (3.2s)!"), color: false })).toEqual(Option.some("main    │ Done (3.2s)!"));
+    const colored = Option.getOrElse(lineOf({ event: log("main", "error", "boom"), color: true }), () => "");
+    expect(colored).toContain("\u001b[31mboom");
+    expect(lineOf({ event: log("a-long-instance", "info", "x"), color: false })).toEqual(Option.some("a-long… │ x"));
+    expect(lineOf({ event: log("dev", "info", "Join here\nDevtools: there"), color: false })).toEqual(Option.some("dev     │ Join here\ndev     │ Devtools: there"));
+  });
+
+  test("tell a swap as one line, with how long it took and who stayed", () => {
+    const swap: DevEvent = { _tag: "Swapped", server: "main", bundle: "mygame", revision: "6700665a", first: false, millis: 109, players: 1 };
+    expect(lineOf({ event: swap, color: false })).toEqual(Option.some("main    │ swapped in mygame 6700665a in 109 ms, 1 player stayed"));
+  });
+
+  test("hide the API's, the relay's and the host's chatter by default, never their errors", () => {
+    expect(shows("default")(log("api", "info", "GET /v1/instances 200"))).toBe(false);
+    expect(shows("default")(log("relay", "warn", "a peer went away"))).toBe(true);
+    expect(shows("default")(log("main", "info", "Done"))).toBe(true);
+    expect(shows("default")(log("main", "info", "Thread RCON Client /127.0.0.1 started"))).toBe(false);
+    expect(shows("default")(log("relay", "info", "✓ relay stopped (0.1 s)"))).toBe(true);
+    expect(shows("all")(log("api", "info", "GET /v1/instances 200"))).toBe(true);
+    expect(shows("server")(log("build", "info", "installed"))).toBe(false);
+    expect(shows("server")(log("server", "info", "Done"))).toBe(true);
+    expect(shows("build")(log("main", "info", "Done"))).toBe(false);
+  });
+
+  test("keep the bar on one row at every width, its keys first", () => {
+    const status = { joins: Option.some("localhost:25865"), instances: new Map([["main", { phase: "Ready", players: 2 }]]), serverUp: false };
+    for (const columns of [20, 40, 60, 80, 120, 200]) {
+      const bar = barOf({ status, filter: "default", columns, color: false, stopping: false, editor: "Cursor" });
+      expect(Bun.stringWidth(bar)).toBeLessThan(columns);
+    }
+    const wide = barOf({ status, filter: "default", columns: 200, color: false, stopping: false, editor: "Cursor" });
+    expect(wide).toContain("main ready 2p");
+    expect(wide).toContain("[e] Cursor");
+    expect(wide).toContain("[/] console");
+    const narrow = barOf({ status, filter: "default", columns: 80, color: false, stopping: false, editor: "Cursor" });
+    expect(narrow).toContain("main ready 2p");
+    expect(narrow).toContain("[x] quit");
+    expect(narrow).not.toContain("[y] copy");
+  });
+});
+
+describe("a server's log", () => {
+  test("loses Paper's time, and keeps its level", () => {
+    expect(serverLine({ line: "[12:00:01 WARN]: Can't keep up!", before: "info" })).toEqual({ level: "warn", text: "Can't keep up!" });
+    expect(serverLine({ line: "[12:00:01 INFO]: Done (3.2s)!", before: "error" })).toEqual({ level: "info", text: "Done (3.2s)!" });
+    // logs/latest.log names the thread too.
+    expect(serverLine({ line: "[15:06:25] [Server thread/WARN]: Can't keep up!", before: "info" })).toEqual({ level: "warn", text: "Can't keep up!" });
+    expect(serverLine({ line: "[15:06:50] [RCON Client /127.0.0.1 #2/INFO]: Thread RCON Client /127.0.0.1 shutting down", before: "error" })).toEqual({
+      level: "info",
+      text: "Thread RCON Client /127.0.0.1 shutting down",
+    });
+    // A stack trace's lines are the level of the line they follow.
+    expect(serverLine({ line: "\tat com.example.Main.run(Main.java:1)", before: "error" })).toEqual({ level: "error", text: "\tat com.example.Main.run(Main.java:1)" });
+  });
+
+  test("tells the runtime's swaps", () => {
+    expect(swapLine.exec("[Minekube] Reloaded tui-game (3f2a91c0)")?.slice(1)).toEqual(["Reloaded", "tui-game", "3f2a91c0"]);
+    expect(swapLine.exec("[Minekube] Installed tui-game (3f2a91c0)")?.[1]).toBe("Installed");
+    expect(swapLine.exec("Uninstalled tui-game")).toBeNull();
+  });
+});

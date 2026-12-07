@@ -22,6 +22,7 @@ const develops = Schema.declare((u): u is (options: {
   readonly servers: { readonly server: string; readonly minestom: string; readonly proxy: string; readonly clients: string };
   readonly signal?: AbortSignal;
   readonly onBuilt?: (built: { readonly name: string; readonly platform: string; readonly source: string }) => Promise<void>;
+  readonly onReport?: (report: unknown) => void;
 }) => Promise<unknown> => typeof u === "function");
 const bundles = Schema.declare((u): u is (options: { readonly root: string; readonly entry: string; readonly prelude: string }) => Promise<unknown> => typeof u === "function");
 
@@ -88,16 +89,20 @@ export const config = Effect.fn("config")(function* (directory: string) {
   return yield* Schema.decodeUnknownEffect(Config)(loaded).pipe(Effect.mapError((error) => ProjectFailed.make({ reason: `vite.config.ts of ${root}: ${error.message}` })));
 });
 
-/** `vite dev` of the project in `directory`, installing on `servers` and calling `onBuilt` with each build, until interrupted. */
+/**
+ * `vite dev` of the project in `directory`, installing on `servers` and calling `onBuilt` with each build, until
+ * interrupted. What it reports (`DevReport`, decoded by the caller) goes to `onReport`, as JSON from the core's copy.
+ */
 export const dev = Effect.fn("dev")(function* (
   directory: string,
   servers: { readonly server: string; readonly minestom: string; readonly proxy: string; readonly clients: string },
-  onBuilt?: (built: { readonly name: string; readonly platform: string; readonly source: string }) => Promise<void>,
+  onBuilt: ((built: { readonly name: string; readonly platform: string; readonly source: string }) => Promise<void>) | undefined,
+  onReport: (report: unknown) => void,
 ) {
   const path = yield* Path.Path;
   const root = path.resolve(directory);
   const { dev } = yield* core(root);
-  yield* call("Developing", (signal) => dev({ root, servers, signal, ...(onBuilt === undefined ? {} : { onBuilt }) }));
+  yield* call("Developing", (signal) => dev({ root, servers, signal, onReport, ...(onBuilt === undefined ? {} : { onBuilt }) }));
 });
 
 /**

@@ -304,7 +304,9 @@ const startApi = Effect.fn("startApi")(function* (log: string, port: number, set
   const ipv6 = yield* ipv6Loopback;
   const text = yield* workerdConfig(bundle, { port, state, operators: operatorsJson, ipv6, settings });
   yield* fs.writeFileString(config, text, { mode: 0o600 });
-  yield* spawnLogged("api", ChildProcess.make(workerd, ["serve", "--experimental", config], { cwd: state, stdin: "ignore" }), log);
+  // workerd drains its requests before it exits, a watch whose client went away among them for half a minute: after
+  // 5 s nothing is in flight that matters, and its state is SQLite's, whole after a kill.
+  yield* spawnLogged("api", ChildProcess.make(workerd, ["serve", "--experimental", config], { cwd: state, stdin: "ignore", forceKillAfter: "5 seconds" }), log);
   // Until the API answers, or another server does: one that took the port first, which the API then cannot bind.
   const up = Effect.gen(function* () {
     const listener = yield* listenerAt(url);

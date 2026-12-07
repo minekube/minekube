@@ -6,7 +6,10 @@
  *
  * - An instance lives in `<instances>/<network>/<name>/`: `instance.json` (the generation it holds, the id of the key
  *   it last had, and which generation its token is for), `join.token` (mode 600), `server.pid` while its server
- *   runs, `console.log`, and `data/`, its `/data` unless a volume is mounted there.
+ *   runs, `console.log`, `rcon.json` (mode 600) for a Paper server, and `data/`, its `/data` unless a volume is mounted
+ *   there.
+ * - A Paper server's RCON listens on loopback, at a port and with a password of its start, both in `rcon.json`: the
+ *   console of `mk dev` sends commands there. Never anything but this machine reaches it.
  * - One host at a time runs the instances of a Minekube home (`<instances>/.host.lock`). A server outlives a host that
  *   was killed: the next host stops the server `server.pid` names, once it checked that it is that instance's java,
  *   before it starts the instance again or removes anything of it.
@@ -26,14 +29,14 @@ import { Database } from "bun:sqlite";
 import { type InstancePlatform, type Observed, Spec } from "@minekube/network/Instances";
 import { PlatformVersion } from "@minekube/network/Registry";
 import { devAddresses, devDirectoriesIn, devNetworkName } from "@minekube/vite/DevSlot";
-import { Array, Clock, Console, Duration, Effect, Fiber, FileSystem, Option, Order, Path, Queue, Record, Schedule, Schema, Scope, Stream, String } from "effect";
+import { Array, Cause, Clock, Console, Deferred, Duration, Effect, Exit, Fiber, FileSystem, Option, Order, Path, Queue, Record, Schedule, Schema, Scope, Stream, String } from "effect";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { home, javaExecutable, runtimeJar, versions as pinnedVersions } from "./installation.ts";
 import { keyIdOf, localApi, managerClient, refused } from "./minekube-api.ts";
 import * as Operator from "./operator.ts";
 import { download, jarName, resolve } from "./platforms.ts";
-import { irohRelayOf, slotRelay } from "./relay.ts";
+import { irohRelayOf, listening, slotRelay } from "./relay.ts";
 import { localServer, nativeAccess, prepareMinestom, runtimeData, setLine } from "./server.ts";
 import { developmentEnvironment } from "./development.ts";
 import { paperJars } from "./types.ts";
@@ -110,6 +113,13 @@ export const tokenFor = (instance: { readonly enroll: boolean; readonly member: 
 
 /** The system property that marks a java process as the server of the instance in a directory, for `ps` to find. */
 export const instanceMarker = (dir: string) => `-Dminekube.instance=${dir}`;
+
+/** Where an instance's directory keeps the RCON of its Paper server: `{ port, password }`. */
+export const rconFile = "rcon.json";
+
+/** The RCON of an instance's Paper server, on loopback. */
+export const InstanceRcon = Schema.Struct({ port: Schema.Int, password: Schema.String });
+export type InstanceRcon = typeof InstanceRcon.Type;
 
 /** A port nothing on this machine listens on now. */
 const freePort = Effect.sync(() => {
@@ -282,8 +292,8 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
       return { jar, repository };
     });
 
-  /** Sets `server.properties` in `data` to what the host decides: loopback only, a port of its own, no RCON. */
-  const serverProperties = (data: string, port: number, motd: string) =>
+  /** Sets `server.properties` in `data` to what the host decides: loopback only, a port of its own, RCON only on `rcon`. */
+  const serverProperties = (data: string, port: number, motd: string, rcon: Option.Option<InstanceRcon> = Option.none()) =>
     Effect.gen(function* () {
       const file = path.join(data, "server.properties");
       // New Paper servers turn the allowlist on; who may join is the network's to say, so a new server starts with it
@@ -293,12 +303,14 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
         ["server-ip", localServer],
         ["server-port", `${port}`],
         ["online-mode", options.offlineMode ? "false" : "true"],
-        ["enable-rcon", "false"],
+        ["enable-rcon", Option.isSome(rcon) ? "true" : "false"],
+        ...(Option.isSome(rcon) ? [["rcon.port", `${rcon.value.port}`], ["rcon.password", rcon.value.password], ["broadcast-rcon-to-ops", "false"]] as const : []),
         // As on the dev server and in Kubernetes: which blocks players may change is the game's to say.
         ["spawn-protection", "0"],
         ["motd", motd],
       ] as const;
-      yield* fs.writeFileString(file, Array.reduce(settings, current, (text, [key, value]) => setLine(text, `${key}=`, value)));
+      // Mode 600, as it may hold the RCON password: written new, so an older file's mode goes too. Paper keeps it.
+      yield* Operator.writeSecret(file, Array.reduce(settings, current, (text, [key, value]) => setLine(text, `${key}=`, value)));
     });
 
   /** The command that runs the server of `spec` in `data`, set up there. */
@@ -313,6 +325,12 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
         yield* serverProperties(data, port, `${network}/${name}`);
         return ["-Xms128M", `-Xmx${heap}M`, nativeAccess, "-cp", Array.join(classPath, process.platform === "win32" ? ";" : ":"), "com.minekube.minestom.Launcher"];
       }
+      // The console's RCON, on loopback as the server is (server-ip), with a password of this start.
+      const rcon: InstanceRcon = { port: yield* freePort, password: Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("hex") };
+      yield* serverProperties(data, port, `${network}/${name}`, Option.some(rcon));
+      yield* fs.makeDirectory(directory(network, name), { recursive: true });
+      const json = yield* Schema.encodeEffect(Schema.fromJsonString(InstanceRcon))(rcon);
+      yield* Operator.writeSecret(path.join(directory(network, name), rconFile), `${json}\n`);
       const { jar, repository } = yield* paperBuild(spec.version);
       const runtime = yield* runtimeJar("paper-runtime");
       // The libraries the runtime's plugin.yml names, which Paper resolves into ./libraries: shared by every instance,
@@ -357,6 +375,21 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
       while (true) {
         const started = yield* Clock.currentTimeMillis;
         const code = yield* Effect.scoped(Effect.gen(function* () {
+          const logged = yield* Deferred.make<void>();
+          let logging = false;
+          let stopping = Option.none<number>();
+          // Added before the server starts, so it runs once the server is gone: what it said while it stopped is in
+          // its log, then the pid file goes (not sooner: a host killed while the server stops leaves it to the next
+          // host), and how long the stop took is told.
+          yield* Effect.addFinalizer(() =>
+            Effect.gen(function* () {
+              if (logging) yield* Deferred.await(logged).pipe(Effect.timeout("10 seconds"), Effect.ignore);
+              yield* Effect.ignore(fs.remove(pidFile, { force: true }));
+              if (Option.isNone(stopping)) return;
+              const now = yield* Clock.currentTimeMillis;
+              yield* Console.log(`✓ ${name} stopped (${((now - stopping.value) / 1000).toFixed(1)} s)`);
+            })
+          );
           // In this host's process group, not its own: a terminal that closes (SIGHUP) stops the server too. A host
           // killed outright leaves it running; `server.pid` lets the next host stop it.
           // stdin is the server's console: `stop` there saves the worlds before the exit, also on Windows, where a
@@ -365,11 +398,24 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
             cwd: data, stdin: "pipe", detached: false, forceKillAfter: stopWithin, env: options.environment, extendEnv: true,
           }));
           yield* fs.writeFileString(pidFile, `${handle.pid}\n`);
-          yield* Effect.addFinalizer(() => Effect.ignore(fs.remove(pidFile, { force: true })));
-          // Added last, so it runs first: the pid file stays until the server is gone, for a host killed meanwhile.
-          if (platform === "paper") yield* Effect.addFinalizer(() => stopped({ handle, stop: stopOverStdin, within: stopWithin }));
-          // In the host's scope, not this one: the log keeps what the server says while it stops, until its output ends.
-          yield* Effect.forkIn(Stream.run(handle.all, fs.sink(log, { flag: "a" })), scope);
+          // In no scope: the log keeps all the server says, also while it stops, until its output ends.
+          // Its output is read to the end even when the log cannot take it (a full disk): a server whose output nobody
+          // reads blocks as it writes, also while it saves.
+          logging = true;
+          yield* Effect.forkDetach(Stream.run(handle.all, fs.sink(log, { flag: "a" })).pipe(
+            Effect.catch(() => Stream.runDrain(handle.all)),
+            Effect.ignore,
+            Effect.ensuring(Deferred.done(logged, Exit.void)),
+          ));
+          // Added after the server starts, so it runs before the spawner stops it (SIGTERM): the stop starts here and
+          // takes as long as the server does. Paper is asked over its stdin, which saves its worlds, also on Windows.
+          yield* Effect.addFinalizer((exit) =>
+            Effect.gen(function* () {
+              const now = yield* Clock.currentTimeMillis;
+              if (Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)) stopping = Option.some(now);
+              if (platform === "paper") yield* stopped({ handle, stop: stopOverStdin, within: stopWithin });
+            })
+          );
           yield* observe(network, { name, generation, state: "Running" });
           return yield* handle.exitCode;
         }));
@@ -633,8 +679,30 @@ const devGrant = { maxRunning: 4, maxMemoryMiB: 8192, maxVolumeMiB: 20_480 };
  * For `mk dev` with fixed instances in the dev network: the local API (the one running, else started in workerd), the
  * slot's relay unless one runs, the process host granted in the dev network as `mk hosts grant` does unless a grant
  * is there, and the process host itself unless a host of that id is connected already (`mk daemon --host`), all until
- * the scope closes. Local works as remote: the grant, the ensure and the wake all go through the API. Answers the API.
+ * the scope closes. Local works as remote: the grant, the ensure and the wake all go through the API. Answers the API,
+ * and where players join when it started the slot's relay.
  */
+/**
+ * `acquire`, and once its resource is released, `✓ <name> stopped (<s> s)`: what `mk dev` shows of each part as it
+ * stops. Says nothing when `acquire` starts nothing (`starts` false: it uses one that ran already).
+ */
+export const visibly = Effect.fnUntraced(function* <A, E, R>(name: string, starts: boolean, acquire: Effect.Effect<A, E, R>) {
+  if (!starts) return yield* acquire;
+  let from = Option.none<number>();
+  // Added first, so it runs last: after the release.
+  yield* Effect.addFinalizer(() =>
+    Option.match(from, {
+      onNone: () => Effect.void,
+      onSome: (at) => Effect.flatMap(Clock.currentTimeMillis, (now) => Console.log(`✓ ${name} stopped (${((now - at) / 1000).toFixed(1)} s)`)),
+    })
+  );
+  const value = yield* acquire;
+  yield* Effect.addFinalizer(() => Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.sync(() => {
+    from = Option.some(now);
+  })));
+  return value;
+});
+
 export const devHost = Effect.fn("devHost")(function* (options: {
   readonly eula: boolean;
   readonly versions: ServeOptions["versions"];
@@ -645,8 +713,10 @@ export const devHost = Effect.fn("devHost")(function* (options: {
   const path = yield* Path.Path;
   const root = yield* home;
   const addresses = yield* devAddresses;
-  const api = yield* localApi(path.join(root, "logs", `api-${addresses.api}.log`), addresses.api);
-  const joins = yield* slotRelay(api, devNetworkName);
+  const apiRuns = yield* listening(addresses.api);
+  const api = yield* visibly("api", !apiRuns, localApi(path.join(root, "logs", `api-${addresses.api}.log`), addresses.api));
+  const relayRuns = yield* listening(addresses.irohRelay);
+  const joins = yield* visibly("relay", !relayRuns, slotRelay(api, devNetworkName));
   const client = yield* managerClient(api);
   const hosts = yield* refused(client.grant.hosts({ params: { network: devNetworkName } }));
   const ours = Array.findFirst(hosts, ({ host }) => host === Operator.hostId);
@@ -662,7 +732,7 @@ export const devHost = Effect.fn("devHost")(function* (options: {
     // machine only; one that ran already may listen anywhere (`mk relay --listen`), where anyone could take a name.
     const reach = Option.isSome(joins) ? localServer : "";
     const environment = yield* developmentEnvironment(options.account, { onlineMode: false, host: reach });
-    yield* serve({
+    yield* visibly("host", true, serve({
       api,
       networks: [devNetworkName],
       tokenFile: Option.none(),
@@ -675,10 +745,10 @@ export const devHost = Effect.fn("devHost")(function* (options: {
     }).pipe(
       Effect.flatMap((host) => Effect.forkScoped(host.run.pipe(Effect.catch((error) => Console.error(`The process host stopped: ${error.message}`))))),
       Effect.catch((error) => Console.error(`The process host does not run: ${error.message}`)),
-    );
+    ));
   }
   if (Option.isSome(joins)) {
     yield* Console.log(`Join ${joins.value}, the local relay, to play the fixed instances (${Array.join(options.instances, ", ")}) as players will in production: a login wakes one when asleep, and each build is deployed to them`);
   }
-  return api;
+  return { api, joins };
 });

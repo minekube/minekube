@@ -1,23 +1,34 @@
+import { format } from "node:util";
 import { summary } from "@minekube/vite/Manifest";
+import { DevReport } from "@minekube/vite/DevReport";
 import { gamesFolder, install, minestomBundlesFolder, proxyBundlesFolder } from "@minekube/vite/Install";
 import { apiOf, type Config, deployable, devInstances } from "@minekube/vite/Config";
 import { type BundleSource, instanceLabel } from "@minekube/network/Registry";
-import { Array, Clock, Config as EffectConfig, Console, Effect, FileSystem, Option, Order, Path, Predicate, Record, Schema, Semaphore, String } from "effect";
+import { Array, Clock, Config as EffectConfig, Console, Deferred, Effect, Fiber, FileSystem, Option, Order, Path, Predicate, Queue, Record, Schedule, Schema, Semaphore, Stream, String } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { devAddresses, devDirectoriesIn, devNetworkName, devSlot } from "@minekube/vite/DevSlot";
-import { devHost } from "./host.ts";
-import { ensureFixed, replaceInstancesFlag } from "./instances.ts";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { presentation } from "./audience.ts";
+import * as Dashboard from "./dashboard.ts";
+import { describe, devServerSource, type DevEvent, type DevServer, type Filter, filters, type InstanceStatus, type Log, type ServerStatus, type Session } from "./dev-events.ts";
+import * as Editor from "./editor.ts";
+import * as Lines from "./lines.ts";
+import { rcon } from "./rcon.ts";
+import { printEach } from "./lines.ts";
+import { devHost, InstanceRcon, instanceMarker, rconFile, visibly } from "./host.ts";
+import { eachInstanceList, ensureFixed, replaceInstancesFlag } from "./instances.ts";
 import { managerClient, refused } from "./minekube-api.ts";
 import { home, javaExecutable } from "./installation.ts";
-import { listening } from "./relay.ts";
 import { ensureEula, eulaMissing } from "./eula.ts";
-import { preparedMinestom, preparedPaper, privateApi, serverPlatform } from "./server.ts";
+import { preparedMinestom, preparedPaper, privateApi, rconOf, readProperties, runtimeData, serverPlatform } from "./server.ts";
+import { Output } from "./output.ts";
 import { commandApi, resolveApi } from "./apis.ts";
 import { projectFor } from "./start.ts";
 import { missingParts } from "./parts.ts";
 import * as Project from "./project.ts";
-import { readProperties, runtimeData } from "./server.ts";
+import { listening } from "./relay.ts";
 import { followSlot, inChosenSlot, slotFlag } from "./slot.ts";
+import { status } from "./status.ts";
 import { projectTypes } from "./types.ts";
 
 export { buildBundle } from "./project.ts";
@@ -93,17 +104,28 @@ const proxyFlag = Flag.String("proxy").pipe(
   Flag.withDescription("Where Velocity bundles go. Defaults to the dev network's proxy (mk server --network): network/velocity in the Minekube home (network-N/velocity in dev slot N)."),
 );
 
+/** Where the project's fixed instances run, as `mk dev` set them up. */
+interface DevInstances {
+  readonly network: string;
+  readonly api: string;
+  readonly names: ReadonlyArray<string>;
+  /** Where players join them: the slot's relay, in the local dev network. */
+  readonly joins: Option.Option<string>;
+  /** Deploys each build to them, in the local dev network. */
+  readonly deploy: Option.Option<(built: { readonly name: string; readonly platform: string; readonly source: string }) => Effect.Effect<void>>;
+}
+
 /**
  * Ensures the project's fixed instances where it develops (`devInstances`), as `mk deploy` does in a target's network.
  * In the dev network at the local API it first lets the process host run them, and runs it (`devHost`), so they wake
  * when a player joins with no setup. A refusal is a warning: the bundles build and install all the same.
  */
-const ensureDevInstances = Effect.fn("ensureDevInstances")(function* (root: string, replace: boolean, eula: boolean) {
-  const config = yield* Project.config(root);
+const ensureDevInstances = Effect.fn("ensureDevInstances")(function* (config: Config, replace: boolean, eula: boolean, emit: (event: DevEvent) => void) {
   const fixed = config.instances ?? {};
-  if (Record.isEmptyReadonlyRecord(fixed)) return Option.none();
+  if (Record.isEmptyReadonlyRecord(fixed)) return Option.none<DevInstances>();
   const at = yield* devInstances(config);
   const { network } = at;
+  const names = Record.keys(fixed);
   // In the network dev.join names, the API mk deploy would use (MINEKUBE_API, the project's, this build's); else the local one.
   let api = config.dev?.join === undefined
     ? yield* resolveApi(at.api)
@@ -116,18 +138,23 @@ const ensureDevInstances = Effect.fn("ensureDevInstances")(function* (root: stri
     // The developer is who mk is logged in as at the project's API (MINEKUBE_API, else its api, else the local one).
     const override = yield* EffectConfig.option(EffectConfig.String("MINEKUBE_API"));
     const account = yield* apiOf(config, override);
-    const local = yield* devHost({ eula: accepted, versions: { paper: versions("paper"), minestom: versions("minestom") }, instances: Record.keys(fixed), account }).pipe(
+    const local = yield* devHost({ eula: accepted, versions: { paper: versions("paper"), minestom: versions("minestom") }, instances: names, account }).pipe(
+      // What the local API, the relay and the process host say as they start and run is the host's.
+      Effect.provideService(Console.Console, consoleOf("host", emit, [...names, "api", "relay", "host"])),
       Effect.asSome,
       Effect.catch((error) => Effect.as(warn("the process host does not run the instances")(error), Option.none())),
     );
-    if (Option.isNone(local)) return Option.none();
-    api = local.value;
+    if (Option.isNone(local)) return Option.none<DevInstances>();
+    api = local.value.api;
     yield* ensureFixed(api, network, config, replace).pipe(Effect.catch(warn("the instances of vite.config.ts are not ensured")));
-    const deploy = yield* deployToInstances(api, config);
-    return Option.some(deploy);
+    const deploy = yield* deployToInstances(api, config, emit);
+    // A relay of the slot that ran already (mk relay) takes players where the one mk dev starts would.
+    const { relay } = yield* devAddresses;
+    const joins = Option.orElse(local.value.joins, () => Option.some(`localhost:${relay}`));
+    return Option.some<DevInstances>({ network, api, names, joins, deploy: Option.some(deploy) });
   }
   yield* ensureFixed(api, network, config, replace).pipe(Effect.catch(warn("the instances of vite.config.ts are not ensured")));
-  return Option.none();
+  return Option.some<DevInstances>({ network, api, names, joins: Option.none(), deploy: Option.none() });
 });
 
 /**
@@ -135,8 +162,10 @@ const ensureDevInstances = Effect.fn("ensureDevInstances")(function* (root: stri
  * target, so they run the game as a deployed server does: once each has built, and again on each build that changed
  * one. Each instance by its own label (`minekube.com/instance=<name>`); a running one swaps it in, players connected.
  */
-const deployToInstances = Effect.fn("deployToInstances")(function* (api: string, config: Config) {
-  const client = yield* managerClient(api);
+const deployToInstances = Effect.fn("deployToInstances")(function* (api: string, config: Config, emit: (event: DevEvent) => void) {
+  // A client of its own for each deploy: the admin token of the local API lasts 10 minutes, a session longer.
+  const fresh = managerClient(api);
+  const services = yield* Effect.context<Effect.Services<typeof fresh>>();
   const servers = Array.filter(Record.toEntries(config.bundles), ([, bundle]) => deployable(bundle.platform));
   const instances = Record.keys(config.instances ?? {});
   const latest = new Map<string, BundleSource>();
@@ -155,6 +184,7 @@ const deployToInstances = Effect.fn("deployToInstances")(function* (api: string,
       const bundles = Array.sort([...latest.values()], Order.mapInput(Order.String, (bundle: BundleSource) => bundle.name));
       if (Array.every(bundles, (bundle) => deployed.get(bundle.name) === bundle.source)) return;
       let revisionId = "";
+      const client = yield* Effect.provideContext(fresh, services);
       for (const instance of instances) {
         const revision = yield* refused(client.admin.publish({
           payload: { network: devNetworkName, selector: `${instanceLabel}=${instance}`, bundles, message: "mk dev" },
@@ -162,7 +192,7 @@ const deployToInstances = Effect.fn("deployToInstances")(function* (api: string,
         revisionId = revision.id;
       }
       deployed = new Map(Array.map(bundles, (bundle) => [bundle.name, bundle.source] as const));
-      yield* Console.log(`Deployed ${Array.join(Array.map(bundles, (bundle) => bundle.name), ", ")} to ${Array.join(instances, ", ")} as version ${String.slice(revisionId, 0, 12)}`);
+      emit({ _tag: "Deployed", bundles: Array.map(bundles, (bundle) => bundle.name), instances, revision: revisionId });
     }).pipe(Effect.catch((error) => Console.error(`Warning: the instances do not get this build: ${error.message}`))));
 });
 
@@ -188,12 +218,12 @@ const devServer = Effect.fn("devServer")(function* (root: string, eula: boolean,
     : yield* privateApi({ project: apiOf(config, Option.none()).pipe(Effect.flatMap(resolveApi)), loginServer });
   const java = yield* javaExecutable(Option.none());
   const directory = yield* (platform === "minestom" ? defaultMinestom : defaultServer);
-  // Set up here, its steps done before mk dev prints more; then it runs in the background.
+  // Set up here, its steps done before mk dev prints more; then it runs in the background, and says when it stopped.
   const prepared = Effect.gen(function* () {
     const { run } = platform === "minestom" ? yield* preparedMinestom({ directory, java, join, api, relay: Option.none(), port, project: Option.some(config), loginServer, console: false }) : yield* preparedPaper({ directory, java, eula: true, join, api, relay: Option.none(), port, project: root, loginServer, console: false });
     return { run };
   });
-  yield* prepared.pipe(
+  yield* visibly("server", true, prepared.pipe(
     Effect.flatMap(({ run }) =>
       run.pipe(
         Effect.flatMap((code) => Console.error(`The dev server stopped (exit code ${code}); its log: ${directory}/logs/latest.log`)),
@@ -201,8 +231,7 @@ const devServer = Effect.fn("devServer")(function* (root: string, eula: boolean,
         Effect.forkScoped,
       )
     ),
-    Effect.catch((error) => Console.error(`The dev server does not run: ${error.message}`)),
-  );
+  )).pipe(Effect.catch((error) => Console.error(`The dev server does not run: ${error.message}`)));
 });
 
 /**
@@ -286,6 +315,565 @@ const describeJoins = Effect.fn("describeJoins")(function* (server: string, plat
 
 const slotOrPortHint = "The dev slot (--slot, MINEKUBE_DEV_SLOT or dev.slot) picks the dev server, its ports and the devtools.";
 
+
+/** The dev servers on this machine `mk dev` installs the project's bundles on, one for each platform it builds for. */
+const devServersOf = Effect.fn("devServersOf")(function* (config: Config) {
+  const addresses = yield* devAddresses;
+  const platforms = new Set(Array.map(Record.values(config.bundles), (bundle) => bundle.platform));
+  const servers: Array<DevServer> = [];
+  if (platforms.has("paper")) servers.push({ name: "dev server", platform: "paper", address: `localhost:${addresses.server.port}`, command: "mk server" });
+  if (platforms.has("minestom")) servers.push({ name: "Minestom dev server", platform: "minestom", address: `localhost:${addresses.server.port}`, command: "mk server" });
+  if (platforms.has("velocity")) servers.push({ name: "dev network", platform: "velocity", address: `localhost:${addresses.network.relay}`, command: "mk server --network" });
+  return servers;
+});
+
+/**
+ * Each dev server's status, told each time it changes: up and its players, or not running.
+ * It asks 127.0.0.1, not localhost: Bun tries ::1 and 127.0.0.1 for localhost and drops one half-open,
+ * which Paper logs as a netty setsockopt stack trace on every ask.
+ */
+const watchServers = (servers: ReadonlyArray<DevServer>, emit: (event: DevEvent) => void) =>
+  Effect.forEach(servers, (server) =>
+    Effect.gen(function* () {
+      const [, port = "0"] = String.split(server.address, ":");
+      const host = "127.0.0.1";
+      let last = "";
+      while (true) {
+        const answer = yield* status(host, Number(port)).pipe(Effect.timeout("2 seconds"), Effect.option);
+        const event: ServerStatus = Option.match(answer, {
+          onNone: () => ({ _tag: "ServerStatus", name: server.name, up: false, players: 0, maxPlayers: 0 }),
+          onSome: (value) => ({ _tag: "ServerStatus", name: server.name, up: true, players: value.players, maxPlayers: value.maxPlayers }),
+        });
+        const key = `${event.up}/${event.players}/${event.maxPlayers}`;
+        if (key !== last) emit(event);
+        last = key;
+        yield* Effect.sleep("2 seconds");
+      }
+    }), { concurrency: "unbounded", discard: true });
+
+/** Each fixed instance as the API shows it, told each time what the dashboard shows of it changes. */
+const watchInstances = (instances: DevInstances, emit: (event: DevEvent) => void) => {
+  const last = new Map<string, string>();
+  return eachInstanceList({ api: instances.api, network: instances.network, f: (list) =>
+    Effect.sync(() => {
+      for (const record of list.instances) {
+        if (record._tag !== "Managed" || !Array.contains(instances.names, record.name)) continue;
+        const event: InstanceStatus = {
+          _tag: "InstanceStatus",
+          name: record.name,
+          phase: record.phase,
+          desired: record.desired,
+          ...(record.reason === undefined ? {} : { reason: record.reason }),
+          players: record.member?.load.players ?? 0,
+          maxPlayers: record.member?.load.maxPlayers ?? 0,
+          bundles: record.bundles ?? [],
+        };
+        const key = Option.getOrElse(describe(event), () => "");
+        if (last.get(record.name) !== key) emit(event);
+        last.set(record.name, key);
+      }
+    }) }).pipe(
+    // Watched anew well before the token it was opened with expires (10 minutes): each watch takes a new one.
+    Effect.timeoutOption("8 minutes"),
+    Effect.tapError((error) => Console.error(`Warning: mk dev does not see the instances of ${instances.network}: ${error.message}`)),
+    Effect.retry(Schedule.spaced("5 seconds")),
+    Effect.forever,
+    Effect.ignore,
+  );
+};
+
+/** A `Log` event of `from`. */
+const log = (from: string, severity: Log["level"], text: string): DevEvent => ({ _tag: "Log", source: from, level: severity, text });
+
+/** A function as `console.log` is, that tells each line as a `Log` event of `from` at `severity`. */
+const lineTo = (from: string, emit: (event: DevEvent) => void, named: ReadonlyArray<string> = []) => (severity: Log["level"]) => (...args: ReadonlyArray<unknown>) => {
+  const text = format(...args);
+  // A line about one of `named` (`✓ main stopped (4.2 s)`) is that one's line.
+  const about = /^✓ ([\w.-]+) stopped\b/u.exec(text)?.[1];
+  const source = about !== undefined && Array.contains(named, about) ? about : from;
+  const body = text;
+  // mk tells warnings on stderr, as errors are, each starting so.
+  emit(log(source, severity === "error" && /^warning\b/iu.test(body) ? "warn" : severity, body));
+};
+
+/** A `Console` that tells each line as a `Log` event of `from`, or of the one of `named` it is about, instead of printing it. */
+const consoleOf = (from: string, emit: (event: DevEvent) => void, named: ReadonlyArray<string> = []): Console.Console => {
+  const to = lineTo(from, emit, named);
+  const nothing = () => undefined;
+  return {
+    assert: nothing, clear: nothing, count: nothing, countReset: nothing, group: nothing, groupCollapsed: nothing, groupEnd: nothing,
+    time: nothing, timeEnd: nothing, timeLog: nothing,
+    debug: to("info"), dir: to("info"), dirxml: to("info"), info: to("info"), log: to("info"), table: to("info"), trace: to("info"),
+    warn: to("warn"), error: to("error"),
+  };
+};
+
+/**
+ * What prints through the global `console` while the scope is open (Vite, the project's core, anything else that is
+ * not mk's own Effect code), as `build` lines instead of on the terminal.
+ */
+const captureConsole = (emit: (event: DevEvent) => void) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const original = { log: console.log, info: console.info, debug: console.debug, warn: console.warn, error: console.error };
+      const build = lineTo("build", emit);
+      console.log = build("info");
+      console.info = build("info");
+      console.debug = build("info");
+      console.warn = build("warn");
+      console.error = build("error");
+      return original;
+    }),
+    (original) => Effect.sync(() => Object.assign(console, original)),
+  );
+
+/**
+ * A line of a server's log without its time, and its level: `[12:00:00 WARN]: text` as Paper writes its console, and
+ * `[12:00:00] [Server thread/WARN]: text` as it writes `logs/latest.log`.
+ */
+export const serverLine = ({ line, before }: { readonly line: string; readonly before: Log["level"] }): { readonly level: Log["level"]; readonly text: string } => {
+  const match = /^\[\d\d:\d\d:\d\d(?: (\w+)\]|\] \[[^\]]*\/(\w+)\]): (.*)$/u.exec(line);
+  if (match === null) return { level: before, text: line };
+  const named = match[1] ?? match[2];
+  const severity = named === "WARN" ? "warn" : named === "ERROR" || named === "FATAL" ? "error" : "info";
+  return { level: severity, text: match[3] ?? "" };
+};
+
+/** A line of the relay's log (tracing's format) without its time, and its level. */
+const relayLine = (line: string): { readonly level: Log["level"]; readonly text: string } => {
+  const match = /^\S+Z\s+(TRACE|DEBUG|INFO|WARN|ERROR)\s+(.*)$/u.exec(line);
+  if (match === null) return { level: "info", text: line };
+  return { level: match[1] === "WARN" ? "warn" : match[1] === "ERROR" ? "error" : "info", text: match[2] ?? "" };
+};
+
+/**
+ * Calls `each` with every line appended to `file` from now on, polling it: from its start again once it is replaced or
+ * cut short, as a server's `logs/latest.log` is when it starts again. A file that is not there yet is waited for.
+ */
+const tail = (file: string, each: (line: string) => Effect.Effect<void>) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const sizeOf = fs.stat(file).pipe(Effect.map((info) => Number(info.size)), Effect.orElseSucceed(() => 0));
+    let offset = yield* sizeOf;
+    let rest = "";
+    const read = Effect.gen(function* () {
+      const size = yield* sizeOf;
+      if (size < offset) {
+        offset = 0;
+        rest = "";
+      }
+      if (size === offset) return;
+      const text = yield* Effect.tryPromise({ try: () => Bun.file(file).slice(offset, size).text(), catch: () => "unreadable" as const }).pipe(Effect.orElseSucceed(() => ""));
+      offset = size;
+      const parts = String.split(`${rest}${text}`, "\n");
+      rest = parts.pop() ?? "";
+      for (const part of parts) {
+        const line = String.trimEnd(Bun.stripANSI(part));
+        if (line !== "") yield* each(line);
+      }
+    });
+    // Once more as it ends: the last lines a server wrote as it stopped.
+    return yield* Effect.forever(Effect.andThen(Effect.sleep("300 millis"), read)).pipe(Effect.ensuring(read));
+  });
+
+/** What the session remembers to tell a swap: when each bundle was last installed or deployed, and who is on. */
+interface Seen {
+  readonly installedAt: Map<string, number>;
+  deployedAt: Option.Option<number>;
+  readonly players: Map<string, number>;
+}
+
+/** The runtime's line when it starts a bundle's revision: `Installed tui-game (3f2a91c0)`, or `Reloaded …` for a swap. */
+export const swapLine = /\b(Installed|Reloaded) ([\w.-]+) \(([0-9a-f]{8})\)/u;
+
+/**
+ * The log of the server `server` (an instance by its name, or the dev server) as `Log` lines of it, and its runtime's
+ * swaps as `Swapped`, each with how long it took from the install or deploy and how many players stayed on.
+ */
+const serverLog = (server: string, file: string, seen: Seen, emit: (event: DevEvent) => void) => {
+  let before: Log["level"] = "info";
+  return tail(file, (raw) =>
+    Effect.gen(function* () {
+      const line = serverLine({ line: raw, before });
+      before = line.level;
+      const now = yield* Clock.currentTimeMillis;
+      const swap = swapLine.exec(line.text);
+      if (swap === null) return emit(log(server, line.level, line.text));
+      const [, verb = "", bundle = "", revision = ""] = swap;
+      const from = server === devServerSource ? Option.fromUndefinedOr(seen.installedAt.get(bundle)) : seen.deployedAt;
+      const millis = Option.filter(Option.map(from, (at) => now - at), (value) => value >= 0 && value < 120_000);
+      emit({
+        _tag: "Swapped",
+        server,
+        bundle,
+        revision,
+        first: verb === "Installed",
+        players: seen.players.get(server) ?? 0,
+        ...(Option.isSome(millis) ? { millis: millis.value } : {}),
+      });
+    }));
+};
+
+/** What `mk dev` takes. */
+interface DevOptions {
+  readonly root: string;
+  readonly server: Option.Option<string>;
+  readonly minestom: Option.Option<string>;
+  readonly proxy: Option.Option<string>;
+  readonly replaceInstances: boolean;
+  /** Whether the Minecraft EULA is accepted for the Paper servers it starts: asked before the session starts. */
+  readonly eula: boolean;
+  /** Whether the project has Paper servers to start, so a missing EULA is worth saying. */
+  readonly paper: boolean;
+}
+
+/** What the session's runner holds of it: how to ask it to stop, and what it has seen. */
+interface Control {
+  readonly stop: Deferred.Deferred<void>;
+  readonly seen: Seen;
+}
+
+const makeControl = Effect.map(Deferred.make<void>(), (stop): Control => ({
+  stop,
+  seen: { installedAt: new Map(), deployedAt: Option.none(), players: new Map() },
+}));
+
+/** The session, telling `tell` what happens, until `control.stop`; see `session`. */
+const running = (options: DevOptions, control: Control, tell: (event: DevEvent) => void) =>
+  Effect.gen(function* () {
+    const seen = control.seen;
+    const clock = yield* Clock.Clock;
+    const emit = (event: DevEvent) => {
+      if (event._tag === "Installed") seen.installedAt.set(event.name, clock.currentTimeMillisUnsafe());
+      if (event._tag === "Deployed") seen.deployedAt = Option.some(clock.currentTimeMillisUnsafe());
+      if (event._tag === "InstanceStatus") seen.players.set(event.name, event.players);
+      if (event._tag === "ServerStatus") seen.players.set(devServerSource, event.players);
+      tell(event);
+    };
+    yield* captureConsole(emit);
+    const path = yield* Path.Path;
+    const root = path.resolve(options.root);
+    const config = yield* Project.config(root);
+    const dirs = yield* directories;
+    // Added first, so it runs last, once all the session started has stopped: the newest recording someone played
+    // in, for the replay test.
+    const since = yield* Clock.currentTimeMillis;
+    const recordings = [
+      path.join(Option.isSome(options.server) ? path.resolve(options.server.value) : dirs.server, runtimeData.paper, "recordings"),
+      path.join(Option.isSome(options.minestom) ? path.resolve(options.minestom.value) : dirs.minestom, runtimeData.minestom, "recordings"),
+      path.join(Option.isSome(options.proxy) ? path.resolve(options.proxy.value) : dirs.proxy, "plugins/minekube/recordings"),
+    ];
+    yield* Effect.addFinalizer(() => nameRecording(recordings, Record.keys(config.bundles), root, since).pipe(Effect.ignore));
+    const servers = yield* devServersOf(config);
+    const bundles = Array.map(Record.toEntries(config.bundles), ([name, bundle]) => ({ name, platform: bundle.platform }));
+    const names = Record.keys(config.instances ?? {});
+    const base: Session = { _tag: "Session", project: path.basename(root), root, bundles, instances: names, servers };
+    emit(base);
+    // The types of the versions the project names, so the editor and `bun run check` see what its servers run.
+    yield* projectTypes(root);
+    // The agent's devtools are this slot's.
+    yield* followSlot(root);
+    const addresses = yield* devAddresses;
+    const minekubeHome = yield* home;
+    // The logs of all the local dev network runs: each instance's server, the API, the relay. Followed from before
+    // they start until after they stopped, so what they say as they stop shows too.
+    for (const name of names) yield* Effect.forkScoped(serverLog(name, path.join(dirs.instances, devNetworkName, name, "console.log"), seen, emit));
+    yield* Effect.forkScoped(tail(path.join(minekubeHome, "logs", `api-${addresses.api}.log`), (line) => Effect.sync(() => emit(log("api", /\berror\b/iu.test(line) ? "error" : "info", line)))));
+    const serverDirectory = Option.isSome(options.server) ? path.resolve(options.server.value) : dirs.server;
+    // The dev server's log: Paper's own, or the one mk keeps of Minestom's output.
+    const minestomDirectory = Option.isSome(options.minestom) ? path.resolve(options.minestom.value) : dirs.minestom;
+    const devServerDirectory = Array.some(servers, (server) => server.platform === "paper")
+      ? Option.some(serverDirectory)
+      : Array.some(servers, (server) => server.platform === "minestom") ? Option.some(minestomDirectory) : Option.none<string>();
+    if (Option.isSome(devServerDirectory)) yield* Effect.forkScoped(serverLog(devServerSource, path.join(devServerDirectory.value, "logs", "latest.log"), seen, emit));
+    yield* Effect.forkScoped(tail(path.join(dirs.relay, "relay.log"), (line) => Effect.sync(() => {
+      const parsed = relayLine(line);
+      emit(log("relay", parsed.level, parsed.text));
+    })));
+    if (options.paper && !options.eula) emit(log("dev", "warn", eulaMissing));
+    const instances = yield* ensureDevInstances(config, options.replaceInstances, options.eula, emit);
+    // The dev server for the game bundles, unless they go to a folder of the flags'.
+    yield* devServer(root, options.eula, options).pipe(Effect.provideService(Console.Console, consoleOf("server", emit)));
+    if (Option.isSome(instances)) {
+      const { network, api, joins } = instances.value;
+      emit({ ...base, network, api, ...(Option.isSome(joins) ? { joins: joins.value } : {}) });
+      if (Option.isSome(instances.value.deploy)) yield* Effect.forkScoped(watchInstances(instances.value, emit));
+    }
+    const platforms = Array.map(bundles, (bundle) => bundle.platform);
+    yield* describeJoins(Array.contains(platforms, "paper") ? serverDirectory : dirs.minestom, platforms);
+    yield* Effect.forkScoped(watchServers(servers, emit));
+    const deploy = Option.flatMap(instances, (value) => value.deploy);
+    const context = yield* Effect.context<never>();
+    const report = (value: unknown) =>
+      emit(Option.getOrElse(Schema.decodeUnknownOption(DevReport)(value), () => log("dev", "warn", "The project's @minekube/vite reported what this mk does not know: update one of them")));
+    const building = Project.dev(root, {
+      server: serverDirectory,
+      minestom: minestomDirectory,
+      proxy: Option.isSome(options.proxy) ? path.resolve(options.proxy.value) : dirs.proxy,
+      clients: dirs.clients,
+    }, Option.match(deploy, { onNone: () => undefined, onSome: (onBuilt) => (built) => Effect.runPromiseWith(context)(onBuilt(built)) }), report);
+    yield* building;
+  }).pipe(
+    // Until asked to stop, also while it sets up: then all it started stops, in this scope, each part telling as it goes.
+    (body) => Effect.raceFirst(body, Deferred.await(control.stop)),
+    Effect.scoped,
+    Effect.provideService(Console.Console, consoleOf("dev", tell, ["api", "relay", "host"])));
+
+type Develop = ReturnType<typeof running>;
+
+/**
+ * The dev session as a stream of what it tells: generates the types, ensures the fixed instances (with the local API,
+ * relay and process host they need), then builds and installs the bundles on every save, with the logs of every server
+ * and service it runs, until the stream is interrupted, which stops all it started. Whatever prints meanwhile comes as
+ * `Log` events, never on the terminal.
+ */
+const session = (options: DevOptions, control: Control) =>
+  Stream.callback<DevEvent, Effect.Error<Develop>, Effect.Services<Develop>>((queue) =>
+    running(options, control, (event) => void Queue.offerUnsafe(queue, event)).pipe(
+      // Steps (a type generation, the dev server's setup) as lines of the session, never a spinner over it.
+      Effect.updateService(Output, (output) => ({ ...output, interactive: false, color: false })),
+      Effect.andThen(Queue.end(queue)),
+    )
+  );
+
+/** Where the Games docs for local development are. */
+const docsUrl = "https://minekube.com/games/local-development/";
+
+/** `mk` itself, as this process runs it: Bun and the script, the checkout's `cli.ts` or a release's bundle. */
+const mk = (args: ReadonlyArray<string>) => [process.execPath, ...Array.filter([process.argv[1]], Predicate.isNotUndefined), ...args] as const;
+
+/** `mk <args>` in `cwd`, each line it prints as a `Log` event of `label`, until it exits or the stream ends. */
+const mkLines = (label: string, args: ReadonlyArray<string>, cwd: string): Stream.Stream<DevEvent, never, ChildProcessSpawner.ChildProcessSpawner> =>
+  Stream.unwrap(Effect.gen(function* () {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const [command, ...rest] = mk(args);
+    const handle = yield* spawner.spawn(ChildProcess.make(command, rest, { cwd, stdin: "ignore", env: { NO_COLOR: "1" }, extendEnv: true }));
+    const lines = handle.all.pipe(
+      Stream.decodeText,
+      Stream.splitLines,
+      Stream.map((text) => log(label, /\b(error|failed|cannot|can't)\b/iu.test(text) ? "error" : "info", text)),
+    );
+    const exited = Stream.fromEffect(Effect.map(handle.exitCode, (code) => log(label, code === 0 ? "info" : "error", `mk ${Array.join(args, " ")} exited with code ${code}`)));
+    return Stream.concat(lines, exited);
+  })).pipe(Stream.catch((error) => Stream.make(log(label, "error", error.message))));
+
+/** Waits until something listens on `port`, for at most 2 minutes. */
+const listeningWithin = (port: number) =>
+  listening(port).pipe(
+    Effect.flatMap((up) => (up ? Effect.void : Effect.fail("not yet" as const))),
+    Effect.retry(Schedule.spaced("500 millis").pipe(Schedule.upTo({ duration: "2 minutes" }))),
+    Effect.option,
+  );
+
+/** The folder on a dev server where `mk dev` installs a bundle of `platform`, if it installs one there. */
+const installFolder = (platform: string, servers: { readonly server: string; readonly minestom: string; readonly proxy: string }) =>
+  platform === "paper"
+    ? Option.some(gamesFolder(servers.server))
+    : platform === "minestom"
+    ? Option.some(minestomBundlesFolder(servers.minestom))
+    : platform === "velocity"
+    ? Option.some(proxyBundlesFolder(servers.proxy))
+    : Option.none<string>();
+
+/**
+ * `r`: starts the newest build fresh, its state gone. On the dev servers its file goes and comes back, which the
+ * runtime takes as an uninstall and an install; each fixed instance in the local dev network restarts, its world kept
+ * on its volume, its players disconnected.
+ */
+const reload = (current: Option.Option<Session>, servers: { readonly server: string; readonly minestom: string; readonly proxy: string }) =>
+  Stream.unwrap(Effect.gen(function* () {
+    if (Option.isNone(current)) return Stream.make(log("dev", "warn", "Nothing to reload yet: the session is still starting"));
+    const session = current.value;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    let reinstalled = 0;
+    for (const bundle of session.bundles) {
+      const folder = installFolder(bundle.platform, servers);
+      if (Option.isNone(folder)) continue;
+      const file = path.join(folder.value, `${bundle.name}.js`);
+      const source = yield* fs.readFileString(file).pipe(Effect.option);
+      if (Option.isNone(source)) continue;
+      yield* fs.remove(file);
+      // The runtimes look every 250 ms: long enough for them to see it gone.
+      yield* Effect.sleep("750 millis");
+      yield* fs.writeFileString(file, source.value);
+      reinstalled += 1;
+    }
+    const restarts = session.network === devNetworkName
+      ? Array.map(session.instances, (name) =>
+        Stream.concat(
+          mkLines(name, ["instances", "stop", name, "--network", devNetworkName, "--force"], session.root),
+          mkLines(name, ["instances", "start", name, "--network", devNetworkName], session.root),
+        ))
+      : [];
+    const told = log("dev", "info", reinstalled === 0 ? "No dev server holds a build to reload" : `Reloaded ${reinstalled} ${reinstalled === 1 ? "bundle" : "bundles"} on the dev servers`);
+    return Stream.concat(Stream.make(told), Stream.mergeAll(restarts, { concurrency: "unbounded" }));
+  })).pipe(Stream.catch((error) => Stream.make(log("dev", "error", `Reloading: ${error.message}`))));
+
+/** What the keys start, in the lines and in the dashboard. */
+const keyActions = (root: string, servers: { readonly server: string; readonly minestom: string; readonly proxy: string }): ReadonlyArray<Dashboard.Action<ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path>> => [
+  {
+    key: "c",
+    starting: "Starting a Minecraft client that joins the session (mk client), its window shown",
+    run: (current) =>
+      Stream.unwrap(Effect.gen(function* () {
+        const session = Option.getOrUndefined(current);
+        const server = session?.joins ?? session?.servers[0]?.address;
+        if (server === undefined) return Stream.make(log("client", "warn", "Nothing to join yet: the session is still starting"));
+        const { daemon } = yield* devAddresses;
+        // The client runs in the daemon of this slot: started here when none runs, and stopped with mk dev.
+        const daemonRuns = yield* listening(daemon);
+        const daemonLines = daemonRuns ? Stream.empty : mkLines("daemon", ["daemon"], root);
+        const client = Stream.unwrap(Effect.map(listeningWithin(daemon), (up) =>
+          Option.isSome(up)
+            ? mkLines("client", ["client", "--name", "Dev", "--server", server, "--show-window"], root)
+            : Stream.make(log("client", "error", "The daemon did not start within 2 minutes"))
+        ));
+        return Stream.merge(daemonLines, client);
+      })).pipe(Stream.catch((error) => Stream.make(log("client", "error", error.message)))),
+  },
+  {
+    key: "r",
+    starting: "Reloading: the newest build starts fresh on the dev servers, and the instances restart",
+    run: (current) => reload(current, servers),
+  },
+  { key: "d", starting: "Deploying the project to its target (mk deploy)", run: () => mkLines("deploy", ["deploy"], root) },
+  {
+    key: "o",
+    starting: `Opening ${docsUrl}`,
+    run: () =>
+      Stream.fromEffect(Effect.gen(function* () {
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const [command, ...args] = process.platform === "darwin" ? ["open", docsUrl] : process.platform === "win32" ? ["cmd", "/c", "start", "", docsUrl] : ["xdg-open", docsUrl];
+        const code = yield* spawner.exitCode(ChildProcess.make(command ?? "open", args, { stdin: "ignore", stdout: "ignore", stderr: "ignore" }));
+        return code === 0 ? `Opened ${docsUrl}` : `Open ${docsUrl} in a browser`;
+      })).pipe(
+        Stream.catch(() => Stream.make(`Open ${docsUrl} in a browser`)),
+        Stream.map((text) => log("docs", "info", text)),
+      ),
+  },
+];
+
+/**
+ * Whether `pid` is a server this process started: its child, a java started for the instance in `dir`. Not one of
+ * another host (`mk daemon --host`), nor a process that took the pid of a server since gone.
+ */
+const ourServer = (pid: number, dir: string) =>
+  Effect.gen(function* () {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const text = yield* spawner.string(ChildProcess.make("ps", ["-o", "ppid=,command=", "-p", `${pid}`], { stdin: "ignore" }));
+    const match = /^\s*(\d+)\s+(.*)$/su.exec(text);
+    return match !== null && Number(match[1]) === process.pid && String.includes(`${instanceMarker(dir)} `)(`${match[2] ?? ""} `);
+  }).pipe(Effect.orElseSucceed(() => false));
+
+/**
+ * A second Ctrl-C: kills the servers of the fixed instances this session's process host runs, by the pid each
+ * `server.pid` names when it is one this process started, nothing else, and says which.
+ */
+const forceStop = (names: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dirs = yield* directories;
+    const killed: Array<string> = [];
+    for (const name of names) {
+      const dir = path.join(dirs.instances, devNetworkName, name);
+      const text = yield* fs.readFileString(path.join(dir, "server.pid")).pipe(Effect.option);
+      const pid = Option.map(text, (value) => Number.parseInt(String.trim(value), 10));
+      if (Option.isNone(pid) || !Number.isInteger(pid.value) || pid.value <= 0) continue;
+      if (!(yield* ourServer(pid.value, dir))) continue;
+      const sent = yield* Effect.try({ try: () => process.kill(pid.value, "SIGKILL"), catch: () => "gone" as const }).pipe(Effect.option);
+      if (Option.isSome(sent)) killed.push(name);
+    }
+    return killed.length === 0 ? "Forced stop" : `Forced stop: killed ${Array.join(killed, ", ")}`;
+  }).pipe(Effect.orElseSucceed(() => "Forced stop"));
+
+/**
+ * The plain lines, for a pipe or a coding agent, until the session ends. SIGINT or SIGTERM asks it to stop: its lines
+ * go on as each part stops; a second one forces it, as a second Ctrl-C does at a terminal.
+ */
+const printUntilStopped = <E, R, R2>(events: Stream.Stream<DevEvent, E, R>, filter: Filter, stopping: Dashboard.Stopping<R2>) =>
+  Effect.gen(function* () {
+    const print = printEach(filter);
+    const context = yield* Effect.context<R2>();
+    let signals = 0;
+    const force = Effect.gen(function* () {
+      const why = yield* stopping.force;
+      yield* print(log("dev", "warn", why));
+      if (runner !== undefined) yield* Fiber.interrupt(runner);
+    });
+    const onSignal = () => {
+      signals += 1;
+      if (signals === 2) Effect.runForkWith(context)(force);
+    };
+    // Not interrupted with this fiber, as runMain does on the first signal: it stops as asked instead. Started and
+    // joined at once, so no signal falls in between.
+    let runner: Fiber.Fiber<void, E> | undefined;
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const started = yield* Effect.forkDetach(Stream.runForEach(events, print));
+        runner = started;
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            process.on("SIGINT", onSignal);
+            process.on("SIGTERM", onSignal);
+          }),
+          () => Effect.sync(() => {
+            process.off("SIGINT", onSignal);
+            process.off("SIGTERM", onSignal);
+          }),
+        );
+        return yield* restore(Fiber.join(started)).pipe(Effect.onInterrupt(() =>
+          Effect.gen(function* () {
+            yield* print(log("dev", "warn", Dashboard.stoppingLine));
+            yield* stopping.request;
+            yield* Fiber.await(started);
+            yield* print(log("dev", "info", "Stopped what mk dev started."));
+          })
+        ));
+      })
+    );
+  });
+
+/** Paper's colors and formats (`§a`), which a console answer may carry. */
+const unformatted = String.replace(/§[0-9a-fk-or]/giu, "");
+
+/**
+ * The console: sends `command` to `target` over its RCON, the dev server's (`server`) as `mk server exec` does, or
+ * that of an instance the process host runs in the local dev network. Its answer, or why it went nowhere.
+ */
+const consoleSend = (servers: { readonly server: string }, current: () => Option.Option<Session>) => (target: string, command: string) =>
+  Effect.gen(function* () {
+    if (target === devServerSource) {
+      const rconTarget = yield* rconOf(servers.server);
+      const answer = yield* rcon(rconTarget, command);
+      return unformatted(answer);
+    }
+    const session = current();
+    const network = Option.flatMapNullishOr(session, (value) => value.network);
+    if (Option.isNone(network) || network.value !== devNetworkName) {
+      return yield* Effect.fail(`${target} runs in ${Option.getOrElse(network, () => "no network")}, not on this machine: its console is not here`);
+    }
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dirs = yield* directories;
+    const text = yield* fs.readFileString(path.join(dirs.instances, network.value, target, rconFile)).pipe(
+      Effect.mapError(() => `${target} has no console: a Minestom server has no RCON, and a Paper server gets one when the process host starts it`),
+    );
+    const settings = yield* Schema.decodeEffect(Schema.fromJsonString(InstanceRcon))(text);
+    const answer = yield* rcon({ host: "127.0.0.1", port: settings.port, password: settings.password }, command);
+    return unformatted(answer);
+  }).pipe(Effect.mapError((error) => (typeof error === "string" ? error : `${target}: ${error.message}`)));
+
+/** Puts `text` on the system clipboard with its own tool, where the terminal may not take OSC 52 (Terminal.app). */
+const systemCopy = (text: string) =>
+  Effect.gen(function* () {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const tool = process.platform === "darwin" ? Option.some("pbcopy") : process.platform === "win32" ? Option.some("clip") : Option.none<string>();
+    if (Option.isNone(tool)) return;
+    yield* spawner.exitCode(ChildProcess.make(tool.value, [], { stdin: Stream.make(new TextEncoder().encode(text)), stdout: "ignore", stderr: "ignore" }));
+  }).pipe(Effect.scoped, Effect.ignore);
+
 /** Where `mk dev` installs each platform's bundles: the flags' folders, else the dev servers of this slot. */
 export interface DevTargets {
   readonly server: Option.Option<string>;
@@ -293,43 +881,30 @@ export interface DevTargets {
   readonly proxy: Option.Option<string>;
 }
 
-/** `mk dev` of the project in `root`, in the dev slot `slot` picks, until interrupted. */
+/** How `mk dev` shows its session: which lines, and whether as the dashboard or plain. */
+interface Showing {
+  readonly logs: Filter;
+  readonly tui: boolean;
+  readonly plain: boolean;
+}
+
+/** `mk dev` of the project in `root`, in the dev slot `slot` picks, until stopped: as `mk dev` shows it by default. */
 export const develop = Effect.fn("develop")(function* (
   root: string,
-  options: DevTargets & { readonly replaceInstances: boolean; readonly eula: boolean; readonly slot: Option.Option<number> },
+  options: DevTargets & { readonly replaceInstances: boolean; readonly eula: boolean; readonly slot: Option.Option<number> } & Partial<Showing>,
 ) {
   const project = yield* Project.config(root);
-  yield* inChosenSlot(options.slot, Option.some(project))(Effect.gen(function* () {
-    const path = yield* Path.Path;
-    // The types of the versions the project names, so the editor and `bun run check` see what its servers run.
-    yield* projectTypes(root);
-    // The agent's devtools are this slot's.
-    yield* followSlot(root);
-    // The Minecraft EULA once for every Paper server mk dev starts: the dev server's and the fixed instances'.
-    const paper = Array.some(Record.values(project.bundles), (bundle) => bundle.platform === "paper") ||
-      Array.some(Record.values(project.instances ?? {}), (instance) => instance.platform === "paper");
-    const eula = paper && ((yield* devServerAccepted) || (yield* ensureEula(options.eula)));
-    if (paper && !eula) yield* Console.log(eulaMissing);
-    const deploy = yield* ensureDevInstances(root, options.replaceInstances, eula);
-    yield* devServer(root, eula, options);
-    const context = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
-    const servers = {
-      server: Option.isSome(options.server) ? path.resolve(options.server.value) : yield* defaultServer,
-      minestom: Option.isSome(options.minestom) ? path.resolve(options.minestom.value) : yield* defaultMinestom,
-      proxy: Option.isSome(options.proxy) ? path.resolve(options.proxy.value) : yield* defaultProxy,
-      clients: yield* defaultClients,
-    };
-    const platforms = Array.map(Record.values(project.bundles), (bundle) => bundle.platform);
-    yield* describeJoins(Array.contains(platforms, "paper") ? servers.server : servers.minestom, platforms);
-    const since = yield* Clock.currentTimeMillis;
-    const recordings = [
-      path.join(servers.server, runtimeData.paper, "recordings"),
-      path.join(servers.minestom, runtimeData.minestom, "recordings"),
-      path.join(servers.proxy, "plugins/minekube/recordings"),
-    ];
-    yield* Effect.addFinalizer(() => nameRecording(recordings, Record.keys(project.bundles), root, since).pipe(Effect.ignore));
-    yield* Project.dev(root, servers, Option.match(deploy, { onNone: () => undefined, onSome: (onBuilt) => (built) => Effect.runPromiseWith(context)(onBuilt(built)) }));
-  }));
+  yield* inChosenSlot(options.slot, Option.some(project))(devSession({
+    root,
+    server: options.server,
+    minestom: options.minestom,
+    proxy: options.proxy,
+    replaceInstances: options.replaceInstances,
+    eula: options.eula,
+    logs: options.logs ?? "default",
+    tui: options.tui ?? false,
+    plain: options.plain ?? false,
+  }, project));
 }, Effect.scoped);
 
 export const devCommand = Command.make("dev", {
@@ -341,14 +916,21 @@ export const devCommand = Command.make("dev", {
   eula: Flag.Boolean("accept-eula").pipe(Flag.withDefault(false), Flag.withDescription(
     "Accept the Minecraft EULA (https://aka.ms/MinecraftEULA) for the Paper servers mk dev starts, and remember it on this machine, as mk eula accept does. A person at a terminal is asked instead.",
   )),
+  logs: Flag.Literals("logs", filters).pipe(Flag.withDefault("default" as Filter), Flag.withDescription(
+    "Which lines show: default (all but the API's, the relay's and the process host's routine lines), all, server (the instances and the dev server) or build. The l key cycles them.",
+  )),
+  tui: Flag.Boolean("tui").pipe(Flag.withDefault(false), Flag.withDescription(
+    "Show a full-screen dashboard instead of the lines: servers, instances, bundles and a filterable log. It needs a terminal.",
+  )),
+  plain: Flag.Boolean("plain").pipe(Flag.withDefault(false), Flag.withDescription("Print the lines only, without the bar of keys or colors, as for a pipe or a coding agent.")),
   slot: slotFlag,
   init: Flag.Boolean("init").pipe(Flag.withDefault(false), Flag.withDescription(
     "Without a project in the folder, create a game there first, as mk init does, without asking: the folder must be new or empty.",
   )),
-}, ({ root, server, minestom, proxy, replaceInstances, eula, slot, init }) =>
+}, ({ root, init, ...options }) =>
   Effect.gen(function* () {
     const project = yield* projectFor({ root, init });
-    yield* develop(project, { server, minestom, proxy, replaceInstances, eula, slot });
+    yield* develop(project, options);
   }),
 ).pipe(
   Command.withShortDescription("Build the bundles and swap them in on every save"),
@@ -361,15 +943,73 @@ export const devCommand = Command.make("dev", {
       "First it generates the project's platform types, as mk types does, and ensures its fixed instances (instances), as mk deploy does: " +
       "in the network dev.join names, else in the local dev network. There the local API and relay start unless they run, the process host runs the instances " +
       "as processes on this machine, a player's login wakes them, and each build that changed is deployed to them, as mk deploy does.\n\n" +
-      "It prints where to join, and when it stops, the newest recording someone played in. " + slotOrPortHint + "\n\n" +
+      "It prints what each part says as lines with its name in front: build, dev, server (the dev server's log), each instance's log by its name, api, relay and host; " +
+      "a swap as one line. A person at a terminal gets a bar of keys below them: c a client, r reload, d deploy, l which lines, e the editor, / a server console, " +
+      "o the docs, y copy the join address, x quit; --tui shows a full-screen dashboard instead. Ctrl-C stops what it started, each part saying when it has; a second Ctrl-C forces it.\n\n" +
+      "When it stops, it names the newest recording someone played in. " + slotOrPortHint + "\n\n" +
       "Without a project in the folder, mk asks a person for a name and a folder and creates a game there, as mk init does; --init creates it in the folder named, new or empty, without asking.",
   ),
   Command.withExamples([
     { command: "mk dev", description: "Develop the project here, with the dev server; without a project, create one" },
     { command: "mk dev ../my-game", description: "Develop another project" },
     { command: "mk dev --init my-game", description: "Create the game my-game, then develop it" },
+    { command: "mk dev --logs server", description: "Show only the servers' logs (l cycles the filters)" },
   ]),
 );
+
+/** `mk dev` in its slot: the EULA asked first, then the session, as lines with keys, as the dashboard, or plain. */
+const devSession = (options: Omit<DevOptions, "paper"> & Showing, project: Config) =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const dirs = yield* directories;
+    const root = path.resolve(options.root);
+    const servers = {
+      server: Option.isSome(options.server) ? path.resolve(options.server.value) : dirs.server,
+      minestom: Option.isSome(options.minestom) ? path.resolve(options.minestom.value) : dirs.minestom,
+      proxy: Option.isSome(options.proxy) ? path.resolve(options.proxy.value) : dirs.proxy,
+    };
+    // The Minecraft EULA once for every Paper server mk dev starts, the dev server's and the fixed instances': asked
+    // here, before the session has the terminal.
+    const paper = Array.some(Record.values(project.bundles), (bundle) => bundle.platform === "paper") ||
+      Array.some(Record.values(project.instances ?? {}), (instance) => instance.platform === "paper");
+    const eula = paper && ((yield* devServerAccepted) || (yield* ensureEula(options.eula)));
+    const shown = yield* presentation(options);
+    const control = yield* makeControl;
+    const events = session({ ...options, eula, paper }, control);
+    const stopping: Dashboard.Stopping<ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path> = {
+      request: Deferred.succeed(control.stop, undefined).pipe(Effect.asVoid),
+      force: forceStop(Record.keys(project.instances ?? {})),
+    };
+    if (!shown.keys) {
+      if (options.tui) yield* Console.error(`mk dev: ${shown.because}`);
+      return yield* printUntilStopped(events, options.logs, stopping);
+    }
+    // Color as mk prints it: NO_COLOR, TERM=dumb and FORCE_COLOR count.
+    const { color } = yield* Output;
+    const actions = keyActions(root, servers);
+    if (options.tui) {
+      // What stopping told, kept on the screen the dashboard gives back.
+      const told = yield* Dashboard.run(events, { color, actions, copied: systemCopy, stopping });
+      return yield* Effect.forEach(told, (event) =>
+        Option.match(Lines.lineOf({ event, color }), { onNone: () => Effect.void, onSome: (line) => Console.log(line) }), { concurrency: 1, discard: true });
+    }
+    // The editor `e` opens, found once: never for an agent, which gets no keys.
+    const found = yield* Editor.detect;
+    let latest = Option.none<Session>();
+    const watched = Stream.tap(events, (event) => Effect.sync(() => {
+      if (event._tag === "Session") latest = Option.some(event);
+    }));
+    return yield* Lines.run(watched, {
+      color,
+      filter: options.logs,
+      actions,
+      copied: systemCopy,
+      editor: { found, open: (editor) => Editor.open({ editor, folder: root }), remember: Editor.remember },
+      send: consoleSend(servers, () => latest),
+      stopping,
+    });
+  });
+
 
 export const buildCommand = Command.make("build", { root: rootArgument }, ({ root }) =>
   Effect.gen(function* () {

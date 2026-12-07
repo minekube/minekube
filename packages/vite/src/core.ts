@@ -27,6 +27,7 @@ import {
   supportedForDev,
   type Versioned,
 } from "./Config.ts";
+import * as DevReport from "./DevReport.ts";
 import { type DevServers, installBundle, readRelease, satisfies, typesFolder, typesFor } from "./Install.ts";
 import * as Manifest from "./Manifest.ts";
 
@@ -263,7 +264,18 @@ export interface DevOptions {
    * bundles to the project's fixed instances in the dev network with it. A failure is logged, never fatal.
    */
   readonly onBuilt?: ((built: { readonly name: string; readonly platform: Platform; readonly source: string }) => Promise<void>) | undefined;
+  /**
+   * Called with what it reports (`DevReport`), instead of printing it: `mk dev` renders it as lines or as its
+   * dashboard. Plain JSON, as the caller's Effect is another copy.
+   */
+  readonly onReport?: ((report: DevReport.DevReport) => void) | undefined;
 }
+
+/** Reports to `onReport`, or prints the report as its line without one. */
+const reporter = (onReport: DevOptions["onReport"]) => (report: DevReport.DevReport) =>
+  onReport === undefined
+    ? (DevReport.failed(report) ? Console.error : Console.log)(DevReport.describe(report))
+    : Effect.sync(() => onReport(report));
 
 /** A build `develop` watched to its end, or how it failed. */
 type Built =
@@ -292,18 +304,18 @@ const watch = (builder: ViteBuilder, root: string, name: string, platform: Platf
       });
     }));
 
-/** Installs a build on the dev servers, and says where. */
-const installBuilt = (servers: DevServers) => (built: Built) =>
+/** Installs a build on the dev servers, and reports where. */
+const installBuilt = (servers: DevServers, report: ReturnType<typeof reporter>) => (built: Built) =>
   Effect.gen(function* () {
     // Vite printed why already; the servers keep the last build that worked.
-    if (built._tag === "Failed") return yield* Console.error(`${built.name}: build failed; the servers keep the last build, until a save builds again`);
+    if (built._tag === "Failed") return yield* report({ _tag: "BuildFailed", name: built.name });
     const fs = yield* FileSystem.FileSystem;
     const source = yield* fs.readFileString(built.file);
     const files = yield* installBundle(servers, built.platform, built.name, source);
-    const size = `${(new TextEncoder().encode(source).length / 1024).toFixed(0)} KB`;
-    if (files.length === 0) return yield* Console.log(`${built.name} (${built.platform}): built ${size} in ${built.duration} ms; the daemon has no client to install it into`);
-    yield* Console.log(`${built.name} (${built.platform}): installed ${size} in ${built.duration} ms (${Array.join(files, ", ")})`);
-  }).pipe(Effect.catch((error) => Console.error(`${built.name}: install failed: ${error.message}`)));
+    const bytes = new TextEncoder().encode(source);
+    const sha256 = yield* Manifest.sha256(bytes);
+    yield* report({ _tag: "Installed", name: built.name, platform: built.platform, bytes: bytes.length, duration: built.duration, files, sha256 });
+  }).pipe(Effect.catch((error) => report({ _tag: "InstallFailed", name: built.name, reason: error.message })));
 
 /** The dev server a platform's bundles run on: its directory, as people call it, and the command that starts it. */
 const devServerOf: { readonly [P in Versioned]: { readonly directory: "server" | "minestom" | "proxy"; readonly name: string; readonly command: string } } = {
@@ -356,11 +368,12 @@ export const develop = Effect.fn("develop")(function* (options: DevOptions) {
   yield* checkReleases(options.root, config, options.servers);
   if (config.dev?.join !== undefined) yield* Console.log(`The dev server joins ${config.dev.join} at ${yield* apiOf(config, Option.none())} when mk server starts it here (dev.join).`);
   const builds = Stream.mergeAll(Array.map(Record.toEntries(config.bundles), ([name, { platform }]) => watch(builder, options.root, name, platform)), { concurrency: "unbounded" });
-  yield* Console.log(`Building ${Array.join(Record.keys(config.bundles), ", ")} again on every save of a file they import.`);
+  const report = reporter(options.onReport);
+  yield* report({ _tag: "Watching", bundles: Record.keys(config.bundles) });
   const { onBuilt } = options;
   yield* Stream.runForEach(builds, (built) =>
     Effect.andThen(
-      installBuilt(options.servers)(built),
+      installBuilt(options.servers, report)(built),
       built._tag === "Failed" || onBuilt === undefined ? Effect.void : FileSystem.FileSystem.pipe(
         Effect.flatMap((fs) => fs.readFileString(built.file)),
         Effect.flatMap((source) =>

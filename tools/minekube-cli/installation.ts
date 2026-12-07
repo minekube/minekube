@@ -352,15 +352,28 @@ export const runtimes = {
 } as const;
 export type Runtime = keyof typeof runtimes;
 
+/**
+ * Runs `command` (whose stdout and stderr are piped) to its exit code, each line it prints through `Console`, its
+ * stderr as errors: so a build that runs inside `mk dev` prints as that command's own lines, not over its screen.
+ */
+export const exitCodeLogged = (command: ChildProcess.Command) =>
+  Effect.scoped(Effect.gen(function* () {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const handle = yield* spawner.spawn(command);
+    const each = <E>(stream: Stream.Stream<Uint8Array, E>, print: (line: string) => Effect.Effect<void>) =>
+      Stream.runForEach(Stream.splitLines(Stream.decodeText(stream)), (line) => (String.trim(line) === "" ? Effect.void : print(line))).pipe(Effect.ignore);
+    yield* Effect.all([each(handle.stdout, (line) => Console.log(line)), each(handle.stderr, (line) => Console.error(line))], { concurrency: 2, discard: true });
+    return yield* handle.exitCode;
+  }));
+
 /** Builds a runtime with Gradle in the checkout (`apps/<project>`) and returns its jar. */
 export const buildRuntime = Effect.fn("buildRuntime")(function* (root: string, runtime: Runtime, args: ReadonlyArray<string> = []) {
   const path = yield* Path.Path;
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const project = path.join(root, "apps", runtimes[runtime].project);
   const { jar, task } = runtimes[runtime];
-  const built = yield* spawner.exitCode(ChildProcess.make(path.join(project, "gradlew"), ["-q", "--console=plain", task, ...args], {
-    cwd: project, stdin: "ignore", stdout: "inherit", stderr: "inherit",
-  })).pipe(step({ title: `Build ${jar}` }));
+  const built = yield* exitCodeLogged(ChildProcess.make(path.join(project, "gradlew"), ["-q", "--console=plain", task, ...args], { cwd: project, stdin: "ignore" })).pipe(
+    step({ title: `Build ${jar}` }),
+  );
   if (built !== 0) return yield* DownloadFailed.make({ what: jar, reason: `the ${runtime} build failed` });
   return path.join(project, "build/libs", jar);
 });

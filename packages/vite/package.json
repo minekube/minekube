@@ -12,7 +12,8 @@
     "./Manifest": "./src/Manifest.ts",
     "./Install": "./src/Install.ts",
     "./core": "./src/core.ts",
-    "./Fixed": "./src/Fixed.ts"
+    "./Fixed": "./src/Fixed.ts",
+    "./DevReport": "./src/DevReport.ts"
   },
   "dependencies": {
     "@effect/platform-node": "catalog:",

@@ -2,7 +2,7 @@ import { defaults, devAddresses, devDirectoriesIn } from "@minekube/vite/DevSlot
 import { Console, Effect, FileSystem, Option, Path, Schema, String } from "effect";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { home, installation, platform, releaseFile, requireGlibc, slotDefault } from "./installation.ts";
+import { exitCodeLogged, home, installation, platform, releaseFile, requireGlibc, slotDefault } from "./installation.ts";
 import { tokenFile } from "./operator.ts";
 import { spawnLogged } from "./minekube-api.ts";
 import { localApiFlag } from "./apis.ts";
@@ -34,11 +34,8 @@ export const relayFile = (of: string) => `minekube-relay-${of}${String.startsWit
 /** Builds `minekube-relay` (`apps/relay`) in the checkout at `root` in release mode and returns the binary. */
 export const buildRelay = Effect.fn("buildRelay")(function* (root: string) {
   const path = yield* Path.Path;
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   yield* Console.log("Building minekube-relay");
-  const exitCode = yield* spawner.exitCode(ChildProcess.make("cargo", ["build", "--release", "--quiet", "-p", "relay"], {
-    cwd: root, stdin: "ignore", stdout: "inherit", stderr: "inherit",
-  }));
+  const exitCode = yield* exitCodeLogged(ChildProcess.make("cargo", ["build", "--release", "--quiet", "-p", "relay"], { cwd: root, stdin: "ignore" }));
   if (exitCode !== 0) return yield* RelayBuildFailed.make({ exitCode });
   return path.join(root, "target/release", String.startsWith(platform, "windows") ? "minekube-relay.exe" : "minekube-relay");
 });

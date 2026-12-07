@@ -11,7 +11,7 @@ import { Array, Console, Effect, FileSystem, Option, Order, Path, Schema, Stream
 import { Argument, Command } from "effect/cli";
 import { Digest } from "effect/crypto";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { home, javaExecutable, renameSettled, runtimeJar } from "./installation.ts";
+import { exitCodeLogged, home, javaExecutable, renameSettled, runtimeJar } from "./installation.ts";
 import { pluginJar } from "./maven.ts";
 import { minestomJars } from "./minestom.ts";
 import { download, jarName, resolve } from "./platforms.ts";
@@ -42,11 +42,10 @@ const jarsIn = Effect.fn("jarsIn")(function* (directory: string) {
 export const paperJars = Effect.fn("paperJars")(function* (java: string, jar: string, directory: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   if (!(yield* fs.exists(directory))) {
     yield* fs.makeDirectory(path.dirname(directory), { recursive: true });
     const partial = yield* fs.makeTempDirectory({ directory: path.dirname(directory), prefix: `.${path.basename(directory)}-` });
-    const code = yield* spawner.exitCode(ChildProcess.make(java, ["-Dpaperclip.patchonly=true", "-jar", jar], { cwd: partial, stdin: "ignore", stdout: "ignore", stderr: "inherit" })).pipe(
+    const code = yield* exitCodeLogged(ChildProcess.make(java, ["-Dpaperclip.patchonly=true", "-jar", jar], { cwd: partial, stdin: "ignore", stdout: "ignore" })).pipe(
       Effect.onExit((exit) => (exit._tag === "Success" && exit.value === 0 ? Effect.void : fs.remove(partial, { recursive: true, force: true }).pipe(Effect.ignore))),
     );
     if (code !== 0) return yield* TypesFailed.make({ reason: `Paperclip could not set up ${path.basename(jar)} (exit code ${code})` });
@@ -118,7 +117,9 @@ const generateWith = Effect.fn("generate")(function* ({ java, typegen }: Generat
   const directory = yield* typesDirectory(root, platform, resolved, plugins);
   const args = ["-cp", typegen, "com.minekube.typegen.PlatformTypes", platform, directory, ...jars, ...Array.flatMap(pluginJars, (plugin) => ["--plugin", plugin])];
   yield* Effect.scoped(Effect.gen(function* () {
-    const handle = yield* spawner.spawn(ChildProcess.make(java, args, { stdin: "ignore", stderr: "inherit" }));
+    const handle = yield* spawner.spawn(ChildProcess.make(java, args, { stdin: "ignore" }));
+    // What it says on stderr as its own lines, through `Console`: inside `mk dev`, not over its screen.
+    yield* Effect.forkScoped(Stream.runForEach(Stream.splitLines(Stream.decodeText(handle.stderr)), (line) => Console.error(line)).pipe(Effect.ignore));
     const printed = yield* Stream.mkString(Stream.decodeText(handle.stdout));
     const code = yield* handle.exitCode;
     if (code !== 0) return yield* TypesFailed.make({ reason: `Generating the ${platformNames[platform]} types failed (exit code ${code})` });

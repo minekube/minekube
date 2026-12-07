@@ -27,7 +27,10 @@ const readVarint = (bytes: Uint8Array, offset: number): { value: number; next: n
 
 const frame = (body: number[]) => [...varint(body.length), ...body];
 
-const Status = Schema.fromJsonString(Schema.Struct({ description: Schema.Unknown }));
+const Status = Schema.fromJsonString(Schema.Struct({
+  description: Schema.Unknown,
+  players: Schema.optionalKey(Schema.Struct({ online: Schema.Int, max: Schema.Int })),
+}));
 
 /** Plain text of a chat component as the status response carries it. */
 const plain = (component: unknown): string => {
@@ -38,9 +41,16 @@ const plain = (component: unknown): string => {
   return (typeof text === "string" ? text : "") + (Array.isArray(extra) ? Array.join(Array.map(extra, plain), "") : "");
 };
 
-/** Asks the server for its status, as the multiplayer screen does, and returns the MOTD as plain text. */
-export const motd = Effect.fn("motd")(function* (host: string, port: number) {
-    const result = yield* Deferred.make<string, StatusFailed>();
+/** What a server's status says: its MOTD as plain text, and its players. */
+export interface ServerStatus {
+  readonly motd: string;
+  readonly players: number;
+  readonly maxPlayers: number;
+}
+
+/** Asks the server for its status, as the multiplayer screen does. */
+export const status = Effect.fn("status")(function* (host: string, port: number) {
+    const result = yield* Deferred.make<ServerStatus, StatusFailed>();
     const fail = (message: string) => {
       Deferred.doneUnsafe(result, Effect.fail(StatusFailed.make({ message })));
     };
@@ -68,7 +78,7 @@ export const motd = Effect.fn("motd")(function* (host: string, port: number) {
               if (size === undefined) return;
               const json = new TextDecoder().decode(buffer.subarray(size.next, size.next + size.value));
               Deferred.doneUnsafe(result, Schema.decodeEffect(Status)(json).pipe(Effect.mapBoth({
-                onSuccess: ({ description }) => plain(description),
+                onSuccess: ({ description, players }) => ({ motd: plain(description), players: players?.online ?? 0, maxPlayers: players?.max ?? 0 }),
                 onFailure: (error) => StatusFailed.make({ message: String(error) }),
               })));
             },
@@ -79,4 +89,10 @@ export const motd = Effect.fn("motd")(function* (host: string, port: number) {
       catch: (error) => StatusFailed.make({ message: String(error) }),
     });
     return yield* Deferred.await(result).pipe(Effect.ensuring(Effect.sync(() => socket.end())));
+});
+
+/** Asks the server for its status, as the multiplayer screen does, and returns the MOTD as plain text. */
+export const motd = Effect.fn("motd")(function* (host: string, port: number) {
+  const answered = yield* status(host, port);
+  return answered.motd;
 });

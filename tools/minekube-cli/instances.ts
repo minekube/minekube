@@ -60,6 +60,13 @@ const using = <A, E>(f: (instances: typeof Instances.Service) => Effect.Effect<A
     return yield* f(instances);
   });
 
+/**
+ * Calls `f` with the network's instances at `api` as they are, then again on every change of what the list shows,
+ * until interrupted: what `mk instances list --watch` prints, for `mk dev` to show.
+ */
+export const eachInstanceList = ({ api, network, f }: { readonly api: string; readonly network: string; readonly f: (list: InstanceList) => Effect.Effect<void> }) =>
+  withInstances(api, network, using((instances) => Stream.runForEach(instances.watch({}), f)));
+
 /** A schema's description, for the help of the flag that sets it. */
 const about = (schema: Schema.Top) => Schema.resolveAnnotations(schema)?.description ?? "";
 
