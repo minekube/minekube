@@ -42,6 +42,7 @@ export interface Key {
 export const keys: ReadonlyArray<Key> = [
   { key: "c", label: "client", title: "Start a Minecraft client that joins", command: "mk client", keep: 9 },
   { key: "r", label: "reload", title: "Reload: start the newest build fresh, the instances restart", keep: 3 },
+  { key: "p", label: "profile", title: "Profile the dev server for 15 seconds: where the JS and the JVM spend their time", command: "mk profile run", keep: 0 },
   { key: "d", label: "deploy", title: "Deploy the project to its target", command: "mk deploy", keep: 8 },
   { key: "v", label: "versions", title: "Versions of the target, and roll back", command: "mk versions list", keep: 1 },
   { key: "/", label: "console", title: "Send a command to a server's console", command: "mk server exec", keep: 7 },

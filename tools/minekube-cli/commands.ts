@@ -9,6 +9,7 @@ import { serverCommand } from "./server.ts";
 import { loginCommand, logoutCommand, whoamiCommand } from "./login.ts";
 import { claimCommand, networkCommand, apiCommand, trustCommand } from "./minekube-api.ts";
 import { hostsCommand, instancesCommand } from "./instances.ts";
+import { profileCommand } from "./profile.ts";
 import { relayCommand } from "./relay.ts";
 import { shareCommand } from "./share.ts";
 import { typesCommand } from "./types.ts";
@@ -67,7 +68,7 @@ export const command = Command.make("mk", {
   Command.withDescription("Develop, test and ship Minecraft games and networks with Minekube."),
   Command.withGlobalFlags([OutputSetting]),
   Command.withSubcommands([
-    { group: "Develop", commands: [initCommand, addCommand, devCommand, buildCommand, check, typesCommand] },
+    { group: "Develop", commands: [initCommand, addCommand, devCommand, buildCommand, check, profileCommand, typesCommand] },
     { group: "Ship", commands: [deployCommand, versionsCommand, deploymentsCommand, rollbackCommand, undeployCommand] },
     { group: "Networks", commands: [networkCommand, instancesCommand, hostsCommand, trustCommand, claimCommand] },
     { group: "Account", commands: [loginCommand, logoutCommand, whoamiCommand] },

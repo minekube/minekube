@@ -972,6 +972,25 @@ const keyActions = (
       })).pipe(Stream.catch((error) => Stream.make(log("client", "error", error.message)))),
   },
   {
+    key: "p",
+    starting: "Profiling the dev server for 15 s (mk profile run): do what you want to measure now",
+    // Through the daemon of the slot, started here when none runs and stopped with mk dev, as for `c`.
+    run: () =>
+      Stream.unwrap(Effect.gen(function* () {
+        const { daemon } = yield* devAddresses;
+        const path = yield* Path.Path;
+        const minekubeHome = yield* home;
+        const daemonLog = path.join(minekubeHome, "logs", `daemon-${daemon}.log`);
+        const { clients } = yield* directories;
+        yield* Effect.flatMap(FileSystem.FileSystem, (fs) => fs.makeDirectory(clients, { recursive: true }));
+        const daemonRuns = yield* listening(daemon);
+        if (!daemonRuns) yield* Effect.forkIn(daemonLogged({ cwd: root, pidIn: clients, log: daemonLog }), session);
+        const up = yield* listeningWithin(daemon);
+        if (Option.isNone(up)) return Stream.make(log("profile", "error", `The daemon did not start within 2 minutes; see ${daemonLog}`));
+        return mkLines("profile", ["profile", "run"], root);
+      })).pipe(Stream.catch((error) => Stream.make(log("profile", "error", error.message)))),
+  },
+  {
     key: "r",
     starting: "Reloading: the newest build starts fresh on the dev servers, and the instances restart",
     run: (current) => reload(current, servers),
@@ -1130,7 +1149,7 @@ export const devCommand = Command.make("dev", {
       "First it generates the project's platform types, as mk types does, and ensures its fixed instances (instances), as mk deploy does: " +
       "in the network dev.join names, else in the local dev network. There the local API and relay start unless they run, the process host runs the instances " +
       "as processes on this machine, a player's login wakes them, and each build that changed is deployed to them, as mk deploy does.\n\n" +
-      "A person at a terminal gets a full-screen view: each part's state, what to do next, and the log with a tab for each source; its keys: c a client, r reload, " +
+      "A person at a terminal gets a full-screen view: each part's state, what to do next, and the log with a tab for each source; its keys: c a client, p a profile of the dev server, r reload, " +
       "d deploy (it asks first, then follows the rollout), v the versions and a rollback, / a server console, ←→ the log's tabs, f find, ! only errors, e the editor, " +
       "t the devtools, o the docs, y copy the join address, ? every key, x quit. A coding agent, a pipe and --plain get what each part says as lines with its name in front: " +
       "build, dev, server (the dev server's log), each instance's log by its name, api, relay and host; a swap as one line. " +

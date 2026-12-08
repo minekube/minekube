@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@babel/parser": "7.29.17",
+    "@jridgewell/trace-mapping": "0.3.31",
     "@effect/platform-bun": "catalog:",
     "@effect/platform-node": "catalog:",
     "@effect/ui-devtools": "catalog:",
@@ -38,6 +39,7 @@
     "./properties": "./properties.ts",
     "./rcon": "./rcon.ts",
     "./minekube-api": "./minekube-api.ts",
+    "./profiler-e2e": "./profiler-e2e.ts",
     "./relay": "./relay.ts",
     "./server": "./server.ts",
     "./share": "./share.ts",

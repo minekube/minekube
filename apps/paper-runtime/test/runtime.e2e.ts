@@ -7,6 +7,7 @@ import { preludes } from "@minekube/vite/Config";
 import { rcon } from "@minekube/cli/rcon";
 import { instanceId } from "@minekube/cli/minekube-api";
 import { readProperties } from "@minekube/cli/server";
+import { profilerPromises } from "@minekube/cli/profiler-e2e";
 import { motd } from "@minekube/cli/status";
 import { describe, expect, test } from "bun:test";
 import { networkInterfaces } from "node:os";
@@ -457,6 +458,13 @@ describe("Paper runtime", () => {
       const posted = yield* ask("DELETE", `/v1/networks/${network}/instances`);
       expect(posted).toBe("api=ApiRefused");
     })), 20_000);
+
+  test("the profiler of the dev server answers its token only, and a swap of the game shows in its JS profile and a clean JFR", () =>
+    run(Effect.gen(function* () {
+      const { server, next } = yield* setup;
+      const profiled = `${next}\n// profiled\n`;
+      yield* profilerPromises({ id, install: installGame(server, id, profiled), revision: Effect.succeed(revision(next)) });
+    })), 60_000);
 
   test("deleting the bundle uninstalls the game and its listeners", () =>
     run(Effect.gen(function* () {

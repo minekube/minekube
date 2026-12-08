@@ -3,6 +3,7 @@
 // tested here; `client.e2e.ts` has a player join the probe's world.
 import { BunServices } from "@effect/platform-bun";
 import { buildBundle, defaultMinestom, installMinestomBundle } from "@minekube/cli/dev";
+import { profilerPromises } from "@minekube/cli/profiler-e2e";
 import { motd } from "@minekube/cli/status";
 import { preludes } from "@minekube/vite/Config";
 import { devAddresses } from "@minekube/vite/DevSlot";
@@ -111,6 +112,14 @@ describe("Minestom runtime", () => {
       const after = yield* ping(() => true);
       expect(after).toBe(before);
     })));
+
+  test("the profiler of the dev server answers its token only, and a swap of the bundle shows in its JS profile and a clean JFR", () =>
+    run(Effect.gen(function* () {
+      const { next } = yield* setup;
+      const profiled = `${next}\n// profiled\n`;
+      yield* profilerPromises({ id, install: install(profiled), revision: Effect.succeed(revision(next)) });
+      yield* ping(String.includes(revision(profiled)));
+    })), 60_000);
 
   test("deleting the bundle uninstalls it with everything it registered", () =>
     run(Effect.gen(function* () {
