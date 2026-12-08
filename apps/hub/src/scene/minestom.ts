@@ -1,8 +1,9 @@
 import { fromJava, Minestom, MinestomServer } from "@minekube/minestom";
 import { Mount } from "@minekube/runtime";
-import { Array, Effect, Predicate, Record, Schedule, Schema, type Scope, String } from "effect";
+import { Array, Effect, Predicate, Queue, Record, Schedule, Schema, type Scope, String } from "effect";
 import { dual } from "effect/Function";
 import { Component, type Renderer, type View } from "effect/ui";
+import { nextTask } from "../kit/Reveal.ts";
 import * as Host from "./Host.ts";
 import * as Image from "./image.ts";
 import * as Minecraft from "./Minecraft.ts";
@@ -509,13 +510,22 @@ export const surface: Effect.Effect<{ readonly renderer: Renderer.Host<Host.Node
       }
     };
 
-    const scene = Host.make((ops) => {
-      for (const op of ops) {
-        if (op._tag === "Spawn") spawn(op);
-        else if (op._tag === "Update") update(op);
-        else despawn(op.id);
+    // What a commit changes is applied in a task of its own, after the render's, with what later commits changed by
+    // then: a first render spawns every thing, and on a cold server Minestom's entity classes load as the first ones
+    // are made, as long again as the render.
+    const pending = yield* Queue.unbounded<ReadonlyArray<Host.Op>>();
+    const scene = Host.make((ops) => void Queue.offerUnsafe(pending, ops));
+    yield* Effect.forkScoped(Effect.forever(Effect.gen(function* () {
+      const first = yield* Queue.take(pending);
+      yield* nextTask;
+      for (const ops of [first, ...yield* Queue.clear(pending)]) {
+        for (const op of ops) {
+          if (op._tag === "Spawn") spawn(op);
+          else if (op._tag === "Update") update(op);
+          else despawn(op.id);
+        }
       }
-    });
+    })));
 
     const id = (player: JPlayer) => fromJava("java.util.UUID", player.getUuid());
     yield* Minestom.on("net.minestom.server.event.player.PlayerEntityInteractEvent", (event) =>
