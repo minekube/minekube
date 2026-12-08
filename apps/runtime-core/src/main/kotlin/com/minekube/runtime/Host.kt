@@ -34,6 +34,17 @@ abstract class Host(val id: String, private val platform: Platform<*>, private v
 
     private val owned = LinkedHashSet<Subscription>()
     private val timings = HashMap<String, Timing>()
+    /** The CPU clock calls are timed with; the JVM's, unless a test brings another. */
+    internal open val cpuClock: CpuClock get() = ThreadClock
+    /** Whether the clock is fine enough; asked at the first call, which measures it, and says once per JVM when it is not. */
+    private val cpuUsable: Boolean by lazy {
+        val resolution = cpuClock.resolution
+        val usable = cpuClock.usable()
+        if (!usable && resolution != null && ThreadClock.announceCoarse.compareAndSet(false, true)) {
+            logger.info("[$id] The thread CPU clock moves in steps of ${format(resolution / 1_000_000.0)} ms here, too coarse to say how much of a slow call ran on the CPU: its warnings leave that out.")
+        }
+        usable
+    }
     private val created = System.nanoTime()
 
     /** How long after a label's slow call is reported its repeats are counted rather than reported ([invoke]), in nanoseconds. */
@@ -90,10 +101,21 @@ abstract class Host(val id: String, private val platform: Platform<*>, private v
      * label are, then only one that is the longest yet, and the label's next call after that says how many more there
      * were. A slow call now and then is reported each time; a burst, as a large render's slices on a busy machine, is a
      * few lines, its longest among them.
+     *
+     * A call of a millisecond or more is also a [BundleCallEvent] in a JFR recording, and every call adds to the
+     * label's [BundleCallStatsEvent]; neither costs anything while no recording runs.
+     *
+     * The thread's CPU time is read around the calls that may be reported or recorded ([Timing.mayBeSlow]: the first
+     * ones of a label and the labels that took a millisecond lately), never around the routine quick ones, and only
+     * where the clock is fine enough to tell what a call of 10 ms spent ([CpuClock.usable]): a sandbox may count it in
+     * steps of 10 ms, and then the warning says the CPU was not measured.
      */
     protected fun invoke(label: String, call: () -> Unit) {
+        val timing = timings.getOrPut(label) { Timing(this, label).also(BundleCalls::add) }
         val paused = gcPauses()
-        val cpuStarted = cpuNanos()
+        val cpuStarted = if (cpuUsable && timing.mayBeSlow()) cpuClock.now() else null
+        val event = BundleCallEvent()
+        event.begin()
         val started = System.nanoTime()
         try {
             call()
@@ -103,21 +125,38 @@ abstract class Host(val id: String, private val platform: Platform<*>, private v
             reportError(label, failure)
         }
         val ended = System.nanoTime()
-        val millis = (ended - started) / 1_000_000.0
-        val timing = timings.getOrPut(label, ::Timing)
+        val nanos = ended - started
+        event.end()
+        val millis = nanos / 1_000_000.0
+        val slow = millis > platform.callBudget
+        val recorded = event.shouldCommit()
+        // Read once, for a call that may be warned about or recorded, and only if it was read before it.
+        val cpuEnded = if (cpuStarted != null && (slow || recorded)) cpuClock.now() else null
+        val gc = if (slow || recorded) gcPauses() - paused else 0
+        if (recorded) {
+            event.bundle = id
+            event.revision = revision
+            event.call = label
+            event.cold = timing.calls == 0L
+            event.gc = gc
+            if (cpuStarted != null && cpuEnded != null) {
+                event.cpu = cpuEnded - cpuStarted
+                event.cpuMeasured = true
+            }
+            event.commit()
+        }
+        if (event.isEnabled) timing.count(nanos)
         timing.counted(ended, repeats)?.let { (count, longest) ->
             logger.warning("[$id] $label took over ${platform.callBudget} ms $count more times in the ${TimeUnit.NANOSECONDS.toSeconds(repeats)} s after it was reported, at most ${format(longest)} ms")
         }
-        if (millis > platform.callBudget && !timing.counts(millis, ended, repeats)) {
+        if (slow && !timing.counts(millis, ended, repeats)) {
             val facts = buildList {
                 val usual = timing.usual()
                 when {
                     timing.calls == 0L -> add("first call in this revision, cold")
                     usual != null -> add(if (usual < 0.1) "usually under 0.1 ms" else "usually ${format(usual)} ms")
                 }
-                val cpuEnded = cpuNanos()
-                if (cpuStarted != null && cpuEnded != null) add("${format((cpuEnded - cpuStarted) / 1_000_000.0)} ms of it on the CPU")
-                val gc = gcPauses() - paused
+                if (cpuStarted != null && cpuEnded != null) add("${format((cpuEnded - cpuStarted) / 1_000_000.0)} ms of it on the CPU") else add("CPU not measured")
                 if (gc > 0) add("$gc ms of it garbage collection")
                 val age = (started - created) / 1_000_000_000
                 if (age < 30) add("revision $age s old")
@@ -251,6 +290,7 @@ abstract class Host(val id: String, private val platform: Platform<*>, private v
         active = false
         owned.toList().forEach(Subscription::close)
         owned.clear()
+        BundleCalls.removeAll(this)
         closed()
     }
 }
@@ -260,64 +300,6 @@ private const val PENDING = 0
 private const val RUNNING = 1
 private const val SKIPPED = 2
 
-/** The recent durations of one kind of call, for its usual time: the median of the last 32. */
-private class Timing {
-    private val recent = DoubleArray(32)
-    var calls = 0L
-        private set
-
-    fun add(millis: Double) {
-        recent[(calls % recent.size).toInt()] = millis
-        calls++
-    }
-
-    /** When the slow call that opened the span of repeats ended, how many were reported in it and the longest; null before one is. */
-    private var reportedAt: Long? = null
-    private var reported = 0
-    private var longestReported = 0.0
-    private var counted = 0
-    private var longestCounted = 0.0
-
-    /**
-     * Whether a slow call of [millis] that ended at [now] is counted rather than reported: within [span] of the one that
-     * opened the span, after three reported in it, and no longer than any of them. One reported after the span starts
-     * a new one.
-     */
-    fun counts(millis: Double, now: Long, span: Long): Boolean {
-        val at = reportedAt
-        if (at == null || now - at >= span) {
-            reportedAt = now
-            reported = 0
-            longestReported = 0.0
-        } else if (reported >= 3 && millis <= longestReported) {
-            counted++
-            longestCounted = maxOf(longestCounted, millis)
-            return true
-        }
-        reported++
-        longestReported = maxOf(longestReported, millis)
-        return false
-    }
-
-    /** The slow calls counted, how many and the longest, once [span] passed since the reported one before them; then none. */
-    fun counted(now: Long, span: Long): Pair<Int, Double>? {
-        val at = reportedAt ?: return null
-        if (counted == 0 || now - at < span) return null
-        return (counted to longestCounted).also {
-            counted = 0
-            longestCounted = 0.0
-            reportedAt = null
-        }
-    }
-
-    /** The median of the recent calls, once there are enough to call it usual. */
-    fun usual(): Double? {
-        if (calls < 5) return null
-        val sorted = recent.copyOf(minOf(calls, recent.size.toLong()).toInt()).sorted()
-        return sorted[sorted.size / 2]
-    }
-}
-
 private fun format(millis: Double) = "%.1f".format(millis)
 
 // Stop-the-world pauses only: beans of concurrent collector work (G1's and ZGC's cycles) run beside the call.
@@ -325,11 +307,6 @@ private val pauseCollectors = ManagementFactory.getGarbageCollectorMXBeans().fil
 
 /** Milliseconds the JVM spent in garbage collection pauses since it started. */
 private fun gcPauses(): Long = pauseCollectors.sumOf { maxOf(it.collectionTime, 0) }
-
-private val threads = ManagementFactory.getThreadMXBean().takeIf { it.isCurrentThreadCpuTimeSupported && it.isThreadCpuTimeEnabled }
-
-/** The CPU time the current thread has used, in nanoseconds; null where the JVM does not measure it. */
-private fun cpuNanos(): Long? = threads?.currentThreadCpuTime?.takeIf { it >= 0 }
 
 /** A registration the runtime releases when its owner closes it or the bundle stops. */
 class Subscription internal constructor(private val release: () -> Unit, private val forget: (Subscription) -> Unit) {

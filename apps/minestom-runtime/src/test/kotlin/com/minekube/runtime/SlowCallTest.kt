@@ -1,6 +1,10 @@
 package com.minekube.runtime
 
+import jdk.jfr.FlightRecorder
+import jdk.jfr.Recording
+import jdk.jfr.consumer.RecordingFile
 import java.lang.management.ManagementFactory
+import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.logging.Handler
@@ -83,6 +87,99 @@ class SlowCallTest {
         assertEquals(6, warnings.size, "$warnings")
     }
 
+    @Test
+    fun `a clock too coarse for a call of 10 ms is never read, and the warning leaves the CPU out`() {
+        // Said already, as the one note of the JVM: a warning is all this test looks at.
+        ThreadClock.announceCoarse.set(true)
+        val clock = CountingClock(resolution = 10_000_000)
+        val coarse = TestHost(OnItsThread(budget = 10), clock)
+        coarse.queue("busy") { Thread.sleep(30) }
+        assertEquals(0, clock.reads)
+        assertTrue(single().startsWith("[test] busy took ") && !single().contains("on the CPU"), single())
+    }
+
+    @Test
+    fun `the clock says once that it is too coarse, with its step`() {
+        ThreadClock.announceCoarse.set(false)
+        val infos = CopyOnWriteArrayList<String>()
+        val noted = object : Handler() {
+            override fun publish(record: LogRecord) {
+                infos.add(record.message)
+            }
+
+            override fun flush() {}
+            override fun close() {}
+        }
+        logger.addHandler(noted)
+        logger.level = java.util.logging.Level.INFO
+        try {
+            val clock = CountingClock(resolution = 10_000_000)
+            TestHost(OnItsThread(budget = 10), clock).queue("quick") {}
+            TestHost(OnItsThread(budget = 10), clock).queue("quick") {}
+        } finally {
+            logger.removeHandler(noted)
+        }
+        assertEquals(1, infos.size, "$infos")
+        assertTrue(infos[0].contains("steps of 10.0 ms") && infos[0].contains("leave that out"), infos[0])
+    }
+
+    @Test
+    fun `the clock's resolution is the step it moves in`() {
+        assertEquals(10_000_000L, ThreadClock.measure { System.nanoTime() / 10_000_000 * 10_000_000 })
+        assertTrue(ThreadClock.measure { System.nanoTime() } < ThreadClock.USABLE_NANOS)
+        // A clock that never moves is no finer than the time spent waiting for it.
+        assertTrue(ThreadClock.measure { 0 } > ThreadClock.USABLE_NANOS)
+    }
+
+    @Test
+    fun `the CPU is read around the first calls of a label and the ones that took a millisecond, not the routine quick ones`() {
+        val clock = CountingClock(resolution = 1)
+        val counted = TestHost(OnItsThread(budget = 10), clock)
+        repeat(40) { counted.queue("routine") {} }
+        // Two reads for each of the first five calls would be wrong: the end is read only for a call that is reported.
+        assertEquals(5, clock.reads)
+        // A call nobody expected to be slow is reported all the same, without the CPU.
+        counted.queue("routine") { Thread.sleep(30) }
+        assertEquals(5, clock.reads)
+        assertTrue(single().startsWith("[test] routine took ") && !single().contains("on the CPU"), single())
+        // Now the label took long: its next calls are read.
+        counted.queue("routine") {}
+        assertEquals(6, clock.reads)
+    }
+
+    @Test
+    fun `the calls of a recording are events, and a period of them adds up`() {
+        FlightRecorder.register(BundleCallEvent::class.java)
+        FlightRecorder.register(BundleCallStatsEvent::class.java)
+        val file = Files.createTempFile("minekube-calls", ".jfr")
+        try {
+            Recording().use { recording ->
+                recording.enable("minekube.BundleCall")
+                recording.enable("minekube.BundleCallStats")
+                recording.start()
+                host.queue("slow") { work(3) }
+                repeat(3) { host.queue("quick") {} }
+                host.queue("slow") { work(2) }
+                BundleCalls.report()
+                recording.stop()
+                recording.dump(file)
+            }
+            val events = RecordingFile.readAllEvents(file)
+            val calls = events.filter { it.eventType.name == "minekube.BundleCall" }
+            // Only the two over a millisecond, the first of them cold, with the CPU it used.
+            assertEquals(listOf("slow", "slow"), calls.map { it.getString("call") })
+            assertEquals(listOf(true, false), calls.map { it.getBoolean("cold") })
+            assertTrue(calls.all { it.getString("bundle") == "test" && it.getBoolean("cpuMeasured") && it.getLong("cpu") >= 1_000_000 }, "$calls")
+            assertTrue(calls.all { it.duration.toMillis() >= 1 }, "$calls")
+            val stats = events.filter { it.eventType.name == "minekube.BundleCallStats" }.associateBy { it.getString("call") }
+            assertEquals(2L, stats["slow"]?.getLong("calls"))
+            assertEquals(3L, stats["quick"]?.getLong("calls"))
+            assertTrue((stats["slow"]?.getLong("longest") ?: 0) >= 3_000_000, "$stats")
+        } finally {
+            Files.deleteIfExists(file)
+        }
+    }
+
     private fun single(): String {
         assertEquals(1, warnings.size, "$warnings")
         return warnings[0]
@@ -103,8 +200,22 @@ class SlowCallTest {
         while (threads.currentThreadCpuTime < until) Thread.onSpinWait()
     }
 
-    private inner class TestHost(platform: Platform<*>) : Host("test", platform, logger) {
+    private inner class TestHost(platform: Platform<*>, private val clock: CpuClock = ThreadClock) : Host("test", platform, logger) {
         override val gameTime: Long? get() = null
+        override val cpuClock: CpuClock get() = clock
+    }
+
+    /** A clock that counts its reads, and moves 1 ms on each. */
+    private class CountingClock(override val resolution: Long?) : CpuClock {
+        var reads = 0
+            private set
+        private var time = 0L
+
+        override fun now(): Long {
+            reads++
+            time += 1_000_000
+            return time
+        }
     }
 
     /** A platform whose bundle thread is whichever thread calls: the test's. */
