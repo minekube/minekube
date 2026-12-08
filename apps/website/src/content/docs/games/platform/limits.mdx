@@ -45,7 +45,7 @@ The API's errors and their statuses are in [Minekube API limits](/api/limits).
 | --- | --- | --- |
 | Recordings kept per game | The newest 50 | `packages/runtime/src/Recording.ts` |
 | Restarts after a failure | A game that fails more than 3 times in a minute stays off until its next revision | `packages/runtime/src/Supervisor.ts` |
-| Slow-call report | A handler, command or task that holds the server thread for more than 10 ms is logged, with what explains it | `apps/runtime-core/.../Host.kt` |
+| Slow-call report | A handler, command or task that holds the thread the game runs on longer than the platform's budget (10 ms on Paper's main thread and in a client, 50 ms on the bundle thread of Minestom and Velocity) is logged, with what explains it; within 10 s of one, two more, then only one longer than all before, the rest counted | `apps/runtime-core/.../Host.kt` |
 | Timer resolution | 50 ms, one server tick | [Paper from TypeScript](/games/write/paper-api) |
 | `sleepWhenEmpty` | Counts players every 10 s; stops the instance after the time you pass it with nobody on | `packages/runtime/src/Sleep.ts` |
 | Java for the connector | 22 or newer. On an older Java, the Paper plugin logs a warning and runs without the connector | `apps/paper-runtime` |

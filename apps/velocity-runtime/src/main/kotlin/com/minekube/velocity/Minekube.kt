@@ -72,6 +72,9 @@ class Minekube(internal val plugin: Any, internal val proxy: ProxyServer, intern
     /** The runtime's own thread (`Minekube Bundles`): a long call there holds up the bundles' other calls. */
     override val bundleThreadName = "bundle thread"
 
+    /** A tick, as on a Minestom server: the proxy's events that wait for the bundle thread wait no longer than one. */
+    override val callBudget = 50L
+
     override fun runOnBundleThread(task: () -> Unit) {
         try {
             executor.execute(task)

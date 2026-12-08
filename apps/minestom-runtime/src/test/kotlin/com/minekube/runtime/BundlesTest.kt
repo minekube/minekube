@@ -146,6 +146,7 @@ class BundlesTest {
         @Volatile var hostFails = false
 
         override val bundleThreadName = "test thread"
+        override val callBudget = 10L
 
         override val bundleClassLoader: ClassLoader get() = javaClass.classLoader
         override fun host(id: String): TestHost {

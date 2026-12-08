@@ -228,6 +228,7 @@ class AwaitTest {
         private val executor = bundleThread.executor
 
         override val bundleThreadName = "test thread"
+        override val callBudget = 10L
 
         override val bundleClassLoader: ClassLoader get() = javaClass.classLoader
         override fun host(id: String) = error("not used")

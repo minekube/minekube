@@ -43,6 +43,14 @@ interface Platform<H : Host> {
     val bundleThreadName: String
 
     /**
+     * Milliseconds a call into JS may hold the bundle thread before it is reported as slow, by what the thread holds up:
+     * on the server's main thread a share of the tick the server's own work needs too, on a thread of the runtime's own
+     * what waits for it, for which a tick of delay goes unnoticed. Work that gives the thread back on purpose, as a
+     * render in slices, keeps each slice under it, so it is not reported.
+     */
+    val callBudget: Long
+
+    /**
      * Whether a JS function or object handed to Java as [type] holds the thread that calls it until the call ran on the
      * bundle thread, also when it returns nothing ([Host.await]). Without, such a call is queued and returns at once.
      * For the platform's own interfaces whose effect its threads use as soon as the call returns, such as Minestom

@@ -60,7 +60,8 @@ export interface Options {
   /**
    * Milliseconds a commit holds the bundle's thread at most, about: a larger one, as a world's first, is rasterized,
    * composed and written in slices, other tasks on the thread, a player joining, running between them. Until a
-   * section's turn comes, it shows what it showed before. Off, a commit is done at once.
+   * section's turn comes, it shows what it showed before. Off, a commit is done at once. Under the runtime's budget for
+   * a call on the thread (50 ms on Minestom), a slice is not logged as slow; one only overruns it by its last step.
    */
   readonly slice?: number | undefined;
   /** What a commit cost on the server thread, for measurements. */

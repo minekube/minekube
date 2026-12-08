@@ -220,6 +220,9 @@ class Minekube : JavaPlugin(), Platform<PaperHost> {
     /** The server's main thread: a long call there holds up the tick. */
     override val bundleThreadName = "main thread"
 
+    /** A fifth of the server's 50 ms tick, which the server's own work needs too. */
+    override val callBudget = 10L
+
     override fun runOnBundleThread(task: () -> Unit) {
         synchronized(waitingLock) { waiting?.let { return it.plusAssign(task) } }
         if (isEnabled) server.scheduler.runTask(this, Runnable(task))

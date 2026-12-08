@@ -124,6 +124,9 @@ class Minekube private constructor(internal val dataDirectory: Path) : Platform<
      */
     override val bundleThreadName = "bundle thread"
 
+    /** A tick: what waits for the bundle thread, a join or a chunk, waits no longer than one, which goes unnoticed. */
+    override val callBudget = 50L
+
     override fun runOnBundleThread(task: () -> Unit) {
         try {
             executor.execute { task() }

@@ -35,6 +35,9 @@ abstract class Host(val id: String, private val platform: Platform<*>, private v
     private val owned = LinkedHashSet<Subscription>()
     private val timings = HashMap<String, Timing>()
     private val created = System.nanoTime()
+
+    /** How long after a label's slow call is reported its repeats are counted rather than reported ([invoke]), in nanoseconds. */
+    internal var repeats: Long = TimeUnit.SECONDS.toNanos(10)
     /** What players see in game of this bundle's failures; set by the bundle that made this host. */
     internal var notices: Notices? = null
 
@@ -76,11 +79,17 @@ abstract class Host(val id: String, private val platform: Platform<*>, private v
     protected fun own(release: () -> Unit): Subscription = Subscription(release) { owned.remove(it) }.also(owned::add)
 
     /**
-     * Calls into JS on the bundle thread, timed, with failures reported instead of thrown. A call over 10 ms is
-     * reported, on the thread as the platform names it ([Platform.bundleThreadName]), with what explains it: the
+     * Calls into JS on the bundle thread, timed, with failures reported instead of thrown. A call over the platform's
+     * budget ([Platform.callBudget]) is reported, on the thread as the platform names it ([Platform.bundleThreadName]),
+     * with what explains it: the
      * label's first call in this revision (its code runs cold), the label's usual time, how much of it the thread spent
      * on the CPU (the rest it waited: for a lock, for I/O, or for a CPU, as on a throttled container), the garbage
      * collection pauses inside it, and the age of the revision, whose code runs cold for its first seconds.
+     *
+     * Repeats are counted, not reported one by one: for [repeats] after a label's slow call is reported, two more of the
+     * label are, then only one that is the longest yet, and the label's next call after that says how many more there
+     * were. A slow call now and then is reported each time; a burst, as a large render's slices on a busy machine, is a
+     * few lines, its longest among them.
      */
     protected fun invoke(label: String, call: () -> Unit) {
         val paused = gcPauses()
@@ -93,9 +102,13 @@ abstract class Host(val id: String, private val platform: Platform<*>, private v
         } catch (failure: IllegalStateException) {
             reportError(label, failure)
         }
-        val millis = (System.nanoTime() - started) / 1_000_000.0
+        val ended = System.nanoTime()
+        val millis = (ended - started) / 1_000_000.0
         val timing = timings.getOrPut(label, ::Timing)
-        if (millis > 10) {
+        timing.counted(ended, repeats)?.let { (count, longest) ->
+            logger.warning("[$id] $label took over ${platform.callBudget} ms $count more times in the ${TimeUnit.NANOSECONDS.toSeconds(repeats)} s after it was reported, at most ${format(longest)} ms")
+        }
+        if (millis > platform.callBudget && !timing.counts(millis, ended, repeats)) {
             val facts = buildList {
                 val usual = timing.usual()
                 when {
@@ -256,6 +269,45 @@ private class Timing {
     fun add(millis: Double) {
         recent[(calls % recent.size).toInt()] = millis
         calls++
+    }
+
+    /** When the slow call that opened the span of repeats ended, how many were reported in it and the longest; null before one is. */
+    private var reportedAt: Long? = null
+    private var reported = 0
+    private var longestReported = 0.0
+    private var counted = 0
+    private var longestCounted = 0.0
+
+    /**
+     * Whether a slow call of [millis] that ended at [now] is counted rather than reported: within [span] of the one that
+     * opened the span, after three reported in it, and no longer than any of them. One reported after the span starts
+     * a new one.
+     */
+    fun counts(millis: Double, now: Long, span: Long): Boolean {
+        val at = reportedAt
+        if (at == null || now - at >= span) {
+            reportedAt = now
+            reported = 0
+            longestReported = 0.0
+        } else if (reported >= 3 && millis <= longestReported) {
+            counted++
+            longestCounted = maxOf(longestCounted, millis)
+            return true
+        }
+        reported++
+        longestReported = maxOf(longestReported, millis)
+        return false
+    }
+
+    /** The slow calls counted, how many and the longest, once [span] passed since the reported one before them; then none. */
+    fun counted(now: Long, span: Long): Pair<Int, Double>? {
+        val at = reportedAt ?: return null
+        if (counted == 0 || now - at < span) return null
+        return (counted to longestCounted).also {
+            counted = 0
+            longestCounted = 0.0
+            reportedAt = null
+        }
     }
 
     /** The median of the recent calls, once there are enough to call it usual. */
