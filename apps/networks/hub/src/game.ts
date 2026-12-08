@@ -186,8 +186,13 @@ const hotbarKey = () => {
     .build();
 };
 
-/** The blog's newest posts, from the website's sources as Vite read them when it built the bundle. */
-const blog = posts(import.meta.glob<string>("../../../platform/website/src/content/docs/blog/*.md", { query: "?raw", import: "default", eager: true }));
+/**
+ * The blog's newest posts, from the website's sources as Vite read them when it built the bundle. Read when a view
+ * first draws them, on the server: `import.meta.glob` is Vite's, and a stack that imports this module to plan it runs
+ * none of it.
+ */
+let blogRead: ReturnType<typeof posts> | undefined;
+const blog = () => (blogRead ??= posts(import.meta.glob<string>("../../../platform/website/src/content/docs/blog/*.md", { query: "?raw", import: "default", eager: true })));
 
 /** Where things stand in the hall, facing the arrival; the board, the logo and the name are the hall's own. */
 const places = {
@@ -208,7 +213,7 @@ const cleared = (h: H) => h.box.from(site.from.x, site.from.y, site.from.z).to(s
 
 /** The tab list: who is here, and the blog's newest posts. */
 const tabList = (h: H, online: Online) =>
-  h.region(...TabList(h, { players: online, view: (parts) => hubTabList(h, parts, { posts: blog }) }));
+  h.region(...TabList(h, { players: online, view: (parts) => hubTabList(h, parts, { posts: blog() }) }));
 
 /**
  * The hub as players see it, drawn from the Hub's model: the hall on its cleared site, with the departure board and
@@ -233,7 +238,7 @@ const HubGame = (login: Login | undefined) => {
           onClose: () => HubMessage.DialogClosed({ player: opened.player }),
           view: (parts) =>
             opened.dialog === "help"
-              ? helpDialog(h, parts, { login: login !== undefined, posts: blog, onLogin: () => HubMessage.LoginRequested({ player: opened.player }) })
+              ? helpDialog(h, parts, { login: login !== undefined, posts: blog(), onLogin: () => HubMessage.LoginRequested({ player: opened.player }) })
               : opened.dialog === "networks"
               ? networksDialog(h, parts, {
                 networks: networksOf(Option.map(Array.findFirst(where, (entry) => entry.player === opened.player), (entry) => entry.places)),
