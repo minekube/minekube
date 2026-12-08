@@ -1,7 +1,7 @@
 import type { Operator } from "@minekube/network/Registry";
 import { Array, Clock, Duration, Effect, FileSystem, Path, Random, Redacted, Schedule, Schema } from "effect";
 import { Jwk, Jwt } from "effect/jose";
-import { home } from "./installation.ts";
+import { minekubeHome as home } from "./DevSlot.ts";
 
 /**
  * `mk` as the local API's issuer: the API that `mk` runs trusts tokens of a key only this machine holds

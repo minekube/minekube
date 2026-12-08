@@ -9,7 +9,7 @@ import { Array, Effect, FileSystem, Option, Path, Record, Schema } from "effect"
 import type { PluginOption } from "vite";
 import { Digest } from "effect/crypto";
 import type { PlatformName } from "./Platform.ts";
-import { BuildFailed } from "./Vite.ts";
+import { BuildFailed, bundle, preludes } from "./Vite.ts";
 
 /** Makes a failure of the build, in the words of what failed, the build's. */
 export const buildFailed = (error: { readonly message: string }) => BuildFailed.make({ reason: error.message });
@@ -65,6 +65,16 @@ export const writeEntry = Effect.fn("writeEntry")(function* (root: string, bundl
   const current = yield* fs.readFileString(file).pipe(Effect.orElseSucceed(() => ""));
   if (current !== source) yield* fs.writeFileString(file, source);
   return path.relative(root, file);
+});
+
+/**
+ * The bundle of the class in `main` (a module's path), built as a deploy builds it, to its source in memory: what a
+ * test installs on a server of its own, with no stack to place it. The entry goes where `writeEntry` puts it.
+ */
+export const bundleOfClass = Effect.fn("bundleOfClass")(function* (options: { readonly main: string; readonly name: string; readonly platform: PlatformName; readonly env?: { readonly [name: string]: string } | undefined }) {
+  const root = yield* projectRootOf(options.main);
+  const entry = yield* writeEntry(root, options, options.env);
+  return yield* bundle({ root, entry, prelude: preludes[options.platform], plugins: serverPlugins });
 });
 
 const PackageJson = Schema.fromJsonString(Schema.Struct({ version: Schema.optionalKey(Schema.String) }));

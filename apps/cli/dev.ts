@@ -286,11 +286,12 @@ export interface Showing {
 
 /**
  * The environment the project's Alchemy runs with: the local API of this slot, which the stack's providers call, and
- * the slot itself, so everything it starts (the API's address, the dev ports) is this slot's.
+ * the slot itself, so everything it starts (the API's address, the dev ports) is this slot's, and the Minekube home
+ * `mk` uses, so the stack finds the same sessions and keys whichever copy of the SDK it runs.
  */
 const stackEnvironment = Effect.fn("stackEnvironment")(function* (api: string) {
   const slot = yield* devSlot;
-  return { MINEKUBE_API: api, MINEKUBE_DEV_SLOT: `${slot}`, NO_COLOR: "1" };
+  return { MINEKUBE_API: api, MINEKUBE_DEV_SLOT: `${slot}`, MINEKUBE_HOME: yield* home, NO_COLOR: "1" };
 });
 
 /** The level of a line Alchemy printed that is no event: an error where it says so. */

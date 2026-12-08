@@ -20,7 +20,7 @@ import { MinestomBundle, PaperBundle, VelocityBundle } from "./Bundle.ts";
 export { Access, type AccessAttributes, type AccessProps, player, serversOf } from "./Access.ts";
 export { ApiFailed, MinekubeApi } from "./Api.ts";
 export type { BundleAttributes, BundleProps } from "./Bundle.ts";
-export { LoginServer, loginAudience, type LoginClient, type ServerEndpoint, TokenUnavailable } from "./Bindings.ts";
+export { LoginServer, loginAudience, loginKeys, type LoginClient, type ServerEndpoint, TokenUnavailable } from "./Bindings.ts";
 export { Deployment, type DeploymentProps, type BundleOf } from "./Deployment.ts";
 export { Grant, type GrantAttributes, type GrantProps } from "./Grant.ts";
 export { Host, host, type HostAttributes, type HostProps } from "./Host.ts";

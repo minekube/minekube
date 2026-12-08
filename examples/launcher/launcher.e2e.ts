@@ -1,12 +1,13 @@
 // The launcher from a player's view: a real Minecraft client joins the running dev server
-// (`mk server`, with `mk dev examples/launcher`), walks to the sign and right-clicks it. The client
+// (`mk server`; the test installs the launcher on it), walks to the sign and right-clicks it. The client
 // runs in a Minekube daemon started for the test, used through its API like `mk client` does; both
 // sides are read from their recordings. Run with `bun run test:e2e` from the repo root.
 // Local only: it needs the server and Java 25.
 import { BunHttpServer, BunServices } from "@effect/platform-bun";
 import { Api } from "@minekube/cli/api";
 import * as Daemon from "@minekube/cli/daemon";
-import { defaultServer } from "@minekube/cli/dev";
+import { defaultServer, installGame } from "@minekube/cli/dev";
+import * as Build from "@minekube/alchemy/Build";
 import * as Vite from "@minekube/alchemy/Vite";
 import { devAddresses } from "@minekube/alchemy/DevSlot";
 import { expect, test } from "bun:test";
@@ -50,10 +51,16 @@ const daemon = HttpRouter.serve(Daemon.layer().pipe(Layer.provide([FetchHttpClie
   Layer.provideMerge(BunHttpServer.layerTest),
 );
 
-const launched = Effect.gen(function* () {
+const launched = Effect.scoped(Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const started = yield* Clock.currentTimeMillis;
   const project = import.meta.dir;
+  // The launcher on the dev server, built as a deploy builds it: `mk dev` runs the stack's own servers, not this one.
+  const serverDirectory = yield* defaultServer;
+  const game = yield* Build.bundleOfClass({ main: path.join(project, "src/game.ts"), name: "launcher", platform: "paper" });
+  yield* installGame(serverDirectory, "launcher", game);
+  yield* Effect.addFinalizer(() => fs.remove(path.join(serverDirectory, "plugins/Minekube/games/launcher.js")).pipe(Effect.ignore));
   const bot = yield* Vite.bundle({ root: project, entry: path.join(project, "client/bot.ts"), prelude: "@minekube/client/prelude" });
   const api = yield* HttpApiClient.make(Api);
   const dev = yield* devAddresses;
@@ -76,7 +83,6 @@ const launched = Effect.gen(function* () {
   yield* api.clients.remove({ params: { name: "Bot" } });
 
   // The server's recording of the game saw the same click from the same player and launched it.
-  const serverDirectory = yield* defaultServer;
   const server = path.join(serverDirectory, "plugins/Minekube/recordings/launcher");
   const recorded = yield* recordedSince(server, started);
   const clicks = Array.filter(recorded, (entry) => entry.message?._tag === "ClickedSign" && entry.message.name === "Bot");
@@ -85,7 +91,7 @@ const launched = Effect.gen(function* () {
     expect(Array.map(clicks[0]?.commands ?? [], (command) => command.name)).toContain("launcher/Launch");
     expect(rise).toBeGreaterThan(3);
   });
-});
+}));
 
 test("a player who right-clicks the sign is launched", () =>
   Effect.runPromise(launched.pipe(Effect.provide(daemon.pipe(Layer.provideMerge(BunServices.layer))))), 300_000);

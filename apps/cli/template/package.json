@@ -29,7 +29,10 @@
     "vite": "8.4.0"
   },
   "overrides": {
+    "@minekube/minestom": "file:./vendor/minekube-minestom.tgz",
     "@minekube/network": "file:./vendor/minekube-network.tgz",
-    "@minekube/runtime": "file:./vendor/minekube-runtime.tgz"
+    "@minekube/paper": "file:./vendor/minekube-paper.tgz",
+    "@minekube/runtime": "file:./vendor/minekube-runtime.tgz",
+    "@minekube/velocity": "file:./vendor/minekube-velocity.tgz"
   }
 }

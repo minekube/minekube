@@ -10,7 +10,7 @@ import { Effect, FileSystem, Path } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { Base64Url } from "effect/encoding";
 import { home } from "./installation.ts";
-import { writeSecret } from "./operator.ts";
+import { writeSecret } from "@minekube/alchemy/Operator";
 
 /** The file with the token of the slot's dev server, in `profilesDirectory`. */
 export const controlTokenFile = (profilesDirectory: string) => `${profilesDirectory}/control-token`;

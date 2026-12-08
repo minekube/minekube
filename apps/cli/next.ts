@@ -5,7 +5,7 @@
  */
 import { Array, Console, Duration, Effect, Option, Record, Schema, String } from "effect";
 import { localApi } from "@minekube/alchemy/DevSlot";
-import { accountApi, client, readSessions } from "./account.ts";
+import { accountApi, client, readSessions } from "@minekube/alchemy/Account";
 import { Output, spaces, styles, width } from "./output.ts";
 import * as Project from "./project.ts";
 import { missingParts, type Part, platformsOf } from "./parts.ts";

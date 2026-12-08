@@ -3,7 +3,7 @@ import { MinekubeApi, Unauthorized } from "@minekube/network/MinekubeApi";
 import { Clock, Effect, FileSystem, Option, Path, Schedule, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
-import { home } from "./installation.ts";
+import { minekubeHome as home } from "./DevSlot.ts";
 
 // The sessions `mk login` keeps, one per API, in the Minekube home's `sessions.json`, readable by this user
 // only (docs/network.md, "Konten"). Access tokens last an hour; `mk` refreshes them as it needs them.

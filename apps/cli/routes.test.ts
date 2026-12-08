@@ -16,7 +16,7 @@ import { HttpApiClient } from "effect/http-api";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { apiBundle } from "./api-bundle.ts";
 import { managerClient, throwawayApi } from "./minekube-api.ts";
-import * as Operator from "./operator.ts";
+import * as Operator from "@minekube/alchemy/Operator";
 import { enrolledHost } from "./test-host.ts";
 
 const cli = `${import.meta.dir}/cli.ts`;

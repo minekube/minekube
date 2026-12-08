@@ -9,6 +9,7 @@ import { Effect, Option, Runtime, Schema, Stream } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { apiFlag } from "./apis.ts";
+import { home } from "./installation.ts";
 import { asOwner } from "./minekube-api.ts";
 import { Output, jsonFlag, printJson } from "./output.ts";
 import * as Project from "./project.ts";
@@ -72,7 +73,7 @@ export const run = Effect.fn("run")(function* (given: {
   ];
   const handle = yield* spawner.spawn(ChildProcess.make(process.execPath, [bin, given.command, "--stage", given.stage, ...flags], {
     cwd: given.root,
-    env: { MINEKUBE_API: given.api },
+    env: { MINEKUBE_API: given.api, MINEKUBE_HOME: yield* home },
     extendEnv: true,
     stdin: given.json ? "ignore" : "inherit",
     stdout: given.json ? "pipe" : "inherit",

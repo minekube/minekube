@@ -199,6 +199,8 @@ export interface BundleOptions {
   readonly root: string;
   readonly entry: string;
   readonly prelude: string;
+  /** Plugins besides the entry, such as `serverPlugins` of `Build.ts` for a bundle class. */
+  readonly plugins?: ReadonlyArray<PluginOption> | undefined;
 }
 
 /** One bundle, built as `buildBundles` builds them, to its source in memory: such as a test's bot. */
@@ -208,6 +210,7 @@ export const bundle = Effect.fn("bundle")(function* (options: BundleOptions) {
     name: "bundle",
     bundle: { platform: "paper", entry: options.entry, prelude: options.prelude },
     mode: "production",
+    plugins: options.plugins,
     build: { write: false },
     sourcemap: false,
   });

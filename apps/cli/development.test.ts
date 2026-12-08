@@ -2,7 +2,7 @@ import { BunServices } from "@effect/platform-bun";
 import { describe, expect, test } from "bun:test";
 import { Clock, ConfigProvider, Effect, FileSystem, Option, Path, String } from "effect";
 import type { ChildProcessSpawner } from "effect/process";
-import { save } from "./account.ts";
+import { save } from "@minekube/alchemy/Account";
 import { developmentEnvironment, developmentOf, motdOf, noProfiler, offlineUuid, productionEnvironment, projectMotd } from "./development.ts";
 
 const alex = { id: "36532b5e-c442-4dbb-a24c-c7e55d0f979a", name: "Alex" };

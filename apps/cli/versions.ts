@@ -9,7 +9,8 @@ import * as LabelSelector from "@minekube/network/LabelSelector";
 import { type Assignment, type Bundle, type Revision, Revisions as RevisionsSchema, platformLabel, runningVersion, runsVersion, versionLabel } from "@minekube/network/Registry";
 import { Array, Console, Effect, Option, Record, Schema, String } from "effect";
 import { Argument, Command, Flag, Prompt } from "effect/cli";
-import { apiFlag, asOwner, localTime, managerClient, membersOf, networkFlag, refused } from "./minekube-api.ts";
+import { apiFlag, asOwner, localTime, managerClient, membersOf, networkFlag } from "./minekube-api.ts";
+import { refused } from "@minekube/alchemy/Manager";
 import { jsonFlag, Output, printJson } from "./output.ts";
 
 class BundlesLeave extends Schema.TaggedError<BundlesLeave, { readonly brand: unique symbol }>()("BundlesLeave", { reason: Schema.String }) {

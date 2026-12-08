@@ -33,7 +33,7 @@ const program = Effect.gen(function* () {
   const host = yield* ServerHost;
   yield* host.run(Effect.gen(function* () {
     yield* Effect.forkScoped(sleep);
-    yield* Paper.mount(RoundGame, {}).pipe(Effect.provide(Commands));
+    return yield* Paper.mount(RoundGame, {}).pipe(Effect.provide(Commands));
   }));
 });
 

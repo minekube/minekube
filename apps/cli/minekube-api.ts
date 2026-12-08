@@ -2,48 +2,25 @@ import { joinAddress } from "./addresses.ts";
 import * as LabelSelector from "@minekube/network/LabelSelector";
 import { issuerOf, OpenIdConfiguration, Operators } from "@minekube/network/Registry";
 import { apiSlot, defaults, devAddresses, devSlot, directoriesOf } from "@minekube/alchemy/DevSlot";
-import { BadRequest, Forbidden, NotFound, MinekubeApi, TooManyRequests, Unauthorized } from "@minekube/network/MinekubeApi";
-import { Conflict, type InstanceList, NoHost, Occupied, OverQuota, Unsupported } from "@minekube/network/Instances";
+import { MinekubeApi } from "@minekube/network/MinekubeApi";
+import type { InstanceList } from "@minekube/network/Instances";
 import type { Instance } from "@minekube/network/Registry";
-import { Array, Config, Console, DateTime, type Duration, Effect, Exit, FileSystem, Option, Path, Record, Redacted, Schedule, Schema, Scope, Stream, String } from "effect";
+import { Array, Console, DateTime, type Duration, Effect, Exit, FileSystem, Option, Path, Record, Schedule, Schema, Scope, Stream, String } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import { Base64Url, Hex } from "effect/encoding";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { accountApi, session } from "./account.ts";
+import { accountApi } from "@minekube/alchemy/Account";
 import { apiBundle, ipv6Loopback, workerdBinary, workerdConfig } from "./api-bundle.ts";
 import { home, installation, slotDefault } from "./installation.ts";
-import * as Operator from "./operator.ts";
+import { ApiRefused, managerToken, refused } from "@minekube/alchemy/Manager";
+import * as Operator from "@minekube/alchemy/Operator";
 import { notePid, stopLeftover } from "./processes.ts";
 import { shownDefault } from "./help.ts";
 
-/**
- * The token `mk` manages networks at `api` with: MINEKUBE_API_TOKEN, an admin's, short-lived from the
- * API's issuer (for staging `kubectl create token mk-admin -n minekube-staging --audience <api>`) or of an OIDC rule's
- * (a CI job's); for an API on this machine one `mk` makes, as its admin; else the session of `mk login`, which
- * manages what the account has a role on.
- */
-export const managerToken = Effect.fn("managerToken")(function* (api: string) {
-  const configured = yield* Config.option(Config.Redacted("MINEKUBE_API_TOKEN"));
-  if (Option.isSome(configured)) return configured.value;
-  if (["localhost", "127.0.0.1"].includes(new URL(api).hostname)) return yield* Operator.token("admin", api);
-  const { access } = yield* session(api);
-  return Redacted.make(access);
-});
-
 /** Who may run the commands that manage a network, as their help says it. */
 export const asOwner = "Run it as an account with the role (mk login), or with MINEKUBE_API_TOKEN, a token of the API's issuer or of an OIDC rule's. At the local API, mk is the admin.";
-
-/** What `mk` says when the API refuses its token: where the token came from. */
-export const whichToken = "mk uses MINEKUBE_API_TOKEN while it is set, else an admin token of its own for the local API, else the session of mk login";
-
-class ApiRefused extends Schema.TaggedError<ApiRefused, { readonly brand: unique symbol }>()("ApiRefused", { status: Schema.Int, reason: Schema.String }) {
-  override get message() {
-    // The API's own reason says what is wrong; the status adds nothing for a person.
-    return `${this.reason}${this.status === 401 ? `. ${whichToken}` : ""}`;
-  }
-}
 
 import { apiFlag } from "./apis.ts";
 import { afterNetworkCreate, networkDomain, printNext } from "./next.ts";
@@ -64,15 +41,6 @@ export const managerClient = (api: string) =>
       baseUrl: api,
       transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(token)),
     }));
-
-// The client decoded each refusal by its tag (the older plain-text ones by their status): some share a status, as
-// `Forbidden`, `OverQuota` and `NoHost` do, so the status follows from the tag, never the other way round.
-const isRefusal = Schema.is(Schema.Union([BadRequest, Unauthorized, Forbidden, NotFound, TooManyRequests, Conflict, Occupied, OverQuota, NoHost, Unsupported]));
-const statuses = { BadRequest: 400, Unauthorized: 401, Forbidden: 403, NotFound: 404, TooManyRequests: 429, Conflict: 409, Occupied: 423, OverQuota: 403, NoHost: 403, Unsupported: 422 } as const;
-
-/** Why the API refused, with its status. */
-export const refused = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  Effect.mapError(effect, (error) => (isRefusal(error) ? ApiRefused.make({ status: statuses[error._tag], reason: error.reason }) : error));
 
 /** The servers of a network's instances, those that joined by themselves and the members of managed ones. */
 export const membersOf = (list: InstanceList): ReadonlyArray<Instance> =>

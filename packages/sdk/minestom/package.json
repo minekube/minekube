@@ -23,6 +23,11 @@
   "peerDependencies": {
     "@minekube/minestom-types": "*"
   },
+  "peerDependenciesMeta": {
+    "@minekube/minestom-types": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@minekube/minestom-types": "workspace:*"
   }

@@ -24,6 +24,11 @@
   "peerDependencies": {
     "@minekube/paper-types": "*"
   },
+  "peerDependenciesMeta": {
+    "@minekube/paper-types": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@minekube/paper-types": "workspace:*"
   }

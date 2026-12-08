@@ -16,11 +16,14 @@ export interface Wall {
   readonly maps: ReadonlyArray<net.minecraft.world.level.saveddata.maps.MapId>;
 }
 
-/** The wall within 16 blocks of the player, once all its frames hold maps. */
+/**
+ * The wall within 32 blocks of the player (as far as the server lets a player aim at it: a player spawns up to 10 blocks
+ * from the world's spawn, and the wall stands 12 behind it and 16 wide), once all its frames hold maps.
+ */
 export const find = (minecraft: net.minecraft.client.Minecraft, tiles: number): Wall | undefined => {
   const { player, level } = minecraft;
   if (player === null || level === null) return undefined;
-  const frames = Array.flatMap(Java.from(level.getEntitiesOfClass(ItemFrame.class, player.getBoundingBox().inflate(16))), (frame) => {
+  const frames = Array.flatMap(Java.from(level.getEntitiesOfClass(ItemFrame.class, player.getBoundingBox().inflate(32))), (frame) => {
     const map = frame.getItem().get(DataComponents.MAP_ID);
     return map === null ? [] : [{ frame, map, block: frame.blockPosition() }];
   });

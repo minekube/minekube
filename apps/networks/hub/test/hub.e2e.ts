@@ -14,8 +14,8 @@
 // joins the hub again, and the hub greets it with its networks in the chat. The bot's pictures of each go to
 // `.dev/hub/`.
 //
-// It needs the Minestom dev server as the API's login server, offline so a bot may join:
-// `mk server --platform minestom --login-server`, and the Paper dev server of the next dev slot, which takes the
+// It needs the Minestom dev server as a server of the network `play`, which is the local API's login server, and
+// offline at the local API so a bot may join: `mk server --platform minestom --login-server --join play`, and the Paper dev server of the next dev slot, which takes the
 // second transfer: `MINEKUBE_DEV_SLOT=<slot + 1> mk server --platform paper`. Then `bun run test:e2e:minestom` from
 // the repo root. The client runs in a Minekube daemon started for the test, used through its API like `mk client`
 // does; the first run downloads it.
@@ -23,6 +23,8 @@ import { BunHttpServer, BunServices } from "@effect/platform-bun";
 import { Api } from "@minekube/cli/api";
 import * as Daemon from "@minekube/cli/daemon";
 import { defaultMinestom, installMinestomBundle } from "@minekube/cli/dev";
+import { loginKeys } from "@minekube/alchemy";
+import * as Build from "@minekube/alchemy/Build";
 import * as Vite from "@minekube/alchemy/Vite";
 import { MinekubeApi } from "@minekube/network/MinekubeApi";
 import { addressesOf, devAddresses, localApi } from "@minekube/alchemy/DevSlot";
@@ -61,7 +63,14 @@ const revision = (bundle: string) => String.slice(new Bun.CryptoHasher("sha256")
  * go, as a run that was stopped leaves them too.
  */
 const hubBundle = Effect.fn("hubBundle")(function* (project: string) {
-  const built = yield* Vite.bundle({ root: project, entry: "src/game.ts", prelude: Vite.preludes.minestom });
+  // What `Minekube.LoginServerToken` records when a stack plans: the API the hub asks, and how a player logs in there.
+  const api = yield* localApi;
+  const built = yield* Build.bundleOfClass({
+    main: `${project}/src/game.ts`,
+    name: "hub",
+    platform: "minestom",
+    env: { [loginKeys.api]: api, [loginKeys.command]: `mk login --api ${api} --code` },
+  });
   return `${built}\n// built at ${yield* Clock.currentTimeMillis}\n`;
 });
 

@@ -8,7 +8,8 @@
 import * as Access from "@minekube/network/Access";
 import { Array, Console, Effect, FileSystem, Option, Record, Schema, String } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
-import { apiFlag, asOwner, labelsOf, managerClient, networkFlag, refused } from "./minekube-api.ts";
+import { apiFlag, asOwner, labelsOf, managerClient, networkFlag } from "./minekube-api.ts";
+import { refused } from "@minekube/alchemy/Manager";
 import { jsonFlag, printJson } from "./output.ts";
 
 class InvalidAccess extends Schema.TaggedError<InvalidAccess, { readonly brand: unique symbol }>()("InvalidAccess", { reason: Schema.String }) {

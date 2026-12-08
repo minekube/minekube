@@ -4,7 +4,7 @@ import { Console, Effect, FileSystem, Option, Path, Schema, String } from "effec
 import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { exitCodeLogged, home, installation, platform, releaseFile, requireGlibc, slotDefault } from "./installation.ts";
-import { tokenFile } from "./operator.ts";
+import { tokenFile } from "@minekube/alchemy/Operator";
 import { spawnLogged } from "./minekube-api.ts";
 import { stopLeftover } from "./processes.ts";
 import { localApiFlag } from "./apis.ts";

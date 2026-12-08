@@ -7,8 +7,10 @@ import { BunHttpServer, BunRuntime, BunServices } from "@effect/platform-bun";
 import { Api } from "@minekube/cli/api";
 import * as Daemon from "@minekube/cli/daemon";
 import { defaultMinestom, installMinestomBundle } from "@minekube/cli/dev";
+import { loginKeys } from "@minekube/alchemy";
+import * as Build from "@minekube/alchemy/Build";
 import * as Vite from "@minekube/alchemy/Vite";
-import { devAddresses } from "@minekube/alchemy/DevSlot";
+import { devAddresses, localApi } from "@minekube/alchemy/DevSlot";
 import { Clock, Console, Effect, FileSystem, Layer, Option, Path, Schedule, String } from "effect";
 import { Digest } from "effect/crypto";
 import { FetchHttpClient, HttpRouter } from "effect/http";
@@ -27,7 +29,13 @@ const program = Effect.gen(function* () {
   const path = yield* Path.Path;
   const server = yield* defaultMinestom;
   const { port } = (yield* devAddresses).server;
-  const hub = yield* Vite.bundle({ root: path.join(import.meta.dir, ".."), entry: "src/game.ts", prelude: Vite.preludes.minestom });
+  const minekube = yield* localApi;
+  const hub = yield* Build.bundleOfClass({
+    main: path.join(import.meta.dir, "../src/game.ts"),
+    name: "hub",
+    platform: "minestom",
+    env: { [loginKeys.api]: minekube, [loginKeys.command]: `mk login --api ${minekube} --code` },
+  });
   yield* installMinestomBundle(server, id, hub);
   yield* Effect.sleep("10 seconds");
   const api = yield* HttpApiClient.make(Api);

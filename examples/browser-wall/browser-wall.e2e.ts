@@ -1,5 +1,5 @@
-// The wall from two players' view: two real Minecraft clients join the running dev server (`mk server`, with
-// `mk dev examples/browser-wall` and the Kitesurf container on 127.0.0.1:8787), each sees their own page on the
+// The wall from two players' view: two real Minecraft clients join the running dev server (`mk server`, which
+// the test puts the wall on, and the Kitesurf container on 127.0.0.1:8787), each sees their own page on the
 // same wall, one clicks the button and the other scrolls the list, and each sees only their own change, down to
 // which maps changed. Then one leaves and the other keeps scrolling, opens the page again with `/browse`, goes back
 // and forward with the toolbar, and opens an address through the address bar's dialog. The clients run in a
@@ -7,10 +7,11 @@
 // they saw and did (`client/WallViewer.ts`), which is all the test waits for, and the server's recording says
 // what the game made of each press. Run with `bun run test:e2e`. Local only.
 import { BunServices } from "@effect/platform-bun";
-import { defaultServer } from "@minekube/cli/dev";
+import { defaultServer, installGame } from "@minekube/cli/dev";
+import * as Build from "@minekube/alchemy/Build";
 import { devAddresses } from "@minekube/alchemy/DevSlot";
 import { expect, test } from "bun:test";
-import { Array, Clock, Effect, Layer, Option, Path } from "effect";
+import { Array, Clock, Effect, FileSystem, Layer, Option, Path } from "effect";
 import { changed, daemon, page, players, recordedSince, toolbarOf } from "./players.ts";
 import { grid, toolbar } from "./src/BrowserWall.ts";
 import { rows } from "./src/page.ts";
@@ -20,9 +21,15 @@ const button = Array.makeBy(grid.columns, (index) => grid.columns * (toolbar.row
 const list = Array.makeBy(grid.columns * (grid.rows - toolbar.rows - rows.list), (index) => grid.columns * (toolbar.rows + rows.list) + index);
 
 const played = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const started = yield* Clock.currentTimeMillis;
   const dev = yield* devAddresses;
+  // The wall on the dev server, built as a deploy builds it: `mk dev` runs the stack's own servers, not this one.
+  const server = yield* defaultServer;
+  const wall = yield* Build.bundleOfClass({ main: path.join(import.meta.dir, "src/game.ts"), name: "browser-wall", platform: "paper" });
+  yield* installGame(server, "browser-wall", wall);
+  yield* Effect.addFinalizer(() => fs.remove(path.join(server, "plugins/Minekube/games/browser-wall.js")).pipe(Effect.ignore));
   const { api, bundle, join, settled, changedFrom, run, act, look } = yield* players(`localhost:${dev.server.port}`);
   const [click, scroll, browse, back, forward, address, open] = [
     yield* bundle("click.ts"),
@@ -90,7 +97,6 @@ const played = Effect.gen(function* () {
   yield* look(sam, "opened");
 
   // The server's recording says what the game made of each press, scroll and address.
-  const server = yield* defaultServer;
   const directory = path.join(server, "plugins/Minekube/recordings/browser-wall");
   const recorded = yield* recordedSince(directory, started);
   const idOf = (name: string) =>

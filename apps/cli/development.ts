@@ -1,7 +1,7 @@
 import type { Development } from "@minekube/network/Instances";
 import { Array, Clock, Config, Effect, Option, String } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { readSessions } from "./account.ts";
+import { readSessions } from "@minekube/alchemy/Account";
 
 /** The UUID an offline-mode server gives a name, so a client, a server and `mk` agree on the player. */
 export const offlineUuid = (name: string) => {

@@ -10,9 +10,10 @@ import { bearer, Instances, layer as instancesLayer } from "@minekube/network/In
 import { Array, Console, DateTime, Effect, Layer, Option, Order, Record, Result, Schema, SchemaIssue, Stream, String } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { unreachable } from "./apis.ts";
-import { apiFlag, asOwner, labelsOf, localTime, managerClient, managerToken, networkFlag, refused, selectorOf, whichToken } from "./minekube-api.ts";
+import { apiFlag, asOwner, labelsOf, localTime, managerClient, networkFlag, selectorOf } from "./minekube-api.ts";
+import { managerToken, refused, whichToken } from "@minekube/alchemy/Manager";
 import { docsUrl } from "./help.ts";
-import { writeSecret } from "./operator.ts";
+import { writeSecret } from "@minekube/alchemy/Operator";
 import { jsonFlag, printJson } from "./output.ts";
 
 /** None of a flag one may repeat: one given no times is no required flag. */

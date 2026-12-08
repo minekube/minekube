@@ -5,7 +5,7 @@
 import { joinAddress } from "./addresses.ts";
 import { Array, Console, Effect, FileSystem, Option, Path, Schema } from "effect";
 import { CliError, Prompt } from "effect/cli";
-import { accountApi } from "./account.ts";
+import { accountApi } from "@minekube/alchemy/Account";
 import { commandApi } from "./apis.ts";
 import { develop } from "./dev.ts";
 import { createProject } from "./init.ts";

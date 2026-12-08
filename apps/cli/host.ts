@@ -36,8 +36,9 @@ import { Array, Cause, Clock, Console, Deferred, Duration, Effect, Exit, Fiber, 
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { home, javaExecutable, runtimeJar, versions as pinnedVersions } from "./installation.ts";
-import { keyIdOf, localApi, loginServers, managerClient, refused } from "./minekube-api.ts";
-import * as Operator from "./operator.ts";
+import { keyIdOf, localApi, loginServers, managerClient } from "./minekube-api.ts";
+import { refused } from "@minekube/alchemy/Manager";
+import * as Operator from "@minekube/alchemy/Operator";
 import { download, jarName, resolve } from "./platforms.ts";
 import { localJoin } from "./addresses.ts";
 import { irohRelayOf, listening, slotRelay } from "./relay.ts";

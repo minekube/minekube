@@ -15,8 +15,9 @@ import { download, type Pinned } from "./platforms.ts";
 import { devtools } from "./devtools.ts";
 import { controlEnvironment } from "./profiler-control.ts";
 import { developmentEnvironment } from "./development.ts";
-import { admit, instanceId, localApi, loginServers, managerClient, refused, spawnLogged } from "./minekube-api.ts";
-import { writeSecret } from "./operator.ts";
+import { admit, instanceId, localApi, loginServers, managerClient, spawnLogged } from "./minekube-api.ts";
+import { refused } from "@minekube/alchemy/Manager";
+import { writeSecret } from "@minekube/alchemy/Operator";
 import { devServerMarker, minestomAcceptsTransfers, notePid } from "./processes.ts";
 import { irohRelayOf, relayBinary, relayCommandLine, slotRelay } from "./relay.ts";
 import { rcon, type RconTarget } from "./rcon.ts";
@@ -386,7 +387,8 @@ const runNetwork = Effect.fn("runNetwork")(function* (javaFlag: Option.Option<st
 /**
  * Makes the dev server in `directory` public in `network`, or private again without one. Public: its key is put into
  * the network (as its owner, `mk login`), its connector dials out to the relay, and it runs in online mode, as anyone
- * can reach it. Private: no connector, offline mode, `localhost` only. Returns the address players join at. `data` is
+ * can reach it; joined to a network at the local API (`localPort`), whose relay listens on this machine only, it stays
+ * offline, so a bot can join it. Private: no connector, offline mode, `localhost` only. Returns the address players join at. `data` is
  * the runtime's folder in it, where the connector reads `connector.json`.
  */
 const publish = Effect.fn("publish")(function* (directory: string, data: string, network: Option.Option<string>, api: string, relay: Option.Option<string>) {
@@ -423,7 +425,7 @@ const publish = Effect.fn("publish")(function* (directory: string, data: string,
     labels: { "minekube.com/entry": "true" },
   });
   yield* fs.writeFileString(connectorFile, `${connector}\n`);
-  yield* online(true);
+  yield* online(Option.isNone(localPort(api)));
   return Option.isSome(known) ? invite.address : `${network.value} (through the relay at ${relayUrl})`;
 });
 
@@ -508,7 +510,7 @@ export const serverCommand = Command.make("server", {
   )),
   join: Flag.String("join").pipe(Flag.optional, Flag.withMetavar("network"), Flag.withDescription(
     "Make the dev server public in a network you own (mk login, mk network create): players join <network>.<domain> through the network's relay, without an open port, " +
-      "and it runs in online mode, as anyone can reach it. Without it, the server is private.",
+      "and it runs in online mode, as anyone can reach it, unless the API is the local one, which only this machine reaches. Without it, the server is private.",
   )),
   api: Flag.String("api").pipe(
     Flag.withFallbackConfig(Config.String("MINEKUBE_API")),
@@ -626,7 +628,7 @@ export const preparedPaper = Effect.fn("preparedPaper")(function* (options: {
     );
   } else yield* Console.log(`The dev server starts on ${localJoin(port)}${joins}; its log: ${path.join(directory, "logs/latest.log")}`);
   // A development instance, in online mode once public (publish): every player sees the notices, the developer is an operator.
-  const environment = yield* developmentEnvironment(options.api, { onlineMode: Option.isSome(options.join), host: localServer });
+  const environment = yield* developmentEnvironment(options.api, { onlineMode: Option.isSome(options.join) && Option.isNone(localPort(options.api)), host: localServer });
   const io = options.console ? "inherit" : "ignore";
   const command = ChildProcess.make(options.java, [devServerMarker(directory), "-Xms512M", "-Xmx2G", nativeAccess, "-jar", jar, "--nogui"], {
     cwd: directory, stdin: io, stdout: io, stderr: io, detached: false, forceKillAfter: stopWithin, env: { ...environment, ...deployed.env, ...profiler }, extendEnv: true,
@@ -682,7 +684,7 @@ export const preparedMinestom = Effect.fn("preparedMinestom")(function* (options
     yield* Console.log(`Dev slot ${slot}: join ${localJoin(port)} (or mk client); devtools ${localUrl(addresses.devtools)}.${others}`);
   }
   // A development instance, in online mode once public (publish): every player sees the notices, the developer is an operator.
-  const environment = yield* developmentEnvironment(options.api, { onlineMode: Option.isSome(options.join), host: localServer });
+  const environment = yield* developmentEnvironment(options.api, { onlineMode: Option.isSome(options.join) && Option.isNone(localPort(options.api)), host: localServer });
   const command = (io: "inherit" | "pipe") =>
     ChildProcess.make(options.java, [devServerMarker(directory), "-Xms256M", "-Xmx2G", nativeAccess, minestomAcceptsTransfers, "-cp", Array.join(classPath, process.platform === "win32" ? ";" : ":"), "com.minekube.minestom.Launcher"], {
       cwd: directory, stdin: options.console ? "inherit" : "ignore", stdout: io, stderr: io, detached: false, forceKillAfter: stopWithin, env: { ...environment, ...deployed.env, ...profiler }, extendEnv: true,

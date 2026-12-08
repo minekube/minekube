@@ -6,8 +6,24 @@
  *
  * Named dev instances with free ports (docs/projects.md) replace this later.
  */
-import { Config, ConfigProvider, Effect, Option, Schema } from "effect";
+import { Config, ConfigProvider, Effect, FileSystem, Option, Path, Schema } from "effect";
+import { homedir } from "node:os";
 import { dual } from "effect/Function";
+
+/**
+ * The Minekube home, where `mk` and the stacks keep what is of this machine: the dev servers (`server`, `network`,
+ * `clients`, `instances`), Java and the downloads (`cache`, `minecraft`), the sessions of `mk login` and the key the
+ * local API trusts. MINEKUBE_HOME if set, else `.dev` in the checkout this package is in, else `~/.minekube`.
+ */
+export const minekubeHome: Effect.Effect<string, never, FileSystem.FileSystem | Path.Path> = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const configured = yield* Config.option(Config.String("MINEKUBE_HOME"));
+  if (Option.isSome(configured)) return path.resolve(configured.value);
+  // This package is `packages/sdk/alchemy/src` in the checkout, where `mk` is `apps/cli/cli.ts`; installed in a project it is not.
+  const root = path.resolve(import.meta.dirname, "../../../..");
+  return (yield* fs.exists(path.join(root, "apps/cli/cli.ts"))) ? path.join(root, ".dev") : path.join(homedir(), ".minekube");
+}).pipe(Effect.orDie);
 
 /** How many dev setups fit next to one another: slots 0 to 99, the highest port 35491. */
 export const slots = 100;

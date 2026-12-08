@@ -23,6 +23,11 @@
   "peerDependencies": {
     "@minekube/velocity-types": "*"
   },
+  "peerDependenciesMeta": {
+    "@minekube/velocity-types": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@minekube/velocity-types": "workspace:*"
   }

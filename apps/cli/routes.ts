@@ -8,7 +8,8 @@ import * as LabelSelector from "@minekube/network/LabelSelector";
 import { apex, Hostname, NetworkRoute } from "@minekube/network/Routes";
 import { Array, Console, Effect, Schema, String } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
-import { apiFlag, asOwner, managerClient, networkFlag, refused } from "./minekube-api.ts";
+import { apiFlag, asOwner, managerClient, networkFlag } from "./minekube-api.ts";
+import { refused } from "@minekube/alchemy/Manager";
 import { jsonFlag, printJson } from "./output.ts";
 
 class InvalidRoute extends Schema.TaggedError<InvalidRoute, { readonly brand: unique symbol }>()("InvalidRoute", { reason: Schema.String }) {

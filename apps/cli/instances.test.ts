@@ -22,7 +22,7 @@ import { HttpApiClient } from "effect/http-api";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { apiBundle } from "./api-bundle.ts";
 import { managerClient, throwawayApi } from "./minekube-api.ts";
-import * as Operator from "./operator.ts";
+import * as Operator from "@minekube/alchemy/Operator";
 import { enrolledHost } from "./test-host.ts";
 
 const hex = (bytes: Uint8Array) => Array.join(Array.map(Array.fromIterable(bytes), (byte) => String.padStart(byte.toString(16), 2, "0")), "");

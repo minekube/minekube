@@ -102,6 +102,7 @@ const plays = (version: string) =>
       yield* api.bundles.install({ params: { name: player, bundle: "command" }, payload: `${bundle}\n// step ${++steps}\n` });
     });
     const chat = (text: string) => until(`chat: ${text}`, Effect.map(read(clientLog), (log) => String.includes(log, `[CHAT] ${text}`) || undefined));
+    const actionBar = (text: string) => until(`action bar: ${text}`, Effect.map(read(clientLog), (log) => String.includes(log, `[ACTION BAR] ${text}`) || undefined));
 
     yield* type("server arena");
     yield* on("arena");
@@ -126,7 +127,8 @@ const plays = (version: string) =>
     yield* installProxyBundle(proxy, id, second);
     yield* until("revision two", Effect.map(read(proxyLog), (log) => String.includes(String.slice(log, beforeSwap), `Reloaded ${id} (${revision(second)})`) || undefined));
     const swapped = (yield* Clock.currentTimeMillis) - swapStarted;
-    yield* chat(`[proxy] Reloaded ${id} (${revision(second)})`);
+    // The runtime tells every player of a development instance in the action bar, not in chat.
+    yield* actionBar(`✔ ${id} reloaded · ${revision(second)}`);
 
     yield* type("server arena");
     yield* on("arena");

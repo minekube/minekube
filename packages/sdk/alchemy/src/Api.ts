@@ -5,7 +5,7 @@
  * `mk api` runs on this machine alike.
  */
 import { BunServices } from "@effect/platform-bun";
-import { managerToken, refused } from "@minekube/cli/minekube-api";
+import { managerToken, refused } from "@minekube/alchemy/Manager";
 import { MinekubeApi as Contract } from "@minekube/network/MinekubeApi";
 import { Config, Context, Effect, Layer, Option, Schema } from "effect";
 import { Digest, SecureRandom, Signature } from "effect/crypto";

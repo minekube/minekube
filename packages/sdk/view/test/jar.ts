@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Config, Effect } from "effect";
 import { FetchHttpClient } from "effect/http";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- whether tests skip is known when the module loads, before any Effect runs, and FileSystem.exists is asynchronous
 import { existsSync } from "node:fs";
@@ -6,8 +6,11 @@ import * as Assets from "../src/Assets.ts";
 import * as Mojang from "../src/Mojang.ts";
 import * as Zip from "../src/Zip.ts";
 
-/** The 26.3 client JAR `mk client` downloads, when it is there. */
-export const jar = `${import.meta.dir}/../../../../.dev/minecraft/versions/26.3/26.3.jar`;
+/** The Minekube home `mk` uses: MINEKUBE_HOME, else `.dev` in the checkout, as `home` of the CLI says (read here at load, before any Effect runs). */
+const minekubeHome = Effect.runSync(Config.String("MINEKUBE_HOME").pipe(Config.withDefault(`${import.meta.dir}/../../../../.dev`)));
+
+/** The 26.3 client JAR `mk client` downloads into the Minekube home, when it is there. */
+export const jar = `${minekubeHome}/minecraft/versions/26.3/26.3.jar`;
 export const hasJar = existsSync(jar);
 
 /** Serves the JAR on a free port, as Mojang serves it, and notes every request header sent. */

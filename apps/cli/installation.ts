@@ -1,9 +1,8 @@
-import { type DevAddresses, devAddresses } from "@minekube/alchemy/DevSlot";
+import { type DevAddresses, devAddresses, minekubeHome as home } from "@minekube/alchemy/DevSlot";
 import { Config, Console, Effect, FileSystem, Option, Path, Schedule, Schema, Stream, String } from "effect";
 import { CliError } from "effect/cli";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { homedir } from "node:os";
 import { gradleProperties } from "./properties.ts";
 import { step } from "./steps.ts";
 
@@ -77,18 +76,8 @@ export const installation: Effect.Effect<Installation, never, FileSystem.FileSys
   return { _tag: "Release", manifest: yield* Schema.decodeEffect(ManifestJson)(json) } as const;
 }).pipe(Effect.orDie);
 
-/**
- * The Minekube home: the dev server (`server`), the dev network (`network`), clients (`clients`), the
- * Minecraft client cache (`minecraft`) and the downloads (`cache`). MINEKUBE_HOME if set, else `.dev` in a
- * checkout, else `~/.minekube`.
- */
-export const home: Effect.Effect<string, never, FileSystem.FileSystem | Path.Path> = Effect.gen(function* () {
-  const path = yield* Path.Path;
-  const configured = yield* Config.option(Config.String("MINEKUBE_HOME"));
-  if (Option.isSome(configured)) return path.resolve(configured.value);
-  const current = yield* installation;
-  return current._tag === "Checkout" ? path.join(current.root, ".dev") : path.join(homedir(), ".minekube");
-}).pipe(Effect.orDie);
+/** The Minekube home (`minekubeHome` of `@minekube/alchemy/DevSlot`, which the stacks read the same way). */
+export { home };
 
 /** A flag's default from the addresses of the dev slot MINEKUBE_DEV_SLOT names; one that names no slot fails the command. */
 export const slotDefault = <A>(pick: (addresses: DevAddresses) => A) =>

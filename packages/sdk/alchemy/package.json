@@ -8,8 +8,11 @@
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
+    "./Account": "./src/Account.ts",
     "./DevSlot": "./src/DevSlot.ts",
     "./Manifest": "./src/Manifest.ts",
+    "./Manager": "./src/Manager.ts",
+    "./Operator": "./src/Operator.ts",
     "./PlatformRelease": "./src/PlatformRelease.ts",
     "./ReleasedApi": "./src/ReleasedApi.ts",
     "./Build": "./src/Build.ts",
@@ -20,7 +23,6 @@
     "@alchemy.run/cloudflare": "catalog:",
     "@effect/platform-bun": "catalog:",
     "@effect/platform-node": "catalog:",
-    "@minekube/cli": "workspace:*",
     "@minekube/minestom": "workspace:*",
     "@minekube/network": "workspace:*",
     "@minekube/paper": "workspace:*",
@@ -34,6 +36,7 @@
     "vite": "^8.4.0"
   },
   "devDependencies": {
+    "@minekube/cli": "workspace:*",
     "vite": "catalog:"
   },
   "scripts": {

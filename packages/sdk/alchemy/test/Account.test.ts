@@ -3,7 +3,7 @@ import { RefreshRequest } from "@minekube/network/Registry";
 import { describe, expect, test } from "bun:test";
 import { Clock, ConfigProvider, Effect, FileSystem, Layer, Ref } from "effect";
 import { FetchHttpClient, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
-import { readSessions, save, session } from "./account.ts";
+import { readSessions, save, session } from "@minekube/alchemy/Account";
 
 const alex = { id: "36532b5e-c442-3dbb-a24c-c7e55d0f979a", name: "Alex" };
 

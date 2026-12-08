@@ -87,7 +87,7 @@ Each bundle is built with Vite without a `vite.config.ts`, as one IIFE (one buil
 
 Planned: custom domains, `--batch`, a limit on the versions a network keeps, and the update status of each instance.
 
-`server --join <network>` makes the local dev server public in a network you own: `mk` makes an invite for it (`<server>/plugins/Minekube/network-invite`), writes its `connector.json` with the API and the first relay it knows, and turns on online mode, as anyone can reach it then. Players join `<network>.<domain>` without an open port. The invite says where players join and which relays the API knows. `server` without the flag makes it private again.
+`server --join <network>` makes the local dev server public in a network you own: `mk` makes an invite for it (`<server>/plugins/Minekube/network-invite`), writes its `connector.json` with the API and the first relay it knows, and turns on online mode, as anyone can reach it then; at the local API (`--api local`), which only this machine reaches, it stays offline, so a test's bot can join. Players join `<network>.<domain>` without an open port. The invite says where players join and which relays the API knows. `server` without the flag makes it private again.
 
 ## Projects and checks
 

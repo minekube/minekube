@@ -1,8 +1,8 @@
 // The Minekube CLI as someone outside this repo gets it: the distribution built from this checkout
 // (`bun run dist`), served over HTTP as MINEKUBE_DIST, the CLI installed from it with `bun add -g` into a
 // temporary HOME, then `mk init` (which generates the types of the newest Paper with the distribution's generator),
-// `mk server --accept-eula` until Paper is done, `mk dev .` until the game is installed, and the project's check
-// with those types. Nothing comes from the checkout but the distribution: GraalVM, Paper and the runtime are
+// `mk server --accept-eula` until Paper is done, `mk dev .` until its own server has installed the game, and the
+// project's check with those types. Nothing comes from the checkout but the distribution: GraalVM, Paper and the runtime are
 // downloaded and verified as for any user.
 // Local only, `bun run test:release`: it runs the dev server's ports (25569, RCON 25575, or as MINEKUBE_DEV_SLOT
 // moves them, which the released mk reads too), so stop `mk server` of that slot first. Downloads about 1 GB into a
@@ -124,9 +124,8 @@ test("a released mk creates a game, runs the dev server and installs the game, o
     const took = yield* secondsSince(started);
     yield* Console.log(`[release] mk server until Paper was done: ${took}`);
     const dev = yield* start("mk dev", [mk, "dev", "."], project, env);
-    const installed = yield* paper.waitFor(/Installed my-game \([0-9a-f]+\)/, "2 minutes");
-    // The game's recording reaches the devtools the server runs.
-    yield* paper.waitFor(/devtools: following server my-game\//, "30 seconds");
+    // The stack's own server (an instance `mk dev` runs, not the dev server above) installs the game's bundle.
+    const installed = yield* dev.waitFor(/installed the network's bundle bundle="game"/, "5 minutes");
     yield* dev.handle.kill();
 
     yield* run("bun run check", [process.execPath, "run", "check"], project, env);
@@ -140,7 +139,7 @@ test("a released mk creates a game, runs the dev server and installs the game, o
     const output = yield* paper.output;
     const javaInstalled = yield* fs.exists(java);
     const typesWritten = yield* fs.exists(path.join(project, "types/paper/paper.d.ts"));
-    expect(installed).toMatch(/^Installed my-game/);
+    expect(installed).toContain('bundle="game"');
     expect(output).not.toContain("devtools relay:");
     expect(javaInstalled).toBe(true);
     expect(typesWritten).toBe(true);

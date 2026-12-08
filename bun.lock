@@ -51,7 +51,6 @@
       "name": "@minekube/hub",
       "dependencies": {
         "@minekube/alchemy": "workspace:*",
-        "@minekube/minekube-host": "workspace:*",
         "@minekube/minestom": "workspace:*",
         "@minekube/minestom-types": "workspace:*",
         "@minekube/network": "workspace:*",
@@ -232,9 +231,7 @@
     "examples/own-cloud-games": {
       "name": "@minekube/example-own-cloud-games",
       "dependencies": {
-        "@alchemy.run/kubernetes": "catalog:",
         "@minekube/alchemy": "workspace:*",
-        "@minekube/host-kubernetes": "workspace:*",
         "alchemy": "catalog:",
         "effect": "catalog:",
       },
@@ -250,7 +247,6 @@
         "@minekube/api": "workspace:*",
         "@minekube/cli": "workspace:*",
         "@minekube/host-kubernetes": "workspace:*",
-        "@minekube/minekube-host": "workspace:*",
         "@minekube/network": "workspace:*",
         "@minekube/view": "workspace:*",
         "@minekube/website": "workspace:*",
@@ -283,14 +279,6 @@
         "effect": "catalog:",
       },
     },
-    "packages/hosts/minekube": {
-      "name": "@minekube/minekube-host",
-      "version": "0.1.0",
-      "dependencies": {
-        "@minekube/alchemy": "workspace:*",
-        "effect": "catalog:",
-      },
-    },
     "packages/platform/network": {
       "name": "@minekube/network",
       "version": "0.1.0",
@@ -315,7 +303,6 @@
         "@alchemy.run/cloudflare": "catalog:",
         "@effect/platform-bun": "catalog:",
         "@effect/platform-node": "catalog:",
-        "@minekube/cli": "workspace:*",
         "@minekube/minestom": "workspace:*",
         "@minekube/network": "workspace:*",
         "@minekube/paper": "workspace:*",
@@ -326,6 +313,7 @@
         "jose": "6.2.19",
       },
       "devDependencies": {
+        "@minekube/cli": "workspace:*",
         "vite": "catalog:",
       },
       "peerDependencies": {
@@ -386,6 +374,9 @@
       "peerDependencies": {
         "@minekube/minestom-types": "*",
       },
+      "optionalPeers": [
+        "@minekube/minestom-types",
+      ],
     },
     "packages/sdk/oxlint": {
       "name": "@minekube/oxlint",
@@ -405,6 +396,9 @@
       "peerDependencies": {
         "@minekube/paper-types": "*",
       },
+      "optionalPeers": [
+        "@minekube/paper-types",
+      ],
     },
     "packages/sdk/runtime": {
       "name": "@minekube/runtime",
@@ -427,6 +421,9 @@
       "peerDependencies": {
         "@minekube/velocity-types": "*",
       },
+      "optionalPeers": [
+        "@minekube/velocity-types",
+      ],
     },
     "packages/sdk/view": {
       "name": "@minekube/view",
@@ -864,8 +861,6 @@
     "@minekube/hub": ["@minekube/hub@workspace:apps/networks/hub"],
 
     "@minekube/minecraft-types": ["@minekube/minecraft-types@workspace:packages/types/minecraft"],
-
-    "@minekube/minekube-host": ["@minekube/minekube-host@workspace:packages/hosts/minekube"],
 
     "@minekube/minestom": ["@minekube/minestom@workspace:packages/sdk/minestom"],
 
