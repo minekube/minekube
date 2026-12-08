@@ -73,6 +73,7 @@ declare const Java: {
   type(className: "java.net.http.HttpRequest$BodyPublishers"): { noBody(): unknown; ofByteArray(bytes: unknown): unknown };
   type(className: "java.net.http.HttpResponse$BodyHandlers"): { ofByteArray(): unknown };
   type(className: "java.net.URI"): { create(uri: string): unknown };
+  type(className: "javax.net.ssl.SSLContext"): { getDefault(): unknown };
   type(className: "java.nio.ByteBuffer"): { wrap(bytes: unknown): unknown };
   to(values: ReadonlyArray<number>, className: "byte[]"): unknown;
   type(className: "java.lang.Enum"): EnumClass;

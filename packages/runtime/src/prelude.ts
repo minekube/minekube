@@ -12,6 +12,12 @@ import { decode, encode } from "./utf8.ts";
 // `WebSocket` and `fetch`, backed by the JDK.
 import "./webSocket.ts";
 import "./fetch.ts";
+import { java } from "./java.ts";
+
+// The JDK's default TLS context, which every HttpClient is built on, `fetch`'s and `WebSocket`'s: the first in a JVM
+// parses the trust store, from 100 ms on a fast CPU to a second on a small busy one. Made here, while the bundle
+// evaluates on a thread of its own, not at a first request on the bundle thread, where everything else waits for it.
+java().type("javax.net.ssl.SSLContext").getDefault();
 
 for (const [name, value] of Object.entries({ AbortController, AbortSignal, DOMException, Event, EventTarget, URL, URLSearchParams })) {
   if (!(name in globalThis)) Object.assign(globalThis, { [name]: value });
