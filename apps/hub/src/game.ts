@@ -119,7 +119,8 @@ const hubWorld = Effect.gen(function* () {
 
 /**
  * The hub's Minekube API client, as its login server, with the token read at each request, as the file is renewed;
- * none where the hub is no login server.
+ * none where the hub is no login server. Making it builds the client of every endpoint, cold code: the hub makes one,
+ * on first use (`LookUpDomain`, after the first render), not as it starts.
  */
 const loginClient = (login: { readonly api: string; readonly token: string } | undefined) =>
   login === undefined ? Effect.undefined : HttpApiClient.make(MinekubeApi, {
@@ -331,8 +332,11 @@ const HubGame = (login: boolean) => {
 /** A line in the action bar, the hub's quiet voice. */
 const hint = (text: string, color: net.kyori.adventure.text.format.NamedTextColor) => Component.text(text, color);
 
+/** The API client, made on first use and kept ({@link loginClient}). */
+type Api = Effect.Effect<Effect.Success<ReturnType<typeof loginClient>>>;
+
 /** The hub's Commands, against Minestom and its world. */
-const commands = (world: Instance) =>
+const commands = (world: Instance, api: Api) =>
   Layer.mergeAll(
     Prepare.toLayer(Effect.succeed(() =>
       Effect.sync(() => {
@@ -369,9 +373,7 @@ const commands = (world: Instance) =>
     })),
     IssueLoginCode.toLayer(Effect.gen(function* () {
       const { process } = yield* MinestomServer;
-      // One client for the revision: building it is most of a first code's wait.
-      const api = yield* loginClient(loginServer());
-      return ({ player }) => {
+      return ({ player }) => Effect.flatMap(api, (api) => {
         if (api === undefined) return Effect.succeed(HubMessage.LoginFailed({ player, reason: "this server gives no login codes" }));
         // The name Mojang gave the player when they joined, which the code is for.
         const name = process.connection().getOnlinePlayerByUuid(toJava("java.util.UUID", player))?.getUsername();
@@ -390,9 +392,9 @@ const commands = (world: Instance) =>
           Effect.catch((error) =>
             Effect.as(Effect.logWarning(`No login code for ${name}`, error), HubMessage.LoginFailed({ player, reason: "the Minekube API did not answer; try again" }))),
         );
-      };
+      });
     })),
-    networkLookups,
+    networkLookups(api),
     Greet.toLayer(Effect.gen(function* () {
       const { process } = yield* MinestomServer;
       return ({ player: id, name, networks, truncated, login }) =>
@@ -430,17 +432,17 @@ const commands = (world: Instance) =>
     })),
   );
 
-/** `LookUpDomain` and `LookUpNetworks`, which share the API's client and the domain it names. */
-const networkLookups = Layer.unwrap(Effect.gen(function* () {
+/** `LookUpDomain` and `LookUpNetworks`, which share the domain the API names. */
+const networkLookups = (api: Api) => Layer.unwrap(Effect.gen(function* () {
   const { process } = yield* MinestomServer;
-  const api = yield* loginClient(loginServer());
   // The domain the API's networks are under, `<network>.<domain>`, as `mk deploy` names where players join; asked
   // until the API says, then kept.
   const known = yield* Ref.make(Option.none<string>());
   const domain = Effect.gen(function* () {
     const kept = yield* Ref.get(known);
-    if (Option.isSome(kept) || api === undefined) return kept;
-    const said = yield* api.session.hub().pipe(
+    const client = yield* api;
+    if (Option.isSome(kept) || client === undefined) return kept;
+    const said = yield* client.session.hub().pipe(
       Effect.map(({ domain }) => Option.fromUndefinedOr(domain)),
       Effect.tapError((error) => Effect.logWarning("No network domain from the Minekube API: the hub joins no network until it says", error)),
       Effect.orElseSucceed(() => Option.none<string>()),
@@ -451,9 +453,9 @@ const networkLookups = Layer.unwrap(Effect.gen(function* () {
   // A few lookups at once, however many players a deploy finds or join together.
   const lookups = yield* Semaphore.make(4);
   return Layer.mergeAll(
-    // In a task of its own, after the start's, which draws the hub.
-    LookUpDomain.toLayer(Effect.succeed(() => Effect.andThen(Reveal.nextTask, Effect.asVoid(domain)))),
-    LookUpNetworks.toLayer(Effect.succeed(({ player }) => {
+    // After the start's task, which draws the hub: the client made in a task, the request in the next.
+    LookUpDomain.toLayer(Effect.succeed(() => Effect.andThen(Reveal.nextTask, Effect.andThen(api, Effect.andThen(Reveal.nextTask, Effect.asVoid(domain)))))),
+    LookUpNetworks.toLayer(Effect.succeed(({ player }) => Effect.flatMap(api, (api) => {
       if (api === undefined) return Effect.succeed(HubMessage.NetworksUnknown({ player, reason: "this server is no login server" }));
       return Effect.gen(function* () {
         // Players reach a network on the port they reached the hub by: the relay's, 25565 on Minekube.
@@ -475,7 +477,7 @@ const networkLookups = Layer.unwrap(Effect.gen(function* () {
         Effect.catchCause((cause) =>
           Effect.as(Effect.logWarning("No networks from the Minekube API", cause), HubMessage.NetworksUnknown({ player, reason: "the Minekube API did not answer" }))),
       );
-    })),
+    }))),
   );
 }));
 
@@ -507,5 +509,6 @@ export default Minestom.make(Effect.gen(function* () {
   // The site's chunks are loaded already, and every block of the hub is in them (World.ts): the surface loads none.
   // Mounting starts in a task of its own, after what waited while the chunks loaded.
   yield* Reveal.nextTask;
-  return yield* WorldSurface.mount(world, HubGame(loginServer() !== undefined), {}, { load: false, slice: 40 }).pipe(Effect.provide(commands(world)));
+  const api = yield* Effect.cached(loginClient(loginServer()));
+  return yield* WorldSurface.mount(world, HubGame(loginServer() !== undefined), {}, { load: false, slice: 40 }).pipe(Effect.provide(commands(world, api)));
 }));
