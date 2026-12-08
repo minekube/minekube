@@ -197,7 +197,7 @@ jobs:
           # PowerShell completes for a command it finds: mk on PATH, this checkout's.
           $stub = Join-Path $env:RUNNER_TEMP 'mk-on-path'
           New-Item -ItemType Directory -Force -Path $stub | Out-Null
-          Set-Content -Path (Join-Path $stub 'mk.cmd') -Encoding ascii -Value "@bun `"$env:GITHUB_WORKSPACE\tools\minekube-cli\cli.ts`" %*"
+          Set-Content -Path (Join-Path $stub 'mk.cmd') -Encoding ascii -Value "@bun `"$env:GITHUB_WORKSPACE\apps\cli\cli.ts`" %*"
           $env:Path = "$stub;$env:Path"
           # From pwsh, as a person who uses both runs it: it installs for each.
           $said = (mk completions install --shell powershell) -join "`n"
