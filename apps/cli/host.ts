@@ -160,13 +160,16 @@ const StateJson = Schema.fromJsonString(State, { space: 2 });
 const PrettyJson = Schema.fromJsonString(Schema.Unknown, { space: 2 });
 
 /** An instance's spec as its host gets it. */
-export type AssignedSpec = Omit<Spec, "definition" | "input">;
+export type AssignedSpec = Omit<Spec, "input">;
 
 /** Where the runtime keeps its files in a server's directory: `connector.json` and the key. */
 const runtimeFolder = (platform: InstancePlatform) => runtimeData[platform];
 
 /** How long a server has to stop after SIGTERM before it is killed. */
 const stopWithin = Duration.seconds(60);
+
+/** The spec's JVM system properties as arguments, after the host's own, so a spec's wins: `-Dname=value`. */
+export const propertyArguments = (spec: AssignedSpec) => Array.map(Record.toEntries(spec.properties ?? {}), ([name, value]) => `-D${name}=${value}`);
 
 /** A server that exits this soon after it started counts towards a crash loop. */
 const crashWithin = 60_000;
@@ -426,7 +429,7 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
         const runtime = yield* runtimeJar("minestom-runtime");
         const classPath = yield* prepareMinestom(data, port, spec.version, runtime);
         yield* serverProperties(data, port, motd);
-        return ["-Xms128M", `-Xmx${heap}M`, nativeAccess, minestomAcceptsTransfers, "-cp", Array.join(classPath, process.platform === "win32" ? ";" : ":"), "com.minekube.minestom.Launcher"];
+        return ["-Xms128M", `-Xmx${heap}M`, nativeAccess, minestomAcceptsTransfers, ...propertyArguments(spec), "-cp", Array.join(classPath, process.platform === "win32" ? ";" : ":"), "com.minekube.minestom.Launcher"];
       }
       const rconJson = path.join(directory(network, name), rconFile);
       yield* fs.makeDirectory(directory(network, name), { recursive: true });
@@ -447,7 +450,7 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
       yield* fs.makeDirectory(shared, { recursive: true });
       if (!(yield* fs.exists(libraries))) yield* linkDirectory({ target: shared, link: libraries });
       return [
-        "-Xms256M", `-Xmx${heap}M`, nativeAccess, `-DbundlerRepoDir=${repository}`, "-Dcom.mojang.eula.agree=true",
+        "-Xms256M", `-Xmx${heap}M`, nativeAccess, `-DbundlerRepoDir=${repository}`, "-Dcom.mojang.eula.agree=true", ...propertyArguments(spec),
         "-jar", jar, "--nogui", `--add-plugin=${runtime}`,
       ];
     }).pipe(Effect.mapError((error) => Host.HostError.make({ reason: `${network}/${name}: ${error.message}` })));

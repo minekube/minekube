@@ -67,7 +67,7 @@ abstract class Host(val id: String, private val platform: Platform<*>, private v
     fun instanceToken(audience: String): String? = Instance.token(audience)
 
     /**
-     * Which managed instance this is, as the API last said (`Self`): JSON with `name`, `generation`, `definition` and
+     * Which managed instance this is, as the API last said (`Self`): JSON with `name`, `generation` and
      * `input`; null for a joined instance or one in no network.
      */
     fun instanceSelf(): String? = Instance.self()

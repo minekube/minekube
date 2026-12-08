@@ -21,8 +21,6 @@ pub struct Instance {
     pub name: String,
     pub generation: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub definition: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub input: Option<serde_json::Value>,
 }
 
@@ -227,20 +225,10 @@ fn heard(shared: &Shared, session: &mut Heard, message: FromRegistry) {
             session.offered = true;
             shared.bundles.send_replace(Some(bundles));
         }
-        FromRegistry::Self_ {
-            name,
-            generation,
-            definition,
-            input,
-        } => {
+        FromRegistry::Self_ { name, generation, input } => {
             info!(instance = %name, generation, "the managed instance");
             session.told = true;
-            *shared.managed.write().expect("managed lock") = Management::Managed(Instance {
-                name,
-                generation,
-                definition,
-                input,
-            });
+            *shared.managed.write().expect("managed lock") = Management::Managed(Instance { name, generation, input });
         }
         FromRegistry::Welcome { network, labels } => {
             info!(network = %*network, "in network");

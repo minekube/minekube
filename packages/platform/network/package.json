@@ -13,6 +13,7 @@
     "./InstancesClient": "./src/InstancesClient.ts",
     "./LabelSelector": "./src/LabelSelector.ts",
     "./Registry": "./src/Registry.ts",
+    "./Routes": "./src/Routes.ts",
     "./MinekubeApi": "./src/MinekubeApi.ts"
   },
   "dependencies": {

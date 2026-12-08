@@ -13,6 +13,9 @@ const Released = Schema.Struct({ minekube: Schema.optional(Schema.Struct({ api: 
 export const releasedApi = (manifest: unknown): Option.Option<string> =>
   Option.flatMapNullishOr(Schema.decodeUnknownOption(Released)(manifest), (released) => released.minekube?.api);
 
+/** The Minekube release this package is, which the runtimes of that release run bundles built against it: its version, as every SDK package of a release has it. */
+export const releaseVersion: string = packageJson.version;
+
 /** The API this package was released for; none in a checkout. */
 export const builtForApi = releasedApi(packageJson);
 

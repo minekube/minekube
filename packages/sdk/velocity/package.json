@@ -4,6 +4,12 @@
   "license": "MIT",
   "private": true,
   "description": "The Minekube SDK for Velocity: proxy bundles in Effect TypeScript against Velocity's own API, hot-swapped on a running proxy.",
+  "minekube": {
+    "platform": {
+      "version": "4.3.1",
+      "build": 45
+    }
+  },
   "type": "module",
   "exports": {
     ".": "./src/index.ts",

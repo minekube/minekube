@@ -4,7 +4,7 @@
  * a trust rule, a code) and has none of that. Both are listed under the network. Here are the wire records of both,
  * the protocol between the API and the hosts that run managed instances, and the API's groups for them.
  */
-import { Array, ErrorReporter, Option, Record, Schema } from "effect";
+import { Array, ErrorReporter, Option, Record, Schema, String } from "effect";
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api";
 import { Forbidden, NotFound, TooManyRequests } from "./Errors.ts";
 import * as LabelSelector from "./LabelSelector.ts";
@@ -27,9 +27,21 @@ export type InstancePlatform = typeof InstancePlatform.Type;
 export const Desired = Schema.Literals(["Running", "Stopped"]).annotate({ identifier: "Desired" });
 export type Desired = typeof Desired.Type;
 
-/** Whether a login routed to a stopped instance wakes it (`onRoute`), or only `set` does (`manual`). */
-export const Wake = Schema.Literals(["onRoute", "manual"]).annotate({ identifier: "Wake" });
+/**
+ * Whether a login routed to a stopped instance wakes it (`onRoute`), or only `set` does (`manual`), or the instance
+ * runs always (`always`): it never sleeps, and its host starts it again after a crash. This is what an instance asks
+ * for; what it gets is what its network's grant allows (`Grant.wake`, `effectiveWake`), with a `WakeLimited` condition
+ * where that is less.
+ */
+export const Wake = Schema.Literals(["onRoute", "manual", "always"]).annotate({ identifier: "Wake" });
 export type Wake = typeof Wake.Type;
+
+/** What an instance's status says besides its phase: `WakeLimited`, when its grant allows it a weaker wake than it asks for. */
+export const StatusCondition = Schema.Struct({
+  type: Schema.Literals(["WakeLimited"]),
+  reason: Schema.String,
+}).annotate({ identifier: "StatusCondition" });
+export type StatusCondition = typeof StatusCondition.Type;
 
 /** Where a managed instance is, derived from its desired state, what its host saw and its member; never stored. */
 export const Phase = Schema.Literals(["Pending", "Starting", "Joined", "Ready", "Stopping", "Stopped", "Terminating", "Failed"]).annotate({ identifier: "Phase" });
@@ -91,6 +103,29 @@ const mountPaths = Schema.makeFilter((volumes: { readonly [path: string]: unknow
  */
 export const defaultStartWithin = 180;
 
+/** The most JVM system properties a spec sets. */
+export const maxProperties = 16;
+
+/**
+ * A JVM system property's name (`-D<name>=<value>`): a letter first, then letters, digits, `.`, `_` and `-`, at most 64
+ * characters. `minekube.` is the runtime's and the hosts' own namespace, never a spec's.
+ */
+export const PropertyName = Schema.String.check(
+  Schema.isPattern(/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/u),
+  Schema.makeFilter((name: string) => !String.startsWith("minekube.")(name) || "minekube.* system properties are the runtime's and the hosts' own"),
+).annotate({ identifier: "PropertyName" });
+
+/** A JVM system property's value: at most 128 characters that need no quoting on a command line. */
+export const PropertyValue = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_.,:/@+=-]{0,128}$/u)).annotate({ identifier: "PropertyValue" });
+
+const isPropertyName = Schema.is(PropertyName);
+
+/** Every key a property name: a record keyed by `PropertyName` would drop the others instead of refusing them. */
+const propertyNames = Schema.makeFilter((properties: { readonly [name: string]: unknown }) => {
+  const bad = Array.filter(Record.keys(properties), (name) => !isPropertyName(name));
+  return bad.length === 0 || `${Array.join(bad, ", ")}: a system property is a letter, then letters, digits, . _ - (at most 64), and not minekube.*`;
+});
+
 /** The most operators a development instance names. */
 export const maxDevelopmentOperators = 16;
 
@@ -112,7 +147,11 @@ export const Development = Schema.Struct({
 }).annotate({ identifier: "Development" });
 export type Development = typeof Development.Type;
 
-/** What a managed instance runs. A different spec is a new generation: its host replaces the instance. */
+/**
+ * What a managed instance runs. A different spec is a new generation: its host replaces the instance. This is the
+ * contract between whoever makes an instance (a stack, a bundle, `mk`) and the host that runs it: a host announces
+ * what it serves (`Capabilities`) and a network's grant what it allows, and nothing else is negotiated.
+ */
 export const Spec = Schema.Struct({
   platform: InstancePlatform.annotate({ description: "The server it runs: paper or minestom." }),
   version: PlatformVersion.annotate({ description: "The platform's version, as an image of it is named: 26.3 for Paper, 2026.12.07a-26.3 for Minestom." }),
@@ -128,10 +167,14 @@ export const Spec = Schema.Struct({
       description: `Named volumes by mount path, at ${volumeRoot} or under it, at most ${maxVolumes}: they keep the world across stops and new specs.`,
     }),
   ),
-  /** The `Instance.define` kind, so a bundle refuses input meant for another kind. */
-  definition: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)).annotate({ description: "The kind it is (Instance.define), so a bundle of another kind refuses its input." })),
-  /** Encoded by the kind's schema. Sent to the instance over its control channel only, never to its host. */
-  input: Schema.optionalKey(Input.annotate({ description: `The kind's input as JSON, at most ${maxInputBytes} bytes: only the instance itself gets it.` })),
+  /** JVM system properties on any platform, `-D<name>=<value>`; a host keeps its own defaults (`minestom.accept-transfers`) unless a spec sets them. */
+  properties: Schema.optionalKey(
+    Schema.Record(Schema.String, PropertyValue).check(Schema.isMaxProperties(maxProperties), propertyNames).annotate({
+      description: `JVM system properties by name (-D<name>=<value>), at most ${maxProperties}; a value is at most 128 characters without spaces or quotes; none named minekube.*.`,
+    }),
+  ),
+  /** What the project's own code made of its input (`Instance.encode`). Sent to the instance over its control channel only, never to its host. */
+  input: Schema.optionalKey(Input.annotate({ description: `The project's own input for the instance as JSON, at most ${maxInputBytes} bytes: only the instance itself gets it.` })),
   /** Seconds from (re)start until Ready, else Failed with `NeverJoined`. Default `defaultStartWithin`. */
   startWithin: Schema.optionalKey(
     Schema.Int.check(Schema.isBetween({ minimum: 10, maximum: 3600 })).annotate({ description: `Seconds from a start until it is Ready, 10 to 3600, else it failed (NeverJoined). Default ${defaultStartWithin}.` }),
@@ -139,7 +182,60 @@ export const Spec = Schema.Struct({
   /** A development instance (`mk dev`'s): granted by a dev host only, ignored by every other. */
   development: Schema.optionalKey(Development.annotate({ description: "A development instance, as mk dev runs it: only a dev host (mk dev's) grants it; every other host ignores it." })),
 }).annotate({ identifier: "Spec" });
-export type Spec = typeof Spec.Type;
+/** A spec, for the platform `P` when it names one (`Paper.spec` gives a `Spec<"paper">`). */
+export type Spec<P extends InstancePlatform = InstancePlatform> = Omit<typeof Spec.Type, "platform"> & { readonly platform: P };
+
+/**
+ * The platform version a Minekube release is built for, as each SDK package of the release says it in its package.json
+ * (`minekube.platform`): the one `Paper.spec` runs, the one `mk types` generates the platform's types for. The release
+ * is the package, so a project's package.json and lockfile are its one declaration, which `mk upgrade` moves.
+ */
+export const PlatformPin = Schema.Struct({
+  version: PlatformVersion,
+  /** The build of the version; Paper and Velocity have one, Minestom's releases have none. */
+  build: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+}).annotate({ identifier: "PlatformPin" });
+export type PlatformPin = typeof PlatformPin.Type;
+
+/** What an SDK package of a Minekube release says of itself: its version, which is the release's, and its platform's pin. */
+export interface Release {
+  /** The Minekube release: the SDK packages' version, which the runtimes of the same release are compatible with. */
+  readonly version: string;
+  readonly platform: PlatformPin;
+}
+
+/**
+ * The package.json of an SDK package as JSON text: its version and the pin under `minekube.platform`. A package without
+ * a pin is no release of Minekube.
+ */
+export const SdkPackage = Schema.fromJsonString(Schema.Struct({
+  version: Schema.String,
+  minekube: Schema.Struct({ platform: PlatformPin }),
+}).annotate({ identifier: "SdkPackage" }));
+
+/** What a platform's `spec` takes: the memory, and what the API's spec has besides the platform and its version. */
+export interface SpecOptions {
+  readonly memoryMiB: number;
+  readonly volumes?: Spec["volumes"];
+  readonly properties?: Spec["properties"];
+  readonly class?: string;
+  /** Another platform version than the release's, one it supports: a host serves the versions it announces (`Capabilities`). */
+  readonly version?: string;
+}
+
+/**
+ * The API's spec of `platform`: the release's platform version unless `options` pins another, `memoryMiB` as its
+ * resources, and the rest as it is. `Paper.spec` and `Minestom.spec` are this with their package's release.
+ */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- builds a spec from a platform, its release and options: no subject to pipe.
+export const specFor = <P extends InstancePlatform>(platform: P, release: Release, options: SpecOptions): Spec<P> => ({
+  platform,
+  version: options.version ?? release.platform.version,
+  resources: { memoryMiB: options.memoryMiB },
+  ...(options.class === undefined ? {} : { class: options.class }),
+  ...(options.volumes === undefined ? {} : { volumes: options.volumes }),
+  ...(options.properties === undefined ? {} : { properties: options.properties }),
+});
 
 
 /** A managed instance, as the API shows it. */
@@ -162,6 +258,8 @@ export const Managed = Schema.TaggedStruct("Managed", {
   desired: Desired,
   wake: Wake,
   phase: Phase,
+  /** What its status says besides the phase: where its grant allows it a weaker wake than it asks for (`WakeLimited`). None without. */
+  conditions: Schema.optionalKey(Schema.Array(StatusCondition)),
   /** Why it failed: read leniently, as any text, so a reason newer than the client never breaks it. */
   reason: Schema.optionalKey(AnyFailReason),
   host: Schema.optionalKey(Schema.String),
@@ -228,12 +326,12 @@ export type Change = typeof Change.Type;
 // The host protocol: the API sends desired state over the WebSocket `GET /v1/networks/:network/host`; the host
 // writes back over `HostApi`.
 
-/** A managed instance as its host gets it: never its input or kind. */
+/** A managed instance as its host gets it: never its input. */
 export const Assigned = Schema.Struct({
   name: InstanceName,
   generation: Schema.Int,
   spec: Spec.mapFields((fields) => {
-    const { definition: _, input: __, ...rest } = fields;
+    const { input: _, ...rest } = fields;
     return rest;
   }),
   desired: Schema.Literals(["Running", "Stopped", "Gone"]),
@@ -298,16 +396,60 @@ export const Grant = Schema.Struct({
    * player's join starts it again (as its `wake` says). None without it: it runs until stopped.
    */
   sleepAfterSeconds: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
+  /**
+   * The wake modes the grant allows an instance (`onRoute`, `manual` and `always`: `defaultWakes` without it). An
+   * instance that asks for another still has it as its spec, but runs with the next weaker one (`effectiveWake`), and
+   * says so as a `WakeLimited` condition; when the grant later allows it, it takes effect by itself.
+   */
+  wake: Schema.optionalKey(Schema.Array(Wake)),
 }).annotate({ identifier: "Grant" });
 export type Grant = typeof Grant.Type;
 
-/** A host a network grants: its grant, and whether a socket of it is open now. */
+/** The wake modes a grant allows without `Grant.wake`: an instance that runs always is the grant's to give. */
+export const defaultWakes: ReadonlyArray<Wake> = ["onRoute", "manual"];
+
+/**
+ * The wake mode an instance that asks for `wake` has under `grant`: the one it asks for where the grant allows it, else
+ * the next weaker one (`always`, then `onRoute`), `manual` at the last.
+ */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- a predicate of a wake and a grant; neither is the subject.
+export const effectiveWake = (wake: Wake, grant: Grant): Wake => {
+  const allowed = grant.wake ?? defaultWakes;
+  if (Array.contains(allowed, wake)) return wake;
+  return wake === "always" && Array.contains(allowed, "onRoute") ? "onRoute" : "manual";
+};
+
+/**
+ * The conditions of an instance that asks for `wake` under `grant` (none where there is no grant): the one thing a
+ * stack's plan and `mk instances get` show of a limit, and the API computes it.
+ */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- a predicate of a wake and a grant; neither is the subject.
+export const conditionsOf = (wake: Wake, grant: Grant | undefined): ReadonlyArray<StatusCondition> => {
+  if (grant === undefined) return [];
+  const effective = effectiveWake(wake, grant);
+  return effective === wake ? [] : [{ type: "WakeLimited", reason: `The network's grant does not allow wake ${wake}: the instance wakes ${effective} until its host's grant allows it (mk hosts grant --wake ${wake})` }];
+};
+
+/** A host a network grants: its grant, what it said it serves once it did (its `Capabilities`), and whether a socket of it is open now. */
 export const GrantedHost = Schema.Struct({
   host: Schema.String,
   grant: Grant,
+  capabilities: Schema.optionalKey(Capabilities),
   connected: Schema.Boolean,
 }).annotate({ identifier: "GrantedHost" });
 export type GrantedHost = typeof GrantedHost.Type;
+
+/**
+ * Why a host that said what it serves (`capabilities`) does not serve `spec`: its platform version or its class; none
+ * when it does, or when it said nothing yet. The API refuses with it (`Unsupported`), and a stack's plan asks the same.
+ */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- a predicate of a spec and capabilities; neither is the subject.
+export const unsupportedBy = (spec: Spec, capabilities: Capabilities | undefined): string | undefined => {
+  if (capabilities === undefined) return undefined;
+  if (!Array.contains(capabilities.versions[spec.platform] ?? [], spec.version)) return `No host of this network serves ${spec.platform} ${spec.version}`;
+  if (spec.class !== undefined && !Array.contains(capabilities.classes, spec.class)) return `No host of this network has the class ${spec.class}`;
+  return undefined;
+};
 
 /** A network that grants a host, with what it grants; `free` when the API gave it on its own, a default host's free grant. */
 export const GrantedNetwork = Schema.Struct({
@@ -405,6 +547,16 @@ const poll = { after: Schema.optionalKey(IntFromString), wait: Schema.optionalKe
 
 /** For a network's owner or an admin anywhere, and for a member in its own network. */
 export class InstancesApi extends HttpApiGroup.make("instances")
+  /**
+   * The hosts that serve the network, with what each grants it and what it serves (`capabilities`) once it said so: what a
+   * stack's plan checks an instance against before it applies anything, and what `mk hosts list --network` shows. Whoever
+   * reaches the network's instances reads it: its owner, an admin, its own servers.
+   */
+  .add(HttpApiEndpoint.get("hosts", "/v1/networks/:network/hosts", {
+    params: { network: NetworkName },
+    success: Schema.Array(GrantedHost),
+    error: Forbidden,
+  }))
   .add(HttpApiEndpoint.put("ensure", "/v1/networks/:network/instances/:ref", {
     params: named,
     payload: EnsureRequest,
@@ -510,11 +662,6 @@ export class HostApi extends HttpApiGroup.make("host")
 
 /** Admins only in v0: which host serves which network, with limits, by network or by host. */
 export class GrantApi extends HttpApiGroup.make("grant")
-  .add(HttpApiEndpoint.get("hosts", "/v1/networks/:network/hosts", {
-    params: { network: NetworkName },
-    success: Schema.Array(GrantedHost),
-    error: Forbidden,
-  }))
   /**
    * 409 `Conflict` when the grants of the host would add up to more than the capacity it said (`Capacity`), or when a
    * newer change of this grant came at the same time, which stands.

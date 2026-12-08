@@ -251,9 +251,6 @@
               "minimum": -9007199254740991,
               "maximum": 9007199254740991
             },
-            "definition": {
-              "type": "string"
-            },
             "input": {}
           },
           "required": [

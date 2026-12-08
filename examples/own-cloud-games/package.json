@@ -8,9 +8,7 @@
     "deploy": "alchemy deploy"
   },
   "dependencies": {
-    "@alchemy.run/kubernetes": "catalog:",
     "@minekube/alchemy": "workspace:*",
-    "@minekube/host-kubernetes": "workspace:*",
     "alchemy": "catalog:",
     "effect": "catalog:"
   }

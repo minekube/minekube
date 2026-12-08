@@ -206,3 +206,5 @@ export const mount: {
  */
 export const make = <E>(program: Effect.Effect<unknown, E, MinestomServer | Connector | Scope.Scope>): Bundle.Bundle<"minestom"> =>
   Bundle.make((host: MinestomHost) => Context.make(MinestomServer, MinestomServer.of({ host, process: host.getProcess() })), program);
+
+export { release, spec } from "./Spec.ts";

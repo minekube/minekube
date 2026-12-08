@@ -5,8 +5,8 @@
  * the membership of `Membership.ts`, not a second one: at most one key per name and generation, bound by
  * `Network.admit` in the transaction that admits it (`place`, `bind`).
  */
-import { defaultStartWithin, instanceCeiling, Spec as SpecSchema } from "@minekube/network/Instances";
-import type { Assigned, Capabilities, Change, Desired, EnsureRequest, FailReason, Grant, Managed, Observed, Phase, QuotaLimit, Spec, Wake } from "@minekube/network/Instances";
+import { defaultStartWithin, instanceCeiling, Spec as SpecSchema, unsupportedBy } from "@minekube/network/Instances";
+import type { Assigned, Capabilities, Change, Desired, EnsureRequest, FailReason, Grant, Managed, Observed, Phase, QuotaLimit, Spec, StatusCondition, Wake } from "@minekube/network/Instances";
 import * as LabelSelector from "@minekube/network/LabelSelector";
 import { instanceLabel, type Instance, platformLabel, type Unavailable, versionLabel } from "@minekube/network/Registry";
 import { Array, Effect, Option, Order, Predicate, Record, Schema } from "effect";
@@ -267,12 +267,8 @@ export const supported: {
   (capabilities: Capabilities | undefined): (spec: Spec) => Refused<"Unsupported"> | undefined;
   (spec: Spec, capabilities: Capabilities | undefined): Refused<"Unsupported"> | undefined;
 } = dual(2, (spec: Spec, capabilities: Capabilities | undefined): Refused<"Unsupported"> | undefined => {
-  if (capabilities === undefined) return undefined;
-  if (!Array.contains(capabilities.versions[spec.platform] ?? [], spec.version)) {
-    return refuse("Unsupported", `No host of this network serves ${spec.platform} ${spec.version}`);
-  }
-  if (spec.class !== undefined && !Array.contains(capabilities.classes, spec.class)) return refuse("Unsupported", `No host of this network has the class ${spec.class}`);
-  return undefined;
+  const reason = unsupportedBy(spec, capabilities);
+  return reason === undefined ? undefined : refuse("Unsupported", reason);
 });
 
 /** The volumes an instance creates, as `volume:<name>` records. */
@@ -343,8 +339,8 @@ export const routedTo: {
 /**
  * What a report of a managed instance's member does to the time its server has had no player (`since`, unix ms), under
  * its host's grant (`Grant.sleepAfterSeconds`): `Start` it, `Clear` it, `Keep` it as it is, or `Sleep`, stop the
- * instance, once it ran empty that long. It counts only while the instance is to run, a join wakes it (`wakes`, not
- * `wake: manual`), and its server takes players (`ready`): one with a player, no longer to run, or not taking players,
+ * instance, once it ran empty that long. It counts only while the instance is to run, a join wakes it (`wakes`: `wake:
+ * onRoute` as its grant lets it have it: not `manual`, nor `always`), and its server takes players (`ready`): one with a player, no longer to run, or not taking players,
  * as one that starts again, starts over, so a server's first report once it takes players starts the time anew.
  */
 export const sleepStep = (input: {
@@ -695,6 +691,8 @@ const sameDigests = (reported: ReadonlyArray<string> | undefined, desired: Reado
 export interface Phased {
   readonly phase: Phase;
   readonly reason?: FailReason;
+  /** Besides the phase: `WakeLimited`, where its host's grant allows it a weaker wake than it asks for. */
+  readonly conditions?: ReadonlyArray<StatusCondition>;
 }
 
 /**
@@ -794,13 +792,14 @@ export const view: {
   wake: slot.wake,
   phase: phased.phase,
   ...(phased.reason === undefined ? {} : { reason: phased.reason }),
+  ...(phased.conditions === undefined || phased.conditions.length === 0 ? {} : { conditions: phased.conditions }),
   ...(slot.host === undefined ? {} : { host: slot.host }),
   ...(member === undefined ? {} : { member }),
 }));
 
-/** The instance as its host gets it: without its input and kind, whether it needs a token to start, and its key. */
+/** The instance as its host gets it: without its input, whether it needs a token to start, and its key. */
 export const assigned = (slot: Slot): Assigned => {
-  const { definition: _, input: __, ...spec } = slot.spec;
+  const { input: _, ...spec } = slot.spec;
   return {
     name: slot.name,
     generation: slot.generation,
@@ -833,7 +832,7 @@ export const routeWake: {
   const onTheWay = (phase: Phase) => phase === "Pending" || phase === "Starting" || phase === "Joined";
   if (Array.some(matching, ({ slot, phase }) => slot.desired === "Running" && onTheWay(phase))) return { coming: true, wake: undefined };
   const sleeping = Array.sort(
-    Array.filter(Array.map(matching, ({ slot }) => slot), (slot) => slot.desired === "Stopped" && slot.wake === "onRoute"),
+    Array.filter(Array.map(matching, ({ slot }) => slot), (slot) => slot.desired === "Stopped" && slot.wake !== "manual"),
     Order.mapInput(Order.String, (slot: Slot) => slot.name),
   );
   return { coming: false, wake: sleeping[0] };

@@ -10,6 +10,8 @@ import {
   Capabilities,
   Change,
   Conflict,
+  conditionsOf,
+  effectiveWake,
   EnsureRequest,
   Grant,
   InstanceName,
@@ -17,6 +19,7 @@ import {
   InstanceRef,
   InstancesApi,
   maxInputBytes,
+  maxProperties,
   maxVolumes,
   Observed,
   Occupied,
@@ -24,6 +27,7 @@ import {
   Spec,
   ToHost,
   Unsupported,
+  unsupportedBy,
 } from "../src/Instances.ts";
 
 const spec: Spec = {
@@ -31,7 +35,7 @@ const spec: Spec = {
   version: "2026.10.07-26.2",
   resources: { memoryMiB: 1024, cpuMilli: 500 },
   volumes: { "/data": { name: "main", sizeMiB: 5120 } },
-  definition: "bedwars",
+  properties: { "minestom.entity-view-distance": "8" },
   input: { map: "castle", mode: "solo", teams: [1, 2], ranked: false, seed: null },
   startWithin: 60,
 };
@@ -92,12 +96,21 @@ describe("specs", () => {
     expect(decodes(Spec, { ...spec, volumes: volumes(maxVolumes + 1) })).toBe(false);
   });
 
-  test("bound a class and a kind", () => {
+  test("bound a class and the JVM system properties", () => {
     expect(decodes(Spec, { ...spec, class: String.repeat("c", 63) })).toBe(true);
     expect(decodes(Spec, { ...spec, class: String.repeat("c", 64) })).toBe(false);
     expect(decodes(Spec, { ...spec, class: "" })).toBe(false);
-    expect(decodes(Spec, { ...spec, definition: String.repeat("d", 128) })).toBe(true);
-    expect(decodes(Spec, { ...spec, definition: String.repeat("d", 129) })).toBe(false);
+    const properties = (names: ReadonlyArray<string>, value = "8") => Record.fromEntries(Array.map(names, (name) => [name, value] as const));
+    for (const good of ["a", "minestom.entity-view-distance", "com.mojang.eula.agree", "x_y-z.1", String.repeat("n", 64)]) {
+      expect(`${good}: ${decodes(Spec, { ...spec, properties: properties([good]) })}`).toBe(`${good}: true`);
+    }
+    for (const bad of ["", "1a", ".a", "a b", "a=b", "a\n", "minekube.api", "minekube.instance", String.repeat("n", 65)]) {
+      expect(`${bad}: ${decodes(Spec, { ...spec, properties: properties([bad]) })}`).toBe(`${bad}: false`);
+    }
+    expect(decodes(Spec, { ...spec, properties: properties(Array.map(Array.range(1, maxProperties), (index) => `p${index}`)) })).toBe(true);
+    expect(decodes(Spec, { ...spec, properties: properties(Array.map(Array.range(1, maxProperties + 1), (index) => `p${index}`)) })).toBe(false);
+    expect(decodes(Spec, { ...spec, properties: properties(["a"], String.repeat("v", 128)) })).toBe(true);
+    for (const value of [String.repeat("v", 129), "two words", "\"quoted\"", "a;b", "$HOME"]) expect(decodes(Spec, { ...spec, properties: properties(["a"], value) })).toBe(false);
   });
 
   test("bound what makes a development instance: at most 16 operators, each a player", () => {
@@ -167,15 +180,15 @@ describe("labels", () => {
 });
 
 describe("the host protocol", () => {
-  test("never gives a host an instance's input or kind", () => {
+  test("never gives a host an instance's input, but its properties", () => {
     const sent: unknown = { name: "bedwars-1", generation: 1, spec, desired: "Running", enroll: true };
     const decoded = Effect.runSync(Schema.decodeUnknownEffect(Assigned)(sent));
-    const { definition: _, input: __, ...hostSpec } = spec;
+    const { input: _, ...hostSpec } = spec;
     expect(decoded.spec).toEqual(hostSpec);
   });
 
   test("travels as JSON unchanged", () => {
-    const { definition: _, input: __, ...hostSpec } = spec;
+    const { input: _, ...hostSpec } = spec;
     const instance: Assigned = { name: "main", generation: 3, spec: hostSpec, desired: "Gone", enroll: false };
     const snapshot: ToHost = { _tag: "Snapshot", network: "my-game", resourceVersion: 4, instances: [instance] };
     expect(roundTrip(ToHost, snapshot)).toEqual(snapshot);
@@ -195,6 +208,7 @@ describe("the instances API", () => {
   const api = HttpApi.make("test").add(InstancesApi);
   const handlers = HttpApiBuilder.group(api, "instances", (handlers) =>
     handlers
+      .handle("hosts", () => Effect.succeed([{ host: "host", grant: { maxRunning: 1, maxMemoryMiB: 1536, maxVolumeMiB: 5120 }, connected: true }]))
       .handle("ensure", ({ params }) =>
         params.ref === "full"
           ? Effect.fail(OverQuota.make({ reason: "full" }))
@@ -231,4 +245,36 @@ describe("the instances API", () => {
       expect(byKey).not.toBe("Conflict");
       yield* instances.delete({ ...params("main"), query: { ifGeneration: 2 } });
     }))));
+});
+
+describe("what a grant allows an instance to wake as", () => {
+  const grant: Grant = { maxRunning: 1, maxMemoryMiB: 1536, maxVolumeMiB: 5120 };
+
+  test("is what it asks for where the grant allows it, else the next weaker mode", () => {
+    expect(Array.map(["onRoute", "manual", "always"] as const, (wake) => effectiveWake(wake, grant))).toEqual(["onRoute", "manual", "onRoute"]);
+    const always: Grant = { ...grant, wake: ["onRoute", "manual", "always"] };
+    expect(Array.map(["onRoute", "manual", "always"] as const, (wake) => effectiveWake(wake, always))).toEqual(["onRoute", "manual", "always"]);
+    // A grant with no onRoute leaves manual, the weakest.
+    expect(effectiveWake("always", { ...grant, wake: ["manual"] })).toBe("manual");
+    expect(Schema.is(Grant)({ ...grant, wake: ["onRoute", "always"] })).toBe(true);
+    expect(Schema.is(Grant)({ ...grant, wake: ["sometimes"] })).toBe(false);
+  });
+
+  test("says what it limited as a WakeLimited condition, none where nothing is", () => {
+    expect(conditionsOf("always", grant)).toEqual([{ type: "WakeLimited", reason: expect.stringContaining("wake always") }]);
+    expect(conditionsOf("always", { ...grant, wake: ["onRoute", "always"] })).toEqual([]);
+    expect(conditionsOf("onRoute", grant)).toEqual([]);
+    expect(conditionsOf("always", undefined)).toEqual([]);
+  });
+});
+
+describe("what a host serves", () => {
+  const capabilities: Capabilities = { _tag: "Capabilities", versions: { paper: ["26.3"], minestom: [] }, classes: ["standard"], memorySnapshot: false };
+
+  test("is why it does not, in the words of the API's refusal, or nothing", () => {
+    expect(unsupportedBy(spec, capabilities)).toContain("minestom");
+    expect(unsupportedBy({ ...spec, platform: "paper", version: "26.3", class: "large" }, capabilities)).toContain("large");
+    expect(unsupportedBy({ ...spec, platform: "paper", version: "26.3" }, capabilities)).toBeUndefined();
+    expect(unsupportedBy(spec, undefined)).toBeUndefined();
+  });
 });

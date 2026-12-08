@@ -98,11 +98,11 @@ describe("Instance.token", () => {
 });
 
 describe("Instance.self", () => {
-  test("is the managed instance the API said, with its kind and input", () =>
+  test("is the managed instance the API said, with its input", () =>
     Effect.runPromise(Effect.gen(function* () {
-      host({ instanceSelf: () => '{"_tag":"Managed","name":"round-7","generation":3,"definition":"bedwars","input":{"map":"castle"}}' });
+      host({ instanceSelf: () => '{"_tag":"Managed","name":"round-7","generation":3,"input":{"map":"castle"}}' });
       const self = yield* Instance.self;
-      expect(self).toEqual({ name: "round-7", generation: 3, definition: "bedwars", input: { map: "castle" } });
+      expect(self).toEqual({ name: "round-7", generation: 3, input: { map: "castle" } });
     })));
 
   test("fails with NotManaged on a server that joined its network itself, or runs no connector", () =>
@@ -277,12 +277,8 @@ describe("Instance.apiRequest", () => {
     })));
 });
 
-describe("Instance.define", () => {
-  const Bedwars = Instance.define("bedwars", {
-    input: Schema.Struct({ map: Schema.Literals(["castle", "desert"]), teams: Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: 8 })) }),
-    spec: { platform: "minestom", version: "2026.12.05a-26.2", resources: { memoryMiB: 1024 }, startWithin: 60 },
-    labels: { game: "bedwars" },
-  });
+describe("Instance.encode and Instance.input", () => {
+  const Round = Schema.Struct({ map: Schema.Literals(["castle", "desert"]), teams: Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: 8 })) });
 
   /** Instances that answer every ensure with a record of what they were asked, and record the requests. */
   const instances = () => {
@@ -314,57 +310,51 @@ describe("Instance.define", () => {
     return { asked, layer };
   };
 
-  test("ensures an instance of the kind with its input encoded, its default spec and labels, and the overrides", () => {
+  /** A kind is the project's own function building a request: the spec with memory computed from the input, and the input beside it. */
+  const round = (name: string, value: typeof Round.Type) =>
+    Effect.gen(function* () {
+      const instances = yield* Instances;
+      const input = yield* Instance.encode(Round, value);
+      return yield* instances.ensure(name, {
+        spec: { platform: "minestom", version: "2026.12.05a-26.2", resources: { memoryMiB: 512 * value.teams }, startWithin: 60, input },
+        labels: { game: "bedwars" },
+      });
+    });
+
+  test("encodes the input of a request the project builds, before anything is sent", () => {
     const { asked, layer } = instances();
     return Effect.runPromise(Effect.gen(function* () {
-      const created = yield* Bedwars.ensure("bedwars-1", { map: "castle", teams: 4 });
-      expect(created.spec.definition).toBe("bedwars");
-      yield* Bedwars.ensure("bedwars-2", { map: "desert", teams: 2 }, { spec: { resources: { memoryMiB: 2048 } }, labels: { mode: "duo" }, initially: "Stopped" });
+      yield* round("bedwars-1", { map: "castle", teams: 4 });
       expect(asked).toEqual([
         ["bedwars-1", {
-          spec: { platform: "minestom", version: "2026.12.05a-26.2", resources: { memoryMiB: 1024 }, startWithin: 60, definition: "bedwars", input: { map: "castle", teams: 4 } },
+          spec: { platform: "minestom", version: "2026.12.05a-26.2", resources: { memoryMiB: 2048 }, startWithin: 60, input: { map: "castle", teams: 4 } },
           labels: { game: "bedwars" },
         }],
-        ["bedwars-2", {
-          spec: { platform: "minestom", version: "2026.12.05a-26.2", resources: { memoryMiB: 2048 }, startWithin: 60, definition: "bedwars", input: { map: "desert", teams: 2 } },
-          labels: { game: "bedwars", mode: "duo" },
-          initially: "Stopped",
-        }],
       ]);
-    }).pipe(Effect.provide(layer)));
-  });
-
-  test("refuses an input its schema does not take, before anything is sent", () => {
-    const { asked, layer } = instances();
-    return Effect.runPromise(Effect.gen(function* () {
       // The type allows any number of teams; the schema allows 2 to 8.
-      const failure = yield* Effect.flip(Bedwars.ensure("bedwars-1", { map: "castle", teams: 12 }));
+      const failure = yield* Effect.flip(round("bedwars-2", { map: "castle", teams: 12 }));
       expect(failure._tag).toBe("InvalidInput");
-      expect(failure.message).toContain("The input of bedwars does not fit its schema");
-      expect(asked).toEqual([]);
+      expect(failure.message).toContain("The input does not fit its schema");
+      expect(asked).toHaveLength(1);
     }).pipe(Effect.provide(layer)));
   });
 
   test("decodes the input its instance was ensured with, in the instance's bundle", () =>
     Effect.runPromise(Effect.gen(function* () {
-      host({ instanceSelf: () => '{"_tag":"Managed","name":"bedwars-1","generation":1,"definition":"bedwars","input":{"map":"castle","teams":4}}' });
-      const input = yield* Bedwars.input;
+      host({ instanceSelf: () => '{"_tag":"Managed","name":"bedwars-1","generation":1,"input":{"map":"castle","teams":4}}' });
+      const input = yield* Instance.input(Round);
       expect(input).toEqual({ map: "castle", teams: 4 });
 
-      host({ instanceSelf: () => '{"_tag":"Managed","name":"skywars-1","generation":1,"definition":"skywars","input":{}}' });
-      const other = yield* Effect.flip(Bedwars.input);
-      expect([other._tag, other.message]).toEqual(["WrongDefinition", "This instance is a skywars, not a bedwars"]);
-
       host({ instanceSelf: () => '{"_tag":"Managed","name":"lobby","generation":1}' });
-      const none = yield* Effect.flip(Bedwars.input);
-      expect(none.message).toBe("This instance is of no kind, not a bedwars");
+      const none = yield* Effect.flip(Instance.input(Round));
+      expect(none._tag).toBe("InvalidInput");
 
-      host({ instanceSelf: () => '{"_tag":"Managed","name":"bedwars-1","generation":1,"definition":"bedwars","input":{"map":"jungle","teams":4}}' });
-      const invalid = yield* Effect.flip(Bedwars.input);
+      host({ instanceSelf: () => '{"_tag":"Managed","name":"bedwars-1","generation":1,"input":{"map":"jungle","teams":4}}' });
+      const invalid = yield* Effect.flip(Instance.input(Round));
       expect(invalid._tag).toBe("InvalidInput");
 
       host({ instanceSelf: () => '{"_tag":"NotManaged"}' });
-      const joined = yield* Effect.flip(Bedwars.input);
+      const joined = yield* Effect.flip(Instance.input(Round));
       expect(joined._tag).toBe("NotManaged");
     })));
 });

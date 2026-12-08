@@ -5,7 +5,8 @@
  * per build into the Minekube home (`types/<platform>/<version>-<build>`), shared by every project, and copied from
  * there into the project's `types/<platform>`.
  */
-import { describeRelease, exampleVersions, mavenOf, platformNames, type PlatformRelease, type PluginApi, type Versioned } from "@minekube/alchemy/PlatformRelease";
+import { describeRelease, mavenOf, platformNames, type PlatformRelease, type PluginApi, type Versioned } from "@minekube/alchemy/PlatformRelease";
+import { SdkPackage } from "@minekube/network/Instances";
 import { type GeneratedTypes, syncTypes, typesFolder } from "./install-files.ts";
 import { Array, Console, Effect, FileSystem, Option, Order, Path, Schema, Stream, String } from "effect";
 import { Argument, Command } from "effect/cli";
@@ -17,7 +18,8 @@ import { minestomJars } from "./minestom.ts";
 import { download, jarName, resolve } from "./platforms.ts";
 import * as Project from "./project.ts";
 import { stackFile } from "./project.ts";
-import { declaredPlatforms } from "./stack-edit.ts";
+import { platformPackages, platformsOf } from "./parts.ts";
+import { declaredSpecs } from "./stack-edit.ts";
 import { step } from "./steps.ts";
 
 export class TypesFailed extends Schema.TaggedError<TypesFailed, { readonly brand: unique symbol }>()("TypesFailed", { reason: Schema.String }) {
@@ -140,27 +142,58 @@ export const generateAll = Effect.fn("generateAll")(function* (named: ReadonlyAr
     generateWith(using, platform, release).pipe(step({ title: `Types for ${platformNames[platform]} ${describeRelease(release)}` })), { concurrency: 1 });
 });
 
-/**
- * The release of each platform the stack in `source` declares, as its call writes it (`Minekube.Paper("Paper", { version:
- * "26.3" })`): a platform declared more than once counts for its first, and fails when the others say another version.
- * A version that is not a string literal cannot be read without running the stack, so it fails with where to write one.
- */
-export const releasesOf = (source: string) =>
-  Effect.gen(function* () {
-    const named = new Map<Versioned, PlatformRelease>();
-    for (const { platform, version, build } of declaredPlatforms(source)) {
-      if (Option.isNone(version)) {
-        return yield* TypesFailed.make({ reason: `${stackFile} declares ${platformNames[platform]} with a version that is no string literal: write it as Minekube.${platformNames[platform]}("id", { version: "${exampleVersions[platform]}" })` });
-      }
-      const release: PlatformRelease = { version: version.value, ...Option.match(build, { onNone: () => ({}), onSome: (value) => ({ build: value }) }) };
-      const before = named.get(platform);
-      if (before !== undefined && describeRelease(before) !== describeRelease(release)) {
-        return yield* TypesFailed.make({ reason: `${stackFile} declares ${platformNames[platform]} as ${describeRelease(before)} and as ${describeRelease(release)}: types/${platform} holds one version` });
-      }
-      if (before === undefined) named.set(platform, release);
+/** The release an installed SDK package pins: its `node_modules/<package>/package.json`, looked up from `root` as Node resolves a package. */
+const pinOf = Effect.fn("pinOf")(function* (root: string, platform: Versioned) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const name = platformPackages[platform];
+  let at = path.resolve(root);
+  for (;;) {
+    const file = path.join(at, "node_modules", name, "package.json");
+    if (yield* fs.exists(file)) {
+      const text = yield* fs.readFileString(file);
+      const { minekube } = yield* Schema.decodeEffect(SdkPackage)(text).pipe(Effect.mapError((error) => TypesFailed.make({ reason: `${file} pins no platform version: ${error.message}` })));
+      return minekube.platform;
     }
-    return Array.fromIterable(named);
-  });
+    const parent = path.dirname(at);
+    if (parent === at) return yield* TypesFailed.make({ reason: `${name} is not installed for ${root}: run bun install` });
+    at = parent;
+  }
+});
+
+/**
+ * The release of each platform the project in `root` has, with the stack in `source`: the version its SDK package pins
+ * (the Minekube release it is), unless the stack's `Paper.spec({ version })` or `Minestom.spec({ version })` names another
+ * as a literal, then that version at its newest stable build. A spec declared more than once counts for its first, and
+ * fails when the others say another version. A version that is no string literal cannot be read without running the
+ * stack, so it fails with where to write one.
+ */
+export const releasesOf = Effect.fn("releasesOf")(function* (root: string, source: string) {
+  const pinned = yield* platformsOf(root);
+  const named = new Map<Versioned, PlatformRelease>();
+  for (const platform of pinned) {
+    const { version, build } = yield* pinOf(root, platform);
+    named.set(platform, { version, ...(build === undefined ? {} : { build }) });
+  }
+  const written = new Map<"paper" | "minestom", string>();
+  for (const spec of declaredSpecs(source)) {
+    if (spec.computed) {
+      return yield* TypesFailed.make({ reason: `${stackFile} writes the version of ${platformNames[spec.platform]}.spec with something that is no string literal: write it as a literal, or leave it out for the version of ${platformPackages[spec.platform]}` });
+    }
+    if (Option.isNone(spec.version)) continue;
+    const before = written.get(spec.platform);
+    if (before !== undefined && before !== spec.version.value) {
+      return yield* TypesFailed.make({ reason: `${stackFile} runs ${platformNames[spec.platform]} ${before} and ${spec.version.value}: types/${spec.platform} holds one version` });
+    }
+    written.set(spec.platform, spec.version.value);
+  }
+  for (const [platform, version] of written) {
+    const pin = named.get(platform);
+    // Another version than the release's: its newest stable build, as the pin's build is the pinned version's.
+    if (pin !== undefined && pin.version !== version) named.set(platform, { version });
+  }
+  return Array.fromIterable(named);
+});
 
 /**
  * The project in `directory` with the types of the platform versions its stack names (`alchemy.run.ts`, read as
@@ -172,7 +205,7 @@ export const projectTypes = Effect.fn("projectTypes")(function* (directory: stri
   const path = yield* Path.Path;
   const root = yield* Project.find(directory);
   const source = yield* fs.readFileString(path.join(root, stackFile));
-  const named = yield* releasesOf(source);
+  const named = yield* releasesOf(root, source);
   const typed = yield* Effect.filter(named, ([platform]) => fs.exists(path.join(typesFolder(root, platform), "package.json")));
   const generated = yield* generateAll(typed);
   const updated = yield* syncTypes(root, generated);

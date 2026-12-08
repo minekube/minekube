@@ -12,7 +12,6 @@
     "@minekube/api": "workspace:*",
     "@minekube/cli": "workspace:*",
     "@minekube/host-kubernetes": "workspace:*",
-    "@minekube/minekube-host": "workspace:*",
     "@minekube/network": "workspace:*",
     "@minekube/view": "workspace:*",
     "@minekube/website": "workspace:*",

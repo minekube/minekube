@@ -11,6 +11,7 @@ import { loginCommand, logoutCommand, whoamiCommand } from "./login.ts";
 import { claimCommand, networkCommand, apiCommand, trustCommand } from "./minekube-api.ts";
 import { hostsCommand, instancesCommand } from "./instances.ts";
 import { profileCommand } from "./profile.ts";
+import { routeCommand } from "./routes.ts";
 import { relayCommand } from "./relay.ts";
 import { shareCommand } from "./share.ts";
 import { typesCommand } from "./types.ts";
@@ -71,7 +72,7 @@ export const command = Command.make("mk", {
   Command.withSubcommands([
     { group: "Develop", commands: [initCommand, addCommand, devCommand, check, profileCommand, typesCommand] },
     { group: "Ship", commands: [deployCommand, planCommand, destroyCommand, versionsCommand, deploymentsCommand, rollbackCommand, undeployCommand] },
-    { group: "Networks", commands: [networkCommand, instancesCommand, hostsCommand, trustCommand, claimCommand] },
+    { group: "Networks", commands: [networkCommand, instancesCommand, hostsCommand, routeCommand, trustCommand, claimCommand] },
     { group: "Account", commands: [loginCommand, logoutCommand, whoamiCommand] },
     { group: "Local services", commands: [serverCommand, clientCommand, daemonCommand, apiCommand, relayCommand, shareCommand, eulaCommand] },
     { group: "Shell", commands: [upgradeCommand, completions] },

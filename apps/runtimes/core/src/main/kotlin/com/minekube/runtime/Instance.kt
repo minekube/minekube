@@ -17,7 +17,7 @@ object Instance {
 
         /**
          * Whether this is a managed instance and which, as JSON tagged by `_tag`: `Managed` (with `name`, `generation`,
-         * `definition`, `input`), `NotManaged`, or `Unknown` until the API said; null once the connector stopped.
+         * `input`), `NotManaged`, or `Unknown` until the API said; null once the connector stopped.
          */
         fun self(): String?
 

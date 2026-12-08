@@ -31,7 +31,7 @@ exports[`the view at 80 columns, 24 rows starting 1`] = `
 exports[`the view at 80 columns, 24 rows running 1`] = `
 " mk dev  tui-game · local                                   1 player   12:01:00 
  Join  tui-game.localhost:26065                             y copy   c a client 
- ● stack 4   ● tui-game/main 1/20   ● client                                    
+ ● stack 3   ● tui-game/main 1/20   ● client                                    
 ╭─ Next ───────────────────────────────────────────────────────────────────────╮
 │ ✓ Swapped game 9c8b7a65 into tui-game/main, 1 player stayed.                 │
 │ → Keep editing src/game.ts; every save swaps in.                             │
@@ -39,15 +39,15 @@ exports[`the view at 80 columns, 24 rows running 1`] = `
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Log ────────────────────────────────────────────────────────────────────────╮
 │  All  Stack  tui-game/main  dev  api  relay  client                       ←→ │
-│ 12:00:48 stack     game: updating                                            │
-│ 12:00:49 stack     game: updated                                             │
-│ 12:00:50 stack     Deploy/Dev: updating                                      │
-│ 12:00:51 stack     Deploy/Dev: game built: tui-game runs version             │
+│ 12:00:44 stack     game: updating                                            │
+│ 12:00:45 stack     game: updated                                             │
+│ 12:00:46 stack     Deploy/Dev: updating                                      │
+│ 12:00:47 stack     Deploy/Dev: game built: tui-game runs version             │
 │                    7d1e2f3a4b5c                                              │
-│ 12:00:52 stack     Deploy/Dev: updated                                       │
-│ 12:00:53 main      swapped in game 9c8b7a65, 1 player stayed                 │
-│ 12:00:54 main      Ready, 1/20 players, running 9c8b7a65                     │
-│ 12:00:55 main      A very long line of the game that goes on and on, far     │
+│ 12:00:48 stack     Deploy/Dev: updated                                       │
+│ 12:00:49 main      swapped in game 9c8b7a65, 1 player stayed                 │
+│ 12:00:50 main      Ready, 1/20 players, running 9c8b7a65                     │
+│ 12:00:51 main      A very long line of the game that goes on and on, far     │
 │                    past the width of any pane, so it wraps under itself and  │
 │                    keeps its time and source on the first row only           │
 │                                                                    following │
@@ -59,23 +59,23 @@ exports[`the view at 80 columns, 24 rows running 1`] = `
 exports[`the view at 80 columns, 24 rows the stack applying 1`] = `
 " mk dev  tui-game · local                                  0 players   12:01:00 
  Join  tui-game.localhost:26065                             y copy   c a client 
- ◐ stack 4   ○ client                                                           
+ ◐ stack 3   ○ client                                                           
 ╭─ Next ───────────────────────────────────────────────────────────────────────╮
-│ ◐ Applying 4 changes to the stack…                                           │
+│ ◐ Applying 3 changes to the stack…                                           │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Log ────────────────────────────────────────────────────────────────────────╮
 │  All  Stack  dev  api                                                     ←→ │
 │ 12:00:01 dev       Generating the types of Paper 26.3 for the project        │
 │ 12:00:03 stack     Planning the stack                                        │
 │ 12:00:04 stack     plan: create game (Minekube.Paper.Bundle)                 │
-│ 12:00:05 stack     plan: create Paper (Minekube.Paper)                       │
-│ 12:00:06 stack     plan: create Server (Minekube.Instance)                   │
-│ 12:00:07 stack     plan: create Deploy/Dev (Minekube.DeploymentDev)          │
-│ 12:00:09 stack     game: creating                                            │
-│ 12:00:10 stack     Paper: creating                                           │
-│ 12:00:11 stack     game: created                                             │
-│ 12:00:12 stack     Paper: created                                            │
-│ 12:00:13 stack     Server: creating                                          │
+│ 12:00:05 stack     plan: create Server (Minekube.Instance)                   │
+│ 12:00:06 stack     plan: create Deploy/Dev (Minekube.DeploymentDev)          │
+│ 12:00:08 stack     game: creating                                            │
+│ 12:00:09 stack     game: created                                             │
+│ 12:00:10 stack     Server: creating                                          │
+│                                                                              │
+│                                                                              │
+│                                                                              │
 │                                                                              │
 │                                                                              │
 │                                                                    following │
@@ -87,7 +87,7 @@ exports[`the view at 80 columns, 24 rows the stack applying 1`] = `
 exports[`the view at 80 columns, 24 rows a save that failed 1`] = `
 " mk dev  tui-game · local                                   1 player   12:01:00 
  Join  tui-game.localhost:26065                             y copy   c a client 
- ✗ stack 4   ● tui-game/main 1/20   ● client                                    
+ ✗ stack 3   ● tui-game/main 1/20   ● client                                    
 ╭─ Next ───────────────────────────────────────────────────────────────────────╮
 │ ✗ game failed. The servers keep what they run, players stay.                 │
 │ ✗ src/game.ts:12:5 - error TS2322: Type 'string' is not assignable to type   │
@@ -96,16 +96,16 @@ exports[`the view at 80 columns, 24 rows a save that failed 1`] = `
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Log ────────────────────────────────────────────────────────────────────────╮
 │  All  Stack 1✗  tui-game/main  dev  api  relay  client                    ←→ │
-│ 12:00:54 main      Ready, 1/20 players, running 9c8b7a65                     │
-│ 12:00:55 main      A very long line of the game that goes on and on, far     │
+│ 12:00:50 main      Ready, 1/20 players, running 9c8b7a65                     │
+│ 12:00:51 main      A very long line of the game that goes on and on, far     │
 │                    past the width of any pane, so it wraps under itself and  │
 │                    keeps its time and source on the first row only           │
-│ 12:00:56 stack     Planning the stack                                        │
-│ 12:00:57 stack     plan: update game (Minekube.Paper.Bundle)                 │
-│ 12:00:59 stack     game: updating                                            │
-│ 12:01:00 stack     game: src/game.ts:12:5 - error TS2322: Type 'string' is   │
+│ 12:00:52 stack     Planning the stack                                        │
+│ 12:00:53 stack     plan: update game (Minekube.Paper.Bundle)                 │
+│ 12:00:55 stack     game: updating                                            │
+│ 12:00:56 stack     game: src/game.ts:12:5 - error TS2322: Type 'string' is   │
 │                    not assignable to type 'number'.                          │
-│ 12:01:01 stack   ✗ game: failed                                              │
+│ 12:00:57 stack   ✗ game: failed                                              │
 │                                                                    following │
 ╰──────────────────────────────────────────────────────────────────────────────╯
  c client  / console  ←→ log  f find  e editor  ? keys  x quit                  
@@ -115,7 +115,7 @@ exports[`the view at 80 columns, 24 rows a save that failed 1`] = `
 exports[`the view at 80 columns, 24 rows console 1`] = `
 " mk dev  tui-game · local                                   1 player   12:01:00 
  Join  tui-game.localhost:26065                             y copy   c a client 
- ● stack 4   ● tui-game/main 1/20   ● client                                    
+ ● stack 3   ● tui-game/main 1/20   ● client                                    
 ╭─ Next ───────────────────────────────────────────────────────────────────────╮
 │ ✓ Swapped game 9c8b7a65 into tui-game/main, 1 player stayed.                 │
 │ → Keep editing src/game.ts; every save swaps in.                             │
@@ -123,14 +123,14 @@ exports[`the view at 80 columns, 24 rows console 1`] = `
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Log ────────────────────────────────────────────────────────────────────────╮
 │  All  Stack  tui-game/main  dev  api  relay  client                       ←→ │
-│ 12:00:49 stack     game: updated                                             │
-│ 12:00:50 stack     Deploy/Dev: updating                                      │
-│ 12:00:51 stack     Deploy/Dev: game built: tui-game runs version             │
+│ 12:00:45 stack     game: updated                                             │
+│ 12:00:46 stack     Deploy/Dev: updating                                      │
+│ 12:00:47 stack     Deploy/Dev: game built: tui-game runs version             │
 │                    7d1e2f3a4b5c                                              │
-│ 12:00:52 stack     Deploy/Dev: updated                                       │
-│ 12:00:53 main      swapped in game 9c8b7a65, 1 player stayed                 │
-│ 12:00:54 main      Ready, 1/20 players, running 9c8b7a65                     │
-│ 12:00:55 main      A very long line of the game that goes on and on, far     │
+│ 12:00:48 stack     Deploy/Dev: updated                                       │
+│ 12:00:49 main      swapped in game 9c8b7a65, 1 player stayed                 │
+│ 12:00:50 main      Ready, 1/20 players, running 9c8b7a65                     │
+│ 12:00:51 main      A very long line of the game that goes on and on, far     │
 │                    past the width of any pane, so it wraps under itself and  │
 │                    keeps its time and source on the first row only           │
 │                                                                    following │
@@ -181,23 +181,23 @@ exports[`the view at 100 columns, 30 rows running 1`] = `
 │ Stack                                ││ ✓ Swapped game 9c8b7a65 into tui-game/main, 1 player     │
 │ ● Deploy/Dev     updated             ││   stayed.                                                │
 │                  game built: tui-ga… ││ → Keep editing src/game.ts; every save swaps in.         │
-│ ● Paper          created             ││ → Put it online with mk deploy.                          │
-│ ● Server         created             │╰──────────────────────────────────────────────────────────╯
-│ ● game           updated             │╭─ Log ────────────────────────────────────────────────────╮
-│ Servers                              ││  All  Stack  tui-game/main  dev  api  relay  client   ←→ │
-│ ● tui-game/main  ready       1/20    ││                                                          │
-│                  runs 9c8b7a65       ││ 12:00:46 stack     plan: update Deploy/Dev               │
-│ Services                             ││                    (Minekube.DeploymentDev)              │
-│ ● api            127.0.0.1:26060     ││ 12:00:48 stack     game: updating                        │
-│ ● relay          localhost:26065     ││ 12:00:49 stack     game: updated                         │
-│ Client                               ││ 12:00:50 stack     Deploy/Dev: updating                  │
-│ ● Dev            runs, joins on its… ││ 12:00:51 stack     Deploy/Dev: game built: tui-game      │
-│                  its log is under ←→ ││                    runs version 7d1e2f3a4b5c             │
-│                                      ││ 12:00:52 stack     Deploy/Dev: updated                   │
-│                                      ││ 12:00:53 main      swapped in game 9c8b7a65, 1 player    │
+│ ● Server         created             ││ → Put it online with mk deploy.                          │
+│ ● game           updated             │╰──────────────────────────────────────────────────────────╯
+│ Servers                              │╭─ Log ────────────────────────────────────────────────────╮
+│ ● tui-game/main  ready       1/20    ││  All  Stack  tui-game/main  dev  api  relay  client   ←→ │
+│                  runs 9c8b7a65       ││                                                          │
+│ Services                             ││ 12:00:42 stack     plan: update Deploy/Dev               │
+│ ● api            127.0.0.1:26060     ││                    (Minekube.DeploymentDev)              │
+│ ● relay          localhost:26065     ││ 12:00:44 stack     game: updating                        │
+│ Client                               ││ 12:00:45 stack     game: updated                         │
+│ ● Dev            runs, joins on its… ││ 12:00:46 stack     Deploy/Dev: updating                  │
+│                  its log is under ←→ ││ 12:00:47 stack     Deploy/Dev: game built: tui-game      │
+│                                      ││                    runs version 7d1e2f3a4b5c             │
+│                                      ││ 12:00:48 stack     Deploy/Dev: updated                   │
+│                                      ││ 12:00:49 main      swapped in game 9c8b7a65, 1 player    │
 │                                      ││                    stayed                                │
-│                                      ││ 12:00:54 main      Ready, 1/20 players, running 9c8b7a65 │
-│                                      ││ 12:00:55 main      A very long line of the game that     │
+│                                      ││ 12:00:50 main      Ready, 1/20 players, running 9c8b7a65 │
+│                                      ││ 12:00:51 main      A very long line of the game that     │
 │                                      ││                    goes on and on, far past the width    │
 │                                      ││                    of any pane, so it wraps under        │
 │                                      ││                    itself and keeps its time and source  │
@@ -212,25 +212,25 @@ exports[`the view at 100 columns, 30 rows the stack applying 1`] = `
 " mk dev  tui-game · local                                                      0 players   12:01:00 
  Join  tui-game.localhost:26065                                                 y copy   c a client 
 ╭─ Status ─────────────────────────────╮╭─ Next ───────────────────────────────────────────────────╮
-│ Stack                                ││ ◐ Applying 4 changes to the stack…                       │
+│ Stack                                ││ ◐ Applying 3 changes to the stack…                       │
 │ ◐ Deploy/Dev  create                 │╰──────────────────────────────────────────────────────────╯
-│ ● Paper       created                │╭─ Log ────────────────────────────────────────────────────╮
-│ ◐ Server      creating               ││  All  Stack  dev  api                                 ←→ │
-│ ● game        created                ││ 12:00:01 dev       Generating the types of Paper 26.3    │
-│ Services                             ││                    for the project                       │
-│ ● api         127.0.0.1:26060        ││ 12:00:03 stack     Planning the stack                    │
-│ ● relay       localhost:26065        ││ 12:00:04 stack     plan: create game                     │
-│ Client                               ││                    (Minekube.Paper.Bundle)               │
-│ ○ none        c starts one           ││ 12:00:05 stack     plan: create Paper (Minekube.Paper)   │
-│                                      ││ 12:00:06 stack     plan: create Server                   │
+│ ◐ Server      creating               │╭─ Log ────────────────────────────────────────────────────╮
+│ ● game        created                ││  All  Stack  dev  api                                 ←→ │
+│ Services                             ││ 12:00:01 dev       Generating the types of Paper 26.3    │
+│ ● api         127.0.0.1:26060        ││                    for the project                       │
+│ ● relay       localhost:26065        ││ 12:00:03 stack     Planning the stack                    │
+│ Client                               ││ 12:00:04 stack     plan: create game                     │
+│ ○ none        c starts one           ││                    (Minekube.Paper.Bundle)               │
+│                                      ││ 12:00:05 stack     plan: create Server                   │
 │                                      ││                    (Minekube.Instance)                   │
-│                                      ││ 12:00:07 stack     plan: create Deploy/Dev               │
+│                                      ││ 12:00:06 stack     plan: create Deploy/Dev               │
 │                                      ││                    (Minekube.DeploymentDev)              │
-│                                      ││ 12:00:09 stack     game: creating                        │
-│                                      ││ 12:00:10 stack     Paper: creating                       │
-│                                      ││ 12:00:11 stack     game: created                         │
-│                                      ││ 12:00:12 stack     Paper: created                        │
-│                                      ││ 12:00:13 stack     Server: creating                      │
+│                                      ││ 12:00:08 stack     game: creating                        │
+│                                      ││ 12:00:09 stack     game: created                         │
+│                                      ││ 12:00:10 stack     Server: creating                      │
+│                                      ││                                                          │
+│                                      ││                                                          │
+│                                      ││                                                          │
 │                                      ││                                                          │
 │                                      ││                                                          │
 │                                      ││                                                          │
@@ -248,28 +248,28 @@ exports[`the view at 100 columns, 30 rows a save that failed 1`] = `
 ╭─ Status ─────────────────────────────╮╭─ Next ───────────────────────────────────────────────────╮
 │ Stack                                ││ ✗ game failed. The servers keep what they run, players   │
 │ ● Deploy/Dev     updated             ││   stay.                                                  │
-│ ● Paper          created             ││ ✗ src/game.ts:12:5 - error TS2322: Type 'string' is not  │
-│ ● Server         created             ││   assignable to type 'number'.                           │
-│ ✗ game           failed              ││ → Fix it and save: the stack plans again on every save;  │
-│                  src/game.ts:12:5 -… │╰──────────────────────────────────────────────────────────╯
-│ Servers                              │╭─ Log ────────────────────────────────────────────────────╮
-│ ● tui-game/main  ready       1/20    ││  All  Stack 1✗  tui-game/main  dev  api  relay  client   │
-│                  runs 9c8b7a65       ││ 12:00:53 main      swapped in game 9c8b7a65, 1 player    │
-│ Services                             ││                    stayed                                │
-│ ● api            127.0.0.1:26060     ││ 12:00:54 main      Ready, 1/20 players, running 9c8b7a65 │
-│ ● relay          localhost:26065     ││ 12:00:55 main      A very long line of the game that     │
-│ Client                               ││                    goes on and on, far past the width    │
-│ ● Dev            runs, joins on its… ││                    of any pane, so it wraps under        │
-│                  its log is under ←→ ││                    itself and keeps its time and source  │
+│ ● Server         created             ││ ✗ src/game.ts:12:5 - error TS2322: Type 'string' is not  │
+│ ✗ game           failed              ││   assignable to type 'number'.                           │
+│                  src/game.ts:12:5 -… ││ → Fix it and save: the stack plans again on every save;  │
+│ Servers                              │╰──────────────────────────────────────────────────────────╯
+│ ● tui-game/main  ready       1/20    │╭─ Log ────────────────────────────────────────────────────╮
+│                  runs 9c8b7a65       ││  All  Stack 1✗  tui-game/main  dev  api  relay  client   │
+│ Services                             ││ 12:00:49 main      swapped in game 9c8b7a65, 1 player    │
+│ ● api            127.0.0.1:26060     ││                    stayed                                │
+│ ● relay          localhost:26065     ││ 12:00:50 main      Ready, 1/20 players, running 9c8b7a65 │
+│ Client                               ││ 12:00:51 main      A very long line of the game that     │
+│ ● Dev            runs, joins on its… ││                    goes on and on, far past the width    │
+│                  its log is under ←→ ││                    of any pane, so it wraps under        │
+│                                      ││                    itself and keeps its time and source  │
 │                                      ││                    on the first row only                 │
-│                                      ││ 12:00:56 stack     Planning the stack                    │
-│                                      ││ 12:00:57 stack     plan: update game                     │
+│                                      ││ 12:00:52 stack     Planning the stack                    │
+│                                      ││ 12:00:53 stack     plan: update game                     │
 │                                      ││                    (Minekube.Paper.Bundle)               │
-│                                      ││ 12:00:59 stack     game: updating                        │
-│                                      ││ 12:01:00 stack     game: src/game.ts:12:5 - error        │
+│                                      ││ 12:00:55 stack     game: updating                        │
+│                                      ││ 12:00:56 stack     game: src/game.ts:12:5 - error        │
 │                                      ││                    TS2322: Type 'string' is not          │
 │                                      ││                    assignable to type 'number'.          │
-│                                      ││ 12:01:01 stack   ✗ game: failed                          │
+│                                      ││ 12:00:57 stack   ✗ game: failed                          │
 │                                      ││                                                following │
 ╰──────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
  c client  / console  ←→ log  f find  ! errors  e editor  y copy  o docs  ? keys  x quit            
@@ -283,22 +283,22 @@ exports[`the view at 100 columns, 30 rows console 1`] = `
 │ Stack                                ││ ✓ Swapped game 9c8b7a65 into tui-game/main, 1 player     │
 │ ● Deploy/Dev     updated             ││   stayed.                                                │
 │                  game built: tui-ga… ││ → Keep editing src/game.ts; every save swaps in.         │
-│ ● Paper          created             ││ → Put it online with mk deploy.                          │
-│ ● Server         created             │╰──────────────────────────────────────────────────────────╯
-│ ● game           updated             │╭─ Log ────────────────────────────────────────────────────╮
-│ Servers                              ││  All  Stack  tui-game/main  dev  api  relay  client   ←→ │
-│ ● tui-game/main  ready       1/20    ││ 12:00:46 stack     plan: update Deploy/Dev               │
-│                  runs 9c8b7a65       ││                    (Minekube.DeploymentDev)              │
-│ Services                             ││ 12:00:48 stack     game: updating                        │
-│ ● api            127.0.0.1:26060     ││ 12:00:49 stack     game: updated                         │
-│ ● relay          localhost:26065     ││ 12:00:50 stack     Deploy/Dev: updating                  │
-│ Client                               ││ 12:00:51 stack     Deploy/Dev: game built: tui-game      │
-│ ● Dev            runs, joins on its… ││                    runs version 7d1e2f3a4b5c             │
-│                  its log is under ←→ ││ 12:00:52 stack     Deploy/Dev: updated                   │
-│                                      ││ 12:00:53 main      swapped in game 9c8b7a65, 1 player    │
+│ ● Server         created             ││ → Put it online with mk deploy.                          │
+│ ● game           updated             │╰──────────────────────────────────────────────────────────╯
+│ Servers                              │╭─ Log ────────────────────────────────────────────────────╮
+│ ● tui-game/main  ready       1/20    ││  All  Stack  tui-game/main  dev  api  relay  client   ←→ │
+│                  runs 9c8b7a65       ││ 12:00:42 stack     plan: update Deploy/Dev               │
+│ Services                             ││                    (Minekube.DeploymentDev)              │
+│ ● api            127.0.0.1:26060     ││ 12:00:44 stack     game: updating                        │
+│ ● relay          localhost:26065     ││ 12:00:45 stack     game: updated                         │
+│ Client                               ││ 12:00:46 stack     Deploy/Dev: updating                  │
+│ ● Dev            runs, joins on its… ││ 12:00:47 stack     Deploy/Dev: game built: tui-game      │
+│                  its log is under ←→ ││                    runs version 7d1e2f3a4b5c             │
+│                                      ││ 12:00:48 stack     Deploy/Dev: updated                   │
+│                                      ││ 12:00:49 main      swapped in game 9c8b7a65, 1 player    │
 │                                      ││                    stayed                                │
-│                                      ││ 12:00:54 main      Ready, 1/20 players, running 9c8b7a65 │
-│                                      ││ 12:00:55 main      A very long line of the game that     │
+│                                      ││ 12:00:50 main      Ready, 1/20 players, running 9c8b7a65 │
+│                                      ││ 12:00:51 main      A very long line of the game that     │
 │                                      ││                    goes on and on, far past the width    │
 │                                      ││                    of any pane, so it wraps under        │
 │                                      ││                    itself and keeps its time and source  │
@@ -371,46 +371,46 @@ exports[`the view at 160 columns, 50 rows running 1`] = `
 │ Stack                                          ││ ✓ Swapped game 9c8b7a65 into tui-game/main, 1 player stayed.                                               │
 │ ● Deploy/Dev     updated                       ││ → Keep editing src/game.ts; every save swaps in.                                                           │
 │                  game built: tui-game runs ve… ││ → Put it online with mk deploy.                                                                            │
-│ ● Paper          created   Minekube.Paper      │╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-│ ● Server         created   Minekube.Instance   │╭─ Log ──────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│ ● game           updated                       ││  All  Stack  tui-game/main  dev  api  relay  client                                                     ←→ │
-│ Servers                                        ││ 12:00:13 stack     Server: creating                                                                        │
-│ ● tui-game/main  ready       1/20              ││ 12:00:14 stack     Server: created                                                                         │
-│                  runs 9c8b7a65, swapped 6s ago ││ 12:00:15 stack     Deploy/Dev: creating                                                                    │
-│ Services                                       ││ 12:00:16 stack     Deploy/Dev: game built: tui-game runs version e0e8d556504c                              │
-│ ● api            127.0.0.1:26060               ││ 12:00:17 stack     Deploy/Dev: created                                                                     │
-│ ● relay          localhost:26065               ││ 12:00:18 main      Starting, 0/20 players                                                                  │
-│ Client                                         ││ 12:00:19 main      Starting minecraft server version 26.3                                                  │
-│ ● Dev            runs, joins on its own        ││ 12:00:20 main      Done (4.211s)! For help, type "help"                                                    │
-│                  its log is under ←→           ││ 12:00:21 main      Ready, 0/20 players, running 3f2a91c0                                                   │
-│                                                ││ 12:00:24 main      Dev joined the game                                                                     │
-│                                                ││ 12:00:25 main      Ready, 1/20 players, running 3f2a91c0                                                   │
-│                                                ││ 12:00:26 main      [game] tick 0: 1 player, 3 entities                                                     │
-│                                                ││ 12:00:27 main      [game] tick 1: 1 player, 3 entities                                                     │
-│                                                ││ 12:00:28 main      [game] tick 2: 1 player, 3 entities                                                     │
-│                                                ││ 12:00:29 main      [game] tick 3: 1 player, 3 entities                                                     │
-│                                                ││ 12:00:30 main      [game] tick 4: 1 player, 3 entities                                                     │
-│                                                ││ 12:00:31 main      [game] tick 5: 1 player, 3 entities                                                     │
-│                                                ││ 12:00:32 main      [game] tick 6: 1 player, 3 entities                                                     │
-│                                                ││ 12:00:33 main      [game] tick 7: 1 player, 3 entities                                                     │
-│                                                ││ 12:00:34 main      [game] tick 8: 1 player, 3 entities                                                     │
-│                                                ││ 12:00:35 main      [game] tick 9: 1 player, 3 entities                                                     │
-│                                                ││ 12:00:36 main      [game] tick 10: 1 player, 3 entities                                                    │
-│                                                ││ 12:00:37 main      [game] tick 11: 1 player, 3 entities                                                    │
-│                                                ││ 12:00:38 main      [game] tick 12: 1 player, 3 entities                                                    │
-│                                                ││ 12:00:39 main      [game] tick 13: 1 player, 3 entities                                                    │
-│                                                ││ 12:00:40 main    ! Can't keep up! Is the server overloaded? Running 2032ms or 40 ticks behind              │
-│                                                ││ 12:00:42 stack     Planning the stack                                                                      │
-│                                                ││ 12:00:43 stack     plan: update game (Minekube.Paper.Bundle)                                               │
-│                                                ││ 12:00:46 stack     plan: update Deploy/Dev (Minekube.DeploymentDev)                                        │
-│                                                ││ 12:00:48 stack     game: updating                                                                          │
-│                                                ││ 12:00:49 stack     game: updated                                                                           │
-│                                                ││ 12:00:50 stack     Deploy/Dev: updating                                                                    │
-│                                                ││ 12:00:51 stack     Deploy/Dev: game built: tui-game runs version 7d1e2f3a4b5c                              │
-│                                                ││ 12:00:52 stack     Deploy/Dev: updated                                                                     │
-│                                                ││ 12:00:53 main      swapped in game 9c8b7a65, 1 player stayed                                               │
-│                                                ││ 12:00:54 main      Ready, 1/20 players, running 9c8b7a65                                                   │
-│                                                ││ 12:00:55 main      A very long line of the game that goes on and on, far past the width of any pane, so    │
+│ ● Server         created   Minekube.Instance   │╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+│ ● game           updated                       │╭─ Log ──────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Servers                                        ││  All  Stack  tui-game/main  dev  api  relay  client                                                     ←→ │
+│ ● tui-game/main  ready       1/20              ││ 12:00:10 stack     Server: creating                                                                        │
+│                  runs 9c8b7a65                 ││ 12:00:11 stack     Server: created                                                                         │
+│ Services                                       ││ 12:00:12 stack     Deploy/Dev: creating                                                                    │
+│ ● api            127.0.0.1:26060               ││ 12:00:13 stack     Deploy/Dev: game built: tui-game runs version e0e8d556504c                              │
+│ ● relay          localhost:26065               ││ 12:00:14 stack     Deploy/Dev: created                                                                     │
+│ Client                                         ││ 12:00:15 main      Starting, 0/20 players                                                                  │
+│ ● Dev            runs, joins on its own        ││ 12:00:16 main      Starting minecraft server version 26.3                                                  │
+│                  its log is under ←→           ││ 12:00:17 main      Done (4.211s)! For help, type "help"                                                    │
+│                                                ││ 12:00:18 main      Ready, 0/20 players, running 3f2a91c0                                                   │
+│                                                ││ 12:00:21 main      Dev joined the game                                                                     │
+│                                                ││ 12:00:22 main      Ready, 1/20 players, running 3f2a91c0                                                   │
+│                                                ││ 12:00:23 main      [game] tick 0: 1 player, 3 entities                                                     │
+│                                                ││ 12:00:24 main      [game] tick 1: 1 player, 3 entities                                                     │
+│                                                ││ 12:00:25 main      [game] tick 2: 1 player, 3 entities                                                     │
+│                                                ││ 12:00:26 main      [game] tick 3: 1 player, 3 entities                                                     │
+│                                                ││ 12:00:27 main      [game] tick 4: 1 player, 3 entities                                                     │
+│                                                ││ 12:00:28 main      [game] tick 5: 1 player, 3 entities                                                     │
+│                                                ││ 12:00:29 main      [game] tick 6: 1 player, 3 entities                                                     │
+│                                                ││ 12:00:30 main      [game] tick 7: 1 player, 3 entities                                                     │
+│                                                ││ 12:00:31 main      [game] tick 8: 1 player, 3 entities                                                     │
+│                                                ││ 12:00:32 main      [game] tick 9: 1 player, 3 entities                                                     │
+│                                                ││ 12:00:33 main      [game] tick 10: 1 player, 3 entities                                                    │
+│                                                ││ 12:00:34 main      [game] tick 11: 1 player, 3 entities                                                    │
+│                                                ││ 12:00:35 main      [game] tick 12: 1 player, 3 entities                                                    │
+│                                                ││ 12:00:36 main      [game] tick 13: 1 player, 3 entities                                                    │
+│                                                ││ 12:00:37 main    ! Can't keep up! Is the server overloaded? Running 2032ms or 40 ticks behind              │
+│                                                ││ 12:00:39 stack     Planning the stack                                                                      │
+│                                                ││ 12:00:40 stack     plan: update game (Minekube.Paper.Bundle)                                               │
+│                                                ││ 12:00:42 stack     plan: update Deploy/Dev (Minekube.DeploymentDev)                                        │
+│                                                ││ 12:00:44 stack     game: updating                                                                          │
+│                                                ││ 12:00:45 stack     game: updated                                                                           │
+│                                                ││ 12:00:46 stack     Deploy/Dev: updating                                                                    │
+│                                                ││ 12:00:47 stack     Deploy/Dev: game built: tui-game runs version 7d1e2f3a4b5c                              │
+│                                                ││ 12:00:48 stack     Deploy/Dev: updated                                                                     │
+│                                                ││ 12:00:49 main      swapped in game 9c8b7a65, 1 player stayed                                               │
+│                                                ││ 12:00:50 main      Ready, 1/20 players, running 9c8b7a65                                                   │
+│                                                ││ 12:00:51 main      A very long line of the game that goes on and on, far past the width of any pane, so    │
 │                                                ││                    it wraps under itself and keeps its time and source on the first row only               │
 │                                                ││                                                                                                  following │
 ╰────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
@@ -422,21 +422,21 @@ exports[`the view at 160 columns, 50 rows the stack applying 1`] = `
 " mk dev  tui-game · local                                                                                                                  0 players   12:01:00 
  Join  tui-game.localhost:26065                                                                                                             y copy   c a client 
 ╭─ Status ───────────────────────────────────────╮╭─ Next ─────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│ Stack                                          ││ ◐ Applying 4 changes to the stack…                                                                         │
+│ Stack                                          ││ ◐ Applying 3 changes to the stack…                                                                         │
 │ ◐ Deploy/Dev  create    Minekube.DeploymentDev │╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-│ ● Paper       created   Minekube.Paper         │╭─ Log ──────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│ ◐ Server      creating  Minekube.Instance      ││  All  Stack  dev  api                                                                                   ←→ │
-│ ● game        created   Minekube.Paper.Bundle  ││ 12:00:01 dev       Generating the types of Paper 26.3 for the project                                      │
-│ Services                                       ││ 12:00:03 stack     Planning the stack                                                                      │
-│ ● api         127.0.0.1:26060                  ││ 12:00:04 stack     plan: create game (Minekube.Paper.Bundle)                                               │
-│ ● relay       localhost:26065                  ││ 12:00:05 stack     plan: create Paper (Minekube.Paper)                                                     │
-│ Client                                         ││ 12:00:06 stack     plan: create Server (Minekube.Instance)                                                 │
-│ ○ none        c starts one                     ││ 12:00:07 stack     plan: create Deploy/Dev (Minekube.DeploymentDev)                                        │
-│                                                ││ 12:00:09 stack     game: creating                                                                          │
-│                                                ││ 12:00:10 stack     Paper: creating                                                                         │
-│                                                ││ 12:00:11 stack     game: created                                                                           │
-│                                                ││ 12:00:12 stack     Paper: created                                                                          │
-│                                                ││ 12:00:13 stack     Server: creating                                                                        │
+│ ◐ Server      creating  Minekube.Instance      │╭─ Log ──────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ● game        created   Minekube.Paper.Bundle  ││  All  Stack  dev  api                                                                                   ←→ │
+│ Services                                       ││ 12:00:01 dev       Generating the types of Paper 26.3 for the project                                      │
+│ ● api         127.0.0.1:26060                  ││ 12:00:03 stack     Planning the stack                                                                      │
+│ ● relay       localhost:26065                  ││ 12:00:04 stack     plan: create game (Minekube.Paper.Bundle)                                               │
+│ Client                                         ││ 12:00:05 stack     plan: create Server (Minekube.Instance)                                                 │
+│ ○ none        c starts one                     ││ 12:00:06 stack     plan: create Deploy/Dev (Minekube.DeploymentDev)                                        │
+│                                                ││ 12:00:08 stack     game: creating                                                                          │
+│                                                ││ 12:00:09 stack     game: created                                                                           │
+│                                                ││ 12:00:10 stack     Server: creating                                                                        │
+│                                                ││                                                                                                            │
+│                                                ││                                                                                                            │
+│                                                ││                                                                                                            │
 │                                                ││                                                                                                            │
 │                                                ││                                                                                                            │
 │                                                ││                                                                                                            │
@@ -478,48 +478,48 @@ exports[`the view at 160 columns, 50 rows a save that failed 1`] = `
 ╭─ Status ───────────────────────────────────────╮╭─ Next ─────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │ Stack                                          ││ ✗ game failed. The servers keep what they run, players stay.                                               │
 │ ● Deploy/Dev     updated                       ││ ✗ src/game.ts:12:5 - error TS2322: Type 'string' is not assignable to type 'number'.                       │
-│ ● Paper          created   Minekube.Paper      ││ → Fix it and save: the stack plans again on every save; e opens the editor.                                │
-│ ● Server         created   Minekube.Instance   │╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-│ ✗ game           failed                        │╭─ Log ──────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│                  src/game.ts:12:5 - error TS2… ││  All  Stack 1✗  tui-game/main  dev  api  relay  client                                                  ←→ │
-│ Servers                                        ││ 12:00:19 main      Starting minecraft server version 26.3                                                  │
-│ ● tui-game/main  ready       1/20              ││ 12:00:20 main      Done (4.211s)! For help, type "help"                                                    │
-│                  runs 9c8b7a65, swapped 6s ago ││ 12:00:21 main      Ready, 0/20 players, running 3f2a91c0                                                   │
-│ Services                                       ││ 12:00:24 main      Dev joined the game                                                                     │
-│ ● api            127.0.0.1:26060               ││ 12:00:25 main      Ready, 1/20 players, running 3f2a91c0                                                   │
-│ ● relay          localhost:26065               ││ 12:00:26 main      [game] tick 0: 1 player, 3 entities                                                     │
-│ Client                                         ││ 12:00:27 main      [game] tick 1: 1 player, 3 entities                                                     │
-│ ● Dev            runs, joins on its own        ││ 12:00:28 main      [game] tick 2: 1 player, 3 entities                                                     │
-│                  its log is under ←→           ││ 12:00:29 main      [game] tick 3: 1 player, 3 entities                                                     │
-│                                                ││ 12:00:30 main      [game] tick 4: 1 player, 3 entities                                                     │
-│                                                ││ 12:00:31 main      [game] tick 5: 1 player, 3 entities                                                     │
-│                                                ││ 12:00:32 main      [game] tick 6: 1 player, 3 entities                                                     │
-│                                                ││ 12:00:33 main      [game] tick 7: 1 player, 3 entities                                                     │
-│                                                ││ 12:00:34 main      [game] tick 8: 1 player, 3 entities                                                     │
-│                                                ││ 12:00:35 main      [game] tick 9: 1 player, 3 entities                                                     │
-│                                                ││ 12:00:36 main      [game] tick 10: 1 player, 3 entities                                                    │
-│                                                ││ 12:00:37 main      [game] tick 11: 1 player, 3 entities                                                    │
-│                                                ││ 12:00:38 main      [game] tick 12: 1 player, 3 entities                                                    │
-│                                                ││ 12:00:39 main      [game] tick 13: 1 player, 3 entities                                                    │
-│                                                ││ 12:00:40 main    ! Can't keep up! Is the server overloaded? Running 2032ms or 40 ticks behind              │
-│                                                ││ 12:00:42 stack     Planning the stack                                                                      │
-│                                                ││ 12:00:43 stack     plan: update game (Minekube.Paper.Bundle)                                               │
-│                                                ││ 12:00:46 stack     plan: update Deploy/Dev (Minekube.DeploymentDev)                                        │
-│                                                ││ 12:00:48 stack     game: updating                                                                          │
-│                                                ││ 12:00:49 stack     game: updated                                                                           │
-│                                                ││ 12:00:50 stack     Deploy/Dev: updating                                                                    │
-│                                                ││ 12:00:51 stack     Deploy/Dev: game built: tui-game runs version 7d1e2f3a4b5c                              │
-│                                                ││ 12:00:52 stack     Deploy/Dev: updated                                                                     │
-│                                                ││ 12:00:53 main      swapped in game 9c8b7a65, 1 player stayed                                               │
-│                                                ││ 12:00:54 main      Ready, 1/20 players, running 9c8b7a65                                                   │
-│                                                ││ 12:00:55 main      A very long line of the game that goes on and on, far past the width of any pane, so    │
+│ ● Server         created   Minekube.Instance   ││ → Fix it and save: the stack plans again on every save; e opens the editor.                                │
+│ ✗ game           failed                        │╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+│                  src/game.ts:12:5 - error TS2… │╭─ Log ──────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Servers                                        ││  All  Stack 1✗  tui-game/main  dev  api  relay  client                                                  ←→ │
+│ ● tui-game/main  ready       1/20              ││ 12:00:16 main      Starting minecraft server version 26.3                                                  │
+│                  runs 9c8b7a65                 ││ 12:00:17 main      Done (4.211s)! For help, type "help"                                                    │
+│ Services                                       ││ 12:00:18 main      Ready, 0/20 players, running 3f2a91c0                                                   │
+│ ● api            127.0.0.1:26060               ││ 12:00:21 main      Dev joined the game                                                                     │
+│ ● relay          localhost:26065               ││ 12:00:22 main      Ready, 1/20 players, running 3f2a91c0                                                   │
+│ Client                                         ││ 12:00:23 main      [game] tick 0: 1 player, 3 entities                                                     │
+│ ● Dev            runs, joins on its own        ││ 12:00:24 main      [game] tick 1: 1 player, 3 entities                                                     │
+│                  its log is under ←→           ││ 12:00:25 main      [game] tick 2: 1 player, 3 entities                                                     │
+│                                                ││ 12:00:26 main      [game] tick 3: 1 player, 3 entities                                                     │
+│                                                ││ 12:00:27 main      [game] tick 4: 1 player, 3 entities                                                     │
+│                                                ││ 12:00:28 main      [game] tick 5: 1 player, 3 entities                                                     │
+│                                                ││ 12:00:29 main      [game] tick 6: 1 player, 3 entities                                                     │
+│                                                ││ 12:00:30 main      [game] tick 7: 1 player, 3 entities                                                     │
+│                                                ││ 12:00:31 main      [game] tick 8: 1 player, 3 entities                                                     │
+│                                                ││ 12:00:32 main      [game] tick 9: 1 player, 3 entities                                                     │
+│                                                ││ 12:00:33 main      [game] tick 10: 1 player, 3 entities                                                    │
+│                                                ││ 12:00:34 main      [game] tick 11: 1 player, 3 entities                                                    │
+│                                                ││ 12:00:35 main      [game] tick 12: 1 player, 3 entities                                                    │
+│                                                ││ 12:00:36 main      [game] tick 13: 1 player, 3 entities                                                    │
+│                                                ││ 12:00:37 main    ! Can't keep up! Is the server overloaded? Running 2032ms or 40 ticks behind              │
+│                                                ││ 12:00:39 stack     Planning the stack                                                                      │
+│                                                ││ 12:00:40 stack     plan: update game (Minekube.Paper.Bundle)                                               │
+│                                                ││ 12:00:42 stack     plan: update Deploy/Dev (Minekube.DeploymentDev)                                        │
+│                                                ││ 12:00:44 stack     game: updating                                                                          │
+│                                                ││ 12:00:45 stack     game: updated                                                                           │
+│                                                ││ 12:00:46 stack     Deploy/Dev: updating                                                                    │
+│                                                ││ 12:00:47 stack     Deploy/Dev: game built: tui-game runs version 7d1e2f3a4b5c                              │
+│                                                ││ 12:00:48 stack     Deploy/Dev: updated                                                                     │
+│                                                ││ 12:00:49 main      swapped in game 9c8b7a65, 1 player stayed                                               │
+│                                                ││ 12:00:50 main      Ready, 1/20 players, running 9c8b7a65                                                   │
+│                                                ││ 12:00:51 main      A very long line of the game that goes on and on, far past the width of any pane, so    │
 │                                                ││                    it wraps under itself and keeps its time and source on the first row only               │
-│                                                ││ 12:00:56 stack     Planning the stack                                                                      │
-│                                                ││ 12:00:57 stack     plan: update game (Minekube.Paper.Bundle)                                               │
-│                                                ││ 12:00:59 stack     game: updating                                                                          │
-│                                                ││ 12:01:00 stack     game: src/game.ts:12:5 - error TS2322: Type 'string' is not assignable to type          │
+│                                                ││ 12:00:52 stack     Planning the stack                                                                      │
+│                                                ││ 12:00:53 stack     plan: update game (Minekube.Paper.Bundle)                                               │
+│                                                ││ 12:00:55 stack     game: updating                                                                          │
+│                                                ││ 12:00:56 stack     game: src/game.ts:12:5 - error TS2322: Type 'string' is not assignable to type          │
 │                                                ││                    'number'.                                                                               │
-│                                                ││ 12:01:01 stack   ✗ game: failed                                                                            │
+│                                                ││ 12:00:57 stack   ✗ game: failed                                                                            │
 │                                                ││                                                                                                  following │
 ╰────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  c client  / console  ←→ log  f find  ! errors  e editor  y copy  o docs  ? keys  x quit                                                                        
@@ -533,45 +533,45 @@ exports[`the view at 160 columns, 50 rows console 1`] = `
 │ Stack                                          ││ ✓ Swapped game 9c8b7a65 into tui-game/main, 1 player stayed.                                               │
 │ ● Deploy/Dev     updated                       ││ → Keep editing src/game.ts; every save swaps in.                                                           │
 │                  game built: tui-game runs ve… ││ → Put it online with mk deploy.                                                                            │
-│ ● Paper          created   Minekube.Paper      │╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-│ ● Server         created   Minekube.Instance   │╭─ Log ──────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│ ● game           updated                       ││  All  Stack  tui-game/main  dev  api  relay  client                                                     ←→ │
-│ Servers                                        ││ 12:00:14 stack     Server: created                                                                         │
-│ ● tui-game/main  ready       1/20              ││ 12:00:15 stack     Deploy/Dev: creating                                                                    │
-│                  runs 9c8b7a65, swapped 6s ago ││ 12:00:16 stack     Deploy/Dev: game built: tui-game runs version e0e8d556504c                              │
-│ Services                                       ││ 12:00:17 stack     Deploy/Dev: created                                                                     │
-│ ● api            127.0.0.1:26060               ││ 12:00:18 main      Starting, 0/20 players                                                                  │
-│ ● relay          localhost:26065               ││ 12:00:19 main      Starting minecraft server version 26.3                                                  │
-│ Client                                         ││ 12:00:20 main      Done (4.211s)! For help, type "help"                                                    │
-│ ● Dev            runs, joins on its own        ││ 12:00:21 main      Ready, 0/20 players, running 3f2a91c0                                                   │
-│                  its log is under ←→           ││ 12:00:24 main      Dev joined the game                                                                     │
-│                                                ││ 12:00:25 main      Ready, 1/20 players, running 3f2a91c0                                                   │
-│                                                ││ 12:00:26 main      [game] tick 0: 1 player, 3 entities                                                     │
-│                                                ││ 12:00:27 main      [game] tick 1: 1 player, 3 entities                                                     │
-│                                                ││ 12:00:28 main      [game] tick 2: 1 player, 3 entities                                                     │
-│                                                ││ 12:00:29 main      [game] tick 3: 1 player, 3 entities                                                     │
-│                                                ││ 12:00:30 main      [game] tick 4: 1 player, 3 entities                                                     │
-│                                                ││ 12:00:31 main      [game] tick 5: 1 player, 3 entities                                                     │
-│                                                ││ 12:00:32 main      [game] tick 6: 1 player, 3 entities                                                     │
-│                                                ││ 12:00:33 main      [game] tick 7: 1 player, 3 entities                                                     │
-│                                                ││ 12:00:34 main      [game] tick 8: 1 player, 3 entities                                                     │
-│                                                ││ 12:00:35 main      [game] tick 9: 1 player, 3 entities                                                     │
-│                                                ││ 12:00:36 main      [game] tick 10: 1 player, 3 entities                                                    │
-│                                                ││ 12:00:37 main      [game] tick 11: 1 player, 3 entities                                                    │
-│                                                ││ 12:00:38 main      [game] tick 12: 1 player, 3 entities                                                    │
-│                                                ││ 12:00:39 main      [game] tick 13: 1 player, 3 entities                                                    │
-│                                                ││ 12:00:40 main    ! Can't keep up! Is the server overloaded? Running 2032ms or 40 ticks behind              │
-│                                                ││ 12:00:42 stack     Planning the stack                                                                      │
-│                                                ││ 12:00:43 stack     plan: update game (Minekube.Paper.Bundle)                                               │
-│                                                ││ 12:00:46 stack     plan: update Deploy/Dev (Minekube.DeploymentDev)                                        │
-│                                                ││ 12:00:48 stack     game: updating                                                                          │
-│                                                ││ 12:00:49 stack     game: updated                                                                           │
-│                                                ││ 12:00:50 stack     Deploy/Dev: updating                                                                    │
-│                                                ││ 12:00:51 stack     Deploy/Dev: game built: tui-game runs version 7d1e2f3a4b5c                              │
-│                                                ││ 12:00:52 stack     Deploy/Dev: updated                                                                     │
-│                                                ││ 12:00:53 main      swapped in game 9c8b7a65, 1 player stayed                                               │
-│                                                ││ 12:00:54 main      Ready, 1/20 players, running 9c8b7a65                                                   │
-│                                                ││ 12:00:55 main      A very long line of the game that goes on and on, far past the width of any pane, so    │
+│ ● Server         created   Minekube.Instance   │╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+│ ● game           updated                       │╭─ Log ──────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Servers                                        ││  All  Stack  tui-game/main  dev  api  relay  client                                                     ←→ │
+│ ● tui-game/main  ready       1/20              ││ 12:00:11 stack     Server: created                                                                         │
+│                  runs 9c8b7a65                 ││ 12:00:12 stack     Deploy/Dev: creating                                                                    │
+│ Services                                       ││ 12:00:13 stack     Deploy/Dev: game built: tui-game runs version e0e8d556504c                              │
+│ ● api            127.0.0.1:26060               ││ 12:00:14 stack     Deploy/Dev: created                                                                     │
+│ ● relay          localhost:26065               ││ 12:00:15 main      Starting, 0/20 players                                                                  │
+│ Client                                         ││ 12:00:16 main      Starting minecraft server version 26.3                                                  │
+│ ● Dev            runs, joins on its own        ││ 12:00:17 main      Done (4.211s)! For help, type "help"                                                    │
+│                  its log is under ←→           ││ 12:00:18 main      Ready, 0/20 players, running 3f2a91c0                                                   │
+│                                                ││ 12:00:21 main      Dev joined the game                                                                     │
+│                                                ││ 12:00:22 main      Ready, 1/20 players, running 3f2a91c0                                                   │
+│                                                ││ 12:00:23 main      [game] tick 0: 1 player, 3 entities                                                     │
+│                                                ││ 12:00:24 main      [game] tick 1: 1 player, 3 entities                                                     │
+│                                                ││ 12:00:25 main      [game] tick 2: 1 player, 3 entities                                                     │
+│                                                ││ 12:00:26 main      [game] tick 3: 1 player, 3 entities                                                     │
+│                                                ││ 12:00:27 main      [game] tick 4: 1 player, 3 entities                                                     │
+│                                                ││ 12:00:28 main      [game] tick 5: 1 player, 3 entities                                                     │
+│                                                ││ 12:00:29 main      [game] tick 6: 1 player, 3 entities                                                     │
+│                                                ││ 12:00:30 main      [game] tick 7: 1 player, 3 entities                                                     │
+│                                                ││ 12:00:31 main      [game] tick 8: 1 player, 3 entities                                                     │
+│                                                ││ 12:00:32 main      [game] tick 9: 1 player, 3 entities                                                     │
+│                                                ││ 12:00:33 main      [game] tick 10: 1 player, 3 entities                                                    │
+│                                                ││ 12:00:34 main      [game] tick 11: 1 player, 3 entities                                                    │
+│                                                ││ 12:00:35 main      [game] tick 12: 1 player, 3 entities                                                    │
+│                                                ││ 12:00:36 main      [game] tick 13: 1 player, 3 entities                                                    │
+│                                                ││ 12:00:37 main    ! Can't keep up! Is the server overloaded? Running 2032ms or 40 ticks behind              │
+│                                                ││ 12:00:39 stack     Planning the stack                                                                      │
+│                                                ││ 12:00:40 stack     plan: update game (Minekube.Paper.Bundle)                                               │
+│                                                ││ 12:00:42 stack     plan: update Deploy/Dev (Minekube.DeploymentDev)                                        │
+│                                                ││ 12:00:44 stack     game: updating                                                                          │
+│                                                ││ 12:00:45 stack     game: updated                                                                           │
+│                                                ││ 12:00:46 stack     Deploy/Dev: updating                                                                    │
+│                                                ││ 12:00:47 stack     Deploy/Dev: game built: tui-game runs version 7d1e2f3a4b5c                              │
+│                                                ││ 12:00:48 stack     Deploy/Dev: updated                                                                     │
+│                                                ││ 12:00:49 main      swapped in game 9c8b7a65, 1 player stayed                                               │
+│                                                ││ 12:00:50 main      Ready, 1/20 players, running 9c8b7a65                                                   │
+│                                                ││ 12:00:51 main      A very long line of the game that goes on and on, far past the width of any pane, so    │
 │                                                ││                    it wraps under itself and keeps its time and source on the first row only               │
 │                                                ││                                                                                                  following │
 ╰────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
@@ -583,7 +583,7 @@ exports[`the view at 160 columns, 50 rows console 1`] = `
 exports[`a small terminal at 50 columns, 14 rows 1`] = `
 " mk dev  tui-game · local     1 player   12:01:00 
  Join  tui-game.localhost:26065                   
- ● stack 4   ● tui-game/main 1/20   ● client      
+ ● stack 3   ● tui-game/main 1/20   ● client      
   All  Stack  tui-game/main  dev  api  relay   ←→ 
                                                   
    Deploy/Dev: updated                            

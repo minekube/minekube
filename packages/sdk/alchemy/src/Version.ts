@@ -8,13 +8,12 @@
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
-import { Array, Effect, Option, Schema } from "effect";
+import { Array, Effect, Option, Schema, String } from "effect";
 import { MinekubeApi } from "./Api.ts";
 import { buildFailed } from "./Build.ts";
 import * as Manifest from "./Manifest.ts";
 import { deployable } from "./PlatformRelease.ts";
 import type { PlatformName } from "./Platform.ts";
-import { compatible } from "./Runtime.ts";
 import type { BuildServices } from "./Vite.ts";
 
 /** A built bundle, as a Version takes it from a bundle resource's attributes. */
@@ -95,6 +94,23 @@ export const VersionProvider = Provider.effect(Version, Effect.gen(function* () 
 
 /** The selector as the API takes it: empty for every server. */
 export const apiSelector = (selector: string) => (selector === "*" ? "" : selector);
+
+/**
+ * Whether a bundle built against SDK `sdk` runs on runtime `runtime`: the same major version (the same minor while
+ * the major is 0), and the runtime no older. A bundle that names no SDK version runs anywhere.
+ */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- a predicate of two versions; neither is the subject.
+export const compatible = (sdk: string | undefined, runtime: string) => {
+  if (sdk === undefined) return true;
+  const parts = (version: string) => {
+    const [major, minor, patch] = Array.map(String.split(".")(String.replace(/[-+].*$/, "")(version)), (part) => Number.parseInt(part, 10) || 0);
+    return [major ?? 0, minor ?? 0, patch ?? 0] as const;
+  };
+  const [a0, a1, a2] = parts(sdk);
+  const [b0, b1, b2] = parts(runtime);
+  if (a0 !== b0 || (a0 === 0 && a1 !== b1)) return false;
+  return b1 > a1 || (b1 === a1 && b2 >= a2);
+};
 
 /** What the bundles need of the servers' runtimes: the SDK versions they were built against, and the runtimes' versions. */
 export interface Requires {

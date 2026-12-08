@@ -441,6 +441,8 @@ export const make = (setup: Setup) => {
       "-XX:MaxRAMPercentage=75",
       ...(spec.platform === "paper" && setup.acceptEula ? ["-Dcom.mojang.eula.agree=true"] : []),
       ...(spec.platform === "minestom" ? [acceptTransfers] : []),
+      // The spec's own, after the host's: a spec's wins. A value has no space or quote (`PropertyValue`).
+      ...Array.map(Record.toEntries(spec.properties ?? {}), ([name, value]) => `-D${name}=${value}`),
     ], " ");
     const under = Array.flatMapNullishOr(Record.toEntries(options.claims), ([path, claim]) => (path === "/data" ? undefined : { path, claim }));
     const data = options.claims["/data"];

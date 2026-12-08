@@ -8,8 +8,7 @@ import { copyTypes } from "./install-files.ts";
 import { installation } from "./installation.ts";
 import { Output, printJson, styles } from "./output.ts";
 import { printNext, StepsJson, type Step } from "./next.ts";
-import { allParts, installDependencies, missingParts, type Part, partNames, partPlatform, partVersion, writePart } from "./parts.ts";
-import { platformsIn } from "./stack-edit.ts";
+import { allParts, installDependencies, missingParts, type Part, partNames, partPlatform, partRelease, platformsOf, writePart } from "./parts.ts";
 import { done, StepsToStderr } from "./steps.ts";
 import { generateAll } from "./types.ts";
 
@@ -42,32 +41,32 @@ export const addPart = Effect.fn("addPart")(function* (root: string, part: Part,
   if (Option.isNone(stack)) {
     return yield* CliError.UserError.make({ cause: `No Minekube project in ${directory}: it has no alchemy.run.ts. Create one with mk init.` });
   }
-  if (!missingParts(platformsIn(stack.value)).includes(part)) {
+  const present = yield* platformsOf(directory);
+  if (!missingParts(present).includes(part)) {
     return yield* CliError.UserError.make({ cause: `This project has ${partNames[part]} already; mk add adds a part it lacks.` });
   }
   const platform = partPlatform[part];
-  const version = yield* partVersion(part, given);
-  const added = yield* writePart({ directory, part, version });
+  const { override, release } = yield* partRelease(part, given);
+  const added = yield* writePart({ directory, part, override });
   // The part's code is this build's template, its SDK the project's own: from another build, it may not fit.
   const current = yield* installation;
   if (current._tag === "Release" && !(yield* sdkFrom(directory, current.manifest.build))) {
     yield* Console.error(`Warning: this project's Minekube SDK is not from build ${current.manifest.build}, whose template mk add wrote; if bun run check finds errors in ${path.dirname(added.files[0] ?? ".")}/, the SDK predates it.`);
   }
-  const generated = yield* generateAll([[platform, { version }]]);
+  const generated = yield* generateAll([[platform, release]]);
   yield* copyTypes(directory, generated);
   yield* installDependencies(directory);
   yield* done({ title: `Added ${partNames[part]}`, detail: `bundle ${added.bundle}, ${Array.join(Array.dedupe(Array.map(added.files, (file) => path.dirname(file))), ", ")}` });
-  return added;
+  return { ...added, version: release.version };
 });
 
 export const addCommand = Command.make("add", {
   part: Argument.Literals("part", allParts).pipe(Argument.withDescription("What to add: game, a game for Paper in src/, or proxy, a proxy bundle for Velocity in proxy/.")),
-  paper: Flag.String("paper").pipe(Flag.optional, Flag.withMetavar("version"), Flag.withDescription("The Paper version a new game is built for. Defaults to the newest with a stable build that a host runs.")),
-  velocity: Flag.String("velocity").pipe(Flag.optional, Flag.withMetavar("version"), Flag.withDescription("The Velocity version a new proxy bundle is built for. Defaults to the newest with a stable build.")),
+  paper: Flag.String("paper").pipe(Flag.optional, Flag.withMetavar("version"), Flag.withDescription("Another Paper version than the one this Minekube release pins, which a new game's spec runs and its types are generated for.")),
   json: Flag.Boolean("json").pipe(Flag.withDefault(false), Flag.withDescription("Print what was added as JSON, for scripts and agents; the steps go to stderr.")),
-}, ({ part, paper, velocity, json }) =>
+}, ({ part, paper, json }) =>
   Effect.gen(function* () {
-    const given = part === "game" ? paper : velocity;
+    const given = part === "game" ? paper : Option.none<string>();
     const add = addPart(".", part, given);
     if (json) {
       const added = yield* add.pipe(Effect.provideService(StepsToStderr, true));

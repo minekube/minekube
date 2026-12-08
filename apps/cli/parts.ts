@@ -5,11 +5,11 @@
  */
 import { Array, Console, Effect, FileSystem, Option, Order, Path, Record, Result, Schema, Stream, String } from "effect";
 import { CliError } from "effect/cli";
-import type { HttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { PlatformVersion } from "@minekube/network/Registry";
-import { sdkPackages } from "./installation.ts";
-import { hostedPaper, newestStable, type PlatformUnavailable } from "./platforms.ts";
+import { type PlatformRelease, versioned, type Versioned } from "@minekube/alchemy/PlatformRelease";
+import { sdkPackages, versions } from "./installation.ts";
+import { hostedPaper } from "./platforms.ts";
 import { projectName } from "./scaffold.ts";
 import { type Addition, addToStack } from "./stack-edit.ts";
 import { step } from "./steps.ts";
@@ -55,25 +55,45 @@ export const stackName = (directory: string) => {
   return name === "" ? "game" : name;
 };
 
+/** The SDK package of each platform: the project has a platform when it depends on it. */
+export const platformPackages: { readonly [P in Versioned]: string } = { paper: "@minekube/paper", minestom: "@minekube/minestom", velocity: "@minekube/velocity" };
+
+const ManifestDependencies = Schema.Struct({
+  dependencies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  devDependencies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+});
+
+/** The platforms the project in `root` has: those whose SDK package its package.json depends on. */
+export const platformsOf = Effect.fn("platformsOf")(function* (root: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const manifest = yield* fs.readFileString(path.join(root, "package.json")).pipe(Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(ManifestDependencies))));
+  const names = Array.appendAll(Record.keys(manifest.dependencies ?? {}), Record.keys(manifest.devDependencies ?? {}));
+  return Array.filter(versioned, (platform) => Array.contains(names, platformPackages[platform]));
+});
+
 /** The versions a host runs, which the project's version should be among. */
 const hosted: { readonly [P in Part]: ReadonlyArray<string> | undefined } = { game: hostedPaper, proxy: undefined };
 
-/** The platform version a new part is built for: the one given, checked, else the newest stable one a host runs. */
-export const partVersion = Effect.fn("partVersion")(function* (part: Part, given: Option.Option<string>) {
+/**
+ * The platform version a new part is built for: the one the Minekube release pins (its SDK package's), unless `given`,
+ * checked, which the stack then writes (`Paper.spec({ version })`). `override` is that given one.
+ */
+export const partRelease = Effect.fn("partRelease")(function* (part: Part, given: Option.Option<string>) {
   const platform = partPlatform[part];
   const among = hosted[part];
-  const checked: Effect.Effect<string, PlatformUnavailable | CliError.UserError, HttpClient.HttpClient> = Option.match(given, {
-    onNone: () => newestStable(platform, among),
-    onSome: (text) => Schema.decodeEffect(PlatformVersion)(text).pipe(
-      Effect.mapError(() => CliError.UserError.make({ cause: `${text} is no ${platform} version: write it as PaperMC does, such as ${platform === "paper" ? "1.21.8" : "4.3.1"}` })),
-      Effect.tap((chosen) =>
-        among === undefined || among.includes(chosen)
-          ? Effect.void
-          : Console.error(`Warning: a host runs no Paper ${chosen}, so it refuses the stack's server (Unsupported). Hosts run ${Array.join(among, ", ")}.`)
-      ),
-    ),
-  });
-  return yield* checked;
+  if (Option.isNone(given)) {
+    const pinned = yield* versions;
+    const pin = pinned[platform];
+    return { override: Option.none<string>(), release: { version: pin.version, build: Number(pin.build) } satisfies PlatformRelease };
+  }
+  const chosen = yield* Schema.decodeEffect(PlatformVersion)(given.value).pipe(
+    Effect.mapError(() => CliError.UserError.make({ cause: `${given.value} is no ${platform} version: write it as PaperMC does, such as ${platform === "paper" ? "1.21.8" : "4.3.1"}` })),
+  );
+  if (among !== undefined && !among.includes(chosen)) {
+    yield* Console.error(`Warning: a host runs no Paper ${chosen}, so it refuses the stack's server (Unsupported). Hosts run ${Array.join(among, ", ")}.`);
+  }
+  return { override: Option.some(chosen), release: { version: chosen } satisfies PlatformRelease };
 });
 
 /** The project's package.json as it is, its keys in their order, written back as Bun writes it. */
@@ -105,30 +125,29 @@ const sdkSpecifier = Effect.fn("sdkSpecifier")(function* (directory: string, anc
 export interface Added {
   readonly bundle: string;
   readonly files: ReadonlyArray<string>;
-  readonly version: string;
   readonly linesToAdd: Option.Option<ReadonlyArray<string>>;
 }
 
 /**
- * What a part adds to the stack: its platform at `version`, and for a game its server, which sleeps while empty
- * (src/sleep.ts) and wakes for the next player, no bigger than the free grant of Minekube's Cloud Games (1536 MiB of
- * memory), so a new game deploys to a free network.
+ * What a part adds to the stack: for a game its server, which sleeps while empty (src/sleep.ts) and wakes for the next
+ * player, no bigger than the free grant of Minekube's Cloud Games (1536 MiB of memory), so a new game deploys to a free
+ * network; for proxy code its deployment. The platform version is the Minekube release's (the SDK package's), unless
+ * `override` names another, which the game's spec then writes.
  */
 // oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- builds a value from a part and its version: no subject to pipe.
-export const additionOf = (part: Part, version: string): Addition =>
+export const additionOf = (part: Part, override: Option.Option<string>): Addition =>
   part === "game"
     ? {
-      imports: ["import Game from \"./src/game.ts\";"],
-      declares: ["Game", "paper", "data", "main"],
+      imports: ["import { Paper } from \"@minekube/paper\";", "import Game from \"./src/game.ts\";"],
+      declares: ["Game", "Paper", "main"],
       lines: [
-        "// The Paper the game is built for: types/paper has its API (mk types) and the dev server runs it. Change the version",
-        "// on purpose, then let bun run check show what broke.",
-        `const paper = yield* Minekube.Paper("Paper", { version: "${version}" });`,
-        "// The world and the server's key, which stay when the server is replaced and when the stack is destroyed.",
-        "const data = yield* Minekube.Volume(\"Data\", { network, sizeMiB: 2048 }).pipe(Alchemy.RemovalPolicy.retain());",
         "// The server the network's host runs, so the game needs none of your own: a player's login wakes it, and",
-        "// src/sleep.ts stops it again once no player has been on it for 10 minutes.",
-        "const main = yield* Minekube.Server(\"Main\", { network, name: \"main\", platform: paper, memoryMiB: 1024, volume: data, entry: true });",
+        "// src/sleep.ts stops it again once no player has been on it for 10 minutes. It runs the Paper this Minekube",
+        "// release pins, which types/paper has the API of (mk types); `version` runs another one a host serves. Its world",
+        "// and key are in the volume, which stays when the server is replaced and when it is deleted.",
+        `const main = yield* Minekube.Instance("main", { network, spec: Paper.spec({ memoryMiB: 1024${Option.match(override, { onNone: () => "", onSome: (version) => `, version: "${version}"` })}, volumes: { "/data": { name: "data", sizeMiB: 2048 } } }) });`,
+        "// Where players of the network arrive: its bare address leads to the server.",
+        "yield* Minekube.Route(\"Entry\", { network: network.name, hostname: \"@\", to: main });",
         "yield* Minekube.Deployment(\"Game\", { bundles: [yield* Game], network, on: [main] });",
       ],
     }
@@ -136,9 +155,8 @@ export const additionOf = (part: Part, version: string): Addition =>
       imports: ["import ProxyBundle from \"./proxy/velocity.ts\";"],
       declares: ["ProxyBundle"],
       lines: [
-        "// The Velocity the proxy code is built for: types/velocity has its API (mk types).",
-        `yield* Minekube.Velocity("Velocity", { version: "${version}" });`,
-        "// The proxy code runs on the network's proxy.",
+        "// The proxy code runs on the network's proxy, built for the Velocity this Minekube release pins (types/velocity",
+        "// has its API: mk types).",
         "yield* Minekube.Deployment(\"Proxy\", { bundles: [yield* ProxyBundle], network, on: \"*\" });",
       ],
     };
@@ -147,7 +165,7 @@ export const additionOf = (part: Part, version: string): Addition =>
  * Adds `part` to the project in `directory`: its files from the template, its resources in alchemy.run.ts, its SDK and
  * types in package.json. Refuses when a file of it exists. The types themselves and `bun install` are the caller's.
  */
-export const writePart = Effect.fn("writePart")(function* (given: { readonly directory: string; readonly part: Part; readonly version: string }) {
+export const writePart = Effect.fn("writePart")(function* (given: { readonly directory: string; readonly part: Part; readonly override: Option.Option<string> }) {
   const { directory, part } = given;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -171,11 +189,11 @@ export const writePart = Effect.fn("writePart")(function* (given: { readonly dir
     yield* fs.makeDirectory(path.dirname(path.join(directory, file)), { recursive: true });
     yield* fs.copyFile(path.join(template, file), path.join(directory, file));
   }
-  const edited = addToStack({ source, addition: additionOf(part, given.version) });
+  const edited = addToStack({ source, addition: additionOf(part, given.override) });
   if (Result.isSuccess(edited)) yield* fs.writeFileString(stackFile, edited.success);
   const sorted = Record.fromEntries(Array.sort(Record.toEntries({ ...dependencies, ...added }), Order.mapInput(Order.String, ([name]: readonly [string, string]) => name)));
   yield* fs.writeFileString(manifestFile, `${yield* Schema.encodeEffect(PackageJson)({ ...manifest, dependencies: sorted })}\n`);
-  return { bundle: partBundle[part], files, version: given.version, linesToAdd: Result.getFailure(edited) } satisfies Added;
+  return { bundle: partBundle[part], files, linesToAdd: Result.getFailure(edited) } satisfies Added;
 });
 
 class InstallFailed extends Schema.TaggedError<InstallFailed, { readonly brand: unique symbol }>()("InstallFailed", { exitCode: Schema.Int, output: Schema.String }) {

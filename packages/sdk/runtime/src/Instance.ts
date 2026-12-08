@@ -5,9 +5,6 @@
  * the Minekube API too, and knows which managed instance the server is.
  */
 import { ApiRefused, type ApiRequest, type ApiResponse, ApiUnreachable, Connector, NoNetwork } from "@minekube/network/Connector";
-import type { Conflict, Desired, Managed, NoHost, OverQuota, Spec, Unsupported, Wake } from "@minekube/network/Instances";
-import { type ApiError, Instances } from "@minekube/network/InstancesClient";
-import type { Labels } from "@minekube/network/LabelSelector";
 import type { NetworkName } from "@minekube/network/Registry";
 import { Clock, Duration, Effect, Schedule, Schema, Semaphore, String } from "effect";
 import { type ApiAnswer, currentHost } from "./host.ts";
@@ -66,13 +63,11 @@ export class SelfUnknown extends Schema.TaggedError<SelfUnknown, { readonly bran
   }
 }
 
-/** Which managed instance a server is, as its network's API said: its name, generation, kind and the kind's input. */
+/** Which managed instance a server is, as its network's API said: its name, generation and the input it was ensured with. */
 export const Self = Schema.Struct({
   name: Schema.String,
   generation: Schema.Int,
-  /** The kind (`Instance.define`) the instance was ensured as. */
-  definition: Schema.optionalKey(Schema.String),
-  /** The kind's input, encoded; only this instance gets it. */
+  /** What the project's own code made of its input (`encode`); only this instance gets it. */
   input: Schema.optionalKey(Schema.Json),
 }).annotate({ identifier: "Self" });
 export type Self = typeof Self.Type;
@@ -98,12 +93,12 @@ const management = Effect.suspend(() => {
 });
 
 /**
- * Which managed instance this server is: its name, generation, and the kind and input it was ensured with. Fails with
+ * Which managed instance this server is: its name, generation, and the input it was ensured with. Fails with
  * `NotManaged` on a server that joined its network itself. Until its connector heard from the API (a woken server's
  * bundles start before that), it waits, up to 10 s, then fails with `SelfUnknown`.
  *
  * ```ts
- * const { name, input } = yield* Instance.self;
+ * const { name, generation } = yield* Instance.self;
  * ```
  */
 export const self: Effect.Effect<Self, NotManaged | SelfUnknown> = Effect.gen(function* () {
@@ -212,108 +207,43 @@ const queued = (request: ApiRequest) =>
  */
 export const connector = Connector.of({ network, request: queued });
 
-/** An input that does not fit its kind's schema: in `ensure`, before anything is sent; in `input`, as the instance got it. */
+/** An input that does not fit its schema: in `encode`, before anything is sent; in `input`, as the instance got it. */
 export class InvalidInput extends Schema.TaggedError<InvalidInput, { readonly brand: unique symbol }>()("InvalidInput", {
-  definition: Schema.String,
   reason: Schema.String,
 }) {
   override get message() {
-    return `The input of ${this.definition} does not fit its schema: ${this.reason}`;
+    return `The input does not fit its schema: ${this.reason}`;
   }
-}
-
-/** The instance was ensured as another kind, or as none, than the one whose input is asked for. */
-export class WrongDefinition extends Schema.TaggedError<WrongDefinition, { readonly brand: unique symbol }>()("WrongDefinition", {
-  expected: Schema.String,
-  actual: Schema.optionalKey(Schema.String),
-}) {
-  override get message() {
-    return `This instance is ${this.actual === undefined ? "of no kind" : `a ${this.actual}`}, not a ${this.expected}`;
-  }
-}
-
-/** A kind's spec: everything but its kind and input, which `define` sets. */
-export type KindSpec = Omit<Spec, "definition" | "input">;
-
-/** What `ensure` of a kind changes for one instance: its spec, labels, and whether it starts and wakes. */
-export interface KindOverrides {
-  readonly spec?: Partial<KindSpec>;
-  readonly labels?: Labels;
-  readonly initially?: Desired;
-  readonly wake?: Wake;
-}
-
-/** A kind of instance as `define` makes it. */
-export interface Kind<D extends string, A> {
-  /** The kind's name, which the spec of each of its instances carries (`spec.definition`). */
-  readonly definition: D;
-  /**
-   * Ensures the managed instance `name` of this kind with `input`, checked by the kind's schema before anything is
-   * sent: its default spec and labels, with `overrides` over them. Runs from the start unless `initially` says
-   * otherwise.
-   */
-  readonly ensure: (
-    name: string,
-    input: A,
-    overrides?: KindOverrides,
-  ) => Effect.Effect<Managed, InvalidInput | Conflict | NoHost | OverQuota | Unsupported | ApiError, Instances>;
-  /**
-   * In the instance's own bundle: the input it was ensured with, decoded by the kind's schema. Fails with
-   * `NotManaged` on a server that is no managed instance, `WrongDefinition` on one of another kind, and `InvalidInput`
-   * for an input the schema refuses.
-   */
-  readonly input: Effect.Effect<A, NotManaged | SelfUnknown | WrongDefinition | InvalidInput>;
 }
 
 /**
- * A kind of instance as code, shared by the bundles that ensure its instances and the bundle that runs on them: its
- * name, the schema of its input, and the default spec and labels of its instances. The labels pick the bundles its
- * instances run (a deployment's selector), and the input reaches only the instance itself, over its control channel.
+ * The input to send with `ensure` (`spec.input`): `value` encoded by `schema`, checked before anything is sent. The
+ * input reaches only the instance itself, over its control channel, never its host. What an instance is made of (its
+ * platform, memory, labels) is the project's own function building a request, with the input beside it.
  *
  * ```ts
- * export const Bedwars = Instance.define("bedwars", {
- *   input: Schema.Struct({ map: Schema.Literals(["castle", "desert"]) }),
- *   spec: { platform: "minestom", version: "2026.12.05a-26.2", resources: { memoryMiB: 1024 }, startWithin: 60 },
- *   labels: { game: "bedwars" },
- * });
+ * const Round = Schema.Struct({ map: Schema.Literals(["castle", "desert"]) });
  *
  * // In the lobby: a round.
- * yield* Bedwars.ensure("bedwars-7f3a", { map: "castle" });
+ * const instances = yield* Instances;
+ * yield* instances.ensure("round-7f3a", {
+ *   spec: { ...Minestom.spec({ memoryMiB: 1024 }), input: yield* Instance.encode(Round, { map: "castle" }) },
+ *   labels: { game: "bedwars" },
+ * });
  * // In the bedwars bundle, on that round's server.
- * const { map } = yield* Bedwars.input;
+ * const { map } = yield* Instance.input(Round);
  * ```
  */
-// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- a kind is made from its name and options; there is no subject to pipe.
-export const define = <const D extends string, A, I extends Schema.Json>(
-  definition: D,
-  options: {
-    readonly input: Schema.Codec<A, I>;
-    readonly spec: KindSpec;
-    readonly labels?: Labels;
-  },
-): Kind<D, A> => {
-  const invalid = (error: Schema.SchemaError) => InvalidInput.make({ definition, reason: error.message });
-  const encode = Schema.encodeEffect(options.input);
-  const decode = Schema.decodeUnknownEffect(options.input);
-  return {
-    definition,
-    ensure: (name, input, overrides) =>
-      Effect.gen(function* () {
-        const encoded = yield* Effect.mapError(encode(input), invalid);
-        const instances = yield* Instances;
-        return yield* instances.ensure(name, {
-          spec: { ...options.spec, ...overrides?.spec, definition, input: encoded },
-          labels: { ...options.labels, ...overrides?.labels },
-          ...(overrides?.initially === undefined ? {} : { initially: overrides.initially }),
-          ...(overrides?.wake === undefined ? {} : { wake: overrides.wake }),
-        });
-      }),
-    input: Effect.gen(function* () {
-      const instance = yield* self;
-      if (instance.definition !== definition) {
-        return yield* WrongDefinition.make({ expected: definition, ...(instance.definition === undefined ? {} : { actual: instance.definition }) });
-      }
-      return yield* Effect.mapError(decode(instance.input), invalid);
-    }),
-  };
-};
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- the schema is the subject of both forms, and the value its input: a call reads best as `encode(Round, value)`.
+export const encode = <A, I extends Schema.Json>(schema: Schema.Codec<A, I>, value: A): Effect.Effect<I, InvalidInput> =>
+  Effect.mapError(Schema.encodeEffect(schema)(value), (error) => InvalidInput.make({ reason: error.message }));
+
+/**
+ * In the instance's own bundle: the input it was ensured with, decoded by `schema`. Fails with `NotManaged` on a server
+ * that is no managed instance, `SelfUnknown` while its connector has not heard from the API, and `InvalidInput` for an
+ * input the schema refuses (or none).
+ */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- the schema is the whole argument: `input(Round)`.
+export const input = <A, I>(schema: Schema.Codec<A, I>): Effect.Effect<A, NotManaged | SelfUnknown | InvalidInput> =>
+  Effect.flatMap(self, (instance) =>
+    Effect.mapError(Schema.decodeUnknownEffect(schema)(instance.input), (error) => InvalidInput.make({ reason: error.message })));

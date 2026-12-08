@@ -10,6 +10,7 @@
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Minekube from "@minekube/alchemy";
+import { Paper } from "@minekube/paper";
 import * as Alchemy from "alchemy";
 import { Effect, Layer } from "effect";
 import Friends from "./src/game.ts";
@@ -21,9 +22,8 @@ export default Alchemy.Stack(
   Effect.gen(function* () {
     const network = yield* Network;
     const worker = yield* FriendsWorker;
-    // The Paper the lobby runs on: the server's platform, and what the bundle is built for.
-    const paper = yield* Minekube.Paper("Paper", { version: "26.3" });
-    const lobby = yield* Minekube.Server("Lobby", { network: network.name, name: "lobby", platform: paper, memoryMiB: 1024 });
+    // The lobby runs the Paper this Minekube release pins, which the bundle is built for.
+    const lobby = yield* Minekube.Instance("lobby", { network, spec: Paper.spec({ memoryMiB: 1024 }) });
     const deployment = yield* Minekube.Deployment("Lobby", { bundles: [yield* Friends], network: network.name, on: [lobby] });
     return { worker: worker.url, network: network.name, version: deployment.version };
   }),

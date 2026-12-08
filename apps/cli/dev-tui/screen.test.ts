@@ -70,7 +70,7 @@ describe.each(sizes)("the view at $columns columns, $rows rows", (size) => {
     Effect.runPromise(Effect.gen(function* () {
       const text = yield* frame({ events: applyingFirst, size });
       expect(fits(text, size.columns)).toBe(true);
-      expect(text).toContain("Applying 4 changes to the stack");
+      expect(text).toContain("Applying 3 changes to the stack");
       expect(text).toMatchSnapshot();
     })));
 

@@ -229,6 +229,11 @@ describe("Objects", () => {
     expect(encode(minestom)).toContain("-Dminestom.accept-transfers=true");
     expect(text).not.toContain("minestom.accept-transfers");
     expect(objects.serverProperties(instance)).toContain("accepts-transfers=true\n");
+    // A spec's JVM system properties come after the host's own, on any platform.
+    const tuned = objects.statefulSet({ ...instance, spec: { platform: "minestom", version: "2026.12.05a-26.2", resources: { memoryMiB: 1024 }, properties: { "minestom.entity-view-distance": "8" } } }, { replicas: 0, image: "x", claims: {}, limits: open });
+    expect(encode(tuned)).toContain("-Dminestom.accept-transfers=true -Dminestom.entity-view-distance=8");
+    const tunedPaper = objects.statefulSet({ ...instance, spec: { ...spec, properties: { "paper.disable-watchdog": "true" } } }, { replicas: 0, image: "x", claims: {}, limits: open });
+    expect(encode(tunedPaper)).toContain("-Dcom.mojang.eula.agree=true -Dpaper.disable-watchdog=true");
     expect(encode(minestom)).toContain('"emptyDir":{"sizeLimit":"4096Mi"}');
     expect(objects.connector("play")).toEqual({ relays: ["https://relay.example.com/"], directory: { api: "https://api.example.com" }, key: "/var/run/secrets/minekube/instance.key", join: { network: "play", token: "/var/run/secrets/minekube/join.token" } });
     expect(objects.serverProperties(instance)).toContain("white-list=false\n");

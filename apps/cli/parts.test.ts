@@ -8,10 +8,11 @@ import { Array, Effect, FileSystem, Option, Order, Path, Record, Result, type Sc
 import { BunServices } from "@effect/platform-bun";
 import { sdkPackages } from "./installation.ts";
 import { writeProject } from "./init.ts";
-import { additionOf, type Part, writePart } from "./parts.ts";
-import { addToStack, linesToAdd, platformsIn } from "./stack-edit.ts";
+import { additionOf, type Part, platformsOf, writePart } from "./parts.ts";
+import { addToStack, linesToAdd } from "./stack-edit.ts";
 
-const versions: { readonly [P in Part]: string } = { game: "1.21.8", proxy: "3.4.1" };
+/** What each part is given as its version: the release's, but for the game, which asks for another Paper. */
+const overrides: { readonly [P in Part]: Option.Option<string> } = { game: Option.some("1.21.8"), proxy: Option.none() };
 
 /** The project `mk init` writes in a new folder `my-game` with `parts`, the SDK from vendor/ as a checkout packs it. */
 const initialized = (parts: ReadonlyArray<Part>) =>
@@ -23,7 +24,7 @@ const initialized = (parts: ReadonlyArray<Part>) =>
     const sdk = Record.fromEntries(Array.map(sdkPackages, ({ tarball }) => [tarball, `file:./vendor/${String.replace(tarball, /\.tgz$/, "-0123456789ab.tgz")}`] as const));
     yield* fs.makeDirectory(path.join(directory, "vendor"), { recursive: true });
     for (const specifier of Record.values(sdk)) yield* fs.writeFileString(path.join(directory, String.replace(specifier, "file:./", "")), "");
-    yield* writeProject({ directory, name: "my-game", api: Option.none(), network: Option.none(), sdk, parts: Array.map(parts, (part) => [part, versions[part]] as const) });
+    yield* writeProject({ directory, name: "my-game", api: Option.none(), network: Option.none(), sdk, parts: Array.map(parts, (part) => [part, overrides[part]] as const) });
     return directory;
   });
 
@@ -50,7 +51,7 @@ describe("mk add", () => {
     run(Effect.gen(function* () {
       const both = yield* initialized(["game", "proxy"]);
       const later = yield* initialized(["game"]);
-      const added = yield* writePart({ directory: later, part: "proxy", version: versions.proxy });
+      const added = yield* writePart({ directory: later, part: "proxy", override: overrides.proxy });
       expect(added).toMatchObject({ bundle: "proxy", linesToAdd: Option.none() });
       const [expected, actual] = [yield* files(both), yield* files(later)];
       expect(actual).toEqual(expected);
@@ -60,7 +61,7 @@ describe("mk add", () => {
     run(Effect.gen(function* () {
       const both = yield* initialized(["game", "proxy"]);
       const later = yield* initialized(["proxy"]);
-      yield* writePart({ directory: later, part: "game", version: versions.game });
+      yield* writePart({ directory: later, part: "game", override: overrides.game });
       const [expected, actual] = [yield* files(both), yield* files(later)];
       const lines = (text: string | undefined) => Array.sort(String.split(text ?? "", "\n"), Order.String);
       expect(Record.keys(actual)).toEqual(Record.keys(expected));
@@ -76,7 +77,7 @@ describe("mk add", () => {
       yield* fs.makeDirectory(path.join(directory, "proxy"));
       yield* fs.writeFileString(path.join(directory, "proxy/velocity.ts"), "mine");
       const before = yield* files(directory);
-      const refused = yield* Effect.flip(writePart({ directory, part: "proxy", version: versions.proxy }));
+      const refused = yield* Effect.flip(writePart({ directory, part: "proxy", override: overrides.proxy }));
       expect(refused.message).toContain("proxy/velocity.ts exists already, and mk add overwrites no file");
       const after = yield* files(directory);
       expect(after).toEqual(before);
@@ -89,10 +90,10 @@ describe("mk add", () => {
       const directory = yield* initialized(["game"]);
       const mine = "export default makeMyStack();\n";
       yield* fs.writeFileString(path.join(directory, "alchemy.run.ts"), mine);
-      const added = yield* writePart({ directory, part: "proxy", version: versions.proxy });
+      const added = yield* writePart({ directory, part: "proxy", override: overrides.proxy });
       const after = yield* fs.readFileString(path.join(directory, "alchemy.run.ts"));
       expect(after).toBe(mine);
-      expect(added.linesToAdd).toEqual(Option.some(linesToAdd(additionOf("proxy", versions.proxy))));
+      expect(added.linesToAdd).toEqual(Option.some(linesToAdd(additionOf("proxy", overrides.proxy))));
     })));
 
   test("a project from mk init names its network and stack after the project, and the parts it was asked for", () =>
@@ -101,14 +102,15 @@ describe("mk add", () => {
       const text = (yield* files(directory))["alchemy.run.ts"] ?? "";
       expect(text).toContain("\"my-game\",\n");
       expect(text).toContain("{ name: stage === \"prod\" ? \"my-game\" : `my-game-${stage}` }");
-      expect(text).toContain(`Minekube.Paper("Paper", { version: "${versions.game}" })`);
-      expect(text).toContain(`Minekube.Velocity("Velocity", { version: "${versions.proxy}" })`);
-      expect(platformsIn(text)).toEqual(["paper", "velocity"]);
+      // The game's spec writes the Paper it was asked for; the proxy code none: it runs the release's Velocity.
+      expect(text).toContain("Paper.spec({ memoryMiB: 1024, version: \"1.21.8\"");
+      expect(text).toContain("Minekube.Deployment(\"Proxy\"");
+      expect(text).not.toContain("Minekube.Velocity(");
     })));
 });
 
 describe("addToStack", () => {
-  const proxy = additionOf("proxy", "3.4.1");
+  const proxy = additionOf("proxy", Option.none());
   const stack = (lines: ReadonlyArray<string>) => Array.join(lines, "\n");
 
   test("keeps the person's own lines and comments, after the last import and before the return", () => {
@@ -154,7 +156,7 @@ describe("addToStack", () => {
     ]);
     const added = addToStack({ source, addition: proxy });
     expect(Result.isSuccess(added)).toBe(true);
-    expect(Result.getOrElse(added, () => "")).toContain(`  const network = yield* Minekube.Network("Network", { name: "x" });\n  // The Velocity`);
+    expect(Result.getOrElse(added, () => "")).toContain(`  const network = yield* Minekube.Network("Network", { name: "x" });\n  // The proxy code`);
   });
 
   test("gives the exact lines to add for a stack it cannot change safely", () => {
@@ -190,13 +192,20 @@ describe("addToStack", () => {
   });
 });
 
-describe("platformsIn", () => {
-  test("reads the platforms a stack declares", () => {
-    const stack = (platforms: ReadonlyArray<string>) =>
-      `export default Alchemy.Stack("x", {}, Effect.gen(function* () {\n${Array.join(Array.map(platforms, (name) => `  const a${name} = yield* Minekube.${name}("${name}", { version: "1" });`), "\n")}\n  return {};\n}));\n`;
-    expect(platformsIn(stack([]))).toEqual([]);
-    expect(platformsIn(stack(["Paper"]))).toEqual(["paper"]);
-    expect(platformsIn(stack(["Minestom", "Velocity"]))).toEqual(["minestom", "velocity"]);
-    expect(platformsIn("this is not { TypeScript")).toEqual([]);
-  });
+describe("platformsOf", () => {
+  test("reads the platforms a project has from the SDK packages its package.json depends on", () =>
+    run(Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* initialized(["game"]);
+      const first = yield* platformsOf(directory);
+      expect(first).toEqual(["paper"]);
+      yield* writePart({ directory, part: "proxy", override: Option.none() });
+      const second = yield* platformsOf(directory);
+      expect(second).toEqual(["paper", "velocity"]);
+      const bare = yield* fs.makeTempDirectoryScoped();
+      yield* fs.writeFileString(path.join(bare, "package.json"), "{}");
+      const none = yield* platformsOf(bare);
+      expect(none).toEqual([]);
+    })));
 });

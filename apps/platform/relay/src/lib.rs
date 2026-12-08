@@ -101,8 +101,9 @@ pub struct Config {
     /// The relay's key file, made on first start; its public key is how connectors recognize it.
     pub key: PathBuf,
     pub directory: directory::Shared,
-    /// The domain networks are addressed under: players reach network `n` at `n.<domain>`, and its managed
-    /// instance `i` at `i.n.<domain>`. The relay asks the directory about no other host.
+    /// The domain networks are addressed under: players reach network `n` at `n.<domain>`, its entry, and a
+    /// hostname `h` of it at `h.n.<domain>`, which the directory answers with the network's route for `h` or else its
+    /// managed instance `h`. The relay asks the directory about no other host.
     pub domain: String,
     /// The network whose entry answers every host outside the domain (`localhost`, IPs). Development only.
     pub default_network: Option<String>,
@@ -239,8 +240,9 @@ fn is_label(text: &str) -> bool {
 }
 
 /// What to ask the directory for a typed host: the host itself when it names a network under `domain`
-/// (`<network>.<domain>`) or a managed instance of one (`<instance>.<network>.<domain>`), the default network
-/// for any other host in development, and nothing otherwise.
+/// (`<network>.<domain>`) or a hostname of one (`<hostname>.<network>.<domain>`: a route of the network's, or a
+/// managed instance of that name), which the directory resolves, the default network for any other host in
+/// development, and nothing otherwise.
 fn target<'a>(domain: &str, default_network: Option<&'a str>, host: &'a str) -> Option<&'a str> {
     match host.strip_suffix(domain).and_then(|rest| rest.strip_suffix('.')) {
         Some(names) if names.split('.').count() <= 2 && names.split('.').all(is_label) => Some(host),
@@ -1067,7 +1069,7 @@ mod tests {
         let domain = "play.example";
         assert_eq!(target(domain, None, "lobby.play.example"), Some("lobby.play.example"));
         assert_eq!(target(domain, Some("dev"), "lobby.play.example"), Some("lobby.play.example"));
-        // A managed instance's own hostname, under its network's.
+        // A hostname under its network's: a route of the network's, or a managed instance's own.
         assert_eq!(target(domain, None, "round-1.lobby.play.example"), Some("round-1.lobby.play.example"));
         assert_eq!(target(domain, Some("dev"), "main.dev.play.example"), Some("main.dev.play.example"));
         for host in [

@@ -398,7 +398,7 @@ pub unsafe extern "C" fn mk_running(handle: *mut c_void, digests: *const u8, len
 }
 
 /// Writes whether this is a managed instance and which into `buffer`, as JSON tagged by `_tag`: `Managed` (with `name`,
-/// `generation`, `definition`, `input`), `NotManaged`, or `Unknown` until the API said. Returns its length; -1 for a
+/// `generation`, `input`), `NotManaged`, or `Unknown` until the API said. Returns its length; -1 for a
 /// stopped connector; and -2 - n for n bytes that do not fit `capacity`, to ask again with room for them.
 ///
 /// # Safety

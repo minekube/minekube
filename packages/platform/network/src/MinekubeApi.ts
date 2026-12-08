@@ -50,6 +50,7 @@ import {
   TrustRequest,
   TrustRules,
 } from "./Registry.ts";
+import { RoutesApi } from "./Routes.ts";
 
 export {
   asText,
@@ -313,5 +314,5 @@ export class IssuerApi extends HttpApiGroup.make("issuer")
 
 export class MinekubeApi extends HttpApi.make("minekube")
   .add(InstanceApi, JoinApi, RelayApi, AdminApi, IssuerApi, LoginApi, SessionApi, AccountApi)
-  .add(InstancesApi.middleware(MemberOrOwner), HostApi.middleware(HostToken), GrantApi.middleware(AdminToken))
+  .add(InstancesApi.middleware(MemberOrOwner), HostApi.middleware(HostToken), GrantApi.middleware(AdminToken), RoutesApi.middleware(AdminToken))
   .middleware(Refusals) {}

@@ -25,8 +25,9 @@ const cli = `${import.meta.dir}/cli.ts`;
 const name = "sleepy";
 const gameFile = "src/game.ts";
 
-/** The project's stack: a network, Paper, and the entry server `sleepy` with a volume of its own, which wakes on a login. */
+/** The project's stack: a network, and `sleepy`, a Paper instance with a volume of its own that the network's entry leads to and a login wakes. */
 const stack = (network: string) => `import * as Minekube from "@minekube/alchemy";
+import { Paper } from "@minekube/paper";
 import * as Alchemy from "alchemy";
 import { Effect } from "effect";
 import Game from "./src/game.ts";
@@ -36,9 +37,12 @@ export default Alchemy.Stack(
   { providers: Minekube.providers(), state: Alchemy.localState() },
   Effect.gen(function* () {
     const network = yield* Minekube.Network("Network", { name: "${network}" });
-    const paper = yield* Minekube.Paper("Paper", { version: "26.3" });
-    const world = yield* Minekube.Volume("World", { network, sizeMiB: 2048 });
-    const server = yield* Minekube.Server("Sleepy", { network, name: "${name}", platform: paper, memoryMiB: 1536, volume: world, entry: true, initially: "Stopped" });
+    const server = yield* Minekube.Instance("${name}", {
+      network,
+      spec: Paper.spec({ memoryMiB: 1536, volumes: { "/data": { name: "world", sizeMiB: 2048 } } }),
+      initially: "Stopped",
+    });
+    yield* Minekube.Route("Entry", { network: network.name, hostname: "@", to: server });
     yield* Minekube.Deployment("Deploy", { bundles: [yield* Game], network, on: [server] });
   }),
 );

@@ -2,6 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import type * as Workers from "@cloudflare/workers-types";
 import * as LabelSelector from "@minekube/network/LabelSelector";
 import * as Wire from "@minekube/network/Instances";
+import { apex, maxRoutes, type PutRoute } from "@minekube/network/Routes";
 import {
   type Assignment,
   type Bundle,
@@ -9,7 +10,6 @@ import {
   FromConnector,
   FromRegistry,
   type Instance,
-  instanceLabel,
   invitePrefix,
   issuerOf,
   proof,
@@ -65,6 +65,7 @@ import * as Managed from "./Managed.ts";
 import * as Membership from "./Membership.ts";
 import * as Migrate from "./Migrate.ts";
 import * as Revisions from "./Revisions.ts";
+import * as Routes from "./Routes.ts";
 
 // The Minekube API: the registry (which instance belongs to which network, and how to reach the instances of a
 // network), deployments, accounts and each network as an issuer. See docs/connector.md. The Worker holds no state and checks who is asking; each Durable Object owns its
@@ -492,9 +493,6 @@ const decodeCapabilities = Schema.decodeUnknownEffect(Schema.fromJsonString(Wire
 const tellHostSocket = (socket: Cloudflare.WebSocket, message: Wire.ToHost) =>
   Effect.flatMap(Effect.orDie(encodeToHost(message)), (text) => socket.send(text));
 
-/** Where players typing a network's address go, without a name: the instances labeled `minekube.com/entry=true`. */
-const entrySelector: LabelSelector.LabelSelector = { matchLabels: { [Instances.entryLabel]: "true" } };
-
 /** The longest a long-poll (`get` or `watch` with `after`) waits, in seconds. */
 const longestWait = 25;
 
@@ -787,7 +785,11 @@ export class Network extends Cloudflare.DurableObject<Network>()(
           host: slot.host === undefined ? undefined : Managed.hostSeen(hosts.get(slot.host), open.has(slot.host), now),
         });
         return {
-          phase: (slot: Managed.Slot, member: Seen | undefined) => Managed.phase(slot, seenOf(slot, member), now),
+          phase: (slot: Managed.Slot, member: Seen | undefined): Managed.Phased => {
+            const phased = Managed.phase(slot, seenOf(slot, member), now);
+            const conditions = Wire.conditionsOf(slot.wake, slot.host === undefined ? undefined : hosts.get(slot.host)?.grant);
+            return conditions.length === 0 ? phased : { ...phased, conditions };
+          },
           changesAt: (slot: Managed.Slot, member: Seen | undefined) => earliest([Managed.changesAt(slot, seenOf(slot, member), now), offlineAt(member)]),
         };
       };
@@ -965,12 +967,11 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         const name = membership.instance?.name;
         const slot = name === undefined ? undefined : yield* fullSlot(name);
         if (!Managed.live(slot) || slot.member?.id !== id) return undefined;
-        const { definition, input } = slot.spec;
+        const { input } = slot.spec;
         return {
           _tag: "Self",
           name: slot.name,
           generation: slot.generation,
-          ...(definition === undefined ? {} : { definition }),
           ...(input === undefined ? {} : { input }),
         } satisfies FromRegistry;
       });
@@ -1405,7 +1406,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         const since = yield* storage.get<number>(key);
         const now = yield* Clock.currentTimeMillis;
         const afterSeconds = hosting?.grant.sleepAfterSeconds;
-        const step = Managed.sleepStep({ since, now, running: slot?.desired === "Running", wakes: slot?.wake !== "manual", ready: load.ready, players: load.players, afterSeconds });
+        const step = Managed.sleepStep({ since, now, running: slot?.desired === "Running", wakes: slot !== undefined && hosting !== undefined && Wire.effectiveWake(slot.wake, hosting.grant) === "onRoute", ready: load.ready, players: load.players, afterSeconds });
         if (step === "Start") return yield* storage.put(key, now);
         if (step === "Clear") return yield* storage.delete(key);
         if (step === "Keep" || slot === undefined) return;
@@ -1416,13 +1417,15 @@ export class Network extends Cloudflare.DurableObject<Network>()(
 
       return {
         /**
-         * Where players typing an address of `network` go: its entry (`minekube.com/entry=true`), or the managed
-         * instance `instance` for its own hostname. A managed instance's member is among them only once the instance
-         * is `Ready`. With `wake`, for a login that found no instance to go to, the first stopped matching instance
-         * that wakes on route wakes, within the grant, and the route says `starting` while one is on its way, until it
-         * is `Ready`. `undefined` for a network without members or managed instances.
+         * Where players typing an address of `network` go: the instances its route for the hostname `label` picks
+         * (`label` is the one DNS label before the network's name, none for its bare address), else the managed
+         * instance of that name; for the bare address without a route, its entry (`minekube.com/entry=true`). A
+         * managed instance's member is among them only once the instance is `Ready`. With `wake`, for a login that
+         * found no instance to go to, the first stopped matching instance that wakes on route wakes, within the grant,
+         * and the route says `starting` while one is on its way, until it is `Ready`. `undefined` for a network
+         * without members or managed instances.
          */
-        routeFor: (network: string, wake: boolean, instance?: string) =>
+        routeFor: (network: string, wake: boolean, label?: string) =>
           Effect.gen(function* () {
             const derived = yield* phases;
             const live = yield* liveSlots;
@@ -1430,7 +1433,8 @@ export class Network extends Cloudflare.DurableObject<Network>()(
             const phased = Array.map(live, (slot) => ({ slot, phase: derived.phase(slot).phase }));
             const managedBy = new Map(Array.flatMap(live, (slot) => (slot.member === undefined ? [] : [[slot.member.id, slot.name] as const])));
             const members = Array.map(derived.members, (member) => ({ instance: member.instance, managed: managedBy.get(member.id) }));
-            const selector = instance === undefined ? entrySelector : { matchLabels: { [instanceLabel]: instance } };
+            const route = yield* storage.get<Routes.Stored>(Routes.key(label ?? apex));
+            const selector = Routes.selectorFor(route, label);
             const decided = Managed.routed(members, phased, selector);
             // A login: the time the instances it may go to had no player starts over, so it is not taken for none
             // before its player shows in a report.
@@ -1452,6 +1456,48 @@ export class Network extends Cloudflare.DurableObject<Network>()(
               ...(unavailable === undefined ? {} : { unavailable }),
             } satisfies Route;
           }),
+
+        /**
+         * The network's routes, the bare address first. New: the Worker calls it one deploy later (`apps/platform/api/AGENTS.md`).
+         */
+        routes: () => Effect.map(storage.list<Routes.Stored>({ prefix: Routes.prefix }), Routes.listed),
+
+        /**
+         * Claims or moves the route of `hostname` as `request` says (`Routes.decide`), and answers what happened. Read
+         * and written in one transaction, as two requests for one hostname at once decide one after the other. New: the
+         * Worker calls it one deploy later.
+         */
+        putRoute: (hostname: string, request: PutRoute) =>
+          Effect.gen(function* () {
+            const now = yield* Clock.currentTimeMillis;
+            return yield* storage.transaction((txn) =>
+              Effect.gen(function* () {
+                const current = yield* txn.get<Routes.Stored>(Routes.key(hostname));
+                const count = current === undefined ? (yield* txn.list<Routes.Stored>({ prefix: Routes.prefix })).size : 0;
+                const decided = Routes.decide(current, count, request);
+                if (decided._tag !== "Write") return decided;
+                const last = yield* txn.get<number>(Routes.lastKey);
+                const revision = Routes.nextRevision(last, now);
+                const route = { selector: request.selector, revision } satisfies Routes.Stored;
+                yield* txn.put({ [Routes.key(hostname)]: route, [Routes.lastKey]: revision });
+                return { _tag: "Written" as const, route };
+              })
+            ).pipe(Effect.orDie);
+          }),
+
+        /**
+         * Removes the route of `hostname`, only at `ifRevision` when given; what happened. New: the Worker calls it one
+         * deploy later.
+         */
+        removeRoute: (hostname: string, ifRevision?: number) =>
+          storage.transaction((txn) =>
+            Effect.gen(function* () {
+              const current = yield* txn.get<Routes.Stored>(Routes.key(hostname));
+              const removal = Routes.decideRemoval(current, ifRevision);
+              if (removal._tag === "Remove") yield* txn.delete(Routes.key(hostname));
+              return removal;
+            })
+          ).pipe(Effect.orDie),
 
         /**
          * The members of the network `selector` picks that players may be sent to: a managed instance's member only
@@ -1580,12 +1626,17 @@ export class Network extends Cloudflare.DurableObject<Network>()(
             return { _tag: "Deleted" as const, ...unboundOf(removed.retired) };
           })),
 
-        /** The hosts the network grants, with their grants and whether a socket of theirs is open. */
+        /** The hosts the network grants, with their grants, what they said they serve, and whether a socket of theirs is open. */
         hosts: () =>
           Effect.gen(function* () {
             const records = yield* hostRecords;
             const open = yield* openHosts;
-            return Array.map(records, ([host, record]) => ({ host, grant: record.grant, connected: open.has(host) }));
+            return Array.map(records, ([host, record]) => ({
+              host,
+              grant: record.grant,
+              ...(record.capabilities === undefined ? {} : { capabilities: record.capabilities }),
+              connected: open.has(host),
+            }));
           }),
 
         /**
@@ -3050,6 +3101,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
     const instances = HttpApiBuilder.group(MinekubeApi, "instances", (handlers) =>
       handlers
+        // What the network grants and its hosts serve: whoever reaches its instances reads it, to plan a stack against it.
+        .handle("hosts", ({ params }) => Effect.andThen(allowed(params.network), networks.getByName(params.network).hosts()))
         .handle("ensure", ({ params, payload }) =>
           Effect.gen(function* () {
             yield* allowed(params.network);
@@ -3123,7 +3176,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
     const granting = HttpApiBuilder.group(MinekubeApi, "grant", (handlers) =>
       handlers
-        .handle("hosts", ({ params }) => Effect.andThen(admins, networks.getByName(params.network).hosts()))
         // The index first, then the network, which holds the grant: a Worker that stops between leaves it to the
         // host's next read (`HostIndex.ts`).
         .handle("grant", ({ params, payload }) =>
@@ -3144,6 +3196,55 @@ export default class Api extends Cloudflare.Worker<Api>()(
             if (!revoked.had) return yield* NotFound.make({ reason: `${params.network} grants ${params.host} nothing` });
           }))
         .handle("granted", ({ params }) => Effect.andThen(admins, grantedTo(params.host))));
+
+    /** The words of a hostname for a refusal: the bare address is `@` in the path, and "the bare address" to a person. */
+    const named = (network: string, hostname: string) => (hostname === apex ? `the bare address of ${network}` : `${hostname}.${network}`);
+
+    // A network's owner or an admin: `manage` checks the network. Each write is one call of the network, which decides
+    // it in one transaction (`Routes.decide`).
+    const routing = HttpApiBuilder.group(MinekubeApi, "routes", (handlers) =>
+      handlers
+        .handle("list", ({ params }) => Effect.andThen(manage(params.network), networks.getByName(params.network).routes()))
+        .handle("put", ({ params, payload }) =>
+          Effect.gen(function* () {
+            yield* manage(params.network);
+            const { hostname, network } = params;
+            const result = yield* networks.getByName(network).putRoute(hostname, payload);
+            switch (result._tag) {
+              case "Written":
+              case "Stands":
+                return { hostname, selector: result.route.selector, revision: result.route.revision };
+              case "Taken":
+                return yield* Wire.Conflict.make({
+                  reason: `${named(network, hostname)} leads to ${LabelSelector.format(result.route.selector)} already (revision ${result.route.revision}): ` +
+                    "replace it on purpose (replace: \"any\", mk route set --replace) or pick another hostname",
+                });
+              case "Changed":
+                return yield* Wire.Conflict.make({
+                  reason: result.route === undefined
+                    ? `${named(network, hostname)} has no route at revision ${payload.replace}: it was removed meanwhile`
+                    : `${named(network, hostname)} leads to ${LabelSelector.format(result.route.selector)} now (revision ${result.route.revision}), not at revision ${payload.replace}: someone changed it`,
+                });
+              case "Full":
+                return yield* Wire.Conflict.make({ reason: `${network} has ${maxRoutes} routes, the most it may: remove one first` });
+            }
+          }))
+        .handle("remove", ({ params, query }) =>
+          Effect.gen(function* () {
+            yield* manage(params.network);
+            const { hostname, network } = params;
+            const result = yield* networks.getByName(network).removeRoute(hostname, query.ifRevision);
+            switch (result._tag) {
+              case "Remove":
+                return;
+              case "Missing":
+                return yield* NotFound.make({ reason: `${named(network, hostname)} has no route` });
+              case "Changed":
+                return yield* Wire.Conflict.make({
+                  reason: `${named(network, hostname)} leads to ${LabelSelector.format(result.route.selector)} now (revision ${result.route.revision}), not at revision ${query.ifRevision}: someone changed it, so it stays`,
+                });
+            }
+          })));
 
     const hosts = HttpApiBuilder.group(MinekubeApi, "host", (handlers) =>
       handlers
@@ -3304,7 +3405,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const routes = yield* HttpApiBuilder.layer(MinekubeApi).pipe(
       Layer.merge(connect),
       Layer.merge(hostSocket),
-      Layer.provide([instance, join, relay, admin, instances, hosts, granting, issuer, login, session, account]),
+      Layer.provide([instance, join, relay, admin, instances, hosts, granting, routing, issuer, login, session, account]),
       Layer.provide(middleware),
       Layer.provide([Etag.layer, platform, Path.layer]),
       HttpRouter.toHttpEffect,

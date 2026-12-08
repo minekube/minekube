@@ -81,16 +81,16 @@ const declared = ({ program, body }: Stack): ReadonlyArray<string> => [
       : []),
 ];
 
-/** A platform resource the stack declares: `Minekube.Paper("Paper", { version: "26.3" })`, with what its call says literally. */
-export interface DeclaredPlatform {
-  readonly platform: "paper" | "minestom" | "velocity";
-  /** The release's `version`, when it is a string literal in the call. */
+/** A platform's spec the stack declares: `Paper.spec({ memoryMiB: 1536, version: "1.21.8" })`, with what its call says literally. */
+export interface DeclaredSpec {
+  readonly platform: "paper" | "minestom";
+  /** The `version` it pins, when the call has one as a string literal. */
   readonly version: Option.Option<string>;
-  /** Its `build`, when the call pins one as a number literal. */
-  readonly build: Option.Option<number>;
+  /** Whether the call has a `version` that is no string literal, which only running the stack can tell. */
+  readonly computed: boolean;
 }
 
-const platformsByName = { Paper: "paper", Minestom: "minestom", Velocity: "velocity" } as const;
+const specsByName = { Paper: "paper", Minestom: "minestom" } as const;
 
 /** The value of the property `name` of the object literal `node`, if the literal has it. */
 const property = (node: Node | undefined, name: string): Option.Option<Node> =>
@@ -102,27 +102,25 @@ const property = (node: Node | undefined, name: string): Option.Option<Node> =>
     );
 
 /**
- * The platforms the stack declares, by `Minekube.Paper(...)`, `Minekube.Minestom(...)` and `Minekube.Velocity(...)`,
- * each with the version and build its call writes as literals (`mk types` reads them), in the order of the source.
+ * The specs the stack declares, by `Paper.spec(...)` and `Minestom.spec(...)` (`@minekube/paper`, `@minekube/minestom`),
+ * each with the `version` its call writes as a literal, in the order of the source. Without one, a spec runs the version
+ * its Minekube release pins, which `mk types` reads from the package.
  */
-export const declaredPlatforms = (source: string): ReadonlyArray<DeclaredPlatform> =>
+export const declaredSpecs = (source: string): ReadonlyArray<DeclaredSpec> =>
   Option.match(parsed(source), {
     onNone: () => [],
     onSome: ({ body }) =>
       Array.flatMap(walk(body), (node) => {
-        if (!isCall(node) || node.callee.type !== "MemberExpression" || node.callee.object.type !== "Identifier" || node.callee.object.name !== "Minekube") return [];
-        const name = Option.getOrUndefined(calleeName(node));
-        if (name !== "Paper" && name !== "Minestom" && name !== "Velocity") return [];
-        const props = node.arguments[1];
-        const version = Option.flatMap(property(props, "version"), (value) => (value.type === "StringLiteral" ? Option.some(value.value) : Option.none()));
-        const build = Option.flatMap(property(props, "build"), (value) => (value.type === "NumericLiteral" ? Option.some(value.value) : Option.none()));
-        return [{ platform: platformsByName[name], version, build }];
+        if (!isCall(node)) return [];
+        const { callee } = node;
+        if (callee.type !== "MemberExpression" || callee.computed || callee.object.type !== "Identifier" || callee.property.type !== "Identifier" || callee.property.name !== "spec") return [];
+        const name = callee.object.name;
+        if (name !== "Paper" && name !== "Minestom") return [];
+        const written = property(node.arguments[0], "version");
+        const literal = Option.flatMap(written, (value) => (value.type === "StringLiteral" ? Option.some(value.value) : Option.none()));
+        return [{ platform: specsByName[name], version: literal, computed: Option.isSome(written) && Option.isNone(literal) }];
       }),
   });
-
-/** The platforms the stack declares, once each. */
-export const platformsIn = (source: string): ReadonlyArray<"paper" | "minestom" | "velocity"> =>
-  Array.dedupe(Array.map(declaredPlatforms(source), ({ platform }) => platform));
 
 interface Insertion {
   readonly at: number;

@@ -8,7 +8,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { PlatformRelease, Versioned } from "@minekube/alchemy/PlatformRelease";
 import { copyTypes } from "./install-files.ts";
 import { distribution, installation, renameSettled, sdkPackages } from "./installation.ts";
-import { allParts, installDependencies, PackageJson, type Part, partPackages, partPlatform, partVersion, stackName, writePart } from "./parts.ts";
+import { allParts, installDependencies, PackageJson, type Part, partPackages, partPlatform, partRelease, stackName, writePart } from "./parts.ts";
 import { generateAll } from "./types.ts";
 import { known, resolveApi } from "./apis.ts";
 import { Output, styles } from "./output.ts";
@@ -83,8 +83,8 @@ class InitFailed extends Schema.TaggedError<InitFailed, { readonly brand: unique
 export interface NewProject {
   readonly destination: string;
   readonly parts: ReadonlyArray<Part>;
+  /** Another Paper version than the release pins, which the game's spec then writes. */
   readonly paper: Option.Option<string>;
-  readonly velocity: Option.Option<string>;
   /** What the stack's providers say of the API, if anything (`apiToWrite`). */
   readonly api: Option.Option<string>;
   /** The name of the network the stack declares for its stage `prod`; the project's own without one. */
@@ -134,7 +134,8 @@ export const writeProject = Effect.fn("writeProject")(function* (project: {
   readonly api: Option.Option<string>;
   readonly network: Option.Option<string>;
   readonly sdk: Readonly<Record<string, string>>;
-  readonly parts: ReadonlyArray<readonly [Part, string]>;
+  /** Each part, with the platform version its spec names where it is not the release's. */
+  readonly parts: ReadonlyArray<readonly [Part, Option.Option<string>]>;
 }) {
   const { directory } = project;
   const fs = yield* FileSystem.FileSystem;
@@ -170,7 +171,7 @@ export const writeProject = Effect.fn("writeProject")(function* (project: {
   const manifest = Array.reduce(Record.toEntries(project.sdk), kept, (written, [tarball, specifier]) => String.replaceAll(written, `file:./vendor/${tarball}`, specifier));
   yield* fs.writeFileString(manifestFile, manifest);
   yield* fs.writeFileString(path.join(directory, "alchemy.run.ts"), baseStack(project.name, project.api, project.network));
-  for (const [part, version] of project.parts) yield* writePart({ directory, part, version });
+  for (const [part, override] of project.parts) yield* writePart({ directory, part, override });
 });
 
 /** Git's variables that point it at another repository than the folder's own. */
@@ -207,7 +208,7 @@ export const initGitRepository = Effect.fn("initGitRepository")(function* ({ dir
 
 /** Creates the project, as `mk init` does, and remembers it for `mk` to offer it again. */
 export const createProject = Effect.fn("createProject")(function* (project: NewProject) {
-  const { parts, paper, velocity, api: projectApi, network } = project;
+  const { parts, paper, api: projectApi, network } = project;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const destination = path.resolve(project.destination);
@@ -225,12 +226,13 @@ export const createProject = Effect.fn("createProject")(function* (project: NewP
     yield* fs.makeDirectory(parent, { recursive: true });
     const temporary = yield* fs.makeTempDirectoryScoped({ directory: parent, prefix: ".minekube-project-" });
     const staged = path.join(temporary, "project");
-    // Each platform's version named explicitly, the newest stable one unless given, so an update is a deliberate edit.
-    const given: { readonly [P in Part]: Option.Option<string> } = { game: paper, proxy: velocity };
-    const versions = yield* Effect.forEach(parts, (part) => Effect.map(partVersion(part, given[part]), (version) => [part, version] as const), { concurrency: 1 });
+    // Each platform at the version the Minekube release pins (its SDK package says it), so an update is `mk upgrade`, unless
+    // one is given: the game's spec writes it.
+    const given: { readonly [P in Part]: Option.Option<string> } = { game: paper, proxy: Option.none() };
+    const releases = yield* Effect.forEach(parts, (part) => Effect.map(partRelease(part, given[part]), (chosen) => [part, chosen] as const), { concurrency: 1 });
     const sdk = yield* sdkSources(staged);
-    yield* writeProject({ directory: staged, name: stackName(path.basename(destination)), api: projectApi, network, sdk, parts: versions });
-    const named = Array.map(versions, ([part, version]): readonly [Versioned, PlatformRelease] => [partPlatform[part], { version }]);
+    yield* writeProject({ directory: staged, name: stackName(path.basename(destination)), api: projectApi, network, sdk, parts: Array.map(releases, ([part, { override }]) => [part, override] as const) });
+    const named = Array.map(releases, ([part, { release }]): readonly [Versioned, PlatformRelease] => [partPlatform[part], release]);
     // The types of exactly those versions, generated once per build into the Minekube home.
     const generated = yield* generateAll(named);
     yield* copyTypes(staged, generated);
@@ -270,18 +272,17 @@ export const initCommand = Command.make("init", {
   ),
   game: Flag.Boolean("game").pipe(Flag.withDefault(false), Flag.withDescription("A game for the Paper server, in src/. The default when neither part is named.")),
   proxy: Flag.Boolean("proxy").pipe(Flag.withDefault(false), Flag.withDescription("A proxy bundle for Velocity, in proxy/: a lobby with /lobby and kick fallback.")),
-  paper: Flag.String("paper").pipe(Flag.optional, Flag.withMetavar("version"), Flag.withDescription("The Paper version the game is built for, such as 1.21.8. Defaults to the newest with a stable build that a host runs, since the game's fixed instance runs it.")),
-  velocity: Flag.String("velocity").pipe(Flag.optional, Flag.withMetavar("version"), Flag.withDescription("The Velocity version the proxy bundle is built for, such as 4.3.1. Defaults to the newest with a stable build.")),
+  paper: Flag.String("paper").pipe(Flag.optional, Flag.withMetavar("version"), Flag.withDescription("Another Paper version than the one this Minekube release pins, such as 1.21.8: the game's spec runs it and its types are generated for it. A host must serve it.")),
   network: Flag.String("network").pipe(Flag.optional, Flag.withMetavar("name"), Flag.withDescription("The name of the network the stack declares for its stage prod, which players join at <name>.<domain>. Defaults to the project's name; the stack creates it when it deploys.")),
   api: Flag.String("api").pipe(Flag.optional, Flag.withMetavar("api"), Flag.withDescription(
     "The Minekube API the project deploys to: local, a name this build knows such as staging, or a URL. alchemy.run.ts names it only when it is not the API this build was made for.",
   )),
-}, ({ directory, game, proxy, paper, velocity, network, api }) =>
+}, ({ directory, game, proxy, paper, network, api }) =>
   Effect.gen(function* () {
     const parts: ReadonlyArray<Part> = [...(game || !proxy ? ["game" as const] : []), ...(proxy ? ["proxy" as const] : [])];
     const projectApi = yield* Option.match(api, { onNone: () => Effect.succeed(Option.none<string>()), onSome: apiToWrite });
     const folder = yield* destinationOf(directory);
-    const destination = yield* createProject({ destination: folder, parts, paper, velocity, api: projectApi, network });
+    const destination = yield* createProject({ destination: folder, parts, paper, api: projectApi, network });
     const where = yield* places;
     const next = afterInit({ directory: destination, cwd: where.cwd, home: where.home });
     const output = yield* Output;
@@ -296,7 +297,7 @@ export const initCommand = Command.make("init", {
   Command.withShortDescription("Create a project: a game, a proxy bundle or both"),
   Command.withDescription(
     "Create a standalone Effect project in a new or empty folder: a game for the Paper server in src/, a proxy bundle for Velocity in proxy/, or both.\n\n" +
-      "The project gets the Minekube SDK, an alchemy.run.ts that declares its network, platform versions (the newest stable ones, or those --paper and --velocity name), servers and deployments, " +
+      "The project gets the Minekube SDK, an alchemy.run.ts that declares its network, instances and deployments, on the platform versions this Minekube release pins (Paper's can be another: --paper), " +
       "the platform types of those versions, an AGENTS.md and the Minekube Games skill; then mk runs bun install there, and git init unless the folder is in a git repository already or git is missing. Generating the types needs Java, and PaperMC or a build in the cache.",
   ),
   Command.withExamples([

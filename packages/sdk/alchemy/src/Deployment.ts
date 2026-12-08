@@ -9,29 +9,31 @@
  *   worked goes to the network as a version, which its servers swap in with players connected. Any stage can run this
  *   way: the loop is the same against `mk api` on this machine or Minekube's.
  *
- * It runs `on` servers (a list of `Server`s of the bundles' platform) or on what a selector picks (`"*"` for every
- * server of the network, `role=arena`). Several deployments on one server are several games on it: it runs the bundles
- * of each. The bundles' classes are each for one platform: a Paper bundle on a Minestom server does not compile. With a
- * `runtime` (or servers that name theirs), a bundle built against an SDK that runtime does not support is refused
- * before anything deploys.
+ * It runs `on` instances (a list of `Instance`s of the bundles' platform) or on what a selector picks (`"*"` for every
+ * server of the network, `game=bedwars`): a selector gets the bundles' platform label (`minekube.com/platform=paper`)
+ * added, so a deployment of Paper bundles never selects a Velocity proxy. Several deployments on one server are several
+ * games on it: it runs the bundles of each. The bundles' classes are each for one platform: a Paper bundle on a Minestom
+ * instance does not compile. A bundle built against an SDK that the Minekube release of the stack (`@minekube/alchemy`),
+ * whose runtimes the servers run, does not support is refused before anything deploys.
  */
-import { instanceLabel } from "@minekube/network/Registry";
+import { instanceLabel, platformLabel } from "@minekube/network/Registry";
 import { AlchemyContext } from "alchemy/AlchemyContext";
 import * as LocalProvider from "alchemy/Local/LocalProvider";
 import * as ProviderLayer from "alchemy/Local/ProviderLayer";
 import * as Namespace from "alchemy/Namespace";
 import * as Provider from "alchemy/Provider";
-import { Resource } from "alchemy/Resource";
+import { isResourceOfType, Resource } from "alchemy/Resource";
 import type { Resource as ResourceOf } from "alchemy/Resource";
 import { Array, Effect, Layer, Record, Ref, Schema, String } from "effect";
 import { MinekubeApi } from "./Api.ts";
 import { buildFailed, serverPlugins } from "./Build.ts";
 import type { BundleAttributes } from "./Bundle.ts";
 import * as Manifest from "./Manifest.ts";
+import type { InstanceOf } from "./Instance.ts";
+import { type NetworkRef, networkName } from "./Network.ts";
 import type { PlatformName } from "./Platform.ts";
 import { deployable } from "./PlatformRelease.ts";
-import type { Runtime } from "./Runtime.ts";
-import { type NetworkRef, networkName, type ServerOf } from "./Server.ts";
+import { releaseVersion } from "./ReleasedApi.ts";
 import { apiSelector, checkRequires, type PlatformRun, type Requires, Rollout, RolloutProvider, Version, VersionProvider, versionOn } from "./Version.ts";
 import { type BuildServices, type Built, buildServices, develop } from "./Vite.ts";
 
@@ -43,25 +45,36 @@ export interface DeploymentProps<P extends PlatformName> {
   readonly bundles: ReadonlyArray<BundleOf<P>>;
   readonly network: NetworkRef;
   /**
-   * Where it runs: servers declared in the stack for the same platform (`Server`), or `"*"` for every server of the
-   * network, or a label selector such as `role=arena`.
+   * Where it runs: instances declared in the stack for the same platform (`Instance`), or `"*"` for every server of
+   * the network, or a label selector such as `game=bedwars`, which the bundles' platform label is added to.
    */
-  readonly on: ReadonlyArray<ServerOf<NoInfer<P>>> | string;
-  /**
-   * The runtime the servers run the bundles with, where `on` names no servers that declare theirs. With one, a bundle
-   * built against an SDK it does not support is refused before it deploys (`compatible`).
-   */
-  readonly runtime?: Runtime;
+  readonly on: ReadonlyArray<InstanceOf<NoInfer<P>>> | string;
   /** Describes each version, as `mk deploy --message` does. */
   readonly message?: string;
 }
 
-/** What a deployment reads of a server: not its `~runs` marker, which only the types use. */
-type AnyServer = Omit<ServerOf<PlatformName>, "~runs">;
+/** What a deployment reads of an instance: not its `~runs` marker, which only the types use. */
+type AnyInstance = Omit<InstanceOf<PlatformName>, "~runs">;
 
-/** The selector `on` names: the servers' instance labels, or the selector itself. */
-const selectorOf = (on: ReadonlyArray<AnyServer> | string) =>
-  typeof on === "string" ? on : `${instanceLabel} in (${Array.join(Array.map(on, (server) => server.name), ",")})`;
+/**
+ * The selector `on` names: the instances' labels, or the selector itself with the platform label of the `bundles` added
+ * (`"*"` is the platform label alone), so two deployments of different platforms on one selector are two rollouts.
+ */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- builds a selector from where it runs and the platforms: neither is the subject.
+export const selectorOf = (on: ReadonlyArray<AnyInstance> | string, bundlePlatforms: ReadonlyArray<PlatformName>) => {
+  if (typeof on !== "string") return `${instanceLabel} in (${Array.join(Array.map(on, (instance) => instance.name), ",")})`;
+  const platforms = Array.dedupe(Array.filter(bundlePlatforms, deployable));
+  const label = platforms.length === 0 ? undefined : platforms.length === 1 ? `${platformLabel}=${Array.join(platforms, "")}` : `${platformLabel} in (${Array.join(platforms, ",")})`;
+  const selected = on === "*" ? "" : on;
+  return label === undefined ? on : selected === "" ? label : `${selected},${label}`;
+};
+
+/** The resource type of each platform's bundle class: what tells a bundle's platform while the stack is declared, before any build. */
+const bundleTypes: { readonly [P in PlatformName]: string } = { paper: "Minekube.Paper.Bundle", minestom: "Minekube.Minestom.Bundle", velocity: "Minekube.Velocity.Bundle" };
+
+/** The platforms of `bundles`, each once. */
+const platformsOfBundles = (bundles: ReadonlyArray<BundleOf<PlatformName>>): ReadonlyArray<PlatformName> =>
+  Array.filter(Array.fromIterable(["paper", "minestom", "velocity"] as const), (platform) => Array.some(bundles, (bundle) => isResourceOfType(bundle, bundleTypes[platform])));
 
 /**
  * The namespace of every deployment's resources, so none meets a resource a stack declares: the state files of a stack
@@ -75,11 +88,11 @@ export const Deployment = <P extends PlatformName>(id: string, props: Deployment
   Effect.gen(function* () {
     const { dev } = yield* AlchemyContext;
     const network = networkName(props.network);
-    const selector = selectorOf(props.on);
-    const servers: ReadonlyArray<AnyServer> = typeof props.on === "string" ? [] : props.on;
-    const platforms = Array.map(servers, (server) => ({ platform: server.platform, version: server.version }));
-    const runtimes = [...Array.flatMap(servers, (server) => (server.runtime === undefined ? [] : [server.runtime])), ...(props.runtime === undefined ? [] : [props.runtime.version])];
-    const requires = runtimes.length === 0 ? {} : { requires: { sdks: Array.map(props.bundles, (bundle) => bundle.sdk), runtimes } };
+    const selector = selectorOf(props.on, platformsOfBundles(props.bundles));
+    const instances: ReadonlyArray<AnyInstance> = typeof props.on === "string" ? [] : props.on;
+    const platforms = Array.map(instances, (instance) => ({ platform: instance.platform, version: instance.version }));
+    // The servers run the runtimes of the release the stack is: a bundle built against a newer SDK does not run on them.
+    const requires = { requires: { sdks: Array.map(props.bundles, (bundle) => bundle.sdk), runtimes: [releaseVersion] } };
     if (dev) {
       const watch = yield* DeploymentDev("Dev", {
         bundles: Array.map(props.bundles, (bundle) => ({ name: bundle.name, platform: bundle.platform, root: bundle.root, entry: bundle.entry })),

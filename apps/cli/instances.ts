@@ -110,7 +110,10 @@ const specFlags = {
     Flag.withDescription(`${about(Spec.fields.volumes)} As <path>=<name>:<MiB>, such as /data=main:5120.`),
   ),
   startWithin: Flag.Int("start-within").pipe(Flag.optional, Flag.withDescription(about(Spec.fields.startWithin))),
-  definition: Flag.String("definition").pipe(Flag.optional, Flag.withDescription(about(Spec.fields.definition))),
+  property: Flag.String("property").pipe(
+    Flag.atLeast(0), Flag.withDefault(noValues),
+    Flag.withDescription(`${about(Spec.fields.properties)} As <name>=<value>, such as minestom.entity-view-distance=8.`),
+  ),
   input: Flag.String("input").pipe(Flag.optional, Flag.withDescription(about(Spec.fields.input))),
 };
 
@@ -124,6 +127,10 @@ const volumeOf = (text: string): readonly [string, unknown] => {
   const [name, size] = String.split(volume ?? "", ":");
   return [path, { name, sizeMiB: size === undefined ? undefined : Number(size) }];
 };
+
+/** `--property name=value` as the spec has it; text without a `=` as a name with no value, for the schema to refuse. */
+const propertyOf = (text: string): readonly [string, string] =>
+  Option.match(String.indexOf("=")(text), { onNone: () => [text, ""] as const, onSome: (at) => [String.slice(text, 0, at), String.slice(text, at + 1)] as const });
 
 /** The spec the flags make, unchecked: the schema checks it with the rest of the request. */
 const specOf = (flags: SpecFlags) =>
@@ -139,7 +146,7 @@ const specOf = (flags: SpecFlags) =>
       ...optional("class", flags.class),
       ...(flags.volume.length === 0 ? {} : { volumes: Record.fromEntries(Array.map(flags.volume, volumeOf)) }),
       ...optional("startWithin", flags.startWithin),
-      ...optional("definition", flags.definition),
+      ...(flags.property.length === 0 ? {} : { properties: Record.fromEntries(Array.map(flags.property, propertyOf)) }),
       ...(input === undefined ? {} : { input }),
     };
   });
@@ -152,7 +159,7 @@ const labelsFlag = Flag.String("labels").pipe(
 /** A managed instance in one line: name, phase (and why), desired state, platform, memory. */
 const line = (record: Managed) => {
   const state = record.reason === undefined ? record.phase : `${record.phase}:${record.reason}`;
-  return `${record.name}  ${state}  generation ${record.generation}, ${record.desired === "Running" ? "running" : "stopped"}${record.wake === "manual" ? ", wakes only by mk instances start" : ""}`;
+  return `${record.name}  ${state}  generation ${record.generation}, ${record.desired === "Running" ? "running" : "stopped"}${record.wake === "manual" ? ", wakes only by mk instances start" : record.wake === "always" ? ", runs always" : ""}`;
 };
 
 const sortedLabels = (labels: Record.ReadonlyRecord<string, string>) =>
@@ -172,9 +179,10 @@ const describe = (record: InstanceRecord) => {
     line(record),
     `  ${spec.platform} ${spec.version}, ${spec.resources.memoryMiB} MiB${spec.resources.cpuMilli === undefined ? "" : `, ${spec.resources.cpuMilli} mCPU`}${spec.class === undefined ? "" : `, class ${spec.class}`}`,
     ...(volumes.length === 0 ? [] : [`  volumes ${Array.join(volumes, " ")}`]),
-    ...(spec.definition === undefined ? [] : [`  kind ${spec.definition}`]),
+    ...(spec.properties === undefined ? [] : [`  properties ${Array.join(Array.map(Record.toEntries(spec.properties), ([name, value]) => `${name}=${value}`), " ")}`]),
     `  labels ${sortedLabels(record.labels) || "-"}`,
     ...(record.host === undefined ? [] : [`  host ${record.host}`]),
+    ...Array.map(record.conditions ?? [], ({ type, reason }) => `  ${type}: ${reason}`),
     `  revision ${record.revision}, resource version ${record.resourceVersion}`,
     ...server,
     ...bundles,
@@ -422,7 +430,7 @@ class WhichHosts extends Schema.TaggedError<WhichHosts, { readonly brand: unique
 
 /** A grant's limits in words. */
 const limits = (grant: Grant) =>
-  `at most ${grant.maxInstances ?? instanceCeiling} instances, ${grant.maxRunning} running at once, ${grant.maxMemoryMiB} MiB of memory, ${grant.maxVolumeMiB} MiB of volumes, ${grant.egress ?? "limited"} egress${grant.sleepAfterSeconds === undefined ? "" : `, servers stop after ${grant.sleepAfterSeconds} s with no player`}`;
+  `at most ${grant.maxInstances ?? instanceCeiling} instances, ${grant.maxRunning} running at once, ${grant.maxMemoryMiB} MiB of memory, ${grant.maxVolumeMiB} MiB of volumes, ${grant.egress ?? "limited"} egress${grant.sleepAfterSeconds === undefined ? "" : `, servers stop after ${grant.sleepAfterSeconds} s with no player`}${grant.wake === undefined ? "" : `, instances wake ${Array.join(grant.wake, " or ")}`}`;
 
 const listHosts = Command.make("list", {
   network: networkFlag.pipe(Flag.optional),
@@ -444,7 +452,7 @@ const listHosts = Command.make("list", {
       return;
     }
     if (Option.isNone(network) || Option.isSome(host)) return yield* WhichHosts.make({ message: "Name either --network, for the hosts a network granted, or --host, for the networks that grant a host" });
-    const hosts = yield* refused(client.grant.hosts({ params: { network: network.value } }));
+    const hosts = yield* refused(client.instances.hosts({ params: { network: network.value } }));
     if (json) return yield* printJson(Schema.Array(GrantedHost))(hosts);
     if (hosts.length === 0) return yield* Console.log(`No host runs ${network.value}'s instances: mk hosts grant --network ${network.value} <host> ... grants one`);
     for (const { host, grant, connected } of hosts) yield* Console.log(`${host}  ${connected ? "connected" : "not connected"}  ${limits(grant)}`);
@@ -452,7 +460,7 @@ const listHosts = Command.make("list", {
 ).pipe(
   Command.withAlias("ls"),
   Command.withShortDescription("List a network's hosts or a host's networks"),
-  Command.withDescription("List the hosts a network granted (--network), whether each is connected, and their limits; or the networks that grant a host (--host), with their limits. Admins only for now."),
+  Command.withDescription("List the hosts a network granted (--network), whether each is connected, and their limits; or the networks that grant a host (--host), with their limits. The network's owner reads its hosts; --host is for admins."),
 );
 
 const grantHost = Command.make("grant", {
@@ -469,19 +477,24 @@ const grantHost = Command.make("grant", {
     Flag.optional,
     Flag.withDescription("Stop each of the network's servers once it had no player for this many seconds, whatever its game does; a join starts it again. One no join wakes (wake: manual) is left running. 0: never. Default: as the host's grant there has it, never for a new one."),
   ),
+  wake: Flag.Literals("wake", Wake.literals).pipe(
+    Flag.atLeast(0),
+    Flag.withDescription("A wake mode the grant allows an instance, repeatable: onRoute, manual, always (never sleeps, and its host starts it again after a crash). An instance that asks for another runs with the next weaker one and says WakeLimited. Default: as the host's grant there has them, onRoute and manual for a new one."),
+  ),
   egress: Flag.Literals("egress", ["limited", "open"]).pipe(
     Flag.optional,
     Flag.withDescription("Where the network's servers may connect: limited to the web's ports at a modest bandwidth, with less CPU per server, as for anyone's code; open for a network you trust. The host says what each means. Default: as the host's grant there has it, limited for a new one."),
   ),
   api: apiFlag,
-}, ({ host, network, maxRunning, maxMemoryMiB, maxVolumeMiB, maxInstances, sleepAfterSeconds, egress, api }) =>
+}, ({ host, network, maxRunning, maxMemoryMiB, maxVolumeMiB, maxInstances, sleepAfterSeconds, wake, egress, api }) =>
   Effect.gen(function* () {
     const client = yield* managerClient(api);
-    // A change of the limits keeps the egress and sleep the grant has, unless --egress or --sleep-after-seconds names one.
-    const current = Option.isSome(egress) && Option.isSome(sleepAfterSeconds) ? [] : yield* refused(client.grant.hosts({ params: { network } }));
+    // A change of the limits keeps the egress, sleep and wake modes the grant has, unless --egress, --sleep-after-seconds or --wake names them.
+    const current = Option.isSome(egress) && Option.isSome(sleepAfterSeconds) && wake.length > 0 ? [] : yield* refused(client.instances.hosts({ params: { network } }));
     const before = Option.getOrUndefined(Array.findFirst(current, (granted) => granted.host === host))?.grant;
     const egressKept = Option.isSome(egress) ? egress.value : before?.egress;
     const sleepKept = Option.isSome(sleepAfterSeconds) ? sleepAfterSeconds.value : before?.sleepAfterSeconds;
+    const wakeKept = wake.length > 0 ? Array.dedupe(wake) : before?.wake;
     const grant = yield* checked(Grant, {
       maxRunning,
       maxMemoryMiB,
@@ -489,6 +502,7 @@ const grantHost = Command.make("grant", {
       ...(Option.isSome(maxInstances) ? { maxInstances: maxInstances.value } : {}),
       ...(egressKept === "open" ? { egress: egressKept } : {}),
       ...(sleepKept === undefined || sleepKept === 0 ? {} : { sleepAfterSeconds: sleepKept }),
+      ...(wakeKept === undefined ? {} : { wake: wakeKept }),
     });
     yield* refused(client.grant.grant({ params: { network, host }, payload: grant }));
     yield* Console.log(`${host} runs ${network}'s managed instances: ${limits(grant)}`);

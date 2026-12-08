@@ -227,3 +227,5 @@ export const mount: {
  */
 export const make = <E>(program: Effect.Effect<unknown, E, PaperServer | Connector | Scope.Scope>): Bundle.Bundle<"paper"> =>
   Bundle.make((host: PaperHost) => Context.make(PaperServer, PaperServer.of({ host, server: host.getServer(), plugin: host.getPlugin() })), program);
+
+export { release, spec } from "./Spec.ts";

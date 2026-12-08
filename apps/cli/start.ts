@@ -52,7 +52,7 @@ const createGame = Effect.fn("createGame")(function* (options: { readonly inside
   const style = styles(output.color);
   yield* Console.log(style.dim(`→ mk dev --init ${tilde({ file: directory, home: where.home })}`));
   const network = yield* networkFor(name, options.api);
-  const created = yield* createProject({ destination: directory, parts: ["game"], paper: Option.none(), velocity: Option.none(), api: Option.none(), network });
+  const created = yield* createProject({ destination: directory, parts: ["game"], paper: Option.none(), api: Option.none(), network });
   yield* Console.log(`${style.bold("Your project:")} ${tilde({ file: created, home: where.home })}  Open it in your editor, or give it to your coding agent.`);
   return created;
 });
@@ -76,7 +76,7 @@ export const projectFor = Effect.fn("projectFor")(function* (given: { readonly r
     }
     const api = yield* commandApi(Option.none(), { fallback: "build" });
     const network = yield* networkFor(projectName(path.basename(root)), api).pipe(Effect.orElseSucceed(() => Option.none<string>()));
-    return yield* createProject({ destination: root, parts: ["game"], paper: Option.none(), velocity: Option.none(), api: Option.none(), network });
+    return yield* createProject({ destination: root, parts: ["game"], paper: Option.none(), api: Option.none(), network });
   }
   const output = yield* Output;
   if (!output.interactive) {

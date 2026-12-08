@@ -5,8 +5,9 @@
  */
 import { issuerOf } from "@minekube/network/Registry";
 import { isResolved } from "alchemy/Diff";
+import type { Input } from "alchemy/Input";
 import * as Provider from "alchemy/Provider";
-import { Resource } from "alchemy/Resource";
+import { isResource, Resource } from "alchemy/Resource";
 import { Array, Effect } from "effect";
 import { type ApiFailed, MinekubeApi } from "./Api.ts";
 
@@ -26,6 +27,13 @@ export interface NetworkAttributes {
 export interface Network extends Resource<"Minekube.Network", NetworkProps, NetworkAttributes> {}
 // oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- an Alchemy resource: a stack calls it with its id and props.
 export const Network = Resource<Network>("Minekube.Network");
+
+/** A network as a stack names it: its resource, or its name. */
+export type NetworkRef = Network | Input<string>;
+
+/** The name of a network named by `network`: a resource's name, or the name itself. */
+// oxlint-disable-next-line effecttsgo/missing-pipeable-signature -- picks a name out of a resource or a name: no subject to pipe.
+export const networkName = (network: NetworkRef): Input<string> => (isResource(network) ? network.name : network);
 
 /** An admin's token: the account endpoints refuse it, as it belongs to no account. */
 const isAdmin = (error: ApiFailed) => error.status === 401;

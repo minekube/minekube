@@ -1,13 +1,11 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Kubernetes from "@alchemy.run/kubernetes";
 import * as Minekube from "@minekube/alchemy";
-import { MinekubeHost } from "@minekube/minekube-host";
 import * as Alchemy from "alchemy";
 import { ConfigProvider, Effect, Layer, Schema } from "effect";
 import * as Cluster from "./src/Cluster.ts";
 import Api, { BundleBucket } from "@minekube/api/Api";
 import * as CloudGames from "./src/CloudGames.ts";
-import { KubernetesHost } from "@minekube/host-kubernetes/alchemy";
 import { NodeAddress } from "./src/NodeAddress.ts";
 import { Relay, RelayAccounts } from "./src/Relay.ts";
 
@@ -129,11 +127,16 @@ export default Alchemy.Stack(
           if (free && !(yield* Cluster.bandwidthConfigured)) {
             return yield* Effect.die("freeHosting is on, but the cluster's Cilium has no bandwidth manager (infra/AGENTS.md says how to turn it on)");
           }
+          // The free tier: this host's free share, which every account's first network gets as long as it has room. A term
+          // of this host, as a grant the API gives on its own, and off unless a stage turns it on.
+          const defaultHost = { host: CloudGames.hostUserOf(stage), ...freeGrant };
+          const defaultHostJson = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(defaultHost).pipe(Effect.orDie);
           return ConfigProvider.fromUnknown({
             MINEKUBE_NETWORK_DOMAIN: domain,
             MINEKUBE_API_DOMAIN: api,
             MINEKUBE_OPERATORS: operatorsJson,
             ...(stage === "prod" ? { MINEKUBE_API_THROTTLE_NAMESPACE: prodThrottleNamespace, MINEKUBE_API_LOGIN_THROTTLE_NAMESPACE: prodLoginThrottleNamespace } : {}),
+            ...(free ? { MINEKUBE_DEFAULT_HOST: defaultHostJson } : {}),
           });
         }),
       ),
@@ -155,12 +158,7 @@ export default Alchemy.Stack(
     yield* Cluster.BandwidthChecked({ freeHosting: freeHosting[stage] === true });
     // Cloud Games: managed instances of the networks that grant its host, on the same node for now, so each network's
     // ceiling is small: a grant sets it lower, never higher.
-    // Minekube's Cloud Games host, one host among any: the software anyone runs on their Kubernetes
-    // (`@minekube/host-kubernetes`, what src/CloudGames.ts builds by hand today), under its contract
-    // (`@minekube/minekube-host`), with Minekube's numbers for this cluster.
-    const cloudGamesHost = MinekubeHost;
-    const cloudGames = yield* KubernetesHost("CloudGames", {
-      host: cloudGamesHost,
+    const cloudGames = yield* CloudGames.CloudGames({
       stage,
       api: apiUrl,
       relays: [`https://${host}/`],
@@ -170,10 +168,6 @@ export default Alchemy.Stack(
       limited: limitedServers,
       relayPort: 443,
     });
-    // This host's free share: every account's first network gets this grant of it, as long as the share has room.
-    // A term of this host, as a component that issues grants: nothing the API or Cloud Games has built in, and off
-    // unless a host declares it (was MINEKUBE_DEFAULT_HOST).
-    if (freeHosting[stage] === true) yield* Minekube.FreeTier("Free", { host: cloudGamesHost.name, ...freeGrant });
 
     const address = relayAddressOf(stage);
     if (address === undefined) return { api: api.url, cloudGames: cloudGames.namespace };
@@ -185,10 +179,13 @@ export default Alchemy.Stack(
     yield* Cloudflare.DNS.Record("RelayRecord", { zoneId: dns.zoneId, name: host, type: "A", content: address, ttl: 300, proxied: false });
     yield* Cloudflare.DNS.Record("NetworksRecord", { zoneId: dns.zoneId, name: `*.${domain}`, type: "A", content: address, ttl: 300, proxied: false });
     // The hub is a network like anyone's (apps/networks/hub/alchemy.run.ts, deployed from there). What Minekube gives it as the
-    // operator: Cloud Games' grant, which never sleeps and allows a server that is always on, and the login server
-    // role, where players get their login codes (was HubTrust, the hub's token and MINEKUBE_LOGIN_HUB).
-    yield* Minekube.Host.Grant("PlayGrant", { network: "play", host: cloudGamesHost.name, limits: { maxRunning: 1, maxMemoryMiB: 1536, maxVolumeMiB: 5120 }, always: true });
-    yield* Minekube.LoginRole("PlayLogin", { network: "play" });
+    // operator: Cloud Games' grant, which never sleeps and lets a server of it run always. Login rights (where players get
+    // their login codes) move to an Access step later.
+    yield* Minekube.Grant("PlayGrant", {
+      network: "play",
+      host: CloudGames.hostUserOf(stage),
+      limits: { maxRunning: 1, maxMemoryMiB: 1536, maxVolumeMiB: 5120, wake: ["onRoute", "manual", "always"] },
+    });
     return { api: api.url, relay: `https://${host}`, image: relay.image, hub: `play.${domain}`, cloudGames: cloudGames.namespace };
   }),
 );

@@ -19,7 +19,7 @@ export const hostId = "host";
  * every network of this machine, whoever names it, gets the process host with room for a few servers, with its
  * first instance, so `alchemy dev` and `alchemy deploy` of a stack at the local API run on this machine's host.
  */
-export const defaultHost = `{"host":"${hostId}","grant":{"maxRunning":4,"maxMemoryMiB":8192,"maxVolumeMiB":20480},"perAccount":100,"unowned":true}`;
+export const defaultHost = `{"host":"${hostId}","grant":{"maxRunning":4,"maxMemoryMiB":8192,"maxVolumeMiB":20480,"wake":["onRoute","manual","always"]},"perAccount":100,"unowned":true}`;
 
 const Pair = Schema.Struct({ privateKey: Jwk.PrivateJwk, publicKey: Jwk.PublicJwk });
 

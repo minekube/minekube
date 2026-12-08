@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { Array, Option, Schema } from "effect";
-import { declaredPlatforms, platformsIn } from "./stack-edit.ts";
+import { declaredSpecs } from "./stack-edit.ts";
 import { counts, fold, leaf, listed, parseLine, read, type Resources, type StackEvent } from "./stack-events.ts";
 import { StackSummary, summaryOf } from "./stack.ts";
 
@@ -62,25 +62,26 @@ describe("Alchemy's JSON lines", () => {
   });
 });
 
-describe("the stack's platforms", () => {
+describe("the stack's specs", () => {
   const source = `
     export default Stack("x", {}, Effect.gen(function* () {
-      const paper = yield* Minekube.Paper("Paper", { version: "26.3", build: 12 });
-      const velocity = yield* Minekube.Velocity("Velocity", { version: "4.3.1" });
-      yield* Minekube.Paper("Other", { version: Config.string("V") });
+      yield* Minekube.Instance("main", { network, spec: Paper.spec({ memoryMiB: 1024, version: "1.21.8" }) });
+      yield* Minekube.Instance("other", { network, spec: Paper.spec({ memoryMiB: 1024 }) });
+      yield* Minekube.Instance("calc", { network, spec: Minestom.spec({ memoryMiB: 1024, version: Config.string("V") }) });
+      yield* Minekube.Instance("arena", { network, spec: Minestom.spec({ memoryMiB: 512 }) });
     }));
   `;
 
-  test("each platform it declares, with the literals its call writes", () => {
-    expect(declaredPlatforms(source)).toEqual([
-      { platform: "paper", version: Option.some("26.3"), build: Option.some(12) },
-      { platform: "velocity", version: Option.some("4.3.1"), build: Option.none() },
-      { platform: "paper", version: Option.none(), build: Option.none() },
+  test("each Paper.spec and Minestom.spec it declares, with the version its call writes as a literal", () => {
+    expect(declaredSpecs(source)).toEqual([
+      { platform: "paper", version: Option.some("1.21.8"), computed: false },
+      { platform: "paper", version: Option.none(), computed: false },
+      { platform: "minestom", version: Option.none(), computed: true },
+      { platform: "minestom", version: Option.none(), computed: false },
     ]);
-    expect(platformsIn(source)).toEqual(["paper", "velocity"]);
   });
 
   test("none for a source that is no stack", () => {
-    expect(platformsIn("export default 1;")).toEqual([]);
+    expect(declaredSpecs("export default 1;")).toEqual([]);
   });
 });

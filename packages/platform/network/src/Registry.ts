@@ -362,13 +362,12 @@ export const Bundles = Schema.TaggedStruct("Bundles", { bundles: Schema.Array(Bu
 
 /**
  * The instance is the managed instance `name` at `generation` (docs/cloud-games.md): sent after admission and before
- * `Bundles`, so a bundle the network assigns finds it when it starts. `definition` is its kind (`Instance.define`) and
- * `input` the kind's input, encoded; only the instance itself gets them. A joined instance never gets `Self`.
+ * `Bundles`, so a bundle the network assigns finds it when it starts. `input` is what the project's own code made of
+ * its input (`Instance.encode`); only the instance itself gets it. A joined instance never gets `Self`.
  */
 export const Self = Schema.TaggedStruct("Self", {
   name: Schema.String,
   generation: Schema.Int,
-  definition: Schema.optionalKey(Schema.String),
   input: Schema.optionalKey(Schema.Json),
 }).annotate({ identifier: "Self" });
 

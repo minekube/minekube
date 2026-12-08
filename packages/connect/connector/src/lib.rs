@@ -510,8 +510,8 @@ impl Connector {
         Ok(())
     }
 
-    /// Whether this is a managed instance and which, as JSON tagged by `_tag`: `Managed` with `name`, `generation`,
-    /// `definition` and `input`, `NotManaged`, or `Unknown` until the API said. Without an API, never managed.
+    /// Whether this is a managed instance and which, as JSON tagged by `_tag`: `Managed` with `name`, `generation`
+    /// and `input`, `NotManaged`, or `Unknown` until the API said. Without an API, never managed.
     pub fn instance(&self) -> String {
         let managed = match self.api {
             None => control::Management::NotManaged,
@@ -822,13 +822,11 @@ mod tests {
         assert_eq!(managed(&connector), serde_json::json!({ "_tag": "Unknown" }));
 
         say.send(serde_json::json!({ "_tag": "Welcome", "network": "dev" })).unwrap();
-        say.send(
-            serde_json::json!({ "_tag": "Self", "name": "round-7", "generation": 3, "definition": "bedwars", "input": { "map": "castle", "teams": [2, 2] } }),
-        )
-        .unwrap();
+        say.send(serde_json::json!({ "_tag": "Self", "name": "round-7", "generation": 3, "input": { "map": "castle", "teams": [2, 2] } }))
+            .unwrap();
         until("Self", || managed(&connector)["_tag"] == "Managed").await;
         assert_eq!(connector.bundle_network().as_deref(), Some("dev"));
-        let round = serde_json::json!({ "_tag": "Managed", "name": "round-7", "generation": 3, "definition": "bedwars", "input": { "map": "castle", "teams": [2, 2] } });
+        let round = serde_json::json!({ "_tag": "Managed", "name": "round-7", "generation": 3, "input": { "map": "castle", "teams": [2, 2] } });
         assert_eq!(managed(&connector), round);
         // The bundles that follow Self leave it as it is.
         say.send(serde_json::json!({ "_tag": "Bundles", "bundles": [] })).unwrap();

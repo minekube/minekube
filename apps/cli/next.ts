@@ -3,13 +3,12 @@
  * `mk` created. One command each, never a chain, at most four. Gathering the state is cheap and never fails a command:
  * what `mk` cannot find out it leaves out.
  */
-import { Array, Console, Duration, Effect, FileSystem, Option, Path, Record, Schema, String } from "effect";
+import { Array, Console, Duration, Effect, Option, Record, Schema, String } from "effect";
 import { localApi } from "@minekube/alchemy/DevSlot";
 import { accountApi, client, readSessions } from "./account.ts";
 import { Output, spaces, styles, width } from "./output.ts";
 import * as Project from "./project.ts";
-import { missingParts, type Part } from "./parts.ts";
-import { platformsIn } from "./stack-edit.ts";
+import { missingParts, type Part, platformsOf } from "./parts.ts";
 import { isInside, knownProjects, places, tilde } from "./scaffold.ts";
 
 /** A command to run next, and what it does. */
@@ -104,10 +103,8 @@ export const gather = Effect.fn("gather")(function* (api: string) {
   const hub = yield* quick(Effect.flatMap(client(api), (minekube) => minekube.session.hub()));
   const where = yield* places;
   const isHere = yield* Project.isProject(where.cwd);
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const stack = isHere ? yield* fs.readFileString(path.join(where.cwd, Project.stackFile)).pipe(Effect.orElseSucceed(() => "")) : "";
-  const missing = isHere ? missingParts(platformsIn(stack)) : [];
+  const present = isHere ? yield* platformsOf(where.cwd).pipe(Effect.orElseSucceed((): ReadonlyArray<"paper" | "minestom" | "velocity"> => [])) : [];
+  const missing = isHere ? missingParts(present) : [];
   const projects = yield* knownProjects.pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
   const local = yield* localApi.pipe(Effect.orElseSucceed(() => ""));
   const localHub = local === "" ? Option.none() : yield* Effect.flatMap(client(local), (minekube) => minekube.session.hub()).pipe(Effect.timeout("500 millis"), Effect.option);

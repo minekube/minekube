@@ -74,30 +74,17 @@ mod tests {
     #[test]
     fn reads_self_with_any_input() {
         let message: FromRegistry = serde_json::from_value(serde_json::json!({
-            "_tag": "Self", "name": "round-7", "generation": 3, "definition": "bedwars", "input": {"map": "castle", "teams": [2, 2]}
+            "_tag": "Self", "name": "round-7", "generation": 3, "input": {"map": "castle", "teams": [2, 2]}
         }))
         .unwrap();
-        let FromRegistry::Self_ {
-            name,
-            generation,
-            definition,
-            input,
-        } = message
-        else {
+        let FromRegistry::Self_ { name, generation, input } = message else {
             panic!("not Self")
         };
-        assert_eq!((name.as_str(), generation, definition.as_deref()), ("round-7", 3, Some("bedwars")));
+        assert_eq!((name.as_str(), generation), ("round-7", 3));
         assert_eq!(input, Some(serde_json::json!({"map": "castle", "teams": [2, 2]})));
-        // A kind without input, and a fixed instance without a kind.
+        // An instance without input.
         let bare: FromRegistry = serde_json::from_value(serde_json::json!({"_tag": "Self", "name": "lobby", "generation": 1})).unwrap();
-        assert!(matches!(
-            bare,
-            FromRegistry::Self_ {
-                definition: None,
-                input: None,
-                ..
-            }
-        ));
+        assert!(matches!(bare, FromRegistry::Self_ { input: None, .. }));
     }
 
     #[test]

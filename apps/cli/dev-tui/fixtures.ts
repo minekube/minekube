@@ -47,20 +47,17 @@ const planned = (id: string, resourceType: string, action: Action): DevEvent => 
 const applying = (id: string, resourceType: string, status: Status): DevEvent => stackEvent({ type: "apply.resource.status", fqn: id, id, resourceType, status });
 const note = (id: string, message: string): DevEvent => stackEvent({ type: "apply.resource.note", fqn: id, id, message });
 
-/** The first plan creates the stack's four resources, which applying creates one after another. */
+/** The first plan creates the stack's three resources, which applying creates one after another. */
 const firstPlan: ReadonlyArray<DevEvent> = [
   planning,
   planned("game", "Minekube.Paper.Bundle", "create"),
-  planned("Paper", "Minekube.Paper", "create"),
   planned("Server", "Minekube.Instance", "create"),
   planned("Deploy/Dev", "Minekube.DeploymentDev", "create"),
   planReady,
 ];
 const firstApply: ReadonlyArray<DevEvent> = [
   applying("game", "Minekube.Paper.Bundle", "creating"),
-  applying("Paper", "Minekube.Paper", "creating"),
   applying("game", "Minekube.Paper.Bundle", "created"),
-  applying("Paper", "Minekube.Paper", "created"),
   applying("Server", "Minekube.Instance", "creating"),
   applying("Server", "Minekube.Instance", "created"),
   applying("Deploy/Dev", "Minekube.DeploymentDev", "creating"),
@@ -72,7 +69,6 @@ const firstApply: ReadonlyArray<DevEvent> = [
 const save: ReadonlyArray<DevEvent> = [
   planning,
   planned("game", "Minekube.Paper.Bundle", "update"),
-  planned("Paper", "Minekube.Paper", "noop"),
   planned("Server", "Minekube.Instance", "noop"),
   planned("Deploy/Dev", "Minekube.DeploymentDev", "update"),
   planReady,
@@ -91,7 +87,7 @@ export const starting: ReadonlyArray<DevEvent> = [
 ];
 
 /** The first plan is applying: the stack's resources come up one by one. */
-export const applyingFirst: ReadonlyArray<DevEvent> = [...starting, ...firstPlan, ...firstApply.slice(0, 5)];
+export const applyingFirst: ReadonlyArray<DevEvent> = [...starting, ...firstPlan, ...firstApply.slice(0, 3)];
 
 /** Running: planned and applied, a player on, a save swapped in, and a log with every kind of line. */
 export const running: ReadonlyArray<DevEvent> = [

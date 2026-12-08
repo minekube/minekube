@@ -9,7 +9,7 @@ import { Array, Clock, ConfigProvider, Effect, Exit, FileSystem, Layer, Option, 
 import { Digest, SecureRandom, Signature } from "effect/crypto";
 import { FetchHttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { type AssignedSpec, type DevelopmentGrant, granted, holdInstances, InstanceRcon, instancesHolder, instanceMarker, processHost, rconFile, tokenFor } from "./host.ts";
+import { type AssignedSpec, type DevelopmentGrant, granted, holdInstances, InstanceRcon, instancesHolder, instanceMarker, processHost, propertyArguments, rconFile, tokenFor } from "./host.ts";
 import { offlineUuid, productionEnvironment } from "./development.ts";
 
 describe("the token an instance needs to start", () => {
@@ -136,6 +136,18 @@ const services = Layer.mergeAll(BunServices.layer, Digest.layerWebCrypto, FetchH
 
 const run = <A, E>(effect: Effect.Effect<A, E, Scope.Scope | Layer.Success<typeof services>>) =>
   Effect.runPromise(effect.pipe(Effect.scoped, Effect.provide(services)));
+
+describe("the JVM system properties of a spec", () => {
+  const spec: AssignedSpec = { platform: "minestom", version: "2026.12.07a-26.3", resources: { memoryMiB: 1024 } };
+
+  test("are -D<name>=<value> arguments in the order the spec names them, none without", () => {
+    expect(propertyArguments(spec)).toEqual([]);
+    expect(propertyArguments({ ...spec, properties: { "minestom.entity-view-distance": "8", "paper.disable-watchdog": "true" } })).toEqual([
+      "-Dminestom.entity-view-distance=8",
+      "-Dpaper.disable-watchdog=true",
+    ]);
+  });
+});
 
 describe("what a host grants of an instance's development", () => {
   const production = { ...productionEnvironment, MINEKUBE_API: "", MINEKUBE_LOGIN_TOKEN: "" };

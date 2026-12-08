@@ -1,4 +1,4 @@
-import { Change as ChangeSchema, instanceCeiling } from "@minekube/network/Instances";
+import { Change as ChangeSchema, conditionsOf, instanceCeiling } from "@minekube/network/Instances";
 import type { Capabilities, Change, EnsureRequest, FailReason, Grant, Observed, Spec } from "@minekube/network/Instances";
 import type { Instance } from "@minekube/network/Registry";
 import { describe, expect, test } from "bun:test";
@@ -20,7 +20,7 @@ const unhosted = (now: number, granted?: Managed.Hosting): Managed.Conditions =>
 
 const spec: Spec = { platform: "paper", version: "26.3", resources: { memoryMiB: 1024 } };
 const withWorld: Spec = { ...spec, volumes: { "/data": { name: "world", sizeMiB: 5120 } } };
-const kind: Spec = { ...spec, definition: "bedwars", input: { map: "castle", mode: "solo" } };
+const kind: Spec = { ...spec, input: { map: "castle", mode: "solo" } };
 
 const key = (letter: string) => String.repeat(letter, 64);
 
@@ -90,6 +90,17 @@ describe("ensure", () => {
     expect(Managed.ensure(undefined, "main", { spec: { ...spec, class: "standard" } }, conditions(1_000))._tag).toBe("Created");
     // A host that has not said what it serves yet fails it later, as Unsupported from the host.
     expect(Managed.ensure(undefined, "main", { spec: { ...spec, version: "1.21.8" } }, unhosted(1_000, { host, grant }))._tag).toBe("Created");
+  });
+
+  test("an instance asks to run always whatever the grant allows: it keeps the wake it asked for", () => {
+    const hub = Managed.ensure(undefined, "hub", { spec, wake: "always" }, conditions(1_000));
+    expect(hub._tag === "Created" ? hub.slot.wake : undefined).toBe("always");
+    // Without a host the refusal is NoHost, as for any instance.
+    expect(Managed.ensure(undefined, "hub", { spec, wake: "always" }, unhosted(1_000))._tag).toBe("NoHost");
+    // And a created one changes to it: what it gets is the grant's (effectiveWake), not a refusal.
+    const slot = created("main", { spec });
+    const changed = Managed.set(slot, { wake: "always" }, undefined, conditions(2_000));
+    expect(changed._tag === "Set" ? changed.slot.wake : undefined).toBe("always");
   });
 
   test("keeps within the grant: running instances, memory and volumes", () => {
@@ -604,6 +615,15 @@ describe("views", () => {
       host,
       member: member(),
     });
+  });
+
+  test("the API shows what its status says besides the phase, as conditions, and none where there are none", () => {
+    const slot = created("hub", { spec, wake: "always" }, 1_000);
+    const limited = conditionsOf(slot.wake, grant);
+    expect(Array.map(limited, ({ type }) => type)).toEqual(["WakeLimited"]);
+    expect(Managed.view(slot, { phase: "Ready", conditions: limited }, member()).conditions).toEqual(limited);
+    const free = conditionsOf(slot.wake, { ...grant, wake: ["onRoute", "always"] });
+    expect(Managed.view(slot, { phase: "Ready", ...(free.length === 0 ? {} : { conditions: free }) }, member())).not.toHaveProperty("conditions");
   });
 
   test("a host never gets the input, enrolls only while no key is bound, and knows the bound key", () => {

@@ -1,36 +1,30 @@
 /**
- * A Cloud Games host on your own Kubernetes, `acme`: the same software as Minekube's host, an equal host in Cloud
- * Games, with your contract, your numbers and your terms. Where the cut is: the contract (what the host runs and
- * allows) is your package, made with `Host.make` (`host.ts`); `KubernetesHost` deploys the host into a cluster
- * (`@minekube/host-kubernetes`); capacity, limits and grants are yours. The networks on it write `host: AcmeHost`
- * and are typed by it, as networks on Minekube's host write `host: MinekubeHost`.
+ * Your own host in Cloud Games, `acme`: the same software as Minekube's host (`@minekube/host-kubernetes`), an equal
+ * host, with your numbers and your terms. Where the cut is: the Minekube API's `Spec` is what an instance asks for
+ * and the host's `Capabilities` (which platform versions and classes it serves, which it tells the API itself when it
+ * connects) are what it offers, nothing else is negotiated; the limits of a network on it are its grant (`Grant`),
+ * which this stack gives. The networks on it declare `Minekube.Instance` like anyone's, and the plan checks each against
+ * what the host serves and the grant allows, before anything is applied.
  *
- * The host joins the Minekube API the stack uses (MINEKUBE_API: Minekube's, or your own), and grants networks there.
+ * The host runs in your cluster (`packages/hosts/kubernetes`), joins the Minekube API this stack uses (MINEKUBE_API:
+ * Minekube's, or your own) with its Kubernetes service account's token, and learns its grants from there.
  */
-import * as Kubernetes from "@alchemy.run/kubernetes";
-import { KubernetesHost } from "@minekube/host-kubernetes/alchemy";
 import * as Minekube from "@minekube/alchemy";
 import * as Alchemy from "alchemy";
-import { Config, Effect, Layer } from "effect";
-import { AcmeHost } from "./host.ts";
+import { Config, Effect } from "effect";
 
 export default Alchemy.Stack(
   "acme-hosting",
-  { providers: Layer.mergeAll(Kubernetes.providers(), Minekube.providers()), state: Alchemy.localState() },
+  { providers: Minekube.providers(), state: Alchemy.localState() },
   Effect.gen(function* () {
-    const kubeconfig = yield* Config.String("ACME_KUBECONFIG");
-    const host = AcmeHost;
-    const cloudGames = yield* KubernetesHost("CloudGames", {
+    // The host's id at the API: the subject of its tokens, a Kubernetes service account.
+    const host = yield* Config.String("ACME_HOST").pipe(Config.withDefault("system:serviceaccount:acme-games:acme-host"));
+    // A customer's network on it: what the host gives, as the host decides. An instance that runs always needs `always` in `wake`.
+    yield* Minekube.Grant("Customer", {
+      network: "customer",
       host,
-      cluster: Kubernetes.KubeConfig({ path: kubeconfig }),
-      // Every server in gVisor: anyone's code runs here.
-      sandbox: "gvisor",
-      // What every network's servers and volumes add up to at most, and one network's ceiling.
-      capacity: { instances: 20, memoryMiB: 40_960, volumeMiB: 204_800 },
-      limits: { instances: 4, memoryMiB: 8192, cpuMilli: 8000, storageMiB: 20_480 },
+      limits: { maxRunning: 4, maxMemoryMiB: 8192, maxVolumeMiB: 20_480, wake: ["onRoute", "manual"] },
     });
-    // A customer's network on it: what the host gives, as the host decides.
-    yield* Minekube.Host.Grant("Customer", { network: "customer", host: host.name, limits: { maxRunning: 4, maxMemoryMiB: 8192, maxVolumeMiB: 20_480 } });
-    return { host: host.name, namespace: cloudGames.namespace };
+    return { host };
   }),
 );
