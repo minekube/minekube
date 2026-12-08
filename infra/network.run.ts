@@ -2,7 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Kubernetes from "@alchemy.run/kubernetes";
 import * as Minekube from "@minekube/alchemy";
 import * as Alchemy from "alchemy";
-import { ConfigProvider, Effect, Layer, Schema } from "effect";
+import { ConfigProvider, Effect, Layer, Redacted, Schema } from "effect";
 import * as Cluster from "./src/Cluster.ts";
 import Api, { BundleBucket } from "@minekube/api/Api";
 import * as CloudGames from "./src/CloudGames.ts";
@@ -115,8 +115,18 @@ const prodLoginThrottleNamespace = "4779";
 export default Alchemy.Stack(
   "minekube-network",
   {
-    // Minekube's own resources against the stage's API, as any stack's: the operator's (admin) token of the stage.
-    providers: Layer.mergeAll(Cloudflare.providers(), Kubernetes.providers(), Minekube.providers()),
+    // Minekube's own resources against the stage's API, as any stack's, with a token of the stage's `mk-admin` minted
+    // from the cluster (10 minutes), kept for 5: an operator's, an admin by `MkAdmin` once that exists.
+    providers: Layer.mergeAll(
+      Cloudflare.providers(),
+      Kubernetes.providers(),
+      Layer.unwrap(Effect.gen(function* () {
+        const stage = yield* Alchemy.Stage;
+        const api = `https://${apiHostOf(stage)}`;
+        const token = yield* Effect.cachedWithTTL(Cluster.token(namespaceOf(stage), "mk-admin", api).pipe(Effect.map(Redacted.make), Effect.orDie), "5 minutes");
+        return Minekube.providers({ api, token });
+      })),
+    ),
     state: Cloudflare.state(),
     // What the Worker reads, and none of it secret: the stage decides it.
     secrets: ({ stage }) => [

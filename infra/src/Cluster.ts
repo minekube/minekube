@@ -192,7 +192,7 @@ export const bandwidthManaged = Effect.map(
 
 /** A token of the service account `account` in `namespace` for `audience`, valid for ten minutes. */
 export const token = Effect.fn("Cluster.token")(function* (namespace: string, account: string, audience: string) {
-  const output = yield* kubectl("create", "token", account, "-n", namespace, "--audience", audience, "--duration", "10m");
+  const output = yield* kubectlWith("", "create", "token", account, "-n", namespace, "--audience", audience, "--duration", "10m");
   return String.trim(output);
   // oxlint-disable-next-line effecttsgo/strict-effect-provide -- a deploy-time kubectl call on its own: its entry point, with the Bun services kubectl runs on.
 }, Effect.provide(BunServices.layer));

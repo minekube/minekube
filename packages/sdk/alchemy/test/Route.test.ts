@@ -31,7 +31,7 @@ const stack = Effect.gen(function* () {
   const api = yield* asMk(throwawayApi(path.join(home, "api.log")));
   const admin = yield* asMk(managerClient(api));
   // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the provider is built once for the test.
-  const provider = yield* asMk(Provider.findProvider(Route).pipe(Effect.provide(RouteProvider.pipe(Layer.provide(apiLayer(api))))));
+  const provider = yield* asMk(Provider.findProvider(Route).pipe(Effect.provide(RouteProvider.pipe(Layer.provide(apiLayer({ api }))))));
   const input = { id: "Route", fqn: "Route", instanceId: "test", bindings: [], session: noopSession };
   const reconcile = (news: RouteProps, output?: RouteAttributes) =>
     asMk(provider.reconcile({ ...input, news, olds: undefined, output }));
