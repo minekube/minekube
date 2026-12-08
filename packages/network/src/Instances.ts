@@ -409,7 +409,7 @@ export class InstancesApi extends HttpApiGroup.make("instances")
     params: named,
     payload: EnsureRequest,
     success: Managed,
-    error: [Conflict, OverQuota, NoHost, Unsupported, Forbidden],
+    error: [Conflict, OverQuota, NoHost, Unsupported, NotFound, Forbidden],
   }))
   /**
    * Long-poll: with `after`, answers once what the instance shows changed past it (a managed one's `resourceVersion`
@@ -430,7 +430,7 @@ export class InstancesApi extends HttpApiGroup.make("instances")
     params: { network: NetworkName },
     query: { ...selector, ...poll },
     success: InstanceList,
-    error: Forbidden,
+    error: [NotFound, Forbidden],
   }))
   .add(HttpApiEndpoint.patch("set", "/v1/networks/:network/instances/:ref", {
     params: at,

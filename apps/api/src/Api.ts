@@ -2833,14 +2833,26 @@ export default class Api extends Cloudflare.Worker<Api>()(
         .handle("announce", ({ payload }) => directory().announceRelay(payload)));
 
     /**
+     * Lets the account `player` at `network` only if it owns it, as read once (`claim`); else says why, in words
+     * that say what to do: there is no such network yet (404, and how to create it), it is another account's (not
+     * named), or it has no owner, so only admins manage it (from before accounts, or marked by an admin).
+     */
+    const ownedBy = Effect.fn(function* (network: string, player: string) {
+      const claim = yield* networks.getByName(network).claim();
+      if (claim._tag === "Owned" && claim.owner.id === player) return;
+      if (claim._tag === "Free") return yield* NotFound.make({ reason: `No network ${network}. Create it with mk network create ${network}` });
+      if (claim._tag === "Owned") return yield* Forbidden.make({ reason: `${network} belongs to another account` });
+      return yield* Forbidden.make({ reason: `${network} has no owner: only admins of this API manage it` });
+    });
+
+    /**
      * Lets the request's manager at `network`: an admin anywhere, an account at the networks it owns. Networks from
      * before accounts have no owner, so only admins manage them.
      */
     const manage = Effect.fn(function* (network: string) {
       const manager = yield* Manager;
       if (manager._tag === "Admin") return manager;
-      const owner = yield* networks.getByName(network).owner();
-      if (owner?.id !== manager.player.id) return yield* Forbidden.make({ reason: `${manager.player.name} does not own ${network}` });
+      yield* ownedBy(network, manager.player.id);
       return manager;
     });
 
@@ -3010,10 +3022,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const allowed = Effect.fn(function* (network: string) {
       const caller = yield* Caller;
       if (caller._tag === "Member" && caller.network !== network) return yield* Forbidden.make({ reason: `This instance is in ${caller.network}, not ${network}` });
-      if (caller._tag === "Owner") {
-        const owner = yield* networks.getByName(network).owner();
-        if (owner?.id !== caller.player.id) return yield* Forbidden.make({ reason: `${caller.player.name} does not own ${network}` });
-      }
+      if (caller._tag === "Owner") yield* ownedBy(network, caller.player.id);
       return caller;
     });
 

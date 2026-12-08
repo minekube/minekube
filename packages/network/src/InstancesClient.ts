@@ -111,7 +111,8 @@ export class Instances extends Context.Service<Instances, {
   readonly delete: (ref: string, options?: { readonly ifGeneration?: number }) => Effect.Effect<void, Conflict | NotFound | ApiError>;
   /**
    * `watch(name)`: the managed instance as it is, then again on every change, by long-poll (one request in flight
-   * while it waits; in a bundle, a server's watches have 8 long-polls at once between them, and more wait for a place); ends with `NotFound` once it is gone. `watch({ selector })`: the list as it is, then again on
+   * while it waits; in a bundle, a server's watches have 8 long-polls at once between them, and more wait for a place); ends with `NotFound` once it is gone, and at once for a network that
+   * does not exist, when an account's token asks (its reason says which). `watch({ selector })`: the list as it is, then again on
    * every change of what it shows, an instance gone included, after the list's `resourceVersion`. Either fails with
    * `Rejoined` once the server is in another network than the one it began watching.
    */

@@ -106,7 +106,10 @@ export class Manager extends Context.Service<Manager, { readonly _tag: "Admin" }
   "@minekube/network/MinekubeApi/Manager",
 ) {}
 
-/** `mk` as an admin or as a network's owner: 401 without either, 403 for a network the account does not own. */
+/**
+ * `mk` as an admin or as a network's owner: 401 without either. For a network the account does not own, 404 when
+ * it does not exist (create it with `mk network create`), else 403: another account's, or one only admins manage.
+ */
 export class AdminToken extends HttpApiMiddleware.Service<AdminToken, { provides: Manager }>()("AdminToken", {
   security: { bearer: HttpApiSecurity.bearer },
   error: UnauthorizedText,

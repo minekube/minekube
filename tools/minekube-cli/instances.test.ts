@@ -1031,6 +1031,45 @@ describe("a login server", () => {
     })), 120_000);
 });
 
+/** What an account hears for a network it does not own, at the endpoints of networks and of their instances. */
+describe("an account", () => {
+  test("hears whether a network it does not own does not exist, is another account's, or only admins manage it", () =>
+    run(Effect.gen(function* () {
+      const { api, admin, login, account, alpha, beta } = yield* setup;
+      const alex = yield* account("00000000-0000-4000-8000-0000000a1e70", "Alex");
+      const steve = yield* account("00000000-0000-4000-8000-0000000a1e71", "Steve");
+      yield* steve.account.create({ payload: { network: beta } });
+      // An admin's invite marks a network taken before any server of it joins.
+      const reserved = `${alpha}-admins`;
+      yield* admin.admin.invite({ payload: { network: reserved, lifetime: 3600 } });
+      const missing = `${alpha}-missing`;
+      const refusals = (network: string) =>
+        Effect.all([Effect.flip(alex.admin.revisions({ query: { network } })), Effect.flip(alex.instances.list({ params: { network }, query: {} }))], { concurrency: 1 }).pipe(
+          Effect.map(Array.map((error) => [error._tag, reasonOf(error)])),
+        );
+      const [notThere, others, admins] = yield* Effect.all([refusals(missing), refusals(beta), refusals(reserved)], { concurrency: 1 });
+      expect(notThere).toEqual(Array.replicate(["NotFound", `No network ${missing}. Create it with mk network create ${missing}`], 2));
+      expect(others).toEqual(Array.replicate(["Forbidden", `${beta} belongs to another account`], 2));
+      expect(admins).toEqual(Array.replicate(["Forbidden", `${reserved} has no owner: only admins of this API manage it`], 2));
+      // As JSON with its tag, as the instance endpoints answer every refusal: list and ensure declare it.
+      const { code } = yield* login.login.login({ payload: { id: "00000000-0000-4000-8000-0000000a1e70", name: "Alex" } });
+      const anyone = yield* HttpApiClient.make(MinekubeApi, { baseUrl: api });
+      const session = yield* anyone.session.start({ payload: { code, device: "test" } });
+      const http = yield* HttpClient.HttpClient;
+      const listed = yield* http.execute(HttpClientRequest.get(`${api}/v1/networks/${missing}/instances`).pipe(HttpClientRequest.bearerToken(session.access)));
+      const ensured = yield* http.execute(HttpClientRequest.put(`${api}/v1/networks/${missing}/instances/main`).pipe(
+        HttpClientRequest.bearerToken(session.access),
+        HttpClientRequest.bodyJsonUnsafe({ spec }),
+      ));
+      const bodies = yield* Effect.all([listed.json, ensured.json], { concurrency: 1 });
+      const notFound = { _tag: "NotFound", reason: `No network ${missing}. Create it with mk network create ${missing}` };
+      expect([listed.status, ensured.status, ...bodies]).toEqual([404, 404, notFound, notFound]);
+      // A network that does not exist stays free: the refusal took nothing, and the account may create it.
+      const created = yield* alex.account.create({ payload: { network: missing } });
+      expect(created.network).toBe(missing);
+    })), 120_000);
+});
+
 /** The host an API grants each account's first network on its own (`MINEKUBE_DEFAULT_HOST`), as Minekube's grants Cloud Games. */
 describe("the default host", () => {
   const free = { maxRunning: 1, maxMemoryMiB: 1536, maxVolumeMiB: 2048, sleepAfterSeconds: 600 };
