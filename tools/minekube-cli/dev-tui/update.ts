@@ -8,6 +8,7 @@ import { devServerSource } from "../dev-events.ts";
 import { apply, empty, joinOf, readyServers, runningClients } from "../dev-state.ts";
 import type { Editor } from "../editor.ts";
 import type { Act, Message, Model, Plan, Props, Versions } from "./model.ts";
+import { type Choice, deployDocs, type Setup, setupOptions } from "../deploy-setup.ts";
 import { commandsMatching, geometry, logRows, passes, rowsOf, tabsOf } from "./panes.ts";
 
 /** What a message asks for besides the next Model. */
@@ -150,7 +151,7 @@ const normal = (model: Model, key: Key): Next => {
     case "q":
       return stop(model);
     case "d":
-      return stay({ ...model, dialog: { _tag: "Planning" } }, { _tag: "Plan" });
+      return stay({ ...model, dialog: { _tag: "Planning" } }, { _tag: "Plan", target: null });
     case "v":
       return stay({ ...model, dialog: { _tag: "Listing" } }, { _tag: "List" });
     case "/": {
@@ -206,9 +207,42 @@ const inDialog = (model: Model, key: Key): Next => {
     case "Deploy":
       if (key.name === "return" || key.name === "linefeed") {
         if (releasing(model)) return stay(notify({ model: close, text: "A deploy or rollback still runs; its lines are under deploy", bad: false }));
-        return stay({ ...close, running: [...model.running, "d"] }, { _tag: "Deploy" });
+        return stay({ ...close, running: [...model.running, "d"] }, { _tag: "Deploy", target: dialog.plan.target });
       }
       return stay(model);
+    case "Setup": {
+      const options = setupOptions(dialog.setup);
+      if (key.name === "up" || key.name === "down") {
+        return stay({ ...model, dialog: { ...dialog, index: (dialog.index + (key.name === "up" ? -1 : 1) + options.length) % Math.max(1, options.length) } });
+      }
+      if (Option.getOrElse(key.char, () => "") === "o") return stay(model, { _tag: "Open", url: deployDocs });
+      if (key.name === "return" || key.name === "linefeed") {
+        const picked = options[dialog.index];
+        if (picked === undefined) return stay(model);
+        if (releasing(model)) return stay(notify({ model: close, text: "A deploy or rollback still runs; its lines are under deploy", bad: false }));
+        return stay({ ...model, dialog: { _tag: "Planning" } }, {
+          _tag: "SetUp",
+          api: dialog.setup.api,
+          target: dialog.setup.target,
+          network: picked.network,
+          create: picked.create,
+          write: dialog.setup.why === "noTarget",
+        });
+      }
+      return stay(model);
+    }
+    case "Targets": {
+      const count = dialog.targets.length;
+      if (key.name === "up" || key.name === "down") {
+        return stay({ ...model, dialog: { ...dialog, index: (dialog.index + (key.name === "up" ? -1 : 1) + count) % Math.max(1, count) } });
+      }
+      if (key.name === "return" || key.name === "linefeed") {
+        const picked = dialog.targets[dialog.index];
+        if (picked === undefined) return stay(close);
+        return stay({ ...model, dialog: { _tag: "Planning" } }, { _tag: "Plan", target: picked.name });
+      }
+      return stay(model);
+    }
     case "Versions": {
       const count = dialog.versions.versions.length;
       if (key.name === "up" || key.name === "down") {
@@ -363,6 +397,24 @@ export const listed = ({ model, versions }: { readonly model: Model; readonly ve
 
 export const listFailed = ({ model, reason }: { readonly model: Model; readonly reason: string }): Model =>
   notify({ model: model.dialog?._tag === "Listing" ? { ...model, dialog: null } : model, text: `No versions: ${reason}`, bad: true });
+
+/** `d` cannot deploy yet: the panel says why and offers the fix. */
+export const needsSetup = ({ model, setup }: { readonly model: Model; readonly setup: Setup }): Model =>
+  model.dialog?._tag === "Planning" ? { ...model, dialog: { _tag: "Setup", setup, index: 0 } } : model;
+
+/** `d` has several targets: the panel asks which. */
+export const needsChoice = ({ model, targets }: { readonly model: Model; readonly targets: ReadonlyArray<Choice> }): Model =>
+  model.dialog?._tag === "Planning" ? { ...model, dialog: { _tag: "Targets", targets, index: 0 } } : model;
+
+/**
+ * The fix is done: the deploy goes at once, as confirmed in the panel, unless it would take bundles off servers, which
+ * the deploy dialog then says before Enter.
+ */
+export const setUpDone = ({ model, plan }: { readonly model: Model; readonly plan: Plan }): Next => {
+  if (model.dialog?._tag !== "Planning") return stay(model);
+  if (plan.leaving.length > 0 || releasing(model)) return stay({ ...model, dialog: { _tag: "Deploy", plan } });
+  return stay({ ...model, dialog: null, running: [...model.running, "d"] }, { _tag: "Deploy", target: plan.target });
+};
 
 /** What `d` would deploy, read: the dialog asks before it does. */
 export const planned = ({ model, plan }: { readonly model: Model; readonly plan: Plan }): Model => (model.dialog?._tag === "Planning" ? { ...model, dialog: { _tag: "Deploy", plan } } : model);

@@ -15,6 +15,8 @@ import type { InstanceRecord } from "@minekube/network/Instances";
 import { deleteTarget } from "./instances.ts";
 import { managerClient, membersOf, throwawayApi } from "./minekube-api.ts";
 import { DeployProgress } from "./deploy-progress.ts";
+import { deployPlan } from "./deploy.ts";
+import { NeedsChoice, NeedsSetup, networkNameOf, writeTarget } from "./deploy-setup.ts";
 
 const cli = `${import.meta.dir}/cli.ts`;
 
@@ -87,12 +89,22 @@ const mkAtTerminalIn = (project: string, env: Record<string, string>) => (questi
  */
 interface Context {
   readonly mk: Mk;
+  /** `effect` as `mk` in the project runs it: the same home and API. */
+  readonly asMk: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, Exclude<R, Layer.Success<ReturnType<typeof mkServices>>>>;
   readonly mkAtTerminal: ReturnType<typeof mkAtTerminalIn>;
   readonly apiUrl: string;
   readonly project: string;
   readonly network: string;
   readonly api: Effect.Success<ReturnType<typeof managerClient>>;
 }
+
+/** What `mk` gets from its process: an HTTP client, keys, and its environment `env`. */
+const mkServices = (env: Record<string, string>) =>
+  Layer.mergeAll(
+    FetchHttpClient.layer,
+    Signature.layerWebCrypto.pipe(Layer.provideMerge(SecureRandom.layerWebCrypto)),
+    ConfigProvider.layer(ConfigProvider.fromEnvRecord(env)),
+  );
 
 const run = <E>(effect: (context: Context) => Effect.Effect<void, E, BunServices.BunServices>, configOf: (network: string) => string = config) =>
   Effect.runPromise(Effect.gen(function* () {
@@ -116,7 +128,9 @@ const run = <E>(effect: (context: Context) => Effect.Effect<void, E, BunServices
       ]),
     );
     const env = { MINEKUBE_HOME: home, MINEKUBE_API: api };
-    yield* effect({ mk: mkIn(project, env), mkAtTerminal: mkAtTerminalIn(project, env), apiUrl: api, project, network, api: client });
+    // oxlint-disable-next-line effecttsgo/strict-effect-provide -- each test is an entry point.
+    const asMk = <A, E, R>(inMk: Effect.Effect<A, E, R>) => Effect.provide(inMk, mkServices(env));
+    yield* effect({ asMk, mk: mkIn(project, env), mkAtTerminal: mkAtTerminalIn(project, env), apiUrl: api, project, network, api: client });
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer)));
 
 class InstanceFailed extends Schema.TaggedError<InstanceFailed, { readonly brand: unique symbol }>()("InstanceFailed", { reason: Schema.String }) {}
@@ -163,6 +177,27 @@ const group = (output: string, pattern: RegExp) =>
 const versionIn = (output: string, word: string) => group(output, new RegExp(`${word} version ([0-9a-f]{12})`));
 
 describe("mk deploy and versions", () => {
+  test("d says what a deploy needs first: which of several targets, or a target at all", () =>
+    run(({ asMk, project }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const several = yield* Effect.flip(asMk(deployPlan(project)));
+        expect(Schema.is(NeedsChoice)(several)).toBe(true);
+        if (Schema.is(NeedsChoice)(several)) expect(Array.map(several.targets, ({ name }) => name)).toEqual(["prod", "canary", "launch"]);
+        expect((yield* asMk(deployPlan(project, Option.some("canary")))).where).toContain("channel=canary");
+
+        const config = path.join(project, "vite.config.ts");
+        const source = yield* fs.readFileString(config);
+        yield* fs.writeFileString(config, String.replace(/ {6}targets: \{[^]*?\n {6}\},\n/u, "")(source));
+        const none = yield* Effect.flip(asMk(deployPlan(project)));
+        if (!Schema.is(NeedsSetup)(none)) return expect(none).toBeInstanceOf(NeedsSetup);
+        // At the local API mk is the admin: it deploys to a network it names, so it offers to write one.
+        expect(none.setup).toMatchObject({ why: "noTarget", target: "prod", owned: [], create: networkNameOf(path.basename(project)) });
+        yield* writeTarget(project, { name: "prod", network: none.setup.create ?? "", selector: "*" });
+        expect((yield* asMk(deployPlan(project))).target).toBe("prod");
+      })), 120_000);
+
   test("uploads what the build left in dist/, deploys versions to targets, rolls back and undeploys", () =>
     run(({ mk, project, network }) =>
       Effect.gen(function* () {

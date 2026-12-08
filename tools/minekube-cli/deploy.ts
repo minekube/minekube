@@ -19,7 +19,9 @@ import {
   UnknownTarget,
 } from "@minekube/vite/Config";
 import { read, summary } from "@minekube/vite/Manifest";
-import { Array, Clock, Console, type Duration, Effect, Option, Path, Record, Schedule, Schema, String } from "effect";
+import { Array, Clock, Console, type Duration, Effect, FileSystem, Option, Path, Record, Schedule, Schema, String } from "effect";
+import { accountApi } from "./account.ts";
+import { firstTarget, NeedsChoice, NeedsSetup, networkNameOf } from "./deploy-setup.ts";
 import { took } from "./steps.ts";
 import { commandApi, describedApi } from "./apis.ts";
 import { afterDeploy, networkDomain, printNext } from "./next.ts";
@@ -540,12 +542,64 @@ export const rolloutOf = Effect.fn("rolloutOf")(function* (given: {
 });
 
 /**
- * What `d` would deploy, said before it does: the target, where it goes, the API, the commit it records, the bundles
- * it uploads, and each bundle the target's servers run now that the deploy takes off them.
+ * Why `target` of the project in `root` cannot be deployed to, as `NeedsSetup` says it: `noTarget` where it names
+ * none, else its network missing at `api` or another account's; with the networks the account owns, and one to create
+ * named after the project where it may create one.
  */
-export const deployPlan = Effect.fn("deployPlan")(function* (root: string) {
+const setupFor = Effect.fn("setupFor")(function* (given: {
+  readonly root: string;
+  readonly api: string;
+  readonly why: "noTarget" | "noNetwork" | "notYours";
+  readonly target: string;
+  readonly network: Option.Option<string>;
+  readonly reason: Option.Option<string>;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const source = yield* fs.readFileString(path.join(path.resolve(given.root), "vite.config.ts"));
+  const local = ["localhost", "127.0.0.1"].includes(new URL(given.api).hostname);
+  const account = yield* Effect.option(accountApi(given.api));
+  // The local API's admin is mk itself: it needs no account to deploy to a network there.
+  if (Option.isNone(account) && !local) {
+    return yield* NeedsSetup.make({ setup: { why: "loggedOut", api: given.api, target: given.target, network: Option.getOrNull(given.network), owned: [], create: null, reason: null, source } });
+  }
+  const owned = Option.isNone(account) ? [] : yield* Effect.orElseSucceed(refused(account.value.account.networks()), () => []);
+  const wanted = given.why === "noTarget" ? networkNameOf(path.basename(path.resolve(given.root))) : Option.getOrElse(given.network, () => "");
+  const create = given.why === "notYours" || Array.contains(owned, wanted) ? null : wanted;
+  return yield* NeedsSetup.make({
+    setup: { why: given.why, api: given.api, target: given.target, network: Option.getOrNull(given.network), owned, create, reason: Option.getOrNull(given.reason), source },
+  });
+});
+
+/**
+ * Creates the network `network` at `api` as the logged-in account (`mk network create`), with what the API says of
+ * its hosting. Not at the local API without a login: its admin, mk, deploys to a network without creating it.
+ */
+export const createNetwork = Effect.fn("createNetwork")(function* (api: string, network: string) {
+  const account = yield* Effect.option(accountApi(api));
+  if (["localhost", "127.0.0.1"].includes(new URL(api).hostname) && Option.isNone(account)) return { created: false, hosting: Option.none<string>() };
+  const client = Option.isSome(account) ? account.value : yield* accountApi(api);
+  const created = yield* refused(client.account.create({ payload: { network } }));
+  return { created: true, hosting: Option.map(Option.fromUndefinedOr(created.hosting), ({ reason }) => reason) };
+});
+
+/**
+ * What `d` would deploy, said before it does: the target, where it goes, the API, the commit it records, the bundles
+ * it uploads, and each bundle the target's servers run now that the deploy takes off them. Where it cannot go yet it
+ * fails with what would fix it: `NeedsSetup` (no target, the network missing or another's, no login), or
+ * `NeedsChoice` among several targets when `name` names none.
+ */
+export const deployPlan = Effect.fn("deployPlan")(function* (root: string, name: Option.Option<string> = Option.none()) {
   const { config, api } = yield* projectAt(root, Option.none());
-  const named = yield* Effect.flatMap(findTarget(config.targets, Option.none()), supported);
+  const targets = Record.toEntries(config.targets ?? {});
+  if (targets.length === 0) {
+    return yield* setupFor({ root, api, why: "noTarget", target: firstTarget.name, network: Option.none(), reason: Option.none() });
+  }
+  if (Option.isNone(name) && targets.length > 1) {
+    // Each by its servers only (`chosen`): the panel shows its name beside them.
+    return yield* NeedsChoice.make({ targets: Array.map(targets, ([target, { network, selector }]) => ({ name: target, where: where({ name: target, network, selector, chosen: true }) })) });
+  }
+  const named = yield* Effect.flatMap(findTarget(config.targets, name), supported);
   const target = yield* aimed(named, Option.none());
   const chosen = yield* chosenBundles(config, [], Option.some(named));
   const names = Option.match(chosen, {
@@ -556,7 +610,17 @@ export const deployPlan = Effect.fn("deployPlan")(function* (root: string) {
   // What leaves, by the bundles' names and platforms: the build that would say more has not run yet.
   const bundles = Array.flatMap(names, (name) => Option.toArray(Option.map(Option.fromUndefinedOr(config.bundles[name]), ({ platform }) => ({ name, platform }))));
   const selector = yield* assignedSelector(target.selector);
-  const deployments = yield* deploymentsIn(api, target.network).pipe(Effect.orElseSucceed(() => []));
+  const deployments = yield* deploymentsIn(api, target.network).pipe(
+    Effect.catchTags({
+      // The API answers 404 for a network that does not exist, and 403 for another account's.
+      ApiRefused: (refusal) =>
+        refusal.status === 404 || refusal.status === 403
+          ? setupFor({ root, api, why: refusal.status === 404 ? "noNetwork" : "notYours", target: named.name, network: Option.some(target.network), reason: Option.some(refusal.reason) })
+          : Effect.succeed([]),
+      NotLoggedIn: () => setupFor({ root, api, why: "noNetwork", target: named.name, network: Option.some(target.network), reason: Option.none() }),
+    }),
+    Effect.orElseSucceed(() => []),
+  );
   const current = Array.findFirst(deployments, ({ assignment }) => assignment.selector === selector);
   const leaving = Option.flatMap(current, (value) => leavingOf({ selector, target, deployments, current: value, bundles }));
   return {

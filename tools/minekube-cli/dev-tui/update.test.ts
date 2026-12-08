@@ -5,8 +5,9 @@
 import { describe, expect, test } from "bun:test";
 import { Array, Option, String } from "effect";
 import type { Message, Model } from "./model.ts";
-import { buildFailed, fold, noon, plan, running, start, starting, versions } from "./fixtures.ts";
-import { ended, event, listed, listFailed, type Next, planned, press } from "./update.ts";
+import { buildFailed, fold, noon, noTarget, plan, running, start, starting, versions } from "./fixtures.ts";
+import { ended, event, listed, listFailed, needsChoice, needsSetup, type Next, planned, press, setUpDone } from "./update.ts";
+import { deployDocs } from "../deploy-setup.ts";
 import { logRows, geometry, tabAt, tabRow } from "./panes.ts";
 import { plain, wrap } from "./text.ts";
 
@@ -74,18 +75,55 @@ describe("the keys", () => {
   test("d asks before it deploys, every time, naming where it goes", () => {
     const model = fold({ model: start(size), events: running });
     const asking = keys(model, key("d"));
-    expect(asking.out).toEqual([{ _tag: "Plan" }]);
+    expect(asking.out).toEqual([{ _tag: "Plan", target: null }]);
     expect(asking.model.dialog).toEqual({ _tag: "Planning" });
     const shown = planned({ model: asking.model, plan });
     expect(shown.dialog).toEqual({ _tag: "Deploy", plan });
     expect(keys(shown, key("escape")).model.dialog).toBeNull();
     expect(keys(shown, key("escape")).out).toEqual([]);
     const confirmed = keys(shown, key("return"));
-    expect(confirmed.out).toEqual([{ _tag: "Deploy" }]);
+    expect(confirmed.out).toEqual([{ _tag: "Deploy", target: "prod" }]);
     // Asked again the next time.
     expect(keys({ ...confirmed.model, running: [] }, key("d")).model.dialog).toEqual({ _tag: "Planning" });
     // One deploy or rollback at a time.
     expect(keys(keys(confirmed.model, key("d")).model, key("return")).out).toEqual([]);
+  });
+
+  test("d without a target offers the account's networks or a new one, writes the target and deploys", () => {
+    const asking = keys(fold({ model: start(size), events: running }), key("d"));
+    const panel = needsSetup({ model: asking.model, setup: noTarget });
+    expect(panel.dialog).toEqual({ _tag: "Setup", setup: noTarget, index: 0 });
+    expect(keys(panel, key("o")).out).toEqual([{ _tag: "Open", url: deployDocs }]);
+    expect(keys(panel, key("o")).model.dialog).toEqual(panel.dialog);
+    // The network the project is named after, created now.
+    const chosen = keys(panel, key("down"), key("return"));
+    expect(chosen.out).toEqual([{ _tag: "SetUp", api: "https://api.minekube.com", target: "prod", network: "my-game", create: true, write: true }]);
+    expect(chosen.model.dialog).toEqual({ _tag: "Planning" });
+    // Confirmed in the panel: it deploys at once.
+    const done = setUpDone({ model: chosen.model, plan });
+    expect(done.out).toEqual([{ _tag: "Deploy", target: "prod" }]);
+    expect(done.model.dialog).toBeNull();
+    // Unless it would take bundles off servers, which the deploy dialog says first.
+    expect(setUpDone({ model: chosen.model, plan: { ...plan, leaving: ["lobby (velocity)"] } }).model.dialog?._tag).toBe("Deploy");
+    expect(keys(panel, key("up"), key("return")).out[0]).toMatchObject({ network: "my-game", create: true });
+    expect(keys(panel, key("escape")).model.dialog).toBeNull();
+  });
+
+  test("a refusal with no fix to choose offers only the docs", () => {
+    const asking = keys(fold({ model: start(size), events: running }), key("d"));
+    const panel = needsSetup({ model: asking.model, setup: { ...noTarget, why: "notYours", network: "play", owned: [], create: null, reason: "play belongs to another account" } });
+    expect(keys(panel, key("return")).out).toEqual([]);
+    expect(keys(panel, key("o")).out).toEqual([{ _tag: "Open", url: deployDocs }]);
+  });
+
+  test("d with several targets asks which", () => {
+    const asking = keys(fold({ model: start(size), events: running }), key("d"));
+    const targets = [{ name: "staging", where: "every server in play-staging" }, { name: "prod", where: "every server in play" }];
+    const choosing = needsChoice({ model: asking.model, targets });
+    expect(choosing.dialog).toEqual({ _tag: "Targets", targets, index: 0 });
+    const picked = keys(choosing, key("down"), key("return"));
+    expect(picked.out).toEqual([{ _tag: "Plan", target: "prod" }]);
+    expect(picked.model.dialog).toEqual({ _tag: "Planning" });
   });
 
   test("v lists the target's versions, the one it runs chosen; Enter rolls back to another", () => {
@@ -126,7 +164,7 @@ describe("the keys", () => {
     const palette = keys(fold({ model: start(size), events: running }), key("?"), ...typing("deploy"));
     expect(palette.model.dialog).toEqual({ _tag: "Palette", query: "deploy", index: 0 });
     const ran = keys(palette.model, key("return"));
-    expect(ran.out).toEqual([{ _tag: "Plan" }]);
+    expect(ran.out).toEqual([{ _tag: "Plan", target: null }]);
   });
 
   test("e opens the terminal editor $VISUAL names in place of the view, else the editor found", () => {

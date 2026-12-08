@@ -13,9 +13,11 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { presentation } from "./audience.ts";
 import { type Action, type Stopping, stoppingLine } from "./dev-session.ts";
 import { type ClientShown, clientLine, describe, devServerSource, type DevEvent, type DevServer, type Filter, filters, type InstanceStatus, type Log, type ServerStatus, type Session, stderrLevel } from "./dev-events.ts";
-import { deployPlan, followRollout, rollbackProject, rolloutOf, versionsPlan } from "./deploy.ts";
+import { createNetwork, deployPlan, followRollout, rollbackProject, rolloutOf, versionsPlan } from "./deploy.ts";
+import { firstTarget, NeedsChoice, NeedsSetup, writeTarget } from "./deploy-setup.ts";
 import { DeployProgress } from "./deploy-progress.ts";
 import * as DevTui from "./dev-tui/load.ts";
+import type { Fix, Refusal } from "./dev-tui/run.ts";
 import * as Editor from "./editor.ts";
 import { rcon } from "./rcon.ts";
 import { lineOf, printEach } from "./lines.ts";
@@ -672,18 +674,19 @@ const session = (options: DevOptions, control: Control) =>
 /** Where the Games docs for local development are. */
 const docsUrl = "https://minekube.com/games/local-development/";
 
+/** Opens `page` in the browser: that it did, or where to open it. */
+const opened = (page: string) =>
+  Effect.gen(function* () {
+    // Handed over, as the editor is: xdg-open may become the browser, which no stop of mk dev may reach.
+    const command: readonly [string, ...Array<string>] = process.platform === "darwin" ? ["open", page] : process.platform === "win32" ? ["cmd", "/c", "start", "", page] : ["xdg-open", page];
+    const code = yield* launch({ command, peek: "5 seconds" });
+    return Option.match(code, { onNone: () => `Opening ${page}`, onSome: (exit) => (exit === 0 ? `Opened ${page}` : `Open ${page} in a browser`) });
+  }).pipe(Effect.orElseSucceed(() => `Open ${page} in a browser`));
+
 /** Opens the page at `url` in the browser, as a line of `label`: that it did, or where to open it. */
 const browse = <E extends { readonly message: string }, R>(url: Effect.Effect<string, E, R>, label: string) =>
-  Stream.unwrap(Effect.map(url, (page) =>
-    Stream.fromEffect(Effect.gen(function* () {
-      // Handed over, as the editor is: xdg-open may become the browser, which no stop of mk dev may reach.
-      const command: readonly [string, ...Array<string>] = process.platform === "darwin" ? ["open", page] : process.platform === "win32" ? ["cmd", "/c", "start", "", page] : ["xdg-open", page];
-      const code = yield* launch({ command, peek: "5 seconds" });
-      return Option.match(code, { onNone: () => `Opening ${page}`, onSome: (exit) => (exit === 0 ? `Opened ${page}` : `Open ${page} in a browser`) });
-    })).pipe(
-      Stream.catch(() => Stream.make(`Open ${page} in a browser`)),
-      Stream.map((text) => log(label, "info", text)),
-    ))).pipe(Stream.catch((error) => Stream.make(log(label, "error", error.message))));
+  Stream.unwrap(Effect.map(url, (page) => Stream.fromEffect(Effect.map(opened(page), (text) => log(label, "info", text)))))
+    .pipe(Stream.catch((error) => Stream.make(log(label, "error", error.message))));
 
 /** What marks the daemon `c` starts, in the command line ps shows: mk's script and `daemon`. */
 const daemonMarker = () => `${Option.getOrElse(Option.fromUndefinedOr(process.argv[1]), () => "mk")} daemon`;
@@ -741,15 +744,38 @@ const releaseSteps = <E extends { readonly message: string }, R>(run: (progress:
     );
   });
 
+/** Why `d` cannot deploy, for the view: the fix the setup panel offers, else in words. */
+const refusalOf = (error: { readonly message: string }): Refusal =>
+  Schema.is(NeedsSetup)(error) || Schema.is(NeedsChoice)(error) ? error : whyOf(error);
+
 /**
- * `d` once its dialog showed what goes and what leaves: `mk deploy --json --yes` in `root`, a process of its own
+ * The fix the setup panel offered: the network created as the logged-in account where `create`, the target written
+ * to `vite.config.ts` where `write`, each said as a deploy line; then what `d` deploys to the target.
+ */
+const setUp = (root: string, fix: Fix) =>
+  Effect.gen(function* () {
+    if (fix.create) {
+      const { created, hosting } = yield* createNetwork(fix.api, fix.network);
+      if (created) yield* Console.error(`Created your network ${fix.network} at ${fix.api}`);
+      // The API's words, as mk network create prints them: free hosting, or why there is none.
+      if (Option.isSome(hosting)) yield* Console.error(hosting.value);
+    }
+    if (fix.write) {
+      yield* writeTarget(root, { name: fix.target, network: fix.network, selector: firstTarget.selector });
+      yield* Console.error(`Wrote target ${fix.target} to vite.config.ts: every server of ${fix.network}`);
+    }
+    return yield* deployPlan(root, Option.some(fix.target));
+  });
+
+/**
+ * `d` once its dialog showed what goes and what leaves: `mk deploy <target> --json --yes` in `root`, a process of its own
  * so its build never shares mk dev's Vite and environment, its steps read as `DeployProgress` and its other lines as
  * `deploy` lines; then the rollout of the version, followed here.
  */
-const deployed = (root: string) =>
+const deployed = (root: string, target: string) =>
   Stream.unwrap(Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const [command, ...rest] = mk(["deploy", "--json", "--yes"]);
+    const [command, ...rest] = mk(["deploy", target, "--json", "--yes"]);
     // In mk dev's process group: a terminal that closes, or a forced stop, ends it with mk dev.
     const handle = yield* spawner.spawn(ChildProcess.make(command, rest, { cwd: root, stdin: "ignore", detached: false, env: { NO_COLOR: "1" }, extendEnv: true }));
     const version = yield* Ref.make(Option.none<string>());
@@ -1173,8 +1199,10 @@ const devSession = (options: Omit<DevOptions, "paper" | "named"> & Showing, proj
       actions,
       stopping,
       send,
-      plan: deployPlan(root).pipe(Effect.provideService(Console.Console, deployConsole), Effect.mapError(whyOf)),
-      deploy: timesSwaps(deployed(root), control.seen),
+      plan: (target: string | null) => deployPlan(root, Option.fromNullOr(target)).pipe(Effect.provideService(Console.Console, deployConsole), Effect.mapError(refusalOf)),
+      setUp: (fix: Fix) => setUp(root, fix).pipe(Effect.provideService(Console.Console, deployConsole), Effect.mapError(refusalOf)),
+      deploy: (target: string) => timesSwaps(deployed(root, target), control.seen),
+      open: opened,
       versions: versionsPlan(root).pipe(Effect.provideService(Console.Console, deployConsole), Effect.mapError(whyOf)),
       rollback: (version) => timesSwaps(rolledBack(root, version), control.seen),
       editor: { found, open, remember: Editor.remember, terminal: yield* Editor.inTerminal },

@@ -85,7 +85,6 @@ const earlier: Readonly<Record<string, string>> = {
   '/games/examples/lobby-network': '/games/examples/lobby',
   '/games/devtools': '/games/testing/devtools',
   '/games/labels': '/guide/networks/labels',
-  '/games/deploy': '/games/versions-and-deployments/',
   '/games/versions-and-deployments/publish': '/games/versions-and-deployments/deploy',
   '/games/cli': '/games/reference/cli',
   '/games/platforms': '/games/platform/supported-platforms',

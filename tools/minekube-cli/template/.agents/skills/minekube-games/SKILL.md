@@ -50,6 +50,6 @@ Your game is TypeScript and Effect UI that runs inside a Paper server. The Minek
 - [references/dev-loop.md](references/dev-loop.md): the commands, the server log, and what each runtime message means.
 - [references/proxy-bundles.md](references/proxy-bundles.md): proxy bundles: the dev network (`mk server --network`) and its ports, how a save swaps the bundle, `Velocity.command`, `Velocity.event` and its `result`, threads.
 - [references/minestom.md](references/minestom.md): games on Minestom: the project, worlds as the game's own Instances, the SDK, threads, collections and constants, running it.
-- [references/deploy.md](references/deploy.md): `vite.config.ts`, `mk build`, and deploying to a network: `mk deploy`, versions, deployments, rollback, against the local Minekube API first.
+- [references/deploy.md](references/deploy.md): `vite.config.ts`, `mk build`, a first deploy (a network and a target), and deploying to a network: `mk deploy`, versions, deployments, rollback, against the local Minekube API first.
 - [references/instances.md](references/instances.md): servers on demand: `Instance.define`, `Instances` (ensure, ready, watch, stop), fixed instances in `vite.config.ts`, sleeping when empty (`sleepWhenEmpty`), refusals, `mk instances` and `mk hosts`.
 - [references/production.md](references/production.md): running the game for players: a network at `<network>.g.minekube.net`, where its servers run (Minekube Cloud, your machine, your own servers), and `mk deploy`.

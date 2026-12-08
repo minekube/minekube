@@ -425,7 +425,7 @@ export const target = Effect.fn("target")(function* (targets: Config["targets"],
   const [only, ...others] = Record.toEntries(all);
   if (only === undefined) {
     return yield* UnknownTarget.make({
-      reason: `vite.config.ts names no target to deploy to: add one to minekube(), such as targets: { prod: { network: "my-network", selector: "*" } }`,
+      reason: `vite.config.ts names no target to deploy to: add one to minekube(), such as targets: { prod: { network: "my-network", selector: "*" } }. See https://minekube.com/games/deploy`,
     });
   }
   if (others.length > 0) return yield* UnknownTarget.make({ reason: `vite.config.ts has the targets ${list}: name one` });

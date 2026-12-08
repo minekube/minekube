@@ -27,11 +27,13 @@ import {
   strip,
   tabAt,
   tabRow,
+  setupRows,
+  targetRows,
   tooSmall,
   versionRows,
 } from "./panes.ts";
 import { type Row, spaces, type Tone } from "./text.ts";
-import { ended, event, initial, listed, listFailed, type Out, paste, planFailed, planned, press, resized, scrolled } from "./update.ts";
+import { ended, event, initial, listed, listFailed, needsChoice, needsSetup, type Out, paste, planFailed, planned, press, resized, scrolled, setUpDone } from "./update.ts";
 
 /** The session's events as the view's messages, its end, and the clock's ticks: what `run.ts` feeds the view. */
 export class DevFeed extends Context.Service<DevFeed, Stream.Stream<Message>>()("@minekube/cli/dev-tui/screen/DevFeed") {}
@@ -110,6 +112,12 @@ export const DevScreen = OpenTui.component({ name: "DevScreen", props: Props, mo
     Told: ($, { text, bad }) => $.evolve({ notice: { text, bad, until: $.model.now + 5000 } }),
     Planned: ($, { plan }) => $.set(planned({ model: $.model, plan })),
     PlanFailed: ($, { reason }) => $.set(planFailed({ model: $.model, reason })),
+    NeedsSetup: ($, { setup }) => $.set(needsSetup({ model: $.model, setup })),
+    NeedsChoice: ($, { targets }) => $.set(needsChoice({ model: $.model, targets })),
+    SetUpDone: ($, { plan }) => {
+      const next = setUpDone({ model: $.model, plan });
+      return $.set(next.model).run(...commands(next.out));
+    },
     Listed: ($, { versions }) => $.set(listed({ model: $.model, versions })),
     ListFailed: ($, { reason }) => $.set(listFailed({ model: $.model, reason })),
   },
@@ -199,6 +207,10 @@ export const DevScreen = OpenTui.component({ name: "DevScreen", props: Props, mo
         ? editorRows({ model, columns: inner, most })
         : dialog._tag === "Listing" || dialog._tag === "Versions"
         ? versionRows({ model, columns: inner, most })
+        : dialog._tag === "Setup"
+        ? setupRows({ model, columns: inner, room: model.rows - 4 })
+        : dialog._tag === "Targets"
+        ? targetRows({ model, columns: inner, most })
         : deployRows({ model, columns: inner });
       const height = Math.min(model.rows - 2, content.length + 2);
       const title = dialog._tag === "Palette" ? "Commands" : dialog._tag === "Editors" ? "Editor" : dialog._tag === "Listing" || dialog._tag === "Versions" ? "Versions" : "Deploy";

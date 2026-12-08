@@ -7,6 +7,7 @@ import { UiSchema } from "effect/ui";
 import { DevEvent } from "../dev-events.ts";
 import { DevState } from "../dev-state.ts";
 import { Editor } from "../editor.ts";
+import { Choice, Setup } from "../deploy-setup.ts";
 
 /** What `d` deploys, said before it does (`deployPlan`). */
 export const Plan = Schema.Struct({
@@ -33,6 +34,10 @@ export const Dialog = Schema.Union([
   Schema.TaggedStruct("Palette", { query: Schema.String, index: Schema.Int }),
   Schema.TaggedStruct("Planning", {}),
   Schema.TaggedStruct("Deploy", { plan: Plan }),
+  /** What a deploy needs first (no target, no network), with the fix to choose: `index` among its networks. */
+  Schema.TaggedStruct("Setup", { setup: Setup, index: Schema.Int }),
+  /** Which of several targets `d` deploys to. */
+  Schema.TaggedStruct("Targets", { targets: Schema.Array(Choice), index: Schema.Int }),
   Schema.TaggedStruct("Listing", {}),
   Schema.TaggedStruct("Versions", { versions: Versions, index: Schema.Int }),
   Schema.TaggedStruct("Editors", { index: Schema.Int, change: Schema.Boolean }),
@@ -116,6 +121,12 @@ export const Message = UiSchema.TaggedEnum({
   Told: { text: Schema.String, bad: Schema.Boolean },
   Planned: { plan: Plan },
   PlanFailed: { reason: Schema.String },
+  /** `d` cannot deploy until what `setup` says is done. */
+  NeedsSetup: { setup: Setup },
+  /** `d` has several targets to deploy to. */
+  NeedsChoice: { targets: Schema.Array(Choice) },
+  /** The fix is done (the target written, the network created): what the deploy now does. */
+  SetUpDone: { plan: Plan },
   Listed: { versions: Versions },
   ListFailed: { reason: Schema.String },
 });
@@ -128,8 +139,15 @@ export type Message = typeof Message.Type;
 export const Act = Schema.Union([
   /** The action of `key`, as the lines start it (`c`, `r`, `t`, `o`). */
   Schema.TaggedStruct("Run", { key: Schema.String }),
-  /** The deploy the dialog showed, then its rollout. */
-  Schema.TaggedStruct("Deploy", {}),
+  /** The deploy the dialog showed to `target`, then its rollout. */
+  Schema.TaggedStruct("Deploy", { target: Schema.String }),
+  /**
+   * The fix of a setup: `network` created where `create`, `target` written to `vite.config.ts` with it where `write`;
+   * then the plan of the deploy, as `SetUpDone`.
+   */
+  Schema.TaggedStruct("SetUp", { api: Schema.String, target: Schema.String, network: Schema.String, create: Schema.Boolean, write: Schema.Boolean }),
+  /** A page in the browser. */
+  Schema.TaggedStruct("Open", { url: Schema.String }),
   /** The target back to `version`, then its rollout. */
   Schema.TaggedStruct("Rollback", { version: Schema.String }),
   /** A command for a server's console. */
@@ -138,7 +156,8 @@ export const Act = Schema.Union([
   Schema.TaggedStruct("Edit", { editor: Editor, remember: Schema.Boolean }),
   /** A file in the terminal editor `$VISUAL` or `$EDITOR` names, the view giving it the terminal until it exits. */
   Schema.TaggedStruct("EditHere", { command: Schema.Array(Schema.String), file: Schema.String }),
-  Schema.TaggedStruct("Plan", {}),
+  /** What `d` would deploy to `target`, or to the only target there is. */
+  Schema.TaggedStruct("Plan", { target: Schema.NullOr(Schema.String) }),
   /** The target's versions, for `v`. */
   Schema.TaggedStruct("List", {}),
   Schema.TaggedStruct("Stop", {}),

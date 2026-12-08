@@ -110,7 +110,7 @@ On a narrower terminal the parts of Status go into one row above Next; on a smal
 | --- | --- |
 | `c` | Starts a client that joins, as `mk client` does. Its log is under the `client` tab. Once you close it, `c` starts another |
 | `r` | Installs the bundles again, and restarts the fixed instances |
-| `d` | Deploys, as `mk deploy` does. It asks first, naming the target, the API, the commit and the bundles, and each bundle the deploy takes off the target's servers. Next then follows it: built, deployed, each server as it swaps the version in, and where players join |
+| `d` | Deploys, as `mk deploy` does. It asks first, naming the target, the API, the commit and the bundles, and each bundle the deploy takes off the target's servers. Next then follows it: built, deployed, each server as it swaps the version in, and where players join. With several targets it asks which; without one, or without the target's network, it offers the fix (see [Deploy your game](/games/deploy#deploy)) |
 | `v` | Lists the target's versions, newest first, the one it runs marked. Enter rolls back to the one you choose, as `mk rollback` does, and Next follows that rollout |
 | `/` | Opens the server console |
 | `←` `→`, Tab | Show the log of another source; a click on a tab does too |

@@ -5,6 +5,7 @@
 import { Array } from "effect";
 import type { DevEvent } from "../dev-events.ts";
 import type { Model, Plan, Props, Versions } from "./model.ts";
+import type { Setup } from "../deploy-setup.ts";
 import { event, initial } from "./update.ts";
 
 /** 12:00:00 on a day, UTC. */
@@ -90,6 +91,43 @@ export const plan: Plan = {
 export const leavingPlan: Plan = {
   ...plan,
   leaving: ["A bundle of version 0b1c2d3e4f5a, which runs there now, is not in this one:", "lobby (velocity), on every server prod picks"],
+};
+
+/** The `vite.config.ts` of a project from `mk init` with a game, its target still a comment. */
+export const initConfig = Array.join([
+  'import { minekube } from "@minekube/vite";',
+  'import { defineConfig } from "vite";',
+  "",
+  "export default defineConfig({",
+  "  plugins: [",
+  "    minekube({",
+  "      // What the project builds: each bundle's platform and the module whose default export it is.",
+  "      bundles: {",
+  '        game: { platform: "paper", entry: "src/game.ts" },',
+  "      },",
+  '      paper: { version: "26.3" },',
+  '      api: "https://api.minekube.com",',
+  "      // Where `mk deploy` rolls the bundles out: a network (mk network create) and the servers a selector picks",
+  '      // there, "*" for every one.',
+  "      // targets: {",
+  '      //   prod: { network: "my-game", selector: "*" },',
+  "      // },",
+  "    }),",
+  "  ],",
+  "});",
+  "",
+], "\n");
+
+/** `d` in a project without a target, at an API where the account owns `play`. */
+export const noTarget: Setup = {
+  why: "noTarget",
+  api: "https://api.minekube.com",
+  target: "prod",
+  network: null,
+  owned: ["play"],
+  create: "my-game",
+  reason: null,
+  source: initConfig,
 };
 
 /** The versions of `prod`, the middle one running. */

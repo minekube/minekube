@@ -10,7 +10,11 @@ import { copyTypes } from "@minekube/vite/Install";
 import { distribution, installation, renameSettled, sdkPackages } from "./installation.ts";
 import { allParts, bundleName, installDependencies, PackageJson, type Part, partPackages, partPlatform, partVersion, writePart } from "./parts.ts";
 import { generateAll } from "./types.ts";
-import { known, resolveApi } from "./apis.ts";
+import { commandApi, known, resolveApi } from "./apis.ts";
+import { accountApi, loggedIn } from "./account.ts";
+import { createNetwork } from "./deploy.ts";
+import { deployDocs, firstTarget, networkNameOf } from "./deploy-setup.ts";
+import { refused } from "./minekube-api.ts";
 import { Output, styles } from "./output.ts";
 import { develop } from "./dev.ts";
 import { askForProject, folderAt, places, rememberProject } from "./scaffold.ts";
@@ -258,6 +262,40 @@ const destinationOf = Effect.fn("destinationOf")(function* (directory: Option.Op
   return chosen;
 });
 
+/**
+ * At a terminal, for an account logged in at the project's API: offers the network named after the project, created
+ * now or the account's own already, for the target `prod`. None where the person says no, or it cannot be created,
+ * saying why: the target is then a comment to fill in.
+ */
+const offerNetwork = Effect.fn("offerNetwork")(function* (destination: string, projectApi: Option.Option<string>) {
+  const path = yield* Path.Path;
+  const output = yield* Output;
+  const api = yield* commandApi(Option.none(), { project: projectApi, fallback: "build" });
+  if (!output.interactive || !(yield* loggedIn(api))) return Option.none<string>();
+  const network = networkNameOf(path.basename(destination));
+  const owned = yield* Effect.flatMap(accountApi(api), (client) => refused(client.account.networks())).pipe(Effect.orElseSucceed(() => []));
+  const yours = Array.contains(owned, network);
+  const dim = styles(output.color).dim;
+  const deploy = yield* Prompt.Confirm({
+    message: `${yours ? `Deploy it to your network ${network}` : `Create the network ${network} to deploy it to`}? ${dim(`the target ${firstTarget.name} in vite.config.ts`)}`,
+    initial: true,
+  });
+  if (!deploy) {
+    yield* Console.log(dim(`Later: name a network in targets of vite.config.ts, as ${deployDocs} shows`));
+    return Option.none<string>();
+  }
+  if (yours) return Option.some(network);
+  const created = yield* Effect.result(createNetwork(api, network));
+  if (created._tag === "Failure") {
+    yield* Console.error(`Not created: ${created.failure.message}. Name a network in targets of vite.config.ts later, as ${deployDocs} shows`);
+    return Option.none<string>();
+  }
+  yield* Console.log(`Created your network ${network}.`);
+  // The API's words, as mk network create prints them: free hosting, or why there is none.
+  if (Option.isSome(created.success.hosting)) yield* Console.log(created.success.hosting.value);
+  return Option.some(network);
+});
+
 export const initCommand = Command.make("init", {
   directory: Argument.String("directory").pipe(
     Argument.optional,
@@ -267,7 +305,7 @@ export const initCommand = Command.make("init", {
   proxy: Flag.Boolean("proxy").pipe(Flag.withDefault(false), Flag.withDescription("A proxy bundle for Velocity, in proxy/: a lobby with /lobby and kick fallback.")),
   paper: Flag.String("paper").pipe(Flag.optional, Flag.withMetavar("version"), Flag.withDescription("The Paper version the game is built for, such as 1.21.8. Defaults to the newest with a stable build that a host runs, since the game's fixed instance runs it.")),
   velocity: Flag.String("velocity").pipe(Flag.optional, Flag.withMetavar("version"), Flag.withDescription("The Velocity version the proxy bundle is built for, such as 4.3.1. Defaults to the newest with a stable build.")),
-  network: Flag.String("network").pipe(Flag.optional, Flag.withMetavar("name"), Flag.withDescription("The network mk deploy deploys to, as the target prod. Without it, vite.config.ts has the target as a comment.")),
+  network: Flag.String("network").pipe(Flag.optional, Flag.withMetavar("name"), Flag.withDescription("The network mk deploy deploys to, as the target prod. Without it, mk offers at a terminal, where you are logged in, to create one named after the project; else vite.config.ts has the target as a comment.")),
   api: Flag.String("api").pipe(Flag.optional, Flag.withMetavar("api"), Flag.withDescription(
     "The Minekube API the project deploys to: local, a name this build knows such as staging, or a URL. vite.config.ts names it only when it is not the API this build was made for.",
   )),
@@ -275,7 +313,9 @@ export const initCommand = Command.make("init", {
   Effect.gen(function* () {
     const parts: ReadonlyArray<Part> = [...(game || !proxy ? ["game" as const] : []), ...(proxy ? ["proxy" as const] : [])];
     const projectApi = yield* Option.match(api, { onNone: () => Effect.succeed(Option.none<string>()), onSome: apiToWrite });
-    const destination = yield* createProject({ destination: yield* destinationOf(directory), parts, paper, velocity, api: projectApi, network });
+    const folder = yield* destinationOf(directory);
+    const target = Option.isSome(network) ? network : yield* offerNetwork(folder, projectApi);
+    const destination = yield* createProject({ destination: folder, parts, paper, velocity, api: projectApi, network: target });
     const where = yield* places;
     const next = afterInit({ directory: destination, cwd: where.cwd, home: where.home });
     const output = yield* Output;

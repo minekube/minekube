@@ -7,6 +7,7 @@ import { load, revision } from "../dev-events.ts";
 import { keys as allKeys, type Key } from "../dev-session.ts";
 import { type Entry, isLatest, joinOf, next, players, runningClients, shown, type Shown, type Step } from "../dev-state.ts";
 import type { Model } from "./model.ts";
+import { type DiffLine, diffLines, firstTarget, setupOptions, withTarget } from "../deploy-setup.ts";
 import { cut, fit, fitBar, pad, plain, type Row, type Span, spaces, tone, width, wrap, wrapSpans } from "./text.ts";
 
 const dim = tone("dim");
@@ -548,6 +549,114 @@ export const deployRows = ({ model, columns }: Pane): ReadonlyArray<Row> => {
     ...Array.map(wrap("It leaves this machine: the network's players get it as their servers swap it in.", columns), (line) => fit([dim(line)], columns)),
     fit([], columns),
     fit([{ text: "Enter", tone: "key", bold: true }, dim(plan.leaving.length === 0 ? " deploys · " : " deploys, and takes them off · "), { text: "Esc", tone: "key", bold: true }, dim(" cancels")], columns),
+  ];
+};
+
+/** Lines of text wrapped to `columns`, each a row in `tone`. */
+const paragraph = (text: string, columns: number, look: Omit<Span, "text"> = {}): ReadonlyArray<Row> =>
+  Array.map(wrap(text, columns), (line) => fit([{ text: line, ...look }], columns));
+
+/** A key and what it does, for a dialog's last row. */
+const keyHint = (pairs: ReadonlyArray<readonly [key: string, does: string]>, columns: number): Row =>
+  fit(Array.flatMap(pairs, ([key, does], at) => [...(at === 0 ? [] : [dim(" · ")]), { text: key, tone: "key" as const, bold: true }, dim(` ${does}`)]), columns);
+
+const diffLooks: { readonly [M in DiffLine["mark"]]: Omit<Span, "text"> } = {
+  " ": { tone: "dim" },
+  "-": { tone: "bad" },
+  "+": { tone: "good" },
+  "…": { tone: "dim" },
+};
+
+/**
+ * Why `d` cannot deploy yet, and the fix: what a target is, the networks to deploy to (the account's, or one to
+ * create), and the change to `vite.config.ts` as a diff, before Enter writes it and deploys.
+ */
+export const setupRows = ({ model, columns, room }: Pane & { readonly room: number }): ReadonlyArray<Row> => {
+  const dialog = model.dialog;
+  if (dialog === null || dialog._tag !== "Setup") return [];
+  const { setup } = dialog;
+  const options = setupOptions(setup);
+  const at = urlOf(setup.api);
+  const [title, about] = setup.why === "noTarget"
+    ? [
+      "vite.config.ts has no target, so d has nowhere to deploy yet.",
+      `A target is a named destination: a network and which of its servers get the bundles, like Wrangler's environments. ${setup.target} is just a name: add staging next to it later, or one target per group of servers with bundles of their own.`,
+    ]
+    : setup.why === "noNetwork"
+    ? [`Target ${setup.target} deploys to ${setup.network ?? "a network"}, which does not exist at ${at}.`, "A network is where your servers run and players join. Create it, and it is yours."]
+    : setup.why === "notYours"
+    ? [setup.reason ?? `${setup.network ?? "The target's network"} is not yours.`, `Name one of your networks in target ${setup.target}, or ask the network's owner to invite you.`]
+    : [`mk is not logged in at ${at}, so it cannot list or create your networks.`, "Run mk login in another terminal, then press d again."];
+  const index = Math.min(dialog.index, Math.max(0, options.length - 1));
+  const picked = options[index];
+  const written = picked === undefined || setup.why !== "noTarget"
+    ? Option.none<Option.Option<string>>()
+    : Option.some(withTarget({ source: setup.source, target: { name: setup.target, network: picked.network, selector: firstTarget.selector } }));
+  const keys: ReadonlyArray<readonly [string, string]> = [
+    ...(picked === undefined ? [] : [["Enter", setup.why === "noTarget" ? "writes it and deploys" : "creates it and deploys"] as const]),
+    ...(options.length > 1 ? [["↑↓", "choose"] as const] : []),
+    ["o", "deploy docs"],
+    ["Esc", picked === undefined ? "closes" : "cancels"],
+  ];
+  /** The panel, with or without what a target is and the diff's kept lines; the networks scrolled to fit in `shown`. */
+  const panel = ({ describe, context, shown }: { readonly describe: boolean; readonly context: number; readonly shown: number }): ReadonlyArray<Row> => {
+    const first = Math.max(0, Math.min(index - shown + 1, options.length - shown));
+    const choices: ReadonlyArray<Row> = options.length === 0 ? [] : [
+      fit([], columns),
+      fit([dim(setup.why === "noTarget" ? "Deploy to" : "Fix")], columns),
+      ...Array.map(options.slice(first, first + shown), (option, at) =>
+        listRow({ text: ` ${option.create ? `Create network ${option.network}` : option.network}`, after: option.create ? "new " : "yours ", chosen: first + at === index, columns })
+      ),
+    ];
+    const diff: ReadonlyArray<Row> = Option.match(written, {
+      onNone: () => [],
+      onSome: Option.match({
+        onNone: () => [fit([], columns), ...paragraph(`mk finds no place for the target in vite.config.ts: add targets: { ${setup.target}: { network: "${picked?.network ?? ""}", selector: "*" } } to minekube().`, columns, { tone: "warn" })],
+        onSome: (after) => {
+          // With no kept lines, no mark of the lines left out either: where they are needs no saying.
+          const lines = Array.filter(diffLines({ before: setup.source, after, context }), ({ mark }) => context > 0 || mark !== "…");
+          // Shown without the indent every line of it shares, so more of each fits.
+          const indent = Math.min(...Array.map(Array.filter(lines, ({ mark, text }) => mark !== "…" && String.trim(text) !== ""), ({ text }) => text.length - String.trimStart(text).length));
+          return [
+            fit([], columns),
+            fit([dim("vite.config.ts")], columns),
+            ...Array.map(lines, (line) => fit([{ text: line.mark === "…" ? "  …" : `${line.mark} ${String.slice(line.text, indent)}`, ...diffLooks[line.mark] }], columns)),
+          ];
+        },
+      }),
+    });
+    return [...paragraph(title, columns, { bold: true }), ...(describe ? paragraph(about, columns) : []), ...choices, ...diff, fit([], columns), keyHint(keys, columns)];
+  };
+  // The most that fits: all of it, then the diff's changed lines only, then without what a target is, then fewer networks.
+  const tries = [
+    { describe: true, context: 2 },
+    { describe: true, context: 0 },
+    { describe: false, context: 0 },
+  ];
+  const fitting = Array.findFirst(tries, (one) => panel({ ...one, shown: options.length }).length <= room);
+  return Option.match(fitting, {
+    onSome: (one) => panel({ ...one, shown: options.length }),
+    onNone: () => {
+      const over = panel({ describe: false, context: 0, shown: options.length }).length - room;
+      return panel({ describe: false, context: 0, shown: Math.max(1, options.length - over) });
+    },
+  });
+};
+
+/** The targets of `vite.config.ts`, to pick the one `d` deploys to. */
+export const targetRows = ({ model, columns, most }: Pane & { readonly most: number }): ReadonlyArray<Row> => {
+  const dialog = model.dialog;
+  if (dialog === null || dialog._tag !== "Targets") return [];
+  const shown = Math.max(1, most - 4);
+  const first = Math.max(0, Math.min(dialog.index - shown + 1, dialog.targets.length - shown));
+  return [
+    fit([{ text: "Deploy to which target?", bold: true }], columns),
+    fit([], columns),
+    ...Array.map(dialog.targets.slice(first, first + shown), (target, index) =>
+      listRow({ text: ` ${target.name}`, after: `${target.where} `, chosen: first + index === dialog.index, columns })
+    ),
+    fit([], columns),
+    keyHint([["Enter", "shows the deploy"], ["↑↓", "choose"], ["Esc", "cancels"]], columns),
   ];
 };
 

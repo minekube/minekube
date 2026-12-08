@@ -8,7 +8,8 @@ import { Array, Effect, Layer, Stream, String } from "effect";
 import { OpenTuiTest } from "@effect/ui-opentui/testing";
 import type { DevEvent } from "../dev-events.ts";
 import { Acts } from "./act.ts";
-import { buildFailed, deploying, leavingPlan, noon, plan, props, running, starting, versions } from "./fixtures.ts";
+import { buildFailed, deploying, leavingPlan, noon, noTarget, plan, props, running, starting, versions } from "./fixtures.ts";
+import type { Setup } from "../deploy-setup.ts";
 import { Message, type Model, type Plan, type Props } from "./model.ts";
 import { DevFeed, DevScreen } from "./screen.ts";
 
@@ -21,11 +22,13 @@ const sizes = [
 ] as const;
 
 /** The view, fed `events`, after `steps`; its frame. */
-const frame = ({ events, size, steps = () => Effect.void, planned = plan }: {
+const frame = ({ events, size, steps = () => Effect.void, planned = plan, setup }: {
   readonly events: ReadonlyArray<DevEvent>;
   readonly size: { readonly columns: number; readonly rows: number };
   readonly steps?: (app: App) => Effect.Effect<void>;
   readonly planned?: Plan;
+  /** What `d` needs first, in place of `planned`. */
+  readonly setup?: Setup;
 }) =>
   Effect.gen(function* () {
     const app = yield* OpenTuiTest.mount(DevScreen, props(size), { width: size.columns, height: size.rows });
@@ -39,7 +42,11 @@ const frame = ({ events, size, steps = () => Effect.void, planned = plan }: {
     Effect.provide([
       Layer.succeed(DevFeed, Stream.fromIterable(Array.map(events, (event, index) => Message.Event({ event, at: noon + index * 1000 })))),
       Acts.toLayer(({ act }) =>
-        act._tag === "Plan" ? Stream.make(Message.Planned({ plan: planned })) : act._tag === "List" ? Stream.make(Message.Listed({ versions })) : Stream.empty
+        act._tag === "Plan"
+          ? Stream.make(setup === undefined ? Message.Planned({ plan: planned }) : Message.NeedsSetup({ setup }))
+          : act._tag === "List"
+          ? Stream.make(Message.Listed({ versions }))
+          : Stream.empty
       ),
     ]),
   );
@@ -109,6 +116,16 @@ describe("deploys and versions", () => {
       const text = yield* frame({ events: running, size, steps: press("d"), planned: leavingPlan });
       expect(fits(text, size.columns)).toBe(true);
       expect(text).toContain("Enter deploys, and takes them off");
+      expect(text).toMatchSnapshot();
+    })));
+
+  test.each(sizes)("d without a target, at $columns columns", (size) =>
+    Effect.runPromise(Effect.gen(function* () {
+      const text = yield* frame({ events: running, size, steps: press("d"), setup: noTarget });
+      expect(fits(text, size.columns)).toBe(true);
+      expect(text).toContain("A target is a named destination");
+      expect(text).toContain('prod: { network: "play", selector: "*" },');
+      expect(text).toContain("deploy docs");
       expect(text).toMatchSnapshot();
     })));
 

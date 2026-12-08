@@ -35,6 +35,16 @@ export default defineConfig({
 
 `targets.<name>.hostnames`, `targets.<name>.domains`, `dev.name` and `network.routes` are accepted but not built: a command that would use one stops with `not yet supported`. Remove them rather than work around it.
 
+## A first deploy
+
+A target is a named destination: a network and which of its servers get the bundles, like Wrangler's environments. `prod` is only a name. A project can have several (`staging` and `prod` on different networks, or one per server group with its own `bundles`); there is no other way to say where a deploy goes.
+
+1. `mk login`, then `mk network create <name>` (`mk network list` shows the user's networks). At a terminal, `mk init` offers to create one named after the project and writes the target `prod` for it; otherwise its `vite.config.ts` has the target as a comment.
+2. Add the target to `minekube()`: `targets: { prod: { network: "<name>", selector: "*" } }`.
+3. `mk deploy`, or `d` in the user's `mk dev`. In `mk dev`, `d` without a target opens a panel with the user's networks or a new one and the diff to `vite.config.ts`, and writes the target only when the user confirms there. With several targets, `mk deploy` needs the name and `d` asks which.
+
+A refused deploy says what to fix: no target, `No network <name>. Create it with mk network create <name>`, `<name> belongs to another account` (choose a network of the user's), not logged in, or `Free hosting is full right now`. The guide for people is https://minekube.com/games/deploy: point the user there when they ask how deploying works.
+
 ## Commands
 
 | Command | Does |

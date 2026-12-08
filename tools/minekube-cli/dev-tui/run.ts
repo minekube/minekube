@@ -16,6 +16,7 @@ import { exitNow, givesBackOnExit } from "../processes.ts";
 import { Acts } from "./act.ts";
 import { reasonOf, TuiUnavailable } from "./load.ts";
 import { type Act, Message, type Plan, type Versions } from "./model.ts";
+import { NeedsChoice, NeedsSetup } from "../deploy-setup.ts";
 import { DevFeed, DevScreen } from "./screen.ts";
 
 /** What the view drives: the keys' actions, the console, deploys and rollbacks, the editor, and how the session stops. */
@@ -24,10 +25,17 @@ export interface Controls<R> {
   readonly stopping: Stopping<R>;
   /** Sends a command to a server's console, with its answer or why not. */
   readonly send: (target: string, command: string) => Effect.Effect<string, string, R>;
-  /** What `d` would deploy, or why it cannot. */
-  readonly plan: Effect.Effect<Plan, string, R>;
-  /** The deploy `plan` showed, then its rollout, as `DeployProgress` and the lines it printed. */
-  readonly deploy: Stream.Stream<DevEvent, never, R>;
+  /** What `d` would deploy to `target`, or to the only one there is; or why it cannot. */
+  readonly plan: (target: string | null) => Effect.Effect<Plan, Refusal, R>;
+  /**
+   * The fix the setup panel offered: `network` created at `api` where `create`, `target` written to vite.config.ts
+   * with it where `write`; then what `d` deploys there.
+   */
+  readonly setUp: (fix: Fix) => Effect.Effect<Plan, Refusal, R>;
+  /** The deploy `plan` showed to `target`, then its rollout, as `DeployProgress` and the lines it printed. */
+  readonly deploy: (target: string) => Stream.Stream<DevEvent, never, R>;
+  /** Opens `url` in the browser: that it did, or where to open it. */
+  readonly open: (url: string) => Effect.Effect<string, never, R>;
   /** The target's versions, for `v`, or why there are none. */
   readonly versions: Effect.Effect<Versions, string, R>;
   /** The target back to a version, then its rollout. */
@@ -44,6 +52,20 @@ export interface Controls<R> {
   /** The game's entry file, relative to the project. */
   readonly entry: Option.Option<string>;
 }
+
+/** Why `d` cannot deploy: in words, or with the fix the setup panel offers. */
+export type Refusal = string | NeedsSetup | NeedsChoice;
+
+/** The fix the setup panel offered, as its `SetUp` act asks it. */
+export type Fix = Omit<Extract<Act, { readonly _tag: "SetUp" }>, "_tag">;
+
+/** What `plan` read, as the view's message. */
+const planned = (refusal: Refusal): Message =>
+  typeof refusal === "string"
+    ? Message.PlanFailed({ reason: refusal })
+    : refusal._tag === "NeedsSetup"
+    ? Message.NeedsSetup({ setup: refusal.setup })
+    : Message.NeedsChoice({ targets: refusal.targets });
 
 /** What the terminal gives back if mk ends while the view has it: no mouse reports, the cursor, the main screen. */
 const leave = "\u001b[?1000l\u001b[?1002l\u001b[?1003l\u001b[?1006l\u001b[?2004l\u001b[0m\u001b[?25h\u001b[?1049l";
@@ -132,7 +154,13 @@ export const run = Effect.fn("devTui")(function* <E, R>(events: Stream.Stream<De
         ).pipe(Stream.concat(Stream.make(Message.Finished({ key: asked.key }))));
       }
       case "Deploy":
-        return Stream.mapEffect(controls.deploy, stamped).pipe(Stream.concat(Stream.make(Message.Finished({ key: "d" }))));
+        return Stream.mapEffect(controls.deploy(asked.target), stamped).pipe(Stream.concat(Stream.make(Message.Finished({ key: "d" }))));
+      case "SetUp": {
+        const { _tag, ...fix } = asked;
+        return Stream.fromEffect(controls.setUp(fix).pipe(Effect.match({ onFailure: planned, onSuccess: (plan) => Message.SetUpDone({ plan }) })));
+      }
+      case "Open":
+        return Stream.fromEffect(Effect.map(controls.open(asked.url), (text) => Message.Told({ text, bad: false })));
       case "Rollback":
         return Stream.mapEffect(controls.rollback(asked.version), stamped).pipe(Stream.concat(Stream.make(Message.Finished({ key: "v" }))));
       case "List":
@@ -156,7 +184,7 @@ export const run = Effect.fn("devTui")(function* <E, R>(events: Stream.Stream<De
       case "EditHere":
         return Stream.fromEffect(editHere({ command: asked.command, file: asked.file }));
       case "Plan":
-        return Stream.fromEffect(controls.plan.pipe(Effect.match({ onFailure: (reason) => Message.PlanFailed({ reason }), onSuccess: (plan) => Message.Planned({ plan }) })));
+        return Stream.fromEffect(controls.plan(asked.target).pipe(Effect.match({ onFailure: planned, onSuccess: (plan) => Message.Planned({ plan }) })));
       case "Stop":
         return Stream.fromEffect(Effect.gen(function* () {
           yield* Ref.set(stopAsked, true);
