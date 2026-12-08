@@ -1,10 +1,12 @@
 ---
 title: Roll back and undeploy
 type: how-to
-description: Point a target back at the version it ran before, or at any earlier version, with mk rollback, and end a target's deployment with mk undeploy.
+description: Point a deployment's servers back at the version they ran before, or at any earlier version, with mk rollback, and end a deployment with mk undeploy. Both are one-off changes of the Minekube API, which the next mk deploy overrides.
 ---
 
 Every version you upload stays in the network. Rolling back is deploying an earlier one again. Undeploying ends a deployment, and the version stays to deploy later.
+
+Both are views of the Minekube API and one-off changes, not desired state. `mk deploy` makes what the [stack](/games/configuration/stack) says again, so to keep a rollback, deploy the older code, or change the stack.
 
 ## List versions
 
@@ -12,42 +14,40 @@ Every version you upload stays in the network. Rolling back is deploying an earl
 mk versions list
 ```
 
-It shows the 50 newest versions of your targets' networks, with the selectors that run each. `mk deployments list` shows each deployment with the version it ran before.
+It shows the 50 newest versions of the network, with the selectors that run each. `mk deployments list` shows each deployment with the version it ran before.
 
 ## Roll back
 
 ```sh
-mk rollback --target prod
+mk rollback --network my-network
 ```
 
-`mk rollback` points the target back at the version it ran before. Rolling back twice goes forward again. To go back further, name the version:
+`mk rollback` points the network's deployment back at the version it ran before. Rolling back twice goes forward again. To go back further, name the version:
 
 ```sh
-mk rollback 5d2e7b18f0a1 --target prod
+mk rollback 5d2e7b18f0a1 --network my-network
 ```
 
-The id as `mk versions list` prints it is enough, for any version of the network, however old. Should another version share those 12 characters, `mk` says so: `mk versions list --full` prints whole ids. The servers swap back while players stay connected. With only one target, `--target` is not needed. Like `mk deploy`, `mk rollback` first lists the servers that run another [platform version](/games/concepts/platform-version) than the version it goes back to was built for; `--strict-versions` refuses then.
+The id as `mk versions list` prints it is enough, for any version of the network, however old. Should another version share those 12 characters, `mk` says so: `mk versions list --full` prints whole ids. The servers swap back while players stay connected. A network with several deployments needs `--selector` to say which. Like `mk deploy`, `mk rollback` first lists the servers that run another [platform version](/games/concepts/platform-version) than the version it goes back to was built for; `--strict-versions` refuses then.
 
 ## Undeploy
 
 ```sh
-mk undeploy canary
+mk undeploy --network my-network --selector channel=canary
 ```
 
-`mk undeploy` ends the target's deployment. The servers its selector picked stop those bundles and keep what other deployments give them. The version stays in the network, to deploy again with `mk versions deploy`.
+`mk undeploy` ends the deployment of that selector. The servers its selector picked stop those bundles and keep what other deployments give them. The version stays in the network, to deploy again with `mk versions deploy`.
 
-`--selector` ends the deployment of another selector in the target's network, as `mk undeploy prod --selector channel=canary`.
-
-The deployment's history goes with it. From then on, also once you deploy to the target again, `mk rollback` without a version has nothing before to go back to: name the version, as `mk undeploy` prints it.
+The deployment's history goes with it. From then on, also once you deploy to the selector again, `mk rollback` without a version has nothing before to go back to: name the version, as `mk undeploy` prints it.
 
 ## Take a game off servers it reached by mistake
 
-A deploy to `"*"` that should have gone to a few servers put the game on all of them. `mk deployments list` shows that deployment, with its target. Then:
+A deploy to `"*"` that should have gone to a few servers put the game on all of them. `mk deployments list` shows that deployment. Then:
 
-- **`mk undeploy <target>`** ends it. Each server keeps what other deployments give it: a server that ran the same bundle from another deployment before runs that one again, and the others stop the game. This works whether or not the selector ran anything before.
-- **`mk rollback --target <target>`** helps only when the selector ran a good version before: it points the selector back at it.
+- **`mk undeploy --selector '*'`** ends it. Each server keeps what other deployments give it: a server that ran the same bundle from another deployment before runs that one again, and the others stop the game. This works whether or not the selector ran anything before.
+- **`mk rollback --selector '*'`** helps only when the selector ran a good version before: it points the selector back at it.
 
-Then name the bundles or a narrower selector in the target, so the next `mk deploy` goes where you meant. [Run different games on different servers](/deployments/different-servers#take-a-game-off-servers-it-reached-by-mistake) walks through it with the output.
+Then name the bundles or a narrower selector in the stack's `Deployment`, so the next `mk deploy` goes where you meant. [Run different games on different servers](/deployments/different-servers#take-a-game-off-servers-it-reached-by-mistake) walks through it with the output.
 
 ## Related
 

@@ -43,7 +43,7 @@ mk init my-game
 cd my-game
 ```
 
-`my-game` holds a small game (each block you place scores a point), its tests, an `AGENTS.md` and the `minekube-games` skill for your coding agent. It is a git repository of its own, unless you created it inside one or git is not installed. Its `vite.config.ts` names the game's bundle after the folder: `my-game` is the game's id on the server. [Game structure](/games/write/game-structure) explains every file.
+`my-game` holds a small game (each block you place scores a point), its tests, an `AGENTS.md` and the `minekube-games` skill for your coding agent. It is a git repository of its own, unless you created it inside one or git is not installed. Its `alchemy.run.ts` is the project's [stack](/games/configuration/stack): the network, the server and the game's bundle, which is named after the folder: `my-game` is the game's id on the server. [Game structure](/games/write/game-structure) explains every file.
 
 ## Play it
 
@@ -57,7 +57,7 @@ mk dev
 
 Mojang's server software runs only for someone who accepted the [Minecraft EULA](https://aka.ms/MinecraftEULA), so the first time `mk dev` asks you to accept it. Read the EULA and answer yes only if you agree; this machine remembers it (`mk eula revoke` takes it back). If your coding agent runs `mk dev`, it asks you first and passes `--accept-eula`. The first start downloads Java, Paper and the runtime, about 500 MB.
 
-It prints where to join. `mk init` already generated the Paper types of the version `vite.config.ts` names into `types/paper`, and `mk dev` brings them up to date first. Then it builds the bundle `vite.config.ts` names, `src/game.ts`, with Vite, installs it on the dev server and reinstalls it on every save. The server log says `Installed my-game` with the revision, the first 8 hex digits of the bundle's SHA-256.
+It prints where to join. `mk init` already generated the Paper types of the version the stack names into `types/paper`, and `mk dev` brings them up to date first. Then it builds the bundle the stack declares, `src/game.ts`, with Vite, installs it on the dev server and reinstalls it on every save. The server log says `Installed my-game` with the revision, the first 8 hex digits of the bundle's SHA-256.
 
 ## Join and play
 
@@ -65,7 +65,7 @@ In Minecraft, choose **Multiplayer**, then **Direct Connection**, and join `loca
 
 No Minecraft launcher? Run `mk daemon` in a terminal and `mk client --show-window` in another: the CLI downloads Minecraft and joins the dev server as the offline player `Bot`, an operator there.
 
-`mk dev` may print a second address, the local relay's (`localhost`, Minecraft's default port 25565). That is the local dev network, where the project's fixed instance `main` runs as it will in production: a login wakes it, and each save is deployed to it. Use the dev server to iterate, and the relay to see the game as players will.
+`mk dev` may print a second address, the local relay's (`localhost`, Minecraft's default port 25565). That is the local dev network, where the stack's server `main` runs as it will in production: a login wakes it, and each save is deployed to it. Use the dev server to iterate, and the relay to see the game as players will.
 
 Each save shows in the action bar, `✔ <game> reloaded · <revision>`, and a game that fails to load is one red line in chat; the terminal has the whole error. Everyone on the dev server sees these: see [What players see](/games/local-development/live-swap#what-players-see).
 

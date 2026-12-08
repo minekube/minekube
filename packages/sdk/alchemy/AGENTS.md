@@ -1,6 +1,6 @@
 # @minekube/alchemy
 
-Minekube as Alchemy resources (`alchemy.run.ts`): a stack declares networks, servers, hosts, bundles and games, and each resource is calls of the Minekube API at any URL, so the same stack runs against `mk api` on this machine and against Minekube's. A project is configured by its stack; there is no `vite.config.ts` plugin.
+Minekube as Alchemy resources (`alchemy.run.ts`): a stack declares networks, instances, routes, volumes, grants, bundles and deployments, and each resource is calls of the Minekube API at any URL, so the same stack runs against `mk api` on this machine and against Minekube's. A project is configured by its stack; there is no `vite.config.ts` plugin. The stack and the code share one model, the API's requests: a resource's props are the request type of `@minekube/network` (`Minekube.Instance` takes `EnsureRequest`; the server is `Instance`, never a second `Server`), and the platform and version come from the platform package (`Paper.spec`, `Minestom.spec`), never from a resource of ours. A resource owns exactly what it declared: it leaves what code made and what someone else holds (a route is claimed, updated and deleted only at its revision).
 
 Beside the resources, the modules a project's stage and `mk` share, each its own export (`@minekube/alchemy/<Name>`), free of Alchemy:
 

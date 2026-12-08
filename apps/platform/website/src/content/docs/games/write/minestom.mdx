@@ -10,22 +10,15 @@ There is no common API between Paper and Minestom. A Minestom game sees Minestom
 
 ## Set up a project
 
-A Minestom bundle names `minestom` as its platform, and the project names the Minestom release it is built for, as Maven Central names it:
+A Minestom bundle is a `Minekube.Minestom.Bundle` class, and the stack's server for it takes its spec from `Minestom.spec`, which carries the Minestom release the project is built for, as Maven Central names it:
 
-```ts title="vite.config.ts"
-import { minekube } from "@minekube/vite";
-import { defineConfig } from "vite";
+```ts title="alchemy.run.ts"
+const flat = yield* Minekube.Instance("flat", { network, spec: Minestom.spec({ memoryMiB: 512 }) });
+yield* Minekube.Deployment("Flat", { bundles: [yield* FlatGame], network, on: [flat] });
+```
 
-export default defineConfig({
-  plugins: [
-    minekube({
-      bundles: {
-        "flat": { platform: "minestom", entry: "minestom/game.ts" },
-      },
-      minestom: { version: "2026.12.07a-26.3" },
-    }),
-  ],
-});
+```ts title="minestom/game.ts"
+export default class FlatGame extends Minekube.Minestom.Bundle<FlatGame>()("flat", { main: import.meta.url }, program) {}
 ```
 
 The project depends on `@minekube/minestom`, and on `@minekube/minestom-types` as `file:./types/minestom`, a folder with this `package.json`:
@@ -99,10 +92,10 @@ Instances belong to the server, not to a revision: the game finds its world agai
 
 ```sh
 mk server        # in the project: a Minestom dev server, since its bundles are Minestom bundles
-mk dev .         # in a second terminal: builds, installs and swaps on every save
+mk dev           # in a second terminal: builds, installs and swaps on every save
 ```
 
-`mk server` runs Minestom when every bundle of the project in the current directory is a Minestom bundle; `--platform minestom` picks it anywhere. It runs the release `vite.config.ts` names, in `minestom` in the Minekube home, on the dev server's port. Bundles live in `minekube/bundles/` in the server's folder. `--join <network>` makes it public in a network through the connector, as for Paper; see [Join a network](/networks/get-started).
+`mk server` runs Minestom when every bundle of the project in the current directory is a Minestom bundle; `--platform minestom` picks it anywhere. It runs the release the stack names, in `minestom` in the Minekube home, on the dev server's port. Bundles live in `minekube/bundles/` in the server's folder. `--join <network>` makes it public in a network through the connector, as for Paper; see [Join a network](/networks/get-started).
 
 For production, `ghcr.io/minekube/minekube-minestom:<release>` is Minestom with the Minekube runtime, tagged with the Minestom release it runs. It reads `server.properties` (`server-ip`, `server-port`, `online-mode`, and `velocity-secret` for a server behind the network's Velocity) and `minekube/connector.json` from its working directory, `/data`.
 

@@ -1,6 +1,6 @@
 # Hub
 
-The Minekube hub, `play.<domain>`: a game like any other, on the public SDK (`@minekube/minestom`), deployed with `mk deploy` as anyone deploys theirs, onto a server `infra/src/Hub.ts` runs from the stock Minestom image with the Minekube runtime. No code of its own on the server side.
+The Minekube hub, `play.<domain>`: a game like any other, on the public SDK (`@minekube/minestom`), declared as anyone's network is in `alchemy.run.ts`: the network `play`, its server (`Minekube.Instance` with `Minestom.spec`, wake always, where Cloud Games' grant allows it), its volume and the route of the bare address. Deployed with `alchemy deploy` (`bun run deploy`) as anyone deploys theirs. No code of its own on the server side.
 
 - `src/Hub.ts` holds the rules and imports no Java, so `src/Hub.test.ts` runs them in Bun; `src/game.ts` binds them to Minestom: the world, the welcome, the login key, `/login` and `/help`, the server list, and the view.
 - The view keeps behaviour and look apart, as `effect/ui/kit` does. `src/kit` holds headless pieces: the split-flap `Board`, `Dialog`, `TabList` and the login `Key`. Each takes the consumer's state and the messages its handlers report, and hands its `view` parts to draw with the consumer's own elements. `src/styles` draws them in Minekube's look (`brand.ts`: the website's ink, muted grey and orange, the logo beside the wordmark). `src/departures.ts` is what the board says.
@@ -19,22 +19,22 @@ One command from this folder, on dev slot 2 (slot 0 is your own dev server):
 MINEKUBE_DEV_SLOT=2 bun run dev
 ```
 
-It is `mk dev` with `api` and `dev` in `vite.config.ts`: the local Minekube API (http://localhost:4976), the local relay, the Minestom dev server in online mode joined to the network `play` and the API's login server (`dev.loginServer`), its log in `minestom-2/logs/latest.log` in the Minekube home, and the hub built and installed again on every save. Join from your own launcher at `play.localhost:25765`. Use the key in the hotbar, then `mk login --api http://localhost:4976 --code <code>`. Stop it with Ctrl-C; it stops all of it.
+It is `alchemy dev` (`mk dev`) on this folder's stack: the local Minekube API (http://localhost:4976), the local relay, the Minestom dev server in online mode as the instance `hub` of the network `play`, with the `LoginServer` binding for the API's login server, its log in `minestom-2/logs/latest.log` in the Minekube home, and the hub built and installed again on every save. Join from your own launcher at `play.localhost:25765`. Use the key in the hotbar, then `mk login --api http://localhost:4976 --code <code>`. Stop it with Ctrl-C; it stops all of it.
 
-A bot can't join in online mode. To test with `mk client`, run the server offline and private instead, from the repository root, which names no `dev.join`: `MINEKUBE_DEV_SLOT=2 JAVA_TOOL_OPTIONS=-Dminestom.entity-view-distance=8 mk server --platform minestom --login-server`, `MINEKUBE_DEV_SLOT=2 mk dev apps/networks/hub`, `MINEKUBE_DEV_SLOT=2 mk daemon` and `MINEKUBE_DEV_SLOT=2 mk client --name Bot`. `test/hub.e2e.ts` does that end to end: a bot clicks the floating key and must get the login dialog; another logs in to mk with the hub's code, must see its networks (none, then one with nothing deployed, then one to join) and is transferred to `<network>.localhost` by its button, into the Minestom server, then into the Paper dev server of the next slot (`MINEKUBE_DEV_SLOT=<slot + 1> mk server --platform paper`), each of which must take it in (`bun run test:e2e:minestom`, with `mk server --platform minestom --login-server` running). It copies the bot's pictures of the networks to `.dev/hub/`.
+A bot can't join in online mode. To test with `mk client`, run the server offline and private instead, from the repository root, whose stack declares no network `play`: `MINEKUBE_DEV_SLOT=2 JAVA_TOOL_OPTIONS=-Dminestom.entity-view-distance=8 mk server --platform minestom --login-server`, `MINEKUBE_DEV_SLOT=2 mk dev apps/networks/hub`, `MINEKUBE_DEV_SLOT=2 mk daemon` and `MINEKUBE_DEV_SLOT=2 mk client --name Bot`. `test/hub.e2e.ts` does that end to end: a bot clicks the floating key and must get the login dialog; another logs in to mk with the hub's code, must see its networks (none, then one with nothing deployed, then one to join) and is transferred to `<network>.localhost` by its button, into the Minestom server, then into the Paper dev server of the next slot (`MINEKUBE_DEV_SLOT=<slot + 1> mk server --platform paper`), each of which must take it in (`bun run test:e2e:minestom`, with `mk server --platform minestom --login-server` running). It copies the bot's pictures of the networks to `.dev/hub/`.
 
 ## Deployed
 
-Infra runs the server; the game goes up as anyone's, with `mk deploy`.
+The hub is a network like anyone's, declared in this folder's `alchemy.run.ts`; what only an operator gives it (Cloud Games' grant for `play`, which never sleeps and allows an always-on server) is `infra/network.run.ts`'s; login rights move to the Access step.
 
-1. **The server:** `bun run staging:deploy --yes` in `infra`. It makes the server from the stock image of the Minestom release `vite.config.ts` names, with no game in it, its service account, and the trust rule `HubTrust` that lets that account into `play` (before the Deployment `Hub`, which names its subject). It changes only with the image, the server's config or the rule, never with the game.
-2. **The game:** from this folder, as an admin of the stage's API (`infra/AGENTS.md`), with the cluster's kubeconfig; in a fresh checkout `mise exec -- bun run types` first, as the hub imports the generated Minestom types:
+1. **What Minekube gives it:** `bun run staging:deploy --yes` in `infra` (the stage's API, relay, Cloud Games host and the grant and login role for `play`).
+2. **The hub itself:** from this folder, as an admin of the stage's API (`infra/AGENTS.md`), with the cluster's kubeconfig; in a fresh checkout `mise exec -- bun run types` first, as the hub imports the generated Minestom types:
 
    ```sh
-   MINEKUBE_API_TOKEN=$(kubectl --kubeconfig ~/.kube/minekube-prod create token mk-admin -n minekube-staging --audience https://api.staging.minekube.com) \
-     bun run deploy --api https://api.staging.minekube.com
+   MINEKUBE_API=https://api.staging.minekube.com MINEKUBE_API_TOKEN=$(kubectl --kubeconfig ~/.kube/minekube-prod create token mk-admin -n minekube-staging --audience https://api.staging.minekube.com) \
+     bun run deploy --stage staging
    ```
 
-   `bun run deploy` is `mk deploy`: it builds the hub by `vite.config.ts`, uploads it as a version of `play` and assigns it to the target `hub`, every server of the network. The server's connector fetches it and the runtime swaps it in, players connected. `mk versions list` and `mk rollback`, with the same `--api`, show what ran and go back. Prod is the same with `minekube-prod` and `https://api.minekube.com`.
+   `bun run deploy` is `alchemy deploy`: it creates the network and the server if they are missing, builds the hub, uploads it as a version of `play` and rolls it out to the server. The server's connector fetches it and the runtime swaps it in, players connected. `mk versions list` and `mk rollback`, with the same `--api` and `--network play`, show what ran and go back; `mk plan` shows a change first. Prod is the same with `minekube-prod` and `https://api.minekube.com`.
 
-A server that joins `play` before any Minestom version of it runs no game: after the switch from the Paper hub, deploy the game right after the server. Check it on staging before prod: a login code end to end through `mk login`, and that the server joins `play`.
+Check it on staging before prod: a login code end to end through `mk login`, and that the server joins `play`.

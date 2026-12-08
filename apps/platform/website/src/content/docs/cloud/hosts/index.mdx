@@ -14,7 +14,7 @@ Every host speaks the same protocol to the API, so local works like remote: the 
 
 `mk` runs managed instances as processes on your machine, with the machinery of `mk server`. Each instance lives in `instances/<network>/<name>/` of the Minekube home, and each volume is a directory in `volumes/<network>/<volume>/`.
 
-- **With `mk dev`**, nothing to set up: a project with `instances` in `vite.config.ts` grants the process host to the dev network and runs it. A player's login through the local relay wakes an instance.
+- **With `mk dev`**, nothing to set up: a project whose stack declares instances grants the process host to the dev network and runs it. A player's login through the local relay wakes an instance.
 - **With `mk daemon --host`**, it runs for every network that grants it at any API, as the API grants and revokes them, with no restart:
 
 ```sh

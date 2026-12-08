@@ -8,7 +8,7 @@ A managed instance is a server the Minekube API keeps by name: a lobby, an SMP w
 
 ## A thin primitive, policy in your code
 
-**What we chose.** Three layers. The API offers only named instances with `ensure`, `get`, `list`, `set`, `delete` and `watch`, and a desired state of `Running` or `Stopped`. The SDK adds `Instance.define`, a kind of instance as code with a typed input and a default spec. Everything else is policy in your project: sleeping when empty, matchmaking, pools, schedules. `mk init` copies the sleep policy into your project as code you can change (`src/sleep.ts`).
+**What we chose.** Three layers. The API offers only named instances with `ensure`, `get`, `list`, `set`, `delete` and `watch`, and a desired state of `Running` or `Stopped`. The SDK adds `Paper.spec` and `Minestom.spec`, which type a spec by its platform, and `Instance.encode` and `Instance.input`, which carry a typed input beside it. Everything else is policy in your project: sleeping when empty, matchmaking, pools, schedules. `mk init` copies the sleep policy into your project as code you can change (`src/sleep.ts`).
 
 **Alternatives.** Templates, pools, warm servers and a sleep timer as settings of the API, as many hosting panels and game-server platforms offer them.
 
@@ -42,7 +42,7 @@ A managed instance is a server the Minekube API keeps by name: a lobby, an SMP w
 
 **Alternatives.** Separate `create` and `get`, or an `ensure` that also applies the spec.
 
-**Why.** Code that starts a round, and `mk deploy` for the instances in `vite.config.ts`, can run again after a crash or a retry without doing anything twice. Making `ensure` never change a running instance keeps it safe to call from many places at once.
+**Why.** Code that starts a round, and `mk deploy` for the instances in the project's stack, can run again after a crash or a retry without doing anything twice. Making `ensure` never change a running instance keeps it safe to call from many places at once.
 
 **What we accept.** Changing an instance is a separate, explicit `set`. A new spec through `set` starts a new generation, and the API refuses it with `Occupied` while players are on, unless you pass `force`.
 
@@ -96,7 +96,7 @@ A managed instance is a server the Minekube API keeps by name: a lobby, an SMP w
 
 ## Development instances are granted by their host
 
-**What we chose.** A spec may ask for a development instance (`development`): operators, a console, being the login server. `mk dev` asks for it in its local dev network; neither `vite.config.ts` nor the CLI sets it, since nothing but `mk dev`'s own host grants it. That dev host, the one `mk dev` runs on a developer's machine, grants it only as far as it can keep it safe: an operator by an offline-mode name, and the login server, which gives codes for a name, only while the relay `mk dev` started listens on that machine alone; the login server only of the API on that machine whose tokens `mk` makes; the console on loopback. It also gives development instances its own server-list MOTD, `<project> · <branch>`. Every other host, the Kubernetes host and `mk daemon --host` included, runs the server as production does and logs once per generation that it ignores the request.
+**What we chose.** A spec may ask for a development instance (`development`): operators, a console, being the login server. `mk dev` asks for it in its local dev network; neither the stack nor the CLI sets it, since nothing but `mk dev`'s own host grants it. That dev host, the one `mk dev` runs on a developer's machine, grants it only as far as it can keep it safe: an operator by an offline-mode name, and the login server, which gives codes for a name, only while the relay `mk dev` started listens on that machine alone; the login server only of the API on that machine whose tokens `mk` makes; the console on loopback. It also gives development instances its own server-list MOTD, `<project> · <branch>`. Every other host, the Kubernetes host and `mk daemon --host` included, runs the server as production does and logs once per generation that it ignores the request.
 
 **Alternatives.** Options of the host alone, as offline mode and the EULA are; or a development instance as a label.
 

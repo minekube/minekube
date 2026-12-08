@@ -1,7 +1,7 @@
 ---
 title: Entry and routing
 type: concept
-description: "How a player's connection finds a server in a Minekube network - the relay reads the typed address and picks an entry instance that takes players, by a fixed label today and by a selector the network chooses in the plan - and why the network decides where players go while Minekube only guarantees identity, the boundary and verified facts."
+description: "How a player's connection finds a server in a Minekube network - the relay reads the typed address and picks an entry instance that takes players, by a route the network chooses, or by a fixed label without one - and why the network decides where players go while Minekube only guarantees identity, the boundary and verified facts."
 ---
 
 Entry is how a player's connection gets into a [network](/networks/concepts/network): from the address they typed to one instance. Routing is everything after that: which server they play on, where they go after a kick, who may join at all.
@@ -16,7 +16,7 @@ A Minecraft client sends the address the player typed in its first packet, the h
 - **A label before that names a managed instance.** `smp.my-network.g.minekube.net` leads to the managed instance `smp`, which the relay wakes if it sleeps.
 - **Any other address leads nowhere.** The relay turns the player away with "This address does not lead to a Minekube network."
 
-Hostnames a deploy target names, which lead to the servers of a selector, and custom domains are planned. See [Hostnames and custom domains](/deployments/hostnames).
+A [route](#routes-the-entry-as-a-selector) makes any other label lead to the servers of a selector; custom domains are planned. See [Hostnames and custom domains](/deployments/hostnames).
 
 ## Picking an entry instance
 
@@ -41,29 +41,21 @@ When the registry knows why no [managed instance](/games/write/instances) takes 
 | Its host is gone (`HostLost`) | "The server of `my-network` lost its host. Try again in a minute." |
 | Its host has not accepted the Minecraft EULA (`EulaNotAccepted`) | "The server of `my-network` cannot start: its host has not accepted the Minecraft EULA." |
 
-## Planned: the entry as a selector
+## Routes: the entry as a selector
 
 One fixed label is a choice Minekube made for every network, and a network should make it. What it decides is narrow: only which instance takes a player's first connection when they type the network's address. Everything after that is already the network's own code.
 
-The plan replaces the fixed label with **routes**: each hostname of the network leads to a selector, and the entry is the route of the bare address.
+A network has **routes**: each hostname of the network leads to a selector, and the entry is the route of the hostname `@`, the bare address.
 
-```ts title="vite.config.ts"
-minekube({
-  network: {
-    routes: {
-      "": "role=proxy,region=eu", // my-network.g.minekube.net
-      arena: "game=arena",        // arena.my-network.g.minekube.net
-    },
-  },
-});
+```ts title="alchemy.run.ts"
+yield* Minekube.Route("Entry", { network, hostname: "@", to: "role=proxy,region=eu" }); // my-network.g.minekube.net
+yield* Minekube.Route("Arena", { network, hostname: "arena", to: "game=arena" });      // arena.my-network.g.minekube.net
 ```
 
-- **Any selector can be the entry,** with as many labels as it needs, such as `role=proxy,region=eu` or `stage=lobby`.
-- **Without routes, nothing changes:** the entry stays `minekube.com/entry=true`.
-- **Routes belong to the network,** not to each game: they go in the project with the network's proxy bundles, or are set with `mk`. The [hostnames of a target](/deployments/hostnames) are routes a project claims; the Minekube API refuses one that another project holds.
-- **The relay caches the routes** as it caches the entry instances today.
-
-`vite.config.ts` already takes `network.routes`. Until routes are built, `mk deploy` stops with `not yet supported` for a project that has them, instead of ignoring them.
+- **Any selector can be the entry,** with as many labels as it needs, such as `role=proxy,region=eu` or `stage=lobby`. `to` can also be an instance of the stack, which becomes `minekube.com/instance=<name>`.
+- **A route wins over the label.** For a typed address, the relay takes the first DNS label (`arena` in `arena.my-network.g.minekube.net`) or `@`. A stored route decides; without one, `<label>.<network>` falls back to the managed instance of that name, and the bare address to `minekube.com/entry=true`. Any route's selector sees managed instances, sleeping included, and wakes one.
+- **Routes belong to the network,** not to each game: they go in the stack with the network's proxy bundles, as `Minekube.Route`, or are set with `mk route set <hostname> <selector> --network <name>`. The API takes them at `PUT /v1/networks/:network/routes/:hostname`, lists them at `GET /v1/networks/:network/routes`, and refuses a hostname another project holds (409) unless you replace it on purpose. A network has at most 128.
+- **The relay caches the routes** as it caches the entry instances.
 
 ## Behind the entry
 

@@ -1,16 +1,16 @@
 ---
 title: Hostnames and custom domains
 type: concept
-description: "Players reach a network at <network>.g.minekube.net and each managed instance at <instance>.<network>.g.minekube.net. Planned: hostnames a deploy target names, such as arena.my-network.g.minekube.net, and custom domains through a CNAME the Minekube API has checked."
+description: "Players reach a network at <network>.g.minekube.net and each managed instance at <instance>.<network>.g.minekube.net. Routes that lead a hostname to an instance or the servers a selector picks, such as arena.my-network.g.minekube.net, and, planned, custom domains through a CNAME the Minekube API has checked."
 ---
 
-A network has an address of its own, and so does each of its managed instances. Hostnames that point at a deploy target's servers, and your own domains, are planned.
+A network has an address of its own, and so does each of its managed instances. Routes point a hostname at an instance or at the servers a selector picks. Your own domains are planned.
 
 | Address | Leads to | Status |
 | --- | --- | --- |
-| `<network>.g.minekube.net` | One of the network's entry instances, labelled `minekube.com/entry=true` | Built |
-| `<instance>.<network>.g.minekube.net` | That managed instance, woken if it sleeps | Built |
-| `<hostname>.<network>.g.minekube.net` from a target's `hostnames` | The servers the target's selector picks | Planned |
+| `<network>.g.minekube.net` | The route `@`; without one, one of the network's entry instances, labelled `minekube.com/entry=true` | Built |
+| `<instance>.<network>.g.minekube.net` | The route of that label; without one, the managed instance of that name, woken if it sleeps | Built |
+| `<hostname>.<network>.g.minekube.net` from a `Minekube.Route` | An instance, or the servers a selector picks | Built |
 | Your own domain, by CNAME | The network | Planned |
 
 A relay you run yourself uses the domain it is configured with (`MINEKUBE_NETWORK_DOMAIN`, see [Relay configuration](/relays/configuration)).
@@ -19,11 +19,15 @@ A relay you run yourself uses the domain it is configured with (`MINEKUBE_NETWOR
 
 Every [managed instance](/games/write/instances) is reachable at its own address, `<instance>.<network>.<domain>`, without any configuration. The instance name is a DNS label for that reason. A fixed instance `smp` in the network `play` is `smp.play.g.minekube.net`. A player who types it lands on that server, and if the server sleeps, the relay holds the login at "Logging in..." while the instance wakes. Joined servers, which run elsewhere and joined the network by their key, have no address of their own.
 
-## Planned: hostnames of a target
+## Routes
 
-`hostnames: ["arena"]` in a target will make `arena.<network>.g.minekube.net` lead to the servers of the target's selector. If another project in the network claims the same hostname, the Minekube API refuses instead of overwriting it.
+A route is a resource of the stack, `Minekube.Route("Arena", { network, hostname: "arena", to: arena })`, which makes `arena.<network>.g.minekube.net` lead to an instance or to the servers a selector picks. The hostname `@` is the network's own address. The same through the Minekube API (`PUT /v1/networks/:network/routes/:hostname`, `GET` to list, `DELETE` with `?ifRevision=n`) and `mk route set <hostname> <selector> --network <name>`, `mk route list` and `mk route remove <hostname>`.
 
-`vite.config.ts` already takes `hostnames` and `domains` in a target, so your configuration keeps its shape. Until they are built, `mk deploy`, `mk versions deploy` and `mk rollback` stop with `not yet supported` for a target that has them, instead of ignoring them.
+- **A hostname has one owner.** If another project in the network holds the same hostname, the API refuses (409) instead of overwriting it; `--replace` on `mk route set` replaces it on purpose, and the stack's `Minekube.Route` takes over one with `--adopt`.
+- **A network has at most 128 routes,** each with a selector in its text form, never empty.
+- **A route's selector sees managed instances,** sleeping ones included, and wakes one.
+
+See [Entry and routing](/networks/concepts/entry-and-routing#routes-the-entry-as-a-selector) for how the relay resolves a typed address.
 
 ## Planned: custom domains
 
@@ -34,4 +38,4 @@ Until then, Connect's [custom domains](/connect/domains) work for servers on Min
 ## Related
 
 - [Entry and routing](/networks/concepts/entry-and-routing): how the relay picks a server.
-- [Vite plugin and configuration](/games/configuration/vite-plugin): where targets and fixed instances are declared.
+- [The project's stack](/games/configuration/stack): where servers and deployments are declared.

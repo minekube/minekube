@@ -102,7 +102,7 @@ The [friends example](/games/examples/friends) does both: a lobby bundle that co
 
 The signature proves which server made the token, and the key set proves the server is in the network now. The labels are the server's own claim: its connector writes them into the token, so a server with a changed connector can claim any labels, also those an invite or trust rule gives (`minekube.com/region` is not in the token, since only the registry knows it). Use them to show a server or as a hint where to route it, never to decide what it may do.
 
-Decide what a server may do by its instance ID, the `sub` the backend just verified. Keep the IDs of the servers that may do more in the backend's configuration, such as a Worker variable in `cloudflare({ config: { vars } })` in `vite.config.ts`:
+Decide what a server may do by its instance ID, the `sub` the backend just verified. Keep the IDs of the servers that may do more in the backend's configuration, such as a Worker variable (`vars` of the `Cloudflare.Worker` in the stack):
 
 ```ts
 // ADMINS: the instance IDs of the servers that may moderate, comma-separated. A server's ID is the `sub` of its
@@ -116,4 +116,4 @@ A server you remove from the network loses those rights with its membership, as 
 
 ## Surfaces
 
-Tokens are made where the key is, so this capability is an API of the server, not of the Minekube API: the connector signs, the runtime passes the call through, and a bundle calls `Instance.token`. `mk` has no command for it and `vite.config.ts` no field, since neither holds a server's key. Verifying needs nothing from Minekube but the issuer's public URLs.
+Tokens are made where the key is, so this capability is an API of the server, not of the Minekube API: the connector signs, the runtime passes the call through, and a bundle calls `Instance.token`. `mk` has no command for it and the stack no resource for it, since neither holds a server's key. The stack's `ServerToken` and `TrustServers` [bindings](/games/configuration/stack#bindings) call it for a bundle and verify it in a Worker. Verifying needs nothing from Minekube but the issuer's public URLs.

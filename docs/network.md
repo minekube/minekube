@@ -77,7 +77,7 @@ export default Routing.make((player, reason) =>
 
 - **Ein Routing-Bundle für jede Netzwerkform.** Es läuft auf Cloudflare und gilt, ob das Netzwerk Velocity, den Minekube-Proxy oder nur Paper nutzt; für Velocity übersetzt unsere TS-Bibliothek eine `Route` in Velocitys `RedirectPlayer`, dessen API unverändert bleibt.
 - **Offline-Antworten aus dem Bundle.** `Route.Hold.until(…, then: …)` ist schon Daten; der Proxy cacht genau diese Werte und nutzt sie, wenn Cloudflare nicht erreichbar ist. Ein eigenes Regelwerk gibt es nicht.
-- **Der Eingang ist schon eine Route** (entschieden am 6. Dezember): Jedes Netzwerk hat statische Routen von Hostname zu Selektor, die blanke Adresse ist der Eingang, Standard `minekube.com/entry=true`. Das Routing-Bundle beantwortet dieselbe Frage dynamisch; ohne Antwort gilt die statische Route. Siehe [projects.md](projects.md#der-eingang-ein-selektor-statt-eines-festen-labels).
+- **Der Eingang ist schon eine Route** (entschieden am 6. Dezember): Jedes Netzwerk hat statische Routen von Hostname zu Selektor, die blanke Adresse (`@`) ist der Eingang, Standard `minekube.com/entry=true`, im Stack `Minekube.Route` (gebaut). Das Routing-Bundle beantwortet dieselbe Frage dynamisch; ohne Antwort gilt die statische Route. Siehe [projects.md](projects.md#routen-hostnamen-und-eigene-domains).
 - **`Sessions` hat zwei Aktionen:** `sessions.route(player, route)` und `sessions.send(player, packet)`. Ein Game vor einem Neustart ruft `sessions.route(player, Route.Hold)`.
 
 ### Revision: alles, was ausgerollt wird
@@ -87,9 +87,9 @@ Eine **Revision** ist unveränderlicher, inhaltsadressierter Inhalt, der einem *
 Derselbe Weg trägt, was wir ausrollen: Paket-Tabellen für Proxy und Wartesaal sind eine Revision an alle Proxys, unser `/browser` ist eine Revision an Instanzen, deren Betreiber `kanal=minekube` gesetzt haben; der „Opt-in-Kanal“ ist damit nur ein Label. Native Releases (Connector, Runtime-JARs, Proxy) bleiben der einzige Sonderweg.
 
 ```
-mk deploy prod                              # Ziel aus vite.config.ts, etwa selector: "*"
-mk deploy bedwars                           # selector: "game=bedwars", wie kubectl -l
-mk versions deploy <id> --batch 20%         # in Wellen, siehe projects.md
+mk deploy prod                              # die Stage prod des Stacks: seine Deployments, etwa on: "*"
+mk versions deploy <id> --selector game=bedwars   # eine Version an einen Selektor, wie kubectl -l
+mk versions deploy <id> --batch 20%         # in Wellen (geplant), siehe projects.md
 mk instances list -l minekube.com/region=eu-central
 ```
 
@@ -267,6 +267,8 @@ Im Code stehen Selektoren; der Schlüssel ist die Identität darunter (siehe [La
 
 Labels allein geben keine Rechte: Der Schlüssel muss zum Netzwerk gehören. Hostnamen direkt unter `g.minekube.net` sind global eindeutig und gehen an das Netzwerk, das sie zuerst beansprucht; Hostnamen unter dem Netzwerk (`bedwars.meinnetz.g.minekube.net`) kennen keine Konflikte. Umbenennen lässt den alten Hostnamen eine Weile als Alias stehen.
 
+**Routen** (gebaut am 8. Dezember). Ein Netzwerk hat Routen: Hostname zu Selektor, und der Eingang ist die Route des Hostnamens `@`. Jede Route ist eine Ressource im Stack, `Minekube.Route(id, { network, hostname: "@", to: instanz | selektor })`, eine je Hostname, damit mehrere Stacks je ihren beanspruchen können; die API lehnt Konflikte ab (`PUT /v1/networks/:network/routes/:hostname`, `mk route`). Ohne Route bleibt der Eingang das Label `minekube.com/entry=true`, und `<label>.<netz>` ohne Route fällt auf die verwaltete Instanz dieses Namens zurück. Das Relay fragt die Routen wie heute die Eingänge ab und cacht sie; was danach mit dem Spieler geschieht, entscheidet das Routing-Bundle (siehe [Route: eine Frage, drei Antworten](#route-eine-frage-drei-antworten)). Die Einzelheiten stehen in [projects.md](projects.md#routen-hostnamen-und-eigene-domains).
+
 ## Rechte: Primitive statt Regeln
 
 Wer wen wohin routen darf, legen wir nicht fest. Jedes Netzwerk baut seine Regeln selbst, als Routing-Bundle; wir liefern nur Primitive, die stimmen müssen, weil sich niemand sie selbst bauen kann:
@@ -279,6 +281,17 @@ Wer wen wohin routen darf, legen wir nicht fest. Jedes Netzwerk baut seine Regel
 6. **Eigener Zustand.** Listen, Bans und Einladungen liegen im Durable Object des Netzwerks, das sein Routing ohnehin nutzt.
 
 Die Probe, ob die Primitive reichen: Whitelist, Bans, „nur Spieler aus dem Hub“, ein Partner-Netzwerk, das Spieler direkt schicken darf, und ein ganz offener Server sind jeweils ein paar Zeilen Routing ohne eine neue Funktion von uns. Freigaben zum direkten Anwählen fremder Instanzen, Rollen im Workspace über „Besitzer“ hinaus und globale Bans bauen wir erst, wenn jemand sie braucht; die Relays haben nur eine Notbremse gegen Angriffe auf das ganze System.
+
+### Zugriff und Rollen: `@minekube/permissions`
+
+*Entschieden am 8. Dezember 2026, geplant; das Paket ist gebaut, seine Verwendung in der API noch nicht.* Wer im Netzwerk was darf, die Rechte der *Betreiber* und ihrer Werkzeuge, ist ein festes Modell von uns, das Entwickler deklarativ schreiben: Sie sagen nur, wer welche Rolle auf ihrem Netzwerk hat. Das ist keine Routing-Politik; die Rechte der Spieler bleiben Sache des Routing-Bundles der Netzwerke (siehe oben).
+
+- **Das Modell.** `@minekube/permissions` ist eine beziehungsbasierte Engine (Zanzibar-Stil) in Effect für Durable Objects: Objekttypen mit Relationen, als typisiertes TypeScript, `check`, `listObjects` und `listSubjects`, Tupel in SQLite des Durable Objects, die Prüfung liest nur die besitzenden Shards, also wirkt ein Entzug sofort. Das Modell für Minekube (Netzwerke, Instanzen, Hosts, Konten, Rollen) liegt bei der API, die es nutzt, nicht im Paket.
+- **Entwickler deklarieren Rollen,** sie definieren keine Typen oder Relationen: `Minekube.Access(id, { network, role, subjects })`, `Minekube.Oidc(id, { issuer, subject })` für CI ohne statische Tokens, `Minekube.player(name)`, `Minekube.serversOf(network)`. Eine Ressource schreibt und entfernt genau die Tupel, die sie deklariert. Dazu gibt es ein Limit an Tupeln je Netzwerk; Spiellogik (Ränge, Baurechte) bleibt im Spiel. API: `GET` und `PATCH /v1/networks/:network/access`, dazu `mk access` und der Stack: eine Fähigkeit auf allen drei Wegen.
+- **Die Vertrauensregel des Stacks** (`TrustServers`, heute die Aktion `join` in `Minekube.Rule`) und die Login-Rolle werden Rollen dieses Modells (`join`, `api#login_server`).
+- **Gespeicherte Tupel sind Entscheidungen; was ein Token beweist, kommt pro Anfrage** als kontextuelle Tupel, die nie gespeichert werden: die Instanz eines Mitglieds, der Treffer einer OIDC-Regel. Mitgliedschaften, Sitzungen und Anmeldungen bleiben, wie sie sind.
+- **Hosts gehören Konten** (`host#owner@account`): jeder gibt seinen Host für sein Netzwerk frei, ohne Admin; die Einzelheiten stehen in [cloud-games.md](cloud-games.md#hosts-gehören-konten).
+- **Rechte sagen, wer; eine Freigabe ist Daten** (entschieden am 8. Dezember, geplant). Der Eigentümer eines Hosts schreibt `host#owner`, der Admin des Netzwerks `network#uses@host`, und eine Instanz läuft nur mit beiden. Die Limits der Freigabe (`maxRunning`, `maxMemoryMiB`, `maxVolumeMiB`, `maxInstances`, Wake-Modi, Plattformen, `until`) stehen nie in Tupeln; wie gewünschter und wirksamer Zustand, Entzug und die `priority` einer Instanz zusammenspielen, steht in [cloud-games.md](cloud-games.md#freigaben-und-limits-einwilligung-von-beiden-seiten).
 
 ### Jedes Netzwerk ist ein OIDC-Issuer
 
@@ -303,7 +316,7 @@ Die Rechte bleiben dabei Primitive. Labels in einer Vertrauensregel sagen, wie e
 *Festgelegt am 5. Dezember 2026.* Ein Minecraft-Konto ist ein Minekube-Konto. Eine eigene Lösung in Effect auf Workers, ohne Auth-Framework: Die Identität kommt von Mojang, nicht von E-Mail oder Passwort.
 
 1. Der Spieler joint einen Login-Server von Minekube, heute den Hub, im Online-Modus. Mojang prüft dabei das Konto.
-2. Der Server fragt die Minekube API nach einem Einmal-Code für diesen Spieler (`POST /v1/logins`). Das dürfen nur Login-Server: Operatoren mit der Rolle `login`, deren Token aus ihrer Umgebung kommt, wie bei `relay` und `admin`.
+2. Der Server fragt die Minekube API nach einem Einmal-Code für diesen Spieler (`POST /v1/logins`). Das dürfen nur Login-Server: Operatoren mit der Rolle `login`, deren Token aus ihrer Umgebung kommt, wie bei `relay` und `admin`; im Stack gibt `Minekube.LoginServer` dem Bundle diese API, und die Rolle wird ein Zugriffsrecht (`api#login_server`, siehe oben).
 3. Der Spieler bekommt den Code im Chat zum Kopieren und gibt ihn selbst `mk login` oder seinem Agenten. Weil der Code im Spiel beim Spieler entsteht, kann ihm niemand eine fremde Anmeldung unterschieben.
 4. `mk login` löst den Code einmal ein (`POST /v1/sessions`) und bekommt eine Sitzung: einen Access-Token für eine Stunde und einen Refresh-Token, der einmal funktioniert (`POST /v1/sessions/refresh`). Die Sitzung endet nach 30 Tagen ohne Refresh, spätestens nach 90 Tagen; dann wieder über den Hub.
 5. Der Login-Server zeigt dem Spieler, wo er spielen kann (`GET /v1/logins/:player`, auch nur für Rolle `login`, begrenzt je Spieler eines Login-Servers und je Login-Server insgesamt): ob er sein Konto verknüpft hat, also einmal einen Code eingelöst hat, und seine ersten 50 Netzwerke nach Namen, je mit „etwas deployed“ oder nicht, und ob er mehr hat. Sonst nichts, keine Sitzung, keine Versionen. Das gibt dem Login-Server nicht mehr Macht, als er hat: Er kann für jeden Spieler einen Code holen. Der Hub fragt danach, solange ein Spieler einen gültigen Code hält, und bei jedem Join.
@@ -312,7 +325,7 @@ Die Rechte bleiben dabei Primitive. Labels in einer Vertrauensregel sagen, wie e
 
 **Besitzer:** `mk network create` macht ein Netzwerk, das dem Konto gehört; als Besitzer ruft es `mk claim`, `trust`, `instances`, `deploy`, `versions`, `deployments`, `rollback`, `undeploy` und `network invite` für dieses Netzwerk auf, Admins für alle. Einen Server nimmt ein Besitzer nur mit etwas auf, das allein dessen Betreiber hat: dem Code, den er loggt (`mk claim`), einer Einladung oder einem Token, das eine Regel abdeckt. Ein Schlüssel allein ist öffentlich, und wer einen Server ins Netzwerk holt, führt per `mk deploy` Code auf ihm aus; nur Admins nehmen einen Schlüssel direkt auf (`POST /v1/admissions`). Netzwerke von vor den Konten haben keinen Besitzer. Ein Netzwerk ohne Besitzer, von dem noch etwas gespeichert ist oder in das ein Admin Server aufgenommen hat, kann kein Konto übernehmen.
 
-**Noch nicht:** Tokens für CI per GitHub-OIDC, Anmeldung im Web.
+**Noch nicht:** Tokens für CI per GitHub-OIDC (geplant als `Minekube.Oidc` und kurzlebige Konto-JWTs, siehe [Zugriff und Rollen](#zugriff-und-rollen-minekubepermissions)), Anmeldung im Web.
 
 ## Spieler erreichen den Server
 
@@ -482,7 +495,7 @@ Speicher und Startzeit von `workerd` sind ein Versuch (siehe unten); die rund 35
 > **Simpel:** `mk deploy` an das ganze Netzwerk, Soll-Zustand im Durable Object.
 > **Ideal:** Selektoren, Canary, automatisches Zurückrollen, Tauschzeitpunkt aus dem Bundle.
 
-Alles außer nativen Releases ist eine [Revision an einen Selektor](#revision-alles-was-ausgerollt-wird). Gebaut ist der einfache Weg: `mk deploy <ziel>` baut das Projekt nach seiner `vite.config.ts` und lädt die Bundles aus `dist/` als Revision hoch (in R2, pro Netzwerk unter ihrem SHA-256), das `Network`-Objekt hält die Zuweisungen von Selektor zu Revision und sagt jeder Instanz über den Kontrollkanal, welche Bundles sie laufen lässt (`Bundles`, bei jedem `Hello` und jeder Zuweisung). Ihr Connector holt fehlende Bundles signiert von der Registry, prüft den Hash und legt sie in den Ordner der Runtime, die tauscht wie bei `mk dev`. Zurückrollen ist `mk rollback`, eine Zuweisung entfernen `mk undeploy`, beides mit Konfiguration in `vite.config.ts`, Versionen und Deployments nach dem Vorbild von Cloudflare Workers. Wie es weitergeht, mit kontrollierten Updates für laufende Runden, Wellen, Hostnamen und den Updates der Plattform, steht in [projects.md](projects.md). Offen außerdem: `mk dev` gegen einen Server im Netzwerk.
+Alles außer nativen Releases ist eine [Revision an einen Selektor](#revision-alles-was-ausgerollt-wird). Gebaut ist der einfache Weg: `mk deploy [stage]` führt `alchemy deploy` auf dem Stack des Projekts aus (`alchemy.run.ts`), dessen `Deployment`s ihre Bundles bauen und als Revision hochladen (in R2, pro Netzwerk unter ihrem SHA-256), das `Network`-Objekt hält die Zuweisungen von Selektor zu Revision und sagt jeder Instanz über den Kontrollkanal, welche Bundles sie laufen lässt (`Bundles`, bei jedem `Hello` und jeder Zuweisung). Ihr Connector holt fehlende Bundles signiert von der Registry, prüft den Hash und legt sie in den Ordner der Runtime, die tauscht wie bei `mk dev`. Zurückrollen ist `mk rollback`, eine Zuweisung entfernen `mk undeploy`, beides einmalige Eingriffe, während der Stack den Soll-Zustand hält, Versionen und Deployments nach dem Vorbild von Cloudflare Workers. Wie es weitergeht, mit kontrollierten Updates für laufende Runden, Wellen, Hostnamen und den Updates der Plattform, steht in [projects.md](projects.md). Offen außerdem: `mk dev` gegen einen Server im Netzwerk.
 
 | Was | Wer | Wie |
 |---|---|---|

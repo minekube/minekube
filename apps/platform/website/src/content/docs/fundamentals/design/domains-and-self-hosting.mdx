@@ -10,7 +10,7 @@ The platform as Minekube runs it is one deployment of open code. These are the d
 
 **What we chose.** The Minekube API, the relay, the hosts, the CLI and the runtimes are open source under the MIT license, and Minekube deploys the same code. Every address is configuration with ours as the default:
 
-- **The Minekube API** a project or `mk` talks to: `api` in `vite.config.ts`, `MINEKUBE_API` or `--api`.
+- **The Minekube API** a project or `mk` talks to: `MINEKUBE_API` or `--api`.
 - **The network domain**, where networks are reached at `<network>.<domain>`: `MINEKUBE_NETWORK_DOMAIN` for the API and the relay.
 - **The relays** a server connects through: `relays` in its `connector.json`.
 - **Who may act as a relay, a host or an admin:** the issuers in `MINEKUBE_OPERATORS`, such as your own cluster's.

@@ -4,7 +4,7 @@
 |---|---|---|---|
 | Rules | `story`, `Story.explore` | what each message does to the Model and which Commands it issues, in every order up to a depth | Bun |
 | Recorded sessions | `Story.fromLog` over `recordings/*.ndjson` | a real session on the server still follows today's rules | Bun |
-| Play | `mk dev .` and the devtools | the game on a real server, with you or a player in it | the dev server and a Minecraft client |
+| Play | `mk dev` and the devtools | the game on a real server, with you or a player in it | the dev server and a Minecraft client |
 
 ## Stories
 

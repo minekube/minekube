@@ -14,7 +14,7 @@ What you try on your machine should be what runs for players. These are the deci
 - **The relay**, the same Rust program that runs in production, where players join.
 - **A host**, the process host in `mk`, built on the same `@minekube/host` SDK as Cloud Games' host.
 
-A player's login through the local relay wakes a sleeping instance, the relay holds the player, the instance enrolls with a one-time token, and `sleepWhenEmpty` stops it again, exactly as on Cloud Games. Every save builds the bundles and deploys them to the instances, and the running server swaps them while you stay connected. Pointing a project or `mk` at Minekube's API, or at your own, is a URL: `api` in `vite.config.ts`, `MINEKUBE_API` or `--api`.
+A player's login through the local relay wakes a sleeping instance, the relay holds the player, the instance enrolls with a one-time token, and `sleepWhenEmpty` stops it again, exactly as on Cloud Games. Every save builds the bundles and deploys them to the instances, and the running server swaps them while you stay connected. Pointing a project or `mk` at Minekube's API, or at your own, is a URL: `MINEKUBE_API` or `--api`.
 
 **Alternatives.**
 

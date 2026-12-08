@@ -68,24 +68,14 @@ const lobbies = Effect.gen(function* () {
 
 ## Selectors for deployments
 
-A deploy target names a selector, and every server whose labels match runs the target's version. `"*"` is every server of the network; a target has to write it out, so a forgotten selector never reaches every server.
+A `Minekube.Deployment` of the stack names a selector in `on`, and every server whose labels match runs its version. `"*"` is every server of the network; a deployment has to write it out, so a forgotten selector never reaches every server.
 
-```ts title="vite.config.ts"
-targets: {
-  arena: {
-    network: "my-network",
-    selector: "game=arena",
-    bundles: ["arena"],
-  },
-  canary: {
-    network: "my-network",
-    selector: "game=arena,channel=canary",
-    bundles: ["arena"],
-  },
-},
+```ts title="alchemy.run.ts"
+yield* Minekube.Deployment("Arena", { bundles: [yield* Arena], network, on: "game=arena" });
+yield* Minekube.Deployment("Canary", { bundles: [yield* Arena], network, on: "game=arena,channel=canary" });
 ```
 
-`mk deploy --selector` takes the same text for one run. See [Run different games on different servers](/deployments/different-servers).
+`mk versions deploy --selector` takes the same text for one run. See [Run different games on different servers](/deployments/different-servers).
 
 ## How Velocity finds its servers
 

@@ -1,27 +1,26 @@
 # Servers on demand: managed instances
 
-A network runs **managed instances** for you: a name, a spec (platform, version, memory, volumes), labels and whether it should run. A host the network was granted starts it. Use them for a server per round or match (from code) and for fixed servers like a lobby (`instances` in `vite.config.ts`). Servers you run yourself that joined the network are **joined instances**; `mk instances list` shows both.
+A network runs **managed instances** for you: a name, a spec (platform, version, memory, volumes), labels and whether it should run. A host the network was granted starts it. Use them for a server per round or match (from code) and for fixed servers like a lobby (servers declared in the stack). Servers you run yourself that joined the network are **joined instances**; `mk instances list` shows both.
 
 ## Prerequisite: a host
 
-Without a granted host, every `ensure` fails with `NoHost`. Locally, `mk dev` in a project with fixed `instances` does it: it starts the local API and relay unless they run, grants the local process host to the dev network, and runs it, so the instances run as server processes on this machine. To grant other limits: `mk hosts grant host --network dev --max-running 4 --max-memory-mib 8192`. Granting needs an admin of the API; at the local API `mk` is that admin. At Minekube's API, each account's first network gets Cloud Games, Minekube's host, with a free quota ([Cloud limits](https://minekube.com/cloud/limits)), and other networks need an admin's grant; an API you run yourself grants hosts with `mk hosts grant` ([hosts](https://minekube.com/cloud/hosts/)).
+Without a granted host, every `ensure` fails with `NoHost`. Locally, `mk dev` in a project whose stack declares servers does it: it starts the local API and relay unless they run, grants the local process host to the dev network, and runs it, so the instances run as server processes on this machine. To grant other limits: `mk hosts grant host --network dev --max-running 4 --max-memory-mib 8192`. Granting needs an admin of the API; at the local API `mk` is that admin. At Minekube's API, each account's first network gets Cloud Games, Minekube's host, with a free quota ([Cloud limits](https://minekube.com/cloud/limits)), and other networks need an admin's grant; an API you run yourself grants hosts with `mk hosts grant` ([hosts](https://minekube.com/cloud/hosts/)).
 
-## A kind, in code
+## A round, in code
+
+A round is a spec plus an input only that server gets. Put the input's schema in a module both the bundle that starts rounds and the round's bundle import:
 
 ```ts
-// src/Bedwars.ts, imported by the bundle that starts rounds and by the round's bundle
-import { Instance } from "@minekube/paper"; // or @minekube/minestom
+// src/Bedwars.ts
+import { Instance, Paper } from "@minekube/paper"; // or @minekube/minestom
 import { Schema } from "effect";
 
-export const Bedwars = Instance.define("bedwars", {
-  input: Schema.Struct({ map: Schema.Literals(["castle", "desert"]) }),
-  spec: { platform: "paper", version: "26.3", resources: { memoryMiB: 1536 }, startWithin: 120 },
-  labels: { game: "bedwars" }, // picks the bundles its servers run, like a deployment's selector
-});
+export const BedwarsInput = Schema.Struct({ map: Schema.Literals(["castle", "desert"]) });
+export const spec = Paper.spec({ memoryMiB: 1536, startWithin: 120 }); // platform and version come from the package
 ```
 
-- Start one: `yield* Bedwars.ensure("bedwars-7f3a", { map: "castle" }, { initially?, labels?, spec?, wake? })`. Needs the `Instances` service: in a bundle `Effect.provide(Instances.layerSelf)` (from `@minekube/paper`), which goes through the server's connector, signed with its key, no token. Idempotent: the same name and spec answers the existing one; another spec fails with `Conflict`.
-- Read it on the round's server: `const { map } = yield* Bedwars.input`. Fails with `NotManaged` (a joined server), `WrongDefinition` (another kind), `InvalidInput` (the schema refuses), `SelfUnknown` (the connector has not heard from the API within 10 s).
+- Start one: `yield* instances.ensure("bedwars-7f3a", { spec: { ...spec, input: yield* Instance.encode(BedwarsInput, { map: "castle" }) }, labels: { game: "bedwars" } })`. The request is the Minekube API's `ensure` request, the same one a `Minekube.Instance` of the stack takes. Needs the `Instances` service: in a bundle `Effect.provide(Instances.layerSelf)` (from `@minekube/paper`), which goes through the server's connector, signed with its key, no token. Idempotent: the same name and spec answers the existing one; another spec fails with `Conflict`. The input goes only to that server, never to its host. `labels` pick the bundles its servers run, like a deployment's selector.
+- Read it on the round's server: `const { map } = yield* Instance.input(BedwarsInput)`. Fails with `NotManaged` (a joined server), `InvalidInput` (the schema refuses), `SelfUnknown` (the connector has not heard from the API within 10 s). There are no kinds or templates: the schema and the spec are what you share.
 - Wait: `yield* instances.ready(name, "2 minutes")` (fails with `Failed` or `Timeout`); `instances.watch(name)` is a `Stream` of each change; `instances.watch({ selector })` a `Stream` of the list (`{ resourceVersion, instances }`) on each change of what it shows. `instances.list(selector?)` answers that list once. A watch fails with `Rejoined` once the server joins another network; a server has 8 long-polls at once between all its watches and `ready` calls and queues the rest, so share one watch instead of starting one per player.
 - Stop or replace: `instances.set(name, { desired: "Stopped" })`, `instances.set(name, { spec, force: true })`. Compare-and-set: pass `ifRevision: record.revision` from the record you read, and a change made meanwhile fails with `Conflict` instead of being overwritten (`revision` moves with spec, desired state, labels and a wake, not with status); delete: `instances.delete(name)` (volumes stay). `Instance.self` says which instance the bundle runs on (`name`, `generation`).
 - Instance names are DNS labels: lowercase letters, digits, `-`, at most 63. Players reach one at `<name>.<network>.<domain>`.
@@ -49,7 +48,7 @@ export default Paper.make(Effect.gen(function* () {
 | Tag | Means |
 |---|---|
 | `NoHost` | The network has no host: on an API you run yourself, its admin grants one (`mk hosts grant`, [hosts](https://minekube.com/cloud/hosts/)). |
-| `OverQuota` | The grant is used up (running count, memory, volumes). For a fixed instance, `mk deploy` and `mk dev` name the number in `vite.config.ts` to lower and to what. A free grant at Minekube runs 1 server with 1536 MiB and keeps 2048 MiB of volumes, which `mk init`'s `main` fits. |
+| `OverQuota` | The grant is used up (running count, memory, volumes). For a server of the stack, the error names the limit (`maxVolumeMiB`, ...) and what the grant allows: lower that number in its spec. A free grant at Minekube runs 1 server with 1536 MiB and keeps 2048 MiB of volumes, which `mk init`'s `main` fits. |
 | `Occupied` | Players are on it: it does not stop or take a new spec unless `force: true`, which disconnects them. |
 | `Conflict` | Another spec under that name, a stale `ifRevision` or generation, or being deleted. |
 | `Unsupported` | No host of the network runs that platform version or class. |
@@ -57,17 +56,17 @@ export default Paper.make(Effect.gen(function* () {
 | `Rejoined` | A watch's server joined another network: start a new watch. |
 | `ApiError` | Anything else; its message says what. A `429` is waited out by the service itself. |
 
-## Fixed instances in vite.config.ts
+## Servers in the stack
+
+A lobby or an SMP world is always there. Declare it in `alchemy.run.ts` with the same request `ensure` takes (`spec`, `labels`, `wake`, `initially`); the resource's id is the server's name:
 
 ```ts
-minekube({
-  bundles: { lobby: { platform: "paper", entry: "src/lobby.ts" } },
-  paper: { version: "26.3" },
-  instances: { lobby: { platform: "paper", resources: { memoryMiB: 1536 }, labels: { "minekube.com/entry": "true" } } },
-});
+const lobby = yield* Minekube.Instance("lobby", { network, spec: Paper.spec({ memoryMiB: 1536 }), labels: { stage: "lobby" } });
+yield* Minekube.Route("Entry", { network, hostname: "@", to: lobby });
+yield* Minekube.Deployment("Lobby", { bundles: [yield* Lobby], network, on: [lobby] });
 ```
 
-Fields: `platform`, `version` (default: the project's `paper.version`/`minestom.version`), `resources.memoryMiB` (256-65536), `resources.cpuMilli`, `volumes` (`{ "/data": { name, sizeMiB } }`), `class`, `startWithin`, `labels`, `wake` (`onRoute` default: a login starts it; `manual`). `mk deploy` ensures them in the target's network before uploading and fails on a refusal; `mk dev` ensures them in `dev.join`'s network, else the local dev network `dev`, and only warns; in the local dev network it also deploys each build that changed to them, and a login at the relay port it prints wakes one. Each is created stopped and wakes on a login; `src/sleep.ts` puts it to sleep again (a project from `mk init` has a fixed instance `main`). A changed spec replaces it, refused with `Occupied` while players are on it unless `--replace-instances`. One removed from the config stays; `mk deploy` names it.
+`Paper.spec` and `Minestom.spec` take `memoryMiB` (256-65536), `cpuMilli`, `volumes` (`{ "/data": { name, sizeMiB } }`), `properties`, `class`, `startWithin` and `version` (default: the platform package's, which `mk upgrade` moves). `properties` are JVM system properties (at most 16; `mk instances ensure --property`). `wake` is `onRoute` (default: a login starts it), `manual`, or `always` (it runs and restarts after a crash, only where the grant allows it: otherwise it runs as `onRoute` and the condition `WakeLimited` says why, in `mk instances get` and the plan). The plan checks the server against what the network's hosts announce (`GET /v1/networks/:network/hosts`) and refuses what the API would. `mk deploy` ensures them before uploading and fails on a refusal; `mk dev` ensures them in the local dev network and deploys each build that changed to them, and a login at the relay port it prints wakes one. A new spec is a new generation: the host replaces the server, volumes stay, and with players on it the API refuses (`Occupied`) unless `force: true`. A server you take out of the stack is deleted by the next deploy; one your code ensured is the code's, and the stack leaves it. The entry is the stack's `Minekube.Route` with the hostname `@`.
 
 ## CLI
 

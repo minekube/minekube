@@ -2,7 +2,7 @@
 
 *Entschieden am 6. Dezember, ersetzt den Entwurf davor.* „Build your first game in a few minutes“ endet heute lokal: Wer ein Spiel live bringen will, braucht einen Server, und ein Paper-Server braucht 2 bis 4 GB RAM, startet in Sekunden und läuft auch ohne Spieler. Cloud Games ist der Teil von Minekube Cloud, in dem ein Spiel nach `mk deploy` einfach läuft: Server entstehen, wenn jemand spielen will, kosten nur, solange gespielt wird, und schlafen sonst. In den Docs heißt das „on demand“.
 
-Gebaut ist davon noch nichts; die Reihenfolge steht am Ende.
+Stand 8. Dezember 2026: gebaut sind die Instanzen der Minekube API (`ensure`, `get`, `list`, `set`, `delete`, `watch`, `ready`) mit Mitgliedschaft, Beitritt, Kontingenten und Phasen, der WebSocket für Hosts, der Prozess-Host (`mk dev`, `mk daemon --host`), der Kubernetes-Host auf Staging (gVisor seit dem 7. Dezember), Wecken beim Join mit dem Relay, das den Spieler hält, Minestom als Plattform, Volumes und die Freigabe eines Hosts für ein Netzwerk, und im Stack `Minekube.Instance`, `Volume` und `Grant`. Geplant sind die Entscheidungen vom 8. Dezember (Spec aus dem Paket der Plattform, Fähigkeiten des Hosts, `properties`, `wake: "always"`, Hosts von Konten mit eigenem Schlüssel) und der Weg zu eigenem Server oder Cluster über Akua; der Host für Cloudflare Containers hängt an einem Spike. Die Reihenfolge steht am Ende.
 
 ## Ziel und Journeys
 
@@ -14,7 +14,7 @@ Gebaut ist davon noch nichts; die Reihenfolge steht am Ende.
 Die Journeys:
 
 1. **Das erste Spiel, ohne Konfiguration.**
-   - `mk init` legt ein Projekt mit einer festen Instanz `main` an, `mk dev` startet es lokal, `mk deploy` bringt es live unter `mein-spiel.g.minekube.net`.
+   - `mk init` legt ein Projekt mit einem Stack und einer festen Instanz `main` an, `mk dev` startet es lokal, `mk deploy` bringt es live unter `mein-spiel.g.minekube.net`.
    - `main` existiert danach, läuft aber nicht. Der erste Join weckt sie, das Relay hält den Spieler, bis sie bereit ist.
    - Nach 10 Minuten ohne Spieler schläft sie wieder, mit ihrer Welt.
 2. **SMP mit Freunden.** Dieselbe feste Instanz mit mehr Speicher und größerem Volume. Ein Join um 3 Uhr nachts weckt sie mit ihrer Welt und ihrem Schlüssel; niemand tritt neu bei.
@@ -29,13 +29,15 @@ Die Journeys:
 
 ## Drei Ebenen
 
+*Entschieden am 8. Dezember: Stack und Code teilen ein Modell, die Requests der API.*
+
 | Ebene | Was | Wer |
 |---|---|---|
-| 0, Primitive | Benannte, verwaltete Instanzen in der Minekube API: `ensure`, `get`, `list`, `set`, `delete`, `watch` | wir, so roh wie möglich |
-| 1, Typen | `Instance.define`: eine Art von Instanz als Code, mit Input-Schema und Standard-Spec, geteilt von Aufrufer und Bundle | das SDK, ein dünner Helfer |
-| 2, Politik | Bibliotheken wie `sleepWhenEmpty`; Matchmaker, Pools, Zeitpläne | Code des Projekts, von `mk init` als editierbarer Code mitgegeben |
+| 0, Primitive | Benannte, verwaltete Instanzen in der Minekube API: `ensure`, `get`, `list`, `set`, `delete`, `watch`, `ready` | wir, so roh wie möglich |
+| 1, Bausteine | Wenige Helfer, die einen Request typisieren, keine Arten: `Paper.spec` und `Minestom.spec`, `Instances`, `Instance.encode(schema, value)` und `Instance.input(schema)` | das SDK, dünn |
+| 2, Politik | Eine „Art“ ist die eigene Funktion des Projekts, die aus ihrem Input einen Request baut (Speicher oder alles andere aus dem Input berechnet); Bibliotheken wie `sleepWhenEmpty`; Matchmaker, Pools, Zeitpläne | Code des Projekts, von `mk init` als editierbarer Code mitgegeben |
 
-Es gibt keine Vorlagen in der Konfiguration, kein `allocate`, kein `warm`, kein `sleepAfter` in der Primitive.
+Es gibt keine Arten, Vorlagen oder Flotten von uns, kein `allocate`, kein `warm`, kein `sleepAfter` in der Primitive. `Instance.define`, `WrongDefinition` und `definition` in der Spec gehen. Ein Server im Stack ist `Minekube.Instance(id, { network, ...ensureRequest })`: dieselben Props wie der `ensure`-Request, derselbe Typ, den `instances.ensure(...)` zur Laufzeit nimmt und `mk instances` sendet. Der Stack ist nur ihr deklarativer Besitzer (planen, vergleichen, `set`, löschen, wenn es wegfällt); was Code selbst startet, gehört dem Code.
 
 ## Entscheidungen
 
@@ -54,10 +56,9 @@ Es gibt keine Vorlagen in der Konfiguration, kein `allocate`, kein `warm`, kein 
   - eine neue Spec ist eine neue Generation, der Host ersetzt die Instanz, Volumes bleiben;
   - Stoppen oder Ersetzen mit Spielern online ist `Occupied`, außer mit `force`.
 - **Feste und dynamische Instanzen.**
-  - Feste (eine Lobby, eine SMP-Welt) stehen unter `instances` in `vite.config.ts`. `mk deploy` und `mk dev` legen sie mit `initially: "Stopped"` an: Sie existieren, schlafen und wachen beim Join.
-  - Eine Instanz, die aus der Konfiguration verschwindet, listet `mk deploy` auf, löscht sie aber nie.
-  - Dynamische (Runden, Matches) stehen nie in der Konfiguration; Code legt sie zur Laufzeit an.
-- **Arten sind Code, nicht Konfiguration.** `Instance.define(art, { input, spec, labels })` trägt die Standard-Spec, so dass `Bedwars.ensure(name, input)` nur Name und Input braucht. Das ist wie die Container-Klasse bei Cloudflare, aber typisiert und von Lobby und Spiel geteilt.
+  - Feste (eine Lobby, eine SMP-Welt) sind `Minekube.Instance` im Stack des Projekts. `mk deploy` und `mk dev` legen sie mit `initially: "Stopped"` an: Sie existieren, schlafen und wachen beim Join. Der Stack ist ihr Besitzer und löscht sie, wenn sie aus ihm verschwinden.
+  - Dynamische (Runden, Matches) stehen nie im Stack; Code legt sie zur Laufzeit an und besitzt sie.
+- **Arten sind Code, nicht Konfiguration und nicht unsere.** Eine Art ist die eigene Funktion des Projekts, die aus ihrem Input einen `ensure`-Request baut, mit Speicher oder allem anderen aus dem Input berechnet, geteilt von Lobby und Spiel. Wir liefern dafür nur Bausteine: `Paper.spec`, `Instances`, `Instance.encode(schema, value)` und `Instance.input(schema)` (das typisierte Kodieren und Lesen des Inputs).
 
 ### Bundles, Input, Bereitschaft
 - **Labels statt einer Liste von Bundles.**
@@ -72,6 +73,7 @@ Es gibt keine Vorlagen in der Konfiguration, kein `allocate`, kein `warm`, kein 
   - Nur ein Login weckt, kein Ping der Serverliste.
   - Die Route des Eingangs sieht auch verwaltete Instanzen über ihre Labels, schlafende eingeschlossen. Ist keine passende bereit oder im Start, weckt sie die erste schlafende mit `wake: "onRoute"` (Standard) und antwortet `starting`.
   - `wake: "manual"` schaltet das ab. `Route.To({ instance })` bedeutet später dasselbe.
+  - `wake: "always"` (gebaut am 8. Dezember): Die Instanz läuft immer und startet nach einem Absturz neu, aber nur dort, wo die Freigabe es erlaubt, ein Wert des Hosts und nicht des Projekts. Die Freigabe trägt die erlaubten Wake-Modi (`mk hosts grant --wake`, Standard `onRoute` und `manual`); erlaubt sie den gewünschten nicht, gilt wirksam `onRoute` mit der Bedingung `WakeLimited` (`mk instances get` und der Plan zeigen sie).
 - **Der wartende Spieler, v0: das Relay hält ihn während des Logins, ohne dass er etwas merkt.**
   - Das Relay puffert das Login Start des Clients und schickt alle 10 s eine Login Plugin Request auf einem unbekannten Kanal. Der Client antwortet „nicht verstanden“, und jedes Paket setzt sein Zeitlimit von 30 s zurück.
   - Ist die Instanz bereit, öffnet das Relay den Stream und spielt das gepufferte Login Start ab. Der Spieler sieht „Logging in…“ und joint nie von Hand neu.
@@ -93,7 +95,7 @@ Es gibt keine Vorlagen in der Konfiguration, kein `allocate`, kein `warm`, kein 
   - Hat der Host eine Generation einer Instanz ohne Volume als weg gemeldet, vergessen Network und Directory die Schlüssel, die ein Ersetzen, Löschen oder neues Token dieser Instanz zurückgezogen hat (`left:` und den Zeiger), denn ihr einziger Ausweis war ein verbrauchtes Token. Erst vergisst das `Directory` den Zeiger, dann das Network (`forgotten`) seine Notiz `retired:`; was ein Ausfall dazwischen liegen lässt, nennt jede spätere Meldung wieder; einen Schlüssel, mit dem das `Directory` noch nicht fertig ist (`Pending`), erst nach fünf Minuten, damit solche nie alle 64 Plätze einer Meldung belegen.
 - **Hosts sind keine Mitglieder.**
   - Ein Schlüssel ist in höchstens einem Network, ein Host bedient mehrere.
-  - In v0 ist ein Host ein Operator mit der Rolle `host`, der ein projiziertes Service-Account-Token zeigt wie die Relays; später gibt es Schlüssel von Hosts, die einem Konto gehören.
+  - Heute ist ein Host ein Operator mit der Rolle `host`, der ein projiziertes Service-Account-Token zeigt wie die Relays. Entschieden am 8. Dezember: Hosts gehören Konten (siehe [Hosts gehören Konten](#hosts-gehören-konten)).
   - Ein Network gibt einen Host per Freigabe mit Limits frei.
 - **Bundles dürfen die API aufrufen,** in ihrem eigenen Network, über einen Proxy im Connector, der mit dem Schlüssel der Instanz signiert; der Schlüssel verlässt den Connector nie. Ein Matchmaker in der Lobby braucht das; das Kontingent begrenzt es.
 
@@ -101,8 +103,8 @@ Es gibt keine Vorlagen in der Konfiguration, kein `allocate`, kein `warm`, kein 
 - **Minestom ist in v0.**
   - Plattformen der Instanzen sind `paper` und `minestom`, mit einem Image pro Plattform und Version.
   - Ein Host sagt, welche Versionen er bedient; eine andere lehnt `ensure` mit `Unsupported` ab.
-- **Volumes sind eigene, benannte Ressourcen.**
-  - Ihr Leben hängt nicht an einer Instanz: Ein Ersetzen behält die Welt, ein versehentliches Löschen der Instanz auch.
+- **Volumes sind benannte Teile der Spec** (`volumes: { "/data": { name, sizeMiB } }`), keine eigene Ressource des Stacks.
+  - Ihr Leben hängt nicht an einer Instanz: Ein Ersetzen behält die Welt, ein Löschen der Instanz auch; die API behält die Volumes eines Netzwerks.
   - In v0 liegen sie bei dem Host, der sie hält.
 - **Kontingente pro Network aus der Freigabe** (laufende Instanzen, Speicher, Volumes, und mit `maxInstances` alle Instanzen, laufend oder nicht, höchstens 500), geprüft beim Anlegen und Wecken (`OverQuota`, 403). Ohne freigegebenen Host lehnen `ensure` und `set` mit `NoHost` ab (403, `{ "_tag": "NoHost", "network": …, "reason": … }`).
 - **Der Input liegt neben der Instanz,** nicht in ihr: Routen, Kontingente und `list` lesen ihn nie, `list` zeigt die Spec ohne ihn; `get` und `Self` haben ihn.
@@ -115,20 +117,22 @@ Es gibt keine Vorlagen in der Konfiguration, kein `allocate`, kein `warm`, kein 
 ## API und Code
 
 ```ts
-// fixed instances (vite.config.ts): mk deploy and mk dev ensure them, asleep until someone joins
-instances: {
-  main: { platform: "paper", labels: { "minekube.com/entry": "true" }, resources: { memoryMiB: 1536 }, volumes: { "/data": { name: "main", sizeMiB: 2048 } } },
-}
-
-// a kind of instance, shared by the lobby and the game
-export const Bedwars = Instance.define("bedwars", {
-  input: Schema.Struct({ map: Schema.Literals(["castle", "desert"]), mode: Schema.Literals(["solo", "duo"]) }),
-  spec: { platform: "minestom", version: "2026.10.07-26.2", resources: { memoryMiB: 1024 }, startWithin: 60 },
-  labels: { game: "bedwars" },
+// a fixed instance in the project's stack: mk deploy and mk dev ensure it, asleep until someone joins
+yield* Minekube.Instance("main", {
+  network,
+  spec: Paper.spec({ memoryMiB: 1536, volumes: { "/data": { name: "main", sizeMiB: 2048 } } }),
+  labels: { "minekube.com/entry": "true" },
 })
-yield* Bedwars.ensure(`bedwars-${id}`, { map: "castle", mode: "solo" })   // lobby
-yield* (yield* Instances).ready(`bedwars-${id}`, "30 seconds")
-const { map, mode } = yield* Bedwars.input                                  // in the bedwars bundle
+
+// a "kind" is your own function from an input to a request, shared by the lobby and the game
+const bedwars = (input: { map: "castle" | "desert"; mode: "solo" | "duo" }) =>
+  Instance.encode(BedwarsInput, input).pipe(Effect.map((encoded) => ({
+    spec: Minestom.spec({ memoryMiB: input.mode === "solo" ? 768 : 1024, startWithin: 60, input: encoded }),
+    labels: { game: "bedwars" },
+  })))
+yield* instances.ensure(`bedwars-${id}`, yield* bedwars({ map: "castle", mode: "solo" }))   // lobby
+yield* instances.ready(`bedwars-${id}`, "30 seconds")
+const { map, mode } = yield* Instance.input(BedwarsInput)                                    // in the bedwars bundle
 
 // policy as editable code: stop this instance after 10 minutes without players
 yield* instances.set(self.name, { desired: "Stopped" })
@@ -178,6 +182,43 @@ Eine verwaltete Instanz ist auch unter ihrem eigenen Hostnamen erreichbar, `<nam
 - Hoster müssen bei uns nicht mitmachen; sie brauchen nur eine API.
 - Den Vertrag hat das Network mit dem Hoster, dessen Zugangsdaten liegen beim Host, nicht bei uns. Für die Minekube API ist ein Hoster dasselbe wie eigene Hardware: kein Marktplatz, keine Abrechnung, keine Verifizierung durch uns.
 - Pterodactyl und Pelican betreiben die meisten Minecraft-Hoster. Dort gibt es Starten, Stoppen und Löschen, also genau `Running`, `Stopped` und Löschen; ein Open-Source-Host dafür macht hunderte Hoster nutzbar.
+
+### Standard-Spec und Fähigkeiten des Hosts
+
+*Entschieden am 8. Dezember.* Die Spec ist die Standard-Spec der API, und ein Host sagt, was er betreibt: `Spec` und `Capabilities` (Versionen je Plattform, Klassen) in `packages/platform/network/src/Instances.ts` sind der Vertrag. Ein Host-eigenes Schema für `run`, ein `minecraft/v1`-Umschlag um die Spec und ein stackseitiges `Host.make` (ein Vertrag, den jeder Host als Paket veröffentlicht, samt `@minekube/minekube-host`) entfallen; der Host sagt in `Capabilities` nur, was er kann, und die API prüft beim `ensure` dagegen, wie sie es mit `Unsupported` schon tut. Der Plan eines Stacks prüft einen Server gegen die Fähigkeiten des Hosts und die Freigabe des Netzwerks, bevor etwas deployt wird; die Hosts liest er mit `GET /v1/networks/:network/hosts`, den der Eigentümer, Admins und die Server des Netzwerks sehen dürfen, samt `capabilities` je Host.
+
+- **JVM-Systemeigenschaften** sind ein allgemeines `properties`-Feld der Spec (höchstens 16, `mk instances ensure --property`), für jede Plattform (etwa Minestoms `entity-view-distance`); `minestom.accept-transfers` bleibt der eigene Standard des Hosts. Welche Eigenschaften ein Host zulässt, sagt er in seinen Fähigkeiten.
+- **Was ein Server sonst braucht** (Plugins, Konfigurationsdateien, eine Welt zum Herunterladen, Ops) sind geplante Ressourcen des Stacks mit eigenen Schemas ([projects.md](projects.md#plattform-und-netzwerk-zwei-schichten)); ob ein Host sie erlaubt, ist seine Politik, und die API und der Host prüfen noch einmal. Ein Host für „ein Container, er gehört dir“ nimmt beliebige Images und Plugins, ein anderer nur Minekube-Spiele auf Paper mit begrenztem ausgehenden Verkehr.
+- **Ein Panel als Host** (Pterodactyl, Pelican) setzt `Running`, `Stopped` und Löschen um und nimmt, was dessen API hergibt.
+
+### Hosts gehören Konten
+
+*Entschieden am 8. Dezember, geplant.* Ein Host gehört einem Konto (`host#owner@account`): Jeder gibt seinen eigenen Host für sein eigenes Network frei, ohne Admin. Der Host weist sich mit einem eigenen Ed25519-Schlüssel aus, den er einmal mit einem kurzlebigen Einmal-Code anmeldet, den `Minekube.Host` im Stack gibt; das ersetzt die Rolle `host` des Operators mit einem projizierten Service-Account-Token. Ein Host braucht damit keinen Issuer eines Clusters. Die Freigabe (`Minekube.Grant`) wird die Antwort des Hosts selbst auf die Anfrage eines Networks, kein Aufruf eines Admins mehr. Offen: ob `MINEKUBE_OPERATORS` nur den ersten Admin aufsetzt und ob eine Rolle `viewer` nötig ist (bis zur Antwort: nur der erste Admin, kein `viewer`).
+
+### Freigaben und Limits: Einwilligung von beiden Seiten
+
+*Entschieden am 8. Dezember, geplant (mit dem Schritt Zugriff).* Zwei Primitive, die man nicht vermischt:
+
+- **Rechte entscheiden, WER etwas darf.** Beziehungstupel, boolesch, ohne Daten (siehe [network.md](network.md#zugriff-und-rollen-minekubepermissions)). Limits stehen nie in Tupeln.
+- **Eine Freigabe (Grant) ist DATEN:** das Angebot des Host-Eigentümers an ein Network mit seinen Limits: `maxRunning`, `maxMemoryMiB`, `maxVolumeMiB`, `maxInstances`, die erlaubten Wake-Modi, die Plattformen, Versionen und Klassen aus den Fähigkeiten des Hosts, und ein optionales `until`. Der Eigentümer des Hosts schreibt sie (`host#owner`), und der Admin des Networks entscheidet, den Host zu nutzen (`network#uses@host`). Eine Instanz läuft nur, wenn beides da ist. „Grant“ bleibt der Name in der API, in `mk hosts grant` und in `Minekube.Grant`; der freie Anteil eines Hosts ist genau so eine Freigabe.
+
+Gewünscht und wirksam sind getrennt:
+
+- **Die Instanz behält ihre gewünschte Spec** (etwa `wake: "always"`). Die API berechnet den wirksamen Zustand aus der Freigabe und sagt in den Status-Bedingungen, warum er abweicht (`WakeLimited`, `OverQuota`, `NoGrant`); `mk instances` und `alchemy plan` zeigen sie.
+- **Schrumpft die Freigabe,** werden die wirksamen Werte begrenzt. Ist sie weg, stoppen die Instanzen dieses Networks auf dem Host geordnet (Welt gespeichert, Spieler umgezogen); Volumes und Konfiguration bleiben und werden nie gelöscht. Kommt sie zurück, gilt der gewünschte Zustand von selbst wieder, ohne neues Deployment.
+- **Ein Host kann immer entziehen;** laufende Instanzen eines Networks blockieren das nie.
+- **Reihenfolge, wenn ein Kontingent schrumpft** (`maxRunning` von 3 auf 1): Jede Instanz hat eine optionale ganze Zahl `priority`, die ihr Network setzt (Standard 0). Höhere bleibt, bei Gleichstand die älteste Instanz.
+- **`until`** begrenzt eine Freigabe in der Zeit (immer an bis Freitag).
+
+Dasselbe Muster gilt für jedes Limit: keine eingebaute Politik, kein Datenverlust, Entzug immer möglich.
+
+### Eigener Server oder Cluster über Akua
+
+*Entschieden am 8. Dezember, geplant.* Der Weg zu einem eigenen Server oder Cluster ist das eigene Konto des Nutzers bei [Akua](https://docs.akua.dev), und er bezahlt Akua direkt. Minekube baut keine eigene Abrechnung, keinen Proxy der Akua-API und hält keine Akua-Zugangsdaten. Ohne Konto auszuprobieren heißt Minekubes eigener Cloud-Games-Host mit seiner freien Freigabe (eine Freigabe wie jede). Ein eigenes Akua-Konto ist optional und für jeden, der Kontrolle will, empfohlen.
+
+- **Akuas Wege, im Stack deklariert,** mit Akuas eigenem Alchemy-Provider, den Akua aus seinem veröffentlichten OpenAPI-Dokument erzeugt, wie seine CLI und sein SDK (nichts davon schreiben wir in diesem Repository): `Akua.Cluster` (ein gehosteter Cluster), `Akua.NodePool`, `Akua.JoinToken` (der eigene Linux-Server tritt bei), `Akua.Install`, `Akua.Upstream` (private Images, über Akua gezogen) und `Akua.Package` (KCL aus einem Verzeichnis, veröffentlicht, wenn es sich ändert). Nie eine rohe VM mit einem von Hand installierten Kubernetes. Unsere Stacks nutzen ihn, sobald Akua ihn liefert. Der Cloud-Games-Host kommt dann als Akua-Paket neben `@minekube/host-kubernetes`; unsere eigene Produktion zieht später genauso um.
+- **Ohne statische Tokens, wo Akua es erlaubt.** Der Provider nutzt die eigene Akua-CLI-Sitzung des Nutzers auf seinem Rechner. In CI braucht er ein Akua-API-Token, bis es ohne geht; ob CI darauf wartet, ist offen. Ein Host braucht keinen Issuer des Clusters, er weist sich mit seinem Schlüssel aus.
+- **Ein Cluster zum Testen:** `const cluster = yield* Akua.Cluster(...)`, dann `KubernetesHost({ kubeconfig: cluster.kubeconfig })`, dann die Networks; ein Hoster nutzt denselben Provider für seine Flotte.
 
 **Kapazität gehört nicht in Spielcode.**
 - Welcher Host ein Network bedient, ist eine Freigabe des Networks.
@@ -261,7 +302,7 @@ Jeder Schritt ist einzeln mergebar und getestet.
 2. **Darauf:**
    - das Durable Object des Networks und der Worker, mit Wecken über die Route und Verbindung zum Host [2D] [R];
    - der Beitritt mit `mke_` [2D] [R];
-   - SDK und CLI: `Instances`, `Instance.define`, `mk instances`, `instances` in `vite.config.ts`.
+   - SDK und CLI: `Instances`, `mk instances`, im Stack `Minekube.Instance`.
 3. **Dann:**
    - `@minekube/host` mit dem Prozess-Host und dem ganzen Ablauf von Anfang bis Ende lokal;
    - der Kubernetes-Host auf Staging [R], parallel `sleepWhenEmpty` und die Vorlage von `mk init`;
@@ -273,7 +314,7 @@ Jeder Schritt ist einzeln mergebar und getestet.
    - eigener Knoten-Pool für gVisor, Grenzen für ausgehenden Verkehr;
    - Verbindungen zu Hosts nur bei Bedarf;
    - der Wartesaal in der Konfigurationsphase;
-   - Hosts, die einem Konto gehören;
+   - Hosts, die einem Konto gehören (mit eigenem Schlüssel statt der Rolle `host`);
    - Volumes löschen per API.
 6. **Nach dem Spike:** der Host für Cloudflare Containers, dann `mk dev` standardmäßig darauf, der Prozess-Host nur ohne Docker.
 
@@ -287,9 +328,9 @@ Jeder Schritt ist einzeln mergebar und getestet.
 - Ein Worker als Mitglied eines Networks ([backends.md](backends.md)) für Cron und externe Matchmaker.
 - Eine Freigabe, die einschränkt, welche Mitglieder `ensure` aufrufen dürfen.
 - Den Input in der API gegen ein JSON Schema der Art prüfen, für Hilfe in `mk instances ensure`.
-- Der Hub auf Cloud Games, nach dem Start. Heute ist nur sein Spiel ein Network wie jedes andere (`mk deploy`); seinen Server legt `infra/src/Hub.ts` als eigenes Deployment an, ohne gVisor und Kontingent. Damit er als feste Instanz in `apps/networks/hub/vite.config.ts` läuft, fehlen, jeweils allgemein:
+- Der Hub auf Cloud Games, nach dem Start. Heute ist nur sein Spiel ein Network wie jedes andere (`mk deploy`); seinen Server legt `infra/src/Hub.ts` als eigenes Deployment an, ohne gVisor und Kontingent. Damit er als feste Instanz im Stack des Hubs (`apps/networks/hub/alchemy.run.ts`) läuft, fehlen, jeweils allgemein:
   - die Rolle Login-Server für ein Network, die ein Admin vergibt und mit der seine Instanzen sich mit ihrem Schlüssel ausweisen, statt dem Service-Account des Deployments [R];
-  - eine Instanz, die immer läuft und nach einem Absturz neu startet, soweit der Grant es erlaubt;
+  - `wake: "always"`: eine Instanz, die immer läuft und nach einem Absturz neu startet, soweit der Grant es erlaubt;
   - ein Grant eines Admins für `play`, in Alchemy deklariert, den das Abschalten ungenutzter freier Networks nie trifft;
-  - Einstellungen von Minestom in der Spec der Instanz (der Hub braucht `entity-view-distance=8`).
+  - `properties` in der Spec der Instanz (der Hub braucht `entity-view-distance=8` für Minestom).
   - Dann Staging, dann Produktion, und `Hub.ts` schrumpft auf den Grant. Zu messen: der erste Render unter gVisor (etwa 25 s statt 9 s auf 2 CPUs) und der Speicher auf dem Knoten.

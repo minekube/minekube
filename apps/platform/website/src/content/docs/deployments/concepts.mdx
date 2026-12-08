@@ -28,28 +28,18 @@ When a server's bundles change, its runtime swaps them in [the same way `mk dev`
 
 ## Declared in the project
 
-Because servers carry labels, a project can name its servers without knowing a single address. Where a project deploys is configuration, in `vite.config.ts`, like the environments of a Wrangler configuration:
+Because servers carry labels, a project can name its servers without knowing a single address. Where a project deploys is declared in its [stack](/games/configuration/stack), like the environments of a Wrangler configuration:
 
-```ts title="vite.config.ts"
-targets: {
-  lobby: {
-    network: "my-network",
-    selector: "stage=lobby",
-    bundles: ["lobby"],
-  },
-  arena: {
-    network: "my-network",
-    selector: "game=arena",
-    bundles: ["arena"],
-  },
-},
+```ts title="alchemy.run.ts"
+yield* Minekube.Deployment("Lobby", { bundles: [yield* Lobby], network, on: "stage=lobby" });
+yield* Minekube.Deployment("Arena", { bundles: [yield* Arena], network, on: "game=arena" });
 ```
 
-- **The server says what it is,** with its labels in its `connector.json`. **The project says where it goes,** with a selector per target. Neither has to know the other's details.
-- **A target can name its bundles.** `mk deploy arena` then uploads only the arena, as a version of its own. Without `bundles`, a target deploys every bundle of the project that runs on servers. See [Run different games on different servers](/deployments/different-servers).
-- **The selector is required.** Every server of the network is `"*"`, written out, so a forgotten selector is an error and not a deploy to every server.
-- **The command line can do the same,** with `--bundle` and `--selector`, because every command is one call to the Minekube API and the configuration only fills in its arguments.
-- **A rollback stays a command.** It resets a moment and does not describe where the project goes, so it does not belong in the configuration.
+- **The server says what it is,** with its labels in its `connector.json`. **The project says where it goes,** with a selector or the servers it declares per deployment. Neither has to know the other's details.
+- **A deployment names its bundles.** `mk deploy` then uploads each deployment's bundles as a version of their own. See [Run different games on different servers](/deployments/different-servers).
+- **Where it runs is required.** Every server of the network is `"*"`, written out, so a forgotten selector is an error and not a deploy to every server.
+- **The command line can do the same,** with `mk versions deploy --selector`, because every command is one call to the Minekube API and the stack's resources call the same API.
+- **A rollback stays a command.** It resets a moment and does not describe where the project goes, so it does not belong in the stack.
 
 ## Why selectors and content hashes
 
@@ -60,7 +50,7 @@ targets: {
 ## What they are not
 
 - **Not for clients.** Versions hold bundles for Paper and Velocity. Client bundles are installed on clients directly.
-- **Not a deployment per bundle.** A deployment assigns a whole version to one selector. Bundles that go to different servers are different versions, one per target, each with the bundles the target names. They can come from one project.
+- **Not a deployment per bundle.** A deployment assigns a whole version to one selector. Bundles that go to different servers are different versions, one per deployment, each with the bundles the deployment names. They can come from one project.
 - **Not a server image.** Deployments change the bundles a running server loads, never the server software, the Minekube plugin or the world. [Minekube Cloud](/cloud/concepts) installs and updates servers.
 
 ## Built and planned
@@ -70,10 +60,10 @@ What is built is the simple form, and it already runs a whole network. The rest 
 | Built | Planned |
 | --- | --- |
 | A version to the servers one selector picks, any number of deployments side by side, the newer winning per bundle name | Rollouts in waves: a version to a share of the selector's servers first, the next wave once they run it, stopping when one cannot |
-| Targets with a network, a selector and their bundles in `vite.config.ts`, and the same with `--bundle` and `--selector` | Label keys and values typed with a Schema of the project, so a misspelt label is an error in the editor |
+| Deployments with a network, servers or a selector and their bundles in the stack, and the same with `mk versions deploy --selector` | Label keys and values typed with a Schema of the project, so a misspelt label is an error in the editor |
 | A canary as a label, `channel=canary` | Updates a game [holds](/deployments/controlled-updates) until a round ends, and a label the registry sets while an update waits, for routing to send new players elsewhere |
 | Rolling back to the version before or any earlier one, and ending a deployment | Keeping a network's newest versions and dropping older ones |
-| Bundles stored by their hash, installed by the connector, swapped with players connected | [Hostnames per target](/deployments/hostnames) and custom domains |
+| Bundles stored by their hash, installed by the connector, swapped with players connected | [Hostnames per deployment](/deployments/hostnames) and custom domains |
 
 ## Related
 

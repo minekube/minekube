@@ -10,7 +10,7 @@ Sleeping is policy, not part of the platform. `sleepWhenEmpty` is a short librar
 
 ## Before you start
 
-- **The server is a managed instance:** a [fixed instance](/games/write/instances#fixed-servers-in-vite-config-ts) in `vite.config.ts`, or one that code ensures with `Instance.define`. A server you run yourself and that joined the network (`mk server`, an invite) never sleeps.
+- **The server is a managed instance:** a [fixed server](/games/write/instances#fixed-servers-in-the-stack) in the project's stack, or one that code ensures. A server you run yourself and that joined the network (`mk server`, an invite) never sleeps.
 - **The network has a host** that runs its instances. See [Start servers from code](/games/write/instances#before-you-start).
 
 ## Make a server sleep
@@ -87,5 +87,5 @@ export const sleep = Effect.gen(function* () {
 ## Related
 
 - [Start servers from code](/games/write/instances): managed instances, `Instances`, `ifRevision` and the refusals.
-- [Vite plugin and configuration](/games/configuration/vite-plugin#fixed-instances): fixed instances and `wake`.
+- [The project's stack](/games/configuration/stack): servers, `wake` and deployments.
 - [SDK packages](/games/reference/sdk): `sleepWhenEmpty` and `Sleep` in each platform package.

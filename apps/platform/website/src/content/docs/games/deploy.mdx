@@ -1,83 +1,47 @@
 ---
 title: Deploy your game
 type: get-started
-description: Put a game from mk dev online for players - create a network, name a target in vite.config.ts, deploy with d in mk dev or mk deploy, add environments such as staging, and what free hosting allows.
+description: Put a game from mk dev online for players - log in, deploy the project's stack with mk deploy, add environments such as staging with stages, and what free hosting allows.
 ---
 
-`mk dev` runs your game on your machine. To put it online for players, you need three things: a network, a target that names it in `vite.config.ts`, and a deploy. In `mk dev`, press `d` and it walks you through all three.
+`mk dev` runs your game on your machine. To put it online for players, deploy the project's [stack](/games/configuration/stack): it declares the network players join, the server and the game on it, and `mk deploy` creates what is missing and rolls the game out.
 
-**Before you start:** log in with `mk login`. `mk` deploys to the Minekube API it was made for. To deploy to another, such as [one you host yourself](/relays/self-host), set `api` in `vite.config.ts` or `MINEKUBE_API`.
+**Before you start:** log in with `mk login`. `mk` deploys to the Minekube API it was made for. To deploy to another, such as [one you host yourself](/relays/self-host), pass `--api` or set `MINEKUBE_API`.
 
-## Create a network
+## Plan, then deploy
 
-A network is where your game runs online and where players join. It belongs to your account:
+In your project:
 
 ```sh
-mk network create my-game
+mk plan
 ```
 
-`mk` prints the address players join, `my-game.g.minekube.net` at Minekube's API. `mk network list` lists your networks.
+`mk plan` shows what a deploy would create, update, replace or delete, and changes nothing. The first time, it says the network and the server will be created and the game uploaded as a version.
 
-`mk init` offers this for you: at a terminal, when you are logged in, it asks whether to create a network named after the project and writes the target below into `vite.config.ts`.
-
-## Name a target
-
-A target is a named destination: a network and which of its servers get the bundles, like [environments in Wrangler](https://developers.cloudflare.com/workers/wrangler/environments/). Add one to `minekube()` in `vite.config.ts`:
-
-```ts title="vite.config.ts" {4-6}
-minekube({
-  bundles: { "my-game": { platform: "paper", entry: "src/game.ts" } },
-  paper: { version: "26.3" },
-  targets: {
-    prod: { network: "my-game", selector: "*" },
-  },
-}),
-```
-
-`prod` is just a name: call it what you like. The selector picks the servers by their [labels](/networks/labels#selectors), and `"*"` means every server of the network. You write it out on purpose, so a forgotten selector never deploys to all of them.
-
-## Deploy
-
-In `mk dev`, press `d`. It shows the target, the bundles and the commit it records, and asks before it deploys. Press Enter, and it builds, uploads and deploys, then follows the rollout until the servers run the new version.
-
-If the project has no target yet, `d` opens a panel in its place:
-
-- the networks your account owns, and **Create network** with the project's name,
-- the change to `vite.config.ts` as a diff, before anything is written,
-- `o` opens this page.
-
-Choose a network and press Enter: `mk` creates the network if you chose a new one, writes the target, and deploys.
-
-Outside `mk dev`, in your project:
+Then deploy:
 
 ```sh
 mk deploy
 ```
 
-```txt
-Built my-game (paper 26.3, 652 KB) into dist
-Deployed version 536a8f9a9253 to prod (every server in my-game): my-game (paper 26.3, 652 KB)
-```
+Alchemy asks before it changes anything at a terminal (`--yes` skips the question; an agent must pass it). It builds the bundle, uploads it as a [version](/deployments/concepts) of the network, creates the network and the server the stack declares, and deploys the version to the server, which swaps it in while players stay connected. A second `mk deploy` with nothing changed changes nothing.
 
-Each server swaps the new version in while players stay connected. To deploy again, change your game and repeat. [Deploy a version](/deployments/deploy) covers every flag, and [Roll back and undeploy](/deployments/rollback) shows how to go back.
+The network is named in the stack. `mk init` writes your project's own name for the stage `prod`, the default stage of `mk deploy`, and `mk` prints the address players join, `my-game.g.minekube.net` at Minekube's API. `mk network list` lists your networks.
+
+To deploy again, change your game and run `mk deploy`. [Roll back and undeploy](/deployments/rollback) shows how to go back.
 
 ## Add environments
 
-You can have as many targets as you like. A common setup is a staging network to try a version before players get it:
-
-```ts title="vite.config.ts"
-targets: {
-  staging: { network: "my-game-staging", selector: "*" },
-  prod: { network: "my-game", selector: "*" },
-},
-```
+A stage is a name under which the stack's state is kept, and the stack can declare something else for it. A project from `mk init` declares its own network in `prod` and one with the stage's name in every other stage, so staging never touches production:
 
 ```sh
 mk deploy staging
 mk deploy prod
 ```
 
-With several targets, `mk deploy` needs the target's name, and `d` in `mk dev` asks which one. A target can also pick only some servers of a network, such as `selector: "channel=canary"`, and deploy only some bundles, such as a lobby to one group of servers and an arena game to another. See [Run different games on different servers](/deployments/different-servers).
+`mk deploy staging` creates the network `my-game-staging`, with its own server, and deploys the same bundle there. See [The project's stack](/games/configuration/stack#stages-and-state).
+
+A deployment can also pick only some servers of a network, such as `on: "channel=canary"`, and deploy only some bundles, such as a lobby to one group of servers and an arena game to another. See [Run different games on different servers](/deployments/different-servers).
 
 ## What free hosting allows
 
@@ -90,22 +54,21 @@ At Minekube's API, your account's first network gets free hosting on [Cloud Game
 | Volume space | 2048 MiB |
 | Sleep | A server with no player for 10 minutes stops. The next player's join starts it again |
 
-Free networks share their part of Cloud Games. When it is full, `mk network create` and `mk deploy` say so: `Free hosting is full right now`. Your network gets a host once a free network leaves. You can also deploy to servers you run yourself, which [join the network](/networks/let-servers-in) with no host at all. The exact values and ceilings are in [Cloud Games limits](/cloud/limits#cloud-games).
+Free networks share their part of Cloud Games. When it is full, `mk deploy` says so: `Free hosting is full right now`. Your network gets a host once a free network leaves. You can also deploy to servers you run yourself, which [join the network](/networks/let-servers-in) with no host at all: leave the server out of the stack and put the deployment `on: "*"`. The exact values and ceilings are in [Cloud Games limits](/cloud/limits#cloud-games).
 
 ## When a deploy says no
 
 | `mk` says | What to do |
 | --- | --- |
-| `vite.config.ts names no target to deploy to` | [Name a target](#name-a-target), or press `d` in `mk dev` |
-| `No network my-game. Create it with mk network create my-game` | [Create the network](#create-a-network), or choose another of yours in the target |
-| `my-game belongs to another account` | Choose a network of your own. Network names are unique across the API |
-| `vite.config.ts has the targets staging, prod: name one` | `mk deploy prod` |
+| `<folder> has no alchemy.run.ts` | Run it in your project folder, or pass `--root` |
+| `<network> belongs to another account` | Choose a network of your own in the stack. Network names are unique across the API |
 | `Not logged in at https://api.minekube.com. Run mk login` | `mk login` |
 | `Free hosting is full right now` | See [What free hosting allows](#what-free-hosting-allows) |
+| A server's `OverQuota` | The grant allows fewer servers, less memory or less volume than the stack asks for: lower the number in the server's spec |
 
 ## Related
 
-- [Deploy a version](/deployments/deploy): every flag of `mk deploy`, and uploading now to deploy later.
-- [Versions and deployments](/deployments/): how versions, targets and selectors fit together.
-- [Vite plugin and configuration](/games/configuration/vite-plugin): every field of `minekube()`.
+- [The project's stack](/games/configuration/stack): every resource a project declares.
+- [Deploy a version](/deployments/deploy): `mk deploy` and its flags, and deploying a version that exists.
+- [Versions and deployments](/deployments/): how versions, deployments and selectors fit together.
 - [Cloud Games limits](/cloud/limits): what a hosted server may use.

@@ -226,7 +226,7 @@ const games = [
     label: 'Configuration',
     items: [
       {label: 'Overview', link: '/games/configuration/'},
-      {label: 'Vite plugin and configuration', link: '/games/configuration/vite-plugin'},
+      {label: 'The project\'s stack', link: '/games/configuration/stack'},
       {label: 'Change the platform version', link: '/games/configuration/platform-version'},
     ],
   },

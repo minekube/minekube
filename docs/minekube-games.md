@@ -154,6 +154,8 @@ Der **Gameplay-Pfad** bleibt Edge → Server. Der **Kontrollpfad** macht denselb
 
 ### Die Bausteine und wem sie gehören
 
+<!-- OUTDATED: there is no Minekube workspace per account (rights are `@minekube/permissions`, docs/network.md) -->
+
 | Ebene | Komponenten | Bausteine, aus denen man etwas bauen kann |
 |---|---|---|
 | **Zugang und Gestaltung** | Hub, Web/Dashboard, Browser, gehosteter OpenCode oder eigener Agent | Ein **Katalogeintrag** verweist auf eine spielbare Instanz, eine freigegebene Vorlage oder beides. Ein **Join** prüft Zugriff und Verfügbarkeit. Eine **Chat-Session** referenziert das Projekt; dieselben Projekt-APIs sind in der IDE verfügbar. |
@@ -332,6 +334,7 @@ Die lokale Demo lädt ein vom Betreiber angegebenes Bundle aus einer Datei und r
 ### State, Hosting und Weltbetrieb
 
 - **Minekube auf Akua mit verknüpften Workspaces:** Ein Nutzer soll einen eigenen Akua-Workspace anlegen oder einen bestehenden verbinden können. Games verknüpft Projekte und Instanzen mit den freigegebenen Akua-Ressourcen. Akua stellt Server, Cluster und Installationen bereit und liefert deren Betriebs-APIs, Logs und bei Freigabe Terminalzugriff. Minekube behält seine eigenen Games-, Connect- und Browser-APIs und veröffentlicht seine Cloudflare Workers und Durable Objects über die eigene Infrastruktur, etwa mit Alchemy. Derselbe Agent kann beide APIs über MCP oder Code Mode kombinieren und daraus Websites, Statusseiten oder Dashboards bauen. Die Verbindung erteilt Rechte auf konkrete Ressourcen; Zugriff auf ein Game ist keine Freigabe für den ganzen Akua-Workspace.
+<!-- OUTDATED: there is no Minekube workspace per account; the way to an own server or cluster is the user's own Akua account (docs/cloud-games.md) -->
 - **Effect Entities und Workflows:** [`CloudflareCluster`](https://effect.website/docs/v4/api/platform-cloudflare/CloudflareCluster) unterstützt Effect Entities auf SQLite-backed Durable Objects; die [Alchemy-Integration](https://effect.website/docs/v4/api/platform-cloudflare/AlchemyCloudflareCluster) passt zum vorgesehenen Stack. Eine Entity verwaltet zum Beispiel eine `MatchQueue` pro Netzwerk/Modus. Ein Workflow reserviert Kapazität, startet die Spielinstanz über Akua, wartet auf Readiness, übergibt die Spieler an Connect und räumt später auf. Wiederholte Ausführung darf nicht doppelt provisionieren oder teleportieren. Kundencode erhält scoped State-Bindings. [Durable Object Facets](https://developers.cloudflare.com/dynamic-workers/usage/durable-object-facets/) sind später eine Option für isolierten SQLite-Zustand dynamischer Erweiterungen.
 - **Edge überall, Simulation nah an der Gruppe:** Lobbys mit vorbereiteten Karten können in mehreren Regionen laufen; ein Match startet nahe seinen Spielern. Eine persistente Welt hat eine autoritative schreibende Instanz mit lokalem Speicher und versionierten R2-Backups. Plattformzustand und Weltdateien haben verschiedene Lebenszyklen. Chunks, Entities, Bewegung und die Tick-Schleife bleiben beim Spielserver. Kleine Hubs können vorberechnete Chunks teilen; leere Match-Instanzen können beendet werden.
 - **Mehrere Hosting-Pfade:** Verwalteter Akua-Server, vom Betreiber provisionierte Hetzner-/Cloud-VM, lokaler Linux-Host oder Container, eigener angebundener Kubernetes-Cluster. Akua kann je nach Betreiber einen verwalteten Cluster nutzen, eigene Linux-Knoten aufnehmen oder an einen bestehenden Cluster bzw. freigegebene Namespaces anbinden. Schwerere, dynamische Serverflotten sind ein Anwendungsfall für Kubernetes; der Einstieg mit einem Paper-Server braucht ihn aus Nutzersicht nicht. Server- und Infrastrukturaktionen haben explizite Rechte, Budgets und sichtbaren Status.
@@ -442,7 +445,7 @@ Der Einmal-Code entsteht im Spiel bei mir, und ich gebe ihn selbst meinem Agente
 1. Der Skill zeigt meinem Agenten den Weg zu einem eigenen Server mit Akua: Trial-Server, eigener Linux-Server oder eigener Cluster.
 2. Startpunkt ist ein Akua-Paket im Skill, das der Agent wie den Spielcode anpasst.
 3. Der Server tritt per Token meinem Netzwerk bei, mit Labels wie `game=parkour`.
-4. `mk deploy` mit einem Ziel `{ network: "mein-netz", selector: "game=parkour" }` in `vite.config.ts` bringt genau die Version dorthin, die ich lokal gespielt habe.
+4. `mk deploy` auf dem Stack, dessen Deployment das Netzwerk `mein-netz` und den Selektor `game=parkour` nennt, bringt genau die Version dorthin, die ich lokal gespielt habe.
 
 **Story 4: Das Netzwerk wächst.** Lobby, Arenen, `/lobby` und das Zurückfallen nach einem Kick sind ein Network-Bundle. Server finden sich per Selektor. Ein schlafender Match-Server wird beim Join geweckt, der Spieler wartet so lange.
 

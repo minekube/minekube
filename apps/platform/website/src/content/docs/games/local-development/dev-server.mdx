@@ -36,10 +36,10 @@ Several dev setups can run on one machine, one per dev slot from 0 to 99, for ex
 | 4775 | 4775 + 100N | The daemon, for `mk client` |
 | 4776 | 4776 + 100N | The local Minekube API |
 | 4777 | 4777 + 100N | The dev server's profiler endpoint, on `127.0.0.1` only; [`mk profile`](/games/local-development/profile) reaches it through the daemon |
-| 25565 | 25565 + 100N | The local relay, where players join the project's fixed instances |
+| 25565 | 25565 + 100N | The local relay, where players join the servers the stack declares |
 | 25577 | 25577 + 100N | The dev network's relay (`mk server --network`), in front of its proxy |
 
-Choose the slot with `--slot N` on `mk server` and `mk dev`, with `MINEKUBE_DEV_SLOT=N` for every `mk` command, or for one project in `vite.config.ts`: `minekube({ dev: { slot: 2 } })`. `--port` on `mk server`, or `dev.port`, moves only the port players join at. `mk server` prints its slot and ports when it starts, and `mk dev` points the project's `.mcp.json` at its slot's devtools.
+Choose the slot with `--slot N` on `mk server` and `mk dev`, with `MINEKUBE_DEV_SLOT=N` for every `mk` command, for `mk dev` and `mk server`. `--port` on `mk server` moves only the port players join at. `mk server` prints its slot and ports when it starts, and `mk dev` points the project's `.mcp.json` at its slot's devtools.
 
 The CLI runs the server on a pinned Oracle GraalVM, which it downloads once into the Minekube home. GraalVM JIT-compiles your game's code. `--java` picks another Java, and `--server` another server directory.
 
@@ -48,18 +48,18 @@ The CLI runs the server on a pinned Oracle GraalVM, which it downloads once into
 In your project, in a second terminal:
 
 ```sh
-mk dev .
+mk dev
 ```
 
 `mk dev` does three things:
 
-1. It generates the Paper types of the version `vite.config.ts` names into `types/paper`, as `mk types` does. Your editor, `bun run check` and your tests read them.
-2. It builds each bundle `vite.config.ts` names with Vite and writes a Paper bundle to `plugins/Minekube/games/<name>.js` on the dev server. The name is the bundle's name in `vite.config.ts`, which `mk init` takes from the project folder.
+1. It generates the Paper types of the version the stack names into `types/paper`, as `mk types` does. Your editor, `bun run check` and your tests read them.
+2. It runs `alchemy dev` on the project's [stack](/games/configuration/stack): each bundle the stack declares is built with Vite on every save, and a Paper bundle goes to `plugins/Minekube/games/<name>.js` on the dev server. The name is the bundle's name in its class, which `mk init` takes from the project folder.
 3. It watches every file a bundle imports and installs again on every save.
 
 It prints where to join. When you stop it, it names the newest recording someone played in, to copy into `recordings/` for a [replay test](/games/testing/recordings).
 
-The runtime sees the new file and [swaps the game](/games/local-development/live-swap) while players stay connected. A project with a `velocity` bundle also gets it installed on the [dev network](/games/local-development/dev-network). `mk dev` is `vite dev`; see [Vite plugin and configuration](/games/configuration/vite-plugin).
+The runtime sees the new file and [swaps the game](/games/local-development/live-swap) while players stay connected. A project with a `velocity` bundle also gets it installed on the [dev network](/games/local-development/dev-network). `mk dev` is `alchemy dev` with the dev server and a view of the session; see [The project's stack](/games/configuration/stack#develop).
 
 Use one dev server for all your games. Each project installs under its own id, and each game runs in its own context.
 
@@ -73,14 +73,14 @@ At a terminal, `mk dev` takes the whole window: the state of each part on the le
 ╭─ Status ─────────────────────────────╮╭─ Next ───────────────────────────────────────────────────╮
 │ Build                                ││ ✓ Swapped game 9c8b7a65 into main in 540 ms, 1 player    │
 │ ● game      9c8b7a65  891 KB         ││   stayed.                                                │
-│             paper, built 12:00:28    ││ → Press d to put it online (mk deploy).                  │
+│             paper, built 12:00:28    ││ → Put it online with mk deploy.                          │
 │ Servers                              ││ → Keep editing src/game.ts; every save swaps in.         │
 │ ● main      ready       1/20         │╰──────────────────────────────────────────────────────────╯
 │             runs 9c8b7a65 ✓          │╭─ Log ────────────────────────────────────────────────────╮
 │ Services                             ││  All  Build  main  dev  relay  client                 ←→ │
 │ ● api       api.tui-game.localhost   ││ 12:00:22 main      [game] tick 10: 1 player, 3 entities  │
 │ ● relay     dev.localhost:26065      ││ 12:00:23 main      [game] tick 11: 1 player, 3 entities  │
-│ ● devtools  t opens it               ││ 12:00:24 main      [game] tick 12: 1 player, 3 entities  │
+│ ● devtools  127.0.0.1:4774           ││ 12:00:24 main      [game] tick 12: 1 player, 3 entities  │
 │ Client                               ││ 12:00:25 main      [game] tick 13: 1 player, 3 entities  │
 │ ● Dev       runs, joins on its own   ││ 12:00:26 main    ! Can't keep up! Is the server          │
 │             its log is under ←→      ││                    overloaded? Running 2032ms or 40      │
@@ -97,12 +97,13 @@ At a terminal, `mk dev` takes the whole window: the state of each part on the le
 │                                      ││                    on the first row only                 │
 │                                      ││                                                following │
 ╰──────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
- c client  r reload  d deploy  / console  ←→ log  f find  t devtools  e editor  ? keys  x quit
+ c client  / console  ←→ log  f find  e editor  ? keys  x quit
 
 ```
 
 - **Status**: each bundle with its revision, size and when it was built; each server and instance with its state, players and the revision it runs (`✓` the newest build, `↻` another one); the local API, the relay and the devtools; and a client, if one runs.
-- **Next**: what to do now, the most pressing first: why a bundle did not build, an instance that failed, where to join, a swap and how long it took. While a deploy or a rollback runs, its steps show here instead.
+- **Next**: what to do now, the most pressing first: why a bundle did not build, an instance that failed, where to join, a swap and how long it took.
+{/* OUTDATED: the log's sources are now those of alchemy dev (the stack's resources and bindings); the tab names `Build` and `deploy` here are from before the stack - check them against the view */}
 - **Log**: everything the parts say, newest at the bottom, with its time and source. `All` shows every source but the routine lines of the API, the relay, the host and the client; each other tab shows one source in full: `Build`, each instance by its name, `server` for the dev server, `dev` for `mk dev` itself, `api`, `relay`, `host`, `client` and `deploy`. A tab with errors counts them. Errors are marked `✗` and warnings `!`.
 
 On a narrower terminal the parts of Status go into one row above Next; on a small one only that row and the log show.
@@ -110,16 +111,12 @@ On a narrower terminal the parts of Status go into one row above Next; on a smal
 | Key | What it does |
 | --- | --- |
 | `c` | Starts a client that joins, as `mk client` does. Its log is under the `client` tab. Once you close it, `c` starts another |
-| `r` | Installs the bundles again, and restarts the fixed instances |
-| `d` | Deploys, as `mk deploy` does. It asks first, naming the target, the API, the commit and the bundles, and each bundle the deploy takes off the target's servers. Next then follows it: built, deployed, each server as it swaps the version in, and where players join. With several targets it asks which; without one, or without the target's network, it offers the fix (see [Deploy your game](/games/deploy#deploy)) |
-| `v` | Lists the target's versions, newest first, the one it runs marked. Enter rolls back to the one you choose, as `mk rollback` does, and Next follows that rollout |
 | `/` | Opens the server console |
 | `←` `→`, Tab | Show the log of another source; a click on a tab does too |
 | `↑` `↓`, Page Up, Page Down | Scroll the log; the mouse wheel does too. End follows the newest lines again |
 | `f` | Finds in the log: only the lines with what you type show, and Enter keeps them while you go on. Esc shows every line again |
 | `!` | Shows only errors and warnings, or every line again |
 | `e` | Opens the project in your editor. `E` picks another |
-| `t` | Opens the [devtools](/games/testing/devtools) in the browser: what each bundle holds and its recordings, live |
 | `y` | Copies the address to join |
 | `o` | Opens these docs |
 | `?` | Lists every key and the `mk` command that does the same; typing narrows the list, Enter runs one |
@@ -170,17 +167,17 @@ main    │ swapped in my-game 6700665a in 109 ms, 1 player stayed
 
 `--logs` picks which lines show: `default` hides the routine lines of the API, the relay, the host and the client, `all` shows everything, `server` only the servers' logs, `build` only builds and deploys. SIGINT or SIGTERM stops `mk dev` the same way as Ctrl-C, with the same lines, a second signal forces it, and a third ends it at once. `mk dev` never opens an editor or a console for an agent. Where the full-screen view cannot start, `mk dev` says why and prints these lines.
 
-## Fixed instances
+## Servers of the stack
 
-A project with `instances` in `vite.config.ts`, such as `main` in a project from `mk init`, gets them on your machine too. `mk dev` starts the local Minekube API and relay unless they run, lets the process host run the dev network's instances, and ensures each instance, asleep. Join `localhost` at the relay's port, which `mk dev` prints, and your login wakes the instance: the client shows "Logging in" until the server is ready, then you are in. On every save that changes a bundle, `mk dev` deploys the bundles to the instances through the local API, as `mk deploy` does, and a running instance swaps the game in with you on it. Each instance runs in `instances/<network>/<name>/` of the Minekube home, and its volumes in `volumes/`. See [Hosts](/cloud/hosts/).
+The servers the stack declares, such as `main` in a project from `mk init`, run on your machine too. `mk dev` starts the local Minekube API and relay unless they run, lets the process host run the dev network's instances, and ensures each instance, asleep. Join `localhost` at the relay's port, which `mk dev` prints, and your login wakes the instance: the client shows "Logging in" until the server is ready, then you are in. On every save that changes a bundle, `mk dev` deploys the bundles to the instances through the local API, as `mk deploy` does, and a running instance swaps the game in with you on it. Each instance runs in `instances/<network>/<name>/` of the Minekube home, and its volumes in `volumes/`. See [Hosts](/cloud/hosts/).
 
-They are development instances, which `mk dev` asks for in their spec (`development`) and only its own host grants: every player sees the runtime's notices of swaps and failures, the account `mk login` signed you in as becomes an operator when it joins (in offline mode only while the relay listens on your machine alone, where nobody else can take your name), the console `/` reaches each Paper instance over RCON on loopback, and a server-list ping shows `<project> · <branch>` (a game's own ping listener can change it). With `dev.loginServer` each is the login server of the local API, with `MINEKUBE_API` and `MINEKUBE_LOGIN_TOKEN` as the dev server gets them, while the relay `mk dev` started listens on your machine alone. Neither `vite.config.ts` nor the CLI sets this: it is what `mk dev` asks of the instances it runs, and only its own host grants it. Another host, such as `mk daemon --host` or Minekube's, ignores all of it and says so. `MINEKUBE_DEV=0` runs them as production does.
+They are development instances, which `mk dev` asks for in their spec (`development`) and only its own host grants: every player sees the runtime's notices of swaps and failures, the account `mk login` signed you in as becomes an operator when it joins (in offline mode only while the relay listens on your machine alone, where nobody else can take your name), the console `/` reaches each Paper instance over RCON on loopback, and a server-list ping shows `<project> · <branch>` (a game's own ping listener can change it). With the `LoginServer` [binding](/games/configuration/stack#bindings) each is the login server of the local API, with `MINEKUBE_API` and `MINEKUBE_LOGIN_TOKEN` as the dev server gets them, while the relay `mk dev` started listens on your machine alone. Neither the stack nor the CLI sets this: it is what `mk dev` asks of the instances it runs, and only its own host grants it. Another host, such as `mk daemon --host` or Minekube's, ignores all of it and says so. `MINEKUBE_DEV=0` runs them as production does.
 
 Paper's servers need the [Minecraft EULA](https://aka.ms/MinecraftEULA). Accepting it for the dev server (`mk server --accept-eula`) counts for the instances, and so does `mk dev --accept-eula`.
 
 ## Where Paper's types come from
 
-Nothing of Paper's API ships with Minekube. Your project names its Paper version in `vite.config.ts` (`paper: { version: "26.3" }`), and `mk types` downloads that build from PaperMC and generates its types, without a server: every class from Paper's jars with its real names, overloads and nullability, and Schemas for Java values such as `java.util.UUID`. `mk dev .` runs it first. Never edit `types/paper`; it is replaced on the next generation. See [Platform version](/games/concepts/platform-version).
+Nothing of Paper's API ships with Minekube. Your project's stack names its Paper version, and `mk types` downloads that build from PaperMC and generates its types, without a server: every class from Paper's jars with its real names, overloads and nullability, and Schemas for Java values such as `java.util.UUID`. `mk dev` runs it first. Never edit `types/paper`; it is replaced on the next generation. See [Platform version](/games/concepts/platform-version).
 
 Start `mk server` in the project folder, and it runs the version the project names, so the server has what the types promise. Its runtime also writes the types of the server it runs on into `plugins/Minekube/types`, the same ones, byte for byte. `mk dev` says when the dev server last started with another version.
 

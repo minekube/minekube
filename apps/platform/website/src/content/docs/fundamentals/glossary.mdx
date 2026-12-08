@@ -10,7 +10,7 @@ A real Minecraft client that runs a client bundle, so a test plays the game as a
 
 ## Bundle
 
-The built JavaScript of a game, a network or a client, one file that the Minekube plugin loads. `vite.config.ts` names each bundle; `mk dev` installs it on the dev server, and `mk deploy` uploads it.
+The built JavaScript of a game, a network or a client, one file that the Minekube plugin loads. Its class in the project's stack declares each bundle; `mk dev` installs it on the dev server, and `mk deploy` uploads it.
 
 ## Command
 
@@ -88,9 +88,9 @@ A bundle as the Minekube plugin runs it, named by the first 8 hex digits of its 
 
 A test of a component's rules from `effect/ui/testing`: send messages, expect Commands, resolve them, and check the Model. See [Test rules with Stories](/games/testing/rules).
 
-## Target
+## Stack
 
-A network and a label selector in `vite.config.ts`: where `mk deploy` sends a project's bundles. See [Vite plugin and configuration](/games/configuration/vite-plugin).
+The project's `alchemy.run.ts`: its network, servers, bundles and deployments, declared as [Alchemy](https://alchemy.run) resources, which `mk dev`, `mk deploy`, `mk plan` and `mk destroy` run. See [The project's stack](/games/configuration/stack).
 
 ## Version
 

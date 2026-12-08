@@ -16,7 +16,7 @@ These limits are constants in the source code. Each row names the file it is set
 | Versions shown by `mk versions list` | The newest 50. Older versions are kept, and `mk versions deploy` and `mk rollback` still take them | `apps/platform/api/src/Api.ts` |
 | Versions per project, deployments per network | No limit. Versions are kept: no command deletes one yet | |
 
-A deployment that names a planned field of a target, `hostnames` or `domains`, is refused with `not yet supported`. See [Hostnames and custom domains](/deployments/hostnames).
+Hostnames beyond a network's and its instances' own, and custom domains, are planned. See [Hostnames and custom domains](/deployments/hostnames).
 
 ## Related
 

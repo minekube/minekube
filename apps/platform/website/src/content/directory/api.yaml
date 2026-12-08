@@ -5,4 +5,4 @@ entry:
   group: Platform
   status: Preview
 meta:
-  description: One HTTP API for every network, behind the mk CLI and vite.config.ts, at api.minekube.com or on your own machine.
+  description: One HTTP API for every network, behind the mk CLI and the project's Alchemy stack, at api.minekube.com or on your own machine.

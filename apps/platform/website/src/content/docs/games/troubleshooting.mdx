@@ -1,7 +1,7 @@
 ---
 title: Troubleshooting
 type: troubleshooting
-description: What a message of mk, vite or the server means and what to do - the Minecraft EULA, fixed instances that do not start from a release, a network without a host, planned fields, occupied instances, ports in use, the connector's Java version - and where to look next.
+description: What a message of mk, vite or the server means and what to do - the Minecraft EULA, a network without a host, a server that cannot be replaced, occupied instances, ports in use, the connector's Java version - and where to look next.
 ---
 
 Each entry starts with what you see, then why and what to do. Messages of the Minekube plugin in the server log are in [Runtime messages](/games/reference/runtime-messages); what players read when they cannot join is in [Networks troubleshooting](/networks/troubleshooting).
@@ -10,40 +10,29 @@ Each entry starts with what you see, then why and what to do. Messages of the Mi
 
 `mk server` runs Mojang's server software, which needs the [Minecraft EULA](https://aka.ms/MinecraftEULA) accepted. Run `mk server --accept-eula` once; the dev server keeps it.
 
-`mk dev` says `The fixed Paper instances start once you accept the Minecraft EULA` for the same reason: the Paper servers of your project's [fixed instances](/games/configuration/vite-plugin#fixed-instances) start after `mk dev --accept-eula`. Minestom servers need no EULA.
+`mk dev` needs it for the same reason: the Paper servers the project's [stack](/games/configuration/stack) declares start after `mk dev --accept-eula`. Minestom servers need no EULA.
 
 An instance whose host has not accepted it fails with `EulaNotAccepted`, and players read that its host has not accepted the Minecraft EULA. On your own host, start it with `--accept-eula` (`mk daemon --host --accept-eula`).
 
-## `The fixed instances run on this machine from a Minekube checkout only, for now`
-
-A release of the CLI does not include the local Minekube API and relay yet, so `mk dev` builds and installs your bundles on the dev server but runs no fixed instances. `mk server --network`, `mk api` and `mk relay` say the same. Either:
-
-- play on the dev server, which runs the same bundles; or
-- set `dev.join` in `vite.config.ts` to a network at a Minekube API that runs, so the fixed instances are ensured there.
-
 ## `<network> has no host for instances yet`
 
-`mk deploy` or `mk dev` tried to ensure the project's fixed instances, or your game called `Instances.ensure`, in a network that was granted no host. A managed instance needs a host to run on.
+`mk deploy` or `mk dev` tried to create a server the stack declares, or your game called `Instances.ensure`, in a network that was granted no host. A managed instance needs a host to run on.
 
 - On your machine, `mk dev` grants the process host to the dev network itself. Against another API, an admin of it grants one: `mk hosts grant --network <network> <host> --max-running 4 --max-memory-mib 8192`.
 - At Minekube's API, each account's first network gets Cloud Games with a free grant, with its first instance; past the grant, starts fail with `OverQuota`, and while free hosting is full a new network gets none yet. See [How Cloud Games runs instances](/cloud/hosts/cloud-games#limits).
-- Or remove `instances` from `vite.config.ts` and deploy to servers that joined the network themselves.
+- Or leave the server out of the stack and deploy to servers that joined the network themselves.
 
 ## `OverQuota`
 
-The network's grant allows fewer running instances, less memory, less volume space or fewer instances in total than the request needs. For a fixed instance, `mk deploy` and `mk dev` say which number in `vite.config.ts` to lower and to what, such as `Lower instances.main.volumes["/data"].sizeMiB in vite.config.ts to at most 2048 MiB`. `mk hosts list --network <network>` shows the grant. Stop or delete an instance, ask for less, or have the grant raised. A free grant runs 1 server with 1536 MiB of memory and keeps 2048 MiB of volumes; the fixed instance `main` of a project from `mk init` fits it. Every network has at most 500 managed instances: see [Limits](/games/platform/limits#managed-instances).
+The network's grant allows fewer running instances, less memory, less volume space or fewer instances in total than the request needs. The error says which limit and what the grant allows, such as `maxVolumeMiB` at most 2048: lower that number in the server's spec in `alchemy.run.ts`. `mk hosts list --network <network>` shows the grant. Stop or delete an instance, ask for less, or have the grant raised. A free grant runs 1 server with 1536 MiB of memory and keeps 2048 MiB of volumes; the server `main` of a project from `mk init` fits it. Every network has at most 500 managed instances: see [Limits](/games/platform/limits#managed-instances).
 
-## `Players are on <instance>, so its new spec in vite.config.ts is not applied`
+## A server's new spec is not applied while players are on it
 
-A changed spec of a fixed instance replaces its server, which would disconnect the players on it. Deploy when it is empty, or pass `--replace-instances` to replace it anyway. Changed labels and `wake` apply without a replacement.
+A changed spec of a server in the stack replaces its server, which would disconnect the players on it, so the API refuses while they are on. Deploy when it is empty, or set `force: true` on the `Minekube.Instance` to replace it anyway. Changed labels and `wake` apply without a replacement.
 
-## `... in vite.config.ts is not yet supported: planned, not built`
+## `mk dev` warns that `types/` or the dev server are another version
 
-The configuration names a field that is planned: `targets.<name>.hostnames`, `targets.<name>.domains`, `dev.name` or `network.routes`. Remove it. See [Planned fields](/games/configuration/vite-plugin#planned-fields).
-
-## `vite dev` warns that `types/` or the dev server are another version
-
-The project names a Paper or Velocity version in `vite.config.ts` that `types/` or the running dev server were not made for. Run `mk dev` instead of `vite dev`: it runs `mk types` first. Restart `mk server` in the project folder to run the project's version. See [Change the platform version](/games/configuration/platform-version).
+The stack names a Paper or Velocity version that `types/` or the running dev server were not made for. `mk dev` runs `mk types` first. Restart `mk server` in the project folder to run the project's version. See [Change the platform version](/games/configuration/platform-version).
 
 ## `bundle rejected, keeping the previous revision`
 

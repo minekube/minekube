@@ -6,6 +6,8 @@ This document says what moves where, what gets deleted, and what has to hold bef
 
 ## Today: two paths
 
+<!-- OUTDATED: `dev.join` is gone: the network is the stack's, and `mk dev` always runs against the local API; a server in a live network is `mk server --join` -->
+
 | | The dev server | The fixed instances |
 |---|---|---|
 | Started by | `devServer` in `dev.ts`, through `preparedPaper` or `preparedMinestom` in `server.ts` | `devHost` in `host.ts`: the local API, the slot's relay and the process host |
@@ -50,6 +52,7 @@ mk dev (one process per slot)
 - **Host.** `mk dev` runs the process host through the same `Host` interface `mk daemon --host` uses (`packages/hosts/host/src/Host.ts`). Docker and Kubernetes hosts plug in the same way later. `devHost` becomes the only way `mk dev` starts a server.
 - **`main` is the dev server.** A project that names no `instances` gets one: `main`, on the platform `mk server` would pick, with the project's platform version. A project that names instances gets exactly those. `ensureFixed` creates them at the API as `mk deploy` does.
 - **The network** is `dev.join` if set (the hub's `play`), else `dev`. The host is granted that network at the local API. A remote API stays a `mk deploy` matter: `mk dev` always runs against the slot's local API.
+<!-- OUTDATED: `dev.join` is gone; `mk dev` is `alchemy dev` on the stack, whose Network resource names the network -->
 - **Builds.** Server bundles (Paper, Minestom, Velocity) go up as versions through `admin.publish`, as `deployToInstances` does today. Client bundles go to the daemon (below).
 - **Proxy.** Velocity becomes a platform of the process host. A project with Velocity bundles gets an instance `proxy` in front of its servers, and its bundles go up as versions like any other. `mk dev` stops using `mk server --network`'s folders. `mk server --network` itself stays a separate command until it has its own plan.
 - **Clients.** The daemon keeps the session's newest client bundles and installs them into every client, those that exist and those made later (`clients.create` already takes `bundles`). This fixes pain point 3. `mk dev` puts each client build to the daemon instead of writing into `clients/*/minekube/bundles`.
@@ -68,12 +71,13 @@ What `preparedPaper` and `preparedMinestom` set for the dev server becomes part 
 | Console | spec `development.console`: RCON (Paper) or stdin (Minestom) | spec, granted by a dev host |
 | MOTD | `DevelopmentGrant.motd`: `<project> · <git branch>` (`projectMotd`) of the project `mk dev` runs, for its development instances; Paper and the Minestom runtime read it from `server.properties` | the dev host, not the spec, so a branch is no new generation |
 
-Only `mk dev`'s host is a dev host (`ProcessHostOptions.development`, decided by `granted` in `host.ts`); every other, `mk daemon --host` and the Kubernetes host included, ignores `development` and says so once per generation, and `mk dev` warns when `mk daemon --host` runs the dev network in its place (another `mk dev` on the slot holds the instances as a dev host, which `.host.pid` says, so it only says so). `MINEKUBE_DEV=0` makes `mk dev` ask for none. `development` is on neither the CLI nor `vite.config.ts`: `mk dev` fills it and only its host grants it. A change of `development` (a login as another account) is a new spec, so a new generation. This changes the API's instance schema (`apps/platform/api`), so it gets an independent review before it lands.
+Only `mk dev`'s host is a dev host (`ProcessHostOptions.development`, decided by `granted` in `host.ts`); every other, `mk daemon --host` and the Kubernetes host included, ignores `development` and says so once per generation, and `mk dev` warns when `mk daemon --host` runs the dev network in its place (another `mk dev` on the slot holds the instances as a dev host, which `.host.pid` says, so it only says so). `MINEKUBE_DEV=0` makes `mk dev` ask for none. `development` is on neither the CLI nor the stack: `mk dev` fills it and only its host grants it. A change of `development` (a login as another account) is a new spec, so a new generation. This changes the API's instance schema (`apps/platform/api`), so it gets an independent review before it lands.
 
 ### Slots
 
 - One `mk dev` process owns a slot: the API, relay, host, servers and daemon are its children, and it stops all of them (graceful, a second Ctrl-C forces, a third exits at once, as now).
 - `--slot` stays. Without it and without `MINEKUBE_DEV_SLOT` or `dev.slot`, `mk dev` picks the first free slot: one whose API and relay ports are free and whose pid files name no live owner. It says which: "mk dev runs in slot 5". Pain point 8.
+<!-- OUTDATED: `dev.slot` in the config is gone; only `--slot` and `MINEKUBE_DEV_SLOT` remain -->
 - Per slot there is one join address: the relay's. `<network>.localhost:<relay port>` reaches the network's default route; `<instance>.<network>.localhost` reaches one instance by the network's routes.
 
 ### The full-screen view, the lines and the console
@@ -81,6 +85,7 @@ Only `mk dev`'s host is a dev host (`ProcessHostOptions.development`, decided by
 - The dashboard's server rows and the line prefixes are instances: `main`, `proxy`, then any named ones. "server" and "dev server" go away as sources.
 - The `/` console targets an instance. `consoleSend` already sends to `dev/<name>` by its `rcon.json`; the default target becomes `main`. Minestom instances get the console over the host's stdin pipe, which `supervise` already holds.
 - `r` reloads by publishing the newest builds again. `d` deploys to the project's targets as now.
+<!-- OUTDATED: `d` and `v` are gone from the view; deploying is `mk deploy`, and `r` too -->
 - `mk server exec` stays the way agents run commands. The console mode is for people only.
 
 ### Stopping a server that has not started
@@ -155,6 +160,7 @@ Every host spawns its servers with `extendEnv: true` (`supervise` in `host.ts`):
 Before (`apps/networks/hub/AGENTS.md`):
 
 - To play: `bun run dev`. This is `mk dev` with `dev.join: play`, Minestom in online mode, and the hub as the login server. Join at `play.localhost:25765`.
+<!-- OUTDATED: `dev.join: play` is gone; the hub's own `alchemy.run.ts` declares the network and the server -->
 - To test with bots: four processes. `mk server --platform minestom --login-server`, `mk dev apps/networks/hub`, `mk daemon`, `mk client --name Bot`.
 
 After:
@@ -169,6 +175,10 @@ Online-mode identity is the one thing this gives up. Behind the loopback relay e
 ## Acceptance
 
 Each point is checked by running the hub's dev flow on this build (dogfood), not only by tests.
+
+<!-- OUTDATED: `dev.join` is gone; the stack declares the network -->
+
+<!-- OUTDATED: `dev.join` is gone; the stack's server runs on its own platform -->
 
 | # | Pain point | Done when |
 |---|---|---|

@@ -13,7 +13,7 @@ The Worker knows which server calls it from the server's [instance token](https:
 | `worker/index.ts` | The Worker: checks the token, hands the connection to the Durable Object |
 | `worker/Caller.ts` | Verifies an instance token with [jose](https://github.com/panva/jose) |
 | `worker/Friends.ts` | The backend in the Durable Object: friendships in its storage, who is online in memory |
-| `alchemy.run.ts` | The stack: the network, the Worker (`main`) with its Durable Object and variables, and the lobby bundle (`entry`, Paper 26.3) on the network's servers. There is no wrangler file and no vite.config.ts. |
+| `alchemy.run.ts` | The stack: the network, the Worker (`main`) with its Durable Object and variables, and the lobby bundle (Paper 26.3) on the network's servers. There is no wrangler file and no vite.config.ts. |
 
 ## Run it on your machine
 
