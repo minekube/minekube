@@ -71,7 +71,7 @@ minekube({
   bundles: { lobby: { platform: "paper", entry: "src/lobby.ts" } },
   paper: { version: "26.3" },
   instances: {
-    lobby: { platform: "paper", resources: { memoryMiB: 2048 }, labels: { "minekube.com/entry": "true", stage: "lobby" } },
+    lobby: { platform: "paper", resources: { memoryMiB: 1536 }, labels: { "minekube.com/entry": "true", stage: "lobby" } },
     smp: { platform: "paper", resources: { memoryMiB: 4096 }, volumes: { "/data": { name: "world", sizeMiB: 10240 } }, wake: "manual" },
   },
   targets: { prod: { network: "play", selector: "*" } },

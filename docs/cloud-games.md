@@ -117,7 +117,7 @@ Es gibt keine Vorlagen in der Konfiguration, kein `allocate`, kein `warm`, kein 
 ```ts
 // fixed instances (vite.config.ts): mk deploy and mk dev ensure them, asleep until someone joins
 instances: {
-  main: { platform: "paper", labels: { "minekube.com/entry": "true" }, resources: { memoryMiB: 2048 }, volumes: { "/data": { name: "main", sizeMiB: 5120 } } },
+  main: { platform: "paper", labels: { "minekube.com/entry": "true" }, resources: { memoryMiB: 1536 }, volumes: { "/data": { name: "main", sizeMiB: 2048 } } },
 }
 
 // a kind of instance, shared by the lobby and the game

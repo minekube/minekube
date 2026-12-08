@@ -49,15 +49,27 @@ export const partPackages = (part: Part): ReadonlyArray<string> => [
 export const missingParts = (platforms: ReadonlyArray<string>): ReadonlyArray<Part> =>
   Array.filter(allParts, (part) => !Array.some(platforms, (platform) => (part === "game" ? platform === "paper" || platform === "minestom" : platform === "velocity")));
 
-/** A game's server in its network: it sleeps while empty (`src/sleep.ts`) and wakes for the next player. */
-const mainInstance = {
+/**
+ * A new game's server in its network (`instances.main`): it sleeps while empty (`src/sleep.ts`) and wakes for the next
+ * player. No bigger than the free grant of Minekube's Cloud Games (1536 MiB of memory, 2048 MiB of volumes), so a new
+ * game deploys to a free network.
+ */
+export const mainInstance = {
   name: "main",
+  labels: { "minekube.com/entry": "true" },
+  resources: { memoryMiB: 1536 },
+  volumes: { "/data": { name: "main", sizeMiB: 2048 } },
+} as const;
+
+/** `mainInstance` as the lines vite.config.ts gets. */
+const mainInstanceLines = {
+  name: mainInstance.name,
   lines: [
     "main: {",
     "  platform: \"paper\",",
     "  labels: { \"minekube.com/entry\": \"true\" },",
-    "  resources: { memoryMiB: 2048 },",
-    "  volumes: { \"/data\": { name: \"main\", sizeMiB: 5120 } },",
+    `  resources: { memoryMiB: ${mainInstance.resources.memoryMiB} },`,
+    `  volumes: { "/data": { name: "${mainInstance.volumes["/data"].name}", sizeMiB: ${mainInstance.volumes["/data"].sizeMiB} } },`,
     "},",
   ],
 };
@@ -162,7 +174,7 @@ export const writePart = Effect.fn("writePart")(function* (given: { readonly dir
       platform: partPlatform[part],
       entry: entries[part],
       version: given.version,
-      instance: part === "game" ? Option.some(mainInstance) : Option.none(),
+      instance: part === "game" ? Option.some(mainInstanceLines) : Option.none(),
     },
   });
   if (Result.isSuccess(edited)) yield* fs.writeFileString(configFile, edited.success);

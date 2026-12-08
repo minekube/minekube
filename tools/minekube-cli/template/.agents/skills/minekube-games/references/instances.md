@@ -15,7 +15,7 @@ import { Schema } from "effect";
 
 export const Bedwars = Instance.define("bedwars", {
   input: Schema.Struct({ map: Schema.Literals(["castle", "desert"]) }),
-  spec: { platform: "paper", version: "26.3", resources: { memoryMiB: 2048 }, startWithin: 120 },
+  spec: { platform: "paper", version: "26.3", resources: { memoryMiB: 1536 }, startWithin: 120 },
   labels: { game: "bedwars" }, // picks the bundles its servers run, like a deployment's selector
 });
 ```
@@ -49,7 +49,7 @@ export default Paper.make(Effect.gen(function* () {
 | Tag | Means |
 |---|---|
 | `NoHost` | The network has no host: on an API you run yourself, its admin grants one (`mk hosts grant`, [hosts](https://minekube.com/cloud/hosts/)). |
-| `OverQuota` | The grant is used up (running count, memory, volumes). |
+| `OverQuota` | The grant is used up (running count, memory, volumes). For a fixed instance, `mk deploy` and `mk dev` name the number in `vite.config.ts` to lower and to what. A free grant at Minekube runs 1 server with 1536 MiB and keeps 2048 MiB of volumes, which `mk init`'s `main` fits. |
 | `Occupied` | Players are on it: it does not stop or take a new spec unless `force: true`, which disconnects them. |
 | `Conflict` | Another spec under that name, a stale `ifRevision` or generation, or being deleted. |
 | `Unsupported` | No host of the network runs that platform version or class. |
@@ -63,7 +63,7 @@ export default Paper.make(Effect.gen(function* () {
 minekube({
   bundles: { lobby: { platform: "paper", entry: "src/lobby.ts" } },
   paper: { version: "26.3" },
-  instances: { lobby: { platform: "paper", resources: { memoryMiB: 2048 }, labels: { "minekube.com/entry": "true" } } },
+  instances: { lobby: { platform: "paper", resources: { memoryMiB: 1536 }, labels: { "minekube.com/entry": "true" } } },
 });
 ```
 

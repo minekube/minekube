@@ -6,7 +6,7 @@
  * `Network.admit` in the transaction that admits it (`place`, `bind`).
  */
 import { defaultStartWithin, instanceCeiling, Spec as SpecSchema } from "@minekube/network/Instances";
-import type { Assigned, Capabilities, Change, Desired, EnsureRequest, FailReason, Grant, Managed, Observed, Phase, Spec, Wake } from "@minekube/network/Instances";
+import type { Assigned, Capabilities, Change, Desired, EnsureRequest, FailReason, Grant, Managed, Observed, Phase, QuotaLimit, Spec, Wake } from "@minekube/network/Instances";
 import * as LabelSelector from "@minekube/network/LabelSelector";
 import { instanceLabel, type Instance, platformLabel, type Unavailable, versionLabel } from "@minekube/network/Registry";
 import { Array, Effect, Option, Order, Predicate, Record, Schema } from "effect";
@@ -257,8 +257,10 @@ export const usage: {
 export interface Refused<Tag extends string> {
   readonly _tag: Tag;
   readonly reason: string;
+  /** For `OverQuota`: which limit of the grant, so a client can say what to change. */
+  readonly limit?: QuotaLimit;
 }
-const refuse = <Tag extends string>(_tag: Tag, reason: string): Refused<Tag> => ({ _tag, reason });
+const refuse = <Tag extends string>(_tag: Tag, reason: string, limit?: QuotaLimit): Refused<Tag> => (limit === undefined ? { _tag, reason } : { _tag, reason, limit });
 
 /** Whether the host serves `spec`, as far as it said: a host that said nothing yet fails it later (`Unsupported`). */
 export const supported: {
@@ -307,12 +309,19 @@ export const quota: {
   (slot: Slot, create: NewVolumes, usage: Usage, grant: Grant): Refused<"OverQuota"> | undefined;
 } = dual(4, (slot: Slot, create: NewVolumes, usage: Usage, grant: Grant): Refused<"OverQuota"> | undefined => {
   if (slot.desired === "Running") {
-    if (usage.running + 1 > grant.maxRunning) return refuse("OverQuota", `This network may run ${grant.maxRunning} instances at once`);
+    const running = usage.running + 1;
+    if (running > grant.maxRunning) {
+      return refuse("OverQuota", `This network may run ${grant.maxRunning} instances at once`, { of: "maxRunning", most: grant.maxRunning, would: running });
+    }
     const memory = usage.memoryMiB + slot.spec.resources.memoryMiB;
-    if (memory > grant.maxMemoryMiB) return refuse("OverQuota", `This network may use ${grant.maxMemoryMiB} MiB of memory at once; this would be ${memory} MiB`);
+    if (memory > grant.maxMemoryMiB) {
+      return refuse("OverQuota", `This network may use ${grant.maxMemoryMiB} MiB of memory at once; this would be ${memory} MiB`, { of: "maxMemoryMiB", most: grant.maxMemoryMiB, would: memory });
+    }
   }
   const volumes = usage.volumeMiB + Array.reduce(create, 0, (sum, [, volume]) => sum + volume.sizeMiB);
-  if (create.length > 0 && volumes > grant.maxVolumeMiB) return refuse("OverQuota", `This network may keep ${grant.maxVolumeMiB} MiB of volumes; this would be ${volumes} MiB`);
+  if (create.length > 0 && volumes > grant.maxVolumeMiB) {
+    return refuse("OverQuota", `This network may keep ${grant.maxVolumeMiB} MiB of volumes; this would be ${volumes} MiB`, { of: "maxVolumeMiB", most: grant.maxVolumeMiB, would: volumes });
+  }
   return undefined;
 });
 
@@ -383,7 +392,9 @@ export const ensure: {
   }
   if (hosting === undefined) return noHost();
   const most = maxInstances(hosting.grant);
-  if (usage.instances + 1 > most) return refuse("OverQuota", `This network may have ${most} instances, running or not; delete one first`);
+  if (usage.instances + 1 > most) {
+    return refuse("OverQuota", `This network may have ${most} instances, running or not; delete one first`, { of: "maxInstances", most, would: usage.instances + 1 });
+  }
   const unsupported = supported(request.spec, hosting.capabilities);
   if (unsupported !== undefined) return unsupported;
   const volumes = volumesFor(request.spec, name, hosting.host, usage);

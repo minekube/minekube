@@ -6,9 +6,9 @@
 import { NodeHttpServer } from "@effect/platform-node";
 import { describe, expect, test } from "bun:test";
 import { NotFound } from "@minekube/network/MinekubeApi";
-import { Conflict, type Development, InstancesApi, type Managed, Occupied, Spec } from "@minekube/network/Instances";
+import { Conflict, type Development, InstancesApi, type Managed, Occupied, OverQuota, Spec } from "@minekube/network/Instances";
 import { bearer, layer as instancesLayer } from "@minekube/network/InstancesClient";
-import { Array, Effect, Layer, Option, Redacted, Schema } from "effect";
+import { Array, Effect, Layer, Option, Record, Redacted, Schema } from "effect";
 import { FetchHttpClient, HttpRouter, HttpServer } from "effect/http";
 import { HttpApi, HttpApiBuilder } from "effect/http-api";
 import { type Config, decodeConfig } from "../src/Config.ts";
@@ -22,6 +22,8 @@ const fakeApi = () => {
   const players = new Map<string, number>();
   /** Run before each `ensure` and `set`, as a change by someone else that comes in between. */
   const meanwhile: { ensure: () => void; change: () => void } = { ensure: () => undefined, change: () => undefined };
+  /** Whether the network's grant refuses an ensure of `spec`, as the API's quota does. */
+  const grant: { refuse: (spec: Spec) => OverQuota | undefined } = { refuse: () => undefined };
   let resourceVersion = 0;
   const save = (record: Omit<Managed, "resourceVersion">) => {
     resourceVersion += 1;
@@ -33,10 +35,12 @@ const fakeApi = () => {
   const handlers = HttpApiBuilder.group(api, "instances", (handlers) =>
     handlers
       .handle("ensure", ({ params, payload }) =>
-        Effect.suspend(() => {
+        Effect.suspend((): Effect.Effect<Managed, Conflict | OverQuota> => {
           meanwhile.ensure();
           const found = instances.get(params.ref);
           if (found !== undefined) return sameSpec(found.spec, payload.spec) ? Effect.succeed(found) : Effect.fail(Conflict.make({ reason: `${params.ref} has another spec` }));
+          const over = grant.refuse(payload.spec);
+          if (over !== undefined) return Effect.fail(over);
           const desired = payload.initially ?? "Running";
           return Effect.succeed(save({
             _tag: "Managed",
@@ -77,7 +81,7 @@ const fakeApi = () => {
   const server = HttpRouter.serve(HttpApiBuilder.layer(api).pipe(Layer.provide(handlers)), { disableLogger: true, disableListenLog: true }).pipe(
     Layer.provideMerge(NodeHttpServer.layerTest),
   );
-  return { instances, players, meanwhile, save, server };
+  return { instances, players, meanwhile, grant, save, server };
 };
 
 const project = (instances: Record<string, unknown>) =>
@@ -162,6 +166,44 @@ describe("fixed instances", () => {
       const original = yield* project({ lobby });
       const smaller = yield* applying(original, false);
       expect(Option.map(Array.head(smaller.outcomes), ({ change, record }) => [change, record.generation])).toEqual(Option.some(["Replaced", 3]));
+    }).pipe(Effect.scoped, Effect.provide(server)));
+  });
+
+  test("past the network's grant, say what to change in vite.config.ts: the number and how low", () => {
+    const { grant, server } = fakeApi();
+    return Effect.runPromise(Effect.gen(function* () {
+      // What mk init wrote before: more volume than the free grant keeps, which the API refuses for the volume first.
+      grant.refuse = (spec) => {
+        const volumes = Array.reduce(Record.values(spec.volumes ?? {}), 0, (sum, volume) => sum + volume.sizeMiB);
+        return volumes > 2048 ? OverQuota.make({ reason: `This network may keep 2048 MiB of volumes; this would be ${volumes} MiB`, limit: { of: "maxVolumeMiB", most: 2048, would: volumes } }) : undefined;
+      };
+      const main = { platform: "paper", resources: { memoryMiB: 2048 }, volumes: { "/data": { name: "main", sizeMiB: 5120 } } };
+      const config = yield* project({ main });
+      const applied = yield* applying(config, false);
+      expect(Array.isReadonlyArrayNonEmpty(applied.refused) ? InstancesNotApplied.make({ refused: applied.refused }).message : "").toBe(
+        "instances.main in play: This network may keep 2048 MiB of volumes; this would be 5120 MiB. " +
+          "Lower instances.main.volumes[\"/data\"].sizeMiB in vite.config.ts to at most 2048 MiB (this network's grant keeps 2048 MiB of volumes), " +
+          "or have an admin of the API grant this network more (mk hosts grant)",
+      );
+      // An API that does not say which limit: its reason alone.
+      grant.refuse = () => OverQuota.make({ reason: "This network may keep 2048 MiB of volumes; this would be 5120 MiB" });
+      const plain = yield* applying(config, false);
+      expect(Array.map(plain.refused, (refused) => refused.message)).toEqual(["instances.main in play: This network may keep 2048 MiB of volumes; this would be 5120 MiB"]);
+      // Past the memory it runs at once: memoryMiB, and how low.
+      grant.refuse = (spec) =>
+        spec.resources.memoryMiB > 1536
+          ? OverQuota.make({ reason: `This network may use 1536 MiB of memory at once; this would be ${spec.resources.memoryMiB} MiB`, limit: { of: "maxMemoryMiB", most: 1536, would: spec.resources.memoryMiB } })
+          : undefined;
+      const memory = yield* applying(config, false);
+      // A limit a newer API names: still its reason, with what it is and how far over.
+      grant.refuse = () => OverQuota.make({ reason: "This network may use 1 GPU", limit: { of: "maxGpus", most: 1, would: 2 } });
+      const unknown = yield* applying(config, false);
+      expect(Array.map(unknown.refused, (refused) => refused.message)).toEqual([
+        "instances.main in play: This network may use 1 GPU. Ask for less of maxGpus (2, where this network's grant allows 1), or have an admin of the API grant this network more (mk hosts grant)",
+      ]);
+      expect(Array.map(memory.refused, (refused) => refused.hint)).toEqual([
+        "Lower instances.main.resources.memoryMiB in vite.config.ts to at most 1536 MiB (this network's grant runs 1536 MiB at once), or have an admin of the API grant this network more (mk hosts grant)",
+      ]);
     }).pipe(Effect.scoped, Effect.provide(server)));
   });
 

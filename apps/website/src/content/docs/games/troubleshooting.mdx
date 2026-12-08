@@ -31,7 +31,7 @@ A release of the CLI does not include the local Minekube API and relay yet, so `
 
 ## `OverQuota`
 
-The network's grant allows fewer running instances, less memory, less volume space or fewer instances in total than the request needs. `mk hosts list --network <network>` shows the grant. Stop or delete an instance, ask for less, or have the grant raised. Every network has at most 500 managed instances: see [Limits](/games/platform/limits#managed-instances).
+The network's grant allows fewer running instances, less memory, less volume space or fewer instances in total than the request needs. For a fixed instance, `mk deploy` and `mk dev` say which number in `vite.config.ts` to lower and to what, such as `Lower instances.main.volumes["/data"].sizeMiB in vite.config.ts to at most 2048 MiB`. `mk hosts list --network <network>` shows the grant. Stop or delete an instance, ask for less, or have the grant raised. A free grant runs 1 server with 1536 MiB of memory and keeps 2048 MiB of volumes; the fixed instance `main` of a project from `mk init` fits it. Every network has at most 500 managed instances: see [Limits](/games/platform/limits#managed-instances).
 
 ## `Players are on <instance>, so its new spec in vite.config.ts is not applied`
 

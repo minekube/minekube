@@ -20,6 +20,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { apiBundle } from "./api-bundle.ts";
 import { managerClient, throwawayApi } from "./minekube-api.ts";
 import * as Operator from "./operator.ts";
+import { mainInstance } from "./parts.ts";
 
 const hex = (bytes: Uint8Array) => Array.join(Array.map(Array.fromIterable(bytes), (byte) => String.padStart(byte.toString(16), 2, "0")), "");
 
@@ -1035,6 +1036,26 @@ describe("the default host", () => {
   const free = { maxRunning: 1, maxMemoryMiB: 1536, maxVolumeMiB: 2048, sleepAfterSeconds: 600 };
   const hosted = setupWith({ MINEKUBE_DEFAULT_HOST: `{"host":"host","grant":{"maxRunning":1,"maxMemoryMiB":1536,"maxVolumeMiB":2048,"sleepAfterSeconds":600},"perAccount":1}` });
   const player = (n: number) => `00000000-0000-4000-8000-${String.padStart(n.toString(16), 12, "0")}`;
+
+  test("runs the fixed instance of a new game (mk init), and refuses a bigger one saying which limit it passes", () =>
+    run(Effect.gen(function* () {
+      const { account, alpha, beta } = yield* hosted;
+      // What mk init wrote before: 5120 MiB of volume, refused for the volume as the fixed instance is created stopped.
+      const before = yield* account(player(11), "Before");
+      yield* before.account.create({ payload: { network: beta } });
+      const old: Spec = { ...spec, resources: { memoryMiB: 2048 }, volumes: { "/data": { name: "main", sizeMiB: 5120 } } };
+      const refused = yield* Effect.flip(before.instances.ensure({ params: { network: beta, ref: "main" }, payload: { spec: old, initially: "Stopped" } }));
+      expect(refused._tag === "OverQuota" ? [refused.reason, refused.limit] : [refused._tag]).toEqual([
+        "This network may keep 2048 MiB of volumes; this would be 5120 MiB",
+        { of: "maxVolumeMiB", most: 2048, would: 5120 },
+      ]);
+      // What it writes now runs, volume and memory, within the free grant (infra/network.run.ts, freeGrant).
+      const now = yield* account(player(12), "Now");
+      yield* now.account.create({ payload: { network: alpha } });
+      const fresh: Spec = { ...spec, resources: mainInstance.resources, volumes: mainInstance.volumes };
+      const ensured = yield* now.instances.ensure({ params: { network: alpha, ref: mainInstance.name }, payload: { spec: fresh, labels: mainInstance.labels } });
+      expect([ensured.host, ensured.desired]).toEqual(["host", "Running"]);
+    })), 120_000);
 
   test("is granted an account's network with its first instance, once, at most for one network of it, and an admin's change of the grant stays", () =>
     run(Effect.gen(function* () {

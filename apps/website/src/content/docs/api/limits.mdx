@@ -35,7 +35,7 @@ The instance endpoints answer an error as JSON, `{ "_tag": "OverQuota", "reason"
 | `BadRequest` | 400 | The request is malformed, such as a bundle over 25 MiB. |
 | `Unauthorized` | 401 | No valid session, signature or token. Run `mk login`. |
 | `Forbidden` | 403 | The caller may not do this, such as an instance of another network. |
-| `OverQuota` | 403 | Past what the network's grant allows: running instances, memory, volume space or instances in total. |
+| `OverQuota` | 403 | Past what the network's grant allows: running instances, memory, volume space or instances in total. Its `limit` says which, when the API knows: `of` (the grant's field, such as `maxVolumeMiB`; a newer API may name others), `most` (what the grant allows) and `would` (what the network would take), as in `{ "_tag": "OverQuota", "reason": "...", "limit": { "of": "maxVolumeMiB", "most": 2048, "would": 5120 } }`. `mk deploy` and `mk dev` turn it into the number in `vite.config.ts` to lower. |
 | `NoHost` | 403 | The network has no host for managed instances. At Minekube's API an account's first network gets Cloud Games on its own, with its first instance; elsewhere an admin grants one with `mk hosts grant`. `full: true` when the free networks hold all the host keeps for them: free hosting is full right now, and the network gets it once one leaves. Its `reason` says so in words, for a client to show as it is. |
 | `NotFound` | 404 | No such network, instance, version or deployment. |
 | `Conflict` | 409 | The instance is not as the request expects: another spec or generation, being deleted, or a volume that is mounted elsewhere or would change its size. A grant: a newer change of the same grant came at once and stands, or the host has no room for it (its capacity). |

@@ -178,6 +178,20 @@ describe("Objects", () => {
     expect(encode(field(pod(sandboxed), "containers"))).toContain('{"name":"MINEKUBE_CONNECTOR_LOG","value":"info,iroh=warn,noq=warn,noq_proto=warn,netwatch::netmon::linux=error"}');
   });
 
+  test("the largest server a free grant runs fits its network's quota with a sandbox's overhead: mk init's main", () => {
+    // The free grant (infra/network.run.ts) and mk init's main (tools/minekube-cli/parts.ts), in gVisor with 64 MiB.
+    const free = { maxRunning: 1, maxMemoryMiB: 1536, maxVolumeMiB: 2048 };
+    const main = { ...spec, resources: { memoryMiB: 1536 }, volumes: { "/data": { name: "main", sizeMiB: 2048 } } };
+    const limits = Objects.limitsFor({ ceiling: setup.limits, grant: free, cpu: setup.cpu, limited: setup.limited });
+    const overheadMiB = 64;
+    const hard = Objects.quotaOf({ limits, overheadMiB });
+    const sandboxed = Objects.make({ ...setup, runtimeClass: { name: "gvisor", overheadMiB } });
+    const set = sandboxed.statefulSet({ network: "play", namespace: "cg-test-play", object: "i-1", name: "main", generation: 1, spec: main }, { replicas: 1, image: "x", claims: { "/data": "v-1" }, limits });
+    // Its container asks for and is limited to its spec's memory; the pod counts the overhead besides: 1600 MiB of 1600.
+    expect(encode(set)).toContain('"memory":"1536Mi"');
+    expect([hard.pods, hard["requests.memory"], hard["limits.memory"], hard["requests.storage"]]).toEqual(["1", `${1536 + overheadMiB}Mi`, `${1536 + overheadMiB}Mi`, "2048Mi"]);
+  });
+
   test("a config names at most 3 DNS servers, each by its IPv4 or IPv6 address", () => {
     const nameservers = Schema.decodeUnknownOption(HostConfig.fields.nameservers);
     expect(Option.isSome(nameservers(["1.1.1.1", "2606:4700:4700::1111", "8.8.8.8"]))).toBe(true);

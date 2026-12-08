@@ -89,7 +89,7 @@ const bundleKey = (network: string, digest: string) => `networks/${network}/bund
 const maxBundleBytes = 25 * 1024 * 1024;
 
 /** How a network's object refuses a change to its instances: a tag and the reason. */
-type Turned = { readonly _tag: "Conflict" | "Occupied" | "OverQuota" | "NoHost" | "Unsupported" | "NotFound"; readonly reason: string };
+type Turned = { readonly _tag: "Conflict" | "Occupied" | "OverQuota" | "NoHost" | "Unsupported" | "NotFound"; readonly reason: string; readonly limit?: Wire.QuotaLimit };
 
 /** The API's refusal for each of the object's. */
 type RefusalOf<R extends Turned> = R extends { readonly _tag: "Conflict" } ? Wire.Conflict
@@ -108,7 +108,7 @@ function refusal(refused: Turned, network: string): Effect.Effect<never, Wire.Co
     case "Occupied":
       return Effect.fail(Wire.Occupied.make({ reason: refused.reason }));
     case "OverQuota":
-      return Effect.fail(Wire.OverQuota.make({ reason: refused.reason }));
+      return Effect.fail(Wire.OverQuota.make(refused.limit === undefined ? { reason: refused.reason } : { reason: refused.reason, limit: refused.limit }));
     case "NoHost":
       return Effect.fail(Wire.NoHost.make({ network, reason: refused.reason }));
     case "Unsupported":
@@ -1366,7 +1366,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
           const member = slot.member === undefined ? undefined : yield* seenOne(slot.member.id);
           const time = yield* conditions(slot.name, read);
           const updated = Managed.set(slot, change, member?.instance, time);
-          if (updated._tag !== "Set") return { _tag: updated._tag, reason: updated.reason };
+          if (updated._tag !== "Set") return updated.limit === undefined ? { _tag: updated._tag, reason: updated.reason } : { _tag: updated._tag, reason: updated.reason, limit: updated.limit };
           const result = updated.changed ? yield* presented(updated.slot) : updated.slot;
           if (updated.changed) {
             const stored = withInput(result);
@@ -1486,7 +1486,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
               case "Unchanged":
                 return { _tag: "Unchanged" as const, record: yield* recordFor(ensured.slot) };
               default:
-                return { _tag: ensured._tag, reason: ensured.reason };
+                return ensured.limit === undefined ? { _tag: ensured._tag, reason: ensured.reason } : { _tag: ensured._tag, reason: ensured.reason, limit: ensured.limit };
             }
           })),
 

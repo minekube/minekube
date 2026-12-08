@@ -32,7 +32,7 @@ import { Schema } from "effect";
 
 export const Bedwars = Instance.define("bedwars", {
   input: Schema.Struct({ map: Schema.Literals(["castle", "desert"]), teams: Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: 8 })) }),
-  spec: { platform: "paper", version: "26.3", resources: { memoryMiB: 2048 }, startWithin: 120 },
+  spec: { platform: "paper", version: "26.3", resources: { memoryMiB: 1536 }, startWithin: 120 },
   labels: { game: "bedwars" },
 });
 ```
@@ -148,7 +148,7 @@ minekube({
   bundles: { lobby: { platform: "paper", entry: "src/lobby.ts" } },
   paper: { version: "26.3" },
   instances: {
-    lobby: { platform: "paper", resources: { memoryMiB: 2048 }, labels: { "minekube.com/entry": "true", stage: "lobby" } },
+    lobby: { platform: "paper", resources: { memoryMiB: 1536 }, labels: { "minekube.com/entry": "true", stage: "lobby" } },
   },
   targets: { prod: { network: "play", selector: "*" } },
 });

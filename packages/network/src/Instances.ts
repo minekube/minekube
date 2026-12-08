@@ -357,8 +357,22 @@ export class Conflict extends Schema.TaggedError<Conflict, { readonly brand: uni
 export class Occupied extends Schema.TaggedError<Occupied, { readonly brand: unique symbol }>()("Occupied", { reason: Schema.String }, { httpApiStatus: 423 }) {
   readonly [ErrorReporter.ignore] = true;
 }
-/** Past what the network's grant allows. */
-export class OverQuota extends Schema.TaggedError<OverQuota, { readonly brand: unique symbol }>()("OverQuota", { reason: Schema.String }, { httpApiStatus: 403 }) {
+/**
+ * Which limit of a grant a change would pass (`of`, a field of `Grant` such as `maxVolumeMiB`, or one a newer API
+ * has), the grant's `most`, and what the network would take with it (`would`).
+ */
+export const QuotaLimit = Schema.Struct({
+  of: Schema.String,
+  most: Schema.Int,
+  would: Schema.Int,
+}).annotate({ identifier: "QuotaLimit" });
+export type QuotaLimit = typeof QuotaLimit.Type;
+
+/** Past what the network's grant allows: which limit, when the API says (`limit`), so a client can say what to change. */
+export class OverQuota extends Schema.TaggedError<OverQuota, { readonly brand: unique symbol }>()("OverQuota", {
+  reason: Schema.String,
+  limit: Schema.optionalKey(QuotaLimit),
+}, { httpApiStatus: 403 }) {
   readonly [ErrorReporter.ignore] = true;
 }
 /**

@@ -6,7 +6,7 @@
  * instance no longer in the configuration stays: it is listed, never deleted.
  */
 import type { NotFound } from "@minekube/network/MinekubeApi";
-import type { Conflict, Development, InstanceRecord, Managed, NoHost, Occupied, OverQuota, Unsupported } from "@minekube/network/Instances";
+import type { Conflict, Development, InstanceRecord, Managed, NoHost, Occupied, OverQuota, QuotaLimit, Spec, Unsupported } from "@minekube/network/Instances";
 import { ApiError, Instances } from "@minekube/network/InstancesClient";
 import { Array, Effect, Option, Record, Schema } from "effect";
 import { type Config, fixedInstances } from "./Config.ts";
@@ -25,6 +25,8 @@ export class NotApplied extends Schema.TaggedError<NotApplied, { readonly brand:
   network: Schema.String,
   refusal: Schema.Literals(["Occupied", "NoHost", "HostingFull", "OverQuota", "Unsupported", "Conflict", "NotFound", "ApiError"]),
   reason: Schema.String,
+  /** What to change in vite.config.ts so the instance fits, when the API said which limit it passes. */
+  hint: Schema.optionalKey(Schema.String),
 }) {
   override get message() {
     switch (this.refusal) {
@@ -35,7 +37,7 @@ export class NotApplied extends Schema.TaggedError<NotApplied, { readonly brand:
       case "HostingFull":
         return this.reason;
       default:
-        return `instances.${this.instance} in ${this.network}: ${this.reason}`;
+        return `instances.${this.instance} in ${this.network}: ${this.reason}${this.hint === undefined ? "" : `. ${this.hint}`}`;
     }
   }
 }
@@ -52,8 +54,44 @@ export class InstancesNotApplied extends Schema.TaggedError<InstancesNotApplied,
 
 type Refusal = Conflict | Occupied | NoHost | OverQuota | Unsupported | NotFound | ApiError;
 
-const notApplied = (instance: string, network: string) => (refusal: Refusal) =>
-  NotApplied.make({ instance, network, refusal: refusal._tag === "NoHost" && refusal.full === true ? "HostingFull" : refusal._tag, reason: refusal.reason });
+/**
+ * What to change in vite.config.ts so `instance`, of `spec`, fits the network's grant where it passes `limit`: the one
+ * number to lower and to what, where one number does it; or else a bigger grant, which an admin of the API gives.
+ */
+const fitting = (instance: string, spec: Spec, limit: QuotaLimit): string => {
+  const over = limit.would - limit.most;
+  const more = "or have an admin of the API grant this network more (mk hosts grant)";
+  switch (limit.of) {
+    case "maxVolumeMiB": {
+      const volumes = Record.toEntries(spec.volumes ?? {});
+      const [only] = volumes;
+      if (volumes.length === 1 && only !== undefined && only[1].sizeMiB > over) {
+        return `Lower instances.${instance}.volumes["${only[0]}"].sizeMiB in vite.config.ts to at most ${only[1].sizeMiB - over} MiB (this network's grant keeps ${limit.most} MiB of volumes), ${more}`;
+      }
+      return `Lower the sizeMiB of instances.${instance}'s volumes in vite.config.ts by ${over} MiB in all (this network's grant keeps ${limit.most} MiB of volumes), ${more}`;
+    }
+    case "maxMemoryMiB":
+      return spec.resources.memoryMiB > over
+        ? `Lower instances.${instance}.resources.memoryMiB in vite.config.ts to at most ${spec.resources.memoryMiB - over} MiB (this network's grant runs ${limit.most} MiB at once), ${more}`
+        : `Stop another instance of this network first (its grant runs ${limit.most} MiB at once), ${more}`;
+    case "maxRunning":
+      return `Stop another instance of this network first (its grant runs ${limit.most} at once), ${more}`;
+    case "maxInstances":
+      return `Delete an instance of this network it no longer needs (mk instances delete <name>), ${more}`;
+    default:
+      // A limit a newer API has: what it is and how far over, which the reason says in words too.
+      return `Ask for less of ${limit.of} (${limit.would}, where this network's grant allows ${limit.most}), ${more}`;
+  }
+};
+
+const notApplied = (instance: string, network: string, spec?: Spec) => (refusal: Refusal) =>
+  NotApplied.make({
+    instance,
+    network,
+    refusal: refusal._tag === "NoHost" && refusal.full === true ? "HostingFull" : refusal._tag,
+    reason: refusal.reason,
+    ...(refusal._tag === "OverQuota" && refusal.limit !== undefined && spec !== undefined ? { hint: fitting(instance, spec, refusal.limit) } : {}),
+  });
 
 /** A record by the name of a fixed instance is a managed one: a joined instance has a key id, never a name. */
 const managedOnly = (name: string) => (record: InstanceRecord): Effect.Effect<Managed, ApiError> =>
@@ -105,7 +143,7 @@ export const apply = Effect.fn("apply")(function* (config: Config, network: stri
       const updated = yield* instances.set(name, { labels, wake, ifRevision: ensured.record.revision });
       return { name, change: "Updated", record: updated } satisfies Outcome;
     }).pipe(
-      Effect.mapError(notApplied(name, network)),
+      Effect.mapError(notApplied(name, network, request.spec)),
       Effect.result,
     ), { concurrency: 1 });
   const named = new Set(Array.map(wanted, ({ name }) => name));
