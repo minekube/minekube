@@ -1398,7 +1398,7 @@ describe("hosts of accounts", () => {
       expect(freed.owner).toBe(`account:${player(2)}`);
     })), 120_000);
 
-  test("a host from before accounts, which networks grant but nobody claimed, is the API's: an account's put of it is refused", () =>
+  test("a host from before accounts, which networks grant but nobody claimed, is the API's: an account's put of it is refused, and a network's use alone keeps no id", () =>
     run(Effect.gen(function* () {
       const { admin, account, alpha } = yield* setup;
       const alex = yield* account(player(4), "Alex");
@@ -1406,11 +1406,11 @@ describe("hosts of accounts", () => {
       yield* granting(admin, { params: { network: alpha, host: id }, payload: grant });
       const refused = yield* Effect.flip(alex.hosts.put({ params: { host: id }, payload: {} }));
       expect(refused._tag).toBe("Forbidden");
-      // So is one a network only uses, whose grant no host index holds.
+      // A network's `uses` alone holds no id: a customer names a host before its provider makes it.
       const used = `${id}-used`;
       yield* admin.access.change({ params: { network: alpha }, payload: { adds: [{ role: "uses", subject: `host:${used}` }] } });
-      const usedRefused = yield* Effect.map(Effect.flip(alex.hosts.put({ params: { host: used }, payload: {} })), (error) => error._tag);
-      expect(usedRefused).toBe("Forbidden");
+      const made = yield* alex.hosts.put({ params: { host: used }, payload: {} });
+      expect(made.owner).toBe(`account:${player(4)}`);
     })), 120_000);
 
   test("enrolls with a code once, signs for this API only, rotates its key with the old one, and revoking it stops every token and socket at once", () =>

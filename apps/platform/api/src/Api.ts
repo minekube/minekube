@@ -3888,6 +3888,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
       return yield* Forbidden.make({ reason: `${host} belongs to ${claim.owner === undefined ? "nobody: only admins of this API manage it" : "another account"}` });
     });
 
+    /** Whether a network holds a grant of `host`: in the host's index, or only in a network that uses it (one from before the index). */
+    const grantedBeforeAccounts = (host: string) =>
+      Effect.gen(function* () {
+        if ((yield* hostIndexes.getByName(host).networkNames()).length > 0) return true;
+        const users = yield* accounts().usersOfHost(host);
+        const held = yield* Effect.forEach(users, (name) => networks.getByName(name).hosts(), { concurrency: 4 });
+        return Array.some(Array.flatten(held), (entry) => entry.host === host && entry.grant !== undefined);
+      });
+
     /** The host as its owner sees it: its claim, its key, and a pending enrollment code's expiry. */
     const hostRecordOf = (host: string, claim: { readonly createdAt: number; readonly owner?: string }) =>
       Effect.gen(function* () {
@@ -3986,9 +3995,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
               return yield* Forbidden.make({ reason: `${params.host} is the host this API grants on its own: pick another id` });
             }
             // A host from before accounts has grants and no claim: the API keeps it, and only its admins give it an owner.
-            const indexed = yield* hostIndexes.getByName(params.host).networkNames();
-            const users = yield* accounts().usersOfHost(params.host);
-            if (!admin && (yield* accounts().hostGet(params.host)) === undefined && (indexed.length > 0 || users.length > 0)) {
+            // A grant is a record, in the host's index or, made before it, in a network that uses the host; a network's
+            // `uses` alone is no grant, as a customer may name a host before its provider makes it.
+            if (!admin && (yield* accounts().hostGet(params.host)) === undefined && (yield* grantedBeforeAccounts(params.host))) {
               return yield* Forbidden.make({ reason: `${params.host} is a host this API keeps: pick another id` });
             }
             // An account makes its own; an operator's host has no owner until an admin names one, which is also the one

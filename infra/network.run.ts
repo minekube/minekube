@@ -150,6 +150,10 @@ export default Alchemy.Stack(
   },
   Effect.gen(function* () {
     const stage = yield* Alchemy.Stage;
+    // Said by every plan and deploy while it is on, so it is never left on by mistake.
+    if (adminRecovery[stage] === true) {
+      yield* Effect.logWarning(`adminRecovery is on for ${stage}: its mk-admin is an admin of the API whatever the roles say. Turn it off in network.run.ts and deploy again once MkAdmin holds the cluster's keys (infra/AGENTS.md)`);
+    }
     const domain = domainOf(stage);
     const apiUrl = `https://${apiHostOf(stage)}`;
     // Until the rename the Worker was `Registry`: its script, and with it the Durable Objects' state, stays. The
