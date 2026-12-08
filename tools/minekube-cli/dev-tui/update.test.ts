@@ -72,6 +72,15 @@ describe("the keys", () => {
     expect(keys(exited, key("c")).out).toEqual([{ _tag: "Run", key: "c" }]);
   });
 
+  test("p profiles the dev server, and says so while the profile runs", () => {
+    const model = fold({ model: start(size), events: running });
+    const started = keys(model, key("p"));
+    expect(started.out).toEqual([{ _tag: "Run", key: "p" }]);
+    const again = keys(started.model, key("p"));
+    expect(again.out).toEqual([]);
+    expect(again.model.notice?.text).toBe("p still runs; its lines are in the log");
+  });
+
   test("d asks before it deploys, every time, naming where it goes", () => {
     const model = fold({ model: start(size), events: running });
     const asking = keys(model, key("d"));

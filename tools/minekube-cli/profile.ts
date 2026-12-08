@@ -141,6 +141,7 @@ export const describeProfile = Effect.fn("describeProfile")(function* (fetched: 
       yield* Console.log(`JavaScript, where the ${samples} samples (one per ${periodMillis} ms of the bundle thread's JS) landed, by the function they were in:`);
       for (const hot of top) yield* Console.log(`  ${String.padStart(6)(`${(hot.share * 100).toFixed(1)}%`)}  ${hot.name}${hot.where === null ? " (engine)" : `  ${hot.where}`}`);
     }
+    if (samples === 0 && Array.some(files, ({ name }) => name === "js.cpuprofile")) yield* Console.log("No JavaScript ran while the sampler looked: do what you want to measure while it runs.");
     for (const { bundle, reason } of unmapped) yield* Console.log(`Not mapped to the sources, ${bundle}: ${reason}`);
     const named = Array.some(files, ({ name }) => name === "js.mapped.cpuprofile");
     const opening = Array.getSomes([

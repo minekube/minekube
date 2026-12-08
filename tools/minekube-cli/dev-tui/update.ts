@@ -109,7 +109,7 @@ const stop = (model: Model): Next => {
 
 // The keys.
 
-const actionKeys = ["c", "r", "t", "o"];
+const actionKeys = ["c", "r", "p", "t", "o"];
 
 /** A key of the view, with no dialog, console or find taking the keys. */
 const normal = (model: Model, key: Key): Next => {

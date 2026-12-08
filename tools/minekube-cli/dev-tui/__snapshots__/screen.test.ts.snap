@@ -696,6 +696,34 @@ exports[`deploys and versions a deploy that takes a bundle off, at 160 columns 1
 "
 `;
 
+exports[`deploys and versions d without a target, at 80 columns 1`] = `
+" mk dev  tui-game · dev                                     1 player   12:01:00 
+ J╭─ Deploy ─────────────────────────────────────────────────────────────────╮t 
+ ●│ vite.config.ts has no target, so d has nowhere to deploy yet.            │  
+╭─│ A target is a named destination: a network and which of its servers get  │─╮
+│ │ the bundles, like Wrangler's environments. prod is just a name: add      │ │
+│ │ staging next to it later, or one target per group of servers with        │ │
+│ │ bundles of their own.                                                    │ │
+╰─│                                                                          │─╯
+╭─│ Deploy to                                                                │─╮
+│ │  play                                                             yours  │ │
+│ │  Create network my-game                                             new  │ │
+│ │                                                                          │ │
+│ │ vite.config.ts                                                           │ │
+│ │ - // targets: {                                                          │ │
+│ │ - //   prod: { network: "my-game", selector: "*" },                      │ │
+│ │ - // },                                                                  │ │
+│ │ + targets: {                                                             │ │
+│ │ +   prod: { network: "play", selector: "*" },                            │ │
+│ │ + },                                                                     │ │
+│ │                                                                          │ │
+│ │ Enter writes it and deploys · ↑↓ choose · o deploy docs · Esc cancels    │ │
+│ ╰──────────────────────────────────────────────────────────────────────────╯ │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ c client  d deploy  / console  ←→ log  t devtools  e editor  ? keys  x quit    
+"
+`;
+
 exports[`deploys and versions d without a target, at 100 columns 1`] = `
 " mk dev  tui-game · dev                                                         1 player   12:01:00 
  Join  dev.l╭─ Deploy ─────────────────────────────────────────────────────────────────╮ c a client 
@@ -780,7 +808,7 @@ exports[`deploys and versions d without a target, at 160 columns 1`] = `
 │                                                ││                                                                                                            │
 │                                                ││                                                                                                  following │
 ╰────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- c client  r reload  d deploy  v versions  / console  ←→ log  f find  ! errors  t devtools  e editor  y copy  o docs  ? keys  x quit                            
+ c client  r reload  p profile  d deploy  v versions  / console  ←→ log  f find  ! errors  t devtools  e editor  y copy  o docs  ? keys  x quit                 
 "
 `;
 
@@ -1043,33 +1071,5 @@ exports[`a small terminal at 30 columns, 8 rows 1`] = `
                               
                               
                               
-"
-`;
-
-exports[`deploys and versions d without a target, at 80 columns 1`] = `
-" mk dev  tui-game · dev                                     1 player   12:01:00 
- J╭─ Deploy ─────────────────────────────────────────────────────────────────╮t 
- ●│ vite.config.ts has no target, so d has nowhere to deploy yet.            │  
-╭─│ A target is a named destination: a network and which of its servers get  │─╮
-│ │ the bundles, like Wrangler's environments. prod is just a name: add      │ │
-│ │ staging next to it later, or one target per group of servers with        │ │
-│ │ bundles of their own.                                                    │ │
-╰─│                                                                          │─╯
-╭─│ Deploy to                                                                │─╮
-│ │  play                                                             yours  │ │
-│ │  Create network my-game                                             new  │ │
-│ │                                                                          │ │
-│ │ vite.config.ts                                                           │ │
-│ │ - // targets: {                                                          │ │
-│ │ - //   prod: { network: "my-game", selector: "*" },                      │ │
-│ │ - // },                                                                  │ │
-│ │ + targets: {                                                             │ │
-│ │ +   prod: { network: "play", selector: "*" },                            │ │
-│ │ + },                                                                     │ │
-│ │                                                                          │ │
-│ │ Enter writes it and deploys · ↑↓ choose · o deploy docs · Esc cancels    │ │
-│ ╰──────────────────────────────────────────────────────────────────────────╯ │
-╰──────────────────────────────────────────────────────────────────────────────╯
- c client  d deploy  / console  ←→ log  t devtools  e editor  ? keys  x quit    
 "
 `;
