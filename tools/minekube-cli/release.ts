@@ -85,6 +85,8 @@ const release = Command.make("release", {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const root = path.resolve(import.meta.dirname, "../..");
     const build = yield* output(ChildProcess.make("git", ["describe", "--always", "--dirty", "--abbrev=12", "--exclude=*"], { cwd: root }));
+    // The commit's time orders releases (`mk upgrade`'s notice): a build is a commit id, which orders nothing.
+    const committedAt = yield* output(ChildProcess.make("git", ["show", "-s", "--format=%ct", "HEAD"], { cwd: root }));
     const directory = path.join(path.resolve(out), build);
     yield* fs.remove(directory, { recursive: true, force: true });
     yield* fs.makeDirectory(directory, { recursive: true });
@@ -163,6 +165,7 @@ const release = Command.make("release", {
     }, { concurrency: 1 });
     const encodedManifest = yield* Schema.encodeEffect(ManifestJson)({
       build,
+      builtAt: Number.parseInt(committedAt, 10) * 1000,
       version,
       bun: String.replace(/^>=\s*/, "")(engines.bun),
       ...Option.match(dist, { onNone: () => ({}), onSome: (url) => ({ dist: url }) }),

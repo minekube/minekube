@@ -9,7 +9,7 @@ import { Clock, Console, ConfigProvider, Effect, Exit, FileSystem, Option, type 
 import { FetchHttpClient, type HttpClient } from "effect/http";
 import { TestConsole } from "effect/testing";
 import type { Manifest } from "./installation.ts";
-import { checkEvery, noticeAfter, noticeWanted, olderThan, releasesOf, upgrade } from "./upgrade.ts";
+import { checkEvery, newer, noticeAfter, noticeWanted, olderThan, releasesOf, upgrade } from "./upgrade.ts";
 
 const sha256 = (bytes: Uint8Array | string) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
 
@@ -24,11 +24,14 @@ const manifest = (build: string, more: Partial<Manifest> = {}): Manifest => ({
   ...more,
 });
 
-/** Releases `latest` (and `others`) served from here, each needing Bun `bun`, or with `tampered` sums for its package. */
-const releases = Effect.fn("releases")(function* (given: { readonly latest: string; readonly bun?: string; readonly tampered?: boolean; readonly delay?: number }) {
+/**
+ * The release `latest` served from here, made at `builtAt` (2000 unless given), needing Bun `bun`, or with `tampered`
+ * sums for its package.
+ */
+const releases = Effect.fn("releases")(function* (given: { readonly latest: string; readonly builtAt?: number; readonly bun?: string; readonly tampered?: boolean; readonly delay?: number }) {
   const requested: Array<string> = [];
   const file = (build: string, name: string) => {
-    const manifestJson = `{ "build": "${build}", "bun": "${given.bun ?? "1.4.4"}" }\n`;
+    const manifestJson = `{ "build": "${build}", "builtAt": ${given.builtAt ?? 2000}, "bun": "${given.bun ?? "1.4.4"}" }\n`;
     const tarball = `the CLI package of ${build}`;
     if (name === "manifest.json") return manifestJson;
     if (name === "minekube-cli.tgz") return tarball;
@@ -108,7 +111,7 @@ describe("mk upgrade", () => {
       Effect.gen(function* () {
         const served = yield* releases({ latest: "aaaaaaaaaaaa" });
         const bun = yield* fakeBun(work, { version: "1.4.4" });
-        yield* upgrade({ manifest: manifest("aaaaaaaaaaaa"), releases: served.url, location: `${work}/${global}`, bun, keep: `${work}/keep` });
+        yield* upgrade({ manifest: manifest("aaaaaaaaaaaa"), releases: served.url, location: `${work}/${global}`, bun, keep: `${work}/keep`, checkFile: `${work}/update-check.json` });
         expect(served.requested).toEqual(["/releases/latest"]);
       }), ({ exit, log }) => {
       succeeded(exit);
@@ -121,7 +124,7 @@ describe("mk upgrade", () => {
         const fs = yield* FileSystem.FileSystem;
         const served = yield* releases({ latest: "bbbbbbbbbbbb" });
         const bun = yield* fakeBun(work, { version: "1.4.4" });
-        yield* upgrade({ manifest: manifest("aaaaaaaaaaaa"), releases: served.url, location: `${work}/${global}`, bun, keep: `${work}/keep` });
+        yield* upgrade({ manifest: manifest("aaaaaaaaaaaa"), releases: served.url, location: `${work}/${global}`, bun, keep: `${work}/keep`, checkFile: `${work}/update-check.json` });
         const kept = yield* fs.readFileString(`${work}/keep/minekube-cli.tgz`);
         expect(kept).toBe("the CLI package of bbbbbbbbbbbb");
         const ran = yield* fs.readFileString(`${work}/bun.log`);
@@ -133,13 +136,27 @@ describe("mk upgrade", () => {
       expect(log).toEqual(["Updated mk from aaaaaaaaaaaa to bbbbbbbbbbbb."]);
     }));
 
+  test("installs even where it cannot record the latest for the update notice, as the installers do", () =>
+    run((work) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const served = yield* releases({ latest: "bbbbbbbbbbbb" });
+        const bun = yield* fakeBun(work, { version: "1.4.4" });
+        // A Minekube home that is a file: nothing can be written in it.
+        yield* fs.writeFileString(`${work}/home`, "");
+        yield* upgrade({ manifest: manifest("aaaaaaaaaaaa"), releases: served.url, location: `${work}/${global}`, bun, keep: `${work}/keep`, checkFile: `${work}/home/update-check.json` });
+      }), ({ exit, log }) => {
+      succeeded(exit);
+      expect(log).toEqual(["Updated mk from aaaaaaaaaaaa to bbbbbbbbbbbb."]);
+    }));
+
   test("changes nothing when the package does not match the release's SHA256SUMS", () =>
     run((work) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const served = yield* releases({ latest: "bbbbbbbbbbbb", tampered: true });
         const bun = yield* fakeBun(work, { version: "1.4.4" });
-        const failed = yield* upgrade({ manifest: manifest("aaaaaaaaaaaa"), releases: served.url, location: `${work}/${global}`, bun, keep: `${work}/keep` }).pipe(Effect.flip);
+        const failed = yield* upgrade({ manifest: manifest("aaaaaaaaaaaa"), releases: served.url, location: `${work}/${global}`, bun, keep: `${work}/keep`, checkFile: `${work}/update-check.json` }).pipe(Effect.flip);
         expect(failed.message).toBe(`${served.url}/download/bbbbbbbbbbbb/minekube-cli.tgz does not match ${served.url}/download/bbbbbbbbbbbb/SHA256SUMS, so mk is unchanged.`);
         const kept = yield* fs.exists(`${work}/keep/minekube-cli.tgz`);
         expect(kept).toBe(false);
@@ -152,7 +169,7 @@ describe("mk upgrade", () => {
       Effect.gen(function* () {
         const served = yield* releases({ latest: "bbbbbbbbbbbb" });
         const bun = yield* fakeBun(work, { version: "1.4.4", stale: true });
-        const failed = yield* upgrade({ manifest: manifest("aaaaaaaaaaaa"), releases: served.url, location: `${work}/${global}`, bun, keep: `${work}/keep` }).pipe(Effect.flip);
+        const failed = yield* upgrade({ manifest: manifest("aaaaaaaaaaaa"), releases: served.url, location: `${work}/${global}`, bun, keep: `${work}/keep`, checkFile: `${work}/update-check.json` }).pipe(Effect.flip);
         expect(failed.message).toBe(`bun add -g left mk in ${work}/${global} at build none, not bbbbbbbbbbbb: run the installer to install bbbbbbbbbbbb.`);
       }), ({ exit, log }) => {
       succeeded(exit);
@@ -165,7 +182,7 @@ describe("mk upgrade", () => {
         const fs = yield* FileSystem.FileSystem;
         const served = yield* releases({ latest: "bbbbbbbbbbbb", bun: "1.5.0" });
         const bun = yield* fakeBun(work, { version: "1.4.4", upgradable: true });
-        yield* upgrade({ manifest: manifest("aaaaaaaaaaaa"), releases: served.url, location: `${work}/${global}`, bun, keep: `${work}/keep` });
+        yield* upgrade({ manifest: manifest("aaaaaaaaaaaa"), releases: served.url, location: `${work}/${global}`, bun, keep: `${work}/keep`, checkFile: `${work}/update-check.json` });
         const ran = yield* fs.readFileString(`${work}/bun.log`);
         expect(ran).toBe(`upgrade in ${process.cwd()}\nadd -g ./minekube-cli.tgz in ${work}/keep\n`);
       }), ({ exit, log }) => {
@@ -182,7 +199,7 @@ describe("mk upgrade", () => {
         const fs = yield* FileSystem.FileSystem;
         const served = yield* releases({ latest: "bbbbbbbbbbbb", bun: "1.5.0" });
         const bun = yield* fakeBun(work, { version: "1.4.4" });
-        const failed = yield* upgrade({ manifest: manifest("aaaaaaaaaaaa"), releases: served.url, location: `${work}/${global}`, bun, keep: `${work}/keep` }).pipe(Effect.flip);
+        const failed = yield* upgrade({ manifest: manifest("aaaaaaaaaaaa"), releases: served.url, location: `${work}/${global}`, bun, keep: `${work}/keep`, checkFile: `${work}/update-check.json` }).pipe(Effect.flip);
         expect(failed.message).toBe(`mk bbbbbbbbbbbb needs Bun 1.5.0 or newer, and ${bun} is 1.4.4: upgrade it, then run mk upgrade again.`);
         const kept = yield* fs.exists(`${work}/keep`);
         expect(kept).toBe(false);
@@ -196,10 +213,10 @@ describe("mk upgrade", () => {
       Effect.gen(function* () {
         const served = yield* releases({ latest: "bbbbbbbbbbbb" });
         const bun = yield* fakeBun(work, { version: "1.4.4" });
-        const dirty = yield* upgrade({ manifest: manifest("aaaaaaaaaaaa-dirty"), releases: served.url, location: `${work}/${global}`, bun, keep: `${work}/keep` }).pipe(Effect.flip);
+        const dirty = yield* upgrade({ manifest: manifest("aaaaaaaaaaaa-dirty"), releases: served.url, location: `${work}/${global}`, bun, keep: `${work}/keep`, checkFile: `${work}/update-check.json` }).pipe(Effect.flip);
         expect(dirty.message).toBe("mk aaaaaaaaaaaa-dirty is a development build, which mk upgrade does not replace: install a release with the installer.");
         expect(served.requested).toEqual([]);
-        const elsewhere = yield* upgrade({ manifest: manifest("aaaaaaaaaaaa"), releases: served.url, location: "/usr/lib/node_modules/@minekube/cli", bun, keep: `${work}/keep` }).pipe(Effect.flip);
+        const elsewhere = yield* upgrade({ manifest: manifest("aaaaaaaaaaaa"), releases: served.url, location: "/usr/lib/node_modules/@minekube/cli", bun, keep: `${work}/keep`, checkFile: `${work}/update-check.json` }).pipe(Effect.flip);
         expect(elsewhere.message).toBe(
           "mk in /usr/lib/node_modules/@minekube/cli was not installed with Bun's global install, which mk upgrade updates: update it the way it was installed, or install with the installer.",
         );
@@ -226,7 +243,7 @@ describe("mk upgrade", () => {
 });
 
 describe("the update notice", () => {
-  const UpdateCheck = Schema.fromJsonString(Schema.Struct({ latest: Schema.String, checkedAt: Schema.Finite }));
+  const UpdateCheck = Schema.fromJsonString(Schema.Struct({ latest: Schema.String, latestBuiltAt: Schema.optionalKey(Schema.Finite), checkedAt: Schema.Finite }));
   const command = Effect.andThen(Effect.sleep("10 millis"), Console.log("the command's own output"));
   const line = "mk bbbbbbbbbbbb is out (you have aaaaaaaaaaaa): mk upgrade";
 
@@ -236,28 +253,78 @@ describe("the update notice", () => {
         const fs = yield* FileSystem.FileSystem;
         const served = yield* releases({ latest: "bbbbbbbbbbbb" });
         const file = `${work}/home/update-check.json`;
-        const notice = noticeAfter({ build: "aaaaaaaaaaaa", releases: served.url, file });
+        const notice = noticeAfter({ build: "aaaaaaaaaaaa", builtAt: 1000, releases: served.url, file });
         yield* notice(command);
         const kept = yield* fs.readFileString(file).pipe(Effect.flatMap(Schema.decodeEffect(UpdateCheck)));
-        expect(kept.latest).toBe("bbbbbbbbbbbb");
+        expect([kept.latest, kept.latestBuiltAt]).toEqual(["bbbbbbbbbbbb", 2000]);
+        // When the latest release was made, from its manifest: what says it is newer.
+        const asked = ["/releases/latest", "/releases/download/bbbbbbbbbbbb/manifest.json"];
+        expect(served.requested).toEqual(asked);
         // The next run within the day asks nothing, and says the same.
         yield* notice(command);
-        expect(served.requested).toEqual(["/releases/latest"]);
+        expect(served.requested).toEqual(asked);
         // A day later it asks again.
         yield* fs.writeFileString(file, `{ "latest": "aaaaaaaaaaaa", "checkedAt": ${kept.checkedAt - checkEvery} }\n`);
         yield* notice(command);
-        expect(served.requested).toEqual(["/releases/latest", "/releases/latest"]);
+        expect(served.requested).toEqual([...asked, ...asked]);
+        // When the latest is the release the last check found, it knows when that was made: no manifest to read.
+        yield* fs.writeFileString(file, `{ "latest": "bbbbbbbbbbbb", "latestBuiltAt": 2000, "checkedAt": ${kept.checkedAt - checkEvery} }\n`);
+        yield* notice(command);
+        expect(served.requested).toEqual([...asked, ...asked, "/releases/latest"]);
       }), ({ exit, log, error }) => {
       succeeded(exit);
-      expect(log).toEqual(["the command's own output", "the command's own output", "the command's own output"]);
-      expect(error).toEqual([line, line, line]);
+      expect(log).toEqual(["the command's own output", "the command's own output", "the command's own output", "the command's own output"]);
+      expect(error).toEqual([line, line, line, line]);
     }));
+
+  test("after mk upgrade, nothing about the release it replaced, nor about any release older than this build", () =>
+    run((work) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const served = yield* releases({ latest: "bbbbbbbbbbbb", builtAt: 2000 });
+        const file = `${work}/update-check.json`;
+        // aaaaaaaaaaaa, made at 1000, hears of bbbbbbbbbbbb, made at 2000.
+        yield* noticeAfter({ build: "aaaaaaaaaaaa", builtAt: 1000, releases: served.url, file })(command);
+        // mk upgrade installs it, and records it the latest.
+        const bun = yield* fakeBun(work, { version: "1.4.4" });
+        yield* upgrade({ manifest: manifest("aaaaaaaaaaaa"), releases: served.url, location: `${work}/${global}`, bun, keep: `${work}/keep`, checkFile: file });
+        const recorded = yield* fs.readFileString(file).pipe(Effect.flatMap(Schema.decodeEffect(UpdateCheck)));
+        expect([recorded.latest, recorded.latestBuiltAt]).toEqual(["bbbbbbbbbbbb", 2000]);
+        const requests = served.requested.length;
+        // The next run, of bbbbbbbbbbbb, says nothing and asks nothing within the day.
+        const upgraded = noticeAfter({ build: "bbbbbbbbbbbb", builtAt: 2000, releases: served.url, file });
+        yield* upgraded(command);
+        expect(served.requested.length).toBe(requests);
+        // A check kept from before the upgrade, as mk kept it before it knew when releases were made (the user's case):
+        // another build, of no known time, is no newer one.
+        const now = yield* Clock.currentTimeMillis;
+        yield* fs.writeFileString(file, `{"latest":"aaaaaaaaaaaa","checkedAt":${now}}\n`);
+        yield* upgraded(command);
+        // Nor one made before this build, as when the installer pinned a release newer than the latest.
+        yield* fs.writeFileString(file, `{"latest":"aaaaaaaaaaaa","latestBuiltAt":1000,"checkedAt":${now}}\n`);
+        yield* upgraded(command);
+      }), ({ exit, error }) => {
+      succeeded(exit);
+      expect(error).toEqual([line]);
+    }));
+
+  test("names a release newer only when it was made later than this build", () => {
+    const check = { latest: "bbbbbbbbbbbb", latestBuiltAt: 2000, checkedAt: 0 };
+    expect([
+      newer(check, { build: "aaaaaaaaaaaa", builtAt: 1000 }),
+      newer(check, { build: "aaaaaaaaaaaa", builtAt: 3000 }),
+      newer(check, { build: "bbbbbbbbbbbb", builtAt: 2000 }),
+      newer({ latest: "bbbbbbbbbbbb", checkedAt: 0 }, { build: "aaaaaaaaaaaa", builtAt: 1000 }),
+      // A build from before releases said when they were made is older than any that says.
+      newer(check, { build: "aaaaaaaaaaaa", builtAt: undefined }),
+    ]).toEqual([true, false, false, false, true]);
+  });
 
   test("nothing when this build is the latest, and the command's failure stays its own", () =>
     run((work) =>
       Effect.gen(function* () {
         const served = yield* releases({ latest: "aaaaaaaaaaaa" });
-        const failed = yield* noticeAfter({ build: "aaaaaaaaaaaa", releases: served.url, file: `${work}/update-check.json` })(Effect.fail("refused")).pipe(Effect.flip);
+        const failed = yield* noticeAfter({ build: "aaaaaaaaaaaa", builtAt: 1000, releases: served.url, file: `${work}/update-check.json` })(Effect.fail("refused")).pipe(Effect.flip);
         expect(failed).toBe("refused");
       }), ({ exit, error }) => {
       succeeded(exit);
@@ -270,10 +337,10 @@ describe("the update notice", () => {
         const served = yield* releases({ latest: "bbbbbbbbbbbb", delay: 5_000 });
         const file = `${work}/update-check.json`;
         const started = yield* Clock.currentTimeMillis;
-        yield* noticeAfter({ build: "aaaaaaaaaaaa", releases: served.url, file })(command);
+        yield* noticeAfter({ build: "aaaaaaaaaaaa", builtAt: 1000, releases: served.url, file })(command);
         const ended = yield* Clock.currentTimeMillis;
         expect(ended - started).toBeLessThan(2_500);
-        yield* noticeAfter({ build: "aaaaaaaaaaaa", releases: served.url, file })(command);
+        yield* noticeAfter({ build: "aaaaaaaaaaaa", builtAt: 1000, releases: served.url, file })(command);
         expect(served.requested).toEqual(["/releases/latest"]);
       }), ({ exit, error }) => {
       succeeded(exit);

@@ -39,6 +39,11 @@ const WorkerdDownload = Schema.Struct({ url: Schema.String, sha512: Schema.Strin
 export const Manifest = Schema.Struct({
   /** The build, `<commit>` or `<commit>-dirty`: the folder of its files in the distribution. */
   build: Schema.String,
+  /**
+   * When the build's commit was made, in milliseconds since 1970: what orders releases, whose builds are commit ids.
+   * A release made before it was kept has none.
+   */
+  builtAt: Schema.optional(Schema.Finite),
   version: Schema.String,
   /** The oldest Bun this build runs on, as its package's `engines.bun` says: `mk upgrade` to it upgrades Bun first. */
   bun: Schema.optional(Schema.String),

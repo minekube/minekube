@@ -1,13 +1,14 @@
 /**
  * `mk upgrade` (`mk update`) and the line that says a newer mk is out. Every release of mk is a GitHub Release tagged
- * with its build, and the newest is `latest` (`.github/workflows/ci.yml`). Builds are commit ids, not versions: a
- * release is newer when its build is another than this one's, and a development build (a checkout, or `-dirty`) never
- * counts as behind. The upgrade takes the installers' steps (`install.sh`, `install.ps1`): the release's SHA256SUMS,
+ * with its build, and the newest is `latest` (`.github/workflows/ci.yml`). Builds are commit ids, which order nothing:
+ * a release is newer when its manifest's `builtAt` is later than this build's, and a development build (a checkout,
+ * or `-dirty`) never counts as behind. The upgrade takes the installers' steps (`install.sh`, `install.ps1`): the release's SHA256SUMS,
  * the Bun it needs, `bun add -g` of the package kept in `~/.minekube/cli`.
  */
 import { homedir } from "node:os";
 import { Array, Clock, Config, Console, Effect, Fiber, FileSystem, Option, Path, Schema, Stream, String } from "effect";
 import { Command } from "effect/cli";
+import { dual } from "effect/Function";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { home, installation, type Manifest } from "./installation.ts";
@@ -75,8 +76,16 @@ const download = (url: string, limit: number) =>
 
 const sha256 = (bytes: Uint8Array) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
 
-/** The release's manifest, as far as an upgrade reads it: its build, and the oldest Bun it runs on. */
-const ReleaseManifest = Schema.fromJsonString(Schema.Struct({ build: Schema.String, bun: Schema.optional(Schema.String) }));
+/** The release's manifest, as far as an upgrade reads it: its build, when it was made, and the oldest Bun it runs on. */
+const ReleaseManifest = Schema.fromJsonString(Schema.Struct({ build: Schema.String, builtAt: Schema.optional(Schema.Finite), bun: Schema.optional(Schema.String) }));
+
+/** When the release `build` was made (its manifest's `builtAt`), for the notice to know it is newer; none for a release that does not say. */
+const releasedAt = (releases: string, build: string) =>
+  download(`${releases}/download/${build}/manifest.json`, 1 << 22).pipe(
+    Effect.flatMap((bytes) => Schema.decodeEffect(ReleaseManifest)(new TextDecoder().decode(bytes))),
+    Effect.mapError(() => UpgradeFailed.make({ message: `${releases}/download/${build}/manifest.json is no manifest of a release of mk.` })),
+    Effect.flatMap((manifest) => (manifest.build === build ? Effect.succeed(manifest.builtAt) : Effect.fail(UpgradeFailed.make({ message: `${releases}/download/${build}/manifest.json is of build ${manifest.build}.` })))),
+  );
 
 /** Whether Bun version `have` is older than `want`, major.minor.patch, any -prerelease or +build left out. */
 export const olderThan = ({ have, want }: { readonly have: string; readonly want: string }) => {
@@ -102,6 +111,8 @@ export interface UpgradeOptions {
   readonly bun: string;
   /** Where the CLI's package stays, as the installers keep it: Bun's global install refers to it. */
   readonly keep: string;
+  /** Where the update notice keeps its last check (`update-check.json`): the upgrade records what it found there. */
+  readonly checkFile: string;
 }
 
 /**
@@ -118,7 +129,9 @@ export const upgrade = Effect.fn("upgrade")(function* (options: UpgradeOptions) 
     return yield* UpgradeFailed.make({ message: `mk ${manifest.build} is a development build, which mk upgrade does not replace: install a release with the installer.` });
   }
   const latest = yield* latestBuild(releases);
+  const checkedAt = yield* Clock.currentTimeMillis;
   if (latest === manifest.build) {
+    yield* Effect.ignore(record(options.checkFile, { latest, checkedAt }));
     yield* Console.log(`mk ${manifest.build} is already the latest.`);
     return;
   }
@@ -187,6 +200,9 @@ export const upgrade = Effect.fn("upgrade")(function* (options: UpgradeOptions) 
   if (installed !== latest) {
     return yield* UpgradeFailed.make({ message: `bun add -g left mk in ${options.location} at build ${installed}, not ${latest}: run the installer to install ${latest}.` });
   }
+  // The latest as of now, so the next run's notice does not name the release this one replaced. Installed either way:
+  // a Minekube home it cannot write fails nothing, as with the installers.
+  yield* Effect.ignore(record(options.checkFile, { latest, checkedAt, ...(next.builtAt === undefined ? {} : { latestBuiltAt: next.builtAt }) }));
   yield* Console.log(`Updated mk from ${manifest.build} to ${latest}.`);
 }, Effect.catchTag("PlatformError", (error) => Effect.fail(UpgradeFailed.make({ message: error.message }))));
 
@@ -197,7 +213,15 @@ export const upgradeCommand = Command.make("upgrade", {}, () =>
     const releases = yield* releasesOf(current.manifest);
     if (Option.isNone(releases)) return yield* UpgradeFailed.make({ message: "This mk names no releases to update from: set MINEKUBE_RELEASES to them, such as https://github.com/<owner>/<repo>/releases." });
     const path = yield* Path.Path;
-    yield* upgrade({ manifest: current.manifest, releases: releases.value, location: import.meta.dirname, bun: process.execPath, keep: path.join(homedir(), ".minekube", "cli") });
+    const minekubeHome = yield* home;
+    yield* upgrade({
+      manifest: current.manifest,
+      releases: releases.value,
+      location: import.meta.dirname,
+      bun: process.execPath,
+      keep: path.join(homedir(), ".minekube", "cli"),
+      checkFile: path.join(minekubeHome, "update-check.json"),
+    });
   })
 ).pipe(
   Command.withAlias("update"),
@@ -213,8 +237,37 @@ export const upgradeCommand = Command.make("upgrade", {}, () =>
 /** How long a release check counts: one a day at most. */
 export const checkEvery = 20 * 60 * 60 * 1000;
 
-const UpdateCheck = Schema.Struct({ latest: Schema.String, checkedAt: Schema.Finite });
+/**
+ * The last release check: the latest build then, when that was made (`latestBuiltAt`, from its manifest), and when it
+ * was checked. `mk upgrade` and the installers record what they installed.
+ */
+const UpdateCheck = Schema.Struct({ latest: Schema.String, latestBuiltAt: Schema.optionalKey(Schema.Finite), checkedAt: Schema.Finite });
+type UpdateCheck = typeof UpdateCheck.Type;
 const UpdateCheckJson = Schema.fromJsonString(UpdateCheck);
+
+/** Keeps `check` in `file`, for the next run's notice. */
+const record = (file: string, check: UpdateCheck) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const json = yield* Schema.encodeEffect(UpdateCheckJson)(check);
+    yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+    yield* fs.writeFileString(file, `${json}\n`);
+  });
+
+/**
+ * Whether `check` names a release newer than the build `build`, made at `builtAt`: made later, as its manifest says.
+ * Another build alone is no newer one: an upgrade, the installer or a pinned release may run a build newer than the
+ * check knew, and a check that does not know when its build was made says nothing.
+ */
+export const newer: {
+  (build: Build): (check: UpdateCheck) => boolean;
+  (check: UpdateCheck, build: Build): boolean;
+} = dual(2, (check: UpdateCheck, build: Build): boolean =>
+  check.latest !== build.build && check.latestBuiltAt !== undefined && (build.builtAt === undefined || check.latestBuiltAt > build.builtAt));
+
+/** A build of mk and when it was made, as its manifest says. */
+type Build = { readonly build: string; readonly builtAt: number | undefined };
 
 /** Whether this run says when a newer mk is out: a person runs it, not CI, not turned off, and not for a script's sake. */
 export const noticeWanted = Effect.fn("noticeWanted")(function* (given: { readonly args: ReadonlyArray<string>; readonly audience: "human" | "agent" }) {
@@ -228,34 +281,38 @@ export const noticeWanted = Effect.fn("noticeWanted")(function* (given: { readon
 }, Effect.orDie);
 
 /**
- * Runs `program`, then says on stderr when a release other than `build` is the latest, in one line. A release check
+ * Runs `program`, then says on stderr when the latest release is newer than `build` (`newer`), in one line. A release check
  * is due a day after the last: it runs next to the command, which it never holds up for more than a second after its
  * own work, and its answer is kept in `file` for the next run. A check that fails is not tried again until the next
  * one is due.
  */
-export const noticeAfter = (given: { readonly build: string; readonly releases: string; readonly file: string }) =>
+export const noticeAfter = (given: { readonly build: string; readonly builtAt: number | undefined; readonly releases: string; readonly file: string }) =>
 <A, E, R>(program: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
     const saved = yield* fs.readFileString(given.file).pipe(Effect.flatMap(Schema.decodeEffect(UpdateCheckJson)), Effect.option);
     const now = yield* Clock.currentTimeMillis;
-    const save = (check: typeof UpdateCheck.Type) =>
-      Effect.flatMap(Schema.encodeEffect(UpdateCheckJson)(check), (json) =>
-        Effect.andThen(fs.makeDirectory(path.dirname(given.file), { recursive: true }), fs.writeFileString(given.file, `${json}\n`)));
     const refresh = Effect.gen(function* () {
       if (Option.isSome(saved) && now - saved.value.checkedAt < checkEvery) return saved;
       // Kept first, so a check that fails or runs out of time waits for the next one due.
-      yield* save({ latest: Option.match(saved, { onNone: () => given.build, onSome: ({ latest }) => latest }), checkedAt: now });
+      yield* record(given.file, Option.match(saved, { onNone: () => ({ latest: given.build, checkedAt: now }), onSome: (check) => ({ ...check, checkedAt: now }) }));
       const latest = yield* latestBuild(given.releases);
-      yield* save({ latest, checkedAt: now });
-      return Option.some({ latest, checkedAt: now });
+      // When it was made, only for another build than this one: that is what says it is newer. Known already when the
+      // last check found the same release; else from its manifest, once the latest is kept, so a check cut short
+      // while it reads that loses no more than the time.
+      const before = Option.flatMap(saved, (check) => (check.latest === latest ? Option.fromUndefinedOr(check.latestBuiltAt) : Option.none()));
+      const known = (latestBuiltAt: number | undefined): UpdateCheck => (latestBuiltAt === undefined ? { latest, checkedAt: now } : { latest, latestBuiltAt, checkedAt: now });
+      yield* record(given.file, known(Option.getOrUndefined(before)));
+      const latestBuiltAt = latest === given.build || Option.isSome(before) ? Option.getOrUndefined(before) : yield* releasedAt(given.releases, latest);
+      const check = known(latestBuiltAt);
+      yield* record(given.file, check);
+      return Option.some(check);
     }).pipe(Effect.orElseSucceed(() => saved));
     const running = yield* Effect.forkChild(refresh);
     const exit = yield* Effect.exit(program);
     const check = yield* Fiber.join(running).pipe(Effect.timeoutOption("1 second"), Effect.map(Option.getOrElse(() => saved)));
     yield* Fiber.interrupt(running);
-    if (Option.isSome(check) && check.value.latest !== given.build) yield* Console.error(`mk ${check.value.latest} is out (you have ${given.build}): mk upgrade`);
+    if (Option.isSome(check) && newer(check.value, given)) yield* Console.error(`mk ${check.value.latest} is out (you have ${given.build}): mk upgrade`);
     return yield* exit;
   });
 
@@ -269,5 +326,5 @@ export const withUpdateNotice = (given: { readonly args: ReadonlyArray<string>; 
     if (Option.isNone(releases)) return yield* program;
     const path = yield* Path.Path;
     const minekubeHome = yield* home;
-    return yield* noticeAfter({ build: current.manifest.build, releases: releases.value, file: path.join(minekubeHome, "update-check.json") })(program);
+    return yield* noticeAfter({ build: current.manifest.build, builtAt: current.manifest.builtAt, releases: releases.value, file: path.join(minekubeHome, "update-check.json") })(program);
   });

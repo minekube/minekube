@@ -181,12 +181,17 @@ describe.skipIf(process.platform === "win32")("install.sh", () => {
       const again = yield* install({ home, path: `${bin}:${tools}:/usr/bin:/bin`, releases });
       expect(again.output).toBe("mk test is already the latest.\n");
       expect(again.code).toBe(0);
+      // Recorded the latest as mk's update notice keeps its last check, so it names no release older than this one.
+      const recorded = yield* fs.readFileString(`${home}/.minekube/update-check.json`);
+      expect(recorded).toMatch(/^\{"latest":"test","checkedAt":\d{13}\}\n$/);
       expect(Array.filter(requested, String.endsWith("/minekube-cli.tgz"))).toEqual(["/releases/download/test/minekube-cli.tgz"]);
       // A newer release: run again, it updates.
       yield* publish("next");
       const updated = yield* install({ home, path: `${bin}:${tools}:/usr/bin:/bin`, releases });
       expect(updated.output).toBe(`Installing mk from ${releases}/download/next/minekube-cli.tgz\nUpdated mk from test to next.\n`);
       expect(updated.code).toBe(0);
+      const latest = yield* fs.readFileString(`${home}/.minekube/update-check.json`);
+      expect(latest).toStartWith('{"latest":"next",');
       const now = yield* ran(ChildProcess.make(`${bin}/mk`, ["--version"], { env: { HOME: home, PATH: `${bin}:${tools}:/usr/bin:/bin` }, extendEnv: false, stdin: "ignore" }));
       expect(now.output).toBe("1.2.3 (build next)\n");
       const pinned = yield* install({ home, path: `${bin}:${tools}:/usr/bin:/bin`, releases, args: ["next"] });

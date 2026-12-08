@@ -48,6 +48,19 @@ Installs mk, the Minekube CLI, into your user profile, and Bun, which runs it, w
   # Where the CLI's package stays once it matches SHA256SUMS: Bun's global install refers to it.
   $keep = Join-Path $HOME '.minekube\cli'
 
+  # Records the release just found the latest as mk's update notice keeps its last check (update-check.json in the
+  # Minekube home, as mk upgrade does), so the notice does not name the release this one replaced. Never failing.
+  $recordLatest = {
+    param($latest)
+    try {
+      # A relative MINEKUBE_HOME is from this folder, as mk reads it.
+      $minekubeHome = if ($env:MINEKUBE_HOME) { [IO.Path]::GetFullPath([IO.Path]::Combine($PWD.Path, $env:MINEKUBE_HOME)) } else { Join-Path $HOME '.minekube' }
+      New-Item -ItemType Directory -Force -Path $minekubeHome | Out-Null
+      $checkedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+      [IO.File]::WriteAllText((Join-Path $minekubeHome 'update-check.json'), "{""latest"":""$latest"",""checkedAt"":$checkedAt}`n")
+    } catch {}
+  }
+
   # https, or http only to this machine (a release served for a test).
   if ($releases -notmatch '^https?://') { throw 'No releases to install from: set MINEKUBE_RELEASES' }
   if ($releases -notmatch '^https://' -and $releases -notmatch '^http://(localhost|127\.0\.0\.1)(:[0-9]+)?(/|$)') {
@@ -128,7 +141,7 @@ Installs mk, the Minekube CLI, into your user profile, and Bun, which runs it, w
     }
   }
   if ($had -and $had -eq $build) {
-    if ($version -eq 'latest') { Write-Output "mk $build is already the latest." } else { Write-Output "mk $build is already installed." }
+    if ($version -eq 'latest') { & $recordLatest $build; Write-Output "mk $build is already the latest." } else { Write-Output "mk $build is already installed." }
     return
   }
 
@@ -168,6 +181,7 @@ Installs mk, the Minekube CLI, into your user profile, and Bun, which runs it, w
   } finally {
     Pop-Location
   }
+  if ($version -eq 'latest') { & $recordLatest $build }
   if ($had) {
     Write-Output "Updated mk from $had to $build."
     return

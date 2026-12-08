@@ -26,6 +26,13 @@ keep="$HOME/.minekube/cli"
 # Colors only on a terminal, and never with NO_COLOR (https://no-color.org): main sets them.
 red='' green='' dim='' bold='' plain='' plain_error=''
 
+# Records the release just found the latest as mk's update notice keeps its last check (update-check.json in the
+# Minekube home, as mk upgrade does), so the notice does not name the release this one replaced. Never failing.
+record_latest() {
+  local dir="${MINEKUBE_HOME:-$HOME/.minekube}"
+  { mkdir -p "$dir" && printf '{"latest":"%s","checkedAt":%s000}\n' "$1" "$(date +%s)" >"$dir/update-check.json"; } 2>/dev/null || true
+}
+
 fail() {
   printf '%serror%s: %s\n' "$red" "$plain_error" "$*" >&2
   exit 1
@@ -183,6 +190,7 @@ main() {
   fi
   if [[ "$had" == "$build" ]]; then
     if [[ "$version" == latest ]]; then
+      record_latest "$build"
       echo "mk $build is already the latest."
     else
       echo "mk $build is already installed."
@@ -209,6 +217,7 @@ main() {
     printf '%s\n' "$log" >&2
     fail "bun add -g $(tildify "$keep/minekube-cli.tgz") failed"
   fi
+  if [[ "$version" == latest ]]; then record_latest "$build"; fi
   if [[ -n "$had" ]]; then
     echo "${green}Updated mk from $had to $build.${plain}"
     return
