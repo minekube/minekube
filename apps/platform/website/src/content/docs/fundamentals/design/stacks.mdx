@@ -25,12 +25,12 @@ This page is the list we check the design against. Each story says who wants wha
 |---|---|
 | `Minekube.Paper.Bundle`, `Minestom.Bundle`, `Velocity.Bundle` | A bundle, declared in its own module: what it needs (bindings, services), then what runs. Names no network or server. |
 | `Paper.spec`, `Minestom.spec` | The spec of a server for that platform, from the platform's own package, which carries the version of its release. *Built.* |
-| `Minekube.Network`, `Rule` | A network, whom it trusts. Volumes are part of a server's spec, and the API keeps them. |
+| `Minekube.Network` | A network. Volumes are part of a server's spec, and the API keeps them. |
 | `Minekube.Instance` | A server of a network: its id is its name, and its props are the API's `ensure` request (`spec`, `labels`, `wake`, `initially`), with volumes in the spec. In `alchemy dev` a process on your machine. *Built.* |
 | `Minekube.Route` | A hostname of the network and where it leads: the entry is the route of the hostname `@`. *Built.* |
 | `Minekube.Deployment` | Which bundles run on which servers of a network. |
 | `Minekube.Grant`, `Host` | What a host gives a network; a host, owned by an account, with its own key. A host's terms (a free share, sleep, lapse) are its grants and config, off by default. |
-| `Minekube.Access`, `Oidc` | Who may do what in a network, from the fixed permission model `@minekube/permissions`. *Decided, not built.* |
+| `Minekube.Access`, `Oidc` | Who has which role on a network (or the API), and which tokens of an OIDC issuer count (`Minekube.player`, `Minekube.serversOf` name subjects), from the fixed permission model `@minekube/permissions`. *Built.* |
 | `KubernetesHost`, `ProcessHost` | A host deployed into a cluster, or run on this machine. |
 | `Minekube.ServerToken`, `TrustServers`, `LoginServer` | Bindings: a server's tokens for a Worker, a Worker's trust of a network's servers, the API as a login server. |
 
@@ -102,14 +102,14 @@ This page is the list we check the design against. Each story says who wants wha
 33. **Promote the exact build.** The version that ran on staging goes to production unchanged. Today a version is uploaded per network: *Needs API* (versions independent of a network).
 34. **Roll back.** Revert the commit and deploy: the Deployment points at the earlier version, which is still uploaded. `mk rollback` stays as a one-off. *Spike* for the Deployment's update.
 35. **A preview per pull request.** CI deploys `--stage pr-42` to a network of its own on its host's free share and destroys it when the pull request closes. *Design*; removing the network *Needs API* (network delete).
-36. **Deploy from CI without a static token.** The network trusts the CI's OIDC issuer (`Minekube.Rule` with GitHub's issuer and the repository as subject). *Spike* for the rule; the stack's own token from CI *Needs API* (account JWTs).
+36. **Deploy from CI without a static token.** The network trusts the CI's OIDC issuer (`Minekube.Oidc` with GitHub's issuer and the repository as subject, and `Minekube.Access` giving it the `deployer` role). *Spike* for the rule; the stack's own token from CI *Needs API* (account JWTs).
 37. **See a change before it happens.** `alchemy plan` lists each bundle, version, deployment and server that changes, and fails on what a host refuses or a runtime cannot run. *Spike.*
 38. **A team shares staging.** The stage's state lives in a shared state store. *Open*: the state store's upgrade (decision A).
 39. **Many stacks in one monorepo.** One stack per network or team; shared parts are packages; another stack's outputs are read with its Stack tag or `Minekube.Network.ref(...)`. *Design.*
 40. **Roll back in an incident, without the stack.** `mk rollback` calls the API; the next plan shows the difference to the stack and either takes it back or keeps it. *Built* for `mk rollback`; *Design* for the plan.
 41. **Two developers, one network.** Each has `dev_$USER`; both deploy to the shared staging network, and a second deploy while one runs waits or fails clearly, as the state store locks. *Open* (decision A).
 42. **Drift.** Someone changed a deployment through the API or `mk`: `alchemy drift` and the next plan show it, and correct it or adopt it. *Design.*
-43. **Checks on every pull request.** CI runs `alchemy plan` as a check, and `alchemy deploy --stage prod` on merge, with GitHub's OIDC token trusted by a `Rule`. *Spike* for the rule; *Needs API* (account JWTs) for the stack's own token.
+43. **Checks on every pull request.** CI runs `alchemy plan` as a check, and `alchemy deploy --stage prod` on merge, with GitHub's OIDC token trusted by a `Minekube.Oidc` rule that has the `deployer` role. *Spike* for the rule; *Needs API* (account JWTs) for the stack's own token.
 44. **Delete a stage.** `alchemy destroy --stage pr-42` removes all of it but the volumes, which the API keeps, and the host's free share has room again. *Design*; *Needs API* (network delete).
 
 ## Servers, runtime and plugins
@@ -144,13 +144,13 @@ This page is the list we check the design against. Each story says who wants wha
 66. **Players join my network.** `Minekube.Network("Network", { name })`; players join at `<name>.<domain>`, the domain the API names. *Spike.*
 67. **Choose where players arrive.** *Built:* `Minekube.Route(id, { network, hostname: "@", to })`; `entry: true` is gone.
 68. **My own domain.** `Minekube.Domain`. *Needs API.*
-69. **Let servers in by identity.** `Minekube.Rule` trusts an OIDC issuer's subjects. *Spike.*
+69. **Let servers in by identity.** `Minekube.Oidc` names an OIDC issuer's subjects and `Minekube.Access` gives them the `join` role. *Built.*
 70. **Invite a server into my network.** `Minekube.Invite`. *Design.*
 71. **From the hub into a network.** Players move from `play` into a customer's network, which trusts the hub as its login server; the friends Worker trusts a network's servers the same way. *Design.*
 72. **Share or hand over a network.** Another account becomes an admin of the network, or its owner. *Needs API* (members of a network).
 73. **Wait for a sleeping network.** A player joins a free network that sleeps and sees "Logging in…" for the seconds it takes to wake. *Built.*
 74. **Moved, not dropped.** A player on a server the stack replaces (Paper to Minestom) is transferred to the new one. *Design.*
-75. **Link an account in the hub.** A player gets a login code from the hub (the `LoginServer` binding). *Design*; *Needs API* (the login role).
+75. **Link an account in the hub.** A player gets a login code from the hub (the `LoginServer` binding). *Design*.
 76. **A host goes away.** Its servers show as unknown, players arrive at another entry server, and the API stays consistent. *Open.*
 
 ## Hosters
@@ -171,7 +171,7 @@ This page is the list we check the design against. Each story says who wants wha
 87. **Run my own Minekube.** The API and the relay as components of a stack, at your domains, as `infra` deploys Minekube's. *Design*; `infra` does it today with its own code.
 88. **Fork Minekube.** The runtime comes from the releases `MINEKUBE_RELEASES` names, the API from `MINEKUBE_API`; nothing names Minekube's domains. *Spike.*
 89. **A free share on my host.** `Minekube.FreeTier("Free", { host, grant, perAccount: 1 })`: a term of one host, a component that issues its grants; nothing in the API or Cloud Games, and off unless a host declares it. Minekube's host declares one in `infra`. *Design.* {/* OUTDATED: host terms are grants and config of the host */}
-90. **Give a network the login role.** `Minekube.LoginRole("PlayLogin", { network: "play" })`, an operator's resource. *Needs API* (the login role). {/* OUTDATED: `LoginRole` becomes an access role (`Minekube.Access`) */}
+90. **Give a network the login role.** `Minekube.Access("PlayLogin", { role: "login_server", subjects: [Minekube.serversOf("play")] })` without a `network`: a role of the API, for its admins. *Built.*
 91. **The platform as one stack.** The API, the relay, `KubernetesHost`, its free share and DNS in one stack; a fork deploys the same stack under its own domains without a change of code. *Design.*
 92. **A QA cluster per pull request.** `Akua.Cluster`, the platform and a test network in one stack, destroyed after the run. *Design.*
 93. **Legacy Connect stays.** The Connect plugin, connect.minekube.com and app.minekube.com keep running untouched; importing a Connect endpoint into a network comes later. *Open*, only noted.
@@ -179,7 +179,7 @@ This page is the list we check the design against. Each story says who wants wha
 ## Minekube on itself
 
 94. **The hub is a network like anyone's.** `apps/networks/hub/alchemy.run.ts`: the network `play`, the instance `hub` with its volume in the spec and `wake: "always"`, the route `@`, and the hub's bundle. *Built*; its login rights *Need API* (the Access step).
-95. **The hub logs players in and shows their networks.** The hub's bundle asks for `Minekube.LoginServer`; no token file, no environment variables. *Design*; *Needs API* (the login role). {/* OUTDATED: the login role is an access role */}
+95. **The hub logs players in and shows their networks.** The hub's bundle asks for `Minekube.LoginServer`; no token file, no environment variables. *Design*.
 96. **Minekube's infrastructure.** `infra/network.run.ts` declares the API, the relay, Minekube's Cloud Games host with its numbers and its free share and what the hub is given. *Built*, with host terms as grants.
 97. **The friends example end to end.** The network, the Worker, a lobby server and the lobby bundle in one stack, nothing passed by hand. *Design*; *Spike* in its earlier form.
 98. **The website.** Plain Cloudflare resources, no Minekube resource. *Built.*

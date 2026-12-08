@@ -23,7 +23,12 @@ export default Alchemy.Stack(
   Effect.gen(function* () {
     const network = yield* Minekube.Network("Play", { name: "play" });
 
-    // Login rights (the login server role) move to an Access step later.
+    // Where the stage is Minekube's (staging, prod), its operator gives the hub its login right (infra/network.run.ts); on a
+    // machine's own API, `alchemy dev` is the API's admin and gives it here: this network's servers hand out login codes.
+    const stage = yield* Alchemy.Stage;
+    if (stage !== "staging" && stage !== "prod") {
+      yield* Minekube.Access("LoginServer", { role: "login_server", subjects: [Minekube.serversOf("play")] });
+    }
 
     // One server, always on where its network's grant allows it (Cloud Games' for this network does), at the Minestom this
     // Minekube release pins: in dev a process on this machine with the same settings.
@@ -45,7 +50,7 @@ export default Alchemy.Stack(
     yield* Minekube.Route("Entry", { network: network.name, hostname: "@", to: server });
 
     // The hub's bundle on it. Its binding (`Minekube.LoginServerToken`) signs the hub in to the API as the server it is;
-    // whether the API lets it give login codes is the API's to say, by the roles it trusts, when the hub asks.
+    // whether the API lets it give login codes is the API's to say, by `api#login_server`, when the hub asks.
     const hub = yield* Minekube.Deployment("Hub", { bundles: [yield* HubBundle], network: network.name, on: [server] });
     return { network: network.name, server: server.name, version: hub.version };
   }),

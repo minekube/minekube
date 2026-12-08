@@ -24,8 +24,8 @@
  *   variable or a log line, unless it holds one for the generation still; and re-keys an instance only when its key
  *   file is gone while the API has a key bound (`member`), by that key's id.
  * - A dev host (`mk dev`'s) grants an instance's `development` as far as it can keep it safe (`granted`); every other
- *   host runs its servers as production does and says once that it ignores it. A login server's token is in
- *   `login.token` (mode 600), renewed while its server runs.
+ *   host runs its servers as production does and says once that it ignores it. A login server is its network's
+ *   `servers:<network>` with the role `login_server` at the API on this machine (`loginServers`).
  */
 import { Host } from "@minekube/host";
 import { Database } from "bun:sqlite";
@@ -36,7 +36,7 @@ import { Array, Cause, Clock, Console, Deferred, Duration, Effect, Exit, Fiber, 
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { home, javaExecutable, runtimeJar, versions as pinnedVersions } from "./installation.ts";
-import { keyIdOf, localApi } from "./minekube-api.ts";
+import { keyIdOf, localApi, loginServers } from "./minekube-api.ts";
 import * as Operator from "./operator.ts";
 import { download, jarName, resolve } from "./platforms.ts";
 import { localJoin } from "./addresses.ts";
@@ -89,8 +89,8 @@ export interface DevelopmentGrant {
    */
   readonly loopbackOnly: boolean;
   /**
-   * The API on this machine whose login tokens mk makes (`http://localhost:<port>`), for a login server: none when the
-   * host's API is another, which has a login server of its own.
+   * The API on this machine whose roles mk gives as its admin (`http://localhost:<port>`), for a login server: none
+   * when the host's API is another, which has its login servers by its own roles.
    */
   readonly loginApi: Option.Option<string>;
   /**
@@ -100,7 +100,7 @@ export interface DevelopmentGrant {
   readonly motd: string;
 }
 
-/** What a host grants an instance: its servers' environment but the login token's, its console, MOTD and login API. */
+/** What a host grants an instance: its servers' environment, its console, MOTD and login API. */
 export interface Granted {
   readonly environment: Readonly<Record<string, string>>;
   /** RCON on loopback for `mk dev`'s `/` (Paper), its password of each start in `rcon.json` (mode 600). */
@@ -116,12 +116,12 @@ export interface Granted {
  * does and ignores all of it. A dev host makes every instance a development instance, as far as `development` asks (`MINEKUBE_DEV=1`, the runtime's notices
  * for every player), with operators by the UUID they have on its servers: their own in online mode, the one their name
  * gives in offline mode, only where players reach the servers from this machine alone (`loopbackOnly`); a console;
- * its MOTD; and a login server's token, only of the API on this machine, and in offline mode as operators only where
+ * its MOTD; and the login server role of its network, only at the API on this machine, and in offline mode as operators only where
  * this machine alone reaches it: a login server gives a player codes for the name they joined with. Always every
  * variable, so none comes through from mk's own environment.
  */
 export const granted = ({ spec, ...host }: { readonly spec: AssignedSpec; readonly offlineMode: boolean; readonly development: Option.Option<DevelopmentGrant> }): Granted => {
-  const production = { environment: { ...productionEnvironment, MINEKUBE_API: "", MINEKUBE_LOGIN_TOKEN: "" }, console: false, motd: Option.none<string>(), loginApi: Option.none<string>() };
+  const production = { environment: { ...productionEnvironment }, console: false, motd: Option.none<string>(), loginApi: Option.none<string>() };
   if (Option.isNone(host.development)) {
     return { ...production, ignored: spec.development === undefined ? [] : ["development: this host is no dev host (mk dev's), so its servers run as production does"] };
   }
@@ -137,10 +137,10 @@ export const granted = ({ spec, ...host }: { readonly spec: AssignedSpec; readon
   const ignored = [
     ...(operators.length > 0 && !trusted ? [`development.operators: ${beyond}`] : []),
     ...(wanted.loginServer === true && !trusted ? [`development.loginServer: ${beyond} and get its login codes`] : []),
-    ...(wanted.loginServer === true && trusted && Option.isNone(grant.loginApi) ? ["development.loginServer: only the API on this machine, whose tokens mk makes, has its dev server as login server"] : []),
+    ...(wanted.loginServer === true && trusted && Option.isNone(grant.loginApi) ? ["development.loginServer: only the API on this machine, whose admin mk is, has its dev server as login server"] : []),
   ];
   return {
-    environment: { MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: Array.join(ops, ","), ...noProfiler, MINEKUBE_API: "", MINEKUBE_LOGIN_TOKEN: "" },
+    environment: { MINEKUBE_DEV: "1", MINEKUBE_DEV_OPS: Array.join(ops, ","), ...noProfiler },
     console: spec.development === undefined || wanted.console === true,
     motd: Option.some(grant.motd),
     loginApi: login,
@@ -669,14 +669,13 @@ export const processHost = Effect.fn("processHost")(function* (options: ProcessH
       const args = yield* serverCommand(network, instance.name, spec, data);
       starts += 1;
       const start = starts;
-      // A login server's token, renewed while its server runs, and gone with it: in a file, never the environment.
-      const loginFile = path.join(dir, "login.token");
+      // A login server: its network is the API's login server by a role, which mk (the local API's admin) gives.
       const loggingIn = Option.match(grant.loginApi, {
-        onNone: () => Effect.as(fs.remove(loginFile, { force: true }).pipe(Effect.ignore), grant.environment),
+        onNone: () => Effect.succeed(grant.environment),
         onSome: (api) =>
-          Operator.tokenFile("login", loginFile, api).pipe(
-            Effect.andThen(Console.log(`${key} is the login server of ${api}: a game on it gives players codes for mk login`)),
-            Effect.as({ ...grant.environment, MINEKUBE_API: api, MINEKUBE_LOGIN_TOKEN: loginFile }),
+          loginServers(api, network).pipe(
+            Effect.andThen(Console.log(`${key} is a login server of ${api}: a game on it gives players codes for mk login`)),
+            Effect.as(grant.environment),
             Effect.catch((error) => Effect.as(Console.error(`${key} is no login server: ${error.message}`), grant.environment)),
           ),
       });
@@ -889,7 +888,7 @@ export const devHost = Effect.fn("devHost")(function* (options: {
   } else {
     // A dev host: it grants the instances' `development` (`granted`). Players reach them through the relay, so it
     // decides who can: the one started here listens on this machine only; one mk dev did not start may listen anywhere
-    // (`mk relay --listen`), where anyone could take an operator's name. The login token is the local API's own.
+    // (`mk relay --listen`), where anyone could take an operator's name. The login server role is the local API's own.
     const development: DevelopmentGrant = { loopbackOnly: Option.isSome(joins), loginApi: Option.map(localPort(api), (port) => `http://localhost:${port}`), motd: options.motd };
     yield* visibly("host", true, serve({
       development,

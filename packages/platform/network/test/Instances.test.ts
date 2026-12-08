@@ -4,7 +4,8 @@ import { Array, Effect, Exit, Record, Schema, String } from "effect";
 import { Etag } from "effect/http";
 import { HttpApi, HttpApiBuilder, HttpApiTest } from "effect/http-api";
 import { Forbidden } from "../src/Errors.ts";
-import { InviteRequest, TrustRule } from "../src/Registry.ts";
+import { OidcRule } from "../src/Access.ts";
+import { InviteRequest } from "../src/Registry.ts";
 import {
   Assigned,
   Capabilities,
@@ -169,7 +170,7 @@ describe("labels", () => {
       (labels: object) => decodes(EnsureRequest, { spec, labels }),
       (labels: object) => decodes(Change, { labels }),
       (labels: object) => decodes(InviteRequest, { network: "my-game", labels }),
-      (labels: object) => decodes(TrustRule, { issuer: "https://issuer", audience: "minekube", subject: "s", match: "exact", labels }),
+      (labels: object) => decodes(OidcRule, { issuer: "https://issuer", audience: "minekube", subject: "s", labels }),
     ];
     for (const gives of given) {
       expect(gives({ "minekube.com/instance": "lobby" })).toBe(false);

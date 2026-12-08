@@ -8,13 +8,13 @@ import * as Membership from "./Membership.ts";
 import type { Admission, Leaving, Standing } from "./Membership.ts";
 
 /**
- * What a network admits a key with: the labels it gives, and the trust rule that let it in or the digest of the
- * invite it showed, if either did, or the managed instance it enrolled for with a token (`Managed.enrollment`), which
+ * What a network admits a key with: the labels it gives, and the role that let it in (`oidc:<rule id>` or `servers:<network>`, a `join` of
+ * the network) or the digest of the invite it showed, if either did, or the managed instance it enrolled for with a token (`Managed.enrollment`), which
  * the network fences (`Membership.fits`).
  */
 export interface Grant {
   readonly labels: Record.ReadonlyRecord<string, string>;
-  readonly rule?: { readonly issuer: string; readonly subject: string };
+  readonly rule?: string;
   readonly invite?: string;
   readonly instance?: { readonly name: string; readonly generation: number; readonly token: string };
 }
@@ -94,7 +94,7 @@ export const make = <E, R>({ directory, network }: { readonly directory: () => D
    * new admission first, the commit point; then every network it was in lets it go, and only then the new one admits
    * it, so it is in at most one key set; then the directory sends a waiting instance on and uses up the invite it
    * showed (`grant.invite`). A step that fails leaves the rest on the key's leaving list, finished by its next
-   * connection, request or join. `NoRule` when the trust rule that let it in was removed in the meantime, `Spent` when
+   * connection, request or join. `NoRule` when the `join` that let it in was taken back in the meantime, `Spent` when
    * the network let the key go by that invite already, `Stale` when a join of the same key at the same time came after
    * this one, `Fenced` when the managed instance it enrolled for moved to another generation or bound another key.
    */

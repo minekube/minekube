@@ -29,7 +29,7 @@ Who a server is decides what it runs, which players reach it and what it may ask
 | --- | --- | --- |
 | `mk claim` with the code the server logs | A server you start by hand | The code is renewed every 15 minutes |
 | An invite, `mki_…` | A server whose environment issues no token | Once, 1 hour by default, at most a week |
-| A trust rule | A server that already has a token from its environment, such as a Kubernetes pod or a GitHub Action | Each token as long as its issuer says, which should be minutes |
+| An OIDC rule with the `join` role | A server that already has a token from its environment, such as a Kubernetes pod or a GitHub Action | Each token as long as its issuer says, which should be minutes |
 | An enrollment token, `mke_…` | A managed instance, from its host | Once, 15 minutes, for one instance and generation |
 
 The API stores only the SHA-256 of a code, invite or token, so a copy of its storage lets no one in. Once a key is in, the key is the identity, and a restart with the same key needs no credential at all.
@@ -40,9 +40,9 @@ The API stores only the SHA-256 of a code, invite or token, so a copy of its sto
 
 - A shared join token is a static secret. It ends up in images, environment variables and screenshots, and anyone who has it can add servers to the network for as long as it is valid. Revoking it breaks every server that still uses it.
 - A key alone is public: the relay and every member of the network see it. Accepting any key would let anyone put a server into your network and receive the code you deploy.
-- Trust rules let a server use what its platform already proves, so no Minekube secret sits on it at all.
+- OIDC rules let a server use what its platform already proves, so no Minekube secret sits on it at all.
 
-**What we accept.** Starting a server takes one more step than pasting a token. A token from a trust rule is not bound to the server's key: anyone who steals a valid one can bring any key in until it expires. That is why a rule names its own audience and why short-lived tokens, such as the projected tokens Kubernetes issues, are the ones to trust.
+**What we accept.** Starting a server takes one more step than pasting a token. A token from an OIDC rule is not bound to the server's key: anyone who steals a valid one can bring any key in until it expires. That is why a rule names its own audience and why short-lived tokens, such as the projected tokens Kubernetes issues, are the ones to trust.
 
 ## Managed instances enroll with a token per generation
 
@@ -84,7 +84,7 @@ The API stores only the SHA-256 of a code, invite or token, so a copy of its sto
 
 **Alternatives.** A token format of our own, checked by asking the Minekube API.
 
-**Why.** A server's identity should be checkable without asking us, by your own backend, with tools that already exist. The same standard works the other way: a server can join with the token its environment already gives it, through a trust rule, so no Minekube secret sits on the server.
+**Why.** A server's identity should be checkable without asking us, by your own backend, with tools that already exist. The same standard works the other way: a server can join with the token its environment already gives it, through an OIDC rule, so no Minekube secret sits on the server.
 
 **What we accept.** A token stays valid until it expires, a few minutes, even if its server leaves the network, until the checker's copy of the key set is refreshed.
 

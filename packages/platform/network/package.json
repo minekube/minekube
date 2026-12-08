@@ -8,6 +8,7 @@
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
+    "./Access": "./src/Access.ts",
     "./Connector": "./src/Connector.ts",
     "./Instances": "./src/Instances.ts",
     "./InstancesClient": "./src/InstancesClient.ts",

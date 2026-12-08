@@ -41,7 +41,7 @@ export const view: {
   connected: boolean,
   now: number,
   relays: ReadonlyArray<RelayInfo>,
-  /** Labels the registry gave the instance when it joined (a trust rule's, an invite's), over its own. */
+  /** Labels the registry gave the instance when it joined (an OIDC rule's, an invite's), over its own. */
   granted: LabelSelector.Labels = {},
   /** The managed instance it is the member of, by its name (`minekube.com/instance`): the registry's word, never a label it was given. */
   instance?: string,

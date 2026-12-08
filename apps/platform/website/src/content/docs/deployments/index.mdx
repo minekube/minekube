@@ -31,7 +31,7 @@ A server runs the bundles of every deployment whose selector matches its labels.
 | --- | --- |
 | The project, in its [stack](/games/configuration/stack) | The bundles, and the deployments they go to: a network and the servers each |
 | The server, in [`connector.json`](/networks/connector-json) | Its labels, such as `channel=canary`, its key and the network it joins |
-| The network, with `mk network` and `mk trust` | Its owner, invites and trust rules |
+| The network, with `mk network`, `mk access` and `mk oidc` | Its roles, invites and OIDC rules |
 
 The server says what it is. The project says which servers it deploys to.
 

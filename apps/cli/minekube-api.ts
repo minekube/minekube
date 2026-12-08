@@ -1,6 +1,6 @@
 import { joinAddress } from "./addresses.ts";
 import * as LabelSelector from "@minekube/network/LabelSelector";
-import { issuerOf, OpenIdConfiguration, Operators, TrustRule, TrustRules } from "@minekube/network/Registry";
+import { issuerOf, OpenIdConfiguration, Operators } from "@minekube/network/Registry";
 import { apiSlot, defaults, devAddresses, devSlot, directoriesOf } from "@minekube/alchemy/DevSlot";
 import { BadRequest, Forbidden, NotFound, MinekubeApi, TooManyRequests, Unauthorized } from "@minekube/network/MinekubeApi";
 import { Conflict, type InstanceList, NoHost, Occupied, OverQuota, Unsupported } from "@minekube/network/Instances";
@@ -20,9 +20,9 @@ import { shownDefault } from "./help.ts";
 
 /**
  * The token `mk` manages networks at `api` with: MINEKUBE_API_TOKEN, an admin's, short-lived from the
- * API's issuer (for staging `kubectl create token mk-admin -n minekube-staging --audience <api>`); for an
- * API on this machine one `mk` makes, as its admin; else the session of `mk login`, which manages the networks
- * the account owns.
+ * API's issuer (for staging `kubectl create token mk-admin -n minekube-staging --audience <api>`) or of an OIDC rule's
+ * (a CI job's); for an API on this machine one `mk` makes, as its admin; else the session of `mk login`, which
+ * manages what the account has a role on.
  */
 export const managerToken = Effect.fn("managerToken")(function* (api: string) {
   const configured = yield* Config.option(Config.Redacted("MINEKUBE_API_TOKEN"));
@@ -33,7 +33,7 @@ export const managerToken = Effect.fn("managerToken")(function* (api: string) {
 });
 
 /** Who may run the commands that manage a network, as their help says it. */
-export const asOwner = "Run it as the owner of the network (mk login), or as an admin with MINEKUBE_API_TOKEN, a token of the API's issuer. At the local API, mk is the admin.";
+export const asOwner = "Run it as an account with the role (mk login), or with MINEKUBE_API_TOKEN, a token of the API's issuer or of an OIDC rule's. At the local API, mk is the admin.";
 
 /** What `mk` says when the API refuses its token: where the token came from. */
 export const whichToken = "mk uses MINEKUBE_API_TOKEN while it is set, else an admin token of its own for the local API, else the session of mk login";
@@ -97,9 +97,6 @@ export const claimCommand = Command.make("claim", {
   Command.withExamples([{ command: "mk claim ABCD2345 --network my-network", description: "Add the server that logged this code" }]),
 );
 
-const issuerFlag = Flag.String("issuer").pipe(Flag.withDescription("The token issuer, exactly as its tokens' iss claim says."));
-const subjectFlag = Flag.String("subject").pipe(Flag.withDescription("The subject the rule covers (sub claim)."));
-
 class InvalidLabels extends Schema.TaggedError<InvalidLabels, { readonly brand: unique symbol }>()("InvalidLabels", { message: Schema.String }) {}
 
 type Labels = { readonly [key: string]: string };
@@ -128,73 +125,14 @@ const describeLabels = (labels: Labels | undefined) =>
     ? ""
     : `, labeled ${Array.join(Array.map(Record.toEntries(labels), ([key, value]) => `${key}=${value}`), ",")}`;
 
-const addTrust = Command.make("add", {
-  network: networkFlag,
-  issuer: issuerFlag,
-  audience: Flag.String("audience").pipe(Flag.withDefault("minekube"), Flag.withDescription("The audience the tokens are made for (aud claim).")),
-  subject: subjectFlag,
-  prefix: Flag.Boolean("prefix").pipe(Flag.withDefault(false), Flag.withDescription("Cover every subject that starts with --subject, like system:serviceaccount:games:.")),
-  jwks: Flag.File("jwks").pipe(
-    Flag.optional,
-    Flag.withDescription("The issuer's public key set as a file, for an issuer the API cannot reach. Otherwise it reads it through the issuer's OpenID discovery."),
-  ),
-  labels: labelsFlag,
-  networkIssuer: Flag.Boolean("network-issuer").pipe(
-    Flag.withDefault(false),
-    Flag.withDescription("The issuer is another Minekube network, https://<api>/n/<network>: its token lets in only the server whose key signed it, and the keys come from that API, so leave out --jwks."),
-  ),
-  api: apiFlag,
-}, ({ network, issuer, audience, subject, prefix, jwks, labels, networkIssuer, api }) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    let keys: { readonly jwks?: typeof TrustRule.fields.jwks.Type } = {};
-    if (Option.isSome(jwks)) {
-      const json = yield* fs.readFileString(jwks.value);
-      keys = { jwks: yield* Schema.decodeEffect(Schema.fromJsonString(TrustRule.fields.jwks))(json) };
-    }
-    const given = yield* labelsOf(labels);
-    const rule = { ...(networkIssuer ? { kind: "network" as const } : {}), issuer, audience, subject, match: prefix ? "prefix" : "exact", ...keys, ...given } satisfies TrustRule;
-    yield* refused(Effect.flatMap(managerClient(api), (client) => client.admin.trust({ payload: { network, rule } })));
-    yield* Console.log(`${network} lets in servers with a token of ${issuer} for ${audience} whose subject ${prefix ? "starts with" : "is"} ${subject}${describeLabels(rule.labels)}`);
-  })
-).pipe(
-  Command.withShortDescription("Trust a token issuer for a subject"),
-  Command.withDescription("Let servers join a network with a token their environment gives them (a cluster's service account, a CI job), instead of a claim code."),
-);
-
-const listTrust = Command.make("list", { network: networkFlag, json: jsonFlag, api: apiFlag }, ({ network, json, api }) =>
-  Effect.gen(function* () {
-    const rules = yield* refused(Effect.flatMap(managerClient(api), (client) => client.admin.rules({ query: { network } })));
-    if (json) return yield* printJson(TrustRules)(rules);
-    if (rules.length === 0) return yield* Console.log(`${network} trusts no token issuer`);
-    for (const rule of rules) {
-      const keys = rule.jwks === undefined ? "keys by discovery" : `${rule.jwks.keys.length === 1 ? "1 key" : `${rule.jwks.keys.length} keys`} given`;
-      const kind = rule.kind === "network" ? "network, " : "";
-      yield* Console.log(`${rule.issuer}  aud=${rule.audience}  sub ${rule.match === "prefix" ? "starts with" : "is"} ${rule.subject}  (${kind}${keys}${describeLabels(rule.labels)})`);
-    }
-  })
-).pipe(
-  Command.withAlias("ls"),
-  Command.withShortDescription("List the token issuers a network trusts"),
-  Command.withDescription("List the token issuers a network trusts, with the subjects and labels of each rule."),
-);
-
-const removeTrust = Command.make("remove", { network: networkFlag, issuer: issuerFlag, subject: subjectFlag, api: apiFlag }, ({ network, issuer, subject, api }) =>
-  Effect.gen(function* () {
-    yield* refused(Effect.flatMap(managerClient(api), (client) => client.admin.distrust({ query: { network, issuer, subject } })));
-    yield* Console.log(`${network} no longer trusts ${issuer} for ${subject}, and the servers it let in are out`);
-  })
-).pipe(
-  Command.withAlias("rm"),
-  Command.withShortDescription("Stop trusting a token issuer for a subject"),
-  Command.withDescription("Stop trusting a token issuer for a subject. The servers the rule let in leave the network with it."),
-);
-
-export const trustCommand = Command.make("trust").pipe(
-  Command.withShortDescription("Let servers join a network with their own tokens"),
-  Command.withDescription(`Which token issuers let servers join a network (OpenID Connect federation).\n\n${asOwner}`),
-  Command.withSubcommands([addTrust, listTrust, removeTrust]),
-);
+/**
+ * Makes the servers of `network` login servers of `api` (`api#login_server` for `servers:<network>`, idempotent): the
+ * API's own admin gives it, as only the local API's, whose tokens `mk` makes, lets a dev server hand out login codes.
+ */
+export const loginServers = Effect.fn("loginServers")(function* (api: string, network: string) {
+  const client = yield* managerClient(api);
+  yield* refused(client.apiAccess.change({ payload: { adds: [{ role: "login_server", subject: `servers:${network}` }] } }));
+});
 
 /** Puts the key `id` into `network` without a code, as only an admin may. */
 export const admit = Effect.fn("admit")(function* (api: string, id: string, network: string) {
@@ -456,7 +394,7 @@ const inviteToNetwork = Command.make("invite", {
 ).pipe(
   Command.withShortDescription("Make a one-time invite for a server"),
   Command.withDescription(
-    "Make a one-time invite for a server whose environment issues no token a trust rule covers (a cluster without a public issuer, a plain VPS). " +
+    "Make a one-time invite for a server whose environment issues no token an OIDC rule covers (a cluster without a public issuer, a plain VPS). " +
       "The server shows it once to join; from then on its key is its identity.\n\n" +
       "Run it as the owner of the network, or an admin.",
   ),

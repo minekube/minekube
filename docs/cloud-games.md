@@ -43,7 +43,7 @@ Es gibt keine Arten, Vorlagen oder Flotten von uns, kein `allocate`, kein `warm`
 
 ### Die Ressource
 - **Eine Ressource namens Instanz.**
-  - Eine *verwaltete* Instanz hat einen Namen, eine Spec und einen Soll-Zustand. Eine *selbst beigetretene* (der Hub, `mk server --join`, ein Server mit Invite oder Trust-Regel) hat keins davon.
+  - Eine *verwaltete* Instanz hat einen Namen, eine Spec und einen Soll-Zustand. Eine *selbst beigetretene* (der Hub, `mk server --join`, ein Server mit Invite oder einer `join`-Rolle für eine OIDC-Regel) hat keins davon.
   - `GET /v1/networks/<netz>/instances` listet beide.
   - Eine Instanz heißt im Pfad mit ihrem Namen (ein DNS-Label, höchstens 63 Zeichen) oder ihrer Schlüssel-ID (genau 64 Hex-Zeichen); beides kann nicht kollidieren.
 - **Pfade unter dem Network.** Die flachen `/v1/instances` entfallen ohne Rückfall. `mk instances` ist ein Befehl für beide Arten.

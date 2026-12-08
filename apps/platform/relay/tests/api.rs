@@ -1,6 +1,6 @@
 //! The network boundary, against the real Minekube API (`apps/platform/api` in workerd): new instances
 //! wait to be claimed, the relay routes by host through the API, and an instance admits only
-//! Minekube relays and instances of its own network. Servers join with a token a trust rule covers, and a
+//! Minekube relays and instances of its own network. Servers join with a token an OIDC rule covers, and a
 //! network's OpenID key set lists its instances' keys.
 //!
 //! Needs a running API: `mk api`, then `MINEKUBE_API=http://localhost:4776 cargo test -p relay
@@ -70,6 +70,45 @@ impl Api {
 
     async fn status(&self, request: reqwest::RequestBuilder) -> u16 {
         request.send().await.unwrap().status().as_u16()
+    }
+}
+
+impl Api {
+    /// A server of a network that the API's admin made a login server (`api#login_server`) and that joined with an invite: the token
+    /// it shows the API, for the login audience, signed with its own key.
+    async fn login_token(&self, dir: &std::path::Path, network: &str) -> String {
+        let admin = self.admin();
+        let given = self
+            .http
+            .patch(format!("{}/v1/access", self.url))
+            .bearer_auth(&admin)
+            .json(&serde_json::json!({ "adds": [{ "role": "login_server", "subject": format!("servers:{network}") }] }))
+            .send()
+            .await
+            .unwrap();
+        assert!(given.status().is_success(), "{}", given.status());
+        let invite: serde_json::Value = self
+            .http
+            .post(format!("{}/v1/invites", self.url))
+            .bearer_auth(&admin)
+            .json(&serde_json::json!({ "network": network }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let key = key::load_or_create(&dir.join("login.key")).unwrap();
+        let mut join = self
+            .http
+            .post(format!("{}/v1/joins", self.url))
+            .json(&serde_json::json!({ "network": network, "token": invite["token"] }));
+        for (name, value) in api::proof(&key) {
+            join = join.header(name, value);
+        }
+        assert!(join.send().await.unwrap().status().is_success());
+        let member = Issuer::member(&self.url, network, key);
+        member.token(&member.kid, "minekube-login")
     }
 }
 
@@ -369,7 +408,7 @@ async fn a_key_moved_to_another_network_leaves_the_old_one() {
 /// A token issuer outside Minekube (a cluster's service accounts, a CI system): an Ed25519 key and its JWK.
 struct Issuer {
     url: String,
-    kid: &'static str,
+    kid: String,
     key: iroh::SecretKey,
 }
 
@@ -377,7 +416,7 @@ impl Issuer {
     fn new(url: &str) -> Self {
         Self {
             url: url.into(),
-            kid: "issuer-1",
+            kid: "issuer-1".into(),
             key: iroh::SecretKey::generate(),
         }
     }
@@ -391,8 +430,17 @@ impl Issuer {
             .unwrap();
         Self {
             url: "https://mk.localhost".into(),
-            kid: "mk",
+            kid: "mk".into(),
             key: iroh::SecretKey::from_bytes(&seed.try_into().unwrap()),
+        }
+    }
+
+    /// A member server of `network` at `api`: its own key signs the tokens, `sub` and `kid` its id, as a connector makes them.
+    fn member(api: &str, network: &str, key: iroh::SecretKey) -> Self {
+        Self {
+            url: format!("{}/n/{network}", api.trim_end_matches('/')),
+            kid: key.public().to_string(),
+            key,
         }
     }
 
@@ -413,7 +461,7 @@ impl Issuer {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn joins_with_a_token_a_trust_rule_covers() {
+async fn joins_with_a_token_an_oidc_rule_covers() {
     let Some(api) = Api::from_env() else {
         eprintln!("skipped: no MINEKUBE_API");
         return;
@@ -435,27 +483,26 @@ async fn joins_with_a_token_a_trust_rule_covers() {
     .await
     .unwrap();
 
-    // The network trusts the CI system's tokens for its own audience, for one organization's repositories.
+    // The network gives the role `join` to the CI system's tokens for its own audience, for one organization's repositories.
     let issuer = Issuer::new("https://ci.example");
     let rule = serde_json::json!({
-        "issuer": issuer.url, "audience": "minekube", "subject": "repo:acme/", "match": "prefix",
+        "issuer": issuer.url, "audience": "minekube", "subjectPrefix": "repo:acme/",
         "jwks": { "keys": [issuer.jwk()] },
     });
-    let trust_url = format!("{}/v1/trust", api.url);
-    let trusted = api
+    let rule_url = format!("{}/v1/networks/{network}/oidc-rules/ci", api.url);
+    let made = api.http.put(&rule_url).bearer_auth(api.admin()).json(&rule);
+    assert_eq!(api.status(made).await, 204);
+    assert_eq!(api.status(api.http.put(&rule_url).json(&rule)).await, 401);
+    let access_url = format!("{}/v1/networks/{network}/access", api.url);
+    let given = api
         .http
-        .post(&trust_url)
+        .patch(&access_url)
         .bearer_auth(api.admin())
-        .json(&serde_json::json!({ "network": network, "rule": rule }));
-    assert_eq!(api.status(trusted).await, 204);
-    assert_eq!(
-        api.status(api.http.post(&trust_url).json(&serde_json::json!({ "network": network, "rule": rule })))
-            .await,
-        401
-    );
+        .json(&serde_json::json!({ "adds": [{ "role": "join", "subject": "oidc:ci" }] }));
+    assert_eq!(api.status(given).await, 200);
     let rules: Vec<serde_json::Value> = api
         .http
-        .get(format!("{trust_url}?network={network}"))
+        .get(format!("{}/v1/networks/{network}/oidc-rules", api.url))
         .bearer_auth(api.admin())
         .send()
         .await
@@ -546,10 +593,7 @@ async fn joins_with_a_token_a_trust_rule_covers() {
     assert_eq!(jwks["keys"][0]["x"], data_encoding::BASE64URL_NOPAD.encode(server.id().as_bytes()));
 
     // Without the rule, the same token lets no one in any more.
-    let removed = api
-        .http
-        .delete(format!("{trust_url}?network={network}&issuer={}&subject=repo:acme/", issuer.url))
-        .bearer_auth(api.admin());
+    let removed = api.http.delete(&rule_url).bearer_auth(api.admin());
     assert_eq!(api.status(removed).await, 204);
     let (late, _) = joining(&dir, "late", &api, &relay, &[], &[], join("late", "repo:acme/game", "minekube")).await;
     eventually("a claim code", async || late.claim_code()).await;
@@ -778,7 +822,7 @@ async fn owners_add_servers_only_with_their_consent() {
         api.http.post(format!("{}{path}", api.url)).bearer_auth(token).json(&body).send().await.unwrap()
     };
     // A player who logged in, as `mk login` does with the code the hub gives.
-    let login = api.operator.token("login", &api.url);
+    let login = api.login_token(&scratch("api-login"), &format!("login-{pid}")).await;
     let player = serde_json::json!({ "id": format!("00000000-0000-4000-8000-{pid:012}"), "name": "Owner" });
     let code: serde_json::Value = post("/v1/logins", &login, player).await.json().await.unwrap();
     let session: serde_json::Value = post("/v1/sessions", "", serde_json::json!({ "code": code["code"], "device": "test" }))

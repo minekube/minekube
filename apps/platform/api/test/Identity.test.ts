@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { isNetworkIssuer, issuerOf, type TrustRule } from "@minekube/network/Registry";
+import type { OidcRule } from "@minekube/network/Access";
+import { isNetworkIssuer, issuerOf } from "@minekube/network/Registry";
 import { Array, DateTime, Effect, Layer, Redacted, Schema, String } from "effect";
 import { SecureRandom, Signature } from "effect/crypto";
 import { Base64Url } from "effect/encoding";
@@ -25,7 +26,7 @@ const cluster = Effect.gen(function* () {
   return { jwks: { keys: [pair.publicKey] }, token };
 });
 
-const rule = (jwks: TrustRule["jwks"], overrides: Partial<TrustRule> = {}): TrustRule => ({
+const rule = (jwks: Identity.TokenRule["jwks"], overrides: Partial<Identity.TokenRule> = {}): Identity.TokenRule => ({
   issuer,
   audience: "minekube",
   subject: "system:serviceaccount:games:",
@@ -36,7 +37,7 @@ const rule = (jwks: TrustRule["jwks"], overrides: Partial<TrustRule> = {}): Trus
 
 const reason = <A, R>(effect: Effect.Effect<A, Identity.Untrusted, R>) => effect.pipe(Effect.flip, Effect.map((error) => error.reason));
 /** Why the rules refuse the token `signed` makes. */
-const refusal = <E, R>(signed: Effect.Effect<string, E, R>, rules: ReadonlyArray<TrustRule>) =>
+const refusal = <E, R>(signed: Effect.Effect<string, E, R>, rules: ReadonlyArray<Identity.TokenRule>) =>
   Effect.flatMap(signed, (token) => reason(Identity.trusted(token, rules)));
 
 describe("trusted", () => {
@@ -106,26 +107,15 @@ describe("trusted, for another Minekube network's tokens", () => {
       const a = yield* member;
       const b = yield* member;
       const jwks = { keys: [Identity.memberKey(a.id), Identity.memberKey(b.id)] };
-      // B may join: an exact rule for B's id. A signs with its own key, but says it is B.
-      const rules = [rule(jwks, { kind: "network", issuer: networkA, subject: b.id, match: "exact" })];
+      // B may join: an exact rule for B's id. A signs with its own key, but says it is B. (Rules for a network's issuer are
+      // refused today; an operator's would still be bound.)
+      const rules = [rule(jwks, { issuer: networkA, subject: b.id, match: "exact" })];
       const forged = yield* a.sign({ iss: networkA, sub: b.id });
       const refused = yield* reason(Identity.trusted(forged, rules));
       expect(refused).toBe("the token's subject is not the key that signed it");
       const own = yield* b.sign({ iss: networkA });
       const trusted = yield* Identity.trusted(own, rules);
       expect(trusted.subject).toBe(b.id);
-    })));
-
-  it("binds subject and key also for a plain rule whose issuer reads as a network's, as one stored before such rules were refused", () =>
-    run(Effect.gen(function* () {
-      const a = yield* member;
-      const b = yield* member;
-      const jwks = { keys: [Identity.memberKey(a.id), Identity.memberKey(b.id)] };
-      const rules = [rule(jwks, { issuer: networkA, subject: b.id, match: "exact" })];
-      const forged = yield* a.sign({ iss: networkA, sub: b.id });
-      const refused = yield* reason(Identity.trusted(forged, rules));
-      expect(refused).toBe("the token's subject is not the key that signed it");
-      expect(Identity.bindsSigner(rules[0] ?? rule(jwks, {}))).toBe(true);
     })));
 
   it("binds subject and key only for a rule written as a network's", () =>
@@ -139,24 +129,31 @@ describe("trusted, for another Minekube network's tokens", () => {
       expect(trusted.subject).toBe("service-1");
     })));
 
-  it("keeps a network's rule only as its API writes the issuer, and with its keys from there", () => {
-    const network = (issuer: string, extra: Partial<TrustRule> = {}): TrustRule => ({ kind: "network", issuer, audience: "beta", subject: "x", match: "exact", ...extra });
-    expect(Identity.invalidRule(network(networkA))).toBeUndefined();
-    expect(Identity.invalidRule(network("http://localhost:4776/n/dev"))).toBeUndefined();
-    for (const variant of [`${networkA}/`, "https://api.example/N/a", "https://api.example/n/%61", "https://api.example/prefix/n/a", "https://api.example//n/a", "https://API.example/n/a", "https://api.example:443/n/a", "http://api.example/n/a", `${networkA}?x`]) {
-      expect(`${variant}: ${Identity.invalidRule(network(variant)) === undefined ? "kept" : "refused"}`).toBe(`${variant}: refused`);
-    }
-    expect(Identity.invalidRule(network(networkA, { jwks: { keys: [] } }))).toContain("from its API");
-    // Any other issuer's rule is kept as given.
-    const plain = (issuer: string): TrustRule => ({ issuer, audience: "minekube", subject: "x", match: "exact", jwks: { keys: [] } });
+  it("refuses an OIDC rule whose issuer reads as a network's, in any spelling, on any host", () => {
+    const plain = (issuer: string): OidcRule => ({ issuer, subject: "x", jwks: { keys: [] } });
     expect(Identity.invalidRule(plain("https://issuer.example/tenants/a"))).toBeUndefined();
     expect(Identity.invalidRule(plain("https://issuer.example/n"))).toBeUndefined();
     expect(Identity.invalidRule(plain("https://token.actions.githubusercontent.com"))).toBeUndefined();
-    // Except one whose path ends in /n/<name>, in any spelling, on any host: written without the kind, a network's
-    // rule would take any member's token for any subject.
+    // Any issuer whose path ends in /n/<name>: a role for a network's servers is given to servers:<network>, which lets in
+    // only the server whose key signed the token, never any member's.
     for (const issuer of [networkA, `${networkA}/`, "https://api.example/N/a", "https://api.example/n/%61", "https://api.example//n/a", "https://api.example/prefix/n/a", "https://issuer.example/n/a/", "http://localhost:4776/n/dev"]) {
-      expect(`${issuer}: ${Identity.invalidRule(plain(issuer)) ?? "kept"}`).toContain("--network-issuer");
+      expect(`${issuer}: ${Identity.invalidRule(plain(issuer)) ?? "kept"}`).toContain("servers:<network>");
     }
+  });
+
+  it("takes OIDC rules as token rules, with the default audience", () => {
+    expect(Identity.tokenRule({ id: "ci", rule: { issuer, subject: "repo:a/b" } })).toEqual({ id: "ci", issuer, audience: "minekube", subject: "repo:a/b", match: "exact" });
+    expect(Identity.tokenRule({ id: "k8s", rule: { issuer, audience: "x", subjectPrefix: "system:", labels: { game: "a" } } })).toEqual({
+      id: "k8s", issuer, audience: "x", subject: "system:", match: "prefix", labels: { game: "a" },
+    });
+  });
+
+  it("knows whether a replaced rule takes the same tokens", () => {
+    const base: OidcRule = { issuer, subject: "a" };
+    expect(Identity.sameTokens(base, { ...base, audience: "minekube", labels: { game: "x" } })).toBe(true);
+    expect(Identity.sameTokens(base, { ...base, audience: "other" })).toBe(false);
+    expect(Identity.sameTokens(base, { issuer, subjectPrefix: "a" })).toBe(false);
+    expect(Identity.sameTokens(base, { ...base, subject: "b" })).toBe(false);
   });
 
   it("knows a network's issuer by its path under the API", () => {
@@ -198,4 +195,34 @@ describe("a network's key set", () => {
       id_token_signing_alg_values_supported: ["EdDSA"],
     });
   });
+});
+
+describe("memberToken", () => {
+  const origin = "https://api.example";
+  const play = issuerOf(origin, "play");
+  const accepting = (ids: ReadonlyArray<string>, audience = "minekube") => ({ origin, audience, members: () => Effect.succeed(ids) });
+  /** Why the token `signed` makes is refused. */
+  const refusedBy = <E>(signed: Effect.Effect<string, E, Signature.Signature | SecureRandom.SecureRandom>, options: ReturnType<typeof accepting>, expected: string) =>
+    Effect.flatMap(signed, (token) => Effect.flatMap(reason(Identity.memberToken(token, options)), (why) => Effect.sync(() => expect(why).toBe(expected))));
+
+  it("names the member whose key signed a token of a network on this API", () =>
+    run(Effect.gen(function* () {
+      const a = yield* member;
+      const b = yield* member;
+      const signed = yield* a.sign({ iss: play });
+      const named = yield* Identity.memberToken(signed, { origin, audience: "minekube", members: (network) => Effect.succeed(network === "play" ? [a.id, b.id] : []) });
+      expect(named).toEqual({ network: "play", id: a.id });
+    })));
+
+  it("refuses a member that signs as another, a token of another API or none of a network, a server let go and the wrong audience", () =>
+    run(Effect.gen(function* () {
+      const a = yield* member;
+      const b = yield* member;
+      const both = accepting([a.id, b.id]);
+      yield* refusedBy(a.sign({ iss: play, sub: b.id }), both, "the token's subject is not the key that signed it");
+      yield* refusedBy(a.sign({ iss: issuerOf("https://other.example", "play") }), both, "the token is not one of a network on this API");
+      yield* refusedBy(a.sign({ iss: issuer }), both, "the token is not one of a network on this API");
+      yield* refusedBy(a.sign({ iss: play }), accepting([b.id]), "no key of the issuer matches the token");
+      yield* refusedBy(a.sign({ iss: play }), accepting([a.id], "minekube-login"), "the token's aud claim does not match the rules");
+    })));
 });

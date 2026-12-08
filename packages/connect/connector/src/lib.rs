@@ -81,8 +81,9 @@ pub struct Config {
     /// The network this instance belongs to, with a `file` directory. The registry knows it otherwise.
     #[serde(default)]
     pub network: Option<String>,
-    /// Joins a network with a token its environment gives it, where a trust rule of the network covers
-    /// the token's issuer and subject (`mk trust`), instead of waiting to be claimed. Needs the API.
+    /// Joins a network with a token its environment gives it, where a `join` role of the network is
+    /// given to an OIDC rule that covers the token's issuer and subject (`mk oidc`, `mk access`), instead
+    /// of waiting to be claimed. Needs the API.
     #[serde(default)]
     pub join: Option<JoinConfig>,
     /// Relays to pick the home relay from (iroh measures and takes the nearest).
@@ -466,7 +467,7 @@ impl Connector {
             return Ok(None);
         };
         if token::names_api(api, audience) {
-            anyhow::bail!("no token for the API itself or for minekube, the audience trust rules take: name the service that checks it");
+            anyhow::bail!("no token for the API itself or for minekube, the audience OIDC rules take: name the service that checks it");
         }
         let issuer = token::issuer(api, &network);
         let (own, platform, version) = &self.about;

@@ -186,6 +186,7 @@ export default Alchemy.Stack(
       host: CloudGames.hostUserOf(stage),
       limits: { maxRunning: 1, maxMemoryMiB: 1536, maxVolumeMiB: 5120, wake: ["onRoute", "manual", "always"] },
     });
+    yield* Minekube.Access("HubLoginServer", { role: "login_server", subjects: [Minekube.serversOf("play")] });
     return { api: api.url, relay: `https://${host}`, image: relay.image, hub: `play.${domain}`, cloudGames: cloudGames.namespace };
   }),
 );

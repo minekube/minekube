@@ -142,12 +142,12 @@ export const Admission = Schema.Struct({ id: InstanceId, network: NetworkName })
 export type Admission = typeof Admission.Type;
 
 // Federated joins (docs/network.md, "Jedes Netzwerk ist ein OIDC-Issuer"): a server shows the token its
-// environment gave it, and a trust rule of the network lets its key in.
+// environment gave it, and a `join` role of the network (`Access.ts`) lets its key in.
 
 /**
- * A network trusts tokens of `issuer` for `audience` whose `sub` is `subject` (or starts with it, for
- * `match: "prefix"`). Without `jwks` the API finds the issuer's keys through its OpenID discovery over
- * HTTPS; with it, it uses these keys, for an issuer nobody can reach (a cluster's own service account issuer).
+ * An operator trusts tokens of `issuer` for `audience` whose `sub` is `subject` (or starts with it, for `match:
+ * "prefix"`). Without `jwks` the API finds the issuer's keys through its OpenID discovery over HTTPS; with it, it uses
+ * these keys, for an issuer nobody can reach (a cluster's own service account issuer).
  */
 const tokenRule = {
   issuer: Schema.String.check(Schema.isMinLength(1)),
@@ -157,49 +157,28 @@ const tokenRule = {
   jwks: Schema.optionalKey(Schema.Struct({ keys: Schema.Array(Schema.Record(Schema.String, Schema.Json)) })),
 };
 
-export const TrustRule = Schema.Struct({
-  ...tokenRule,
-  /**
-   * `network`: the issuer is another Minekube network, `<api>/n/<network>` exactly as its API writes it,
-   * whose key set lists its members. A token of it lets in only the server whose key signed it (`sub` and `kid` are
-   * its instance id), and its keys come from that API, never with the rule, so a server it lets go stops
-   * counting. Without it, any OpenID Connect issuer, such as a cluster's.
-   */
-  kind: Schema.optionalKey(Schema.Literal("network")),
-  /**
-   * Labels every instance that joins by this rule gets from the registry, over its own (`game=parkour`, for
-   * a target's selector in `vite.config.ts`): how it is found, set in one place, not what it may do. `minekube.com/` ones are the registry's.
-   */
-  labels: Schema.optionalKey(GrantableLabels),
-}).annotate({ identifier: "TrustRule" });
-export type TrustRule = typeof TrustRule.Type;
-
 /**
- * Who may run the API's relays (`relay`), manage its networks (`admin`), vouch for a Minecraft player at
- * login (`login`, Minekube's login servers) and run managed instances for the networks that grant it (`host`, its id
- * the token's subject): tokens of an issuer, as a trust
- * rule lets servers into a network. A deployed API gets them from its stage, e.g. the service accounts of the
- * cluster its relay runs in; locally `mk` is the issuer. No static token is ever one of them.
+ * What the API's deployment wires in (`MINEKUBE_OPERATORS`): who may run its relays (`relay`), run managed instances
+ * for the networks that grant it (`host`, its id the token's subject) and, until the first admin has made others, manage
+ * everything (`admin`): tokens of an issuer. A deployed API gets them from its stage, e.g. the service accounts of the
+ * cluster its relay runs in; locally `mk` is the issuer. No static token is ever one of them. Who may vouch for a
+ * Minecraft player (`api#login_server`) and every other right is a role (`Access.ts`), never an operator.
  */
-export const Operator = Schema.Struct({ role: Schema.Literals(["relay", "admin", "login", "host"]), ...tokenRule }).annotate({ identifier: "Operator" });
+export const Operator = Schema.Struct({ role: Schema.Literals(["relay", "admin", "host"]), ...tokenRule }).annotate({ identifier: "Operator" });
 export type Operator = typeof Operator.Type;
 
 /** `MINEKUBE_OPERATORS`, the API's operators as JSON. */
 export const Operators = Schema.Array(Operator).annotate({ identifier: "Operators" });
 
-/** `GET /v1/trust?network=…` (as an admin): a network's rules. */
-export const TrustRules = Schema.Array(TrustRule).annotate({ identifier: "TrustRules" });
-
-/** `POST /v1/trust` (as an admin): adds or replaces a rule of `network`. */
-/** A removed instance: the trust rule that let it in, if that rule is still there and so lets it in again. */
-export const Removal = Schema.Struct({ rule: Schema.optionalKey(TrustRule) }).annotate({ identifier: "Removal" });
+/**
+ * A removed instance: the subject (`oidc:<id>`, `servers:<network>`) of the `join` role that let it in, if that role is
+ * still there and so lets it in again.
+ */
+export const Removal = Schema.Struct({ join: Schema.optionalKey(Schema.String) }).annotate({ identifier: "Removal" });
 export type Removal = typeof Removal.Type;
 
-export const TrustRequest = Schema.Struct({ network: NetworkName, rule: TrustRule }).annotate({ identifier: "TrustRequest" });
-export type TrustRequest = typeof TrustRequest.Type;
-
 /**
- * An invite to a network (`mk network invite`): a token for a server whose environment issues none a trust rule
+ * An invite to a network (`mk network invite`): a token for a server whose environment issues none an OIDC rule
  * could cover, like a cluster without a public issuer. It lets one key in, once, before it runs out; from then on
  * the key is the server's identity. The server shows it like any token (`join` in `connector.json`).
  */
@@ -208,7 +187,7 @@ export const invitePrefix = "mki_";
 /** `POST /v1/invites` (as the network's owner or an admin). */
 export const InviteRequest = Schema.Struct({
   network: NetworkName,
-  /** Labels the server gets from the registry, as from a trust rule. */
+  /** Labels the server gets from the registry, as from an OIDC rule. */
   labels: Schema.optionalKey(GrantableLabels),
   /** How long it works, in seconds: an hour without, a week at most. */
   lifetime: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 60, maximum: 7 * 24 * 3600 }))),
@@ -303,7 +282,7 @@ export const Unclaimed = Schema.TaggedStruct("Unclaimed", {
 export const Joined = Schema.TaggedStruct("Joined", { network: NetworkName }).annotate({ identifier: "Joined" });
 
 /**
- * The instance is in `network`. `labels` are the ones the registry gave it when it joined (a trust rule's, an
+ * The instance is in `network`. `labels` are the ones the registry gave it when it joined (an OIDC rule's, an
  * invite's), over its own; sent again when they change. Its instance tokens carry them.
  */
 export const Welcome = Schema.TaggedStruct("Welcome", { network: NetworkName, labels: Schema.optionalKey(Labels) }).annotate({ identifier: "Welcome" });

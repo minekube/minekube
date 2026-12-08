@@ -13,6 +13,7 @@
   "dependencies": {
     "@alchemy.run/cloudflare": "catalog:",
     "@minekube/network": "workspace:*",
+    "@minekube/permissions": "workspace:*",
     "alchemy": "catalog:",
     "effect": "catalog:"
   },

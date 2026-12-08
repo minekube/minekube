@@ -15,7 +15,7 @@ This document says what moves where, what gets deleted, and what has to hold bef
 | Players join at | `localhost:<server port>` (26069 in slot 5) | `<network>.localhost:<relay port>` (26065 in slot 5) |
 | Console | RCON from `rcon.json` in the server folder | RCON from `rcon.json` in the instance folder (Paper); stdin (Minestom) |
 | Online mode | online with `dev.join`, offline without | offline, relay on loopback |
-| Login server | `MINEKUBE_LOGIN_TOKEN` set by `preparedPaper`/`preparedMinestom` | not supported |
+| Login server | `--login-server` with `--join`: `asDeployed` gives the joined network `api#login_server` at the local API (`loginServers`); no token file | not supported |
 
 Every build goes both ways at once: `installBuilt` writes the file, then `onBuilt` publishes it. The proxy (`mk server --network`, Velocity in `network/velocity`) and the clients (`clients/<name>/minekube/bundles`) get folder installs only.
 
@@ -67,7 +67,7 @@ What `preparedPaper` and `preparedMinestom` set for the dev server becomes part 
 | Offline mode | host option `offlineMode`, only with a relay on loopback | host |
 | EULA | host option `eula`, from `mk eula accept` or `--accept-eula` | host |
 | Developer as operator ("dev ops") | spec `development.operators`: the account `mk` is logged in as at the project's API (`developmentOf`) | spec, granted by a dev host, in offline mode only while the relay listens on loopback |
-| Login server | spec `development.loginServer`; the host writes the token file and sets `MINEKUBE_API` and `MINEKUBE_LOGIN_TOKEN` | spec, granted only by the local API's own host, in offline mode only while the relay listens on loopback |
+| Login server | spec `development.loginServer`; the host gives its network `api#login_server` at the local API (`loginServers`, as the API's admin) | spec, granted only by the local API's own host, in offline mode only while the relay listens on loopback |
 | Console | spec `development.console`: RCON (Paper) or stdin (Minestom) | spec, granted by a dev host |
 | MOTD | `DevelopmentGrant.motd`: `<project> · <git branch>` (`projectMotd`) of the project `mk dev` runs, for its development instances; Paper and the Minestom runtime read it from `server.properties` | the dev host, not the spec, so a branch is no new generation |
 

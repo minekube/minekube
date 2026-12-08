@@ -1,7 +1,7 @@
 /**
  * Instances on demand (`docs/cloud-games.md`): one resource, the instance, in two kinds. A *managed* instance has a
  * name, a spec and a desired state, and a host runs it; a *joined* one is a server that joined by itself (an invite,
- * a trust rule, a code) and has none of that. Both are listed under the network. Here are the wire records of both,
+ * an OIDC rule, a code) and has none of that. Both are listed under the network. Here are the wire records of both,
  * the protocol between the API and the hosts that run managed instances, and the API's groups for them.
  */
 import { Array, ErrorReporter, Option, Record, Schema, String } from "effect";
@@ -133,7 +133,7 @@ export const maxDevelopmentOperators = 16;
  * What makes an instance a development instance, as `mk dev` runs it on a developer's machine. Only a dev host grants
  * it (`mk dev`'s): it widens who may do what on the server, so every other host ignores it and says so. A dev host
  * grants each part as far as it can keep it safe: operators by their offline-mode name only where players reach the
- * server from that machine alone, the login server only for the API on that machine whose tokens it makes, the console
+ * server from that machine alone, the login server only for the API on that machine, whose admin mk is (its network gets `api#login_server`), the console
  * on loopback only.
  */
 export const Development = Schema.Struct({
@@ -141,7 +141,7 @@ export const Development = Schema.Struct({
     description: `Players who become operators on joining, at most ${maxDevelopmentOperators}: the developer mk is logged in as.`,
   })),
   loginServer: Schema.optionalKey(Schema.Boolean.annotate({
-    description: "It is the login server of the API on the host's machine: it gets a login token and MINEKUBE_API and MINEKUBE_LOGIN_TOKEN, so a game on it gives players codes for mk login.",
+    description: "It is a login server of the API on the host's machine: its network gets the role login_server there, so a game on it gives players codes for mk login.",
   })),
   console: Schema.optionalKey(Schema.Boolean.annotate({ description: "It gets a console on loopback for mk dev's /: RCON for Paper." })),
 }).annotate({ identifier: "Development" });
@@ -591,7 +591,7 @@ export class InstancesApi extends HttpApiGroup.make("instances")
     error: [Conflict, Occupied, OverQuota, NoHost, Unsupported, NotFound, Forbidden],
   }))
   /**
-   * A name destroys the managed instance; a key id takes a joined one out of the network, and answers the trust rule
+   * A name destroys the managed instance; a key id takes a joined one out of the network, and answers the join role
    * that let it in if that rule is still there, as it lets the server in again with its next token.
    */
   .add(HttpApiEndpoint.delete("delete", "/v1/networks/:network/instances/:ref", {

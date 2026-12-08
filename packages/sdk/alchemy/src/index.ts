@@ -17,6 +17,7 @@
 import "./PlanJava.ts";
 import { MinestomBundle, PaperBundle, VelocityBundle } from "./Bundle.ts";
 
+export { Access, type AccessAttributes, type AccessProps, player, serversOf } from "./Access.ts";
 export { ApiFailed, MinekubeApi } from "./Api.ts";
 export type { BundleAttributes, BundleProps } from "./Bundle.ts";
 export { LoginServer, loginAudience, type LoginClient, type ServerEndpoint, TokenUnavailable } from "./Bindings.ts";
@@ -24,11 +25,11 @@ export { Deployment, type DeploymentProps, type BundleOf } from "./Deployment.ts
 export { Grant, type GrantAttributes, type GrantProps } from "./Grant.ts";
 export { Instance, type InstanceAttributes, type InstanceOf, type InstanceProps, InstanceRefused } from "./Instance.ts";
 export { LoginServerToken } from "./LoginServer.ts";
+export { Oidc, type OidcAttributes, type OidcProps } from "./Oidc.ts";
 export { Network, type NetworkAttributes, type NetworkProps, type NetworkRef } from "./Network.ts";
 export { type PlatformName } from "./Platform.ts";
 export { providers } from "./Providers.ts";
 export { InvalidRoute, Route, type RouteAttributes, RouteHeld, type RouteProps } from "./Route.ts";
-export { Rule, type RuleAttributes, type RuleProps } from "./Rule.ts";
 export { ServerToken, ServerTokenInstance } from "./ServerToken.ts";
 export { TrustServers, TrustServersJwks, Unauthorized, type ServerVerifier, verifier, type VerifiedServer } from "./TrustServers.ts";
 export { compatible, Rollout, type RolloutAttributes, type RolloutProps, Version, type VersionAttributes, type VersionProps } from "./Version.ts";

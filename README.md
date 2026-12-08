@@ -46,7 +46,7 @@ flowchart LR
   paper -. joins .-> api
 ```
 
-The **Minekube API** knows, in its registry, which servers belong to which network and lets them in by a code you claim or a token a trust rule covers. The **relay** reads the host a player typed and forwards the connection to that network's entry server; the connector inside the server takes it, so nothing runs next to the server. The **runtime** in Paper and Velocity runs your bundle and swaps it on save.
+The **Minekube API** knows, in its registry, which servers belong to which network and lets them in by a code you claim or a token an OIDC rule covers (`mk oidc`, `mk access`). The **relay** reads the host a player typed and forwards the connection to that network's entry server; the connector inside the server takes it, so nothing runs next to the server. The **runtime** in Paper and Velocity runs your bundle and swaps it on save.
 
 ## Try it
 

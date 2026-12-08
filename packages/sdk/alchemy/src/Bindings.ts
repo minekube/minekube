@@ -11,6 +11,7 @@
  * Worker's URL, the API's) into its environment through the runtime context, and nothing runs on a JVM; on a server it
  * reads that environment with `Config` and asks the connector.
  */
+import { loginAudience } from "@minekube/network/Access";
 import type { MinekubeApi } from "@minekube/network/MinekubeApi";
 import type * as Binding from "alchemy/Binding";
 import { Context, Effect, Schema, String } from "effect";
@@ -55,12 +56,8 @@ export const workerUrlKey = (logicalId: string) => `Minekube_ServerToken_${Strin
 /** The Minekube API's client as a login server uses it: the endpoints of `MinekubeApi`, signed in as the server. */
 export type LoginClient = HttpApiClient.ForApi<typeof MinekubeApi>;
 
-/**
- * The audience of the tokens a server shows the API as a login server. The connector refuses a token for the API itself
- * and for `minekube` (the connector's own calls are signed by the connector, never with these), so a login server's
- * is its own, and whoever lets login servers in names the same audience in the rule that trusts them.
- */
-export const loginAudience = "minekube-login";
+/** The audience of the tokens a server shows the API as a login server: `api#login_server` says which servers may. */
+export { loginAudience };
 
 /** The environment keys under which a plan hands a server the API and how a player logs in there. */
 export const loginKeys = { api: "Minekube_LoginServer_api", command: "Minekube_LoginServer_command" } as const;

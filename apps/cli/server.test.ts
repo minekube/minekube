@@ -4,8 +4,7 @@ import { Array, ConfigProvider, Effect, FileSystem, Layer, Option, type Scope, S
 import { FetchHttpClient } from "effect/http";
 import { SecureRandom, Signature } from "effect/crypto";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { tokenFile } from "./operator.ts";
-import { asDeployed, localPort, logged, NotLocalApi, writeServerProperties } from "./server.ts";
+import { asDeployed, localPort, logged, LoginServerNeedsNetwork, NotLocalApi, writeServerProperties } from "./server.ts";
 
 /** What the tests run on: Bun's services, the crypto of the token files, fetch. */
 const services = Layer.mergeAll(BunServices.layer, Signature.layerWebCrypto.pipe(Layer.provideMerge(SecureRandom.layerWebCrypto)), FetchHttpClient.layer);
@@ -72,27 +71,20 @@ describe("a dev server as deployed", () => {
       })
     ));
 
-  test("gives a server that is no login server empty login variables, so none come through from mk's environment", () =>
+  test("gives a server no environment of its own, a login server's right being a role of its network", () =>
     inHome((home) =>
       Effect.gen(function* () {
         const deployed = yield* asDeployed(home, { join: Option.none(), api: "https://api.minekube.com", loginServer: false });
-        expect(deployed.env).toEqual({ MINEKUBE_API: "", MINEKUBE_LOGIN_TOKEN: "" });
+        expect(deployed.env).toEqual({});
         expect(deployed.joinAt("localhost:25565")).toBe("localhost:25565");
       })
     ));
 
-  test("keeps the login token file while its scope is open, and removes it when the scope closes", () =>
+  test("is a login server of a network it joined only", () =>
     inHome((home) =>
       Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const file = `${home}/server/login.token`;
-        yield* Effect.scoped(Effect.gen(function* () {
-          yield* tokenFile("login", file, "http://localhost:4776");
-          const kept = yield* fs.readFileString(file);
-          expect(String.split(kept, ".")).toHaveLength(3);
-        }));
-        const left = yield* fs.exists(file);
-        expect(left).toBe(false);
+        const refused = yield* asDeployed(home, { join: Option.none(), api: "http://localhost:4776", loginServer: true }).pipe(Effect.flip);
+        expect(refused).toBeInstanceOf(LoginServerNeedsNetwork);
       })
     ));
 

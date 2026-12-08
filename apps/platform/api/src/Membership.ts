@@ -153,8 +153,8 @@ export const waits: {
 
 /**
  * A key's membership of a network (`membership:<id>` in the `Network`), the record that makes it a member: the
- * admission it is by, the labels the invite or trust rule it joined by gave it, that rule's key, so removing the
- * rule takes the key out with it, and the digest of the invite it joined by.
+ * admission it is by, the labels the invite or OIDC rule it joined by gave it, the `join` subject that let it in (`oidc:<rule id>`,
+ * `servers:<network>`), so taking that role back takes the key out with it, and the digest of the invite it joined by.
  */
 export interface Membership {
   readonly epoch: number;
@@ -193,7 +193,7 @@ export const seat = ({ member, gone }: { readonly member: Membership | undefined
 export const gone = (seat: Seat): Gone => ({ epoch: seat.left, ...(seat.spent === undefined ? {} : { invite: seat.spent }) });
 
 /**
- * What a network answers an admission: admitted, no trust rule any more, an invite it let the key go by already
+ * What a network answers an admission: admitted, that `join` is gone, an invite it let the key go by already
  * (`Spent`), or older than one it knows (`floor`).
  */
 export type Admission =
@@ -240,7 +240,7 @@ export const fits = (place: Place) =>
   (place.now.member === undefined ? place.now.token === place.token : place.now.member === place.id);
 
 /**
- * An admission of the key a network is asked for: its epoch, the invite it was asked with, whether the trust rule it
+ * An admission of the key a network is asked for: its epoch, the invite it was asked with, whether the `join` it
  * was asked by is gone, and the managed instance it is to be, if it enrolled for one.
  */
 export interface Asked {
@@ -252,10 +252,10 @@ export interface Asked {
 
 /**
  * What a network answers an admission of the key: `Fenced` when it is to be a managed instance it does not `fit`, or
- * when it is a managed instance's key and asks without its token (an invite, a trust rule, a code), so its membership
+ * when it is a managed instance's key and asks without its token (an invite, an OIDC rule, a code), so its membership
  * never loses the instance it is bound to; `Stale` for one it let go or older than its member's, `Spent` for the
  * invite of a membership it let go, unless the key is a member still (a server that restarts shows its invite again),
- * `NoRule` when the trust rule that let it in is gone, else `Admitted`.
+ * `NoRule` when the `join` that let it in is gone, else `Admitted`.
  */
 export const admission: {
   (asked: Asked): (seat: Seat) => Admission;
@@ -323,8 +323,8 @@ export const usable: {
 export const rejoin = (standing: Standing | undefined) => ({ quiet: standing === "member", release: standing === "gone" });
 
 /**
- * The `Network` records that make a network taken, so no account takes it (`Network.create`): its members, those it
- * let go, what they reported, its rules, revisions and assignments, its managed instances, their volumes and the
+ * The `Network` records that make a network taken, so no account takes it (`Network.establish`): its members, those it
+ * let go, what they reported, its OIDC rules and role tuples, revisions and assignments, its managed instances, their volumes and the
  * hosts it granted, and an admin's mark (`used`).
  */
-export const taken = ["membership:", "left:", "instance:", "trust:", "revision:", "assignment:", "managed:", "volume:", "host:", "used"] as const;
+export const taken = ["membership:", "left:", "instance:", "oidc:", "revision:", "assignment:", "managed:", "volume:", "host:", "used"] as const;

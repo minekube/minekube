@@ -38,7 +38,7 @@ const connect = Effect.gen(function* () {
 Ask for a new token for each connection: it is valid for 5 minutes, and the server's network or labels may have changed. `Instance.token` fails with:
 
 - **`Instance.NoNetwork`** on a server in no network: it has no `connector.json`, waits to be claimed, or its connector reads a file instead of a Minekube API.
-- **`Instance.TokenFailed`** when the connector gives none, with its reason: the audience is blank, names the Minekube API itself or one of its networks (also as `localhost` for `127.0.0.1`), or is `minekube`, the audience trust rules take by default. The connector signs its own calls to the registry. Any other audience a bundle may ask for, and a trust rule with that audience takes the token. What keeps another network safe is the signer binding: a rule for a network's tokens (`mk trust add --network-issuer`) lets in only the server whose key signed the token, so a bundle's token can move at most its own server, never bring in another. Keep such a rule on the default audience `minekube` unless the other network's bundles should join with their own tokens.
+- **`Instance.TokenFailed`** when the connector gives none, with its reason: the audience is blank, names the Minekube API itself or one of its networks (also as `localhost` for `127.0.0.1`), or is `minekube`, the audience OIDC rules take by default. The connector signs its own calls to the registry. Any other audience a bundle may ask for, and a OIDC rule with that audience takes the token. What keeps another network safe is the signer binding: a rule for a network's tokens (`mk access add join servers:<network>`) lets in only the server whose key signed the token, so a bundle's token can move at most its own server, never bring in another. Keep such a rule on the default audience `minekube` unless the other network's bundles should join with their own tokens.
 
 ## Verify it in your backend
 
@@ -81,7 +81,7 @@ Keep the issuer, the audience and the algorithm fixed in the backend's configura
 
 ## When a server leaves
 
-A server is out of the network's key set as soon as it moves to another network, you remove it (`mk instances delete <id> --network <network>`), or you remove the trust rule that let it in (`mk trust remove`). Your backend notices when it reads the key set again:
+A server is out of the network's key set as soon as it moves to another network, you remove it (`mk instances delete <id> --network <network>`), or you remove the OIDC rule or the `join` role that let it in (`mk oidc remove`, `mk access remove`). Your backend notices when it reads the key set again:
 
 - **New tokens:** `createRemoteJWKSet` keeps the key set for `cacheMaxAge` (10 minutes unless you set it; a minute above) and reads it again earlier only for a key it does not know, such as a server that just joined. Until then the removed server's tokens still verify.
 - **Open connections:** a connection verified before stays open until you close it. Close it 5 minutes after the token was made at the latest (`iat` plus 5 minutes, or `exp` if that is earlier), and the server has to connect again with a new token.
@@ -98,7 +98,7 @@ The [friends example](/games/examples/friends) does both: a lobby bundle that co
 | `sub` | The instance ID: the server's Ed25519 public key in hex. The header's `kid` is the same, as the network's key set lists it |
 | `aud` | The audience the bundle asked for |
 | `iat`, `exp` | When it was made, and 5 minutes later |
-| `labels` | The server's labels: its own from `connector.json`, over them those its invite or trust rule gave it, and `minekube.com/platform` and `minekube.com/version` |
+| `labels` | The server's labels: its own from `connector.json`, over them those its invite or OIDC rule gave it, and `minekube.com/platform` and `minekube.com/version` |
 
 The signature proves which server made the token, and the key set proves the server is in the network now. The labels are the server's own claim: its connector writes them into the token, so a server with a changed connector can claim any labels, also those an invite or trust rule gives (`minekube.com/region` is not in the token, since only the registry knows it). Use them to show a server or as a hint where to route it, never to decide what it may do.
 

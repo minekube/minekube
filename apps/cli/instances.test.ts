@@ -7,6 +7,7 @@
  */
 import { BunServices } from "@effect/platform-bun";
 import { type Spec, ToHost } from "@minekube/network/Instances";
+import { loginAudience } from "@minekube/network/Access";
 import { MinekubeApi } from "@minekube/network/MinekubeApi";
 import { FromConnector, FromRegistry, proof, proofHeaders, Route } from "@minekube/network/Registry";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -52,6 +53,20 @@ const instance = (api: string) =>
       baseUrl: api,
       transformClient: HttpClient.mapRequestEffect((request) => Effect.map(signed, (headers) => HttpClientRequest.setHeaders(request, headers))),
     });
+    /**
+     * A token of its key for `audience` as a member of `network`, as its connector signs one: the network's issuer, its id
+     * as subject and key id (`Identity.memberToken` checks it).
+     */
+    const token = (network: string, audience: string) =>
+      Effect.gen(function* () {
+        const at = yield* Clock.currentTimeMillis;
+        const part = (value: object) => Effect.map(Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(value), (text) => globalThis.Buffer.from(text).toString("base64url"));
+        const header = yield* part({ alg: "EdDSA", kid: id, typ: "JWT" });
+        const claims = yield* part({ iss: `${new URL(api).origin}/n/${network}`, sub: id, aud: audience, exp: Math.floor(at / 1000) + 300 });
+        const input = `${header}.${claims}`;
+        const signature = yield* Effect.promise(() => crypto.subtle.sign({ name: "Ed25519" }, pair.privateKey, new TextEncoder().encode(input)));
+        return `${input}.${globalThis.Buffer.from(signature).toString("base64url")}`;
+      }).pipe(Effect.orDie);
     /** A signed `GET` of `path`: its status, its `Retry-After`, and its body. */
     const get = (path: string) =>
       Effect.flatMap(signed, (headers) =>
@@ -90,7 +105,7 @@ const instance = (api: string) =>
           Effect.tap((channel) => channel.say(helloOf(labels, ready))),
         );
     const hello = connect();
-    return { id, client, get, hello, connect };
+    return { id, client, get, hello, connect, token };
   });
 
 const encodeFromConnector = Schema.encodeEffect(Schema.fromJsonString(FromConnector));
@@ -168,7 +183,6 @@ const setupWith = (settings: Readonly<Record<string, string>>) => Effect.gen(fun
   const hostJwt = yield* asMk(Operator.token("host", api));
   const relayJwt = yield* asMk(Operator.token("relay", api));
   const adminJwt = yield* asMk(Operator.token("admin", api));
-  const loginJwt = yield* asMk(Operator.token("login", api));
   const hostToken = Redacted.value(hostJwt);
   const relayToken = Redacted.value(relayJwt);
   const http = yield* HttpClient.HttpClient;
@@ -200,8 +214,18 @@ const setupWith = (settings: Readonly<Record<string, string>>) => Effect.gen(fun
   const host = yield* HttpApiClient.make(MinekubeApi, { baseUrl: api, transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(hostToken)) });
   // The local API keeps its state between runs, so each test's networks are its own.
   const run = (yield* Random.nextIntBetween(0, 2 ** 40)).toString(36);
-  /** The API as a login server calls it, with its token. */
-  const login = yield* HttpApiClient.make(MinekubeApi, { baseUrl: api, transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(Redacted.value(loginJwt))) });
+  /**
+   * The API as a login server calls it: a server of a network that has the role `login_server`, with a token its key
+   * signs for the login audience on each request.
+   */
+  const loginNetwork = `login-${run}`;
+  const loginServer = yield* instance(api);
+  yield* admin.apiAccess.change({ payload: { adds: [{ role: "login_server", subject: `servers:${loginNetwork}` }] } });
+  yield* invited(loginServer, loginNetwork);
+  const login = yield* HttpApiClient.make(MinekubeApi, {
+    baseUrl: api,
+    transformClient: HttpClient.mapRequestEffect((request) => Effect.map(loginServer.token(loginNetwork, loginAudience), (token) => HttpClientRequest.bearerToken(request, token))),
+  });
   /** The API as the account of a player, signed in as `mk login` does: a login server's code, then a session. */
   const account = (id: string, name: string) =>
     Effect.gen(function* () {
@@ -987,7 +1011,7 @@ describe("a login server", () => {
 
   test("is the only one who may ask: a host's, a relay's or an admin's token, an account's session and a member's signature are refused", () =>
     run(Effect.gen(function* () {
-      const { api, host, account, relayToken, adminToken, invited, alpha } = yield* setup;
+      const { api, admin, host, account, relayToken, adminToken, invited, alpha } = yield* setup;
       const player = "00000000-0000-4000-8000-00000000c0df";
       const alex = yield* account(player, "Alex");
       const member = yield* instance(api);
@@ -1003,6 +1027,20 @@ describe("a login server", () => {
         { concurrency: 1 },
       );
       expect(refused).toEqual(["Unauthorized", "Unauthorized", "Unauthorized"]);
+      // A server of a network that is no login server of the API is refused with a valid token for the login audience, and a
+      // token for another audience is refused, whose server is one.
+      const own = yield* member.token(alpha, loginAudience);
+      const other = yield* member.token(alpha, "minekube");
+      const bodies = yield* Effect.forEach([own, other], (token) => Effect.map(withToken(token), (status) => status), { concurrency: 1 });
+      expect(bodies).toEqual([401, 401]);
+      // Until the API's admin gives that network the role; and takes it back.
+      yield* admin.apiAccess.change({ payload: { adds: [{ role: "login_server", subject: `servers:${alpha}` }] } });
+      const allowed = yield* withToken(own);
+      const wrongAudience = yield* withToken(other);
+      expect([allowed, wrongAudience]).toEqual([200, 401]);
+      yield* admin.apiAccess.change({ payload: { removes: [{ role: "login_server", subject: `servers:${alpha}` }] } });
+      const taken = yield* withToken(own);
+      expect(taken).toBe(401);
     })), 120_000);
 
   test("asks at most so often for one player, which never slows its asking for another", () =>

@@ -15,8 +15,8 @@ import { download, type Pinned } from "./platforms.ts";
 import { devtools } from "./devtools.ts";
 import { controlEnvironment } from "./profiler-control.ts";
 import { developmentEnvironment } from "./development.ts";
-import { admit, instanceId, localApi, managerClient, refused, spawnLogged } from "./minekube-api.ts";
-import { tokenFile, writeSecret } from "./operator.ts";
+import { admit, instanceId, localApi, loginServers, managerClient, refused, spawnLogged } from "./minekube-api.ts";
+import { writeSecret } from "./operator.ts";
 import { devServerMarker, minestomAcceptsTransfers, notePid } from "./processes.ts";
 import { irohRelayOf, relayBinary, relayCommandLine, slotRelay } from "./relay.ts";
 import { rcon, type RconTarget } from "./rcon.ts";
@@ -29,7 +29,13 @@ class ServerSetupFailed extends Schema.TaggedError<ServerSetupFailed, { readonly
 
 export class NotLocalApi extends Schema.TaggedError<NotLocalApi, { readonly brand: unique symbol }>()("NotLocalApi", { api: Schema.String }) {
   override get message() {
-    return `A dev server is the login server of the Minekube API on this machine only, whose tokens mk makes; ${this.api} is another. Leave out --login-server (and dev.loginServer), or use the local API`;
+    return `A dev server is the login server of the Minekube API on this machine only, whose admin mk is; ${this.api} is another. Leave out --login-server (and dev.loginServer), or use the local API`;
+  }
+}
+
+export class LoginServerNeedsNetwork extends Schema.TaggedError<LoginServerNeedsNetwork, { readonly brand: unique symbol }>()("LoginServerNeedsNetwork", {}) {
+  override get message() {
+    return "A login server is a server of a network: its network has the role login_server at the API. Join one with --join <network>, or leave out --login-server";
   }
 }
 
@@ -44,10 +50,10 @@ export const localPort = (api: string) => {
 /**
  * What a dev server in `directory` needs to run as a deployed one does. Joined to a network at the local API, it gets
  * that API and the slot's relay, started unless they run, and players join it at `<network>.localhost:<relay port>`.
- * As the login server of the local API (`loginServer`), as Minekube's hub is of Minekube's, it gets a token for the
- * role `login` in `login.token` there, renewed while the scope is open, and the environment a deployed hub reads it
- * from: `MINEKUBE_API` and `MINEKUBE_LOGIN_TOKEN`, both empty otherwise, so none comes through from mk's own
- * environment. Gives that environment, and where players join.
+ * As the login server of the local API (`loginServer`), as Minekube's hub is of Minekube's, its network gets the role
+ * `login_server` there (`api#login_server` for `servers:<network>`, which mk as the local API's admin gives), and the
+ * server asks the API with its instance token, as a deployed hub does. Gives the environment it runs with (none of
+ * its own), and where players join.
  */
 export const asDeployed = Effect.fn("asDeployed")(function* (directory: string, options: {
   readonly join: Option.Option<string>;
@@ -58,21 +64,19 @@ export const asDeployed = Effect.fn("asDeployed")(function* (directory: string, 
   const addresses = yield* devAddresses;
   const local = localPort(options.api);
   if (options.loginServer && Option.isNone(local)) return yield* NotLocalApi.make({ api: options.api });
+  if (options.loginServer && Option.isNone(options.join)) return yield* LoginServerNeedsNetwork.make({});
   if (Option.isSome(local) && (options.loginServer || Option.isSome(options.join))) {
     const minekubeHome = yield* home;
     yield* localApi(path.join(minekubeHome, "logs", `api-${local.value}.log`), local.value);
   }
   const relayed = Option.isSome(local) && Option.isSome(options.join);
   if (relayed && Option.isSome(options.join)) yield* slotRelay(options.api, Option.some(options.join.value));
-  const env = { MINEKUBE_API: "", MINEKUBE_LOGIN_TOKEN: "" };
-  if (options.loginServer && Option.isSome(local)) {
-    // The local API trusts login tokens for its own URL, http://localhost:<port>, however --api spelled it.
+  const env: Readonly<Record<string, string>> = {};
+  if (options.loginServer && Option.isSome(local) && Option.isSome(options.join)) {
+    // The local API's own URL, http://localhost:<port>, however --api spelled it.
     const api = `http://localhost:${local.value}`;
-    const file = path.join(directory, "login.token");
-    yield* tokenFile("login", file, api);
-    yield* Console.log(`The dev server is the login server of ${api}: a game on it gives players codes for mk login`);
-    env.MINEKUBE_API = api;
-    env.MINEKUBE_LOGIN_TOKEN = file;
+    yield* loginServers(api, options.join.value);
+    yield* Console.log(`The servers of ${options.join.value} are the login servers of ${api}: a game on them gives players codes for mk login`);
   }
   return {
     env,
@@ -515,8 +519,8 @@ export const serverCommand = Command.make("server", {
   relay: Flag.String("relay").pipe(Flag.optional, Flag.withMetavar("url"), Flag.withDescription("The relay's iroh URL for --join. Defaults to the first relay the Minekube API knows, else the local one.")),
   slot: slotFlag,
   loginServer: Flag.Boolean("login-server").pipe(Flag.withDefault(false), Flag.withDescription(
-    "Make the dev server the login server of the local Minekube API, as Minekube's hub is of Minekube's: mk keeps a short-lived token for the role login in the server's folder (login.token) " +
-      "and gives the server MINEKUBE_API and MINEKUBE_LOGIN_TOKEN (that file), so a game on it can give players one-time codes for mk login.",
+    "Make the dev server the login server of the local Minekube API, as Minekube's hub is of Minekube's: mk gives the network it joins (--join) the role login_server there, " +
+      "so a game on it can give players one-time codes for mk login, asking the API with its instance token. It needs --join, a network at the local API.",
   )),
   profile: Flag.Boolean("profile").pipe(Flag.withDefault(false), Flag.withDescription(
     "Record from the start: the runtime keeps a ring of the last 10 minutes (JFR) that mk profile snapshot saves. Without it, mk profile start begins a recording at any time.",

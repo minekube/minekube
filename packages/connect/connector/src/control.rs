@@ -32,7 +32,7 @@ pub enum Management {
     /// The API has not said yet: no session got as far as its bundles, or the network changed since.
     #[default]
     Unknown,
-    /// A joined instance (an invite, a claim, a trust rule), or one in no network.
+    /// A joined instance (an invite, a claim, an OIDC rule's join), or one in no network.
     NotManaged,
     Managed(Instance),
 }

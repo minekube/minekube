@@ -27,7 +27,7 @@ export default Alchemy.Stack("mein-spiel", { providers: Minekube.providers(), st
 | Ressource | Was | Stand |
 |---|---|---|
 | `Minekube.Network` | Ein Netzwerk, Besitzer ist das Konto des Stacks; ein anderer Name ersetzt. Löschen lässt es stehen, bis die API es löschen kann | gebaut |
-| `Minekube.Rule` | Wem das Netzwerk vertraut (heute die eine Aktion `join`); wird zu einer Rolle in `Minekube.Access`, siehe [network.md](network.md#zugriff-und-rollen-minekubepermissions) | gebaut |
+| `Minekube.Access`, `Minekube.Oidc` | Wer welche Rolle auf einem Netzwerk (oder der API) hat, und welche Tokens eines OIDC-Issuers eine Rolle halten (`Minekube.player`, `Minekube.serversOf`); ersetzt `Minekube.Rule`, siehe [network.md](network.md#zugriff-und-rollen-minekubepermissions) | gebaut |
 | `Minekube.Instance` | Ein Server des Netzwerks als `ensure`-Request; ein neuer `spec` ist eine neue Generation | gebaut (`Paper.spec`, `Minestom.spec`; Volumes gehören zur Spec; keine Arten, keine `kind`-Hilfen) |
 | `Minekube.Grant` | Was ein Host für ein Netzwerk höchstens betreibt | gebaut, nur für Admins, bis Hosts Konten gehören |
 | `Minekube.Paper.Bundle`, `Minestom.Bundle`, `Velocity.Bundle` | Ein Bundle, im eigenen Modul erklärt | gebaut |
@@ -43,7 +43,7 @@ Was wohin gehört:
 |---|---|
 | Projekt (`alchemy.run.ts`) | Netzwerke, Server, Bundles, Deployments, Routen, Zugriff, Hosts |
 | Server (`connector.json`) | Labels, Schlüssel, Beitritt |
-| Netzwerk (`mk network`, `mk trust`) | Besitzer, Admins, Vertrauensregeln, Einladungen |
+| Netzwerk (`mk network`, `mk access`, `mk oidc`) | Besitzer, Rollen (Admins, Deployer, Allocator, Join), OIDC-Regeln, Einladungen |
 
 Der Server sagt, was er ist (`channel=canary`); das Projekt sagt, welche Server es ansteuert.
 

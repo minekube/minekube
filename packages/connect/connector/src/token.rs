@@ -30,7 +30,7 @@ pub fn issuer(api: &Url, network: &str) -> String {
 
 /// Whether `audience` is the API the instance belongs to, or one of its networks: a token for it would let the
 /// bundle, not the connector, show the API what the instance is. Joining and every other call of the
-/// connector's own are signed by the connector itself, never with these tokens. `minekube` is the audience trust
+/// connector's own are signed by the connector itself, never with these tokens. `minekube` is the audience OIDC
 /// rules take unless told otherwise. Hosts compare without case and a final dot, and on this machine `localhost` and
 /// the loopback addresses are one host.
 pub fn names_api(api: &Url, audience: &str) -> bool {
@@ -57,7 +57,7 @@ fn host_of(url: &Url) -> Option<String> {
 
 /// The labels a token carries, as the registry shows the instance (`view` in `apps/platform/api/src/Instances.ts`) but
 /// for its region: its own (from its config, as it says them in `Hello`), over them those the registry `granted` it
-/// when it joined (a trust rule's, an invite's), and the platform and version it runs.
+/// when it joined (an OIDC rule's, an invite's), and the platform and version it runs.
 pub fn labels(own: &BTreeMap<String, String>, granted: &BTreeMap<String, String>, platform: &str, version: &str) -> BTreeMap<String, String> {
     let mut labels: BTreeMap<String, String> = own
         .iter()

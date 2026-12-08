@@ -49,7 +49,7 @@ export const token = (options: TokenOptions): Effect.Effect<string, NoNetwork | 
       Effect.filterOrFail((signed): signed is string => signed !== null, () => NoNetwork.make({})),
     );
 
-/** The server is no managed instance: it joined its network itself (an invite, a claim, a trust rule), or runs no connector. */
+/** The server is no managed instance: it joined its network itself (an invite, a claim, an OIDC rule's join), or runs no connector. */
 export class NotManaged extends Schema.TaggedError<NotManaged, { readonly brand: unique symbol }>()("NotManaged", {}) {
   override get message() {
     return "This server is no managed instance: it joined its network itself, or runs no connector";

@@ -44,7 +44,8 @@ export default Alchemy.Stack(
 | `Minekube.Route` | Where players land: a hostname of the network and where it leads, an instance or a [label selector](/networks/labels#selectors). The hostname `@` is the network's own address. The stack owns exactly its own route: it claims it, changes it only at its revision, and refuses a route someone else holds (`mk route --adopt` takes it over). |
 | `Minekube.Paper.Bundle`, `Minestom.Bundle`, `Velocity.Bundle` | A bundle, declared in its own module (below). |
 | `Minekube.Deployment` | Which bundles run on which servers: `bundles`, `network`, `on` and an optional `message` that describes the version. |
-| `Minekube.Rule` | Whom the network trusts: servers that show a token of an OpenID issuer for a subject join it. See [Let servers in](/networks/let-servers-in). |
+| `Minekube.Access` | Who has a role on the network (`owner`, `admin`, `deployer`, `allocator`, `join`), or on the API when it names no network: `Minekube.Access(id, { network, role, subjects })`, with accounts (`Minekube.player(name)`), OIDC rules and `Minekube.serversOf(network)` as subjects. Declares exactly the roles it names. |
+| `Minekube.Oidc` | Which tokens of an OpenID issuer count, for a subject exact or by prefix: `Minekube.Oidc(id, { network, issuer, subject })`; give it the `join` role to let servers in (see [Let servers in](/networks/let-servers-in)) or `deployer` for CI without a static token. |
 | `Minekube.Grant` | What a host runs for a network, at most. Only an admin of the API grants for now. |
 | `Minekube.ServerToken`, `Minekube.TrustServers`, `Minekube.LoginServer` | Bindings, below. |
 

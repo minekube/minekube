@@ -397,7 +397,7 @@ export const workerdConfig = Effect.fn("workerdConfig")(function* (bundle: ApiBu
         }
         : { name, worker }),
     ...Array.map(bundle.disks, ({ name, path: relative }) => ({ name, disk: { path: path.join(options.state, relative), writable: true } })),
-    // The internet, for a trust rule's issuer, and this machine, for one at another local API; not the LAN.
+    // The internet, for an OIDC rule's issuer, and this machine, for one at another local API; not the LAN.
     { name: "internet", network: { allow: ["public", "local"], tlsOptions: { trustBrowserCas: true } } },
   ];
   const addresses = options.ipv6 ? [`127.0.0.1:${options.port}`, `[::1]:${options.port}`] : [`127.0.0.1:${options.port}`];

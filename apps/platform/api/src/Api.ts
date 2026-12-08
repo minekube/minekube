@@ -1,5 +1,6 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import type * as Workers from "@cloudflare/workers-types";
+import * as Roles from "@minekube/network/Access";
 import * as LabelSelector from "@minekube/network/LabelSelector";
 import * as Wire from "@minekube/network/Instances";
 import { apex, maxRoutes, type PutRoute } from "@minekube/network/Routes";
@@ -23,7 +24,6 @@ import {
   type Revision,
   type Route,
   type Session,
-  type TrustRule,
 } from "@minekube/network/Registry";
 import {
   Account,
@@ -37,6 +37,7 @@ import {
   LoginServer,
   LoginToken,
   Manager,
+  type Managing,
   Member,
   MemberOrOwner,
   NetworkMember,
@@ -49,12 +50,14 @@ import {
   TooManyRequests,
   Unauthorized,
 } from "@minekube/network/MinekubeApi";
+import { Outbox as PermissionsOutbox, Sqlite, type Tuple as PermissionsTuple } from "@minekube/permissions";
 import { renamedFrom } from "alchemy/Rename";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { Array, Clock, Config, Context, Deferred, Effect, Equal, ErrorReporter, Hash, Layer, Option, Path, Predicate, Record, Redacted, Schema, String } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import { Etag, HttpPlatform, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { HttpApiBuilder, HttpApiMiddleware } from "effect/http-api";
+import * as Access from "./Access.ts";
 import * as Accounts from "./Accounts.ts";
 import * as HostIndex from "./HostIndex.ts";
 import * as Identity from "./Identity.ts";
@@ -448,8 +451,8 @@ const notMember = 409;
 /** The status a `Network` answers a control channel of a key whose admission is yet to admit it with (`pending`). */
 const admitting = 425;
 
-/** A trust rule's key in its network: the issuer and the subject it covers. */
-const ruleKey = (issuer: string, subject: string) => `${issuer} ${subject}`;
+/** An OIDC rule's record in its network: `oidc:<id>`. */
+const ruleKeyPrefix = "oidc:";
 
 /** How a member that never connected looks: no labels of its own, nothing reported, offline. */
 const unreported = (id: string): Instances.Stored => ({
@@ -617,7 +620,7 @@ const retiredRecord = (name: string, retired: Managed.Retired | undefined) =>
   retired === undefined || !retired.volumeless ? {} : { [`retired:${name}:${retired.id}`]: retired };
 
 /**
- * One network: its members, the trust rules that let keys in, what its instances last reported, and their control
+ * One network: its members, the roles and OIDC rules that let keys in, what its instances last reported, and their control
  * channels; its managed instances (`managed:<name>`, `Managed.ts`), their volumes (`volume:<name>`), the hosts it
  * granted (`host:<id>`) and their sockets, which get the managed instances' desired state. Hibernates between reports.
  * An instance is online while its channel is open and spoke within 30 s.
@@ -639,8 +642,27 @@ export class Network extends Cloudflare.DurableObject<Network>()(
     const state = yield* Cloudflare.DurableObjectState;
 
     // Alchemy's two phases: the class sets up once, then returns the Effect each instance runs.
+    // Suspended: the class sets up at plan, where `state` has no id; each object reads it as it starts.
     // oxlint-disable-next-line effecttsgo/return-effect-in-gen -- the Durable Object API takes an Effect of an Effect.
-    return Migrate.network(stored(state.storage)).pipe(Effect.andThen(Effect.sync(() => {
+    return Effect.suspend(() => Access.open({ database: state.raw.storage, id: state.id.toString(), owns: (object) => object.type === "network", outbox: true })).pipe(
+      Effect.orDie,
+      // The roles move into the engine as this object starts (`Migrate.network`): in one transaction, under the network's name.
+      Effect.tap((permissions) =>
+        Migrate.network({
+          store: stored(state.storage),
+          roles: {
+            give: (adds) =>
+              Effect.gen(function* () {
+                const name = state.id.name ?? (yield* state.storage.get<string>("name"));
+                if (name === undefined) return yield* Effect.die("A network's name is unknown, so its roles cannot move into the engine yet");
+                yield* state.storage.transaction(() => Access.write(permissions, Access.networkScope(name), { adds, removes: [] })).pipe(Effect.orDie);
+              }),
+          },
+        })),
+      // Whether the outbox holds changes the account object's index has yet to take (`pending`): the owners' roles.
+      Effect.flatMap((permissions) =>
+        permissions.shard.outbox.pending(1).pipe(Effect.orDie, Effect.map((waiting) => ({ permissions, backlog: { value: waiting.length > 0 } })))),
+      Effect.map(({ permissions, backlog }) => {
       const storage = state.storage;
 
       /** Completes on the next change of a managed instance, for the long-polls waiting for one. */
@@ -662,17 +684,22 @@ export class Network extends Cloudflare.DurableObject<Network>()(
        * Stores `records` and deletes `removed`, stamped with `version`, in one transaction, and wakes the long-polls.
        * `Stale` when the network is no longer where the change read it (`version` is not its next): a change in
        * between may have changed what this one read, so the change is computed again (`atomically`). So two changes
-       * never share a version, and none writes over another from what it read before.
+       * never share a version, and none writes over another from what it read before. `inside` runs in the same
+       * transaction, after the checks: a change of roles (`Access.write`) is all of the change or none.
        */
-      const commit = (version: number, records: { readonly [key: string]: unknown }, removed: ReadonlyArray<string> = []) =>
+      const commit = (version: number, records: { readonly [key: string]: unknown }, removed: ReadonlyArray<string> = [], inside?: Effect.Effect<unknown>) =>
         storage.transaction((txn) =>
           Effect.gen(function* () {
             if (((yield* txn.get<number>("rv")) ?? 0) !== version - 1) return yield* Stale.make({});
             if (removed.length > 0) yield* txn.delete([...removed]);
             yield* txn.put({ ...records, rv: version });
+            // The roles it writes join this transaction (`Access.open`): all of the change, or none.
+            if (inside !== undefined) yield* inside;
           })
         ).pipe(
           Effect.catchTag("DurableObjectStorageError", (error) => Effect.die(error)),
+          // A rolled back change leaves the shard's cache as it was before it wrote: drop it.
+          Effect.tapCause(() => permissions.shard.invalidate),
           Effect.andThen(changed),
         );
 
@@ -741,13 +768,43 @@ export class Network extends Cloudflare.DurableObject<Network>()(
       const bundlesFor = (current: Effect.Success<typeof assigned>, instance: Instance, platform: string) =>
         Revisions.desired(current.assignments, current.revisions, instance.labels, platform);
 
-      /** Whether anything of the network is stored or marked (`Membership.taken`), besides its owner. */
-      const takenWithoutOwner = Effect.gen(function* () {
-        for (const prefix of Membership.taken) {
-          if ((yield* storage.list({ prefix, limit: 1 })).size > 0) return true;
-        }
-        return false;
+      /** The network's name: the object's (`getByName`), else what the first change of its roles stored. */
+      const named = Effect.gen(function* () {
+        const own = state.id.name ?? (yield* storage.get<string>("name"));
+        // No name yet: no role was ever written, so no tuple names a role of it.
+        return own ?? "";
       });
+
+      /** What the engine holds of the network's object: its role tuples, which its object's cache serves while warm. */
+      const tuples = (network: string) => Access.read(permissions, Access.networkScope(network)).pipe(Effect.orDie);
+
+      /** Whether the network gives `subject` (`oidc:<id>`, `servers:<network>`) the role `join` now. */
+      const holdsJoin = Effect.fn(function* (subject: string) {
+        const name = yield* named;
+        const held = yield* tuples(name);
+        return Array.some(Access.grantsOf(Access.networkScope(name), held), (grant) => grant.role === "join" && grant.subject === subject);
+      });
+
+      /** Whether anything of the network is stored or marked (`Membership.taken`), or a role is given on it. */
+      const taken = (network: string) =>
+        Effect.gen(function* () {
+          for (const prefix of Membership.taken) {
+            if ((yield* storage.list({ prefix, limit: 1 })).size > 0) return true;
+          }
+          return (yield* tuples(network)).length > 0;
+        });
+
+      /** The members that a `join` for one of `subjects` let in (`Membership.rule`), with their admissions. */
+      const admittedBy = Effect.fn(function* (subjects: ReadonlyArray<string>) {
+        if (subjects.length === 0) return [];
+        const members = yield* storage.list<Membership.Membership>({ prefix: "membership:" });
+        return Array.flatMap([...members], ([key, member]) =>
+          member.rule !== undefined && subjects.includes(member.rule) ? [{ id: String.slice(key, "membership:".length), epoch: member.epoch }] : []);
+      });
+
+      /** Lets go the keys whose `join` is taken back: out of the network, their channels closed. The Worker has the directory follow. */
+      const letGo = (evicted: ReadonlyArray<Unbound>) =>
+        Effect.forEach(evicted, ({ id, epoch }) => remove(id, epoch, "The role that let it in was taken back"), { concurrency: 1, discard: true });
 
       const hostRecords = Effect.map(storage.list<Managed.HostRecord>({ prefix: "host:" }), (records) =>
         Array.map([...records], ([key, record]) => [String.slice(key, "host:".length), record] as const));
@@ -1609,8 +1666,10 @@ export class Network extends Cloudflare.DurableObject<Network>()(
                 return { _tag: "Conflict" as const, reason: `${ref} is the key of the managed instance ${target.name}: delete or replace it by its name` };
               case "Joined": {
                 yield* remove(ref, target.membership.epoch, "Removed from the network");
-                const rule = target.membership.rule === undefined ? undefined : yield* storage.get<TrustRule>(`trust:${target.membership.rule}`);
-                return { _tag: "Removed" as const, retired: { id: ref, epoch: target.membership.epoch }, ...(rule === undefined ? {} : { rule }) };
+                // Whether the `join` that let it in is still there, and so lets it in again.
+                const via = target.membership.rule;
+                const join = via !== undefined && (yield* holdsJoin(via));
+                return { _tag: "Removed" as const, retired: { id: ref, epoch: target.membership.epoch }, ...(join && via !== undefined ? { join: via } : {}) };
               }
             }
             const removed = Managed.remove(target.slot, ifGeneration, time);
@@ -1794,7 +1853,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         /**
          * Admits the key `id` by the admission `epoch`, in place of an older one: a member from now on, its channel
          * welcomed and told its bundles. `Stale`, with the latest admission the network knows, for one it let go
-         * already or older than the member's. With a trust rule, only while the rule is there (`NoRule`), so a rule
+         * already or older than the member's. With an OIDC rule, only while the rule is there (`NoRule`), so a rule
          * removed while a key joined by it lets nobody in. With an invite, not the one of a membership it let go
          * (`Spent`), so a server taken out stays out however its join's steps interleaved with the removal. As a
          * managed instance (`grant.instance`), only for its current generation and as its one key (`Fenced`,
@@ -1804,8 +1863,9 @@ export class Network extends Cloudflare.DurableObject<Network>()(
           atomically(Effect.gen(function* () {
             const time = yield* at;
             const current = yield* seat(id);
-            const rule = grant.rule === undefined ? undefined : ruleKey(grant.rule.issuer, grant.rule.subject);
-            const ruleGone = rule !== undefined && (yield* storage.get<TrustRule>(`trust:${rule}`)) === undefined;
+            const rule = grant.rule;
+            // The `join` that let it in must still be there: a rule taken back while a key joined by it lets nobody in.
+            const ruleGone = rule !== undefined && !(yield* holdsJoin(rule));
             const slot = grant.instance === undefined ? undefined : yield* storage.get<Managed.Stored>(`managed:${grant.instance.name}`);
             const instance = grant.instance === undefined ? undefined : Managed.place(slot, grant.instance, id, current.member?.instance?.name, time.now);
             const admission = Membership.admission(current, { epoch, invite: grant.invite, ruleGone, instance });
@@ -1853,47 +1913,145 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         /** Whether `id` is a member by the admission `epoch`, the directory's, or one before it that it replaces. */
         member: (id: string, epoch: number) => Effect.map(seat(id), (current) => Membership.standing(current, epoch) === "member"),
 
-        /** The rules by which tokens of other issuers let a key in ([`Identity.trusted`]). */
-        rules: () => Effect.map(storage.list<TrustRule>({ prefix: "trust:" }), (rules) => [...rules.values()]),
+        /**
+         * Whether `who` has one of `roles` on the network (`Access.can`, one engine check, no row read while the
+         * network's tuples are cached), or why not: `free` when nothing of the network is stored or marked, so the
+         * network does not exist yet. `settle` says the outbox holds changes the account object's index has yet to
+         * take (`pending`, `acked`). New: the Worker calls it one deploy later (`apps/platform/api/AGENTS.md`).
+         */
+        authorize: (network: string, roles: ReadonlyArray<Roles.Role>, who: Access.Who) =>
+          Effect.gen(function* () {
+            const allowed = yield* Access.can(permissions, { scope: Access.networkScope(network), roles, who }).pipe(Effect.orDie);
+            if (allowed) return { allowed: true as const, settle: backlog.value };
+            const free = !(yield* taken(network));
+            const held = free ? [] : yield* tuples(network);
+            const owned = Array.some(Access.grantsOf(Access.networkScope(network), held), (grant) => grant.role === "owner");
+            return { allowed: false as const, free, owned, settle: backlog.value };
+          }),
 
-        /** Adds a rule, replacing the one for the same issuer and subject. */
-        trust: (rule: TrustRule) => storage.put(`trust:${ruleKey(rule.issuer, rule.subject)}`, rule),
+        /** The network's roles: every tuple of its object, sorted. New: the Worker calls it one deploy later. */
+        access: (network: string) =>
+          Effect.gen(function* () {
+            const held = yield* tuples(network);
+            return { grants: Access.grantsOf(Access.networkScope(network), held), settle: backlog.value };
+          }),
 
         /**
-         * Removes the rule for `issuer` and `subject` and, with it, the keys it let in. Whether there was a rule, and
-         * the keys with their admissions, which the Worker no longer points here. Asked again, it removes what is left.
+         * Gives and takes back roles in one transaction with the network's version (`commit`), so an admission that
+         * read the network before sees the change and asks again. The change is planned against what the object holds
+         * (`Access.plan`): `BadRequest` for a role or subject it does not take or an OIDC rule that is not there,
+         * `Conflict` for a change that leaves it without an owner or past `Roles.maxGrants`. The keys a `join` that is
+         * taken back let in go with it (`evicted`, which the Worker has the directory let go). New: the Worker calls it
+         * one deploy later.
          */
-        untrust: (issuer: string, subject: string) =>
+        change: (network: string, asked: Access.Change) =>
+          atomically(Effect.gen(function* () {
+            const time = yield* at;
+            const scope = Access.networkScope(network);
+            const held = yield* tuples(network);
+            const existing = Access.grantsOf(scope, held);
+            const planned = Access.plan(scope, existing, asked);
+            if (planned._tag !== "Plan") return planned;
+            const known = new Set(Array.map([...(yield* storage.list({ prefix: ruleKeyPrefix })).keys()], (key) => String.slice(key, ruleKeyPrefix.length)));
+            const missing = Array.findFirst(planned.adds, (grant) => String.startsWith(grant.subject, "oidc:") && !known.has(String.slice(grant.subject, "oidc:".length)));
+            if (Option.isSome(missing)) {
+              return { _tag: "BadRequest" as const, reason: `${network} has no OIDC rule ${String.slice(missing.value.subject, "oidc:".length)}: make it first (mk oidc set)` };
+            }
+            if (planned.adds.length === 0 && planned.removes.length === 0) return { _tag: "Changed" as const, added: [], removed: [], evicted: [] };
+            const gone = Array.map(Array.filter(planned.removes, (grant) => grant.role === "join"), (grant) => grant.subject);
+            const evicted = yield* admittedBy(gone);
+            yield* commit(time.version, { name: network }, [], Access.write(permissions, scope, { adds: planned.adds, removes: planned.removes }).pipe(Effect.orDie));
+            backlog.value = true;
+            yield* letGo(evicted);
+            return { _tag: "Changed" as const, added: planned.adds, removed: planned.removes, evicted };
+          })),
+
+        /** The network's OIDC rules, with their ids. New: the Worker calls it one deploy later. */
+        oidcRules: () =>
+          Effect.map(storage.list<Roles.OidcRule>({ prefix: ruleKeyPrefix }), (stored) =>
+            Array.map([...stored], ([key, rule]) => ({ id: String.slice(key, ruleKeyPrefix.length), rule }))),
+
+        /** One OIDC rule. */
+        rule: (id: string) => storage.get<Roles.OidcRule>(`${ruleKeyPrefix}${id}`),
+
+        /**
+         * Makes or replaces an OIDC rule, in a change of the network's version: an admission by the rule that read it
+         * before commits no more. A rule that takes other tokens than it did (issuer, audience, subject or keys) lets
+         * go the keys it let in, as a rule taken back does; `Full` at `Roles.maxOidcRules`. New: the Worker calls it
+         * one deploy later.
+         */
+        setRule: (network: string, id: string, rule: Roles.OidcRule) =>
+          atomically(Effect.gen(function* () {
+            const time = yield* at;
+            const before = yield* storage.get<Roles.OidcRule>(`${ruleKeyPrefix}${id}`);
+            if (before === undefined && (yield* storage.list({ prefix: ruleKeyPrefix, limit: Roles.maxOidcRules })).size >= Roles.maxOidcRules) {
+              return { _tag: "Full" as const, max: Roles.maxOidcRules };
+            }
+            const evicted = before === undefined || Identity.sameTokens(before, rule) ? [] : yield* admittedBy([`oidc:${id}`]);
+            yield* commit(time.version, { [`${ruleKeyPrefix}${id}`]: rule, name: network });
+            yield* letGo(evicted);
+            return { _tag: "Set" as const, evicted };
+          })),
+
+        /**
+         * Takes an OIDC rule back with every role that names it and the keys it let in, in one step of the network.
+         * Whether there was a rule or anything of it; asked again, it removes what is left. New: the Worker calls it
+         * one deploy later.
+         */
+        removeRule: (network: string, id: string) =>
           Effect.gen(function* () {
-            const key = ruleKey(issuer, subject);
+            const subject = `oidc:${id}`;
+            const scope = Access.networkScope(network);
             // A change of the network's version: an admission by the rule that read it there commits no more.
             const removed = yield* atomically(Effect.gen(function* () {
               const time = yield* at;
-              if ((yield* storage.get<TrustRule>(`trust:${key}`)) === undefined) return false;
-              yield* commit(time.version, {}, [`trust:${key}`]);
+              const all = yield* tuples(network);
+              const held = Array.filter(Access.grantsOf(scope, all), (grant) => grant.subject === subject);
+              const had = (yield* storage.get(`${ruleKeyPrefix}${id}`)) !== undefined;
+              if (!had && held.length === 0) return false;
+              yield* commit(time.version, {}, [`${ruleKeyPrefix}${id}`], Access.write(permissions, scope, { adds: [], removes: held }).pipe(Effect.orDie));
+              backlog.value = backlog.value || held.length > 0;
               return true;
             }));
-            const members = yield* storage.list<Membership.Membership>({ prefix: "membership:" });
-            const evicted = Array.flatMap([...members], ([stored, member]) =>
-              member.rule === key ? [{ id: String.slice(stored, "membership:".length), epoch: member.epoch }] : []);
-            for (const { id, epoch } of evicted) yield* remove(id, epoch, "The trust rule that let it in is gone");
+            const evicted = yield* admittedBy([subject]);
+            yield* letGo(evicted);
             return { removed, evicted };
           }),
 
-        /** The account that owns the network, if one does; networks from before accounts have none. */
-        owner: () => storage.get<Player>("owner"),
+        /**
+         * Whether any of `candidates`, the subjects a token showed (`oidc:<id>` of rules it matches, `servers:<network>`
+         * of the member that signed it), has a `join` here, and the first that has. The engine's check, with what the
+         * token proves for this one call. New: the Worker calls it one deploy later.
+         */
+        joinedBy: (network: string, candidates: ReadonlyArray<{ readonly subject: string; readonly who: Access.Who }>) =>
+          Effect.gen(function* () {
+            for (const candidate of candidates) {
+              if (yield* Access.can(permissions, { scope: Access.networkScope(network), roles: ["join"], who: candidate.who })) return candidate.subject;
+            }
+            return undefined;
+          }).pipe(Effect.orDie),
 
         /**
-         * Who has the network: the account that owns it (`Owned`); none, though it is taken (`Reserved`: from before
-         * accounts, or marked by an admin, `use`); or nobody (`Free`), which `create` gives the first account that asks.
-         * Only for the words of a refusal. New: the Worker calls it one deploy later (`apps/platform/api/AGENTS.md`).
+         * The role changes the account object's index has yet to take (the owners), at most 100, numbered, with the
+         * source they are delivered under, and the number to acknowledge once delivered (`acked`). New: the Worker
+         * calls it one deploy later.
          */
-        claim: () =>
+        pending: () =>
           Effect.gen(function* () {
-            const owner = yield* storage.get<Player>("owner");
-            if (owner !== undefined) return { _tag: "Owned" as const, owner };
-            return (yield* takenWithoutOwner) ? { _tag: "Reserved" as const } : { _tag: "Free" as const };
+            const entries = yield* permissions.shard.outbox.pending(PermissionsOutbox.defaultBatch).pipe(Effect.orDie);
+            const last = Array.last(entries);
+            return { source: permissions.shard.outbox.source, entries: Access.indexed(entries), ...(Option.isSome(last) ? { last: last.value.seq } : {}) };
           }),
+
+        /** Forgets the outbox up to `seq`, which the index took. New: the Worker calls it one deploy later. */
+        acked: (seq: number) =>
+          Effect.gen(function* () {
+            yield* permissions.shard.outbox.ack(seq);
+            backlog.value = (yield* permissions.shard.outbox.pending(1)).length > 0;
+          }).pipe(Effect.orDie),
+
+        /** The account that made the network, if one did: whose free hosting counts for it (`MINEKUBE_DEFAULT_HOST`). */
+        founder: () => storage.get<Player>("founder"),
 
         /**
          * Marks a network an admin invites servers into, so no account takes it (`create`) while nothing else of it is
@@ -1902,17 +2060,20 @@ export class Network extends Cloudflare.DurableObject<Network>()(
         use: () => storage.put("used", true),
 
         /**
-         * Makes `player` the owner of a network nobody has: no owner, and nothing of it stored or marked (`use`). Taken otherwise,
-         * also by the same player, so a typo never silently picks up an old network.
+         * Makes `player` the owner of a network nobody has: no role, nothing else of it stored or marked (`use`). Taken
+         * otherwise, also by the same player, so a typo never silently picks up an old network. The owner's role is
+         * written in the transaction that makes it the founder; the Worker then settles the index (`pending`).
          */
-        create: (player: Player) =>
-          Effect.gen(function* () {
-            const owner = yield* storage.get<Player>("owner");
-            if (owner !== undefined) return false;
-            if (yield* takenWithoutOwner) return false;
-            yield* storage.put("owner", player);
+        establish: (network: string, player: Player) =>
+          atomically(Effect.gen(function* () {
+            const time = yield* at;
+            if ((yield* storage.get<Player>("founder")) !== undefined) return false;
+            if (yield* taken(network)) return false;
+            const owner = { role: "owner", subject: `account:${player.id}` } as const;
+            yield* commit(time.version, { founder: player, name: network }, [], Access.write(permissions, Access.networkScope(network), { adds: [owner], removes: [] }).pipe(Effect.orDie));
+            backlog.value = true;
             return true;
-          }),
+          })),
 
         /**
          * Assigns `revision` to `selector` (normalized), in place of the selector's previous one, which the assignment
@@ -2060,7 +2221,7 @@ export class Network extends Cloudflare.DurableObject<Network>()(
           yield* socket.close(code === 1005 ? 1000 : code, reason);
         }),
       };
-    })));
+    }));
   }),
 ) {}
 
@@ -2261,7 +2422,26 @@ export class AccountStore extends Cloudflare.DurableObject<AccountStore>()(
     const state = yield* Cloudflare.DurableObjectState;
 
     // oxlint-disable-next-line effecttsgo/return-effect-in-gen -- the Durable Object API takes an Effect of an Effect.
-    return Effect.sync(() => {
+    return Effect.gen(function* () {
+      const database = state.raw.storage;
+      const index = yield* Sqlite.reverseIndex(database).pipe(Effect.orDie);
+      // The API's own roles (`api:self`): written in a transaction of this object, with no index to feed.
+      const permissions = yield* Access.open({ database, id: state.id.toString(), owns: (object) => object.type === "api", outbox: false, index }).pipe(Effect.orDie);
+      // The networks an account owned move into the index, as their own outboxes would deliver them (`Migrate.accounts`).
+      yield* Migrate.accounts({
+        store: stored(state.storage),
+        index: {
+          move: (owning) =>
+            Effect.asVoid(index.deliver(
+              "migration:owns",
+              Array.map(owning, ({ account, network }, at): PermissionsTuple.OutboxEntry => ({
+                seq: at + 1,
+                op: "add",
+                tuple: { object: { type: "network", id: network }, relation: "owner", subject: { type: "account", id: account } },
+              })),
+            ).pipe(Effect.orDie)),
+        },
+      });
       const storage = state.storage;
 
       /** Wakes the object by `at`, unless it wakes sooner already. */
@@ -2288,6 +2468,13 @@ export class AccountStore extends Cloudflare.DurableObject<AccountStore>()(
         for (const used of session.rotated) yield* storage.delete(`rotated:${used}`);
       });
 
+      /** The names of the networks `player` owns, at most `limit`, from the reverse index of the owners' roles. */
+      const ownedBy = (player: string, limit: number) =>
+        Effect.map(
+          index.lookup({ subject: { type: "account", id: player }, objectType: "network", relation: "owner", limit }).pipe(Effect.orDie),
+          Array.map((entry) => entry.object.id),
+        );
+
       return {
         /** A one-time code for a player a login server vouches for; their name is updated with it. */
         login: (player: Player) =>
@@ -2299,6 +2486,8 @@ export class AccountStore extends Cloudflare.DurableObject<AccountStore>()(
             yield* storage.put(`code:${digest}`, { account: player, expiresAt });
             const known = yield* storage.get<{ readonly createdAt: number }>(`account:${player.id}`);
             yield* storage.put(`account:${player.id}`, { ...player, createdAt: known?.createdAt ?? now });
+            // The name the account is found by (`byName`); a name it had before stays, and answers only while it is still its name.
+            yield* storage.put(`name:${String.toLowerCase(player.name)}`, player.id);
             yield* wakeBy(expiresAt);
             return { code, expiresAt };
           }).pipe(withWebCrypto),
@@ -2360,12 +2549,8 @@ export class AccountStore extends Cloudflare.DurableObject<AccountStore>()(
 
         logout: (id: string) => revoke(id),
 
-        /** Notes that `player` owns `network`, for `mk network list`. */
-        own: (player: string, network: string) => storage.put(`owns:${player}:${network}`, true),
-
-        /** The networks `player` owns. */
-        owned: (player: string) =>
-          Effect.map(storage.list({ prefix: `owns:${player}:` }), (owned) => Array.map([...owned.keys()], (key) => String.slice(key, `owns:${player}:`.length))),
+        /** The networks `player` owns, by name: the reverse index of the networks' owner roles. */
+        owned: (player: string) => ownedBy(player, Roles.maxGrants),
 
         /**
          * What a login server may show `player`: whether they linked their account (redeemed a login code, or own a
@@ -2374,15 +2559,89 @@ export class AccountStore extends Cloudflare.DurableObject<AccountStore>()(
          */
         linkedTo: (player: string, limit: number) =>
           Effect.gen(function* () {
-            // Listed in the order of their keys, so by name; one more says whether there are more.
-            const owned = [...(yield* storage.list({ prefix: `owns:${player}:`, limit: limit + 1 })).keys()];
+            // Listed in the order of their names; one more says whether there are more.
+            const owned = yield* ownedBy(player, limit + 1);
             const linked = owned.length > 0 || (yield* storage.get<number>(`linked:${player}`)) !== undefined;
-            return {
-              linked,
-              networks: Array.map(Array.take(owned, limit), (key) => String.slice(key, `owns:${player}:`.length)),
-              truncated: owned.length > limit,
-            };
+            return { linked, networks: Array.take(owned, limit), truncated: owned.length > limit };
           }),
+
+        /** Whether an account of this id logged in once (`login`): a role goes to known accounts only. New: the Worker calls it one deploy later. */
+        known: (id: string) => Effect.map(storage.get(`account:${id}`), (found) => found !== undefined),
+
+        /** The account of a Minecraft name, as it was last used by an account that logged in (`login`). New: the Worker calls it one deploy later. */
+        byName: (name: string) =>
+          Effect.gen(function* () {
+            const id = yield* storage.get<string>(`name:${String.toLowerCase(name)}`);
+            const account = id === undefined ? undefined : yield* storage.get<Player>(`account:${id}`);
+            // A name an account gave up (`login` stores the new one) answers no more.
+            return account !== undefined && String.toLowerCase(account.name) === String.toLowerCase(name) ? { id: account.id, name: account.name } : undefined;
+          }),
+
+        /** Delivers changes of the networks' owners to the index (`Outbox`): idempotent, the index skips what it has. New: the Worker calls it one deploy later. */
+        deliver: (source: string, entries: ReadonlyArray<PermissionsTuple.OutboxEntry>) => index.deliver(source, entries).pipe(Effect.orDie),
+
+        /** The API's roles (`api:self`), sorted. New: the Worker calls it one deploy later. */
+        apiAccess: () => Effect.map(Access.read(permissions, Access.apiScope).pipe(Effect.orDie), (held) => Access.grantsOf(Access.apiScope, held)),
+
+        /** Whether `who` has one of `roles` on the API: the engine's check. New: the Worker calls it one deploy later. */
+        apiAuthorize: (roles: ReadonlyArray<Roles.Role>, who: Access.Who) => Access.can(permissions, { scope: Access.apiScope, roles, who }).pipe(Effect.orDie),
+
+        /**
+         * Gives and takes back the API's roles in one transaction, planned as a network's are (`Access.plan`): `BadRequest`
+         * for a role or subject the API does not take or an OIDC rule that is not there. New: the Worker calls it one
+         * deploy later.
+         */
+        apiChange: (asked: Access.Change) =>
+          storage.transaction(() =>
+            Effect.gen(function* () {
+              const held = yield* Access.read(permissions, Access.apiScope);
+              const planned = Access.plan(Access.apiScope, Access.grantsOf(Access.apiScope, held), asked);
+              if (planned._tag !== "Plan") return planned;
+              const known = new Set(Array.map([...(yield* storage.list({ prefix: "oidc:" })).keys()], (key) => String.slice(key, "oidc:".length)));
+              const missing = Array.findFirst(planned.adds, (grant) => String.startsWith(grant.subject, "oidc:") && !known.has(String.slice(grant.subject, "oidc:".length)));
+              if (Option.isSome(missing)) return { _tag: "BadRequest" as const, reason: `The API has no OIDC rule ${String.slice(missing.value.subject, "oidc:".length)}: make it first (mk oidc set)` };
+              yield* Access.write(permissions, Access.apiScope, { adds: planned.adds, removes: planned.removes });
+              return { _tag: "Changed" as const, added: planned.adds, removed: planned.removes };
+            }).pipe(Effect.orDie)
+          ).pipe(
+            Effect.orDie,
+            Effect.tapCause(() => permissions.shard.invalidate),
+          ),
+
+        /** The API's OIDC rules. New: the Worker calls it one deploy later. */
+        apiRules: () =>
+          Effect.map(storage.list<Roles.OidcRule>({ prefix: "oidc:" }), (stored) => Array.map([...stored], ([key, rule]) => ({ id: String.slice(key, "oidc:".length), rule }))),
+
+        apiRule: (id: string) => storage.get<Roles.OidcRule>(`oidc:${id}`),
+
+        /** Makes or replaces an API OIDC rule; `Full` at `Roles.maxOidcRules`. New: the Worker calls it one deploy later. */
+        apiSetRule: (id: string, rule: Roles.OidcRule) =>
+          Effect.gen(function* () {
+            const before = yield* storage.get(`oidc:${id}`);
+            if (before === undefined && (yield* storage.list({ prefix: "oidc:", limit: Roles.maxOidcRules })).size >= Roles.maxOidcRules) {
+              return { _tag: "Full" as const, max: Roles.maxOidcRules };
+            }
+            yield* storage.put(`oidc:${id}`, rule);
+            return { _tag: "Set" as const };
+          }),
+
+        /** Takes an API OIDC rule back with every role that names it, in one transaction. Whether there was anything of it. New: the Worker calls it one deploy later. */
+        apiRemoveRule: (id: string) =>
+          storage.transaction(() =>
+            Effect.gen(function* () {
+              const subject = `oidc:${id}`;
+              const all = yield* Access.read(permissions, Access.apiScope);
+              const held = Array.filter(Access.grantsOf(Access.apiScope, all), (grant) => grant.subject === subject);
+              const had = (yield* storage.get(`oidc:${id}`)) !== undefined;
+              if (!had && held.length === 0) return false;
+              yield* storage.delete(`oidc:${id}`);
+              yield* Access.write(permissions, Access.apiScope, { adds: [], removes: held });
+              return true;
+            }).pipe(Effect.orDie)
+          ).pipe(
+            Effect.orDie,
+            Effect.tapCause(() => permissions.shard.invalidate),
+          ),
 
         /**
          * Takes one of the `limit` networks of `player` that the API grants its default host on its own, for `network`:
@@ -2690,7 +2949,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const notEntered = (network: string, result: { readonly _tag: "NoRule" | "Spent" | "Stale" | "Fenced" }) =>
       Forbidden.make({
         reason: result._tag === "NoRule"
-          ? `Not let into ${network}: the trust rule was just removed`
+          ? `Not let into ${network}: the rule that let it in was just removed`
           : result._tag === "Spent"
           ? `Not let into ${network}: the invite is unknown, used or ran out`
           : result._tag === "Fenced"
@@ -2723,15 +2982,24 @@ export default class Api extends Cloudflare.Worker<Api>()(
     /** The instance that signed the request, as a member of the network it is in, or why it is none. */
     const member = Effect.flatMap(signer, memberOf);
 
-    /** Who manages networks by a bearer token: an account by its access token (`mka_`), else an admin. */
-    const manager = (credential: string): Effect.Effect<{ readonly _tag: "Admin" } | { readonly _tag: "Owner"; readonly player: Player }, Unauthorized> =>
+    const adminOperators = Array.filter(operators, (operator) => operator.role === "admin");
+
+    /**
+     * Who manages by a bearer token: an account by its access token (`mka_`), an operator the deployment names with
+     * the role `admin` (who may do anything, as the first API admin until others are tuples), or else a token of some
+     * other issuer, which the OIDC rules of the network or of the API decide (`proved`).
+     */
+    const manager = (credential: string): Effect.Effect<Managing, Unauthorized> =>
       String.startsWith(credential, "mka_")
         ? Effect.gen(function* () {
           const account = yield* inRuntime(accounts().authenticate(credential));
           if (account === undefined) return yield* Unauthorized.make({ reason: "Not signed in, or the access token ran out. Run mk login" });
-          return { _tag: "Owner" as const, player: account.player };
+          return { _tag: "Account" as const, player: account.player };
         })
-        : operator("admin", "Admins only")(Effect.succeed({ _tag: "Admin" as const }), { credential: Redacted.make(credential) });
+        : Identity.trusted(credential, adminOperators).pipe(
+          Effect.as({ _tag: "Operator" } as const),
+          Effect.orElseSucceed(() => ({ _tag: "Token" as const, credential: Redacted.make(credential) })),
+        );
 
     /**
      * Counts a request of `caller` against its limit (`InstanceRequests`, per caller and stage), refused with 429 past
@@ -2766,7 +3034,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         proof: (httpEffect) => Effect.provideServiceEffect(httpEffect, Member, member),
       }),
       // One middleware for both kinds of caller, which tells them apart by the credential the request shows: a
-      // signature makes it a member, a bearer token an owner or admin. Admins are not counted against a limit.
+      // signature makes it a member, a bearer token an account, an operator or an OIDC token. Operators are not counted against a limit.
       Layer.succeed(MemberOrOwner, (httpEffect) =>
         Effect.gen(function* () {
           const request = yield* HttpServerRequest.HttpServerRequest;
@@ -2783,7 +3051,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
             return yield* Effect.provideService(httpEffect, Caller, { _tag: "Member", id: found.id, network: found.network });
           }
           const managing = yield* manager(bearer);
-          if (managing._tag === "Owner") yield* throttled(`account ${managing.player.id}`);
+          if (managing._tag === "Account") yield* throttled(`account ${managing.player.id}`);
           return yield* Effect.provideService(httpEffect, Caller, managing);
         })),
       Layer.succeed(HostToken, {
@@ -2795,12 +3063,23 @@ export default class Api extends Cloudflare.Worker<Api>()(
         bearer: (httpEffect, { credential }) => Effect.provideServiceEffect(httpEffect, Manager, manager(Redacted.value(credential))),
       }),
       Layer.succeed(LoginToken, {
-        // The subject of the token, so each login server's requests count against its own limit.
+        // A member server's token for the login audience (its instance key signs it): the API checks it against the keys
+        // its network has now, and asks the engine whether `api#login_server` is given to that network's servers (or to
+        // an instance of it). Its subject is the instance id, so each login server's requests count against its own limit.
         bearer: (httpEffect, { credential }) =>
-          Identity.trusted(Redacted.value(credential), Array.filter(operators, (operator) => operator.role === "login")).pipe(
-            Effect.mapError(({ reason }) => Unauthorized.make({ reason: `Login servers only: ${reason}` })),
-            Effect.flatMap(({ subject }) => Effect.provideService(httpEffect, LoginServer, { subject })),
-          ),
+          Effect.gen(function* () {
+            const request = yield* HttpServerRequest.HttpServerRequest;
+            const token = yield* Identity.memberToken(Redacted.value(credential), {
+              origin: new URL(request.originalUrl).origin,
+              audience: Roles.loginAudience,
+              members: (network) => inRuntime(networks.getByName(network).members()),
+            }).pipe(Effect.mapError(({ reason }) => Unauthorized.make({ reason: `Login servers only: ${reason}` })));
+            const who = Access.memberOf(token.network, token.id);
+            if (!(yield* inRuntime(accounts().apiAuthorize(["login_server"], who)))) {
+              return yield* Unauthorized.make({ reason: `Login servers only: ${token.network} is no login server of this API` });
+            }
+            return yield* Effect.provideService(httpEffect, LoginServer, { subject: token.id });
+          }),
       }),
       Layer.succeed(AccountToken, {
         bearer: (httpEffect, { credential }) =>
@@ -2846,10 +3125,49 @@ export default class Api extends Cloudflare.Worker<Api>()(
             return yield* object.text().pipe(Effect.orDie);
           })));
 
+    /**
+     * The grant a token of another issuer gives `id` at `network`, if a `join` of the network covers it, else `refuse`
+     * with the reason. A token of a network on this API (`Identity.memberToken`) is checked against the keys that
+     * network's members have now, for the audience `network`, and lets in only the server that signed it: the network's
+     * `servers:<name>` join. Any other token is matched against the network's OIDC rules (`Identity.trusted`), whose
+     * `oidc:<id>` joins decide, with the labels of the rule that let it in. What the token proves goes to the engine as
+     * contextual tuples; it asks `join` of the network's object (`Network.joinedBy`).
+     */
+    const joinedBy = Effect.fn(function* <E>(
+      token: string,
+      id: string,
+      network: string,
+      origin: string,
+      refuse: (reason: string) => Effect.Effect<undefined, E>,
+    ) {
+      const target = networks.getByName(network);
+      const scope = Access.networkScope(network);
+      const member = yield* Effect.result(Identity.memberToken(token, { origin, audience: network, members: (name) => networks.getByName(name).members() }));
+      if (member._tag === "Success") {
+        // Another network's token names the member that signed it: it lets in that server's own key only, or any member could bring any key along.
+        if (member.success.id !== id) return yield* refuse("a token of another network lets in only the server that signed it");
+        const subject = `servers:${member.success.network}`;
+        const via = Access.memberOf(member.success.network, member.success.id);
+        const joined = yield* target.joinedBy(network, [{ subject, who: via }]);
+        return joined === undefined ? yield* refuse(`${network} gives no role join to the servers of ${member.success.network}`) : { labels: {}, rule: joined };
+      }
+      // A token of a network of this API that does not check out is refused as that, not read again as any other issuer's.
+      if (member.failure.reason !== Identity.notNetworkToken && member.failure.reason !== "the token is not a signed JWT") return yield* refuse(member.failure.reason);
+      const entries = yield* target.oidcRules();
+      const trusted = yield* Effect.result(Identity.trusted(token, Array.map(entries, Identity.tokenRule)));
+      if (trusted._tag === "Failure") return yield* refuse(trusted.failure.reason);
+      const candidates = Array.map(trusted.success.rules, (rule) => ({ subject: `oidc:${rule.id}`, who: { subject: Access.principal, contextual: Access.matches(scope, [rule.id]) } satisfies Access.Who, rule }));
+      const joined = yield* target.joinedBy(network, candidates);
+      const rule = Array.findFirst(candidates, (candidate) => candidate.subject === joined);
+      if (joined === undefined || Option.isNone(rule)) return yield* refuse(`${network} gives no role join to the OIDC rules that cover this token`);
+      return { labels: rule.value.rule.labels ?? {}, rule: joined };
+    });
+
     const join = HttpApiBuilder.group(MinekubeApi, "join", (handlers) =>
-      handlers.handle("join", ({ payload }) =>
+      handlers.handle("join", ({ payload, request }) =>
         Effect.gen(function* () {
           const { id } = yield* Signer;
+          const origin = new URL(request.originalUrl).origin;
           // A member stays in: a server that restarts shows its used invite, or a token gone stale (`Membership.rejoin`).
           const enrolling = String.startsWith(payload.token, Managed.tokenPrefix);
           const { quiet, bound, owner } = yield* ahead(id, payload.network);
@@ -2874,18 +3192,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 : quiet
                 ? Effect.undefined
                 : Effect.andThen(guessed(id), refuse("the token is unknown, used, replaced or ran out")))
-            : yield* Effect.flatMap(networks.getByName(payload.network).rules(), (rules) =>
-              Identity.trusted(payload.token, rules).pipe(
-                Effect.matchEffect({
-                  onFailure: (untrusted) => refuse(untrusted.reason),
-                  // Another Minekube network's token names the member that signed it (`Identity.trusted`): it lets in
-                  // that server's own key only, or any member could bring any key along.
-                  onSuccess: ({ rule, subject }) =>
-                    Identity.bindsSigner(rule) && subject !== id
-                      ? refuse("a token of another network lets in only the server that signed it")
-                      : Effect.succeed({ labels: rule.labels ?? {}, rule: { issuer: rule.issuer, subject: rule.subject } }),
-                }),
-              ));
+            : yield* joinedBy(payload.token, id, payload.network, origin, refuse);
           if (grant !== undefined) {
             const entered = yield* enter(id, payload.network, grant);
             if (entered._tag !== "Entered") return yield* notEntered(payload.network, entered);
@@ -2906,35 +3213,113 @@ export default class Api extends Cloudflare.Worker<Api>()(
         .handle("announce", ({ payload }) => directory().announceRelay(payload)));
 
     /**
-     * Lets the account `player` at `network` only if it owns it, as read once (`claim`); else says why, in words
-     * that say what to do: there is no such network yet (404, and how to create it), it is another account's (not
-     * named), or it has no owner, so only admins manage it (from before accounts, or marked by an admin).
+     * Delivers the network's owner roles that its outbox holds to the account object's index (`Outbox`): the changes the
+     * network made (`pending`), then their acknowledgement once the index has them (`acked`). One call of one object per
+     * step, never one object through another; a Worker that stops between leaves the entries pending, which the index
+     * skips when delivered again, and the next change or read of the network's roles settles them. Failures are only
+     * logged: the roles themselves are written already.
      */
-    const ownedBy = Effect.fn(function* (network: string, player: string) {
-      const claim = yield* networks.getByName(network).claim();
-      if (claim._tag === "Owned" && claim.owner.id === player) return;
-      if (claim._tag === "Free") return yield* NotFound.make({ reason: `No network ${network}. Create it with mk network create ${network}` });
-      if (claim._tag === "Owned") return yield* Forbidden.make({ reason: `${network} belongs to another account` });
-      return yield* Forbidden.make({ reason: `${network} has no owner: only admins of this API manage it` });
+    const settle = (network: string) =>
+      Effect.gen(function* () {
+        const target = networks.getByName(network);
+        for (;;) {
+          const { source, entries, last } = yield* target.pending();
+          if (last === undefined) return;
+          if (entries.length > 0) yield* accounts().deliver(source, entries);
+          yield* target.acked(last);
+        }
+      }).pipe(Effect.catchCause((cause) => Effect.logWarning(`The owners of ${network} were not delivered to the index yet`, cause)));
+
+    /** What a caller proves with a token of an issuer: the OIDC rules of `scope` it matches, the engine's subject for it and their ids. */
+    const proved = (credential: Redacted.Redacted<string>, entries: ReadonlyArray<Roles.OidcRuleEntry>, scope: Access.Scope) =>
+      Identity.trusted(Redacted.value(credential), Array.map(entries, Identity.tokenRule)).pipe(
+        Effect.map(({ rules }) => {
+          const ids = Array.map(rules, (rule) => rule.id);
+          return { who: { subject: Access.principal, contextual: Access.matches(scope, ids) } satisfies Access.Who, ids };
+        }),
+      );
+
+    /**
+     * Whether the caller is an admin of the API (`api#admin`, the engine's check in the `Accounts` object): an operator the
+     * deployment names is one (the model's `operator`), an account if the role is given to it, a token of an issuer if an
+     * OIDC rule of the API covers it and has the role. Says why not, in words for the caller.
+     */
+    const isApiAdmin = (caller: (typeof Caller)["Service"]) =>
+      Effect.gen(function* () {
+        if (caller._tag === "Operator") return { admin: true as const, by: "admin" };
+        if (caller._tag === "Account") {
+          const admin = yield* accounts().apiAuthorize(["admin"], Access.account(caller.player.id));
+          return admin ? { admin: true as const, by: caller.player.name } : { admin: false as const, reason: "" };
+        }
+        if (caller._tag === "Token") {
+          const entries = yield* accounts().apiRules();
+          const matched = yield* Effect.result(proved(caller.credential, entries, Access.apiScope));
+          if (matched._tag === "Failure") return { admin: false as const, reason: matched.failure.reason };
+          const admin = yield* accounts().apiAuthorize(["admin"], matched.success.who);
+          return admin ? { admin: true as const, by: `oidc:${matched.success.ids[0] ?? ""}` } : { admin: false as const, reason: "" };
+        }
+        return { admin: false as const, reason: "" };
+      });
+
+    /**
+     * Lets the caller at `network` if it has one of `roles` there (the network's engine check), else if it is an admin of
+     * the API (`isApiAdmin`: the API's admins reach every network), else says why not, in words that say what to do:
+     * 404 for a network that does not exist yet (how to create it), 403 otherwise. `by` names who it is, for what it
+     * writes (a revision's author); `via` says whether an admin of the API did, which marks a network an admin invites servers
+     * into (`used`). A member server of the network passes by its signature (`Access.memberOf`).
+     */
+    const holds = Effect.fn(function* (caller: (typeof Caller)["Service"], network: string, roles: ReadonlyArray<Roles.Role>) {
+      if (caller._tag === "Operator") return { by: "admin", via: "api" as const };
+      if (caller._tag === "Member" && caller.network !== network) return yield* Forbidden.make({ reason: `This instance is in ${caller.network}, not ${network}` });
+      const target = networks.getByName(network);
+      let proof: { readonly who: Access.Who; readonly by: string } | undefined;
+      let why = "";
+      if (caller._tag === "Member") proof = { who: Access.memberOf(network, caller.id), by: `instance ${String.slice(caller.id, 0, 12)}` };
+      else if (caller._tag === "Account") proof = { who: Access.account(caller.player.id), by: caller.player.name };
+      else {
+        const entries = yield* target.oidcRules();
+        const matched = yield* Effect.result(proved(caller.credential, entries, Access.networkScope(network)));
+        if (matched._tag === "Success") proof = { who: matched.success.who, by: `oidc:${matched.success.ids[0] ?? ""}` };
+        else why = matched.failure.reason;
+      }
+      let free = false;
+      let owned = true;
+      if (proof !== undefined) {
+        const answer = yield* target.authorize(network, roles, proof.who);
+        if (answer.settle) yield* settle(network);
+        if (answer.allowed) return { by: proof.by, via: "network" as const };
+        free = answer.free;
+        owned = answer.owned;
+      }
+      if (caller._tag !== "Member") {
+        const admin = yield* isApiAdmin(caller);
+        if (admin.admin) return { by: admin.by, via: "api" as const };
+        if (why === "") why = admin.reason;
+      }
+      if (free) return yield* NotFound.make({ reason: `No network ${network}. Create it with mk network create ${network}` });
+      // A token no rule of the network or of the API takes proves nothing: 401, not a role missing (403).
+      if (caller._tag === "Token" && proof === undefined) return yield* Unauthorized.make({ reason: why === "" ? "The token proves nothing here" : why });
+      if (caller._tag === "Account" && proof !== undefined) {
+        return yield* Forbidden.make({ reason: owned ? `${network} belongs to another account` : `${network} has no owner: only admins of this API manage it` });
+      }
+      const needs = roles[0] ?? "admin";
+      return yield* Forbidden.make({
+        reason: `${why === "" ? "" : `${why}; `}this needs the ${needs} role on ${network}: an owner or admin of it gives it with mk access add ${needs} --network ${network}`,
+      });
+    });
+
+    /** Lets the request's manager at `network` with one of `roles` (`holds`). */
+    const manage = Effect.fn(function* (network: string, roles: ReadonlyArray<Roles.Role>) {
+      const caller = yield* Manager;
+      return yield* holds(caller, network, roles);
     });
 
     /**
-     * Lets the request's manager at `network`: an admin anywhere, an account at the networks it owns. Networks from
-     * before accounts have no owner, so only admins manage them.
+     * Before an admin of the API lets servers into `network`: marks it, so no account takes it while those servers have
+     * not connected yet. A network somebody has a role on is taken anyway.
      */
-    const manage = Effect.fn(function* (network: string) {
-      const manager = yield* Manager;
-      if (manager._tag === "Admin") return manager;
-      yield* ownedBy(network, manager.player.id);
-      return manager;
-    });
-
-    /**
-     * Before an admin lets servers into `network`: marks it, so no account takes it while those servers have not
-     * connected yet. An owner's network is taken anyway.
-     */
-    const used = (manager: typeof Manager.Service, network: string) =>
-      manager._tag === "Admin" ? networks.getByName(network).use() : Effect.void;
+    const used = (access: { readonly via: "api" | "network" }, network: string) =>
+      access.via === "api" ? networks.getByName(network).use() : Effect.void;
 
     /** Stores new bundles of `network` (each once) and returns their revision, not yet assigned. */
     const upload = Effect.fn(function* (network: string, sources: ReadonlyArray<BundleSource>, by: string, description: Pick<Revision, "message" | "tag">) {
@@ -2977,52 +3362,36 @@ export default class Api extends Cloudflare.Worker<Api>()(
       handlers
         .handle("claim", ({ payload }) =>
           Effect.gen(function* () {
-            const manager = yield* manage(payload.network);
+            const access = yield* manage(payload.network, ["admin"]);
             const id = yield* directory().waiting(payload.code);
             if (id === undefined) return yield* NotFound.make({ reason: "No instance waits with this code; it may have expired" });
-            yield* used(manager, payload.network);
+            yield* used(access, payload.network);
             const entered = yield* enter(id, payload.network, { labels: {} });
             if (entered._tag !== "Entered") return yield* notEntered(payload.network, entered);
             return { id, network: payload.network };
           }))
         .handle("admit", ({ payload }) =>
           Effect.gen(function* () {
-            const manager = yield* manage(payload.network);
+            const caller = yield* Manager;
             // A network's owner runs code on its servers (`mk deploy`), so a server joins only by showing something
-            // only its operator has: the code it logs (`claim`), an invite, or a token a trust rule covers. A key
-            // alone is public, so only admins put one into a network.
-            if (manager._tag === "Owner") {
+            // only its operator has: the code it logs (`claim`), an invite, or a token a `join` of the network covers. A
+            // key alone is public, so only admins of the API put one into a network.
+            const admin = yield* isApiAdmin(caller);
+            if (!admin.admin) {
               return yield* Forbidden.make({
-                reason: "Owners add a server with the code it logs (mk claim), an invite (mk network invite) or a trust rule (mk trust add)",
+                reason: "Owners add a server with the code it logs (mk claim), an invite (mk network invite) or a join role for an OIDC rule (mk access add join)",
               });
             }
             const { owner } = yield* ahead(payload.id, payload.network);
             if (owner !== undefined) return yield* Forbidden.make({ reason: `${payload.id} is a managed instance's key in ${owner}: delete or replace that instance first` });
-            yield* used(manager, payload.network);
+            yield* used({ via: "api" }, payload.network);
             const entered = yield* enter(payload.id, payload.network, { labels: {} });
             if (entered._tag !== "Entered") return yield* notEntered(payload.network, entered);
             return { id: payload.id, network: payload.network };
           }))
-        .handle("trust", ({ payload }) =>
-          Effect.gen(function* () {
-            yield* manage(payload.network);
-            const refused = Identity.invalidRule(payload.rule);
-            if (refused !== undefined) return yield* BadRequest.make({ reason: refused });
-            yield* networks.getByName(payload.network).trust(payload.rule);
-          }))
-        .handle("rules", ({ query }) => Effect.andThen(manage(query.network), networks.getByName(query.network).rules()))
-        .handle("distrust", ({ query }) =>
-          Effect.gen(function* () {
-            yield* manage(query.network);
-            // The rule and the keys it let in go in one step of the network; the directory follows.
-            const { removed, evicted } = yield* networks.getByName(query.network).untrust(query.issuer, query.subject);
-            yield* Effect.forEach(evicted, ({ id, epoch }) => release(id, query.network, epoch), { concurrency: 1, discard: true });
-            if (!removed && evicted.length === 0) return yield* NotFound.make({ reason: "No such rule" });
-          }))
         .handle("publish", ({ payload }) =>
           Effect.gen(function* () {
-            const manager = yield* manage(payload.network);
-            const by = manager._tag === "Admin" ? "admin" : manager.player.name;
+            const { by } = yield* manage(payload.network, ["deployer"]);
             const selector = payload.selector === undefined ? undefined : yield* normalized(payload.selector);
             const network = networks.getByName(payload.network);
             const ref = payload.revision;
@@ -3039,8 +3408,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           }))
         .handle("rollback", ({ payload }) =>
           Effect.gen(function* () {
-            const manager = yield* manage(payload.network);
-            const by = manager._tag === "Admin" ? "admin" : manager.player.name;
+            const { by } = yield* manage(payload.network, ["deployer"]);
             const selector = yield* normalized(payload.selector);
             const result = yield* networks.getByName(payload.network).rollback(selector, by, payload.revision);
             switch (result._tag) {
@@ -3058,9 +3426,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
           }))
         .handle("invite", ({ payload }) =>
           Effect.gen(function* () {
-            const manager = yield* manage(payload.network);
-            // An admin's invite marks the network, so no account takes it before the invited server joins.
-            yield* used(manager, payload.network);
+            const access = yield* manage(payload.network, ["admin"]);
+            // An API admin's invite marks the network, so no account takes it before the invited server joins.
+            yield* used(access, payload.network);
             const token = yield* Accounts.newToken("mki");
             const now = yield* Clock.currentTimeMillis;
             const expiresAt = now + (payload.lifetime === undefined ? inviteLifetime : payload.lifetime * 1000);
@@ -3074,45 +3442,47 @@ export default class Api extends Cloudflare.Worker<Api>()(
           }).pipe(withWebCrypto))
         .handle("unpublish", ({ query }) =>
           Effect.gen(function* () {
-            yield* manage(query.network);
+            yield* manage(query.network, ["deployer"]);
             const selector = yield* normalized(query.selector);
             const ended = yield* networks.getByName(query.network).unpublish(selector);
             if (ended === undefined) return yield* NotFound.make({ reason: `${query.network} assigns nothing to that selector` });
             return ended;
           }))
-        .handle("revisions", ({ query }) => Effect.andThen(manage(query.network), networks.getByName(query.network).revisions()))
+        .handle("revisions", ({ query }) => Effect.andThen(manage(query.network, ["deployer"]), networks.getByName(query.network).revisions()))
         .handle("revision", ({ params, query }) =>
           Effect.gen(function* () {
-            yield* manage(query.network);
+            yield* manage(query.network, ["deployer"]);
             const lookup = yield* networks.getByName(query.network).find(params.revision);
             return yield* found(query.network, params.revision, lookup);
           })));
 
     /**
-     * Lets the request's caller at the instances of `network`: an admin anywhere, an account at the networks it owns,
-     * and an instance at its own network's.
+     * Lets the request's caller at the instances of `network` with one of `roles`: whoever manages it, and an instance
+     * of its own network (which `allocator` includes: `Access.ts`, `network#instance`).
      */
-    const allowed = Effect.fn(function* (network: string) {
+    const allowed = Effect.fn(function* (network: string, roles: ReadonlyArray<Roles.Role>) {
       const caller = yield* Caller;
-      if (caller._tag === "Member" && caller.network !== network) return yield* Forbidden.make({ reason: `This instance is in ${caller.network}, not ${network}` });
-      if (caller._tag === "Owner") yield* ownedBy(network, caller.player.id);
+      yield* holds(caller, network, roles);
       return caller;
     });
+
+    /** What reads a network's instances: whoever deploys to it or allocates its instances. */
+    const reads = ["deployer", "allocator"] as const;
 
     const instances = HttpApiBuilder.group(MinekubeApi, "instances", (handlers) =>
       handlers
         // What the network grants and its hosts serve: whoever reaches its instances reads it, to plan a stack against it.
-        .handle("hosts", ({ params }) => Effect.andThen(allowed(params.network), networks.getByName(params.network).hosts()))
+        .handle("hosts", ({ params }) => Effect.andThen(allowed(params.network, reads), networks.getByName(params.network).hosts()))
         .handle("ensure", ({ params, payload }) =>
           Effect.gen(function* () {
-            yield* allowed(params.network);
+            yield* allowed(params.network, ["allocator"]);
             const network = networks.getByName(params.network);
             const ensured = yield* network.ensure(params.network, params.ref, payload);
             if (ensured._tag === "Created" || ensured._tag === "Unchanged") return ensured.record;
             // A network of an account made before the API had a default host gets it now, once, and is asked again.
             if (ensured._tag === "NoHost") {
-              const owner = yield* network.owner();
-              const hosted = owner === undefined ? yield* hostUnowned(params.network) : yield* hostByDefault(owner.id, params.network);
+              const founder = yield* network.founder();
+              const hosted = founder === undefined ? yield* hostUnowned(params.network) : yield* hostByDefault(founder.id, params.network);
               if (hosted._tag === "Full") {
                 return yield* Wire.NoHost.make({
                   network: params.network,
@@ -3129,15 +3499,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
           }))
         .handle("get", ({ params, query }) =>
           Effect.gen(function* () {
-            yield* allowed(params.network);
+            yield* allowed(params.network, reads);
             const found = yield* networks.getByName(params.network).get(params.ref, query.after, query.wait);
             if (found._tag === "NotFound") return yield* NotFound.make({ reason: `${params.network} has no instance ${params.ref}` });
             return found.record;
           }))
-        .handle("list", ({ params, query }) => Effect.andThen(allowed(params.network), networks.getByName(params.network).watch(query.selector ?? {}, query.after, query.wait)))
+        .handle("list", ({ params, query }) => Effect.andThen(allowed(params.network, reads), networks.getByName(params.network).watch(query.selector ?? {}, query.after, query.wait)))
         .handle("set", ({ params, payload }) =>
           Effect.gen(function* () {
-            yield* allowed(params.network);
+            yield* allowed(params.network, ["allocator"]);
             const updated = yield* networks.getByName(params.network).set(params.ref, payload);
             if (updated._tag !== "Set") return yield* refusal(updated, params.network);
             // A new generation let the old key go: the directory follows, now or when the key next connects.
@@ -3146,21 +3516,28 @@ export default class Api extends Cloudflare.Worker<Api>()(
           }))
         .handle("delete", ({ params, query }) =>
           Effect.gen(function* () {
-            const caller = yield* allowed(params.network);
-            // A member manages the network's managed instances; which servers join by themselves is its owner's.
-            if (caller._tag === "Member" && /^[0-9a-f]{64}$/u.test(params.ref)) {
-              return yield* Forbidden.make({ reason: "Only the network's owner or an admin takes a server that joined by itself out" });
+            // A member manages the network's managed instances; which servers join by themselves is its admins' (`admin`).
+            const joined = /^[0-9a-f]{64}$/u.test(params.ref);
+            const caller = yield* allowed(params.network, joined ? ["admin"] : ["allocator"]).pipe(
+              Effect.catchTag("Forbidden", (refused) =>
+                joined ? Effect.fail(Forbidden.make({ reason: `Only an admin of the network (or of the API) takes a server that joined by itself out: ${refused.reason}` })) : Effect.fail(refused)),
+            );
+            if (caller._tag === "Member" && joined) {
+              return yield* Forbidden.make({ reason: "Only an admin of the network (or of the API) takes a server that joined by itself out" });
             }
             const removed = yield* networks.getByName(params.network).destroy(params.ref, query.ifGeneration);
             if (removed._tag !== "Deleted" && removed._tag !== "Removed") return yield* refusal(removed, params.network);
             // The network let the key go; the directory follows, now or when the key next connects.
             if (removed.retired !== undefined) yield* release(removed.retired.id, params.network, removed.retired.epoch);
-            return removed._tag === "Removed" && removed.rule !== undefined ? { rule: removed.rule } : {};
+            return removed._tag === "Removed" && removed.join !== undefined ? { join: removed.join } : {};
           })));
 
     /** Admins only in v0: which host runs a network's managed instances. */
-    const admins = Effect.flatMap(Manager, (manager) =>
-      manager._tag === "Admin" ? Effect.void : Effect.fail(Forbidden.make({ reason: "Only admins grant hosts" })));
+    const admins = Effect.gen(function* () {
+      const caller = yield* Manager;
+      const admin = yield* isApiAdmin(caller);
+      if (!admin.admin) return yield* Forbidden.make({ reason: "Only admins of the API grant hosts" });
+    });
 
     /**
      * The networks that grant `host`, as its index has them once what it holds as pending was applied again: with
@@ -3200,14 +3577,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
     /** The words of a hostname for a refusal: the bare address is `@` in the path, and "the bare address" to a person. */
     const named = (network: string, hostname: string) => (hostname === apex ? `the bare address of ${network}` : `${hostname}.${network}`);
 
-    // A network's owner or an admin: `manage` checks the network. Each write is one call of the network, which decides
+    // A network's deployers (`manage` checks the role). Each write is one call of the network, which decides
     // it in one transaction (`Routes.decide`).
     const routing = HttpApiBuilder.group(MinekubeApi, "routes", (handlers) =>
       handlers
-        .handle("list", ({ params }) => Effect.andThen(manage(params.network), networks.getByName(params.network).routes()))
+        .handle("list", ({ params }) => Effect.andThen(manage(params.network, ["deployer"]), networks.getByName(params.network).routes()))
         .handle("put", ({ params, payload }) =>
           Effect.gen(function* () {
-            yield* manage(params.network);
+            yield* manage(params.network, ["deployer"]);
             const { hostname, network } = params;
             const result = yield* networks.getByName(network).putRoute(hostname, payload);
             switch (result._tag) {
@@ -3231,7 +3608,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           }))
         .handle("remove", ({ params, query }) =>
           Effect.gen(function* () {
-            yield* manage(params.network);
+            yield* manage(params.network, ["deployer"]);
             const { hostname, network } = params;
             const result = yield* networks.getByName(network).removeRoute(hostname, query.ifRevision);
             switch (result._tag) {
@@ -3341,21 +3718,161 @@ export default class Api extends Cloudflare.Worker<Api>()(
             const { player } = yield* Account;
             if (reservedNetworks.has(payload.network)) return yield* Forbidden.make({ reason: `${payload.network} is kept for Minekube; choose another name` });
             const network = networks.getByName(payload.network);
-            if (!(yield* network.create(player))) {
-              // The network's own owner decides, not the account's list, which an interrupted create may lack: it is
-              // completed here, so the network shows in the owner's list again.
-              const owner = yield* network.owner();
-              if (owner?.id !== player.id) return yield* Forbidden.make({ reason: `${payload.network} is taken; choose another name` });
-              yield* accounts().own(player.id, payload.network);
+            if (!(yield* network.establish(payload.network, player))) {
+              // The network's own founder decides, not the account's list, which an interrupted create may lack: what
+              // it left undelivered goes to the index now, so the network shows in the owner's list again.
+              const founder = yield* network.founder();
+              if (founder?.id !== player.id) return yield* Forbidden.make({ reason: `${payload.network} is taken; choose another name` });
+              yield* settle(payload.network);
               return yield* Forbidden.make({ reason: `${payload.network} is yours already` });
             }
-            yield* accounts().own(player.id, payload.network);
+            yield* settle(payload.network);
             // No host yet: the default host, if the API has one, comes with the network's first ensure.
             const hosting = yield* freeHosting(player.id, payload.network);
             return { network: payload.network, owner: player, ...(hosting === undefined ? {} : { hosting }) };
           }))
         .handle("networks", () => Effect.flatMap(Account, ({ player }) => accounts().owned(player.id)))
         .handle("logout", () => Effect.flatMap(Account, ({ session }) => accounts().logout(session))));
+
+    /** Whether a role is of a network (and not only of the API): `login_server` is the API's. */
+    const networkRole = (role: Roles.Role) => Array.some(Roles.NetworkRole.literals, (known) => known === role);
+
+    /** Why `change` refuses, as the API's refusal. */
+    const refusedChange = (refused: { readonly _tag: "BadRequest" | "Conflict"; readonly reason: string }) =>
+      refused._tag === "BadRequest" ? Effect.fail(BadRequest.make({ reason: refused.reason })) : Effect.fail(Wire.Conflict.make({ reason: refused.reason }));
+
+    /** The accounts `change` gives a role to must have logged in once: a role never goes to a name nobody has (`known`). */
+    const known = Effect.fn(function* (adds: ReadonlyArray<Roles.Grant>) {
+      for (const grant of adds) {
+        if (!String.startsWith(grant.subject, "account:")) continue;
+        const id = String.slice(grant.subject, "account:".length);
+        if (!(yield* accounts().known(id))) {
+          return yield* BadRequest.make({ reason: `No account ${id}: a player gets one with mk login, which a role is only given to` });
+        }
+      }
+    });
+
+    /** What a role change of `network` did, for the Worker's other steps: the keys it let go leave the directory, the owners reach the index. */
+    const followed = Effect.fn(function* (network: string, evicted: ReadonlyArray<{ readonly id: string; readonly epoch: number }>) {
+      yield* Effect.forEach(evicted, ({ id, epoch }) => release(id, network, epoch), { concurrency: 1, discard: true });
+      yield* settle(network);
+    });
+
+    const accessApi = HttpApiBuilder.group(MinekubeApi, "access", (handlers) =>
+      handlers
+        .handle("list", ({ params }) =>
+          Effect.gen(function* () {
+            yield* manage(params.network, ["admin"]);
+            const { grants, settle: owing } = yield* networks.getByName(params.network).access(params.network);
+            if (owing) yield* settle(params.network);
+            return { grants, max: Roles.maxGrants };
+          }))
+        .handle("change", ({ params, payload }) =>
+          Effect.gen(function* () {
+            const asked = { adds: payload.adds ?? [], removes: payload.removes ?? [] };
+            // Owners name owners; an admin names everyone else.
+            const owners = Array.some([...asked.adds, ...asked.removes], (grant) => grant.role === "owner");
+            yield* manage(params.network, [owners ? "owner" : "admin"]);
+            const roles = Array.filter([...asked.adds, ...asked.removes], (grant) => !networkRole(grant.role));
+            if (roles.length > 0) return yield* BadRequest.make({ reason: `${roles[0]?.role ?? ""} is no role of a network: ${Array.join(Roles.NetworkRole.literals, ", ")}` });
+            yield* known(asked.adds);
+            const result = yield* networks.getByName(params.network).change(params.network, asked);
+            if (result._tag !== "Changed") return yield* refusedChange(result);
+            yield* followed(params.network, result.evicted);
+            return { added: result.added, removed: result.removed };
+          }))
+        .handle("check", ({ params, query }) =>
+          Effect.gen(function* () {
+            yield* manage(params.network, ["admin"]);
+            if (!networkRole(query.role)) return yield* BadRequest.make({ reason: `${query.role} is no role of a network: ${Array.join(Roles.NetworkRole.literals, ", ")}` });
+            const answer = yield* networks.getByName(params.network).authorize(params.network, [query.role], Access.whoIs(Access.networkScope(params.network), query.subject));
+            return { allowed: answer.allowed };
+          }))
+        .handle("rules", ({ params }) => Effect.andThen(manage(params.network, ["admin"]), networks.getByName(params.network).oidcRules()))
+        .handle("rule", ({ params }) =>
+          Effect.gen(function* () {
+            yield* manage(params.network, ["admin"]);
+            const rule = yield* networks.getByName(params.network).rule(params.id);
+            return rule ?? (yield* NotFound.make({ reason: `${params.network} has no OIDC rule ${params.id}` }));
+          }))
+        .handle("setRule", ({ params, payload }) =>
+          Effect.gen(function* () {
+            yield* manage(params.network, ["admin"]);
+            const refused = Identity.invalidRule(payload);
+            if (refused !== undefined) return yield* BadRequest.make({ reason: refused });
+            const set = yield* networks.getByName(params.network).setRule(params.network, params.id, payload);
+            if (set._tag === "Full") return yield* Wire.Conflict.make({ reason: `${params.network} has ${set.max} OIDC rules, the most it may: remove one first` });
+            yield* followed(params.network, set.evicted);
+          }))
+        .handle("removeRule", ({ params }) =>
+          Effect.gen(function* () {
+            yield* manage(params.network, ["admin"]);
+            // The rule, every role that names it and the keys it let in go in one step of the network; the directory follows.
+            const { removed, evicted } = yield* networks.getByName(params.network).removeRule(params.network, params.id);
+            yield* followed(params.network, evicted);
+            if (!removed && evicted.length === 0) return yield* NotFound.make({ reason: `${params.network} has no OIDC rule ${params.id}` });
+          })));
+
+    /** Lets the request's manager through if it is an admin of the API (`isApiAdmin`). */
+    const apiAdmin = Effect.gen(function* () {
+      const caller = yield* Manager;
+      const admin = yield* isApiAdmin(caller);
+      if (!admin.admin) return yield* Forbidden.make({ reason: `${admin.reason === "" ? "" : `${admin.reason}; `}only admins of this API manage its access` });
+    });
+
+    const apiAccessApi = HttpApiBuilder.group(MinekubeApi, "apiAccess", (handlers) =>
+      handlers
+        .handle("list", () =>
+          Effect.gen(function* () {
+            yield* apiAdmin;
+            return { grants: yield* accounts().apiAccess(), max: Roles.maxGrants };
+          }))
+        .handle("change", ({ payload }) =>
+          Effect.gen(function* () {
+            yield* apiAdmin;
+            const asked = { adds: payload.adds ?? [], removes: payload.removes ?? [] };
+            const roles = Array.filter([...asked.adds, ...asked.removes], (grant) => grant.role !== "admin" && grant.role !== "login_server");
+            if (roles.length > 0) return yield* BadRequest.make({ reason: `${roles[0]?.role ?? ""} is no role of the API: admin, login_server` });
+            yield* known(asked.adds);
+            const result = yield* accounts().apiChange(asked);
+            if (result._tag !== "Changed") return yield* refusedChange(result);
+            return { added: result.added, removed: result.removed };
+          }))
+        .handle("check", ({ query }) =>
+          Effect.gen(function* () {
+            yield* apiAdmin;
+            if (query.role !== "admin" && query.role !== "login_server") return yield* BadRequest.make({ reason: `${query.role} is no role of the API: admin, login_server` });
+            return { allowed: yield* accounts().apiAuthorize([query.role], Access.whoIs(Access.apiScope, query.subject)) };
+          }))
+        .handle("rules", () => Effect.andThen(apiAdmin, accounts().apiRules()))
+        .handle("rule", ({ params }) =>
+          Effect.gen(function* () {
+            yield* apiAdmin;
+            const rule = yield* accounts().apiRule(params.id);
+            return rule ?? (yield* NotFound.make({ reason: `The API has no OIDC rule ${params.id}` }));
+          }))
+        .handle("setRule", ({ params, payload }) =>
+          Effect.gen(function* () {
+            yield* apiAdmin;
+            const refused = Identity.invalidRule(payload);
+            if (refused !== undefined) return yield* BadRequest.make({ reason: refused });
+            const set = yield* accounts().apiSetRule(params.id, payload);
+            if (set._tag === "Full") return yield* Wire.Conflict.make({ reason: `The API has ${set.max} OIDC rules, the most it may: remove one first` });
+          }))
+        .handle("removeRule", ({ params }) =>
+          Effect.gen(function* () {
+            yield* apiAdmin;
+            if (!(yield* accounts().apiRemoveRule(params.id))) return yield* NotFound.make({ reason: `The API has no OIDC rule ${params.id}` });
+          })));
+
+    const players = HttpApiBuilder.group(MinekubeApi, "players", (handlers) =>
+      handlers.handle("player", ({ params }) =>
+        Effect.gen(function* () {
+          // An account's token or an operator's; a token of some issuer is a CI's and needs none of this.
+          const caller = yield* Manager;
+          if (caller._tag === "Token") return yield* Forbidden.make({ reason: "Players are looked up with an account or an operator" });
+          return (yield* accounts().byName(params.name)) ?? (yield* NotFound.make({ reason: `No account of ${params.name}: they log in once with mk login` }));
+        })));
 
     /** An instance's control channel: to its network, or to the directory while it belongs to none. */
     const connect = HttpRouter.add("GET", "/v1/connect", (request) =>
@@ -3405,7 +3922,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const routes = yield* HttpApiBuilder.layer(MinekubeApi).pipe(
       Layer.merge(connect),
       Layer.merge(hostSocket),
-      Layer.provide([instance, join, relay, admin, instances, hosts, granting, routing, issuer, login, session, account]),
+      Layer.provide([instance, join, relay, admin, instances, hosts, granting, routing, accessApi, apiAccessApi, players, issuer, login, session, account]),
       Layer.provide(middleware),
       Layer.provide([Etag.layer, platform, Path.layer]),
       HttpRouter.toHttpEffect,
@@ -3418,12 +3935,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         // A caller past its limit learns when to ask again.
         Effect.map((response) => (response.status === 429 ? HttpServerResponse.setHeader(response, "retry-after", `${throttlePeriod}`) : response)),
         // Plain text for paths the API does not serve, as for every other refusal.
-        Effect.catchReason("HttpServerError", "RouteNotFound", (_, error) =>
-          Effect.succeed(
-            new URL(error.request.url, "http://api").pathname === "/v1/trust"
-              ? text(405, "Use POST, GET or DELETE")
-              : text(404, "Not found"),
-          )),
+        Effect.catchReason("HttpServerError", "RouteNotFound", () => Effect.succeed(text(404, "Not found"))),
       ),
     };
   // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the Worker's entry point, where its bucket binding is provided.

@@ -1,4 +1,5 @@
-import { isNetworkIssuer, issuerOf, type MemberKey, type OpenIdConfiguration, type TrustRule } from "@minekube/network/Registry";
+import { defaultAudience, OidcRule as OidcRuleSchema, type OidcRule } from "@minekube/network/Access";
+import { isNetworkIssuer, issuerOf, type MemberKey, type OpenIdConfiguration, type Operator } from "@minekube/network/Registry";
 import { Array, Effect, Layer, Option, Schema, String } from "effect";
 import { SecureRandom, Signature } from "effect/crypto";
 import { Base64Url } from "effect/encoding";
@@ -7,8 +8,8 @@ import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import { JoseError, Jwks, Jwt } from "effect/jose";
 
 // Every network is an OpenID Connect issuer (docs/network.md, "Jedes Netzwerk ist ein OIDC-Issuer"): its key set
-// holds the keys of its instances, which sign their own tokens. And a network trusts tokens of other issuers
-// to let a server's key in (federated joins).
+// holds the keys of its instances, which sign their own tokens. An OIDC rule (`Access.ts`) names the tokens of another
+// issuer a role is given to; what a token proves is evaluated here, and which role it holds is the engine's to say.
 
 /** The discovery document of a network's issuer: tokens only, no sign-in, like a Kubernetes cluster's issuer. */
 export const discovery = (issuer: string): OpenIdConfiguration => ({
@@ -24,11 +25,49 @@ const bytes = (hex: string) => Uint8Array.from(Option.getOrElse(String.match(hex
 /** An instance's key in its network's key set: the id is the Ed25519 public key, and also the `kid`. */
 export const memberKey = (id: string): MemberKey => ({ kty: "OKP", crv: "Ed25519", x: Base64Url.encode(bytes(id)), kid: id, alg: "EdDSA", use: "sig" });
 
+/**
+ * A rule for a token: the issuer's tokens for an audience whose `sub` is `subject` (or starts with it, for `match:
+ * "prefix"`). An operator is one (`MINEKUBE_OPERATORS`); an OIDC rule becomes one (`tokenRule`), with its id.
+ */
+export interface TokenRule {
+  readonly issuer: string;
+  readonly audience: string;
+  readonly subject: string;
+  readonly match: "exact" | "prefix";
+  readonly jwks?: Operator["jwks"];
+}
+
+/** An OIDC rule of a network or of the API as a token rule, which carries its id and the labels it gives. */
+export const tokenRule = ({ id, rule }: { readonly id: string; readonly rule: OidcRule }): TokenRule & { readonly id: string; readonly labels?: Readonly<Record<string, string>> } => ({
+  id,
+  issuer: rule.issuer,
+  audience: rule.audience ?? defaultAudience,
+  ...("subject" in rule ? { subject: rule.subject, match: "exact" as const } : { subject: rule.subjectPrefix, match: "prefix" as const }),
+  ...(rule.jwks === undefined ? {} : { jwks: rule.jwks }),
+  ...(rule.labels === undefined ? {} : { labels: rule.labels }),
+});
+
+/** Whether two OIDC rules are the same, field by field. */
+const sameRule = Schema.toEquivalence(OidcRuleSchema);
+
+/**
+ * Whether two OIDC rules take the same tokens (issuer, audience, subject or prefix, keys), so a rule replaced by the
+ * second one lets in no one the first did not: its labels may differ.
+ */
+export const sameTokens: {
+  (right: OidcRule): (left: OidcRule) => boolean;
+  (left: OidcRule, right: OidcRule): boolean;
+} = dual(2, (left: OidcRule, right: OidcRule) => {
+  const { labels: _left, ...tokensOfLeft } = left;
+  const { labels: _right, ...tokensOfRight } = right;
+  return sameRule({ ...tokensOfLeft, audience: left.audience ?? defaultAudience }, { ...tokensOfRight, audience: right.audience ?? defaultAudience });
+});
+
 /** Whether `rule` covers a token's subject. */
 export const covers: {
-  (subject: string): (rule: TrustRule) => boolean;
-  (rule: TrustRule, subject: string): boolean;
-} = dual(2, (rule: TrustRule, subject: string) =>
+  (subject: string): (rule: TokenRule) => boolean;
+  (rule: TokenRule, subject: string): boolean;
+} = dual(2, (rule: TokenRule, subject: string) =>
   rule.match === "exact" ? subject === rule.subject : String.startsWith(subject, rule.subject));
 
 /** Why a token does not let a key in. The reason goes back to the instance, so it names no secret. */
@@ -93,34 +132,16 @@ const namesNetwork = (issuer: string) => {
 };
 
 /**
- * Whether a token `rule` covers is only the server whose key signed it (`sub` is `kid`, the joining key): a rule
- * written as a network's, or any whose issuer reads as one (`namesNetwork`), such as one stored before the API
- * refused plain rules for those.
+ * Why the API does not keep the OIDC rule `rule`, or `undefined` when it does. An issuer that reads as a Minekube
+ * network's (`namesNetwork`) is refused: its tokens are any member's, so a role for a network's servers is given with
+ * `servers:<network>`, which lets in only the server whose key signed the token (`memberToken`).
  */
-export const bindsSigner = (rule: TrustRule) => rule.kind === "network" || namesNetwork(rule.issuer);
+export const invalidRule = (rule: OidcRule) =>
+  namesNetwork(rule.issuer)
+    ? `${rule.issuer} reads as a Minekube network's issuer: give the role to servers:<network> instead, so only the server that signed its token counts`
+    : undefined;
 
-/**
- * Why the API does not keep `rule`, or `undefined` when it does. A network's rule names the issuer exactly as
- * its API writes it, since that rule alone binds a token to the key that signed it, and takes its keys from there:
- * a key set given with it would keep trusting servers that network let go. Any other rule must not read as a
- * network's (`namesNetwork`): it would take any member's token for any subject.
- */
-export const invalidRule = (rule: TrustRule) => {
-  if (rule.kind !== "network") {
-    return namesNetwork(rule.issuer)
-      ? `${rule.issuer} reads as a Minekube network's issuer: trust it with --network-issuer, so its tokens let in only the server that signed them`
-      : undefined;
-  }
-  if (rule.jwks !== undefined) return "a network's keys come from its API: leave out the key set";
-  const url = URL.parse(rule.issuer);
-  const name = url === null ? undefined : String.slice(url.pathname, "/n/".length);
-  if (url === null || name === undefined || !isNetworkIssuer(rule.issuer) || issuerOf(url.origin, name) !== rule.issuer || !reachable(rule.issuer)) {
-    return `write a network's issuer as its API writes it, https://<api>/n/<network>; not ${rule.issuer}`;
-  }
-  return undefined;
-};
-
-/** The issuer's key set through its discovery document. The issuer comes from a trust rule, never from the token alone. */
+/** The issuer's key set through its discovery document. The issuer comes from an OIDC rule, never from the token alone. */
 const remoteKeys = (issuer: string) =>
   Layer.unwrap(
     Effect.gen(function* () {
@@ -154,11 +175,14 @@ const localKeys = (jwks: unknown) =>
     }),
   );
 
+/** Whether a token `rule` covers is only the server whose key signed it: its issuer reads as a network's (`namesNetwork`). */
+const bindsSigner = (rule: TokenRule) => namesNetwork(rule.issuer);
+
 /**
- * The rule of `rules` that trusts `token`, after checking its signature against the issuer's keys and its
- * time, issuer, audience and subject. Fails with the reason otherwise.
+ * The rules of `rules` that trust `token`, after checking its signature against the issuer's keys and its time, issuer,
+ * audience and subject: `rule` the first of them, `rules` all, and the token's subject. Fails with the reason otherwise.
  */
-export const trusted = Effect.fn("Identity.trusted")(function* (token: string, rules: ReadonlyArray<TrustRule>) {
+export const trusted = Effect.fn("Identity.trusted")(function* <R extends TokenRule>(token: string, rules: ReadonlyArray<R>) {
   const unverified = yield* Jwt.decodeUnverified(token).pipe(Effect.mapError(() => Untrusted.make({ reason: "the token is not a signed JWT" })));
   const issuer = unverified.claims.iss;
   const candidates = Array.filter(rules, (rule) => rule.issuer === issuer);
@@ -166,7 +190,7 @@ export const trusted = Effect.fn("Identity.trusted")(function* (token: string, r
   const jwks = Option.getOrUndefined(Option.flatMapNullishOr(Array.findFirst(candidates, (rule) => rule.jwks !== undefined), (rule) => rule.jwks));
   const verified = yield* Jwt.verifyWithKeySet(Schema.Struct({}), token, {
     issuer,
-    audience: Array.map(candidates, (rule) => rule.audience),
+    audience: Array.dedupe(Array.map(candidates, (rule) => rule.audience)),
     algorithms,
     clockTolerance: "30 seconds",
     requiredClaims: ["exp", "sub", "aud"],
@@ -182,12 +206,56 @@ export const trusted = Effect.fn("Identity.trusted")(function* (token: string, r
   const uncovered = Untrusted.make({ reason: "no rule covers the token's subject" });
   if (sub === undefined) return yield* uncovered;
   // A network's key set has a key per member: any of them verifies, so only the `kid` says whose key signed, and a
-  // member that names another as `sub` would pass for it. A rule binds the signer when it is written as a network's or
-  // its issuer names one (`bindsSigner`), however the rule was written.
+  // member that names another as `sub` would pass for it.
   if (Array.some(candidates, bindsSigner) && verified.protectedHeader.kid !== sub) {
     return yield* Untrusted.make({ reason: "the token's subject is not the key that signed it" });
   }
-  const rule = Array.findFirst(candidates, (rule) => audiences.includes(rule.audience) && covers(rule, sub));
-  if (Option.isNone(rule)) return yield* uncovered;
-  return { rule: rule.value, subject: sub };
+  const covering = Array.filter(candidates, (rule) => audiences.includes(rule.audience) && covers(rule, sub));
+  const [rule] = covering;
+  if (rule === undefined) return yield* uncovered;
+  return { rule, rules: covering, subject: sub };
+});
+
+/** What `memberToken` says of a token that is no network's of this API: the caller goes on with other ways to read it. */
+export const notNetworkToken = "the token is not one of a network on this API";
+
+/**
+ * The network and member whose key signed `token`: a token of a network that lives on this API (`origin`) for
+ * `audience`, checked against the keys its members have now (`members` of that network), so a server the network let go
+ * stops counting. Its `sub` is the `kid`, the instance id. Fails with the reason otherwise.
+ */
+export const memberToken = Effect.fn("Identity.memberToken")(function* <R>(
+  token: string,
+  options: {
+    readonly origin: string;
+    readonly audience: string;
+    /** The ids of a network's members now. */
+    readonly members: (network: string) => Effect.Effect<ReadonlyArray<string>, never, R>;
+  },
+) {
+  const unverified = yield* Jwt.decodeUnverified(token).pipe(Effect.mapError(() => Untrusted.make({ reason: "the token is not a signed JWT" })));
+  const issuer = unverified.claims.iss;
+  const name = typeof issuer === "string" && isNetworkIssuer(issuer) ? String.slice(new URL(issuer).pathname, "/n/".length) : undefined;
+  if (typeof issuer !== "string" || name === undefined || issuerOf(options.origin, name) !== issuer) {
+    return yield* Untrusted.make({ reason: notNetworkToken });
+  }
+  const ids = yield* options.members(name);
+  const verified = yield* Jwt.verifyWithKeySet(Schema.Struct({}), token, {
+    issuer,
+    audience: options.audience,
+    algorithms: ["EdDSA"],
+    clockTolerance: "30 seconds",
+    requiredClaims: ["exp", "sub", "aud"],
+  }).pipe(
+    // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the key set is the network's members' keys now, and verifies this one token.
+    Effect.provide(Layer.unwrap(localKeys({ keys: Array.map(ids, memberKey) })).pipe(
+      Layer.provideMerge(Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto))),
+    )),
+    Effect.mapError((error) => (Schema.is(Untrusted)(error) ? error : Untrusted.make({ reason: why(error) }))),
+  );
+  const { sub } = verified.registeredClaims;
+  if (sub === undefined || verified.protectedHeader.kid !== sub) {
+    return yield* Untrusted.make({ reason: "the token's subject is not the key that signed it" });
+  }
+  return { network: name, id: sub };
 });

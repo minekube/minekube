@@ -10,9 +10,10 @@
  * signed-in account shows its session's access token, which runs out within the hour.
  * A refusal is its status and the reason in plain text, which the connector and relay print as they get it.
  */
-import { Context, Schema, SchemaTransformation } from "effect";
+import { Context, type Redacted, Schema, SchemaTransformation } from "effect";
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchema, HttpApiSecurity } from "effect/http-api";
 import { BadRequestText, Forbidden, ForbiddenText, NotFoundText, TooManyRequests, TooManyRequestsText, UnauthorizedText } from "./Errors.ts";
+import { AccessApi, ApiAccessApi, PlayersApi } from "./Access.ts";
 import { GrantApi, HostApi, InstancesApi } from "./Instances.ts";
 import * as LabelSelector from "./LabelSelector.ts";
 import {
@@ -47,8 +48,6 @@ import {
   Route,
   Session,
   SessionRequest,
-  TrustRequest,
-  TrustRules,
 } from "./Registry.ts";
 import { RoutesApi } from "./Routes.ts";
 
@@ -100,26 +99,35 @@ export class RelayToken extends HttpApiMiddleware.Service<RelayToken>()("RelayTo
 }) {}
 
 /**
- * Who manages a network: an admin (a token an `Operator` with the role `admin` covers), who manages every network,
- * or a signed-in account, which manages the networks it owns.
+ * Who manages: an operator the deployment names (`admin`, a token of an issuer in `MINEKUBE_OPERATORS`, who may do
+ * anything until the API's admins are tuples), a signed-in account, or a token of another issuer, which the roles that
+ * name an OIDC rule decide (`Access.ts`). What each may do at a network is a role of the network or of the API; the
+ * API asks the permission engine (`apps/platform/api/src/Access.ts`), never a handler's own idea of an owner.
  */
-export class Manager extends Context.Service<Manager, { readonly _tag: "Admin" } | { readonly _tag: "Owner"; readonly player: Player }>()(
-  "@minekube/network/MinekubeApi/Manager",
-) {}
+export type Managing =
+  | { readonly _tag: "Operator" }
+  | { readonly _tag: "Account"; readonly player: Player }
+  | { readonly _tag: "Token"; readonly credential: Redacted.Redacted<string> };
+
+export class Manager extends Context.Service<Manager, Managing>()("@minekube/network/MinekubeApi/Manager") {}
 
 /**
- * `mk` as an admin or as a network's owner: 401 without either. For a network the account does not own, 404 when
- * it does not exist (create it with `mk network create`), else 403: another account's, or one only admins manage.
+ * `mk` as an operator, a signed-in account or a token of an OIDC issuer: 401 without a credential. Which networks the
+ * caller reaches is the roles' (`Access.ts`): 404 when the network does not exist (create it with `mk network create`),
+ * else 403.
  */
 export class AdminToken extends HttpApiMiddleware.Service<AdminToken, { provides: Manager }>()("AdminToken", {
   security: { bearer: HttpApiSecurity.bearer },
   error: UnauthorizedText,
 }) {}
 
-/** The login server of a request: the subject of its token, which an `Operator` with the role `login` covers. */
+/** The login server of a request: the instance whose token the API checked (its key id). */
 export class LoginServer extends Context.Service<LoginServer, { readonly subject: string }>()("@minekube/network/MinekubeApi/LoginServer") {}
 
-/** Minekube's login servers: a token an `Operator` with the role `login` covers. */
+/**
+ * Minekube's login servers: a token of a member server of a network (its instance key signs it, the audience is the login
+ * audience), which the role `api#login_server` lets hand out login codes (`servers:<network>`). Refused with 401.
+ */
 export class LoginToken extends HttpApiMiddleware.Service<LoginToken, { provides: LoginServer }>()("LoginToken", {
   security: { bearer: HttpApiSecurity.bearer },
   error: UnauthorizedText,
@@ -129,14 +137,12 @@ export class LoginToken extends HttpApiMiddleware.Service<LoginToken, { provides
 export class Account extends Context.Service<Account, { readonly player: Player; readonly session: string }>()("@minekube/network/MinekubeApi/Account") {}
 
 /**
- * Who asks for a network's instances: an admin, an account (which `allowed` checks owns the network), or an instance
- * of a network, by its signature (which may ask only for its own network's).
+ * Who asks for a network's instances: whoever manages (`Managing`, which `allowed` checks for the `allocator` role), or an
+ * instance of a network, by its signature (which may ask only for its own network's).
  */
 export class Caller extends Context.Service<
   Caller,
-  | { readonly _tag: "Admin" }
-  | { readonly _tag: "Owner"; readonly player: Player }
-  | { readonly _tag: "Member"; readonly id: string; readonly network: string }
+  Managing | { readonly _tag: "Member"; readonly id: string; readonly network: string }
 >()("@minekube/network/MinekubeApi/Caller") {}
 
 /**
@@ -188,7 +194,7 @@ export class InstanceApi extends HttpApiGroup.make("instance")
   .middleware(NetworkMember) {}
 
 /**
- * An instance shows a token to join a network: an invite, a token another issuer gave it that a trust rule covers, or
+ * An instance shows a token to join a network: an invite, a token another issuer gave it that an OIDC rule with a join role covers, or
  * a managed instance's enrollment token (`mke_`): tokens that let nobody in are counted per address (429 past the
  * limit), a member's restart with its spent token is not.
  */
@@ -219,21 +225,12 @@ export class RelayApi extends HttpApiGroup.make("relay")
 
 const network = { network: NetworkName };
 
-/** For `mk`, as an admin or as the network's owner. */
+/** For `mk`, with the roles of the network (`Access.ts`): `admin` for claims and invites, `deployer` for revisions. */
 export class AdminApi extends HttpApiGroup.make("admin")
   /** Puts the instance waiting with `code` into `network`. */
   .add(HttpApiEndpoint.post("claim", "/v1/claims", { payload: ClaimRequest, success: Claimed, error: [NotFoundText, ForbiddenText] }))
-  /** Puts a key into a network without a code (`mk server --network`): admins only, as a key alone is public. */
+  /** Puts a key into a network without a code (`mk server --network`): the API's admins only, as a key alone is public. */
   .add(HttpApiEndpoint.post("admit", "/v1/admissions", { payload: Admission, success: Claimed, error: ForbiddenText }))
-  /** Adds a trust rule, replacing the one for the same issuer and subject. */
-  .add(HttpApiEndpoint.post("trust", "/v1/trust", { payload: TrustRequest, success: HttpApiSchema.NoContent, error: [BadRequestText, ForbiddenText] }))
-  .add(HttpApiEndpoint.get("rules", "/v1/trust", { query: network, success: TrustRules, error: ForbiddenText }))
-  /** Removes a trust rule, and the instances it let in with it. */
-  .add(HttpApiEndpoint.delete("distrust", "/v1/trust", {
-    query: { ...network, issuer: Schema.String, subject: Schema.String },
-    success: HttpApiSchema.NoContent,
-    error: [NotFoundText, ForbiddenText],
-  }))
   /** Stores new bundles as a revision, and assigns them or an earlier revision to a selector of the network (`mk deploy`). */
   .add(HttpApiEndpoint.post("publish", "/v1/revisions", { payload: PublishRequest, success: Revision, error: [BadRequestText, NotFoundText, ForbiddenText] }))
   .add(HttpApiEndpoint.get("revisions", "/v1/revisions", { query: network, success: Revisions, error: ForbiddenText }))
@@ -314,5 +311,13 @@ export class IssuerApi extends HttpApiGroup.make("issuer")
 
 export class MinekubeApi extends HttpApi.make("minekube")
   .add(InstanceApi, JoinApi, RelayApi, AdminApi, IssuerApi, LoginApi, SessionApi, AccountApi)
-  .add(InstancesApi.middleware(MemberOrOwner), HostApi.middleware(HostToken), GrantApi.middleware(AdminToken), RoutesApi.middleware(AdminToken))
+  .add(
+    InstancesApi.middleware(MemberOrOwner),
+    HostApi.middleware(HostToken),
+    GrantApi.middleware(AdminToken),
+    RoutesApi.middleware(AdminToken),
+    AccessApi.middleware(AdminToken),
+    ApiAccessApi.middleware(AdminToken),
+    PlayersApi.middleware(AdminToken),
+  )
   .middleware(Refusals) {}

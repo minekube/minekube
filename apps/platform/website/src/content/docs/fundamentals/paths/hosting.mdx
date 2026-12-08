@@ -22,7 +22,7 @@ You can combine them. Each one works on its own.
 The simplest way needs no host and no grant. A server with the Minekube plugin can join any network, wherever it runs, so it is a normal hosting product with one plugin installed.
 
 - **One server:** your customer creates an invite with `mk network invite` and puts it in the server's `connector.json`. The server joins with a key of its own; the invite works once.
-- **Many servers in your Kubernetes cluster:** your customer adds a trust rule for your cluster's token issuer with `mk trust add`. Every pod that shows a projected service-account token the rule covers joins the network, with no secret from you or Minekube on the server.
+- **Many servers in your Kubernetes cluster:** your customer adds an OIDC rule for your cluster's token issuer with `mk oidc set` and gives it the `join` role (`mk access add join oidc:<rule>`). Every pod that shows a projected service-account token the rule covers joins the network, with no secret from you or Minekube on the server.
 
 See [Let servers in](/networks/let-servers-in). The servers need no open port: players come through the relays.
 

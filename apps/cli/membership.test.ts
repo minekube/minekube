@@ -97,6 +97,7 @@ const instance = (api: string) =>
 type Instance = Effect.Success<ReturnType<typeof instance>>;
 
 /** A Kubernetes-like issuer the API cannot reach: a key, and tokens for service accounts. */
+type Cluster = Effect.Success<typeof cluster>;
 const cluster = Effect.gen(function* () {
   const keys = yield* Effect.promise(() => generateKeyPair("EdDSA", { extractable: true }));
   const jwk = yield* Effect.promise(() => exportJWK(keys.publicKey));
@@ -146,12 +147,25 @@ const setup = Effect.gen(function* () {
       admin.admin.invite({ payload: { network, lifetime: 3600, ...(labels === undefined ? {} : { labels }) } }),
       (invite) => member.client.join.join({ payload: { network, token: invite.token } }),
     );
+  /** An OIDC rule `id` of `network` for the cluster's service accounts, and the join role for it: servers showing such a token may join. */
+  const trust = (network: string, id: string, environment: Cluster, rule: { readonly subject: string; readonly match: "exact" | "prefix" }) =>
+    Effect.andThen(
+      admin.access.setRule({
+        params: { network, id },
+        payload: rule.match === "exact"
+          ? { issuer: environment.issuer, audience: "minekube", subject: rule.subject, jwks: environment.jwks }
+          : { issuer: environment.issuer, audience: "minekube", subjectPrefix: rule.subject, jwks: environment.jwks },
+      }),
+      admin.access.change({ params: { network }, payload: { adds: [{ role: "join", subject: `oidc:${id}` }] } }),
+    );
+  /** Removes the rule, the join that names it and the servers it let in. */
+  const distrust = (network: string, id: string) => admin.access.removeRule({ params: { network, id } });
   // The local API keeps its state between runs, so each test's networks are its own.
   const run = (yield* Random.nextIntBetween(0, 2 ** 40)).toString(36);
   const alpha = `alpha-${run}`;
   const beta = `beta-${run}`;
   const gamma = `gamma-${run}`;
-  return { api, admin, keysOf, until, mk, invited, alpha, beta, gamma };
+  return { api, admin, keysOf, until, mk, invited, trust, distrust, alpha, beta, gamma };
 });
 
 const run = <A, E>(effect: Effect.Effect<A, E, Scope.Scope | FileSystem.FileSystem | Path.Path | HttpClient.HttpClient | ChildProcessSpawner.ChildProcessSpawner | Signature.Signature>) =>
@@ -162,13 +176,11 @@ const run = <A, E>(effect: Effect.Effect<A, E, Scope.Scope | FileSystem.FileSyst
   ));
 
 describe("network membership", () => {
-  test("a removed trust rule takes the servers it let in, and they stay out however fast they reconnect", () =>
+  test("a removed OIDC rule takes the servers it let in, and they stay out however fast they reconnect", () =>
     run(Effect.gen(function* () {
-      const { api, admin, keysOf, beta } = yield* setup;
+      const { api, admin, keysOf, trust, distrust, beta } = yield* setup;
       const environment = yield* cluster;
-      yield* admin.admin.trust({
-        payload: { network: beta, rule: { issuer: environment.issuer, audience: "minekube", subject: "system:serviceaccount:games:", match: "prefix", jwks: environment.jwks } },
-      });
+      yield* trust(beta, "games", environment, { subject: "system:serviceaccount:games:", match: "prefix" });
       // Many servers, each joined by its service account and connected, connecting again at once when closed.
       const servers = yield* Effect.forEach(Array.range(1, 40), (n) =>
         Effect.gen(function* () {
@@ -180,7 +192,7 @@ describe("network membership", () => {
         }), { concurrency: 8 });
       yield* eventually(keysOf(beta), (kids) => Array.every(servers, (server) => kids.includes(server.id)), "not all servers are in beta yet");
 
-      yield* admin.admin.distrust({ query: { network: beta, issuer: environment.issuer, subject: "system:serviceaccount:games:" } });
+      yield* distrust(beta, "games");
       // They reconnected many times by now; not one is back.
       yield* Effect.sleep("3 seconds");
       const kids = yield* keysOf(beta);
@@ -191,8 +203,11 @@ describe("network membership", () => {
       const places = yield* Effect.forEach(servers, (server) => server.where, { concurrency: 1 });
       expect(Array.dedupe(places)).toEqual(["unclaimed"]);
       // Asked again, there is nothing left to remove.
-      const again = yield* Effect.flip(admin.admin.distrust({ query: { network: beta, issuer: environment.issuer, subject: "system:serviceaccount:games:" } }));
+      const again = yield* Effect.flip(distrust(beta, "games"));
       expect(again._tag).toBe("NotFound");
+      // And the role that named the rule went with it.
+      const access = yield* admin.access.list({ params: { network: beta } });
+      expect(Array.filter(access.grants, (grant) => grant.role === "join")).toEqual([]);
     })), 180_000);
 
   test("a key that moves between networks is a member of the one it joined last, with that one's labels", () =>
@@ -236,9 +251,9 @@ describe("network membership", () => {
       }
     })), 180_000);
 
-  test("an owner removes a server, by the start of its id; one a rule still covers comes back, and mk says so", () =>
+  test("an owner removes a server, by the start of its id; one a join role still covers comes back, and mk says so", () =>
     run(Effect.gen(function* () {
-      const { api, admin, keysOf, until, mk, invited, alpha, gamma } = yield* setup;
+      const { api, admin, keysOf, until, mk, invited, trust, alpha, gamma } = yield* setup;
       const lobby = yield* instance(api);
       yield* invited(lobby, alpha);
       yield* lobby.stay;
@@ -277,14 +292,14 @@ describe("network membership", () => {
       yield* late.stay;
       yield* eventually(late.where, (where) => where === "unclaimed", "it does not wait for a network");
 
-      // A server a rule let in: removing it warns that the rule lets it in again.
+      // A server a rule let in: removing it warns that the role lets it in again.
       const environment = yield* cluster;
-      yield* admin.admin.trust({ payload: { network: alpha, rule: { issuer: environment.issuer, audience: "minekube", subject: "system:serviceaccount:games:arena", match: "exact", jwks: environment.jwks } } });
+      yield* trust(alpha, "arena", environment, { subject: "system:serviceaccount:games:arena", match: "exact" });
       const arena = yield* instance(api);
       yield* arena.client.join.join({ payload: { network: alpha, token: yield* environment.token("system:serviceaccount:games:arena") } });
       const warned = yield* mk("instances", "delete", arena.id, "--network", alpha);
       expect(warned.code).toBe(0);
-      expect(warned.output).toContain(`mk trust remove --network ${alpha} --issuer https://cluster.example --subject system:serviceaccount:games:arena`);
+      expect(warned.output).toContain(`mk access remove join oidc:arena --network ${alpha}`);
     })), 180_000);
 
   test("mk instances lists every member, also those that never connected, and only members read the network", () =>
@@ -314,7 +329,7 @@ describe("network membership", () => {
 
   test("under racing removals, joins and rule changes, a key is in at most one key set, and reads its network only while it is in it", () =>
     run(Effect.gen(function* () {
-      const { api, admin, keysOf, alpha, beta } = yield* setup;
+      const { api, admin, keysOf, trust, distrust, alpha, beta } = yield* setup;
       const environment = yield* cluster;
       /** In which key sets the server is, and whether it may read a network as a member. */
       const state = (server: Instance) =>
@@ -327,7 +342,7 @@ describe("network membership", () => {
       // A rule in each network for one subject, whose token any server may show.
       const subject = "system:serviceaccount:games:racer";
       for (const network of [alpha, beta]) {
-        yield* admin.admin.trust({ payload: { network, rule: { issuer: environment.issuer, audience: "minekube", subject, match: "exact", jwks: environment.jwks } } });
+        yield* trust(network, "racer", environment, { subject, match: "exact" });
       }
       const ticket = yield* environment.token(subject);
       for (let trial = 0; trial < 24; trial++) {
@@ -347,10 +362,10 @@ describe("network membership", () => {
         const moverInvite = yield* admin.admin.invite({ payload: { network: alpha, lifetime: 3600 } });
         yield* mover.client.join.join({ payload: { network: alpha, token: moverInvite.token } });
         const moving = `system:serviceaccount:games:s${trial}`;
-        yield* admin.admin.trust({ payload: { network: beta, rule: { issuer: environment.issuer, audience: "minekube", subject: moving, match: "exact", jwks: environment.jwks } } });
+        yield* trust(beta, `s${trial}`, environment, { subject: moving, match: "exact" });
         const token = yield* environment.token(moving);
         yield* Effect.all([
-          Effect.result(Effect.andThen(Effect.sleep(`${trial % 15} millis`), admin.admin.distrust({ query: { network: beta, issuer: environment.issuer, subject: moving } }))),
+          Effect.result(Effect.andThen(Effect.sleep(`${trial % 15} millis`), distrust(beta, `s${trial}`))),
           Effect.result(mover.client.join.join({ payload: { network: beta, token } })),
         ], { concurrency: 2 });
         const moved = yield* state(mover);
@@ -385,11 +400,11 @@ describe("network membership", () => {
 
   test("a server that moves while its channel reconnects ends up where it joined, and a failed join of its own network keeps it there", () =>
     run(Effect.gen(function* () {
-      const { api, admin, invited, keysOf, alpha, beta } = yield* setup;
+      const { api, invited, keysOf, trust, distrust, alpha, beta } = yield* setup;
       const environment = yield* cluster;
       const subject = "system:serviceaccount:games:mover";
       for (const network of [alpha, beta]) {
-        yield* admin.admin.trust({ payload: { network, rule: { issuer: environment.issuer, audience: "minekube", subject, match: "exact", jwks: environment.jwks } } });
+        yield* trust(network, "mover", environment, { subject, match: "exact" });
       }
       const ticket = yield* environment.token(subject);
       const mover = yield* instance(api);
@@ -407,10 +422,10 @@ describe("network membership", () => {
         const server = yield* instance(api);
         yield* invited(server, alpha);
         const racing = `system:serviceaccount:games:r${round}`;
-        yield* admin.admin.trust({ payload: { network: alpha, rule: { issuer: environment.issuer, audience: "minekube", subject: racing, match: "exact", jwks: environment.jwks } } });
+        yield* trust(alpha, `r${round}`, environment, { subject: racing, match: "exact" });
         const token = yield* environment.token(racing);
         const [, join] = yield* Effect.all([
-          Effect.result(Effect.andThen(Effect.sleep(`${round % 4} millis`), admin.admin.distrust({ query: { network: alpha, issuer: environment.issuer, subject: racing } }))),
+          Effect.result(Effect.andThen(Effect.sleep(`${round % 4} millis`), distrust(alpha, `r${round}`))),
           Effect.result(server.client.join.join({ payload: { network: alpha, token } })),
         ], { concurrency: 2 });
         if (join._tag === "Failure") {
@@ -421,7 +436,7 @@ describe("network membership", () => {
       }
     })), 180_000);
 
-  test("another network's token lets in only the server that signed it, and only for a rule written as that network", () =>
+  test("another network's token lets in only the server that signed it, and only where the network's servers are given join", () =>
     run(Effect.gen(function* () {
       const { api, admin, until, invited, alpha, beta } = yield* setup;
       const arena = yield* instance(api);
@@ -430,29 +445,26 @@ describe("network membership", () => {
       yield* until(alpha, arena.id, true);
       const issuer = `${api}/n/${alpha}`;
 
-      // A network's rule takes its issuer as the API writes it, and its keys from there, never given.
-      const variants = [`${issuer}/`, `${api}/N/${alpha}`, `${api}/n/%61${String.slice(alpha, 1)}`, `${api}/prefix/n/${alpha}`, `${api}//n/${alpha}`];
+      // A rule for a network's issuer, in any spelling, is refused: it would let any member in under another's subject. The
+      // role for the network's servers is what names them, and it is not an OIDC rule.
+      const variants = [issuer, `${issuer}/`, `${api}/N/${alpha}`, `${api}/n/%61${String.slice(alpha, 1)}`, `${api}/prefix/n/${alpha}`, `${api}//n/${alpha}`];
       for (const variant of variants) {
-        const refused = yield* Effect.flip(admin.admin.trust({ payload: { network: beta, rule: { kind: "network", issuer: variant, audience: "beta", subject: arena.id, match: "exact" } } }));
-        expect(`${variant}: ${refused._tag}`).toBe(`${variant}: BadRequest`);
+        const refused = yield* Effect.flip(admin.access.setRule({ params: { network: beta, id: "alpha" }, payload: { issuer: variant, audience: beta, subject: arena.id } }));
+        expect(`${variant}: ${refused.pipe(refusal)}`).toContain("servers:<network>");
       }
-      // Without the kind, a rule for a network's issuer, in any spelling, is refused and names --network-issuer: it
-      // would let any member of that network in under another's subject.
-      for (const variant of [issuer, ...variants]) {
-        const plain = yield* Effect.flip(admin.admin.trust({ payload: { network: beta, rule: { issuer: variant, audience: "minekube", subject: arena.id, match: "exact" } } }));
-        expect(`${variant}: ${plain.pipe(refusal)}`).toContain("--network-issuer");
-      }
-      const withKeys = yield* Effect.flip(admin.admin.trust({ payload: { network: beta, rule: { kind: "network", issuer, audience: "beta", subject: arena.id, match: "exact", jwks: { keys: [] } } } }));
-      expect(withKeys.pipe(refusal)).toContain("from its API");
-      yield* admin.admin.trust({ payload: { network: beta, rule: { kind: "network", issuer, audience: "beta", subject: arena.id, match: "exact", labels: { from: "alpha" } } } });
+      // A join for the servers of alpha, as `mk access add join servers:alpha` gives it.
+      const bad = yield* Effect.flip(admin.access.change({ params: { network: beta }, payload: { adds: [{ role: "owner", subject: `servers:${alpha}` }] } }));
+      expect(bad._tag).toBe("BadRequest");
+      const joined = yield* admin.access.change({ params: { network: beta }, payload: { adds: [{ role: "join", subject: `servers:${alpha}` }] } });
+      expect(joined.added).toEqual([{ role: "join", subject: `servers:${alpha}` }]);
 
       // A token arena signed is no ticket for another key: neither as arena's token, nor naming the other key.
       const stranger = yield* instance(api);
-      const arenaToken = yield* arena.token(issuer, "beta");
+      const arenaToken = yield* arena.token(issuer, beta);
       const asStranger = yield* Effect.flip(stranger.client.join.join({ payload: { network: beta, token: arenaToken } }));
       expect(asStranger._tag).toBe("Forbidden");
       expect(asStranger.pipe(refusal)).toContain("only the server that signed it");
-      const naming = yield* arena.token(issuer, "beta", stranger.id);
+      const naming = yield* arena.token(issuer, beta, stranger.id);
       const named = yield* Effect.flip(stranger.client.join.join({ payload: { network: beta, token: naming } }));
       expect(named.pipe(refusal)).toContain("the token's subject is not the key that signed it");
 

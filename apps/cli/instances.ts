@@ -352,15 +352,14 @@ export const deleteTarget = ({ records, ref }: { readonly records: ReadonlyArray
   return Result.succeed({ _tag: "Joined", id: only.member.id });
 };
 
-/** Takes the joined instance `id` out of `network`, and says whether a trust rule lets it in again. */
+/** Takes the joined instance `id` out of `network`, and says whether a join role lets it in again. */
 const removeJoined = Effect.fn("removeJoined")(function* (api: string, network: string, id: string) {
   const client = yield* managerClient(api);
   const removal = yield* refused(client.instances.delete({ params: { network, ref: id }, query: {} }));
   yield* Console.log(`${String.slice(id, 0, 12)} is out of ${network} and waits for a network again. Backends that cache ${network}'s key set, as jose's createRemoteJWKSet does for 10 minutes, accept its tokens until they read it again`);
-  if (removal.rule !== undefined) {
-    // Its environment gives it a new token, and the rule lets it in again.
-    const { issuer, subject } = removal.rule;
-    yield* Console.log(`A trust rule let it in and still covers it, so it joins again with its next token. To keep it out: mk trust remove --network ${network} --issuer ${issuer} --subject ${subject}`);
+  if (removal.join !== undefined) {
+    // Its environment gives it a new token, and the role lets it in again.
+    yield* Console.log(`The join role of ${removal.join} let it in and still covers it, so it joins again with its next token. To keep it out: mk access remove join ${removal.join} --network ${network}`);
   }
 });
 
@@ -390,7 +389,7 @@ const deleteInstance = Command.make("delete", {
   Command.withDescription(
     "Delete a managed instance by its name: its host stops and removes it, and its volumes stay.\n\n" +
       "Or take a joined instance out of the network by its key id, or by at least its first 8 characters if they start no other key id: " +
-      "it leaves the key set, its control channel closes, and it waits for a network again. A trust rule that still covers it lets it in again with its next token. " +
+      "it leaves the key set, its control channel closes, and it waits for a network again. A role that still covers it lets it in again with its next token. " +
       "A managed instance's server is never taken out by its key.",
   ),
 );

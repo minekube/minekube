@@ -33,7 +33,7 @@ const grant: Grant = { maxRunning: 10, maxMemoryMiB: 65_536, maxVolumeMiB: 0 };
  * unless a flow names another. Each step yields a few times first, as a call to another object does, and fails with
  * `Crash` as often as `crashes` says (in percent), as a Worker that dies there. The invariants are checked at every
  * step: at most one network counts a key as a member; an invite admits a key at most once; a network that took a key
- * out (`remove`, `distrust`) admits it again only by a new invite or a trust rule; a managed instance has at most one
+ * out (`remove`, `distrust`) admits it again only by a new invite or a role; a managed instance has at most one
  * member key, of its current generation, and it is the one its slot names.
  */
 const world = (seed: number) => {
@@ -41,7 +41,7 @@ const world = (seed: number) => {
   let crashes = 0;
   /** Invites a network admitted a key by. */
   const admittedBy = new Set<string>();
-  /** Networks that took a key out (`<network> <id>`), since which they admitted it by no new invite or trust rule, and when. */
+  /** Networks that took a key out (`<network> <id>`), since which they admitted it by no new invite or join role, and when. */
   const out = new Set<string>();
   const outAt = new Map<string, number>();
   const pointers = new Map<string, Membership.Pointer>();
@@ -152,7 +152,7 @@ const world = (seed: number) => {
     admit: (id, grant, epoch) =>
       step(`admit ${name}`, () => {
         const seat = seatOf(name, id);
-        const rule = grant.rule === undefined ? undefined : `${grant.rule.issuer} ${grant.rule.subject}`;
+        const rule = grant.rule;
         const invite = grant.invite;
         const slotAt = grant.instance === undefined ? undefined : `${name} ${grant.instance.name}`;
         const slot = slotAt === undefined ? undefined : slots.get(slotAt);
@@ -212,7 +212,7 @@ const world = (seed: number) => {
       return yield* joins.enter(id, network, { labels: {}, invite: digest });
     });
 
-  /** The network takes the key out: from now on, it admits it only by a new invite or trust rule. */
+  /** The network takes the key out: from now on, it admits it only by a new invite or join role. */
   const takeOut = (name: string, id: string, seat: Membership.Seat) => {
     letGo(name, id, Membership.floor(seat));
     out.add(`${name} ${id}`);
@@ -249,13 +249,13 @@ const world = (seed: number) => {
       return result._tag;
     });
 
-  /** The trust rule for `subject` in `name` goes, and the keys it let in with it, as `mk trust remove`. */
+  /** The trust rule for `subject` in `name` goes, and the keys it let in with it, as `mk oidc remove`. */
   const distrust = (name: string, subject: string, id = "server") =>
     Effect.gen(function* () {
       const evicted = yield* step(`untrust ${name}`, () => {
-        rules.delete(`${name} issuer ${subject}`);
+        rules.delete(`${name} oidc:${subject}`);
         const seat = seatOf(name, id);
-        if (seat.member?.rule !== `issuer ${subject}`) return undefined;
+        if (seat.member?.rule !== `oidc:${subject}`) return undefined;
         takeOut(name, id, seat);
         return seat.member.epoch;
       });
@@ -507,12 +507,12 @@ describe("joins", () => {
       for (const seed of seeds) {
         const w = world(seed);
         yield* member(w, "alpha", "first");
-        w.rules.add("beta issuer racer");
+        w.rules.add("beta oidc:racer");
         w.invite("gamma", "to-gamma");
         w.crashing(seed % 3 === 0 ? 0 : 15);
         yield* together([
           w.joinWithInvite("gamma", "to-gamma"),
-          w.joins.enter("server", "beta", { labels: {}, rule: { issuer: "issuer", subject: "racer" } }),
+          w.joins.enter("server", "beta", { labels: {}, rule: "oidc:racer" }),
           w.remove("alpha"),
           w.remove("gamma"),
           w.distrust("beta", "racer"),
@@ -587,9 +587,9 @@ describe("joins", () => {
       for (const seed of seeds) {
         const w = world(seed);
         yield* member(w, "alpha", "first");
-        w.rules.add("alpha issuer racer");
+        w.rules.add("alpha oidc:racer");
         const [joined] = yield* Effect.all([
-          w.joins.enter("server", "alpha", { labels: {}, rule: { issuer: "issuer", subject: "racer" } }),
+          w.joins.enter("server", "alpha", { labels: {}, rule: "oidc:racer" }),
           w.distrust("alpha", "racer"),
         ], { concurrency: "unbounded" });
         if (joined._tag === "NoRule") expect(`${seed}: ${Array.join(w.state().members, ",")}`).toBe(`${seed}: alpha`);
@@ -980,7 +980,7 @@ describe("enrollments", () => {
       consistent(w, 1, "k1");
     })));
 
-  it("refuse a managed instance's key that joins again by an invite or a trust rule, and keep it bound", () =>
+  it("refuse a managed instance's key that joins again by an invite or a join role, and keep it bound", () =>
     run(Effect.gen(function* () {
       const w = world(1);
       w.ensure("alpha", "round");
@@ -993,8 +993,8 @@ describe("enrollments", () => {
       expect([w.invites.get("hub")?.usedBy, w.state("k1").pointer]).toEqual([undefined, before]);
       // A join that came past that check, as `bound` was read before the key was bound, is refused at admission.
       expect((yield* w.joins.enter("k1", "alpha", { labels: {}, invite: "hub" }))._tag).toBe("Fenced");
-      w.rules.add("alpha issuer k1");
-      expect((yield* w.joins.enter("k1", "alpha", { labels: { stage: "lobby" }, rule: { issuer: "issuer", subject: "k1" } }))._tag).toBe("Fenced");
+      w.rules.add("alpha oidc:k1");
+      expect((yield* w.joins.enter("k1", "alpha", { labels: { stage: "lobby" }, rule: "oidc:k1" }))._tag).toBe("Fenced");
       // Still the instance's one key, as the instance it was admitted as.
       expect([slot(w)?.member?.id, w.seats.get("alpha k1")?.member?.instance]).toEqual(["k1", { name: "round", generation: 1 }]);
       const where = yield* repaired(w, "k1");

@@ -42,11 +42,15 @@ export const NetworkProvider =
   Provider.effect(Network, Effect.gen(function* () {
     const api = yield* MinekubeApi;
     const attributes = (name: string): NetworkAttributes => ({ name, api: api.url, issuer: issuerOf(new URL(api.url).origin, name) });
-    /** Whether the stack's caller has `name`: an account owns it, an admin may manage any. */
+    /** Whether the network `name` exists for the stack's caller: an account that owns it, or an admin, for whom any network that is taken (owned, or marked by an invite of an admin's) does. */
     const has = (name: string) =>
       api.call((client) => client.account.networks()).pipe(
         Effect.map((owned) => Array.contains(owned, name)),
-        Effect.catchIf(isAdmin, () => Effect.as(api.call((client) => client.admin.rules({ query: { network: name } })), true)),
+        Effect.catchIf(isAdmin, () =>
+          api.call((client) => client.access.list({ params: { network: name } })).pipe(
+            Effect.as(true),
+            Effect.catchIf((error) => error.status === 404, () => Effect.succeed(false)),
+          )),
       );
     return {
       stables: ["name", "api", "issuer"],

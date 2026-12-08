@@ -41,7 +41,7 @@ describe("the token an instance needs to start", () => {
  */
 const fakeJava = `#!/bin/sh
 trap 'echo stopping; kill $console 2>/dev/null; exit 0' TERM
-echo "started MINEKUBE_DEV=$MINEKUBE_DEV MINEKUBE_DEV_OPS=$MINEKUBE_DEV_OPS MINEKUBE_API=$MINEKUBE_API MINEKUBE_LOGIN_TOKEN=$MINEKUBE_LOGIN_TOKEN $*"
+echo "started MINEKUBE_DEV=$MINEKUBE_DEV MINEKUBE_DEV_OPS=$MINEKUBE_DEV_OPS $*"
 echo 'Done (0.1s)! For help, type "help"'
 exec 3<&0
 while read -r line; do [ "$line" = stop ] && kill -TERM $$; done <&3 >/dev/null 2>&1 &
@@ -59,7 +59,7 @@ const spec: AssignedSpec = {
   development: { operators: [developer], console: true },
 };
 
-/** mk dev's host: players reach it through a relay on loopback, its API is the local one, which makes no login tokens here. */
+/** mk dev's host: players reach it through a relay on loopback, its API is the local one, whose login servers it makes none of here. */
 const devGrant: DevelopmentGrant = { loopbackOnly: true, loginApi: Option.none(), motd: "tui-game · login" };
 
 class Waiting extends Schema.TaggedError<Waiting, { readonly brand: unique symbol }>()("Waiting", { reason: Schema.String }) {}
@@ -150,7 +150,7 @@ describe("the JVM system properties of a spec", () => {
 });
 
 describe("what a host grants of an instance's development", () => {
-  const production = { ...productionEnvironment, MINEKUBE_API: "", MINEKUBE_LOGIN_TOKEN: "" };
+  const production = { ...productionEnvironment };
   const asked: AssignedSpec = { ...spec, development: { operators: [developer], console: true, loginServer: true } };
 
   test("an instance that asks nothing runs as production does on a host that is no dev host", () => {
@@ -219,7 +219,7 @@ describe("the process host", () => {
       // The server is up, as a real one is before it is stopped: its handler for SIGTERM is in place.
       yield* eventually("the server did not say it started", Effect.map(fs.readFileString(path.join(dir, "console.log")), String.includes("started")));
       // In the environment its host chose for it.
-      yield* expectThat(Effect.map(fs.readFileString(path.join(dir, "console.log")), String.includes(`MINEKUBE_DEV=1 MINEKUBE_DEV_OPS=${offlineUuid(developer.name)} MINEKUBE_API= MINEKUBE_LOGIN_TOKEN= `)), true);
+      yield* expectThat(Effect.map(fs.readFileString(path.join(dir, "console.log")), String.includes(`MINEKUBE_DEV=1 MINEKUBE_DEV_OPS=${offlineUuid(developer.name)} `)), true);
       expect(states()).toEqual(["Starting", "Running"]);
 
       yield* host.reconcile("dev", { ...running(1, false), desired: "Stopped" }, enroll);
@@ -358,12 +358,12 @@ describe("the process host", () => {
       yield* eventually("not started again", Effect.sync(() => made >= 2));
     })), 30_000);
 
-  test("a dev host makes the login server of its local API one: its token in login.token (mode 600) while it runs, named in its environment", () =>
+  test("a dev host makes its network a login server of its local API by the API's role, never a token file: a server starts also where the API says no", () =>
     run(Effect.gen(function* () {
       const { fs, path, instances, volumes, java, enroll, dir } = yield* fixture;
       const home = yield* fs.makeTempDirectoryScoped({ prefix: "process-host-home-" });
-      const api = "http://localhost:4776";
-      const loginFile = path.join(dir, "login.token");
+      // No API listens at this address: giving the role fails, and says so, and the server runs all the same.
+      const api = "http://127.0.0.1:1";
       const ran = Effect.scoped(Effect.gen(function* () {
         const host = yield* processHost({
           instances, volumes, api, relays: ["http://127.0.0.1:2"], java, offlineMode: true, eula: true,
@@ -372,15 +372,10 @@ describe("the process host", () => {
         });
         yield* host.reconcile("dev", { ...running(1, true), spec: { ...spec, development: { loginServer: true } } }, enroll);
         yield* eventually("the server did not say it started", Effect.map(fs.readFileString(path.join(dir, "console.log")).pipe(Effect.orElseSucceed(() => "")), String.includes("started")));
-        yield* expectThat(Effect.map(fs.readFileString(path.join(dir, "console.log")), String.includes(`MINEKUBE_API=${api} MINEKUBE_LOGIN_TOKEN=${loginFile} `)), true);
-        yield* expectThat(Effect.map(fs.stat(loginFile), (info) => info.mode & 0o777), 0o600);
-        // A JWT of the role login, signed by the local API's key in this home.
-        yield* expectThat(Effect.map(fs.readFileString(loginFile), (token) => String.split(token, ".").length), 3);
+        yield* expectThat(fs.exists(path.join(dir, "login.token")), false);
         yield* host.reconcile("dev", { ...running(1, false), desired: "Stopped" }, enroll);
-        // Gone with its server: no token outlives it.
-        yield* eventually("the login token outlived its server", Effect.map(fs.exists(loginFile), (there) => !there));
       }));
-      // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the test's own Minekube home, whose key signs the token.
+      // oxlint-disable-next-line effecttsgo/strict-effect-provide -- the test's own Minekube home, which an API here would take its admin token from.
       yield* ran.pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ MINEKUBE_HOME: home }))));
     })), 30_000);
 
@@ -401,7 +396,7 @@ describe("the process host", () => {
       const { host } = yield* makeWith(true, Option.none());
       yield* host.reconcile("dev", running(1, true), enroll);
       yield* eventually("the server did not say it started", Effect.map(fs.readFileString(path.join(dir, "console.log")).pipe(Effect.orElseSucceed(() => "")), String.includes("started")));
-      yield* expectThat(Effect.map(fs.readFileString(path.join(dir, "console.log")), String.includes("started MINEKUBE_DEV=0 MINEKUBE_DEV_OPS= MINEKUBE_API= MINEKUBE_LOGIN_TOKEN= ")), true);
+      yield* expectThat(Effect.map(fs.readFileString(path.join(dir, "console.log")), String.includes("started MINEKUBE_DEV=0 MINEKUBE_DEV_OPS= ")), true);
       yield* host.reconcile("dev", { name: "main", generation: 1, desired: "Gone" }, enroll);
     })), 30_000);
 
