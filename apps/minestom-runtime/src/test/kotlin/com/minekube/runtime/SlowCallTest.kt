@@ -1,5 +1,6 @@
 package com.minekube.runtime
 
+import java.lang.management.ManagementFactory
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.logging.Handler
@@ -35,8 +36,9 @@ class SlowCallTest {
         host.queue("busy") { work(60) }
         val (took, cpu) = timesOf(single())
         assertTrue(single().startsWith("[test] busy took ") && single().contains(" ms on the bundle thread of the test ("), single())
-        assertTrue(took >= 60, single())
-        assertTrue(cpu >= 40 && cpu <= took + 1, single())
+        assertTrue(cpu >= 55, single())
+        // The CPU clock is read just outside the wall clock's reads, and both are rounded to 0.1 ms.
+        assertTrue(took + 1 >= cpu, single())
     }
 
     @Test
@@ -67,10 +69,11 @@ class SlowCallTest {
         return took to cpu
     }
 
-    /** Keeps the calling thread on the CPU for [millis]. */
+    /** Keeps the calling thread on the CPU until it used [millis] of it, however long a busy machine makes that take. */
     private fun work(millis: Long) {
-        val until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis)
-        while (System.nanoTime() < until) Thread.onSpinWait()
+        val threads = ManagementFactory.getThreadMXBean()
+        val until = threads.currentThreadCpuTime + TimeUnit.MILLISECONDS.toNanos(millis)
+        while (threads.currentThreadCpuTime < until) Thread.onSpinWait()
     }
 
     private inner class TestHost(platform: Platform<*>) : Host("test", platform, logger) {

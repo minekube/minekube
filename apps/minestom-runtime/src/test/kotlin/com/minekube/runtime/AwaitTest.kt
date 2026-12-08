@@ -163,6 +163,21 @@ class AwaitTest {
     }
 
     @Test
+    fun `a call skipped at the limit after a backlog marks nothing, so the next call waits for the long task that ends it, and runs`() {
+        val platform = platform(BundleThread("backlog bundles", stalled = TimeUnit.MILLISECONDS.toNanos(300), limit = TimeUnit.SECONDS.toNanos(1)))
+        val host = TestHost(platform)
+        // Short tasks for 0.8 s, then one of 0.8 s: the limit falls inside the long one, but the thread made progress.
+        repeat(8) { platform.runOnBundleThread { work(100) } }
+        platform.runOnBundleThread { work(800) }
+        val ran = AtomicInteger()
+        host.awaitCall("first") { ran.incrementAndGet() }
+        host.awaitCall("next") { ran.incrementAndGet() }
+        assertEquals(1, ran.get())
+        assertEquals(1, warnings.size, "$warnings")
+        assertTrue(warnings[0].contains("first from ${Thread.currentThread().name} skipped: the bundle thread did not start it"), warnings[0])
+    }
+
+    @Test
     fun `the bundle thread a platform does not make has no executor, and is never overdue`() {
         assertTrue(runCatching { BundleThread.unseen.executor }.isFailure)
         BundleThread.unseen.overdue(BundleThread.unseen.steps)

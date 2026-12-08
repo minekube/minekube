@@ -11,7 +11,7 @@ import java.util.concurrent.TimeUnit
  * started or finished a task since the caller last looked, as a backlog does whose tasks each wait a moment (a short
  * `join`, a lock, a sleep). A call it has not started is skipped once it made no progress for [stalled], as when it
  * waits for the caller; the caller warns once it waited [slow], and skips a call not started yet after [limit], whatever
- * the thread does. While the task that held a call past [limit] still runs ([isOverdue]), later calls wait only
+ * the thread does. When one task held a call that long, while that task still runs ([isOverdue]) later calls wait only
  * [stalled]. Durations in nanoseconds.
  */
 class BundleThread(
@@ -50,14 +50,14 @@ class BundleThread(
     }
 
     /**
-     * Marks the task the thread ran at [at] steps as one that held a call past [limit]; nothing once it moved on, or for
-     * [unseen], which counts no steps.
+     * Marks the task the thread runs at [at] steps as one that held a call past [limit] on its own, the thread in it for
+     * the whole wait; nothing once it moved on, or for [unseen], which counts no steps.
      */
     fun overdue(at: Long) {
         if (this !== unseen) overdueAt = at
     }
 
-    /** Whether the task that held a call past [limit] still runs: it finishing, or any other step, clears it. */
+    /** Whether the task that held a call past [limit] on its own still runs: it finishing, or any other step, clears it. */
     val isOverdue: Boolean get() = overdueAt == steps
 
     fun isCurrent(): Boolean = Thread.currentThread() === thread
