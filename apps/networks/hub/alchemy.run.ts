@@ -10,16 +10,21 @@
  * so does another JVM setting, and a new Minekube release (its platform pin and runtime) updates it. `alchemy deploy --stage staging` (or prod) does
  * the same on Cloud Games.
  */
+import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Minekube from "@minekube/alchemy";
 import { Minestom } from "@minekube/minestom";
 import * as Alchemy from "alchemy";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 import HubBundle from "./src/game.ts";
 
 export default Alchemy.Stack(
   "minekube-hub",
-  // The Minekube API: in `alchemy dev` the local one, else MINEKUBE_API (the stage's).
-  { providers: Minekube.providers(), state: Alchemy.localState() },
+  // The Minekube API: in `alchemy dev` the local one, else MINEKUBE_API (the stage's). Staging and prod keep their
+  // state where infra keeps its own, in Cloudflare's state store, so any machine deploys them; `alchemy dev` on this one.
+  {
+    providers: Minekube.providers(),
+    state: Layer.unwrap(Effect.map(Alchemy.Stage, (stage) => (stage === "staging" || stage === "prod" ? Cloudflare.state() : Alchemy.localState()))),
+  },
   Effect.gen(function* () {
     const network = yield* Minekube.Network("Play", { name: "play" });
 

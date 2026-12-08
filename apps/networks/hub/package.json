@@ -18,6 +18,7 @@
     "effect": "catalog:"
   },
   "devDependencies": {
+    "@alchemy.run/cloudflare": "catalog:",
     "@effect/platform-bun": "catalog:",
     "@minekube/alchemy": "workspace:*",
     "@minekube/cli": "workspace:*",
