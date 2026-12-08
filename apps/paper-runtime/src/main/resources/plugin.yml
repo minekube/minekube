@@ -13,4 +13,5 @@ libraries:
   - 'org.graalvm.polyglot:polyglot:${graalVersion}'
   - 'org.graalvm.js:js-language:${graalVersion}'
   - 'org.graalvm.truffle:truffle-runtime:${graalVersion}'
+  - 'org.graalvm.tools:profiler-tool:${graalVersion}'
   - 'org.ow2.asm:asm:${asmVersion}'

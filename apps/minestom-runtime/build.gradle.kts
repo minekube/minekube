@@ -35,6 +35,7 @@ val typegen: Configuration = configurations.create("typegen")
 dependencies {
     compileOnly(minestom)
     compileOnly("org.graalvm.polyglot:polyglot:$graalVersion")
+    compileOnly("org.graalvm.tools:profiler-tool:$graalVersion")
     // The generator reads nullability from bytecode.
     compileOnly("org.ow2.asm:asm:$asmVersion")
     // The connector reaches Minestom over loopback through Netty, as it reaches Paper and Velocity.
@@ -44,6 +45,8 @@ dependencies {
     bundled("org.graalvm.polyglot:polyglot:$graalVersion")
     bundled("org.graalvm.js:js-language:$graalVersion")
     bundled("org.graalvm.truffle:truffle-runtime:$graalVersion")
+    // The CPU sampler of `Profiler`.
+    bundled("org.graalvm.tools:profiler-tool:$graalVersion")
     bundled("org.ow2.asm:asm:$asmVersion")
     bundled("io.netty:netty-transport:$nettyVersion")
     // Minestom logs through SLF4J; this sends it to java.util.logging, as the runtime logs. Minestom brings the API.
@@ -135,6 +138,8 @@ dependencies {
     // JS for the bundles BundlesTest loads.
     testRuntimeOnly("org.graalvm.js:js-language:$graalVersion")
     testRuntimeOnly("org.graalvm.truffle:truffle-runtime:$graalVersion")
+    // The CPU sampler of ProfilerTest.
+    testRuntimeOnly("org.graalvm.tools:profiler-tool:$graalVersion")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     testRuntimeOnly(files(layout.buildDirectory.dir("test-natives")).builtBy(testNatives))
 }
@@ -143,6 +148,8 @@ tasks.test {
     useJUnitPlatform()
     dependsOn(buildRelay)
     systemProperty("minekube.relay", relayBinary.absolutePath)
+    // For the tests that start a JVM of their own (ProfilerScrubTest).
+    systemProperty("minekube.testClasspath", sourceSets.test.get().runtimeClasspath.asPath)
     jvmArgs("--enable-native-access=ALL-UNNAMED")
     testLogging { events("failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }

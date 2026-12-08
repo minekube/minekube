@@ -34,10 +34,13 @@ dependencies {
     // Velocity's Netty, for the connector's local channels.
     compileOnly("io.netty:netty-transport:4.2.16.Final")
     compileOnly("org.graalvm.polyglot:polyglot:$graalVersion")
+    compileOnly("org.graalvm.tools:profiler-tool:$graalVersion")
     bundled("org.jetbrains.kotlin:kotlin-stdlib:$kotlinVersion")
     bundled("org.graalvm.polyglot:polyglot:$graalVersion")
     bundled("org.graalvm.js:js-language:$graalVersion")
     bundled("org.graalvm.truffle:truffle-runtime:$graalVersion")
+    // The CPU sampler of `Profiler`.
+    bundled("org.graalvm.tools:profiler-tool:$graalVersion")
     // The generator reads nullability from bytecode.
     compileOnly("org.ow2.asm:asm:9.11.1")
     bundled("org.ow2.asm:asm:9.11.1")

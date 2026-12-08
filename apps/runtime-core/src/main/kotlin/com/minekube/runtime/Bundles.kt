@@ -83,6 +83,12 @@ class Bundles<H : Host>(
     private val notices: Notices = Notices(platform),
 ) : AutoCloseable {
     val engine: Engine = Engine.newBuilder("js").build()
+    /** The revision each bundle runs now, by id, as the profiler names the code it samples; written on the bundle thread, read on any. */
+    @Volatile private var revisions: Map<String, String> = emptyMap()
+    /** What a profile of this runtime is made of; its ring runs from the start when `MINEKUBE_PROFILE=ring`. */
+    val profiler: Profiler = Profiler.fromEnvironment(engine, { revisions }) { platform.log(it, false) }
+    /** The loopback endpoint of a development server, when its host gave a port and a token. */
+    private val control: Control? = Control.fromEnvironment(profiler) { platform.log(it, false) }
     private val callbacks = Callbacks(platform.bundleClassLoader)
     private val bundles = mutableMapOf<String, Bundle<H>>()
     /** The revision each bundle is being evaluated at, on the main thread's side; a newer file or a delete replaces it. */
@@ -111,6 +117,7 @@ class Bundles<H : Host>(
         loading.keys.retainAll(files.keys)
         for (id in bundles.keys - files.keys) {
             bundles.remove(id)?.stop()
+            publishRevisions()
             Instance.running(id, null)
             platform.log("Uninstalled $id", false)
             notices.swapped(id, "uninstalled")
@@ -185,6 +192,7 @@ class Bundles<H : Host>(
         }
         val state = current?.stop()
         bundles[id] = next
+        publishRevisions()
         try {
             next.start(state)
         } catch (failure: Exception) {
@@ -199,12 +207,19 @@ class Bundles<H : Host>(
         notices.swapped(id, if (current == null) "installed" else "reloaded", next.revision)
     }
 
+    private fun publishRevisions() {
+        revisions = bundles.mapValues { it.value.revision }
+    }
+
     override fun close() {
         closed = true
+        control?.close()
+        profiler.close()
         loader.shutdownNow()
         bundles.values.forEach(Bundle<H>::stop)
         bundles.keys.forEach { Instance.running(it, null) }
         bundles.clear()
+        revisions = emptyMap()
         engine.close()
     }
 }

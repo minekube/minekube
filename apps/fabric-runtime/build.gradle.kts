@@ -24,6 +24,8 @@ dependencies {
     bundled("org.graalvm.polyglot:polyglot:$graalVersion")
     bundled("org.graalvm.js:js-language:$graalVersion")
     bundled("org.graalvm.truffle:truffle-runtime:$graalVersion")
+    // The CPU sampler of `Profiler`.
+    bundled("org.graalvm.tools:profiler-tool:$graalVersion")
 }
 
 // Every resolved jar of `bundled`, its transitive dependencies included, nested into the mod.

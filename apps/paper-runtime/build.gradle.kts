@@ -39,6 +39,8 @@ connector.compileClasspath += sourceSets.main.get().output
 dependencies {
     compileOnly(oldestPaperApi)
     compileOnly("org.graalvm.polyglot:polyglot:$graalVersion")
+    // The CPU sampler of `Profiler`; the server loads it as a library (plugin.yml).
+    compileOnly("org.graalvm.tools:profiler-tool:$graalVersion")
     // The generator reads nullability from bytecode; Paper loads it from plugin.yml's libraries.
     compileOnly("org.ow2.asm:asm:$asmVersion")
     "connectorCompileOnly"(oldestPaperApi)
